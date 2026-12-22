@@ -24,13 +24,7 @@ ORBIT="$PWD/dist/orbit.exe"
 
 # Tests that cannot pass until a compiler bug is fixed. One per line:
 #     <orb>/<test name>
-#
-# raster/test_sprites_sample_and_respect_depth: a texel read out of
-# `Texture.pixels` comes back as the i64 bits read as a double - 111 arrives as
-# 5.5e-322 - and no annotation cures it, because the value is already wrong
-# before raster can touch it. ISSUES.md F12. The fix is type arguments in the
-# compiler, not a patch here.
-KNOWN_RED="raster/test_sprites_sample_and_respect_depth"
+KNOWN_RED=""
 
 work="build/__orbtest"
 rm -rf "$work"
@@ -61,7 +55,7 @@ for lib in orbs/*/lib.or; do
 
     if [ -n "$broke" ]; then
         if printf '%s\n' "$KNOWN_RED" | grep -qx "$orb/$broke"; then
-            echo "  $orb: $broke red as expected (ISSUES.md F12)"
+            echo "  $orb: $broke red as expected"
             # The run stops there, so the tests after it never ran. Say that
             # rather than counting tests that were skipped.
             echo "        the rest of $orb was not reached"

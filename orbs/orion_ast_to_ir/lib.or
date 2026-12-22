@@ -4,8 +4,8 @@
 # lift) before the tree is shaped into IR. A reported error stops output
 # downstream rather than handing clang an unchecked module.
 #
-# WATCH OUT: `number` is resolved here, ONCE for the whole program. That is the
-# root of ISSUES.md F12, the largest open bug in the language. See README.md.
+# WATCH OUT: `number` is settled here, as whole or real, once per binding for
+# the whole program. See README.md.
 
 # --- Symbol table ---
 # Each binding tracks name, ssa-id, and a mut flag.
@@ -737,7 +737,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # to be accepted in silence: `x: text = 5` compiled and printed
                 # 5. The annotation is not decoration - it is what tells the
                 # compiler an element type it cannot infer (`r: list of number =
-                # rs[i]`, the way out of F12) - so it may not also be unchecked.
+                # rs[i]`) - so it may not also be unchecked.
                 #
                 # ONLY literals. Anywhere else the value's type may itself be a
                 # guess, and there the annotation is the one being believed on
@@ -764,7 +764,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # A `edit x: T = e` annotation sets the slot type directly -
                 # inference can't recover the element type of an empty `[]`.
                 value_type = if has(stmt, "decl_type") then ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), current_scope) else get_value_type(current_fn, er.id)
-                pr_alloca = ir_fn_push(current_fn, ir_alloca(value_type))
+                pr_alloca = ir_fn_push(current_fn, if has(stmt, "decl_type") then ir_declared_alloca(value_type) else ir_alloca(value_type))
                 ptr_id = pr_alloca.id
                 pr_store = ir_fn_push(pr_alloca.function, ir_store(ptr_id, er.id))
                 current_fn = pr_store.function
@@ -801,18 +801,18 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # value whose static type is UNRELIABLE (slot_get/map get,
                     # traced through phis) is skipped so the dynamic-storage idiom
                     # never false-positives.
-                    slot_kind_rb = concrete_ptr_kind(slot_type)
-                    new_kind_rb = concrete_ptr_kind(new_type)
-                    if (not is_unreliable_ptr(current_fn, er.id)) and slot_kind_rb is not "" and new_kind_rb is not "" and slot_kind_rb is not new_kind_rb:
+                    born = current_fn.instructions[ptr_id + 1].lhs
+                    slot_sure = is_sure_number(current_fn, born)
+                    if slot_ll is new_ll and (not is_unreliable_ptr(current_fn, born)) and value_clashes(current_fn, er.id, slot_type, slot_sure):
                         line_rb = if has(stmt, "line") then get_int(stmt, "line") else 0
                         col_rb = if has(stmt, "col") then get_int(stmt, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(line_rb, col_rb)} - cannot reassign `{name}` (it holds a `{friendly_type(slot_type)}` but the new value is a `{friendly_type(new_type)}`: a {new_kind_rb} where a {slot_kind_rb} was declared)")
+                        compile_error("orion: ERROR at {otir_where(line_rb, col_rb)} - cannot reassign `{name}` (it holds a `{friendly_type(slot_type)}` but the new value is a `{friendly_type(new_type)}`)")
                     # Resolve an empty list's element type from the first
                     # concrete value stored into it: `edit x = []` allocates
                     # list:i64 (no element to peek), so `x = append(x, textv)`
                     # reveals list:text. Back-patch the slot so later
                     # `x[i]` reads the right element type - no annotation.
-                    if slot_type is "list:i64" and is_list_type(new_type) and extract_list_elem(new_type) is not "i64":
+                    if is_list_type(slot_type) and is_list_type(new_type) and list_leaf(slot_type) is "i64" and list_leaf(new_type) is not "i64":
                         patched = Inst{op: alloca_inst.op, type_text: new_type, value: alloca_inst.value, lhs: alloca_inst.lhs, rhs: alloca_inst.rhs, name: alloca_inst.name, args: alloca_inst.args}
                         current_fn = ir_fn_set_inst(current_fn, ptr_id, patched)
                     pr_store = ir_fn_push(current_fn, ir_store(ptr_id, er.id))
@@ -843,7 +843,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                         cur_type = get_value_type(current_fn, er.id)
                         refines = ann_type is not cur_type and is_ptr_ir_type(ann_type) and is_ptr_ir_type(cur_type)
                         if refines:
-                            pr_ann_a = ir_fn_push(current_fn, ir_alloca(ann_type))
+                            pr_ann_a = ir_fn_push(current_fn, ir_declared_alloca(ann_type))
                             pr_ann_s = ir_fn_push(pr_ann_a.function, ir_store(pr_ann_a.id, er.id))
                             pr_ann_l = ir_fn_push(pr_ann_s.function, ir_load(pr_ann_a.id, ann_type))
                             current_fn = pr_ann_l.function
@@ -863,6 +863,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                             cl_ret = scope_lookup_fn_ret(current_scope, otir_resolve(cl_raw))
                         if cl_ret is not "":
                             slot_set("otir:closret:" + current_fn.name + ":" + name, otir_ret_storage(cl_ret))
+                            slot_set("otir:closfn:" + current_fn.name + ":" + name, if slot_has("otir:paramtype:" + cl_raw + ":0") then cl_raw else otir_resolve(cl_raw))
                     last_id = bind_id
         if already_done is 0 and is_if_block:
             er = ast_if_to_ir(current_fn, current_scope, stmt)
@@ -914,12 +915,11 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # `ret double %v` on an i64 - a module clang refuses. It never came
             # up while the corpus wrote `int`: the annotation kept both ends
             # whole. Migrating veil to `number` walked straight into it.
-            edit ret_id = er.id
-            if current_fn.return_type is "f64" and is_whole_ir(get_value_type(current_fn, er.id)):
-                pr_rf = ir_fn_push(current_fn, ir_sitofp(er.id))
-                current_fn = pr_rf.function
-                ret_id = pr_rf.id
-            pr_ret = ir_fn_push(current_fn, ir_return(ret_id))
+            if value_clashes(current_fn, er.id, current_fn.return_type, not slot_has("otir:gen:" + current_fn.name)):
+                compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - function `{friendly_fn_name(current_fn.name)}` is declared to return `{friendly_type(current_fn.return_type)}` but this returns `{friendly_type(get_value_type(current_fn, er.id))}`")
+            met = coerce_to_elem(ConvResult{function: current_fn, scope: current_scope, id: er.id}, current_fn.return_type)
+            ret_id = met.id
+            pr_ret = ir_fn_push(met.function, ir_return(ret_id))
             current_fn = pr_ret.function
             last_id = ret_id
         if already_done is 0 and is_match_stmt:
@@ -1308,6 +1308,18 @@ define coerce_to_elem(prior: ConvResult, elem_class: text) -> ConvResult:
         return ConvResult{function: pr_de.function, scope: prior.scope, id: pr_de.id}
     prior
 
+# A value on its way into a list or table: a number takes the container's own
+# kind of number, and what the container cannot hold is refused.
+define fit_elem(prior: ConvResult, holder_id: number, elem_type: text, node: table) -> ConvResult:
+    holder_sure = is_sure_number(prior.function, holder_id)
+    # An empty `[]` takes its kind from the first value it is given.
+    if elem_type is "i64" and not holder_sure:
+        return prior
+    if (not is_unreliable_ptr(prior.function, holder_id)) and value_clashes(prior.function, prior.id, elem_type, holder_sure):
+        got = friendly_type(get_value_type(prior.function, prior.id))
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this holds `{friendly_type(elem_type)}` and cannot take a `{got}`")
+    coerce_to_elem(prior, elem_type)
+
 define demote_number_index(prior: ConvResult) -> ConvResult:
     if get_value_type(prior.function, prior.id) is "f64":
         pr_dm = ir_fn_push(prior.function, ir_fptosi(prior.id))
@@ -1477,11 +1489,11 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         edit left_id = left_result.id
         edit right_id = right_result.id
         if left_type is not "text":
-            pr_l = if left_type is "f64" then ir_fn_push(current_fn, ir_f64_to_text(left_id)) else ir_fn_push(current_fn, ir_int_to_text(left_id))
+            pr_l = ast_cast_to_text(ConvResult{function: current_fn, scope: right_result.scope, id: left_id}, node)
             current_fn = pr_l.function
             left_id = pr_l.id
         if right_type is not "text":
-            pr_r = if right_type is "f64" then ir_fn_push(current_fn, ir_f64_to_text(right_id)) else ir_fn_push(current_fn, ir_int_to_text(right_id))
+            pr_r = ast_cast_to_text(ConvResult{function: current_fn, scope: right_result.scope, id: right_id}, node)
             current_fn = pr_r.function
             right_id = pr_r.id
         pr_cat = ir_fn_push(current_fn, ir_text_concat(left_id, right_id))
@@ -2139,7 +2151,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             edit ij_id = ij_r.id
             ij_ty = get_value_type(ij_fn, ij_id)
             if ij_ty is not "text":
-                ij_c = if ij_ty is "f64" then ir_fn_push(ij_fn, ir_f64_to_text(ij_id)) else ir_fn_push(ij_fn, ir_int_to_text(ij_id))
+                ij_c = ast_cast_to_text(ConvResult{function: ij_fn, scope: ij_scope, id: ij_id}, node)
                 ij_fn = ij_c.function
                 ij_id = ij_c.id
             ij_ids = append(ij_ids, ij_id)
@@ -2189,7 +2201,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_to_float:
         tf_r = ast_expr_to_ir(fn_value, scope, args[0])
         tf_type = get_value_type(tf_r.function, tf_r.id)
-        if tf_type is "f64":
+        if tf_type is "f64" or (has(node, "widen") and not is_whole_ir(tf_type)):
             result = tf_r
         else:
             if tf_type is "text":
@@ -2241,23 +2253,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         pr = ir_fn_push(arg_r.function, ir_print_raw(arg_r.id))
         result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
     if is_to_text:
-        arg0 = args[0]
-        arg_r = ast_expr_to_ir(fn_value, scope, arg0)
-        arg_type = get_value_type(arg_r.function, arg_r.id)
-        if arg_type is "text":
-            result = arg_r
-        else:
-            if arg_type is "f64":
-                pr = ir_fn_push(arg_r.function, ir_f64_to_text(arg_r.id))
-                result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
-            else if arg_type is "truth":
-                # The whole point of the type. `"{3 > 2}"` said `1` before,
-                # which is what the machine holds and not what the program said.
-                pr = ir_fn_push(arg_r.function, ir_truth_text(arg_r.id))
-                result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
-            else:
-                pr = ir_fn_push(arg_r.function, ir_int_to_text(arg_r.id))
-                result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
+        result = ast_cast_to_text(ast_expr_to_ir(fn_value, scope, args[0]), node)
     is_at = callee is "at"
     is_len = callee is "length"
     is_get = callee is "get"
@@ -2436,11 +2432,18 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 sc_is_map = sc_key_type is "text"
                 sc_is_list = not sc_is_map
         if sc_is_map:
-            pr_ms = ir_fn_push(sc_val.function, ir_map_set_val(sc_tgt.id, sc_key.id, sc_val.id, sc_tgt_type))
-            result = ConvResult{function: pr_ms.function, scope: sc_val.scope, id: pr_ms.id}
+            # A table literal's own type is a guess from its first values, and
+            # the compiler's tables are mixed: only a number is fitted here.
+            edit sc_mv = sc_val
+            if type_kind(sc_tgt_type) is "table":
+                sc_held = extract_map_val(sc_tgt_type)
+                sc_mv = if is_guessed_table(sc_val.function, sc_tgt.id) then coerce_to_elem(sc_val, sc_held) else fit_elem(sc_val, sc_tgt.id, sc_held, node)
+            pr_ms = ir_fn_push(sc_mv.function, ir_map_set_val(sc_tgt.id, sc_key.id, sc_mv.id, sc_tgt_type))
+            result = ConvResult{function: pr_ms.function, scope: sc_mv.scope, id: pr_ms.id}
         if sc_is_list:
-            pr_ls = ir_fn_push(sc_val.function, ir_list_set_val(sc_tgt.id, sc_key.id, sc_val.id, sc_tgt_type))
-            result = ConvResult{function: pr_ls.function, scope: sc_val.scope, id: pr_ls.id}
+            sc_lv = if is_list_type(sc_tgt_type) then fit_elem(sc_val, sc_tgt.id, extract_list_elem(sc_tgt_type), node) else sc_val
+            pr_ls = ir_fn_push(sc_lv.function, ir_list_set_val(sc_tgt.id, sc_key.id, sc_lv.id, sc_tgt_type))
+            result = ConvResult{function: pr_ls.function, scope: sc_lv.scope, id: pr_ls.id}
     if is_map_keys:
         mk_r = ast_expr_to_ir(fn_value, scope, args[0])
         pr_mk = ir_fn_push(mk_r.function, ir_map_keys(mk_r.id))
@@ -2463,7 +2466,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         val_pre = ast_expr_to_ir(list_r.function, list_r.scope, val_node)
         # The `number` boundary, element side: coerce a pushed value to
         # the list's known element class, both directions, exactly.
-        val_r = coerce_to_elem(val_pre, extract_list_elem(get_value_type(val_pre.function, list_r.id)))
+        val_r = fit_elem(val_pre, list_r.id, extract_list_elem(get_value_type(val_pre.function, list_r.id)), node)
         # Carry the pushed element's type onto the result ("list:T"), so a
         # `x = append(x, v)` self-rebind can back-patch an empty list's slot.
         push_val_type = get_value_type(val_r.function, val_r.id)
@@ -2479,7 +2482,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         list_node = args[0]
         val_node = args[1]
         list_r = ast_expr_to_ir(fn_value, scope, list_node)
-        val_r = ast_expr_to_ir(list_r.function, list_r.scope, val_node)
+        val_pre = ast_expr_to_ir(list_r.function, list_r.scope, val_node)
+        val_r = fit_elem(val_pre, list_r.id, extract_list_elem(get_value_type(val_pre.function, list_r.id)), node)
         # Carry the element type onto the result, exactly like `push` above.
         # Without this, `edit x = []` (allocated list:i64) stays list:i64 through
         # `x = append(x, textval)`, so a later `x[i]` reads i64 and the
@@ -2839,12 +2843,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                         de_ca = ir_fn_push(current_fn, ir_fptosi(arg_r.id))
                         current_fn = de_ca.function
                         arg_id_final = de_ca.id
-                    decl_ck_ca = concrete_ptr_kind(decl_pt_ca)
-                    arg_ck_ca = concrete_ptr_kind(arg_ty_ca)
-                    if decl_ck_ca is not "" and arg_ck_ca is not "" and decl_ck_ca is not arg_ck_ca and (not is_unreliable_ptr(current_fn, arg_r.id)):
+                    if value_clashes(current_fn, arg_r.id, decl_pt_ca, param_type_known(callee_g, arg_index)):
                         ca_line = if has(arg_node, "line") then get_int(arg_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
                         ca_col = if has(arg_node, "col") then get_int(arg_node, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(ca_line, ca_col)} - argument {arg_index + 1} to `{callee}` is a `{friendly_type(arg_ty_ca)}` but the parameter is declared `{friendly_type(decl_pt_ca)}` (a {arg_ck_ca} where a {decl_ck_ca} was expected)")
+                        compile_error("orion: ERROR at {otir_where(ca_line, ca_col)} - argument {arg_index + 1} to `{callee}` is a `{friendly_type(arg_ty_ca)}` but the parameter is declared `{friendly_type(decl_pt_ca)}`")
                     # NB an i64-arg -> ptr-param check was TRIED here and REVERTED:
                     # erasure means a real list value can carry the type "i64" (a
                     # list that lost its element type through a dynamic getter or
@@ -2865,6 +2867,18 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             cl_key = "otir:closret:" + current_fn.name + ":" + callee
             if slot_has(cl_key):
                 hoc_ret = slot_get(cl_key)
+                # The same number boundary a direct call has. Parameter 0 is the env.
+                loop cp_i in 0 until length(arg_ids):
+                    cp_key = "otir:paramtype:" + slot_get("otir:closfn:" + current_fn.name + ":" + callee) + ":{cp_i + 1}"
+                    if slot_has(cp_key):
+                        cp_want = slot_get(cp_key)
+                        cp_got = get_value_type(current_fn, arg_ids[cp_i])
+                        if cp_want is "f64" and is_whole_ir(cp_got):
+                            cp_real = ir_fn_push(current_fn, ir_sitofp(arg_ids[cp_i]))
+                            current_fn = cp_real.function
+                            arg_ids = set(arg_ids, cp_i, cp_real.id)
+                        else if (cp_got is "f64" and is_whole_ir(cp_want)) or value_clashes(current_fn, arg_ids[cp_i], cp_want, true):
+                            compile_error("orion: ERROR at {otir_where(get_int(node, "line"), get_int(node, "col"))} - argument {cp_i + 1} to `{callee}` is a `{friendly_type(cp_got)}` and the parameter does not say it takes one; write its type, `(name: {friendly_type(cp_got)})`")
             if slot_has(fnp_gen_key) and slot_get_number(fnp_gen_key) is slot_int_or_zero("otir:tvgen"):
                 want_arity = slot_get_number("otir:fnparam_arity:" + callee)
                 hoc_line = if has(node, "line") then get_int(node, "line") else 0
@@ -2960,6 +2974,12 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     op = get(node, "op")
     operand_r = ast_expr_to_ir(fn_value, scope, get(node, "operand"))
+    if op is "neg" or op is "bnot":
+        operand_type = get_value_type(operand_r.function, operand_r.id)
+        if is_ptr_ir_type(operand_type):
+            sign = if op is "neg" then "-" else "~"
+            operand = get_map(node, "operand")
+            compile_error("orion: ERROR at {otir_where(dfv_line(operand), dfv_col(operand))} - `{sign}` needs a number, and this is a `{friendly_type(operand_type)}`")
     if op is "not":
         pr = ir_fn_push(operand_r.function, ir_inot(operand_r.id))
         ConvResult{function: pr.function, scope: operand_r.scope, id: pr.id}
@@ -3045,8 +3065,8 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
         ck_id = item_ids[ck_i]
         if not is_unreliable_ptr(current_fn, ck_id):
             ck_ty = get_value_type(current_fn, ck_id)
-            ck_kind = concrete_ptr_kind(ck_ty)
-            if ck_kind is not "":
+            ck_kind = if is_whole_ir(ck_ty) and not is_sure_number(current_fn, ck_id) then "" else type_kind(ck_ty)
+            if ck_kind is not "" and ck_kind is not "table":
                 if anchor_kind is "":
                     anchor_kind = ck_kind
                     anchor_type = ck_ty
@@ -3622,12 +3642,10 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                     de_fp = ir_fn_push(current_fn, ir_fptosi(matched_id))
                     current_fn = de_fp.function
                     matched_id = de_fp.id
-                fld_decl_k = concrete_ptr_kind(decl_field_type)
-                fld_val_k = concrete_ptr_kind(fld_val_ty)
-                if fld_decl_k is not "" and fld_val_k is not "" and fld_decl_k is not fld_val_k and (not is_unreliable_ptr(current_fn, matched_id)):
+                if value_clashes(current_fn, matched_id, decl_field_type, true):
                     fc_line = if has(prov, "line") then get_int(prov, "line") else (if has(node, "line") then get_int(node, "line") else 0)
                     fc_col = if has(prov, "col") then get_int(prov, "col") else 0
-                    compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - field `{decl_name}` of `{struct_name}` is declared `{friendly_type(decl_field_type)}` but got a `{friendly_type(fld_val_ty)}` (a {fld_val_k} where a {fld_decl_k} was expected)")
+                    compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - field `{decl_name}` of `{struct_name}` is declared `{friendly_type(decl_field_type)}` but got a `{friendly_type(fld_val_ty)}`")
         if matched_id is (0 - 1):
             # Field not written explicitly. With `{..source, ...}` read it from
             # the spread source (`source.field`); otherwise default to 0.
@@ -3811,13 +3829,19 @@ define otir_mask_to(fn_in: IRFn, id: number, tname: text) -> PushResult:
 # `x as text` has to CONVERT. It used to fall through to the sized-integer
 # mask below, which left an i64 that merely PRINTED like text: `length(i as
 # text)` was refused as an int, and `3.5 as text` answered "3".
-define ast_cast_to_text(inner: ConvResult) -> ConvResult:
+define ast_cast_to_text(inner: ConvResult, node: table) -> ConvResult:
     src = get_value_type(inner.function, inner.id)
     if src is "text":
         inner
     else:
+        if is_ptr_ir_type(src):
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(src)}` has no text of its own; write out the parts you want")
         if src is "f64":
             pt = ir_fn_push(inner.function, ir_f64_to_text(inner.id))
+            ConvResult{function: pt.function, scope: inner.scope, id: pt.id}
+        else if src is "truth":
+            # `"{3 > 2}"` is `true`: what the program said, not the 1 it is held as.
+            pt = ir_fn_push(inner.function, ir_truth_text(inner.id))
             ConvResult{function: pt.function, scope: inner.scope, id: pt.id}
         else:
             pt = ir_fn_push(inner.function, ir_int_to_text(inner.id))
@@ -3831,7 +3855,7 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     to_float = tname is "f64" or tname is "float" or tname is "f32" or tname is "number"
     src = get_value_type(inner.function, inner.id)
     if tname is "text":
-        ast_cast_to_text(inner)
+        ast_cast_to_text(inner, node)
     else:
         if to_float:
             if src is "f64":
@@ -4433,6 +4457,73 @@ define concrete_ptr_kind(t: text) -> text:
                 is_struct = true
         if is_struct then "struct" else ""
 
+# What the innermost list of a list in list holds.
+define list_leaf(t: text) -> text:
+    if is_list_type(t) then list_leaf(extract_list_elem(t)) else t
+
+# Did the program write this parameter's type? A generic's `i64` may be a type
+# variable, and an untyped parameter promised nothing.
+define param_type_known(fn_name: text, index: number) -> truth:
+    slot_int_or_zero("otir:pknown:" + fn_name + ":{index}") is 1
+
+# Is this value's `i64` (or `list:i64`) a number the program wrote, rather than
+# what an erased slot, a type variable or an empty `[]` is left with?
+define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
+    inst = fn_value.instructions[value_id]
+    op = inst.op
+    if op is "iconst" or op is "iadd" or op is "isub" or op is "imul" or op is "idiv" or op is "imod" or op is "list_len" or op is "text_len":
+        return true
+    if op is "list_lit":
+        return length(inst.args) > 0 and is_sure_number(fn_value, inst.args[0])
+    if op is "list_push" or op is "list_set_val" or op is "map_set_val":
+        return is_sure_number(fn_value, inst.value)
+    if op is "param":
+        return param_type_known(fn_value.name, inst.value)
+    # A binding is as sure as the value it was born with: the store after the alloca.
+    if op is "load" and fn_value.instructions[inst.value].op is "alloca":
+        return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, fn_value.instructions[inst.value + 1].lhs)
+    false
+
+# Does value `value_id` break the promise `want`? Dynamic reads are believed.
+define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: truth) -> truth:
+    if is_unreliable_ptr(fn_value, value_id):
+        return false
+    types_clash(want, want_sure, get_value_type(fn_value, value_id), is_sure_number(fn_value, value_id))
+
+define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
+    if (want is "i64" and not want_sure) or (got is "i64" and not got_sure):
+        return false
+    want_kind = type_kind(want)
+    got_kind = type_kind(got)
+    if want_kind is "" or got_kind is "":
+        return false
+    if want_kind is "list" and got_kind is "list":
+        return elems_clash(extract_list_elem(want), want_sure, extract_list_elem(got), got_sure)
+    if want_kind is "table" and got_kind is "table":
+        return elems_clash(extract_map_val(want), want_sure, extract_map_val(got), got_sure)
+    if want_kind is "struct" and got_kind is "struct":
+        return want is not got
+    want_kind is not got_kind
+
+# Inside a container nothing converts, so whole and real differ there too.
+define elems_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
+    if want is "f64" and is_whole_ir(got):
+        return got is not "i64" or got_sure
+    if got is "f64" and is_whole_ir(want):
+        return want is not "i64" or want_sure
+    types_clash(want, want_sure, got, got_sure)
+
+# `concrete_ptr_kind`, plus the numbers and the tables whose values are known.
+define type_kind(t: text) -> text:
+    if is_whole_ir(t) or t is "f64":
+        return "number"
+    if is_map_type(t) and t is not "map" and t is not "dyn":
+        return "table"
+    # An enum without payloads is its tag number.
+    if slot_int_or_zero("otir:tags:" + t) is 1:
+        return "number"
+    concrete_ptr_kind(t)
+
 # The return type to hand a closure_call so its ABI matches how the value is
 # actually returned, normalized to one of three storage classes. Mirrors the
 # emitter's `llvm_type_of` (which lives in another orb and cannot be called from
@@ -4472,8 +4563,25 @@ define is_unreliable_ptr(fn_value: IRFn, value_id: number) -> truth:
             true
         else if op is "phi":
             (inst.lhs < value_id and is_unreliable_ptr(fn_value, inst.lhs)) or (inst.rhs < value_id and is_unreliable_ptr(fn_value, inst.rhs))
+        # What a binding or a list was given by such a read is no better known.
+        else if op is "load" and fn_value.instructions[inst.value].op is "alloca":
+            fn_value.instructions[inst.value].name is not "declared" and is_unreliable_ptr(fn_value, fn_value.instructions[inst.value + 1].lhs)
+        else if op is "list_lit" and length(inst.args) > 0:
+            is_unreliable_ptr(fn_value, inst.args[0])
+        else if op is "list_push" or op is "list_at" or op is "list_slice":
+            is_unreliable_ptr(fn_value, inst.value)
         else:
             false
+
+# Does this table's value type come from a literal's first values rather than
+# from a declaration?
+define is_guessed_table(fn_value: IRFn, table_id: number) -> truth:
+    inst = fn_value.instructions[table_id]
+    if inst.op is "map_set_val":
+        return is_guessed_table(fn_value, inst.value)
+    if inst.op is "load" and fn_value.instructions[inst.value].op is "alloca":
+        return fn_value.instructions[inst.value].name is not "declared" and is_guessed_table(fn_value, fn_value.instructions[inst.value + 1].lhs)
+    inst.op is "map_lit"
 
 # True for `map` or a value-typed `map:<T>`.
 define is_map_type(type_text: text) -> truth:
@@ -4573,6 +4681,8 @@ define friendly_type(t: text) -> text:
         "nothing"
     else if is_list_type(t):
         "[{friendly_type(extract_list_elem(t))}]"
+    else if type_kind(t) is "table":
+        "table of {friendly_type(extract_map_val(t))}"
     else if is_map_type(t):
         "map"
     else:
@@ -4906,11 +5016,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # `-> [T]: if slot_has(k) then slot_get(k) else []` idiom is never
         # flagged, only a value with a trustworthy static shape. This is the
         # first real pointer-subtype typing, using info the IR already tracks.
-        decl_kind = concrete_ptr_kind(ret_type)
-        body_kind = concrete_ptr_kind(rt_body)
-        body_unreliable = is_unreliable_ptr(body_result.function, body_result.id)
-        if (not rt_exempt) and (not body_unreliable) and decl_kind is not "" and body_kind is not "" and decl_kind is not body_kind:
-            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_type(ret_type)}` but its body returns `{friendly_type(rt_body)}` (a {body_kind} where a {decl_kind} was declared)")
+        if (not rt_exempt) and rt_decl_ll is rt_body_ll and value_clashes(body_result.function, body_result.id, ret_type, not slot_has("otir:gen:" + name)):
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_type(ret_type)}` but its body returns `{friendly_type(rt_body)}`")
         # The `number` boundary, return side: a whole-number tail in a
         # function declared f64 is promoted, mirroring the argument rule.
         edit tail_id = body_result.id
@@ -5628,6 +5735,12 @@ define num_lambda_ret(lam: table) -> table:
         # A non-Named answer (`-> [text]`) has no "name" to be empty.
         if get(declared, "kind") is not "Named" or get(declared, "name") is not "":
             return declared
+    # A parameter declared `number` is a real one: nothing settles a lambda's.
+    if has(lam, "param_types"):
+        types = get_list(lam, "param_types")
+        loop i in 0 until length(types):
+            if num_is_number(types[i]) or num_is_declared_real(get(types[i], "name")):
+                slot_set(num_k_var(slot_get("otir:lamfn"), get_list(lam, "params")[i]), 1)
     if num_expr_real(get_map(lam, "body"), slot_get("otir:lamfn")):
         return {"kind": "Named", "name": "float"}
     {"kind": "Named", "name": "int"}
@@ -6462,6 +6575,10 @@ define num_k_lpnum(fn_name: text, i: number) -> text:
 define num_k_eret(fn_name: text) -> text:
     "num:{slot_int_or_zero(\"otir:ep\")}:er:{fn_name}"
 
+# Does `fn_name` declare that it answers `list of number` or `table of number`?
+define num_k_lret(fn_name: text) -> text:
+    "num:{slot_int_or_zero(\"otir:ep\")}:lr:{fn_name}"
+
 # A FUNCTION-TYPED FIELD's parts. Keyed by the field name, like every other
 # field site - a read `d.roll(9)` does not say which type `d` is.
 define num_k_ffret(field: text) -> text:
@@ -6514,39 +6631,116 @@ define num_k_tpnum(fn_name: text, i: number) -> text:
 define num_k_fpnum(fn_name: text, i: number) -> text:
     "num:{slot_int_or_zero(\"otir:ep\")}:fp:{fn_name}:{i}"
 
-# `[number]` / `list of number` - the parser builds one node for both.
-define num_is_number_list(t: table) -> truth:
-    get(t, "kind") is "List" and num_is_number(get(t, "elem"))
+# What a list or a one-argument `table of T` holds, or a node with no kind.
+define num_held_type(t: table) -> table:
+    if get(t, "kind") is "List":
+        return get_map(t, "elem")
+    if get(t, "kind") is "Named" and (get(t, "name") is "table" or get(t, "name") is "map") and has(t, "args") and length(get_list(t, "args")) is 1:
+        return get_list(t, "args")[0]
+    {"kind": ""}
 
-# `table of number`. A table's VALUES are the same question a list's elements
-# are - what does this thing hold - so they share the site, and `set(m, k, v)`
-# was already marking it.
-define num_is_number_table(t: table) -> truth:
-    if get(t, "kind") is not "Named":
-        return false
-    if get(t, "name") is not "table" and get(t, "name") is not "map":
-        return false
-    ta = if has(t, "args") then get_list(t, "args") else []
-    length(ta) is 1 and num_is_number(ta[0])
+# `list of number`, `table of number`, and those nested in each other.
+define num_holds_number(t: table) -> truth:
+    held = num_held_type(t)
+    get(held, "kind") is not "" and (num_is_number(held) or num_holds_number(held))
 
-# Does this expression denote a list whose elements are real? A literal says
-# so outright, a name and a call carry the answer their site got.
-define num_elem_real(node: table, fn_name: text) -> truth:
+# What a value holds is its own site one level in, so `g[0]` and `g[0][0]`
+# never share an answer.
+define num_k_in(site: text, depth: number) -> text:
+    edit out = site
+    loop _level in 0 until depth:
+        out = out + ":in"
+    out
+
+# How many levels of list in list the pass follows.
+define num_levels() -> number:
+    4
+
+define num_is_store(callee: text) -> truth:
+    callee is "append" or callee is "push" or callee is "set" or callee is "__push_inplace"
+
+# The site that says what this list or table holds, or "" when it has none.
+define num_elem_site(node: table, fn_name: text) -> text:
     kind = get(node, "kind")
-    edit real = false
-    if kind is "ListLit":
-        loop it in get_list(node, "items"):
-            if num_expr_real(it, fn_name):
-                real = true
-    if kind is "MapLit":
-        loop pr in get_list(node, "pairs"):
-            if num_expr_real(get(pr, "value"), fn_name):
-                real = true
     if kind is "Ident":
-        real = slot_has(num_k_elem(fn_name, get(node, "name")))
+        return num_k_elem(fn_name, get(node, "name"))
+    if kind is "Field":
+        return num_k_in(num_k_field(get(node, "field")), 1)
+    if kind is "Index":
+        outer = num_elem_site(get(node, "object"), fn_name)
+        return if outer is "" then "" else num_k_in(outer, 1)
     if kind is "Call":
-        real = slot_has(num_k_eret(get(node, "callee")))
+        callee = get(node, "callee")
+        if num_is_store(callee) and length(get_list(node, "args")) > 1:
+            return num_elem_site(get_list(node, "args")[0], fn_name)
+        if slot_has(num_k_lret(callee)):
+            return num_k_eret(callee)
+    ""
+
+# The expressions this one can answer with: itself, or its branches.
+define num_answers(node: table) -> [table]:
+    kind = get(node, "kind")
+    if kind is "ExprStmt":
+        return num_answers(get_map(node, "expr"))
+    if kind is "If" or kind is "IfBlock":
+        return defer_concat(num_answers(get_map(node, "then")), num_answers(get_map(node, "else")))
+    if kind is "Block":
+        stmts: [table] = get_list(node, "stmts")
+        if length(stmts) > 0:
+            return num_answers(stmts[length(stmts) - 1])
+    if kind is "Match":
+        edit all: [table] = []
+        loop arm in get_list(node, "arms"):
+            all = defer_concat(all, num_answers(get_map(arm, "body")))
+        return all
+    edit only: [table] = []
+    append(only, node)
+
+# Are the values `depth` levels inside this list or table real?
+define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
+    edit real = false
+    loop one in num_answers(node):
+        kind = get(one, "kind")
+        edit held: [table] = []
+        if kind is "ListLit":
+            held = get_list(one, "items")
+        if kind is "MapLit":
+            loop pr in get_list(one, "pairs"):
+                held = append(held, get_map(pr, "value"))
+        if kind is "Call":
+            args: [table] = get_list(one, "args")
+            if slot_has(num_k_in(num_k_eret(get(one, "callee")), depth)):
+                real = true
+            if num_is_store(get(one, "callee")) and length(args) > 1:
+                held = append(held, args[length(args) - 1])
+        loop it in held:
+            it_real = if depth is 0 then num_expr_real(it, fn_name) else num_elem_real(it, fn_name, depth - 1)
+            if it_real:
+                real = true
+        site = num_elem_site(one, fn_name)
+        if site is not "" and slot_has(num_k_in(site, depth)):
+            real = true
     real
+
+# The way back: whoever reads this list reads reals, so its site is real too.
+define num_mark_elems(node: table, fn_name: text, depth: number):
+    loop one in num_answers(node):
+        site = num_elem_site(one, fn_name)
+        if site is not "":
+            num_mark(num_k_in(site, depth))
+        if depth > 0 and get(one, "kind") is "ListLit":
+            loop it in get_list(one, "items"):
+                num_mark_elems(it, fn_name, depth - 1)
+
+# Nothing converts a list, so a list and the site it lands in are one answer:
+# real on either side is real on both. `from` says how far inside `node` the
+# site's own elements sit.
+define num_agree(node: table, fn_name: text, site: text, from: number):
+    loop d in 0 until num_levels():
+        if num_elem_real(node, fn_name, d + from):
+            num_mark(num_k_in(site, d))
+        if slot_has(num_k_in(site, d)):
+            num_mark_elems(node, fn_name, d + from)
 
 define num_k_pname(fn_name: text, i: number) -> text:
     "num:{slot_int_or_zero(\"otir:ep\")}:pnm:{fn_name}:{i}"
@@ -6600,7 +6794,7 @@ define num_expr_real(node: table, fn_name: text) -> truth:
     if kind is "Field":
         real = slot_has(num_k_field(get(node, "field")))
     if kind is "Index":
-        real = num_elem_real(get(node, "object"), fn_name)
+        real = num_elem_real(get(node, "object"), fn_name, 0)
         # A TUPLE read is per POSITION: destructuring lowers to `temp[i]` with
         # a literal i, so the position is known and each one keeps its own
         # answer. A list shares one answer across all its elements; a tuple
@@ -6665,8 +6859,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         # A binding that holds a LIST carries its ELEMENTS too. An alias
         # (`ys = xs`) shares the site, which is what makes a later
         # `append(ys, 1.5)` reach the list `xs` also names.
-        if num_elem_real(val, fn_name):
-            num_mark(num_k_elem(fn_name, get(stmt, "name")))
+        num_agree(val, fn_name, num_k_elem(fn_name, get(stmt, "name")), 0)
         # A binding that holds a TUPLE keeps one answer per position.
         num_bind_tuple(val, fn_name, get(stmt, "name"))
     if kind is "Return":
@@ -6674,6 +6867,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_scan_expr(rex, fn_name)
         if num_expr_real(rex, fn_name):
             num_mark(num_k_ret(fn_name))
+        num_agree(rex, fn_name, num_k_eret(fn_name), 0)
     if kind is "IfBlock":
         num_scan_expr(get(stmt, "cond"), fn_name)
         num_scan_block(get(stmt, "then"), fn_name)
@@ -6685,8 +6879,9 @@ define num_scan_stmt(stmt: table, fn_name: text):
         # The loop variable IS an element. Without this a body summing a real
         # list saw its own loop name as whole, and the sum refused to hold
         # what it had just been handed.
-        if num_elem_real(get(stmt, "iter"), fn_name):
+        if num_elem_real(get(stmt, "iter"), fn_name, 0):
             num_mark(num_k_var(fn_name, get(stmt, "var")))
+        num_agree(get(stmt, "iter"), fn_name, num_k_elem(fn_name, get(stmt, "var")), 1)
         num_scan_block(get(stmt, "body"), fn_name)
     if kind is "ForRange":
         num_scan_expr(get(stmt, "low"), fn_name)
@@ -6702,6 +6897,21 @@ define num_scan_stmt(stmt: table, fn_name: text):
 define num_scan_block(block: table, fn_name: text):
     loop s in get_list(block, "stmts"):
         num_scan_stmt(s, fn_name)
+
+# Which parameter argument `at` lands on: `f(y: 3)` says so by name.
+define num_arg_slot(callee: text, arg: table, at: number) -> number:
+    if get(arg, "kind") is "NamedArg":
+        edit slot = 0
+        loop:
+            if not slot_has(num_k_pname(callee, slot)):
+                break
+            if slot_get(num_k_pname(callee, slot)) is get(arg, "name"):
+                return slot
+            slot = slot + 1
+    at
+
+define num_arg_value(arg: table) -> table:
+    if get(arg, "kind") is "NamedArg" then get_map(arg, "value") else arg
 
 # Walk into an expression looking for calls. An argument that is real makes
 # the parameter it lands on real, everywhere in the program.
@@ -6728,9 +6938,11 @@ define num_scan_expr(node: table, fn_name: text):
     if kind is "Call":
         callee = get(node, "callee")
         args = get_list(node, "args")
-        loop ai in 0 until length(args):
-            num_scan_expr(args[ai], fn_name)
-            if slot_has(num_k_pnum(callee, ai)) and num_expr_real(args[ai], fn_name):
+        loop arg_index in 0 until length(args):
+            arg = num_arg_value(args[arg_index])
+            ai = num_arg_slot(callee, args[arg_index], arg_index)
+            num_scan_expr(arg, fn_name)
+            if slot_has(num_k_pnum(callee, ai)) and num_expr_real(arg, fn_name):
                 num_mark(num_k_var(callee, slot_get(num_k_pname(callee, ai))))
             # A LIST argument and its parameter must AGREE, not merely taint
             # one way. A scalar can be promoted where it is passed - the
@@ -6741,18 +6953,14 @@ define num_scan_expr(node: table, fn_name: text):
             # A TUPLE argument: each field is its own site. Without this the
             # parameter's number fields never heard that a real was handed in,
             # settled whole, and read the double's bits back as an integer.
-            if slot_has(num_k_tpnum(callee, ai)) and get(args[ai], "kind") is "Tuple":
+            if slot_has(num_k_tpnum(callee, ai)) and get(arg, "kind") is "Tuple":
                 t_pname = slot_get(num_k_pname(callee, ai))
-                t_items = get_list(args[ai], "items")
+                t_items = get_list(arg, "items")
                 loop tii in 0 until length(t_items):
                     if num_expr_real(t_items[tii], fn_name):
                         num_mark(num_k_tvar(callee, t_pname, tii))
             if slot_has(num_k_lpnum(callee, ai)):
-                p_elem = num_k_elem(callee, slot_get(num_k_pname(callee, ai)))
-                if num_elem_real(args[ai], fn_name):
-                    num_mark(p_elem)
-                if slot_has(p_elem) and get(args[ai], "kind") is "Ident":
-                    num_mark(num_k_elem(fn_name, get(args[ai], "name")))
+                num_agree(arg, fn_name, num_k_elem(callee, slot_get(num_k_pname(callee, ai))), 0)
         # A FUNCTION handed to a function-typed parameter: unify the two.
         # Real on either side is real on both, because `f(x)` inside the
         # callee reads its type off the annotation while the function itself
@@ -6795,18 +7003,21 @@ define num_scan_expr(node: table, fn_name: text):
             sk = num_slot_key(args[0])
             if sk is not "" and num_expr_real(args[1], fn_name):
                 num_mark(num_k_slot(fn_name, sk))
-        stores_at_2 = callee is "append" or callee is "push"
-        if stores_at_2 and length(args) >= 2:
-            if num_expr_real(args[1], fn_name) and get(args[0], "kind") is "Ident":
-                num_mark(num_k_elem(fn_name, get(args[0], "name")))
-        if callee is "set" and length(args) >= 3:
-            if num_expr_real(args[2], fn_name) and get(args[0], "kind") is "Ident":
-                num_mark(num_k_elem(fn_name, get(args[0], "name")))
+        if num_is_store(callee) and length(args) > 1:
+            stored = args[length(args) - 1]
+            if num_expr_real(stored, fn_name):
+                num_mark_elems(args[0], fn_name, 0)
+            loop d in 1 until num_levels():
+                if num_elem_real(stored, fn_name, d - 1):
+                    num_mark_elems(args[0], fn_name, d)
+                if num_elem_real(args[0], fn_name, d):
+                    num_mark_elems(stored, fn_name, d - 1)
     if kind is "StructCons":
         loop fd in get_list(node, "fields"):
             num_scan_expr(get(fd, "value"), fn_name)
             if num_expr_real(get(fd, "value"), fn_name):
                 num_mark(num_k_field(get(fd, "name")))
+            num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(get(fd, "name")), 1), 0)
             # A FUNCTION stored in a field carries ITS answer to the field.
             fv = get(fd, "value")
             if get(fv, "kind") is "Lambda" and num_expr_real(get(fv, "body"), fn_name):
@@ -6846,8 +7057,13 @@ define num_scan_expr(node: table, fn_name: text):
     if kind is "ListLit" or kind is "Tuple":
         loop it in get_list(node, "items"):
             num_scan_expr(it, fn_name)
+    if kind is "MapLit":
+        loop pr in get_list(node, "pairs"):
+            num_scan_expr(get(pr, "value"), fn_name)
     if kind is "NamedArg":
         num_scan_expr(get(node, "value"), fn_name)
+    if kind is "Lambda":
+        num_scan_expr(get(node, "body"), fn_name)
     if kind is "Block":
         num_scan_block(node, fn_name)
     if kind is "Match":
@@ -6877,7 +7093,7 @@ define num_register(decls: [table]):
                 # "the site holds numbers", both have to AGREE with the
                 # argument rather than promote it, and both build a literal
                 # written at the call real.
-                if has(p, "type") and (num_is_number_list(get(p, "type")) or num_is_number_table(get(p, "type"))):
+                if has(p, "type") and num_holds_number(get(p, "type")):
                     slot_set(num_k_lpnum(fname, pi), 1)
                     slot_set(num_k_pname(fname, pi), get(p, "name"))
                 # A TUPLE parameter is one site per field, the same way a
@@ -6911,6 +7127,8 @@ define num_register(decls: [table]):
             # Same for a declared real ANSWER: calling it yields a real.
             if has(d, "ret") and num_is_declared_real(get(get(d, "ret"), "name")):
                 slot_set(num_k_ret(fname), 1)
+            if has(d, "ret") and num_holds_number(get(d, "ret")):
+                slot_set(num_k_lret(fname), 1)
             # A TUPLE answer: note it, and seed any position declared real.
             if has(d, "ret") and get(get(d, "ret"), "kind") is "TupleType":
                 slot_set(num_k_tnum(fname), 1)
@@ -6954,8 +7172,7 @@ define num_scan_fn(d: table):
     if n > 0:
         if num_expr_real(stmts[n - 1], fname):
             num_mark(num_k_ret(fname))
-        if num_elem_real(num_tail_expr(stmts[n - 1]), fname):
-            num_mark(num_k_eret(fname))
+        num_agree(stmts[n - 1], fname, num_k_eret(fname), 0)
         num_tuple_answer(num_tail_expr(stmts[n - 1]), fname)
 
 # `name = (a, b)` or `name = f()` where f answers with a tuple: carry each
@@ -7001,10 +7218,11 @@ define num_resolve_type(t: table, key: text) -> table:
 # A site is two questions when it holds a list: what the binding is, and what
 # it holds. `elem_key` answers the second.
 define num_resolve_site(t: table, key: text, elem_key: text) -> table:
-    if num_is_number_list(t):
-        return set(t, "elem", num_resolve_type(get(t, "elem"), elem_key))
-    if num_is_number_table(t):
-        return set(t, "args", append([], num_resolve_type(get_list(t, "args")[0], elem_key)))
+    if num_holds_number(t):
+        held = num_resolve_site(num_held_type(t), elem_key, num_k_in(elem_key, 1))
+        if get(t, "kind") is "List":
+            return set(t, "elem", held)
+        return set(t, "args", append([], held))
     num_resolve_type(t, key)
 
 # A function-typed parameter: each part takes the answer its own site got.
@@ -7026,8 +7244,7 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
         # is that the binding does NOT know yet. The slot's WRITE is what says
         # so, and the read has to be turned before anyone asks its type.
         out = set(out, "value", num_real_slotread(get(out, "value"), fn_name))
-        if slot_has(num_k_elem(fn_name, get(stmt, "name"))):
-            out = set(out, "value", num_real_maplit(num_real_listlit(get(out, "value"))))
+        out = set(out, "value", num_real_elems(get(out, "value"), fn_name, num_k_elem(fn_name, get(stmt, "name"))))
         # A binding whose site came out REAL, started from a whole literal:
         # `edit line_w = 0` followed by a real somewhere later. The slot was
         # made whole and the later assignment could not fit in it. The literal
@@ -7058,37 +7275,71 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
         if has(stmt, "decl_type"):
             out = set(out, "decl_type", num_resolve_site(get(stmt, "decl_type"), num_k_var(fn_name, get(stmt, "name")), num_k_elem(fn_name, get(stmt, "name"))))
     if kind is "IfBlock":
+        out = num_rewrite_held(stmt, fn_name, ["cond"])
         out = set(out, "then", num_rewrite_block(get(stmt, "then"), fn_name))
         out = set(out, "else", num_rewrite_block(get(stmt, "else"), fn_name))
     if kind is "Loop":
         out = set(out, "body", num_rewrite_block(get(stmt, "body"), fn_name))
-    if kind is "ForIn" or kind is "ForRange":
+    if kind is "ForIn":
+        out = num_rewrite_held(stmt, fn_name, ["iter"])
         out = set(out, "body", num_rewrite_block(get(stmt, "body"), fn_name))
-    if kind is "Block":
-        out = num_rewrite_block(stmt, fn_name)
+    if kind is "ForRange":
+        out = num_rewrite_held(stmt, fn_name, ["low", "high"])
+        out = set(out, "body", num_rewrite_block(get(stmt, "body"), fn_name))
     if kind is "ExprStmt":
-        out = set(out, "expr", num_rewrite_call(get(stmt, "expr"), fn_name))
-    if kind is "Call":
-        out = num_rewrite_call(stmt, fn_name)
-    out
+        out = num_rewrite_held(stmt, fn_name, ["expr"])
+    if kind is "Return":
+        out = set(out, "expr", num_real_elems(num_rewrite_call(get(stmt, "expr"), fn_name), fn_name, num_k_eret(fn_name)))
+    # A statement that is an expression itself.
+    num_rewrite_call(out, fn_name)
 
-# `[1, 2, 3]` in a slot the analysis called real has to be BUILT real - the
-# elements are read as doubles, and an i64 bit pattern read that way is not a
-# small number, it is nonsense (2.96e-323, measured). Int items become Float.
-define num_real_listlit(node: table) -> table:
-    if get(node, "kind") is not "ListLit":
+# A number at a site the analysis called real has to be BUILT real: an i64 bit
+# pattern read as a double is not a small number, it is nonsense (2.96e-323,
+# measured). A truth is an Int node with a marker, and stays what it is.
+define num_real_value(node: table, fn_name: text) -> table:
+    if has(node, "truth") or num_expr_real(node, fn_name):
         return node
-    edit items = []
-    loop it in get_list(node, "items"):
-        edit it2 = it
-        if get(it, "kind") is "Int":
-            it2 = {"kind": "Float", "value": "{get(it, \"value\")}.0"}
-        items = append(items, it2)
-    set(node, "items", items)
+    if get(node, "kind") is "Int":
+        return {"kind": "Float", "value": "{get(node, \"value\")}.0"}
+    # Two bindings of one name share a site, so this may be no number at all:
+    # `widen` converts a whole number and leaves the rest alone.
+    {"kind": "Call", "callee": "to_real", "args": [node], "widen": 1}
 
-# The same for a table literal: `{"a": 1}` handed to a `table of number` whose
-# site came out real stores an i64 bit pattern in a slot that is read as a
-# double, and the answer is 9.2e18 rather than one.
+define num_real_item(item: table, fn_name: text, site: text) -> table:
+    if slot_has(site):
+        return num_real_value(item, fn_name)
+    num_real_elems(item, fn_name, num_k_in(site, 1))
+
+# The same for everything a list or table literal holds, in every branch that
+# can answer with one. `site` is where its elements land.
+define num_real_elems(node: table, fn_name: text, site: text) -> table:
+    kind = get(node, "kind")
+    if kind is "ListLit":
+        edit items: [table] = []
+        loop it in get_list(node, "items"):
+            items = append(items, num_real_item(it, fn_name, site))
+        return set(node, "items", items)
+    if kind is "MapLit":
+        edit pairs: [table] = []
+        loop pr in get_list(node, "pairs"):
+            pairs = append(pairs, set(pr, "value", num_real_item(get_map(pr, "value"), fn_name, site)))
+        return set(node, "pairs", pairs)
+    if kind is "If" or kind is "IfBlock":
+        then_real = num_real_elems(get_map(node, "then"), fn_name, site)
+        return set(set(node, "then", then_real), "else", num_real_elems(get_map(node, "else"), fn_name, site))
+    if kind is "ExprStmt":
+        return set(node, "expr", num_real_elems(get_map(node, "expr"), fn_name, site))
+    if kind is "Block":
+        stmts: [table] = get_list(node, "stmts")
+        if length(stmts) > 0:
+            return set(node, "stmts", num_replace_last(stmts, num_real_elems(stmts[length(stmts) - 1], fn_name, site)))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(node, "arms"):
+            arms = append(arms, set(arm, "body", num_real_elems(get_map(arm, "body"), fn_name, site)))
+        return set(node, "arms", arms)
+    node
+
 # `slot_get_number(k)` becomes the REAL read when that key was written with a
 # real. One name is written; which read it becomes is the same question
 # `number` answers everywhere else.
@@ -7104,17 +7355,6 @@ define num_real_slotread(node: table, fn_name: text) -> table:
     if sk is not "" and slot_has(num_k_slot(fn_name, sk)):
         return set(node, "callee", "slot_get_real")
     node
-
-define num_real_maplit(node: table) -> table:
-    if get(node, "kind") is not "MapLit":
-        return node
-    edit pairs = []
-    loop pr in get_list(node, "pairs"):
-        edit pr2 = pr
-        if get(get(pr, "value"), "kind") is "Int":
-            pr2 = set(pr, "value", {"kind": "Float", "value": "{get(get(pr, \"value\"), \"value\")}.0"})
-        pairs = append(pairs, pr2)
-    set(node, "pairs", pairs)
 
 # Every call in an expression: a list literal handed to a real-element
 # parameter is built real.
@@ -7133,23 +7373,21 @@ define num_real_tuple(node: table, fn_name: text, key_fn: text) -> table:
         items = append(items, it2)
     set(node, "items", items)
 
-# A condition needs ONE thing from the rewriter: a `perform` whose handler
-# takes a real must get its whole literals built real. Running the full
-# rewriter over a condition also reached the lambdas inside `each` / `keep`,
-# and a lambda that goes through the fn-typed-parameter path stops being the
-# node the lifting pass recorded - the lowering then met a raw `Lambda` with
-# no case for it. So: performs, and nothing else.
-define num_rewrite_perform(node: table, fn_name: text) -> table:
-    kind = get(node, "kind")
-    if kind is "Perform":
-        return num_rewrite_call(node, fn_name)
+# The expressions a node holds under `keys`, rewritten.
+define num_rewrite_held(node: table, fn_name: text, keys: [text]) -> table:
     edit out = node
-    if kind is "Binary":
-        out = set(set(out, "left", num_rewrite_perform(get(node, "left"), fn_name)), "right", num_rewrite_perform(get(node, "right"), fn_name))
-    if kind is "Unary":
-        out = set(out, "operand", num_rewrite_perform(get(node, "operand"), fn_name))
+    loop key in keys:
+        out = set(out, key, num_rewrite_call(get_map(node, key), fn_name))
     out
 
+define num_rewrite_all(nodes: [table], fn_name: text) -> [table]:
+    edit out: [table] = []
+    loop one in nodes:
+        out = append(out, num_rewrite_call(one, fn_name))
+    out
+
+# Walks everything `num_scan_expr` walks: a place only the scan reaches marks a
+# list real and never builds it so.
 define num_rewrite_call(node: table, fn_name: text) -> table:
     kind = get(node, "kind")
     edit out = node
@@ -7157,6 +7395,7 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         edit fs2 = []
         loop fd in get_list(node, "fields"):
             edit v2 = num_rewrite_call(get(fd, "value"), fn_name)
+            v2 = num_real_elems(v2, fn_name, num_k_in(num_k_field(get(fd, "name")), 1))
             # A lambda written into a fn-typed FIELD takes that field's
             # declared parameter types.
             v2 = num_typed_lambda(v2, "num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(fd, \"name\")}")
@@ -7182,22 +7421,55 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         edit as2 = []
         loop ai in 0 until length(args):
             edit a2 = num_rewrite_call(args[ai], fn_name)
-            if slot_has(num_k_lpnum(callee, ai)):
-                if slot_has(num_k_elem(callee, slot_get(num_k_pname(callee, ai)))):
-                    a2 = num_real_maplit(num_real_listlit(a2))
+            at = num_arg_slot(callee, a2, ai)
+            if slot_has(num_k_lpnum(callee, at)):
+                site = num_k_elem(callee, slot_get(num_k_pname(callee, at)))
+                a2 = if get(a2, "kind") is "NamedArg" then set(a2, "value", num_real_elems(get_map(a2, "value"), fn_name, site)) else num_real_elems(a2, fn_name, site)
             # And one handed to a fn-typed PARAMETER takes that one's.
             if slot_has(num_k_fpnum(callee, ai)):
                 a2 = num_typed_lambda(a2, "num:ftpn:{slot_int_or_zero(\"otir:ep\")}:{callee}:{slot_get(num_k_pname(callee, ai))}")
+            if num_is_store(callee) and ai > 0 and ai is length(args) - 1:
+                holder_site = num_elem_site(args[0], fn_name)
+                if num_elem_real(args[0], fn_name, 0):
+                    a2 = num_real_value(a2, fn_name)
+                else if holder_site is not "":
+                    a2 = num_real_elems(a2, fn_name, num_k_in(holder_site, 1))
             as2 = append(as2, a2)
         out = set(out, "args", as2)
     if kind is "Binary":
-        out = set(set(out, "left", num_rewrite_call(get(node, "left"), fn_name)), "right", num_rewrite_call(get(node, "right"), fn_name))
+        out = num_rewrite_held(node, fn_name, ["left", "right"])
+    if kind is "Unary":
+        out = num_rewrite_held(node, fn_name, ["operand"])
+    if kind is "Cast":
+        out = num_rewrite_held(node, fn_name, ["expr"])
+    if kind is "Index":
+        out = num_rewrite_held(node, fn_name, ["object", "index"])
+    if kind is "Field":
+        out = num_rewrite_held(node, fn_name, ["object"])
+    if kind is "Question":
+        out = num_rewrite_held(node, fn_name, ["inner"])
+    if kind is "NamedArg":
+        out = num_rewrite_held(node, fn_name, ["value"])
+    if kind is "Lambda":
+        out = num_rewrite_held(node, fn_name, ["body"])
+    if kind is "ListLit" or kind is "Tuple":
+        out = set(node, "items", num_rewrite_all(get_list(node, "items"), fn_name))
+    if kind is "MethodCall":
+        out = set(num_rewrite_held(node, fn_name, ["receiver"]), "args", num_rewrite_all(get_list(node, "args"), fn_name))
+    if kind is "MapLit":
+        edit pairs: [table] = []
+        loop pr in get_list(node, "pairs"):
+            pairs = append(pairs, num_rewrite_held(pr, fn_name, ["value"]))
+        out = set(node, "pairs", pairs)
+    if kind is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(node, "arms"):
+            arms = append(arms, num_rewrite_held(arm, fn_name, ["body"]))
+        out = set(num_rewrite_held(node, fn_name, ["scrutinee"]), "arms", arms)
+    if kind is "Block":
+        out = num_rewrite_block(node, fn_name)
     if kind is "If":
-        # The CONDITION too. It was skipped, so a literal written at a real
-        # site inside `if f(2) is 5.0 then ...` was never rebuilt - and the
-        # branches, which were rewritten, made it look like the rule worked.
-        out = set(out, "cond", num_rewrite_perform(get(node, "cond"), fn_name))
-        out = set(set(out, "then", num_rewrite_call(get(node, "then"), fn_name)), "else", num_rewrite_call(get(node, "else"), fn_name))
+        out = num_rewrite_held(node, fn_name, ["cond", "then", "else"])
         # One branch real and the other whole: widen the whole one HERE, in the
         # pass, before anything is emitted.
         #
@@ -7256,7 +7528,7 @@ define num_rewrite_fn(d: table) -> table:
             out = set(out, "ret", set(get(d, "ret"), "elems", tel))
         else:
             out = set(out, "ret", num_resolve_site(get(d, "ret"), num_k_ret(fname), num_k_eret(fname)))
-    edit body2 = num_rewrite_block(get(d, "body"), fname)
+    edit body2 = num_real_elems(num_rewrite_block(get(d, "body"), fname), fname, num_k_eret(fname))
     tstmts = get_list(body2, "stmts")
     tn = length(tstmts)
     if tn > 0 and slot_has(num_k_tnum(fname)):
@@ -7279,8 +7551,8 @@ define num_rewrite_data(d: table) -> table:
             loop fwj in 0 until length(fwsrc):
                 fwps = append(fwps, num_resolve_type(fwsrc[fwj], num_k_ffpar(get(fd, "name"), fwj)))
             f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_type(get(fwt, "ret"), num_k_ffret(get(fd, "name")))))
-        if num_is_number(get(fd, "type")) or num_is_number_list(get(fd, "type")):
-            f2 = set(fd, "type", num_resolve_site(get(fd, "type"), num_k_field(get(fd, "name")), num_k_field(get(fd, "name"))))
+        if num_is_number(get(fd, "type")) or num_holds_number(get(fd, "type")):
+            f2 = set(fd, "type", num_resolve_site(get(fd, "type"), num_k_field(get(fd, "name")), num_k_in(num_k_field(get(fd, "name")), 1)))
         fs = append(fs, f2)
     set(d, "fields", fs)
 
@@ -7526,7 +7798,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
         cnd = cn_src[cni]
         if get(cnd, "kind") is "Const":
             const_name_list = append(const_name_list, get(cnd, "name"))
-            const_expr_list = append(const_expr_list, get(cnd, "value"))
+            const_expr_list = append(const_expr_list, get_map(cnd, "value"))
     edit program_const = program
     if length(const_name_list) > 0:
         edit cn_out = part(cn_src, 0, 0)
@@ -7926,6 +8198,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # p0..pN (ptr payloads live in i64 slots via ptrtoint; match
             # bindings retype per the variant's payload spec). Minimum 2
             # slots so the `?`-operator's index-1 access always exists.
+            slot_set("otir:tags:struct:" + enum_name, if max_payloads is 0 then 1 else 0)
             if max_payloads < 2:
                 max_payloads = 2
             edit union_spec = "tag:number"
@@ -7999,6 +8272,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # Parameter-position registry: `otir:param:<fn>:<name>` -> index,
             # so a named argument `f(x = 5)` can be reordered to its slot.
             fn_params_list = get_list(decl, "params")
+            gen_csv = if has(decl, "generics_csv") then get(decl, "generics_csv") else ""
             loop fp_i in 0 until length(fn_params_list):
                 fp = fn_params_list[fp_i]
                 slot_set("otir:param:" + fn_name + ":" + get(fp, "name"), fp_i)
@@ -8018,6 +8292,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 # so it cannot say WHICH type var a parameter carries.
                 if has(fp, "type"):
                     slot_set("otir:psrc:" + fn_name + ":{fp_i}", type_src_text(get(fp, "type")))
+                fp_known = has(fp, "type") and get(get(fp, "type"), "kind") is not "Unknown" and gen_csv is ""
+                slot_set("otir:pknown:" + fn_name + ":{fp_i}", if fp_known then 1 else 0)
             # Generic fns record their type-var names + the source form of the
             # return type. A call site binds the vars from its actual argument
             # types and re-types the result (otir_call_ret_generic).
@@ -8025,7 +8301,6 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # psr_parse_fn): reading them out of the `generics` LIST here would
             # take the element type from a map value, which is typed
             # list-of-map whatever it holds.
-            gen_csv = if has(decl, "generics_csv") then get(decl, "generics_csv") else ""
             if gen_csv is not "":
                 slot_set("otir:gen:" + fn_name, gen_csv)
                 if has(decl, "ret"):

@@ -13,10 +13,8 @@ something nobody had checked.
 
 ## Watch out for
 
-`number` is resolved here, and it is resolved ONCE for the whole program. That
-is the root of ISSUES.md F12: a function declared `-> list of number` is
-compiled once, so a single call with a float locks it to f64 everywhere, and
-every integer call then reads bits that are integers as if they were floats.
-Nothing converts, because to this stage it is one type.
-
-That is the largest open bug in the language, and this is the file it lives in.
+`number` is settled here (`num_pass`), as whole or real, once per binding for
+the whole program. A function is compiled once, so one call with a real makes
+its parameter real and every whole list handed to it is built as reals. The scan
+and the rewrite must therefore reach the same places: one that only the scan
+reaches is read as reals and never built so.

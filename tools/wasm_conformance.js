@@ -89,7 +89,7 @@ if (cats.UNSUPPORTED.length && filter) {
 // in the number is not a baseline, it is a place for a regression to hide.
 // 142 -> 141 on 2026-08-04: test_42_general_floor gained copy/move/cwd and
 // moved OK -> UNSUPPORTED (honestly native-only). Not a lost capability.
-const BASELINE_OK = 165;
+const BASELINE_OK = 168;
 // Tests that are correct natively but rely on an idiom the wasm backend does
 // not share, each with a tracked reason. They must NOT silently count as
 // regressions, but they are listed loudly so the set cannot grow unnoticed.

@@ -66,7 +66,7 @@ public define compile_program(decls: [table]) -> WModule:
                 # written four bytes at a time because nothing here knew
                 # that. Same rule as a list PARAMETER, which already says so.
                 if get(get_map(fdef, "type"), "kind") is "List":
-                    slot_set("feltype:{fname}", wtype_of(get_map(get_map(fdef, "type"), "elem")))
+                    slot_set("feltype:{fname}", w_held_kinds(get_map(fdef, "type")))
     field_total = list_count(field_names)
     loop i in 0 until field_total:
         fname = field_names[i]
@@ -332,7 +332,7 @@ public define compile_program(decls: [table]) -> WModule:
             # type and got its own uninitialised slot - a text read out of
             # a local that was never set. The declared type knew all along.
             if get(rnode2, "kind") is "List":
-                slot_set("frel:{fname}", wtype_of(get_map(rnode2, "elem")))
+                slot_set("frel:{fname}", w_held_kinds(rnode2))
     # Reserve the __push runtime helpers' indices (appended after all user fns),
     # so append() call sites resolve. __push appends an i32/pointer element (4-byte
     # stride); __push_f appends an f64 (8-byte stride). Both have 3 i32 locals.
@@ -577,7 +577,7 @@ public define compile_fn_ast(fn_node: table) -> WFn:
         # as a parameter was walked four bytes at a time and answered with
         # half of each number.
         if get(get_map(p, "type"), "kind") is "List":
-            slot_set("eltype:{get(p, \"name\")}", wtype_of(get_map(get_map(p, "type"), "elem")))
+            slot_set("eltype:{get(p, \"name\")}", w_held_kinds(get_map(p, "type")))
     edit f0 = new_fn(fn_name, param_count)
     # Which function is being compiled, so a binding's kind can be remembered
     # per function instead of per NAME across the whole program.
@@ -2721,6 +2721,20 @@ define collect_idents(node: table, acc: [text]) -> [text]:
         a = collect_idents(get_map(node, "expr"), a)
     a
 
+# What a lambda answers with, read with its own parameters in scope: `ltype` is
+# kept by name alone, so an outer variable of the same name gets its type back.
+define w_lambda_answer(lam: table) -> text:
+    names = get_text_list(lam, "params")
+    types = get_list(lam, "param_types")
+    edit outer: [text] = []
+    loop i in 0 until length(names):
+        outer = append(outer, if slot_has("ltype:{names[i]}") then slot_get("ltype:{names[i]}") else "i")
+        slot_set("ltype:{names[i]}", wtype_of(types[i]))
+    answer = type_of(get_map(lam, "body"))
+    loop i in 0 until length(names):
+        slot_set("ltype:{names[i]}", outer[i])
+    answer
+
 define compile_lambda_fn(lam: table, lname: text) -> WFn:
     pnames0 = get_text_list(lam, "params")
     ptypes = get_list(lam, "param_types")
@@ -3217,6 +3231,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                 # so the type section matches the body and the call.
                 oldsig = if slot_has("wsig:{lamfn}") then slot_get("wsig:{lamfn}") else ""
                 slot_set("wsig:{lamfn}", "{capsig}{oldsig}")
+                slot_set("wret:{lamfn}", w_lambda_answer(value_node))
                 after_value = emit_const(fn_value, 0)
             else:
                 refuse_no_value(value_node)
@@ -3259,7 +3274,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                 slot_set("wtruth:v:{name}", 1)
             slot_set("wtruth:f:{slot_get(\"w:curfn\")}:{name}", is_word)
             # If the value is a list, remember its element type for at()/for-in.
-            slot_set("eltype:{name}", w_elem_type(value_node))
+            slot_set("eltype:{name}", if has(stmt, "decl_type") and get(get(stmt, "decl_type"), "kind") is "List" then w_held_kinds(get_map(stmt, "decl_type")) else w_elem_kinds(value_node))
             # Same for a map's VALUE type, so `loop k, v in m:` types v.
             slot_set("mvaltype:{name}", w_map_val_type(value_node))
             new_locals = base_locals
@@ -3473,6 +3488,8 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                             # so the element slot belongs to the index var.
                             var_name = if fin_is_map and get(stmt, "index_var") is not "" then get(stmt, "index_var") else get(stmt, "var")
                             slot_set("ltype:{var_name}", iter_et)
+                            if not fin_is_map:
+                                slot_set("eltype:{var_name}", w_inner_kinds(w_elem_kinds(get_map(stmt, "iter"))))
                             edit var_idx = lookup_local(cur_locals, var_name)
                             if var_idx < 0:
                                 var_idx = length(cur_locals)
@@ -3791,6 +3808,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         # indexing.
                         wms0 = compile_expr(fn_value, args[0], locals)
                         wms1 = compile_as_text(wms0, args[1], type_of(args[1]), locals)
+                        w_refuse_real_value(args[2])
                         wms2 = compile_expr(wms1, args[2], locals)
                         emit_call(wms2, slot_get_number("wfn:__map_set"))
                     else if callee is "set":
@@ -3834,7 +3852,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         # to_real around it reads as "make sure"), and converting
                         # regardless fed an f64 to an i32 opcode.
                         wv = compile_expr(fn_value, args[0], locals)
-                        if type_of(args[0]) is "f" then wv else emit_op(wv, op_f64_convert_i32_s())
+                        if type_of(args[0]) is "f" or (has(expr_node, "widen") and type_of(args[0]) is not "i") then wv else emit_op(wv, op_f64_convert_i32_s())
                     else if callee is "to_whole":
                         # f64 -> int (truncate toward zero), and nothing when it
                         # already is whole.
@@ -3865,11 +3883,11 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         wp2 = compile_expr(wp1b, args[1], locals)
                         wp2b = if type_of(args[1]) is "f" then wp2 else emit_op(wp2, op_f64_convert_i32_s())
                         emit_call(wp2b, slot_get_number("wfn:host_{callee}"))
-                    else if callee is "filled" and list_count(args) is 2:
+                    else if callee is "filled" and list_count(args) is 2 and w_elem_type(expr_node) is not "f":
                         wlf0 = compile_expr(fn_value, args[0], locals)
                         wlf1 = compile_expr(wlf0, args[1], locals)
                         emit_call(wlf1, slot_get_number("wfn:__list_filled"))
-                    else if callee is "filled_number" and list_count(args) is 2:
+                    else if (callee is "filled" or callee is "filled_number") and list_count(args) is 2:
                         wff0 = compile_expr(fn_value, args[0], locals)
                         edit wff1 = compile_expr(wff0, args[1], locals)
                         if type_of(args[1]) is not "f":
@@ -4003,8 +4021,13 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         lcapn = if slot_has("lamcapn:{lfn}") then slot_get_number("lamcapn:{lfn}") else 0
                         loop ci in 0 until lcapn:
                             lc = compile_expr(lc, {"kind": "Ident", "name": slot_get("lamcap:{lfn}:{ci}")}, locals)
+                        lsig = bytes_of(slot_get("wsig:{lfn}"))
+                        edit li = lcapn
                         loop larg in args:
                             lc = compile_expr(lc, larg, locals)
+                            if li < length(lsig) and lsig[li] is 102 and type_of(larg) is "i":
+                                lc = emit_op(lc, op_f64_convert_i32_s())
+                            li = li + 1
                         emit_call(lc, slot_get_number("wfn:{lfn}"))
                     else if callee is "push" or callee is "append":
                         # append(list, val) -> new list. f64 value -> __push_f
@@ -4421,6 +4444,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         edit mcur = h3
                         edit mi = 0
                         loop pr in pairs:
+                            w_refuse_real_value(get_map(pr, "value"))
                             # key pointer at offset 4 + i*8
                             mcur = emit_local_get(mcur, mtidx)
                             mcur = compile_expr(mcur, {"kind": "Str", "value": get(pr, "key")}, locals)
@@ -4817,7 +4841,9 @@ define type_of(node: table) -> text:
     else if kind is "Call":
         callee = get(node, "callee")
         if callee is "to_real":
-            "f"
+            tr_type = type_of(get_list(node, "args")[0])
+            # `widen` leaves what is no whole number alone (see num_real_value).
+            if has(node, "widen") and tr_type is not "i" then tr_type else "f"
         else if callee is "to_whole":
             "i"
         else if callee is "to_text" or callee is "__interp_join" or callee is "argv" or callee is "file_read" or callee is "text_of":
@@ -4827,6 +4853,8 @@ define type_of(node: table) -> text:
             type_of(get_list(node, "args")[0])
         else if callee is "at":
             w_elem_type(get_list(node, "args")[0])
+        else if slot_has("lam:{callee}"):
+            slot_get("wret:{slot_get(\"lam:{callee}\")}")
         else if slot_has("fret:{callee}"):
             slot_get("fret:{callee}")
         else:
@@ -4861,9 +4889,6 @@ define type_of(node: table) -> text:
     else:
         "i"
 
-# The element type ('i'/'f') of a list-valued expression: from the literal's
-# first item, a variable's recorded eltype, or a push's appended value. Used
-# to pick element stride (4 vs 8 bytes) and i32 vs f64 loads/stores.
 # An index or a count is whole. After `int` became `number` an ordinary
 # subtraction is a real, and a real handed to a builtin that COUNTS is a
 # module that will not validate. It is narrowed here, once, instead of at
@@ -4875,32 +4900,40 @@ define compile_whole(fn_value: WFn, node: table, locals: [text]) -> WFn:
         return emit_op(w, op_i32_trunc_f64_s())
     w
 
-define w_elem_type(node: table) -> text:
+# What a list holds, one letter per level: "f" is a list of reals, "if" a list
+# of such lists. From the literal's first item, a variable's recorded eltype,
+# or a push's appended value.
+define w_elem_kinds(node: table) -> text:
     kind = get(node, "kind")
     if kind is "ListLit" or kind is "Tuple":
         items = get_list(node, "items")
-        if list_count(items) > 0 then type_of(items[0]) else "i"
+        if list_count(items) > 0 then type_of(items[0]) + w_elem_kinds(items[0]) else "i"
     else if kind is "Ident":
         nm = get(node, "name")
         if slot_has("eltype:{nm}") then slot_get("eltype:{nm}") else "i"
+    else if kind is "Index":
+        w_inner_kinds(w_elem_kinds(get_map(node, "object")))
     else if kind is "Field":
         # A list taken out of a struct holds what the field says it holds.
         fld = get(node, "field")
         if slot_has("feltype:{fld}") then slot_get("feltype:{fld}") else "i"
     else if kind is "Call":
         c = get(node, "callee")
-        if c is "push" or c is "append":
-            type_of(get_list(node, "args")[1])
+        # `filled(3, 1)` holds reals when the function answers with reals.
+        if slot_has("frel:{c}") and slot_get("frel:{c}") is "f":
+            "f"
+        else if c is "push" or c is "append":
+            type_of(get_list(node, "args")[1]) + w_elem_kinds(get_list(node, "args")[1])
         else if c is "set":
-            w_elem_type(get_list(node, "args")[0])
+            w_elem_kinds(get_list(node, "args")[0])
         # A piece of a list holds what the list held. Without this a list of
         # reals started from `part([0.0], 0, 0)` was taken for a list of whole
         # numbers, and the first real appended to it would not even load:
         # "expected i32, found f64".
         else if c is "part" or c is "take" or c is "drop" or c is "reversed" or c is "sorted" or c is "concat":
-            w_elem_type(get_list(node, "args")[0])
+            w_elem_kinds(get_list(node, "args")[0])
         else if c is "filled":
-            type_of(get_list(node, "args")[1])
+            type_of(get_list(node, "args")[1]) + w_elem_kinds(get_list(node, "args")[1])
         else if c is "filled_number":
             "f"
         else if c is "keys" or c is "map_keys" or c is "split":
@@ -4915,6 +4948,25 @@ define w_elem_type(node: table) -> text:
             "i"
     else:
         "i"
+
+# The kinds one level in.
+define w_inner_kinds(kinds: text) -> text:
+    if length(kinds) > 1 then part(kinds, 1, length(kinds)) else "i"
+
+# The same, read off a declared list type.
+define w_held_kinds(list_type: table) -> text:
+    held = get_map(list_type, "elem")
+    if get(held, "kind") is "List" then "i" + w_held_kinds(held) else wtype_of(held)
+
+# What `node` holds one level in: picks element stride (4 vs 8 bytes) and i32
+# vs f64 loads/stores.
+define w_elem_type(node: table) -> text:
+    part(w_elem_kinds(node), 0, 1)
+
+# A table's value is one i32 word, and a real does not fit in it.
+define w_refuse_real_value(value_node: table):
+    if type_of(value_node) is "f":
+        compile_error("orion: ERROR - the wasm backend does not support a table that holds a real number")
 
 # The spoken constructor names. NOT wired in: translating them here made this
 # backend answer 1110 where the native one answers 58 - the boxed-enum
