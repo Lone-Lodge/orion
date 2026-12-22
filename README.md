@@ -4,8 +4,7 @@
 
 A small, indentation-structured language that compiles to LLVM IR and then to a
 native binary. No null, no exceptions, no garbage collector: allocation goes
-through an arena the compiler checks for balanced scopes before anything runs.
-The compiler is written in Orion and compiles itself.
+through an arena. The compiler is written in Orion and compiles itself.
 
 ```python
 define main() -> number:
@@ -23,7 +22,8 @@ and no network needed.
 
 ## Build
 
-You need `clang`. Nothing else - no Rust, no Node, no package manager.
+You need `clang`, and `bash` (Git Bash on Windows). Nothing else to build and use
+Orion. The lsp and wasm gates and the playground also want `node`, and the docs gate `python`.
 
 ```sh
 bash tools/bootstrap.sh
@@ -43,14 +43,21 @@ No project file, no output path to name, no clang line to write.
 
 ## Check
 
+```sh
+bash tools/gates.sh              # every gate, a few at a time
+bash tools/gates.sh negative lsp # only the ones whose name contains a word
+```
+
+The ones worth knowing by name:
+
 | gate | what it proves |
 |---|---|
 | `tools/seed_check.sh` | the committed seed still builds the compiler, so a fresh clone can bootstrap |
-| `tools/test.sh` | 228 smoke tests, one feature each |
+| `tools/test.sh` | the smoke suite, one feature per program |
 | `tools/project_test.sh` | the gates that need a project: the deterministic certificate, orb visibility |
-| `tools/negative_test.sh` | 37 programs that must be *rejected*, with the right message |
+| `tools/negative_test.sh` | programs that must be *rejected*, with the right message |
 | `tools/combo_test.sh` | every pair of features used together |
-| `tools/demos_smoke.sh` | the 23 demo programs still run |
+| `tools/demos_smoke.sh` | the demo programs still run |
 | `tools/docs_check.sh` | every code sample in the Field Guide compiles |
 | `tools/wasm_conformance.sh` | the wasm backend does not regress |
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
@@ -58,7 +65,7 @@ No project file, no output path to name, no clang line to write.
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/runtime_bench.sh` | how fast the code it emits runs |
 
-CI runs them on Linux, Windows and macOS, from a checkout with no binary on
+CI runs the same file on Linux, Windows and macOS, from a checkout with no binary on
 disk, by hand from the Actions tab and on every pull request. The first time it
 ever ran it found eleven real faults: unguarded Windows APIs in the runtime,
 MSVC linker flags handed to the macOS linker, a stale seed, and five gates that
@@ -78,8 +85,8 @@ The module is self-contained: the host provides capabilities (draw, input,
 Field Guide with every sample runnable in the browser.
 
 It is a secondary backend, not a mirror of the native one. The smoke suite run
-through wasm gets the right answer on 164 of 228; the rest use a feature it does
-not have. CI gates against regression, not against 100%. The async scheduler
+through wasm gets the right answer on about seven in ten; the rest use a feature
+it does not have. CI gates against regression, not against 100%. The async scheduler
 (`spawn`/`await` with parked tasks) needs real stack switching and stays native.
 
 ## Layout
@@ -102,7 +109,7 @@ same IR on either host.
 Known gaps:
 
 - **`x = push(x, v)` copies** when the compiler cannot prove `x` is uniquely
-  owned. The common `mut x = []` build-in-a-loop is proven and pushes in place;
+  owned. The common `edit x = []` build-in-a-loop is proven and pushes in place;
   a list that is aliased, stored or captured stays a copy. `push_mut` is the
   way out.
 - **Multi-shot effects are experimental.** One-shot (`perform` / `handle` /
