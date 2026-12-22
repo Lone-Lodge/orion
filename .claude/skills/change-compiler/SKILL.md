@@ -31,8 +31,8 @@ fresh clone. So the compiler's own source may only use syntax the seed knows.
 - The bootstrap bundle ignores `public`, the smoke suite does not: calling another
   orb's private function reaches a fixpoint and then fails in `tools/test.sh`.
 - Columns in error messages count from 0.
-- No gate runs the negative tests through wasm. Check a new refusal by hand:
-  `dist/orion.exe file.or out.wasm orbs`.
+- `tools/negative_test.sh` runs each case through both backends: a new refusal must
+  hold in wasm too.
 - `wasm_conformance` counts passes against `BASELINE_OK` in
   `tools/wasm_conformance.js`. Raise it when the count rises; never lower it.
 - A wasm module that "compiled ok" may still be refused by the browser: every

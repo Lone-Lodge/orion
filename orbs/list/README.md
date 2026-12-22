@@ -15,12 +15,3 @@ filled(4, 0)          # [0, 0, 0, 0]
 ```
 
 Also here: `max_of`, `min_of`, `avg`, `concat`, `unique`, `take`, `drop`.
-
-## Watch out for
-
-`filled(n, value)` is where the compiler's worst open bug shows up. It is
-declared `-> list of number` and compiled ONCE for the whole program, so a
-single call with a float locks it to f64 everywhere - and every integer call
-then gets a list whose bits are integers and whose reads believe they are
-floats. Until that is fixed, do not mix
-`filled(n, 0)` and `filled(n, 0.0)` in one program.
