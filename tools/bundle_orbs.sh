@@ -21,12 +21,12 @@ mkdir -p "$ROOT/dist"
 
 strip_uses() {
     # Strip `use orion_*` (bundle resolves these internally). Keep
-    # `use bytes`/`use io` - lodge-orion will load them from target/.
+    # `use bytes`/`use io`, which come from orbs/.
     grep -v '^use orion_' "$1" || true
 }
 
-# Hoist all surviving `use` directives to the top, dedup. lodge-orion is
-# picky about `use` placement (must be before fn decls).
+# Hoist all surviving `use` directives to the top, dedup:
+# a `use` must come before the first declaration.
 hoist_uses() {
     grep '^use ' "$OUT" | sort -u > "$OUT.uses"
     grep -v '^use ' "$OUT" > "$OUT.body"

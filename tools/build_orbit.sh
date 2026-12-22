@@ -3,8 +3,8 @@
 #
 # orbit is Orion's project tool, self-hosted: orion.exe compiles it to LLVM IR,
 # clang links it with the CLI runtime (orion_cli.c: process spawn, fs, exit +
-# orion_rt.c: the compiler runtime's file_read/argv/print). No lodge-orion, no
-# interpreter - build/run/test all shell out to orion.exe + clang (see
+# orion_rt.c: the compiler runtime's file_read/argv/print). build/run/test all
+# shell out to orion.exe + clang (see
 # cli_build / build_native_entry in tools/orbit.or).
 #
 #   orion.exe  tools/orbit.or -> orbit.ll  ->  clang + orion_cli.c + orion_rt.c

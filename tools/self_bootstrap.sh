@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# self_bootstrap.sh - rebuild orion.exe using orion.exe itself. No lodge-orion.
-#
-# WHY: orion-self has out-grown lodge-orion's parser (it uses `else if` and
-# other syntax lodge-orion's older parser rejects - "expected `:`, found If").
-# So tools/aot_bootstrap.sh (which compiles the compiler via lodge-orion) can
-# no longer parse orion-self. But the current orion.exe CAN - it's the
-# self-hosted compiler. This uses it to rebuild itself:
+# self_bootstrap.sh - rebuild orion.exe using orion.exe itself.
 #
 #   orion.exe  bundle.or -> stage1.ll  ->  clang + orion_rt.c  ->  orion_new.exe
 #   orion_new.exe  bundle.or -> stage2.ll     (the fixpoint check)
@@ -16,9 +10,6 @@
 # emitted .ll to the host before clang links it - same trick as
 # bootstrap_from_ll.sh. On a fresh non-Windows clone, run bootstrap_from_ll.sh
 # first to get an initial dist/orion.exe from the seed, then run this.
-#
-# Fast (~1s vs lodge-orion's 30-60 min) and one dependency closer to
-# archiving lodge-orion entirely.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORION="$ROOT/dist/orion.exe"
@@ -103,7 +94,7 @@ echo "==> stage 2: the NEW orion.exe re-compiles the bundle (fixpoint check)"
 if diff -q "$DIST/orion_stage1.ll" "$DIST/orion_stage2.ll" >/dev/null; then
     cp "$DIST/orion_new.exe" "$ORION"
     rm -f "$DIST/orion_stage1.ll" "$DIST/orion_stage2.ll" "$DIST/orion_new.exe"
-    echo "==> SUCCESS: orion.exe rebuilt, self-hosted, fixpoint reached (no lodge-orion)"
+    echo "==> SUCCESS: orion.exe rebuilt, self-hosted, fixpoint reached"
     exit 0
 fi
 

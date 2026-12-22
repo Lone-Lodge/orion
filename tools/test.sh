@@ -5,7 +5,7 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER="${1:-}"
-# Self-hosted orbit (built by tools/build_orbit.sh). No lodge-orion.
+# Self-hosted orbit (built by tools/build_orbit.sh).
 ORION_BIN="$ROOT/dist/orbit.exe"
 [ -x "$ORION_BIN" ] || { echo "build orbit first: bash tools/build_orbit.sh"; exit 1; }
 
