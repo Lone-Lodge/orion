@@ -4,7 +4,7 @@
 # WHY: look at what the other gates actually measure. fuzz.sh checks how the
 # compiler REACTS to damaged source (hang, crash, unlocated error). The negative
 # suite checks that bad programs are refused. combo_test checks that 66 feature
-# pairs COMPILE. The benches measure speed. test.sh runs 151 programs once each.
+# pairs COMPILE. The benches measure speed. test.sh runs every program once.
 #
 # Nothing asks whether a valid program that compiles gives the right answer
 # under a change that must not affect it. Every wrong-answer bug found so far
@@ -13,7 +13,7 @@
 # one compiled clean and answered wrong.
 #
 # The oracle is free: the suite encodes each program's expected exit code in its
-# filename (test_42_foo.or must exit 42). So take those 151 programs and apply
+# filename (test_42_foo.or must exit 42). So take those programs and apply
 # transformations that CANNOT legitimately change the answer. If the answer
 # changes, something is wrong, and it does not matter which side.
 #
@@ -63,14 +63,14 @@ echo "==> pre-building the runtime once"
 # build SRC OPT EXE -> 0 on success. Compile with orion, retarget off Windows,
 # link against the prebuilt runtime.
 build() {
-    local src="$1" opt="$2" exe="$3" ll="$WORK/out.ll"
-    "$ORION" "$src" "$ll" "$ROOT/orbs" --quiet >"$WORK/c.log" 2>&1 || return 1
+    local src="$1" opt="$2" exe="$3" ll="$3.ll"
+    "$ORION" "$src" "$ll" "$ROOT/orbs" --quiet >"$exe.c.log" 2>&1 || return 1
     if [ -n "$MANGLE" ]; then
         sed -e "2s#e-m:w#e-m:${MANGLE}#" -e "3s#x86_64-pc-windows-msvc[0-9.]*#${TRIPLE}#" \
             "$ll" > "$ll.host.ll"
         ll="$ll.host.ll"
     fi
-    "$CLANG" "$opt" "$ll" "$WORK/rt.o" $STACK -Wno-override-module -o "$exe" >"$WORK/l.log" 2>&1
+    "$CLANG" "$opt" "$ll" "$WORK/rt.o" $STACK -Wno-override-module -o "$exe" >"$exe.l.log" 2>&1
 }
 
 # The expected exit code is the number after `test_` in the filename, taken
@@ -102,33 +102,33 @@ inject_defer() {
     ' "$1" > "$2"
 }
 
-pass=0; fail=0; skip=0; nobuild=0; checks=0; trapped=0
-FAILED=""
+tally() { echo "$pass $fail $skip $nobuild $checks $trapped" >> "$WORK/tally"; }
 
-for src in "$TESTS"/*.or; do
-    name="$(basename "$src")"
-    case "$name" in *.or) ;; *) continue ;; esac
-    [ -n "$FILTER" ] && case "$name" in *"$FILTER"*) ;; *) continue ;; esac
+# Checks one program in a directory of its own, so programs can run in parallel.
+check_one() {
+    local src="$1" pass=0 fail=0 skip=0 nobuild=0 checks=0 trapped=0 name dir want got again
+    name="$(basename "$src")"; dir="$WORK/${name%.or}"; mkdir -p "$dir"
     want="$(expected_of "$name")"
-    case "$want" in ''|*[!0-9]*) continue ;; esac
+    case "$want" in ''|*[!0-9]*) return ;; esac
 
     # The untouched program first. Some tests need the full runtime (file_mtime,
     # file_size) and cannot link against orion_rt.c alone; those are not this
     # gate's business, and blaming the defer transformation for them read as a
     # defer bug that was not there.
-    if ! build "$src" "-O0" "$WORK/t2.exe"; then
-        nobuild=$((nobuild + 1))
-        continue
+    if ! build "$src" "-O0" "$dir/t2.exe"; then
+        nobuild=1
+        tally
+        return
     fi
 
     # ---- transformation 1: a defer that must not change the answer ----
-    if inject_defer "$src" "$WORK/deferred.or"; then
-        if build "$WORK/deferred.or" "-O2" "$WORK/t1.exe"; then
-            "$WORK/t1.exe" >"$WORK/t1.out" 2>&1; got=$?
+    if inject_defer "$src" "$dir/deferred.or"; then
+        if build "$dir/deferred.or" "-O2" "$dir/t1.exe"; then
+            "$dir/t1.exe" >"$dir/t1.out" 2>&1; got=$?
             checks=$((checks + 1))
             if [ "$got" != "$want" ]; then
                 printf "  %-38s defer   want=%s got=%s\n" "$name" "$want" "$got"
-                FAILED="$FAILED $name(defer)"; fail=$((fail + 1))
+                fail=$((fail + 1))
             else
                 pass=$((pass + 1))
             fi
@@ -142,20 +142,20 @@ for src in "$TESTS"/*.or; do
             # an out-of-range index prints `orion: ...` and leaves through
             # exit(), which is an abort, and an abort is entitled to skip
             # deferred work. Counted as untested rather than passed.
-            if grep -q '^orion: ' "$WORK/t1.out"; then
+            if grep -q '^orion: ' "$dir/t1.out"; then
                 trapped=$((trapped + 1))
             else
                 checks=$((checks + 1))
-                if grep -q '__deferred__' "$WORK/t1.out"; then
+                if grep -q '__deferred__' "$dir/t1.out"; then
                     pass=$((pass + 1))
                 else
                     printf "  %-38s defer   never ran\n" "$name"
-                    FAILED="$FAILED $name(defer-dropped)"; fail=$((fail + 1))
+                    fail=$((fail + 1))
                 fi
             fi
         else
             printf "  %-38s defer   did not build\n" "$name"
-            FAILED="$FAILED $name(defer-build)"; fail=$((fail + 1))
+            fail=$((fail + 1))
         fi
     else
         skip=$((skip + 1))
@@ -163,23 +163,35 @@ for src in "$TESTS"/*.or; do
 
     # ---- transformation 2: the optimiser must not change the answer ----
     # ---- transformation 3: nor must running it a second time ----
-    "$WORK/t2.exe" >/dev/null 2>&1; got=$?
+    "$dir/t2.exe" >/dev/null 2>&1; got=$?
     checks=$((checks + 1))
     if [ "$got" != "$want" ]; then
         printf "  %-38s -O0     want=%s got=%s\n" "$name" "$want" "$got"
-        FAILED="$FAILED $name(O0)"; fail=$((fail + 1))
+        fail=$((fail + 1))
     else
         pass=$((pass + 1))
-        "$WORK/t2.exe" >/dev/null 2>&1; again=$?
+        "$dir/t2.exe" >/dev/null 2>&1; again=$?
         checks=$((checks + 1))
         if [ "$again" != "$got" ]; then
             printf "  %-38s rerun   first=%s second=%s\n" "$name" "$got" "$again"
-            FAILED="$FAILED $name(rerun)"; fail=$((fail + 1))
+            fail=$((fail + 1))
         else
             pass=$((pass + 1))
         fi
     fi
-done
+    tally
+}
+export -f build expected_of inject_defer tally check_one
+export ROOT ORION CLANG WORK MANGLE TRIPLE STACK
+
+JOBS=$(( $(getconf _NPROCESSORS_ONLN) / 2 )); [ "$JOBS" -gt 16 ] && JOBS=16; [ "$JOBS" -lt 1 ] && JOBS=1
+: > "$WORK/tally"
+printf '%s\n' "$TESTS"/*"$FILTER"*.or | xargs -P "$JOBS" -I{} bash -c 'check_one "{}"' \
+    || { echo "  a worker died before it could answer"; exit 1; }
+
+read -r pass fail skip nobuild checks trapped <<EOF
+$(awk '{ for (i = 1; i <= 6; i++) t[i] += $i } END { print t[1]+0, t[2]+0, t[3]+0, t[4]+0, t[5]+0, t[6]+0 }' "$WORK/tally")
+EOF
 
 echo
 # Say what was not covered. A harness that hides its own gaps reads as
@@ -192,6 +204,6 @@ if [ "$fail" = "0" ]; then
     rm -rf "$WORK"
     exit 0
 fi
-echo "  values: $fail of $checks assertion(s) FAILED -$FAILED"
+echo "  values: $fail of $checks assertion(s) FAILED"
 echo "  artifacts left in $WORK"
 exit 1
