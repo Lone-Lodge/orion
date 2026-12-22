@@ -3,8 +3,8 @@ name: write-orion
 description: Write or fix Orion (.or) code - programs, orbs, demos, smoke and negative tests. Use when adding or editing any .or file, or when the user says "write an orb", "add a test", "skriv ett orion-program", "ny orb", "lägg till ett test", "fixa .or-filen".
 ---
 
-Orion looks like Python. Writing it from memory gives retired words that the
-compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one page, and
+Orion looks like Python. Writing it from memory gives retired words, most
+of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one page, and
 `docs/reference.html` lists every orb function.
 
 ## Words that go wrong
@@ -32,13 +32,18 @@ compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one page, and
      returns that code. `bash tools/test.sh <name>`
    - **Must not compile**: `tests/suite/negative/<name>.or`, line 1
      `# expect: <text the compiler prints>`. `bash tools/gates.sh negative`
-   - **Orb function**: an `example f(2) is 4` line under the signature, and
-     `define test_*` in the same `lib.or` for what one line cannot show.
-     `bash tools/gates.sh example orb_ docs`
-5. Exported functions changed: `bash tools/orb_reference.sh`. Exported types
+   - **Orb function**: an `example f(2) is 4` line under a `public` signature (the
+     gate calls it from outside), and
+     `define test_*` in the same `lib.or`, asserting with `require`, for what one
+     line cannot show. Then regenerate (step 5) and `bash tools/gates.sh example orb_ docs`
+5. Exported functions changed: `bash tools/orb_reference.sh`, and the function
+   lists kept by hand in the orb's `README.md` and `lib.or` header. Exported types
    changed: `bash tools/orb_shapes.sh`. Commit the result.
 
 ## Gotchas
+- Not everything is checked. A list of text passes for `list of number`, and mixing
+  `filled(n, 0)` with `filled(n, 0.0)` reads the whole numbers as garbage. Print
+  the values once.
 - An exit code is a byte: keep the number in a test name under 256.
 - A library orb may not `print_line`; use `log` (gate: `orb_console`).
 - `bytes_of` copies each byte into eight. Read text with `byte_at` / `bytes_count`.

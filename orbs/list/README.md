@@ -22,5 +22,5 @@ Also here: `max_of`, `min_of`, `avg`, `concat`, `unique`, `take`, `drop`.
 declared `-> list of number` and compiled ONCE for the whole program, so a
 single call with a float locks it to f64 everywhere - and every integer call
 then gets a list whose bits are integers and whose reads believe they are
-floats. See F12 in `arkitektur/ISSUES.md`. Until that is fixed, do not mix
+floats. Until that is fixed, do not mix
 `filled(n, 0)` and `filled(n, 0.0)` in one program.

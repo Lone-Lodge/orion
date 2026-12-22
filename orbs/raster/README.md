@@ -24,6 +24,6 @@ denormal and the image was black at exactly the right file size.
 The same bug is still open one level down. `test_sprites_sample_and_respect_
 depth` fails because a texel read out of `Texture.pixels` arrives as an
 integer's bit pattern read as a double - 111 becomes 5.5e-322 - and nothing in
-this orb can repair it, because the value is wrong before raster sees it. See
-F12 in `arkitektur/ISSUES.md`; the fix is in the compiler. The failure is
+this orb can repair it, because the value is wrong before raster sees it.
+The fix is in the compiler. The failure is
 declared in `tools/orb_test.sh` under `KNOWN_RED`.

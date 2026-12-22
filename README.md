@@ -14,7 +14,7 @@ define main() -> number:
 ```
 
 **[Field Guide](https://lone-lodge.github.io/orion/)** - the whole language on
-one page, in ten minutes, every sample runnable in the browser.
+one page, in ten minutes, most samples runnable in the browser.
 **[Library reference](https://lone-lodge.github.io/orion/reference.html)** -
 every orb and every function it exports, generated from the source so it cannot
 drift. Both are plain HTML in [docs/](docs/) as well: open the file, no server
@@ -82,7 +82,8 @@ orion prog.or prog.wasm orbs
 
 The module is self-contained: the host provides capabilities (draw, input,
 `print`), never data-structure semantics. `node tools/playground.js` serves the
-Field Guide with every sample runnable in the browser.
+Field Guide with its samples runnable in the browser; the ones that use lambdas or
+named arguments are native only.
 
 It is a secondary backend, not a mirror of the native one. The smoke suite run
 through wasm gets the right answer on about seven in ten; the rest use a feature
@@ -108,10 +109,9 @@ same IR on either host.
 
 Known gaps:
 
-- **`x = push(x, v)` copies** when the compiler cannot prove `x` is uniquely
-  owned. The common `edit x = []` build-in-a-loop is proven and pushes in place;
-  a list that is aliased, stored or captured stays a copy. `push_mut` is the
-  way out.
+- **`x = append(x, v)` copies** when the compiler cannot prove `x` is uniquely
+  owned. The common `edit x = []` build-in-a-loop is proven and appends in place;
+  a list that is aliased, stored or captured stays a copy.
 - **Multi-shot effects are experimental.** One-shot (`perform` / `handle` /
   `resume`) is the supported core and works everywhere. `ask` / `resume_with`
   runs on Windows fibers only; elsewhere `resumable_ok()` reports 0 and `ask`

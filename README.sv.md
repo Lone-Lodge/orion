@@ -14,7 +14,7 @@ define main() -> number:
 ```
 
 **[Fältguiden](https://lone-lodge.github.io/orion/)** - hela språket på en sida,
-på tio minuter, varje exempel körbart i webbläsaren.
+på tio minuter, de flesta exempel körbara i webbläsaren.
 **[Biblioteket](https://lone-lodge.github.io/orion/reference.html)** - varje orb
 och varje funktion den exporterar, genererad ur källan så den inte kan glida.
 Bägge ligger också som vanlig HTML i [docs/](docs/): öppna filen, ingen server
@@ -84,8 +84,9 @@ orion prog.or prog.wasm orbs
 ```
 
 Modulen står för sig själv: värden ger förmågor (rita, indata, `print`), aldrig
-datastruktursemantik. `node tools/playground.js` serverar fältguiden med varje
-exempel körbart i webbläsaren.
+datastruktursemantik. `node tools/playground.js` serverar fältguiden med
+exemplen körbara i webbläsaren; de som använder lambdor eller namngivna argument
+går bara nativt.
 
 Det är en andrahandsbackend, inte en spegel av den native. Röktestsviten körd
 genom wasm ger rätt svar på ungefär sju av tio; resten använder ett drag den inte har.
@@ -112,10 +113,9 @@ samma IR på båda värdarna.
 
 Kända luckor:
 
-- **`x = push(x, v)` kopierar** när kompilatorn inte kan bevisa att `x` ägs
-  ensamt. Det vanliga `edit x = []`-bygget i en loop är bevisat och trycker på
-  plats; en lista som har alias, sparas eller fångas förblir en kopia.
-  `push_mut` är vägen ut.
+- **`x = append(x, v)` kopierar** när kompilatorn inte kan bevisa att `x` ägs
+  ensamt. Det vanliga `edit x = []`-bygget i en loop är bevisat och lägger till
+  på plats; en lista som har alias, sparas eller fångas förblir en kopia.
 - **Fleranvända effekter är experimentella.** Engångs (`perform` / `handle` /
   `resume`) är den kärna som stöds och fungerar överallt. `ask` / `resume_with`
   går bara på Windows-fibrer; annars svarar `resumable_ok()` 0 och `ask` vägrar

@@ -35,8 +35,8 @@ language moved out from under it, and nothing said a word.
   it repeats the line below it, delete it.
 - **One subject line, lower case, saying what is now true.** `parser: a rule
   body ends at patch and law`, not `fix parser bug`.
-- **No retired spellings.** `orbit run tools/orbstat.or` reports them; every orb is
-  clean and should stay there.
+- **No retired spellings.** `orbit run tools/orbstat.or` reports them for
+  every library orb (the compiler's own `orion_*` are skipped); keep it clean.
 
 ## Sending a change
 
