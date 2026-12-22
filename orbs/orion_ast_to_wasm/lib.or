@@ -40,6 +40,12 @@ public define compile_program(decls: [table]) -> WModule:
     slot_set("str:count", 0)
     edit module = new_module()
     edit idx = 0
+    loop decl in decls:
+        if get(decl, "kind") is "TypeAlias":
+            target = get_map(decl, "target")
+            slot_set("walias:{get(decl, \"name\")}", wtype_of(target))
+            if w_is_list(target):
+                slot_set("waliasheld:{get(decl, \"name\")}", w_held_kinds(target))
     # Struct field layout. The backend is untyped: p.x resolves by the field
     # NAME alone (fld:<name> offset, ftype:<name> type), so one name must mean
     # ONE offset and type across the whole program. A greedy pass places each
@@ -65,7 +71,7 @@ public define compile_program(decls: [table]) -> WModule:
                 # carries f64s, and a list taken out of one was walked and
                 # written four bytes at a time because nothing here knew
                 # that. Same rule as a list PARAMETER, which already says so.
-                if get(get_map(fdef, "type"), "kind") is "List":
+                if w_is_list(get_map(fdef, "type")):
                     held = w_held_kinds(get_map(fdef, "type"))
                     if slot_has("feltype:{fname}") and slot_get("feltype:{fname}") is not held and (contains(held, "f") or contains(slot_get("feltype:{fname}"), "f")):
                         compile_error("orion: ERROR - the wasm backend reads struct fields by name, and `{fname}` is declared as a list of reals in one type and of something else in another; rename one of the fields")
@@ -334,7 +340,7 @@ public define compile_program(decls: [table]) -> WModule:
             # the binding it fed looked like a second variable of another
             # type and got its own uninitialised slot - a text read out of
             # a local that was never set. The declared type knew all along.
-            if get(rnode2, "kind") is "List":
+            if w_is_list(rnode2):
                 slot_set("frel:{fname}", w_held_kinds(rnode2))
     # Reserve the __push runtime helpers' indices (appended after all user fns),
     # so append() call sites resolve. __push appends an i32/pointer element (4-byte
@@ -617,6 +623,8 @@ public define compile_fn_ast(fn_node: table) -> WFn:
             f1 = emit_op(f1, op_f64_convert_i32_s())
         if declared_ret is "i" and tail_ty is "f":
             f1 = emit_op(f1, op_i32_trunc_f64_s())
+        if block_leaves_value(body):
+            f1 = w_emit_mask(f1, declared_ret)
     # A function that gives nothing back may still end in a call that answers.
     # Left on the stack, that answer makes the browser refuse the module.
     if ret_is_unit and block_leaves_value(body):
@@ -2723,7 +2731,7 @@ define collect_idents(node: table, acc: [text]) -> [text]:
 # walks eight bytes at a time.
 define w_note_param(name: text, t: table):
     slot_set("ltype:{name}", wtype_of(t))
-    if get(t, "kind") is "List":
+    if w_is_list(t):
         slot_set("eltype:{name}", w_held_kinds(t))
 
 # The function a bound lambda was compiled to. A name is bound per function.
@@ -2829,7 +2837,7 @@ define expr_agg_depth(node: table) -> number:
         # A bare spoken constructor (`none`) allocates a [tag] block, the same
         # as the `Option.None` it compiles to. The count has to agree with the
         # emit site or the block lands in a slot nothing reserved.
-        if w_spoken_variant(get(node, "name")) is not get(node, "name") then 1 else 0
+        if w_spoken_variant(get(node, "name")) is not get(node, "name") or slot_has("vtag:{get(node, \"name\")}") then 1 else 0
     else if kind is "Unary":
         expr_agg_depth(get_map(node, "operand"))
     else if kind is "Call":
@@ -3223,6 +3231,11 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                         if not w_int_fits(litv, dtname):
                             compile_error("orion: ERROR - the literal {litv} does not fit `{dtname}` (write `{litv} as {dtname}` to wrap it deliberately)")
                     value_node = {"kind": "Cast", "expr": value_node, "type": dtn}
+                    slot_set("wsized:{slot_get(\"w:curfn\")}:{get(stmt, \"name\")}", dtname)
+            else if slot_has("wsized:{slot_get(\"w:curfn\")}:{get(stmt, \"name\")}"):
+                # A later write keeps the width the name was declared with.
+                sized = slot_get("wsized:{slot_get(\"w:curfn\")}:{get(stmt, \"name\")}")
+                value_node = {"kind": "Cast", "expr": value_node, "type": {"kind": "Named", "name": sized}}
             # A lambda binding names a synthesized top-level fn; the local holds a
             # placeholder int (calls dispatch via lam:<name>).
             edit after_value = fn_value
@@ -3294,7 +3307,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                 slot_set("wtruth:v:{name}", 1)
             slot_set("wtruth:f:{slot_get(\"w:curfn\")}:{name}", is_word)
             # If the value is a list, remember its element type for at()/for-in.
-            slot_set("eltype:{name}", if has(stmt, "decl_type") and get(get(stmt, "decl_type"), "kind") is "List" then w_held_kinds(get_map(stmt, "decl_type")) else w_elem_kinds(value_node))
+            slot_set("eltype:{name}", if has(stmt, "decl_type") and w_is_list(get_map(stmt, "decl_type")) then w_held_kinds(get_map(stmt, "decl_type")) else w_elem_kinds(value_node))
             # Same for a map's VALUE type, so `loop k, v in m:` types v.
             slot_set("mvaltype:{name}", w_map_val_type(value_node))
             new_locals = base_locals
@@ -3322,6 +3335,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                     with_value = emit_op(with_value, op_f64_convert_i32_s())
                 if want is "i" and got is "f":
                     with_value = emit_op(with_value, op_i32_trunc_f64_s())
+                with_value = w_emit_mask(with_value, want)
                 # wasm `return` opcode is 0x0F
                 {"fn": emit_op(with_value, 15), "locals": locals}
             else:
@@ -3729,6 +3743,8 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
             else if slot_has("wfn:{name}"):
                 # A bare function name used as a value: its identity-table index.
                 w_fn_as_value(fn_value, name, name)
+            else if slot_has("vtag:{name}"):
+                compile_expr(fn_value, {"kind": "Field", "object": {"kind": "Ident", "name": name}, "field": name}, locals)
             else if w_spoken_variant(name) is not name:
                 # `none` - the one spoken constructor that carries nothing and
                 # so is written as a bare name. Compiled as what it means.
@@ -4222,6 +4238,8 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                             # for whole values.
                             if (not want_f) and ai < sig_n and type_of(arg) is "f":
                                 current_fn = emit_op(current_fn, op_i32_trunc_f64_s())
+                            if ai < sig_n:
+                                current_fn = w_emit_mask(current_fn, part(csig, ai, ai + 1))
                             ai = ai + 1
                         # Resolve the callee to its function index. The driver records
                         # each Fn's index in a `wfn:<name>` slot before compiling, so
@@ -4386,6 +4404,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         loop item in items:
                             cur = emit_local_get(cur, tidx)
                             cur = compile_expr(cur, item, locals)
+                            cur = w_emit_mask(cur, et)
                             cur = if et is "f" then emit_f64_store(cur, 4 + i * stride) else emit_store(cur, 4 + i * stride)
                             i = i + 1
                         result = emit_local_get(cur, tidx)
@@ -4437,6 +4456,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                                 scur = emit_op(scur, op_f64_convert_i32_s())
                             if fty is "i" and vty is "f":
                                 scur = emit_op(scur, op_i32_trunc_f64_s())
+                            scur = w_emit_mask(scur, fty)
                             scur = if fty is "f" then emit_f64_store(scur, foff) else emit_store(scur, foff)
                         sresult = emit_local_get(scur, stidx)
                         slot_set("wtmp:depth", sdepth)
@@ -4804,6 +4824,8 @@ define wtype_of(tnode: table) -> text:
             "H"
         else if nm is "u32":
             "I"
+        else if slot_has("walias:{nm}"):
+            slot_get("walias:{nm}")
         else:
             "i"
     else:
@@ -4974,8 +4996,13 @@ define w_inner_kinds(kinds: text) -> text:
 
 # The same, read off a declared list type.
 define w_held_kinds(list_type: table) -> text:
+    if get(list_type, "kind") is "Named":
+        return slot_get("waliasheld:{get(list_type, \"name\")}")
     held = get_map(list_type, "elem")
-    if get(held, "kind") is "List" then "i" + w_held_kinds(held) else wtype_of(held)
+    if w_is_list(held) then "i" + w_held_kinds(held) else wtype_of(held)
+
+define w_is_list(t: table) -> truth:
+    get(t, "kind") is "List" or (get(t, "kind") is "Named" and slot_has("waliasheld:{get(t, \"name\")}"))
 
 # What `node` holds one level in: picks element stride (4 vs 8 bytes) and i32
 # vs f64 loads/stores.
