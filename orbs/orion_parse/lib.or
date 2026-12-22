@@ -341,6 +341,24 @@ define psr_parse_sub_pattern(tokens: [table], cursor: number, name: text) -> tab
         enc = "@{name}:{sub_names}"
     {"enc": enc, "next": cur}
 
+# One pattern of a `choose` arm; `why` says what makes it no pattern.
+define psr_pattern(tokens: [table], position: number) -> table:
+    kind = psr_peek_kind(tokens, position)
+    value = psr_peek_value(tokens, position)
+    if kind is "symbol" and value is "-" and psr_peek_kind(tokens, position + 1) is "int":
+        return {"kind": "int", "value": "-" + psr_peek_value(tokens, position + 1), "why": "", "next": position + 2}
+    edit fixed = value
+    edit why = ""
+    if kind is "str":
+        text_node = psr_interpolate_str(value, 0, 0)
+        if get(text_node, "kind") is "Str":
+            fixed = get(text_node, "value")
+        else:
+            why = "a pattern is a fixed text; compare with `is` under `choose:` to use a hole"
+    if kind is "float" or (kind is "symbol" and value is "-"):
+        why = "a number with a fraction cannot be a pattern; compare it under `choose:`"
+    {"kind": kind, "value": fixed, "why": why, "next": position + 1}
+
 # Parse a `choose EXPR:` block - used both as statement and as expression.
 # `position` points at the `choose` keyword. Returns {node, next}.
 define psr_parse_match_node(tokens: [table], position: number) -> table:
@@ -366,8 +384,14 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
             break
         edit pat_value = psr_peek_value(tokens, match_cursor)
         edit pat_kind = psr_peek_kind(tokens, match_cursor)
+        pat_line = psr_peek_line(tokens, match_cursor)
         is_tuple_pat = pat_kind is "symbol" and pat_value is "("
         match_cursor = match_cursor + 1
+        first_pat = psr_pattern(tokens, match_cursor - 1)
+        pat_kind = get(first_pat, "kind")
+        pat_value = get(first_pat, "value")
+        match_cursor = get_int(first_pat, "next")
+        edit pat_why = get(first_pat, "why")
         pat_bindings = []
         edit pat_binding_list = pat_bindings
         if is_tuple_pat:
@@ -426,7 +450,10 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
             if psr_peek_kind(tokens, match_cursor) is "symbol" and psr_peek_value(tokens, match_cursor) is "|":
                 match_cursor = match_cursor + 1
                 alt_pos_list = append(alt_pos_list, match_cursor)
-                match_cursor = match_cursor + 1
+                alt_pat = psr_pattern(tokens, match_cursor)
+                if get(alt_pat, "why") is not "":
+                    pat_why = get(alt_pat, "why")
+                match_cursor = get_int(alt_pat, "next")
             else:
                 break
         # Optional guard: `Pattern if COND -> body`. The arm matches only when
@@ -441,7 +468,9 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
             match_cursor = get_int(guard_r, "next")
         if (psr_peek_kind(tokens, match_cursor) is "symbol" and psr_peek_value(tokens, match_cursor) is "->") or (psr_peek_kind(tokens, match_cursor) is "ident" and psr_peek_value(tokens, match_cursor) is "then"):
             match_cursor = match_cursor + 1
-        body_result = psr_parse_arm_body(tokens, match_cursor, arm_col)
+        edit body_result = psr_parse_arm_body(tokens, match_cursor, arm_col)
+        if pat_why is not "":
+            body_result = set(body_result, "node", {"kind": "Error", "why": pat_why, "line": pat_line, "col": arm_col_now})
         edit prim_arm = {"pattern": pat_value, "pat_kind": pat_kind, "bindings": pat_binding_list, "body": get_map(body_result, "node")}
         if has_guard:
             prim_arm = set(prim_arm, "guard", arm_guard)
@@ -449,8 +478,8 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
         # One extra arm per or-alternative, sharing (aliasing) the same body/guard.
         alt_count = length(alt_pos_list)
         loop alt_i in 0 until alt_count:
-            alt_pos = alt_pos_list[alt_i]
-            edit alt_arm = {"pattern": psr_peek_value(tokens, alt_pos), "pat_kind": psr_peek_kind(tokens, alt_pos), "bindings": part([""], 0, 0), "body": get_map(body_result, "node")}
+            alt_pat = psr_pattern(tokens, alt_pos_list[alt_i])
+            edit alt_arm = {"pattern": get(alt_pat, "value"), "pat_kind": get(alt_pat, "kind"), "bindings": part([""], 0, 0), "body": get_map(body_result, "node")}
             if has_guard:
                 alt_arm = set(alt_arm, "guard", arm_guard)
             arms_list = append(arms_list, alt_arm)
@@ -800,6 +829,8 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
     # location (the old shape) is close to useless - it is the message a reader
     # gets for any syntax the language does not have.
     edit result = {"node": {"kind": "Error", "msg": "expected an expression", "found": value, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": position}
+    if kind is "error":
+        result = {"node": psr_leftover_error(tokens, position), "next": position}
     if is_perform:
         pf_effect = psr_peek_value(tokens, position + 1)
         edit pf_cursor = position + 2
@@ -1043,7 +1074,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         if saw_comma:
             result = {"node": {"kind": "Tuple", "items": tuple_items}, "next": inner_next}
         else:
-            result = {"node": get_map(inner, "node"), "next": inner_next}
+            result = {"node": psr_item_node(tokens, inner), "next": inner_next}
     result
 
 # `TypeName{field: value, ...}` - struct construction. The leading `{`
@@ -1088,7 +1119,7 @@ define psr_parse_struct_cons(tokens: [table], position: number, type_name: text)
             if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
                 cursor = cursor + 1
             value_result = psr_parse_expr(tokens, cursor)
-            field_list = append(field_list, {"name": field_name, "value": get_map(value_result, "node")})
+            field_list = append(field_list, {"name": field_name, "value": psr_item_node(tokens, value_result)})
             cursor = get_int(value_result, "next")
             if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
                 cursor = cursor + 1
@@ -1251,7 +1282,10 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) ->
                     # and every error inside `"{x + nope}"` reported `line 0:0`.
                     # Stamp the STRING's position on the whole subtree - the
                     # error can come from any node in it, not just the top.
-                    raw_ident = psr_stamp_pos(get_map(interp_parsed, "node"), str_line, str_col)
+                    hole_end = get_int(interp_parsed, "next")
+                    hole_open = psr_unclosed(interp_tokens)
+                    hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open)} else if psr_line_goes_on(interp_tokens, hole_end) then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
+                    raw_ident = psr_stamp_pos(hole_node, str_line, str_col)
                 # Wrap in to_text so ints get fmt'd and strings flow through.
                 ident_node = {"kind": "Call", "callee": "to_text", "args": [raw_ident], "line": str_line, "col": str_col}
                 parts = append(parts, ident_node)
@@ -1299,12 +1333,15 @@ define psr_parse_map_literal(tokens: [table], position: number) -> table:
             cursor = psr_skip_newlines(tokens, cursor)
         # Key must be a string literal.
         if kind_here is "str":
-            key_text = value_here
+            key_node = psr_interpolate_str(value_here, psr_peek_line(tokens, cursor), psr_peek_col(tokens, cursor))
+            key_fixed = get(key_node, "kind") is "Str"
+            key_text = if key_fixed then get(key_node, "value") else value_here
+            key_error = {"kind": "Error", "why": "a key in a table literal is a fixed text; write `t[key] = value` to use a hole", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
             cursor += 1
             if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
                 cursor += 1
             value_result = psr_parse_expr(tokens, cursor)
-            pairs = append(pairs, {"key": key_text, "value": get_map(value_result, "node")})
+            pairs = append(pairs, {"key": key_text, "value": if key_fixed then psr_item_node(tokens, value_result) else key_error})
             cursor = get_int(value_result, "next")
             if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
                 cursor += 1
@@ -1331,7 +1368,7 @@ define psr_parse_list_literal(tokens: [table], position: number) -> table:
         if is_eof:
             break
         item_result = psr_parse_expr(tokens, cursor)
-        items = append(items, get_map(item_result, "node"))
+        items = append(items, psr_item_node(tokens, item_result))
         cursor = get_int(item_result, "next")
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor += 1
@@ -1389,7 +1426,8 @@ define psr_parse_if(tokens: [table], position: number) -> table:
     # Only consume the newlines when an `else` actually follows -
     # otherwise the newline ends the statement as before.
     peek_cursor = psr_skip_newlines(tokens, cursor)
-    peek_is_else = psr_peek_kind(tokens, peek_cursor) is "ident" and psr_peek_value(tokens, peek_cursor) is "else"
+    # An `else` further out than this line belongs to an enclosing `if`.
+    peek_is_else = psr_peek_kind(tokens, peek_cursor) is "ident" and psr_peek_value(tokens, peek_cursor) is "else" and (peek_cursor is cursor or psr_peek_col(tokens, peek_cursor) >= psr_line_col(tokens, position))
     # `else:` (colon right after) is BLOCK-form else belonging to an
     # enclosing `if cond:` - never steal it for the expression form.
     peek_is_block_else = peek_is_else and psr_peek_kind(tokens, peek_cursor + 1) is "symbol" and psr_peek_value(tokens, peek_cursor + 1) is ":"
@@ -1429,11 +1467,11 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
         if is_named_arg:
             na_name = psr_peek_value(tokens, cursor)
             na_val = psr_parse_expr(tokens, cursor + 2)
-            args = append(args, {"kind": "NamedArg", "name": na_name, "value": get_map(na_val, "node")})
+            args = append(args, {"kind": "NamedArg", "name": na_name, "value": psr_item_node(tokens, na_val)})
             cursor = get_int(na_val, "next")
         else:
             arg_result = psr_parse_expr(tokens, cursor)
-            args = append(args, get_map(arg_result, "node"))
+            args = append(args, psr_item_node(tokens, arg_result))
             cursor = get_int(arg_result, "next")
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor += 1
@@ -1552,7 +1590,7 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
                     if arg_kind is "eof":
                         break
                     arg_result = psr_parse_expr(tokens, cursor)
-                    args_list = append(args_list, get_map(arg_result, "node"))
+                    args_list = append(args_list, psr_item_node(tokens, arg_result))
                     cursor = get_int(arg_result, "next")
                     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
                         cursor = cursor + 1
@@ -1572,7 +1610,7 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
             # Expect `]`
             if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "]":
                 cursor = cursor + 1
-            node = {"kind": "Index", "object": node, "index": get_map(idx_result, "node"), "line": br_line, "col": br_col}
+            node = {"kind": "Index", "object": node, "index": psr_item_node(tokens, idx_result), "line": br_line, "col": br_col}
         # Try `?` operator (postfix) - desugars to early-return-on-Err.
         is_question = kind_here is "symbol" and value_here is "?"
         if is_question:
@@ -1749,6 +1787,84 @@ define psr_match_bracket(tokens: [table], open_idx: number) -> number:
         i = i + 1
     result
 
+# Is there more on the line the last statement ended on?
+define psr_line_goes_on(tokens: [table], position: number) -> truth:
+    kind = psr_peek_kind(tokens, position)
+    kind is not "newline" and kind is not "eof" and psr_peek_kind(tokens, position - 1) is not "newline" and psr_peek_value(tokens, position) is not "else"
+
+define psr_skip_line(tokens: [table], position: number) -> number:
+    edit cursor = position
+    loop:
+        if psr_peek_kind(tokens, cursor) is "newline" or psr_peek_kind(tokens, cursor) is "eof":
+            break
+        cursor += 1
+    cursor
+
+define psr_leftover_error(tokens: [table], position: number) -> table:
+    found = psr_peek_value(tokens, position)
+    writes = found is "=" or found is "+=" or found is "-=" or found is "*=" or found is "/="
+    why = if psr_peek_kind(tokens, position) is "error" then found else if writes then "only a name or an element of a named list or table can be written to; to change a field, build the value again: `p = P\{..p, x: 4}`" else "`{found}` is left over: the statement before it is already complete"
+    {"kind": "Error", "why": why, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+
+# The node of one item inside brackets, or what is wrong with the token after it.
+define psr_item_node(tokens: [table], parsed: table) -> table:
+    after = get_int(parsed, "next")
+    kind = psr_peek_kind(tokens, after)
+    found = psr_peek_value(tokens, after)
+    ends = kind is "newline" or kind is "eof" or (kind is "symbol" and (found is "," or found is ")" or found is "]" or found is "\}"))
+    node = get_map(parsed, "node")
+    if ends or get(node, "kind") is "Error":
+        node
+    else:
+        {"kind": "Error", "why": if kind is "error" then found else "`{found}` follows a finished value: a `,` or the closing bracket goes before it", "line": psr_peek_line(tokens, after), "col": psr_peek_col(tokens, after)}
+
+# The first bracket that is never closed by its own partner, or -1.
+define psr_unclosed(tokens: [table]) -> number:
+    edit open = [0]
+    edit depth = 0
+    edit found = 0 - 1
+    loop i in 0 until length(tokens):
+        # An unreadable token took the rest of its line with it.
+        if psr_peek_kind(tokens, i) is "error":
+            return 0 - 1
+        if psr_peek_kind(tokens, i) is "symbol" and found < 0:
+            value = psr_peek_value(tokens, i)
+            if value is "(" or value is "[" or value is "\{":
+                depth += 1
+                if depth < length(open):
+                    open[depth] = i
+                else:
+                    open = append(open, i)
+            closes = if value is ")" then "(" else if value is "]" then "[" else if value is "\}" then "\{" else ""
+            if closes is not "" and depth > 0:
+                if psr_peek_value(tokens, open[depth]) is closes:
+                    depth = depth - 1
+                else:
+                    found = open[depth]
+    if found < 0 and depth > 0 then open[depth] else found
+
+define psr_unclosed_why(tokens: [table], position: number) -> text:
+    "the `{psr_peek_value(tokens, position)}` here is never closed"
+
+# Words a statement or a declaration starts with: as a name they would be misread.
+define psr_is_reserved(name: text) -> truth:
+    name is "define" or name is "public" or name is "use" or name is "external" or name is "edit" or name is "loop" or name is "if" or name is "else" or name is "choose" or name is "return" or name is "break" or name is "continue" or name is "defer" or name is "collect" or name is "require" or name is "ensure" or name is "example" or name is "not" or name is "and" or name is "or" or name is "is"
+
+define psr_reserved_error(name: text, line: number, col: number) -> table:
+    {"kind": "ExprStmt", "expr": {"kind": "Error", "why": "`{name}` is a word of the language and cannot be a name", "line": line, "col": col}}
+
+define psr_leftover(tokens: [table], position: number) -> table:
+    {"kind": "ExprStmt", "expr": psr_leftover_error(tokens, position)}
+
+# The column the line holding this token starts at.
+define psr_line_col(tokens: [table], position: number) -> number:
+    edit cursor = position
+    loop:
+        if cursor is 0 or psr_peek_kind(tokens, cursor - 1) is "newline":
+            break
+        cursor = cursor - 1
+    psr_peek_col(tokens, cursor)
+
 # Parse a body of one-or-more statements. A statement is either:
 #   `edit name = expr`   (MutLet - declare mutable)
 #   `name = expr`       (LetOrAssign - decide in codegen)
@@ -1771,6 +1887,10 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         err_stmt = {"kind": "ExprStmt", "expr": {"kind": "Error", "why": "blocks nested too deeply (over {PSR_MAX_DEPTH} levels)", "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}}
         return {"node": {"kind": "Block", "stmts": append([], err_stmt)}, "next": length(tokens) - 1}
     edit cursor = psr_skip_newlines(tokens, position)
+    header = if psr_peek_kind(tokens, position) is "newline" then position - 1 else position - 2
+    if cursor > 1 and psr_peek_kind(tokens, cursor - 1) is "newline" and psr_peek_col(tokens, cursor) <= psr_line_col(tokens, header):
+        empty_stmt = {"kind": "ExprStmt", "expr": {"kind": "Error", "why": "this block is empty: indent what belongs to it", "line": psr_peek_line(tokens, header), "col": psr_line_col(tokens, header)}}
+        return {"node": {"kind": "Block", "stmts": append([], empty_stmt)}, "next": cursor}
     edit statements = []
     loop:
         # Statement-level no-progress guard. There was one INSIDE the plain-
@@ -1928,6 +2048,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         is_for = kind_here is "ident" and value_here is "loop" and psr_peek_kind(tokens, cursor + 1) is "ident" and psr_peek_value(tokens, cursor + 1) is not "let" and (not is_par_for)
         # `choose expr:` - pattern match block.
         is_match = kind_here is "ident" and value_here is "choose"
+        bound_at = if is_mut_decl or is_typed_mut_decl then cursor + 1 else cursor
+        if (is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign) and psr_is_reserved(psr_peek_value(tokens, bound_at)):
+            statements = append(statements, psr_reserved_error(psr_peek_value(tokens, bound_at), psr_peek_line(tokens, bound_at), psr_peek_col(tokens, bound_at)))
+            cursor = psr_skip_newlines(tokens, psr_skip_line(tokens, cursor))
+            continue
         if is_mut_decl:
             mut_name = psr_peek_value(tokens, cursor + 1)
             mut_expr_result = psr_parse_expr(tokens, cursor + 3)
@@ -1939,7 +2064,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             tm_type_result = psr_parse_type(tokens, cursor + 3)
             tm_after_type = get_int(tm_type_result, "next")
             tm_expr_result = psr_parse_expr(tokens, tm_after_type + 1)
-            statements = append(statements, {"kind": "MutLet", "name": tm_name, "value": get_map(tm_expr_result, "node"), "decl_type": get_map(tm_type_result, "node")})
+            statements = append(statements, {"kind": "MutLet", "name": tm_name, "value": get_map(tm_expr_result, "node"), "decl_type": get_map(tm_type_result, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(tm_expr_result, "next")
         if is_typed_let:
             # `name: Type = expr` - immutable, carries a decl_type like typed mut.
@@ -1949,7 +2074,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             if psr_peek_kind(tokens, tl_after) is "symbol" and psr_peek_value(tokens, tl_after) is "=":
                 tl_after = tl_after + 1
             tl_expr_result = psr_parse_expr(tokens, tl_after)
-            statements = append(statements, {"kind": "LetOrAssign", "name": tl_name, "value": get_map(tl_expr_result, "node"), "decl_type": get_map(tl_type_result, "node")})
+            statements = append(statements, {"kind": "LetOrAssign", "name": tl_name, "value": get_map(tl_expr_result, "node"), "decl_type": get_map(tl_type_result, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(tl_expr_result, "next")
         if is_let_or_assign:
             assign_name = value_here
@@ -2315,19 +2440,20 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                     ci = ci - 1
                 statements = append(statements, {"kind": "IfBlock", "cond": get_map(cond_probe, "node"), "then": get_map(then_body_result, "node"), "else": else_node})
                 cursor = if_cursor
-        is_plain_expr = not (is_example or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
+        is_plain_expr = not (is_example or is_compound_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
         if is_plain_expr:
             expr_result = psr_parse_expr(tokens, cursor)
             expr_next = get_int(expr_result, "next")
-            # Infinite-loop guard: if parse_expr can't make progress
-            # (e.g. unexpected token at cursor), advance by one to
-            # keep the body loop terminating. The malformed statement
-            # is lost but the file still finishes parsing.
             if expr_next is cursor:
-                cursor = cursor + 1
+                statements = append(statements, {"kind": "ExprStmt", "expr": get_map(expr_result, "node")})
+                cursor = psr_skip_line(tokens, cursor)
             else:
                 statements = append(statements, {"kind": "ExprStmt", "expr": get_map(expr_result, "node"), "line": psr_peek_line(tokens, cursor)})
                 cursor = expr_next
+        # What a statement leaves on its line would be dropped in silence.
+        if cursor is not stmt_start and psr_line_goes_on(tokens, cursor):
+            statements = append(statements, psr_leftover(tokens, cursor))
+            cursor = psr_skip_line(tokens, cursor)
         cursor = psr_skip_newlines(tokens, cursor)
         if cursor is stmt_start:
             break
@@ -2459,7 +2585,7 @@ define psr_parse_data(tokens: [table], position: number) -> table:
             if comma_kind is "symbol" and comma_val is ",":
                 cursor = cursor + 1
         if not is_break and not is_ident_case:
-            cursor = cursor + 1
+            break
     {"node": {"kind": "Data", "name": name, "generics": data_gen_list, "fields": field_list}, "next": cursor}
 
 # --- enum decls ---
@@ -2712,7 +2838,6 @@ define psr_parse_handle(tokens: [table], position: number) -> table:
         cursor = get_int(ret_result, "next")
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor = cursor + 1
-    cursor = psr_skip_newlines(tokens, cursor)
     body_result = psr_parse_body(tokens, cursor)
     cursor = get_int(body_result, "next")
     handler_name = "__handler_{eff_name}_{op_name}"
@@ -2802,6 +2927,9 @@ define psr_parse_use(tokens: [table], position: number) -> table:
     {"node": {"kind": "UseDecl", "name": name, "only": only}, "next": psr_skip_use(tokens, position)}
 
 public define self_parse(tokens: [table]) -> table:
+    unclosed = psr_unclosed(tokens)
+    if unclosed >= 0:
+        return {"kind": "Program", "decls": append([], {"kind": "Stray", "why": psr_unclosed_why(tokens, unclosed), "line": psr_peek_line(tokens, unclosed), "col": psr_peek_col(tokens, unclosed)})}
     edit cursor = psr_skip_newlines(tokens, 0)
     edit decls = []
     loop:
@@ -3002,7 +3130,11 @@ public define self_parse(tokens: [table]) -> table:
             cursor = get_int(handle_result, "next")
         not_recognized = not (is_fn or is_fn_retired or is_data or is_enum or is_unsupported_decl or is_extern or is_use or is_orbmark or is_type_decl or is_const or is_top_const or is_effect or is_handle)
         if not_recognized:
-            cursor = cursor + 1
+            decls = append(decls, {"kind": "Stray", "why": if kind_here is "error" then value_here else "`{value_here}` starts no declaration; a file holds `define`, `type`, `use`, `effect`, `handle` and `NAME = value`", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
+            cursor = psr_skip_effect(tokens, cursor)
+        if cursor is not decl_start and psr_line_goes_on(tokens, cursor):
+            decls = append(decls, set(psr_leftover_error(tokens, cursor), "kind", "Stray"))
+            cursor = psr_skip_effect(tokens, cursor)
         cursor = psr_skip_newlines(tokens, cursor)
         # Nothing was consumed: step over one token so the file still finishes
         # and the errors that follow get reported. Spinning here is the worst

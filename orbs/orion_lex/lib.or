@@ -226,14 +226,9 @@ define slx_scan_char(bytes: [number], start: number, byte_count: number, line: n
         cursor += 1
         {"token": slx_make_token("int", slx_int_to_text(value), line, col), "next": cursor}
     else:
-        # Malformed (empty '' or unterminated). Advance one byte so the main
-        # loop can't hang; emit nothing usable - a later parse error follows.
-        {"token": slx_make_token("newline", "\n", line, col), "next": start + 1}
+        {"token": slx_make_token("error", "a character is one letter or one escape between two `'`; write text in `\"`", line, col), "next": slx_skip_comment(bytes, start, byte_count)}
 
 define slx_scan_string(bytes: [number], start: number, byte_count: number, line: number, col: number) -> table:
-    # Consume the opening quote, walk until the closing one. Returns
-    # next=start when the string is unterminated - caller turns that into
-    # a lex error.
     edit cursor = start + 1
     edit buffer = bytes_zeros(0)
     edit closed = false
@@ -256,6 +251,8 @@ define slx_scan_string(bytes: [number], start: number, byte_count: number, line:
         if current is 92 and cursor + 1 < byte_count:
             next_byte = byte_at(bytes, cursor + 1)
             resolved = slx_resolve_escape(next_byte)
+            if next_byte is 92 and cursor + 2 < byte_count and byte_at(bytes, cursor + 2) is 123 and brace_depth is 0:
+                return {"token": slx_make_token("error", "`\\\\` right before a hole is not supported; join the texts with `+`", line, col), "next": slx_skip_comment(bytes, start, byte_count)}
             if resolved >= 0:
                 buffer = append(buffer, resolved)
                 cursor += 2
@@ -281,7 +278,11 @@ define slx_scan_string(bytes: [number], start: number, byte_count: number, line:
     # handed to the expression parser as a bare `{`, which the map-literal loop
     # then spun on forever.)
     str_token = set(slx_make_token("str", text_value, line, col), "holes", brace_depth)
-    {"token": str_token, "next": cursor, "closed": closed}
+    # An open hole has its own message in the parser.
+    if closed or brace_depth > 0:
+        {"token": str_token, "next": cursor}
+    else:
+        {"token": slx_make_token("error", "the text that starts here is never closed with `\"`", line, col), "next": cursor}
 
 # --- multi-char symbol detection ---
 
@@ -489,7 +490,8 @@ public define self_lex(source: text) -> [table]:
         if is_unknown:
             op_text = slx_scan_op(bytes, cursor, byte_count)
             if op_text is "":
-                cursor += 1
+                tokens = slx_push_token(tokens, slx_make_token("error", "this character means nothing in Orion; names use a-z, A-Z, 0-9 and _", line, col))
+                cursor = slx_skip_comment(bytes, cursor, byte_count)
             else:
                 op_length = bytes_count(bytes_of(op_text))
                 tokens = slx_push_token(tokens, slx_make_token("symbol", op_text, line, col))
