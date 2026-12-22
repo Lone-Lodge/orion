@@ -4,7 +4,7 @@ The short version: build it, change it, prove it, and keep the diff small.
 
 ## Build
 
-You need `clang`. Nothing else.
+You need `clang`, and `bash` (Git Bash on Windows).
 
 ```sh
 bash tools/bootstrap.sh
@@ -15,15 +15,14 @@ rebuilds itself to a fixpoint, `orbit` is built, and the smoke suite runs.
 
 ## Prove it
 
-Every gate is a shell script in `tools/`, and every one of them is meant to be
-run from the repo root. The ones a change usually has to answer to:
-
 ```sh
-bash tools/test.sh              # 228 smoke tests, one feature each
-bash tools/negative_test.sh     # 38 programs that must be rejected
-bash tools/project_test.sh      # the gates that need a project of their own
-bash tools/docs_check.sh        # the guide compiles, and its contrast is AAA
+bash tools/gates.sh              # every gate, and exactly what CI runs
+bash tools/gates.sh negative lsp # only the ones whose name contains a word
 ```
+
+Each gate is also a script of its own in `tools/`, run from the repo root. A new
+`tools/<name>_test.sh` or `<name>_check.sh` is picked up by being there. The lsp
+and wasm gates want `node`, and the docs gate `python`.
 
 A change that adds behaviour adds a test that fails without it. A gate nobody
 runs is worse than no gate: `tests/keywords` sat green for a month while the
@@ -36,8 +35,8 @@ language moved out from under it, and nothing said a word.
   it repeats the line below it, delete it.
 - **One subject line, lower case, saying what is now true.** `parser: a rule
   body ends at patch and law`, not `fix parser bug`.
-- **No retired spellings.** `tools/orbstat.or` reports them; the corpus is at
-  37 orbs of 37 clean and should stay there.
+- **No retired spellings.** `orbit run tools/orbstat.or` reports them; every orb is
+  clean and should stay there.
 
 ## Sending a change
 
@@ -46,7 +45,7 @@ has been released. Open your pull request against `dev` - it is the default
 branch, so a fork targets it without you having to think about it.
 
 You cannot push here, and that is the point: fork, branch off `dev`, and open a
-pull request. CI runs the gates on every one, on Linux and Windows, and `dev`
+pull request. CI runs the gates on every one, on Linux, Windows and macOS, and `dev`
 will not take a merge until they are green. Nothing lands unread and unproven.
 
 `main` only moves for a release, and only by the maintainer.
