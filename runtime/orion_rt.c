@@ -3099,7 +3099,8 @@ long long orion_stderr_line(const char *s) {
 /* 0 = free, 1 = ready, 2 = running, 3 = done, 4 = sleeping until `wake_ms`,
  * 5 = parked until `wait_fd` is readable or `wake_ms` passes,
  * 6 = parked until child process `wait_fd` (a proc-table id) exits or
- *     `wake_ms` passes */
+ *     `wake_ms` passes
+ * 7 = parked until task `wait_fd` is done */
 typedef struct {
     void *stack_ctx;
     void *clos;
@@ -3115,6 +3116,19 @@ typedef struct {
 static orion_task_slot orion_tasks[ORION_MAX_TASKS];
 static int orion_task_current = -1;
 static int orion_task_live = 0;
+
+static void orion_task_wake_waiters(void) {
+    for (int i = 0; i < ORION_MAX_TASKS; i++)
+        if (orion_tasks[i].state == 7 && orion_tasks[orion_tasks[i].wait_fd].state == 3)
+            orion_tasks[i].state = 1;
+}
+
+static void orion_task_stuck(const char *why) {
+    fflush(stdout);
+    fprintf(stderr, "orion: %s\n", why);
+    orion_trail_note_trap();
+    exit(70);
+}
 
 static int orion_task_alloc(void *clos, long long arg) {
     for (int i = 0; i < ORION_MAX_TASKS; i++) {
@@ -3675,6 +3689,7 @@ long long orion_task_yield(void) {
 static long long orion_sched_wake_due(void) {
     long long now = __orion_monotonic_ms();
     long long soonest = -1;
+    orion_task_wake_waiters();
     for (int i = 0; i < ORION_MAX_TASKS; i++) {
         if (orion_tasks[i].state != 4) continue;
         if (orion_tasks[i].wake_ms <= now) {
@@ -3827,6 +3842,7 @@ long long orion_task_yield(void) {
 static long long orion_sched_wake_due(void) {
     long long now = __orion_monotonic_ms();
     long long soonest = -1;
+    orion_task_wake_waiters();
     for (int i = 0; i < ORION_MAX_TASKS; i++) {
         if (orion_tasks[i].state != 4) continue;
         if (orion_tasks[i].wake_ms <= now) {
@@ -3936,15 +3952,29 @@ long long orion_task_await(long long id) {
     if (id < 0 || id >= ORION_MAX_TASKS) return 0;
     int idx = (int)id;
     if (orion_tasks[idx].state == 0) return 0;
-    orion_sched_drive(idx);
+    int me = orion_task_current;
+    if (me < 0) {
+        orion_sched_drive(idx);
+    } else if (orion_tasks[idx].state != 3) {
+        /* Only the scheduler's own stack may drive, so a task waits its turn. */
+        orion_tasks[me].wait_fd = idx;
+        orion_tasks[me].state = 7;
+#ifdef _WIN32
+        SwitchToFiber(orion_sched_fiber);
+#else
+        swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
+#endif
+    }
+    if (orion_tasks[idx].state != 3) orion_task_stuck("this task can never finish: the tasks left all wait for each other");
     long long r = orion_tasks[idx].result;
-    if (orion_tasks[idx].state == 3) orion_task_release(idx);
+    orion_task_release(idx);
     return r;
 }
 
 /* Run every ready task to completion; returns how many finished. Results are
  * still collected with await. */
 long long orion_task_run_all(void) {
+    if (orion_task_current >= 0) orion_task_stuck("run_all() inside a task would wait for the task itself; await the tasks you need");
     orion_sched_drive(-1);
     long long done = 0;
     for (int i = 0; i < ORION_MAX_TASKS; i++)
@@ -3958,6 +3988,7 @@ long long orion_task_run_all(void) {
  * own work (accepting connections) while detached tasks run - run_all()
  * would block it until every task finished. Returns tasks given a slice. */
 long long orion_task_pump(void) {
+    if (orion_task_current >= 0) return orion_task_yield();
     orion_sched_wake_due();
     long long ran = 0;
     for (int i = 0; i < ORION_MAX_TASKS; i++) {
