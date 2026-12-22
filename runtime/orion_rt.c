@@ -914,6 +914,85 @@ extern void *orion_slots;
 extern long long orion_map_has(void *m, const char *key);
 extern long long orion_map_get(void *m, const char *key);
 
+extern void *orion_map_new_persist(void);
+extern long long orion_map_idx_find(void *m, const char *key);
+extern void orion_map_set_persist(void *m, const char *key, long long v);
+
+/* A slot is one untyped word, so what was written is kept beside it: a read
+ * of another kind stops instead of answering with somebody else's bits. No
+ * slot is ever removed, so an entry's position is its identity. The emitter
+ * passes the same numbers to orion_slot_put. */
+enum { SLOT_WHOLE, SLOT_REAL, SLOT_POINTER };
+static unsigned char *slot_kinds = NULL;
+static long long slot_kinds_cap = 0;
+
+static long long *slot_word(long long at) {
+    return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
+}
+
+long long orion_slot_put(const char *key, long long word, long long kind) {
+    if (!orion_slots) orion_slots = orion_map_new_persist();
+    long long at = orion_map_idx_find(orion_slots, key);
+    if (at >= 0) {
+        *slot_word(at) = word;
+    } else {
+        at = ((long long *)orion_slots)[2];
+        if (at == slot_kinds_cap) {
+            slot_kinds_cap = at ? at * 2 : 64;
+            slot_kinds = (unsigned char *)realloc(slot_kinds, (size_t)slot_kinds_cap);
+            if (!slot_kinds) {
+                fprintf(stderr, "[orion] out of memory in the slot store\n");
+                exit(70);
+            }
+        }
+        orion_map_set_persist(orion_slots, key, word);
+    }
+    slot_kinds[at] = (unsigned char)kind;
+    return 0;
+}
+
+static long long slot_find(const char *key) {
+    return orion_slots ? orion_map_idx_find(orion_slots, key) : -1;
+}
+
+long long orion_slot_holds(const char *key) { return slot_find(key) >= 0; }
+
+long long orion_trail_note_trap(void);
+
+static void slot_wrong_kind(const char *key, long long at, const char *wanted) {
+    static const char *const held[] = {
+        "a whole number", "a number with decimals", "text, a list or a table"};
+    fflush(stdout);
+    fprintf(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
+            key, held[slot_kinds[at]], wanted);
+    orion_trail_note_trap();
+    exit(70);
+}
+
+long long orion_slot_whole(const char *key) {
+    long long at = slot_find(key);
+    if (at < 0) return 0;
+    if (slot_kinds[at] != SLOT_WHOLE) slot_wrong_kind(key, at, "a whole number");
+    return *slot_word(at);
+}
+
+double orion_slot_real(const char *key) {
+    long long at = slot_find(key);
+    if (at < 0) return 0;
+    if (slot_kinds[at] == SLOT_POINTER) slot_wrong_kind(key, at, "a number");
+    if (slot_kinds[at] == SLOT_WHOLE) return (double)*slot_word(at);
+    double real;
+    memcpy(&real, slot_word(at), sizeof real);
+    return real;
+}
+
+const char *orion_slot_pointer(const char *key) {
+    long long at = slot_find(key);
+    if (at < 0) return orion_text_empty();
+    if (slot_kinds[at] != SLOT_POINTER) slot_wrong_kind(key, at, "text, a list or a table");
+    return (const char *)(uintptr_t)*slot_word(at);
+}
+
 /* Queue the key's OLD value for deferred free, if it was one of our
  * evacuated copies. code tells the shape: a text's malloc base sits 16
  * bytes before the pointer, a list spine IS its base, and a list:text's

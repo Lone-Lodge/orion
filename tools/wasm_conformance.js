@@ -106,7 +106,6 @@ const KNOWN_GAPS = {
   // The wasm backend says so itself: "the wasm backend does not support
   // `Lambda` expressions yet". Not a gap this test opened - it is the whole
   // lambda feature, and every lambda test would sit here if one existed.
-  'test_38_slots_hold_a_number.or': 'a slot counter answers wrong; it trapped on a missing host import before the runner had slots',
   'test_57_lambda_answers.or': 'the wasm backend has no lambdas at all, so a test about what a lambda answers cannot run there',
   'test_7_fields_sharing_a_name.or': 'struct fields are laid out by name, so a list of reals and another list under one field name are refused, not misread',
   'test_7_named_number_arguments.or': 'the wasm backend has no named arguments',

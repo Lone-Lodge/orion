@@ -40,6 +40,9 @@ extern void *orion_alloc(long long size);
 void *orion_slots = 0;
 long long orion_map_has(void *m, const char *key) { (void)m; (void)key; return 0; }
 long long orion_map_get(void *m, const char *key) { (void)m; (void)key; return 0; }
+void *orion_map_new_persist(void) { return 0; }
+long long orion_map_idx_find(void *m, const char *key) { (void)m; (void)key; return -1; }
+void orion_map_set_persist(void *m, const char *key, long long v) { (void)m; (void)key; (void)v; }
 
 #define ARENA_START (256u * 1024u)
 

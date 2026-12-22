@@ -100,6 +100,10 @@ define collect_extern_calls(module: IRModule) -> [text]:
     declares
 
 
+# Where `collect_strings` put this string.
+define string_place(string: text) -> number:
+    slot_get_number("emit:string:{string}")
+
 # Walk the module to collect every distinct string literal used by
 # print_str or const_str instructions. Returned list is in first-seen order.
 define collect_strings(module: IRModule) -> [text]:
@@ -112,8 +116,11 @@ define collect_strings(module: IRModule) -> [text]:
             inst = fn_value.instructions[ii]
             is_str_op = inst.op is "print_str" or inst.op is "const_str"
             if is_str_op:
-                existing = string_list_index(result, inst.name)
-                if existing < 0:
+                at = string_place(inst.name)
+                # The place may be left from an earlier module, so it has to hold.
+                known = at < length(result) and result[at] is inst.name
+                if not known:
+                    slot_set("emit:string:{inst.name}", length(result))
                     result = append(result, inst.name)
     result
 
@@ -187,7 +194,7 @@ define ssa_value_type(value_id: number, fn_value: IRFn, module: IRModule) -> tex
             inst.type_text
 
 
-public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_value: IRFn, module: IRModule) -> text:
+public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRModule) -> text:
     op = inst.op
     is_icmp = op is "icmp_eq" or op is "icmp_ne" or op is "icmp_lt" or op is "icmp_le" or op is "icmp_gt" or op is "icmp_ge"
     is_logical = op is "iand" or op is "ior"
@@ -218,8 +225,7 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
         result = "    {value_ref(my_id)} = bitcast i64 {value_ref(inst.value)} to double"
 
     if op is "slot_get_real":
-        sgr_w = "%v{my_id}.w"
-        result = "    {sgr_w} = call i64 @orion_slot_get_int(ptr {value_ref(inst.value)})\n    {value_ref(my_id)} = bitcast i64 {sgr_w} to double"
+        result = "    {value_ref(my_id)} = call double @orion_slot_real(ptr {value_ref(inst.value)})"
 
     if op is "call":
         n_args = length(inst.args)
@@ -445,7 +451,7 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
     if op is "print_str":
         # Look up the global name for this string and call puts -
         # the bytes start 16 past the H1 header.
-        idx = string_list_index(strings, inst.name)
+        idx = string_place(inst.name)
         ps_name = "%v{my_id}.ps"
         l0 = "    {ps_name} = getelementptr i8, ptr @.str_{idx}, i64 16"
         l1 = "    call i32 @puts(ptr {ps_name})"
@@ -453,7 +459,7 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
         result = "{l0}\n{l1}\n{l2}"
 
     if op is "const_str":
-        idx = string_list_index(strings, inst.name)
+        idx = string_place(inst.name)
         # Pointer to the first byte of the global string.
         result = "    {value_ref(my_id)} = getelementptr i8, ptr @.str_{idx}, i64 16"
 
@@ -563,16 +569,16 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
 
     if op is "slot_get":
         # Always returns ptr; type_text on inst tells caller what to do.
-        result = "    {value_ref(my_id)} = call ptr @orion_slot_get(ptr {value_ref(inst.value)})"
+        result = "    {value_ref(my_id)} = call ptr @orion_slot_pointer(ptr {value_ref(inst.value)})"
 
     if op is "slot_has":
-        result = "    {value_ref(my_id)} = call i64 @orion_slot_has(ptr {value_ref(inst.value)})"
+        result = "    {value_ref(my_id)} = call i64 @orion_slot_holds(ptr {value_ref(inst.value)})"
 
     if op is "text_hash":
         result = "    {value_ref(my_id)} = call i64 @orion_text_hash(ptr {value_ref(inst.value)})"
 
     if op is "slot_get_int":
-        result = "    {value_ref(my_id)} = call i64 @orion_slot_get_int(ptr {value_ref(inst.value)})"
+        result = "    {value_ref(my_id)} = call i64 @orion_slot_whole(ptr {value_ref(inst.value)})"
 
     if op is "slot_set":
         # val_id may be i64 or ptr. Pointer values pass the evacuation
@@ -596,10 +602,11 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
             tmp = "%v{my_id}.sp"
             l0 = "    {evp} = call ptr @orion_slot_evac(ptr {value_ref(inst.lhs)}, ptr {value_ref(inst.value)}, i64 {code})"
             l1 = "    {tmp} = ptrtoint ptr {evp} to i64"
-            l2 = "    {value_ref(my_id)} = call i64 @orion_slot_set(ptr {value_ref(inst.value)}, i64 {tmp})"
+            l2 = "    {value_ref(my_id)} = call i64 @orion_slot_put(ptr {value_ref(inst.value)}, i64 {tmp}, i64 2)"
             result = "{l0}\n{l1}\n{l2}"
         else:
-            result = "    {value_ref(my_id)} = call i64 @orion_slot_set(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)})"
+            real = if val_inst.op is "bits_of_real" then 1 else 0
+            result = "    {value_ref(my_id)} = call i64 @orion_slot_put(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {real})"
 
     is_text_cmp = op is "text_eq" or op is "text_ne" or op is "text_lt" or op is "text_le" or op is "text_gt" or op is "text_ge"
     if is_text_cmp:
@@ -1171,7 +1178,7 @@ define emit_param_types(params: [Param]) -> text:
     result
 
 
-public define emit_fn(fn_value: IRFn, strings: [text], module: IRModule) -> text:
+public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
     name = fn_value.name
     # Skip compile-time aliases: their callers are dispatched straight to the
     # typed runtime helpers.
@@ -1201,12 +1208,12 @@ public define emit_fn(fn_value: IRFn, strings: [text], module: IRModule) -> text
         loop hi in 0 until total:
             h_inst = fn_value.instructions[hi]
             if h_inst.op is "alloca":
-                chunks = append(chunks, emit_instruction(h_inst, hi, strings, fn_value, module))
+                chunks = append(chunks, emit_instruction(h_inst, hi, fn_value, module))
                 chunks = append(chunks, "\n")
         loop index in 0 until total:
             inst = fn_value.instructions[index]
             if inst.op is not "alloca":
-                line = emit_instruction(inst, index, strings, fn_value, module)
+                line = emit_instruction(inst, index, fn_value, module)
                 chunks = append(chunks, line)
                 chunks = append(chunks, "\n")
         chunks = append(chunks, "\}\n")
@@ -2078,65 +2085,12 @@ define emit_runtime() -> text:
     text = "{text}  call void @orion_map_idx_add(ptr %map, ptr %key_copy, i64 %new_len)\n"
     text = "{text}  ret void\n"
     text = "{text}\}\n\n"
-    text = "{text}define ptr @orion_slot_get(ptr %key) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %m = load ptr, ptr @orion_slots\n"
-    text = "{text}  %is_null = icmp eq ptr %m, null\n"
-    text = "{text}  br i1 %is_null, label %init, label %get\n"
-    text = "{text}init:\n"
-    text = "{text}  %new = call ptr @orion_map_new_persist()\n"
-    text = "{text}  store ptr %new, ptr @orion_slots\n"
-    text = "{text}  br label %get\n"
-    text = "{text}get:\n"
-    text = "{text}  %m2 = load ptr, ptr @orion_slots\n"
-    text = "{text}  %has = call i64 @orion_map_has(ptr %m2, ptr %key)\n"
-    text = "{text}  %miss = icmp eq i64 %has, 0\n"
-    text = "{text}  br i1 %miss, label %empty, label %fetch\n"
-    text = "{text}empty:\n"
-    text = "{text}  %eo = getelementptr i8, ptr @.empty_str, i64 16\n"
-    text = "{text}  ret ptr %eo\n"
-    text = "{text}fetch:\n"
-    text = "{text}  %raw = call i64 @orion_map_get(ptr %m2, ptr %key)\n"
-    text = "{text}  %p = inttoptr i64 %raw to ptr\n"
-    text = "{text}  ret ptr %p\n"
-    text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_slot_set(ptr %key, i64 %val) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %m = load ptr, ptr @orion_slots\n"
-    text = "{text}  %is_null = icmp eq ptr %m, null\n"
-    text = "{text}  br i1 %is_null, label %init, label %store\n"
-    text = "{text}init:\n"
-    text = "{text}  %new = call ptr @orion_map_new_persist()\n"
-    text = "{text}  store ptr %new, ptr @orion_slots\n"
-    text = "{text}  br label %store\n"
-    text = "{text}store:\n"
-    text = "{text}  %m2 = load ptr, ptr @orion_slots\n"
-    text = "{text}  call void @orion_map_set_persist(ptr %m2, ptr %key, i64 %val)\n"
-    text = "{text}  ret i64 0\n"
-    text = "{text}\}\n\n"
-    # slot_has / slot_get_int: typed slot probes (no ptr round-trip).
-    text = "{text}define i64 @orion_slot_has(ptr %key) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %m = load ptr, ptr @orion_slots\n"
-    text = "{text}  %is_null = icmp eq ptr %m, null\n"
-    text = "{text}  br i1 %is_null, label %no, label %chk\n"
-    text = "{text}no:\n"
-    text = "{text}  ret i64 0\n"
-    text = "{text}chk:\n"
-    text = "{text}  %has = call i64 @orion_map_has(ptr %m, ptr %key)\n"
-    text = "{text}  ret i64 %has\n"
-    text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_slot_get_int(ptr %key) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %m = load ptr, ptr @orion_slots\n"
-    text = "{text}  %is_null = icmp eq ptr %m, null\n"
-    text = "{text}  br i1 %is_null, label %zero, label %get\n"
-    text = "{text}zero:\n"
-    text = "{text}  ret i64 0\n"
-    text = "{text}get:\n"
-    text = "{text}  %v = call i64 @orion_map_get(ptr %m, ptr %key)\n"
-    text = "{text}  ret i64 %v\n"
-    text = "{text}\}\n\n"
+    # The slot store itself lives in the C runtime, over the map above.
+    text = "{text}declare i64 @orion_slot_put(ptr, i64, i64)\n"
+    text = "{text}declare i64 @orion_slot_holds(ptr)\n"
+    text = "{text}declare i64 @orion_slot_whole(ptr)\n"
+    text = "{text}declare double @orion_slot_real(ptr)\n"
+    text = "{text}declare ptr @orion_slot_pointer(ptr)\n\n"
     # File I/O via libc stdio.
     text = "{text}declare ptr @fopen(ptr, ptr)\n"
     text = "{text}declare i32 @fclose(ptr)\n"
@@ -2873,7 +2827,7 @@ public define emit_module(module: IRModule) -> text:
                 ret_ll = llvm_type_of(fn_value.return_type)
                 chunks = append(chunks, "declare {ret_ll} @{fn_value.name}({emit_param_types(fn_value.params)})\n\n")
         if not is_extern_decl:
-            chunks = append(chunks, emit_fn(fn_value, strings, module))
+            chunks = append(chunks, emit_fn(fn_value, module))
             chunks = append(chunks, "\n")
     # Wrapper @main: stash argc/argv to globals so argc()/argv(i) can read
     # them, then delegate to user's orion_main. We always emit this - if

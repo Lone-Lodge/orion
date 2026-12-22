@@ -1867,7 +1867,7 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
 # else is invisible outside its own orb, so it can neither collide with nor be
 # called from another one. `main` is exempt (the emitter looks it up by name).
 define slot_int_or_zero(key: text) -> number:
-    if slot_has(key) then slot_get_number(key) else 0
+    slot_get_number(key)
 
 # All these registries are keyed by compilation EPOCH (see ast_program_to_ir),
 # so a stale entry from an earlier compile in the same process can never bind.
@@ -6798,13 +6798,13 @@ define upp_promote_fn(body: table, fn_name: text) -> table:
 # test runner does two hundred), and a decision left over from the last one
 # would answer for a function this one never declared.
 define num_k_var(fn_name: text, name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:v:{fn_name}:{name}"
+    "{slot_get(\"num:run\")}v:{fn_name}:{name}"
 
 define num_k_ret(fn_name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:r:{fn_name}"
+    "{slot_get(\"num:run\")}r:{fn_name}"
 
 define num_k_pnum(fn_name: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:pn:{fn_name}:{i}"
+    "{slot_get(\"num:run\")}pn:{fn_name}:{i}"
 
 # A FIELD site, keyed by the field NAME alone rather than by type-and-name.
 # A read `c.hi` does not say which type `c` is - the pass runs before anything
@@ -6812,76 +6812,97 @@ define num_k_pnum(fn_name: text, i: number) -> text:
 # share a field name share its answer, which over-approximates, which is the
 # safe direction.
 define num_k_field(field: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:f:{field}"
+    "{slot_get(\"num:run\")}f:{field}"
 
 # The ELEMENT site of a list. `xs: [number]` is two questions - what the
 # binding is, and what it holds - and only the second one has an answer here.
-# Which SLOT KEY was written with a real number. A slot holds one 64-bit word
-# and takes a double as its bits, so the read has to know which way to look at
-# it - and the only thing that says so is the write.
-#
-# Keyed by the key EXPRESSION as written: the local that holds it, or the
-# literal itself. Per function, because `kv` is a name half the corpus uses and
-# a mark that crossed functions would answer for somebody else's slot.
-define num_k_slot(fn_name: text, key_name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:slot:{fn_name}:{key_name}"
+# Was a real number written under a SLOT KEY spelled like this, anywhere? The
+# read has to know, because it settles a type. A miss is not a wrong answer:
+# the store keeps each value's kind and stops a read of the wrong one.
+define num_k_slot(spelling: text) -> text:
+    "{slot_get(\"num:run\")}slot:{spelling}"
 
-# The key as a name to remember it by, or "" when it is neither a local nor a
-# literal - an interpolation built inline, say, which nothing can match up.
-define num_slot_key(node: table) -> text:
-    if get(node, "kind") is "Ident":
-        get(node, "name")
-    else if get(node, "kind") is "Str":
-        "lit:" + get(node, "value")
-    else:
-        ""
+# A key as it is written, holes left out: `"at:{id}"` is one spelling in every
+# function. A local answers with what it was bound to, a parameter with itself.
+define num_slot_key(node: table, fn_name: text) -> text:
+    kind = get(node, "kind")
+    if kind is "Str":
+        return "'{get(node, \"value\")}"
+    if kind is "Ident":
+        bound = num_told(num_k_note("keyof", fn_name, get(node, "name")))
+        return if bound is not "" then bound else "{fn_name}.{get(node, \"name\")}"
+    if kind is not "Call":
+        return ""
+    edit spelling = "{get(node, \"callee\")}("
+    loop arg in get_list(node, "args"):
+        spelling = if get(arg, "kind") is "Str" then "{spelling}'{get(arg, \"value\")}," else "{spelling}*,"
+    spelling
+
+# `key` of `fn_name` names a slot, so a call that hands it a key speaks of the
+# same slot.
+define num_note_slot_key(key: table, fn_name: text):
+    if get(key, "kind") is "Ident":
+        num_mark(num_k_note("takeskey", fn_name, ""))
+        num_mark(num_k_note("slotkey", fn_name, get(key, "name")))
+
+define num_join_slot_key(callee: text, name: text, key: table, fn_name: text):
+    if not slot_has(num_k_note("slotkey", callee, name)):
+        return
+    num_note_slot_key(key, fn_name)
+    given = num_slot_key(key, fn_name)
+    if given is "":
+        return
+    if slot_has(num_k_slot(given)):
+        num_mark(num_k_slot("{callee}.{name}"))
+    if slot_has(num_k_slot("{callee}.{name}")):
+        num_mark(num_k_slot(given))
 
 define num_k_elem(fn_name: text, name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:e:{fn_name}:{name}"
+    "{slot_get(\"num:run\")}e:{fn_name}:{name}"
 
 # Is parameter `i` of `fn_name` a `[number]`?
 define num_k_lpnum(fn_name: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:lp:{fn_name}:{i}"
+    "{slot_get(\"num:run\")}lp:{fn_name}:{i}"
 
 # The element site of the list a function ANSWERS with.
 define num_k_eret(fn_name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:er:{fn_name}"
+    "{slot_get(\"num:run\")}er:{fn_name}"
 
 # Does `fn_name` declare that it answers `list of number` or `table of number`?
 define num_k_lret(fn_name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:lr:{fn_name}"
+    "{slot_get(\"num:run\")}lr:{fn_name}"
 
 # A FUNCTION-TYPED FIELD's parts. Keyed by the field name, like every other
 # field site - a read `d.roll(9)` does not say which type `d` is.
 define num_k_ffret(field: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:ffr:{field}"
+    "{slot_get(\"num:run\")}ffr:{field}"
 
 define num_k_ffpar(field: text, j: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:ffp:{field}:{j}"
+    "{slot_get(\"num:run\")}ffp:{field}:{j}"
 
 # A TUPLE ELEMENT site. `-> (number, number)` is two questions, one per
 # position, and they get separate answers - unlike a list, whose elements
 # share one. Destructuring reads `temp[i]` with a literal `i`, so the position
 # is known on both sides.
 define num_k_tret(fn_name: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:tr:{fn_name}:{i}"
+    "{slot_get(\"num:run\")}tr:{fn_name}:{i}"
 
 define num_k_tvar(fn_name: text, name: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:tv:{fn_name}:{name}:{i}"
+    "{slot_get(\"num:run\")}tv:{fn_name}:{name}:{i}"
 
 # Does `fn_name` answer with a tuple carrying `number`?
 define num_k_tnum(fn_name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:tn:{fn_name}"
+    "{slot_get(\"num:run\")}tn:{fn_name}"
 
 # A VARIANT PAYLOAD site: `type json: JBool(number)`. Keyed by the variant
 # name, which the language already treats as globally unique - two enums
 # sharing one is a hard error at the call, not a silent pick.
 define num_k_vpay(variant: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:vp:{variant}:{i}"
+    "{slot_get(\"num:run\")}vp:{variant}:{i}"
 
 # Is payload slot `i` of `variant` declared `number`?
 define num_k_vpnum(variant: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:vpn:{variant}:{i}"
+    "{slot_get(\"num:run\")}vpn:{variant}:{i}"
 
 # Constructing a variant writes its payload: a bare number marks the slot, a list
 # and the slot are one answer.
@@ -6905,18 +6926,18 @@ define num_build_payload(variant: text, args: [table], fn_name: text) -> [table]
 # an annotation that disagreed with the function answered with the wrong
 # machine type and nothing said a word.
 define num_k_ftret(fn_name: text, pname: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:ftr:{fn_name}:{pname}"
+    "{slot_get(\"num:run\")}ftr:{fn_name}:{pname}"
 
 define num_k_ftpar(fn_name: text, pname: text, j: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:ftp:{fn_name}:{pname}:{j}"
+    "{slot_get(\"num:run\")}ftp:{fn_name}:{pname}:{j}"
 
 # Is parameter `i` of `fn_name` a function type carrying `number`?
 # A tuple-typed parameter: "this parameter is a tuple", by index.
 define num_k_tpnum(fn_name: text, i: number) -> text:
-    "num:tpnum:{fn_name}:{i}"
+    "{slot_get(\"num:run\")}tpnum:{fn_name}:{i}"
 
 define num_k_fpnum(fn_name: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:fp:{fn_name}:{i}"
+    "{slot_get(\"num:run\")}fp:{fn_name}:{i}"
 
 # What a list or a one-argument `table of T` holds, or a node with no kind.
 define num_held_type(t: table) -> table:
@@ -6948,7 +6969,7 @@ define num_is_store(callee: text) -> truth:
 
 # Something the pass noted about a name, or about a name inside another.
 define num_k_note(what: text, owner: text, name: text) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:{what}:{owner}:{name}"
+    "{slot_get(\"num:run\")}{what}:{owner}:{name}"
 
 # `x.f(a)` and `perform E.op(a)` are calls spelled differently, so they reach
 # the same sites as `f(x, a)`.
@@ -7359,7 +7380,7 @@ define num_agree(node: table, fn_name: text, site: text, from: number):
             num_mark_elems(node, fn_name, d + from)
 
 define num_k_pname(fn_name: text, i: number) -> text:
-    "num:{slot_int_or_zero(\"otir:ep\")}:pnm:{fn_name}:{i}"
+    "{slot_get(\"num:run\")}pnm:{fn_name}:{i}"
 
 # Is this type node the word `number`?
 define num_is_number(t: table) -> truth:
@@ -7428,7 +7449,7 @@ define num_expr_real(node: table, fn_name: text) -> truth:
         real = slot_has(num_k_var(fn_name, get(node, "name")))
     if kind is "Call":
         real = slot_has(num_k_ret(num_callee(fn_name, get(node, "callee"))))
-        if num_is_math(get(node, "callee")):
+        if num_is_math(get(node, "callee")) or num_reads_real_slot(node, fn_name):
             real = true
         # `f(x)` where f is this function's own function-typed parameter.
         if slot_has(num_k_ftret(fn_name, get(node, "callee"))) or num_generic_real(node, fn_name, 0):
@@ -7501,6 +7522,8 @@ define num_scan_stmt(stmt: table, fn_name: text):
         val = get(stmt, "value")
         num_scan_expr(val, fn_name)
         num_note_kind(fn_name, get(stmt, "name"), num_never(val, fn_name))
+        if (get(val, "kind") is "Str" or get(val, "kind") is "Call") and not slot_has(num_k_note("keyof", fn_name, get(stmt, "name"))):
+            slot_set(num_k_note("keyof", fn_name, get(stmt, "name")), num_slot_key(val, fn_name))
         if get(val, "kind") is "Lambda":
             num_register_lambda(val, fn_name, get(stmt, "name"))
         if num_expr_real(val, fn_name):
@@ -7617,9 +7640,13 @@ define num_scan_expr(given: table, fn_name: text):
         # and a real stored through any of them makes the list real.
         # `slot_set(k, <real>)` - the write is what tells the read.
         if callee is "slot_set" and length(args) >= 2:
-            sk = num_slot_key(args[0])
-            if sk is not "" and num_expr_real(args[1], fn_name):
-                num_mark(num_k_slot(fn_name, sk))
+            num_note_slot_key(args[0], fn_name)
+            if num_expr_real(args[1], fn_name):
+                num_mark(num_k_slot(num_slot_key(args[0], fn_name)))
+        if callee is "slot_get_number" and length(args) > 0:
+            num_note_slot_key(args[0], fn_name)
+        loop ki in 0 until (if slot_has(num_k_note("takeskey", callee, "")) then length(args) else 0):
+            num_join_slot_key(callee, num_told(num_k_pname(callee, num_arg_slot(callee, args[ki], ki))), num_arg_value(args[ki]), fn_name)
         if num_is_store(callee) and length(args) > 1:
             stored = args[length(args) - 1]
             if num_expr_real(stored, fn_name):
@@ -7904,10 +7931,6 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
     edit out = stmt
     if kind is "LetOrAssign" or kind is "MutLet":
         out = set(out, "value", num_rewrite_call(get(stmt, "value"), fn_name))
-        # Not inside the "this binding is already real" guard: the whole point
-        # is that the binding does NOT know yet. The slot's WRITE is what says
-        # so, and the read has to be turned before anyone asks its type.
-        out = set(out, "value", num_real_slotread(get(out, "value"), fn_name))
         out = set(out, "value", num_real_elems(get(out, "value"), fn_name, num_k_elem(fn_name, get(stmt, "name"))))
         # A binding whose site came out REAL, started from a whole literal:
         # `edit line_w = 0` followed by a real somewhere later. The slot was
@@ -8034,18 +8057,14 @@ define num_real_elems(node: table, fn_name: text, site: text) -> table:
 # `slot_get_number(k)` becomes the REAL read when that key was written with a
 # real. One name is written; which read it becomes is the same question
 # `number` answers everywhere else.
-define num_real_slotread(node: table, fn_name: text) -> table:
-    if get(node, "kind") is not "Call":
-        return node
-    if get(node, "callee") is not "slot_get_number":
-        return node
-    ka = get_list(node, "args")
-    if length(ka) < 1:
-        return node
-    sk = num_slot_key(ka[0])
-    if sk is not "" and slot_has(num_k_slot(fn_name, sk)):
-        return set(node, "callee", "slot_get_real")
-    node
+define num_reads_real_slot(call: table, fn_name: text) -> truth:
+    name = get(call, "callee")
+    args = get_list(call, "args")
+    if name is "slot_get_real":
+        return true
+    if name is not "slot_get_number" or length(args) is 0:
+        return false
+    slot_has(num_k_slot(num_slot_key(args[0], fn_name)))
 
 # Every call in an expression: a list literal handed to a real-element
 # parameter is built real.
@@ -8120,6 +8139,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
                     a2 = num_real_elems(a2, fn_name, num_k_in(holder_site, 1))
             as2 = append(as2, a2)
         out = set(out, "args", num_build_payload(callee, as2, fn_name))
+        if num_reads_real_slot(node, fn_name):
+            out = set(out, "callee", "slot_get_real")
     if kind is "Binary":
         out = num_rewrite_held(node, fn_name, ["left", "right"])
     if kind is "Unary":
@@ -8351,6 +8372,9 @@ define num_own_names(d: table) -> table:
 # The pass. Register, then run rounds until one changes nothing, then rewrite.
 # A program with no `number` in it does one register walk and stops.
 public define num_pass(program: table) -> table:
+    slot_set("num:runs", slot_int_or_zero("num:runs") + 1)
+    # Every key below starts with this, so it is spelled once.
+    slot_set("num:run", "num:{slot_int_or_zero(\"num:runs\")}:")
     edit decls = []
     loop d in get_list(program, "decls"):
         decls = append(decls, num_own_names(d))
