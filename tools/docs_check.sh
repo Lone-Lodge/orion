@@ -126,6 +126,14 @@ else
     echo "  playground: FAIL - could not bake the samples"
     fail=$((fail + 1))
 fi
+# A sample the backend refuses is baked as its error, so fresh and broken look the
+# same above. Once 12 of the 13 were errors and this gate was green.
+MIN_BAKED=11
+baked=$(grep -o '"wasm":' "$ROOT/docs/samples.json" | wc -l)
+if [ "$baked" -lt "$MIN_BAKED" ]; then
+    echo "  playground: FAIL - only $baked samples run in the browser, $MIN_BAKED did before"
+    fail=$((fail + 1))
+fi
 rm -f "$BAKE_TMP"
 
 # --- contrast -------------------------------------------------------------
