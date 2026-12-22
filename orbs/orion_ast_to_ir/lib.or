@@ -3884,6 +3884,70 @@ define ast_cast_to_text(inner: ConvResult, node: table) -> ConvResult:
             pt = ir_fn_push(inner.function, ir_int_to_text(inner.id))
             ConvResult{function: pt.function, scope: inner.scope, id: pt.id}
 
+# ---- Does a function handed over fit the way it will be called? ----
+# Only known once every body is lowered, so the calls and the handovers are
+# noted on the way and `refuse_misfits` compares them.
+
+# How a function value that came in as a parameter is called here: what each
+# argument is, "" where that is not known.
+define note_call_shape(fn_value: IRFn, held_id: number, arg_ids: [number]):
+    held = fn_value.instructions[held_id]
+    key = otir_k2("called", fn_value.name, "{held.value}")
+    if held.op is not "param" or slot_has(key):
+        return
+    edit types: [text] = []
+    loop id in arg_ids:
+        got = get_value_type(fn_value, id)
+        sure = not is_unreliable_ptr(fn_value, id) and (got is not "i64" or is_sure_number(fn_value, id))
+        types = append(types, if sure then got else "")
+    slot_set(key, {"types": types})
+
+define note_handed(fn_value: IRFn, value_id: number, callee_g: text, spoken: text, index: number, node: table):
+    inst = fn_value.instructions[value_id]
+    if inst.op is "param" and callee_g is not fn_value.name:
+        slot_set(otir_k2("passed", fn_value.name, "{inst.value}"), {"to": callee_g, "at": index})
+    if inst.op is "make_closure":
+        n = slot_int_or_zero(otir_k1("handed", "count"))
+        slot_set(otir_k1("handed", "{n}"), {"fn": inst.name, "env": inst.lhs, "to": callee_g, "at": index, "spoken": spoken, "where": otir_where(dfv_line(node), dfv_col(node))})
+        slot_set(otir_k1("handed", "count"), n + 1)
+
+# What parameter `index` of `callee` is called with; no "types" when unknown.
+define call_shape(callee: text, index: number, scope: Scope, depth: number) -> table:
+    if slot_has(otir_k1("decl", callee)):
+        decl: table = slot_get(otir_k1("decl", callee))
+        t = get_map(get_list(decl, "params")[index], "type")
+        if get(t, "kind") is "FnType":
+            edit types: [text] = []
+            loop p in get_list(t, "params"):
+                types = append(types, if param_type_known(callee, index) then ast_type_to_ir_with_scope(p, scope) else "")
+            return {"types": types}
+    if slot_has(otir_k2("called", callee, "{index}")):
+        return slot_get(otir_k2("called", callee, "{index}"))
+    if depth < 8 and slot_has(otir_k2("passed", callee, "{index}")):
+        next: table = slot_get(otir_k2("passed", callee, "{index}"))
+        return call_shape(get(next, "to"), get_int(next, "at"), scope, depth + 1)
+    {}
+
+define refuse_misfits(scope: Scope):
+    loop i in 0 until slot_int_or_zero(otir_k1("handed", "count")):
+        one: table = slot_get(otir_k1("handed", "{i}"))
+        shape = call_shape(get(one, "to"), get_int(one, "at"), scope, 0)
+        name = get(one, "fn")
+        if has(shape, "types") and slot_has("otir:arity:" + name):
+            types = get_text_list(shape, "types")
+            env = get_int(one, "env")
+            takes = slot_get_number("otir:arity:" + name) - env
+            shown = if env is 1 then "this function" else "`{friendly_fn_name(name)}`"
+            if takes is not length(types):
+                compile_error("orion: ERROR at {get(one, "where")} - {shown} takes {takes} argument(s), and `{get(one, "spoken")}` calls it with {length(types)}")
+            else:
+                loop j in 0 until takes:
+                    key = "otir:paramtype:" + name + ":{j + env}"
+                    if types[j] is not "" and slot_has(key):
+                        want = slot_get(key)
+                        if types_clash(want, param_type_known(name, j + env), types[j], true):
+                            compile_error("orion: ERROR at {get(one, "where")} - {shown} takes a `{friendly_type(want)}` as argument {j + 1}, and `{get(one, "spoken")}` calls it with a `{friendly_type(types[j])}`")
+
 define refuse_other_signature(fn_value: IRFn, value_id: number, want: text, name: text, node: table):
     if signatures_differ(want, get_value_type(fn_value, value_id)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{name}` is given a function whose numbers may have fractions where its type says otherwise; leave the type out")
@@ -3902,6 +3966,8 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
         return PushResult{function: fn_value, id: value_id}
     want = slot_get(want_key)
     got = get_value_type(fn_value, value_id)
+    if value_id >= 0:
+        note_handed(fn_value, value_id, callee_g, spoken, index, node)
     # The `number` boundary, the same rule arithmetic applies: a whole argument
     # is promoted for a real parameter, a real one is cut for a whole one.
     if want is "f64" and is_whole_ir(got):
@@ -3982,6 +4048,7 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
     if signed and length(sig) - 5 is not n:
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{spoken}` expects {length(sig) - 5} argument(s) but got {n}")
         return ConvResult{function: fn_value, scope: scope, id: held_id}
+    note_call_shape(fn_value, held_id, arg_ids)
     edit out = fn_value
     edit ids = arg_ids
     loop i in 0 until n:
@@ -9083,4 +9150,5 @@ public define ast_program_to_ir(program: table) -> IRModule:
         module = ir_module_add_fn(module, ret.function)
     if compile_errors() is errs_before:
         refuse_hidden_uses(module)
+        refuse_misfits(sig_scope)
     module
