@@ -14,7 +14,7 @@
 # ANSWER fails as loudly as a compile error.
 #
 #   bash tools/combo_test.sh          # all pairs
-#   bash tools/combo_test.sh iter     # only pairs involving a feature
+#   bash tools/combo_test.sh guard    # only pairs involving a feature
 #
 # Exit code is the number of failing combinations.
 set -u
@@ -146,7 +146,55 @@ ORION
 
 # ---- generate + run every pair ----------------------------------------
 
-pass=0; fail=0
+check_pair() {
+    local a="$1" b="$2" name src want TO code got
+    name="${a}__${b}"
+    src="$WORK/$name.or"
+    want=$(( $(cat "$WORK/$a.value") + $(cat "$WORK/$b.value") ))
+    {
+        for u in $(cat "$WORK/$a.uses") $(cat "$WORK/$b.uses"); do echo "use $u"; done | sort -u
+        echo ""
+        cat "$WORK/$a.decls"
+        echo ""
+        cat "$WORK/$b.decls"
+        echo ""
+        echo "define main() -> number:"
+        echo "    x = $(cat "$WORK/$a.contrib")"
+        echo "    y = $(cat "$WORK/$b.contrib")"
+        echo "    x + y"
+    } > "$src"
+
+    # macOS has no `timeout` (coreutils calls it gtimeout) - a bare call
+    # made EVERY pair "fail" there with command-not-found.
+    TO="$(command -v timeout || command -v gtimeout || true)"
+    code=0
+    ${TO:+"$TO" 60} "$ORION" "$src" "$WORK/$name.ll" "$ROOT/orbs" > "$WORK/$name.log" 2>&1 || code=$?
+    if [ "$code" -ne 0 ]; then
+        # Print what the log actually holds: signal names on macOS
+        # ("Abort trap: 6") match no error-grep, and an empty tail with
+        # a bare exit code is still more to debug by than nothing.
+        printf "  %-24s COMPILE FAILED (exit %s)\n" "$name" "$code"
+        sed 's/^/      | /' "$WORK/$name.log" | tail -4
+        [ -s "$WORK/$name.log" ] || echo "      | (empty log: killed by a signal before printing)"
+        echo FAIL >> "$WORK/results"; return 0
+    fi
+    if ! "$CLANG" "$WORK/$name.ll" "$RT" -o "$WORK/$name.exe" >> "$WORK/$name.log" 2>&1; then
+        printf "  %-24s LINK FAILED\n" "$name"
+        echo FAIL >> "$WORK/results"; return 0
+    fi
+    "$WORK/$name.exe" > /dev/null 2>&1
+    got=$?
+    if [ "$got" = "$want" ]; then
+        echo ok >> "$WORK/results"
+    else
+        printf "  %-24s WRONG ANSWER: expected %s, got %s\n" "$name" "$want" "$got"
+        echo FAIL >> "$WORK/results"
+    fi
+}
+export -f check_pair
+export ROOT ORION CLANG WORK RT
+
+: > "$WORK/results"
 for a in $FEATURES; do
     for b in $FEATURES; do
         [ "$a" \< "$b" ] || continue
@@ -154,50 +202,14 @@ for a in $FEATURES; do
             "") ;;
             *) case "$a$b" in *"$FILTER"*) ;; *) continue ;; esac ;;
         esac
-        name="${a}__${b}"
-        src="$WORK/$name.or"
-        want=$(( $(cat "$WORK/$a.value") + $(cat "$WORK/$b.value") ))
-        {
-            for u in $(cat "$WORK/$a.uses") $(cat "$WORK/$b.uses"); do echo "use $u"; done | sort -u
-            echo ""
-            cat "$WORK/$a.decls"
-            echo ""
-            cat "$WORK/$b.decls"
-            echo ""
-            echo "define main() -> number:"
-            echo "    x = $(cat "$WORK/$a.contrib")"
-            echo "    y = $(cat "$WORK/$b.contrib")"
-            echo "    x + y"
-        } > "$src"
-
-        # macOS has no `timeout` (coreutils calls it gtimeout) - a bare call
-        # made EVERY pair "fail" there with command-not-found.
-        TO="$(command -v timeout || command -v gtimeout || true)"
-        code=0
-        ${TO:+"$TO" 60} "$ORION" "$src" "$WORK/$name.ll" "$ROOT/orbs" > "$WORK/$name.log" 2>&1 || code=$?
-        if [ "$code" -ne 0 ]; then
-            # Print what the log actually holds: signal names on macOS
-            # ("Abort trap: 6") match no error-grep, and an empty tail with
-            # a bare exit code is still more to debug by than nothing.
-            printf "  %-24s COMPILE FAILED (exit %s)\n" "$name" "$code"
-            sed 's/^/      | /' "$WORK/$name.log" | tail -4
-            [ -s "$WORK/$name.log" ] || echo "      | (empty log: killed by a signal before printing)"
-            fail=$((fail + 1)); continue
-        fi
-        if ! "$CLANG" "$WORK/$name.ll" "$RT" -o "$WORK/$name.exe" >> "$WORK/$name.log" 2>&1; then
-            printf "  %-24s LINK FAILED\n" "$name"
-            fail=$((fail + 1)); continue
-        fi
-        "$WORK/$name.exe" > /dev/null 2>&1
-        got=$?
-        if [ "$got" = "$want" ]; then
-            pass=$((pass + 1))
-        else
-            printf "  %-24s WRONG ANSWER: expected %s, got %s\n" "$name" "$want" "$got"
-            fail=$((fail + 1))
-        fi
+        echo "$a $b"
     done
-done
+done > "$WORK/pairs"
+[ -s "$WORK/pairs" ] || { echo "  no feature matches: $FILTER"; exit 1; }
+JOBS=$(( $(getconf _NPROCESSORS_ONLN) / 2 )); [ "$JOBS" -gt 16 ] && JOBS=16; [ "$JOBS" -lt 1 ] && JOBS=1
+xargs -P "$JOBS" -n 2 bash -c 'check_pair "$1" "$2"' _ < "$WORK/pairs" \
+    || { echo "  a worker died before it could answer"; exit 1; }
+pass=$(grep -c ok "$WORK/results"); fail=$(grep -c FAIL "$WORK/results")
 
 rm -rf "$WORK"
 echo
