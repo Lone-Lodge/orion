@@ -619,19 +619,10 @@ public define compile_fn_ast(fn_node: table) -> WFn:
             f1 = emit_op(f1, op_f64_convert_i32_s())
         if declared_ret is "i" and tail_ty is "f":
             f1 = emit_op(f1, op_i32_trunc_f64_s())
-    # VAD SIGNATUREN LOVAR OCH VAD KROPPEN LAMNAR maste vara samma sak.
-    # Backenden skrev tidigare en modul dar de skilde sig at, rapporterade
-    # "ok", och webblasaren vagrade den med "expected 0 elements on the
-    # stack for fallthru, found 1" - utan funktionsnamn och utan rad. Ett
-    # kompilatorfel med namnet i ar hela skillnaden mellan en minut och en
-    # eftermiddag.
-    # BARA den ena riktningen. Den andra - "lovar ett varde, lamnar inget"
-    # - ger falsklarm: block_tail_type svarar "v" for svansar den inte
-    # kanner igen, och fyra funktioner i veil_resolver som fungerar
-    # utmarkt foll pa den. En kontroll som ropar pa riktig kod ar varre an
-    # ingen kontroll.
-    if ret_is_unit and tail_ty is not "v":
-        compile_error("orion: ERROR - `{fn_name}` says it gives nothing back, but its last line leaves a value")
+    # A function that gives nothing back may still end in a call that answers.
+    # Left on the stack, that answer makes the browser refuse the module.
+    if ret_is_unit and block_leaves_value(body):
+        f1 = emit_op(f1, op_drop())
     emit_end(f1)
 
 # The static type of a block's tail expression - "v" when the block
@@ -3124,6 +3115,20 @@ define w_split_csv(csv: text) -> [text]:
     parts = append(parts, current)
     parts
 
+# Expression statements (unless void) and if/match used as statements leave a
+# value on the wasm stack.
+define stmt_leaves_value(stmt: table) -> truth:
+    kind = get(stmt, "kind")
+    (kind is "ExprStmt" and not expr_is_void(get_map(stmt, "expr"))) or kind is "If" or (kind is "Match" and not match_is_void(stmt)) or (kind is "IfBlock" and block_last_is_value(get_map(stmt, "then")) and block_last_is_value(get_map(stmt, "else")))
+
+# Deferred statements run after the block's value, so they never are it.
+define block_leaves_value(block: table) -> truth:
+    edit leaves = false
+    loop stmt in get_list(block, "stmts"):
+        if get(stmt, "kind") is not "Defer":
+            leaves = stmt_leaves_value(stmt)
+    leaves
+
 define compile_block(fn_value: WFn, block: table, locals: [text]) -> table:
     statements = get_list(block, "stmts")
     # The block's value is its last non-defer statement's value.
@@ -3147,10 +3152,8 @@ define compile_block(fn_value: WFn, block: table, locals: [text]) -> table:
             current_fn = get(result, "fn")
             current_locals = get(result, "locals")
             # A non-final statement that leaves a value must drop it; the final
-            # statement's value is the block's value (implicit return). Expression
-            # statements (unless void) and if/match used as statements produce values.
-            produces = (sk is "ExprStmt" and not expr_is_void(get_map(stmt, "expr"))) or sk is "If" or (sk is "Match" and not match_is_void(stmt)) or (sk is "IfBlock" and block_last_is_value(get_map(stmt, "then")) and block_last_is_value(get_map(stmt, "else")))
-            if si is not last_normal and produces:
+            # statement's value is the block's value (implicit return).
+            if si is not last_normal and stmt_leaves_value(stmt):
                 current_fn = emit_op(current_fn, op_drop())
         si = si + 1
     # Run deferred expressions LIFO, dropping any value they leave. They come
