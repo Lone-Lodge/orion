@@ -89,7 +89,7 @@ if (cats.UNSUPPORTED.length && filter) {
 // in the number is not a baseline, it is a place for a regression to hide.
 // 142 -> 141 on 2026-08-04: test_42_general_floor gained copy/move/cwd and
 // moved OK -> UNSUPPORTED (honestly native-only). Not a lost capability.
-const BASELINE_OK = 168;
+const BASELINE_OK = 170;
 // Tests that are correct natively but rely on an idiom the wasm backend does
 // not share, each with a tracked reason. They must NOT silently count as
 // regressions, but they are listed loudly so the set cannot grow unnoticed.
@@ -104,6 +104,8 @@ const KNOWN_GAPS = {
   // `Lambda` expressions yet". Not a gap this test opened - it is the whole
   // lambda feature, and every lambda test would sit here if one existed.
   'test_57_lambda_answers.or': 'the wasm backend has no lambdas at all, so a test about what a lambda answers cannot run there',
+  'test_7_fields_sharing_a_name.or': 'struct fields are laid out by name, so a list of reals and another list under one field name are refused, not misread',
+  'test_7_named_number_arguments.or': 'the wasm backend has no named arguments',
 };
 if (!filter) {
   const isGap = (line) => Object.keys(KNOWN_GAPS).some((f) => line.startsWith(f));

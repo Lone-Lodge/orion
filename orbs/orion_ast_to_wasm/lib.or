@@ -66,7 +66,10 @@ public define compile_program(decls: [table]) -> WModule:
                 # written four bytes at a time because nothing here knew
                 # that. Same rule as a list PARAMETER, which already says so.
                 if get(get_map(fdef, "type"), "kind") is "List":
-                    slot_set("feltype:{fname}", w_held_kinds(get_map(fdef, "type")))
+                    held = w_held_kinds(get_map(fdef, "type"))
+                    if slot_has("feltype:{fname}") and slot_get("feltype:{fname}") is not held and (contains(held, "f") or contains(slot_get("feltype:{fname}"), "f")):
+                        compile_error("orion: ERROR - the wasm backend reads struct fields by name, and `{fname}` is declared as a list of reals in one type and of something else in another; rename one of the fields")
+                    slot_set("feltype:{fname}", held)
     field_total = list_count(field_names)
     loop i in 0 until field_total:
         fname = field_names[i]
@@ -571,17 +574,12 @@ public define compile_fn_ast(fn_node: table) -> WFn:
     edit locals = build_locals(params)
     # Record each param's type so f64 params get f64 ops in the body.
     loop p in params:
-        slot_set("ltype:{get(p, \"name\")}", wtype_of(get_map(p, "type")))
-        # And a LIST param's element type, or a loop over it read with the
-        # wrong stride. Only bindings recorded this, so `xs: [float]` arriving
-        # as a parameter was walked four bytes at a time and answered with
-        # half of each number.
-        if get(get_map(p, "type"), "kind") is "List":
-            slot_set("eltype:{get(p, \"name\")}", w_held_kinds(get_map(p, "type")))
+        w_note_param(get(p, "name"), get_map(p, "type"))
     edit f0 = new_fn(fn_name, param_count)
     # Which function is being compiled, so a binding's kind can be remembered
     # per function instead of per NAME across the whole program.
     slot_set("w:curfn", fn_name)
+    slot_set("w:home", fn_name)
     # wloc:cur accumulates one type char per declared local, in index order,
     # so the encoder can declare each wasm local with the right type.
     slot_set("wloc:cur", "")
@@ -2721,18 +2719,32 @@ define collect_idents(node: table, acc: [text]) -> [text]:
         a = collect_idents(get_map(node, "expr"), a)
     a
 
+# A parameter's kind, and for a list what it holds: a loop over a list of reals
+# walks eight bytes at a time.
+define w_note_param(name: text, t: table):
+    slot_set("ltype:{name}", wtype_of(t))
+    if get(t, "kind") is "List":
+        slot_set("eltype:{name}", w_held_kinds(t))
+
+# The function a bound lambda was compiled to. A name is bound per function.
+define w_lam_key(name: text) -> text:
+    "lam:{slot_get(\"w:home\")}:{name}"
+
 # What a lambda answers with, read with its own parameters in scope: `ltype` is
 # kept by name alone, so an outer variable of the same name gets its type back.
 define w_lambda_answer(lam: table) -> text:
     names = get_text_list(lam, "params")
     types = get_list(lam, "param_types")
     edit outer: [text] = []
+    edit outer_held: [text] = []
     loop i in 0 until length(names):
         outer = append(outer, if slot_has("ltype:{names[i]}") then slot_get("ltype:{names[i]}") else "i")
-        slot_set("ltype:{names[i]}", wtype_of(types[i]))
+        outer_held = append(outer_held, if slot_has("eltype:{names[i]}") then slot_get("eltype:{names[i]}") else "i")
+        w_note_param(names[i], types[i])
     answer = type_of(get_map(lam, "body"))
     loop i in 0 until length(names):
         slot_set("ltype:{names[i]}", outer[i])
+        slot_set("eltype:{names[i]}", outer_held[i])
     answer
 
 define compile_lambda_fn(lam: table, lname: text) -> WFn:
@@ -2750,9 +2762,10 @@ define compile_lambda_fn(lam: table, lname: text) -> WFn:
     # Original params get their declared types; captures keep the type recorded
     # globally at their definition (ltype slots are not scoped).
     loop pi in 0 until length(pnames0):
-        slot_set("ltype:{pnames0[pi]}", wtype_of(ptypes[pi]))
+        w_note_param(pnames0[pi], ptypes[pi])
     edit f0 = new_fn(lname, pc)
     slot_set("w:curfn", lname)
+    slot_set("w:home", slot_get("lamhome:{lname}"))
     slot_set("wloc:cur", "")
     max_depth = expr_agg_depth(get_map(lam, "body"))
     loop d in 0 until max_depth:
@@ -3209,7 +3222,8 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
             edit after_value = fn_value
             if get(value_node, "kind") is "Lambda":
                 lamfn = "__lam_{get_int(value_node, \"line\")}_{get_int(value_node, \"col\")}"
-                slot_set("lam:{get(stmt, \"name\")}", lamfn)
+                slot_set(w_lam_key(get(stmt, "name")), lamfn)
+                slot_set("lamhome:{lamfn}", slot_get("w:home"))
                 # Captures: body idents that are locals HERE but not the lambda's
                 # own params. Recorded as leading params (see compile_lambda_fn)
                 # and pushed before the args at each call site.
@@ -3683,12 +3697,12 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
         if kind is "Ident":
             name = get(expr_node, "name")
             index = lookup_local(locals, name)
-            if slot_has("lam:{name}"):
+            if slot_has(w_lam_key(name)):
                 # A lambda-bound name used as a VALUE is its table index (the
                 # local holds only a placeholder). Only NON-capturing lambdas can
                 # be passed this way and called via call_indirect; a capturing one
                 # has no way to carry its env through an indirect call.
-                vlfn = slot_get("lam:{name}")
+                vlfn = slot_get(w_lam_key(name))
                 vcapn = if slot_has("lamcapn:{vlfn}") then slot_get_number("lamcapn:{vlfn}") else 0
                 if vcapn is 0:
                     emit_const(fn_value, slot_get_number("wfn:{vlfn}"))
@@ -4013,10 +4027,10 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         # unreachable, exactly like the longjmp did.
                         rv = compile_expr(fn_value, args[0], locals)
                         emit_op(rv, op_return())
-                    else if slot_has("lam:{callee}"):
+                    else if slot_has(w_lam_key(callee)):
                         # Closure call: push the captured values (from this scope)
                         # first, then the args, then call the synthesized fn.
-                        lfn = slot_get("lam:{callee}")
+                        lfn = slot_get(w_lam_key(callee))
                         edit lc = fn_value
                         lcapn = if slot_has("lamcapn:{lfn}") then slot_get_number("lamcapn:{lfn}") else 0
                         loop ci in 0 until lcapn:
@@ -4738,10 +4752,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         op_name = get(expr_node, "op")
                         hname = "__handler_{effect_name}_{op_name}"
                         if slot_has("wfn:{hname}"):
-                            edit pcur = fn_value
-                            loop parg in get_list(expr_node, "args"):
-                                pcur = compile_expr(pcur, parg, locals)
-                            emit_call(pcur, slot_get_number("wfn:{hname}"))
+                            compile_expr(fn_value, {"kind": "Call", "callee": hname, "args": get_list(expr_node, "args")}, locals)
                         else:
                             compile_error("orion: ERROR - the wasm backend found no handler for `perform {effect_name}.{op_name}` (define `handle {effect_name}.{op_name}`)")
                             emit_const(fn_value, 0)
@@ -4853,8 +4864,8 @@ define type_of(node: table) -> text:
             type_of(get_list(node, "args")[0])
         else if callee is "at":
             w_elem_type(get_list(node, "args")[0])
-        else if slot_has("lam:{callee}"):
-            slot_get("wret:{slot_get(\"lam:{callee}\")}")
+        else if slot_has(w_lam_key(callee)):
+            slot_get("wret:" + slot_get(w_lam_key(callee)))
         else if slot_has("fret:{callee}"):
             slot_get("fret:{callee}")
         else:
