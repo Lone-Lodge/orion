@@ -298,7 +298,7 @@ public define compile_program(decls: [table]) -> WModule:
             slot_set("wsig:{ename}", esig)
             rnode = get_map(decl, "ret")
             rcount = if get(rnode, "name") is "Unit" then 0 else 1
-            erett = wtype_of(rnode)
+            erett = if rcount is 0 then "" else wtype_of(rnode)
             slot_set("wret:{ename}", erett)
             slot_set("fret:{ename}", erett)
             module = add_import(module, new_import("env", ename, pc, rcount))
@@ -2993,26 +2993,15 @@ define lookup_local(locals: [text], name: text) -> number:
 # Returns {fn, locals}. Locals declared in the block are threaded back out so
 # later statements get fresh wasm local indices (slots are function-scoped, so
 # reusing an index for a differently-typed local would corrupt the function).
-# True if a block's last statement produces a value (so the block, used as an
-# if/match branch, yields that value). Mirrors the drop logic in compile_block.
-define block_last_is_value(block: table) -> truth:
-    stmts = get_list(block, "stmts")
-    n = list_count(stmts)
-    if n is 0:
-        false
-    else:
-        last = stmts[n - 1]
-        sk = get(last, "kind")
-        if sk is "ExprStmt":
-            not expr_is_void(get_map(last, "expr"))
-        else if sk is "Match":
-            not match_is_void(last)
-        else if sk is "If":
-            true
-        else if sk is "IfBlock":
-            block_last_is_value(get_map(last, "then")) and block_last_is_value(get_map(last, "else"))
-        else:
-            false
+# Native infers the answer of a function that declares none; this backend has
+# only the declared one, so using such a call as a value must be refused.
+define refuse_no_value(node: table):
+    if expr_is_void(node):
+        what = if get(node, "kind") is "Call" then "`{get(node, \"callee\")}`" else "this expression"
+        compile_error("orion: ERROR - {what} is used as a value but declares no answer; the wasm backend needs `-> type` on the function")
+
+define answers_nothing(callee: text) -> truth:
+    slot_has("wret:{callee}") and slot_get("wret:{callee}") is ""
 
 # True if the expression leaves nothing on the wasm stack (a void call). Used
 # to decide whether a non-final expression statement needs a `drop`.
@@ -3021,10 +3010,15 @@ define expr_is_void(node: table) -> truth:
         c = get(node, "callee")
         if c is "print_line" or c is "print":
             true
-        else if slot_has("wret:{c}") and slot_get("wret:{c}") is "":
-            true
         else:
-            false
+            answers_nothing(c)
+    else if get(node, "kind") is "MethodCall":
+        m = get(node, "method")
+        not slot_has("vtag:{m}") and answers_nothing(m)
+    else if get(node, "kind") is "Perform":
+        answers_nothing("__handler_{get(node, \"effect\")}_{get(node, \"op\")}")
+    else if get(node, "kind") is "If":
+        expr_is_void(get_map(node, "then")) or expr_is_void(get_map(node, "else"))
     else if get(node, "kind") is "Match":
         match_is_void(node)
     else:
@@ -3036,9 +3030,9 @@ define expr_is_void(node: table) -> truth:
 define arm_produces_value(body: table) -> truth:
     bk = get(body, "kind")
     if bk is "Block":
-        block_last_is_value(body)
+        block_leaves_value(body)
     else if bk is "IfBlock":
-        block_last_is_value(get_map(body, "then")) and block_last_is_value(get_map(body, "else"))
+        block_leaves_value(get_map(body, "then")) and block_leaves_value(get_map(body, "else"))
     else:
         not expr_is_void(body)
 
@@ -3119,7 +3113,7 @@ define w_split_csv(csv: text) -> [text]:
 # value on the wasm stack.
 define stmt_leaves_value(stmt: table) -> truth:
     kind = get(stmt, "kind")
-    (kind is "ExprStmt" and not expr_is_void(get_map(stmt, "expr"))) or kind is "If" or (kind is "Match" and not match_is_void(stmt)) or (kind is "IfBlock" and block_last_is_value(get_map(stmt, "then")) and block_last_is_value(get_map(stmt, "else")))
+    (kind is "ExprStmt" and not expr_is_void(get_map(stmt, "expr"))) or (kind is "If" and not expr_is_void(stmt)) or (kind is "Match" and not match_is_void(stmt)) or (kind is "IfBlock" and block_leaves_value(get_map(stmt, "then")) and block_leaves_value(get_map(stmt, "else")))
 
 # Deferred statements run after the block's value, so they never are it.
 define block_leaves_value(block: table) -> truth:
@@ -3225,6 +3219,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                 slot_set("wsig:{lamfn}", "{capsig}{oldsig}")
                 after_value = emit_const(fn_value, 0)
             else:
+                refuse_no_value(value_node)
                 after_value = compile_expr(fn_value, value_node, locals)
             name = get(stmt, "name")
             # The value may have declared locals (a comprehension block); reserve
@@ -3329,6 +3324,8 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                         slot_set("wcont", prev_cont)
                         edit body_fn = with_inner_bt
                         body_fn = get(body_res, "fn")
+                        if block_leaves_value(loop_body):
+                            body_fn = emit_op(body_fn, op_drop())
                         edit loop_out_locals = locals
                         loop_out_locals = get(body_res, "locals")
                         end_inner = emit_op(body_fn, op_end())
@@ -3345,7 +3342,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                             # A block-form if whose branches both end in a value is
                             # used as a value (e.g. a function body): give it an i32
                             # result. A plain statement-if stays void.
-                            ifval = block_last_is_value(get_map(stmt, "then")) and block_last_is_value(get_map(stmt, "else"))
+                            ifval = block_leaves_value(get_map(stmt, "then")) and block_leaves_value(get_map(stmt, "else"))
                             with_bt = emit_bytes(with_if, [if ifval then ty_i32() else blocktype_void()])
                             # An `if` frame sits between an inner break/continue and
                             # the loop's blocks, so both targets go one level deeper.
@@ -3363,7 +3360,7 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                             # whole shape - one arm, no else, and a call that
                             # answers with an int nobody wants. It rejected the
                             # entire module for one unspent value.
-                            if not ifval and block_last_is_value(get_map(stmt, "then")):
+                            if not ifval and block_leaves_value(get_map(stmt, "then")):
                                 then_fn = emit_op(then_fn, op_drop())
                             edit mid_locals = locals
                             mid_locals = get(then_res, "locals")
@@ -3371,10 +3368,12 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                             else_res = compile_block(with_else, get(stmt, "else"), mid_locals)
                             edit else_fn = with_else
                             else_fn = get(else_res, "fn")
-                            if not ifval and block_last_is_value(get_map(stmt, "else")):
+                            if not ifval and block_leaves_value(get_map(stmt, "else")):
                                 else_fn = emit_op(else_fn, op_drop())
                             edit if_out_locals = locals
                             if_out_locals = get(else_res, "locals")
+                            if ifval and (block_tail_type(get_map(stmt, "then")) is "f" or block_tail_type(get_map(stmt, "else")) is "f"):
+                                compile_error("orion: ERROR - the wasm backend does not support a block `if` that answers with a real number; use `if c then a else b`")
                             slot_set("wbrk", prev_brk)
                             slot_set("wcont", prev_cont)
                             with_end_if = emit_op(else_fn, op_end())
@@ -3422,6 +3421,8 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                             slot_set("wcont", 0)
                             fr_res = compile_block(f, get_map(stmt, "body"), cur_locals)
                             f = get(fr_res, "fn")
+                            if block_leaves_value(get_map(stmt, "body")):
+                                f = emit_op(f, op_drop())
                             cur_locals = get(fr_res, "locals")
                             slot_set("wbrk", prev_brk)
                             slot_set("wcont", prev_cont)
@@ -3548,6 +3549,8 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                             slot_set("wcont", 0)
                             fi_res = compile_block(f, get_map(stmt, "body"), cur_locals)
                             f = get(fi_res, "fn")
+                            if block_leaves_value(get_map(stmt, "body")):
+                                f = emit_op(f, op_drop())
                             cur_locals = get(fi_res, "locals")
                             slot_set("wbrk", prev_brk)
                             slot_set("wcont", prev_cont)
@@ -4207,13 +4210,26 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         wants_f = then_ty is "f" or else_ty is "f"
                         with_cond = compile_expr(fn_value, get(expr_node, "cond"), locals)
                         with_if = emit_op(with_cond, op_if())
-                        with_bt = emit_bytes(with_if, [if wants_f then ty_f64() else ty_i32()])
+                        no_value = expr_is_void(expr_node)
+                        with_bt = emit_bytes(with_if, [if no_value then blocktype_void() else if wants_f then ty_f64() else ty_i32()])
                         edit with_then = compile_expr(with_bt, get(expr_node, "then"), locals)
-                        if wants_f and then_ty is not "f":
+                        # A name bound inside a branch has a type only once the
+                        # branch is compiled, after the frame's type is written.
+                        then_real = type_of(get(expr_node, "then")) is "f"
+                        if no_value:
+                            if not expr_is_void(get_map(expr_node, "then")):
+                                with_then = emit_op(with_then, op_drop())
+                        else if wants_f and not then_real:
                             with_then = emit_op(with_then, op_f64_convert_i32_s())
                         with_else = emit_op(with_then, op_else())
                         edit with_otherwise = compile_expr(with_else, get_map(expr_node, "else"), locals)
-                        if wants_f and else_ty is not "f":
+                        else_real = type_of(get_map(expr_node, "else")) is "f"
+                        if not no_value and not wants_f and (then_real or else_real):
+                            compile_error("orion: ERROR - the wasm backend does not support an `if` whose answer is a real number bound inside a branch; bind it before the `if`")
+                        if no_value:
+                            if not expr_is_void(get_map(expr_node, "else")):
+                                with_otherwise = emit_op(with_otherwise, op_drop())
+                        else if wants_f and not else_real:
                             with_otherwise = emit_op(with_otherwise, op_f64_convert_i32_s())
                         emit_op(with_otherwise, op_end())
                     else if kind is "Unary":
@@ -4246,6 +4262,8 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         cexpr = get_map(expr_node, "expr")
                         tc = if ctype is "int" or ctype is "Int" then "i" else wtype_of(get_map(expr_node, "type"))
                         csrc = type_of(cexpr)
+                        if csrc is "t":
+                            compile_error("orion: ERROR - the wasm backend does not support `as {ctype}` on a text yet")
                         if tc is "f":
                             # to f64: promote whatever the source is.
                             w_to_f64(compile_expr(fn_value, cexpr, locals), csrc)
@@ -4503,12 +4521,9 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         # `loop x in xs: e`): run its statements; the last one
                         # leaves the block's value on the stack. The locals it
                         # declares are reserved by the binding site (see MutLet).
+                        blk = compile_block(fn_value, expr_node, locals)
                         edit bf = fn_value
-                        edit blk_locals = locals
-                        loop bs in get_list(expr_node, "stmts"):
-                            br = compile_stmt(bf, bs, blk_locals)
-                            bf = get(br, "fn")
-                            blk_locals = get(br, "locals")
+                        bf = get(blk, "fn")
                         bf
                     else if kind is "Question":
                         # e? : the value is a tagged Result/Option. If it is an
@@ -4841,7 +4856,8 @@ define type_of(node: table) -> text:
         mm = get(node, "method")
         if slot_has("vtag:{mm}") then "i" else (if slot_has("fret:{mm}") then slot_get("fret:{mm}") else "i")
     else if kind is "Block":
-        "i"
+        tail = block_tail_type(node)
+        if tail is "v" then "i" else tail
     else:
         "i"
 
