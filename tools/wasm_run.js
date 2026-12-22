@@ -16,11 +16,20 @@ function allocText(mem, s) {
 (async () => {
   let M;
   const files = {}; // in-memory sandbox, matching the playground
+  const slots = {};
   const env = {
     __print: () => {}, host_sin: Math.sin, host_cos: Math.cos, host_sqrt: Math.sqrt, host_tan: Math.tan, host_exp: Math.exp, host_log: Math.log, host_pow: Math.pow, host_atan2: Math.atan2,
     __argc: () => 1, __argv: (i) => allocText(M, i === 0 ? 'prog' : ''),
     __file_write: (p, c) => { files[readText(M, p)] = readText(M, c); return 1; },
     __file_read: (p) => allocText(M, files[readText(M, p)] || ''),
+    __slot_set: (k, v) => { slots[readText(M, k)] = v; return 0; },
+    __slot_set_text: (k, v) => { slots[readText(M, k)] = v; return 0; },
+    __slot_set_real: (k, v) => { slots[readText(M, k)] = v; return 0; },
+    __slot_get: (k) => slots[readText(M, k)] ?? allocText(M, ''),
+    __slot_get_int: (k) => slots[readText(M, k)] ?? 0,
+    __slot_get_real: (k) => slots[readText(M, k)] ?? 0,
+    __slot_has: (k) => (readText(M, k) in slots ? 1 : 0),
+    __now: () => Date.now() | 0,
   };
   try {
     const inst = await WebAssembly.instantiate(fs.readFileSync(wf), { env });

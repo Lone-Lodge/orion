@@ -11,7 +11,7 @@ exactly when that matrix is green for it - not before.
 ## Seam 1 - the toolchain (compiler output -> native binary)
 
 The compiler always emits ONE module shape: LLVM IR with a pinned Windows
-triple (the setjmp/longjmp effect ABI is defined against it). A host does not
+triple. A host does not
 teach the compiler about itself; it retargets the emitted module header and
 lets clang do the rest.
 

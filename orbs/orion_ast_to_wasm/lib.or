@@ -461,6 +461,26 @@ public define compile_program(decls: [table]) -> WModule:
     slot_set("wret:__f64_rem", "f")
     slot_set("wloc:__f64_rem", "ff")
     idx = idx + 1
+    slot_set("wfn:__floor_div", idx)
+    slot_set("wsig:__floor_div", "ii")
+    slot_set("wret:__floor_div", "i")
+    slot_set("wloc:__floor_div", "ii")
+    idx = idx + 1
+    slot_set("wfn:__floor_mod", idx)
+    slot_set("wsig:__floor_mod", "ii")
+    slot_set("wret:__floor_mod", "i")
+    slot_set("wloc:__floor_mod", "ii")
+    idx = idx + 1
+    slot_set("wfn:__floor_div_l", idx)
+    slot_set("wsig:__floor_div_l", "ll")
+    slot_set("wret:__floor_div_l", "l")
+    slot_set("wloc:__floor_div_l", "ll")
+    idx = idx + 1
+    slot_set("wfn:__floor_mod_l", idx)
+    slot_set("wsig:__floor_mod_l", "ll")
+    slot_set("wret:__floor_mod_l", "l")
+    slot_set("wloc:__floor_mod_l", "ll")
+    idx = idx + 1
     slot_set("wfn:__map_keys", idx)
     slot_set("wsig:__map_keys", "i")
     slot_set("wret:__map_keys", "i")
@@ -542,6 +562,10 @@ public define compile_program(decls: [table]) -> WModule:
     module = add_fn(module, build_text_to_ints_fn())
     module = add_fn(module, build_list_concat_fn())
     module = add_fn(module, build_f64_rem_fn())
+    module = add_fn(module, build_floor_div_fn("__floor_div", false))
+    module = add_fn(module, build_floor_mod_fn("__floor_mod", false))
+    module = add_fn(module, build_floor_div_fn("__floor_div_l", true))
+    module = add_fn(module, build_floor_mod_fn("__floor_mod_l", true))
     module = add_fn(module, build_map_list_fn("__map_keys", 4))
     module = add_fn(module, build_map_list_fn("__map_values", 8))
     module = add_fn(module, build_list_filled_fn("__list_filled", 4))
@@ -2845,17 +2869,18 @@ define expr_agg_depth(node: table) -> number:
         loop a in get_list(node, "args"):
             m = max2(m, expr_agg_depth(a))
         # A variant constructor allocates a tagged value, so it needs a temp.
-        # A list set() holds its container in a temp (the container may be a
-        # call - it must be evaluated exactly once).
+        # A list set() holds its container and its index: each may be a call
+        # and is evaluated exactly once.
         # The SPOKEN name too. This decides how many scratch locals the
         # function reserves, and a constructor written `some(5)` reserved none
         # - it then allocated into a slot nothing had set aside and answered
         # 1049 where 9 belonged. The emit site translates; so must the count.
         # slot_set holds its key's address in a temp while the value is
         # worked out; see the emit site.
-        if slot_has("vtag:{w_spoken_variant(get(node, \"callee\"))}") or get(node, "callee") is "set" or get(node, "callee") is "slot_set" then 1 + m else m
+        if slot_has("vtag:{w_spoken_variant(get(node, \"callee\"))}") or get(node, "callee") is "slot_set" then 1 + m else if get(node, "callee") is "set" then 2 + m else m
     else if kind is "Question":
-        1 + expr_agg_depth(get_map(node, "inner"))
+        cleanup = if has(node, "cleanup") then expr_agg_depth(get_map(node, "cleanup")) else 0
+        1 + max2(expr_agg_depth(get_map(node, "inner")), cleanup)
     else if kind is "MethodCall":
         edit m = expr_agg_depth(get_map(node, "receiver"))
         loop a in get_list(node, "args"):
@@ -2997,7 +3022,7 @@ define scan_hostcalls(node: table):
     else if kind is "Perform":
         loop a in get_list(node, "args"):
             scan_hostcalls(a)
-    else if kind is "Defer" or kind is "Require" or kind is "Ensure" or kind is "Example":
+    else if kind is "Require" or kind is "Ensure" or kind is "Example":
         scan_hostcalls(get_map(node, "expr"))
 
 define scan_block_hostcalls(block: table):
@@ -3064,6 +3089,17 @@ define expr_is_void(node: table) -> truth:
         match_is_void(node)
     else:
         false
+
+# The type every arm of a value match answers with: real as soon as one arm is.
+define match_type(node: table) -> text:
+    edit found = ""
+    loop a in get_list(node, "arms"):
+        body = get_map(a, "body")
+        if arm_produces_value(body):
+            t = type_of(body)
+            if t is "f" or found is "":
+                found = t
+    if found is "" then "i" else found
 
 # True if a match arm body leaves a value on the stack. A block-form arm that
 # ends in a statement (an assignment, a block-`if`, a loop, a `break`) yields
@@ -3154,62 +3190,37 @@ define w_split_csv(csv: text) -> [text]:
 # value on the wasm stack.
 define stmt_leaves_value(stmt: table) -> truth:
     kind = get(stmt, "kind")
-    (kind is "ExprStmt" and not expr_is_void(get_map(stmt, "expr"))) or (kind is "If" and not expr_is_void(stmt)) or (kind is "Match" and not match_is_void(stmt)) or (kind is "IfBlock" and block_leaves_value(get_map(stmt, "then")) and block_leaves_value(get_map(stmt, "else")))
+    (kind is "ExprStmt" and not has(stmt, "deferred") and not expr_is_void(get_map(stmt, "expr"))) or (kind is "If" and not expr_is_void(stmt)) or (kind is "Match" and not match_is_void(stmt)) or (kind is "IfBlock" and block_leaves_value(get_map(stmt, "then")) and block_leaves_value(get_map(stmt, "else")))
 
-# Deferred statements run after the block's value, so they never are it.
 define block_leaves_value(block: table) -> truth:
-    edit leaves = false
-    loop stmt in get_list(block, "stmts"):
-        if get(stmt, "kind") is not "Defer":
-            leaves = stmt_leaves_value(stmt)
-    leaves
+    stmts = get_list(block, "stmts")
+    n = list_count(stmts)
+    n > 0 and stmt_leaves_value(stmts[n - 1])
 
 define compile_block(fn_value: WFn, block: table, locals: [text]) -> table:
     statements = get_list(block, "stmts")
-    # The block's value is its last non-defer statement's value.
-    edit last_normal = 0 - 1
-    edit ti = 0
-    loop stmt in statements:
-        if get(stmt, "kind") is not "Defer":
-            last_normal = ti
-        ti = ti + 1
+    last = list_count(statements) - 1
     edit current_fn = fn_value
     edit current_locals = locals
-    edit deferred = []
     edit si = 0
     loop stmt in statements:
-        sk = get(stmt, "kind")
-        if sk is "Defer":
-            # Deferred expressions run at block end, in reverse (see below).
-            deferred = append(deferred, get_map(stmt, "expr"))
-        else:
-            result = compile_stmt(current_fn, stmt, current_locals)
-            current_fn = get(result, "fn")
-            current_locals = get(result, "locals")
-            # A non-final statement that leaves a value must drop it; the final
-            # statement's value is the block's value (implicit return).
-            if si is not last_normal and stmt_leaves_value(stmt):
-                current_fn = emit_op(current_fn, op_drop())
-        si = si + 1
-    # Run deferred expressions LIFO, dropping any value they leave. They come
-    # after the block value is already on the stack (void prints leave it intact).
-    ndef = list_count(deferred)
-    edit di = 0
-    loop:
-        if di >= ndef:
-            break
-        dexpr = deferred[ndef - 1 - di]
-        current_fn = compile_expr(current_fn, dexpr, current_locals)
-        if not expr_is_void(dexpr):
+        result = compile_stmt(current_fn, stmt, current_locals)
+        current_fn = get(result, "fn")
+        current_locals = get(result, "locals")
+        # A non-final statement that leaves a value must drop it; the final
+        # statement's value is the block's value (implicit return).
+        if si is not last and stmt_leaves_value(stmt):
             current_fn = emit_op(current_fn, op_drop())
-        di = di + 1
+        si = si + 1
     {"fn": current_fn, "locals": current_locals}
 
 define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
     kind = get(stmt, "kind")
     if kind is "ExprStmt":
         expr_node = get(stmt, "expr")
-        new_fn = compile_expr(fn_value, expr_node, locals)
+        edit new_fn = compile_expr(fn_value, expr_node, locals)
+        if has(stmt, "deferred") and not expr_is_void(expr_node):
+            new_fn = emit_op(new_fn, op_drop())
         {"fn": new_fn, "locals": locals}
     else:
         if kind is "MutLet" or kind is "LetOrAssign":
@@ -3267,8 +3278,13 @@ define compile_stmt(fn_value: WFn, stmt: table, locals: [text]) -> table:
                 slot_set("wret:{lamfn}", w_lambda_answer(value_node))
                 after_value = emit_const(fn_value, 0)
             else:
-                refuse_no_value(value_node)
+                # What a `defer` waits for may answer with nothing.
+                no_answer = has(stmt, "held") and expr_is_void(value_node)
+                if not no_answer:
+                    refuse_no_value(value_node)
                 after_value = compile_expr(fn_value, value_node, locals)
+                if no_answer:
+                    after_value = emit_const(after_value, 0)
             name = get(stmt, "name")
             # The value may have declared locals (a comprehension block); reserve
             # those slots so this binding's index does not collide with them.
@@ -3859,15 +3875,14 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         set_stride = if set_et is "f" then 8 else 4
                         set_depth = slot_get_number("wtmp:depth")
                         set_tidx = slot_get_number("wtmp:pbase") + set_depth
-                        slot_set("wtmp:depth", set_depth + 1)
+                        slot_set("wtmp:depth", set_depth + 2)
                         s0 = compile_expr(fn_value, target, locals)
-                        s1 = emit_local_tee(s0, set_tidx)
+                        s1 = emit_local_set(s0, set_tidx)
                         edit s2 = compile_expr(s1, args[1], locals)
                         if type_of(args[1]) is "f":
                             s2 = emit_op(s2, op_i32_trunc_f64_s())
-                        s3 = emit_const(s2, set_stride)
-                        s4 = emit_op(s3, op_i32_mul())
-                        s5 = emit_op(s4, op_i32_add())
+                        s3 = emit_local_set(s2, set_tidx + 1)
+                        s5 = w_emit_element(s3, set_tidx, set_tidx + 1, set_stride)
                         # A list of whole numbers holds whole numbers. The
                         # value is narrowed to what the list actually stores,
                         # or an f64 goes into a four-byte slot and the module
@@ -4041,14 +4056,6 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         wpr0 = compile_expr(fn_value, args[0], locals)
                         wpr1 = compile_expr(wpr0, args[1], locals)
                         emit_call(wpr1, slot_get_number("wfn:__par_run"))
-                    else if callee is "resume" and list_count(args) is 1:
-                        # resume(v): the handler returns v, which becomes the value
-                        # of the enclosing `perform`. Matches the native setjmp path
-                        # where resume does not return (it abandons the rest of the
-                        # handler). `return` makes the trailing handler code
-                        # unreachable, exactly like the longjmp did.
-                        rv = compile_expr(fn_value, args[0], locals)
-                        emit_op(rv, op_return())
                     else if slot_has(w_lam_key(callee)):
                         # Closure call: push the captured values (from this scope)
                         # first, then the args, then call the synthesized fn.
@@ -4564,20 +4571,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                             if type_of(idxnode) is "f":
                                 wpt = emit_op(wpt, op_i32_trunc_f64_s())
                             wpt = emit_local_set(wpt, iidx)
-                            # if idx < 0 or idx >= len: trap
-                            wpt = emit_local_get(wpt, iidx)
-                            wpt = emit_local_get(wpt, iptr)
-                            wpt = emit_load(wpt, 0)
-                            wpt = emit_op(wpt, op_i32_ge_u())
-                            wpt = emit_op(wpt, op_if())
-                            wpt = emit_bytes(wpt, [blocktype_void()])
-                            wpt = emit_op(wpt, op_unreachable())
-                            wpt = emit_op(wpt, op_end())
-                            wpt = emit_local_get(wpt, iptr)
-                            wpt = emit_local_get(wpt, iidx)
-                            wpt = emit_const(wpt, istride)
-                            wpt = emit_op(wpt, op_i32_mul())
-                            wpt = emit_op(wpt, op_i32_add())
+                            wpt = w_emit_element(wpt, iptr, iidx, istride)
                             slot_set("wtmp:depth", idepth)
                             if iet is "f" then emit_f64_load(wpt, 4) else emit_load(wpt, 4)
                     else if kind is "Block":
@@ -4603,7 +4597,10 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         q5 = emit_op(q4, op_i32_ne())
                         q6 = emit_op(q5, op_if())
                         q7 = emit_bytes(q6, [blocktype_void()])
-                        q8 = emit_local_get(q7, qtidx)
+                        edit q7c = q7
+                        if has(expr_node, "cleanup"):
+                            q7c = get(compile_block(q7, get_map(expr_node, "cleanup"), locals), "fn")
+                        q8 = emit_local_get(q7c, qtidx)
                         q9 = emit_op(q8, op_return())
                         q10 = emit_op(q9, op_end())
                         q11 = emit_local_get(q10, qtidx)
@@ -4638,6 +4635,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                         # void match (if let / loop let / side-effecting arms):
                         # a void if-chain, no per-arm or fallthrough i32.
                         mvoid = match_is_void(expr_node)
+                        mreal = match_type(expr_node) is "f"
                         # An if-else chain, one arm per level. The pattern kind
                         # (from the parser's pat_kind) picks how the arm matches:
                         # a variant checks the tag, an int/str compares the value,
@@ -4743,7 +4741,7 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                                 mf = compile_expr(mf, get_map(arm, "guard"), arm_locals)
                                 mf = emit_op(mf, op_i32_and())
                             mf = emit_op(mf, op_if())
-                            mf = emit_bytes(mf, [if mvoid then blocktype_void() else ty_i32()])
+                            mf = emit_bytes(mf, [if mvoid then blocktype_void() else if mreal then ty_f64() else ty_i32()])
                             # arm k's body sits inside (open_ifs + 1) of the match's
                             # own if-frames; bump the break/continue branch depth so
                             # a `break`/`continue` still targets the enclosing loop.
@@ -4756,14 +4754,22 @@ define compile_expr(fn_value: WFn, expr_node: table, locals: [text]) -> WFn:
                             slot_set("wcont", mcont_save)
                             # in a value match, a void arm body (assignment,
                             # block-if, loop) leaves nothing; push a 0 to keep the
-                            # arm's i32 result balanced. A void match wants nothing.
+                            # arm's result balanced. A void match wants nothing.
                             if (not mvoid) and (not arm_produces_value(get_map(arm, "body"))):
                                 mf = emit_const(mf, 0)
+                            # A name bound inside the arm has a type only now.
+                            arm_real = type_of(get_map(arm, "body")) is "f"
+                            if not mvoid and mreal and not arm_real:
+                                mf = emit_op(mf, op_f64_convert_i32_s())
+                            if not mvoid and arm_real and not mreal:
+                                compile_error("orion: ERROR - the wasm backend does not support a `choose` whose answer is a real number bound inside an arm; bind it before the `choose`")
                             mf = emit_op(mf, op_else())
                             open_ifs = open_ifs + 1
                         # no arm matched: a value match falls through to 0.
                         if not mvoid:
                             mf = emit_const(mf, 0)
+                            if mreal:
+                                mf = emit_op(mf, op_f64_convert_i32_s())
                         loop _c in 0 until open_ifs:
                             mf = emit_op(mf, op_end())
                         slot_set("wtmp:depth", mdepth)
@@ -4887,7 +4893,7 @@ define type_of(node: table) -> text:
             if has(node, "widen") and tr_type is not "i" then tr_type else "f"
         else if callee is "to_whole":
             "i"
-        else if callee is "to_text" or callee is "__interp_join" or callee is "argv" or callee is "file_read" or callee is "text_of":
+        else if callee is "to_text" or callee is "__interp_join" or callee is "argv" or callee is "file_read" or callee is "slot_get" or callee is "text_of":
             "t"
         else if callee is "part":
             # substring stays text; a sublist stays a pointer.
@@ -4915,7 +4921,7 @@ define type_of(node: table) -> text:
         else:
             type_of(get_map(node, "then"))
     else if kind is "Match":
-        type_of(get_map(get_list(node, "arms")[0], "body"))
+        match_type(node)
     else if kind is "Cast":
         wtype_of(get_map(node, "type"))
     else if kind is "Perform":
@@ -4929,6 +4935,23 @@ define type_of(node: table) -> text:
         if tail is "v" then "i" else tail
     else:
         "i"
+
+# The address of an element, `4 + index * stride` bytes into the list once the
+# caller's load or store adds its 4. An index outside the list traps.
+define w_emit_element(fn_value: WFn, ptr: number, index: number, stride: number) -> WFn:
+    edit f = emit_local_get(fn_value, index)
+    f = emit_local_get(f, ptr)
+    f = emit_load(f, 0)
+    f = emit_op(f, op_i32_ge_u())
+    f = emit_op(f, op_if())
+    f = emit_bytes(f, [blocktype_void()])
+    f = emit_op(f, op_unreachable())
+    f = emit_op(f, op_end())
+    f = emit_local_get(f, ptr)
+    f = emit_local_get(f, index)
+    f = emit_const(f, stride)
+    f = emit_op(f, op_i32_mul())
+    emit_op(f, op_i32_add())
 
 # An index or a count is whole. After `int` became `number` an ordinary
 # subtraction is a real, and a real handed to a builtin that COUNTS is a
@@ -5117,7 +5140,41 @@ define compile_as_text(fn_value: WFn, node: table, ntype: text, locals: [text]) 
         w1 = compile_expr(fn_value, node, locals)
         emit_call(w1, slot_get_number("wfn:__int_to_text"))
 
-# __f64_rem: x - trunc(x/y)*y - wasm has no f64 remainder opcode. Exact
+# 1 when `a / b` cut away a fraction from below zero, so flooring is one less.
+define w_emit_cut_up(fn_value: WFn, wide: truth) -> WFn:
+    edit f = emit_local_get(fn_value, 0)
+    f = emit_local_get(f, 1)
+    f = emit_op(f, if wide then op_i64_rem_s() else op_i32_rem_s())
+    f = if wide then emit_i64_const(f, 0) else emit_const(f, 0)
+    f = emit_op(f, if wide then op_i64_ne() else op_i32_ne())
+    f = emit_local_get(f, 0)
+    f = emit_local_get(f, 1)
+    f = emit_op(f, if wide then op_i64_xor() else op_i32_xor())
+    f = if wide then emit_i64_const(f, 0) else emit_const(f, 0)
+    f = emit_op(f, if wide then op_i64_lt_s() else op_i32_lt_s())
+    f = emit_op(f, op_i32_and())
+    if wide then emit_op(f, op_i64_extend_i32_u()) else f
+
+# `//` floors and `%` takes the divisor's sign, as on the native side.
+define build_floor_div_fn(name: text, wide: truth) -> WFn:
+    edit f = new_fn(name, 2)
+    f = emit_local_get(f, 0)
+    f = emit_local_get(f, 1)
+    f = emit_op(f, if wide then op_i64_div_s() else op_i32_div_s())
+    f = w_emit_cut_up(f, wide)
+    emit_end(emit_op(f, if wide then op_i64_sub() else op_i32_sub()))
+
+define build_floor_mod_fn(name: text, wide: truth) -> WFn:
+    edit f = new_fn(name, 2)
+    f = emit_local_get(f, 0)
+    f = emit_local_get(f, 1)
+    f = emit_op(f, if wide then op_i64_rem_s() else op_i32_rem_s())
+    f = w_emit_cut_up(f, wide)
+    f = emit_local_get(f, 1)
+    f = emit_op(f, if wide then op_i64_mul() else op_i32_mul())
+    emit_end(emit_op(f, if wide then op_i64_add() else op_i32_add()))
+
+# __f64_rem: x - floor(x/y)*y - wasm has no f64 remainder opcode. Exact
 # for whole values in sim ranges (see the native frem note); fractional
 # operands may differ from a libm fmod in the last bit.
 define build_f64_rem_fn() -> WFn:
@@ -5126,7 +5183,7 @@ define build_f64_rem_fn() -> WFn:
     f = emit_local_get(f, 0)
     f = emit_local_get(f, 1)
     f = emit_op(f, op_f64_div())
-    f = emit_op(f, op_f64_trunc())
+    f = emit_op(f, op_f64_floor())
     f = emit_local_get(f, 1)
     f = emit_op(f, op_f64_mul())
     f = emit_op(f, op_f64_sub())
@@ -5280,9 +5337,9 @@ define emit_i64_binop(fn_value: WFn, op: text) -> WFn:
     else if op is "*":
         emit_op(fn_value, op_i64_mul())
     else if op is "/" or op is "//":
-        emit_op(fn_value, op_i64_div_s())
+        emit_call(fn_value, slot_get_number("wfn:__floor_div_l"))
     else if op is "%":
-        emit_op(fn_value, op_i64_rem_s())
+        emit_call(fn_value, slot_get_number("wfn:__floor_mod_l"))
     else if op is "==":
         emit_op(fn_value, op_i64_eq())
     else if op is "!=":
@@ -5427,10 +5484,10 @@ define w_emit_mask(fn_value: WFn, c: text) -> WFn:
 # i32 binary op with a signedness flag: div/rem/shr and comparisons pick the
 # unsigned variant when `uns`; add/sub/mul/and/or/xor/shl are signedness-free.
 define emit_i32_binop_u(fn_value: WFn, op: text, uns: truth) -> WFn:
-    if op is "/" or op is "//":
-        emit_op(fn_value, if uns then op_i32_div_u() else op_i32_div_s())
-    else if op is "%":
-        emit_op(fn_value, if uns then op_i32_rem_u() else op_i32_rem_s())
+    if uns and (op is "/" or op is "//"):
+        emit_op(fn_value, op_i32_div_u())
+    else if uns and op is "%":
+        emit_op(fn_value, op_i32_rem_u())
     else if op is ">>":
         emit_op(fn_value, if uns then op_i32_shr_u() else op_i32_shr_s())
     else if op is "<":
@@ -5457,7 +5514,7 @@ define emit_binop(fn_value: WFn, op: text) -> WFn:
     else if op is "*":
         emit_op(fn_value, op_i32_mul())
     else if op is "/" or op is "//":
-        emit_op(fn_value, op_i32_div_s())
+        emit_call(fn_value, slot_get_number("wfn:__floor_div"))
     else if op is "==":
         emit_op(fn_value, op_i32_eq())
     else if op is "!=":
@@ -5471,7 +5528,7 @@ define emit_binop(fn_value: WFn, op: text) -> WFn:
     else if op is ">=":
         emit_op(fn_value, op_i32_ge_s())
     else if op is "%":
-        emit_op(fn_value, op_i32_rem_s())
+        emit_call(fn_value, slot_get_number("wfn:__floor_mod"))
     else if op is "and" or op is "&":
         emit_op(fn_value, op_i32_and())
     else if op is "or" or op is "|":

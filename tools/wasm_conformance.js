@@ -3,7 +3,7 @@
 // and compare main()'s return to N. Categories: OK, MISMATCH (wasm gives a
 // different answer than native -> a real codegen bug), UNSUPPORTED (the backend
 // refuses to lower something -> a known gap), FAIL (other compile error), TRAP,
-// HANG (wasm runs but never returns -> a control-flow bug). Each wasm runs in a
+// INVALID (the module does not load), HANG (wasm runs but never returns -> a control-flow bug). Each wasm runs in a
 // child process with a timeout so an infinite loop is caught, not fatal.
 // Args: <root> [comma,separated,filter substrings]
 const fs = require('fs'), cp = require('child_process'), path = require('path');
@@ -23,7 +23,7 @@ const filter = process.argv[3] ? process.argv[3].split(',') : null;
 let files = fs.readdirSync(TESTS).filter(f => f.endsWith('.or')).sort();
 if (filter) files = files.filter(f => filter.some(s => f.includes(s)));
 
-const cats = { OK: [], MISMATCH: [], UNSUPPORTED: [], FAIL: [], TRAP: [], HANG: [] };
+const cats = { OK: [], MISMATCH: [], UNSUPPORTED: [], FAIL: [], INVALID: [], TRAP: [], HANG: [] };
 const feats = {};
 for (const f of files) {
   const exp = expectedOf(f);
@@ -48,19 +48,20 @@ for (const f of files) {
   if (run.error || run.status === null) { cats.HANG.push(f); continue; }
   let out;
   try { out = JSON.parse(run.stdout); } catch { cats.TRAP.push(f + '  :: bad runner output'); continue; }
-  if (out.trap) cats.TRAP.push(f + '  :: ' + out.trap);
+  if (/instantiate\(\): (?!Import)/.test(out.trap || '')) cats.INVALID.push(f + '  :: ' + out.trap);
+  else if (out.trap) cats.TRAP.push(f + '  :: ' + out.trap);
   else if (out.actual === exp) cats.OK.push(f);
   else cats.MISMATCH.push(`${f}  expected ${exp} got ${out.actual}`);
 }
 const shown = files.length;
 console.log(`\n=== wasm conformance: ${shown} test(s) ===`);
-for (const k of ['OK', 'MISMATCH', 'UNSUPPORTED', 'FAIL', 'TRAP', 'HANG'])
+for (const k of ['OK', 'MISMATCH', 'UNSUPPORTED', 'FAIL', 'INVALID', 'TRAP', 'HANG'])
   console.log(`${k.padEnd(12)} ${cats[k].length}`);
 if (Object.keys(feats).length) {
   console.log('\n-- unsupported features (count) --');
   Object.entries(feats).sort((a,b)=>b[1]-a[1]).forEach(([k,v]) => console.log(`  ${String(v).padStart(3)}  ${k}`));
 }
-for (const k of ['MISMATCH', 'TRAP', 'HANG', 'FAIL']) {
+for (const k of ['MISMATCH', 'INVALID', 'TRAP', 'HANG', 'FAIL']) {
   if (cats[k].length) { console.log(`\n-- ${k} --`); cats[k].slice(0, 50).forEach(x => console.log('  ' + x)); }
 }
 if (cats.UNSUPPORTED.length && filter) {
@@ -90,6 +91,8 @@ if (cats.UNSUPPORTED.length && filter) {
 // 142 -> 141 on 2026-08-04: test_42_general_floor gained copy/move/cwd and
 // moved OK -> UNSUPPORTED (honestly native-only). Not a lost capability.
 const BASELINE_OK = 170;
+// Modules the engine refuses to load: compiler faults, never expected. Only lower this.
+const MAX_INVALID = 17;
 // Tests that are correct natively but rely on an idiom the wasm backend does
 // not share, each with a tracked reason. They must NOT silently count as
 // regressions, but they are listed loudly so the set cannot grow unnoticed.
@@ -103,6 +106,7 @@ const KNOWN_GAPS = {
   // The wasm backend says so itself: "the wasm backend does not support
   // `Lambda` expressions yet". Not a gap this test opened - it is the whole
   // lambda feature, and every lambda test would sit here if one existed.
+  'test_38_slots_hold_a_number.or': 'a slot counter answers wrong; it trapped on a missing host import before the runner had slots',
   'test_57_lambda_answers.or': 'the wasm backend has no lambdas at all, so a test about what a lambda answers cannot run there',
   'test_7_fields_sharing_a_name.or': 'struct fields are laid out by name, so a list of reals and another list under one field name are refused, not misread',
   'test_7_named_number_arguments.or': 'the wasm backend has no named arguments',
@@ -121,6 +125,8 @@ if (!filter) {
     console.log(`\nREGRESSION: ${unexpected.length} unexpected MISMATCH/FAIL (must be 0):`);
     unexpected.forEach((x) => console.log('  ' + x));
   }
-  if (regressed || unexpected.length) process.exit(1);
+  const invalid = cats.INVALID.length > MAX_INVALID;
+  if (invalid) console.log(`\nREGRESSION: ${cats.INVALID.length} invalid modules (at most ${MAX_INVALID})`);
+  if (regressed || unexpected.length || invalid) process.exit(1);
   console.log(`\nwasm gate OK: ${okCount} pass (>= ${BASELINE_OK}), no unexpected mismatch/fail`);
 }

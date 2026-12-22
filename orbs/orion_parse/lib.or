@@ -313,12 +313,12 @@ define psr_parse_arm_body(tokens: [table], position: number, arm_col: number) ->
         nxt = psr_peek_value(tokens, position + 1)
         if nxt is "=" or nxt is "+=" or nxt is "-=" or nxt is "*=" or nxt is "/=":
             return psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
-    # Inline `break` / `continue` / `return expr` are STATEMENTS, not
+    # Inline `break` / `continue` / `return expr` / `resume(v)` are STATEMENTS, not
     # expressions. Parse as a one-statement block so they lower correctly (the
     # match then skips the value-store for the diverging arm).
     if psr_peek_kind(tokens, position) is "ident":
         arm_kw = psr_peek_value(tokens, position)
-        if arm_kw is "break" or arm_kw is "continue" or arm_kw is "return":
+        if arm_kw is "break" or arm_kw is "continue" or arm_kw is "return" or arm_kw is "resume":
             return psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
     psr_parse_expr(tokens, position)
 
@@ -2185,6 +2185,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             statements = append(statements, {"kind": "Example", "expr": get_map(exm_result, "node")})
             cursor = get_int(exm_result, "next")
         if is_defer:
+            slot_set("psr:defers", 1)
             def_result = psr_parse_expr(tokens, cursor + 1)
             statements = append(statements, {"kind": "Defer", "expr": get_map(def_result, "node")})
             cursor = get_int(def_result, "next")
@@ -2456,7 +2457,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 statements = append(statements, {"kind": "ExprStmt", "expr": get_map(expr_result, "node")})
                 cursor = psr_skip_line(tokens, cursor)
             else:
-                statements = append(statements, {"kind": "ExprStmt", "expr": get_map(expr_result, "node"), "line": psr_peek_line(tokens, cursor)})
+                statements = append(statements, psr_expr_stmt(get_map(expr_result, "node"), psr_peek_line(tokens, cursor)))
                 cursor = expr_next
         # What a statement leaves on its line would be dropped in silence.
         if cursor is not stmt_start and psr_line_goes_on(tokens, cursor):
@@ -2801,20 +2802,31 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
             ct_line = psr_peek_line(tokens, cursor)
             ct_col = psr_peek_col(tokens, cursor)
             cursor += 1
+        slot_set("psr:defers", 0)
         expr_result = psr_parse_expr(tokens, cursor)
         body_node = {"kind": "Block", "stmts": append([], {"kind": "ExprStmt", "expr": get_map(expr_result, "node")})}
         cursor = get_int(expr_result, "next")
         cursor = psr_skip_newlines(tokens, cursor)
         short_mod = if saw_comptime then "comptime" else ""
-        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": body_node, "modifier": short_mod, "mod_line": ct_line, "mod_col": ct_col, "uses": uses_csv, "line": fn_line, "col": fn_col}, "next": cursor}
+        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": body_node, "modifier": short_mod, "mod_line": ct_line, "mod_col": ct_col, "uses": uses_csv, "defers": slot_get_number("psr:defers"), "line": fn_line, "col": fn_col}, "next": cursor}
     else:
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
             cursor += 1
         cursor = psr_skip_newlines(tokens, cursor)
+        slot_set("psr:defers", 0)
         body_result = psr_parse_body(tokens, cursor)
         cursor = get_int(body_result, "next")
-        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "uses": uses_csv, "line": fn_line, "col": fn_col}, "next": cursor}
+        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "uses": uses_csv, "defers": slot_get_number("psr:defers"), "line": fn_line, "col": fn_col}, "next": cursor}
 
+
+# `resume(v)` is how a handler returns: on a line of its own it is `return v`.
+# Any other `resume` stays a call, which ast_to_ir refuses.
+define psr_expr_stmt(node: table, line: number) -> table:
+    if slot_get_number("psr:in_handle") is 1 and get(node, "kind") is "Call" and get(node, "callee") is "resume":
+        args = get_list(node, "args")
+        if length(args) is 1:
+            return {"kind": "Return", "expr": args[0], "line": line, "col": get_int(node, "col")}
+    {"kind": "ExprStmt", "expr": node, "line": line}
 
 # `handle Effect.op(params) -> ret:` - the handler for one effect operation.
 # A handler IS an ordinary function; only its NAME is synthesized, so that
@@ -2846,10 +2858,13 @@ define psr_parse_handle(tokens: [table], position: number) -> table:
         cursor = get_int(ret_result, "next")
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor = cursor + 1
+    slot_set("psr:defers", 0)
+    slot_set("psr:in_handle", 1)
     body_result = psr_parse_body(tokens, cursor)
     cursor = get_int(body_result, "next")
+    slot_set("psr:in_handle", 0)
     handler_name = "__handler_{eff_name}_{op_name}"
-    {"node": {"kind": "Fn", "name": handler_name, "generics": [], "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "line": handle_line, "col": handle_col}, "next": cursor}
+    {"node": {"kind": "Fn", "name": handler_name, "generics": [], "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "defers": slot_get_number("psr:defers"), "line": handle_line, "col": handle_col}, "next": cursor}
 
 # `effect Name:` + an indented `op: function(params) -> ret` line per operation.
 # The operation signatures are the reader's contract; the HANDLER carries the

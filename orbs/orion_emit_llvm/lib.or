@@ -159,12 +159,6 @@ define find_fn_return_type(module: IRModule, fn_name: text) -> text:
     edit result = "i64"
     # Built-in runtime fns we provide in emit_runtime - return types are
     # known statically, no AST entry exists for them.
-    if fn_name is "__orion_resume_int":
-        result = "void"
-    if fn_name is "__orion_resume_real":
-        result = "void"
-    if fn_name is "__orion_perform_int":
-        result = "i64"
     if fn_name is "orion_struct_field_int":
         result = "i64"
     if fn_name is "orion_struct_field_text":
@@ -227,12 +221,6 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
         sgr_w = "%v{my_id}.w"
         result = "    {sgr_w} = call i64 @orion_slot_get_int(ptr {value_ref(inst.value)})\n    {value_ref(my_id)} = bitcast i64 {sgr_w} to double"
 
-    if op is "param_bits":
-        # A handler's real parameter. It arrives as a WORD (the runtime casts
-        # the handler to an all-i64 signature and only knows the arity), and
-        # this reads the double back out of it.
-        result = "    {value_ref(my_id)} = bitcast i64 %p{inst.value} to double"
-
     if op is "call":
         n_args = length(inst.args)
         edit arg_text = ""
@@ -241,67 +229,8 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
             arg_ty = llvm_type_of(ssa_value_type(arg_id, fn_value, module))
             sep = if ai is 0 then "" else ", "
             arg_text = "{arg_text}{sep}{arg_ty} {value_ref(arg_id)}"
-        # __orion_resume_int / __orion_resume_text return void - emit
-        # `call void` + dummy SSA. Other fns go through the normal path;
-        # their return-type lookup is in find_fn_return_type which
-        # defaults non-matches to i64.
-        is_void_resume = inst.name is "__orion_resume_int" or inst.name is "__orion_resume_text" or inst.name is "__orion_resume_real"
-        if is_void_resume:
-            # `resume` never comes back, but the block still needs a value
-            # to fall out with and the function still needs a `ret`. That
-            # placeholder has to be the function's OWN return type - a
-            # handler answering with a real got `ret double` on an i64 zero,
-            # which clang refused by name.
-            vr_ty = llvm_type_of(fn_value.return_type)
-            vr_zero = if vr_ty is "double" then "fadd double 0.0, 0.0" else "add i64 0, 0"
-            result = "    call void @{inst.name}({arg_text})\n    {value_ref(my_id)} = {vr_zero}"
-        else:
-            ret_ty = llvm_type_of(find_fn_return_type(module, inst.name))
-            result = "    {value_ref(my_id)} = call {ret_ty} @{inst.name}({arg_text})"
-
-    if op is "perform_int" or op is "perform_text" or op is "perform_real":
-        # The handler fn goes in as a ptr constant (inst.name), then the arg
-        # COUNT, then four i64 slots - every Orion value is a 64-bit word, so a
-        # pointer argument is passed as its bits (ptrtoint) and unused slots are
-        # zero. The runtime casts the handler to the matching arity. The
-        # resulting SSA value holds the handler's return, or the resumed value
-        # if it called `resume`.
-        pf_n = length(inst.args)
-        edit pf_pre = ""
-        edit pf_slots = ""
-        loop pfi in 0 until 4:
-            pf_sep = if pfi is 0 then "" else ", "
-            if pfi < pf_n:
-                pf_id = inst.args[pfi]
-                pf_ty = llvm_type_of(ssa_value_type(pf_id, fn_value, module))
-                if pf_ty is "ptr":
-                    pf_tmp = "%v{my_id}.a{pfi}"
-                    pf_pre = "{pf_pre}    {pf_tmp} = ptrtoint ptr {value_ref(pf_id)} to i64\n"
-                    pf_slots = "{pf_slots}{pf_sep}i64 {pf_tmp}"
-                else if pf_ty is "double":
-                    # A real one rides as its BITS. The slot is 64 bits and so
-                    # is the double, so nothing is lost; the handler bitcasts
-                    # it back (see `param_bits`). Passing it as a double would
-                    # need the runtime to cast the handler per argument SHAPE
-                    # and not just per arity - sixteen casts for four slots.
-                    pf_dtmp = "%v{my_id}.d{pfi}"
-                    pf_pre = "{pf_pre}    {pf_dtmp} = bitcast double {value_ref(pf_id)} to i64\n"
-                    pf_slots = "{pf_slots}{pf_sep}i64 {pf_dtmp}"
-                else:
-                    pf_slots = "{pf_slots}{pf_sep}i64 {value_ref(pf_id)}"
-            else:
-                pf_slots = "{pf_slots}{pf_sep}i64 0"
-        # Three carriers, one shape. The ARGUMENTS are 64-bit words in every
-        # case; only the answer differs.
-        edit pf_fam = "__orion_perform_int_n"
-        edit pf_ret = "i64"
-        if op is "perform_text":
-            pf_fam = "__orion_perform_text_n"
-            pf_ret = "ptr"
-        if op is "perform_real":
-            pf_fam = "__orion_perform_real_n"
-            pf_ret = "double"
-        result = "{pf_pre}    {value_ref(my_id)} = call {pf_ret} @{pf_fam}(ptr @{inst.name}, i64 {pf_n}, {pf_slots})"
+        ret_ty = llvm_type_of(find_fn_return_type(module, inst.name))
+        result = "    {value_ref(my_id)} = call {ret_ty} @{inst.name}({arg_text})"
 
     if op is "fn_ref":
         # Function pointer constant - `@<name>` evaluates to a ptr in LLVM.
@@ -414,8 +343,10 @@ public define emit_instruction(inst: Inst, my_id: number, strings: [text], fn_va
         hex_bits = orion_f64_literal_hex(inst.name)
         result = "    {value_ref(my_id)} = fadd double {hex_bits}, 0x0000000000000000"
 
-    if op is "fadd" or op is "fsub" or op is "fmul" or op is "fdiv" or op is "frem":
+    if op is "fadd" or op is "fsub" or op is "fmul" or op is "fdiv":
         result = "    {value_ref(my_id)} = {op} double {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
+    if op is "frem":
+        result = "    {value_ref(my_id)} = call double @orion_fmod(double {value_ref(inst.lhs)}, double {value_ref(inst.rhs)})"
 
     if op is "fcmp":
         fb = "%v{my_id}.b"
@@ -1325,9 +1256,7 @@ define hex1(d: number) -> text:
 # stay clang-only without a separate runtime .c file.
 define emit_runtime() -> text:
     edit text = ""
-    # Target Windows x64 MSVC explicitly - needed for setjmp/longjmp ABI
-    # to match the linker's MSVCRT. Without this the IR is target-agnostic
-    # and _setjmp expands incorrectly.
+    # Always this triple; the build retargets it for other hosts (docs/PLATFORMS.md).
     text = "{text}target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"
     text = "{text}target triple = \"x86_64-pc-windows-msvc19.44.35209\"\n"
     text = "{text}declare i32 @printf(ptr, ...)\n"
@@ -1643,20 +1572,6 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @strcat(ptr, ptr)\n"
     text = "{text}declare i32 @strcmp(ptr, ptr)\n"
     text = "{text}declare i32 @snprintf(ptr, i64, ptr, ...)\n"
-    # Effects runtime: continuations via setjmp/longjmp. Declared as
-    # externs - the actual implementations come from orion_rt.c which
-    # the test runner / driver compiles alongside our .ll.
-    text = "{text}declare i64 @__orion_perform_int(ptr, i64)\n"
-    text = "{text}declare void @__orion_resume_int(i64)\n"
-    text = "{text}declare void @__orion_resume_real(double)\n"
-    text = "{text}declare double @__orion_perform_real_n(ptr, i64, i64, i64, i64, i64)\n"
-    text = "{text}declare ptr @__orion_perform_text(ptr, ptr)\n"
-    text = "{text}declare void @__orion_resume_text(ptr)\n"
-    # N-argument perform (0..4). Every Orion value is a 64-bit word, so the
-    # arguments ride as i64 slots whatever their source type and the runtime
-    # casts the handler to the matching arity before calling it.
-    text = "{text}declare i64 @__orion_perform_int_n(ptr, i64, i64, i64, i64, i64)\n"
-    text = "{text}declare ptr @__orion_perform_text_n(ptr, i64, i64, i64, i64, i64)\n"
     text = "{text}declare i64 @__orion_time_now_ms()\n"
     text = "{text}declare i64 @__orion_monotonic_ms()\n"
     text = "{text}declare void @__orion_sleep_ms(i64)\n"
@@ -2310,8 +2225,24 @@ define emit_runtime() -> text:
     text = "{text}  call void @exit(i32 70)\n"
     text = "{text}  unreachable\n"
     text = "{text}dok:\n"
+    # `//` floors and `%` takes the divisor's sign, for whole numbers as for
+    # real ones, so `(a // b) * b + a % b` is `a`. Dividing by -1 is a
+    # negation: sdiv faults on the smallest number.
+    text = "{text}  %neg1 = icmp eq i64 %b, -1\n"
+    text = "{text}  br i1 %neg1, label %dneg, label %ddiv\n"
+    text = "{text}dneg:\n"
+    text = "{text}  %dn = sub i64 0, %a\n"
+    text = "{text}  ret i64 %dn\n"
+    text = "{text}ddiv:\n"
     text = "{text}  %dq = sdiv i64 %a, %b\n"
-    text = "{text}  ret i64 %dq\n"
+    text = "{text}  %dr = srem i64 %a, %b\n"
+    text = "{text}  %dx = xor i64 %dr, %b\n"
+    text = "{text}  %dneq = icmp slt i64 %dx, 0\n"
+    text = "{text}  %dinex = icmp ne i64 %dr, 0\n"
+    text = "{text}  %dadj = and i1 %dneq, %dinex\n"
+    text = "{text}  %dsub = sext i1 %dadj to i64\n"
+    text = "{text}  %dfl = add i64 %dq, %dsub\n"
+    text = "{text}  ret i64 %dfl\n"
     text = "{text}\}\n\n"
     text = "{text}define i64 @orion_imod(i64 %a, i64 %b) \{\n"
     text = "{text}entry:\n"
@@ -2322,8 +2253,30 @@ define emit_runtime() -> text:
     text = "{text}  call void @exit(i32 70)\n"
     text = "{text}  unreachable\n"
     text = "{text}mok:\n"
-    text = "{text}  %mr = srem i64 %a, %b\n"
-    text = "{text}  ret i64 %mr\n"
+    text = "{text}  %mneg1 = icmp eq i64 %b, -1\n"
+    text = "{text}  %mb = select i1 %mneg1, i64 1, i64 %b\n"
+    text = "{text}  %mr = srem i64 %a, %mb\n"
+    text = "{text}  %mx = xor i64 %mr, %mb\n"
+    text = "{text}  %mneq = icmp slt i64 %mx, 0\n"
+    text = "{text}  %minex = icmp ne i64 %mr, 0\n"
+    text = "{text}  %madj = and i1 %mneq, %minex\n"
+    text = "{text}  %mplus = select i1 %madj, i64 %mb, i64 0\n"
+    text = "{text}  %mfl = add i64 %mr, %mplus\n"
+    text = "{text}  ret i64 %mfl\n"
+    text = "{text}\}\n\n"
+    text = "{text}define double @orion_fmod(double %a, double %b) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %r = frem double %a, %b\n"
+    text = "{text}  %rneg = fcmp olt double %r, 0.0\n"
+    text = "{text}  %rpos = fcmp ogt double %r, 0.0\n"
+    text = "{text}  %bneg = fcmp olt double %b, 0.0\n"
+    text = "{text}  %bpos = fcmp ogt double %b, 0.0\n"
+    text = "{text}  %np = and i1 %rneg, %bpos\n"
+    text = "{text}  %pn = and i1 %rpos, %bneg\n"
+    text = "{text}  %adj = or i1 %np, %pn\n"
+    text = "{text}  %rb = fadd double %r, %b\n"
+    text = "{text}  %out = select i1 %adj, double %rb, double %r\n"
+    text = "{text}  ret double %out\n"
     text = "{text}\}\n\n"
     # Contract checks bor i C-runtimen: trappen sager VAR kravet foll
     # ("require failed at fil:rad") och skriver lokalerna i tracade
@@ -2358,24 +2311,24 @@ define emit_runtime() -> text:
     text = "{text}exit:\n"
     text = "{text}  ret ptr %out\n"
     text = "{text}\}\n\n"
-    # Bounds-checked: an OOB set is a silent no-op. Guards the interned
-    # empty list (len 0 → every index rejected) and turns stray writes
-    # into non-corruption.
+    # A write outside the list stops the program, as a read does. The check
+    # also guards the interned empty list.
     text = "{text}define void @orion_list_set(ptr %list, i64 %idx, i64 %val) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %neg = icmp slt i64 %idx, 0\n"
-    text = "{text}  %oob = icmp sge i64 %idx, %len\n"
-    text = "{text}  %bad = or i1 %neg, %oob\n"
-    text = "{text}  br i1 %bad, label %skip, label %write\n"
+    text = "{text}  %bad = icmp uge i64 %idx, %len\n"
+    text = "{text}  br i1 %bad, label %outside, label %write\n"
     text = "{text}write:\n"
     text = "{text}  %offset = add i64 %idx, 2\n"
     text = "{text}  %slot = getelementptr i64, ptr %list, i64 %offset\n"
     text = "{text}  store i64 %val, ptr %slot\n"
     text = "{text}  ret void\n"
-    text = "{text}skip:\n"
-    text = "{text}  ret void\n"
+    text = "{text}outside:\n"
+    text = "{text}  %_wp = call i32 (ptr, ...) @printf(ptr @.msg_oob, i64 %idx, i64 %len)\n"
+    text = "{text}  %_wt = call i64 @orion_trail_note_trap()\n"
+    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  unreachable\n"
     text = "{text}\}\n\n"
     # Copying push - persistent value semantics (the result is a FRESH
     # buffer; the input list is untouched). Used for every push except

@@ -1,11 +1,5 @@
 /* orion_rt.c - runtime helpers for the native compiler.
- *
- * Compiled alongside generated .ll files to provide:
- *   - __orion_perform_int / __orion_resume_int - one-shot continuations
- *     for algebraic effects, backed by setjmp/longjmp.
- *
- * Single int parameter, single int return for the MVP. Generalize later
- * with __orion_perform_text, __orion_perform_n etc. as needed.
+ * Compiled alongside the generated .ll files.
  */
 
 /* Portable C uses fopen/strcpy; MSVC's CRT flags them "deprecated" in
@@ -1364,148 +1358,6 @@ const char *orion_f64_literal_hex(const char *s) {
  * text-typed argument here; numeric arguments never reach these. */
 long long orion_text_to_int(const char *s) { return strtoll(s, NULL, 10); }
 double orion_text_to_f64(const char *s) { return strtod(s, NULL); }
-
-/* Thread-local stack of one jmp_buf - only one perform pending at a time
- * for the MVP. Nested perform/resume requires a real stack here. */
-static jmp_buf *current_k = NULL;
-static long long resume_value = 0;
-
-/* Call the handler with N arguments (0..4). Every Orion value is a 64-bit
- * word - an int or a pointer - so one word-typed entry point serves every
- * parameter shape; the cast per arity is what makes the call ABI-correct.
- *
- * This exists because `perform Effect.op(a, b)` used to lower to the
- * single-argument entry below: the second argument was evaluated and then
- * DROPPED, so the handler read whatever happened to be in the register.
- * `perform Math.add(40, 2)` returned 248. Silently. */
-static long long orion_call_handler_n(void *h, long long n,
-                                      long long a0, long long a1,
-                                      long long a2, long long a3) {
-    if (n <= 0) return ((long long (*)(void))h)();
-    if (n == 1) return ((long long (*)(long long))h)(a0);
-    if (n == 2) return ((long long (*)(long long, long long))h)(a0, a1);
-    if (n == 3) return ((long long (*)(long long, long long, long long))h)(a0, a1, a2);
-    return ((long long (*)(long long, long long, long long, long long))h)(a0, a1, a2, a3);
-}
-
-long long __orion_perform_int_n(void *handler, long long n,
-                                long long a0, long long a1,
-                                long long a2, long long a3) {
-    jmp_buf jb;
-    jmp_buf *old_k = current_k;
-    current_k = &jb;
-    long long ret;
-    if (setjmp(jb) == 0) {
-        ret = orion_call_handler_n(handler, n, a0, a1, a2, a3);
-    } else {
-        ret = resume_value;
-    }
-    current_k = old_k;
-    return ret;
-}
-
-/* Call handler with arg. If handler returns normally, that's the result.
- * If handler invokes __orion_resume_int, longjmp lands back here and we
- * return the resumed value instead. */
-long long __orion_perform_int(long long (*handler)(long long), long long arg) {
-    jmp_buf jb;
-    jmp_buf *old_k = current_k;
-    current_k = &jb;
-    long long ret;
-    if (setjmp(jb) == 0) {
-        ret = handler(arg);
-    } else {
-        ret = resume_value;
-    }
-    current_k = old_k;
-    return ret;
-}
-
-/* Real variants - the same setjmp dance, but the value is a double. An
- * effect declared `-> number` that the analysis settled on real needs a
- * carrier that is one: routed through the int one, `resume(m / 2)` came back
- * as the integer that went in. Its own global, like the text one, so nested
- * performs of different kinds cannot read each other's slot. Arguments stay
- * 64-bit words; only the ANSWER is real here. */
-static double resume_real_value = 0.0;
-
-static double orion_call_handler_real_n(void *h, long long n,
-                                        long long a0, long long a1,
-                                        long long a2, long long a3) {
-    if (n <= 0) return ((double (*)(void))h)();
-    if (n == 1) return ((double (*)(long long))h)(a0);
-    if (n == 2) return ((double (*)(long long, long long))h)(a0, a1);
-    if (n == 3) return ((double (*)(long long, long long, long long))h)(a0, a1, a2);
-    return ((double (*)(long long, long long, long long, long long))h)(a0, a1, a2, a3);
-}
-
-double __orion_perform_real_n(void *handler, long long n,
-                              long long a0, long long a1,
-                              long long a2, long long a3) {
-    jmp_buf jb;
-    jmp_buf *old_k = current_k;
-    current_k = &jb;
-    double ret;
-    if (setjmp(jb) == 0) {
-        ret = orion_call_handler_real_n(handler, n, a0, a1, a2, a3);
-    } else {
-        ret = resume_real_value;
-    }
-    current_k = old_k;
-    return ret;
-}
-
-void __orion_resume_real(double value) {
-    resume_real_value = value;
-    longjmp(*current_k, 1);
-}
-
-/* Resume the current continuation with `value`. Does not return. */
-void __orion_resume_int(long long value) {
-    resume_value = value;
-    longjmp(*current_k, 1);
-}
-
-/* Text variants - same setjmp dance, but the value is a char*. We use a
- * separate global to avoid type confusion when both kinds of perform
- * are nested (rare but possible). */
-static char *resume_text_value = NULL;
-
-char *__orion_perform_text(char *(*handler)(char *), char *arg) {
-    jmp_buf jb;
-    jmp_buf *old_k = current_k;
-    current_k = &jb;
-    char *ret;
-    if (setjmp(jb) == 0) {
-        ret = handler(arg);
-    } else {
-        ret = resume_text_value;
-    }
-    current_k = old_k;
-    return ret;
-}
-
-/* Text-returning handler, N word-sized arguments (see the int version). */
-char *__orion_perform_text_n(void *handler, long long n,
-                             long long a0, long long a1,
-                             long long a2, long long a3) {
-    jmp_buf jb;
-    jmp_buf *old_k = current_k;
-    current_k = &jb;
-    char *ret;
-    if (setjmp(jb) == 0) {
-        ret = (char *)(intptr_t)orion_call_handler_n(handler, n, a0, a1, a2, a3);
-    } else {
-        ret = resume_text_value;
-    }
-    current_k = old_k;
-    return ret;
-}
-
-void __orion_resume_text(char *value) {
-    resume_text_value = value;
-    longjmp(*current_k, 1);
-}
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
@@ -3142,8 +2994,8 @@ long long orion_stderr_line(const char *s) {
  * `orbs/async` and `orbs/scheduler` both said the same thing in a comment: a
  * real scheduler needs "libco (or Windows fibers) for stack switching" and that
  * was "future work". Until then a task could not SUSPEND: the effect machinery
- * is one-shot setjmp/longjmp, which can resume a continuation but cannot park
- * one and come back to it later. So `async` was timers and `scheduler` was a
+ * is a plain call to the handler, which cannot park a continuation and come
+ * back to it later. So `async` was timers and `scheduler` was a
  * deadline queue that ran each task to completion - cooperative in name only.
  *
  * This is the missing layer. Every task gets its own stack (a Windows fiber, or
@@ -4084,8 +3936,8 @@ long long orion_busy_count(void) { return busy_reqs; }
 
 /* ---- Delimited continuations: the handler survives the resume --------
  *
- * `resume(v)` in an ordinary `handle` block is a longjmp: control leaves for
- * the perform site and the handler's frame is GONE. So a handler can never do
+ * `resume(v)` in an ordinary `handle` block is a return: control goes back
+ * to the perform site and the handler's frame is GONE. So a handler can never do
  * anything after the continuation runs - not clean up, not inspect the result,
  * and certainly not resume a second time.
  *

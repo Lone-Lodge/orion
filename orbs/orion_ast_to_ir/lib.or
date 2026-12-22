@@ -649,11 +649,6 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit nm_seen = build_name_index(current_scope.names)
     edit nm_prev_len = length(current_scope.names)
     edit last_id = 0 - 1
-    # Collect deferred expressions in source order. They run in LIFO order
-    # at end of block (and before any return). For now defer is block-scope
-    # only - nested scope defer correctness is future work.
-    init_defers = []
-    edit defer_exprs = init_defers
     loop index in 0 until total_stmts:
         stmt = stmts[index]
         stmt_kind = get(stmt, "kind")
@@ -665,7 +660,6 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             ln_c = ir_fn_push(current_fn, ir_call("orion_line", [ln_s.id], "i64"))
             current_fn = ln_c.function
         is_expr = stmt_kind is "ExprStmt"
-        is_defer = stmt_kind is "Defer"
         is_let = stmt_kind is "LetOrAssign" or stmt_kind is "MutLet"
         is_if_block = stmt_kind is "IfBlock"
         is_for_range = stmt_kind is "ForRange"
@@ -885,15 +879,6 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             er = ast_value_to_ir(current_fn, current_scope, ret_expr)
             current_fn = er.function
             current_scope = er.scope
-            # Emit deferred exprs in LIFO order BEFORE the return.
-            n_defers = length(defer_exprs)
-            loop di in 0 until n_defers:
-                # Reverse: emit defer_exprs[n_defers - 1 - di]
-                rev_idx = n_defers - 1 - di
-                def_expr = defer_exprs[rev_idx]
-                def_r = ast_expr_to_ir(current_fn, current_scope, def_expr)
-                current_fn = def_r.function
-                current_scope = def_r.scope
             # An EARLY return has to meet the declared return type too. Only
             # the body's tail was converted, so a whole-number expression
             # returned from inside an `if` in a real-answering function emitted
@@ -929,9 +914,6 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # Silent-failure guard: if none of the dispatch flags fired for this
         # statement and the block wasn't already terminated, the parser produced
         # a kind we don't lower. Print an error so it's not invisible.
-        if already_done is 0 and is_defer:
-            # Just stash the expression; we'll emit it at block end / before return.
-            defer_exprs = append(defer_exprs, get(stmt, "expr"))
         # A `Yield` that survives to here never sat inside a collecting loop
         # (those get rewritten to a push in the parser). Say so, don't let it
         # fall through to the generic "unhandled statement kind" message.
@@ -939,7 +921,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             yl_line = if has(stmt, "line") then get_int(stmt, "line") else 0
             yl_col = if has(stmt, "col") then get_int(stmt, "col") else 0
             compile_error("orion: ERROR at {otir_where(yl_line, yl_col)} - `yield` outside a collecting loop; it only works inside `x = loop v in seq:` with an indented body")
-        handled = is_expr or is_let or is_if_block or is_for_range or is_for_in or is_loop or is_break or is_continue or is_return or is_defer or is_match_stmt or is_require_stmt or is_ensure_stmt or stmt_kind is "If" or stmt_kind is "Yield"
+        handled = is_expr or is_let or is_if_block or is_for_range or is_for_in or is_loop or is_break or is_continue or is_return or is_match_stmt or is_require_stmt or is_ensure_stmt or stmt_kind is "If" or stmt_kind is "Yield"
         if already_done is 0 and not handled:
             line = if has(stmt, "line") then get_int(stmt, "line") else 0
             col = if has(stmt, "col") then get_int(stmt, "col") else 0
@@ -950,17 +932,6 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         loop nk in nm_prev_len until nm_now:
             nm_seen = set(nm_seen, current_scope.names[nk], nk + 1)
         nm_prev_len = nm_now
-    # Emit any pending deferred exprs (LIFO) at end of block - unless the
-    # block already terminated via return (in which case defers ran before
-    # the return).
-    if is_block_terminated(current_fn) is 0:
-        n_end_defers = length(defer_exprs)
-        loop di in 0 until n_end_defers:
-            rev_idx = n_end_defers - 1 - di
-            def_expr = defer_exprs[rev_idx]
-            def_r = ast_expr_to_ir(current_fn, current_scope, def_expr)
-            current_fn = def_r.function
-            current_scope = def_r.scope
     ConvResult{function: current_fn, scope: current_scope, id: last_id}
 
 
@@ -1388,8 +1359,8 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
         fd_pr = ir_fn_push(current_fn, ir_fbin("fdiv", l_id, r_id))
         fl_pr = ir_fn_push(fd_pr.function, ir_fmath1("floor", fd_pr.id))
         return ConvResult{function: fl_pr.function, scope: scope, id: fl_pr.id}
-    # `%` on floats: IEEE remainder (frem) - exact by definition, so
-    # `number` code keeps its modulo and its determinism.
+    # `%` on floats: exact by definition, so `number` code keeps its modulo
+    # and its determinism.
     if op is "%":
         fop = "frem"
     if fop is "":
@@ -2838,13 +2809,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_struct_field_int is false) and (is_struct_field_text is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false)
     if is_resume:
-        # One `resume(v)` - pick the int vs text runtime call from the value's
-        # type. (There is intentionally no resume_int / resume_text; one way.)
-        arg_r = ast_expr_to_ir(fn_value, scope, args[0])
-        rt = get_value_type(arg_r.function, arg_r.id)
-        rfn = if rt is "text" then "__orion_resume_text" else (if rt is "f64" then "__orion_resume_real" else "__orion_resume_int")
-        pr = ir_fn_push(arg_r.function, ir_call(rfn, [arg_r.id], "void"))
-        result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `resume` gives a handler's answer: write `resume(value)` on a line of its own inside a `handle` block")
     if is_call_ptr:
         # `call_ptr(fnptr, arg)` - call a RAW function pointer held as an int,
         # e.g. one returned by `dlsym`. Distinct from a normal `f(x)` call,
@@ -4388,6 +4353,8 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # Return-tmp block
         pr_ret_lbl = ir_fn_push(cur_fn, ir_label(ret_lbl))
         cur_fn = pr_ret_lbl.function
+        if has(node, "cleanup"):
+            cur_fn = ast_block_to_ir(cur_fn, inner_r.scope, get_map(node, "cleanup")).function
         pr_ret = ir_fn_push(cur_fn, ir_return(tmp_id))
         cur_fn = pr_ret.function
         # Continue block - unwrap the success payload (field 1). Type it from
@@ -4407,10 +4374,8 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         pr_val = ir_fn_push(cur_fn, ir_field_load(tmp_id, 1, q_payload_type))
         result = ConvResult{function: pr_val.function, scope: inner_r.scope, id: pr_val.id}
     if is_perform:
-        # `perform Effect.op(arg)` lowers to a setjmp-protected call so
-        # the handler can `resume_int(value)` to come back here with that
-        # value. The handler is a regular fn named __handler_Effect_op;
-        # one-shot only (single resume per perform).
+        # The handler is a regular fn named __handler_Effect_op and its
+        # `resume(v)` was parsed as `return v`, so this is a plain call.
         effect_name = get(node, "effect")
         op_name = get(node, "op")
         handler_name = "__handler_{effect_name}_{op_name}"
@@ -4434,15 +4399,6 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             fit_pa = fit_argument(arg_r.function, arg_r.id, handler_g, "{effect_name}.{op_name}", pi, node)
             cur_fn = fit_pa.function
             perf_arg_ids = append(perf_arg_ids, fit_pa.id)
-        # The runtime casts the handler to one of five arities (0..4).
-        if n_pa > 4:
-            pf_line = if has(node, "line") then get_int(node, "line") else 0
-            pf_col = if has(node, "col") then get_int(node, "col") else 0
-            compile_error("orion: ERROR at {otir_where(pf_line, pf_col)} - `perform {effect_name}.{op_name}` passes {n_pa} arguments; an effect operation takes at most 4")
-        # Pick perform_int vs perform_text based on handler's return type.
-        # Defaults to int when the handler isn't declared (compile error
-        # will surface elsewhere).
-        handler_ret = scope_lookup_fn_ret_loc(cur_scope, handler_g, node)
         # Arity against the HANDLER's declared parameters. A mismatch is the
         # same silent-garbage class as above (the handler reads a parameter that
         # was never passed), and the registry is already there for calls.
@@ -4453,24 +4409,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 pfa_line = if has(node, "line") then get_int(node, "line") else 0
                 pfa_col = if has(node, "col") then get_int(node, "col") else 0
                 compile_error("orion: ERROR at {otir_where(pfa_line, pfa_col)} - `{effect_name}.{op_name}` is handled with {pf_want} parameter(s), got {n_pa}")
-        # An effect's ARGUMENTS ride in 64-bit word slots, all four of them.
-        # A real one fits exactly: it goes in as its BITS and the handler reads
-        # it back (`param_bits`). Both sides are 64 bits, so nothing is lost.
-
-        # Which carrier the effect answers over, from what the HANDLER is
-        # declared to answer with. A `handle` block is an ordinary `Fn` by the
-        # time this runs, so `number` there was already settled by the pass.
-        use_text = handler_ret is "text"
-        use_real = handler_ret is "f64"
-        if use_text:
-            pr_perf = ir_fn_push(cur_fn, ir_perform_text(handler_g, perf_arg_ids))
-            result = ConvResult{function: pr_perf.function, scope: cur_scope, id: pr_perf.id}
-        if use_real:
-            pr_perf = ir_fn_push(cur_fn, ir_perform_real(handler_g, perf_arg_ids))
-            result = ConvResult{function: pr_perf.function, scope: cur_scope, id: pr_perf.id}
-        if (not use_text) and (not use_real):
-            pr_perf = ir_fn_push(cur_fn, ir_perform_int(handler_g, perf_arg_ids))
-            result = ConvResult{function: pr_perf.function, scope: cur_scope, id: pr_perf.id}
+        handler_ret = scope_lookup_fn_ret_loc(cur_scope, handler_g, node)
+        pr_perf = ir_fn_push(cur_fn, ir_call(handler_g, perf_arg_ids, handler_ret))
+        result = ConvResult{function: pr_perf.function, scope: cur_scope, id: pr_perf.id}
     any_match = is_block or is_int or is_float_lit or is_str or is_binary or is_ident or is_call or is_if or is_unary or is_cast or is_list_lit or is_tuple or is_map_lit or is_match or is_struct_cons or is_field or is_method_call or is_question or is_perform or is_make_closure
     if not any_match:
         line = if has(node, "line") then get_int(node, "line") else 0
@@ -4622,14 +4563,6 @@ define tv_subst(src: text, gens: [text], binds: [text]) -> text:
 # "a scalar I can widen, demote or branch on", never "the integer type".
 define is_whole_ir(t: text) -> truth:
     t is "i64" or t is "truth" or is_sized_int_name(t)
-
-# Is this the synthesized function behind a `handle` block? The name is the
-# marker: `__handler_<Effect>_<op>`, made in the parser.
-define otir_is_handler(n: text) -> truth:
-    # CONTAINS, not starts-with: by the time a function is being lowered its
-    # name carries the orb it came from - `prog____handler_drawing_line`. The
-    # same stamp that made the closure ABI look broken for three rounds.
-    contains(n, "__handler_")
 
 # A function's machine type. Reals travel in other registers than words do, so
 # a function taking or answering one says where: `fn:rw.r` takes a real and a
@@ -4917,29 +4850,6 @@ define friendly_fn_name(n: text) -> text:
 # No message can ever compare i64 against f64 - the return guard buckets by
 # i64-vs-pointer and exempts f64 - so collapsing both to `number` cannot make
 # an error read "declared number but returns number".
-# Does this body leave through `resume`? Used to tell a handler - which cannot
-# answer, because control has gone back to the perform site - from a function
-# that simply forgot to.
-define otir_tail_resumes(node: table) -> truth:
-    k = get(node, "kind")
-    if k is "Call":
-        return get(node, "callee") is "resume"
-    if k is "ExprStmt":
-        return otir_tail_resumes(get_map(node, "expr"))
-    if k is "Block":
-        stmts = get_list(node, "stmts")
-        if length(stmts) is 0:
-            return false
-        return otir_tail_resumes(stmts[length(stmts) - 1])
-    if k is "IfBlock":
-        els = get_map(node, "else")
-        if get(els, "kind") is not "Block" and get(els, "kind") is not "IfBlock":
-            return false
-        return otir_tail_resumes(get_map(node, "then")) and otir_tail_resumes(els)
-    if k is "If":
-        return otir_tail_resumes(get_map(node, "then")) and otir_tail_resumes(get_map(node, "else"))
-    false
-
 define friendly_fn_type(t: text) -> text:
     b = bytes_of(t)
     n = length(b)
@@ -5240,14 +5150,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # som let-bindningarna; klienten placerar vid namnet).
         if slot_get_number("drv:typehints") is 1 and get(param_type_node, "kind") is "Unknown":
             print_line("TYPEHINT {otir_where(fn_at_line, 1)}:{param_name}:{th_surface(friendly_type(param_type))}")
-        # A HANDLER's real parameter arrives as a word. The runtime casts a
-        # handler to an all-i64 signature - it knows the arity and nothing
-        # else - so the function declares i64 there and reads the double back
-        # out of the bits. Everything after this sees an ordinary f64.
-        hp_bits = param_type is "f64" and otir_is_handler(fn_value.name)
-        wire_type = if hp_bits then "i64" else param_type
-        fn_value = ir_fn_add_param(fn_value, param_name, wire_type)
-        pr = ir_fn_push(fn_value, if hp_bits then ir_param_bits(index) else ir_param(index, param_type))
+        fn_value = ir_fn_add_param(fn_value, param_name, param_type)
+        pr = ir_fn_push(fn_value, ir_param(index, param_type))
         fn_value = pr.function
         scope = scope_bind(scope, param_name, pr.id)
         # A `f: function(A, B) -> R` param carries a real signature the checker can
@@ -5296,17 +5200,12 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # called for its effect). There's no declared return to violate, so
         # exempt it - only an EXPLICIT return type is a contract to check.
         ret_undeclared = has(ret_type_node, "name") and get(ret_type_node, "name") is "Unit"
-        # A body that leaves through `resume` gives no value ON PURPOSE: resume
-        # is a longjmp to the perform site, so the handler's frame is gone and
-        # there is nothing to answer with. Every effect handler in the language
-        # ends this way, which is how the first version of the check below
-        # failed five smoke tests at once.
         # A body that gives NO value where one was declared is the sibling of
         # the annotation that lies: `define f() -> number:` whose body ends in
         # a void call, a loop, or an `if` with no else fabricates a 0. Zero is
         # a legal id, a legal position and a legal health, so the mistake is
         # never found where it was made.
-        if (not ret_undeclared) and (rt_body is "void" or rt_body is "Unit") and (not otir_tail_resumes(body)):
+        if (not ret_undeclared) and (rt_body is "void" or rt_body is "Unit"):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_type(ret_type)}` but its body gives no value")
         if (not ret_undeclared) and signatures_differ(ret_type, rt_body):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_type(ret_type)}` but its body returns `{friendly_type(rt_body)}`")
@@ -5371,41 +5270,33 @@ define defer_concat(a: [table], b: [table]) -> [table]:
 
 # Append `items` in REVERSE as plain expression statements: last registered runs
 # first, which is what LIFO means for a defer.
-define defer_append_reverse(out: [table], items: [table]) -> [table]:
+# Stops at `until_edge`: a `break` leaves only what its loop's body registered.
+define defer_append_reverse(out: [table], items: [table], until_edge: truth) -> [table]:
     edit acc = out
     n = length(items)
     loop i in 0 until n:
-        acc = append(acc, {"kind": "ExprStmt", "expr": items[n - 1 - i]})
+        item = items[n - 1 - i]
+        if get(item, "kind") is "LoopEdge":
+            if until_edge:
+                break
+        else:
+            acc = append(acc, {"kind": "ExprStmt", "expr": item, "deferred": 1})
     acc
 
-define defer_rewrite_else(node: table, visible: [table]) -> table:
-    kind = get(node, "kind")
-    if kind is "Block":
-        defer_rewrite_block(node, visible)
-    else:
-        if kind is "IfBlock":
-            defer_rewrite_stmt(node, visible)
-        else:
-            node
+# `subst_*` walks everything a statement holds; under this name it carries the
+# visible defers to each nested block and to each `try`.
+const DEFERS = "?defers"
+
+define defer_holder(visible: [table]) -> [table]:
+    append([], {"kind": "Defers", "items": visible})
 
 define defer_rewrite_stmt(s: table, visible: [table]) -> table:
     kind = get(s, "kind")
-    edit out = s
-    if kind is "IfBlock":
-        out = set(out, "then", defer_rewrite_block(get(s, "then"), visible))
-        out = set(out, "else", defer_rewrite_else(get(s, "else"), visible))
     if kind is "Loop" or kind is "ForRange" or kind is "ForIn":
-        out = set(out, "body", defer_rewrite_block(get(s, "body"), visible))
-    if kind is "Match":
-        arms = get_list(s, "arms")
-        edit new_arms = part(arms, 0, 0)
-        loop ai in 0 until length(arms):
-            arm = arms[ai]
-            body = get_map(arm, "body")
-            new_body = if get(body, "kind") is "Block" then defer_rewrite_block(body, visible) else body
-            new_arms = append(new_arms, set(arm, "body", new_body))
-        out = set(out, "arms", new_arms)
-    out
+        body = get_map(s, "body")
+        head = subst_stmt(set(s, "body", {"kind": "Block", "stmts": []}), [DEFERS], defer_holder(visible))
+        return set(head, "body", defer_rewrite_block(body, append(visible, {"kind": "LoopEdge"})))
+    subst_stmt(s, [DEFERS], defer_holder(visible))
 
 # A fresh name per splice site, so nesting cannot shadow.
 define defer_tmp_name() -> text:
@@ -5426,7 +5317,7 @@ define defer_tmp_name() -> text:
 # which is exactly what the comment inside this function warns about, for a
 # statement kind it did not list.
 define defer_is_tail_value(k: text) -> truth:
-    k is "ExprStmt" or k is "Match"
+    k is "ExprStmt" or k is "Match" or k is "If"
 
 # A tail `if c: ... else: ...` produces the block's value too, but unlike a
 # `choose` it is NOT an expression -- `y = if c: a else: b` does not parse -- so
@@ -5447,7 +5338,8 @@ define defer_prepend(block: table, defers: [table]) -> table:
     set(block, "stmts", out)
 
 define defer_tail_ifblock(s: table, defers: [table], inherited: [table]) -> table:
-    edit out = set(s, "then", defer_rewrite_block(defer_prepend(get_map(s, "then"), defers), inherited))
+    cond = subst_expr(get_map(s, "cond"), [DEFERS], defer_holder(defer_concat(inherited, defers)))
+    edit out = set(set(s, "cond", cond), "then", defer_rewrite_block(defer_prepend(get_map(s, "then"), defers), inherited))
     els = get_map(s, "else")
     if get(els, "kind") is "Block":
         out = set(out, "else", defer_rewrite_block(defer_prepend(els, defers), inherited))
@@ -5474,9 +5366,11 @@ define defer_rewrite_block(block: table, inherited: [table]) -> table:
             # splicing the defers ahead of the return did exactly that.
             if k is "Return" and length(visible) > 0:
                 tmp = defer_tmp_name()
-                out = append(out, {"kind": "LetOrAssign", "name": tmp, "value": get_map(s, "expr")})
-                out = defer_append_reverse(out, visible)
+                out = append(out, {"kind": "LetOrAssign", "name": tmp, "value": get_map(defer_rewrite_stmt(s, visible), "expr"), "held": 1})
+                out = defer_append_reverse(out, visible, false)
                 out = append(out, {"kind": "Return", "expr": {"kind": "Ident", "name": tmp}, "line": dfv_stmt_line(s), "col": dfv_stmt_col(s), "defer_covered": 1})
+            else if k is "Break" or k is "Continue":
+                out = append(defer_append_reverse(out, visible, true), s)
             else:
                 # The last expression of a block IS its value, so the same
                 # save-then-run applies at the block end: appending the defers
@@ -5487,9 +5381,10 @@ define defer_rewrite_block(block: table, inherited: [table]) -> table:
                     tmp2 = defer_tmp_name()
                     # An ExprStmt wraps its expression; a tail `choose` IS the
                     # value-producing node.
-                    tail_expr = if k is "ExprStmt" then get_map(s, "expr") else s
-                    out = append(out, {"kind": "LetOrAssign", "name": tmp2, "value": tail_expr})
-                    out = defer_append_reverse(out, mine)
+                    walked = defer_rewrite_stmt(s, visible)
+                    tail_expr = if k is "ExprStmt" then get_map(walked, "expr") else walked
+                    out = append(out, {"kind": "LetOrAssign", "name": tmp2, "value": tail_expr, "held": 1})
+                    out = defer_append_reverse(out, mine, false)
                     out = append(out, {"kind": "ExprStmt", "expr": {"kind": "Ident", "name": tmp2}, "line": dfv_stmt_line(s), "col": dfv_stmt_col(s), "defer_covered": 1})
                 else:
                     out = append(out, defer_rewrite_stmt(s, visible))
@@ -5499,30 +5394,27 @@ define defer_rewrite_block(block: table, inherited: [table]) -> table:
     # `already` must also cover the IfBlock branch above, which pushed the
     # defers down into the branches. Appending them again here would run them
     # twice and make the second copy the block's value.
-    already = (defer_is_tail_value(tail_kind) or tail_kind is "IfBlock") and length(mine) > 0
-    defer_out = if already then out else defer_append_reverse(out, mine)
+    leaves = tail_kind is "Return" or tail_kind is "Break" or tail_kind is "Continue"
+    already = leaves or defer_is_tail_value(tail_kind) or tail_kind is "IfBlock"
+    defer_out = if already then out else defer_append_reverse(out, mine, false)
     set(block, "stmts", defer_out)
 
-# True if any statement anywhere under this block is a `defer` (gate the pass so
-# a defer-free program's AST comes through untouched).
-define defer_block_has(block: table) -> truth:
-    stmts = get_list(block, "stmts")
-    edit found = false
-    loop i in 0 until length(stmts):
-        s = stmts[i]
-        k = get(s, "kind")
-        if k is "Defer":
-            found = true
-        if k is "IfBlock":
-            if defer_block_has(get(s, "then")):
-                found = true
-            if get(get(s, "else"), "kind") is "Block":
-                if defer_block_has(get_map(s, "else")):
-                    found = true
-        if k is "Loop" or k is "ForRange" or k is "ForIn":
-            if defer_block_has(get(s, "body")):
-                found = true
-    found
+# Splice each block's deferred expressions in ahead of every way out of it and
+# drop the Defer statements. Both backends run this; neither knows the word.
+public define defer_pass(program: table) -> table:
+    edit out: [table] = []
+    loop d in get_list(program, "decls"):
+        if get(d, "kind") is "Fn" and get_int(d, "defers") is 1:
+            body = get_map(d, "body")
+            # The oracle reads the ORIGINAL body: a need with no cover is a
+            # `defer` the rewrite lost on some return path.
+            needs = dfv_need(body)
+            done = defer_rewrite_block(body, [])
+            dfv_report(needs, dfv_covered(done))
+            out = append(out, set(d, "body", done))
+        else:
+            out = append(out, d)
+    set(program, "decls", out)
 
 # ---- defer coverage verifier (compile-time) --------------------------
 #
@@ -5645,6 +5537,8 @@ define dfv_cov_block(stmts: [table], acc0: [table]) -> [table]:
 define dfv_cov_nested(s: table, acc0: [table]) -> [table]:
     edit acc = acc0
     k = get(s, "kind")
+    if k is "LetOrAssign" and has(s, "held"):
+        acc = dfv_cov_nested(get_map(s, "value"), acc)
     if k is "IfBlock":
         acc = dfv_cov_block(get_list(get_map(s, "then"), "stmts"), acc)
         els = get_map(s, "else")
@@ -5759,7 +5653,10 @@ define subst_arms(arms: [table], names: [text], exprs: [table]) -> [table]:
         bound: [text] = if has(a, "bindings") then get_text_list(a, "bindings") else []
         own = subst_own_names(bound)
         body = subst_expr(get(a, "body"), defer_concat(names, bound), subst_hide(exprs, own))
-        out = append(out, set(set(a, "bindings", own), "body", body))
+        edit arm = set(set(a, "bindings", own), "body", body)
+        if has(a, "guard"):
+            arm = set(arm, "guard", subst_expr(get(a, "guard"), defer_concat(names, bound), subst_hide(exprs, own)))
+        out = append(out, arm)
     out
 
 # Rewrite one expression node: substitute fact idents, recurse into children.
@@ -5771,6 +5668,9 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         if idx >= 0:
             out = if get(exprs[idx], "kind") is "Own" then set(node, "name", get(exprs[idx], "name")) else exprs[idx]
     if kind is "Lambda":
+        if subst_find(names, DEFERS) >= 0:
+            # A lambda is left on its own: only its own defers are pending.
+            return set(node, "body", subst_expr(get(node, "body"), [DEFERS], defer_holder([])))
         params = get_text_list(node, "params")
         own = subst_own_names(params)
         body = subst_expr(get(node, "body"), defer_concat(names, params), subst_hide(exprs, own))
@@ -5802,6 +5702,11 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "index", subst_expr(get(node, "index"), names, exprs))
     if kind is "Question":
         out = set(out, "inner", subst_expr(get(node, "inner"), names, exprs))
+        held = subst_find(names, DEFERS)
+        if held >= 0:
+            pending = defer_append_reverse([], get_list(exprs[held], "items"), false)
+            if length(pending) > 0:
+                out = set(out, "cleanup", {"kind": "Block", "stmts": pending})
     if kind is "If":
         out = set(out, "cond", subst_expr(get(node, "cond"), names, exprs))
         out = set(out, "then", subst_expr(get(node, "then"), names, exprs))
@@ -5874,6 +5779,9 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
 
 # Rewrite every statement in a Block.
 define subst_block(block: table, names: [text], exprs: [table]) -> table:
+    held = subst_find(names, DEFERS)
+    if held >= 0:
+        return defer_rewrite_block(block, get_list(exprs[held], "items"))
     stmts = get_list(block, "stmts")
     n = length(stmts)
     edit out = part(stmts, 0, 0)
@@ -6000,6 +5908,12 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
                 worklist = append(worklist, get(s_fields[sfi], "value"))
         if ck is "Question":
             worklist = append(worklist, get(cur, "inner"))
+        if ck is "Cast":
+            worklist = append(worklist, get(cur, "expr"))
+        if ck is "Perform":
+            p_args = get_list(cur, "args")
+            loop pfi in 0 until length(p_args):
+                worklist = append(worklist, p_args[pfi])
         if ck is "Block":
             blk_r = nlam_block_caps(cur, bound, out)
             out = get_list(blk_r, "caps")
@@ -7697,14 +7611,6 @@ define num_scan_expr(given: table, fn_name: text):
                 num_join_handed(callee, at, num_arg_value(args[fi]), args, fn_name)
         # `JBool(0.5)` is a Call with the variant name as callee.
         num_scan_payload(callee, args, fn_name)
-        # `resume(v)` IS the handler's answer - the value goes back to the
-        # `perform` site, not to whoever called the handler. A handler whose
-        # body is only a resume looked like it answered nothing, so a resumed
-        # fraction travelled over the whole-number carrier and came back as
-        # the number that went in.
-        if callee is "resume" and length(args) >= 1:
-            if num_expr_real(args[0], fn_name):
-                num_mark(num_k_ret(fn_name))
         # Storing into a list. Every way a value gets into one is a call by
         # the time this runs: `xs[i] = v` is parsed as `set(xs, i, v)` and
         # `collect e` as `append(acc, e)`. So these three are the whole set,
@@ -8037,6 +7943,8 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
         out = num_rewrite_held(stmt, fn_name, ["cond"])
         out = set(out, "then", num_rewrite_block(get(stmt, "then"), fn_name))
         out = set(out, "else", num_rewrite_block(get(stmt, "else"), fn_name))
+        if get(get_map(out, "else"), "kind") is "Block" and num_expr_real(out, fn_name):
+            out = num_real_tail(out, fn_name)
     if kind is "Loop":
         out = set(out, "body", num_rewrite_block(get(stmt, "body"), fn_name))
     if kind is "ForIn":
@@ -8063,6 +7971,30 @@ define num_real_value(node: table, fn_name: text) -> table:
     # Two bindings of one name share a site, so this may be no number at all:
     # `widen` converts a whole number and leaves the rest alone.
     {"kind": "Call", "callee": "to_real", "args": [node], "widen": 1}
+
+# The same for every way out of a value with branches.
+define num_real_tail(node: table, fn_name: text) -> table:
+    kind = get(node, "kind")
+    if kind is "ExprStmt":
+        return set(node, "expr", num_real_tail(get_map(node, "expr"), fn_name))
+    if kind is "IfBlock":
+        then_real = num_real_tail(get_map(node, "then"), fn_name)
+        return set(set(node, "then", then_real), "else", num_real_tail(get_map(node, "else"), fn_name))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(node, "arms"):
+            arms = append(arms, set(arm, "body", num_real_tail(get_map(arm, "body"), fn_name)))
+        return set(node, "arms", arms)
+    if kind is "Block":
+        stmts: [table] = get_list(node, "stmts")
+        if length(stmts) is 0:
+            return node
+        last = stmts[length(stmts) - 1]
+        lk = get(last, "kind")
+        if lk is "ExprStmt" or lk is "IfBlock" or lk is "Match":
+            return set(node, "stmts", num_replace_last(stmts, num_real_tail(last, fn_name)))
+        return node
+    num_real_value(node, fn_name)
 
 define num_real_item(item: table, fn_name: text, site: text) -> table:
     if slot_has(site):
@@ -8218,6 +8150,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         loop arm in get_list(node, "arms"):
             arms = append(arms, num_rewrite_held(arm, fn_name, ["body"]))
         out = set(num_rewrite_held(node, fn_name, ["scrutinee"]), "arms", arms)
+        if num_expr_real(out, fn_name):
+            out = num_real_tail(out, fn_name)
     if kind is "Block":
         out = num_rewrite_block(node, fn_name)
     if kind is "If":
@@ -8489,7 +8423,7 @@ define missing_capability(module: IRModule, name: text, declared: text, seen: te
     ""
 
 define names_a_function(op: text) -> truth:
-    op is "call" or op is "fn_ref" or op is "make_closure" or op is "perform_int" or op is "perform_real" or op is "perform_text"
+    op is "call" or op is "fn_ref" or op is "make_closure"
 
 # `uses files` promises that nothing it calls, hands on or performs reaches the
 # console. What an `external define` does is not known.
@@ -8682,33 +8616,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # that. Removed; the substitution machinery it shared with the const pass
     # lives on as `subst_*`.)
 
-    # Pass -1: `defer`. Splice each block's deferred expressions in before every
-    # `return` that leaves it (LIFO) and at its end, then drop the Defer
-    # statements. Gated by a prescan, so a program without `defer` is untouched.
-    edit defer_decls = get_list(program_const, "decls")
-    edit any_defer = false
-    loop dfi in 0 until length(defer_decls):
-        dfd = defer_decls[dfi]
-        if get(dfd, "kind") is "Fn":
-            if defer_block_has(get(dfd, "body")):
-                any_defer = true
-    if any_defer:
-        edit df_out = part(defer_decls, 0, 0)
-        loop dfj in 0 until length(defer_decls):
-            edit dfd2 = defer_decls[dfj]
-            if get(dfd2, "kind") is "Fn":
-                orig_body = get_map(dfd2, "body")
-                # Oracle over the ORIGINAL body BEFORE the rewrite can drop a
-                # defer; coverage over the rewritten body; a need with no cover
-                # is a `defer` the rewrite lost on some return path.
-                needs = dfv_need(orig_body)
-                no_defers = part([{}], 0, 0)
-                new_body = defer_rewrite_block(orig_body, no_defers)
-                dfv_report(needs, dfv_covered(new_body))
-                dfd2 = set(dfd2, "body", new_body)
-            df_out = append(df_out, dfd2)
-        defer_decls = df_out
-    program_const = set(program_const, "decls", defer_decls)
+    # Before the lambda lift, which must see the spliced calls.
+    program_const = defer_pass(program_const)
 
     # Pass -0.5: unique-accumulator promotion. Rewrite `x = append(x, v)` to the
     # in-place push_mut wherever x is a mut local proven uniquely owned, killing
