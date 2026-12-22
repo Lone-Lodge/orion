@@ -15,16 +15,18 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 
-#include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#if !defined(__wasm__) /* orion_wasm.c brings its own */
+#include <setjmp.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #if !defined(_WIN32)
 #include <poll.h>       /* the scheduler waits on parked sockets with one poll */
+#endif
 #endif
 
 /* ---- Console: color capability + VT enable --------------------------
@@ -55,6 +57,8 @@ long long orion_console_color(void) {
     }
     return console_color_state;
 }
+#elif defined(__wasm__)
+long long orion_console_color(void) { return 0; }
 #else
 #include <unistd.h>
 long long orion_console_color(void) { return isatty(1) ? 1 : 0; }
@@ -623,6 +627,7 @@ const char *orion_text_from_c(const char *s) {
     return p;
 }
 
+#if !defined(__wasm__)
 #include <time.h>
 /* Wall-clock strings for the OrionOS lock screen. Formatted in C (zero-pad;
  * Swedish ASCII day/month names - the glyph pipeline is byte-based) and boxed
@@ -685,6 +690,7 @@ long long atlas_clock_min_ones(void) {
     time_t t = time(NULL);
     return (long long)(localtime(&t)->tm_min % 10);
 }
+#endif
 
 
 long long orion_text_hash(const char *p) {
@@ -1112,6 +1118,7 @@ const char *orion_slot_evac(const char *p, const char *key, long long code) {
     return p;
 }
 
+#if !defined(__wasm__)
 /* Change stamp for a file: mixes mtime and size, 0 when missing.
  * Lets hot-reload polls skip reading unchanged files entirely. */
 long long orion_file_stamp(const char *path) {
@@ -1125,6 +1132,7 @@ long long orion_file_stamp(const char *path) {
     return (long long)st.st_mtime * 131 + (long long)st.st_size;
 #endif
 }
+#endif
 long long orion_arena_reset(void) {
     size_t need = arena_peak + arena_ovf_bytes;
     ovf_drain(&arena_ovf, &arena_ovf_bytes);
@@ -1180,7 +1188,7 @@ long long orion_arena_rewind(long long mark) {
 #if defined(_WIN32)
 static void orion_crash_filter_install(void);
 #endif
-#if defined(__GNUC__) || defined(__clang__)
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__wasm__)
 __attribute__((constructor)) static void orion_stdio_init(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
 #if defined(_WIN32)
@@ -1714,6 +1722,14 @@ long long orion_line(const char *where) {
  * klocka (now/time_now_ms/monotonic_ms), env_get, file_read, filmeta
  * (mtime/size/exists/is_dir) samt file_write som no-op vid replay.
  * Sockets/processer ingar INTE i v1 - de gar live aven under replay. */
+#if defined(__wasm__)
+int orion_fx_replaying(void) { return 0; }
+long long orion_fx_i64(const char *tag, long long live) { (void)tag; return live; }
+const char *orion_fx_text(const char *tag, const char *(*live)(const char *), const char *arg) {
+    (void)tag;
+    return live(arg);
+}
+#else
 FILE *orion_fx_rec = NULL;
 FILE *orion_fx_rep = NULL;
 static int orion_fx_tried = 0;
@@ -1769,6 +1785,7 @@ const char *orion_fx_text(const char *tag, const char *(*live)(const char *), co
     }
     return v;
 }
+#endif
 
 /* Kontrakten: require/ensure trappar med sin PLATS ("fil:rad") och
  * lokalerna (tracade byggen) - felet forklarar sig sjalvt. Gamla
@@ -1819,8 +1836,7 @@ __attribute__((weak)) const char *orion_file_read(const char *path) {
  * "written" - and a caller that stores content under the hash of what it
  * MEANT to write then has a truncated file under a valid name. */
 __attribute__((weak)) long long orion_file_write(const char *path, const char *content) {
-    orion_fx_init();
-    if (orion_fx_rep) return 1; /* replay ror aldrig disken */
+    if (orion_fx_replaying()) return 1; /* replay ror aldrig disken */
     FILE *fp = fopen(path, "wb");
     if (!fp) return 0;
     size_t want = (size_t)orion_tlen_c(content);
@@ -1866,7 +1882,7 @@ long long orion_trail_note_trap(void) {
     return n;
 }
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
 #include <unistd.h>
 #endif
 
@@ -2559,7 +2575,7 @@ void __orion_sleep_ms(long long ms) {
         Sleep((DWORD)ms);
     }
 }
-#else
+#elif !defined(__wasm__)
 #include <time.h>
 long long __orion_time_now_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
@@ -3068,6 +3084,9 @@ long long orion_stderr_line(const char *s) {
     return 0;
 }
 
+/* A web page has no second stack to switch to, no child processes and no
+ * sockets. The compiler refuses programs that need them. */
+#if !defined(__wasm__)
 /* ---- Async: stackful coroutines + a cooperative scheduler ------------
  *
  * `orbs/async` and `orbs/scheduler` both said the same thing in a comment: a
@@ -4457,6 +4476,8 @@ long long sock_local_port(long long sock) {
     return (long long)ntohs(a.sin_port);
 }
 
+#endif
+
 /* ---- Streaming file IO -----------------------------------------------------
  * Whole-file read/write cannot process anything larger than memory, and a
  * socket reply had to fit one recv. These are the missing primitives: open a
@@ -4530,6 +4551,7 @@ long long file_bytes(const char *path) {
     return n;
 }
 
+#if !defined(__wasm__)
 /* Read/write deadline on a socket, in milliseconds (0 = block forever).
  * Without it a server blocks in accept/recv until someone shows up, which is
  * the reason "serve N requests and exit" was the only shape a demo could
@@ -4566,6 +4588,7 @@ long long tcp_accept_wait(long long listener, long long ms) {
     if (r <= 0) return -1;
     return tcp_accept(listener);
 }
+#endif
 
 /* Value of an environment variable, "" when unset. Here rather than in
  * orion_cli.c because GUI builds link only this file and still need it. */

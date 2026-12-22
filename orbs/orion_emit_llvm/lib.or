@@ -70,6 +70,13 @@ define is_module_defined(module: IRModule, name: text) -> truth:
             found = true
     found
 
+# True if `name` is an Orion function with a body, not an `external define`.
+define has_orion_body(module: IRModule, name: text) -> truth:
+    loop f in module.functions:
+        if f.name is name:
+            return length(f.instructions) > 0
+    false
+
 # Walk the module for `call @name(...)` ops where `name` is neither a
 # module-defined fn nor a runtime symbol → emit `declare i64 @name(...)`
 # with the caller's arg types. Signatures default to i64 return since
@@ -194,6 +201,36 @@ define ssa_value_type(value_id: number, fn_value: IRFn, module: IRModule) -> tex
             inst.type_text
 
 
+# An Orion function takes and answers pointers as i64 words: generic code hands
+# over words, and wasm traps on a call whose types differ from the definition.
+define word_type_of(orion_type: text) -> text:
+    if llvm_type_of(orion_type) is "double" then "double" else "i64"
+
+type WordArgs: casts: text, args: text
+
+# The arguments of call `my_id` as words, with the casts that must come first.
+define emit_word_args(my_id: number, arg_ids: [number], fn_value: IRFn, module: IRModule) -> WordArgs:
+    edit casts = ""
+    edit args = ""
+    loop ai in 0 until length(arg_ids):
+        arg_id = arg_ids[ai]
+        arg_type = ssa_value_type(arg_id, fn_value, module)
+        edit arg_ref = value_ref(arg_id)
+        if llvm_type_of(arg_type) is "ptr":
+            casts = "{casts}    %v{my_id}.a{ai} = ptrtoint ptr {arg_ref} to i64\n"
+            arg_ref = "%v{my_id}.a{ai}"
+        sep = if ai is 0 then "" else ", "
+        args = "{args}{sep}{word_type_of(arg_type)} {arg_ref}"
+    WordArgs{casts: casts, args: args}
+
+# Call an Orion function and read its word back as `ret_type`.
+define emit_word_call(my_id: number, callee: text, words: WordArgs, ret_type: text) -> text:
+    if llvm_type_of(ret_type) is "ptr":
+        "{words.casts}    %v{my_id}.w = call i64 {callee}({words.args})\n    {value_ref(my_id)} = inttoptr i64 %v{my_id}.w to ptr"
+    else:
+        "{words.casts}    {value_ref(my_id)} = call {word_type_of(ret_type)} {callee}({words.args})"
+
+
 public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRModule) -> text:
     op = inst.op
     is_icmp = op is "icmp_eq" or op is "icmp_ne" or op is "icmp_lt" or op is "icmp_le" or op is "icmp_gt" or op is "icmp_ge"
@@ -211,7 +248,10 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # Rebind the parameter to its function-arg name "%pN".
         ty = llvm_type_of(inst.type_text)
         if ty is "ptr":
-            result = "    {value_ref(my_id)} = getelementptr i8, ptr %p{inst.value}, i64 0"
+            if param_is_env(fn_value.params[inst.value]):
+                result = "    {value_ref(my_id)} = getelementptr i8, ptr %p{inst.value}, i64 0"
+            else:
+                result = "    {value_ref(my_id)} = inttoptr i64 %p{inst.value} to ptr"
         else:
             if ty is "double":
                 result = "    {value_ref(my_id)} = fadd double %p{inst.value}, 0x0000000000000000"
@@ -228,15 +268,17 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         result = "    {value_ref(my_id)} = call double @orion_slot_real(ptr {value_ref(inst.value)})"
 
     if op is "call":
-        n_args = length(inst.args)
-        edit arg_text = ""
-        loop ai in 0 until n_args:
-            arg_id = inst.args[ai]
-            arg_ty = llvm_type_of(ssa_value_type(arg_id, fn_value, module))
-            sep = if ai is 0 then "" else ", "
-            arg_text = "{arg_text}{sep}{arg_ty} {value_ref(arg_id)}"
-        ret_ty = llvm_type_of(find_fn_return_type(module, inst.name))
-        result = "    {value_ref(my_id)} = call {ret_ty} @{inst.name}({arg_text})"
+        ret_type = find_fn_return_type(module, inst.name)
+        if has_orion_body(module, inst.name):
+            result = emit_word_call(my_id, "@{inst.name}", emit_word_args(my_id, inst.args, fn_value, module), ret_type)
+        else:
+            edit arg_text = ""
+            loop ai in 0 until length(inst.args):
+                arg_id = inst.args[ai]
+                arg_ty = llvm_type_of(ssa_value_type(arg_id, fn_value, module))
+                sep = if ai is 0 then "" else ", "
+                arg_text = "{arg_text}{sep}{arg_ty} {value_ref(arg_id)}"
+            result = "    {value_ref(my_id)} = call {llvm_type_of(ret_type)} @{inst.name}({arg_text})"
 
     if op is "fn_ref":
         # Function pointer constant - `@<name>` evaluates to a ptr in LLVM.
@@ -244,17 +286,8 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         result = "    {value_ref(my_id)} = getelementptr i8, ptr @{inst.name}, i64 0"
 
     if op is "indirect_call":
-        # Indirect call: callee SSA value is in inst.value; args same as call.
-        n_args = length(inst.args)
-        edit arg_text = ""
-        loop ai in 0 until n_args:
-            arg_id = inst.args[ai]
-            arg_ty = llvm_type_of(ssa_value_type(arg_id, fn_value, module))
-            sep = if ai is 0 then "" else ", "
-            arg_text = "{arg_text}{sep}{arg_ty} {value_ref(arg_id)}"
-        ret_ty = llvm_type_of(inst.type_text)
-        callee_ref = value_ref(inst.value)
-        result = "    {value_ref(my_id)} = call {ret_ty} {callee_ref}({arg_text})"
+        # The callee SSA value is in inst.value.
+        result = emit_word_call(my_id, value_ref(inst.value), emit_word_args(my_id, inst.args, fn_value, module), inst.type_text)
 
     if op is "int_to_ptr":
         result = "    {value_ref(my_id)} = inttoptr i64 {value_ref(inst.value)} to ptr"
@@ -292,16 +325,11 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         if clos_lty is not "ptr":
             clos_pre = "    %v{my_id}.clp = inttoptr i64 {clos_raw} to ptr\n"
             clos = "%v{my_id}.clp"
-        cc_ret = llvm_type_of(inst.type_text)
-        n_ca = length(inst.args)
-        edit cc_args = ""
-        loop cai in 0 until n_ca:
-            ca_id = inst.args[cai]
-            ca_ty = llvm_type_of(ssa_value_type(ca_id, fn_value, module))
-            csep = if cai is 0 then "" else ", "
-            cc_args = "{cc_args}{csep}{ca_ty} {value_ref(ca_id)}"
-        lam_args = if n_ca is 0 then "ptr {clos}" else "ptr {clos}, {cc_args}"
-        edit cc = "{clos_pre}    %v{my_id}.fpi = call i64 @orion_list_at(ptr {clos}, i64 0)"
+        cc_ret = word_type_of(inst.type_text)
+        cc_words = emit_word_args(my_id, inst.args, fn_value, module)
+        cc_args = cc_words.args
+        lam_args = if length(inst.args) is 0 then "ptr {clos}" else "ptr {clos}, {cc_args}"
+        edit cc = "{clos_pre}{cc_words.casts}    %v{my_id}.fpi = call i64 @orion_list_at(ptr {clos}, i64 0)"
         cc = "{cc}\n    %v{my_id}.flg = call i64 @orion_list_at(ptr {clos}, i64 1)"
         cc = "{cc}\n    %v{my_id}.p = inttoptr i64 %v{my_id}.fpi to ptr"
         cc = "{cc}\n    %v{my_id}.isl = icmp eq i64 %v{my_id}.flg, 1"
@@ -313,7 +341,11 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         cc = "{cc}\n    %v{my_id}.r2 = call {cc_ret} %v{my_id}.p({cc_args})"
         cc = "{cc}\n    br label %cmrg{my_id}"
         cc = "{cc}\ncmrg{my_id}:"
-        cc = "{cc}\n    {value_ref(my_id)} = phi {cc_ret} [ %v{my_id}.r1, %clam{my_id} ], [ %v{my_id}.r2, %cpln{my_id} ]"
+        is_ptr = llvm_type_of(inst.type_text) is "ptr"
+        cc_ref = if is_ptr then "%v{my_id}.w" else value_ref(my_id)
+        cc = "{cc}\n    {cc_ref} = phi {cc_ret} [ %v{my_id}.r1, %clam{my_id} ], [ %v{my_id}.r2, %cpln{my_id} ]"
+        if is_ptr:
+            cc = "{cc}\n    {value_ref(my_id)} = inttoptr i64 {cc_ref} to ptr"
         result = cc
 
     if op is "label":
@@ -1003,30 +1035,14 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         result = "{l1}\n{l2}"
 
     if op is "return":
-        ret_ty = llvm_type_of(fn_value.return_type)
+        ret_ty = word_type_of(fn_value.return_type)
         if inst.value < 0:
-            if ret_ty is "ptr":
-                result = "    ret ptr null"
-            else:
-                result = "    ret i64 0"
+            result = "    ret i64 0"
         else:
-            # Bit-preserving coercion when the value's shape disagrees
-            # with the declared return type (untyped map reads flowing
-            # out of int-returning fns and vice versa).
-            val_ll = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
-            if ret_ty is "i64" and val_ll is "ptr":
-                rc = "%v{my_id}.rc"
-                l1 = "    {rc} = ptrtoint ptr {value_ref(inst.value)} to i64"
-                l2 = "    ret i64 {rc}"
-                result = "{l1}\n{l2}"
+            if llvm_type_of(ssa_value_type(inst.value, fn_value, module)) is "ptr":
+                result = "    %v{my_id}.rc = ptrtoint ptr {value_ref(inst.value)} to i64\n    ret i64 %v{my_id}.rc"
             else:
-                if ret_ty is "ptr" and val_ll is "i64":
-                    rc = "%v{my_id}.rc"
-                    l1 = "    {rc} = inttoptr i64 {value_ref(inst.value)} to ptr"
-                    l2 = "    ret ptr {rc}"
-                    result = "{l1}\n{l2}"
-                else:
-                    result = "    ret {ret_ty} {value_ref(inst.value)}"
+                result = "    ret {ret_ty} {value_ref(inst.value)}"
 
     # --trace: exit-hook fore VARJE ret - djupraknaren bakom stega
     # over/ut. Speglar trace_enter som ast_to_ir lagger i prologen.
@@ -1158,12 +1174,15 @@ define list_elem_type(list_type: text) -> text:
         result
 
 
+# A lambda's closure list stays a pointer: C hands it over as one.
+define param_is_env(param: Param) -> truth: param.name is "__env"
+
 define emit_param_list(params: [Param]) -> text:
     n = length(params)
     edit result = ""
     loop index in 0 until n:
         sep = if index is 0 then "" else ", "
-        ty = llvm_type_of(params[index].type_text)
+        ty = if param_is_env(params[index]) then "ptr" else word_type_of(params[index].type_text)
         result = "{result}{sep}{ty} %p{index}"
     result
 
@@ -1186,7 +1205,7 @@ public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
     if is_alias:
         ""
     else:
-        ret_type = llvm_type_of(fn_value.return_type)
+        ret_type = word_type_of(fn_value.return_type)
         param_list = emit_param_list(fn_value.params)
         is_user_main = name is "main"
         emit_name = if is_user_main then "orion_main" else name
