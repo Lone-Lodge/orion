@@ -43,7 +43,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 ## Gotchas
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
   type you use it as is the type it gets.
-- The wasm backend refuses a table that holds a real number.
+- For a web page: `orbit web file.or`. A whole number reaches JavaScript as a BigInt.
 - An exit code is a byte: keep the number in a test name under 256.
 - A library orb may not `print_line`; use `log` (gate: `orb_console`).
 - `bytes_of` copies each byte into eight. Read text with `byte_at` / `bytes_count`.

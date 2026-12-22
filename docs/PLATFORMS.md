@@ -68,8 +68,8 @@ and input are their own blocks.
 Today's blocks are Windows (`win32_min.c`, `gdi_min.c`, `ogpu_min.c`,
 `wasapi_min.c`). A platform lands as its own `<plat>_min.c` set; until it
 exists, orbit refuses with a message naming exactly what to add - it never
-half-links. The browser (the wasm backend) is the second working render platform and
-needs no C at all.
+half-links. The browser (`orbit web`) is the second working render platform; its
+block is JavaScript.
 
 ## Adding a platform, in order
 

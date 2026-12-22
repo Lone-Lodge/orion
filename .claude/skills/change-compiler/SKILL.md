@@ -1,6 +1,6 @@
 ---
 name: change-compiler
-description: Change the Orion compiler or its C runtime safely - rebuild to a fixpoint, keep both backends and the seed working. Use when editing orbs/orion_* or runtime/, when a gate such as seed_check, wasm_conformance or docs_check is red, or when the user says "fix the compiler", "add a language feature", "bootstrap fails", "ändra kompilatorn", "ny syntax", "wasm-felet", "fröet är gammalt".
+description: Change the Orion compiler or its C runtime safely - rebuild to a fixpoint, keep native, web and the seed working. Use when editing orbs/orion_* or runtime/, when a gate such as seed_check, wasm_conformance or docs_check is red, or when the user says "fix the compiler", "add a language feature", "bootstrap fails", "ändra kompilatorn", "ny syntax", "wasm-felet", "fröet är gammalt".
 ---
 
 The compiler compiles itself, so an edit does nothing until it is rebuilt, and a
@@ -9,8 +9,9 @@ broken one can take away the binary you need to fix it.
 ## Steps
 1. Write the failing test first (`write-orion` skill): a smoke test for new
    behaviour, a negative test for a new error.
-2. Edit. Lowering lives twice: `orion_ast_to_ir` (native) and `orion_ast_to_wasm`.
-   Change both, or make wasm refuse with `compile_error`.
+2. Edit. Native and web (`orbit web`) share the lowering and `runtime/orion_rt.c`;
+   `runtime/orion_wasm.c` is what a page lacks of the C library. `orion_ast_to_wasm`
+   is the old web backend: leave it.
 3. Rebuild: `bash tools/self_bootstrap.sh && bash tools/build_orbit.sh`. It must
    end in "fixpoint reached", or "converged after codegen change" when the output
    of the compiler itself changed.
@@ -33,12 +34,10 @@ fresh clone. So the compiler's own source may only use syntax the seed knows.
 - Columns in error messages count from 0.
 - `tools/negative_test.sh` runs each case through both backends: a new refusal must
   hold in wasm too.
-- `wasm_conformance` counts passes against `BASELINE_OK` in
-  `tools/wasm_conformance.js`. Raise it when the count rises; never lower it.
-- A wasm module that "compiled ok" may still be refused by the browser: every
-  expression must leave exactly the stack its type says. The gate loads each one.
-- `docs/samples.json` holds compiled wasm, so a wasm change that
-  alters a sample makes it stale:
+- `wasm_conformance` wants every smoke test right in a web page, but for the ones
+  listed in `NATIVE_ONLY`. A pointer is 4 bytes there: pass it as an i64 word.
+- `docs/samples.json` holds compiled wasm, so rebake
+  it when a sample or the generated code changes:
   `bash tools/playground_bake.sh`. The "N of M samples baked" count may not fall.
 - C that links `runtime/orion_rt.c` alone needs stubs for the names the compiler
   emits; copy them from `tools/png_test.sh`.

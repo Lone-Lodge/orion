@@ -23,7 +23,9 @@ and no network needed.
 ## Build
 
 You need `clang`, and `bash` (Git Bash on Windows). Nothing else to build and use
-Orion. The lsp and wasm gates and the playground also want `node`, and the docs gate `python`.
+Orion. The lsp and wasm gates and the playground also want `node`, the last two
+a clang with the wasm32 target and `wasm-ld`, and the docs gate all of them and
+`python`.
 
 ```sh
 bash tools/bootstrap.sh
@@ -59,7 +61,7 @@ The ones worth knowing by name:
 | `tools/combo_test.sh` | every pair of features used together |
 | `tools/demos_smoke.sh` | the demo programs still run |
 | `tools/docs_check.sh` | every code sample in the Field Guide compiles |
-| `tools/wasm_conformance.sh` | the wasm backend does not regress |
+| `tools/wasm_conformance.sh` | the smoke tests answer the same in a web page |
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
 | `tools/region_shrink_test.sh` | the arena gives memory back and does not thrash |
 | `tools/compile_bench.sh` | how fast the compiler runs |
@@ -74,21 +76,23 @@ author's machine too. That is what a gate nobody runs is worth.
 
 ## WebAssembly
 
-An output path ending in `.wasm` uses the wasm backend instead of LLVM:
-
 ```sh
-orion prog.or prog.wasm orbs
+dist/orbit.exe web prog.or     # prog.wasm, and orion_host.js beside it
 ```
 
-The module is self-contained: the host provides capabilities (draw, input,
-`print`), never data-structure semantics. `node tools/playground.js` serves the
-Field Guide with its samples runnable in the browser; the ones that use lambdas or
-named arguments are native only.
+It is the same compiler and the same runtime as a native program, built for the
+browser with clang and `wasm-ld`. The page gets what the program's `external define`
+lines ask for from its own JavaScript, calls `main` and the `public` functions of the
+file, and hands over the rest with `orionHost` from `orion_host.js`;
+`examples/wasm_demo` shows the first half and `docs/playground.js` the second. An
+Orion `int` or whole `number` crosses as a BigInt, a real as a number.
 
-It is a secondary backend, not a mirror of the native one. The smoke suite run
-through wasm gets the right answer on about seven in ten; the rest use a feature
-it does not have. CI gates against regression, not against 100%. The async scheduler
-(`spawn`/`await` with parked tasks) needs real stack switching and stays native.
+What a page does not have (sockets, processes, tasks that wait) is refused by name
+when it is built. `node tools/playground.js` serves the Field Guide with its samples
+runnable in the browser.
+
+`orion prog.or prog.wasm orbs` still reaches an older backend that writes wasm
+directly. No page here uses it any more, and only `negative_test.sh` runs it.
 
 ## Layout
 

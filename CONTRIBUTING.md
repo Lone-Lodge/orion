@@ -22,7 +22,8 @@ bash tools/gates.sh negative lsp # only the ones whose name contains a word
 
 Each gate is also a script of its own in `tools/`, run from the repo root. A new
 `tools/<name>_test.sh` or `<name>_check.sh` is picked up by being there. The lsp
-and wasm gates want `node`, and the docs gate `python`.
+and wasm gates want `node`, the wasm gates a clang with the wasm32 target and
+`wasm-ld`, and the docs gate all of them and `python`.
 
 A change that adds behaviour adds a test that fails without it. A gate nobody
 runs is worse than no gate: `tests/keywords` sat green for a month while the

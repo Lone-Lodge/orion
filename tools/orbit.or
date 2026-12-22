@@ -93,6 +93,22 @@ define nb_rt_link_inputs(runtime: text) -> [text]:
         return objs
     [runtime + "/orion_rt.c", runtime + "/orion_cli.c", runtime + "/net_min.c"]
 
+# Apple's clang has no wasm32 target, so a Mac names another one here.
+define web_clang() -> text:
+    named = env("ORION_WEB_CLANG")
+    if named is "" then nb_clang() else named
+
+# The runtime for web pages, one object, cached the same way.
+define nb_rt_web(runtime: text) -> text:
+    dir = path_parent(runtime) + "/dist/rtcache"
+    o = dir + "/orion_wasm.o"
+    if not file_exists(o) or modified_at(o) < nb_rt_newest(runtime):
+        mkdir_all(dir)
+        args = ["--target=wasm32", "-c", runtime + "/orion_wasm.c", "-O2", "-ffreestanding", "-mbulk-memory", "-ffunction-sections", "-fdata-sections", "-o", o]
+        if run_command(web_clang(), args) is not 0:
+            die("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
+    o
+
 define default_orbs() -> text:
     d = self_dist_dir()
     if length(d) > 0 and is_dir(path_parent(d) + "/orbs") then path_parent(d) + "/orbs"
@@ -168,6 +184,7 @@ define usage():
     eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or]             " + c_dim("compile and link to an exe beside the source"))
+    eprint("  web [file.or]               " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it"))
     eprint("  new <name>                  " + c_dim("scaffold a project"))
     eprint("  test                        " + c_dim("run the project's tests"))
     eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
@@ -378,6 +395,48 @@ define cmd_build():
         # guess the filename, which for a single file is the one thing you
         # actually wanted to know.
         print_line(c_bold(exe) + " " + c_green("ok"))
+
+# `orbit web file.or` - file.wasm, and orion_host.js beside it: the imports it
+# needs from the page. The page can call `main` and the file's public functions.
+define cmd_web():
+    path = resolve_path()
+    edit compiler = default_compiler()
+    edit runtime = default_runtime()
+    edit dirs = [default_orbs()]
+    if file_exists("Orbit.toml"):
+        lines = nb_lines(read_file("Orbit.toml"))
+        compiler = nb_setting(lines, "compiler", compiler)
+        runtime = nb_setting(lines, "runtime", runtime)
+        dirs = nb_orb_dirs(lines)
+    if not file_exists(path):
+        die("orbit: no such file `" + path + "`")
+    stem = path_drop_or(path)
+    ll = stem + ".web.ll"
+    wasm = stem + ".wasm"
+    if file_exists(wasm):
+        remove_file(wasm)
+    edit compile_args = [path, ll, "--web", "--quiet"]
+    loop dir in dirs:
+        compile_args = append(compile_args, dir)
+    if run_command(compiler, compile_args) is not 0:
+        exit_with(1)
+    link_args = ["--target=wasm32", "-O2", "-nostdlib", "-ffunction-sections", ll, nb_rt_web(runtime), "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm]
+    said = capture_output_in(".", web_clang(), link_args)
+    remove_file(ll)
+    if not file_exists(wasm):
+        edit missing = []
+        loop line in split(said, "\n"):
+            parts = split(line, "undefined symbol: ")
+            if length(parts) is 2 and not list_contains(missing, trim(parts[1])):
+                missing = append(missing, trim(parts[1]))
+        if length(missing) is 0:
+            eprint(said)
+        loop name in missing:
+            eprint("orbit: a web page has no `" + name + "`, which this program uses")
+        exit_with(1)
+    if copy_file(runtime + "/orion_host.js", path_parent(wasm) + "/orion_host.js") is not 0:
+        die("orbit: could not put orion_host.js beside " + wasm)
+    print_line(c_bold(wasm) + " " + c_green("ok"))
 
 define cmd_run():
     # `orbit run [file.or] [fn] [args...]` - file defaults to src/main.or,
@@ -1756,6 +1815,8 @@ public define main():
             cmd_package()
         else if command is "setup":
             cmd_setup()
+        else if command is "web":
+            cmd_web()
         else if command is "debug":
             cmd_debug()
         else:

@@ -18,6 +18,30 @@ double IMPORT(host_monotonic_ms)(void);
 size_t IMPORT(host_real_text)(char *out, int precision, double v);
 double IMPORT(host_text_real)(const char *digits, size_t n);
 
+#define MATHS(name, params, args) \
+    __attribute__((import_module("env"), import_name(#name))) double page_##name params; \
+    double name params { return page_##name args; }
+MATHS(sin, (double x), (x))
+MATHS(cos, (double x), (x))
+MATHS(tan, (double x), (x))
+MATHS(asin, (double x), (x))
+MATHS(acos, (double x), (x))
+MATHS(atan, (double x), (x))
+MATHS(exp, (double x), (x))
+MATHS(log, (double x), (x))
+MATHS(log2, (double x), (x))
+MATHS(log10, (double x), (x))
+MATHS(atan2, (double y, double x), (y, x))
+MATHS(pow, (double x, double y), (x, y))
+MATHS(fmod, (double x, double y), (x, y))
+
+/* Every compiled program defines this one; a page calls it without arguments. */
+int program_main(int argc, char **argv) __asm__("main");
+__attribute__((export_name("main"))) int web_main(void) {
+    static char *argv[] = {"prog"};
+    return program_main(1, argv);
+}
+
 /* The compiler emits these with 64-bit sizes, C has 32-bit ones here, and
  * wasm checks the types of every call. C's own go by another name. */
 #define C_NAME(name) __asm__("c_" #name)

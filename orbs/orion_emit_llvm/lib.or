@@ -1197,6 +1197,22 @@ define emit_param_types(params: [Param]) -> text:
     result
 
 
+# A function the web page supplies. JavaScript answers `undefined` from one
+# without an answer, which wasm refuses to read as a number, so that one is
+# imported as void and the zero its callers expect is made here.
+define emit_web_import(fn_value: IRFn) -> text:
+    name = fn_value.name
+    types = emit_param_types(fn_value.params)
+    import = "\"wasm-import-module\"=\"env\" \"wasm-import-name\"=\"{name}\"\n\n"
+    if slot_get("web:import:{name}") is "Unit":
+        edit args = ""
+        loop i in 0 until length(fn_value.params):
+            sep = if i is 0 then "" else ", "
+            args = "{args}{sep}{llvm_type_of(fn_value.params[i].type_text)} %{i}"
+        "declare void @page.{name}({types}) {import}define i64 @{name}({types}) \{\n    call void @page.{name}({args})\n    ret i64 0\n\}\n\n"
+    else:
+        "declare {llvm_type_of(fn_value.return_type)} @{name}({types}) {import}"
+
 public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
     name = fn_value.name
     # Skip compile-time aliases: their callers are dispatched straight to the
@@ -1213,7 +1229,8 @@ public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
         # concat re-copies the whole accumulated text per line, O(n²)
         # over a multi-thousand-instruction function body.
         edit chunks = []
-        chunks = append(chunks, "define {ret_type} @{emit_name}({param_list}) \{\nentry:\n")
+        export = if slot_has("web:export:{name}") then " \"wasm-export-name\"=\"{slot_get(\"web:export:{name}\")}\"" else ""
+        chunks = append(chunks, "define {ret_type} @{emit_name}({param_list}){export} \{\nentry:\n")
         total = length(fn_value.instructions)
         # HOIST allocas to the entry block. `alloca` reserves a stack slot for
         # the whole function ONLY when it sits in the entry block - LLVM reuses
@@ -1282,9 +1299,12 @@ define hex1(d: number) -> text:
 # stay clang-only without a separate runtime .c file.
 define emit_runtime() -> text:
     edit text = ""
-    # Always this triple; the build retargets it for other hosts (docs/PLATFORMS.md).
-    text = "{text}target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"
-    text = "{text}target triple = \"x86_64-pc-windows-msvc19.44.35209\"\n"
+    if slot_has("drv:web"):
+        text = "target triple = \"wasm32-unknown-unknown\"\n"
+    else:
+        # Always this triple; the build retargets it for other hosts (docs/PLATFORMS.md).
+        text = "{text}target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"
+        text = "{text}target triple = \"x86_64-pc-windows-msvc19.44.35209\"\n"
     text = "{text}declare i32 @printf(ptr, ...)\n"
     text = "{text}declare i32 @puts(ptr)\n"
     text = "{text}declare ptr @malloc(i64)\n"
@@ -2843,8 +2863,11 @@ public define emit_module(module: IRModule) -> text:
         is_extern_decl = length(fn_value.instructions) is 0
         if is_extern_decl:
             if not is_runtime_symbol(fn_value.name):
-                ret_ll = llvm_type_of(fn_value.return_type)
-                chunks = append(chunks, "declare {ret_ll} @{fn_value.name}({emit_param_types(fn_value.params)})\n\n")
+                if slot_has("web:import:{fn_value.name}"):
+                    chunks = append(chunks, emit_web_import(fn_value))
+                else:
+                    ret_ll = llvm_type_of(fn_value.return_type)
+                    chunks = append(chunks, "declare {ret_ll} @{fn_value.name}({emit_param_types(fn_value.params)})\n\n")
         if not is_extern_decl:
             chunks = append(chunks, emit_fn(fn_value, module))
             chunks = append(chunks, "\n")
