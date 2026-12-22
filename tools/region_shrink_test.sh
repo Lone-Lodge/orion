@@ -36,6 +36,11 @@ extern long long orion_arena_cap(void);
 extern long long orion_arena_high(void);
 extern void *orion_alloc(long long size);
 
+/* Normally emitted by the compiler; the runtime only needs them to link. */
+void *orion_slots = 0;
+long long orion_map_has(void *m, const char *key) { (void)m; (void)key; return 0; }
+long long orion_map_get(void *m, const char *key) { (void)m; (void)key; return 0; }
+
 #define ARENA_START (256u * 1024u)
 
 int main(void) {
