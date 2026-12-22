@@ -26,4 +26,4 @@ rm -rf target dist build 2>/dev/null
 # Stream the runner's per-test rows live (no grep pipe - a pipe both filters
 # out the progress rows and block-buffers, so nothing showed until the end).
 # The runner prints one line per test as it finishes, then the Pass/Fail summary.
-"$ORION_BIN" run src/main.or main
+"$ORION_BIN" run src/main.or main "$FILTER"

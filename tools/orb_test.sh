@@ -53,7 +53,7 @@ for lib in orbs/*/lib.or; do
     printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../orbs/%s"\n' "$orb" "$orb" "$orb" > "$proj/Orbit.toml"
     printf 'use %s\n\ndefine main() -> number:\n    0\n' "$orb" > "$proj/src/main.or"
 
-    out=$( (cd "$proj" && "$ORBIT" test) 2>&1 ) || true
+    rc=0; out=$( (cd "$proj" && "$ORBIT" test) 2>&1 ) || rc=$?
 
     # Which test was running when it stopped. `orbit test` prints the name, the
     # failure on the same line, and then stops - so there is at most one.
@@ -70,6 +70,10 @@ for lib in orbs/*/lib.or; do
             printf '%s\n' "$out" | grep -E '\.\.\. ' | sed 's/^/    /'
             fail=1
         fi
+    elif [ "$rc" != 0 ]; then
+        echo "  $orb: FAIL, orbit test exited $rc"
+        printf '%s\n' "$out" | tail -8 | sed 's/^/    /'
+        fail=1
     else
         echo "  $orb: $n ok"
         for known in $KNOWN_RED; do

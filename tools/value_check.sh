@@ -198,6 +198,8 @@ echo
 # "everything passed" when it means "everything I looked at passed".
 [ "$skip" -gt 0 ] && echo "  $skip file(s) have no multi-line \`define main() -> number:\` - not defer-checked"
 [ "$nobuild" -gt 0 ] && echo "  $nobuild file(s) did not build at -O0 - not value-checked"
+[ "$nobuild" -gt 8 ] && { echo "  too many: that is a broken build, not tests that need the full runtime"; fail=$((fail + 1)); }
+[ "$checks" = 0 ] && { echo "  nothing was checked"; fail=$((fail + 1)); }
 [ "$trapped" -gt 0 ] && echo "  $trapped program(s) trap at run time - an abort may skip its defers, not checked"
 if [ "$fail" = "0" ]; then
     echo "  values: $checks assertion(s) hold across $((pass)) run(s)"

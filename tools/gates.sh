@@ -27,7 +27,7 @@ run_gate() {
     [ "$gate" = orb_shapes ] && arg=--check
     bash "tools/$gate.sh" $arg > "$LOGS/$gate.log" 2>&1; rc=$?
     if [ "$rc" = 0 ]; then
-        printf '  ok    %-22s %4ds%s\n' "$gate" $((SECONDS - t)) "$(sed -n 's/^.*\(SKIP.*\)/  \1/p' "$LOGS/$gate.log" | head -1)"
+        printf '  ok    %-22s %4ds%s\n' "$gate" $((SECONDS - t)) "$(sed -n -e 's/^.*\(SKIP.*\)/  \1/p' -e 's/^skip  /  skip /p' "$LOGS/$gate.log" | head -1)"
     else
         printf '  FAIL  %-22s %4ds\n%s\n' "$gate" $((SECONDS - t)) "$(tail -15 "$LOGS/$gate.log" | sed 's/^/        /')"
         return 1
