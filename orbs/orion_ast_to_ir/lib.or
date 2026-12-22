@@ -1387,6 +1387,15 @@ define sc_truth(v: text) -> table:
 define sc_if(cond: table, then_e: table, else_e: table) -> table:
     {"kind": "If", "cond": cond, "then": then_e, "else": else_e}
 
+# Arithmetic on a pointer reached clang, which answered about line 6123 of a
+# file nobody wrote.
+define refuse_non_number(node: table, op: text, side: text, ty: text):
+    if not (is_whole_ir(ty) or ty is "f64"):
+        line = if has(node, "line") then get_int(node, "line") else 0
+        col = if has(node, "col") then get_int(node, "col") else 0
+        what = if ty is "text" then "a text" else "not a number"
+        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}")
+
 define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     op = get(node, "op")
     # Division / modulo by the literal 0 is always a fault. Catch it at
@@ -1422,6 +1431,9 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     right_type = get_value_type(right_result.function, right_result.id)
     either_text = left_type is "text" or right_type is "text"
     both_text = left_type is "text" and right_type is "text"
+    if op is "-" or op is "*" or op is "/" or op is "//" or op is "%" or (op is "+" and not either_text):
+        refuse_non_number(node, op, "left", left_type)
+        refuse_non_number(node, op, "right", right_type)
     # Float dispatch FIRST: either operand f64 → float arithmetic/cmp
     # (auto-promoting the int side via sitofp). Must run before the
     # ptr-shaped strcmp heuristic - an f64 is not ptr-shaped, but it
@@ -3815,7 +3827,8 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     inner = ast_expr_to_ir(fn_value, scope, get_map(node, "expr"))
     tn = get_map(node, "type")
     tname = if get(tn, "kind") is "Named" then get(tn, "name") else "i64"
-    to_float = tname is "f64" or tname is "float" or tname is "f32"
+    # `number` is real here because `num_expr_real` already answers so.
+    to_float = tname is "f64" or tname is "float" or tname is "f32" or tname is "number"
     src = get_value_type(inner.function, inner.id)
     if tname is "text":
         ast_cast_to_text(inner)
@@ -3824,7 +3837,7 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if src is "f64":
                 inner
             else:
-                pr = ir_fn_push(inner.function, ir_sitofp(inner.id))
+                pr = if src is "text" then ir_fn_push(inner.function, ir_call("orion_text_to_f64", [inner.id], "f64")) else ir_fn_push(inner.function, ir_sitofp(inner.id))
                 ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
         else:
             # First get an i64 value (fptosi if the source is a float).
