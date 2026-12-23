@@ -79,7 +79,6 @@ Three of five programs written from the docs met this first.
 - `arena_*`: a list or table born outside an arena and grown inside is
   overwritten after `arena_reset`. Slots have a check. Arena reset across
   `yield_now` is not settled.
-- `variant_named_add`: an enum variant named `add` breaks `orbs/math`.
 
 ## 7. Right code refused
 

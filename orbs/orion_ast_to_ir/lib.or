@@ -1924,6 +1924,10 @@ define arm_enum_of(scope: Scope, scrut_type: text, variant: text) -> text:
 define otir_core_enum(en_name: text) -> truth:
     en_name is "Option" or en_name is "Result"
 
+# An orb never means a variant of the program that uses it.
+define enum_out_of_sight(en_name: text) -> truth:
+    slot_get("otir:curorb") is not "" and slot_get(otir_k1("enumorb", en_name)) is ""
+
 # Which enum declares this variant, searching only the core types or only the
 # rest. "" when none does.
 define variant_enum_where(scope: Scope, callee: text, want_core: truth) -> text:
@@ -1932,7 +1936,7 @@ define variant_enum_where(scope: Scope, callee: text, want_core: truth) -> text:
     loop ei in 0 until n_enums:
         en_name = scope.en_names[ei]
         if not contains_dollar(en_name):
-            if otir_core_enum(en_name) is want_core:
+            if otir_core_enum(en_name) is want_core and not enum_out_of_sight(en_name):
                 if found is "":
                     if scope_lookup_enum_variant(scope, en_name, callee) >= 0:
                         found = en_name
@@ -1947,11 +1951,15 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
     # so there is nothing to be ambiguous about. Two of YOUR enums sharing a
     # variant name is still a hard error.
     n_enums = length(scope.en_names)
+    here = slot_get("otir:curorb")
+    own_fn = slot_has(otir_priv_key(here, callee))
     edit found_enum = ""
     edit second_enum = ""
     loop ei in 0 until n_enums:
         en_name = scope.en_names[ei]
-        if not contains_dollar(en_name) and not otir_core_enum(en_name):
+        # An orb's own function beats a variant some other file declares.
+        beaten = own_fn and slot_get(otir_k1("enumorb", en_name)) is not here
+        if not contains_dollar(en_name) and not otir_core_enum(en_name) and not beaten and not enum_out_of_sight(en_name):
             if en_name is not found_enum:
                 v_idx = scope_lookup_enum_variant(scope, en_name, callee)
                 if v_idx >= 0:
@@ -9894,8 +9902,11 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # fn ret types like `-> Inst` correctly become "struct:Inst" not "i64",
     # and `EnumName.Variant` expressions resolve to variant indices.
     edit sig_scope = scope_empty()
+    edit type_orb = ""
     loop index in 0 until total:
         decl = decls[index]
+        if get(decl, "kind") is "OrbMark":
+            type_orb = get(decl, "name")
         if get(decl, "kind") is "Data":
             struct_name = get(decl, "name")
             # Bind generic type vars so `T` in a field type lowers to i64.
@@ -9935,6 +9946,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             sig_scope = scope_add_data_decl(sig_scope, struct_name, spec)
         if get(decl, "kind") is "Enum":
             enum_name = get(decl, "name")
+            slot_set(otir_k1("enumorb", enum_name), type_orb)
             # Bind generic type vars so `T` in a variant payload lowers to i64.
             otir_bind_tyvars(decl, "")
             variants = get_list(decl, "variants")
