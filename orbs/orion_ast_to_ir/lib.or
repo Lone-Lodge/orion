@@ -6116,6 +6116,7 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         body = subst_expr(get(node, "body"), defer_concat(names, params), subst_hide(exprs, own))
         out = set(set(node, "params", own), "body", body)
         if has(node, "par"):
+            slot_set(otir_k1("anypar", ""), 1)
             out = set(out, "place", subst_name(get(node, "place"), names, exprs))
     if kind is "Block":
         out = subst_block(node, names, exprs)
@@ -6507,39 +6508,29 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
 # A body that shadows a const and also wants its value gets a loud unknown-
 # identifier error, which beats a silent wrong number. (Match-arm pattern
 # binds are not collected; their names live inside the pattern encoding.)
-define bound_in_block(block: table, acc: [text]) -> [text]:
-    stmts = get_list(block, "stmts")
-    edit out = part(acc, 0, length(acc))
-    loop i in 0 until length(stmts):
-        s = stmts[i]
+define note_bound(block: table, what: text, owner: text):
+    loop s in get_list(block, "stmts"):
         kind = get(s, "kind")
         if kind is "MutLet" or kind is "LetOrAssign":
-            out = append(out, get(s, "name"))
+            slot_set(otir_k2(what, owner, get(s, "name")), 1)
         if kind is "ForRange" or kind is "ForIn":
-            out = append(out, get(s, "var"))
-            out = bound_in_block(get(s, "body"), out)
-        if kind is "ForIn":
-            iv = get(s, "index_var")
-            if iv is not "":
-                out = append(out, iv)
+            slot_set(otir_k2(what, owner, get(s, "var")), 1)
+            note_bound(get_map(s, "body"), what, owner)
+        if kind is "ForIn" and get(s, "index_var") is not "":
+            slot_set(otir_k2(what, owner, get(s, "index_var")), 1)
         if kind is "Loop":
-            out = bound_in_block(get(s, "body"), out)
+            note_bound(get_map(s, "body"), what, owner)
         if kind is "IfBlock":
-            out = bound_in_block(get(s, "then"), out)
-            els = get(s, "else")
+            note_bound(get_map(s, "then"), what, owner)
+            els = get_map(s, "else")
             if get(els, "kind") is "Block":
-                out = bound_in_block(els, out)
+                note_bound(els, what, owner)
             if get(els, "kind") is "IfBlock":
-                out = bound_in_block({"kind": "Block", "stmts": [els]}, out)
+                note_bound({"kind": "Block", "stmts": [els]}, what, owner)
         if kind is "Match":
-            arms = get_list(s, "arms")
-            loop ai in 0 until length(arms):
-                arm_body = get_map(arms[ai], "body")
-                if get(arm_body, "kind") is "Block":
-                    out = bound_in_block(arm_body, out)
-    out
-
-
+            loop arm in get_list(s, "arms"):
+                if get(get_map(arm, "body"), "kind") is "Block":
+                    note_bound(get_map(arm, "body"), what, owner)
 
 
 # ---- nested lambda lift (lambda in a call-arg / expression position) -----
@@ -8320,6 +8311,8 @@ define par_reads(node: table, name: text, place: text):
             par_reads(kid.n, name, place)
 
 define par_in(node: table) -> truth:
+    if own_is_leaf(node):
+        return false
     if get(node, "kind") is "Lambda":
         return has(node, "par") or par_in(get_map(node, "body"))
     loop kid in own_kids(node, "read", "read"):
@@ -8372,7 +8365,7 @@ define own_pass(program: table) -> table:
     edit out: [table] = []
     loop d in decls:
         if get(d, "kind") is "Fn":
-            if par_in(get_map(d, "body")):
+            if slot_has(otir_k1("anypar", "")) and par_in(get_map(d, "body")):
                 par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
             own_find_unkept(get_map(d, "body"))
             if get_or(get_map(d, "ret"), "name", "") is "Unit":
@@ -10291,12 +10284,10 @@ define num_typed_lambda(node: table, pfx: text) -> table:
 define num_own_names(d: table) -> table:
     if get(d, "kind") is not "Fn":
         return d
-    edit bound: [text] = []
     loop p in get_list(d, "params"):
-        bound = append(bound, get(p, "name"))
+        slot_set(otir_k2("bound", get(d, "name"), get(p, "name")), 1)
     slot_set("subst:owner", get_or(d, "name", ""))
-    loop name in bound_in_block(get(d, "body"), bound):
-        slot_set(otir_k2("bound", get(d, "name"), name), 1)
+    note_bound(get_map(d, "body"), "bound", get(d, "name"))
     # An element written to a parameter is written where the caller never looks.
     edit names: [text] = []
     edit fixed: [table] = []
@@ -10804,16 +10795,15 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 if cnk is "Fn":
                     # Only substitute names the fn does NOT bind itself: a
                     # local `e` shadows the num orb's const `e`, it is not
-                    # overwritten by it. See bound_in_block.
-                    edit cn_bound = []
+                    # overwritten by it. See note_bound.
                     cn_params = get_list(cnd2, "params")
                     loop cpi in 0 until length(cn_params):
-                        cn_bound = append(cn_bound, get_or(cn_params[cpi], "name", ""))
-                    cn_bound = bound_in_block(get(cnd2, "body"), cn_bound)
+                        slot_set(otir_k2("constbound", "{cnj}", get_or(cn_params[cpi], "name", "")), 1)
+                    note_bound(get_map(cnd2, "body"), "constbound", "{cnj}")
                     edit cn_keep_names = part(const_name_list, 0, 0)
                     edit cn_keep_exprs = part(const_expr_list, 0, 0)
                     loop cn_ni in 0 until length(const_name_list):
-                        if subst_find(cn_bound, const_name_list[cn_ni]) < 0:
+                        if not slot_has(otir_k2("constbound", "{cnj}", const_name_list[cn_ni])):
                             cn_keep_names = append(cn_keep_names, const_name_list[cn_ni])
                             cn_keep_exprs = append(cn_keep_exprs, const_expr_list[cn_ni])
                     if length(cn_keep_names) > 0:
