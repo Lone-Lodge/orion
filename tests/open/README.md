@@ -25,9 +25,6 @@ way. 100 programs held.
 ## 3. Types mixed up
 
 - `bare_function_answer`: the answer of a parameter typed `function` is believed.
-- `function_from_list`, `lambda_from_list`, `write_to_answer`: a function taken
-  from a list, `some` or a loop loses its answer type. `lambda_from_list` was
-  right in `49662f7`.
 - `number_list_function_field`: a whole number is read as a real.
 - `lambda_named_like_builtin`: the builtin wins, silently since `428b678`.
 

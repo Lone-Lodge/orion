@@ -203,6 +203,9 @@ define filled(t: text) -> text:
 define joined(a: text, b: text) -> text:
     if a is "_" or (a is "map" and is_map_type(b)):
         return b
+    # Functions that answer different things are only functions together.
+    if a is not b and is_fn_type(a) and is_fn_type(b) and not is_signed_fn(a) and not is_signed_fn(b):
+        return "fn"
     if b is "_" or a is b:
         return a
     if is_list_type(a) and is_list_type(b):
@@ -4252,7 +4255,8 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - argument {i + 1} to `{spoken}` is a `{friendly_type(got)}` but the function takes a `number`")
         else if got is "f64" and not real:
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - argument {i + 1} to `{spoken}` may have a fraction, and nothing says the function takes one; write its type, `function(number) -> number`")
-    answer = if signed and sig[length(sig) - 1] is 114 then "f64" else if ret is "f64" then "i64" else ret
+    kept = fn_answer(held_type)
+    answer = if signed and sig[length(sig) - 1] is 114 then "f64" else if ret is "f64" then "i64" else if ret is "i64" and kept is not "" then kept else ret
     pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
@@ -4894,10 +4898,17 @@ define fn_type_text(params: [text], ret: text) -> text:
     loop p in params:
         sig = sig + (if p is "f64" then "r" else "w")
     sig = sig + (if ret is "f64" then ".r" else ".w")
-    if contains(sig, "r") then "fn:" + sig else "fn"
+    if contains(sig, "r"):
+        return "fn:" + sig
+    if storage_is_ptr(ret) or ret is "truth" then "fn=" + ret else "fn"
 
 define is_fn_type(t: text) -> truth:
-    t is "fn" or is_signed_fn(t)
+    t is "fn" or is_signed_fn(t) or fn_answer(t) is not ""
+
+# What a function kept in a list, a table or a `some` answers with, when its
+# type says: `fn=text`. "" where it does not.
+define fn_answer(t: text) -> text:
+    if bytes_count(t) > 3 and byte_at(t, 0) is 102 and byte_at(t, 1) is 110 and byte_at(t, 2) is 61 then text_of(bytes_part(bytes_of(t), 3, bytes_count(t))) else ""
 
 define is_signed_fn(t: text) -> truth:
     bs = bytes_of(t)
@@ -4922,7 +4933,7 @@ define fn_value_type(fn_name: text, skip: number, ret: text, node: table) -> tex
     fn_type_text(types, ret)
 
 define is_ptr_ir_type(t: text) -> truth:
-    if t is "text" or t is "fn" or is_signed_fn(t):
+    if t is "text" or is_fn_type(t):
         true
     else:
         if is_list_type(t) or is_map_type(t):
@@ -5064,6 +5075,8 @@ define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> 
     got_kind = type_kind(got)
     if want_kind is "" or got_kind is "":
         return false
+    if want_kind is "function" and got_kind is "function" and fn_answer(want) is not "" and fn_answer(got) is not "":
+        return types_clash(fn_answer(want), false, fn_answer(got), false)
     if want_kind is "list" and got_kind is "list":
         return elems_clash(extract_list_elem(want), want_sure, extract_list_elem(got), got_sure)
     if want_kind is "table" and got_kind is "table":
@@ -5103,7 +5116,7 @@ define type_kind(t: text) -> text:
         return "number"
     if is_map_type(t) and t is not "map" and t is not "dyn":
         return "table"
-    if t is "fn" or t is "ptr" or is_signed_fn(t):
+    if t is "ptr" or is_fn_type(t):
         return "function"
     concrete_ptr_kind(t)
 
@@ -5177,6 +5190,8 @@ define met_told(a: text, b: text, node: table) -> text:
 
 # The type of their value; `first` is what the first of them said alone.
 define met_type(first: text, told: text) -> text:
+    if is_fn_type(first) and not is_signed_fn(first) and is_fn_type(told):
+        return told
     if is_ptr_ir_type(first) and type_kind(told) is type_kind(first) and not is_fn_type(first) then filled(joined(told, untold(first))) else first
 
 # What is known for sure about a value's type.
@@ -5284,7 +5299,7 @@ define friendly_type(t: text) -> text:
         declared_name(t)
     else if is_signed_fn(t):
         friendly_fn_type(t)
-    else if t is "fn" or t is "ptr":
+    else if t is "ptr" or is_fn_type(t):
         "function"
     else if t is "void" or t is "Unit":
         "nothing"
