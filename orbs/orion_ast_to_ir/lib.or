@@ -925,7 +925,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             last_id = 0 - 1
         if already_done is 0 and is_return:
             ret_expr = get(stmt, "expr")
-            er = ast_value_to_ir(current_fn, current_scope, ret_expr)
+            er = answer_as_declared(ast_value_to_ir(current_fn, current_scope, ret_expr), current_fn.name, current_fn.return_type)
             current_fn = er.function
             current_scope = er.scope
             # An EARLY return has to meet the declared return type too. Only
@@ -1315,6 +1315,14 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # values below 2^53 are unchanged).
 # Coerce a value to a list's element class: a whole one is promoted, a
 # fraction never cut. An unknown element class leaves the value alone.
+# What a function handed over without a type answers is only a word. Where a
+# generic function gives it as its own answer, that says what it is.
+define answer_as_declared(made: ConvResult, name: text, answer: text) -> ConvResult:
+    if made.id < 0 or not is_ptr_ir_type(answer) or not slot_has(otir_k1("gen", name)) or get_value_type(made.function, made.id) is not "i64" or is_sure_number(made.function, made.id):
+        return made
+    seen = ir_fn_push(made.function, ir_int_to_ptr(made.id, answer))
+    ConvResult{function: seen.function, scope: made.scope, id: seen.id}
+
 define coerce_to_elem(prior: ConvResult, elem_class: text, node: table) -> ConvResult:
     value_type = get_value_type(prior.function, prior.id)
     if sized_width(elem_class) > 0 and is_whole_ir(value_type) and value_type is not elem_class:
@@ -1546,6 +1554,32 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
     other = ir_fn_push(no.function, ir_icmp_eq(same.id, no.id))
     ConvResult{function: other.function, scope: same.scope, id: other.id}
 
+# A list of whole numbers where one of reals is wanted: `concat([1], [0.5])`.
+define whole_list_as_real(fn_value: IRFn, id: number, node: table) -> PushResult:
+    source = "define reals(a) -> table:\n    edit out: list of number = []\n    loop one in a:\n        out = __push_inplace(out, one as number)\n    out\n"
+    name = made_fn("reals", ["list:i64"], source, node)
+    slot_set(otir_k1("maderet", name), "list:f64")
+    ir_fn_push(fn_value, ir_call(name, [id], "list:f64"))
+
+# `xs + ys`: a new list with the items of both.
+define lists_joined_to_ir(sides: ConvResult, left: number, right: number, node: table) -> ConvResult:
+    left_type = get_value_type(sides.function, left)
+    right_type = get_value_type(sides.function, right)
+    if left_type is "list:i64" and right_type is "list:f64":
+        made = whole_list_as_real(sides.function, left, node)
+        return lists_joined_to_ir(ConvResult{function: made.function, scope: sides.scope, id: right}, made.id, right, node)
+    if left_type is "list:f64" and right_type is "list:i64":
+        made = whole_list_as_real(sides.function, right, node)
+        return lists_joined_to_ir(ConvResult{function: made.function, scope: sides.scope, id: left}, left, made.id, node)
+    if types_clash(left_type, is_sure_number(sides.function, left), right_type, is_sure_number(sides.function, right)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `+` cannot join a `{friendly_beside(left_type, right_type)}` and a `{friendly_beside(right_type, left_type)}`")
+        return ConvResult{function: sides.function, scope: sides.scope, id: left}
+    both = filled(joined(told_type(sides.function, left), told_type(sides.function, right)))
+    source = "define joined(a, b) -> table:\n    edit out = part(a, 0, length(a))\n    loop one in b:\n        out = __push_inplace(out, one)\n    out\n"
+    name = made_fn("joined", [both, both], source, node)
+    slot_set(otir_k1("maderet", name), both)
+    call_made(sides, name, [left, right], both)
+
 define closed_why(t: text, closed: text) -> text:
     if is_fn_type(closed):
         return if t is closed then "" else ", because it holds a function"
@@ -1642,7 +1676,8 @@ define text_source(scope: Scope, t: text) -> text:
         loop i in 0 until length(split_csv(scope_lookup_variant_payloads(scope, name, variant))):
             before = if i is 0 then "(" else ", "
             held = "{held}\"{before}\", __shown(a{i}), "
-        said = if held is "" then "\"{variant}\"" else "__joined([\"{variant}\", {held}\")\"])"
+        word = if name is not "Option" and name is not "Result" then variant else if variant is "Some" then "some" else if variant is "None" then "none" else if variant is "Ok" then "ok" else "error"
+        said = if held is "" then "\"{word}\"" else "__joined([\"{word}\", {held}\")\"])"
         pattern = variant_pattern(scope, t, variant, "a")
         arms = "{arms}        {pattern} then {said}\n"
     arms
@@ -1710,7 +1745,9 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     right_type = get_value_type(right_result.function, right_result.id)
     either_text = left_type is "text" or right_type is "text"
     both_text = left_type is "text" and right_type is "text"
-    if op is "-" or op is "*" or op is "/" or op is "//" or op is "%" or (op is "+" and not either_text):
+    if op is "+" and is_list_type(left_type) and is_list_type(right_type):
+        return lists_joined_to_ir(right_result, left_result.id, right_result.id, node)
+    if op is "-" or op is "*" or op is "/" or op is "//" or op is "%" or op is "<<" or op is ">>" or op is "&" or op is "|" or op is "^" or (op is "+" and not either_text):
         refuse_non_number(node, op, "left", left_type)
         refuse_non_number(node, op, "right", right_type)
     # Float dispatch FIRST: either operand f64 → float arithmetic/cmp
@@ -2373,9 +2410,54 @@ define table_to_ir(fn_value: IRFn, scope: Scope, table_node: table, callee: text
     refuse_no_table(made, callee, node)
     made
 
+# The kinds that the operands of an operation must have, by its fields `value`,
+# `lhs` and `rhs`: a Number, a Text, a List or a table (Map); `-` is not asked.
+define operand_kinds(op: text) -> text:
+    if op is "text_byte_at": return "TN"
+    if op is "list_push" or op is "list_push_mut" or op is "list_len" or op is "bytes_to_text" or op is "bytes_piece": return "L"
+    if op is "list_at": return "LN"
+    if op is "list_set_val" or op is "list_slice" or op is "bytes_slice": return "LNN"
+    if op is "map_set_val": return "M"
+    if op is "bytes_concat" or op is "vec_add" or op is "vec_addi" or op is "vec_sub" or op is "vec_mul" or op is "vec_dot" or op is "vec_madd": return "LL"
+    if op is "bytes_from_text" or op is "text_hash" or op is "file_read" or op is "text_len": return "T"
+    if op is "file_write" or op is "text_contains": return "TT"
+    if op is "bytes_zeros" or op is "sitofp" or op is "fmath1" or op is "argv" or op is "sleep_ms": return "N"
+    if op is "fmath2": return "NN"
+    ""
+
+# The machine takes the word it is handed, so a built-in given the wrong kind of
+# value read memory as something it is not, or was refused by clang.
+define checked_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    made = ast_call_to_ir(fn_value, scope, node)
+    callee = get(node, "callee")
+    if made.id < 0:
+        return made
+    inst = made.function.instructions[made.id]
+    kinds = bytes_of(operand_kinds(inst.op))
+    if length(kinds) is 0 or not (is_builtin_name(callee) or callee is "text_hash" or math_libm_name(callee) is not ""):
+        return made
+    loop i in 0 until length(kinds):
+        if i is not 2 or inst.op is not "list_set_val":
+            refuse_operand(made.function, if i is 0 then inst.value else if i is 1 then inst.lhs else inst.rhs, kinds[i], callee, node)
+    made
+
+define refuse_operand(fn_value: IRFn, id: number, kind: number, callee: text, node: table):
+    if id < 0:
+        return
+    if fn_value.instructions[id].op is "sitofp":
+        refuse_operand(fn_value, fn_value.instructions[id].value, kind, callee, node)
+        return
+    t = get_value_type(fn_value, id)
+    if t is "void" or t is "ptr" or is_fn_type(t) or is_dynamic_read(fn_value, id, true) or (t is "i64" and not is_sure_number(fn_value, id)):
+        return
+    fits = if kind is 78 then not is_ptr_ir_type(t) else if kind is 84 then t is "text" else if kind is 76 then is_list_type(t) else is_map_type(t)
+    if not fits:
+        wants = if kind is 78 then "a number" else if kind is 84 then "a text" else if kind is 76 then "a list" else "a table"
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` needs {wants} here, and this is a `{friendly_type(t)}`")
+
 define refuse_no_table(made: ConvResult, callee: text, node: table):
     kind = get_value_type(made.function, made.id)
-    if made.id >= 0 and kind is not "void" and not is_map_type(kind) and not is_dynamic_read(made.function, made.id, true):
+    if made.id >= 0 and kind is not "void" and not is_map_type(kind) and not is_dynamic_read(made.function, made.id, true) and (kind is not "i64" or is_sure_number(made.function, made.id)):
         named = if starts_with(callee, "map_") then part(callee, 4, bytes_count(callee)) else callee
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{named}` looks in a table, and this is a `{friendly_type(kind)}`")
 
@@ -2402,7 +2484,12 @@ define list_has_to_ir(xs: ConvResult, value: ConvResult, node: table) -> ConvRes
     turn = ir_fn_push(more.function, ir_br_if(more.id, "fin_{n}_body", "fin_{n}_end"))
     body = ir_fn_push(turn.function, ir_label("fin_{n}_body"))
     read = ir_list_at(xs.id, now.id)
-    item = ir_fn_push(body.function, Inst{..read, type_text: extract_list_elem(get_value_type(body.function, xs.id))})
+    # An empty list says nothing about its items: they are read as what is sought.
+    told = extract_list_elem(told_type(body.function, xs.id))
+    held = extract_list_elem(get_value_type(body.function, xs.id))
+    kind = if told is "_" and is_whole_ir(held) then get_value_type(body.function, value.id) else held
+    word = ir_fn_push(body.function, Inst{..read, type_text: held})
+    item = if kind is "f64" and held is not "f64" then ir_fn_push(word.function, ir_real_of_bits(word.id)) else if is_ptr_ir_type(kind) and is_whole_ir(held) then ir_fn_push(word.function, ir_int_to_ptr(word.id, kind)) else word
     scope = scope_bind(scope_bind(value.scope, "__held_{item.id}", item.id), "__held_{value.id}", value.id)
     same = ast_expr_to_ir(item.function, scope, {"kind": "Binary", "op": "==", "left": temp_name(node, item.id), "right": temp_name(node, value.id), "line": dfv_line(node), "col": dfv_col(node)})
     found = ir_fn_push(same.function, ir_br_if(same.id, "fin_{n}_found", "fin_{n}_step"))
@@ -2620,6 +2707,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 ti_tp = ir_fn_push(ti_r.function, ir_call("orion_text_to_int", [ti_r.id], "i64"))
                 result = ConvResult{function: ti_tp.function, scope: ti_r.scope, id: ti_tp.id}
             else:
+                refuse_operand(ti_r.function, ti_r.id, 78, callee, node)
                 result = ti_r
     if is_print_line:
         arg0 = args[0]
@@ -2646,9 +2734,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     pr = ir_fn_push(arg_r.function, ir_print_int(arg_r.id))
                     result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
     if is_print_raw:
-        # No-newline write, for progress lines. Text only (its one caller builds
-        # a progress string), so the arg goes straight to orion_print_raw.
-        arg_r = ast_expr_to_ir(fn_value, scope, args[0])
+        given = ast_expr_to_ir(fn_value, scope, args[0])
+        arg_r = if get_value_type(given.function, given.id) is "text" then given else ast_cast_to_text(given, node)
         pr = ir_fn_push(arg_r.function, ir_print_raw(arg_r.id))
         result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
     if is_to_text:
@@ -3061,7 +3148,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr.function, scope: scope, id: pr.id}
     if is_argv:
         idx_node = args[0]
-        idx_r = ast_expr_to_ir(fn_value, scope, idx_node)
+        idx_r = demote_number_index(ast_expr_to_ir(fn_value, scope, idx_node), node)
         pr = ir_fn_push(idx_r.function, ir_argv(idx_r.id))
         result = ConvResult{function: pr.function, scope: idx_r.scope, id: pr.id}
     if is_b_from_t:
@@ -3101,7 +3188,9 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # would not link.
         lo_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, lo_node), node)
         hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, hi_node), node)
-        pr = ir_fn_push(hi_r.function, ir_bytes_slice(list_r.id, lo_r.id, hi_r.id))
+        is_text = get_value_type(hi_r.function, list_r.id) is "text"
+        all_bytes = if is_text then ir_fn_push(hi_r.function, ir_bytes_from_text(list_r.id)) else PushResult{function: hi_r.function, id: list_r.id}
+        pr = ir_fn_push(all_bytes.function, ir_bytes_slice(all_bytes.id, lo_r.id, hi_r.id))
         result = ConvResult{function: pr.function, scope: hi_r.scope, id: pr.id}
     if is_b_concat:
         a_node = args[0]
@@ -3127,7 +3216,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # wrong place. And the way around it, `bytes_of` first, copies the
         # whole text into a list at eight bytes per byte.
         if get_value_type(idx_r.function, list_r.id) is "text":
-            pr_tb = ir_fn_push(idx_r.function, ir_text_byte_at(list_r.id, idx_r.id))
+            pr_tb = ir_fn_push(idx_r.function, ir_placed(ir_text_byte_at(list_r.id, idx_r.id), otir_place(node)))
             result = ConvResult{function: pr_tb.function, scope: idx_r.scope, id: pr_tb.id}
         else:
             pr = ir_fn_push(idx_r.function, ir_placed(ir_list_at(list_r.id, idx_r.id), otir_place(node)))
@@ -4436,6 +4525,8 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
         return PushResult{function: fn_value, id: value_id}
     want = slot_get(want_key)
     got = get_value_type(fn_value, value_id)
+    if want is "map" and value_id >= 0:
+        refuse_operand(fn_value, value_id, 77, spoken, node)
     if value_id >= 0:
         note_handed(fn_value, value_id, callee_g, spoken, index, node)
     # The `number` boundary, the same rule arithmetic applies: a whole argument
@@ -4446,6 +4537,8 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
         refuse_fraction("argument {index + 1} to `{spoken}`", node)
     if got is "f64" and is_whole_ir(want):
         return ir_fn_push(fn_value, ir_fptosi(value_id))
+    if want is "list:f64" and got is "list:i64" and slot_has(otir_k1("instcallee", callee_g)):
+        return whole_list_as_real(fn_value, value_id, node)
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)):
         # A parameter's default is not among the arguments written.
         written = get_list(node, "args")
@@ -4472,6 +4565,9 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     src = get_value_type(inner.function, inner.id)
     if has(node, "payload_of") and value_clashes(inner.function, inner.id, "i64", true):
         compile_error("orion: ERROR at {otir_where(get_int(node, "line"), get_int(node, "col"))} - `{get(node, "payload_of")}` holds a `number` here, got a `{friendly_type(src)}`")
+    if to_float or sized_width(tname) > 0:
+        if src is not "text":
+            refuse_operand(inner.function, inner.id, 78, "as {tname}", node)
     if has(node, "whole_for") and src is "f64":
         refuse_fraction("`{get(node, "whole_for")}`", node)
     if tname is "text":
@@ -4488,6 +4584,9 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             edit base = inner
             if src is "f64":
                 pr = ir_fn_push(inner.function, ir_placed(ir_fptosi(inner.id), otir_place(node)))
+                base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
+            if src is "text" and sized_width(tname) > 0:
+                pr = ir_fn_push(inner.function, ir_call("orion_text_to_int", [inner.id], "i64"))
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
             # Then narrow to a sized target's width (native ints are i64) - the
             # shared wrap path, which also TYPES the result as the target so
@@ -4754,7 +4853,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_ident:
         result = ast_ident_to_ir(fn_value, scope, node)
     if is_call:
-        result = ast_call_to_ir(fn_value, scope, node)
+        result = checked_call_to_ir(fn_value, scope, node)
     if is_if:
         result = ast_if_to_ir(fn_value, scope, node)
     if is_unary:
@@ -4889,7 +4988,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 line = if has(node, "line") then get_int(node, "line") else 0
                 col = if has(node, "col") then get_int(node, "col") else 0
                 call_node = {"kind": "Call", "callee": method, "args": new_args_list, "line": line, "col": col}
-                result = ast_call_to_ir(fn_value, scope, call_node)
+                result = checked_call_to_ir(fn_value, scope, call_node)
     # Catch SILENT dispatch failures: only fire if NONE of the kind checks
     # matched (handled dispatchers legitimately return id=-1 for void blocks).
     if is_question:
@@ -5853,7 +5952,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     # ast_type_to_ir_with_scope.
     tv_gen = otir_bind_tyvars(ast_fn, name)
     ret_type_node = get(ast_fn, "ret")
-    ret_type = ast_type_to_ir_with_scope(ret_type_node, initial_scope)
+    made_ret = otir_k1("maderet", name)
+    ret_type = if slot_has(made_ret) then slot_get(made_ret) else ast_type_to_ir_with_scope(ret_type_node, initial_scope)
     edit fn_value = ir_fn_new(name, ret_type)
     params = get_list(ast_fn, "params")
     n_params = length(params)
@@ -5908,7 +6008,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     if get(body, "kind") is "Block" and length(get_list(body, "stmts")) is 0:
         compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` has an empty body (add a body, or check for a keyword used as a variable name)")
     # Without a `->` the ways out may end in different types.
-    body_result = ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "Unit" then marked(body, "unsaid") else body)
+    body_result = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "Unit" then marked(body, "unsaid") else body), name, ret_type)
     # Return-type guard: the tail expression's storage shape (i64 vs pointer)
     # must match the declared return type. Catches `define f() -> number: "hello"`
     # (returns text) instead of silently returning garbage. Only compares the

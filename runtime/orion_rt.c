@@ -1173,6 +1173,10 @@ void orion_no_item_at(long long idx, long long len, const char *where) {
     printf("orion: list index %lld out of range (len %lld)", idx, len);
     orion_stop_at(where);
 }
+void orion_no_byte_at(long long idx, long long len, const char *where) {
+    printf("orion: byte %lld is outside the text (it has %lld)", idx, len);
+    orion_stop_at(where);
+}
 void orion_by_zero_at(long long rest, const char *where) {
     printf("orion: %s by zero", rest ? "modulo" : "division");
     orion_stop_at(where);
