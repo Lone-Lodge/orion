@@ -37,7 +37,6 @@ static const char *stack_culprit(const uintptr_t *sp) {
     return at ? at->name : NULL;
 }
 
-/* Other threads may still run, so whoever says it ends the process at once. */
 static void stack_say(const uintptr_t *sp, char *out, size_t room) {
     const char *who = stack_culprit(sp);
     snprintf(out, room, "orion: too deep recursion%s%s - it never ends, or needs a loop instead\n",
@@ -59,6 +58,7 @@ static LONG WINAPI orion_too_deep(EXCEPTION_POINTERS *info) {
     DWORD n;
     if (info->ExceptionRecord->ExceptionCode != 0xC00000FDUL)
         return EXCEPTION_CONTINUE_SEARCH;
+    trap_enter();
     stack_say((const uintptr_t *)info->ContextRecord->Rsp, said, sizeof said);
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), said, (DWORD)strlen(said), &n, NULL);
     orion_trail_note_trap();
@@ -103,6 +103,7 @@ static void orion_fault(int sig, siginfo_t *info, void *context) {
     uintptr_t at = (uintptr_t)info->si_addr, sp = fault_sp(context);
     if (sp && at < sp + 65536 && at + 65536 > sp) {
         char said[600];
+        trap_enter();
         stack_say((const uintptr_t *)((sp + 65536 + 7) & ~(uintptr_t)7), said, sizeof said);
         if (write(1, said, strlen(said)) < 0) _exit(70);
         orion_trail_note_trap();

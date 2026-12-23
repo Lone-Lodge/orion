@@ -589,7 +589,7 @@ define parse_int(text: text) -> number:
 # return the SSA id of the result.
 # Lower a binding's value; a SIZED integer annotation coerces it - wrap to
 # width and carry the type - so `x: u8 = 200` then `x + 100` wraps (44,
-# matching wasm) instead of drifting off as plain i64.
+# not 300) instead of drifting off as plain i64.
 define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: table) -> ConvResult:
     base = ast_value_to_ir(fn_in, scope_in, value_node)
     if not has(stmt, "decl_type"):
@@ -648,8 +648,8 @@ define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, righ
     if op is ">=":
         pr = ir_fn_push(fn2, ir_icmp_ge(left_id, right_id))
     # Width-exact sized integers: when either side carries a sized type, the
-    # result wraps to the peer width - natively matching what the wasm
-    # backend has always done (`x: u8 = 200` then `x + 100` is 44, not 300).
+    # result wraps to the peer width (`x: u8 = 200` then `x + 100` is 44,
+    # not 300).
     # Comparisons and the truth ops stay unmasked: their result is 0/1, and
     # sub-64 sized values in i64 storage are always in signed range anyway.
     wrapping = op is "+" or op is "-" or op is "*" or op is "//" or op is "%" or op is "&" or op is "|" or op is "^" or op is "<<"
@@ -771,7 +771,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     dc = ir_fn_push(current_fn, ir_call(dbg_fn, [dn.id, er.id], "i64"))
                     current_fn = dc.function
             # A literal that does not fit its declared sized type is a compile
-            # error (mirrors the wasm backend); `as` remains the deliberate wrap.
+            # error; `as` remains the deliberate wrap.
             if has(stmt, "decl_type"):
                 dtchk = get_map(stmt, "decl_type")
                 dtcn = if get(dtchk, "kind") is "Named" then get(dtchk, "name") else ""
@@ -1211,8 +1211,7 @@ define ast_int_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_iconst_typed(parse_int(value_text), if has(node, "truth") then "truth" else "i64"))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
-# True if literal value v fits sized integer type NAME (mirrors the wasm
-# backend's w_int_fits). i64/u64/int and floats always "fit" here.
+# True if literal value v fits sized integer type NAME. i64/u64/int and floats always "fit" here.
 # A literal that does not fit its sized type is a mistake; `as` is the
 # deliberate wrap.
 define refuse_misfit(node: table, t: text):
@@ -4385,12 +4384,11 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
 
 # `x as T` - numeric cast. Native ints are i64 (sized integer widths erase to
 # i64 for now, so int<->int is a value passthrough); int<->float uses sitofp /
-# fptosi. Width-exact sized integers are a native refinement; the wasm backend
-# is width-exact where it matters.
+# fptosi.
 
 # The sub-64 sized integer names. i64/u64 are NOT here: they are the storage
 # itself, nothing to wrap to. (u64 values past 2^63 are not representable in
-# the i64 storage - the same standing limit the wasm backend has.)
+# the i64 storage.)
 define is_sized_int_name(name: text) -> truth:
     name is "i8" or name is "u8" or name is "i16" or name is "u16" or name is "i32" or name is "u32" or name is "u64"
 
@@ -4669,11 +4667,6 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
     pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
-# Where a program first needs a copy of a function for numbers with fractions,
-# or "". The wasm backend compiles the one body it was given.
-public define first_instance_at() -> text:
-    if slot_has(otir_k1("inst", "real")) then slot_get(otir_k1("inst", "real")) else ""
-
 # Does a body have to know this type to compare, print or hand on a value of it?
 # Whole numbers are what the shared body is written for.
 define needs_instance(bound: text) -> truth:
@@ -4704,11 +4697,9 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
                 key = key + " {i}=" + handed
         else:
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), if is_dynamic_read(fn_value, arg_ids[i], true) then "_" else got, gens, binds)
-    edit whole_only = key is ""
-    edit given = if whole_only then "" else "numbers with fractions"
+    edit given = if key is "" then "" else "numbers with fractions"
     loop gi in 0 until length(gens):
         if needs_instance(binds[gi]):
-            whole_only = whole_only and binds[gi] is not "f64"
             given = if binds[gi] is "f64" then "numbers with fractions" else "`{friendly_type(binds[gi])}` for `{gens[gi]}`"
             key = key + " {gens[gi]}={binds[gi]}"
     if key is "":
@@ -4729,8 +4720,6 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         slot_set(otir_k1("gen", inst), slot_get(otir_k1("gen", callee)))
     slot_set(otir_k1("instat", inst), otir_where(dfv_line(node), dfv_col(node)))
     slot_set(otir_k1("instgiven", inst), given)
-    if not whole_only and not slot_has(otir_k1("inst", "real")):
-        slot_set(otir_k1("inst", "real"), otir_where(dfv_line(node), dfv_col(node)))
     loop gi in 0 until length(gens):
         if needs_instance(binds[gi]):
             slot_set(otir_k2("insttype", inst, gens[gi]), binds[gi])
@@ -6277,8 +6266,8 @@ define defer_rewrite_block(block: table, inherited: [table]) -> table:
     set(block, "stmts", defer_out)
 
 # Splice each block's deferred expressions in ahead of every way out of it and
-# drop the Defer statements. Both backends run this; neither knows the word.
-public define defer_pass(program: table) -> table:
+# drop the Defer statements. The emitter does not know the word.
+define defer_pass(program: table) -> table:
     edit out: [table] = []
     loop d in get_list(program, "decls"):
         if get(d, "kind") is "Fn" and get_int(d, "defers") is 1:
@@ -10311,8 +10300,7 @@ define num_register(decls: [table]):
                     level = if length(enum_gens) > 0 then num_open_level(pl[qi], enum_gens[0]) else 0 - 1
                     if level >= 0:
                         slot_set(num_k_note("wraps", vname, "{qi}"), level + 1)
-                    # The wasm path lowers a program this pass already settled,
-                    # so the word may be `int` or `float` by now.
+                    # `int` and the sized whole numbers count as numbers here too.
                     if num_is_number(pl[qi]) or num_is_declared_real(get_or(pl[qi], "name", "")) or get_or(pl[qi], "name", "") is "int" or is_whole_ir(get_or(pl[qi], "name", "")):
                         slot_set(num_k_note("paynum", vname, "{qi}"), 1)
                     if num_is_number(pl[qi]):
@@ -11218,7 +11206,7 @@ define tell_answers(decls: [table]) -> [table]:
 
 # The pass. Register, then run rounds until one changes nothing, then rewrite.
 # A program with no `number` in it does one register walk and stops.
-public define num_pass(program: table) -> table:
+define num_pass(program: table) -> table:
     slot_set("num:runs", slot_int_or_zero("num:runs") + 1)
     # Every key below starts with this, so it is spelled once.
     slot_set("num:run", "num:{slot_int_or_zero(\"num:runs\")}:")

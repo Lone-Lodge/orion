@@ -30,9 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Traits as explicit dictionaries.** `o.method(args)` calls the fn-typed field
   `method` on the struct value. No implicit resolution: you can see which
   dictionary is passed.
-- **A WebAssembly backend** - `orion prog.or prog.wasm orbs` emits a
-  self-contained module. The host supplies capabilities through imports; Orion
-  owns its memory. The async scheduler stays native.
+- **WebAssembly** - `orbit web prog.or` builds a module for a web page. The host
+  supplies capabilities through imports; Orion owns its memory. The async
+  scheduler stays native.
 - **A WebAssembly conformance gate** - every smoke test run through wasm in node
   and compared to the native answer. Wired into CI as a regression ratchet.
 - **The Field Guide playground** - a Run button on every sample, compiled to
@@ -72,6 +72,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   separator narrowed.
 
 ### Removed
+- The first WebAssembly backend (`orion prog.or prog.wasm orbs`). `orbit web
+  prog.or` builds for a page, with the same compiler and runtime as everything else.
 - The `scheduler` orb and the async orb's timer-queue block. All of it was the
   pre-task workaround; nothing used it once real tasks landed.
 

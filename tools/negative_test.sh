@@ -41,15 +41,8 @@ for f in "$DIR"/*.or; do
     # macOS ships no `timeout` (coreutils calls it gtimeout) - without this
     # probe every fixture "failed" with `timeout: command not found`.
     TO="$(command -v timeout || command -v gtimeout || true)"
-    # Both backends must refuse; the first one that does not is the answer.
-    for ext in ll wasm; do
-        out="$(${TO:+"$TO" 30} "$ORION" "$f" "$TMP/out.$ext" "$DIR/orbs" "$ROOT/orbs" 2>&1)"
-        code=$?
-        if [ "$code" = "0" ] || [ "$code" = "124" ] || ! echo "$out" | grep -qF "$want"; then
-            name="$name ($ext)"
-            break
-        fi
-    done
+    out="$(${TO:+"$TO" 30} "$ORION" "$f" "$TMP/out.ll" "$DIR/orbs" "$ROOT/orbs" 2>&1)"
+    code=$?
     if [ "$code" = "124" ]; then
         printf "  %-22s HUNG (30s timeout)\n" "$name"
         fail=$((fail + 1))

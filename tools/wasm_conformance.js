@@ -26,6 +26,7 @@ const NATIVE_ONLY = [
   'test_42_net_loopback.or',
   'test_42_net_scoped.or',
   'test_42_net_timeout.or',
+  'test_42_par_turns_meet.or',
   'test_42_proc_parallel.or',
   'test_42_scheduler.or',
   'test_42_scheduler_tasks.or',
@@ -34,6 +35,7 @@ const NATIVE_ONLY = [
   'test_42_watch_core.or',
   'test_44_async_sleep.or',
   'test_49_timers_are_tasks.or',
+  'test_70_par_task_in_a_turn.or',
   'test_70_tasks_wait_in_a_ring.or',
   'test_70_too_deep_in_a_task.or',
 ];
@@ -121,6 +123,13 @@ async function clash() {
   if (fs.existsSync(path.join(TMP, 'clash.wasm'))) throw new Error('a public `memory` was let through');
 }
 
+// The compiler alone writes LLVM text: a .wasm it named would be no such thing.
+async function alone() {
+  const source = path.join(TMP, 'clash.or'), wasm = path.join(TMP, 'alone.wasm');
+  const said = await run(path.join(ROOT, 'dist/orion.exe'), [source, wasm, path.join(ROOT, 'orbs')], 60000);
+  if (fs.existsSync(wasm) || !said.err || !said.log.includes('orbit web')) throw new Error('`orion prog.or prog.wasm` does not point to `orbit web`');
+}
+
 (async () => {
   const wrong = [], refused = [], right = [];
   const settle = async (f) => {
@@ -145,6 +154,7 @@ async function clash() {
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
+    await alone().catch((e) => wrong.push(`orion alone  ${e.message}`));
   }
   console.log(`wasm conformance: ${files.length} test(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
   wrong.sort().forEach((x) => console.log(`  ${x}`));
