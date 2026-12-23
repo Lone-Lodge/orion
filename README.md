@@ -66,6 +66,7 @@ The ones worth knowing by name:
 | `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
+| `tools/health_ci.py` | the same from a CI run, for Windows and macOS |
 | `tools/compare.py` | the same small programs in Orion, C, Rust, Go, Java, JavaScript and Python |
 | `tools/runtime_bench.sh` | how fast the code it emits runs |
 
