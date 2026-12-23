@@ -157,7 +157,9 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   och ordning annars, med samma svar. Ett varv skriver bara sin egen plats, `out[i] = ...`,
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
   värdena, skriv `before = out` före loopen. Allt annat som når utanför varvet vägras.
-- `choose x:` med `pattern then body`-armar. `true` och `false` är mönster som andra.
+- `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
+- `u, v = v, u` byter plats: hela högersidan läses först.
+- En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
 
 ## Fel
