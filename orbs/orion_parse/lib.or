@@ -2982,8 +2982,68 @@ define psr_parse_use(tokens: [table], position: number) -> table:
             cursor = cursor + 1
     {"node": {"kind": "UseDecl", "name": name, "only": only, "line": psr_peek_line(tokens, position + 1), "col": psr_peek_col(tokens, position + 1)}, "next": psr_skip_use(tokens, position)}
 
-public define self_parse(tokens: [table]) -> table:
-    unclosed = psr_unclosed(tokens)
+# --- lines that go on ---
+
+# An operator wants a value after it, so a line cannot end there. `<` and `>`
+# are left out: a type may end a line with `>`.
+define psr_wants_more(kind: text, value: text) -> truth:
+    if kind is "ident":
+        value is "and" or value is "or" or value is "is" or value is "not"
+    else:
+        kind is "symbol" and (value is "+" or value is "-" or value is "*" or value is "/" or value is "//" or value is "%" or value is "==" or value is "!=" or value is "<=" or value is ">=" or value is "&" or value is "|" or value is "^" or value is "<<")
+
+define psr_is_symbol(tokens: [table], position: number, value: text) -> truth:
+    psr_peek_kind(tokens, position) is "symbol" and psr_peek_value(tokens, position) is value
+
+# Does the `:` here open an indented block, as in `f(choose x:`? The one after a
+# key, a field or an argument's name does not.
+define psr_opens_block(tokens: [table], colon: number) -> truth:
+    if psr_peek_kind(tokens, colon - 1) is "str":
+        return false
+    if psr_peek_kind(tokens, colon - 1) is not "ident" or psr_peek_value(tokens, colon - 1) is "choose" or psr_peek_value(tokens, colon - 1) is "loop" or psr_peek_value(tokens, colon - 1) is "else":
+        return true
+    not (psr_peek_kind(tokens, colon - 2) is "newline" or psr_is_symbol(tokens, colon - 2, ",") or psr_is_symbol(tokens, colon - 2, "(") or psr_is_symbol(tokens, colon - 2, "\{"))
+
+# The tokens without the line ends that end nothing: after an operator, and
+# inside brackets. A block inside brackets keeps its lines, and so do the
+# entries of a `\{}`, which need no comma between them.
+define psr_join_lines(tokens: [table]) -> [table]:
+    edit out = []
+    # One entry a bracket: its first character, or `:` once a block opened in it.
+    edit open = [""]
+    loop i, token in tokens:
+        kind = psr_peek_kind(tokens, i)
+        value = psr_peek_value(tokens, i)
+        edit keep_it = true
+        if kind is "symbol":
+            if value is "(" or value is "[" or value is "\{":
+                open = append(open, value)
+            else if (value is ")" or value is "]" or value is "\}") and length(open) > 1:
+                open = part(open, 0, length(open) - 1)
+        if kind is "newline" and i > 0:
+            within = open[length(open) - 1]
+            before_kind = psr_peek_kind(tokens, i - 1)
+            before = psr_peek_value(tokens, i - 1)
+            after_kind = psr_peek_kind(tokens, i + 1)
+            after = psr_peek_value(tokens, i + 1)
+            is_name = before_kind is "ident" and i > 1 and psr_is_symbol(tokens, i - 2, ".")
+            if psr_wants_more(before_kind, before) and not is_name:
+                keep_it = false
+            else if within is not "":
+                closes = after_kind is "symbol" and (after is ")" or after is "]" or after is "\}")
+                if before_kind is "symbol" and before is ":" and psr_opens_block(tokens, i - 1):
+                    open[length(open) - 1] = ":"
+                else if (closes and within is not ":") or (before_kind is "symbol" and (before is "," or before is ":" or before is "(" or before is "[" or before is "\{")):
+                    keep_it = false
+                else if within is not ":":
+                    keep_it = within is "\{" and not psr_wants_more(after_kind, after)
+        if keep_it:
+            out = append(out, token)
+    out
+
+public define self_parse(all_tokens: [table]) -> table:
+    unclosed = psr_unclosed(all_tokens)
+    tokens = if unclosed >= 0 then all_tokens else psr_join_lines(all_tokens)
     if unclosed >= 0:
         return {"kind": "Program", "decls": append([], {"kind": "Stray", "why": psr_unclosed_why(tokens, unclosed), "line": psr_peek_line(tokens, unclosed), "col": psr_peek_col(tokens, unclosed)})}
     edit cursor = psr_skip_newlines(tokens, 0)
