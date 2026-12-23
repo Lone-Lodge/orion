@@ -70,8 +70,6 @@ Three of five programs written from the docs met this first.
   `update(edit xs)`. Today `edit` counts as an extra parameter.
 - `write_without_edit`: accepted, and lost for the caller.
 - `ensure_at_exit`: decided to be checked when the function answers.
-- No syntax in the docs for `loop parallel`, effects, `{..p, x: 4}`, variant
-  payloads or `function(a) -> b`.
 
 ## 6. Single faults
 
@@ -94,7 +92,7 @@ Three of five programs written from the docs met this first.
 
 ## Also seen
 
-- `100000000 / 1` prints `1e+08`. `round(-2.5)` is -3, which no doc says.
+- `100000000 / 1` prints `1e+08`.
 - The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
 - The compiler copies 103 of its own lists on every append.

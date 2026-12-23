@@ -17,7 +17,7 @@ define spawn(at: point, health = 100) -> enemy:
     example spawn(origin).hp is 100
     enemy{position: at, hp: health}
 
-define greet_all(scores: table):
+define greet_all(scores: table of number):
     loop name, points in scores:
         print_line("{name}: {points}")
 ```
@@ -59,16 +59,31 @@ Egna typer, allt gemener:
 ```python
 type player: name: text, hp: number     # produkt
 type tile: empty, wall, loot            # val
+type command: add(text, number), quit   # val som bär värden
+type button: label: text, press: function(number) -> text   # en funktion som fält
 ```
+
+- `player{..p, hp: 60}` är en ny `player` med alla fält ur `p` utom de som skrivs ut.
+- En variant byggs som `command.add("x", 2)`, eller `add("x", 2)`, och läses i `choose`:
+  `add(name, n) then ...`. Ett bart namn betyder din egen variant före en funktion med samma
+  namn. I en orb gäller orbens egna namn: den ser aldrig programmets varianter.
+- `function(number) -> text` är typen för en funktion som tar ett tal och svarar med text.
+  Skriv alltid ut vad den svarar.
 
 Generiskt med `given`, krav med `requires`. En capability är bara en record av funktioner:
 
 ```python
-type order given item: less: (item, item) -> truth
+type order: less: function
 define largest given item requires order (items: list of item) -> item:
+    less = order.less
+    edit best = items[0]
+    loop x in items:
+        if less(best, x):
+            best = x
+    best
 ```
 
-Anropet skickar recorden som named argument: `largest(xs, order: number_order)`.
+Anropet skickar recorden som named argument: `largest(xs, order: order{less: (a, b): a < b})`.
 Dictionary-passing syns i koden, ingen dold resolution.
 
 ## En stavning per sak
@@ -121,6 +136,8 @@ Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x
   Samma två former över en `table`.
 - `0 to n` till och med, `0 until n` fram till.
 - `collect` samlar ur en loop, `where` filtrerar.
+- `loop parallel i in 0 until n:` kör varven på egna trådar. Varje varv skriver bara sin
+  egen plats: `out[i] = ...`.
 - `choose x:` med `pattern then body`-armar.
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
 
@@ -132,8 +149,22 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 ## Kontrakt, effekter, determinism
 
 - `require` / `ensure` - för- och eftervillkor.
-- `defer expr` - kör vid utträde (LIFO).
-- `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer.
+- `defer expr` - kör vid utträde (LIFO). Namnen betyder det de betyder där `defer` står;
+  värdet läses när uttrycket körs.
+- `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer:
+
+```python
+effect log:
+    msg: (line: text) -> text           # vad man kan be om
+
+handle log.msg(line: text) -> text:     # vem som svarar
+    print_line(line)
+    resume("ok")                        # tillbaka till den som bad
+
+define work() -> text:
+    perform log.msg("starting")         # "ok"
+```
+
 - Uppgifter: `spawn` / `await` / `yield_now` / `run_all`. En timer är en uppgift:
   `every(200, tick)`, `after(1000, f)`. Ingen update-loop matar dem.
 - `deterministic` - ren och reproducerbar, bit-exakt: fixed-point för bråktal.
@@ -145,6 +176,8 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 - Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
+- `round` går till närmaste heltal, och en halva bort från noll: `round(2.5)` är 3,
+  `round(-2.5)` är -3.
 - Konvertering. **Ett `as` byter TYP, en funktion väljer REPRESENTATION:**
   `x as text`, `"7" as number`, `x as u8`. `to_whole(x)` / `to_real(x)` när du måste
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn
@@ -188,8 +221,8 @@ Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
 astra gick från 26 rader till 1, folio från 6 till 2, orions egna orbar och verktyg
 från 70 till 1 - `use net` i `setup_stub`, för `local_port` finns i mer än en orb.
 
-En toppnivå-binding ÄR en konstant. `define main():` är startpunkten - ingen returtyp,
-fel går via `result`/effekter, inte exit-koder.
+En toppnivå-binding ÄR en konstant. `define main():` är startpunkten. Fel går via
+`result`/effekter. Svarar `main` med ett tal, `define main() -> number:`, är det exit-koden.
 
 ---
 
