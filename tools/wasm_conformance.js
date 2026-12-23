@@ -102,6 +102,13 @@ async function clash() {
   if (fs.existsSync(path.join(TMP, 'clash.wasm'))) throw new Error('a public `memory` was let through');
 }
 
+// The compiler alone writes LLVM text: a .wasm it named would be no such thing.
+async function alone() {
+  const source = path.join(TMP, 'clash.or'), wasm = path.join(TMP, 'alone.wasm');
+  const said = await run(path.join(ROOT, 'dist/orion.exe'), [source, wasm, path.join(ROOT, 'orbs')], 60000);
+  if (fs.existsSync(wasm) || !said.err || !said.log.includes('orbit web')) throw new Error('`orion prog.or prog.wasm` does not point to `orbit web`');
+}
+
 (async () => {
   const wrong = [], refused = [], right = [];
   const settle = async (f) => {
@@ -125,6 +132,7 @@ async function clash() {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
+    await alone().catch((e) => wrong.push(`orion alone  ${e.message}`));
   }
   console.log(`wasm conformance: ${files.length} test(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
   wrong.sort().forEach((x) => console.log(`  ${x}`));
