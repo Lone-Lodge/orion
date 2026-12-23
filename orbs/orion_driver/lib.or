@@ -52,37 +52,11 @@ define drv_use_name(line: text) -> text:
 
 # All `use` names in a source, by walking its lines.
 define drv_uses_of(src: text) -> [text]:
-    bs = bytes_of(src)
-    n = length(bs)
     edit names = []
-    edit line_start = 0
-    edit i = 0
-    loop:
-        if i > n:
-            break
-        at_end = i is n
-        edit is_nl = false
-        if not at_end:
-            is_nl = bs[i] is 10
-        if at_end or is_nl:
-            # A `use` / `public use` line begins with `u` (117) or `p` (112) at
-            # column 0 - that is exactly what drv_use_name requires. Peek that
-            # one byte straight out of `bs` and only materialise a Text (a slice
-            # + a to_text, and a third byte list inside drv_use_name) for the
-            # rare lines that could name an orb. Before this, EVERY line of the
-            # entry allocated three times just to be told it wasn't a `use`,
-            # which exhausted the heap on a multi-megabyte source and crashed
-            # the compiler before it printed a single diagnostic.
-            first = if line_start < i then bs[line_start] else -1
-            if first is 117 or first is 112:
-                line = text_of(bytes_part(bs, line_start, i))
-                name = drv_use_name(line)
-                if name is not "":
-                    names = append(names, name)
-            line_start = i + 1
-        if at_end:
-            break
-        i = i + 1
+    loop line in drv_lines_from(src, "up"):
+        name = drv_use_name(line)
+        if name is not "":
+            names = append(names, name)
     names
 
 # True when the entry file IS the orb named. Pulling an orb in on top of
@@ -130,11 +104,9 @@ define drv_resolve_path(name: text, roots: [text]) -> text:
     path
 
 define drv_count_lines(s: text) -> number:
-    b = bytes_of(s)
-    n = length(b)
     edit count = 0
-    loop i in 0 until n:
-        if b[i] is 10:
+    loop i in 0 until bytes_count(s):
+        if byte_at(s, i) is 10:
             count = count + 1
     count
 
@@ -376,27 +348,31 @@ define drv_index_root(root: text, listing: text):
 # Record every `public define NAME` in one orb. A second orb claiming a name
 # marks it "?" - ambiguous, and the caller must say which.
 define drv_index_orb(root: text, orb: text):
-    src = file_read("{root}{orb}/lib.or")
-    if src is "":
-        return
-    b = bytes_of(src)
-    n = length(b)
+    loop line in drv_lines_from(file_read("{root}{orb}/lib.or"), "p"):
+        drv_note_export(line, orb)
+
+# The lines of `src` whose first byte is one of `heads`. The source is read
+# where it lies: as a list of bytes it takes eight times the room.
+define drv_lines_from(src: text, heads: text) -> [text]:
+    edit out = part([""], 0, 0)
+    n = bytes_count(src)
     edit start = 0
-    edit i = 0
-    loop:
-        if i > n:
-            break
-        at_end = i is n
-        is_nl = if at_end then false else b[i] is 10
-        if at_end or is_nl:
-            # Only a line starting with `p` can be `public define`.
-            first = if start < i then b[start] else 0 - 1
-            if first is 112:
-                drv_note_export(text_of(bytes_part(b, start, i)), orb)
+    edit wanted = false
+    loop i in 0 until n + 1:
+        b = if i < n then byte_at(src, i) else 10
+        if i is start:
+            wanted = false
+            loop h in 0 until bytes_count(heads):
+                if byte_at(heads, h) is b:
+                    wanted = true
+        if b is 10:
+            if wanted:
+                edit line = part([0], 0, 0)
+                loop at in start until i:
+                    line = append(line, byte_at(src, at))
+                out = append(out, text_of(line))
             start = i + 1
-        if at_end:
-            break
-        i = i + 1
+    out
 
 # `expby:<name>` holds every orb that exports it, space-joined. The LIST and
 # not a yes/no, because the one job left for `use` is answering WHICH - and an
@@ -491,30 +467,15 @@ define drv_public_name(line: text) -> text:
 # own bundle pulled in a pile of orbs for mentioning `split`, `trim` and
 # `ok` - names it defines itself - and its emit phase took twice as long.
 define drv_note_defines(src: text, owner: text):
-    b = bytes_of(src)
-    n = length(b)
-    edit start = 0
-    edit i = 0
-    loop:
-        if i > n:
-            break
-        at_end = i is n
-        is_nl = if at_end then false else b[i] is 10
-        if at_end or is_nl:
-            first = if start < i then b[start] else 0 - 1
-            # `define f(` at column 0, or `public define f(`. Also `type T:`
-            # and `public type T:` - a program that declares its own `Point`
-            # must not have one fetched for it, and types are auto-imported
-            # now too. Without it a test that wrote `type Point:` pulled in
-            # `ori_geometry` for the word.
-            if first is 100 or first is 112 or first is 116:
-                nm = drv_declared_name(text_of(bytes_part(b, start, i)))
-                if nm is not "":
-                    slot_set("drvdef:{slot_get_number(\"drv:cnum\")}:{owner}:{nm}", 1)
-            start = i + 1
-        if at_end:
-            break
-        i = i + 1
+    # `define f(` at column 0, or `public define f(`. Also `type T:`
+    # and `public type T:` - a program that declares its own `Point`
+    # must not have one fetched for it, and types are auto-imported
+    # now too. Without it a test that wrote `type Point:` pulled in
+    # `ori_geometry` for the word.
+    loop line in drv_lines_from(src, "dpt"):
+        nm = drv_declared_name(line)
+        if nm is not "":
+            slot_set("drvdef:{slot_get_number(\"drv:cnum\")}:{owner}:{nm}", 1)
 
 # `define foo(` / `public define foo(` -> "foo"; anything else -> "".
 define drv_declared_name(line: text) -> text:
@@ -749,7 +710,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
         first_line = line_at + 1
         line_at = line_at + drv_count_lines(src) + 2
         orb_count = orb_count + 1
-        orb_bytes = orb_bytes + length(bytes_of(src))
+        orb_bytes = orb_bytes + bytes_count(src)
         # Stamp each chunk with its origin. The program is ONE concatenated
         # text by the time the lexer sees it, so without this marker every
         # function in the build looks like it came from the same place - which
