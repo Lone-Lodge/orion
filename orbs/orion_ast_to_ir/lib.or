@@ -301,6 +301,16 @@ define int_to_text_helper(value: number) -> text:
                 n = n // 10
         if value < 0 then "-{chars}" else chars
 
+# An enum without payloads is its tag number in the machine, but not the same
+# type as a number or as another enum: `enum:Color`.
+define is_enum_type(t: text) -> truth:
+    bs = bytes_of(t)
+    length(bs) > 5 and bs[0] is 101 and bs[1] is 110 and bs[2] is 117 and bs[3] is 109 and bs[4] is 58
+
+# The name a `struct:` or `enum:` type was declared with.
+define declared_name(t: text) -> text:
+    if is_enum_type(t) then text_of(bytes_part(bytes_of(t), 5, length(bytes_of(t)))) else strip_struct_prefix(t)
+
 define parse_data_spec(spec: text) -> [text]:
     bs = bytes_of(spec)
     total = length(bs)
@@ -1804,6 +1814,12 @@ define variant_enum_of(scope: Scope, callee: text) -> text:
         return own
     variant_enum_where(scope, callee, true)
 
+# Which enum an arm's variant belongs to: the one being matched, when its type
+# says, since two enums may share a variant name.
+define arm_enum_of(scope: Scope, scrut_type: text, variant: text) -> text:
+    matched = declared_name(scrut_type)
+    if scope_lookup_enum_variant(scope, matched, variant) >= 0 then matched else variant_enum_of(scope, variant)
+
 # `Option` and `Result` are declared in `orbs/core`, which every program gets
 # without asking. That makes their four variant names - `Some`, `None`, `Ok`,
 # `Err` - present in a namespace bare variants share globally, and a program
@@ -3091,7 +3107,7 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
 define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, enc: text, inner_id: number, inner_type: text, next_lbl: text, cont_lbl: text) -> ConvResult:
     edit current_fn = fn_value
     edit current_scope = scope
-    inner_enum = strip_struct_prefix(inner_type)
+    inner_enum = declared_name(inner_type)
     sub_variant = nested_binding_variant(enc)
     sub_names = nested_binding_names(enc)
     v_idx = scope_lookup_enum_variant(scope, inner_enum, sub_variant)
@@ -3161,7 +3177,7 @@ define otir_subs_cover(scope: Scope, en: text, variant: text, subs_seen: text) -
     payloads = split_csv(scope_lookup_variant_payloads(scope, en, variant))
     edit covers = false
     if length(payloads) is 1:
-        inner_enum = strip_struct_prefix(payloads[0])
+        inner_enum = declared_name(payloads[0])
         inner_csv = enum_variant_csv(scope, inner_enum)
         inner_names = split_csv(inner_csv)
         if length(inner_names) > 0:
@@ -3232,6 +3248,12 @@ define refuse_unknown_variants(scope: Scope, arms: [table], scrutinee: text, nod
                 owner = if of_enum is "" then "nothing here" else "`{of_enum}`"
                 compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {owner} has no variant `{pattern}`; write `_` for everything else")
 
+define is_plain_enum(decl: table) -> truth:
+    loop v in get_list(decl, "variants"):
+        if length(get_list(v, "payload")) > 0:
+            return false
+    true
+
 define scope_has_enum(scope: Scope, name: text) -> truth:
     text_list_has(scope.en_names, name)
 
@@ -3295,7 +3317,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # can type its payload binds like Phase 2b does.
             edit fa_enum = ""
             if first_pk is "ident" and first_pat is not "_":
-                fa_enum = variant_enum_of(scope, first_pat)
+                fa_enum = arm_enum_of(scope, scrut_type, first_pat)
             # A tuple pattern binds fields 0..n from the scrutinee's tuple spec.
             # Typing them from the spec (not an i64 dummy) is what lets a body
             # like `(n, s) -> n + length(s)` probe at all: with the dummy, `length(s)`
@@ -3348,7 +3370,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit has_wildcard = false
     edit matched_count = 0
     edit matched_enum = ""
-    refuse_unknown_variants(scope, arms, strip_struct_prefix(scrut_type), node)
+    refuse_unknown_variants(scope, arms, declared_name(scrut_type), node)
     loop chk_idx in 0 until n_arms:
         chk_arm = arms[chk_idx]
         chk_pk = get(chk_arm, "pat_kind")
@@ -3359,7 +3381,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if chk_pk is "ident" and chk_pv is not "_" and not chk_guarded:
             # Exhaustiveness counts the arms of ONE enum, so it has to agree
             # with the enum the arm actually lowers against.
-            chk_enum = variant_enum_of(scope, chk_pv)
+            chk_enum = arm_enum_of(scope, scrut_type, chk_pv)
             chk_is_variant = chk_enum is not ""
             if chk_is_variant:
                 matched_count = matched_count + 1
@@ -3424,7 +3446,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # spoken form; that one names the core type even where a variant
             # of yours answers to the declared name too.
             arm_is_core = has(arm, "core_variant")
-            variant_enum = if arm_is_core then variant_enum_where(scope, pat_value, true) else variant_enum_of(scope, pat_value)
+            variant_enum = if arm_is_core then variant_enum_where(scope, pat_value, true) else arm_enum_of(scope, scrut_type, pat_value)
             if variant_enum is not "":
                 variant_idx = scope_lookup_enum_variant(scope, variant_enum, pat_value)
         is_variant = variant_idx >= 0
@@ -3749,7 +3771,7 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             else:
                 # Plain enumeration (all zero-payload): the variant IS its
                 # integer tag, usable in arithmetic (`Color.Red + Color.Blue`).
-                pr = ir_fn_push(fn_value, ir_iconst(var_idx))
+                pr = ir_fn_push(fn_value, ir_iconst_typed(var_idx, "enum:" + obj_name))
                 enum_result = ConvResult{function: pr.function, scope: scope, id: pr.id}
     edit result = enum_result
     if not handled_enum:
@@ -4323,7 +4345,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # runtime representations: a struct here, an int there. Emit the tag.
             ec_plain = not enum_has_payloads(scope, enum_name)
             if ec_plain:
-                pr_tag = ir_fn_push(fn_value, ir_iconst(variant_idx))
+                pr_tag = ir_fn_push(fn_value, ir_iconst_typed(variant_idx, "enum:" + enum_name))
                 result = ConvResult{function: pr_tag.function, scope: scope, id: pr_tag.id}
             if not ec_plain:
                 # Positional payload slots: arg i → field p{i}. Unused slots
@@ -4645,7 +4667,7 @@ define tv_subst(src: text, gens: [text], binds: [text]) -> text:
 # as an i64 and travels like one, and every place that asks this question means
 # "a scalar I can widen, demote or branch on", never "the integer type".
 define is_whole_ir(t: text) -> truth:
-    t is "i64" or t is "truth" or is_sized_int_name(t)
+    t is "i64" or t is "truth" or is_sized_int_name(t) or is_enum_type(t)
 
 # A function's machine type. Reals travel in other registers than words do, so
 # a function taking or answering one says where: `fn:rw.r` takes a real and a
@@ -4780,6 +4802,8 @@ define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: tr
 define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
     if (want is "i64" and not want_sure) or (got is "i64" and not got_sure):
         return false
+    if is_enum_type(want) and is_enum_type(got):
+        return want is not got
     want_kind = type_kind(want)
     got_kind = type_kind(got)
     if want_kind is "" or got_kind is "":
@@ -4806,9 +4830,6 @@ define type_kind(t: text) -> text:
         return "number"
     if is_map_type(t) and t is not "map" and t is not "dyn":
         return "table"
-    # An enum without payloads is its tag number.
-    if slot_int_or_zero("otir:tags:" + t) is 1:
-        return "number"
     if t is "fn" or t is "ptr" or is_signed_fn(t):
         return "function"
     concrete_ptr_kind(t)
@@ -4948,6 +4969,8 @@ define friendly_type(t: text) -> text:
         "number"
     else if t is "f64":
         "number"
+    else if is_enum_type(t):
+        declared_name(t)
     else if is_signed_fn(t):
         friendly_fn_type(t)
     else if t is "fn" or t is "ptr":
@@ -5022,6 +5045,8 @@ define ast_type_to_ir(type_node: table) -> text:
             return tv_nc
         if slot_has(otir_k1("tyalias", name)):
             return slot_get(otir_k1("tyalias", name))
+        if slot_has(otir_k1("plain", name)):
+            return "enum:" + name
         if name is "Text":
             compile_error("orion: ERROR - the type is written `text` now (`Text` was retired)")
         if name is "bool" or name is "Bool":
@@ -5143,6 +5168,8 @@ define ast_type_to_ir_with_scope(type_node: table, scope: Scope) -> text:
         alias_key = otir_k1("tyalias", name)
         if slot_has(alias_key):
             return slot_get(alias_key)
+        if slot_has(otir_k1("plain", name)):
+            return "enum:" + name
         if name is "Text":
             compile_error("orion: ERROR - the type is written `text` now (`Text` was retired)")
         if name is "bool" or name is "Bool":
@@ -9150,6 +9177,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
         pk = get(pd, "kind")
         if pk is "TypeAlias" or pk is "Data" or pk is "Enum" or pk is "ExternFn":
             slot_set(otir_k1(if pk is "ExternFn" then "extname" else "typename", get(pd, "name")), 1)
+        if pk is "Enum" and is_plain_enum(pd):
+            slot_set(otir_k1("plain", get(pd, "name")), 1)
         if pk is "OrbMark":
             slot_set(otir_k1("orbhere", get(pd, "name")), 1)
             slot_set(otir_k1("orbs", ""), 1)
@@ -9546,7 +9575,6 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # p0..pN (ptr payloads live in i64 slots via ptrtoint; match
             # bindings retype per the variant's payload spec). Minimum 2
             # slots so the `?`-operator's index-1 access always exists.
-            slot_set("otir:tags:struct:" + enum_name, if max_payloads is 0 then 1 else 0)
             if max_payloads < 2:
                 max_payloads = 2
             edit union_spec = "tag:number"
