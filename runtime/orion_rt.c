@@ -131,6 +131,9 @@ typedef pthread_mutex_t thread_lock;
 static void lock_take(thread_lock *lock) { pthread_mutex_lock(lock); }
 static void lock_give(thread_lock *lock) { pthread_mutex_unlock(lock); }
 #endif
+/* For whoever takes a free place among the open files or child processes. */
+static thread_lock handle_lock = THREAD_LOCK_NEW;
+
 #include "orion_heap.c"
 
 typedef struct { long long h; long long l; char z[1]; } OrionEmptyText;
@@ -225,6 +228,7 @@ const char *orion_text_from_c(const char *s) {
 /* Only makes a new text when the string changes (minute / day). */
 static const char *box_stable(const char *now, char *last, size_t cap,
                               const char **cached) {
+    if (THREADS_LIVE) return orion_text_from_c(now); /* another may let go of the shared one */
     if (!*cached || strncmp(now, last, cap) != 0) {
         size_t i = 0;
         for (; now[i] && i + 1 < cap; i++) last[i] = now[i];
@@ -2624,7 +2628,7 @@ static void orion_ignore_sigpipe(void) { signal(SIGPIPE, SIG_IGN); }
  * stays in the slot (proc_write feeds it, proc_stdin_close sends EOF) - the
  * seam interactive terminals and language servers stand on.
  * Returns a job id, or -1 (table full / spawn failed). */
-static long long orion_proc_spawn(const char *cmd, const char *outfile, int want_stdin) {
+static long long proc_spawn_held(const char *cmd, const char *outfile, int want_stdin) {
     int id = -1;
     for (int i = 0; i < ORION_MAX_PROCS; i++)
         if (orion_procs[i].state == 0) { id = i; break; }
@@ -2703,6 +2707,13 @@ static long long orion_proc_spawn(const char *cmd, const char *outfile, int want
 #endif
     orion_procs[id].exit_code = -1;
     orion_procs[id].state = 1;
+    return id;
+}
+
+static long long orion_proc_spawn(const char *cmd, const char *outfile, int want_stdin) {
+    lock_take(&handle_lock);
+    long long id = proc_spawn_held(cmd, outfile, want_stdin);
+    lock_give(&handle_lock);
     return id;
 }
 
@@ -3771,7 +3782,7 @@ long long udp_send_to(long long sock, const char *host, long long port, const ch
 
 /* One datagram as text ("" when nothing there). The sender's "ip:port" is
  * readable right after via udp_last_sender - what a server keys clients by. */
-static char orion_udp_sender[64];
+static ORION_TLS char orion_udp_sender[64];
 const char *udp_recv_from(long long sock, long long maxlen) {
     if (maxlen <= 0) maxlen = 4096;
     if (maxlen > 1 << 16) maxlen = 1 << 16;
@@ -3823,9 +3834,12 @@ long long file_open(const char *path, long long mode) {
     const char *m = (mode == 1) ? "wb" : (mode == 2) ? "ab" : "rb";
     FILE *f = fopen(path, m);
     if (!f) return -1;
-    for (int i = 0; i < ORION_MAX_FILES; i++) {
-        if (!orion_files[i]) { orion_files[i] = f; return (long long)i; }
-    }
+    int at = 0;
+    lock_take(&handle_lock);
+    while (at < ORION_MAX_FILES && orion_files[at]) at++;
+    if (at < ORION_MAX_FILES) orion_files[at] = f;
+    lock_give(&handle_lock);
+    if (at < ORION_MAX_FILES) return at;
     fclose(f);
     return -1;
 }
