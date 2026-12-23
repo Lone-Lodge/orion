@@ -66,4 +66,11 @@ stops '4611686018427387904 * (n + 2)' 'does not fit'
 stops '1 << (n + 64)' 'cannot shift by 64'
 stops 'to_whole(1000000000000000000000000000000.0 + n)' 'whole'
 
+# Too deep recursion names the function and where it stands.
+printf 'define helper(n: number) -> number:\n    n + 1\n\ndefine down(n: number, step: number) -> number:\n    if n is 0 then 0 else helper(down(n - step, step)) %% 7\n\ndefine main() -> number:\n    down(1000000000, 1)\n' > deep.or
+"$ORBIT" run deep.or < /dev/null > deep.txt 2>&1
+code=$?
+[ "$code" = "70" ] || fail "too deep recursion should stop with 70, got $code"
+grep -q 'too deep recursion in `down` at .*deep\.or:4:' deep.txt || fail "too deep recursion does not say where: $(tail -1 deep.txt)"
+
 echo "  debugger: trail on trap + breakpoint + opt-in instrumentation all hold"

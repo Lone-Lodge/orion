@@ -13,6 +13,8 @@
 #if defined(__APPLE__)
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1   /* the registers of a fault, by name */
 #endif
 
 #include <stdarg.h>
@@ -1153,6 +1155,10 @@ long long orion_trail_note_trap(void) {
     return n;
 }
 
+#if !defined(__wasm__)
+#include "orion_stack.c"
+#endif
+
 /* What stops a program that asks for what cannot be had. `where` is the place
  * in the source, or NULL where the runtime itself asked. */
 static void orion_stop_at(const char *where) {
@@ -2173,6 +2179,7 @@ static orion_sys_task orion_sys_tasks[ORION_POOL_MAX];
 static long long orion_sys_n = 0;
 static DWORD WINAPI orion_sys_worker(LPVOID arg) {
     long long idx = (long long)arg;
+    orion_stack_guard();
     par_inside = 1;
     for (;;) {
         WaitForSingleObject(orion_sys_go[idx], INFINITE);
@@ -2254,6 +2261,7 @@ static orion_run_task orion_run_tasks[ORION_POOL_MAX];
 static long long orion_run_n = 0;
 static DWORD WINAPI orion_run_worker(LPVOID a) {
     long long idx = (long long)a;
+    orion_stack_guard();
     par_inside = 1;
     for (;;) {
         WaitForSingleObject(orion_run_go[idx], INFINITE);
@@ -2407,7 +2415,11 @@ long long orion_stderr_line(const char *s) {
  * task per connection, plus one per client in a self-driving test) - it ran
  * out at 130 connections and spawn started returning -1. */
 #define ORION_MAX_TASKS 1024
-#define ORION_TASK_STACK (256 * 1024)
+#if defined(_WIN32)
+#define ORION_TASK_STACK (256 * 1024)         /* at first; it may grow like main's */
+#else
+#define ORION_TASK_STACK (64 * 1024 * 1024)   /* room to grow into, not memory taken */
+#endif
 
 /* 0 = free, 1 = ready, 2 = running, 3 = done, 4 = sleeping until `wake_ms`,
  * 5 = parked until `wait_fd` is readable or `wake_ms` passes,
@@ -2973,6 +2985,7 @@ static void __stdcall orion_task_entry(void *param) {
     /* The high end of this task's live stack, remembered for the multi-shot
      * snapshot: everything the task pushes lives below it. */
     orion_ms_set_base(idx, (char *)&idx);
+    orion_stack_guard();
     orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
     orion_tasks[idx].state = 3;
@@ -3143,7 +3156,7 @@ static void orion_task_entry(int idx) {
 long long orion_task_spawn(void *clos, long long arg) {
     int idx = orion_task_alloc(clos, arg);
     if (idx < 0) return -1;
-    orion_task_stack[idx] = (char *)malloc(ORION_TASK_STACK);
+    orion_task_stack[idx] = task_stack_new(ORION_TASK_STACK);
     if (!orion_task_stack[idx]) {
         orion_task_clear(idx);
         return -1;
@@ -3263,7 +3276,7 @@ long long proc_wait_ready(long long id, long long ms) {
 }
 
 static void orion_task_release(int idx) {
-    free(orion_task_stack[idx]);
+    munmap(orion_task_stack[idx], ORION_TASK_STACK);
     orion_task_stack[idx] = NULL;
     orion_task_clear(idx);
 }

@@ -16,6 +16,7 @@ fs.mkdirSync(TMP, { recursive: true });
 
 const NATIVE_ONLY = [
   'test_35_tasks_leave_nothing.or',
+  'test_5_deep_recursion_in_a_task.or',
   'test_42_async_interleave.or',
   'test_42_async_native.or',
   'test_42_delimited_resume.or',
@@ -34,6 +35,7 @@ const NATIVE_ONLY = [
   'test_44_async_sleep.or',
   'test_49_timers_are_tasks.or',
   'test_70_tasks_wait_in_a_ring.or',
+  'test_70_too_deep_in_a_task.or',
 ];
 
 const filter = process.argv[3] ? process.argv[3].split(',') : null;
@@ -94,6 +96,23 @@ async function answers() {
   if (memory.buffer.byteLength > before + 1000000) throw new Error('kept every answer');
 }
 
+// The browser's own stack ends too deep recursion. The page is told in Orion's
+// words, and can go on calling the same program.
+async function deep() {
+  const source = path.join(TMP, 'deep.or');
+  fs.writeFileSync(source, 'public define down(n: number, step: number) -> number:\n    if n is 0 then 0 else 1 + down(n - step, step) % 7\n\ndefine main() -> number:\n    0\n');
+  await run(ORBIT, ['web', source], 60000);
+  const { orionHost, OrionExit } = require('../runtime/orion_host.js');
+  let said = '';
+  const host = orionHost((text) => { said += text; });
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'deep.wasm')), { env: host.env });
+  const program = host.start(instance);
+  let code;
+  try { program.down(1000000000n, 1n); } catch (e) { code = e instanceof OrionExit ? e.code : e.message; }
+  if (code !== 70 || !/too deep recursion in `down` at .*deep\.or:1:/.test(said)) throw new Error(`${code} ${said}`);
+  if (Number(program.down(5n, 1n)) !== 5) throw new Error('cannot be called again');
+}
+
 // Two exports of one name make a file no browser opens.
 async function clash() {
   const source = path.join(TMP, 'clash.or');
@@ -124,6 +143,7 @@ async function clash() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
+    await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
   }
   console.log(`wasm conformance: ${files.length} test(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
