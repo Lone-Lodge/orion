@@ -226,11 +226,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     op = inst.op
     is_icmp = op is "icmp_eq" or op is "icmp_ne" or op is "icmp_lt" or op is "icmp_le" or op is "icmp_gt" or op is "icmp_ge"
     is_logical = op is "iand" or op is "ior"
-    # Default for unknown ops: emit a defined SSA slot (= 0) plus a
-    # marker comment. Without the slot, downstream phi nodes or
-    # consumers would reference undefined `%vN` and clang would reject
-    # the whole module with a confusing error.
-    edit result = "    {value_ref(my_id)} = add i64 0, 0    ; UNSUPPORTED op={op}"
+    edit result = ""
 
     if op is "iconst":
         result = "    {value_ref(my_id)} = add i64 0, {inst.value}"
@@ -1038,11 +1034,9 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     if op is "return" and slot_get_number("drv:trace") is 1:
         result = "    call i64 @orion_trace_exit()\n{result}"
 
-    # An op no branch above handled would silently emit a placeholder
-    # `add i64 0, 0` - valid LLVM, wrong program. If `result` still
-    # equals the default sentinel, no branch matched: count it as a
-    # compile error so drivers refuse to ship the module.
-    if result is "    {value_ref(my_id)} = add i64 0, 0    ; UNSUPPORTED op={op}":
+    # An op no branch above handled must not become a wrong program: count it as
+    # a compile error so drivers refuse to ship the module.
+    if result is "":
         compile_error("orion: ERROR - IR op `{op}` has no LLVM lowering (fn `{fn_value.name}`)")
 
     result
@@ -1337,26 +1331,22 @@ define emit_string_global(text_value: text, idx: number) -> text:
     "@.str_{idx} = private unnamed_addr constant [{n} x i8] c\"{header}{escaped}\\00\", align 8"
 
 define i64_le_escapes(v: number) -> text:
-    edit out = ""
+    edit out = part([0], 0, 0)
     edit x = v
     loop i in 0 until 8:
-        b = x - (x // 256) * 256
-        out = out + "\\" + hex2(b)
+        b = x % 256
+        out = append(out, 92)
+        out = append(out, hex_code(b // 16))
+        out = append(out, hex_code(b % 16))
         x = x // 256
-    out
-
-define hex2(b: number) -> text:
-    hi = b // 16
-    lo = b - hi * 16
-    hex1(hi) + hex1(lo)
-
-define hex1(d: number) -> text:
-    if d is 0 then "0" else if d is 1 then "1" else if d is 2 then "2" else if d is 3 then "3" else if d is 4 then "4" else if d is 5 then "5" else if d is 6 then "6" else if d is 7 then "7" else if d is 8 then "8" else if d is 9 then "9" else if d is 10 then "A" else if d is 11 then "B" else if d is 12 then "C" else if d is 13 then "D" else if d is 14 then "E" else "F"
+    text_of(out)
 
 
 # Runtime helpers in LLVM IR. Defined alongside user code so we can
 # stay clang-only without a separate runtime .c file.
 define emit_runtime() -> text:
+    # Joined from pieces: every line below copies the piece it is added to.
+    edit parts = part([""], 0, 0)
     edit text = ""
     if slot_has("drv:web"):
         text = "target triple = \"wasm32-unknown-unknown\"\ndeclare void @orion_page_answer(i64)\n"
@@ -1403,6 +1393,8 @@ define emit_runtime() -> text:
     text = "{text}declare void @orion_drop_last(ptr)\n"
     text = "{text}declare void @orion_drop_shared(ptr)\n"
     text = "{text}@orion_par_live = external global i32\n"
+    parts = append(parts, text)
+    text = ""
     # Drop a value known to be ours by its head. The last holder may read the
     # count as it is; others may be counting too while threads run.
     text = "{text}define void @orion_drop_fresh(ptr %head) \{\n"
@@ -1569,6 +1561,8 @@ define emit_runtime() -> text:
     # Compile-error counter - compiler diagnostics bump this; drivers
     # read it and refuse to write output / exit non-zero when > 0.
     text = "{text}@orion_err_count = global i64 0\n"
+    parts = append(parts, text)
+    text = ""
     # Returns i64 (not void) - Orion externs without `->` type as i64
     # at call sites, and the define must match the call's type.
     text = "{text}define i64 @orion_err_bump() \{\n"
@@ -1632,6 +1626,8 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_text_hash(ptr)\n"
     text = "{text}declare ptr @orion_bytes_piece(ptr, i64, i64)\n"
     text = "{text}declare ptr @orion_byte_text(i64)\n"
+    parts = append(parts, text)
+    text = ""
     # How many CHARACTERS. A byte that is not a UTF-8 continuation
     # (10xxxxxx, mask 0xC0 value 0x80) starts one, so counting them
     # counts characters. `bytes_count` still answers the other question.
@@ -1689,6 +1685,8 @@ define emit_runtime() -> text:
     text = "{text}  ret i64 %cc\n"
     text = "{text}\}\n"
     text = "{text}\n"
+    parts = append(parts, text)
+    text = ""
     text = "{text}define i64 @orion_tlen(ptr %p) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %hp = getelementptr i8, ptr %p, i64 -8\n"
@@ -1764,6 +1762,8 @@ define emit_runtime() -> text:
     text = "{text}@.msg_ensure = private unnamed_addr constant [29 x i8] c\"orion: postcondition failed\\0A\\00\"\n"
     text = "{text}declare void @exit(i32)\n"
     text = "{text}\n"
+    parts = append(parts, text)
+    text = ""
     # Both lengths are O(1) header reads, so the copy is two memcpys.
     # strcpy+strcat re-scanned for the terminator twice (once to find a's
     # end, once more inside strcat) - work we already knew the answer to,
@@ -1826,6 +1826,8 @@ define emit_runtime() -> text:
     # part(text, lo, hi): copy bytes [lo, hi) into a new null-terminated buffer.
     # Clamps lo/hi to [0, strlen] for safety.
     text = "{text}declare ptr @memcpy(ptr, ptr, i64)\n\n"
+    parts = append(parts, text)
+    text = ""
     text = "{text}define ptr @orion_text_slice(ptr %src, i64 %lo, i64 %hi) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %src_len = call i64 @orion_tlen(ptr %src)\n"
@@ -1872,6 +1874,8 @@ define emit_runtime() -> text:
     text = "{text}after:\n"
     text = "{text}  ret ptr %list\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # bytes_to_text: [int] of bytes → Text (null-terminated).
     text = "{text}define ptr @orion_bytes_to_text(ptr %list) \{\n"
     text = "{text}entry:\n"
@@ -1937,6 +1941,8 @@ define emit_runtime() -> text:
     text = "{text}  call void @orion_keep_items(ptr %dst, ptr %src)\n"
     text = "{text}  ret ptr %dst\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # bytes_concat(a, b) → new list with a's items followed by b's.
     # Single-loop over total: branch on i < a_len to pick source.
     text = "{text}define ptr @orion_bytes_concat(ptr %a, ptr %b) \{\n"
@@ -1989,6 +1995,8 @@ define emit_runtime() -> text:
     # (`@.str_empty_h` above carries 5381 for exactly this reason.)
     text = "{text}@.str_true_h = constant \{ i64, i64, [5 x i8] \} \{ i64 966814151, i64 4, [5 x i8] c\"true\\00\" \}\n"
     text = "{text}@.str_false_h = constant \{ i64, i64, [6 x i8] \} \{ i64 491283972, i64 5, [6 x i8] c\"false\\00\" \}\n\n"
+    parts = append(parts, text)
+    text = ""
     # ---- Hash index over the packed [key,val] entries (O(1) text lookup) ----
     # The map handle is [entries, cap, len, index, imask]. `index` (0 = none) is
     # a malloc'd i64[imask+1] storing (entry_position + 1); 0 = empty slot. It is
@@ -2083,6 +2091,8 @@ define emit_runtime() -> text:
     # fanga dem. Beteendet ar identiskt: "" vid oppningsfel, 1/0 write.
     text = "{text}declare ptr @orion_file_read(ptr)\n"
     text = "{text}declare i64 @orion_file_write(ptr, ptr)\n\n"
+    parts = append(parts, text)
+    text = ""
     # Struct field by declaration index - structs are raw i64 slots in
     # decl order. The text variant re-attaches the pointer type.
     text = "{text}define i64 @orion_struct_field_int(ptr %s, i64 %i) \{\n"
@@ -2124,6 +2134,8 @@ define emit_runtime() -> text:
     text = "{text}  %val = load i64, ptr %slot\n"
     text = "{text}  ret i64 %val\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # Checked integer division / modulo. Raw sdiv/srem by zero raises SIGFPE
     # (an ugly crash with no message); route through these so a runtime `x / 0`
     # prints a clear line and exits. The literal `/ 0` is still caught earlier
@@ -2176,6 +2188,8 @@ define emit_runtime() -> text:
     text = "{text}  %mfl = add i64 %mr, %mplus\n"
     text = "{text}  ret i64 %mfl\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     text = "{text}define double @orion_fmod(double %a, double %b) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %r = frem double %a, %b\n"
@@ -2224,6 +2238,8 @@ define emit_runtime() -> text:
     text = "{text}  call void @orion_keep_items(ptr %out, ptr %list)\n"
     text = "{text}  ret ptr %out\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # A write outside the list stops the program, as a read does. The check
     # also guards the interned empty list.
     text = "{text}define void @orion_list_set(ptr %list, i64 %idx, i64 %val) \{\n"
@@ -2279,6 +2295,8 @@ define emit_runtime() -> text:
     text = "{text}  %fallback = call ptr @orion_list_more(ptr %list, i64 %val)\n"
     text = "{text}  ret ptr %fallback\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     text = "{text}define ptr @orion_map_copy(ptr %map) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %out = call ptr @orion_table_copy(ptr %map)\n"
@@ -2319,6 +2337,8 @@ define emit_runtime() -> text:
     text = "{text}  %e = call ptr @orion_table_new(i64 0)\n"
     text = "{text}  ret ptr %e\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # `t[k]`: a key that is not there stops the program, as a list index does.
     # Only a stored 0 costs a second look.
     text = "{text}define i64 @orion_map_at(ptr %map, ptr %key) \{\n"
@@ -2385,6 +2405,8 @@ define emit_runtime() -> text:
     text = "{text}miss:\n"
     text = "{text}  ret i64 0\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     text = "{text}define i64 @orion_map_has_ik(ptr %map, i64 %key) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %entries = load ptr, ptr %map\n"
@@ -2427,6 +2449,8 @@ define emit_runtime() -> text:
     text = "{text}  %len = load i64, ptr %len_slot\n"
     text = "{text}  ret i64 %len\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # map_keys / map_values: snapshot into a fresh pre-sized list.
     # arguments - the program argv as a `list of text`. argc/argv are the C
     # names for the same thing; this is the one a reader should ever meet.
@@ -2474,6 +2498,8 @@ define emit_runtime() -> text:
     # ten printed as `1e+01` until it did.
     text = "{text}declare void @orion_f64_text_into(ptr, double)\n"
     text = "{text}\n"
+    parts = append(parts, text)
+    text = ""
     text = "{text}define ptr @orion_f64_to_text(double %v) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %buf = call ptr @orion_text_alloc(i64 39)\n"
@@ -2518,6 +2544,8 @@ define emit_runtime() -> text:
     text = "{text}shdr:\n  %si = phi i64 [ %vend, %vhdr ], [ %sin, %sbody ]\n  %sdone = icmp sge i64 %si, %n\n  br i1 %sdone, label %retb, label %sbody\n"
     text = "{text}sbody:\n  %sdp = getelementptr i64, ptr %db, i64 %si\n  %ssp = getelementptr i64, ptr %sb, i64 %si\n  %sa = load i64, ptr %sdp, align 8\n  %sbv = load i64, ptr %ssp, align 8\n  %sr = add i64 %sa, %sbv\n  store i64 %sr, ptr %sdp, align 8\n  %sin = add i64 %si, 1\n  br label %shdr\n"
     text = "{text}retb:\n  ret ptr %dst\n\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # In-place SIMD multiply-add: dst[i] += src[i] * k, real <4 x i64> loop with
     # a splatted scalar + scalar tail. The physics integrate (pos += vel*dt).
     text = "{text}define ptr @orion_vec_madd(ptr %dst, ptr %src, i64 %k) \{\n"
@@ -2527,7 +2555,7 @@ define emit_runtime() -> text:
     text = "{text}shdr:\n  %si = phi i64 [ %vend, %vhdr ], [ %sin, %sbody ]\n  %sdone = icmp sge i64 %si, %n\n  br i1 %sdone, label %retb, label %sbody\n"
     text = "{text}sbody:\n  %sdp = getelementptr i64, ptr %db, i64 %si\n  %ssp = getelementptr i64, ptr %sb, i64 %si\n  %ma = load i64, ptr %sdp, align 8\n  %mb = load i64, ptr %ssp, align 8\n  %mm = mul i64 %mb, %k\n  %mr = add i64 %ma, %mm\n  store i64 %mr, ptr %sdp, align 8\n  %sin = add i64 %si, 1\n  br label %shdr\n"
     text = "{text}retb:\n  ret ptr %dst\n\}\n\n"
-    text
+    orion_text_join(append(parts, text))
 
 
 # True if any instruction is a print_raw, so its declare rides only in the
