@@ -93,13 +93,10 @@ What a page does not have (sockets, processes, tasks that wait) is refused by na
 when it is built. `node tools/playground.js` serves the Field Guide with its samples
 runnable in the browser.
 
-`orion prog.or prog.wasm orbs` still reaches an older backend that writes wasm
-directly. No page here uses it any more, and only `negative_test.sh` runs it.
-
 ## Layout
 
 ```
-orbs/       the libraries, and the compiler itself (lex, parse, ir, emit, wasm)
+orbs/       the libraries, and the compiler itself (lex, parse, ir, emit)
 runtime/    the C runtime the emitted code links against
 vendor/     third-party C an orb links against: sqlite, whisper.cpp
 tools/      bootstrap, test harnesses, benches, the LSP, orbit, the playground

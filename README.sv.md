@@ -61,7 +61,7 @@ De som är värda att kunna vid namn:
 | `tools/combo_test.sh` | varje par av drag använt tillsammans |
 | `tools/demos_smoke.sh` | demoprogrammen går fortfarande |
 | `tools/docs_check.sh` | varje kodexempel i fältguiden kompilerar |
-| `tools/wasm_conformance.sh` | wasm-backenden faller inte tillbaka |
+| `tools/wasm_conformance.sh` | röktesterna svarar likadant på en webbsida |
 | `tools/lsp_test.sh` | editorservern svarar som en editor frågar |
 | `tools/count_test.sh` | varje värde ges tillbaka, och inget medan det används |
 | `tools/compile_bench.sh` | hur snabbt kompilatorn går |
@@ -78,28 +78,25 @@ Så mycket är en grind ingen kör värd.
 
 ## WebAssembly
 
-En utdatasökväg som slutar på `.wasm` använder wasm-backenden i stället för
-LLVM:
-
 ```sh
-orion prog.or prog.wasm orbs
+dist/orbit.exe web prog.or     # prog.wasm, och orion_host.js bredvid
 ```
 
-Modulen står för sig själv: värden ger förmågor (rita, indata, `print`), aldrig
-datastruktursemantik. `node tools/playground.js` serverar fältguiden med
-exemplen körbara i webbläsaren; de som använder lambdor eller namngivna argument
-går bara nativt.
+Det är samma kompilator och samma runtime som ett vanligt program, byggt för
+webbläsaren med clang och `wasm-ld`. Sidan ger det som programmets
+`external define`-rader ber om från sin egen JavaScript, anropar `main` och filens
+`public`-funktioner, och lämnar resten till `orionHost` i `orion_host.js`.
+`examples/wasm_demo` visar det första och `docs/playground.js` det andra. Ett
+`int` eller ett helt `number` går över som en BigInt, ett reellt som ett tal.
 
-Det är en andrahandsbackend, inte en spegel av den native. Röktestsviten körd
-genom wasm ger rätt svar på ungefär sju av tio; resten använder ett drag den inte har.
-CI grindar mot regression, inte mot 100 %. Schemaläggaren för async
-(`spawn`/`await` med parkerade uppgifter) behöver riktig stackväxling och
-förblir native.
+Det en sida inte har (nätverk, processer, uppgifter som väntar) nekas med namn vid
+bygget. `node tools/playground.js` serverar fältguiden med exemplen körbara i
+webbläsaren.
 
 ## Karta
 
 ```
-orbs/       biblioteken, och kompilatorn själv (lex, parse, ir, emit, wasm)
+orbs/       biblioteken, och kompilatorn själv (lex, parse, ir, emit)
 runtime/    C-runtimen som den utsända koden länkar mot
 vendor/     tredjeparts-C som en orb länkar mot: sqlite, whisper.cpp
 tools/      bootstrap, testriggar, mätningar, LSP:n, orbit, lekplatsen
