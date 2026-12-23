@@ -9,7 +9,9 @@ language, not tuned. A language whose tool is missing is left out, and so is one
 with no file for a program (C has no table). An answer that differs from the
 others is an error: a fast wrong answer is no result. Time is the best of three
 runs, memory the most any of them held, and code the words, numbers and signs in
-the source, so that how the lines are broken does not matter. Needs Linux or macOS, and dist/orbit.exe.
+the source, so that how the lines are broken does not matter. Build is after a
+change to the source, and rebuild with nothing changed, where some tools answer
+from a cache. Needs Linux or macOS, and dist/orbit.exe.
 """
 import csv
 import os
@@ -34,6 +36,12 @@ LANGUAGES = {
     "JavaScript": ("js", "node", None, ["node", "main.js"]),
     "Python": ("py", "python3", None, ["python3", "main.py"]),
 }
+
+
+# The size each program works on. Timing a build puts a new one there, so that the
+# program is another one, which no cache holds. A comment or a function nobody
+# calls would not do: a tool may see that the result is the same.
+SIZES = {"calls": 40, "garbage": 10000000, "lists": 20000000, "reals": 800, "tables": 3000000}
 
 
 # A child starts out with the memory of whoever started it, and Python's 14 MB
@@ -94,12 +102,20 @@ def main():
             shutil.copy(source, os.path.join(folder, f"main.{extension}"))
             rows.append(["code", program, language, parts(source), "parts"])
             if build:
-                builds = []
-                for _ in range(2):  # the first may fill a cache that every later one uses
-                    started = time.perf_counter()
-                    subprocess.run([part.format(tool=tool) for part in build], cwd=folder, check=True, capture_output=True)
-                    builds.append(time.perf_counter() - started)
-                rows.append(["build", program, language, round(min(builds), 2), "s"])
+                copied = os.path.join(folder, f"main.{extension}")
+                plain = open(copied, encoding="utf-8").read()
+                builds = {"build": [], "rebuild": []}
+                for _ in range(3):
+                    with open(copied, "w", encoding="utf-8") as changed:
+                        changed.write(re.sub(rf"(?<!\d){SIZES[program]}(?!\d)", str(time.time_ns() // 1000 % 10**9), plain))
+                    for kind in builds:
+                        started = time.perf_counter()
+                        subprocess.run([part.format(tool=tool) for part in build], cwd=folder, check=True, capture_output=True)
+                        builds[kind].append(time.perf_counter() - started)
+                shutil.copy(source, copied)
+                subprocess.run([part.format(tool=tool) for part in build], cwd=folder, check=True, capture_output=True)
+                for kind, times in builds.items():
+                    rows.append([kind, program, language, round(min(times), 3), "s"])
             runs = [run(command, folder) for _ in range(3)]
             answers[language] = runs[0][0]
             took, held = min(r[1] for r in runs), max(r[2] for r in runs)
