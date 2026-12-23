@@ -52,8 +52,7 @@ Three of five programs written from the docs met this first.
 
 ## 7. Right code refused
 
-- The programs here: collecting a loop of lists, a lambda with untold parameters
-  in a struct field.
+- The programs here: a lambda with untold parameters in a struct field.
 - A list literal, call arguments and `+` cannot continue on the next line.
 - `then:` in an arm; `collect` first; `u, v = v, u` without parentheses.
 - List functions take numbers only: `reversed` on a list of structs.
