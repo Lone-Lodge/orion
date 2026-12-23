@@ -732,14 +732,23 @@ define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, righ
 # Mark a statement whose answer nobody asks for: its branches may end in
 # different types.
 define unread(node: table) -> table:
+    marked(node, "unread")
+
+define marked(node: table, how: text) -> table:
     kind = get(node, "kind")
     if kind is "ExprStmt":
-        return set(node, "expr", unread(get_map(node, "expr")))
+        return set(node, "expr", marked(get_map(node, "expr"), how))
     if kind is "Loop" or kind is "ForIn" or kind is "ForRange":
-        return set(node, "body", unread(get_map(node, "body")))
+        return set(node, "body", marked(get_map(node, "body"), how))
     if kind is "If" or kind is "IfBlock" or kind is "Match" or kind is "Block":
-        return set(node, "unread", 1)
+        return set(node, how, 1)
     node
+
+# The same marks on what `node` ends in.
+define marked_as(node: table, by: table) -> table:
+    if has(by, "unread"):
+        return marked(node, "unread")
+    if has(by, "unsaid") then marked(node, "unsaid") else node
 
 define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     stmts = get_list(node, "stmts")
@@ -758,8 +767,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit nm_prev_len = length(current_scope.names)
     edit last_id = 0 - 1
     loop index in 0 until total_stmts:
-        is_read = index is total_stmts - 1 and not has(node, "unread")
-        stmt = if is_read then stmts[index] else unread(stmts[index])
+        stmt = if index is total_stmts - 1 then marked_as(stmts[index], node) else unread(stmts[index])
         stmt_kind = get(stmt, "kind")
         # --trace: varje sats rapporterar sig ("fil:rad:kol") - radnivå-
         # breakpoints och stegning i debuggern. Bara i debugbyggen.
@@ -1720,9 +1728,9 @@ define answers_differ(fn_value: IRFn, a: number, b: number) -> truth:
 
 define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     cond_node = get(node, "cond")
-    is_unread = has(node, "unread")
-    then_node = if is_unread then unread(get_map(node, "then")) else get_map(node, "then")
-    else_node = if is_unread then unread(get_map(node, "else")) else get_map(node, "else")
+    is_unread = has(node, "unread") or has(node, "unsaid")
+    then_node = marked_as(get_map(node, "then"), node)
+    else_node = marked_as(get_map(node, "else"), node)
 
     # 1) Evaluate the condition FIRST. It may itself be an
     #    if-EXPRESSION that emits its own if_N_* blocks; taking our
@@ -3691,7 +3699,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 
         # Phase 3: body - emit for both wildcard and pattern arms.
         arm_before = length(body_scope.names)
-        body_r = ast_expr_to_ir(current_fn, body_scope, if is_unread then unread(body_node) else body_node)
+        body_r = ast_expr_to_ir(current_fn, body_scope, marked_as(body_node, node))
         check_branch_shadows(arm_before, body_r.scope, "match arm", node)
         current_fn = body_r.function
         # Arm-locals (payload binds included) die with the arm.
@@ -3713,7 +3721,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 pr_void = ir_fn_push(current_fn, ir_iconst(0))
                 current_fn = pr_void.function
                 arm_value_id = pr_void.id
-            else:
+            else if not (has(node, "unsaid") and types_clash(told_result, true, told_type(current_fn, arm_value_id), true)):
                 told_result = met_told(told_result, told_type(current_fn, arm_value_id), node)
             pr_store = ir_fn_push(current_fn, ir_store(result_ptr_id, arm_value_id))
             current_fn = pr_store.function
@@ -5610,7 +5618,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     # fns carry a one-statement block, so neither is affected.
     if get(body, "kind") is "Block" and length(get_list(body, "stmts")) is 0:
         compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` has an empty body (add a body, or check for a keyword used as a variable name)")
-    body_result = ast_value_to_ir(fn_value, scope, body)
+    # Without a `->` the ways out may end in different types.
+    body_result = ast_value_to_ir(fn_value, scope, if get(ret_type_node, "name") is "Unit" then marked(body, "unsaid") else body)
     # Return-type guard: the tail expression's storage shape (i64 vs pointer)
     # must match the declared return type. Catches `define f() -> number: "hello"`
     # (returns text) instead of silently returning garbage. Only compares the
@@ -8933,7 +8942,8 @@ define num_register(decls: [table]):
             gens = if has(d, "generics") then get_list(d, "generics") else []
             if has(d, "ret"):
                 num_tell_tv(fname, "", get(d, "ret"), gens)
-                num_tell(num_k_note("typed", fname, ""), get(get(d, "ret"), "name"))
+                if get(get(d, "ret"), "name") is not "Unit":
+                    num_tell(num_k_note("typed", fname, ""), get(get(d, "ret"), "name"))
             if has(d, "ret") and num_is_no_number(get(d, "ret"), gens):
                 slot_set(num_k_note("rother", "", fname), 1)
             loop pi in 0 until length(params):
@@ -9585,6 +9595,240 @@ define num_own_names(d: table) -> table:
     slot_set("subst:owner", "")
     set(d, "body", body)
 
+# ---- A function that does not say what it answers ----
+# `define mk(): some(3)` has no `->`. What it answers is read off its body where
+# the source alone tells, and written into the declaration, so every pass after
+# this one sees a function that says so. Where it does not tell, nothing changes.
+
+define untold_type() -> table:
+    {"kind": ""}
+
+define plain_type(name: text) -> table:
+    {"kind": "Named", "name": name}
+
+define is_told(t: table) -> truth:
+    get(t, "kind") is "Named" or get(t, "kind") is "List"
+
+# A core type whose held type is not known yet: `none`, `error(m)`.
+define lacks_held(t: table) -> truth:
+    get(t, "kind") is "Named" and otir_core_enum(get(t, "name")) and not has(t, "args")
+
+define same_answer(a: table, b: table) -> table:
+    if not is_told(a) or not is_told(b):
+        return untold_type()
+    if get(a, "kind") is "Named" and get(b, "kind") is "Named" and get(a, "name") is get(b, "name"):
+        if lacks_held(a):
+            return b
+        if lacks_held(b):
+            return a
+    if type_src_text(a) is type_src_text(b) then a else untold_type()
+
+# A declaration by its name, or a node with no kind when there is none or two.
+define declared_as(what: text, name: text) -> table:
+    key = num_k_note(what, "", name)
+    if slot_has(key) then slot_get(key) else untold_type()
+
+define note_declared(what: text, name: text, decl: table):
+    key = num_k_note(what, "", name)
+    slot_set(key, if slot_has(key) then untold_type() else decl)
+
+# `name<..>` built from `values`, whose members are written as `types`.
+define built_type(decl: table, types: [table], values: [table], fn_decl: table, depth: number) -> table:
+    gens: [text] = if has(decl, "generics") then get_list(decl, "generics") else []
+    if length(gens) is 0:
+        return plain_type(get(decl, "name"))
+    edit args: [table] = []
+    loop g in gens:
+        edit held = untold_type()
+        loop i in 0 until length(types):
+            if i < length(values) and type_src_text(types[i]) is g and not is_told(held):
+                held = answer_type(values[i], fn_decl, depth)
+        if is_told(held) and not lacks_held(held):
+            args = append(args, held)
+    if length(args) is length(gens):
+        return set(plain_type(get(decl, "name")), "args", args)
+    if otir_core_enum(get(decl, "name")) then plain_type(get(decl, "name")) else untold_type()
+
+define variant_type(name: text, values: [table], fn_decl: table, depth: number) -> table:
+    decl = declared_as("variantof", name)
+    if get(decl, "kind") is not "Enum":
+        return untold_type()
+    loop v in get_list(decl, "variants"):
+        if get(v, "name") is name:
+            types: [table] = get_list(v, "payload")
+            return built_type(decl, types, values, fn_decl, depth)
+    untold_type()
+
+# What `name` was bound to in this function, or its parameter's type.
+define local_type(name: text, fn_decl: table, depth: number) -> table:
+    loop p in get_list(fn_decl, "params"):
+        if get(p, "name") is name:
+            return if has(p, "type") then get_map(p, "type") else untold_type()
+    edit found = untold_type()
+    loop s in local_births(get_map(fn_decl, "body"), name):
+        one = if has(s, "decl_type") then get_map(s, "decl_type") else answer_type(get_map(s, "value"), fn_decl, depth)
+        found = if is_told(found) then same_answer(found, one) else one
+        if not is_told(found):
+            return found
+    found
+
+# The bindings of `name`; anything else that binds it answers nothing.
+define local_births(block: table, name: text) -> [table]:
+    edit out: [table] = []
+    loop s in get_list(block, "stmts"):
+        kind = get(s, "kind")
+        if (kind is "MutLet" or kind is "LetOrAssign") and get(s, "name") is name:
+            out = append(out, s)
+        if kind is "IfBlock":
+            out = defer_concat(out, local_births(get_map(s, "then"), name))
+            els = get_map(s, "else")
+            out = defer_concat(out, local_births(if get(els, "kind") is "IfBlock" then {"kind": "Block", "stmts": append([], els)} else els, name))
+        if kind is "Loop" or kind is "ForIn" or kind is "ForRange":
+            out = defer_concat(out, local_births(get_map(s, "body"), name))
+    out
+
+# The one type these all have; a way out that answers elsewhere is not asked.
+define one_answer(ways: [table], fn_decl: table, depth: number) -> table:
+    edit both = untold_type()
+    edit first = true
+    loop way in ways:
+        kind = get(way, "kind")
+        if kind is not "Return" and kind is not "Break" and kind is not "Continue":
+            one = answer_type(way, fn_decl, depth)
+            both = if first then one else same_answer(both, one)
+            first = false
+    both
+
+define answer_type(given: table, fn_decl: table, depth: number) -> table:
+    node = num_as_call(given)
+    kind = get(node, "kind")
+    if depth > 12:
+        return untold_type()
+    if has(node, "truth"):
+        return plain_type("truth")
+    if kind is "Str":
+        return plain_type("text")
+    if kind is "Int" or kind is "Float":
+        return plain_type("number")
+    if kind is "ExprStmt":
+        return answer_type(get_map(node, "expr"), fn_decl, depth)
+    if kind is "Block":
+        stmts: [table] = get_list(node, "stmts")
+        return if length(stmts) is 0 then untold_type() else answer_type(stmts[length(stmts) - 1], fn_decl, depth)
+    if kind is "If" or kind is "IfBlock" or kind is "Match":
+        return one_answer(num_answers(node), fn_decl, depth + 1)
+    if kind is "Unary":
+        return if get(node, "op") is "not" then plain_type("truth") else plain_type("number")
+    if kind is "Binary":
+        if num_is_truth_op(get(node, "op")):
+            return plain_type("truth")
+        if get(node, "op") is not "+":
+            return plain_type("number")
+        left = answer_type(get_map(node, "left"), fn_decl, depth + 1)
+        return if is_told(left) then left else answer_type(get_map(node, "right"), fn_decl, depth + 1)
+    if kind is "Cast":
+        return get_map(node, "type")
+    if kind is "ListLit":
+        items: [table] = get_list(node, "items")
+        held = if length(items) > 0 then answer_type(items[0], fn_decl, depth + 1) else untold_type()
+        return if is_told(held) and not lacks_held(held) then {"kind": "List", "elem": held} else untold_type()
+    if kind is "StructCons":
+        decl = declared_as("typeof", get(node, "name"))
+        if get(decl, "kind") is not "Data":
+            return untold_type()
+        edit types: [table] = []
+        edit values: [table] = []
+        loop f in get_list(decl, "fields"):
+            loop given in get_list(node, "fields"):
+                if get(given, "name") is get(f, "name"):
+                    types = append(types, get_map(f, "type"))
+                    values = append(values, get_map(given, "value"))
+        return built_type(decl, types, values, fn_decl, depth + 1)
+    if kind is "Field":
+        object = answer_type(get_map(node, "object"), fn_decl, depth + 1)
+        decl = if get(object, "kind") is "Named" then declared_as("typeof", get(object, "name")) else untold_type()
+        if get(decl, "kind") is "Data" and not has(object, "args"):
+            loop f in get_list(decl, "fields"):
+                if get(f, "name") is get(node, "field"):
+                    return get_map(f, "type")
+        return untold_type()
+    if kind is "Index":
+        return num_held_type(answer_type(get_map(node, "object"), fn_decl, depth + 1))
+    if kind is "Ident":
+        name = get(node, "name")
+        bound = local_type(name, fn_decl, depth + 1)
+        if is_told(bound) or slot_has(otir_k2("bound", get(fn_decl, "name"), name)) or tv_slot(own_param_names(fn_decl), name) >= 0:
+            return bound
+        no_values: [table] = []
+        return variant_type(spoken_declared(name), no_values, fn_decl, depth + 1)
+    if kind is "Call":
+        callee = get(node, "callee")
+        args: [table] = get_list(node, "args")
+        if callee is "__interp_join":
+            return plain_type("text")
+        if callee is "length":
+            return plain_type("number")
+        if is_builtin_name(callee) or slot_has(otir_k2("bound", get(fn_decl, "name"), callee)) or tv_slot(own_param_names(fn_decl), callee) >= 0:
+            return untold_type()
+        if slot_has(num_k_note("tdfn", "", callee)):
+            decl = declared_as("tdfn", callee)
+            generic = get(decl, "kind") is not "Fn" or (has(decl, "generics") and length(get_list(decl, "generics")) > 0)
+            return if generic or get(get_map(decl, "ret"), "name") is "Unit" then untold_type() else get_map(decl, "ret")
+        return variant_type(spoken_declared(callee), args, fn_decl, depth + 1)
+    if kind is "MethodCall" and slot_has(num_k_note("variantof", "", get(node, "method"))):
+        args: [table] = get_list(node, "args")
+        return variant_type(get(node, "method"), args, fn_decl, depth + 1)
+    untold_type()
+
+# The answers a body gives with `return`, and none at all when one is bare.
+define early_answers(node: table) -> [table]:
+    edit out: [table] = []
+    if get(node, "kind") is "Return":
+        return append(out, if has(node, "bare") then untold_type() else get_map(node, "expr"))
+    if get(node, "kind") is "Lambda":
+        return out
+    loop kid in own_kids(node, "read", "read"):
+        out = defer_concat(out, early_answers(get_map(kid, "n")))
+    out
+
+define told_answer(d: table) -> table:
+    if get(d, "kind") is not "Fn" or get(get_map(d, "ret"), "name") is not "Unit" or get(d, "name") is "main" or contains(get(d, "name"), "__"):
+        return d
+    body = get_map(d, "body")
+    answer = one_answer(defer_concat(num_answers(body), early_answers(body)), d, 0)
+    if is_told(answer) then set(d, "ret", answer) else d
+
+define tell_answers(decls: [table]) -> [table]:
+    edit any_untold = false
+    loop d in decls:
+        kind = get(d, "kind")
+        if kind is "Fn":
+            note_declared("tdfn", get(d, "name"), d)
+            any_untold = any_untold or get(get_map(d, "ret"), "name") is "Unit"
+        if kind is "Data":
+            note_declared("typeof", get(d, "name"), d)
+        if kind is "Enum":
+            loop v in get_list(d, "variants"):
+                key = num_k_note("variantof", "", get(v, "name"))
+                if otir_core_enum(get(d, "name")) is false or not slot_has(key):
+                    slot_set(key, if slot_has(key) and not otir_core_enum(get(slot_get(key), "name")) then untold_type() else d)
+    edit out = decls
+    # One may answer with another, so a few rounds.
+    loop _round in 0 until (if any_untold then 4 else 0):
+        edit next: [table] = []
+        loop d in out:
+            now = told_answer(d)
+            if get(d, "kind") is "Fn" and get(declared_as("tdfn", get(d, "name")), "kind") is "Fn":
+                slot_set(num_k_note("tdfn", "", get(d, "name")), now)
+            next = append(next, now)
+        out = next
+    edit told: [table] = []
+    loop i in 0 until length(out):
+        if get(out[i], "kind") is "Fn" and get(get_map(out[i], "ret"), "name") is not get(get_map(decls[i], "ret"), "name"):
+            told = append(told, out[i])
+    num_register(told)
+    out
+
 # The pass. Register, then run rounds until one changes nothing, then rewrite.
 # A program with no `number` in it does one register walk and stops.
 public define num_pass(program: table) -> table:
@@ -9595,6 +9839,7 @@ public define num_pass(program: table) -> table:
     loop d in get_list(program, "decls"):
         decls = append(decls, num_own_names(d))
     num_register(decls)
+    decls = tell_answers(decls)
     edit rounds = 0
     loop:
         slot_set("num:changed", 0)
