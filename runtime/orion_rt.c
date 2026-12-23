@@ -1489,6 +1489,13 @@ static void not_a_number(const char *s, const char *what) {
     exit(70);
 }
 
+/* An orb stops the program and says why. */
+long long stop_with(const char *why) {
+    printf("orion: %s\n", why);
+    orion_trail_note_trap();
+    exit(70);
+}
+
 /* to_whole / to_real on a text. The compiler routes the text-typed argument
  * here; numeric arguments never reach these. */
 long long orion_text_to_int(const char *s) {
