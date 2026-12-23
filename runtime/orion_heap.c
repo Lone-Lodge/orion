@@ -1,0 +1,856 @@
+/* orion_heap.c - where texts, lists, tables and records live, and how each one
+ * is given back when nothing holds it any more. Included by orion_rt.c.
+ *
+ * Every value counts its holders: variables, and the lists, tables, records,
+ * functions and slots it lies in. The compiler writes the counting into the
+ * program (orbs/orion_count). A value nobody holds goes back at once, and what
+ * it held loses a holder in turn. A large one is taken apart a piece at a time,
+ * so giving it back never makes the program wait. A value can only hold values
+ * that existed before it, so no ring of values can keep itself alive.
+ *
+ * A value fresh from orion_new() has no holder yet: whoever receives it holds
+ * it. So C may answer with a new value or an old one alike, but a value C makes
+ * and does not answer with must be held and dropped here.
+ *
+ * Orion's words carry no type at run time. A word is a value of ours when it is
+ * the exact address of one; constants, numbers and C's own memory are not, and
+ * holding or dropping those does nothing.
+ *
+ * The heap is one stretch of reserved addresses cut into 64 KB blocks. A small
+ * block has cells of one size; anything over HEAP_SMALL takes whole blocks. */
+
+#define BLOCK_SHIFT 16
+#define BLOCK_SIZE ((size_t)1 << BLOCK_SHIFT)
+#define HEAP_SMALL 32768u
+#define HEAP_CLASSES 48
+#define HEAP_KEEP 16 /* free blocks kept for the next request */
+
+enum { BLOCK_FREE, BLOCK_SMALL, BLOCK_LARGE, BLOCK_REST };
+/* The emitter passes these numbers to orion_new. */
+enum { KIND_NONE, KIND_TEXT, KIND_LIST, KIND_TABLE, KIND_RECORD, KIND_PLAIN, KIND_C };
+
+typedef struct {
+    unsigned char state;
+    unsigned char class;
+    unsigned char committed; /* the system has lent us its pages */
+    unsigned char listed;    /* in heap_roomy */
+    unsigned int live;       /* SMALL: cells in use. LARGE: blocks filled */
+    unsigned int free;       /* SMALL: the first freed cell's offset, plus one */
+    unsigned int fresh;      /* SMALL: offset of the first cell never used */
+    unsigned int next;       /* SMALL: in heap_roomy, plus one. LARGE: blocks
+                                held. REST: steps back to the first */
+    unsigned int prev;
+} heap_block;
+
+/* In front of every value. While a value waits to be taken apart, `count` and
+ * `far` say which one waits behind it. */
+typedef struct {
+    unsigned int count;
+    unsigned char kind;
+    unsigned char holds; /* some word in it is a value of ours */
+    unsigned short far;
+} heap_head;
+
+static unsigned char *heap_base = NULL;
+static size_t heap_blocks = 0; /* reserved */
+static size_t heap_used = 0;   /* no block at or past this one is in use */
+static size_t heap_first = 0;  /* no block before this one is free */
+static size_t heap_idle = 0;   /* free blocks with pages */
+static size_t heap_lent = 0;   /* blocks with pages */
+static heap_block *heap_info = NULL;
+
+static unsigned int class_size[HEAP_CLASSES];
+static unsigned int class_inverse[HEAP_CLASSES]; /* 2^32 / size, rounded up */
+static int class_count = 0;
+static unsigned char class_of[HEAP_SMALL / 16 + 1];
+
+static heap_block heap_shut = {BLOCK_FREE, 0, 0, 0, 0, 0, BLOCK_SIZE, 0, 0};
+static heap_block *heap_open_block[HEAP_CLASSES]; /* where cells are taken */
+static unsigned int heap_roomy[HEAP_CLASSES];     /* others with free cells */
+static heap_head *heap_waiting = NULL;
+
+static void heap_out_of_memory(void) {
+    fflush(stdout);
+    fprintf(stderr, "orion: out of memory\n");
+    exit(70);
+}
+
+/* Counts are shared only while worker threads run. */
+#if defined(_WIN32)
+static void *heap_lock = NULL;
+static ORION_TLS int heap_deep = 0;
+static void heap_enter(void) { if (orion_par_live && heap_deep++ == 0) AcquireSRWLockExclusive((void *)&heap_lock); }
+static void heap_leave(void) { if (orion_par_live && --heap_deep == 0) ReleaseSRWLockExclusive((void *)&heap_lock); }
+static inline void count_up(heap_head *h) {
+    if (orion_par_live) __atomic_add_fetch(&h->count, 1, __ATOMIC_RELAXED); else h->count++;
+}
+static inline unsigned int count_down(heap_head *h) {
+    return orion_par_live ? __atomic_sub_fetch(&h->count, 1, __ATOMIC_ACQ_REL) : --h->count;
+}
+#else
+static void heap_enter(void) {}
+static void heap_leave(void) {}
+static inline void count_up(heap_head *h) { h->count++; }
+static inline unsigned int count_down(heap_head *h) { return --h->count; }
+#endif
+
+/* ---- What the system lends us ---- */
+#if defined(__wasm__)
+#define HEAP_PAGE 1 /* every address costs memory in a web page */
+static int os_commit(void *at, size_t size) {
+    size_t want = ((size_t)at + size + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
+    size_t have = __builtin_wasm_memory_size(0);
+    if (want <= have) return 1;
+    size_t more = want - have > have / 8 ? want - have : have / 8;
+    return __builtin_wasm_memory_grow(0, more) != (size_t)-1 ||
+           __builtin_wasm_memory_grow(0, want - have) != (size_t)-1;
+}
+static void os_give_back(void *at, size_t size) { (void)at; (void)size; }
+#elif defined(_WIN32)
+#define HEAP_PAGE 0
+__declspec(dllimport) void *__stdcall VirtualAlloc(void *at, size_t size, unsigned long type, unsigned long protect);
+__declspec(dllimport) int __stdcall VirtualFree(void *at, size_t size, unsigned long type);
+static void *os_reserve(size_t size) { return VirtualAlloc(NULL, size, 0x2000 /* MEM_RESERVE */, 0x04); }
+static int os_commit(void *at, size_t size) { return VirtualAlloc(at, size, 0x1000 /* MEM_COMMIT */, 0x04) != NULL; }
+static void os_give_back(void *at, size_t size) { VirtualFree(at, size, 0x4000 /* MEM_DECOMMIT */); }
+#else
+#define HEAP_PAGE 0
+#include <sys/mman.h>
+#if !defined(MAP_NORESERVE)
+#define MAP_NORESERVE 0
+#endif
+static void *os_reserve(size_t size) {
+    void *p = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+static int os_commit(void *at, size_t size) { (void)at; (void)size; return 1; }
+#if defined(__APPLE__)
+#define HEAP_DISCARD MADV_FREE
+#else
+#define HEAP_DISCARD MADV_DONTNEED
+#endif
+static void os_give_back(void *at, size_t size) { madvise(at, size, HEAP_DISCARD); }
+#endif
+
+/* ---- Blocks ---- */
+#if defined(__wasm__)
+/* A page cannot reserve addresses, so the blocks start where C's own data ends
+ * and the table over them lies among them, moving when it is outgrown. */
+extern unsigned char __heap_base;
+static size_t info_room = 0;
+static void info_grow(size_t want) {
+    size_t room = info_room ? info_room * 2 : 256;
+    while (room < want + (room * sizeof(heap_block) >> BLOCK_SHIFT) + 1) room *= 2;
+    size_t count = (sizeof(heap_head) + room * sizeof(heap_block) + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
+    size_t at = heap_used;
+    heap_head *front = (heap_head *)(heap_base + (at << BLOCK_SHIFT));
+    heap_block *moved = (heap_block *)(front + 1);
+    if (!os_commit(front, count << BLOCK_SHIFT)) heap_out_of_memory();
+    *front = (heap_head){1, KIND_C, 0, 0};
+    memset(moved, 0, room * sizeof *moved);
+    if (heap_info) {
+        memcpy(moved, heap_info, heap_used * sizeof *moved);
+        size_t old = (size_t)((unsigned char *)heap_info - heap_base) >> BLOCK_SHIFT;
+        for (int c = 0; c < class_count; c++)
+            if (heap_open_block[c] != &heap_shut)
+                heap_open_block[c] = moved + (heap_open_block[c] - heap_info);
+        for (size_t i = moved[old].live; i-- > 0;) { moved[old + i].state = BLOCK_FREE; heap_idle++; }
+        if (old < heap_first) heap_first = old;
+    }
+    heap_info = moved;
+    info_room = room;
+    heap_used = at + count;
+    moved[at].state = BLOCK_LARGE;
+    moved[at].live = moved[at].next = (unsigned int)count;
+    for (size_t i = 0; i < count; i++) {
+        moved[at + i].committed = 1;
+        if (i) { moved[at + i].state = BLOCK_REST; moved[at + i].next = (unsigned int)i; }
+    }
+}
+#endif
+
+static void heap_open(void) {
+    size_t size = 0;
+    while (class_count < HEAP_CLASSES && size < HEAP_SMALL) {
+        size += size < 128 ? 16 : ((size_t)1 << (63 - __builtin_clzll(size))) / 4;
+        class_size[class_count] = (unsigned int)size;
+        class_inverse[class_count] = (unsigned int)(((1ull << 32) + size - 1) / size);
+        heap_open_block[class_count++] = &heap_shut;
+    }
+    for (size_t i = 0, c = 0; i <= HEAP_SMALL / 16; i++) {
+        while (class_size[c] < i * 16) c++;
+        class_of[i] = (unsigned char)c;
+    }
+#if defined(__wasm__)
+    heap_base = (unsigned char *)(((size_t)&__heap_base + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1));
+    heap_blocks = 65536 - ((size_t)heap_base >> BLOCK_SHIFT);
+    info_grow(1);
+#else
+    size_t reserve = (size_t)1 << 40, table = 0;
+    unsigned char *all = NULL;
+    for (; reserve >= ((size_t)1 << 26); reserve /= 2) {
+        heap_blocks = reserve >> BLOCK_SHIFT;
+        table = (heap_blocks * sizeof(heap_block) + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
+        all = (unsigned char *)os_reserve(reserve + table + BLOCK_SIZE);
+        if (all) break;
+    }
+    if (!all) heap_out_of_memory();
+    heap_info = (heap_block *)all;
+    heap_base = (unsigned char *)(((uintptr_t)all + table + BLOCK_SIZE - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
+#endif
+}
+
+/* Blocks that are taken get the pages they lack. */
+static void blocks_lend(size_t b, size_t count) {
+    for (size_t i = b; i < b + count;) {
+        size_t from = i;
+        while (i < b + count && !heap_info[i].committed) heap_info[i++].committed = 1;
+        heap_lent += i - from;
+        if (i == from) i++;
+        else if (!os_commit(heap_base + (from << BLOCK_SHIFT), (i - from) << BLOCK_SHIFT)) heap_out_of_memory();
+    }
+}
+
+/* The first of `count` free blocks in a row, with pages for `fill` of them. */
+static size_t blocks_take(size_t count, size_t fill) {
+    while (heap_first < heap_used && heap_info[heap_first].state != BLOCK_FREE) heap_first++;
+    size_t b = heap_first, found = 0;
+    for (; b < heap_blocks && found < count; b++)
+        found = b >= heap_used || heap_info[b].state == BLOCK_FREE ? found + 1 : 0;
+    if (found < count) return heap_blocks;
+    size_t end = b;
+    b -= count;
+    if (end > heap_used) {
+#if defined(__wasm__)
+        if (end > info_room) {
+            info_grow(end);
+            return blocks_take(count, fill);
+        }
+#else
+        if (!os_commit(heap_info + heap_used, (end - heap_used) * sizeof *heap_info)) heap_out_of_memory();
+#endif
+        heap_used = end;
+    }
+    for (size_t i = b; i < end; i++)
+        if (heap_info[i].committed) heap_idle--;
+    blocks_lend(b, fill);
+    return b;
+}
+
+static void blocks_release(size_t b, size_t count) {
+    size_t limit = HEAP_KEEP + heap_lent / 32;
+    for (size_t i = b; i < b + count; i++) {
+        heap_info[i].state = BLOCK_FREE;
+        if (heap_info[i].committed) heap_idle++;
+    }
+    if (b < heap_first) heap_first = b;
+#if !defined(__wasm__)
+    for (size_t i = b + count; i > b && heap_idle > limit;) {
+        size_t end = i;
+        while (i > b && heap_idle > limit && heap_info[i - 1].committed) {
+            heap_info[--i].committed = 0;
+            heap_idle--;
+            heap_lent--;
+        }
+        if (end > i) os_give_back(heap_base + (i << BLOCK_SHIFT), (end - i) << BLOCK_SHIFT);
+        else i--;
+    }
+    while (heap_used && heap_info[heap_used - 1].state == BLOCK_FREE && !heap_info[heap_used - 1].committed)
+        heap_used--;
+#else
+    (void)limit;
+#endif
+}
+
+/* ---- Cells ---- */
+static void roomy_add(size_t b) {
+    heap_block *info = &heap_info[b];
+    info->listed = 1;
+    info->prev = 0;
+    info->next = heap_roomy[info->class];
+    if (info->next) heap_info[info->next - 1].prev = (unsigned int)b + 1;
+    heap_roomy[info->class] = (unsigned int)b + 1;
+}
+
+static void roomy_remove(heap_block *info) {
+    info->listed = 0;
+    if (info->prev) heap_info[info->prev - 1].next = info->next;
+    else heap_roomy[info->class] = info->next;
+    if (info->next) heap_info[info->next - 1].prev = info->prev;
+}
+
+static inline heap_head *cell_take(heap_block *info) {
+    unsigned char *block = heap_base + ((size_t)(info - heap_info) << BLOCK_SHIFT);
+    unsigned int at = info->free;
+    if (at) {
+        heap_head *cell = (heap_head *)(block + at - 1);
+        info->free = *(unsigned int *)(cell + 1);
+        info->live++;
+        return cell;
+    }
+    at = info->fresh;
+    if (at + class_size[info->class] > BLOCK_SIZE) return NULL;
+    info->fresh = at + class_size[info->class];
+    info->live++;
+    return (heap_head *)(block + at);
+}
+
+__attribute__((noinline)) static heap_head *cell_refill(int class) {
+    size_t b = heap_roomy[class];
+    if (b) {
+        roomy_remove(&heap_info[--b]);
+    } else {
+        b = blocks_take(1, 1);
+        if (b == heap_blocks) heap_out_of_memory();
+        heap_block fresh = {BLOCK_SMALL, (unsigned char)class, 1, 0, 0, 0, 0, 0, 0};
+        heap_info[b] = fresh;
+    }
+    heap_open_block[class] = &heap_info[b];
+    return cell_take(&heap_info[b]);
+}
+
+/* Pages of 2 MB, where the system has them: far fewer faults for a large value. */
+static void os_large_pages(void *at, size_t size) {
+#if defined(MADV_HUGEPAGE)
+    if (size >= (size_t)1 << 22) madvise(at, size, MADV_HUGEPAGE);
+#else
+    (void)at; (void)size;
+#endif
+}
+
+static heap_head *large_take(size_t size, size_t room) {
+    size_t fill = (size + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
+    size_t span = (room + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
+    if (size > heap_blocks << BLOCK_SHIFT) heap_out_of_memory();
+    size_t b = blocks_take(span, fill);
+    if (b == heap_blocks && span > fill) b = blocks_take(span = fill, fill);
+    if (b == heap_blocks) heap_out_of_memory();
+    heap_info[b].state = BLOCK_LARGE;
+    heap_info[b].live = (unsigned int)fill;
+    heap_info[b].next = (unsigned int)span;
+    for (size_t i = 1; i < span; i++) {
+        heap_info[b + i].state = BLOCK_REST;
+        heap_info[b + i].next = (unsigned int)i;
+    }
+    os_large_pages(heap_base + (b << BLOCK_SHIFT), span << BLOCK_SHIFT);
+    return (heap_head *)(heap_base + (b << BLOCK_SHIFT));
+}
+
+/* Can a large cell take the blocks after it too, so that it has `span`? */
+static int large_stretch(size_t b, size_t span) {
+    heap_block *info = &heap_info[b];
+    size_t end = b + span, had = b + info->next;
+    if (end > heap_blocks) return 0;
+    for (size_t i = had; i < end && i < heap_used; i++)
+        if (heap_info[i].state != BLOCK_FREE) return 0;
+    if (end > heap_used) {
+#if defined(__wasm__)
+        if (end > info_room) return 0;
+#else
+        if (!os_commit(heap_info + heap_used, (end - heap_used) * sizeof *heap_info)) return 0;
+#endif
+        heap_used = end;
+    }
+    for (size_t i = had; i < end; i++) {
+        if (heap_info[i].committed) heap_idle--;
+        heap_info[i].state = BLOCK_REST;
+        heap_info[i].next = (unsigned int)(i - b);
+    }
+    info->next = (unsigned int)span;
+    os_large_pages(heap_base + (had << BLOCK_SHIFT), (end - had) << BLOCK_SHIFT);
+    return 1;
+}
+
+/* Is there room for `size` bytes where the large cell already lies? */
+static int large_widen(heap_head *cell, size_t size) {
+    size_t b = (size_t)((unsigned char *)cell - heap_base) >> BLOCK_SHIFT;
+    size_t fill = (size + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
+    heap_block *info = &heap_info[b];
+    if (info->state != BLOCK_LARGE || (fill > info->next && !large_stretch(b, fill))) return 0;
+    if (fill > info->live) {
+        blocks_lend(b + info->live, fill - info->live);
+        info->live = (unsigned int)fill;
+    }
+    return 1;
+}
+
+static void cell_free(heap_head *cell) {
+    size_t off = (size_t)((unsigned char *)cell - heap_base), b = off >> BLOCK_SHIFT;
+    heap_block *info = &heap_info[b];
+    cell->kind = KIND_NONE;
+#if defined(ORION_HEAP_CHECK)
+    /* For tests: what is given back is never used again, and reads as nonsense. */
+    memset(cell + 1, 0xDD, (info->state == BLOCK_LARGE ? (size_t)info->live << BLOCK_SHIFT
+                                                       : class_size[info->class]) - sizeof *cell);
+    info->live -= info->state == BLOCK_SMALL;
+#else
+    if (info->state == BLOCK_LARGE) {
+        blocks_release(b, info->next);
+        return;
+    }
+    *(unsigned int *)(cell + 1) = info->free;
+    info->free = (unsigned int)(off & (BLOCK_SIZE - 1)) + 1;
+    info->live--;
+    if (info == heap_open_block[info->class]) return;
+    if (info->live == 0) {
+        if (info->listed) roomy_remove(info);
+        blocks_release(b, 1);
+    } else if (!info->listed) {
+        roomy_add(b);
+    }
+#endif
+}
+
+static size_t cell_size(const heap_head *cell) {
+    const heap_block *info = &heap_info[(size_t)((const unsigned char *)cell - heap_base) >> BLOCK_SHIFT];
+    return info->state == BLOCK_LARGE ? (size_t)info->live << BLOCK_SHIFT : class_size[info->class];
+}
+
+/* The value `word` is the address of, or NULL. A text's address is that of its
+ * first byte, past its hash and length. */
+static inline heap_head *value_at(long long word) {
+    size_t off = (size_t)((unsigned long long)word - (unsigned long long)(uintptr_t)heap_base);
+    if ((unsigned long long)word - (unsigned long long)(uintptr_t)heap_base >= (unsigned long long)heap_used << BLOCK_SHIFT) return NULL;
+    size_t in = off & (BLOCK_SIZE - 1);
+    const heap_block *info = &heap_info[off >> BLOCK_SHIFT];
+    size_t start = 0;
+    if (info->state == BLOCK_SMALL)
+        start = (size_t)((in * (unsigned long long)class_inverse[info->class]) >> 32) * class_size[info->class];
+    else if (info->state != BLOCK_LARGE)
+        return NULL;
+    size_t past = in - start;
+    if (past != 8 && past != 24) return NULL;
+    heap_head *cell = (heap_head *)(heap_base + (off - past));
+    if (info->state == BLOCK_SMALL && start >= info->fresh) return NULL;
+#if defined(ORION_HEAP_CHECK)
+    if (cell->kind == KIND_NONE) {
+        fflush(stdout);
+        fprintf(stderr, "orion: a value was used after it was given back\n");
+        abort();
+    }
+#endif
+    if (cell->kind == KIND_NONE || (cell->kind == KIND_TEXT) != (past == 24)) return NULL;
+    return cell;
+}
+
+/* ---- Giving back ---- */
+static inline heap_head *waiting_after(const heap_head *cell) {
+    size_t at = ((size_t)cell->count | (size_t)((unsigned long long)cell->far << 32)) << 4;
+    return at ? (heap_head *)(heap_base + at - 16) : NULL;
+}
+
+static void value_done(heap_head *cell) {
+    if (!cell->holds && cell->kind != KIND_TABLE) {
+        cell_free(cell);
+        return;
+    }
+    size_t behind = heap_waiting ? ((size_t)((unsigned char *)heap_waiting - heap_base) >> 4) + 1 : 0;
+    cell->count = (unsigned int)behind;
+    cell->far = (unsigned short)((unsigned long long)behind >> 32);
+    heap_waiting = cell;
+}
+
+static inline void value_drop(long long word) {
+    heap_head *cell = value_at(word);
+    if (cell && count_down(cell) == 0) value_done(cell);
+}
+
+static void plain_free(long long word) {
+    if (word) cell_free((heap_head *)(uintptr_t)word - 1);
+}
+
+/* Take waiting values apart, at most about `words` words of them. */
+static void heap_tidy(long long words) {
+    while (heap_waiting && words > 0) {
+        heap_head *cell = heap_waiting;
+        long long *at = (long long *)(cell + 1);
+        if (cell->kind == KIND_LIST) {
+            while (at[1] > 0 && heap_waiting == cell && words-- > 0) {
+                at[1]--;
+                value_drop(at[at[1] + 2]);
+            }
+            if (at[1] > 0 || heap_waiting != cell) continue;
+        } else if (cell->kind == KIND_TABLE) {
+            long long *entries = (long long *)(uintptr_t)at[0];
+            while (cell->holds && at[2] > 0 && heap_waiting == cell && words > 0) {
+                words -= 2;
+                at[2]--;
+                value_drop(entries[at[2] * 2]);
+                value_drop(entries[at[2] * 2 + 1]);
+            }
+            if (heap_waiting != cell || (cell->holds && at[2] > 0)) continue;
+            plain_free(at[0]);
+            plain_free(at[3]);
+            at[0] = at[3] = 0;
+            cell->holds = 0;
+            at[2] = 0;
+            if (at[5]) {
+                long long note = at[5];
+                at[5] = 0;
+                value_drop(note);
+                if (heap_waiting != cell) continue;
+            }
+        } else {
+            long long n = (long long)(cell_size(cell) - sizeof *cell) / 8;
+            heap_waiting = waiting_after(cell);
+            words -= n;
+            for (long long i = 0; i < n; i++) value_drop(at[i]);
+            cell_free(cell);
+            continue;
+        }
+        heap_waiting = waiting_after(cell);
+        cell_free(cell);
+    }
+}
+
+void orion_hold(long long word) {
+    heap_head *cell = value_at(word);
+    if (cell) count_up(cell);
+}
+
+void orion_drop(long long word) {
+    heap_head *cell = value_at(word);
+    if (!cell || count_down(cell) != 0) return;
+    heap_enter();
+    value_done(cell);
+    if (heap_waiting) heap_tidy(1024);
+    heap_leave();
+}
+
+/* The same by its head, for a value the caller made. */
+void orion_drop_last(heap_head *cell) {
+    heap_enter();
+    value_done(cell);
+    if (heap_waiting) heap_tidy(1024);
+    heap_leave();
+}
+void orion_drop_shared(heap_head *cell) { if (count_down(cell) == 0) orion_drop_last(cell); }
+
+/* A holder hands its value on to whoever asked: it stays, with one less. */
+static long long value_hand_over(long long word) {
+    heap_head *cell = value_at(word);
+    if (cell) count_down(cell);
+    return word;
+}
+
+/* An answer nobody reads as a value. */
+static long long value_let_go(long long word) {
+    orion_drop(word);
+    return word;
+}
+
+/* `home`, a value of ours, now has `word` in it. */
+void orion_keep(void *home, long long word) {
+    heap_head *cell = value_at(word);
+    if (!cell) return;
+    count_up(cell);
+    ((heap_head *)home)[-1].holds = 1;
+}
+
+/* The same where the one who held `word` puts it there and lets go. */
+void orion_keep_taken(void *home, long long word) {
+    if (value_at(word)) ((heap_head *)home)[-1].holds = 1;
+}
+
+/* ---- New values ---- */
+static heap_head *heap_take(size_t size, size_t room) {
+    heap_enter();
+    if (!heap_base) heap_open();
+    if (heap_waiting) heap_tidy(64);
+    heap_head *cell;
+    if (size > HEAP_SMALL) {
+        cell = large_take(size, room);
+    } else {
+        int class = class_of[(size + 15) / 16];
+        heap_block *info = heap_open_block[class];
+        cell = info->free || info->fresh + class_size[class] <= BLOCK_SIZE ? cell_take(info) : cell_refill(class);
+    }
+    heap_leave();
+    return cell;
+}
+
+static void *value_new(long long size, long long room, long long kind) {
+    heap_head *cell = heap_take((size_t)size + sizeof *cell, (size_t)room + sizeof *cell);
+    heap_head head = {0, (unsigned char)kind, 0, 0};
+    *cell = head;
+    if (kind == KIND_RECORD) {
+        size_t end = cell_size(cell) - sizeof *cell;
+        memset((char *)(cell + 1) + size, 0, end - (size_t)size);
+    }
+    return cell + 1;
+}
+void *orion_new(long long size, long long kind) { return value_new(size, size, kind); }
+
+#if defined(__wasm__)
+/* C's own memory in a web page comes from the same blocks. */
+void *malloc(size_t n) { return orion_new((long long)n, KIND_C); }
+void free(void *p) { if (p) cell_free((heap_head *)p - 1); }
+static void *calloc(size_t count, size_t size) { return memset(malloc(count * size), 0, count * size); }
+void *realloc(void *p, size_t n) {
+    void *q = malloc(n);
+    if (p) {
+        size_t had = cell_size((heap_head *)p - 1) - sizeof(heap_head);
+        memcpy(q, p, had < n ? had : n);
+        free(p);
+    }
+    return q;
+}
+#endif
+
+/* ---- Lists: [room, length, items] ----
+ * An item is a word. In a list that began as truths it is a byte, and the room
+ * is written as a negative number. Whoever reads an item looks at that sign, so
+ * nobody has to know beforehand which kind a list is. */
+static inline int list_narrow(const long long *list) { return list[0] < 0; }
+static inline long long list_room(const long long *list) { return list_narrow(list) ? -list[0] : list[0]; }
+
+static long long list_item(const long long *list, long long at) {
+    return list_narrow(list) ? ((const unsigned char *)(list + 2))[at] : list[at + 2];
+}
+
+static void list_write(long long *list, long long at, long long word) {
+    if (list_narrow(list)) ((unsigned char *)(list + 2))[at] = (unsigned char)word;
+    else list[at + 2] = word;
+}
+
+static size_t list_size(long long room, int narrow) {
+    return (size_t)(16 + (narrow ? (room + 7) & ~7LL : room * 8));
+}
+
+void *orion_list_make(long long n) {
+    long long *list = (long long *)orion_new((long long)list_size(n, 0), KIND_LIST);
+    list[0] = list[1] = n;
+    return list;
+}
+
+/* The items just copied into `list` lie in both lists now. */
+void orion_keep_items(void *list, const void *from) {
+    const long long *at = (const long long *)list;
+    if (list_narrow(at)) return;
+    if (from && value_at((long long)(uintptr_t)from) && !((const heap_head *)from)[-1].holds) return;
+    for (long long i = 0; i < at[1]; i++) orion_keep(list, at[i + 2]);
+}
+
+/* A copy of `from` with this much room, and maybe addresses to spare. */
+static long long *list_copy(const long long *from, long long room, int narrow, int spare) {
+    size_t size = list_size(room, narrow);
+    long long *list = (long long *)value_new((long long)size, (long long)(spare && size > HEAP_SMALL && !HEAP_PAGE ? size * 4 : size), KIND_LIST);
+    list[0] = narrow ? -room : room;
+    list[1] = from[1];
+    if (narrow == list_narrow(from)) {
+        memcpy(list + 2, from + 2, narrow ? (size_t)from[1] : (size_t)from[1] * 8);
+        orion_keep_items(list, from);
+    } else {
+        for (long long i = 0; i < from[1]; i++) list_write(list, i, list_item(from, i));
+    }
+    return list;
+}
+
+/* A copy with room to grow. */
+void *orion_list_wider(const void *from) {
+    const long long *old = (const long long *)from;
+    return list_copy(old, old[1] < 1 ? 4 : (old[1] + 1) * 2, list_narrow(old), 0);
+}
+
+/* The same where a truth comes next: what is empty becomes a list of bytes. */
+void *orion_list_wider_truth(const void *from) {
+    const long long *old = (const long long *)from;
+    return old[1] ? orion_list_wider(from) : list_copy(old, 16, 1, 0);
+}
+
+/* A full list that is written in place gets `word` too. A large one grows where
+ * it lies: it is made with addresses to spare, which cost nothing. A list of
+ * bytes comes here for every word that was not known to be a truth. */
+void *orion_list_more(long long *list, long long word) {
+    long long n = list[1], room = list_room(list);
+    int narrow = list_narrow(list), fits = !narrow || (word & ~1LL) == 0;
+    if (n >= room || !fits) {
+        if (n >= room) room = n < 2 ? 4 : n * 2;
+        size_t size = list_size(room, narrow);
+        if (fits && list[0] && size > HEAP_SMALL && large_widen((heap_head *)list - 1, size + sizeof(heap_head)))
+            list[0] = narrow ? -room : room;
+        else
+            list = list_copy(list, room, narrow && fits, 1);
+    }
+    list_write(list, n, word);
+    list[1] = n + 1;
+    return list;
+}
+
+void orion_list_put(void *list, long long at, long long word) {
+    long long was = list_item((long long *)list, at);
+    orion_keep(list, word);
+    list_write((long long *)list, at, word);
+    orion_drop(was);
+}
+
+/* ---- Tables: [entries, room, length, index, mask, note] ----
+ * `entries` are key and value in turn. `index` finds a text key's entry by its
+ * hash; without one the entries are searched in order. */
+#define TABLE_WORDS 6
+extern long long orion_map_idx_find(void *table, const char *key);
+long long orion_text_hash(const char *p);
+
+static long long *table_entries(const long long *table) { return (long long *)(uintptr_t)table[0]; }
+
+void *orion_table_new(long long room) {
+    long long *table = (long long *)orion_new(TABLE_WORDS * 8, KIND_TABLE);
+    if (room < 4) room = 4;
+    void *entries = orion_new(room * 16, KIND_PLAIN);
+    table[0] = (long long)(uintptr_t)entries;
+    table[1] = room;
+    table[2] = table[3] = table[4] = table[5] = 0;
+    return table;
+}
+
+static void table_index_place(long long *table, const char *key, long long place) {
+    long long *index = (long long *)(uintptr_t)table[3];
+    long long at = orion_text_hash(key) & table[4];
+    while (index[at]) at = (at + 1) & table[4];
+    index[at] = place;
+}
+
+static void table_index(long long *table) {
+    long long size = 16;
+    while (size < table[2] * 2) size *= 2;
+    void *index = orion_new(size * 8, KIND_PLAIN);
+    memset(index, 0, (size_t)size * 8);
+    plain_free(table[3]);
+    table[3] = (long long)(uintptr_t)index;
+    table[4] = size - 1;
+    for (long long i = 0; i < table[2]; i++)
+        table_index_place(table, (const char *)(uintptr_t)table_entries(table)[i * 2], i + 1);
+}
+
+void *orion_table_copy(const void *from) {
+    const long long *old = (const long long *)from;
+    long long *table = (long long *)orion_table_new(old[2]);
+    memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
+    table[2] = old[2];
+    table[5] = old[5];
+    orion_hold(table[5]);
+    if (((const heap_head *)from)[-1].holds)
+        for (long long i = 0; i < old[2] * 2; i++) orion_keep(table, table_entries(table)[i]);
+    if (old[3]) table_index(table);
+    return table;
+}
+
+/* What was noted about a table no longer holds once it is written to. */
+static void table_forget(long long *table) {
+    long long note = table[5];
+    table[5] = 0;
+    if (note) orion_drop(note);
+}
+
+static void table_replace(long long *table, long long at, long long word) {
+    long long *slot = table_entries(table) + at * 2 + 1, was = *slot;
+    orion_keep(table, word);
+    *slot = word;
+    orion_drop(was);
+}
+
+static void table_add(long long *table, long long key, long long word) {
+    long long n = table[2];
+    if (n == table[1]) {
+        void *wider = orion_new(n * 32, KIND_PLAIN);
+        memcpy(wider, table_entries(table), (size_t)n * 16);
+        plain_free(table[0]);
+        table[0] = (long long)(uintptr_t)wider;
+        table[1] = n * 2;
+    }
+    orion_keep(table, key);
+    orion_keep(table, word);
+    table_entries(table)[n * 2] = key;
+    table_entries(table)[n * 2 + 1] = word;
+    table[2] = n + 1;
+}
+
+void orion_table_set(void *map, const char *key, long long word) {
+    long long *table = (long long *)map;
+    table_forget(table);
+    if (table[2] >= 8 && !table[3]) table_index(table);
+    long long at = orion_map_idx_find(table, key);
+    if (at >= 0) {
+        table_replace(table, at, word);
+        return;
+    }
+    table_add(table, (long long)(uintptr_t)key, word);
+    if (!table[3]) return;
+    if (table[2] * 2 > table[4] + 1) table_index(table);
+    else table_index_place(table, key, table[2]);
+}
+
+/* The same with whole numbers for keys, which are searched in order. */
+static long long table_find_number(const long long *table, long long key) {
+    for (long long i = 0; i < table[2]; i++)
+        if (table_entries(table)[i * 2] == key) return i;
+    return -1;
+}
+
+void orion_table_set_number(void *map, long long key, long long word) {
+    long long *table = (long long *)map;
+    table_forget(table);
+    long long at = table_find_number(table, key);
+    if (at >= 0) table_replace(table, at, word);
+    else table_add(table, key, word);
+}
+
+/* The last entry takes the place of the one removed. */
+static void table_remove_at(long long *table, long long at) {
+    if (at < 0) return;
+    long long *entries = table_entries(table), last = --table[2];
+    long long key = entries[at * 2], word = entries[at * 2 + 1];
+    entries[at * 2] = entries[last * 2];
+    entries[at * 2 + 1] = entries[last * 2 + 1];
+    plain_free(table[3]);
+    table[3] = 0;
+    orion_drop(key);
+    orion_drop(word);
+}
+
+void orion_table_remove(void *map, const char *key) {
+    table_forget((long long *)map);
+    table_remove_at((long long *)map, orion_map_idx_find(map, key));
+}
+
+void orion_table_remove_number(void *map, long long key) {
+    table_forget((long long *)map);
+    table_remove_at((long long *)map, table_find_number((const long long *)map, key));
+}
+
+/* The keys (`which` 0) or the values (1) as a list. */
+void *orion_table_list(const void *map, long long which) {
+    const long long *table = (const long long *)map;
+    long long n = table[2];
+    long long *list = (long long *)orion_list_make(n);
+    for (long long i = 0; i < n; i++) {
+        list[i + 2] = table_entries(table)[i * 2 + which];
+        orion_keep(list, list[i + 2]);
+    }
+    return list;
+}
+
+/* How many values are left, said on stderr. */
+static long long heap_left(void) {
+    static const char *const names[] = {"", "texts", "lists", "tables", "records", "parts", ""};
+    long long left[KIND_C + 1] = {0}, all = 0;
+    if (heap_base) heap_tidy(0x7fffffffffffffffLL);
+    for (size_t b = 0; b < heap_used; b++) {
+        const heap_block *info = &heap_info[b];
+        unsigned char *block = heap_base + (b << BLOCK_SHIFT);
+        if (info->state == BLOCK_LARGE) left[((heap_head *)block)->kind]++;
+        if (info->state != BLOCK_SMALL) continue;
+        for (size_t at = 0; at < info->fresh; at += class_size[info->class]) {
+            heap_head *cell = (heap_head *)(block + at);
+            left[cell->kind]++;
+            if (cell->kind == KIND_TEXT && left[KIND_TEXT] <= 5)
+                fprintf(stderr, "orion: left behind, held %u times: \"%.60s\"\n", cell->count, (char *)(cell + 3));
+        }
+    }
+    for (int k = KIND_TEXT; k < KIND_C; k++) {
+        if (left[k]) fprintf(stderr, "orion: left behind: %lld %s\n", left[k], names[k]);
+        all += left[k];
+    }
+    return all;
+}

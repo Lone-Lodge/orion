@@ -6,9 +6,10 @@ external define orion_console_color() -> int
 #
 # Each tests/test_<EXPECTED>.or contains an Orion source program that
 # should compile and run with exit code EXPECTED. Two phases:
-#   1. EMIT (serial, in-process): lex/parse/emit every test to LLVM IR.
-#      The compiler's recursion needs the main stack - it does not fit a
-#      task's 256 KB fiber, which is why this phase stays out of tasks.
+#   1. EMIT (parallel): lex/parse/emit every test to LLVM IR. The compiler's
+#      recursion needs a main stack - it does not fit a task's 256 KB fiber -
+#      and each compile leaves 40 MB behind, so the runner starts ITSELF on a
+#      few tests at a time and the memory goes back with the child.
 #   2. LINK+RUN (parallel): a pool of worker tasks, one per hardware
 #      thread. clang and the test exe are CHILD PROCESSES started with
 #      start_command_to_file; `finished_within` parks the task, so the
@@ -60,7 +61,9 @@ define host_triple_of() -> text:
 # happens to match parse_expected()=0, and we get a silent false pass.
 # Workers rebuild this list themselves (same directory, same order) - a task
 # can only carry one int, and the list is cheap.
+# A word on the command line keeps the tests whose name contains it.
 define or_files() -> [text]:
+    wanted = if length(arguments()) > 1 then arg(1) else ""
     raw_files = list_dir("tests")
     edit files = []
     loop raw_index in 0 until length(raw_files):
@@ -74,7 +77,7 @@ define or_files() -> [text]:
             tail_r = name_bytes[name_len - 1]
             if tail_dot is 46 and tail_o is 111 and tail_r is 114:
                 is_or_file = true
-        if is_or_file:
+        if is_or_file and contains(raw_name, wanted):
             files = append(files, raw_name)
     files
 
@@ -84,8 +87,7 @@ define emit_one(src_path: text, ll_path: text, mangle: text, host_triple: text) 
     raw = read_file(src_path)
     # Resolve `use` the way the real driver does, so a test sees exactly what
     # a normal build sees.
-    src = drv_collect(raw, ["../../orbs/", "orbs/"], src_path)
-    tokens = self_lex(src)
+    tokens = drv_collect(raw, ["../../orbs/", "orbs/"], src_path)
     ast = self_parse(tokens)
     # Reject empty/garbage AST - clang would happily compile an empty LLVM
     # module, the resulting exe exits 0, and any test expecting 0 would
@@ -104,13 +106,46 @@ define emit_one(src_path: text, ll_path: text, mangle: text, host_triple: text) 
     # non-Windows runner retargets the two header tokens into a SEPARATE
     # scratch file - ll_path is tracked in git and must stay byte-identical
     # to what the compiler emitted on every machine.
-    write_file(ll_path, llvm_text)
+    require write_file(ll_path, llvm_text) is 1
     if mangle is not "w":
         retargeted = replace(llvm_text, "datalayout = \"e-m:w", "datalayout = \"e-m:{mangle}")
         host_text = replace(retargeted, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"{host_triple}\"")
-        write_file("{ll_path}.host.ll", host_text)
+        require write_file("{ll_path}.host.ll", host_text) is 1
     1
 
+
+define emit_batch() -> number: 20
+
+# What this program is as a child: emit the tests `from until to`. A test that
+# was emitted leaves how long it took beside its .ll; one without that failed.
+define emit_some(files: [text], from: number, to: number):
+    # Keep the in-process compiler's per-file "orbs N" chatter off the progress
+    # line (it prints once per compile otherwise).
+    slot_set("drv:quiet", 1)
+    loop i in from until to:
+        emit_start = now()
+        if emit_one("tests/{files[i]}", "dist/{files[i]}.ll", host_mangle(), host_triple_of()) is 1:
+            require write_file("dist/.emitted_{files[i]}.txt", "{elapsed(emit_start)}") is 1
+
+# One worker task of phase 1: take the next batch, wait for its child, repeat.
+define emitter(_w: number) -> number:
+    files = or_files()
+    total = length(files)
+    loop:
+        from = slot_get_number("next")
+        if from >= total:
+            break
+        to = if from + emit_batch() < total then from + emit_batch() else total
+        slot_set("next", to)
+        child = start_command(arg(0), [if arg_count() > 1 then arg(1) else "", "emit", "{from}", "{to}"])
+        if child < 0 or not finished_within(child, 600000):
+            _ = stop_command(child)
+        _ = command_result(child)
+        loop i in from until to:
+            took = read_file("dist/.emitted_{files[i]}.txt")
+            slot_set("ok:{files[i]}", if took is "" then 0 else 1)
+            slot_set("ems:{files[i]}", if took is "" then 0 else to_whole(took as number))
+    0
 
 # Link one emitted test with clang and run the exe, both as child processes
 # the task can park on. Records the outcome in the shared counters and
@@ -156,8 +191,8 @@ define finish_one(filename: text, clang_path: text) -> number:
         if cj >= 0 and finished_within(cj, 120000):
             built = if command_result(cj) is 0 then 1 else 0
         else:
-            stopped = stop_command(cj)
-            reaped = command_result(cj)
+            _ = stop_command(cj)
+            _ = command_result(cj)
 
     edit actual = 0 - 1
     if built is 1:
@@ -165,8 +200,8 @@ define finish_one(filename: text, clang_path: text) -> number:
         if rj >= 0 and finished_within(rj, 30000):
             actual = command_result(rj)
         else:
-            stopped2 = stop_command(rj)
-            reaped2 = command_result(rj)
+            _ = stop_command(rj)
+            _ = command_result(rj)
 
     compile_ms = slot_get_number("ems:{filename}") + elapsed(link_start)
     size_bytes = file_size(exe_path)
@@ -219,7 +254,7 @@ define finish_one(filename: text, clang_path: text) -> number:
 # One worker task: pull the next un-linked test, finish it, repeat. Between
 # reading `next` and bumping it there is no park point, and the scheduler is
 # cooperative and single-threaded - two workers can never claim the same test.
-define worker(w: number) -> number:
+define worker(_w: number) -> number:
     files = or_files()
     total = length(files)
     clang_path = host_clang()
@@ -228,16 +263,17 @@ define worker(w: number) -> number:
         if i >= total:
             break
         slot_set("next", i + 1)
-        junk = finish_one(files[i], clang_path)
+        _ = finish_one(files[i], clang_path)
     0
 
 
 define main() -> number:
+    if arg_count() is 5 and arg(2) is "emit":
+        emit_some(or_files(), to_whole(arg(3) as number), to_whole(arg(4) as number))
+        return 0
     wall_start = now()
     mkdir_all("dist")
     clang_path = host_clang()
-    mangle = host_mangle()
-    host_triple = host_triple_of()
     rt_obj = "dist/orion_rt.o"
     rt_c = "../../runtime/orion_rt.c"
     # Pre-compile the runtime ONCE to object files. Every test then just
@@ -250,11 +286,14 @@ define main() -> number:
     # VARJE testbinar med sig Winsock (WS2_32) och CreateProcessA - en osignerad,
     # nyskriven exe med den importprofilen ar precis vad Defenders ML flaggar
     # (Trojan:Win64/Zusy!MTB). Ger ocksa ~44% mindre testbinarer.
-    run_command(clang_path, ["-c", "-Os", "-ffunction-sections", "-fdata-sections", rt_c, "-o", rt_obj])
-    run_command(clang_path, ["-c", "-Os", "-ffunction-sections", "-fdata-sections", "../../runtime/orion_cli.c", "-o", "dist/orion_cli.o"])
+    _ = run_command(clang_path, ["-c", "-Os", "-ffunction-sections", "-fdata-sections", rt_c, "-o", rt_obj])
+    _ = run_command(clang_path, ["-c", "-Os", "-ffunction-sections", "-fdata-sections", "../../runtime/orion_cli.c", "-o", "dist/orion_cli.o"])
 
     files = or_files()
     total_tests = length(files)
+    if total_tests is 0:
+        print_line("no test matches")
+        return 1
 
     esc = text_of([27])
     c_green = "{esc}[32m"
@@ -271,20 +310,18 @@ define main() -> number:
     print_line("")
 
     is_tty = orion_console_color() is 1
-    # Keep the in-process compiler's per-file "orbs N" chatter off the progress
-    # line (it prints once per compile otherwise).
-    slot_set("drv:quiet", 1)
-
-    # Phase 1: emit every test to IR, serially, on the main stack.
-    loop file_index in 0 until total_tests:
-        filename = files[file_index]
-        emit_start = now()
-        ok = emit_one("tests/{filename}", "dist/{filename}.ll", mangle, host_triple)
-        slot_set("ok:{filename}", ok)
-        slot_set("ems:{filename}", elapsed(emit_start))
-        if is_tty:
-            shown = file_index + 1
-            print("{cr}  {c_dim}emit {shown}/{total_tests}  {filename}{c_off}{esc}[K")
+    # Phase 1: emit every test to IR, a batch to each child.
+    jobs = cpu_count()
+    loop filename in files:
+        _ = remove_file("dist/.emitted_{filename}.txt")
+    slot_set("next", 0)
+    if is_tty:
+        print("  {c_dim}emit {total_tests}{c_off}")
+    edit emitters = []
+    loop w in 0 until jobs:
+        emitters = append(emitters, spawn(emitter, w))
+    loop t in 0 until length(emitters):
+        _ = await(emitters[t])
     if is_tty:
         print("{cr}{esc}[K")
 
@@ -298,12 +335,11 @@ define main() -> number:
     slot_set("tbytes", 0)
     slot_set("total", total_tests)
     slot_set("tty", if is_tty then 1 else 0)
-    jobs = cpu_count()
     edit workers = []
     loop w in 0 until jobs:
         workers = append(workers, spawn(worker, w))
     loop t in 0 until length(workers):
-        junk = await(workers[t])
+        _ = await(workers[t])
 
     if is_tty:
         print("{cr}{esc}[K")

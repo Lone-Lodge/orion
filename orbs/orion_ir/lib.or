@@ -57,21 +57,38 @@ public external define orion_text_join(parts: [text]) -> text
 # compiler's own source so gen N-1 can always compile gen N.
 public external define orion_f64_literal_hex(s: text) -> text
 
-# Frame arena (orion_rt.c). Game loops: reset+on at frame start, off
-# before persistent mutation (or keep persistent state pre-sized so
-# in-place set/push_mut never allocates).
-public external define orion_arena_init(bytes: int) -> int
-public external define orion_arena_on() -> int
-public external define orion_arena_off() -> int
-public external define orion_arena_reset() -> int
-public external define orion_arena_used() -> int
-
 public define compile_error(msg: text):
     print_line(msg)
     orion_err_bump()
 
 public define compile_errors() -> number:
     orion_err_get()
+
+
+# --- Reading a text by its bytes ---
+
+public define starts_text(t: text, head: text) -> truth:
+    n = bytes_count(head)
+    if bytes_count(t) < n:
+        return false
+    loop i in 0 until n:
+        if byte_at(t, i) is not byte_at(head, i):
+            return false
+    true
+
+public define text_after(t: text, n: number) -> text:
+    part(t, n, length(t))
+
+# "a|b|" split at 124 is "a", "b" and "".
+public define split_bytes(t: text, mark: number) -> [text]:
+    bs = bytes_of(t)
+    edit parts = part([""], 0, 0)
+    edit start = 0
+    loop i in 0 until length(bs):
+        if bs[i] is mark:
+            parts = append(parts, text_of(bytes_part(bs, start, i)))
+            start = i + 1
+    append(parts, text_of(bytes_part(bs, start, length(bs))))
 
 
 # --- Instruction builders ---
@@ -87,6 +104,11 @@ public define ir_iconst_typed(value: number, t: text) -> Inst:
 
 public define ir_iadd(lhs: number, rhs: number) -> Inst:
     Inst{op: "iadd", type_text: "i64", value: 0, lhs: lhs, rhs: rhs, name: "", args: []}
+
+# The sum, difference or product that stops the program when it is no whole
+# number; as built it goes round.
+public define ir_checked(inst: Inst) -> Inst:
+    Inst{op: inst.op, type_text: inst.type_text, value: 1, lhs: inst.lhs, rhs: inst.rhs, name: inst.name, args: inst.args}
 
 public define ir_isub(lhs: number, rhs: number) -> Inst:
     Inst{op: "isub", type_text: "i64", value: 0, lhs: lhs, rhs: rhs, name: "", args: []}
@@ -207,6 +229,10 @@ public define ir_fptosi(value_id: number) -> Inst:
 public define ir_call(fn_name: text, arg_ids: [number], ret_type: text) -> Inst:
     Inst{op: "call", type_text: ret_type, value: 0, lhs: 0, rhs: 0, name: fn_name, args: arg_ids}
 
+# The same, and where it is written.
+public define ir_call_at(fn_name: text, arg_ids: [number], ret_type: text, line: number, col: number) -> Inst:
+    Inst{op: "call", type_text: ret_type, value: 0, lhs: line, rhs: col, name: fn_name, args: arg_ids}
+
 
 # Print a string literal followed by newline (uses libc puts).
 # name = the string text (raw, no escapes processed).
@@ -322,6 +348,14 @@ public define ir_bytes_from_text(text_id: number) -> Inst:
 public define ir_bytes_to_text(list_id: number) -> Inst:
     Inst{op: "bytes_to_text", type_text: "text", value: list_id, lhs: 0, rhs: 0, name: "", args: []}
 
+# Bytes lo..<hi of a list of bytes, or of a text, as a text.
+public define ir_bytes_piece(from_id: number, lo_id: number, hi_id: number, from_text: truth) -> Inst:
+    Inst{op: if from_text then "text_slice" else "bytes_piece", type_text: "text", value: from_id, lhs: lo_id, rhs: hi_id, name: "", args: []}
+
+# The text of one byte.
+public define ir_byte_text(byte_id: number) -> Inst:
+    Inst{op: "byte_text", type_text: "text", value: byte_id, lhs: 0, rhs: 0, name: "", args: []}
+
 # bytes_part(list, lo, hi) → new list with items [lo, hi)
 public define ir_bytes_slice(list_id: number, lo_id: number, hi_id: number) -> Inst:
     Inst{op: "bytes_slice", type_text: "list", value: list_id, lhs: lo_id, rhs: hi_id, name: "", args: []}
@@ -350,6 +384,11 @@ public define ir_slot_set(key_id: number, val_id: number) -> Inst:
 # future enhancement.
 public define ir_list_lit(item_ids: [number], elem_type: text) -> Inst:
     Inst{op: "list_lit", type_text: "list:{elem_type}", value: 0, lhs: 0, rhs: 0, name: "", args: item_ids}
+
+# `inst`, which stops the program at `where` in the source when it cannot be
+# done: an index outside the list, a key that is not there, a divisor of 0.
+public define ir_placed(inst: Inst, where: text) -> Inst:
+    Inst{op: inst.op, type_text: inst.type_text, value: inst.value, lhs: inst.lhs, rhs: inst.rhs, name: where, args: inst.args}
 
 public define ir_list_at(list_id: number, index_id: number) -> Inst:
     Inst{op: "list_at", type_text: "i64", value: list_id, lhs: index_id, rhs: 0, name: "", args: []}
@@ -414,6 +453,7 @@ public define ir_sleep_ms(ms_id: number) -> Inst:
 public define ir_map_lit(pair_ids: [number], val_type: text) -> Inst:
     Inst{op: "map_lit", type_text: "map:{val_type}", value: 0, lhs: 0, rhs: 0, name: "", args: pair_ids}
 
+# A key that is not there stops the program.
 public define ir_map_get(map_id: number, key_id: number, value_type: text) -> Inst:
     Inst{op: "map_get", type_text: value_type, value: map_id, lhs: key_id, rhs: 0, name: "", args: []}
 
@@ -492,6 +532,10 @@ public define ir_print_raw(value_id: number) -> Inst:
 public define ir_alloca(stored_type: text) -> Inst:
     Inst{op: "alloca", type_text: stored_type, value: 0, lhs: 0, rhs: 0, name: "", args: []}
 
+# The same slot when an annotation, not its first value, gave it the type.
+public define ir_declared_alloca(stored_type: text) -> Inst:
+    Inst{op: "alloca", type_text: stored_type, value: 0, lhs: 0, rhs: 0, name: "declared", args: []}
+
 # Load value of `loaded_type` from ptr SSA id.
 public define ir_load(ptr_id: number, loaded_type: text) -> Inst:
     Inst{op: "load", type_text: loaded_type, value: ptr_id, lhs: 0, rhs: 0, name: "", args: []}
@@ -540,11 +584,11 @@ public define ir_param(param_index: number, param_type: text) -> Inst:
 public define ir_bits_of_real(value_id: number) -> Inst:
     Inst{op: "bits_of_real", type_text: "i64", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
 
+public define ir_real_of_bits(value_id: number) -> Inst:
+    Inst{op: "real_of_bits", type_text: "f64", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
+
 public define ir_slot_get_real(key_id: number) -> Inst:
     Inst{op: "slot_get_real", type_text: "f64", value: key_id, lhs: 0, rhs: 0, name: "", args: []}
-
-public define ir_param_bits(param_index: number) -> Inst:
-    Inst{op: "param_bits", type_text: "f64", value: param_index, lhs: 0, rhs: 0, name: "", args: []}
 
 
 # --- Function builders ---
@@ -609,26 +653,6 @@ public define ir_dump_instruction(inst: Inst, my_id: number) -> text:
             rhs_ref = ir_dump_value_ref(inst.rhs)
             "{prefix}{op}.{inst.type_text} {lhs_ref}, {rhs_ref}"
 
-# Effects: perform with one-shot continuation via setjmp/longjmp.
-# `perform Effect.op(a, b)` lowers to this; emit wraps the handler call in the
-# setjmp dance so `resume(v)` can come back with a value. EVERY argument rides
-# in `args` (up to the runtime's 4): they used to be squeezed into the single
-# `lhs` slot, so a second argument was evaluated and then dropped.
-public define ir_perform_int(handler_name: text, arg_ids: [number]) -> Inst:
-    Inst{op: "perform_int", type_text: "i64", value: 0, lhs: 0, rhs: 0, name: handler_name, args: arg_ids}
-
-
-# The REAL carrier. An effect whose answer the analysis settled on real needs
-# one that is; routed through the int carrier, a resumed fraction came back as
-# the whole number that went in.
-public define ir_perform_real(handler_name: text, arg_ids: [number]) -> Inst:
-    Inst{op: "perform_real", type_text: "f64", value: 0, lhs: 0, rhs: 0, name: handler_name, args: arg_ids}
-
-
-public define ir_perform_text(handler_name: text, arg_ids: [number]) -> Inst:
-    Inst{op: "perform_text", type_text: "text", value: 0, lhs: 0, rhs: 0, name: handler_name, args: arg_ids}
-
-
 # First-class fn reference - produces a ptr-typed SSA value holding
 # the address of the named global fn. Used for higher-order fns.
 public define ir_fn_ref(fn_name: text) -> Inst:
@@ -646,8 +670,8 @@ public define ir_indirect_call(callee_id: number, arg_ids: [number], ret_type: t
 # `is_lambda` (lhs) is 1 for a lambda (its fn takes the closure as a leading
 # `env` arg and reads captures out of it), 0 for a plain fn-ref (called with
 # no env). `name` is the target fn; `args` are the captured SSA value ids.
-public define ir_make_closure(fn_name: text, cap_ids: [number], is_lambda: number) -> Inst:
-    Inst{op: "make_closure", type_text: "ptr", value: 0, lhs: is_lambda, rhs: 0, name: fn_name, args: cap_ids}
+public define ir_make_closure(fn_name: text, cap_ids: [number], is_lambda: number, fn_type: text) -> Inst:
+    Inst{op: "make_closure", type_text: fn_type, value: 0, lhs: is_lambda, rhs: 0, name: fn_name, args: cap_ids}
 
 
 # Call a closure value: load its fn-ptr, and dispatch on the is_lambda flag -

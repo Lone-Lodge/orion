@@ -11,7 +11,7 @@ exactly when that matrix is green for it - not before.
 ## Seam 1 - the toolchain (compiler output -> native binary)
 
 The compiler always emits ONE module shape: LLVM IR with a pinned Windows
-triple (the setjmp/longjmp effect ABI is defined against it). A host does not
+triple. A host does not
 teach the compiler about itself; it retargets the emitted module header and
 lets clang do the rest.
 
@@ -68,8 +68,8 @@ and input are their own blocks.
 Today's blocks are Windows (`win32_min.c`, `gdi_min.c`, `ogpu_min.c`,
 `wasapi_min.c`). A platform lands as its own `<plat>_min.c` set; until it
 exists, orbit refuses with a message naming exactly what to add - it never
-half-links. The browser (the wasm backend) is the second working render platform and
-needs no C at all.
+half-links. The browser (`orbit web`) is the second working render platform; its
+block is JavaScript.
 
 ## Adding a platform, in order
 

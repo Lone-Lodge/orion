@@ -1,0 +1,64 @@
+---
+name: write-orion
+description: Write or fix Orion (.or) code - programs, orbs, demos, smoke and negative tests. Use when adding or editing any .or file, or when the user says "write an orb", "add a test", "skriv ett orion-program", "ny orb", "lägg till ett test", "fixa .or-filen".
+---
+
+Orion looks like Python. Writing it from memory gives retired words, most
+of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one page, and
+`docs/reference.html` lists every orb function.
+
+## Words that go wrong
+| write | not |
+|---|---|
+| `define`, `public define` | `fn`, `def`, `pub` |
+| `edit x = 0` for anything reassigned | `mut`, `let`, plain `x = 0` |
+| `loop i in 0 until n:`, `loop:` + `break` | `for`, `while` |
+| `choose x:` with `pattern then body` | `match`, `->`, `case` |
+| `is`, `is not` | `==`, `!=` |
+| `number`, `text`, `truth`, `table of T`, `list of T` | `int`, `float`, `str`, `bool`, `Map` |
+| `some` / `none`, `ok` / `error` | `Some`, `None`, `Ok`, `Err` |
+| `length(xs)`, `xs = append(xs, v)`, `part(s, a, b)` | `len`, `xs.push(v)`, `s[a:b]` |
+| `x as text`, `"{x}"` | `to_text(x)`, `str(x)` |
+
+`/` is real division, `//` floors. The last expression is the return value.
+
+## Steps
+1. Find the nearest example: `tests/suite/tests/` has one program per feature.
+2. Check `docs/reference.html` before writing a helper. `use` is only needed when
+   two orbs export the same name.
+3. Run it: `dist/orbit.exe run file.or; echo $?`.
+4. Prove it:
+   - **Smoke test**: `tests/suite/tests/test_<exit code>_<name>.or`, where `main`
+     returns that code. `bash tools/test.sh <name>`
+   - **Must not compile**: `tests/suite/negative/<name>.or`, line 1
+     `# expect: <text the compiler prints>`. `bash tools/gates.sh negative`
+   - **Orb function**: an `example f(2) is 4` line under a `public` signature (the
+     gate calls it from outside), and
+     `define test_*` in the same `lib.or`, asserting with `require`, for what one
+     line cannot show. Then regenerate (step 5) and `bash tools/gates.sh example orb_ docs`
+5. Exported functions changed: `bash tools/orb_reference.sh`, and the function
+   lists kept by hand in the orb's `README.md` and `lib.or` header. Exported types
+   changed: `bash tools/orb_shapes.sh`. Commit the result.
+
+## Gotchas
+- A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
+- Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
+  a name or parameter never read (call it `_name`), a line that is only a value.
+- A sum past 64 bits stops the program. Hashes say `wrapped(h * 31 + c)`.
+- What is sure to stop when it runs is refused when it is built: an item or key that
+  is not there, a call that breaks a `require`. A test of the stop itself hands the
+  value over as an argument.
+- `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix.
+- `is`, `"{x}"` and `has(xs, v)` work on lists, tables and your own types, by what is
+  inside. A generic function is made anew for each type it is given.
+- `proven define` is refused until the compiler sees that nothing in it can stop. The
+  error names the fact that is missing: ask it with `if`, or `require` it first in the
+  function and the caller must see to it.
+- `ensure` is checked when its block is left, not where it stands.
+- What comes out of `slot_get` or an untyped `table` is believed, not checked: the
+  type you use it as is the type it gets.
+- For a web page: `orbit web file.or`. A whole number reaches JavaScript as a BigInt.
+- An exit code is a byte: keep the number in a test name under 256.
+- A library orb may not `print_line`; use `log` (gate: `orb_console`).
+- `bytes_of` copies each byte into eight. Read text with `byte_at` / `bytes_count`.
+- A bare `table` refuses `t[k]`. Declare `table of T`.

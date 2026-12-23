@@ -31,7 +31,7 @@ define lsp_read_message() -> text:
             break
         if starts_with(line, "Content-Length:"):
             rest = trim(slice_from(line, 15))
-            content_len = parse(rest)
+            content_len = int_from_text(rest)
     if eof or content_len <= 0:
         ""
     else:
@@ -62,10 +62,10 @@ define slice_from(t: text, from: number) -> text:
         text_of(bytes_part(b, i, n))
 
 define lsp_send(body: text) -> number:
-    n = length(body)
+    n = bytes_count(body)
     orion_stdout_write("Content-Length: {n}\r\n\r\n{body}")
 
-define lsp_respond(id: number, result_json: text) -> number:
+define lsp_respond(id: text, result_json: text) -> number:
     lsp_send("\{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result_json}\}")
 
 define lsp_notify(method: text, params_json: text) -> number:
@@ -190,12 +190,12 @@ define diag_parse(raw: text, want_file: text) -> table:
                 file_txt = join(part(parts, 0, np - 2), ":")
                 same = ends_with(file_txt, want_file)
                 if same:
-                    {"line": parse(line_txt), "col": parse(col_txt), "msg": msg}
+                    {"line": int_from_text(line_txt), "col": int_from_text(col_txt), "msg": msg}
                 else:
                     {"line": 0, "col": 0, "msg": ""}
 
 define lsp_publish(uri: text, diags: text):
-    lsp_notify("textDocument/publishDiagnostics", "\{\"uri\":\"{json_escape(uri)}\",\"diagnostics\":[{diags}]\}")
+    _ = lsp_notify("textDocument/publishDiagnostics", "\{\"uri\":\"{json_escape(uri)}\",\"diagnostics\":[{diags}]\}")
 
 public define lsp_diagnose(uri: text):
     # A sketch is checked by the astra compiler, not this one - handing
@@ -211,7 +211,7 @@ public define lsp_diagnose(uri: text):
     check_name = ".orion-lsp-check.or"
     tmp = "{dir}/{check_name}"
     out_ll = "{dir}/.orion-lsp-check.ll"
-    write_file(tmp, body)
+    _ = write_file(tmp, body)
     edit args = [tmp, out_ll]
     loop root in lsp_orb_roots():
         args = push(args, root)
@@ -533,7 +533,7 @@ define sym_rows(uri: text) -> [text]:
     path = uri_to_path(uri)
     dir = dirname_of(path)
     tmp = "{dir}/.orion-lsp-syms.or"
-    write_file(tmp, doc_get(uri))
+    _ = write_file(tmp, doc_get(uri))
     edit args = [tmp, "symbols"]
     loop root in lsp_orb_roots():
         args = push(args, root)
@@ -688,17 +688,27 @@ public define lsp_completion_json(uri: text, line_no: number, character: number)
     # the list had none of them, so typing `num` offered nothing - while the
     # language's whole point is that `number` is the only number word.
     # `of` comes with them: `list of number`, `table of text`.
-    kws = ["define", "public", "type", "edit", "if", "then", "else", "choose", "loop", "parallel", "break", "continue", "return", "require", "ensure", "defer", "collect", "effect", "handle", "perform", "resume", "use", "external", "deterministic", "and", "or", "not", "in", "where", "is", "to", "until", "try", "given", "requires", "uses", "example", "of", "true", "false", "some", "none", "ok", "error", "number", "text", "truth", "table", "list", "maybe", "result"]
+    kws = ["define", "public", "type", "edit", "if", "then", "else", "choose", "loop", "parallel", "break", "continue", "return", "require", "ensure", "defer", "collect", "effect", "handle", "perform", "resume", "use", "external", "deterministic", "proven", "and", "or", "not", "in", "where", "is", "to", "until", "try", "given", "requires", "uses", "example", "of", "true", "false", "some", "none", "ok", "error", "number", "text", "truth", "table", "list", "maybe", "result"]
     loop ki in 0 until length(kws):
         kw = kws[ki]
         sep2 = if acc is "" then "" else ","
         acc = acc + sep2 + compl_item(kw, 14, "keyword")
     "\{\"isIncomplete\":false,\"items\":[{acc}]\}"
 
+# A message that is not JSON has no id to answer: say so on stderr and go on.
 define handle(msg: text) -> number:
-    root = json_parse(msg)
+    choose json_read(msg):
+        ok(root) then handle_read(root)
+        error(why) then skip_message(why)
+
+define skip_message(why: text) -> number:
+    orion_stderr_line("orion-lsp: message skipped, {why}")
+    0
+
+define handle_read(root: table) -> number:
     method = json_text(root, "method")
-    id = json_whole(root, "id")
+    # The client picks a number or a text, and wants the same one back.
+    id = if json_kind(root, "id") is "text" then "\"{json_escape(json_text(root, \"id\"))}\"" else "{json_whole(root, \"id\")}"
     params = json_obj(root, "params")
     td = json_obj(params, "textDocument")
     uri = json_text(td, "uri")
@@ -710,9 +720,9 @@ define handle(msg: text) -> number:
             slot_set("lsp:orion", orion_persist_text(json_text(opts, "compiler")))
         if json_text(opts, "orbs") is not "":
             slot_set("lsp:orbs", orion_persist_text(json_text(opts, "orbs")))
-        lsp_respond(id, caps_json())
+        _ = lsp_respond(id, caps_json())
     if method is "shutdown":
-        lsp_respond(id, "null")
+        _ = lsp_respond(id, "null")
     if method is "exit":
         done = 1
     if method is "textDocument/didOpen":
@@ -731,18 +741,18 @@ define handle(msg: text) -> number:
     if method is "textDocument/didClose":
         lsp_publish(uri, "")
     if method is "textDocument/documentSymbol":
-        lsp_respond(id, lsp_symbols_json(uri))
+        _ = lsp_respond(id, lsp_symbols_json(uri))
     if method is "textDocument/definition":
         pos = json_obj(params, "position")
-        lsp_respond(id, lsp_definition_json(uri, json_whole(pos, "line"), json_whole(pos, "character")))
+        _ = lsp_respond(id, lsp_definition_json(uri, json_whole(pos, "line"), json_whole(pos, "character")))
     if method is "textDocument/hover":
         pos2 = json_obj(params, "position")
-        lsp_respond(id, lsp_hover_json(uri, json_whole(pos2, "line"), json_whole(pos2, "character")))
+        _ = lsp_respond(id, lsp_hover_json(uri, json_whole(pos2, "line"), json_whole(pos2, "character")))
     if method is "textDocument/completion":
         pos3 = json_obj(params, "position")
-        lsp_respond(id, lsp_completion_json(uri, json_whole(pos3, "line"), json_whole(pos3, "character")))
+        _ = lsp_respond(id, lsp_completion_json(uri, json_whole(pos3, "line"), json_whole(pos3, "character")))
     if method is "textDocument/formatting":
-        lsp_respond(id, lsp_formatting_json(uri))
+        _ = lsp_respond(id, lsp_formatting_json(uri))
     done
 
 public define lsp_serve() -> number:

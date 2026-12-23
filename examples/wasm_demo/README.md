@@ -9,7 +9,7 @@ browser. `render(t)` computes eight orbiting circles (f64 math, `host_sin`/
 Recompile the wasm (after changing `demo.or`):
 
 ```bash
-orion examples/wasm_demo/demo.or examples/wasm_demo/demo.wasm orbs
+orbit web examples/wasm_demo/demo.or
 ```
 
 Serve and open it:

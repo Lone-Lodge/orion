@@ -13,5 +13,8 @@ sign(-5)           # -1
 For floats, the language already gives you f64 arithmetic and the math
 builtins - `sqrt sin cos tan exp log log2 floor ceil round atan2 pow` - with no
 import at all. This orb adds what those leave out: the real constants `pi` and
-`e`, the four above lifted to floats, and `parse_float`, because the int-only
-`parse` cannot read a decimal.
+`e`, the four above lifted to floats, and `parse_float`, because `parse` gives
+a whole number.
+
+`parse`, `parse_float` and `t as number` stop the program when the text is not
+a number. Ask `is_number(t)` first when it comes from outside.

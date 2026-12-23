@@ -114,19 +114,49 @@ python tools/guide.py --check || fail=$((fail + 1))
 # from the very samples above, so it goes stale the moment one of them changes.
 # Same promise the reference page gets: regenerate and compare.
 echo
+# The machine code differs with the LLVM version, so it is left out.
 BAKE_TMP=$(mktemp)
+without_code() { sed 's/"wasm":"[^"]*"/"wasm":""/' "$1"; }
 if bash "$ROOT/tools/playground_bake.sh" "$BAKE_TMP" > /dev/null 2>&1; then
-    if cmp -s "$BAKE_TMP" "$ROOT/docs/samples.json"; then
+    if cmp -s <(without_code "$BAKE_TMP") <(without_code "$ROOT/docs/samples.json") \
+       && cmp -s "$ROOT/runtime/orion_host.js" "$ROOT/docs/orion_host.js"; then
         echo "  playground: baked samples up to date with the guide"
     else
-        echo "  playground: FAIL - docs/samples.json is stale, run tools/playground_bake.sh"
+        echo "  playground: FAIL - docs/samples.json or docs/orion_host.js is stale, run tools/playground_bake.sh"
         fail=$((fail + 1))
     fi
 else
     echo "  playground: FAIL - could not bake the samples"
     fail=$((fail + 1))
 fi
+# A sample that is refused is baked as its error, so fresh and broken look the
+# same above. Once 12 of the 13 were errors and this gate was green.
+MIN_BAKED=13
+baked=$(grep -o '"wasm":' "$ROOT/docs/samples.json" | wc -l)
+if [ "$baked" -lt "$MIN_BAKED" ]; then
+    echo "  playground: FAIL - only $baked samples run in the browser, $MIN_BAKED did before"
+    fail=$((fail + 1))
+fi
 rm -f "$BAKE_TMP"
+# The committed machine code has to run on the committed host.
+node -e '
+const { orionHost, OrionExit } = require("./docs/orion_host.js");
+let bad = 0;
+require("./docs/samples.json").forEach((sample, i) => {
+  if (!sample.wasm) return;
+  const host = orionHost(() => {});
+  try {
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(sample.wasm, "base64")), { env: host.env });
+    host.memory = exports.memory;
+    exports.main();
+  } catch (e) {
+    if (e instanceof OrionExit) return;
+    console.log(`  playground: FAIL - sample ${i + 1} does not run: ${e.message}`);
+    bad = 1;
+  }
+});
+process.exit(bad);
+' || fail=$((fail + 1))
 
 # --- contrast -------------------------------------------------------------
 # The guide claims WCAG AA, and a claim nobody measures is decoration. Read

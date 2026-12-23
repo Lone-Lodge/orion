@@ -31,6 +31,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORION="${ORION:-$ROOT/dist/orion.exe}"
 CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 [ -x "$CLANG" ] || CLANG="$(command -v clang || echo clang)"
+case "$(uname -s 2>/dev/null || echo Windows)" in
+    MINGW*|MSYS*|CYGWIN*|Windows*) LIBM="" ;;
+    *) LIBM="-lm" ;;
+esac
 [ -x "$ORION" ] || { echo "no $ORION - bash tools/bootstrap.sh"; exit 1; }
 
 WORK="$ROOT/dist/.fpdet"
@@ -96,7 +100,7 @@ fi
 # 3. The answers themselves, so a change that alters a number is caught even
 #    if it arrives by some route this gate did not imagine.
 if "$CLANG" "$LL" "$ROOT/runtime/orion_rt.c" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/net_min.c" \
-      -O2 -o "$WORK/fp.exe" -Wno-override-module >/dev/null 2>&1; then
+      -O2 $LIBM -o "$WORK/fp.exe" -Wno-override-module >/dev/null 2>&1; then
     GOT="$("$WORK/fp.exe" | tr -d '\r')"
     # 1.5*2.5+3.5, 1.5*2.5+3.5*4.5, sqrt(9+16), 7/2+1.25
     WANT="7.25 19.5 5 4.75"

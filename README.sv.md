@@ -3,9 +3,8 @@
 [In English](README.md)
 
 Ett litet språk med indenteringsstruktur som kompilerar till LLVM IR och vidare
-till en binär. Ingen null, inga undantag, ingen skräpsamlare: allokering går
-genom en arena som kompilatorn kontrollerar för balanserade scope innan något
-körs. Kompilatorn är skriven i Orion och kompilerar sig själv.
+till en binär. Ingen null, inga undantag, ingen skräpsamlare: varje värde
+räknar vilka som håller i det och ges tillbaka när ingen gör det. Kompilatorn är skriven i Orion och kompilerar sig själv.
 
 ```python
 define main() -> number:
@@ -15,7 +14,7 @@ define main() -> number:
 ```
 
 **[Fältguiden](https://lone-lodge.github.io/orion/)** - hela språket på en sida,
-på tio minuter, varje exempel körbart i webbläsaren.
+på tio minuter, de flesta exempel körbara i webbläsaren.
 **[Biblioteket](https://lone-lodge.github.io/orion/reference.html)** - varje orb
 och varje funktion den exporterar, genererad ur källan så den inte kan glida.
 Bägge ligger också som vanlig HTML i [docs/](docs/): öppna filen, ingen server
@@ -24,7 +23,9 @@ och inget nät behövs. Guiderna är på engelska; **[Syntaxen](docs/SYNTAX.sv.m
 
 ## Bygg
 
-Du behöver `clang`. Inget annat - ingen Rust, ingen Node, ingen pakethanterare.
+Du behöver `clang`, och `bash` (Git Bash på Windows). Inget annat för att bygga och
+använda Orion. Lsp- och wasm-grindarna och lekplatsen vill också ha `node`, och
+dokumentationsgrinden `python`.
 
 ```sh
 bash tools/bootstrap.sh
@@ -44,22 +45,31 @@ Ingen projektfil, ingen utdatasökväg att namnge, ingen clang-rad att skriva.
 
 ## Kontrollera
 
+```sh
+bash tools/gates.sh              # alla grindar, några åt gången
+bash tools/gates.sh negative lsp # bara de vars namn innehåller ett ord
+```
+
+De som är värda att kunna vid namn:
+
 | grind | vad den bevisar |
 |---|---|
 | `tools/seed_check.sh` | det incheckade fröet bygger fortfarande kompilatorn, så en färsk klon kan starta upp |
-| `tools/test.sh` | 228 röktester, ett drag i taget |
+| `tools/test.sh` | röktestsviten, ett drag per program |
 | `tools/project_test.sh` | grindarna som behöver ett projekt: det deterministiska certifikatet, orb-synlighet |
-| `tools/negative_test.sh` | 37 program som måste *avvisas*, med rätt meddelande |
+| `tools/negative_test.sh` | program som måste *avvisas*, med rätt meddelande |
 | `tools/combo_test.sh` | varje par av drag använt tillsammans |
-| `tools/demos_smoke.sh` | de 23 demoprogrammen går fortfarande |
+| `tools/demos_smoke.sh` | demoprogrammen går fortfarande |
 | `tools/docs_check.sh` | varje kodexempel i fältguiden kompilerar |
 | `tools/wasm_conformance.sh` | wasm-backenden faller inte tillbaka |
 | `tools/lsp_test.sh` | editorservern svarar som en editor frågar |
-| `tools/region_shrink_test.sh` | arenan ger minne tillbaka och tröskar inte |
+| `tools/count_test.sh` | varje värde ges tillbaka, och inget medan det används |
 | `tools/compile_bench.sh` | hur snabbt kompilatorn går |
+| `tools/health.or` | gates, fart, minne och öppna fel som CSV |
+| `tools/compare.py` | samma små program i Orion, C, Rust, Go, Java, JavaScript och Python |
 | `tools/runtime_bench.sh` | hur snabb koden den skickar ut är |
 
-CI kör dem på Linux, Windows och macOS, från en utcheckning utan en enda binär
+CI kör samma fil på Linux, Windows och macOS, från en utcheckning utan en enda binär
 på disk, för hand från Actions-fliken och vid varje pull request. Första gången
 den kördes hittade den elva riktiga fel: Windows-API:er utan vakt i runtimen,
 MSVC-flaggor till macOS-länkaren, ett gammalt frö, och fem grindar som lärde ut
@@ -76,11 +86,12 @@ orion prog.or prog.wasm orbs
 ```
 
 Modulen står för sig själv: värden ger förmågor (rita, indata, `print`), aldrig
-datastruktursemantik. `node tools/playground.js` serverar fältguiden med varje
-exempel körbart i webbläsaren.
+datastruktursemantik. `node tools/playground.js` serverar fältguiden med
+exemplen körbara i webbläsaren; de som använder lambdor eller namngivna argument
+går bara nativt.
 
 Det är en andrahandsbackend, inte en spegel av den native. Röktestsviten körd
-genom wasm ger rätt svar på 164 av 228; resten använder ett drag den inte har.
+genom wasm ger rätt svar på ungefär sju av tio; resten använder ett drag den inte har.
 CI grindar mot regression, inte mot 100 %. Schemaläggaren för async
 (`spawn`/`await` med parkerade uppgifter) behöver riktig stackväxling och
 förblir native.
@@ -104,10 +115,9 @@ samma IR på båda värdarna.
 
 Kända luckor:
 
-- **`x = push(x, v)` kopierar** när kompilatorn inte kan bevisa att `x` ägs
-  ensamt. Det vanliga `mut x = []`-bygget i en loop är bevisat och trycker på
-  plats; en lista som har alias, sparas eller fångas förblir en kopia.
-  `push_mut` är vägen ut.
+- **`x = append(x, v)` kopierar** när kompilatorn inte kan bevisa att `x` ägs
+  ensamt. Det vanliga `edit x = []`-bygget i en loop är bevisat och lägger till
+  på plats; en lista som har alias, sparas eller fångas förblir en kopia.
 - **Fleranvända effekter är experimentella.** Engångs (`perform` / `handle` /
   `resume`) är den kärna som stöds och fungerar överallt. `ask` / `resume_with`
   går bara på Windows-fibrer; annars svarar `resumable_ok()` 0 och `ask` vägrar

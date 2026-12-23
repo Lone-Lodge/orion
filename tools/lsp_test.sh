@@ -53,6 +53,7 @@ esac
 DOC_TEXT="$(sed 's/\\/\\\\/g; s/"/\\"/g' "$DOC" | awk '{printf "%s\\n", $0}')"
 
 msg() {  # $1 = json body
+    local LC_ALL=C  # bytes, not characters
     printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
 }
 
@@ -73,6 +74,12 @@ REQ_FILE="$TMP/requests"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\",\"text\":\"define main() -> int:\\n\\tx = 1  \\n\\n\\n    x\\n\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
+    # An answer that holds more bytes than characters.
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///åäö.or\",\"text\":\"define main():\\n    print_line(\\\"räksmörgås 😀\\\")  \\n\"}}}"
+    msg "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"file:///åäö.or\"}}}"
+    # Neither may stop the server: text that is not JSON, and an id that is a text.
+    msg "{\"jsonrpc\":"
+    msg "{\"jsonrpc\":\"2.0\",\"id\":\"ten\",\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":{}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":{}}"
 } > "$REQ_FILE"
@@ -112,7 +119,27 @@ check "after a dot: the type's field"   '"label":"x","kind":5,"detail":"field: i
 check "after a dot: a fn taking it"     '"label":"area","kind":2,"detail":"Point.area() -> int"'
 check "format key announced"            '"documentFormattingProvider":true'
 check "formatting fixes the dirty doc"  '"newText":"define main() -> int:\n    x = 1\n\n    x\n"'
+check "a text id comes back as one"     '"id":"ten","result":[]'
 check "formatting no-ops the clean doc" '"id":9,"result":[]'
+
+check "formatting keeps å, ä and ö"     'räksmörgås 😀'
+# Every length must land where the next message begins, as an editor reads it.
+framed() {
+    local LC_ALL=C rest n nl=$'\r\n\r\n'
+    rest="$(cat "$OUT"; printf .)"; rest="${rest%.}"
+    while [ -n "$rest" ]; do
+        case "$rest" in "Content-Length: "*) ;; *) return 1 ;; esac
+        n="${rest%%"$nl"*}"; n="${n#Content-Length: }"
+        rest="${rest#*"$nl"}"
+        [ "$n" -le "${#rest}" ] || return 1
+        rest="${rest:$n}"
+    done
+}
+if framed; then
+    printf "  %-34s ok\n" "every length counts bytes"; pass=$((pass + 1))
+else
+    printf "  %-34s FAILED\n" "every length counts bytes"; fail=$((fail + 1))
+fi
 
 # A diagnostic must NOT be attributed to the temp file the server compiles, nor
 # leak the compiler's own orb paths into the document's diagnostics.

@@ -63,15 +63,16 @@ field() { printf '%s' "$1" | sed -n "s/.*$2=\([0-9]*\).*/\1/p"; }
 
 RESULTS="$TMP/results.txt"
 : > "$RESULTS"
-printf "  %-8s %8s %8s %8s %8s %8s %10s\n" case total_ms lex parse ir emit ms/kloc
+printf "  %-8s %8s %8s %8s %8s %8s %10s %8s\n" case total_ms lex parse ir emit ms/kloc rss_mb
 for entry in $CASES; do
     name="${entry%%:*}"; src="${entry#*:}"
     [ -f "$src" ] || { printf "  %-8s (missing)\n" "$name"; continue; }
     row="$(measure "$src")"
     [ -z "$row" ] && { printf "  %-8s FAILED to compile\n" "$name"; continue; }
-    printf "  %-8s %8s %8s %8s %8s %8s %10s\n" "$name" \
+    printf "  %-8s %8s %8s %8s %8s %8s %10s %8s\n" "$name" \
         "$(field "$row" total_ms)" "$(field "$row" lex_ms)" "$(field "$row" parse_ms)" \
-        "$(field "$row" ir_ms)" "$(field "$row" emit_ms)" "$(field "$row" ms_per_kloc)"
+        "$(field "$row" ir_ms)" "$(field "$row" emit_ms)" "$(field "$row" ms_per_kloc)" \
+        "$(( $(field "$row" rss_kb) / 1024 ))"
     echo "$name $(field "$row" total_ms) $(field "$row" lines) $(field "$row" insts) $(field "$row" rss_kb)" >> "$RESULTS"
 done
 
