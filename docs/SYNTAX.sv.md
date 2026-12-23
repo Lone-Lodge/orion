@@ -126,8 +126,25 @@ så migrationen var ren omstavning - identisk IR.
 
 ## Muterbarhet
 
-Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x = 0`,
-`define tick(edit world: world):`. Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
+Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x = 0`.
+
+En parameter med `edit` ändrar anroparens värde, och anropet säger det också:
+
+```python
+define bump(edit xs: list of number, by = 1):
+    xs[0] = xs[0] + by
+
+edit hits = [0, 7]
+bump(edit hits)                         # hits är nu [1, 7]
+```
+
+- Efter `edit` i ett anrop står ett namn som självt är `edit`.
+- Värdet går tillbaka när funktionen svarar. Andra namn som hade samma lista behåller sin.
+- Svarar funktionen också med något skrivs det ut: `define pop(edit xs: list of text) -> text:`.
+- Utan `edit` går det inte att skriva i en parameter. Ändra en kopia: `edit mine = xs`.
+- En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
+
+Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 
 ## Kontrollflöde
 
@@ -138,7 +155,7 @@ Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x
 - `collect` samlar ur en loop, `where` filtrerar.
 - `loop parallel i in 0 until n:` kör varven på egna trådar. Varje varv skriver bara sin
   egen plats: `out[i] = ...`.
-- `choose x:` med `pattern then body`-armar.
+- `choose x:` med `pattern then body`-armar. `true` och `false` är mönster som andra.
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
 
 ## Fel
@@ -148,7 +165,8 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 
 ## Kontrakt, effekter, determinism
 
-- `require` / `ensure` - för- och eftervillkor.
+- `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
+  varje väg ut: `ensure r > 0` högst upp gäller värdet `r` har när funktionen svarar.
 - `defer expr` - kör vid utträde (LIFO). Namnen betyder det de betyder där `defer` står;
   värdet läses när uttrycket körs.
 - `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer:

@@ -41,6 +41,8 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
    changed: `bash tools/orb_shapes.sh`. Commit the result.
 
 ## Gotchas
+- A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
+- `ensure` is checked when its block is left, not where it stands.
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
   type you use it as is the type it gets.
 - For a web page: `orbit web file.or`. A whole number reaches JavaScript as a BigInt.
