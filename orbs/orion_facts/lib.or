@@ -13,11 +13,29 @@ public type Fault: at: text, line: number, col: number, why: text, callee: text
 
 # What a condition says when it holds: nothing can make it hold, or the facts to
 # go on from and more of them, three numbers each: a value, its least, its most.
-type Settled: never: truth, facts: number, more: list of number
+# `near` is about two values: the first is at most the second and this much more.
+type Settled: never: truth, facts: number, more: list of number, near: list of number
+
+# What a function answers with, whatever it is handed: the least and the most of it
+# and of its length, and how near it is to what it was handed (`near_codes`).
+type Answer: known: truth, low: number, high: number, short: number, tall: number, near: list of number
 
 # Where each function is, the last `require` it is sure to reach from its first
 # line, or -1, and whether tables are only written to by the name that holds them.
-type Program: functions: list of IRFn, places: table of number, needs: list of number, steady: truth
+# The rest is for proofs, filled in callees first: the last of the `require` lines a
+# function opens with, or -1, its answer, and which arguments it calls.
+type Program: functions: list of IRFn, places: table of number, needs: list of number, steady: truth, opens: list of number, answers: list of Answer, asks: list of list of number, done: list of truth
+
+# How to follow a function. To the end, or to `last` with something known of the
+# arguments: four numbers for each, its least and most and its length's, how `near`
+# they are to each other, and the places of the `has` questions that are true. With
+# `strict` everything that may stop it is found, and `guess` holds what the loops
+# keep true, see `follow`.
+type View: strict: truth, last: number, given: list of number, near: list of number, keys: list of number, guess: table of number
+
+# `calls` are the functions it reaches, `asks` the arguments it calls, and `misses`
+# the guesses that did not hold.
+type Walk: found: list of Fault, calls: list of Fault, asks: list of number, answer: Answer, misses: table of number
 
 define least() -> number:
     0 - 9223372036854775807 - 1
@@ -71,6 +89,87 @@ define high_of(hi: list of number, chain: list of number, facts: number, id: num
     at = fact_about(chain, facts, id)
     if at < 0 then hi[id] else chain[at * 4 + 3]
 
+# --- How far apart two values are ---
+#
+# A chain also holds `a <= b + c`, as (the one before, -1 - a, b, c). `nothing` is
+# the value 0, so that one bound is a distance too.
+
+define nothing() -> number:
+    -1
+
+define far() -> number:
+    4611686018427387904
+
+define place_in(ids: list of number, id: number) -> number:
+    loop i in 0 until length(ids):
+        if ids[i] is id:
+            return i
+    -1
+
+# The least c that is known to make `a <= b + c`, or `far()`.
+define gap(a: number, b: number, lo: list of number, hi: list of number, chain: list of number, facts: number) -> number:
+    if a is b:
+        return 0
+    edit ids = [a]
+    edit way = [0]
+    loop _ in 0 until 8:
+        edit moved = false
+        loop k in 0 until length(ids):
+            if ids[k] >= 0:
+                high = high_of(hi, chain, facts, ids[k])
+                if high < far():
+                    at = place_in(ids, nothing())
+                    total = plus_or_edge(way[k], high)
+                    if at < 0:
+                        ids = __push_inplace(ids, nothing())
+                        way = __push_inplace(way, total)
+                        moved = true
+                    else if total < way[at]:
+                        way[at] = total
+                        moved = true
+        edit at = facts
+        loop:
+            if at < 0:
+                break
+            if chain[at * 4 + 1] < 0:
+                from = -1 - chain[at * 4 + 1]
+                edit total = far()
+                known = place_in(ids, from)
+                if known >= 0:
+                    total = way[known]
+                zero = place_in(ids, nothing())
+                if zero >= 0:
+                    total = smaller(total, minus_or_edge(way[zero], low_of(lo, chain, facts, from)))
+                if total < far():
+                    total = plus_or_edge(total, chain[at * 4 + 3])
+                    to = place_in(ids, chain[at * 4 + 2])
+                    if to < 0:
+                        ids = __push_inplace(ids, chain[at * 4 + 2])
+                        way = __push_inplace(way, total)
+                        moved = true
+                    else if total < way[to]:
+                        way[to] = total
+                        moved = true
+            at = chain[at * 4]
+        if not moved:
+            break
+    edit best = far()
+    to = place_in(ids, b)
+    if to >= 0:
+        best = way[to]
+    zero = place_in(ids, nothing())
+    if zero >= 0 and b >= 0:
+        best = smaller(best, minus_or_edge(way[zero], low_of(lo, chain, facts, b)))
+    smaller(best, far())
+
+define surely_least(id: number, lo: list of number, hi: list of number, chain: list of number, facts: number) -> number:
+    by = gap(nothing(), id, lo, hi, chain, facts)
+    larger(low_of(lo, chain, facts, id), if by < far() then minus_or_edge(0, by) else least())
+
+define surely_most(id: number, lo: list of number, hi: list of number, chain: list of number, facts: number) -> number:
+    by = gap(id, nothing(), lo, hi, chain, facts)
+    smaller(high_of(hi, chain, facts, id), if by < far() then by else most())
+
 # What two ways to the same place agree on.
 define facts_shared(chain: list of number, one: number, other: number) -> number:
     edit a = one
@@ -90,15 +189,33 @@ define is_compare(op: text) -> truth:
 define opposite(op: text) -> text:
     if op is "icmp_lt" then "icmp_ge" else (if op is "icmp_ge" then "icmp_lt" else (if op is "icmp_le" then "icmp_gt" else (if op is "icmp_gt" then "icmp_le" else (if op is "icmp_eq" then "icmp_ne" else "icmp_eq"))))
 
-define settle_compare(op: text, a: number, b: number, lo: list of number, hi: list of number, chain: list of number, facts: number) -> Settled:
+define settle_compare(op: text, a: number, b: number, lo: list of number, hi: list of number, chain: list of number, facts: number, strict: truth) -> Settled:
     if op is "icmp_gt" or op is "icmp_ge":
-        return settle_compare(if op is "icmp_gt" then "icmp_lt" else "icmp_le", b, a, lo, hi, chain, facts)
+        return settle_compare(if op is "icmp_gt" then "icmp_lt" else "icmp_le", b, a, lo, hi, chain, facts, strict)
     al = low_of(lo, chain, facts, a)
     ah = high_of(hi, chain, facts, a)
     bl = low_of(lo, chain, facts, b)
     bh = high_of(hi, chain, facts, b)
     edit never = false
     edit more: list of number = []
+    edit near: list of number = []
+    if strict:
+        up = gap(a, b, lo, hi, chain, facts)
+        down = gap(b, a, lo, hi, chain, facts)
+        if op is "icmp_lt":
+            never = down <= 0
+            near = [a, b, -1]
+        else if op is "icmp_le":
+            never = down < 0
+            near = [a, b, 0]
+        else if op is "icmp_eq":
+            never = up < 0 or down < 0
+            near = [a, b, 0, b, a, 0]
+        else:
+            never = up <= 0 and down <= 0
+            near = if up is 0 then [a, b, -1] else (if down is 0 then [b, a, -1] else [])
+        if never:
+            return Settled{never: true, facts: facts, more: [], near: []}
     if op is "icmp_lt":
         never = a is b or al >= bh
         if not never:
@@ -135,33 +252,33 @@ define settle_compare(op: text, a: number, b: number, lo: list of number, hi: li
                     more = append(append(append(more, b), bl + 1), bh)
                 else if bh is al:
                     more = append(append(append(more, b), bl), bh - 1)
-    Settled{never: never, facts: facts, more: more}
+    Settled{never: never, facts: facts, more: more, near: near}
 
 # What follows when the truth `id` is `want`. `ways` has two facts for each `phi`,
 # those its two sides came with, -2 for a side that nothing comes from.
-define settle(id: number, want: truth, insts: list of Inst, same: list of number, lo: list of number, hi: list of number, chain: list of number, ways: list of number, facts: number) -> Settled:
+define settle(id: number, want: truth, insts: list of Inst, same: list of number, lo: list of number, hi: list of number, chain: list of number, ways: list of number, facts: number, strict: truth) -> Settled:
     op = if id < length(insts) then insts[id].op else ""
     if is_compare(op):
-        return settle_compare(if want then op else opposite(op), same[insts[id].lhs], same[insts[id].rhs], lo, hi, chain, facts)
+        return settle_compare(if want then op else opposite(op), same[insts[id].lhs], same[insts[id].rhs], lo, hi, chain, facts, strict)
     if op is "inot":
-        return settle(same[insts[id].value], not want, insts, same, lo, hi, chain, ways, facts)
+        return settle(same[insts[id].value], not want, insts, same, lo, hi, chain, ways, facts, strict)
     if op is "phi" and insts[id].type_text is "truth":
-        edit one = Settled{never: true, facts: facts, more: []}
-        edit two = Settled{never: true, facts: facts, more: []}
+        edit one = Settled{never: true, facts: facts, more: [], near: []}
+        edit two = Settled{never: true, facts: facts, more: [], near: []}
         if ways[id * 2] > 0 - 2:
-            one = settle(same[insts[id].lhs], want, insts, same, lo, hi, chain, ways, ways[id * 2])
+            one = settle(same[insts[id].lhs], want, insts, same, lo, hi, chain, ways, ways[id * 2], strict)
         if ways[id * 2 + 1] > 0 - 2:
-            two = settle(same[insts[id].rhs], want, insts, same, lo, hi, chain, ways, ways[id * 2 + 1])
+            two = settle(same[insts[id].rhs], want, insts, same, lo, hi, chain, ways, ways[id * 2 + 1], strict)
         if one.never:
             return two
         if two.never:
             return one
-        return Settled{never: false, facts: facts, more: []}
+        return Settled{never: false, facts: facts, more: [], near: []}
     low = low_of(lo, chain, facts, id)
     high = high_of(hi, chain, facts, id)
     if want:
-        return Settled{never: low is 0 and high is 0, facts: facts, more: if low is 0 and high > 0 then [id, 1, high] else []}
-    Settled{never: low > 0 or high < 0, facts: facts, more: if low < 0 or high > 0 then [id, 0, 0] else []}
+        return Settled{never: low is 0 and high is 0, facts: facts, more: if low is 0 and high > 0 then [id, 1, high] else [], near: []}
+    Settled{never: low > 0 or high < 0, facts: facts, more: if low < 0 or high > 0 then [id, 0, 0] else [], near: []}
 
 # --- Order ---
 
@@ -230,24 +347,39 @@ define is_known_key(op: text) -> truth:
 define is_same_key(a: Inst, b: Inst) -> truth:
     a.op is b.op and (if a.op is "const_str" then a.name is b.name else a.value is b.value)
 
-# 1 the table has the key, 0 it has not, -1 nobody knows. `asked` holds the places
-# of the `has` questions so far.
-define has_key(table_id: number, key: number, insts: list of Inst, same: list of number, lo: list of number, hi: list of number, chain: list of number, asked: list of number, facts: number) -> number:
+# 1 the table has the key, 0 it has not, -1 nobody knows. The key is value `key`, or
+# the one `asks_for` writes out. `asked` holds the places of the `has` questions so
+# far, and `grown` the table that a table in a loop started as, if it only grows.
+define has_key(table_id: number, key: number, asks_for: Inst, grown: list of number, insts: list of Inst, same: list of number, lo: list of number, hi: list of number, chain: list of number, asked: list of number, facts: number) -> number:
     unknown = 0 - 1
     n = length(insts)
-    known = is_known_key(insts[key].op)
+    known = is_known_key(asks_for.op)
+    # Every key of a table is in it.
+    edit listed = -1
+    if asks_for.op is "list_at":
+        keys = same[asks_for.value]
+        if keys < n:
+            if insts[keys].op is "map_keys":
+                listed = same[insts[keys].value]
     edit m = table_id
+    edit absent = 0
     loop:
-        if m >= n:
-            return unknown
+        if m is listed:
+            return 1
         loop q in asked:
             if same[insts[q].value] is m:
                 k = same[insts[q].lhs]
-                if k is key or (known and k < n and is_same_key(insts[k], insts[key])):
+                if k is key or (known and k < n and is_same_key(insts[k], asks_for)):
                     if low_of(lo, chain, facts, q) > 0:
                         return 1
                     if high_of(hi, chain, facts, q) is 0:
-                        return 0
+                        return absent
+        if m >= n:
+            if grown[m] < 0:
+                return unknown
+            m = grown[m]
+            absent = unknown
+            continue
         made = insts[m]
         if made.op is "map_lit":
             edit sure = known
@@ -257,20 +389,23 @@ define has_key(table_id: number, key: number, insts: list of Inst, same: list of
                     return 1
                 if k >= n:
                     sure = false
-                else if known and is_same_key(insts[k], insts[key]):
+                else if known and is_same_key(insts[k], asks_for):
                     return 1
                 else if not is_known_key(insts[k].op):
                     sure = false
-            return if sure or length(made.args) is 0 then 0 else unknown
+            return if sure or length(made.args) is 0 then absent else unknown
         if made.op is not "map_set_val" and made.op is not "map_remove":
             return unknown
         k = same[made.lhs]
-        if k is key or (known and k < n and is_same_key(insts[k], insts[key])):
-            return if made.op is "map_set_val" then 1 else 0
-        if k >= n or not known:
-            return unknown
-        if not is_known_key(insts[k].op):
-            return unknown
+        if k is key or (known and k < n and is_same_key(insts[k], asks_for)):
+            return if made.op is "map_set_val" then 1 else absent
+        edit differs = known and k < n
+        if differs:
+            differs = is_known_key(insts[k].op)
+        if not differs:
+            if made.op is "map_remove":
+                return unknown
+            absent = unknown
         m = same[made.value]
     unknown
 
@@ -364,15 +499,22 @@ define is_worth_a_look(f: IRFn, program: Program) -> truth:
                     return true
     false
 
+define is_list(type_text: text) -> truth:
+    type_text is "list" or starts_with(type_text, "list:")
+
 define is_followed(type_text: text) -> truth:
-    type_text is "i64" or type_text is "truth" or type_text is "list" or type_text is "map" or starts_with(type_text, "list:") or starts_with(type_text, "map:")
+    type_text is "i64" or type_text is "truth" or type_text is "map" or is_list(type_text) or starts_with(type_text, "map:")
+
+define is_function(type_text: text) -> truth:
+    type_text is "fn" or starts_with(type_text, "fn")
 
 # How a loop changes a variable by this store: 2 it grows by one, 1 it grows, 3 an
-# item of the list is replaced, 0 anything else.
+# item of the list is replaced, 4 a key of the table is written, 0 anything else.
 define store_kind(inst: Inst, insts: list of Inst) -> number:
     new = insts[inst.lhs]
-    if new.op is "list_set_val":
-        return if insts[new.value].op is "load" and insts[new.value].value is inst.value then 3 else 0
+    if new.op is "list_set_val" or new.op is "map_set_val":
+        kind = if new.op is "list_set_val" then 3 else 4
+        return if insts[new.value].op is "load" and insts[new.value].value is inst.value then kind else 0
     if new.op is not "iadd":
         return 0
     if insts[new.lhs].op is not "load" or insts[new.lhs].value is not inst.value or insts[new.rhs].op is not "iconst":
@@ -383,15 +525,71 @@ define store_kind(inst: Inst, insts: list of Inst) -> number:
     by = insts[new.rhs].value
     if by is 1 then 2 else (if by >= 0 then 1 else 0)
 
-# Every fault in `f`. With `given` it is called with something known, four numbers
-# for each argument: its least and most, and its length's; the answer is then the
-# first `require` up to `last` that cannot hold.
-define follow(f: IRFn, program: Program, given: list of number, last: number) -> list of Fault:
+# The store that adds to a variable once each turn of a counting loop, or -1.
+define adding_store(alloca: number, head: number, end: number, insts: list of Inst, ends: list of number) -> number:
+    edit at = -1
+    edit skip = 0
+    loop j in head + 1 until end:
+        if ends[j] >= 0:
+            skip = larger(skip, ends[j])
+        if insts[j].op is "store" and insts[j].value is alloca:
+            new = insts[insts[j].lhs]
+            if at >= 0 or j < skip or new.op is not "iadd" or new.value is not 1:
+                return -1
+            if insts[new.lhs].op is not "load" or insts[new.lhs].value is not alloca:
+                return -1
+            at = j
+    at
+
+define is_same_each_time(op: text) -> truth:
+    is_compare(op) or op is "list_at" or op is "map_get" or op is "field_load" or op is "text_byte_at" or op is "text_len" or op is "text_chars" or op is "iadd" or op is "isub" or op is "imul" or op is "idiv" or op is "imod" or op is "bit_and" or op is "shr" or op is "map_len"
+
+# What stops no program: the rest is looked at one by one, or not known here.
+define is_harmless(op: text) -> truth:
+    is_compare(op) or contains("|alloca|load|store|label|br|br_if|return|param|phi|select|iconst|fconst|const_str|fcmp|fadd|fsub|fmul|fdiv|frem|fmath1|fmath2|sitofp|bits_of_real|real_of_bits|iand|ior|inot|bit_and|bit_or|bit_xor|int_to_ptr|int_to_text|truth_text|f64_to_text|text_concat|text_join|text_len|text_chars|text_contains|text_slice|text_hash|text_eq|text_ne|text_lt|text_le|text_gt|text_ge|list_lit|list_len|list_push|list_push_mut|list_slice|map_lit|map_len|map_has|map_get_or|map_set_val|map_remove|map_keys|map_values|struct_cons|field_load|print_int|print_float|print_raw|print_str|print_text|bytes_from_text|bytes_to_text|bytes_slice|bytes_concat|bytes_piece|byte_text|argc|arguments|file_read|file_write|time_now_ms|monotonic_ms|sleep_ms|", "|{op}|")
+
+define is_harmless_c(name: text) -> truth:
+    name is "orion_map_copy" or name is "orion_line" or name is "orion_trace_enter" or name is "text_is_number"
+
+# No list or text in memory is longer.
+define longest() -> number:
+    281474976710656
+
+define most_of_type(type_text: text) -> number:
+    if type_text is "u8" then 255 else (if type_text is "u16" then 65535 else (if type_text is "u32" then 4294967295 else most()))
+
+# Which value an argument, or its length, stands for: `code` is twice the place of
+# the argument, and one more for the length.
+define by_code(code: number, args: list of number, size: list of number) -> number:
+    if code // 2 >= length(args):
+        return -2
+    id = args[code // 2]
+    if code % 2 is 0 then id else (if size[id] >= 0 then size[id] else -2)
+
+define nowhere() -> Inst:
+    Inst{op: "", type_text: "", value: 0, lhs: 0, rhs: 0, name: "", args: []}
+
+# What is found in `f`.
+#
+# Without `strict`: every place that stops the program each time it is reached.
+#
+# With it: every place that may, for all that is known. What a loop does not change
+# is easy; for the rest it guesses that what is true before the loop stays true,
+# goes on from there, and looks at the end of the turn if it did. `misses` says what
+# to guess instead: a wider bound, or `least()` for nothing at all. A walk with no
+# misses has proved its guesses, see `prove`.
+define follow(f: IRFn, program: Program, view: View) -> Walk:
     insts = f.instructions
+    strict = view.strict
+    last = view.last
+    given = view.given
     n = if last >= 0 then last + 1 else length(insts)
     none = 0 - 1
     labels = label_places(insts)
     edit found: list of Fault = []
+    edit calls: list of Fault = []
+    edit asks: list of number = []
+    edit misses: table of number = {}
     # `__push_inplace`, for the functions that read these only borrow them, and
     # `append` would copy the whole list each time because of it.
     # By instruction: the value it is, the way in of a label, the end of a loop.
@@ -406,8 +604,10 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
     edit size: list of number = []
     edit turn: list of number = []
     edit start: list of number = []
+    edit grown: list of number = []
     edit cur: list of number = []
     edit var_truth: list of truth = []
+    edit var_at: list of number = []
     loop i in 0 until length(insts):
         inst = insts[i]
         same = append(same, i)
@@ -420,10 +620,12 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
         size = __push_inplace(size, none)
         turn = __push_inplace(turn, none)
         start = __push_inplace(start, most())
+        grown = __push_inplace(grown, none)
         if inst.op is "alloca" and is_followed(inst.type_text):
             var_of = append(var_of, length(cur))
             cur = append(cur, i)
             var_truth = append(var_truth, inst.type_text is "truth")
+            var_at = append(var_at, i)
         else:
             var_of = append(var_of, none)
         if inst.op is "br" or inst.op is "br_if":
@@ -444,6 +646,17 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
     edit way_cur: list of list of number = []
     edit alive = true
     edit here = none
+    # Only for proofs. What the arguments are, the values worth measuring from, what
+    # was read before, what the guesses of each loop owe at its end, four numbers
+    # each and their name, and the guessed most of what is added in each turn.
+    edit args: list of number = []
+    edit marks: list of number = []
+    edit seen: table of number = {}
+    edit owed: list of number = []
+    edit owed_name: list of text = []
+    edit adds: table of number = {}
+    edit answer = Answer{known: false, low: 0, high: 0, short: 0, tall: 0, near: []}
+    tall_most = if strict then longest() else most()
     loop i in 0 until n:
         inst = insts[i]
         op = inst.op
@@ -453,7 +666,11 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
             size = __push_inplace(size, none)
             turn = __push_inplace(turn, none)
             start = __push_inplace(start, most())
+            grown = __push_inplace(grown, none)
         edit why = ""
+        edit doubt = ""
+        # What is learned here of two values, three numbers each: a <= b + c.
+        edit near: list of number = []
         if op is "label":
             here = i
             way = arrive[i]
@@ -507,6 +724,28 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                             lo[used] = short
                             hi[used] = tall
                             used = used + 1
+                    if strict:
+                        # As far from each mark as on the way that is furthest.
+                        loop which in 0 until 2:
+                            if which is 1 and long is not used - 1:
+                                break
+                            loop m in larger(0, length(marks) - 24) until length(marks):
+                                edit up = 0 - far()
+                                edit down = 0 - far()
+                                from = way
+                                loop:
+                                    if from < 0:
+                                        break
+                                    var_id = way_cur[from][v]
+                                    id = if which is 0 then var_id else size[var_id]
+                                    up = larger(up, gap(id, marks[m], lo, hi, chain, way_facts[from]))
+                                    down = larger(down, gap(marks[m], id, lo, hi, chain, way_facts[from]))
+                                    from = way_next[from]
+                                new = if which is 0 then used else long
+                                if up < far():
+                                    near = append(append(append(near, new), marks[m]), up)
+                                if down < far():
+                                    near = append(append(append(near, marks[m]), new), down)
                     lo[used] = low
                     hi[used] = high
                     size[used] = larger(long, none)
@@ -514,6 +753,7 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                     used = used + 1
             if ends[i] >= 0:
                 # What the loop changes is unknown here, but for how it grows.
+                before = cur
                 edit kinds: list of number = []
                 loop _ in 0 until vars:
                     kinds = __push_inplace(kinds, none)
@@ -523,13 +763,23 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                         if v >= 0:
                             kind = store_kind(insts[j], insts)
                             grows = kind is 1 or kind is 2
-                            kinds[v] = if kinds[v] is none then kind else (if grows and (kinds[v] is 1 or kinds[v] is 2) then 1 else (if kind is 3 and kinds[v] is 3 then 3 else 0))
+                            kinds[v] = if kinds[v] is none then kind else (if grows and (kinds[v] is 1 or kinds[v] is 2) then 1 else (if kind >= 3 and kinds[v] is kind then kind else 0))
+                    if strict and is_compare(insts[j].op):
+                        loop side in [insts[j].lhs, insts[j].rhs]:
+                            if side < i and lo[same[side]] < hi[same[side]] and place_in(marks, same[side]) < 0:
+                                marks = __push_inplace(marks, same[side])
                 loop v in 0 until vars:
                     if kinds[v] >= 0:
                         id = cur[v]
                         if kinds[v] is 3 and size[id] < 0:
                             lo[used] = 0
+                            hi[used] = tall_most
                             size[id] = used
+                            used = used + 1
+                        if strict and kinds[v] is 0 and size[id] >= 0:
+                            lo[used] = 0
+                            hi[used] = tall_most
+                            size[used + 1] = used
                             used = used + 1
                         lo[used] = if var_truth[v] then 0 else least()
                         hi[used] = if var_truth[v] then 1 else most()
@@ -540,10 +790,75 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                             start[used] = high_of(hi, chain, facts, id)
                         if kinds[v] is 3:
                             size[used] = size[id]
+                        if kinds[v] is 4:
+                            grown[used] = id
                         cur[v] = used
                         used = used + 1
+                if strict:
+                    # What the loop changes, as codes: twice a variable, one more
+                    # for its length.
+                    edit moves: list of number = []
+                    loop v in 0 until vars:
+                        if kinds[v] >= 0 and not var_truth[v]:
+                            if insts[var_at[v]].type_text is "i64":
+                                moves = append(moves, v * 2)
+                            else if kinds[v] is 0 and size[cur[v]] >= 0:
+                                moves = append(moves, v * 2 + 1)
+                    loop code in moves:
+                        old = by_code(code, before, size)
+                        new = by_code(code, cur, size)
+                        edit marked = [nothing()]
+                        loop m in larger(0, length(marks) - 16) until length(marks):
+                            marked = append(marked, marks[m])
+                        # Beside the others that change, as `- 2 - code`.
+                        loop m in moves:
+                            if m < code:
+                                marked = append(marked, 0 - 2 - m)
+                        loop mark in marked:
+                            loop up in [true, false]:
+                                was = if mark <= 0 - 2 then by_code(0 - 2 - mark, before, size) else mark
+                                now = if mark <= 0 - 2 then by_code(0 - 2 - mark, cur, size) else mark
+                                holds = if up then gap(old, was, lo, hi, chain, facts) else gap(was, old, lo, hi, chain, facts)
+                                name = "{i} {code} {mark} {up}"
+                                guess = larger(holds, get_or(view.guess, name, holds))
+                                if holds < far() and get_or(view.guess, name, 0) is not least():
+                                    if mark is nothing():
+                                        if up:
+                                            hi[new] = smaller(hi[new], guess)
+                                        else:
+                                            lo[new] = larger(lo[new], minus_or_edge(0, guess))
+                                    else:
+                                        near = append(append(append(near, if up then new else now), if up then now else new), guess)
+                                    owed = append(append(append(append(owed, i), if up then 0 - 2 - code else mark), if up then mark else 0 - 2 - code), guess)
+                                    owed_name = append(owed_name, name)
+                        # What is added in each turn, times the turns.
+                        counts = insts[i + 1].op is "load" and (insts[i + 2].op is "icmp_lt" or insts[i + 2].op is "icmp_le") and starts_with(insts[i].name, "f")
+                        if counts and code % 2 is 0:
+                            at = adding_store(var_at[code // 2], i, ends[i], insts, ends)
+                            name = "{i} {code} each turn"
+                            each_turn = get_or(view.guess, name, 0)
+                            if at >= 0 and each_turn >= 0:
+                                from = before[var_of[insts[i + 1].value]]
+                                turns = plus_or_edge(minus_or_edge(surely_most(same[insts[i + 2].rhs], lo, hi, chain, facts), surely_least(from, lo, hi, chain, facts)), 1)
+                                if turns <= 0 or not times_misses(turns, each_turn):
+                                    adds["{at}"] = each_turn
+                                    hi[new] = smaller(hi[new], plus_or_edge(surely_most(old, lo, hi, chain, facts), larger(turns, 0) * each_turn))
         if not alive:
             continue
+        # Reading the same thing again gives the same value.
+        edit me = i
+        if strict and is_same_each_time(op):
+            with_field = op is "field_load"
+            a = if op is "list_at" or op is "map_get" or op is "text_byte_at" or op is "text_len" or op is "text_chars" or op is "map_len" or with_field then same[inst.value] else inst.value
+            unary = op is "text_len" or op is "text_chars" or op is "map_len"
+            b = if with_field or unary then inst.lhs else same[inst.lhs]
+            c = if op is "list_at" or op is "map_get" or op is "text_byte_at" or with_field or unary then 0 else same[inst.rhs]
+            name = "{op} {a} {b} {c}"
+            if has(seen, name):
+                me = seen[name]
+                same[i] = me
+            else:
+                seen[name] = i
         if op is "iconst":
             lo[i] = inst.value
             hi[i] = inst.value
@@ -555,6 +870,15 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
             v = var_of[inst.value]
             if v >= 0:
                 cur[v] = same[inst.lhs]
+            if strict and has(adds, "{i}"):
+                most_added = surely_most(same[insts[inst.lhs].rhs], lo, hi, chain, facts)
+                if most_added > adds["{i}"]:
+                    edit head = i
+                    loop:
+                        if insts[head].op is "label" and ends[head] > i:
+                            break
+                        head = head - 1
+                    misses["{head} {v * 2} each turn"] = if most_added > far() then least() else most_added
         else if op is "int_to_ptr":
             same[i] = same[inst.value]
         else if op is "param":
@@ -565,13 +889,28 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                 hi[used] = given[inst.value * 4 + 3]
                 size[i] = used
                 used = used + 1
+            else if strict and is_list(inst.type_text):
+                lo[used] = 0
+                hi[used] = tall_most
+                size[i] = used
+                used = used + 1
+            if strict:
+                args = append(args, i)
+                if inst.type_text is "i64":
+                    marks = __push_inplace(marks, i)
+                if size[i] >= 0 and is_list(inst.type_text):
+                    marks = __push_inplace(marks, size[i])
+                # How near the arguments are to each other, once all are here.
+                if length(args) is length(f.params):
+                    loop t in 0 until length(view.near) // 3:
+                        near = append(append(append(near, by_code(view.near[t * 3], args, size)), by_code(view.near[t * 3 + 1], args, size)), view.near[t * 3 + 2])
         else if op is "br" or op is "br_if":
             sides = split_bytes(inst.name, 124)
             loop side in 0 until length(sides):
                 edit then_facts = facts
                 edit goes = true
                 if op is "br_if":
-                    told = settle(same[inst.value], side is 0, insts, same, lo, hi, chain, ways, facts)
+                    told = settle(same[inst.value], side is 0, insts, same, lo, hi, chain, ways, facts, strict)
                     goes = not told.never
                     then_facts = told.facts
                     loop t in 0 until length(told.more) // 3:
@@ -579,6 +918,13 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                         loop k in 0 until 3:
                             chain = __push_inplace(chain, told.more[t * 3 + k])
                         then_facts = length(chain) // 4 - 1
+                    if strict:
+                        loop t in 0 until length(told.near) // 3:
+                            chain = __push_inplace(chain, then_facts)
+                            chain = __push_inplace(chain, -1 - told.near[t * 3])
+                            chain = __push_inplace(chain, told.near[t * 3 + 1])
+                            chain = __push_inplace(chain, told.near[t * 3 + 2])
+                            then_facts = length(chain) // 4 - 1
                 to = get_or(labels, sides[side], 0)
                 if goes and to > i:
                     way_next = append(way_next, arrive[to])
@@ -586,8 +932,33 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                     way_facts = append(way_facts, then_facts)
                     way_cur = append(way_cur, cur)
                     arrive[to] = length(way_next) - 1
+                else if goes and strict:
+                    # The end of a turn: did the guesses hold?
+                    loop t in 0 until length(owed_name):
+                        if owed[t * 4] is to:
+                            a = if owed[t * 4 + 1] <= 0 - 2 then by_code(0 - 2 - owed[t * 4 + 1], cur, size) else owed[t * 4 + 1]
+                            b = if owed[t * 4 + 2] <= 0 - 2 then by_code(0 - 2 - owed[t * 4 + 2], cur, size) else owed[t * 4 + 2]
+                            now = if a <= 0 - 2 or b <= 0 - 2 then far() else gap(a, b, lo, hi, chain, then_facts)
+                            if now > owed[t * 4 + 3]:
+                                misses[owed_name[t]] = if now >= far() then least() else larger(now, get_or(misses, owed_name[t], now))
             alive = false
         else if op is "return":
+            if strict and inst.value >= 0 and last < 0:
+                id = same[inst.value]
+                edit now: list of number = []
+                loop code in 0 until length(args) * 2:
+                    to = by_code(code, args, size)
+                    loop from in [id, size[id]]:
+                        now = append(now, if to < 0 or from < 0 then far() else gap(from, to, lo, hi, chain, facts))
+                        now = append(now, if to < 0 or from < 0 then far() else gap(to, from, lo, hi, chain, facts))
+                if answer.known:
+                    loop t in 0 until length(now):
+                        now[t] = larger(now[t], answer.near[t])
+                low = surely_least(id, lo, hi, chain, facts)
+                high = surely_most(id, lo, hi, chain, facts)
+                short = if size[id] < 0 then 0 else surely_least(size[id], lo, hi, chain, facts)
+                tall = if size[id] < 0 then longest() else surely_most(size[id], lo, hi, chain, facts)
+                answer = if answer.known then Answer{known: true, low: smaller(low, answer.low), high: larger(high, answer.high), short: smaller(short, answer.short), tall: larger(tall, answer.tall), near: now} else Answer{known: true, low: low, high: high, short: short, tall: tall, near: now}
             alive = false
         else if op is "phi":
             sides = split_bytes(inst.name, 124)
@@ -614,58 +985,172 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                     hi[used] = larger(high_of(hi, chain, ways[i * 2], size[a]), high_of(hi, chain, ways[i * 2 + 1], size[b]))
                     size[i] = used
                     used = used + 1
+                if strict:
+                    edit marked = [a, b]
+                    loop m in larger(0, length(marks) - 24) until length(marks):
+                        marked = append(marked, marks[m])
+                    loop side in 0 until 2:
+                        one = if side is 0 then a else size[a]
+                        two = if side is 0 then b else size[b]
+                        new = if side is 0 then i else size[i]
+                        if new < 0 or (side is 0 and inst.type_text is not "i64"):
+                            continue
+                        loop m in marked:
+                            up = larger(gap(one, m, lo, hi, chain, ways[i * 2]), gap(two, m, lo, hi, chain, ways[i * 2 + 1]))
+                            down = larger(gap(m, one, lo, hi, chain, ways[i * 2]), gap(m, two, lo, hi, chain, ways[i * 2 + 1]))
+                            if up < far():
+                                near = append(append(append(near, new), m), up)
+                            if down < far():
+                                near = append(append(append(near, m), new), down)
         else if op is "iadd" or op is "isub" or op is "imul":
             a = same[inst.lhs]
             b = same[inst.rhs]
-            al = low_of(lo, chain, facts, a)
-            ah = high_of(hi, chain, facts, a)
-            bl = low_of(lo, chain, facts, b)
-            bh = high_of(hi, chain, facts, b)
+            al = if strict then surely_least(a, lo, hi, chain, facts) else low_of(lo, chain, facts, a)
+            ah = if strict then surely_most(a, lo, hi, chain, facts) else high_of(hi, chain, facts, a)
+            bl = if strict then surely_least(b, lo, hi, chain, facts) else low_of(lo, chain, facts, b)
+            bh = if strict then surely_most(b, lo, hi, chain, facts) else high_of(hi, chain, facts, b)
             edit low = least()
             edit high = most()
-            edit misses = false
+            edit misses_all = false
             edit fits = false
             if op is "iadd":
                 low = plus_or_edge(al, bl)
                 high = plus_or_edge(ah, bh)
-                misses = plus_misses(al, bl) > 0 or plus_misses(ah, bh) < 0
+                misses_all = plus_misses(al, bl) > 0 or plus_misses(ah, bh) < 0
                 fits = plus_misses(al, bl) is 0 and plus_misses(ah, bh) is 0
             else if op is "isub":
                 low = minus_or_edge(al, bh)
                 high = minus_or_edge(ah, bl)
-                misses = minus_misses(al, bh) > 0 or minus_misses(ah, bl) < 0
+                misses_all = minus_misses(al, bh) > 0 or minus_misses(ah, bl) < 0
                 fits = minus_misses(al, bh) is 0 and minus_misses(ah, bl) is 0
             else if al >= 0 and bl >= 0:
-                misses = times_misses(al, bl)
+                misses_all = times_misses(al, bl)
                 fits = not times_misses(ah, bh)
-                if not misses:
+                if not misses_all:
                     low = al * bl
                     high = if fits then ah * bh else most()
-            if misses and inst.value is 1 and inst.name is not "":
+            else if strict and al > 0 - far() and bl > 0 - far():
+                # Of either sign: as far from 0 as the two furthest.
+                one = larger(ah, 0 - al)
+                two = larger(bh, 0 - bl)
+                fits = not times_misses(one, two)
+                if fits:
+                    low = 0 - one * two
+                    high = one * two
+            if misses_all and inst.value is 1 and inst.name is not "":
                 sign = if op is "iadd" then "+" else (if op is "isub" then "-" else "*")
                 why = if al is ah and bl is bh then "{al} {sign} {bl} does not fit in a whole number" else "the answer never fits in a whole number"
                 why = "{why}, the largest is {most()}; write `wrapped(..)` if it should go round"
-            if fits or (inst.value is 1 and not misses):
-                lo[i] = low
-                hi[i] = high
+            if fits or (inst.value is 1 and not misses_all):
+                lo[me] = low
+                hi[me] = high
+                if strict and op is "iadd":
+                    if bh < far():
+                        near = append(append(append(near, me), a), bh)
+                    if bl > 0 - far():
+                        near = append(append(append(near, a), me), 0 - bl)
+                    if ah < far():
+                        near = append(append(append(near, me), b), ah)
+                    if al > 0 - far():
+                        near = append(append(append(near, b), me), 0 - al)
+                    # a + (b - a) // 2 is less than b.
+                    half = half_way(b, insts, same, a)
+                    if half >= 0:
+                        whole = same[insts[half].lhs]
+                        by = gap(b, half, lo, hi, chain, facts)
+                        if by < far():
+                            near = append(append(append(near, me), whole), by)
+                if strict and op is "isub":
+                    if bl > 0 - far():
+                        near = append(append(append(near, me), a), 0 - bl)
+                    if bh < far():
+                        near = append(append(append(near, a), me), bh)
+                    up = gap(a, b, lo, hi, chain, facts)
+                    down = gap(b, a, lo, hi, chain, facts)
+                    if up < far():
+                        hi[me] = smaller(hi[me], up)
+                    if down < far():
+                        lo[me] = larger(lo[me], 0 - down)
+            if strict and inst.value is 1 and not fits:
+                doubt = "this may not fit in a whole number; say how large the numbers can be, with `if` or `require`, or write `wrapped(..)`"
         else if op is "idiv" or op is "imod":
             a = same[inst.lhs]
             b = same[inst.rhs]
-            al = low_of(lo, chain, facts, a)
-            ah = high_of(hi, chain, facts, a)
-            bl = low_of(lo, chain, facts, b)
-            bh = high_of(hi, chain, facts, b)
+            al = if strict then surely_least(a, lo, hi, chain, facts) else low_of(lo, chain, facts, a)
+            ah = if strict then surely_most(a, lo, hi, chain, facts) else high_of(hi, chain, facts, a)
+            bl = if strict then surely_least(b, lo, hi, chain, facts) else low_of(lo, chain, facts, b)
+            bh = if strict then surely_most(b, lo, hi, chain, facts) else high_of(hi, chain, facts, b)
             if bl is 0 and bh is 0:
                 why = "division by zero: the divisor is always 0 here"
             else if al >= 0 and bl > 0:
-                lo[i] = if op is "idiv" then al // bh else 0
-                hi[i] = if op is "idiv" then ah // bl else smaller(ah, bh - 1)
+                lo[me] = if op is "idiv" then al // bh else 0
+                hi[me] = if op is "idiv" then ah // bl else smaller(ah, bh - 1)
+            else if strict and bl > 0:
+                lo[me] = if op is "idiv" then smaller(al, 0) else 0
+                hi[me] = if op is "idiv" then larger(ah, 0) else bh - 1
+            if strict:
+                if bl <= 0 and bh >= 0:
+                    doubt = "nothing here says that this does not divide by 0"
+                else if op is "idiv" and al is least() and bl <= -1 and bh >= -1:
+                    doubt = "the smallest whole number divided by -1 does not fit"
+                if op is "imod" and bl > 0:
+                    near = [me, b, -1]
+                if al >= 0 and bl > 0:
+                    near = append(append(append(near, me), a), if op is "idiv" and al > 0 and bl > 1 then -1 else 0)
+                sum = if a < length(insts) then insts[a] else nowhere()
+                if op is "idiv" and bl is 2 and bh is 2 and sum.op is "iadd" and sum.value is 1:
+                    # Between the two that were added.
+                    one = same[sum.lhs]
+                    two = same[sum.rhs]
+                    up = gap(one, two, lo, hi, chain, facts)
+                    down = gap(two, one, lo, hi, chain, facts)
+                    if up < far():
+                        near = append(append(append(near, me), two), up // 2)
+                        near = append(append(append(near, one), me), 0 - (0 - up) // 2)
+                    if down < far():
+                        near = append(append(append(near, me), one), down // 2)
+                        near = append(append(append(near, two), me), 0 - (0 - down) // 2)
         else if op is "shl" or op is "shr":
             by = same[inst.rhs]
-            bl = low_of(lo, chain, facts, by)
-            bh = high_of(hi, chain, facts, by)
+            bl = if strict then surely_least(by, lo, hi, chain, facts) else low_of(lo, chain, facts, by)
+            bh = if strict then surely_most(by, lo, hi, chain, facts) else high_of(hi, chain, facts, by)
             if inst.name is not "" and (bl > 63 or bh < 0):
                 why = "a whole number is shifted by 0 to 63 places, and this is {if bl > 63 then bl else bh}"
+            if strict and inst.name is not "" and (bl < 0 or bh > 63):
+                doubt = "nothing here says that this shifts by 0 to 63 places"
+            if strict and op is "shr":
+                al = surely_least(same[inst.lhs], lo, hi, chain, facts)
+                if al >= 0:
+                    lo[me] = 0
+                    hi[me] = surely_most(same[inst.lhs], lo, hi, chain, facts)
+        else if op is "bit_and" and strict:
+            loop side in [same[inst.lhs], same[inst.rhs]]:
+                if surely_least(side, lo, hi, chain, facts) >= 0:
+                    lo[me] = 0
+                    hi[me] = smaller(hi[me], surely_most(side, lo, hi, chain, facts))
+        else if op is "text_len" or op is "text_chars" or op is "map_len":
+            if strict:
+                lo[me] = 0
+                hi[me] = tall_most
+                if place_in(marks, me) < 0:
+                    marks = __push_inplace(marks, me)
+        else if op is "text_byte_at":
+            if strict:
+                lo[me] = 0
+                hi[me] = 255
+                text_id = same[inst.value]
+                edit end = -1
+                loop j in 0 until i:
+                    if insts[j].op is "text_len" and same[insts[j].value] is text_id:
+                        end = same[j]
+                        break
+                at = same[inst.lhs]
+                past = end < 0 or gap(at, larger(end, 0), lo, hi, chain, facts) > -1
+                if surely_least(at, lo, hi, chain, facts) < 0 or past:
+                    doubt = "nothing here says that this byte is in the text; ask first, `i >= 0 and i < bytes_count(..)`"
+        else if op is "fptosi":
+            if strict and insts[inst.value].op is not "sitofp" and insts[inst.value].op is not "fconst":
+                doubt = "this number may be too large to be made whole"
         else if op is "list_lit":
             lo[used] = length(inst.args)
             hi[used] = length(inst.args)
@@ -675,49 +1160,101 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
             xs = same[inst.value]
             if size[xs] < 0:
                 lo[used] = 0
+                hi[used] = tall_most
                 size[xs] = used
                 used = used + 1
+            if strict and place_in(marks, size[xs]) < 0:
+                marks = __push_inplace(marks, size[xs])
             if op is "list_len":
                 same[i] = size[xs]
             else if op is "list_slice":
                 from = same[inst.lhs]
                 if lo[from] is 0 and hi[from] is 0 and same[inst.rhs] is size[xs]:
                     same[i] = xs
+                else if strict:
+                    lo[used] = 0
+                    hi[used] = tall_most
+                    size[i] = used
+                    near = [used, size[xs], 0]
+                    used = used + 1
             else if op is "list_push" or op is "list_push_mut":
                 lo[used] = plus_or_edge(low_of(lo, chain, facts, size[xs]), 1)
-                hi[used] = plus_or_edge(high_of(hi, chain, facts, size[xs]), 1)
+                hi[used] = smaller(plus_or_edge(high_of(hi, chain, facts, size[xs]), 1), tall_most)
                 size[i] = used
+                if strict:
+                    near = [used, size[xs], 1, size[xs], used, -1]
                 used = used + 1
             else:
+                index = same[inst.lhs]
                 if op is "list_set_val":
                     size[i] = size[xs]
                 if inst.name is not "":
-                    why = misses_list(same[inst.lhs], size[xs], i, insts, labels, same, lo, hi, turn, start, ends, chain, facts)
+                    why = misses_list(index, size[xs], i, insts, labels, same, lo, hi, turn, start, ends, chain, facts)
+                    if strict:
+                        early = surely_least(index, lo, hi, chain, facts) < 0
+                        late = gap(index, size[xs], lo, hi, chain, facts) > -1
+                        if early or late:
+                            doubt = if early and late then "nothing here says that this item is in the list; ask first, `i >= 0 and i < length(..)`" else (if early then "nothing here says that this item is not before the first; ask first, `i >= 0`" else "nothing here says that this item is not past the end of the list; ask first, `i < length(..)`")
+                            near = [index, size[xs], -1]
+                if strict and op is "list_at":
+                    hi[me] = smaller(hi[me], most_of_type(inst.type_text))
+                    if hi[me] < most():
+                        lo[me] = 0
+                    if xs < length(insts):
+                        if insts[xs].op is "bytes_from_text":
+                            lo[me] = 0
+                            hi[me] = 255
         else if op is "map_has":
             if program.steady:
-                known = has_key(same[inst.value], same[inst.lhs], insts, same, lo, hi, chain, asked, facts)
+                key = same[inst.lhs]
+                known = if place_in(view.keys, i) >= 0 then 1 else has_key(same[inst.value], key, if key < length(insts) then insts[key] else nowhere(), grown, insts, same, lo, hi, chain, asked, facts)
                 if known >= 0:
                     lo[i] = known
                     hi[i] = known
-                else:
-                    asked = __push_inplace(asked, i)
+                asked = append(asked, i)
         else if op is "map_get":
             key = same[inst.lhs]
-            if program.steady and inst.name is not "" and key < length(insts):
-                if has_key(same[inst.value], key, insts, same, lo, hi, chain, asked, facts) is 0:
-                    named = if insts[key].op is "const_str" then " \"{insts[key].name}\"" else (if insts[key].op is "iconst" then " {insts[key].value}" else " like that")
+            if inst.name is not "":
+                asks_for = if key < length(insts) then insts[key] else nowhere()
+                known = if program.steady then has_key(same[inst.value], key, asks_for, grown, insts, same, lo, hi, chain, asked, facts) else -1
+                if known is 0:
+                    named = if asks_for.op is "const_str" then " \"{asks_for.name}\"" else (if asks_for.op is "iconst" then " {asks_for.value}" else " like that")
                     why = "the table has no key{named} here"
+                if known is not 1:
+                    doubt = "nothing here says that the table has this key; ask first, `if has(t, key)`, or read it with `get_or`"
+        else if op is "closure_call":
+            if strict:
+                held = same[inst.value]
+                held_op = if held < length(insts) then insts[held].op else ""
+                if held_op is "param":
+                    if place_in(asks, insts[held].value) < 0:
+                        asks = append(asks, insts[held].value)
+                else if held_op is not "make_closure":
+                    doubt = "nothing here says which function this calls"
+        else if op is "make_closure" or op is "fn_ref":
+            if strict:
+                calls = append(calls, Fault{at: "", line: 0, col: 0, why: "", callee: inst.name})
+                if get_or(program.places, inst.name, -1) >= 0:
+                    if program.opens[program.places[inst.name]] >= 0:
+                        doubt = "it hands on a function that asks with `require`, and nothing here says that it gets what it asks for"
         else if op is "call":
             if inst.name is "orion_map_copy":
                 same[i] = same[inst.args[0]]
             else if is_require(inst) or inst.name is "orion_ensure_at":
                 cond = same[inst.args[0]]
-                told = settle(cond, true, insts, same, lo, hi, chain, ways, facts)
+                told = settle(cond, true, insts, same, lo, hi, chain, ways, facts, strict)
                 where = insts[inst.args[1]].name
+                kind = if is_require(inst) then "require" else "ensure"
+                if strict:
+                    # What it opens with is for the one who calls it to see to.
+                    promised = last < 0 and i <= program.opens[program.places[f.name]]
+                    if not promised:
+                        if not settle(cond, false, insts, same, lo, hi, chain, ways, facts, true).never:
+                            found = append(found, Fault{at: where, line: 0, col: 0, why: "nothing here says that this `{kind}` holds", callee: ""})
                 if told.never:
                     # `require false` says itself that nothing gets this far.
-                    if cond >= length(insts) or insts[inst.args[0]].op is not "iconst":
-                        found = append(found, Fault{at: where, line: 0, col: 0, why: "this `{if is_require(inst) then "require" else "ensure"}` can never hold", callee: ""})
+                    if not strict and (cond >= length(insts) or insts[inst.args[0]].op is not "iconst"):
+                        found = append(found, Fault{at: where, line: 0, col: 0, why: "this `{kind}` can never hold", callee: ""})
                     alive = false
                 else:
                     facts = told.facts
@@ -726,6 +1263,60 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                         loop k in 0 until 3:
                             chain = __push_inplace(chain, told.more[t * 3 + k])
                         facts = length(chain) // 4 - 1
+                    if strict:
+                        near = told.near
+            else if strict and last < 0:
+                callee = get_or(program.places, inst.name, -1)
+                edit has_body = callee >= 0
+                if has_body:
+                    has_body = length(program.functions[callee].instructions) > 0
+                if not has_body:
+                    if inst.name is "orion_text_to_int" or inst.name is "orion_text_to_f64":
+                        doubt = "the text may not be a number, and the program stops then"
+                    else if not is_harmless_c(inst.name):
+                        doubt = "`{inst.name}` is written in C, and nothing here says that it never stops"
+                else:
+                    calls = append(calls, Fault{at: "", line: inst.lhs, col: inst.rhs, why: "", callee: inst.name})
+                    edit given_args: list of number = []
+                    loop arg in inst.args:
+                        given_args = append(given_args, same[arg])
+                    if program.opens[callee] >= 0:
+                        loop broken in follow(program.functions[callee], program, hand_over(program.functions[callee], program.opens[callee], given_args, insts, same, lo, hi, size, grown, chain, asked, facts, program.steady)).found:
+                            found = append(found, Fault{at: "", line: inst.lhs, col: inst.rhs, why: "nothing here says that this call gives `NAME` what it asks for with `require` at {broken.at}", callee: inst.name})
+                            break
+                    # The functions it is handed and calls.
+                    params = program.functions[callee].params
+                    loop p in 0 until length(given_args):
+                        calls_it = if program.done[callee] then place_in(program.asks[callee], p) >= 0 else (p < length(params) and is_function(params[p].type_text))
+                        if calls_it:
+                            id = given_args[p]
+                            held_op = if id < length(insts) then insts[id].op else ""
+                            if held_op is "param":
+                                if place_in(asks, insts[id].value) < 0:
+                                    asks = append(asks, insts[id].value)
+                            else if held_op is not "make_closure" and held_op is not "fn_ref":
+                                doubt = "nothing here says which function this hands on"
+                    if program.done[callee]:
+                        said = program.answers[callee]
+                        if said.known:
+                            lo[i] = larger(lo[i], said.low)
+                            hi[i] = smaller(hi[i], said.high)
+                            if is_list(inst.type_text):
+                                lo[used] = said.short
+                                hi[used] = said.tall
+                                size[i] = used
+                                used = used + 1
+                            loop code in 0 until length(said.near) // 4:
+                                to = by_code(code, given_args, size)
+                                loop part_of in 0 until 2:
+                                    from = if part_of is 0 then i else size[i]
+                                    if to >= 0 and from >= 0:
+                                        up = said.near[code * 4 + part_of * 2]
+                                        down = said.near[code * 4 + part_of * 2 + 1]
+                                        if up < far():
+                                            near = append(append(append(near, from), to), up)
+                                        if down < far():
+                                            near = append(append(append(near, to), from), down)
             else if last < 0 and has(program.places, inst.name):
                 callee = program.places[inst.name]
                 if program.needs[callee] >= 0:
@@ -744,15 +1335,109 @@ define follow(f: IRFn, program: Program, given: list of number, last: number) ->
                             says = true
                         hand = append(append(append(append(hand, low), high), short), tall)
                     if says:
-                        loop broken in follow(program.functions[callee], program, hand, program.needs[callee]):
+                        loop broken in follow(program.functions[callee], program, View{strict: false, last: program.needs[callee], given: hand, near: [], keys: [], guess: {}}).found:
                             if broken.why is not "":
                                 found = append(found, Fault{at: broken.at, line: inst.lhs, col: inst.rhs, why: "", callee: inst.name})
                                 alive = false
+        else if strict and not is_harmless(op):
+            doubt = "nothing here says that `{op}` never stops"
+        if strict:
+            why = ""
+            if doubt is not "" and last < 0:
+                found = append(found, Fault{at: if op is "call" then "" else inst.name, line: if op is "call" then inst.lhs else 0, col: if op is "call" then inst.rhs else 0, why: doubt, callee: ""})
+            if op is "label" or alive:
+                loop t in 0 until length(near) // 3:
+                    if near[t * 3] >= 0 and near[t * 3 + 1] >= 0:
+                        chain = __push_inplace(chain, facts)
+                        chain = __push_inplace(chain, -1 - near[t * 3])
+                        chain = __push_inplace(chain, near[t * 3 + 1])
+                        chain = __push_inplace(chain, near[t * 3 + 2])
+                        facts = length(chain) // 4 - 1
         if why is not "":
             if last < 0:
                 found = append(found, Fault{at: inst.name, line: 0, col: 0, why: why, callee: ""})
             alive = false
-    found
+    Walk{found: found, calls: calls, asks: asks, answer: answer, misses: misses}
+
+# --- Proofs ---
+
+# The call that hands `args` over to `callee`, as far as its opening `require` lines
+# need: what is known here of each and of how near they are to each other.
+define hand_over(callee: IRFn, last: number, args: list of number, insts: list of Inst, same: list of number, lo: list of number, hi: list of number, size: list of number, grown: list of number, chain: list of number, asked: list of number, facts: number, steady: truth) -> View:
+    edit given: list of number = []
+    edit near: list of number = []
+    edit keys: list of number = []
+    loop id in args:
+        given = append(append(given, surely_least(id, lo, hi, chain, facts)), surely_most(id, lo, hi, chain, facts))
+        if size[id] >= 0:
+            given = append(append(given, surely_least(size[id], lo, hi, chain, facts)), surely_most(size[id], lo, hi, chain, facts))
+        else:
+            given = append(append(given, 0), longest())
+    loop one in 0 until length(args) * 2:
+        loop two in 0 until length(args) * 2:
+            a = by_code(one, args, size)
+            b = by_code(two, args, size)
+            if one is not two and a >= 0 and b >= 0:
+                by = gap(a, b, lo, hi, chain, facts)
+                if by < far():
+                    near = append(append(append(near, one), two), by)
+    loop j in 0 to last:
+        inst = callee.instructions[j]
+        if inst.op is "map_has" and steady:
+            into = callee.instructions[inst.value]
+            key = callee.instructions[inst.lhs]
+            if into.op is "param" and (key.op is "param" or is_known_key(key.op)):
+                id = if key.op is "param" then args[key.value] else -1
+                asks_for = if id < 0 then key else (if id < length(insts) then insts[id] else nowhere())
+                if has_key(args[into.value], id, asks_for, grown, insts, same, lo, hi, chain, asked, facts) is 1:
+                    keys = append(keys, j)
+    View{strict: true, last: last, given: given, near: near, keys: keys, guess: {}}
+
+# For `p + (q - p) // 2`, whose second part is `half`: the place of `q - p`, or -1.
+define half_way(half: number, insts: list of Inst, same: list of number, p: number) -> number:
+    if half >= length(insts):
+        return -1
+    by = insts[half]
+    if by.op is not "idiv":
+        return -1
+    whole = same[by.lhs]
+    if whole >= length(insts):
+        return -1
+    if insts[whole].op is "isub" and insts[whole].value is 1 and same[insts[whole].rhs] is p then whole else -1
+
+# The last of the `require` lines a function opens with, or -1: those that only ask
+# about what it is handed, before it does anything else.
+define last_opening_require(insts: list of Inst) -> number:
+    if last_sure_require(insts) < 0:
+        return -1
+    labels = label_places(insts)
+    edit reach = 0
+    edit last = -1
+    loop i in 0 until length(insts):
+        inst = insts[i]
+        op = inst.op
+        asks = is_compare(op) or contains("|param|alloca|store|load|iconst|fconst|const_str|label|br|br_if|phi|fcmp|sitofp|inot|iand|ior|int_to_ptr|list_len|list_at|text_len|text_chars|text_byte_at|map_has|map_len|map_get|field_load|iadd|isub|imul|idiv|imod|text_eq|text_ne|text_lt|text_le|text_gt|text_ge|", "|{op}|")
+        if not asks and not is_require(inst) and not (op is "call" and is_harmless_c(inst.name)):
+            break
+        reach = larger(reach, goes_to(inst, labels))
+        if reach <= i and is_require(inst):
+            last = i
+    last
+
+# Walks `f` until every guess about its loops holds. After many tries it guesses
+# nothing, so that this ends.
+define prove(f: IRFn, program: Program) -> Walk:
+    edit guess: table of number = {}
+    edit walk = Walk{found: [], calls: [], asks: [], answer: Answer{known: false, low: 0, high: 0, short: 0, tall: 0, near: []}, misses: {}}
+    loop _ in 0 until 400:
+        walk = follow(f, program, View{strict: true, last: -1, given: [], near: [], keys: [], guess: guess})
+        if length(walk.misses) is 0:
+            break
+        loop name, by in walk.misses:
+            tries = get_or(guess, "{name}#", 0) + 1
+            guess["{name}#"] = tries
+            guess[name] = if tries > 3 then least() else by
+    walk
 
 # Everything in the program that stops it each time it is reached.
 public define sure_faults(functions: list of IRFn) -> list of Fault:
@@ -761,10 +1446,100 @@ public define sure_faults(functions: list of IRFn) -> list of Fault:
     loop i in 0 until length(functions):
         places[functions[i].name] = i
         needs = append(needs, last_sure_require(functions[i].instructions))
-    program = Program{functions: functions, places: places, needs: needs, steady: is_steady_table_use(functions)}
+    program = Program{functions: functions, places: places, needs: needs, steady: is_steady_table_use(functions), opens: [], answers: [], asks: [], done: []}
     edit found: list of Fault = []
     loop f in functions:
         if is_worth_a_look(f, program):
-            loop fault in follow(f, program, [], 0 - 1):
+            loop fault in follow(f, program, View{strict: false, last: -1, given: [], near: [], keys: [], guess: {}}).found:
                 found = append(found, fault)
     found
+
+# Everything the functions called `names` may stop at, and every call from them to a
+# function that may.
+public define open_questions(functions: list of IRFn, names: list of text) -> list of Fault:
+    edit places: table of number = {}
+    edit opens: list of number = []
+    edit answers: list of Answer = []
+    edit asks: list of list of number = []
+    edit done: list of truth = []
+    # 1 it is being looked at, 2 it is in `order`: callees come first.
+    edit state: list of number = []
+    loop i in 0 until length(functions):
+        places[functions[i].name] = i
+        opens = append(opens, -1)
+        answers = append(answers, Answer{known: false, low: 0, high: 0, short: 0, tall: 0, near: []})
+        asks = append(asks, [])
+        done = append(done, false)
+        state = append(state, 0)
+    edit order: list of number = []
+    edit stack: list of number = []
+    loop name in names:
+        stack = append(stack, places[name])
+    loop:
+        if length(stack) is 0:
+            break
+        at = stack[length(stack) - 1]
+        if state[at] is not 0:
+            if state[at] is 1:
+                order = append(order, at)
+            state[at] = 2
+            stack = part(stack, 0, length(stack) - 1)
+            continue
+        state[at] = 1
+        loop inst in functions[at].instructions:
+            if inst.op is "call" or inst.op is "make_closure" or inst.op is "fn_ref":
+                to = get_or(places, inst.name, -1)
+                if to >= 0:
+                    if state[to] is 0:
+                        stack = append(stack, to)
+    edit reached: list of IRFn = []
+    loop at in order:
+        opens[at] = last_opening_require(functions[at].instructions)
+        reached = append(reached, functions[at])
+    steady = is_steady_table_use(reached)
+    # By function: what it may stop at itself, and whom it calls.
+    edit found: list of list of Fault = []
+    edit calls: list of list of Fault = []
+    loop _ in functions:
+        found = append(found, [])
+        calls = append(calls, [])
+    loop at in order:
+        if length(functions[at].instructions) > 0:
+            walk = prove(functions[at], Program{functions: functions, places: places, needs: [], steady: steady, opens: opens, answers: answers, asks: asks, done: done})
+            found[at] = walk.found
+            calls[at] = walk.calls
+            asks[at] = walk.asks
+            answers[at] = walk.answer
+            done[at] = true
+    # Who may stop, by themselves or by whom they call: the first place found.
+    edit stops: list of number = []
+    loop i in 0 until length(functions):
+        stops = append(stops, if length(found[i]) > 0 then i else -1)
+    edit again = true
+    loop:
+        if not again:
+            break
+        again = false
+        loop at in order:
+            if stops[at] < 0:
+                loop call in calls[at]:
+                    to = get_or(places, call.callee, -1)
+                    if to >= 0:
+                        if stops[to] >= 0:
+                            stops[at] = stops[to]
+                            again = true
+                            break
+    edit open: list of Fault = []
+    loop name in names:
+        at = places[name]
+        loop fault in found[at]:
+            open = append(open, fault)
+        loop _ in asks[at]:
+            open = append(open, Fault{at: "", line: 0, col: 0, why: "it calls a function it is handed, and nothing here says that it never stops", callee: ""})
+        loop call in calls[at]:
+            to = get_or(places, call.callee, -1)
+            if to >= 0:
+                if stops[to] >= 0:
+                    first = found[stops[to]][0]
+                    open = append(open, Fault{at: call.at, line: call.line, col: call.col, why: "`NAME` may stop{if first.at is "" then "" else " at {first.at}"}: {first.why}", callee: call.callee})
+    open

@@ -18,4 +18,10 @@ stops each time it is reached. What it cannot settle it says nothing about: the
 check stays in the program. A line that no run can reach is left alone, and so is a
 `require` that is the word `false`.
 
+`open_questions` is for a function marked `proven`, and turns this round: it answers
+with everything it cannot settle. To settle more it also keeps how far apart two
+numbers are (`i` is less than `length(xs)`), guesses what holds round a loop and
+tries the guess, and follows the functions that are called, by what they `require`
+first and what they answer.
+
 A call is held against the `require` lines that open the function it calls.
