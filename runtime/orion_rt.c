@@ -4386,17 +4386,17 @@ static void __stdcall orion_ms_handler_entry(void *param) {
  * point any number of times. Returns whatever the perform site should see. */
 long long orion_ms_perform(void *handler_clos, long long arg) {
     int idx = orion_task_current;
-    if (idx < 0) return orion_call_one(handler_clos, arg);   /* not in a task */
+    if (idx < 0) return value_hand_over(orion_call_one(handler_clos, arg));   /* not in a task */
     volatile char marker = 0;
     orion_ms_slot *m = &orion_ms[idx];
     m->lo = (char *)&marker;
-    if (orion_task_base[idx] <= m->lo) return orion_call_one(handler_clos, arg);
+    if (orion_task_base[idx] <= m->lo) return value_hand_over(orion_call_one(handler_clos, arg));
     m->len = (size_t)(orion_task_base[idx] - m->lo);
     if (m->len > m->snap_cap) {
         free(m->snap);
         m->snap = (char *)malloc(m->len);
         m->snap_cap = m->snap ? m->len : 0;
-        if (!m->snap) return orion_call_one(handler_clos, arg);
+        if (!m->snap) return value_hand_over(orion_call_one(handler_clos, arg));
     }
     memcpy(m->snap, m->lo, m->len);
     m->handler_clos = handler_clos;
@@ -4407,12 +4407,12 @@ long long orion_ms_perform(void *handler_clos, long long arg) {
     m->active = 1;
     if (setjmp(m->ctx) == 0) {
         m->handler_fiber = CreateFiber(ORION_TASK_STACK, orion_ms_handler_entry, (void *)(long long)idx);
-        if (!m->handler_fiber) { m->active = 0; return orion_call_one(handler_clos, arg); }
+        if (!m->handler_fiber) { m->active = 0; return value_hand_over(orion_call_one(handler_clos, arg)); }
         SwitchToFiber(m->handler_fiber);
         /* Back without a longjmp: either the first resume, or the handler
          * finished without resuming at all. */
         if (m->resume_pending) { m->resume_pending = 0; return m->resume_in; }
-        return m->handler_result;
+        return value_hand_over(m->handler_result);
     }
     /* Back via longjmp: a LATER resume replayed the snapshot. */
     m->resume_pending = 0;
