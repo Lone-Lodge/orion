@@ -25,6 +25,23 @@ for dir in "$ROOT"/tests/*/; do
     fi
 done
 
+# `orbit run` stops the run before it, and nothing that only names it.
+case "$(uname -s)" in
+    Linux|Darwin)
+        work=$(mktemp -d)
+        mkdir "$work/src"
+        printf 'name = "stopper"\n' > "$work/Orbit.toml"
+        printf 'define main() -> number: 0\n' > "$work/src/main.or"
+        bash -c 'exec -a "build/stopper_cli.exe" sleep 60' & old=$!
+        bash -c 'exec -a "clang stopper_cli.o" sleep 60' & other=$!
+        sleep 0.5
+        ( cd "$work" && "$ORBIT" run >/dev/null 2>&1 ) || { echo "  FAIL  orbit run in a new project"; fail=$((fail + 1)); }
+        if kill "$old" 2>/dev/null; then echo "  FAIL  the run before is still going"; fail=$((fail + 1)); fi
+        if ! kill "$other" 2>/dev/null; then echo "  FAIL  orbit run stopped a command that only names it"; fail=$((fail + 1)); fi
+        wait "$old" "$other" 2>/dev/null || true
+        rm -rf "$work" ;;
+esac
+
 echo
 if [ "$fail" -gt 0 ]; then
     echo "  $fail project gate(s) FAILED"
