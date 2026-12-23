@@ -11,9 +11,12 @@
 #           2 held here until the function returns, or it is made again
 #   given:  the value arrives held once, so it is not held again
 #   plain:  never a counted value: a number, a truth, a constant
+#   fresh:  just made, so the address is sure: 1 a text, 2 anything else, else 0
 #   moved:  this `store` or `return` takes over the hold its value has
+#   taken:  the instruction that puts the value in a list or a record, and takes
+#           over its hold, or -1
 #   first, next: the values given back after instruction i, as a chain of ids
-public type CountPlan: made: list of number, given: list of truth, plain: list of truth, moved: list of truth, first: list of number, next: list of number
+public type CountPlan: made: list of number, given: list of truth, plain: list of truth, fresh: list of number, moved: list of truth, taken: list of number, first: list of number, next: list of number
 
 # What the whole program says: `answers` and `params` are plain or not, by the
 # function's place and by `base` of its place plus the argument's.
@@ -53,10 +56,19 @@ define count_effects() -> table of number:
         effects[op] = 1
     effects
 
-type CountOps: reads: table of number, plain: table of number, effects: table of number
+# What always makes a new value: a text (1), or anything else (2).
+define count_fresh() -> table of number:
+    edit fresh: table of number = {}
+    loop op in ["text_concat", "text_join", "int_to_text", "f64_to_text", "text_slice", "bytes_to_text"]:
+        fresh[op] = 1
+    loop op in ["list_slice", "list_push", "bytes_from_text", "bytes_slice", "bytes_concat", "bytes_zeros", "map_lit", "map_keys", "map_values", "struct_cons", "make_closure"]:
+        fresh[op] = 2
+    fresh
+
+type CountOps: reads: table of number, plain: table of number, effects: table of number, fresh: table of number
 
 define count_ops() -> CountOps:
-    CountOps{reads: count_reads(), plain: count_plain_ops(), effects: count_effects()}
+    CountOps{reads: count_reads(), plain: count_plain_ops(), effects: count_effects(), fresh: count_fresh()}
 
 define is_plain_type(type_text: text) -> truth:
     type_text is "f64" or type_text is "truth" or type_text is "void"
@@ -184,6 +196,23 @@ define arrives_held(inst: Inst, facts: CountFacts) -> truth:
     else:
         inst.op is "closure_call" or inst.op is "slot_get"
 
+# If `user` puts value `id` in a new home, and does nothing else with it, the
+# name it goes by there. -1 if not.
+define put_into(user: Inst, root: list of number, id: number) -> number:
+    edit name = 0 - 1
+    if user.op is "list_push" or user.op is "list_push_mut":
+        if root[user.lhs] is id and root[user.value] is not id:
+            name = user.lhs
+    else if user.op is "list_lit" or user.op is "struct_cons" or user.op is "make_closure":
+        edit times = 0
+        loop arg in user.args:
+            if root[arg] is id:
+                times = times + 1
+                name = arg
+        if times > 1:
+            name = 0 - 1
+    name
+
 public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPlan:
     ops = count_ops()
     insts = f.instructions
@@ -193,7 +222,9 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
     never = n + 1
     edit made: list of number = []
     edit given: list of truth = []
+    edit fresh: list of number = []
     edit moved: list of truth = []
+    edit taken: list of number = []
     edit first: list of number = []
     edit next: list of number = []
     edit block: list of number = []
@@ -212,7 +243,9 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
             at_block = at_block + 1
         made = append(made, 0)
         given = append(given, false)
+        fresh = append(fresh, if op is "list_lit" then (if length(inst.args) > 0 then 2 else 0) else get_or(ops.fresh, op, 0))
         moved = append(moved, false)
+        taken = append(taken, none)
         first = append(first, none)
         next = append(next, none)
         root = append(root, if op is "int_to_ptr" then root[inst.value] else i)
@@ -275,8 +308,11 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                     end = last[i]
                     user = insts[end]
                     takes = (user.op is "store" and root[user.lhs] is i and end is not i) or (user.op is "return" and root[user.value] is i and end is not i)
+                    into = if takes or end is i then none else put_into(user, root, i)
                     if takes:
                         moved[end] = true
+                    else if into >= 0:
+                        taken[into] = end
                     else:
                         next[i] = first[end]
                         first[end] = i
@@ -284,4 +320,4 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
             wiped[inst.value] = i
         if has(ops.effects, op):
             effect = i
-    CountPlan{made: made, given: given, plain: plain, moved: moved, first: first, next: next}
+    CountPlan{made: made, given: given, plain: plain, fresh: fresh, moved: moved, taken: taken, first: first, next: next}

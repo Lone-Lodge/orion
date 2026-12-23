@@ -560,10 +560,10 @@ long long orion_pool_reset(long long i) {
 struct _RTL_SRWLOCK; /* windows.h comes further down */
 __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+#endif
 /* Only changed while no worker thread runs, so a program without them pays
  * for one load. */
-static volatile long par_live = 0;
-#endif
+int volatile orion_par_live = 0;
 #include "orion_heap.c"
 
 typedef struct { long long h; long long l; char z[1]; } OrionEmptyText;
@@ -938,8 +938,8 @@ extern long long orion_map_idx_find(void *m, const char *key);
 /* The slot store is shared by every thread. */
 #if defined(_WIN32)
 static void *slot_lock = NULL; /* SRWLOCK_INIT is a null pointer */
-static void slots_enter(void) { if (par_live) AcquireSRWLockExclusive((void *)&slot_lock); }
-static void slots_leave(void) { if (par_live) ReleaseSRWLockExclusive((void *)&slot_lock); }
+static void slots_enter(void) { if (orion_par_live) AcquireSRWLockExclusive((void *)&slot_lock); }
+static void slots_leave(void) { if (orion_par_live) ReleaseSRWLockExclusive((void *)&slot_lock); }
 #else
 static void slots_enter(void) {}
 static void slots_leave(void) {}
@@ -3133,7 +3133,7 @@ long long atlas_par_systems(void *systems, void *world, long long dt) {
     long long nt = orion_sys_n;
     HANDLE dones[ORION_POOL_MAX];
     long long made = 0, i;
-    par_live = par_inside = 1;
+    orion_par_live = par_inside = 1;
     for (i = 0; i < cnt && i < nt; i++) {
         orion_sys_tasks[i].clos = (void *)orion_rt_slot(systems, i);
         orion_sys_tasks[i].world = world;
@@ -3144,7 +3144,7 @@ long long atlas_par_systems(void *systems, void *world, long long dt) {
     for (i = nt; i < cnt; i++)
         orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
-    par_live = par_inside = 0;
+    orion_par_live = par_inside = 0;
     return cnt;
 }
 #else
@@ -3215,7 +3215,7 @@ long long orion_par_run(void *closures, long long arg) {
     long long nt = orion_run_n;
     HANDLE dones[ORION_POOL_MAX];
     long long made = 0, i, sum = 0;
-    par_live = par_inside = 1;
+    orion_par_live = par_inside = 1;
     for (i = 0; i < cnt && i < nt; i++) {
         orion_run_tasks[i].clos = (void *)orion_rt_slot(closures, i);
         orion_run_tasks[i].arg = arg;
@@ -3225,7 +3225,7 @@ long long orion_par_run(void *closures, long long arg) {
     for (i = nt; i < cnt; i++)
         sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
-    par_live = par_inside = 0;
+    orion_par_live = par_inside = 0;
     for (i = 0; i < cnt && i < nt; i++) sum += orion_run_tasks[i].result;
     return sum;
 }
