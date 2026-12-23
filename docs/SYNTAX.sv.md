@@ -171,6 +171,17 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 `try risky()` packar upp och skickar felet uppåt. Hantera med `choose`.
 
+**Inget faller bort tyst.** Kompilatorn vägrar det som ser glömt ut:
+
+- Ett svar som ingen tar emot. `save(w)` där `save` svarar med något skrivs `_ = save(w)` när
+  svaret inte spelar någon roll. Det gäller funktioner som skriver ut sitt svar med `->`, och
+  de som skickar vidare ett `result` eller `maybe`.
+- Ett namn eller en parameter som aldrig läses. Heter det `_något` är det meningen.
+- En rad som bara är ett värde: `x is 5` där `x = 5` var tänkt.
+
+Ett stopp när programmet kör (index utanför, nyckel som saknas, delat med noll, tal som inte
+ryms) säger fil, rad och kolumn.
+
 ## Kontrakt, effekter, determinism
 
 - `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
@@ -202,6 +213,7 @@ define work() -> text:
 - Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
+- `+` lägger ihop två tal eller två texter. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
 - `round` går till närmaste heltal, och en halva bort från noll: `round(2.5)` är 3,
   `round(-2.5)` är -3.
 - Konvertering. **Ett `as` byter TYP, en funktion väljer REPRESENTATION:**

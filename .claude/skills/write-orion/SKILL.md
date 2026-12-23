@@ -42,6 +42,9 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 
 ## Gotchas
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
+- Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
+  a name or parameter never read (call it `_name`), a line that is only a value.
+- `+` takes two numbers or two texts: `"{x}{y}"` for a mix.
 - `ensure` is checked when its block is left, not where it stands.
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
   type you use it as is the type it gets.
