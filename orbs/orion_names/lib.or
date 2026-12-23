@@ -1,0 +1,941 @@
+# orion_names - which names in a program are the same name.
+#
+#   names_find(sheets, path, line, col)   what stands there, and every use of it
+#   names_sheet(path, source)             the names of one file
+#
+# The language server's "find all references" and "rename" are this orb. It reads
+# tokens, also those in the holes of a text, and never guesses: what the tokens
+# cannot decide is said in `doubt`. See README.md.
+
+# A name where it stands. Lines and columns count from 0, columns in bytes.
+#   role      value, type, owner (`shape` in `shape.dot`), member (after a dot),
+#             key (`x` in `point{x: 1}`), named (`by` in `f(by: 2)`), import,
+#             op, local, local_type, both (a key and a local), word
+#   within    the column of the text it stands in a hole of, or -1
+#   of        the type of a key, the function of a named argument, the owner of a
+#             member, the orb of an import
+#   declares  what kind of thing begins here, or ""
+public type name_at: name: text, line: number, col: number, within: number, decl: number, role: text, of: text, declares: text, called: truth
+
+# A declaration: what kind, what name, and whether other orbs see it.
+public type name_decl: kind: text, name: text, seen: truth
+
+# The names of one file.
+public type name_sheet: path: text, orb: text, names: list of name_at, decls: list of name_decl
+
+type name_tok: kind: text, value: text, line: number, col: number, decl: number, within: number
+
+# What one token turned out to be, while a file is read.
+type name_mark: role: text, of: text, declares: text
+
+type name_note: at: number, mark: name_mark
+
+type name_begun: decl: name_decl, notes: list of name_note
+
+# What a name stands for. `path` and `decl` say where it is declared, `of` which
+# type, effect or function it belongs to; `why` says why there is nothing.
+public type name_symbol: kind: text, name: text, of: text, path: text, decl: number, why: text, doubt: text
+
+# A use of the name that was asked about.
+public type name_use: path: text, line: number, col: number, declares: truth
+
+# The answer. `doubt` says why the uses may not be all, or more than all, so that
+# nothing should be renamed from them.
+public type name_answer: symbol: name_symbol, uses: list of name_use, doubt: text
+
+# What the compiler says about a field that is read (`orion <file> refs`): the
+# type that `field` was taken from. A read in a text has the column of the text.
+public type name_fact: path: text, line: number, col: number, field: text, of: text, at: number
+
+# ---- tokens, with the ones inside texts ----
+
+# The code in the holes of the text that begins at `from`, each hole as a run of
+# tokens with an `eof` after it.
+define names_holes(bytes: list of number, from: number, line: number, base: number, decl: number, within: number) -> list of name_tok:
+    edit out: list of name_tok = []
+    edit depth = 0
+    edit begins = 0
+    edit i = from + 1
+    loop:
+        if i >= length(bytes) or bytes[i] is '\n' or (bytes[i] is '"' and depth is 0):
+            break
+        c = bytes[i]
+        if c is '\\':
+            i += 2
+            continue
+        if c is '{':
+            if depth is 0:
+                begins = i + 1
+            depth += 1
+        if c is '}' and depth > 0:
+            depth -= 1
+            if depth is 0:
+                # `\"` in a hole is a `"` there, one column in.
+                edit code = bytes_part(bytes, begins, i)
+                loop k in 0 until length(code) - 1:
+                    if code[k] is '\\' and code[k + 1] is '"':
+                        code[k] = ' '
+                loop token in self_lex(text_of(code)):
+                    kind = get(token, "kind")
+                    if kind is not "newline":
+                        at = get_int(token, "col")
+                        out = append(out, name_tok{kind: kind, value: get(token, "value"), line: line, col: base + begins + at, decl: decl, within: within})
+                        if kind is "str":
+                            out = out + names_holes(code, at, line, base + begins, decl, within)
+        i += 1
+    out
+
+define names_starts_decl(kind: text, col: number, base: number, depth: number, fresh: truth) -> truth:
+    fresh and depth is 0 and col <= base and kind is not "eof"
+
+define names_toks(source: text) -> list of name_tok:
+    bytes = bytes_of(source)
+    edit starts = [0]
+    loop i, b in bytes:
+        if b is '\n':
+            starts = append(starts, i + 1)
+    edit out: list of name_tok = []
+    edit holes: list of name_tok = []
+    edit decl = -1
+    edit depth = 0
+    edit fresh = true
+    edit base = -1
+    loop token in psr_join_lines(self_lex(source)):
+        kind = get(token, "kind")
+        value = get(token, "value")
+        line = get_int(token, "line") - 1
+        col = get_int(token, "col")
+        if base < 0:
+            base = col
+        if names_starts_decl(kind, col, base, depth, fresh):
+            decl += 1
+        fresh = kind is "newline"
+        if kind is "symbol" and has(["(", "[", "\{"], value):
+            depth += 1
+        if kind is "symbol" and has([")", "]", "\}"], value):
+            depth -= 1
+        out = append(out, name_tok{kind: kind, value: value, line: line, col: col, decl: decl, within: -1})
+        if kind is "str" and contains(value, "\{"):
+            loop one in names_holes(bytes_part(bytes, starts[line], starts[line + 1]), col, line, 0, decl, col):
+                holes = append(holes, one)
+    if length(out) is 0 or out[length(out) - 1].kind is not "eof":
+        out = append(out, name_tok{kind: "eof", value: "", line: 0, col: 0, decl: decl, within: -1})
+    out + holes
+
+# ---- small questions about tokens ----
+
+define names_is(toks: list of name_tok, at: number, symbol: text) -> truth:
+    at >= 0 and at < length(toks) and toks[at].kind is "symbol" and toks[at].value is symbol
+
+define names_word(toks: list of name_tok, at: number, word: text) -> truth:
+    at >= 0 and at < length(toks) and toks[at].kind is "ident" and toks[at].value is word
+
+define names_ident(toks: list of name_tok, at: number) -> truth:
+    at >= 0 and at < length(toks) and toks[at].kind is "ident"
+
+define names_stops(toks: list of name_tok, at: number) -> truth:
+    at < 0 or at >= length(toks) or toks[at].kind is "eof"
+
+define names_ends_line(toks: list of name_tok, at: number) -> truth:
+    names_stops(toks, at) or toks[at].kind is "newline"
+
+public define names_reserved(word: text) -> truth:
+    example names_reserved("loop")
+    example not names_reserved("area")
+    has(["define", "public", "proven", "use", "external", "edit", "loop", "if", "then", "else", "choose", "return", "break", "continue", "defer", "collect", "require", "ensure", "example", "not", "and", "or", "is", "in", "to", "until", "where", "as", "try", "perform", "true", "false", "type", "const", "effect", "handle", "function", "fn", "given", "requires", "uses", "embed", "resume", "deterministic", "orb", "data", "enum", "let", "_"], word)
+
+# The bracket that closes the one at `open`.
+define names_close(toks: list of name_tok, open: number) -> number:
+    edit depth = 0
+    loop i in open until length(toks):
+        if names_stops(toks, i):
+            return i
+        if toks[i].kind is "symbol":
+            if has(["(", "[", "\{"], toks[i].value):
+                depth += 1
+            if has([")", "]", "\}"], toks[i].value):
+                depth -= 1
+                if depth is 0:
+                    return i
+    length(toks)
+
+# ---- types ----
+
+# One past the type that begins at `at`.
+define names_type_end(toks: list of name_tok, at: number) -> number:
+    if names_stops(toks, at):
+        return at
+    if names_is(toks, at, "(") or ((names_word(toks, at, "function") or names_word(toks, at, "fn")) and names_is(toks, at + 1, "(")):
+        after = names_close(toks, if names_is(toks, at, "(") then at else at + 1) + 1
+        return if names_is(toks, after, "->") then names_type_end(toks, after + 1) else after
+    if names_is(toks, at, "["):
+        return names_close(toks, at) + 1
+    if toks[at].kind is "int":
+        return if names_is(toks, at + 1, "..=") or names_is(toks, at + 1, "..<") then at + 3 else at + 1
+    if not names_ident(toks, at):
+        return at
+    if (names_word(toks, at, "maybe") or names_word(toks, at, "result")) and (names_ident(toks, at + 1) or names_is(toks, at + 1, "(") or names_is(toks, at + 1, "[")):
+        return names_type_end(toks, at + 1)
+    if names_word(toks, at + 1, "of"):
+        return names_type_end(toks, at + 2)
+    if names_is(toks, at + 1, "<"):
+        edit i = at + 2
+        loop:
+            if names_ends_line(toks, i):
+                return i
+            if names_is(toks, i, ">"):
+                return i + 1
+            before = i
+            i = names_type_end(toks, i)
+            if names_is(toks, i, ","):
+                i += 1
+            if i is before:
+                return i
+    at + 1
+
+define names_note(at: number, role: text, of: text, declares: text) -> name_note:
+    name_note{at: at, mark: name_mark{role: role, of: of, declares: declares}}
+
+# Mark the names in the types between two places. `max` in `function(max: number)`
+# is only there to be read.
+define names_mark_types(toks: list of name_tok, from: number, until_at: number) -> list of name_note:
+    edit notes: list of name_note = []
+    loop i in from until min(until_at, length(toks)):
+        if names_ident(toks, i):
+            word = toks[i].value
+            if (i + 1 < until_at and names_is(toks, i + 1, ":")) or word is "of":
+                notes = append(notes, names_note(i, "word", "", ""))
+            else:
+                notes = append(notes, names_note(i, "type", "", ""))
+    notes
+
+# The parameters between two brackets: names, types and what they are by default.
+define names_mark_params(toks: list of name_tok, open: number, close: number, declares: text) -> list of name_note:
+    edit notes: list of name_note = []
+    edit i = open + 1
+    loop:
+        if i >= close:
+            break
+        if names_word(toks, i, "edit") and names_ident(toks, i + 1):
+            notes = append(notes, names_note(i, "word", "", ""))
+            i += 1
+        if not names_ident(toks, i):
+            break
+        notes = append(notes, names_note(i, "local", "", declares))
+        i += 1
+        if names_is(toks, i, ":"):
+            after = names_type_end(toks, i + 1)
+            loop one in names_mark_types(toks, i + 1, after):
+                notes = append(notes, one)
+            i = after
+        # Past the value it has by default.
+        loop:
+            if i >= close or names_is(toks, i, ","):
+                break
+            i = if names_is(toks, i, "(") or names_is(toks, i, "[") or names_is(toks, i, "\{") then names_close(toks, i) + 1 else i + 1
+        i += 1
+    notes
+
+# ---- declarations ----
+
+define names_function_head(toks: list of name_tok, at: number) -> list of name_note:
+    edit notes: list of name_note = []
+    edit i = at
+    if names_word(toks, i, "given"):
+        notes = append(notes, names_note(i, "word", "", ""))
+        i += 1
+        loop:
+            if not names_ident(toks, i) or names_word(toks, i, "requires"):
+                break
+            notes = append(notes, names_note(i, "local_type", "", "type variable"))
+            i += if names_is(toks, i + 1, ",") then 2 else 1
+            if not names_is(toks, i - 1, ","):
+                break
+    if names_word(toks, i, "requires"):
+        notes = append(notes, names_note(i, "word", "", ""))
+        i += 1
+        loop:
+            if not names_ident(toks, i):
+                break
+            notes = append(notes, names_note(i, "requires", "", ""))
+            i += if names_is(toks, i + 1, ",") then 2 else 1
+    if names_is(toks, i, "<"):
+        loop:
+            if names_ends_line(toks, i) or names_is(toks, i, ">"):
+                break
+            if names_ident(toks, i):
+                notes = append(notes, names_note(i, "local_type", "", "type variable"))
+            i += 1
+        i += 1
+    if not names_is(toks, i, "("):
+        return notes
+    close = names_close(toks, i)
+    loop one in names_mark_params(toks, i, close, "parameter"):
+        notes = append(notes, one)
+    i = close + 1
+    if names_is(toks, i, "->"):
+        after = names_type_end(toks, i + 1)
+        loop one in names_mark_types(toks, i + 1, after):
+            notes = append(notes, one)
+        i = after
+    if names_word(toks, i, "uses"):
+        loop:
+            if names_ends_line(toks, i) or names_is(toks, i, ":") or names_is(toks, i, "="):
+                break
+            notes = append(notes, names_note(i, "word", "", ""))
+            i += 1
+    notes
+
+define names_type_body(toks: list of name_tok, at: number, name: text) -> list of name_note:
+    edit notes: list of name_note = []
+    edit i = at
+    if names_word(toks, i, "given") or names_is(toks, i, "<"):
+        loop:
+            if names_ends_line(toks, i) or names_is(toks, i, ":") or names_is(toks, i, "="):
+                break
+            if names_ident(toks, i) and not names_word(toks, i, "given"):
+                notes = append(notes, names_note(i, "local_type", "", "type variable"))
+            i += 1
+    if names_is(toks, i, "="):
+        loop one in names_mark_types(toks, i + 1, names_type_end(toks, i + 1)):
+            notes = append(notes, one)
+        return notes
+    i += 1
+    decl = toks[at - 1].decl
+    loop:
+        if names_stops(toks, i) or toks[i].decl is not decl:
+            break
+        if not names_ident(toks, i):
+            i += 1
+            continue
+        if names_is(toks, i + 1, ":"):
+            notes = append(notes, names_note(i, "key", name, "field"))
+            after = names_type_end(toks, i + 2)
+            loop one in names_mark_types(toks, i + 2, after):
+                notes = append(notes, one)
+            i = max(after, i + 2)
+        else:
+            notes = append(notes, names_note(i, "value", name, "variant"))
+            i += 1
+            if names_is(toks, i, "("):
+                close = names_close(toks, i)
+                loop one in names_mark_types(toks, i, close):
+                    notes = append(notes, one)
+                i = close + 1
+    notes
+
+define names_effect_body(toks: list of name_tok, at: number, name: text) -> list of name_note:
+    edit notes: list of name_note = []
+    edit i = at
+    loop:
+        if names_stops(toks, i) or toks[i].decl is not toks[at - 1].decl:
+            break
+        if names_ident(toks, i) and names_is(toks, i + 1, ":"):
+            notes = append(notes, names_note(i, "op", name, "operation"))
+            after = names_type_end(toks, i + 2)
+            loop one in names_mark_types(toks, i + 2, after):
+                notes = append(notes, one)
+            i = max(after, i + 2)
+        else:
+            i += 1
+    notes
+
+# The declaration that begins at `at`, and the marks of its heading.
+define names_declare(toks: list of name_tok, at: number) -> name_begun:
+    edit notes: list of name_note = []
+    edit i = at
+    edit seen = false
+    loop:
+        if not names_ident(toks, i) or not has(["public", "proven", "external", "deterministic", "comptime"], toks[i].value) or not names_ident(toks, i + 1):
+            break
+        seen = seen or toks[i].value is "public"
+        notes = append(notes, names_note(i, "word", "", ""))
+        i += 1
+    if not names_ident(toks, i):
+        return name_begun{decl: name_decl{kind: "", name: "", seen: false}, notes: notes}
+    word = toks[i].value
+    outside = i > at and names_word(toks, i - 1, "external")
+    if names_is(toks, i + 1, "="):
+        notes = append(notes, names_note(i, "value", "", "constant"))
+        return name_begun{decl: name_decl{kind: "constant", name: word, seen: seen}, notes: notes}
+    if not names_ident(toks, i + 1):
+        return name_begun{decl: name_decl{kind: "", name: "", seen: false}, notes: notes}
+    name = toks[i + 1].value
+    notes = append(notes, names_note(i, "word", "", ""))
+    decl = choose word:
+        "define" then
+            notes = append(notes, names_note(i + 1, "value", "", if outside then "external" else "function"))
+            loop one in names_function_head(toks, i + 2):
+                notes = append(notes, one)
+            name_decl{kind: if outside then "external" else "function", name: name, seen: seen}
+        "const" then
+            notes = append(notes, names_note(i + 1, "value", "", "constant"))
+            name_decl{kind: "constant", name: name, seen: seen}
+        "type" then
+            notes = append(notes, names_note(i + 1, "type", "", "type"))
+            loop one in names_type_body(toks, i + 2, name):
+                notes = append(notes, one)
+            name_decl{kind: "type", name: name, seen: seen}
+        "effect" then
+            notes = append(notes, names_note(i + 1, "type", "", "effect"))
+            loop one in names_effect_body(toks, i + 2, name):
+                notes = append(notes, one)
+            name_decl{kind: "effect", name: name, seen: seen}
+        "handle" then
+            notes = append(notes, names_note(i + 1, "type", "", ""))
+            if names_is(toks, i + 2, ".") and names_ident(toks, i + 3):
+                notes = append(notes, names_note(i + 3, "op", name, ""))
+                loop one in names_function_head(toks, i + 4):
+                    notes = append(notes, one)
+            name_decl{kind: "handle", name: name, seen: false}
+        "use" then
+            notes = append(notes, names_note(i + 1, "word", "", ""))
+            edit only = ""
+            loop k in i + 2 until length(toks):
+                if names_ends_line(toks, k):
+                    break
+                if names_ident(toks, k):
+                    notes = append(notes, names_note(k, "import", name, ""))
+                    only = "{only} {toks[k].value} "
+            name_decl{kind: "use{only}", name: name, seen: seen}
+        _ then name_decl{kind: "", name: "", seen: false}
+    name_begun{decl: decl, notes: notes}
+
+# ---- bodies ----
+
+# Does a statement begin here?
+define names_begins(toks: list of name_tok, at: number) -> truth:
+    if at is 0 or names_ends_line(toks, at - 1):
+        return true
+    if names_is(toks, at - 1, ":"):
+        # Not the value of a key or of a named argument.
+        return at < 3 or not (names_ident(toks, at - 2) and (names_is(toks, at - 3, ",") or names_is(toks, at - 3, "(") or names_is(toks, at - 3, "\{")))
+    names_word(toks, at - 1, "then") or names_word(toks, at - 1, "else") or names_is(toks, at - 1, "->")
+
+# The pattern of a `choose` arm: the names it gives to what it finds.
+define names_mark_pattern(toks: list of name_tok, at: number) -> list of name_note:
+    edit notes: list of name_note = []
+    open = if names_is(toks, at, "(") then at else at + 1
+    if names_ident(toks, at):
+        notes = append(notes, names_note(at, "value", "", ""))
+    if not names_is(toks, open, "("):
+        return notes
+    loop i in open + 1 until names_close(toks, open):
+        if names_ident(toks, i):
+            if names_is(toks, i + 1, "("):
+                notes = append(notes, names_note(i, "value", "", ""))
+            else:
+                notes = append(notes, names_note(i, "local", "", "name"))
+    notes
+
+# The arms of the `choose` at `at`, when it has a value to look at.
+define names_mark_arms(toks: list of name_tok, at: number) -> list of name_note:
+    edit notes: list of name_note = []
+    edit i = at + 1
+    loop:
+        if names_ends_line(toks, i) or names_is(toks, i, ":"):
+            break
+        i = if names_is(toks, i, "(") or names_is(toks, i, "[") or names_is(toks, i, "\{") then names_close(toks, i) + 1 else i + 1
+    if not names_is(toks, i, ":") or i is at + 1:
+        return notes
+    i += 1
+    if not names_stops(toks, i) and toks[i].kind is "newline":
+        i += 1
+    if names_stops(toks, i):
+        return notes
+    column = toks[i].col
+    edit depth = 0
+    edit fresh = true
+    loop:
+        if names_stops(toks, i) or depth < 0 or (fresh and toks[i].col < column):
+            break
+        if fresh and toks[i].col is column:
+            loop one in names_mark_pattern(toks, i):
+                notes = append(notes, one)
+        fresh = toks[i].kind is "newline"
+        if toks[i].kind is "symbol" and has(["(", "[", "\{"], toks[i].value):
+            depth += 1
+        if toks[i].kind is "symbol" and has([")", "]", "\}"], toks[i].value):
+            depth -= 1
+        i += 1
+    notes
+
+# Is the bracket at `open` the parameters of a function without a name?
+define names_is_lambda(toks: list of name_tok, open: number) -> truth:
+    spoken = names_word(toks, open - 1, "function") or names_word(toks, open - 1, "fn")
+    if not spoken and names_ident(toks, open - 1) and not names_reserved(toks[open - 1].value):
+        return false
+    if names_is(toks, open - 1, ")") or names_is(toks, open - 1, "]"):
+        return false
+    close = names_close(toks, open)
+    if close is not open + 1 and not names_ident(toks, open + 1):
+        return false
+    after = if names_is(toks, close + 1, "->") then names_type_end(toks, close + 2) else close + 1
+    names_is(toks, after, ":")
+
+# The names a statement gives a value to, when it begins at `at`.
+define names_mark_statement(toks: list of name_tok, at: number) -> list of name_note:
+    edit notes: list of name_note = []
+    if names_is(toks, at + 1, "="):
+        notes = append(notes, names_note(at, "local", "", "set"))
+    else if names_is(toks, at + 1, ":"):
+        after = names_type_end(toks, at + 2)
+        if after > at + 2 and names_is(toks, after, "="):
+            notes = append(notes, names_note(at, "local", "", "set"))
+            loop one in names_mark_types(toks, at + 2, after):
+                notes = append(notes, one)
+    else if names_is(toks, at + 1, ","):
+        edit i = at
+        loop:
+            if not names_ident(toks, i) or not names_is(toks, i + 1, ","):
+                break
+            i += 2
+        if names_ident(toks, i) and names_is(toks, i + 1, "="):
+            loop k in at to i:
+                if names_ident(toks, k):
+                    notes = append(notes, names_note(k, "local", "", "set"))
+    else if names_is(toks, at + 1, "\{"):
+        close = names_close(toks, at + 1)
+        if names_is(toks, close + 1, "="):
+            notes = append(notes, names_note(at, "type", "", ""))
+            loop k in at + 2 until close:
+                if names_ident(toks, k):
+                    notes = append(notes, names_note(k, "both", toks[at].value, "set"))
+    notes
+
+# Everything that gives a name to something, and everything that is told by where
+# it stands. What is left is told by which names the declaration has of its own.
+define names_marks(toks: list of name_tok, headings: list of name_note) -> list of name_mark:
+    edit marks: list of name_mark = []
+    loop _tok in toks:
+        marks = append(marks, name_mark{role: "", of: "", declares: ""})
+    loop n in headings:
+        marks[n.at] = n.mark
+    edit opens: list of number = []
+    loop i, tok in toks:
+        if tok.kind is "eof":
+            opens = []
+        if tok.kind is "symbol":
+            # What is a type already is no parameter: `-> (a, b):` looks like a lambda.
+            if tok.value is "(" and names_is_lambda(toks, i) and i + 1 < length(toks) and marks[i + 1].role is "" and (i is 0 or marks[i - 1].role is not "word" or names_reserved(toks[i - 1].value)):
+                loop n in names_mark_params(toks, i, names_close(toks, i), "name"):
+                    marks[n.at] = n.mark
+            if has(["(", "[", "\{"], tok.value):
+                opens = append(opens, i)
+            if has([")", "]", "\}"], tok.value) and length(opens) > 0:
+                opens = part(opens, 0, length(opens) - 1)
+        if tok.kind is not "ident":
+            continue
+        if marks[i].role is not "":
+            continue
+        word = tok.value
+        after_dot = names_is(toks, i - 1, ".") and not names_is(toks, i - 2, ".")
+        if after_dot:
+            simple = names_ident(toks, i - 2) and not names_is(toks, i - 3, ".")
+            if simple and names_word(toks, i - 3, "perform"):
+                marks[i] = name_mark{role: "op", of: toks[i - 2].value, declares: ""}
+            else:
+                marks[i] = name_mark{role: "member", of: if simple then toks[i - 2].value else "", declares: ""}
+            continue
+        # A key or a named argument, whatever the word is.
+        if length(opens) > 0 and (names_is(toks, i + 1, ":") or names_is(toks, i + 1, "=")):
+            open = opens[length(opens) - 1]
+            first = i is open + 1 or names_is(toks, i - 1, ",") or toks[i - 1].kind is "newline"
+            if first and names_is(toks, open, "\{") and names_is(toks, i + 1, ":"):
+                marks[i] = name_mark{role: "key", of: if names_ident(toks, open - 1) then toks[open - 1].value else "", declares: ""}
+                continue
+            if first and toks[i - 1].kind is not "newline" and names_is(toks, open, "(") and names_ident(toks, open - 1) and not names_reserved(toks[open - 1].value):
+                marks[i] = name_mark{role: "named", of: toks[open - 1].value, declares: ""}
+                continue
+        begins = names_begins(toks, i)
+        if begins:
+            loop n in names_mark_statement(toks, i):
+                marks[n.at] = n.mark
+        if marks[i].role is not "":
+            continue
+        if names_reserved(word):
+            marks[i] = name_mark{role: "word", of: "", declares: ""}
+            if word is "edit" and begins and names_ident(toks, i + 1):
+                loop n in names_mark_statement(toks, i + 1):
+                    marks[n.at] = n.mark
+            if word is "loop" and names_ident(toks, i + 1):
+                var = if names_word(toks, i + 1, "parallel") and names_ident(toks, i + 2) and not names_word(toks, i + 2, "in") then i + 2 else i + 1
+                if var is i + 2:
+                    marks[i + 1] = name_mark{role: "word", of: "", declares: ""}
+                if names_word(toks, var, "let"):
+                    loop n in names_mark_pattern(toks, var + 1):
+                        marks[n.at] = n.mark
+                else:
+                    marks[var] = name_mark{role: "local", of: "", declares: "name"}
+                    if names_is(toks, var + 1, ",") and names_ident(toks, var + 2):
+                        marks[var + 2] = name_mark{role: "local", of: "", declares: "name"}
+            if word is "if" and names_word(toks, i + 1, "let"):
+                loop n in names_mark_pattern(toks, i + 2):
+                    marks[n.at] = n.mark
+            if word is "choose":
+                loop n in names_mark_arms(toks, i):
+                    marks[n.at] = n.mark
+            if word is "as":
+                loop n in names_mark_types(toks, i + 1, names_type_end(toks, i + 1)):
+                    marks[n.at] = n.mark
+            continue
+        if names_is(toks, i + 1, "\{"):
+            marks[i] = name_mark{role: "type", of: "", declares: ""}
+    marks
+
+# ---- one file ----
+
+define names_orb_of(path: text) -> text:
+    parts = split(replace(path, "\\", "/"), "/")
+    n = length(parts)
+    if n > 1 and parts[n - 1] is "lib.or" then parts[n - 2] else ""
+
+public define names_sheet(path: text, source: text) -> name_sheet:
+    example length(names_sheet("a.or", "define f(x: number):\n    print_line(\"\{x\}\")\n").names) is 6
+    toks = names_toks(source)
+    edit headings: list of name_note = []
+    edit decls: list of name_decl = []
+    loop i, tok in toks:
+        if tok.kind is "eof":
+            break
+        if tok.decl is length(decls):
+            begun = names_declare(toks, i)
+            decls = append(decls, begun.decl)
+            loop one in begun.notes:
+                headings = append(headings, one)
+    marks = names_marks(toks, headings)
+    # The names each declaration has of its own: where the first was given its
+    # value, or -1 when it stands in a heading, a pattern or a loop.
+    edit own: table of number = {}
+    loop i, tok in toks:
+        mark = marks[i]
+        if tok.kind is "ident" and (mark.role is "local" or mark.role is "both" or mark.role is "local_type"):
+            key = "{if mark.role is "local_type" then "type" else "value"} {tok.decl} {tok.value}"
+            if mark.declares is not "set":
+                own[key] = -1
+            else if not has(own, key):
+                edit done = i
+                loop:
+                    if names_ends_line(toks, done):
+                        break
+                    done += 1
+                own[key] = done
+    edit names: list of name_at = []
+    loop i, tok in toks:
+        if tok.kind is not "ident":
+            continue
+        mark = marks[i]
+        called = names_is(toks, i + 1, "(")
+        edit role = mark.role
+        if role is "type" and has(own, "type {tok.decl} {tok.value}"):
+            role = "local_type"
+        if role is "":
+            given_at = get_or(own, "value {tok.decl} {tok.value}", -2)
+            # `lines = lines(t)` calls the function the name is taken from.
+            if given_at is -1 or (given_at >= 0 and not (called and i <= given_at)):
+                role = "local"
+            else if names_is(toks, i + 1, ".") and not names_is(toks, i + 2, "."):
+                role = "owner"
+            else:
+                role = "value"
+        names = append(names, name_at{name: tok.value, line: tok.line, col: tok.col, within: tok.within, decl: tok.decl, role: role, of: mark.of, declares: mark.declares, called: called})
+    # `x` in `x.size` is a name of the declaration, not the owner of `size`.
+    loop i, one in names:
+        if one.role is "member" and one.of is not "" and has(own, "value {one.decl} {one.of}"):
+            names[i] = name_at{..one, of: ""}
+    name_sheet{path: path, orb: names_orb_of(path), names: names, decls: decls}
+
+# ---- what a name stands for ----
+
+define names_nothing(name: text, why: text) -> name_symbol:
+    name_symbol{kind: "", name: name, of: "", path: "", decl: -1, why: why, doubt: ""}
+
+define names_symbol(kind: text, name: text, of: text, path: text, decl: number) -> name_symbol:
+    name_symbol{kind: kind, name: name, of: of, path: path, decl: decl, why: "", doubt: ""}
+
+# What `name` is in this file by itself. `types` picks between the names of types
+# and the names of values, which never meet. Only what is public when `seen`.
+define names_at_home(sheet: name_sheet, name: text, types: truth, seen: truth) -> name_symbol:
+    edit found = names_nothing(name, "")
+    loop n in sheet.names:
+        if n.name is not name or n.decl < 0 or n.decl >= length(sheet.decls):
+            continue
+        fits = if types then has(["type", "effect"], n.declares) else has(["function", "external", "constant", "variant"], n.declares)
+        if not fits or (seen and not sheet.decls[n.decl].seen):
+            continue
+        symbol = names_symbol(n.declares, name, n.of, sheet.path, n.decl)
+        if found.kind is "":
+            found = symbol
+        else:
+            found = name_symbol{..found, doubt: "`{name}` is declared more than once in {names_place(sheet)}"}
+    found
+
+define names_place(sheet: name_sheet) -> text:
+    if sheet.orb is "" then "this file" else "the orb `{sheet.orb}`"
+
+# What `name` is to a file: its own, what it takes in with `use`, or what one orb
+# alone has to offer.
+define names_look_up(sheets: list of name_sheet, sheet: name_sheet, name: text, types: truth) -> name_symbol:
+    own = names_at_home(sheet, name, types, false)
+    if own.kind is not "":
+        return own
+    edit offered: list of name_symbol = []
+    edit taken: list of name_symbol = []
+    loop other in sheets:
+        if other.orb is "" or other.path is sheet.path:
+            continue
+        # The compiler lets a type be named from outside without `public`.
+        symbol = names_at_home(other, name, types, not types)
+        if symbol.kind is "":
+            continue
+        offered = append(offered, symbol)
+        loop d in sheet.decls:
+            if starts_with(d.kind, "use") and d.name is other.orb and (d.kind is "use" or contains(d.kind, " {name} ")):
+                taken = append(taken, symbol)
+                break
+    picked = if length(taken) > 0 then taken else offered
+    if length(picked) is 0:
+        return names_nothing(name, "`{name}` is not declared in the files here")
+    if length(picked) > 1:
+        return name_symbol{..picked[0], doubt: "more than one orb has a public `{name}`"}
+    picked[0]
+
+# The types that have a field of this name.
+define names_field_types(sheets: list of name_sheet, field: text) -> list of name_symbol:
+    edit out: list of name_symbol = []
+    loop sheet in sheets:
+        loop n in sheet.names:
+            if n.name is field and n.declares is "field":
+                out = append(out, names_symbol("field", field, n.of, sheet.path, n.decl))
+    out
+
+# Does more than one type have the field, so that the compiler must say which is
+# meant in `p.x`?
+public define names_field_is_shared(sheets: list of name_sheet, field: text) -> truth:
+    example not names_field_is_shared([names_sheet("a.or", "type p: x: number")], "x")
+    length(names_field_types(sheets, field)) > 1
+
+# Something that belongs to a type or an effect: a field, a variant, an operation.
+define names_part_of(sheets: list of name_sheet, sheet: name_sheet, name: text, of: text, declares: text) -> name_symbol:
+    whole = names_look_up(sheets, sheet, of, true)
+    if whole.kind is "":
+        return whole
+    loop other in sheets:
+        if other.path is whole.path:
+            loop n in other.names:
+                if n.name is name and n.of is of and n.declares is declares:
+                    return name_symbol{..names_symbol(declares, name, of, other.path, n.decl), doubt: whole.doubt}
+    names_nothing(name, "`{of}` has no `{name}`")
+
+# The type the compiler says the field here was read from, or "".
+define names_told(facts: list of name_fact, sheet: name_sheet, n: name_at) -> text:
+    if n.within >= 0:
+        return names_told_in_text(facts, sheet, n)
+    edit of = ""
+    loop fact in facts:
+        if fact.path is sheet.path and fact.line is n.line and fact.field is n.name and fact.at is 0 and fact.col is n.col - 1:
+            if of is not "" and of is not fact.of:
+                return ""
+            of = fact.of
+    of
+
+# The compiler gives every hole of a text the column of the text, and beside it
+# `at`, which grows from left to right. When it read the field as many times as the
+# name is written there, the first is the first and so on.
+define names_told_in_text(facts: list of name_fact, sheet: name_sheet, n: name_at) -> text:
+    edit written = 0
+    edit before = 0
+    loop other in sheet.names:
+        if other.line is n.line and other.within is n.within and other.name is n.name and other.role is "member":
+            written += 1
+            if other.col < n.col:
+                before += 1
+    edit read: table of text = {}
+    edit places: list of number = []
+    loop fact in facts:
+        if fact.path is sheet.path and fact.line is n.line and fact.field is n.name and fact.at > 0 and fact.col is n.within:
+            key = "{fact.at}"
+            if not has(read, key):
+                read[key] = fact.of
+                places = append(places, fact.at)
+            if read[key] is not fact.of:
+                return ""
+    if length(places) is not written:
+        return ""
+    loop place in places:
+        edit smaller = 0
+        loop other in places:
+            if other < place:
+                smaller += 1
+        if smaller is before:
+            return read["{place}"]
+    ""
+
+# A program's own types are seen in its file alone, those of an orb everywhere.
+define names_sees(sheet: name_sheet, symbol: name_symbol) -> truth:
+    symbol.path is sheet.path or names_orb_of(symbol.path) is not ""
+
+define names_member(sheets: list of name_sheet, sheet: name_sheet, n: name_at, facts: list of name_fact) -> name_symbol:
+    if n.of is not "":
+        loop declares in ["variant", "operation"]:
+            part_of = names_part_of(sheets, sheet, n.name, n.of, declares)
+            if part_of.kind is not "":
+                return part_of
+    edit types: list of name_symbol = []
+    loop symbol in names_field_types(sheets, n.name):
+        if names_sees(sheet, symbol):
+            types = append(types, symbol)
+    if n.called:
+        # `x.f()` is `f(x)`, or calls the function that the field `f` holds.
+        function = names_look_up(sheets, sheet, n.name, false)
+        if function.kind is not "" and length(types) is 0:
+            return function
+        if function.kind is not "":
+            return name_symbol{..function, doubt: "`.{n.name}(` may be the function or a field"}
+    if length(types) is 0:
+        return names_nothing(n.name, "no type here has a field `{n.name}`")
+    if length(types) is 1:
+        return types[0]
+    told = names_told(facts, sheet, n)
+    edit named: list of name_symbol = []
+    loop symbol in types:
+        if symbol.of is told:
+            if symbol.path is sheet.path:
+                return symbol
+            named = append(named, symbol)
+    if length(named) is 1:
+        return named[0]
+    name_symbol{..types[0], decl: -1, doubt: "more than one type has a field `{n.name}`, and the compiler does not say which one is read at {names_file(sheet.path)}:{n.line + 1}"}
+
+define names_file(path: text) -> text:
+    parts = split(replace(path, "\\", "/"), "/")
+    n = length(parts)
+    if n > 1 then "{parts[n - 2]}/{parts[n - 1]}" else path
+
+define names_resolve(sheets: list of name_sheet, sheet: name_sheet, n: name_at, facts: list of name_fact) -> name_symbol:
+    twice = "`{n.of}\{{n.name}, ..\} =` names a field and a value at once"
+    choose n.role:
+        "word" then names_nothing(n.name, "`{n.name}` is a word of the language")
+        "local_type" then names_symbol("type variable", n.name, "", sheet.path, n.decl)
+        "local" then names_own(sheet, n)
+        "both" then name_symbol{..names_own(sheet, n), doubt: twice}
+        "value" then
+            if n.declares is "variant" then names_symbol("variant", n.name, n.of, sheet.path, n.decl) else names_look_up(sheets, sheet, n.name, false)
+        "type" then names_look_up(sheets, sheet, n.name, true)
+        "requires" then name_symbol{..names_look_up(sheets, sheet, n.name, true), doubt: "`requires {n.name}` is a type and a parameter at once"}
+        "owner" then
+            types = names_look_up(sheets, sheet, n.name, true)
+            if types.kind is "" then names_look_up(sheets, sheet, n.name, false) else types
+        "key" then names_part_of(sheets, sheet, n.name, n.of, "field")
+        "op" then names_part_of(sheets, sheet, n.name, n.of, "operation")
+        "member" then names_member(sheets, sheet, n, facts)
+        "named" then names_named(sheets, sheet, n)
+        "import" then names_import(sheets, n)
+        _ then names_nothing(n.name, "`{n.name}` stands for nothing here")
+
+# A name of the declaration it stands in. A parameter also goes by its name in the
+# calls, `f(by: 2)`.
+define names_own(sheet: name_sheet, n: name_at) -> name_symbol:
+    d = sheet.decls[n.decl]
+    loop other in sheet.names:
+        if other.decl is n.decl and other.name is n.name and other.declares is "parameter" and d.kind is "function":
+            return names_symbol("parameter", n.name, d.name, sheet.path, n.decl)
+    names_symbol("name", n.name, "", sheet.path, n.decl)
+
+define names_named(sheets: list of name_sheet, sheet: name_sheet, n: name_at) -> name_symbol:
+    function = names_look_up(sheets, sheet, n.of, false)
+    if function.kind is "":
+        return function
+    loop other in sheets:
+        if other.path is function.path:
+            loop p in other.names:
+                if p.decl is function.decl and p.name is n.name and p.declares is "parameter":
+                    return name_symbol{..names_symbol("parameter", n.name, n.of, other.path, p.decl), doubt: function.doubt}
+    names_nothing(n.name, "`{n.of}` has no parameter `{n.name}`")
+
+define names_import(sheets: list of name_sheet, n: name_at) -> name_symbol:
+    loop other in sheets:
+        if other.orb is n.of:
+            loop types in [false, true]:
+                symbol = names_at_home(other, n.name, types, true)
+                if symbol.kind is not "":
+                    return symbol
+    names_nothing(n.name, "the orb `{n.of}` is not among the files here")
+
+# ---- the questions ----
+
+# What stands at a place, and every place that means the same. The sheets are the
+# files where the name is written.
+public define names_find(sheets: list of name_sheet, path: text, line: number, col: number, facts: list of name_fact) -> name_answer:
+    example length(names_find([names_sheet("a.or", "define f(x: number) -> number: x + x")], "a.or", 0, 9, []).uses) is 3
+    edit symbol = names_nothing("", "there is no name here")
+    loop sheet in sheets:
+        if sheet.path is path:
+            loop n in sheet.names:
+                if n.line is line and n.col <= col and col <= n.col + bytes_count(n.name):
+                    symbol = names_resolve(sheets, sheet, n, facts)
+    edit uses: list of name_use = []
+    if symbol.kind is "":
+        return name_answer{symbol: symbol, uses: uses, doubt: ""}
+    edit doubt = symbol.doubt
+    loop sheet in sheets:
+        loop n in sheet.names:
+            if n.name is not symbol.name:
+                continue
+            found = names_resolve(sheets, sheet, n, facts)
+            both = n.role is "both" and symbol.kind is "field" and n.of is symbol.of
+            unsure = found.decl is -1 and found.kind is symbol.kind and names_sees(sheet, symbol)
+            same = found.kind is symbol.kind and found.of is symbol.of and found.path is symbol.path and found.decl is symbol.decl
+            if same or both or unsure:
+                uses = append(uses, name_use{path: sheet.path, line: n.line, col: n.col, declares: n.declares is not "" and n.declares is not "set"})
+                if doubt is "":
+                    doubt = found.doubt
+    name_answer{symbol: symbol, uses: uses, doubt: doubt}
+
+# Why the name cannot become `new`, or "". The sheets are the files where either
+# is written.
+public define names_refuse(sheets: list of name_sheet, answer: name_answer, new: text) -> text:
+    example names_refuse([], name_answer{symbol: names_nothing("a", ""), uses: [], doubt: ""}, "2x") is "`2x` is not a name: a-z, A-Z, 0-9 and _, and no digit first"
+    symbol = answer.symbol
+    if symbol.kind is "":
+        return symbol.why
+    edit good = new is not ""
+    loop i, b in bytes_of(new):
+        if not ((b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or b is '_' or (i > 0 and b >= '0' and b <= '9')):
+            good = false
+    if not good:
+        return "`{new}` is not a name: a-z, A-Z, 0-9 and _, and no digit first"
+    loop name in [new, symbol.name]:
+        if names_reserved(name):
+            return "`{name}` is a word of the language"
+    if answer.doubt is not "":
+        return answer.doubt
+    if symbol.kind is "external":
+        return "`{symbol.name}` is the name of a C function"
+    if names_orb_of(symbol.path) is "core":
+        return "the compiler knows `{symbol.name}` by its name"
+    if symbol.kind is "function" and symbol.name is "main":
+        return "the program starts at `main`"
+    inside = has(["name", "parameter", "type variable"], symbol.kind)
+    of_type = has(["field", "variant", "operation"], symbol.kind)
+    loop sheet in sheets:
+        edit used = false
+        loop use_ in answer.uses:
+            if use_.path is sheet.path:
+                used = true
+        loop n in sheet.names:
+            if n.name is not new:
+                continue
+            place = "{names_file(sheet.path)}:{n.line + 1}"
+            if inside:
+                if sheet.path is symbol.path and n.decl is symbol.decl and not has(["member", "key", "named", "word", "op"], n.role):
+                    return "`{new}` already stands for something at {place}"
+            else:
+                if of_type and n.of is symbol.of and n.declares is not "" and sheet.path is symbol.path:
+                    return "`{symbol.of}` already has a `{new}`"
+                if symbol.kind is "field" or symbol.kind is "operation":
+                    continue
+                public_too = has(["function", "constant", "type", "effect", "variant"], n.declares) and n.decl >= 0 and sheet.decls[n.decl].seen
+                if (used and not has(["member", "key", "named", "word", "op"], n.role)) or public_too:
+                    return "`{new}` already stands for something at {place}"
+    ""
