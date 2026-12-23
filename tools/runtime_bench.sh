@@ -25,6 +25,10 @@ THRESHOLD="${THRESHOLD:-25}"
 GATE="${GATE:-1}"
 CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 [ -x "$CLANG" ] || CLANG="$(command -v clang || echo clang)"
+case "$(uname -s 2>/dev/null || echo Windows)" in
+    MINGW*|MSYS*|CYGWIN*|Windows*) LIBM="" ;;
+    *) LIBM="-lm" ;;
+esac
 UPDATE=0
 [ "${1:-}" = "--update" ] && UPDATE=1
 [ -x "$ORION" ] || { echo "no dist/orion.exe - bash tools/bootstrap.sh"; exit 1; }
@@ -38,7 +42,7 @@ echo "  building examples/bench/runtime.or (-O2)"
 "$ORION" "$SRC" "$TMP/runtime.ll" "$ROOT/orbs" >/dev/null || { echo "  compile FAILED"; exit 1; }
 # a cached object with no invalidation measured a STALE runtime - always fresh
 "$CLANG" -c -Os "$ROOT/runtime/orion_rt.c" -o "$TMP/orion_rt.o"
-"$CLANG" "$TMP/runtime.ll" "$TMP/orion_rt.o" -O2 -Wno-override-module -o "$TMP/runtime.exe" || {
+"$CLANG" "$TMP/runtime.ll" "$TMP/orion_rt.o" -O2 -Wno-override-module $LIBM -o "$TMP/runtime.exe" || {
     echo "  link FAILED"; exit 1; }
 
 # Best (lowest ms) per case across REPS runs.
