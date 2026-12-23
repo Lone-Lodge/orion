@@ -1463,13 +1463,193 @@ define refuse_comparison(fn_value: IRFn, op: text, left_id: number, right_id: nu
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{word}` cannot compare a truth; write `1 < a and a < 3` for a range")
             return
         if kind is not "" and kind is not "number" and kind is not "text" and not is_unreliable_ptr(fn_value, id):
-            hint = if kind is "struct" then "compare its fields, or use `choose` on a variant" else "compare its parts"
+            hint = if kind is "struct" then "compare its fields" else "compare its parts"
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{word}` cannot compare `{friendly_type(t)}`; {hint}")
             return
     left_type = get_value_type(fn_value, left_id)
     untold = is_dynamic_read(fn_value, left_id, true) or is_dynamic_read(fn_value, right_id, true)
     if not untold and types_clash(left_type, is_sure_number(fn_value, left_id), get_value_type(fn_value, right_id), is_sure_number(fn_value, right_id)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{word}` cannot compare `{friendly_beside(left_type, get_value_type(fn_value, right_id))}` with `{friendly_beside(get_value_type(fn_value, right_id), left_type)}`")
+
+# --- Comparing and writing out a value with parts ---
+# `is` and `"{x}"` on a list, a table or a type of the program's own call a
+# function made for that type. It is written as Orion source and lowered with
+# the instances of generic functions, so a part that has parts of its own asks
+# for its function the same way, and a type that holds itself needs no end.
+
+define has_parts(t: text) -> truth:
+    is_list_type(t) or is_map_type(t) or (strip_struct_prefix(t) is not t and not is_enum_type(t))
+
+# The first type in `t` that cannot be compared or written out, or "".
+define closed_part(scope: Scope, t: text, seen: text) -> text:
+    if t is "map" or t is "dyn" or t is "ptr" or is_fn_type(t):
+        return t
+    if is_list_type(t):
+        return closed_part(scope, extract_list_elem(t), seen)
+    if is_map_type(t):
+        return closed_part(scope, extract_map_val(t), seen)
+    if not has_parts(t) or contains(seen, "|{t}|"):
+        return ""
+    loop part_type in part_types(scope, t):
+        found = closed_part(scope, part_type, "{seen}|{t}|")
+        if found is not "":
+            return found
+    ""
+
+define part_types(scope: Scope, t: text) -> [text]:
+    name = strip_struct_prefix(t)
+    variants = split_csv(enum_variant_csv(scope, name))
+    edit types = part([""], 0, 0)
+    loop variant in variants:
+        loop one in payload_types_in(scope, name, variant, t):
+            types = append(types, one)
+    if enum_variant_csv(scope, name) is "":
+        fields = parse_data_spec(scope_lookup_data_spec(scope, name))
+        loop i in 0 until length(fields):
+            types = append(types, member_type(name, i, field_type_at(fields, i), t))
+    types
+
+define field_names(scope: Scope, t: text) -> [text]:
+    edit names = part([""], 0, 0)
+    loop field in parse_data_spec(scope_lookup_data_spec(scope, strip_struct_prefix(t))):
+        names = append(names, split_bytes(field, 58)[0])
+    names
+
+# `Circle(a0, a1)`, or the bare name of a variant that holds nothing.
+define variant_pattern(scope: Scope, t: text, variant: text, letter: text) -> text:
+    name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
+    edit inner = ""
+    loop i in 0 until length(split_csv(scope_lookup_variant_payloads(scope, name, variant))):
+        inner = inner + (if i is 0 then "" else ", ") + "{letter}{i}"
+    if inner is "" then variant else "{variant}({inner})"
+
+# `a is b`, where both have parts. The sides may be told differently: `xs is []`,
+# and `[1] is [1.0]` compares a whole number with a real as `1 is 1.0` does.
+define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number, node: table) -> ConvResult:
+    left_type = get_value_type(sides.function, left)
+    right_type = get_value_type(sides.function, right)
+    if type_kind(left_type) is not type_kind(right_type) or types_clash(replace(left_type, "f64", "i64"), is_sure_number(sides.function, left), replace(right_type, "f64", "i64"), is_sure_number(sides.function, right)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{spoken_op(op)}` cannot compare `{friendly_beside(left_type, right_type)}` with `{friendly_beside(right_type, left_type)}`")
+        return ConvResult{function: sides.function, scope: sides.scope, id: left}
+    both = joined(told_type(sides.function, left), told_type(sides.function, right))
+    a = filled(joined(told_type(sides.function, left), both))
+    b = filled(joined(told_type(sides.function, right), both))
+    loop t in [a, b]:
+        closed = closed_part(sides.scope, t, "")
+        if closed is not "":
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{spoken_op(op)}` cannot compare `{friendly_type(t)}`{closed_why(t, closed)}")
+            return ConvResult{function: sides.function, scope: sides.scope, id: left}
+    same = call_made(sides, made_fn("same", [a, b], same_source(sides.scope, a), node), [left, right], "truth")
+    if op is "==":
+        return same
+    no = ir_fn_push(same.function, ir_iconst_typed(0, "truth"))
+    other = ir_fn_push(no.function, ir_icmp_eq(same.id, no.id))
+    ConvResult{function: other.function, scope: same.scope, id: other.id}
+
+define closed_why(t: text, closed: text) -> text:
+    if is_fn_type(closed):
+        return if t is closed then "" else ", because it holds a function"
+    "; nothing says what the table holds, so write its type, `table of number`"
+
+define parts_text_to_ir(inner: ConvResult, t: text, node: table) -> ConvResult:
+    told = filled(told_type(inner.function, inner.id))
+    kind = if type_kind(told) is type_kind(t) then told else t
+    closed = closed_part(inner.scope, kind, "")
+    if closed is not "":
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(kind)}` has no text of its own{closed_why(kind, closed)}")
+        return inner
+    call_made(inner, made_fn("text", [kind], text_source(inner.scope, kind), node), [inner.id], "text")
+
+define call_made(held: ConvResult, name: text, ids: [number], answer: text) -> ConvResult:
+    made = ir_fn_push(held.function, ir_call(name, ids, answer))
+    ConvResult{function: made.function, scope: held.scope, id: made.id}
+
+# The function made from `source` for these types; it stands in line with the
+# instances until its body is lowered.
+define made_fn(what: text, types: [text], source: text, node: table) -> text:
+    known = otir_k2("made", what, text_join_with(types, ">"))
+    if slot_has(known):
+        return slot_get(known)
+    n = slot_int_or_zero(otir_k1("inst", "count"))
+    name = "made__{what}${n}"
+    slot_set(otir_k1("inst", "count"), n + 1)
+    slot_set(known, name)
+    slot_set(otir_k1("inst", "{n}"), name)
+    slot_set(otir_k1("instcallee", name), name)
+    slot_set(otir_k1("instat", name), otir_where(dfv_line(node), dfv_col(node)))
+    slot_set(otir_k1("instgiven", name), "`{friendly_type(types[0])}`")
+    slot_set(otir_k1("declorb", name), "")
+    decl: table = get_list(self_parse(self_lex(source)), "decls")[0]
+    slot_set(otir_k1("decl", name), decl)
+    loop i in 0 until length(types):
+        slot_set(otir_k2("instfn", name, "{i}"), types[i])
+    name
+
+define text_join_with(parts: [text], between: text) -> text:
+    edit out = ""
+    loop i in 0 until length(parts):
+        out = out + (if i is 0 then "" else between) + parts[i]
+    out
+
+define same_source(scope: Scope, t: text) -> text:
+    head = "define same(a, b) -> truth:\n"
+    if is_list_type(t):
+        return "{head}    if length(a) is not length(b): return false\n    loop i in 0 until length(a):\n        if a[i] is not b[i]: return false\n    true\n"
+    if is_map_type(t):
+        return "{head}    if length(a) is not length(b): return false\n    loop k in map_keys(a):\n        if not has(b, k): return false\n        if a[k] is not b[k]: return false\n    true\n"
+    variants = split_csv(enum_variant_csv(scope, strip_struct_prefix(t)))
+    if enum_variant_csv(scope, strip_struct_prefix(t)) is "":
+        edit out = head
+        loop field in field_names(scope, t):
+            out = "{out}    if a.{field} is not b.{field}: return false\n"
+        return "{out}    true\n"
+    edit arms = "{head}    choose a:\n"
+    loop variant in variants:
+        edit alike = ""
+        loop i in 0 until length(split_csv(scope_lookup_variant_payloads(scope, strip_struct_prefix(t), variant))):
+            alike = alike + (if i is 0 then "" else " and ") + "a{i} is b{i}"
+        other = if length(variants) is 1 then "" else "                _ then false\n"
+        left = variant_pattern(scope, t, variant, "a")
+        right = variant_pattern(scope, t, variant, "b")
+        answer = if alike is "" then "true" else alike
+        arms = "{arms}        {left} then\n            choose b:\n                {right} then {answer}\n{other}"
+    arms
+
+# A value is written as the program would write it: `[1, 2]`, `P\{x: 1\}`.
+define text_source(scope: Scope, t: text) -> text:
+    head = "define shown(a) -> text:\n"
+    grow = "parts = __push_inplace(parts, "
+    opening = "\\" + "\{"
+    closing = "\\" + "\}"
+    if is_list_type(t):
+        return "{head}    edit parts = [\"[\"]\n    loop i in 0 until length(a):\n        if i > 0: {grow}\", \")\n        {grow}__shown(a[i]))\n    {grow}\"]\")\n    __joined(parts)\n"
+    if is_map_type(t):
+        return "{head}    edit parts = [\"{opening}\"]\n    loop k in map_keys(a):\n        if length(parts) > 1: {grow}\", \")\n        {grow}__shown(k))\n        {grow}\": \")\n        {grow}__shown(a[k]))\n    {grow}\"{closing}\")\n    __joined(parts)\n"
+    name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
+    if enum_variant_csv(scope, name) is "":
+        tuple = length(tuple_types(t)) > 0
+        edit out = if tuple then "\"(\"" else "\"{name}{opening}\""
+        edit between = ""
+        loop field in field_names(scope, t):
+            label = if tuple then "" else field + ": "
+            out = "{out}, \"{between}{label}\", __shown(a.{field})"
+            between = ", "
+        last = if tuple then ")" else closing
+        return "{head}    __joined([{out}, \"{last}\"])\n"
+    edit arms = "{head}    choose a:\n"
+    loop variant in split_csv(enum_variant_csv(scope, name)):
+        edit held = ""
+        loop i in 0 until length(split_csv(scope_lookup_variant_payloads(scope, name, variant))):
+            before = if i is 0 then "(" else ", "
+            held = "{held}\"{before}\", __shown(a{i}), "
+        said = if held is "" then "\"{variant}\"" else "__joined([\"{variant}\", {held}\")\"])"
+        pattern = variant_pattern(scope, t, variant, "a")
+        arms = "{arms}        {pattern} then {said}\n"
+    arms
+
+# A text inside something else stands in quotes, so that `["a, b"]` is one item.
+define quoted_source() -> text:
+    "define quoted(a) -> text:\n    edit out = [34]\n    loop b in bytes_of(a):\n        if b is 34 or b is 92 or b is 123: out = __push_inplace(out, 92)\n        if b is 10: out = __push_inplace(out, 92)\n        out = __push_inplace(out, if b is 10 then 110 else b)\n    out = __push_inplace(out, 34)\n    text_of(out)\n"
 
 # Arithmetic on a pointer reached clang, which answered about line 6123 of a
 # file nobody wrote.
@@ -1541,6 +1721,8 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     is_eq_op = op is "==" or op is "!=" or op is "<" or op is "<=" or op is ">" or op is ">="
     if op is "+" and either_text and not both_text:
         refuse_mixed_plus(right_result.function, left_result.id, right_result.id, node)
+    if (op is "==" or op is "!=") and has_parts(left_type) and has_parts(right_type):
+        return parts_same_to_ir(right_result, op, left_result.id, right_result.id, node)
     if is_eq_op:
         refuse_comparison(right_result.function, op, left_result.id, right_result.id, node)
     if either_float:
@@ -2370,6 +2552,15 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         ij_lst = ir_fn_push(ij_fn, ir_list_lit(ij_ids, "text"))
         ij_jn = ir_fn_push(ij_lst.function, ir_text_join(ij_lst.id))
         return ConvResult{function: ij_jn.function, scope: ij_scope, id: ij_jn.id}
+    if callee is "__shown":
+        shown = ast_expr_to_ir(fn_value, scope, args[0])
+        if get_value_type(shown.function, shown.id) is "text":
+            return call_made(shown, made_fn("text", ["text"], quoted_source(), node), [shown.id], "text")
+        return ast_cast_to_text(shown, node)
+    if callee is "__joined":
+        pieces = ast_expr_to_ir(fn_value, scope, args[0])
+        whole = ir_fn_push(pieces.function, ir_text_join(pieces.id))
+        return ConvResult{function: whole.function, scope: pieces.scope, id: whole.id}
     # Capability contract: inside a fn with a DECLARED `uses` clause, every
     # outside-world builtin must be covered by it. Without a clause the need is
     # noted, and `refuse_hidden_uses` follows it to whoever has one.
@@ -2446,6 +2637,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             else:
                 if arg_type is "f64":
                     pr = ir_fn_push(arg_r.function, ir_print_float(arg_r.id))
+                    result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
+                else if has_parts(arg_type) or is_enum_type(arg_type):
+                    said = ast_cast_to_text(arg_r, node)
+                    pr = ir_fn_push(said.function, ir_print_text(said.id))
                     result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
                 else:
                     pr = ir_fn_push(arg_r.function, ir_print_int(arg_r.id))
@@ -4128,6 +4323,8 @@ define ast_cast_to_text(inner: ConvResult, node: table) -> ConvResult:
     if src is "text":
         inner
     else:
+        if has_parts(src) or is_enum_type(src):
+            return parts_text_to_ir(inner, src, node)
         if is_ptr_ir_type(src):
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(src)}` has no text of its own; write out the parts you want")
         if src is "f64":
