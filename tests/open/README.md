@@ -24,7 +24,6 @@ way. 100 programs held.
 
 ## 3. Types mixed up
 
-- `type_var_mismatch`: crash.
 - `bare_function_answer`: the answer of a parameter typed `function` is believed.
 - `function_from_list`, `lambda_from_list`, `write_to_answer`: a function taken
   from a list, `some` or a loop loses its answer type. `lambda_from_list` was
