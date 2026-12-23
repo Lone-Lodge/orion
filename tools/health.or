@@ -5,7 +5,7 @@
 #   orbit run tools/health.or main runs.csv compile open  # only these parts
 #
 # (`orbit run` takes the first word after the file as the function to start.)
-# Parts: gates, compile, runtime, open. Every run adds rows and keeps the old
+# Parts: gates, compile, runtime, leaks, open. Every run adds rows and keeps the old
 # ones, so one file can hold several commits and several machines. What a
 # machine cannot measure gives no row, never a zero.
 #
@@ -120,6 +120,34 @@ define runtime_entries() -> list of entry:
     found = loop e in bench_entries("runtime", out): collect entry{group: e.group, name: e.name, status: "", value: e.value, unit: "ms", baseline: e.baseline, note: ops[e.name]}
     found
 
+# ---- leaks ----
+
+# Memory held after 100 000 and after 1 000 000 turns of a loop that keeps
+# nothing. The same, within 1 MB, is flat; the rest of the growth is leaked.
+define leak_entries() -> list of entry uses files, console:
+    dir = "dist/.health"
+    mkdir_all(dir)
+    copy_file("examples/bench/leaks.or", "{dir}/leaks.or")
+    log = "{dir}/leaks.log"
+    job = start_command_to_file_in(dir, "{cwd()}/dist/orbit.exe", ["build", "leaks.or"], log)
+    if not finished_within(job, 60000):
+        stop_command(job)
+    built = command_result(job)
+    program = "{cwd()}/{dir}/leaks" + (if os_kind() is 0 then ".exe" else "")
+    edit found: list of entry = []
+    if built is not 0:
+        print_line("  leaks.or did not build, see {log}")
+        return found
+    loop kind in ["text", "list", "nested_list", "grown_list", "table", "own_type", "result", "split_text", "function"]:
+        short = trim(capture_stdout(program, [kind, "100000"])) as number
+        long = trim(capture_stdout(program, [kind, "1000000"])) as number
+        # 0 is what a machine without a way to read its memory says.
+        if short > 0 and long > 0:
+            grown = max(long - short, 0)
+            leaked = grown > 1024
+            found = append(found, entry{group: "leak", name: kind, status: if leaked then "leaks" else "flat", value: "{if leaked then grown * 1024 // 900000 else 0}", unit: "bytes a turn", baseline: "", note: "{short} kB, then {long} kB"})
+    found
+
 # ---- open faults ----
 
 # What a program in tests/open does today. "answers" is not "right": the answer
@@ -165,7 +193,8 @@ define open_entries() -> list of entry uses files:
         file = trim(name)
         if ends_with(file, ".or"):
             found = append(found, fault_entry(file, heading_of(readme, file)))
-    found
+    # The count, so that none left is a row too and not a part nobody measured.
+    append(found, entry{group: "open_count", name: "open faults", status: "", value: "{length(found)}", unit: "programs", baseline: "", note: ""})
 
 # ---- the file ----
 
@@ -181,7 +210,7 @@ define main() uses files, console, clock:
     edit out = read_file(path)
     if out is "":
         out = "at,commit,os,group,name,status,value,unit,baseline,note\n"
-    loop name in ["gates", "compile", "runtime", "open"]:
+    loop name in ["gates", "compile", "runtime", "leaks", "open"]:
         edit picked = length(parts) is 0
         loop p in parts:
             if p is name:
@@ -192,6 +221,7 @@ define main() uses files, console, clock:
                 "gates" then gate_entries()
                 "compile" then compile_entries()
                 "runtime" then runtime_entries()
+                "leaks" then leak_entries()
                 else open_entries()
             loop e in found:
                 out = out + csv_row(prefix, e) + "\n"
