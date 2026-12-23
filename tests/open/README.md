@@ -19,11 +19,6 @@ answers "no copy" for shapes it does not recognise. Turn that round: copy when
 unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
 after.
 
-- `spread_not_walked`, `spread_run_per_field`: nine walkers skip the `spread` key
-  of `StructCons` (`subst_expr`, `nlam_expr_caps`, `nlam_lift`, `nlam_has`,
-  `upp_bad_expr`, `own_kids`, `own_expr`, `num_scan_expr`, `num_rewrite_call`),
-  and lowering evaluates it once per missing field. The old web backend reads the
-  same key. Compare all the parser's node kinds with what `own_kids` walks.
 - `append_after_if`: `upp_ordered_block` should be strict before the last push.
 - `nested_if_in_arm`: `upp_bad_arms` must look at the tails of a nested `if`.
 - `slot_get_annotated`: lowering of `is_own` copies by the expression's type; it

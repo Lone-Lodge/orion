@@ -3770,6 +3770,13 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     edit current_fn = fn_value
     edit current_scope = scope
     edit value_ids = []
+    # `..source` runs once, first. The fields it fills read this name.
+    edit source = {"kind": "Ident", "name": ""}
+    if has(node, "spread"):
+        sp_r = ast_value_to_ir(current_fn, current_scope, get_map(node, "spread"))
+        source = {"kind": "Ident", "name": "__spread_{sp_r.id}", "line": dfv_line(node), "col": dfv_col(node)}
+        current_fn = sp_r.function
+        current_scope = scope_bind(sp_r.scope, get(source, "name"), sp_r.id)
     gens = generics_of(struct_name)
     edit binds = part([""], 0, 0)
     loop g in gens:
@@ -3838,7 +3845,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
             # Field not written explicitly: `{..source, ...}` reads it from the
             # spread source (`source.field`).
             if has(node, "spread"):
-                sp_field_node = {"kind": "Field", "object": get(node, "spread"), "field": decl_name}
+                sp_field_node = {"kind": "Field", "object": source, "field": decl_name}
                 sp_r = ast_value_to_ir(current_fn, current_scope, sp_field_node)
                 current_fn = sp_r.function
                 current_scope = sp_r.scope
@@ -6115,6 +6122,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "pairs", subst_pairs(get_list(node, "pairs"), names, exprs))
     if kind is "StructCons":
         out = set(out, "fields", subst_pairs(get_list(node, "fields"), names, exprs))
+        if has(node, "spread"):
+            out = set(out, "spread", subst_expr(get(node, "spread"), names, exprs))
     if kind is "Match":
         out = set(out, "scrutinee", subst_expr(get(node, "scrutinee"), names, exprs))
         out = set(out, "arms", subst_arms(get_list(node, "arms"), names, exprs))
@@ -6301,6 +6310,8 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
             s_fields = get_list(cur, "fields")
             loop sfi in 0 until length(s_fields):
                 worklist = append(worklist, get(s_fields[sfi], "value"))
+            if has(cur, "spread"):
+                worklist = append(worklist, get(cur, "spread"))
         if ck is "Question":
             worklist = append(worklist, get(cur, "inner"))
         if ck is "Cast":
@@ -6534,6 +6545,11 @@ define nlam_lift(node: table) -> table:
             loop scj in 0 until length(scs):
                 synths = append(synths, scs[scj])
         out = set(out, "fields", new_scf)
+        if has(node, "spread"):
+            spr = nlam_lift(get_map(node, "spread"))
+            out = set(out, "spread", get(spr, "node"))
+            loop one in get_list(spr, "synths"):
+                synths = append(synths, one)
     if kind is "NamedArg":
         nav = nlam_lift(get_map(node, "value"))
         out = set(out, "value", get(nav, "node"))
@@ -6697,6 +6713,8 @@ define nlam_has(node: table) -> truth:
         loop i in 0 until length(scf):
             if nlam_has(get_map(scf[i], "value")):
                 found = true
+        if has(node, "spread") and nlam_has(get_map(node, "spread")):
+            found = true
     if kind is "NamedArg":
         if nlam_has(get_map(node, "value")):
             found = true
@@ -6894,7 +6912,7 @@ define upp_bad_expr(node: table, name: text) -> number:
     else if kind is "MapLit":
         upp_bad_pairs(get_list(node, "pairs"), name)
     else if kind is "StructCons":
-        upp_bad_pairs(get_list(node, "fields"), name)
+        upp_bad_pairs(get_list(node, "fields"), name) + (if has(node, "spread") then upp_bad_expr(get_map(node, "spread"), name) else 0)
     else if kind is "Match":
         upp_bad_expr(get_map(node, "scrutinee"), name) + upp_bad_arms(get_list(node, "arms"), name)
     else:
@@ -7274,6 +7292,8 @@ define own_reads(node: table) -> [text]:
         ["low", "high"]
     else if kind is "ForIn":
         ["iter"]
+    else if kind is "StructCons" and has(node, "spread"):
+        ["spread"]
     else:
         []
 
@@ -8727,6 +8747,8 @@ define num_scan_expr(given: table, fn_name: text):
                 num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(get(fd, "name")), 1), 0)
             if slot_has(num_k_note("ffargs", "", get(fd, "name"))):
                 num_hold_fn({"at": "field", "owner": "", "name": get(fd, "name")}, get(fd, "value"), fn_name)
+        if has(node, "spread"):
+            num_scan_expr(get_map(node, "spread"), fn_name)
     if kind is "MethodCall":
         num_scan_expr(get(node, "receiver"), fn_name)
         margs: [table] = get_list(node, "args")
@@ -9194,6 +9216,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
             v2 = num_typed_lambda(v2, "num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(fd, \"name\")}")
             fs2 = append(fs2, set(fd, "value", v2))
         out = set(out, "fields", fs2)
+        if has(node, "spread"):
+            out = num_rewrite_held(out, fn_name, ["spread"])
     call = num_as_call(node)
     if kind is not "Call" and get(call, "kind") is "Call":
         done = num_rewrite_call(call, fn_name)
