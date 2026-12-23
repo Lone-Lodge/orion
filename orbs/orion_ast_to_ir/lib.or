@@ -2185,14 +2185,71 @@ define builtin_min_args(callee: text) -> number:
 define otir_is_caller_call(n: table) -> truth:
     get(n, "kind") is "Call" and get(n, "callee") is "caller"
 
-# What `has`, `get_or` and the others look in. They read it as a table whatever it is.
+# What `keys`, `get_int` and the others look in. They read it as a table whatever it is.
 define table_to_ir(fn_value: IRFn, scope: Scope, table_node: table, callee: text, node: table) -> ConvResult:
     made = ast_expr_to_ir(fn_value, scope, table_node)
+    refuse_no_table(made, callee, node)
+    made
+
+define refuse_no_table(made: ConvResult, callee: text, node: table):
     kind = get_value_type(made.function, made.id)
     if made.id >= 0 and kind is not "void" and not is_map_type(kind) and not is_dynamic_read(made.function, made.id, true):
         named = if starts_with(callee, "map_") then part(callee, 4, bytes_count(callee)) else callee
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{named}` looks in a table, and this is a `{friendly_type(kind)}`{if is_list_type(kind) then "; an item of a list is `xs[i]`, and `length(xs)` says how many there are" else ""}")
-    made
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{named}` looks in a table, and this is a `{friendly_type(kind)}`")
+
+define is_sure_list(made: ConvResult) -> truth:
+    made.id >= 0 and is_list_type(get_value_type(made.function, made.id)) and not is_dynamic_read(made.function, made.id, true)
+
+define temp_name(node: table, id: number) -> table:
+    {"kind": "Ident", "name": "__held_{id}", "line": dfv_line(node), "col": dfv_col(node)}
+
+# `has(xs, v)`: is `v` one of the items? They are compared as `is` compares them.
+define list_has_to_ir(xs: ConvResult, value: ConvResult, node: table) -> ConvResult:
+    n = length(value.function.instructions)
+    count = ir_fn_push(value.function, ir_list_len(xs.id))
+    answer = ir_fn_push(count.function, ir_alloca("truth"))
+    no = ir_fn_push(answer.function, ir_iconst_typed(0, "truth"))
+    start = ir_fn_push(no.function, ir_store(answer.id, no.id))
+    at = ir_fn_push(start.function, ir_alloca("i64"))
+    zero = ir_fn_push(at.function, ir_iconst(0))
+    first = ir_fn_push(zero.function, ir_store(at.id, zero.id))
+    enter = ir_fn_push(first.function, ir_br("fin_{n}_header"))
+    header = ir_fn_push(enter.function, ir_label("fin_{n}_header"))
+    now = ir_fn_push(header.function, ir_load(at.id, "i64"))
+    more = ir_fn_push(now.function, ir_icmp_lt(now.id, count.id))
+    turn = ir_fn_push(more.function, ir_br_if(more.id, "fin_{n}_body", "fin_{n}_end"))
+    body = ir_fn_push(turn.function, ir_label("fin_{n}_body"))
+    read = ir_list_at(xs.id, now.id)
+    item = ir_fn_push(body.function, Inst{..read, type_text: extract_list_elem(get_value_type(body.function, xs.id))})
+    scope = scope_bind(scope_bind(value.scope, "__held_{item.id}", item.id), "__held_{value.id}", value.id)
+    same = ast_expr_to_ir(item.function, scope, {"kind": "Binary", "op": "==", "left": temp_name(node, item.id), "right": temp_name(node, value.id), "line": dfv_line(node), "col": dfv_col(node)})
+    found = ir_fn_push(same.function, ir_br_if(same.id, "fin_{n}_found", "fin_{n}_step"))
+    yes_label = ir_fn_push(found.function, ir_label("fin_{n}_found"))
+    yes = ir_fn_push(yes_label.function, ir_iconst_typed(1, "truth"))
+    kept = ir_fn_push(yes.function, ir_store(answer.id, yes.id))
+    leave = ir_fn_push(kept.function, ir_br("fin_{n}_end"))
+    step = ir_fn_push(leave.function, ir_label("fin_{n}_step"))
+    one = ir_fn_push(step.function, ir_iconst(1))
+    next = ir_fn_push(one.function, ir_iadd(now.id, one.id))
+    moved = ir_fn_push(next.function, ir_store(at.id, next.id))
+    again = ir_fn_push(moved.function, ir_br("fin_{n}_header"))
+    end = ir_fn_push(again.function, ir_label("fin_{n}_end"))
+    said = ir_fn_push(end.function, ir_load(answer.id, "truth"))
+    ConvResult{function: said.function, scope: value.scope, id: said.id}
+
+# `get_or(xs, i, d)`: item `i`, or `d` when there is none.
+define list_get_or_to_ir(xs: ConvResult, index_node: table, default_node: table, node: table) -> ConvResult:
+    index = demote_number_index(ast_expr_to_ir(xs.function, xs.scope, index_node), node)
+    default = ast_expr_to_ir(index.function, index.scope, default_node)
+    edit scope = default.scope
+    loop id in [xs.id, index.id, default.id]:
+        scope = scope_bind(scope, "__held_{id}", id)
+    at = temp_name(node, index.id)
+    low = {"kind": "Binary", "op": ">=", "left": at, "right": {"kind": "Int", "value": "0"}}
+    high = {"kind": "Binary", "op": "<", "left": at, "right": {"kind": "Call", "callee": "length", "args": [temp_name(node, xs.id)]}}
+    item = {"kind": "Index", "object": temp_name(node, xs.id), "index": at, "line": dfv_line(node), "col": dfv_col(node)}
+    made = ast_if_to_ir(default.function, scope, sc_if("if", sc_if("and", low, high, sc_truth("0")), item, temp_name(node, default.id)))
+    ConvResult{function: made.function, scope: default.scope, id: made.id}
 
 define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     callee = get(node, "callee")
@@ -2542,7 +2599,12 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_get:
         map_node = args[0]
         key_node = args[1]
-        map_r = table_to_ir(fn_value, scope, map_node, callee, node)
+        map_r = ast_expr_to_ir(fn_value, scope, map_node)
+        if is_sure_list(map_r):
+            held = scope_bind(map_r.scope, "__held_{map_r.id}", map_r.id)
+            item = ast_expr_to_ir(map_r.function, held, {"kind": "Index", "object": temp_name(node, map_r.id), "index": key_node, "line": dfv_line(node), "col": dfv_col(node)})
+            return ConvResult{function: item.function, scope: map_r.scope, id: item.id}
+        refuse_no_table(map_r, callee, node)
         key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
         # The map's value type rides in its type_text (`map:<T>`), so it
         # survives mut slots, set-results and copies - unlike the old peek at
@@ -2555,7 +2617,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_has:
         map_node = args[0]
         key_node = args[1]
-        map_r = table_to_ir(fn_value, scope, map_node, callee, node)
+        map_r = ast_expr_to_ir(fn_value, scope, map_node)
+        if is_sure_list(map_r):
+            return list_has_to_ir(map_r, ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
+        refuse_no_table(map_r, callee, node)
         key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
         pr = ir_fn_push(key_r.function, ir_map_has(map_r.id, key_r.id))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
@@ -2599,7 +2664,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         pr_mv = ir_fn_push(mv_r.function, ir_map_values(mv_r.id))
         result = ConvResult{function: pr_mv.function, scope: mv_r.scope, id: pr_mv.id}
     if is_get_or:
-        go_map = table_to_ir(fn_value, scope, args[0], callee, node)
+        go_map = ast_expr_to_ir(fn_value, scope, args[0])
+        if is_sure_list(go_map):
+            return list_get_or_to_ir(go_map, args[1], args[2], node)
+        refuse_no_table(go_map, callee, node)
         go_key = ast_expr_to_ir(go_map.function, go_map.scope, args[1])
         go_dflt = ast_expr_to_ir(go_key.function, go_key.scope, args[2])
         go_type = get_value_type(go_dflt.function, go_dflt.id)
@@ -2762,10 +2830,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_contains:
         # One word for "finns det här?". Over text it is a substring search,
         # over a map it asks whether the KEY is present - the same question
-        # `has(m, k)` answers, spelled the way the rest of the surface spells
-        # it. Over a list it used to emit the text search on a list pointer,
-        # which clang refused with a type error naming an internal symbol;
-        # say what to reach for instead.
+        # `has(m, k)` answers. In a list it looks for an item, as `has(xs, v)` does.
         text_node = args[0]
         sub_node = args[1]
         text_r = ast_expr_to_ir(fn_value, scope, text_node)
@@ -2776,9 +2841,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             result = ConvResult{function: pr_ch.function, scope: sub_r.scope, id: pr_ch.id}
         else:
             if is_list_type(ct_type):
-                ct_line = if has(node, "line") then get_int(node, "line") else 0
-                ct_col = if has(node, "col") then get_int(node, "col") else 0
-                compile_error("orion: ERROR at {otir_where(ct_line, ct_col)} - `contains` searches text or a map's keys, not a list - use `includes(xs, v)` from the `list` orb")
+                return list_has_to_ir(text_r, sub_r, node)
             pr = ir_fn_push(sub_r.function, ir_text_contains(text_r.id, sub_r.id))
             result = ConvResult{function: pr.function, scope: sub_r.scope, id: pr.id}
     if is_file_read:
