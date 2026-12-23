@@ -18,6 +18,7 @@ const NATIVE_ONLY = [
   'test_35_tasks_leave_nothing.or',
   'test_42_async_interleave.or',
   'test_42_async_native.or',
+  'test_42_capture_all_of_it.or',
   'test_42_delimited_resume.or',
   'test_42_effects_in_tasks.or',
   'test_42_general_floor.or',

@@ -1,6 +1,6 @@
 // Orion VS Code extension - launches the orion-lsp Language Server on
-// activation, registers Orbit CLI commands (build/run/test/fmt/new/add),
-// and wires a structure-preserving formatter for `.or` files.
+// activation and registers Orbit CLI commands (build/run/test/fmt/new/add).
+// The format key is the server's, so it gives the same layout as `orbit fmt`.
 //
 // Server is `orion-lsp`, written in ORION and living in this repo
 // (orion/tools/orion_lsp.or + orion/orbs/orion_lsp). Build it with:
@@ -19,7 +19,6 @@ const fs = require("fs");
 const { execFile } = require("child_process");
 const vscode = require("vscode");
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
-const { formatOrion } = require("./format");
 
 let client;
 
@@ -440,24 +439,6 @@ function activate(context) {
   context.subscriptions.push({
     dispose: () => client && client.stop(),
   });
-
-  // ---- formatter ----
-  context.subscriptions.push(
-    vscode.languages.registerDocumentFormattingEditProvider(
-      [{ scheme: "file", language: "orion" }],
-      {
-        provideDocumentFormattingEdits(document) {
-          const formatted = formatOrion(document.getText());
-          if (formatted === document.getText()) return [];
-          const fullRange = new vscode.Range(
-            document.positionAt(0),
-            document.positionAt(document.getText().length)
-          );
-          return [vscode.TextEdit.replace(fullRange, formatted)];
-        },
-      }
-    )
-  );
 
   // ---- play: one button, target chosen per workspace ----
   const playOutput = vscode.window.createOutputChannel("Orion play");
