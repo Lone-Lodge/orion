@@ -317,12 +317,12 @@ define psr_parse_arm_body(tokens: [table], position: number, arm_col: number) ->
         nxt = psr_peek_value(tokens, position + 1)
         if nxt is "=" or nxt is "+=" or nxt is "-=" or nxt is "*=" or nxt is "/=":
             return psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
-    # Inline `break` / `continue` / `return expr` / `resume(v)` are STATEMENTS, not
+    # Inline `break` / `continue` / `return expr` / `resume(v)` / `collect expr` are STATEMENTS, not
     # expressions. Parse as a one-statement block so they lower correctly (the
     # match then skips the value-store for the diverging arm).
     if psr_peek_kind(tokens, position) is "ident":
         arm_kw = psr_peek_value(tokens, position)
-        if arm_kw is "break" or arm_kw is "continue" or arm_kw is "return" or arm_kw is "resume":
+        if arm_kw is "break" or arm_kw is "continue" or arm_kw is "return" or arm_kw is "resume" or arm_kw is "collect":
             return psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
     psr_parse_expr(tokens, position)
 
@@ -602,7 +602,8 @@ define psr_parse_for_collect(tokens: [table], position: number) -> table:
     # accumulator, keyed by the `loop` token's position, so a collecting loop
     # nested in another's body does not clobber the outer one.
     fc_acc = "__yield_{position}"
-    fc_is_block = psr_peek_kind(tokens, cursor) is "newline"
+    # `loop x in xs: if x > 1: collect x` is a body of statements on one line.
+    fc_is_block = psr_peek_kind(tokens, cursor) is "newline" or (psr_peek_value(tokens, cursor) is "if" and psr_line_collects(tokens, cursor))
     edit fc_body_block = {"kind": "Block", "stmts": []}
     if fc_is_block:
         fc_body_col = psr_peek_col(tokens, psr_skip_newlines(tokens, cursor))
@@ -631,6 +632,21 @@ define psr_parse_for_collect(tokens: [table], position: number) -> table:
     fc_stmts = append(append(append([], fc_mutlet), fc_forin), fc_ret)
     {"node": {"kind": "Block", "stmts": fc_stmts}, "next": cursor}
 
+# `collect expr` as a block of its own. The enclosing collecting loop rewrites
+# the Yield to a push onto its accumulator (see psr_rewrite_yields); one that
+# reaches the checker was written outside any such loop.
+define psr_parse_collect(tokens: [table], position: number) -> table:
+    value = psr_parse_expr(tokens, position + 1)
+    collected = {"kind": "Yield", "expr": get_map(value, "node"), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+    {"node": {"kind": "Block", "stmts": append([], collected)}, "next": get_int(value, "next")}
+
+define psr_line_collects(tokens: [table], position: number) -> truth:
+    edit found = false
+    loop i in position until psr_skip_line(tokens, position):
+        if psr_peek_kind(tokens, i) is "ident" and psr_peek_value(tokens, i) is "collect":
+            found = true
+    found
+
 # Replace every `Yield` STATEMENT reachable through ordinary control flow with
 # `target = append(target, expr)`. Recurses through the statement-bearing shapes
 # (blocks, ifs, matches, loops) but never into expression subtrees - a `collect`
@@ -647,7 +663,7 @@ define psr_rewrite_yields(node: table, target: text) -> table:
         loop ry_s in ry_stmts:
             ry_out = append(ry_out, psr_rewrite_yields(ry_s, target))
         return set(node, "stmts", ry_out)
-    if ry_kind is "IfBlock":
+    if ry_kind is "IfBlock" or ry_kind is "If":
         edit ry_if = set(node, "then", psr_rewrite_yields(get_map(node, "then"), target))
         ry_if = set(ry_if, "else", psr_rewrite_yields(get_map(node, "else"), target))
         return ry_if
@@ -2167,13 +2183,8 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             statements = append(statements, {"kind": "Continue", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = cursor + 1
         if is_yield:
-            yld_line = psr_peek_line(tokens, cursor)
-            yld_col = psr_peek_col(tokens, cursor)
-            yld_result = psr_parse_expr(tokens, cursor + 1)
-            # A first-class Yield node. The enclosing collecting loop rewrites it
-            # to a push onto its own accumulator (see psr_rewrite_yields); one
-            # that reaches the checker was written outside any such loop.
-            statements = append(statements, {"kind": "Yield", "expr": get_map(yld_result, "node"), "line": yld_line, "col": yld_col})
+            yld_result = psr_parse_collect(tokens, cursor)
+            statements = append(statements, get_list(get_map(yld_result, "node"), "stmts")[0])
             cursor = get_int(yld_result, "next")
         if is_require:
             req_line = psr_peek_line(tokens, cursor)
@@ -2388,13 +2399,14 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             cond_probe = psr_parse_expr(tokens, cursor + 1)
             probe_next = get_int(cond_probe, "next")
             looks_like_block = psr_peek_kind(tokens, probe_next) is "symbol" and psr_peek_value(tokens, probe_next) is ":"
-            if looks_like_block:
+            then_collects = psr_peek_kind(tokens, probe_next) is "ident" and psr_peek_value(tokens, probe_next) is "then" and psr_peek_kind(tokens, probe_next + 1) is "ident" and psr_peek_value(tokens, probe_next + 1) is "collect"
+            if looks_like_block or then_collects:
                 actually_if_block = true
                 # Parse the block-form if.
                 if_col = psr_peek_col(tokens, cursor)
                 edit if_cursor = probe_next + 1   # skip `:`
                 then_body_col = psr_peek_col(tokens, if_cursor)
-                then_body_result = psr_parse_body_at(tokens, if_cursor, then_body_col)
+                then_body_result = if then_collects then psr_parse_collect(tokens, if_cursor) else psr_parse_body_at(tokens, if_cursor, then_body_col)
                 if_cursor = get_int(then_body_result, "next")
                 # `else` binds by COLUMN: only an else at this if's own
                 # column belongs to it. Without the check a dedented
@@ -2409,7 +2421,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 edit chain_bodies = []
                 loop:
                     if_cursor = psr_skip_newlines(tokens, if_cursor)
-                    el_here = psr_peek_kind(tokens, if_cursor) is "ident" and psr_peek_value(tokens, if_cursor) is "else" and psr_peek_col(tokens, if_cursor) is if_col
+                    el_here = psr_peek_kind(tokens, if_cursor) is "ident" and psr_peek_value(tokens, if_cursor) is "else" and (psr_peek_col(tokens, if_cursor) is if_col or (then_collects and psr_peek_kind(tokens, if_cursor - 1) is not "newline"))
                     if not el_here:
                         break
                     if_cursor = if_cursor + 1
