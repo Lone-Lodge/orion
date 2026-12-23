@@ -142,6 +142,11 @@ define psr_parse_type(tokens: [table], position: number) -> table:
     is_fn_type = psr_peek_kind(tokens, position) is "ident" and (psr_peek_value(tokens, position) is "fn" or psr_peek_value(tokens, position) is "function") and psr_peek_kind(tokens, position + 1) is "symbol" and psr_peek_value(tokens, position + 1) is "("
     if is_fn_type:
         return psr_parse_fn_type(tokens, position)
+    # `(A, B) -> R` is `function(A, B) -> R`.
+    if psr_is_symbol(tokens, position, "("):
+        closing = psr_match_bracket(tokens, position)
+        if closing >= 0 and psr_is_symbol(tokens, closing + 1, "->"):
+            return psr_parse_fn_type(tokens, position - 1)
     # `(A, B, ...)` → tuple type. Same shape the tuple literal builds.
     if psr_peek_kind(tokens, position) is "symbol" and psr_peek_value(tokens, position) is "(":
         edit tt_cursor = position + 1
@@ -1837,7 +1842,7 @@ define psr_peek_line(tokens: [table], position: number) -> number:
     else:
         get_int(tokens[cursor], "line")
 
-# Index of the `]` that closes the `[` at `open_idx` (nesting-aware), or -1.
+# Index of the bracket that closes the one at `open_idx` (nesting-aware), or -1.
 # Used to spot `IDENT[idx] = …` element assignment: scan to the matching
 # bracket, then check whether `=` follows.
 define psr_match_bracket(tokens: [table], open_idx: number) -> number:
@@ -1852,9 +1857,9 @@ define psr_match_bracket(tokens: [table], open_idx: number) -> number:
         v = psr_peek_value(tokens, i)
         if k is "eof":
             break
-        if k is "symbol" and v is "[":
+        if k is "symbol" and (v is "[" or v is "(" or v is "\{"):
             depth = depth + 1
-        if k is "symbol" and v is "]":
+        if k is "symbol" and (v is "]" or v is ")" or v is "\}"):
             depth = depth - 1
             if depth is 0:
                 result = i
@@ -2539,6 +2544,23 @@ define psr_parse_body(tokens: [table], position: number) -> table:
     body_col = psr_peek_col(tokens, position)
     psr_parse_body_at(tokens, position, body_col)
 
+# The type variables after a type's name: `<a, b>` or `given a, b`, or none.
+define psr_type_vars(tokens: [table], position: number) -> table:
+    angled = psr_is_symbol(tokens, position, "<")
+    edit names = part([""], 0, 0)
+    edit cursor = position
+    if angled or (psr_peek_kind(tokens, position) is "ident" and psr_peek_value(tokens, position) is "given"):
+        cursor = position + 1
+        loop:
+            if psr_peek_kind(tokens, cursor) is "ident":
+                names = append(names, psr_peek_value(tokens, cursor))
+            else if not psr_is_symbol(tokens, cursor, ","):
+                break
+            cursor = cursor + 1
+        if angled and psr_is_symbol(tokens, cursor, ">"):
+            cursor = cursor + 1
+    {"names": names, "next": cursor}
+
 # `type Name<T, E>: Ok(T) | Err(E)` - the INLINE sum form: variants on one
 # line, `|`-separated, each optionally carrying a `(payload, ...)`. Produces
 # the same Enum node as the indented form. `position` is on the keyword.
@@ -2546,21 +2568,9 @@ define psr_parse_enum_inline(tokens: [table], position: number) -> table:
     edit cursor = position + 1
     name = psr_peek_value(tokens, cursor)
     cursor += 1
-    enum_generics = part([""], 0, 0)
-    edit enum_gen_list = enum_generics
-    if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "<":
-        cursor = cursor + 1
-        loop:
-            gk = psr_peek_kind(tokens, cursor)
-            gv = psr_peek_value(tokens, cursor)
-            if gk is "symbol" and gv is ">":
-                cursor = cursor + 1
-                break
-            if gk is "eof":
-                break
-            if gk is "ident":
-                enum_gen_list = append(enum_gen_list, gv)
-            cursor = cursor + 1
+    type_vars = psr_type_vars(tokens, cursor)
+    enum_gen_list = get_list(type_vars, "names")
+    cursor = get_int(type_vars, "next")
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor += 1
     variants = []
@@ -2606,22 +2616,9 @@ define psr_parse_data(tokens: [table], position: number) -> table:
     edit cursor = position + 1
     name = psr_peek_value(tokens, cursor)
     cursor += 1
-    # Optional generic type params: `type Wrapper<T>: inner: T`.
-    data_generics = part([""], 0, 0)
-    edit data_gen_list = data_generics
-    if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "<":
-        cursor = cursor + 1
-        loop:
-            gk = psr_peek_kind(tokens, cursor)
-            gv = psr_peek_value(tokens, cursor)
-            if gk is "symbol" and gv is ">":
-                cursor = cursor + 1
-                break
-            if gk is "eof":
-                break
-            if gk is "ident":
-                data_gen_list = append(data_gen_list, gv)
-            cursor = cursor + 1
+    type_vars = psr_type_vars(tokens, cursor)
+    data_gen_list = get_list(type_vars, "names")
+    cursor = get_int(type_vars, "next")
     # Skip `:`
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor += 1
@@ -2670,22 +2667,9 @@ define psr_parse_enum(tokens: [table], position: number) -> table:
     edit cursor = position + 1
     name = psr_peek_value(tokens, cursor)
     cursor += 1
-    # Optional generic type params: `type Result<T, E>: Ok(T) | Err(E)`.
-    enum_generics = part([""], 0, 0)
-    edit enum_gen_list = enum_generics
-    if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "<":
-        cursor = cursor + 1
-        loop:
-            gk = psr_peek_kind(tokens, cursor)
-            gv = psr_peek_value(tokens, cursor)
-            if gk is "symbol" and gv is ">":
-                cursor = cursor + 1
-                break
-            if gk is "eof":
-                break
-            if gk is "ident":
-                enum_gen_list = append(enum_gen_list, gv)
-            cursor = cursor + 1
+    type_vars = psr_type_vars(tokens, cursor)
+    enum_gen_list = get_list(type_vars, "names")
+    cursor = get_int(type_vars, "next")
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor += 1
     cursor = psr_skip_newlines(tokens, cursor)
@@ -3219,17 +3203,7 @@ public define self_parse(all_tokens: [table]) -> table:
             # -> indented sum (enum); `:` then inline -> product (data). The
             # data/enum parsers read the name after the keyword, so pointing
             # them at `type` works unchanged.
-            edit td_after = cursor + 2
-            # Skip an optional `<T, E>` generic-param list before deciding form.
-            if psr_peek_kind(tokens, td_after) is "symbol" and psr_peek_value(tokens, td_after) is "<":
-                td_after = td_after + 1
-                loop:
-                    if psr_peek_kind(tokens, td_after) is "symbol" and psr_peek_value(tokens, td_after) is ">":
-                        td_after = td_after + 1
-                        break
-                    if psr_peek_kind(tokens, td_after) is "eof":
-                        break
-                    td_after = td_after + 1
+            td_after = get_int(psr_type_vars(tokens, cursor + 2), "next")
             td_is_alias = psr_peek_kind(tokens, td_after) is "symbol" and psr_peek_value(tokens, td_after) is "="
             td_colon = psr_peek_kind(tokens, td_after) is "symbol" and psr_peek_value(tokens, td_after) is ":"
             # An indented block is a sum ONLY if its first entry is a bare

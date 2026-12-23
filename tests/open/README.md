@@ -22,7 +22,7 @@ Done.
 
 ## 7. Right code refused
 
-- The programs here: a lambda with untold parameters in a struct field.
+Done.
 
 ## Also seen
 
