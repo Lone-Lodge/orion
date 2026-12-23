@@ -45,8 +45,8 @@ så att läsa ett tal ur en gav programmet en pekare byggd av talet. `loop k in 
 En table vars värden verkligen skiljer sig vägrar också, och hänvisar till
 `get_int` / `get_map` / `get_list`. Det är kompilatorns egen AST, inte vanlig kod.
 
-**En nyckel som saknas stoppar programmet**, precis som ett index utanför en lista: `t[k]` och
-`get(t, k)` hittar aldrig på ett värde. Fråga `has(t, k)` först, eller säg vad som gäller i stället
+**En nyckel som saknas stoppar programmet**, precis som ett index utanför en lista: `t[k]`,
+`get(t, k)`, `get_int`, `get_map` och `get_list` hittar aldrig på ett värde. Fråga `has(t, k)` först, eller säg vad som gäller i stället
 med `get_or(t, k, 0)`.
 
 En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` är 13, och
@@ -155,7 +155,7 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
   först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
-  `json_parse(t)` stoppar.
+  `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
 
