@@ -707,16 +707,21 @@ long long orion_text_hash(const char *p) {
 
 /* Map keys are OWNED by the map: text keys copy on FIRST insert, so a
  * caller's transient key can never dangle inside a longer-lived map.
- * The copy allocates in the current scope - the same lifetime as the
- * spine growth the insert may do. Kills the shared-key-pointer bug
+ * The copy lives where the map does, like the spine growth the insert
+ * may do. Kills the shared-key-pointer bug
  * class (two poison-caught crashes in one day) at the language level. */
 void *orion_alloc(long long size);
-const char *orion_key_copy(const char *key) {
+void *orion_alloc_beside(const void *owner, long long size);
+const char *orion_map_key(const void *map, const char *key) {
     size_t n = strlen(key);
-    char *copy = orion_text_alloc((long long)n);
-    memcpy(copy, key, n);
-    return copy;
+    char *base = (char *)orion_alloc_beside(map, (long long)n + 17);
+    ((long long *)base)[0] = 0;
+    ((long long *)base)[1] = (long long)n;
+    memcpy(base + 16, key, n + 1);
+    return base + 16;
 }
+/* What a seed older than orion_map_key calls. */
+const char *orion_key_copy(const char *key) { return orion_map_key(NULL, key); }
 
 /* Lifetime tripwire: a pointer that lies inside the arena buffer is
  * arena-born and dies at the next reset - storing it in a persistent
@@ -774,19 +779,22 @@ static int ovf_owns(const orion_ovf *b, const void *p) {
     }
     return 0;
 }
-static int oe_in_region(const void *p) {
+enum { IN_MALLOC = -3, IN_ARENA = -2, IN_FRAME = -1 }; /* or a pool's number */
+static int region_holding(const void *p) {
     if (arena_base && (const unsigned char *)p >= arena_base &&
-        (const unsigned char *)p < arena_base + arena_cap) return 1;
+        (const unsigned char *)p < arena_base + arena_cap) return IN_ARENA;
     if (frame_base && (const unsigned char *)p >= frame_base &&
-        (const unsigned char *)p < frame_base + frame_cap) return 1;
-    if (ovf_owns(arena_ovf, p) || ovf_owns(frame_ovf, p)) return 1;
+        (const unsigned char *)p < frame_base + frame_cap) return IN_FRAME;
+    if (ovf_owns(arena_ovf, p)) return IN_ARENA;
+    if (ovf_owns(frame_ovf, p)) return IN_FRAME;
     for (long long i = 0; i < pool_count; i++) {
         if (pool_base && pool_base[i] && (const unsigned char *)p >= pool_base[i] &&
-            (const unsigned char *)p < pool_base[i] + pool_cap[i]) return 1;
-        if (pool_ovf && ovf_owns(pool_ovf[i], p)) return 1;
+            (const unsigned char *)p < pool_base[i] + pool_cap[i]) return (int)i;
+        if (pool_ovf && ovf_owns(pool_ovf[i], p)) return (int)i;
     }
-    return 0;
+    return IN_MALLOC;
 }
+static int oe_in_region(const void *p) { return region_holding(p) != IN_MALLOC; }
 static void oe_fatal(const char *what, const char *key) {
     fprintf(stderr,
             "%s[orion] FATAL: %s born in a region stored in persistent "
@@ -992,12 +1000,12 @@ long long orion_slot_holds(const char *key) { return slot_find(key).at >= 0; }
 
 long long orion_trail_note_trap(void);
 
-static void slot_wrong_kind(const char *key, long long at, const char *wanted) {
+static void slot_wrong_kind(const char *key, long long kind, const char *wanted) {
     static const char *const held[] = {
         "a whole number", "a number with decimals", "text, a list or a table"};
     fflush(stdout);
     fprintf(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
-            key, held[slot_kinds[at]], wanted);
+            key, held[kind], wanted);
     orion_trail_note_trap();
     exit(70);
 }
@@ -1455,6 +1463,38 @@ void *orion_alloc(long long size) {
     alloc_malloc += size;
     ol_note(size);
     return malloc((size_t)size);
+}
+
+/* Is some region taking what this thread allocates now? */
+static int region_taking(void) {
+    return arena_on || pool_active >= 0 || (frame_on && persist_depth == 0);
+}
+
+/* What a list or a table grows into lives as long as the list or table does,
+ * not as long as the region that happens to be on: a list born before
+ * arena_on() and grown after it was swept away by the next reset. With no
+ * region on, malloc outlives every owner. */
+void *orion_alloc_beside(const void *owner, long long size) {
+    if (!region_taking()) return orion_alloc(size);
+    int home = region_holding(owner);
+    int arena = arena_on, pool = pool_active, frame = frame_on, persist = persist_depth;
+    arena_on = home == IN_ARENA;
+    pool_active = home >= 0 ? home : -1;
+    frame_on = home == IN_FRAME;
+    persist_depth = 0;
+    void *p = orion_alloc(size);
+    arena_on = arena; pool_active = pool; frame_on = frame; persist_depth = persist;
+    return p;
+}
+
+/* `[]` is one shared constant that belongs to no region. Where a region is on
+ * it must be born there, or everything grown from it would go to malloc. */
+void *orion_list_none(void *shared) {
+    if (!region_taking()) return shared;
+    long long *list = (long long *)orion_alloc(16);
+    list[0] = 0;
+    list[1] = 0;
+    return list;
 }
 
 /* Float-literal support for the compiler: parse a decimal literal with
@@ -2868,9 +2908,9 @@ void *orion_par_madd(void *dstp, void *srcp, long long k) {
     orion_pool_init();
     long long *dst = (long long *)dstp;
     long long *src = (long long *)srcp;
-    long long n = dst[0];
-    long long *dd = dst + 1;
-    long long *sd = src + 1;
+    long long n = madd_length(dst, src);
+    long long *dd = dst + 2;
+    long long *sd = src + 2;
     long long nt = orion_pool_n;
     if (nt > n) nt = (n > 0 ? n : 1);
     long long chunk = (n + nt - 1) / nt;
