@@ -1,0 +1,287 @@
+# orion_count - where a program holds its values and where it gives them back.
+#
+#   orion_ast_to_ir -> orion_count -> orion_emit_llvm
+#
+# Reads finished IR and plans the counting for one function at a time. The
+# counts themselves live in runtime/orion_heap.c. See README.md.
+
+# What `count_values` found out about each value, by its id.
+#   made:   0 it is plain, or somebody else holds it for as long as it is used
+#           1 held here, and given back after its last use in the same block
+#           2 held here until the function returns, or it is made again
+#   given:  the value arrives held once, so it is not held again
+#   plain:  never a counted value: a number, a truth, a constant
+#   moved:  this `store` or `return` takes over the hold its value has
+#   first, next: the values given back after instruction i, as a chain of ids
+public type CountPlan: made: list of number, given: list of truth, plain: list of truth, moved: list of truth, first: list of number, next: list of number
+
+# What the whole program says: `answers` and `params` are plain or not, by the
+# function's place and by `base` of its place plus the argument's.
+public type CountFacts: places: table of number, bodies: list of truth, answers: list of truth, base: list of number, params: list of truth
+
+# --- What each instruction reads and answers ---
+
+# Which of value, lhs, rhs and args are ids: 1, 2, 4 and 8, added up.
+# Everything unknown counts as all four: a use too many only keeps longer.
+define count_reads() -> table of number:
+    edit reads: table of number = {}
+    loop op in ["iconst", "param", "fconst", "const_str", "print_str", "fn_ref", "alloca", "label", "br", "argc", "arguments", "monotonic_ms", "time_now_ms"]:
+        reads[op] = 0
+    loop op in ["iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "text_concat", "phi"]:
+        reads[op] = 6
+    loop op in ["call", "list_lit", "map_lit", "struct_cons", "make_closure"]:
+        reads[op] = 8
+    loop op in ["closure_call", "indirect_call"]:
+        reads[op] = 9
+    loop op in ["field_load", "load", "return", "br_if", "inot", "int_to_ptr", "int_to_text", "truth_text", "f64_to_text", "bits_of_real", "real_of_bits", "sitofp", "fptosi", "list_len", "map_len", "text_len", "text_chars", "text_hash", "text_join", "map_keys", "map_values", "slot_get", "slot_get_int", "slot_get_real", "slot_has", "file_read", "print_int", "print_float", "print_text", "print_raw", "bytes_from_text", "bytes_to_text", "bytes_zeros", "argv", "fmath1", "sleep_ms"]:
+        reads[op] = 1
+    loop op in ["store", "list_at", "list_push", "list_push_mut", "map_get", "map_has", "map_remove", "slot_set", "text_byte_at", "text_cpoff", "text_contains", "file_write", "bytes_concat", "fmath2", "vec_add", "vec_addi", "vec_sub", "vec_mul", "vec_dot"]:
+        reads[op] = 3
+    reads
+
+# Answers that are never a counted value.
+define count_plain_ops() -> table of number:
+    edit plain: table of number = {}
+    loop op in ["iconst", "fconst", "const_str", "print_str", "fn_ref", "label", "br", "br_if", "return", "store", "argc", "monotonic_ms", "time_now_ms", "iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "inot", "truth_text", "bits_of_real", "real_of_bits", "sitofp", "fptosi", "list_len", "map_len", "text_len", "text_chars", "text_hash", "slot_get_real", "slot_has", "slot_set", "print_int", "print_float", "print_text", "print_raw", "fmath1", "fmath2", "sleep_ms", "map_has", "text_byte_at", "text_cpoff", "text_contains", "file_write", "vec_dot"]:
+        plain[op] = 1
+    plain
+
+# What may give a value back while it runs.
+define count_effects() -> table of number:
+    edit effects: table of number = {}
+    loop op in ["store", "call", "closure_call", "indirect_call", "list_set_val", "map_set_val", "map_remove", "slot_set"]:
+        effects[op] = 1
+    effects
+
+type CountOps: reads: table of number, plain: table of number, effects: table of number
+
+define count_ops() -> CountOps:
+    CountOps{reads: count_reads(), plain: count_plain_ops(), effects: count_effects()}
+
+define is_plain_type(type_text: text) -> truth:
+    type_text is "f64" or type_text is "truth" or type_text is "void"
+
+# --- Plain values ---
+
+# Which values of `f` are plain, given what is known so far about the program.
+define count_plain(f: IRFn, place: number, facts: CountFacts, ops: CountOps) -> list of truth:
+    insts = f.instructions
+    n = length(insts)
+    edit plain: list of truth = []
+    loop i in 0 until n:
+        inst = insts[i]
+        op = inst.op
+        edit p = is_plain_type(inst.type_text) or has(ops.plain, op)
+        if not p:
+            if op is "param":
+                p = facts.params[facts.base[place] + inst.value]
+            else if op is "call":
+                if has(facts.places, inst.name):
+                    p = facts.answers[facts.places[inst.name]]
+            else if op is "phi":
+                p = plain[inst.lhs] and plain[inst.rhs]
+            else if op is "select":
+                p = plain[inst.lhs] and plain[inst.rhs]
+            else if op is "int_to_ptr":
+                p = plain[inst.value]
+            else if op is "load" or op is "alloca":
+                # Until a store says otherwise.
+                p = true
+        plain = append(plain, p)
+    # A variable is plain when everything stored in it is.
+    edit again = true
+    loop:
+        if not again:
+            break
+        again = false
+        loop i in 0 until n:
+            inst = insts[i]
+            op = inst.op
+            if op is "store":
+                if plain[inst.value] and not plain[inst.lhs]:
+                    plain[inst.value] = false
+                    again = true
+            else if plain[i]:
+                if op is "load" and not is_plain_type(inst.type_text):
+                    if not plain[inst.value]:
+                        plain[i] = false
+                        again = true
+                else if op is "phi" or op is "select":
+                    if not is_plain_type(inst.type_text) and not (plain[inst.lhs] and plain[inst.rhs]):
+                        plain[i] = false
+                        again = true
+                else if op is "int_to_ptr" and not plain[inst.value]:
+                    plain[i] = false
+                    again = true
+    plain
+
+# C answers with a whole number and means one, but for what tasks hand over.
+define is_plain_answer(f: IRFn) -> truth:
+    is_plain_type(f.return_type) or (f.return_type is "i64" and f.name is not "orion_task_await" and f.name is not "orion_ms_perform" and f.name is not "orion_ms_resume")
+
+# Assume every argument and answer plain, then look for calls that say no, until
+# nothing changes.
+public define count_facts(functions: list of IRFn) -> CountFacts:
+    ops = count_ops()
+    edit places: table of number = {}
+    edit bodies: list of truth = []
+    edit answers: list of truth = []
+    edit base: list of number = []
+    edit params: list of truth = []
+    loop i in 0 until length(functions):
+        f = functions[i]
+        places[f.name] = i
+        has_body = length(f.instructions) > 0
+        bodies = append(bodies, has_body)
+        answers = append(answers, has_body or is_plain_answer(f))
+        base = append(base, length(params))
+        loop p in f.params:
+            params = append(params, has_body or is_plain_type(p.type_text))
+    # Who may be called from where no call names it.
+    loop f in functions:
+        loop inst in f.instructions:
+            if (inst.op is "fn_ref" or inst.op is "make_closure") and has(places, inst.name):
+                at = places[inst.name]
+                loop k in 0 until length(functions[at].params):
+                    params[base[at] + k] = is_plain_type(functions[at].params[k].type_text)
+    # A web page calls what is public, with words of its own.
+    loop i in 0 until length(functions):
+        if slot_has("web:export:{functions[i].name}"):
+            loop k in 0 until length(functions[i].params):
+                params[base[i] + k] = is_plain_type(functions[i].params[k].type_text)
+    edit again = true
+    loop:
+        if not again:
+            break
+        again = false
+        loop i in 0 until length(functions):
+            f = functions[i]
+            plain = count_plain(f, i, CountFacts{places: places, bodies: bodies, answers: answers, base: base, params: params}, ops)
+            loop inst in f.instructions:
+                if inst.op is "call" and has(places, inst.name):
+                    at = places[inst.name]
+                    if bodies[at]:
+                        loop k in 0 until length(inst.args):
+                            if params[base[at] + k] and not plain[inst.args[k]]:
+                                params[base[at] + k] = false
+                                again = true
+                else if inst.op is "return" and inst.value >= 0:
+                    if answers[i] and not plain[inst.value]:
+                        answers[i] = false
+                        again = true
+    CountFacts{places: places, bodies: bodies, answers: answers, base: base, params: params}
+
+# --- The plan of one function ---
+
+# Is this the address of something another value holds?
+define is_read_from(op: text) -> truth:
+    op is "list_at" or op is "field_load" or op is "map_get"
+
+# Does the value arrive held once?
+define arrives_held(inst: Inst, facts: CountFacts) -> truth:
+    if inst.op is "call":
+        has(facts.places, inst.name) and facts.bodies[facts.places[inst.name]]
+    else:
+        inst.op is "closure_call" or inst.op is "slot_get"
+
+public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPlan:
+    ops = count_ops()
+    insts = f.instructions
+    n = length(insts)
+    plain = count_plain(f, place, facts, ops)
+    none = 0 - 1
+    never = n + 1
+    edit made: list of number = []
+    edit given: list of truth = []
+    edit moved: list of truth = []
+    edit first: list of number = []
+    edit next: list of number = []
+    edit block: list of number = []
+    edit root: list of number = []     # the value this one is another name for
+    edit last: list of number = []     # where it is used last
+    edit spread: list of truth = []    # used outside its own block
+    edit wiped: list of number = []    # per variable: the nearest store below
+    edit at_block = 0
+    loop i in 0 until n:
+        inst = insts[i]
+        op = inst.op
+        if op is "label":
+            at_block = at_block + 1
+        block = append(block, at_block)
+        if op is "return" or op is "br" or op is "br_if":
+            at_block = at_block + 1
+        made = append(made, 0)
+        given = append(given, false)
+        moved = append(moved, false)
+        first = append(first, none)
+        next = append(next, none)
+        root = append(root, if op is "int_to_ptr" then root[inst.value] else i)
+        last = append(last, i)
+        spread = append(spread, false)
+        wiped = append(wiped, never)
+        # Uses.
+        reads = get_or(ops.reads, op, 15)
+        through = op is "phi" or op is "select"
+        edit used = [none, none, none]
+        if reads % 2 is 1:
+            used[0] = inst.value
+        if reads // 2 % 2 is 1:
+            used[1] = inst.lhs
+        if reads // 4 % 2 is 1:
+            used[2] = inst.rhs
+        loop u in used:
+            if u >= 0 and u < i:
+                r = root[u]
+                last[r] = i
+                if through or block[r] is not block[i]:
+                    spread[r] = true
+        if reads >= 8:
+            loop u in inst.args:
+                if u >= 0 and u < i:
+                    r = root[u]
+                    last[r] = i
+                    if block[r] is not block[i]:
+                        spread[r] = true
+    # From the end, so that a value read out of another is settled before the
+    # one it lies in, which must last as long.
+    edit effect = never
+    edit below = 0 - 1
+    loop back in 0 until n:
+        i = n - 1 - back
+        inst = insts[i]
+        op = inst.op
+        if block[i] is not below:
+            below = block[i]
+            effect = never
+        counted = not plain[i] and root[i] is i and op is not "alloca" and op is not "param" and op is not "phi" and op is not "select"
+        if counted:
+            edit free = false
+            if not spread[i]:
+                if op is "load":
+                    nearest = wiped[inst.value]
+                    free = nearest is never or block[nearest] is not block[i] or last[i] <= nearest
+                else if is_read_from(op) and inst.type_text is not "map":
+                    free = last[i] < effect
+                    if free:
+                        holder = root[inst.value]
+                        if block[holder] is block[i] and last[holder] < last[i]:
+                            last[holder] = last[i]
+            if not free:
+                given[i] = arrives_held(inst, facts)
+                if spread[i]:
+                    made[i] = 2
+                else:
+                    made[i] = 1
+                    end = last[i]
+                    user = insts[end]
+                    takes = (user.op is "store" and root[user.lhs] is i and end is not i) or (user.op is "return" and root[user.value] is i and end is not i)
+                    if takes:
+                        moved[end] = true
+                    else:
+                        next[i] = first[end]
+                        first[end] = i
+        if op is "store":
+            wiped[inst.value] = i
+        if has(ops.effects, op):
+            effect = i
+    CountPlan{made: made, given: given, plain: plain, moved: moved, first: first, next: next}

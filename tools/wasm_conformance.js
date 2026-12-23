@@ -2,6 +2,7 @@
 // natively; here `orbit web` builds it, node runs it, and the answer has to be
 // the same. A program that needs what a page does not have (sockets, tasks,
 // processes) must be refused, and only those named below may be.
+// Every one is built to end with 71 if a value is left behind.
 // Args: <root> [comma,separated,filter substrings]
 const fs = require('fs'), path = require('path');
 const { execFile } = require('child_process');
@@ -38,8 +39,9 @@ const filter = process.argv[3] ? process.argv[3].split(',') : null;
 const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
   && (!filter || filter.some((s) => f.includes(s)))).sort();
 
-const run = (exe, args, timeout) => new Promise((done) => {
-  execFile(exe, args, { timeout, encoding: 'utf8' }, (err, out, errText) => done({ err, out, log: out + errText }));
+const checked = { ...process.env, ORION_LEAKS: '1' };
+const run = (exe, args, timeout, env = checked) => new Promise((done) => {
+  execFile(exe, args, { timeout, encoding: 'utf8', env }, (err, out, errText) => done({ err, out, log: out + errText }));
 });
 
 async function check(f) {
@@ -63,12 +65,32 @@ async function check(f) {
 async function demo() {
   const source = path.join(TMP, 'demo.or');
   fs.copyFileSync(path.join(ROOT, 'examples/wasm_demo/demo.or'), source);
-  await run(ORBIT, ['web', source], 60000);
+  // As a page builds it, for a page that offers only what it draws with.
+  await run(ORBIT, ['web', source], 60000, { ...process.env, ORION_LEAKS: '' });
   const colors = [];
   const env = { clear() {}, fill_circle(x, y, r, color) { colors.push(Number(color)); }, host_sin: Math.sin, host_cos: Math.cos };
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'demo.wasm')), { env });
   instance.exports.render(1.5);
   if (colors.join() !== '0,1,2,3,4,5,6,7') throw new Error(`drew ${colors.join()}`);
+}
+
+// A page may ask for a text as often as it likes: each answer is given back at
+// the next call.
+async function answers() {
+  const source = path.join(TMP, 'answers.or');
+  fs.writeFileSync(source, 'public define name(i: number) -> text:\n    "name {i}"\n\ndefine main() -> number:\n    0\n');
+  await run(ORBIT, ['web', source], 60000);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'answers.wasm')), { env: host.env });
+  const { memory, name } = instance.exports;
+  name(1n);
+  const before = memory.buffer.byteLength;
+  let at;
+  for (let i = 0n; i < 200000n; i++) at = Number(name(i));
+  const said = Buffer.from(memory.buffer, at, 11).toString();
+  if (said !== 'name 199999') throw new Error(`answered ${said}`);
+  if (memory.buffer.byteLength > before + 1000000) throw new Error('kept every answer');
 }
 
 // Two exports of one name make a file no browser opens.
@@ -100,6 +122,7 @@ async function clash() {
   }));
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
+    await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
   }
   console.log(`wasm conformance: ${files.length} test(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
