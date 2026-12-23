@@ -975,12 +975,6 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
     if is_ident and not is_call and not is_if and not is_match_expr and not is_for and not is_fn_lambda and not is_true and not is_false and not is_perform and not is_embed:
         next_kind = psr_peek_kind(tokens, position + 1)
         next_value = psr_peek_value(tokens, position + 1)
-        value_bytes = bytes_of(value)
-        edit starts_capital = false
-        if length(value_bytes) > 0:
-            first_byte = value_bytes[0]
-            if first_byte >= 65 and first_byte <= 90:
-                starts_capital = true
         is_struct_cons = next_kind is "symbol" and next_value is "\{"
         # Capture source position so ast_to_ir can include line:col in errors.
         ident_tok = tokens[position]
@@ -1818,6 +1812,8 @@ define psr_parse_params(tokens: [table], position: number) -> table:
         if edits:
             cursor += 1
         # Identifier (param name).
+        param_line = psr_peek_line(tokens, cursor)
+        param_col = psr_peek_col(tokens, cursor)
         param_name = psr_peek_value(tokens, cursor)
         cursor += 1
         # Optional `: type`. Untyped params default to Unknown.
@@ -1833,10 +1829,10 @@ define psr_parse_params(tokens: [table], position: number) -> table:
         has_default = psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "="
         if has_default:
             dflt_r = psr_parse_expr(tokens, cursor + 1)
-            params = append(params, {"name": param_name, "type": p_type, "edit": if edits then 1 else 0, "default": get_map(dflt_r, "node")})
+            params = append(params, {"name": param_name, "type": p_type, "edit": if edits then 1 else 0, "default": get_map(dflt_r, "node"), "line": param_line, "col": param_col})
             cursor = get_int(dflt_r, "next")
         if not has_default:
-            params = append(params, {"name": param_name, "type": p_type, "edit": if edits then 1 else 0})
+            params = append(params, {"name": param_name, "type": p_type, "edit": if edits then 1 else 0, "line": param_line, "col": param_col})
         # Optional comma.
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor += 1
@@ -2153,7 +2149,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         if is_mut_decl:
             mut_name = psr_peek_value(tokens, cursor + 1)
             mut_expr_result = psr_parse_expr(tokens, cursor + 3)
-            statements = append(statements, {"kind": "MutLet", "name": mut_name, "value": get_map(mut_expr_result, "node"), "line": psr_peek_line(tokens, cursor)})
+            statements = append(statements, {"kind": "MutLet", "name": mut_name, "value": get_map(mut_expr_result, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(mut_expr_result, "next")
         if is_typed_mut_decl:
             tm_name = psr_peek_value(tokens, cursor + 1)
@@ -2179,7 +2175,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             assign_line = get_int(assign_tok, "line")
             assign_col = get_int(assign_tok, "col")
             assign_expr_result = psr_parse_expr(tokens, cursor + 2)
-            statements = append(statements, {"kind": "LetOrAssign", "name": assign_name, "value": get_map(assign_expr_result, "node"), "line": assign_line, "col": assign_col})
+            if assign_name is "_":
+                # `_ = f(x)`: the answer is thrown away, and that is meant.
+                statements = append(statements, {"kind": "ExprStmt", "expr": get_map(assign_expr_result, "node"), "meant": 1, "line": assign_line})
+            else:
+                statements = append(statements, {"kind": "LetOrAssign", "name": assign_name, "value": get_map(assign_expr_result, "node"), "line": assign_line, "col": assign_col})
             cursor = get_int(assign_expr_result, "next")
         if is_destructure:
             # Desugar `a, b = expr` to a temp bind plus one `name = temp[i]`
@@ -2784,6 +2784,8 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
     # no resolution magic, no instance coherence rules, just a record.
     req_names = []
     edit req_list = req_names
+    req_line = psr_peek_line(tokens, cursor)
+    req_col = psr_peek_col(tokens, cursor)
     if psr_peek_kind(tokens, cursor) is "ident" and psr_peek_value(tokens, cursor) is "requires":
         cursor = cursor + 1
         loop:
@@ -2823,7 +2825,7 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
         edit fn_params_node = get_list(params_result, "node")
         loop rqi in 0 until length(req_list):
             rq_nm = req_list[rqi]
-            fn_params_node = append(fn_params_node, {"name": rq_nm, "type": {"kind": "Named", "name": rq_nm}})
+            fn_params_node = append(fn_params_node, {"name": rq_nm, "type": {"kind": "Named", "name": rq_nm}, "edit": 0, "line": req_line, "col": req_col})
         params_result = set(params_result, "node", fn_params_node)
     # Optional `-> type`.
     edit return_node = {"kind": "Named", "name": "Unit"}

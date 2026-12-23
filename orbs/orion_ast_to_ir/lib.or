@@ -2008,7 +2008,7 @@ public define deterministic_fn_names() -> [text]:
         out = append(out, slot_get(otir_k1("deto", "{i}")))
     out
 
-define otir_mangle(orb: text, name: text, is_pub: number) -> text:
+define otir_mangle(orb: text, name: text) -> text:
     if name is "main":
         name
     else:
@@ -4314,7 +4314,7 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         if binds[gi] is "f64":
             slot_set(otir_k2("instreal", inst, gens[gi]), 1)
     here = slot_int_or_zero("otir:tvgen")
-    otir_bind_tyvars(decl, inst)
+    _ = otir_bind_tyvars(decl, inst)
     loop i in 0 until length(params):
         want = slot_get("otir:paramtype:" + callee + ":{i}")
         if is_fn_type(want):
@@ -7595,7 +7595,7 @@ public define slowfacts_report():
         print_line("  speed: {n} lists are copied on every append, first {first} (`orion <file> slowfacts` to list)")
     0
 
-public define slowfacts_list() -> number:
+public define slowfacts_list():
     n = slowfact_get("copies")
     print_line("")
     print_line("Lists copied on every append - each one is a loop that is")
@@ -7609,7 +7609,6 @@ public define slowfacts_list() -> number:
     loop i in 0 until n:
         where = if slot_has("upp:where:{i}") then slot_get("upp:where:{i}") else ""
         print_line("  {where}")
-    n
 
 # Per-function: keep the mut locals proven unique, rewrite their self-pushes.
 define upp_promote_fn(body: table, fn_name: text) -> table:
@@ -8264,6 +8263,208 @@ define own_stmt(s: table, how: text, self: text) -> table:
         return own_loop(s)
     own_expr(s, how, self)
 
+# ---- what nobody looks at ----
+#
+# An answer that is thrown away and a name that is never read are mistakes that
+# used to pass in silence: a save that failed, a width multiplied by itself.
+# Runs on the tree as it was written, before any pass adds names of its own.
+# `_ = f(x)` and a name that begins with `_` say it is meant.
+
+define loose_note(kind: text, name: text) -> text:
+    otir_k2("loose", kind, name)
+
+# Where the declaration a call from this orb reaches is noted, or "".
+define loose_decl(callee: text) -> text:
+    orb = slot_get("otir:curorb")
+    mine = loose_note(orb, callee)
+    if slot_has(mine):
+        return mine
+    loop i in 0 until slot_int_or_zero(otir_k1("defn", callee)):
+        other = slot_get(otir_k1("defo", callee) + ":{i}")
+        if otir_sees(orb, other):
+            return loose_note(other, callee)
+    ""
+
+# What the function noted at `key` says it answers with: "outcome" for a
+# `result` or a `maybe`, "value" for anything else, "" when it says nothing. One
+# that hands on an outcome without saying so is asked too.
+define loose_answer(key: text) -> text:
+    if not slot_has(key):
+        return ""
+    known = key + ":answers"
+    if not slot_has(known):
+        # A function that calls itself is no wiser.
+        slot_set(known, "")
+        decl: table = slot_get(key)
+        said = get_or(get_map(decl, "ret"), "name", "")
+        if said is "Result" or said is "Option":
+            slot_set(known, "outcome")
+        else if said is not "Unit":
+            slot_set(known, if starts_with(get(decl, "name"), "__handler_") then "" else "value")
+        else if loose_hands_on(get_map(decl, "body")):
+            slot_set(known, "outcome")
+    slot_get(known)
+
+# Does what `node` ends in answer with an outcome?
+define loose_hands_on(node: table) -> truth:
+    kind = get(node, "kind")
+    if kind is "Call":
+        return loose_answer(loose_decl(get(node, "callee"))) is "outcome"
+    loop kid in loose_ends(node):
+        if loose_hands_on(kid):
+            return true
+    false
+
+# What a statement can end in, one step in.
+define loose_ends(node: table) -> [table]:
+    kind = get(node, "kind")
+    if has(node, "meant"):
+        []
+    else if kind is "ExprStmt":
+        [get_map(node, "expr")]
+    else if kind is "If" or kind is "IfBlock":
+        [get_map(node, "then"), get_map(node, "else")]
+    else if kind is "Block" and length(get_list(node, "stmts")) > 0:
+        stmts: [table] = get_list(node, "stmts")
+        [stmts[length(stmts) - 1]]
+    else if kind is "Match":
+        edit out: [table] = []
+        loop arm in get_list(node, "arms"):
+            out = append(out, get_map(arm, "body"))
+        out
+    else:
+        []
+
+define loose_refuse(node: table, why: text):
+    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
+
+# A statement nobody looks at the answer of.
+define loose_drop(node: table, own: text):
+    kind = get(node, "kind")
+    if kind is "Call" or kind is "MethodCall":
+        callee = get(node, if kind is "Call" then "callee" else "method")
+        answer = loose_answer(loose_decl(callee))
+        if answer is not "" and not slot_has("{own}={callee}"):
+            ways = if answer is "outcome" then "can fail and nobody looks at what it answers; ask with `choose {callee}(...):`, send it on with `try`" else "answers with a value and nobody looks at it; use it"
+            loose_refuse(node, "`{callee}` {ways}, or write `_ = {callee}(...)` when it does not matter")
+    else:
+        loop kid in loose_ends(node):
+            loose_drop(kid, own)
+
+# A line that is only a value: `x is 5` where `x = 5` was meant.
+define loose_idle(stmt: table):
+    if get(stmt, "kind") is "ExprStmt" and has(stmt, "line") and not has(stmt, "meant"):
+        expr = get_map(stmt, "expr")
+        kind = get(expr, "kind")
+        is_sum = kind is "Binary" and get(expr, "op") is not "and" and get(expr, "op") is not "or"
+        if is_sum or kind is "Ident" or kind is "Field" or kind is "Index" or kind is "ListLit" or kind is "MapLit" or kind is "Str" or kind is "Int" or kind is "Float":
+            loose_refuse(if has(expr, "line") then expr else stmt, "nothing is done with this value; use it, or take the line away")
+
+# Notes what a function reads (`own` and the name) and binds (`own`, `=` and the
+# name), and looks at the statements whose answer goes nowhere. In slots: a
+# table handed down and back would be copied for every node of the program.
+define loose_walk(node: table, own: text):
+    kind = get(node, "kind")
+    if kind is "Ident" or kind is "Edit":
+        slot_set(own + get(node, "name"), 1)
+    else if kind is "Int" or kind is "Str":
+        return
+    else if kind is "Call":
+        slot_set(own + get(node, "callee"), 1)
+        loop a in get_list(node, "args"):
+            loose_walk(a, own)
+    else if kind is "ExprStmt":
+        loose_walk(get_map(node, "expr"), own)
+    else if kind is "Binary":
+        loose_walk(get_map(node, "left"), own)
+        loose_walk(get_map(node, "right"), own)
+    else if kind is "Block":
+        stmts = get_list(node, "stmts")
+        last = length(stmts) - 1
+        loop i, stmt in stmts:
+            if i < last:
+                loose_drop(stmt, own)
+                loose_idle(stmt)
+            loose_walk(stmt, own)
+    else if kind is "Field":
+        loose_walk(get_map(node, "object"), own)
+    else if kind is "Index":
+        loose_walk(get_map(node, "object"), own)
+        loose_walk(get_map(node, "index"), own)
+    else if kind is "If" or kind is "IfBlock":
+        loose_walk(get_map(node, "cond"), own)
+        loose_walk(get_map(node, "then"), own)
+        loose_walk(get_map(node, "else"), own)
+    else if kind is "Lambda":
+        loop name in get_text_list(node, "params"):
+            slot_set("{own}={name}", 1)
+        loose_walk(get_map(node, "body"), own)
+        loose_answered(get_map(node, "body"), own)
+    else:
+        if kind is "MethodCall":
+            slot_set(own + get(node, "method"), 1)
+        else if kind is "MutLet" or kind is "LetOrAssign":
+            loose_bind(node, own)
+        else if kind is "Loop" or kind is "ForRange" or kind is "ForIn":
+            stmts = get_list(get_map(node, "body"), "stmts")
+            if length(stmts) > 0:
+                loose_drop(stmts[length(stmts) - 1], own)
+                loose_idle(stmts[length(stmts) - 1])
+        loop kid in own_kids(node, "read", "read"):
+            loose_walk(kid.n, own)
+
+# A body that ends in `x = 5` answers with it.
+define loose_answered(node: table, own: text):
+    kind = get(node, "kind")
+    if kind is "MutLet" or kind is "LetOrAssign":
+        slot_set(own + get(node, "name"), 1)
+    loop kid in loose_ends(node):
+        loose_answered(kid, own)
+
+define loose_bind(node: table, own: text):
+    bound = "{own}={get(node, "name")}"
+    if not slot_has(bound):
+        slot_set(bound, 1)
+        n = slot_int_or_zero(own)
+        slot_set("{own}#{n}", node)
+        slot_set(own, n + 1)
+
+define loose_unread(at: table, what: text, own: text):
+    name = get(at, "name")
+    if not slot_has(own + name) and not starts_with(name, "_"):
+        loose_refuse(at, "{what} `{name}` is never read; use it, take it away, or call it `_{name}` when that is meant")
+
+define loose_fn(d: table, own: text):
+    loop name in own_param_names(d):
+        slot_set("{own}={name}", 1)
+    loose_walk(get_map(d, "body"), own)
+    loose_answered(get_map(d, "body"), own)
+    loop i in 0 until slot_int_or_zero(own):
+        at: table = slot_get("{own}#{i}")
+        if has(at, "line"):
+            loose_unread(at, "the name", own)
+    loop p in get_list(d, "params"):
+        if get_int(p, "edit") is 0:
+            loose_unread(p, "the parameter", own)
+    if get(d, "name") is "main" and get_or(get_map(d, "ret"), "name", "") is "Unit":
+        loose_drop(get_map(d, "body"), own)
+
+define loose_pass(decls: [table]):
+    edit orb = ""
+    loop d in decls:
+        if get(d, "kind") is "OrbMark":
+            orb = get(d, "name")
+        if get(d, "kind") is "Fn":
+            slot_set(loose_note(orb, get(d, "name")), d)
+    was = if slot_has("otir:curorb") then slot_get("otir:curorb") else ""
+    slot_set("otir:curorb", "")
+    loop i, d in decls:
+        if get(d, "kind") is "OrbMark":
+            slot_set("otir:curorb", get(d, "name"))
+        if get(d, "kind") is "Fn":
+            loose_fn(d, loose_note("fn", "{i}:"))
+    slot_set("otir:curorb", was)
+
 # `append(xs, v)` on its own line answers a new list that nobody keeps.
 define own_unkept(s: table):
     loop one in num_answers(s):
@@ -8401,7 +8602,7 @@ define own_pass(program: table) -> table:
     loop d in decls:
         if get(d, "kind") is "Fn":
             if slot_has(otir_k1("anypar", "")) and par_in(get_map(d, "body")):
-                par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
+                _ = par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
             own_find_unkept(get_map(d, "body"))
             if get_or(get_map(d, "ret"), "name", "") is "Unit":
                 own_unkept(get_map(d, "body"))
@@ -10752,12 +10953,12 @@ public define ast_program_to_ir(program: table) -> IRModule:
             if (if has(pd, "pub") then get_int(pd, "pub") else 1) is 1:
                 ex_name = get(pd, "name")
                 if ex_name is not "main":
-                    slot_set(otir_k2("pub", orb_pre, ex_name), otir_mangle(orb_pre, ex_name, 1))
+                    slot_set(otir_k2("pub", orb_pre, ex_name), otir_mangle(orb_pre, ex_name))
                     if orb_pre is "" and slot_has("drv:web"):
                         # The page finds the program's own memory under that name.
                         if ex_name is "memory":
                             compile_error("orion: ERROR at {otir_where(dfv_line(pd), dfv_col(pd))} - a public function in a web page cannot be named `memory`; give it another name, or make it `define`")
-                        slot_set("web:export:{otir_mangle(orb_pre, ex_name, 1)}", ex_name)
+                        slot_set("web:export:{otir_mangle(orb_pre, ex_name)}", ex_name)
                     seen_n = slot_int_or_zero(otir_k1("defn", ex_name))
                     slot_set(otir_k1("defo", ex_name) + ":{seen_n}", orb_pre)
                     slot_set(otir_k1("defn", ex_name), seen_n + 1)
@@ -10793,12 +10994,14 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # helper of the same name (they no longer share a symbol), so only a
             # genuine `pub` clash is a duplicate.
             dnm_raw = get(dd, "name")
-            dnm = otir_mangle(orb_dup, dnm_raw, if has(dd, "pub") then get_int(dd, "pub") else 1)
+            dnm = otir_mangle(orb_dup, dnm_raw)
             if slot_has(otir_k1("dupseen", dnm)):
                 dd_line = if has(dd, "line") then get_int(dd, "line") else 0
                 dd_col = if has(dd, "col") then get_int(dd, "col") else 0
                 compile_error("orion: ERROR at {otir_where(dd_line, dd_col)} - function `{dnm_raw}` is defined more than once in the same orb (two different orbs may each have one)")
             slot_set(otir_k1("dupseen", dnm), 1)
+
+    loose_pass(dup_decls)
 
     # Pass -1.7: `const NAME = expr` inlining. Collect const name->value, then
     # substitute reads across every fn/system body (reusing the fact rewriter),
@@ -10927,7 +11130,6 @@ public define ast_program_to_ir(program: table) -> IRModule:
                             cs_body_kind = get(cs_body_expr, "kind")
                             if cs_body_kind is "Binary":
                                 cs_left = get(cs_body_expr, "left")
-                                cs_right = get(cs_body_expr, "right")
                                 if get(cs_left, "kind") is "Ident":
                                     cs_l_name = get(cs_left, "name")
                                     edit found_in_params = false
@@ -11044,7 +11246,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
         if get(decl, "kind") is "Data":
             struct_name = get_or(decl, "name", "")
             # Bind generic type vars so `T` in a field type lowers to i64.
-            otir_bind_tyvars(decl, "")
+            _ = otir_bind_tyvars(decl, "")
             data_fields = get_list(decl, "fields")
             n_df = length(data_fields)
             edit spec = ""
@@ -11084,7 +11286,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             enum_name = get(decl, "name")
             slot_set(otir_k1("enumorb", enum_name), type_orb)
             # Bind generic type vars so `T` in a variant payload lowers to i64.
-            otir_bind_tyvars(decl, "")
+            _ = otir_bind_tyvars(decl, "")
             variants = get_list(decl, "variants")
             n_vars = length(variants)
             edit csv = ""
@@ -11141,8 +11343,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             fn_raw = get_or(decl, "name", "")
             # Compiler-synthesized decls (lambdas) carry no `pub` key; they are
             # already uniquely named, so default them to global = today's shape.
-            fn_pub = if has(decl, "pub") then get_int(decl, "pub") else 1
-            fn_name = otir_mangle(orb_of, fn_raw, fn_pub)
+            fn_name = otir_mangle(orb_of, fn_raw)
             # How a call inside THIS orb finds it (step 1 of otir_resolve).
             slot_set(otir_priv_key(orb_of, fn_raw), fn_name)
             # `comptime`/`deterministic` modifiers, recorded by the parser
@@ -11172,7 +11373,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 bi_col = if has(decl, "col") then get_int(decl, "col") else 0
                 compile_error("orion: ERROR at {otir_where(bi_line, bi_col)} - `{fn_raw}` is a builtin; a define cannot take its name - calls would go to the builtin, not here")
             slot_set(otir_k1("fnseen", fn_name), 1)
-            otir_bind_tyvars(decl, "")
+            _ = otir_bind_tyvars(decl, "")
             ret_type = ast_type_to_ir_with_scope(get(decl, "ret"), sig_scope)
             sig_scope = scope_add_fn_sig(sig_scope, fn_name, ret_type)
             # Arity registry (compiler slots): a call with the wrong
@@ -11276,12 +11477,11 @@ public define ast_program_to_ir(program: table) -> IRModule:
             us_col = get_int(decl, "col")
             compile_error("orion: ERROR at {otir_where(us_line, us_col)} - `{us_word}` is reserved but not implemented; there is no lowering for it (use plain functions over `type` values, and pass behaviour as functions)")
         if kind is "Fn":
-            fn_pub_2 = if has(decl, "pub") then get_int(decl, "pub") else 1
             orb_of_2 = if has(decl, "orb") then get(decl, "orb") else orb_2
             # Set per FUNCTION, not per marker: a lifted lambda is lowered from
             # the end of the list but must still resolve names as its own orb.
             slot_set("otir:curorb", orb_of_2)
-            fn_ir = ast_fn_to_ir(set(decl, "name", otir_mangle(orb_of_2, get_or(decl, "name", ""), fn_pub_2)), sig_scope)
+            fn_ir = ast_fn_to_ir(set(decl, "name", otir_mangle(orb_of_2, get_or(decl, "name", ""))), sig_scope)
             module = ir_module_add_fn(module, fn_ir)
             if fn_ir.name is "main":
                 has_main = 1
