@@ -52,8 +52,7 @@ Three of five programs written from the docs met this first.
 
 ## 7. Right code refused
 
-- The programs here: fractions in `ok`, `some` and own generics, `ok(round(x))`,
-  collecting a loop of lists, a lambda with untold parameters
+- The programs here: collecting a loop of lists, a lambda with untold parameters
   in a struct field.
 - A list literal, call arguments and `+` cannot continue on the next line.
 - `then:` in an arm; `collect` first; `u, v = v, u` without parentheses.
