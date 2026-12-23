@@ -10,19 +10,7 @@ per cause, and delete the program here in the same commit. `lib.or` below is
 
 `python tests/open/fuzz.py 0 20` runs random list programs against a Python
 model with deep copies. It knows every shape that once let two names share a
-list, but for a function in a field: `number_list_function_field` stands in the
-way. 100 programs held.
-
-## 3. Types mixed up
-
-- `type_var_mismatch`, `arm_types_differ`, `inline_if_types_differ`: crash.
-- `bare_function_answer`: the answer of a parameter typed `function` is believed.
-- `function_from_list`, `lambda_from_list`, `write_to_answer`: a function taken
-  from a list, `some` or a loop loses its answer type. `lambda_from_list` was
-  right in `49662f7`.
-- `number_list_function_field`: a whole number is read as a real.
-- `lambda_named_like_builtin`: the builtin wins, silently since `428b678`.
-- `untold_some_struct`: invalid IR.
+list. 100 programs held.
 
 ## 5. The docs promise what is not so
 
@@ -34,17 +22,10 @@ Done.
 
 ## 7. Right code refused
 
-- The programs here: fractions in `ok`, `some` and own generics, `ok(round(x))`,
-  an unannotated `ok(struct)`, branches of an `if` statement that end in
-  different types, collecting a loop of lists, a lambda with untold parameters
-  in a struct field.
-- A lambda in a `choose` arm, a table literal or another lambda.
-- `-> (list of number, number)` answered with whole lists.
+- The programs here: a lambda with untold parameters in a struct field.
 
 ## Also seen
 
-- `xs or ys` between two lists or tables is invalid IR; `if xs` is refused with a
-  line.
 - `100000000 / 1` prints `1e+08`.
 - The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
