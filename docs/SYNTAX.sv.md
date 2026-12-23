@@ -197,6 +197,23 @@ half_root(-4)                             # half_root börjar med `require n >= 
 Det den inte kan avgöra prövas när programmet kör, som förut. `require false` går bra att
 skriva där ingen ska kunna hamna.
 
+Med ordet `proven` före `define` måste den kunna avgöra allt. Då bygger programmet bara om
+funktionen aldrig kan stoppa:
+
+```
+proven define largest_of(xs: list of number) -> number:
+    require length(xs) > 0                 # det här får den som anropar se till
+    edit best = xs[0]
+    loop x in xs:
+        if x > best:
+            best = x
+    best
+```
+
+Säger inget att ett index, en nyckel, en division eller en summa håller, står det i felet vad som
+saknas: `ask first, i < length(..)`. Det gäller också allt som funktionen anropar. Löftet rör inte
+minne som tar slut, för djup rekursion eller en loop utan slut.
+
 ## Kontrakt, effekter, determinism
 
 - `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
@@ -224,11 +241,17 @@ define work() -> text:
 ## Builtins (ingen `use`)
 
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
-- `contains(x, y)` - text: delsträng. table: nyckeln. Lista: `includes(xs, v)` ur `list`.
+- `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
+- `has(t, k)` frågar en table efter en nyckel och `has(xs, v)` en lista efter ett värde.
+  `get_or(t, k, d)` och `get_or(xs, i, d)` ger `d` när nyckeln eller platsen inte finns.
+- `is` jämför det som finns inuti: två listor, tabeller eller egna typer är lika när alla delar är
+  det. Bara det som håller en funktion, och en bar `table`, vägras.
+- Allt utom funktioner kan skrivas ut, och ser ut som det skrivs i ett program:
+  `"{[1, 2]}"` är `[1, 2]`, `"{p}"` är `Point{x: 1, name: "a"}`.
 - Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
-- `+` lägger ihop två tal eller två texter. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
+- `+` lägger ihop två tal, två texter eller två listor. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
 - Ett helt tal går från -9223372036854775808 till 9223372036854775807. Blir en summa, skillnad
   eller produkt större stoppar programmet och säger var. Ska räkningen gå runt, som i en hash,
   skrivs det ut: `wrapped(h * 31 + c)` gäller de `+`, `-` och `*` som står inom parentesen,

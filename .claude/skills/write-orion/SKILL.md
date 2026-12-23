@@ -48,7 +48,12 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 - What is sure to stop when it runs is refused when it is built: an item or key that
   is not there, a call that breaks a `require`. A test of the stop itself hands the
   value over as an argument.
-- `+` takes two numbers or two texts: `"{x}{y}"` for a mix.
+- `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix.
+- `is`, `"{x}"` and `has(xs, v)` work on lists, tables and your own types, by what is
+  inside. A generic function is made anew for each type it is given.
+- `proven define` is refused until the compiler sees that nothing in it can stop. The
+  error names the fact that is missing: ask it with `if`, or `require` it first in the
+  function and the caller must see to it.
 - `ensure` is checked when its block is left, not where it stands.
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
   type you use it as is the type it gets.
