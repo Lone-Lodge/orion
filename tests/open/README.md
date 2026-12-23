@@ -22,9 +22,6 @@ way. 100 programs held.
 - `neighbour_read`: the answer depends on timing; `docs/index.html` promises
   deterministic.
 
-## 3. Types mixed up
-
-
 ## 4. Lowercase types become `number`
 
 As a field, in lists, and inside `maybe`, `result`, `list of`, `table of`.
@@ -61,8 +58,6 @@ Three of five programs written from the docs met this first.
 
 ## Also seen
 
-- `xs or ys` between two lists or tables is invalid IR; `if xs` is refused with a
-  line.
 - `100000000 / 1` prints `1e+08`. `round(-2.5)` is -3, which no doc says.
 - The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
