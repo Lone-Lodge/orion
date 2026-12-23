@@ -51,7 +51,20 @@ define th_surface(t: text) -> text:
     else if t is "[real]" then "[number]"
     else t
 
+# The compiler makes nodes of its own, and those stand nowhere. An error about
+# one points at the nearest thing a person wrote: what was looked at last.
+define note_here(node: table):
+    if has(node, "line"):
+        line = get_int(node, "line")
+        if line > 0:
+            slot_set("here", line * 4096 + dfv_col(node) % 4096)
+
+define otir_here() -> text:
+    otir_where(0, 0)
+
 define otir_where(line: number, col: number) -> text:
+    if line <= 0 and slot_has("here"):
+        return otir_where(slot_get_number("here") // 4096, slot_get_number("here") % 4096)
     # Every read that can stop the program asks, and mostly from the file the
     # last one stood in.
     if slot_has(otir_k1("where", "path")) and line >= slot_get_number(otir_k1("where", "from")) and line < slot_get_number(otir_k1("where", "to")):
@@ -687,6 +700,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     loop index in 0 until total_stmts:
         stmt = if index is total_stmts - 1 then marked_as(stmts[index], node) else unread(stmts[index])
         stmt_kind = get(stmt, "kind")
+        note_here(stmt)
         # --trace: varje sats rapporterar sig ("fil:rad:kol") - radnivå-
         # breakpoints och stegning i debuggern. Bara i debugbyggen.
         if slot_int_or_zero("drv:trace") is 1 and has(stmt, "line") and stmt_kind is not "Example":
@@ -1263,7 +1277,7 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         fn_name_res = otir_resolve(name)
         fn_ret = scope_lookup_fn_ret(scope, fn_name_res)
         if bare_enum is not "":
-            vc_node = {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": bare_enum}, "method": bare_name, "args": []}
+            vc_node = {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": bare_enum}, "method": bare_name, "args": [], "line": dfv_line(node), "col": dfv_col(node)}
             result = ast_expr_to_ir(fn_value, scope, vc_node)
         if bare_enum is "" and fn_ret is not "":
             # A bare fn name used as a value becomes a plain-fn closure
@@ -1438,7 +1452,7 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
     if op is "%":
         fop = "frem"
     if fop is "":
-        compile_error("orion: ERROR - operator `{op}` not supported for f64 operands")
+        compile_error("orion: ERROR at {otir_here()} - operator `{op}` not supported for f64 operands")
         fop = "fadd"
     pr_f = ir_fn_push(current_fn, ir_fbin(fop, l_id, r_id))
     ConvResult{function: pr_f.function, scope: scope, id: pr_f.id}
@@ -1458,8 +1472,8 @@ define sc_int(v: text) -> table:
 define sc_truth(v: text) -> table:
     {"kind": "Int", "value": v, "truth": 1}
 
-define sc_if(word: text, cond: table, then_e: table, else_e: table) -> table:
-    {"kind": "If", "word": word, "cond": cond, "then": then_e, "else": else_e}
+define sc_if(word: text, cond: table, then_e: table, else_e: table, from: table) -> table:
+    {"kind": "If", "word": word, "cond": cond, "then": then_e, "else": else_e, "line": dfv_line(from), "col": dfv_col(from)}
 
 # The machine takes any word as a condition, and a text or a list is never
 # zero, so only a truth may stand there.
@@ -1737,7 +1751,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # The short-circuit `false` is a TRUTH, not the number zero. Written as
         # a bare `0` it made `a and b` an if whose branches disagreed the
         # moment comparisons started answering `truth`.
-        return ast_if_to_ir(fn_value, scope, sc_if("and", get(node, "left"), get(node, "right"), sc_truth("0")))
+        return ast_if_to_ir(fn_value, scope, sc_if("and", get(node, "left"), get(node, "right"), sc_truth("0"), node))
     if op is "or":
         # Emit `left` ONCE and bind it to a temp, then branch on the temp -
         # `sc_if(left, left, right)` would DUPLICATE the left AST and blow up
@@ -1753,7 +1767,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         or_tmp = "__or_tmp_{or_n}"
         or_scope = scope_bind(or_left_r.scope, or_tmp, or_left_r.id)
         or_ref = {"kind": "Ident", "name": or_tmp}
-        return ast_if_to_ir(or_fn, or_scope, sc_if("or", or_ref, or_ref, get(node, "right")))
+        return ast_if_to_ir(or_fn, or_scope, sc_if("or", or_ref, or_ref, get(node, "right"), node))
     left_result = ast_expr_to_ir(fn_value, scope, get(node, "left"))
     right_result = ast_expr_to_ir(left_result.function, left_result.scope, get(node, "right"))
     left_type = get_value_type(right_result.function, left_result.id)
@@ -2184,7 +2198,7 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
     if found_enum is "" and second_enum is "":
         found_enum = variant_enum_where(scope, callee, true)
     if second_enum is not "":
-        compile_error("orion: ERROR - ambiguous bare enum variant `{callee}` (defined in both `{found_enum}` and `{second_enum}`) - rename one variant or qualify the use")
+        compile_error("orion: ERROR at {otir_here()} - ambiguous bare enum variant `{callee}` (defined in both `{found_enum}` and `{second_enum}`) - rename one variant or qualify the use")
     found_enum
 
 # ---- Orb visibility: a private function is ORB-LOCAL ----
@@ -2367,7 +2381,7 @@ define otir_resolve(name: text) -> text:
     if hits is 1:
         return slot_get(otir_k2("pub", pick, name))
     if hits > 1:
-        compile_error("orion: ERROR - `{name}` is exported by more than one orb you import ({listed} ) - say which: `use <orb> ({name})`")
+        compile_error("orion: ERROR at {otir_here()} - `{name}` is exported by more than one orb you import ({listed} ) - say which: `use <orb> ({name})`")
         return name
     # Not visible from here. Do not print yet: the CALLER knows line/col, and
     # the located consumer (unknown fn / unknown ident) prints ONE merged
@@ -2532,7 +2546,7 @@ define list_get_or_to_ir(xs: ConvResult, index_node: table, default_node: table,
     low = {"kind": "Binary", "op": ">=", "left": at, "right": {"kind": "Int", "value": "0"}}
     high = {"kind": "Binary", "op": "<", "left": at, "right": {"kind": "Call", "callee": "length", "args": [temp_name(node, xs.id)]}}
     item = {"kind": "Index", "object": temp_name(node, xs.id), "index": at, "line": dfv_line(node), "col": dfv_col(node)}
-    made = ast_if_to_ir(default.function, scope, sc_if("if", sc_if("and", low, high, sc_truth("0")), item, temp_name(node, default.id)))
+    made = ast_if_to_ir(default.function, scope, sc_if("if", sc_if("and", low, high, sc_truth("0"), node), item, temp_name(node, default.id), node))
     ConvResult{function: made.function, scope: default.scope, id: made.id}
 
 define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
@@ -4738,6 +4752,7 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
 
 define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     kind = get(node, "kind")
+    note_here(node)
     # `xs[i]` / `m[k]` is sugar for `xs[i]` (lists) or `get(m, k)` (maps).
     # Lower the container ONCE, then dispatch on its type and emit the accessor
     # directly - mirroring is_at / is_get's element typing. An earlier version
@@ -5970,6 +5985,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     # they printed a message with nothing to point at.
     fn_at_line = if has(ast_fn, "line") then get_int(ast_fn, "line") else 0
     fn_at_col = if has(ast_fn, "col") then get_int(ast_fn, "col") else 0
+    note_here(ast_fn)
     # The capability contract being compiled: call sites in THIS body check
     # against it. Empty = no clause = inferred (unchecked); a DECLARED clause
     # is held to.
@@ -6019,6 +6035,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
                 slot_set("otir:fnparam_pt:" + param_name + ":{fpt_i}", ast_type_to_ir_with_scope(fpt_list[fpt_i], initial_scope))
             # Declared return type, for the call-site return-type propagation.
             slot_set("otir:fnparam_ret:" + param_name, ast_type_to_ir_with_scope(get_map(param_type_node, "ret"), initial_scope))
+    slot_set("fn:at:{fn_value.name}", otir_where(fn_at_line, fn_at_col))
     slot_set("fn:said:{fn_value.name}", "`{friendly_fn_name(name)}` at {otir_where(fn_at_line, fn_at_col)}")
     # --trace (orbit debug): prefix the body with a call-trail entry, so a
     # crash, a trap or a breakpoint can say how execution got there. Off by
@@ -11713,7 +11730,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # is harmless and stays legal (a copy-pasted shared shape).
             dkey = otir_k1("dspec", struct_name)
             if slot_has(dkey) and slot_get(dkey) is not spec:
-                compile_error("orion: ERROR - data type `{struct_name}` is defined with two different layouts in this build (a type name is a global layout key, not per-orb - rename one)")
+                compile_error("orion: ERROR at {otir_where(dfv_line(decl), dfv_col(decl))} - data type `{struct_name}` is defined with two different layouts in this build (a type name is a global layout key, not per-orb - rename one)")
             slot_set(dkey, spec)
             # The layout spec writes a fn-typed field as just `fn` - the
             # signature is erased. A fn-typed PARAMETER records its own answer

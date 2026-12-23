@@ -506,7 +506,7 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
         alt_count = length(alt_pos_list)
         loop alt_i in 0 until alt_count:
             alt_pat = psr_pattern(tokens, alt_pos_list[alt_i])
-            edit alt_arm = {"pattern": get(alt_pat, "value"), "pat_kind": get(alt_pat, "kind"), "bindings": part([""], 0, 0), "body": get_map(body_result, "node")}
+            edit alt_arm = {"pattern": get(alt_pat, "value"), "pat_kind": get(alt_pat, "kind"), "bindings": part([""], 0, 0), "body": get_map(body_result, "node"), "line": psr_peek_line(tokens, alt_pos_list[alt_i]), "col": psr_peek_col(tokens, alt_pos_list[alt_i])}
             if has_guard:
                 alt_arm = set(alt_arm, "guard", arm_guard)
             arms_list = append(arms_list, alt_arm)
@@ -1223,30 +1223,13 @@ define psr_parse_struct_cons(tokens: [table], position: number, type_name: text)
 # complex expressions inside `{}` are not. Plain strings without `{}`
 # round-trip unchanged. 2026-style: intent ("hello, name") not jargon
 # ("hello " + name).
-# Give every node in a subtree the same source position. Used for an
-# interpolation hole, whose tokens are lexed separately and therefore start
-# counting at line 0: without this, an error anywhere inside `"{a + nope}"` had
-# no line to point at.
-define psr_stamp_pos(node: table, line: number, col: number) -> table:
-    edit out = set(set(node, "line", line), "col", col)
-    # Every child is reached through `has` first. Reading a key a node does not
-    # carry hands back a null map, and recursing into that killed the compiler
-    # with "reading address 0x0" - guessing at field names is not something to
-    # do unguarded.
-    # ONLY keys that always hold a node. `value` looks tempting and is a Text on
-    # a Str node and an int on an Int node: reading it as a map hands back a
-    # bogus pointer, and the recursion walked it.
-    loop key in ["left", "right", "operand", "receiver", "index"]:
-        if has(node, key):
-            out = set(out, key, psr_stamp_pos(get_map(node, key), line, col))
-    if has(node, "args"):
-        call_args = get_list(node, "args")
-        edit stamped = part(call_args, 0, 0)
-        loop ai in 0 until length(call_args):
-            arg_node = call_args[ai]
-            stamped = append(stamped, if has(arg_node, "kind") then psr_stamp_pos(arg_node, line, col) else arg_node)
-        out = set(out, "args", stamped)
-    out
+# The tokens of a hole are read on their own and count from line 1. They stand
+# where the text they are written in does, and so does all that is built of them.
+define psr_moved_to(tokens: [table], line: number, col: number) -> [table]:
+    edit moved = []
+    loop token in tokens:
+        moved = append(moved, set(set(token, "line", line), "col", col))
+    moved
 
 define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) -> table:
     raw_bytes = bytes_of(raw_text)
@@ -1357,18 +1340,14 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) ->
                 # the outer lexer ends the string at the first inner quote.)
                 edit raw_ident = {"kind": "Ident", "name": ident_text, "line": str_line, "col": str_col}
                 if bytes_count(bytes_of(ident_text)) > 0:
-                    interp_tokens = self_lex(ident_text)
+                    interp_tokens = psr_moved_to(self_lex(ident_text), str_line, str_col)
                     interp_parsed = psr_parse_expr(interp_tokens, 0)
-                    # The hole is lexed on its own, so its tokens start at line 0
-                    # and every error inside `"{x + nope}"` reported `line 0:0`.
-                    # Stamp the STRING's position on the whole subtree - the
-                    # error can come from any node in it, not just the top.
                     hole_end = get_int(interp_parsed, "next")
                     hole_open = psr_unclosed(interp_tokens)
-                    edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open)} else if psr_line_goes_on(interp_tokens, hole_end) then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
+                    edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": str_col} else if psr_line_goes_on(interp_tokens, hole_end) then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
                     if get(get_map(interp_parsed, "node"), "kind") is "MapLit":
-                        hole_node = {"kind": "Error", "why": "`\{\{` does not write a brace: the first `\{` opens a hole and the second a table; write `\\\{` for a literal brace"}
-                    raw_ident = psr_stamp_pos(hole_node, str_line, str_col)
+                        hole_node = {"kind": "Error", "why": "`\{\{` does not write a brace: the first `\{` opens a hole and the second a table; write `\\\{` for a literal brace", "line": str_line, "col": str_col}
+                    raw_ident = hole_node
                 # Wrap in to_text so ints get fmt'd and strings flow through.
                 ident_node = {"kind": "Call", "callee": "to_text", "args": [raw_ident], "line": str_line, "col": str_col}
                 parts = append(parts, ident_node)
@@ -2484,7 +2463,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             edit il_arms = part([il_arm1], 0, 0)
             il_arms = append(il_arms, il_arm1)
             il_arms = append(il_arms, il_arm2)
-            statements = append(statements, {"kind": "Match", "scrutinee": get_map(il_scrut, "node"), "arms": il_arms})
+            statements = append(statements, {"kind": "Match", "scrutinee": get_map(il_scrut, "node"), "arms": il_arms, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = il_cursor
         if is_loop_let:
             # `loop let Pat(binds) = expr:` -> `loop: choose expr: Pat -> body; _ -> break`.
@@ -2524,7 +2503,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             edit ll_arms = part([ll_arm1], 0, 0)
             ll_arms = append(ll_arms, ll_arm1)
             ll_arms = append(ll_arms, ll_arm2)
-            ll_match = {"kind": "Match", "scrutinee": get_map(ll_scrut, "node"), "arms": ll_arms}
+            ll_match = {"kind": "Match", "scrutinee": get_map(ll_scrut, "node"), "arms": ll_arms, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
             ll_loop_body = {"kind": "Block", "stmts": append(part([ll_match], 0, 0), ll_match)}
             statements = append(statements, {"kind": "Loop", "body": ll_loop_body, "line": psr_peek_line(tokens, cursor)})
             cursor = ll_cursor
@@ -2688,7 +2667,7 @@ define psr_parse_enum_inline(tokens: [table], position: number) -> table:
             cursor = cursor + 1
         else:
             break
-    {"node": {"kind": "Enum", "name": name, "generics": enum_gen_list, "variants": variant_list}, "next": cursor}
+    {"node": {"kind": "Enum", "name": name, "generics": enum_gen_list, "variants": variant_list, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
 # --- data decls ---
 # Form 1: `data Name: field1: Type, field2: Type, ...`  (single-line)
@@ -2741,7 +2720,7 @@ define psr_parse_data(tokens: [table], position: number) -> table:
                 cursor = cursor + 1
         if not is_break and not is_ident_case:
             break
-    {"node": {"kind": "Data", "name": name, "generics": data_gen_list, "fields": field_list}, "next": cursor}
+    {"node": {"kind": "Data", "name": name, "generics": data_gen_list, "fields": field_list, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
 # --- enum decls ---
 # `enum Name: Variant1, Variant2(int), ...` - indented block of variants
@@ -2792,7 +2771,7 @@ define psr_parse_enum(tokens: [table], position: number) -> table:
                         cursor += 1
             variant_list = append(variant_list, {"name": variant_name, "payload": payload_list})
             cursor = psr_skip_newlines(tokens, cursor)
-    {"node": {"kind": "Enum", "name": name, "generics": enum_gen_list, "variants": variant_list}, "next": cursor}
+    {"node": {"kind": "Enum", "name": name, "generics": enum_gen_list, "variants": variant_list, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
 define psr_parse_fn(tokens: [table], position: number) -> table:
     # Sitting on the declaring keyword. Advance past it.
