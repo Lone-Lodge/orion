@@ -568,8 +568,9 @@ define parse_int(text: text) -> number:
         b = byte_list[index]
         # '0' = 48, '9' = 57
         if b >= 48 and b <= 57:
-            value = value * 10 + (b - 48)
-    if is_neg then 0 - value else value
+            # Downwards, for the smallest number has no positive twin.
+            value = value * 10 - (b - 48)
+    if is_neg then value else 0 - value
 
 # Walk an expression node, append IR instructions to the function,
 # return the SSA id of the result.
@@ -587,14 +588,21 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
     pm = otir_mask_to(base.function, base.id, dtn)
     ConvResult{function: pm.function, scope: base.scope, id: pm.id}
 
+# Arithmetic that stops the program when the answer is no whole number, unless
+# it `rounds`.
+define otir_kept(inst: Inst, rounds: truth, node: table) -> Inst:
+    if rounds then inst else ir_placed(ir_checked(inst), otir_place(node))
+
 define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, right_id: number, node: table) -> ConvResult:
     edit pr = PushResult{function: fn2, id: 0 - 1}
+    # A sized number goes round at its own width, below.
+    rounds = has(node, "wraps") or sized_peer(get_value_type(fn2, left_id), get_value_type(fn2, right_id)) is not ""
     if op is "+":
-        pr = ir_fn_push(fn2, ir_iadd(left_id, right_id))
+        pr = ir_fn_push(fn2, otir_kept(ir_iadd(left_id, right_id), rounds, node))
     if op is "-":
-        pr = ir_fn_push(fn2, ir_isub(left_id, right_id))
+        pr = ir_fn_push(fn2, otir_kept(ir_isub(left_id, right_id), rounds, node))
     if op is "*":
-        pr = ir_fn_push(fn2, ir_imul(left_id, right_id))
+        pr = ir_fn_push(fn2, otir_kept(ir_imul(left_id, right_id), rounds, node))
     if op is "//":
         pr = ir_fn_push(fn2, ir_placed(ir_idiv(left_id, right_id), otir_place(node)))
     if op is "%":
@@ -611,9 +619,9 @@ define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, righ
     if op is "^":
         pr = ir_fn_push(fn2, ir_bit_xor(left_id, right_id))
     if op is "<<":
-        pr = ir_fn_push(fn2, ir_shl(left_id, right_id))
+        pr = ir_fn_push(fn2, ir_placed(ir_shl(left_id, right_id), otir_place(node)))
     if op is ">>":
-        pr = ir_fn_push(fn2, ir_shr(left_id, right_id))
+        pr = ir_fn_push(fn2, ir_placed(ir_shr(left_id, right_id), otir_place(node)))
     if op is "==":
         pr = ir_fn_push(fn2, ir_icmp_eq(left_id, right_id))
     if op is "!=":
@@ -1164,7 +1172,9 @@ define ast_for_range_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvRes
     # Step block: increment + jump back to header.
     pr_step_lbl = ir_fn_push(fn_after_body, ir_label(step_lbl))
     pr_one = ir_fn_push(pr_step_lbl.function, ir_iconst(1))
-    pr_next = ir_fn_push(pr_one.function, ir_iadd(cur_id, pr_one.id))
+    # `to` the largest number there is has no next one to stop at.
+    last_known = high_r.function.instructions[high_r.id].op is "iconst"
+    pr_next = ir_fn_push(pr_one.function, otir_kept(ir_iadd(cur_id, pr_one.id), inclusive is 0 or last_known, node))
     pr_store_next = ir_fn_push(pr_next.function, ir_store(counter_ptr_id, pr_next.id))
     pr_br_back = ir_fn_push(pr_store_next.function, ir_br(header_lbl))
 
@@ -2145,7 +2155,7 @@ define otir_resolve(name: text) -> text:
 # not dispatched only over-rejects loudly, the reverse crashes silently.
 define is_builtin_name(n: text) -> truth:
     a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "map_keys" or n is "map_values" or n is "map_remove"
-    b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join"
+    b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join" or n is "wrapped"
     c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
     a or b or c
 
@@ -3119,7 +3129,7 @@ define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 ConvResult{function: pr_s.function, scope: operand_r.scope, id: pr_s.id}
             else:
                 pr_z = ir_fn_push(operand_r.function, ir_iconst(0))
-                pr_s = ir_fn_push(pr_z.function, ir_isub(pr_z.id, operand_r.id))
+                pr_s = ir_fn_push(pr_z.function, otir_kept(ir_isub(pr_z.id, operand_r.id), has(node, "wraps"), node))
                 ConvResult{function: pr_s.function, scope: operand_r.scope, id: pr_s.id}
         else:
             operand_r

@@ -1181,6 +1181,11 @@ void orion_not_whole_at(double x, const char *where) {
     printf("orion: %g does not fit in a whole number", x);
     orion_stop_at(where);
 }
+void orion_no_room_at(long long a, long long b, long long op, const char *where) {
+    if (op == '<' || op == '>') printf("orion: cannot shift by %lld, only by 0 to 63", b);
+    else printf("orion: %lld %c %lld does not fit in a whole number", a, (char)op, b);
+    orion_stop_at(where);
+}
 /* What a program built by an older compiler calls. */
 void orion_no_key(const char *key) { orion_no_key_at(key, NULL); }
 void orion_no_key_ik(long long key) { orion_no_key_ik_at(key, NULL); }

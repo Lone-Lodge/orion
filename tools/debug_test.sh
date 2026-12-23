@@ -60,6 +60,10 @@ stops 'xs[n + 9] = 1\n    xs[0]' 'list index 9'
 stops 't["b"]' 'no key'
 stops '7 // n' 'zero'
 stops '7 % n' 'zero'
+stops '9223372036854775807 + 1 + n' '9223372036854775807 + 1 does not fit'
+stops '-9223372036854775807 - 2 - n' 'does not fit'
+stops '4611686018427387904 * (n + 2)' 'does not fit'
+stops '1 << (n + 64)' 'cannot shift by 64'
 stops 'to_whole(1000000000000000000000000000000.0 + n)' 'whole'
 
 echo "  debugger: trail on trap + breakpoint + opt-in instrumentation all hold"

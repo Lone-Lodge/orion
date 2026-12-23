@@ -800,11 +800,33 @@ define psr_is_plain_name(tokens: [table], position: number) -> truth:
     after = psr_peek_value(tokens, position + 1)
     after is not "(" and after is not "\{"
 
+# Digits that say no more than the largest whole number.
+define psr_fits(digits: text) -> truth:
+    n = bytes_count(digits)
+    if n < 19 or byte_at(digits, 0) is 45:
+        return true
+    edit from = 0
+    loop:
+        if from >= n - 1 or byte_at(digits, from) is not 48:
+            break
+        from = from + 1
+    if n - from is not 19:
+        return n - from < 19
+    most = "9223372036854775807"
+    loop i in 0 until 19:
+        if byte_at(digits, from + i) is not byte_at(most, i):
+            return byte_at(digits, from + i) < byte_at(most, i)
+    true
+
 define psr_parse_primary(tokens: [table], position: number) -> table:
     # A number or a name on its own is most of what comes here.
     leaf_kind = psr_peek_kind(tokens, position)
     if leaf_kind is "int":
-        return {"node": {"kind": "Int", "value": psr_peek_value(tokens, position)}, "next": position + 1}
+        digits = psr_peek_value(tokens, position)
+        if not psr_fits(digits):
+            why = "this number does not fit in a whole number, where the largest is 9223372036854775807; write it with a fraction when it may be rounded, as `1.0`"
+            return {"node": {"kind": "Error", "why": why, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": position + 1}
+        return {"node": {"kind": "Int", "value": digits}, "next": position + 1}
     if leaf_kind is "ident" and psr_is_plain_name(tokens, position):
         return {"node": {"kind": "Ident", "name": psr_peek_value(tokens, position), "line": get_int(tokens[position], "line"), "col": get_int(tokens[position], "col")}, "next": position + 1}
     # Recursion-depth guard. Every nested expression (parens, unary run, call
@@ -841,9 +863,11 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         operand_result = psr_parse_postfix(tokens, get_int(op_prim, "next"), get_map(op_prim, "node"))
         not_node = {"node": {"kind": "Unary", "op": "not", "operand": get_map(operand_result, "node"), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": get_int(operand_result, "next")}
     if is_neg:
-        op_prim = psr_parse_primary(tokens, position + 1)
+        # The smallest whole number has no positive twin to take the minus of.
+        least = psr_peek_kind(tokens, position + 1) is "int" and psr_peek_value(tokens, position + 1) is "9223372036854775808"
+        op_prim = if least then {"node": {"kind": "Int", "value": "-9223372036854775808"}, "next": position + 2} else psr_parse_primary(tokens, position + 1)
         operand_result = psr_parse_postfix(tokens, get_int(op_prim, "next"), get_map(op_prim, "node"))
-        not_node = {"node": {"kind": "Unary", "op": "neg", "operand": get_map(operand_result, "node"), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": get_int(operand_result, "next")}
+        not_node = if least then operand_result else {"node": {"kind": "Unary", "op": "neg", "operand": get_map(operand_result, "node"), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": get_int(operand_result, "next")}
     if is_bnot:
         op_prim = psr_parse_primary(tokens, position + 1)
         operand_result = psr_parse_postfix(tokens, get_int(op_prim, "next"), get_map(op_prim, "node"))
@@ -1565,7 +1589,43 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
         retired = "`characters(t)` is retired; `length(t)` counts characters (and `bytes_count(t)` counts bytes)"
     if retired is not "":
         return {"node": {"kind": "Error", "why": retired, "line": callee_line, "col": callee_col}, "next": cursor}
+    if callee_name is "wrapped" and length(args) is 1:
+        slot_set("psr:wraps", 0)
+        around = psr_wraps(args[0])
+        if slot_get_number("psr:wraps") is 0:
+            return {"node": {"kind": "Error", "why": "`wrapped` lets the `+`, `-` and `*` written inside it go round, and there are none", "line": callee_line, "col": callee_col}, "next": cursor}
+        return {"node": around, "next": cursor}
     {"node": {"kind": "Call", "callee": psr_spoken_builtin(callee_name), "args": args, "line": callee_line, "col": callee_col}, "next": cursor}
+
+# `wrapped(h * 31 + c)`: the arithmetic written inside goes round past the
+# largest whole number instead of stopping the program.
+define psr_wraps(node: table) -> table:
+    kind = get(node, "kind")
+    if kind is "Binary":
+        op = get(node, "op")
+        inner = set(set(node, "left", psr_wraps(get_map(node, "left"))), "right", psr_wraps(get_map(node, "right")))
+        if op is "+" or op is "-" or op is "*":
+            slot_set("psr:wraps", 1)
+            return set(inner, "wraps", 1)
+        return inner
+    if kind is "Unary":
+        inner = set(node, "operand", psr_wraps(get_map(node, "operand")))
+        if get(node, "op") is "neg":
+            slot_set("psr:wraps", 1)
+            return set(inner, "wraps", 1)
+        return inner
+    if kind is "Call":
+        edit args: [table] = []
+        loop a in get_list(node, "args"):
+            args = append(args, psr_wraps(a))
+        return set(node, "args", args)
+    if kind is "If":
+        return set(set(node, "then", psr_wraps(get_map(node, "then"))), "else", psr_wraps(get_map(node, "else")))
+    if kind is "Index":
+        return set(node, "index", psr_wraps(get_map(node, "index")))
+    if kind is "Cast":
+        return set(node, "expr", psr_wraps(get_map(node, "expr")))
+    node
 
 # The surface word a builtin is SPOKEN as, mapped to the one the
 # backends know. A rename lands here first: both words work while the
