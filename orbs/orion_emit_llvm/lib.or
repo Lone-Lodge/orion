@@ -1052,61 +1052,6 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
 
 # --- Function and module ---
 
-# ---- memfacts: what the compiler already knows about memory safety ----
-#
-# The slot-store boundary is where a region-born pointer either gets evacuated
-# to the heap or aborts the program, and WHICH of the two is decided by a type
-# code the emitter derives right here, statically. That makes the set of
-# possible aborts a compile-time fact, not a runtime surprise - so record it.
-#
-# Kept in compiler slots rather than threaded through emit_module's signature:
-# the recording site is deep inside per-instruction emission, and this is
-# diagnostics, not semantics.
-define memfact_count(kind: text):
-    slot_set("emit:mf:" + kind, memfact_get(kind) + 1)
-
-define memfact_get(kind: text) -> number:
-    if slot_has("emit:mf:" + kind) then slot_get_number("emit:mf:" + kind) else 0
-
-define memfact_note(fn_name: text, type_text: text):
-    n = memfact_get("opaque")
-    slot_set("emit:mf:opaque", n + 1)
-    slot_set("emit:mfo:{n}", fn_name + "  (" + type_text + ")")
-
-# ONE line, next to the timings, on every build. Anything longer would be
-# noise on a compile that is fine, and noise is how a real warning gets missed.
-public define memfacts_report():
-    stores = memfact_get("stores")
-    opaque = memfact_get("opaque")
-    if stores is 0:
-        return 0
-    if opaque is 0:
-        print_line("  memory: {stores} slot store(s), all evacuable")
-    else:
-        print_line("  memory: {stores} slot store(s), {opaque} with no copier (`orion <file> memfacts` to list)")
-    0
-
-# The sites themselves, on request: `orion <file> memfacts`.
-public define memfacts_list() -> number:
-    stores = memfact_get("stores")
-    opaque = memfact_get("opaque")
-    print_line("")
-    print_line("  slot-store boundary: {stores} pointer store(s), {opaque} with no copier")
-    print_line("")
-    if opaque is 0:
-        print_line("  Every pointer stored in a slot has a deep copier, so a region-born")
-        print_line("  value is evacuated to the heap rather than left to dangle.")
-    else:
-        print_line("  These shapes have no copier at the boundary. If the value is born in")
-        print_line("  the arena, frame or a pool region, the store cannot be evacuated and")
-        print_line("  the runtime aborts. Each one is therefore either wrapped in a persist")
-        print_line("  scope by hand, or a latent abort - and the compiler cannot tell which.")
-        print_line("")
-        loop i in 0 until opaque:
-            print_line("    " + slot_get("emit:mfo:{i}"))
-    print_line("")
-    0
-
 define llvm_type_of(orion_type: text) -> text:
     edit is_struct = false
     edit is_list_elem = false
@@ -1402,11 +1347,12 @@ define emit_runtime() -> text:
     text = "{text}declare void @orion_no_key(ptr) cold noreturn\n"
     text = "{text}declare void @orion_no_key_ik(i64) cold noreturn\n"
     text = "{text}declare i64 @orion_breakpoint(ptr)\n"
-    # Frame-arena allocator (orion_rt.c): ALL runtime allocations route
-    # through orion_alloc - malloc passthrough unless a game loop turns
-    # the arena on per frame. Control fns declared too - orion_ prefix
-    # skips the auto-extern path but these live in C, not inline IR.
-    text = "{text}declare ptr @orion_alloc(i64)\n"
+    # Regions, which are gone: older programs still name them (orion_rt.c).
+    loop name in ["arena_on", "arena_off", "arena_active", "frame_on", "frame_off", "frame_reset", "frame_used", "persist_on", "persist_off", "pool_alloc", "pool_off", "arena_reset", "slot_gc", "arena_used", "arena_high", "alloc_total", "arena_cap", "frame_high", "frame_cap", "ledger_off", "ledger_dump", "alloc_malloc_total"]:
+        text = "{text}declare i64 @orion_{name}()\n"
+    loop name in ["arena_init", "frame_init", "pool_on", "pool_reset", "arena_rewind", "pool_used", "pool_pressure", "pool_high", "pool_cap"]:
+        text = "{text}declare i64 @orion_{name}(i64)\n"
+    text = "{text}declare i64 @orion_ledger_tag(ptr)\n"
     # Values and their counts (runtime/orion_heap.c).
     text = "{text}declare void @orion_hold(i64)\n"
     text = "{text}declare void @orion_drop(i64)\n"
@@ -1478,44 +1424,12 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @orion_table_list(ptr, i64)\n"
     text = "{text}declare i32 @orion_end(i64)\n"
     text = "{text}declare ptr @orion_par_madd(ptr, ptr, i64)\n"
-    text = "{text}declare i64 @orion_arena_init(i64)\n"
-    text = "{text}declare i64 @orion_arena_on()\n"
-    text = "{text}declare i64 @orion_arena_off()\n"
-    text = "{text}declare i64 @orion_arena_active()\n"
-    text = "{text}declare i64 @orion_frame_init(i64)\n"
-    text = "{text}declare i64 @orion_frame_on()\n"
-    text = "{text}declare i64 @orion_frame_off()\n"
-    text = "{text}declare i64 @orion_frame_reset()\n"
-    text = "{text}declare i64 @orion_frame_used()\n"
-    text = "{text}declare i64 @orion_persist_on()\n"
-    text = "{text}declare i64 @orion_persist_off()\n"
-    text = "{text}declare i64 @orion_pool_alloc()\n"
-    text = "{text}declare i64 @orion_pool_on(i64)\n"
-    text = "{text}declare i64 @orion_pool_off()\n"
-    text = "{text}declare i64 @orion_pool_reset(i64)\n"
-    text = "{text}declare i64 @orion_arena_reset()\n"
-    text = "{text}declare i64 @orion_slot_gc()\n"
     text = "{text}declare i64 @orion_busy_inc()\n"
     text = "{text}declare i64 @orion_busy_dec()\n"
     text = "{text}declare i64 @orion_busy_count()\n"
     text = "{text}declare i64 @orion_task_reap_finished()\n"
-    text = "{text}declare i64 @orion_arena_used()\n"
-    text = "{text}declare i64 @orion_arena_rewind(i64)\n"
-    text = "{text}declare i64 @orion_arena_high()\n"
-    text = "{text}declare i64 @orion_alloc_total()\n"
-    text = "{text}declare i64 @orion_arena_cap()\n"
-    text = "{text}declare i64 @orion_frame_high()\n"
-    text = "{text}declare i64 @orion_frame_cap()\n"
-    text = "{text}declare i64 @orion_pool_used(i64)\n"
-    text = "{text}declare i64 @orion_pool_pressure(i64)\n"
-    text = "{text}declare i64 @orion_ledger_tag(ptr)\n"
-    text = "{text}declare i64 @orion_ledger_off()\n"
-    text = "{text}declare i64 @orion_ledger_dump()\n"
-    text = "{text}declare i64 @orion_pool_high(i64)\n"
-    text = "{text}declare i64 @orion_pool_cap(i64)\n"
     text = "{text}declare i64 @orion_os_private_kb()\n"
     text = "{text}declare i64 @orion_console_color()\n"
-    text = "{text}declare i64 @orion_alloc_malloc_total()\n"
     text = "{text}declare i64 @orion_embedded_has(ptr)\n"
     text = "{text}declare ptr @orion_embedded_text(ptr)\n"
     text = "{text}declare ptr @orion_embedded_list()\n"
