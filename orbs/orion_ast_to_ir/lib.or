@@ -1760,6 +1760,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # Bare enum-variant constructor: `KeyPress(x)` without the EnumName
 # prefix. Returns the enum name, or "" when the callee is no variant.
 # Float math builtins → libm calls; ln maps to C's log.
+# A name added here goes into `slx_makes_real` in the lexer too.
 define math_libm_name(callee: text) -> text:
     if callee is "sqrt" then "sqrt"
     else if callee is "sin" then "sin"
@@ -8373,6 +8374,12 @@ define own_pass(program: table) -> table:
 # between whole and real is the semantics. One pass for the correctness
 # question, a later one for the performance question.
 
+# Most programs hold no fraction at all: the lexer has seen every word there is
+# and none of them makes one. Then no site is ever real, and what is left to do
+# is to spell every `number` as `int`.
+define num_none() -> truth:
+    slot_has("lex:words") and not slot_has("lex:reals")
+
 # Every key carries the compile EPOCH. One process compiles many programs (the
 # test runner does two hundred), and a decision left over from the last one
 # would answer for a function this one never declared.
@@ -8486,7 +8493,7 @@ define num_k_vpnum(variant: text, i: number) -> text:
 # Constructing a variant writes its payload: a bare number marks the slot, a list
 # and the slot are one answer.
 define num_scan_payload(variant: text, args: [table], fn_name: text):
-    if not num_is_variant(variant):
+    if num_none() or not num_is_variant(variant):
         return
     loop i in 0 until length(args):
         if slot_has(num_k_vpnum(variant, i)) and num_expr_real(args[i], fn_name):
@@ -8495,7 +8502,7 @@ define num_scan_payload(variant: text, args: [table], fn_name: text):
             num_agree(args[i], fn_name, num_k_in(num_k_vpay(variant, i), 1), 0)
 
 define num_build_payload(variant: text, args: [table], fn_name: text) -> [table]:
-    if not num_is_variant(variant):
+    if num_none() or not num_is_variant(variant):
         return args
     edit out: [table] = []
     loop i in 0 until length(args):
@@ -8729,7 +8736,7 @@ define num_bound_real(callee: text, tv: text, level: number, args: [table], fn_n
 # makes their type variable so: `concat([1, 2], [0.5])` has one `item`.
 define num_real_depths(callee: text, at: number, args: [table], fn_name: text) -> list of number:
     edit depths: list of number = []
-    if slot_has(num_k_note("generic", callee, "")):
+    if not num_none() and slot_has(num_k_note("generic", callee, "")):
         loop r in 0 until num_levels() + 1:
             tv = num_told(num_k_note("tv{r}", callee, num_told(num_k_pname(callee, at))))
             loop within in 0 until (if tv is "" then 0 else num_levels()):
@@ -8739,6 +8746,8 @@ define num_real_depths(callee: text, at: number, args: [table], fn_name: text) -
 
 # Does this call to a generic function answer with reals, `level` lists down?
 define num_generic_real(node: table, fn_name: text, level: number) -> truth:
+    if num_none():
+        return false
     callee = num_callee(fn_name, get(node, "callee"))
     if not slot_has(num_k_note("generic", callee, "")):
         return false
@@ -8952,6 +8961,8 @@ define num_innermost(t: table) -> table:
 
 # Remember which kind of value a name was seen with.
 define num_note_kind(owner: text, name: text, no_number: truth):
+    if num_none():
+        return
     num_mark(num_k_note(if no_number then "other" else "maybe", owner, name))
 
 define num_only_other(owner: text, name: text) -> truth:
@@ -9044,6 +9055,8 @@ define num_answers(node: table) -> [table]:
 
 # Are the values `depth` levels inside this list or table real?
 define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
+    if num_none():
+        return false
     holders = num_holders(node)
     num_holders_real(holders, num_sites(holders, fn_name), fn_name, depth)
 
@@ -9114,6 +9127,8 @@ define num_mark_elems(node: table, fn_name: text, depth: number):
 # real on either side is real on both. `from` says how far inside `node` the
 # site's own elements sit.
 define num_agree(node: table, fn_name: text, site: text, from: number):
+    if num_none():
+        return
     holders = num_holders(node)
     if length(holders) is 0:
         return
@@ -9176,6 +9191,8 @@ define num_unwraps(node: table, fn_name: text) -> text:
 # Does a real value flow out of this expression? Consults what is known so
 # far, so the caller has to iterate until a round marks nothing new.
 define num_expr_real(node: table, fn_name: text) -> truth:
+    if num_none():
+        return false
     kind = get(node, "kind")
     edit real = false
     if kind is "Float":
@@ -9262,7 +9279,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         val = get(stmt, "value")
         num_scan_expr(val, fn_name)
         num_note_kind(fn_name, get(stmt, "name"), num_never(val, fn_name))
-        if (get(val, "kind") is "Str" or get(val, "kind") is "Call") and not slot_has(num_k_note("keyof", fn_name, get(stmt, "name"))):
+        if not num_none() and (get(val, "kind") is "Str" or get(val, "kind") is "Call") and not slot_has(num_k_note("keyof", fn_name, get(stmt, "name"))):
             slot_set(num_k_note("keyof", fn_name, get(stmt, "name")), num_slot_key(val, fn_name))
         if get(val, "kind") is "Lambda":
             num_register_lambda(val, fn_name, get(stmt, "name"))
@@ -9273,7 +9290,8 @@ define num_scan_stmt(stmt: table, fn_name: text):
         # `append(ys, 1.5)` reach the list `xs` also names.
         num_agree(val, fn_name, num_k_elem(fn_name, get(stmt, "name")), 0)
         num_carry_tv(fn_name, get(stmt, "name"), val, 0)
-        num_tell(num_k_note("typed", fn_name, get(stmt, "name")), num_type_of(val, fn_name))
+        if not num_none():
+            num_tell(num_k_note("typed", fn_name, get(stmt, "name")), num_type_of(val, fn_name))
         # A binding that holds a TUPLE keeps one answer per position.
         num_bind_tuple(val, fn_name, get(stmt, "name"))
         num_same_tuple(val, fn_name, get(stmt, "name"))
@@ -9346,7 +9364,7 @@ define num_scan_expr(given: table, fn_name: text):
         callee = num_callee(fn_name, get(node, "callee"))
         args = get_list(node, "args")
         # Without a first parameter it is nothing `num_register` knows.
-        has_params = slot_has(num_k_pname(callee, 0))
+        has_params = not num_none() and slot_has(num_k_pname(callee, 0))
         loop arg_index in 0 until length(args):
             arg = num_arg_value(args[arg_index])
             num_scan_expr(arg, fn_name)
@@ -9388,6 +9406,8 @@ define num_scan_expr(given: table, fn_name: text):
         # `collect e` as `append(acc, e)`. So these three are the whole set,
         # and a real stored through any of them makes the list real.
         # `slot_set(k, <real>)` - the write is what tells the read.
+        if num_none():
+            return
         if callee is "slot_set" and length(args) >= 2:
             num_note_slot_key(args[0], fn_name)
             if num_expr_real(args[1], fn_name):
@@ -9724,6 +9744,8 @@ define num_settle_data(d: table):
         num_one_answer(sites)
 
 define num_one_answer(sites: [text]):
+    if num_none():
+        return
     loop depth in 0 until (if length(sites) > 1 then num_levels() else 0):
         edit real = false
         loop s in sites:
@@ -9860,6 +9882,8 @@ define num_real_item(item: table, fn_name: text, site: text) -> table:
 # The same for everything a list or table literal holds, in every branch that
 # can answer with one. `site` is where its elements land.
 define num_real_elems(node: table, fn_name: text, site: text) -> table:
+    if num_none():
+        return node
     kind = get(node, "kind")
     if kind is "ListLit":
         edit items: [table] = []
@@ -9986,6 +10010,9 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         edit as2 = []
         loop ai in 0 until length(args):
             edit a2 = num_rewrite_call(args[ai], fn_name)
+            if num_none() and get(a2, "kind") is not "Lambda":
+                as2 = append(as2, a2)
+                continue
             at = num_arg_slot(callee, a2, ai)
             if slot_has(num_k_lpnum(callee, at)):
                 site = num_k_elem(callee, slot_get(num_k_pname(callee, at)))
