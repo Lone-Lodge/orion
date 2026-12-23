@@ -58,6 +58,14 @@ sed -i.old 's/one/two/' "$work/same.or"
 [ "$(again)" = "two" ] || { echo "  FAIL  a changed program was not built again"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# A test that answers `false` has failed.
+work=$(mktemp -d)
+printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
+if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a test that answers false passed"; fail=$((fail + 1)); fi
+sed -i.old 's/is 2/is 1/' "$work/t.or"
+( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
+rm -rf "$work"
+
 echo
 if [ "$fail" -gt 0 ]; then
     echo "  $fail project gate(s) FAILED"
