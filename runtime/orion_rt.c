@@ -702,8 +702,13 @@ long long orion_text_hash(const char *p) {
     if (h != 0) return h;
     long long len = ((const long long *)p)[-1];
     h = 5381;
-    for (long long i = 0; i < len; i++)
-        h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
+    /* Four bytes to a remainder: h < 2^30 and 131^4 < 2^29, so it fits. */
+    long long i = 0;
+    for (; i + 4 <= len; i += 4) {
+        const unsigned char *b = (const unsigned char *)p + i;
+        h = (h * 294499921 + b[0] * 2248091LL + b[1] * 17161 + b[2] * 131 + b[3]) % OTX_MOD;
+    }
+    for (; i < len; i++) h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
     if (h == 0) h = 1;
     ((long long *)p)[-2] = h;
     return h;
