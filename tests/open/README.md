@@ -19,8 +19,6 @@ answers "no copy" for shapes it does not recognise. Turn that round: copy when
 unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
 after.
 
-- `function_field`: `own_keeps` and `own_fresh` judge `b.get(xs)` by a global of
-  the same name. The `ffargs` note knows the function-typed fields.
 - `loop_over_if`: `own_loop` copies only a bare name. Copy whenever the body
   writes a name the walked expression mentions and that is not `own_fresh`.
 - `spread_not_walked`, `spread_run_per_field`: nine walkers skip the `spread` key
