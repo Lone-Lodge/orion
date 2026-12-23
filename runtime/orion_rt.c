@@ -2814,7 +2814,19 @@ long long host_os(void) { return 1; }
  * The multicore ECS system loop. Output ranges are DISJOINT (each thread owns
  * a contiguous slice), so there are no data races and no locks, and the result
  * is bit-identical to the serial version regardless of thread count or timing
- * - parallel AND deterministic. List layout is [i64 len, data...]. */
+ * - parallel AND deterministic. List layout is [i64 cap, i64 len, data...].
+ *
+ * Each pool below has ONE set of tasks, so only a thread that is not itself
+ * running a parallel turn may hand any out; the others do the work in place. */
+static ORION_TLS int par_inside = 0;
+static long long madd_length(const long long *dst, const long long *src) {
+    return dst[1] < src[1] ? dst[1] : src[1];
+}
+static void *madd_in_place(long long *dst, long long *src, long long k) {
+    long long n = madd_length(dst, src), i;
+    for (i = 0; i < n; i++) dst[2 + i] += src[2 + i] * k;
+    return dst;
+}
 #if defined(_WIN32)
 #include <windows.h>
 #define ORION_POOL_MAX 64
@@ -2852,6 +2864,7 @@ static void orion_pool_init(void) {
     orion_pool_n = nt;
 }
 void *orion_par_madd(void *dstp, void *srcp, long long k) {
+    if (par_inside) return madd_in_place(dstp, srcp, k);
     orion_pool_init();
     long long *dst = (long long *)dstp;
     long long *src = (long long *)srcp;
@@ -2879,12 +2892,7 @@ void *orion_par_madd(void *dstp, void *srcp, long long k) {
 }
 #else
 void *orion_par_madd(void *dstp, void *srcp, long long k) {
-    long long *dst = (long long *)dstp;
-    long long *src = (long long *)srcp;
-    long long n = dst[0];
-    long long *dd = dst + 1, *sd = src + 1, i;
-    for (i = 0; i < n; i++) dd[i] += sd[i] * k;
-    return dstp;
+    return madd_in_place(dstp, srcp, k);
 }
 #endif
 
@@ -2909,6 +2917,14 @@ static long long orion_call_system(void *clos, void *world, long long dt) {
     return ((long long (*)(void *, long long))(void *)real)(world, dt);
 }
 
+static long long systems_in_place(void *systems, void *world, long long dt) {
+    long long cnt = ((long long *)systems)[1];
+    long long i;
+    for (i = 0; i < cnt; i++)
+        orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
+    return cnt;
+}
+
 #if defined(_WIN32)
 typedef struct { void *clos; void *world; long long dt; } orion_sys_task;
 static HANDLE orion_sys_threads[ORION_POOL_MAX];
@@ -2918,6 +2934,7 @@ static orion_sys_task orion_sys_tasks[ORION_POOL_MAX];
 static long long orion_sys_n = 0;
 static DWORD WINAPI orion_sys_worker(LPVOID arg) {
     long long idx = (long long)arg;
+    par_inside = 1;
     for (;;) {
         WaitForSingleObject(orion_sys_go[idx], INFINITE);
         orion_sys_task *t = &orion_sys_tasks[idx];
@@ -2939,15 +2956,17 @@ static void orion_sys_pool_init(void) {
     }
     orion_sys_n = nt;
 }
-/* systems = Orion [Fn] with layout [i64 len, elem0, ...]; each elem is a closure
+/* systems = Orion [Fn] with layout [i64 cap, i64 len, elem0, ...]; each elem is a closure
  * pointer. Runs min(len, cores) on workers; any surplus runs inline here (a
  * batch is normally far smaller than the core count). Returns the count run. */
 long long atlas_par_systems(void *systems, void *world, long long dt) {
+    if (par_inside) return systems_in_place(systems, world, dt);
     orion_sys_pool_init();
-    long long cnt = ((long long *)systems)[0];
+    long long cnt = ((long long *)systems)[1];
     long long nt = orion_sys_n;
     HANDLE dones[ORION_POOL_MAX];
     long long made = 0, i;
+    par_live = par_inside = 1;
     for (i = 0; i < cnt && i < nt; i++) {
         orion_sys_tasks[i].clos = (void *)orion_rt_slot(systems, i);
         orion_sys_tasks[i].world = world;
@@ -2958,15 +2977,12 @@ long long atlas_par_systems(void *systems, void *world, long long dt) {
     for (i = nt; i < cnt; i++)
         orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
+    par_live = par_inside = 0;
     return cnt;
 }
 #else
 long long atlas_par_systems(void *systems, void *world, long long dt) {
-    long long cnt = ((long long *)systems)[0];
-    long long i;
-    for (i = 0; i < cnt; i++)
-        orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
-    return cnt;
+    return systems_in_place(systems, world, dt);
 }
 #endif
 
@@ -2983,6 +2999,13 @@ static long long orion_call_one(void *clos, long long arg) {
         return ((long long (*)(void *, long long))(void *)real)(clos, arg);
     return ((long long (*)(long long))(void *)real)(arg);
 }
+static long long run_in_place(void *closures, long long arg) {
+    long long cnt = ((long long *)closures)[1];  /* [cap, len, data...] */
+    long long i, sum = 0;
+    for (i = 0; i < cnt; i++)
+        sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
+    return sum;
+}
 #if defined(_WIN32)
 typedef struct { void *clos; long long arg; long long result; } orion_run_task;
 static HANDLE orion_run_threads[ORION_POOL_MAX];
@@ -2992,6 +3015,7 @@ static orion_run_task orion_run_tasks[ORION_POOL_MAX];
 static long long orion_run_n = 0;
 static DWORD WINAPI orion_run_worker(LPVOID a) {
     long long idx = (long long)a;
+    par_inside = 1;
     for (;;) {
         WaitForSingleObject(orion_run_go[idx], INFINITE);
         orion_run_task *t = &orion_run_tasks[idx];
@@ -3014,6 +3038,7 @@ static void orion_run_pool_init(void) {
     orion_run_n = nt;
 }
 long long orion_par_run(void *closures, long long arg) {
+    if (par_inside) return run_in_place(closures, arg);
     orion_run_pool_init();
     /* List layout is [cap, len, data...] - slot 1, not slot 0. Reading cap
      * here worked only for a literal list (cap == len); a pushed-into list
@@ -3023,6 +3048,7 @@ long long orion_par_run(void *closures, long long arg) {
     long long nt = orion_run_n;
     HANDLE dones[ORION_POOL_MAX];
     long long made = 0, i, sum = 0;
+    par_live = par_inside = 1;
     for (i = 0; i < cnt && i < nt; i++) {
         orion_run_tasks[i].clos = (void *)orion_rt_slot(closures, i);
         orion_run_tasks[i].arg = arg;
@@ -3032,16 +3058,13 @@ long long orion_par_run(void *closures, long long arg) {
     for (i = nt; i < cnt; i++)
         sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
+    par_live = par_inside = 0;
     for (i = 0; i < cnt && i < nt; i++) sum += orion_run_tasks[i].result;
     return sum;
 }
 #else
 long long orion_par_run(void *closures, long long arg) {
-    long long cnt = ((long long *)closures)[1];  /* [cap, len, data...] */
-    long long i, sum = 0;
-    for (i = 0; i < cnt; i++)
-        sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
-    return sum;
+    return run_in_place(closures, arg);
 }
 #endif
 
