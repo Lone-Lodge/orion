@@ -15,7 +15,9 @@ byte)`. Use it for everything that comes from outside. `json_parse(src)` is for
 text you know is right: it stops the program when it is not. Both want an object
 at the top.
 
-A value carries no type, so `json_whole` on a string still reads a wrong number.
+A key that is not there reads as nothing: 0, `""`, an empty object or list. A key
+that holds something else than the reader's kind stops the program; ask
+`json_kind(o, key)` first. What is INSIDE a list is not checked.
 
 ## Performance is part of the contract
 

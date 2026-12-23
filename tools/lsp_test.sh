@@ -73,6 +73,9 @@ REQ_FILE="$TMP/requests"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\",\"text\":\"define main() -> int:\\n\\tx = 1  \\n\\n\\n    x\\n\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
+    # Neither may stop the server: text that is not JSON, and an id that is a text.
+    msg "{\"jsonrpc\":"
+    msg "{\"jsonrpc\":\"2.0\",\"id\":\"ten\",\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":{}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":{}}"
 } > "$REQ_FILE"
@@ -112,6 +115,7 @@ check "after a dot: the type's field"   '"label":"x","kind":5,"detail":"field: i
 check "after a dot: a fn taking it"     '"label":"area","kind":2,"detail":"Point.area() -> int"'
 check "format key announced"            '"documentFormattingProvider":true'
 check "formatting fixes the dirty doc"  '"newText":"define main() -> int:\n    x = 1\n\n    x\n"'
+check "a text id comes back as one"     '"id":"ten","result":[]'
 check "formatting no-ops the clean doc" '"id":9,"result":[]'
 
 # A diagnostic must NOT be attributed to the temp file the server compiles, nor

@@ -892,17 +892,18 @@ static const char *oe_map(const char *p, const char *key) {
     const long long *ent = (const long long *)(uintptr_t)h[0];
     long long cap = h[1], len = h[2];
     if (cap < 4) cap = 4;
-    /* 40-byte handle: [entries][cap][len][index][imask]. The evacuated copy
+    /* 48-byte handle: [entries][cap][len][index][imask][note]. The evacuated copy
      * starts with NO hash index (slots 3/4 = 0); it is rebuilt lazily on the
      * next set/lookup, and its index (malloc'd) then matches this persist copy's
      * lifetime. See orion_map_idx_build in emit_runtime. */
-    long long *nh = (long long *)malloc(40);
+    long long *nh = (long long *)malloc(48);
     long long *ne = (long long *)malloc((size_t)cap * 16);
     nh[0] = (long long)(uintptr_t)ne;
     nh[1] = cap;
     nh[2] = len;
     nh[3] = 0;
     nh[4] = 0;
+    nh[5] = h[5] ? (long long)(uintptr_t)oe_map((const char *)(uintptr_t)h[5], key) : 0;
     for (long long i = 0; i < len; i++) {
         long long k = ent[i * 2], v = ent[i * 2 + 1];
         if (oe_in_region((const void *)(uintptr_t)k))
@@ -923,6 +924,18 @@ extern long long orion_map_get(void *m, const char *key);
 extern void *orion_map_new_persist(void);
 extern long long orion_map_idx_find(void *m, const char *key);
 extern void orion_map_set_persist(void *m, const char *key, long long v);
+
+/* A mixed table's values are untyped words. Whoever builds one may keep a
+ * table of small numbers beside it, saying what each key holds; the first
+ * write to the table drops it. 0 when nothing is known. */
+long long table_note(void *t, void *note) {
+    ((long long *)t)[5] = (long long)(uintptr_t)note;
+    return 0;
+}
+long long table_noted(void *t, const char *key) {
+    void *note = (void *)(uintptr_t)((long long *)t)[5];
+    return note && orion_map_has(note, key) ? orion_map_get(note, key) : 0;
+}
 
 /* A slot is one untyped word, so what was written is kept beside it: a read
  * of another kind stops instead of answering with somebody else's bits. No
