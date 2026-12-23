@@ -75,7 +75,6 @@ Three of five programs written from the docs met this first.
 
 ## 6. Single faults
 
-- `defer_shadowed`: `defer` reads a loop variable of the same name.
 - `arena_*`: a list or table born outside an arena and grown inside is
   overwritten after `arena_reset`. Slots have a check. Arena reset across
   `yield_now` is not settled.
