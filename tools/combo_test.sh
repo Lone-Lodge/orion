@@ -23,8 +23,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # POSIX raises it here - without this, arm64 macOS segfaulted SILENTLY on
 # the deepest compiles (closure combos) while linux squeaked by on 8 MB.
 case "$(uname -s 2>/dev/null || echo Windows)" in
-    MINGW*|MSYS*|CYGWIN*|Windows*) : ;;
-    *) ulimit -s unlimited 2>/dev/null || ulimit -s 65500 2>/dev/null || true ;;
+    MINGW*|MSYS*|CYGWIN*|Windows*) LIBM="" ;;
+    *) LIBM="-lm"; ulimit -s unlimited 2>/dev/null || ulimit -s 65500 2>/dev/null || true ;;
 esac
 ORION="$ROOT/dist/orion.exe"
 CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
@@ -178,7 +178,7 @@ check_pair() {
         [ -s "$WORK/$name.log" ] || echo "      | (empty log: killed by a signal before printing)"
         echo FAIL >> "$WORK/results"; return 0
     fi
-    if ! "$CLANG" "$WORK/$name.ll" "$RT" -o "$WORK/$name.exe" >> "$WORK/$name.log" 2>&1; then
+    if ! "$CLANG" "$WORK/$name.ll" "$RT" $LIBM -o "$WORK/$name.exe" >> "$WORK/$name.log" 2>&1; then
         printf "  %-24s LINK FAILED\n" "$name"
         echo FAIL >> "$WORK/results"; return 0
     fi
@@ -192,7 +192,7 @@ check_pair() {
     fi
 }
 export -f check_pair
-export ROOT ORION CLANG WORK RT
+export ROOT ORION CLANG WORK RT LIBM
 
 : > "$WORK/results"
 for a in $FEATURES; do
