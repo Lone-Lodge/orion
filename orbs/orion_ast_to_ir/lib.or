@@ -3205,7 +3205,7 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
 # sub-variant and, on a match, bind the sub-pattern's names to ITS payload
 # slots (retyped from the inner variant's spec). A failed test falls through
 # to `next_lbl`, the next arm's test - the same shape a guard uses.
-define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, enc: text, inner_id: number, inner_type: text, next_lbl: text, cont_lbl: text) -> ConvResult:
+define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, arm: table, enc: text, inner_id: number, inner_type: text, next_lbl: text, cont_lbl: text) -> ConvResult:
     edit current_fn = fn_value
     edit current_scope = scope
     inner_enum = declared_name(inner_type)
@@ -3216,7 +3216,7 @@ define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, enc: text, inner_id: 
         compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - nested pattern `{sub_variant}(…)` - `{sub_variant}` is not a variant of `{friendly_type(inner_type)}`")
     sub_want = variant_payload_count(scope, inner_enum, sub_variant)
     if length(sub_names) is not sub_want:
-        compile_error("orion: ERROR - nested pattern `{sub_variant}` binds {length(sub_names)} value(s) but the variant carries {sub_want}")
+        compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - nested pattern `{sub_variant}` binds {length(sub_names)} value(s) but the variant carries {sub_want}")
     pr_tag = ir_fn_push(current_fn, ir_field_load(inner_id, 0, "i64"))
     current_fn = pr_tag.function
     pr_pat = ir_fn_push(current_fn, ir_iconst(v_idx))
@@ -3445,7 +3445,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # a body like `Some(Ok(x)) -> x` names `x`, never the slot.
                     # The probe's emissions (branches included) are sliced away.
                     if is_nested_binding(first_binds[bpi]):
-                        np_r = otir_lower_nested_pat(probe_fn, probe_scope, first_binds[bpi], pr_pl.id, bt_p, "probe_next", "probe_cont{bpi}")
+                        np_r = otir_lower_nested_pat(probe_fn, probe_scope, first_arm, first_binds[bpi], pr_pl.id, bt_p, "probe_next", "probe_cont{bpi}")
                         probe_fn = np_r.function
                         probe_scope = np_r.scope
                     else:
@@ -3623,7 +3623,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if do_variant_pat:
             arm_want = variant_payload_count(scope, variant_enum, pat_value)
             if n_arm_bindings is not arm_want:
-                compile_error("orion: ERROR - match arm `{pat_value}` binds {n_arm_bindings} value(s) but the variant carries {arm_want}")
+                compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - the pattern `{pat_value}` binds {n_arm_bindings} value(s) but the variant carries {arm_want}")
         if do_variant_pat and n_arm_bindings > 0:
             payload_types = payload_types_in(scope, variant_enum, pat_value, scrut_type)
             n_payload_types = length(payload_types)
@@ -3635,7 +3635,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # A nested sub-pattern tests the slot's own tag and binds its
                 # names; a plain slot just binds the whole payload.
                 if is_nested_binding(bind_name):
-                    nest_r = otir_lower_nested_pat(current_fn, body_scope, bind_name, pr_load_val.id, bind_type, next_lbl, "{body_lbl}_nest{abi}")
+                    nest_r = otir_lower_nested_pat(current_fn, body_scope, arm, bind_name, pr_load_val.id, bind_type, next_lbl, "{body_lbl}_nest{abi}")
                     current_fn = nest_r.function
                     body_scope = nest_r.scope
                 else:
@@ -5360,9 +5360,9 @@ define ast_type_to_ir(type_node: table) -> text:
         if slot_has(otir_k1("plain", name)):
             return "enum:" + name
         if name is "Text":
-            compile_error("orion: ERROR - the type is written `text` now (`Text` was retired)")
+            compile_error("orion: ERROR at {otir_where(dfv_line(type_node), dfv_col(type_node))} - the type is written `text` now (`Text` was retired)")
         if name is "bool" or name is "Bool":
-            compile_error("orion: ERROR - the truth type is written `truth` now (`bool` was retired)")
+            compile_error("orion: ERROR at {otir_where(dfv_line(type_node), dfv_col(type_node))} - the truth type is written `truth` now (`bool` was retired)")
         # `int` WRITTEN IN SOURCE (the parser marks those; the compiler's own
         # synthesized int nodes carry no mark, and `external define` names a C
         # type, so neither is touched).
@@ -5378,7 +5378,7 @@ define ast_type_to_ir(type_node: table) -> text:
             "text"
         else:
             if name is "Map":
-                compile_error("orion: ERROR - the key-value type is written `table` now (`Map` was retired)")
+                compile_error("orion: ERROR at {otir_where(dfv_line(type_node), dfv_col(type_node))} - the key-value type is written `table` now (`Map` was retired)")
             if name is "map" or name is "table":
                 # `table<T>` - the VALUE type, carried as `map:T`. A bare `table`
                 # holds anything, which is why reading out of one had to guess
@@ -5421,7 +5421,8 @@ define ast_type_to_ir(type_node: table) -> text:
 # A misspelled type used to be a number. `int` is what the number pass writes
 # for a whole one.
 define refuse_unknown_type(type_node: table, name: text):
-    if has(type_node, "line") and name is not "int" and name is not "i64" and not slot_has(otir_k1("typename", name)):
+    told = name is "Text" or name is "bool" or name is "Bool" or name is "Map"
+    if has(type_node, "line") and not told and name is not "int" and name is not "i64" and not slot_has(otir_k1("typename", name)):
         # A signature is lowered more than once.
         said = otir_k2("badtype", "{get_int(type_node, \"line\")}", "{get_int(type_node, \"col\")}")
         if not slot_has(said):
@@ -5475,9 +5476,9 @@ define ast_type_to_ir_with_scope(type_node: table, scope: Scope) -> text:
         if slot_has(otir_k1("plain", name)):
             return "enum:" + name
         if name is "Text":
-            compile_error("orion: ERROR - the type is written `text` now (`Text` was retired)")
+            compile_error("orion: ERROR at {otir_where(dfv_line(type_node), dfv_col(type_node))} - the type is written `text` now (`Text` was retired)")
         if name is "bool" or name is "Bool":
-            compile_error("orion: ERROR - the truth type is written `truth` now (`bool` was retired)")
+            compile_error("orion: ERROR at {otir_where(dfv_line(type_node), dfv_col(type_node))} - the truth type is written `truth` now (`bool` was retired)")
         # `int` WRITTEN IN SOURCE (the parser marks those; the compiler's own
         # synthesized int nodes carry no mark, and `external define` names a C
         # type, so neither is touched).
@@ -5493,7 +5494,7 @@ define ast_type_to_ir_with_scope(type_node: table, scope: Scope) -> text:
             "text"
         else:
             if name is "Map":
-                compile_error("orion: ERROR - the key-value type is written `table` now (`Map` was retired)")
+                compile_error("orion: ERROR at {otir_where(dfv_line(type_node), dfv_col(type_node))} - the key-value type is written `table` now (`Map` was retired)")
             if name is "map" or name is "table":
                 # `table<T>` -> `map:T`, the value type. See ast_type_to_ir.
                 ms_args = if has(type_node, "args") then get_list(type_node, "args") else []
