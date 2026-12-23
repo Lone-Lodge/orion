@@ -132,10 +132,96 @@ define strip_struct_prefix(t: text) -> text:
     if n >= 7:
         if b[0] is 115 and b[1] is 116 and b[2] is 114 and b[3] is 117 and b[4] is 99 and b[5] is 116 and b[6] is 58:
             is_s = true
-    if is_s:
-        text_of(bytes_part(b, 7, n))
+    if is_s then generic_name(text_of(bytes_part(b, 7, n))) else t
+
+# A type made from a generic says what it holds where that is known:
+# `struct:Option<text>`, `struct:Pair<text;_>`. `_` is "not known here", and with
+# nothing known the name stands bare. A signature's source text looks the same.
+define generic_name(t: text) -> text:
+    b = bytes_of(t)
+    edit end = length(b)
+    loop i in 0 until length(b):
+        if b[i] is 60:
+            end = i
+            break
+    text_of(bytes_part(b, 0, end))
+
+define generic_args(t: text) -> [text]:
+    b = bytes_of(t)
+    edit args = part([""], 0, 0)
+    edit depth = 0
+    edit start = 0
+    loop i in 0 until length(b):
+        if b[i] is 60:
+            depth = depth + 1
+            if depth is 1:
+                start = i + 1
+        if b[i] is 62:
+            depth = depth - 1
+        if (b[i] is 59 and depth is 1) or (b[i] is 62 and depth is 0):
+            args = append(args, text_of(bytes_part(b, start, i)))
+            start = i + 1
+    args
+
+# What a struct or enum type is known to hold; empty for anything else.
+define held_types(t: text) -> [text]:
+    if strip_struct_prefix(t) is t then part([""], 0, 0) else generic_args(t)
+
+# A type variable's slot is a whole word whatever number it carries.
+define made_of(name: text, held: [text]) -> text:
+    edit known = false
+    edit inner = ""
+    loop i in 0 until length(held):
+        piece = if held[i] is "f64" or is_sized_int_name(held[i]) then "i64" else held[i]
+        known = known or (piece is not "_" and piece is not "")
+        inner = inner + (if i is 0 then "" else ";") + (if piece is "" then "_" else piece)
+    if known then "struct:{name}<{inner}>" else "struct:{name}"
+
+# The type without the numbers nobody vouches for.
+define untold(t: text) -> text:
+    if t is "i64":
+        "_"
+    else if is_list_type(t):
+        "list:" + untold(extract_list_elem(t))
+    else if is_map_type(t) and t is not "map" and t is not "dyn":
+        "map:" + untold(extract_map_val(t))
     else:
         t
+
+# The type to read a value as: what is not known is a plain word.
+define filled(t: text) -> text:
+    if t is "_":
+        "i64"
+    else if is_list_type(t):
+        "list:" + filled(extract_list_elem(t))
+    else if is_map_type(t) and t is not "map" and t is not "dyn":
+        "map:" + filled(extract_map_val(t))
+    else:
+        t
+
+# What two descriptions of one value say together.
+define joined(a: text, b: text) -> text:
+    if a is "_" or (a is "map" and is_map_type(b)):
+        return b
+    if b is "_" or a is b:
+        return a
+    if is_list_type(a) and is_list_type(b):
+        return "list:" + joined(extract_list_elem(a), extract_list_elem(b))
+    if is_map_type(a) and is_map_type(b) and b is not "map":
+        return "map:" + joined(extract_map_val(a), extract_map_val(b))
+    name = strip_struct_prefix(a)
+    if name is a or name is not strip_struct_prefix(b):
+        return a
+    held = held_types(a)
+    more = held_types(b)
+    if length(held) is 0:
+        return b
+    if length(more) is not length(held):
+        return a
+    edit both = part([""], 0, 0)
+    loop i in 0 until length(held):
+        both = append(both, joined(held[i], more[i]))
+    made_of(name, both)
 
 # The tag-0 (first-declared) variant of an enum, or "" if `enum_name` names
 # no known enum. Used to type the `?` operator's unwrapped success payload.
@@ -257,15 +343,15 @@ define scope_lookup_data_spec(scope: Scope, struct_name: text) -> text:
             result = slot_get(tk)
     result
 
-# Replace ':' with '_' so a type string like "list:i64" is a clean part of a
-# synthesized struct name ("list_i64").
+# A type string like "list:i64" as a clean part of a synthesized struct name
+# ("list_i64").
 define tuple_sanitize(t: text) -> text:
     b = bytes_of(t)
     n = length(b)
     edit out = ""
     loop i in 0 until n:
         c = b[i]
-        piece = if c is 58 then "_" else text_of([c])
+        piece = if c is 58 or c is 59 or c is 60 or c is 62 then "_" else text_of([c])
         out = "{out}{piece}"
     out
 
@@ -797,8 +883,13 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # reveals list:text. Back-patch the slot so later
                     # `x[i]` reads the right element type - no annotation.
                     if is_list_type(slot_type) and is_list_type(new_type) and list_leaf(slot_type) is "i64" and list_leaf(new_type) is not "i64":
-                        patched = Inst{op: alloca_inst.op, type_text: new_type, value: alloca_inst.value, lhs: alloca_inst.lhs, rhs: alloca_inst.rhs, name: alloca_inst.name, args: alloca_inst.args}
-                        current_fn = ir_fn_set_inst(current_fn, ptr_id, patched)
+                        current_fn = retype_slot(current_fn, ptr_id, new_type)
+                    # And a generic born knowing less, as `edit best = none`.
+                    met = if type_kind(slot_type) is "struct" then joined(slot_type, told_type(current_fn, er.id)) else slot_type
+                    if met is not slot_type:
+                        if length(current_scope.loop_headers) > 0 and read_too_early(current_fn, ptr_id, slot_type, met):
+                            compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{name}` is read in this loop before it is known to be a `{friendly_type(met)}`; say so where it is born: `edit {name}: {friendly_type(met)} = ...`")
+                        current_fn = retype_slot(current_fn, ptr_id, met)
                     pr_store = ir_fn_push(current_fn, ir_store(ptr_id, er.id))
                     current_fn = pr_store.function
                     last_id = pr_store.id
@@ -826,7 +917,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                         ann_type = ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), current_scope)
                         cur_type = get_value_type(current_fn, er.id)
                         refuse_other_signature(current_fn, er.id, ann_type, name, stmt)
-                        refines = ann_type is not cur_type and is_ptr_ir_type(ann_type) and is_ptr_ir_type(cur_type)
+                        refines = (ann_type is not cur_type or is_unreliable_ptr(current_fn, er.id)) and is_ptr_ir_type(ann_type) and is_ptr_ir_type(cur_type)
                         if refines:
                             pr_ann_a = ir_fn_push(current_fn, ir_declared_alloca(ann_type))
                             pr_ann_s = ir_fn_push(pr_ann_a.function, ir_store(pr_ann_a.id, er.id))
@@ -1712,7 +1803,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 if (ift_f is "int" and ife_f is "float") or (ift_f is "float" and ife_f is "int"):
                     ifm_hint = ". Choose one: make both branches whole (`//` divides whole, `/` divides real), or make both real with `to_real(x)`"
                 compile_error("orion: ERROR in fn {bad_fn} (line {line}:{col}) - if/else branches have different types ({ift_f} vs {ife_f}){ifm_hint}")
-            pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, then_type))
+            pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
             result_id = pr_phi.id
             result_fn = pr_phi.function
         else:
@@ -1787,6 +1878,10 @@ define spoken_declared(name: text) -> text:
     if name is "error":
         return "Err"
     name
+
+# The variant of `enum_name` a pattern means: its own `some`, or the declared `Some`.
+define variant_said(scope: Scope, enum_name: text, name: text) -> text:
+    if scope_lookup_enum_variant(scope, enum_name, name) < 0 then spoken_declared(name) else name
 
 # Which CORE enum a spoken constructor belongs to, or "" when the word is not
 # one, or when something of your own already answers to it.
@@ -2940,10 +3035,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # a signature is erased to `list:i64` in the body, but at the call
             # site the argument says what T is, so the result no longer loses
             # its element type (`keep(words, p)[0]` is a text again).
-            edit call_arg_types = part([""], 0, 0)
-            loop cat_i in 0 until length(arg_ids):
-                call_arg_types = append(call_arg_types, get_value_type(current_fn, arg_ids[cat_i]))
-            call_ret_type = otir_call_ret_generic(callee_g, call_arg_types, erased_ret_type)
+            call_ret_type = otir_call_ret_generic(callee_g, current_fn, arg_ids, erased_ret_type)
             # Capabilities compose UPWARD: a declared caller must cover
             # everything its callee declares.
             if slot_has("otir:curuses") and slot_has(otir_k1("caps", callee_g)):
@@ -3073,6 +3165,10 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
     if n_items > 0:
         first_id = item_ids[0]
         elem_type = get_value_type(current_fn, first_id)
+        edit told = "_"
+        loop item_id in item_ids:
+            told = met_told(told, told_type(current_fn, item_id), node)
+        elem_type = met_type(elem_type, told)
     # Homogeneity guard (container construction, same rule as struct-field
     # construction): a list literal mixing two DIFFERENT concrete pointer kinds
     # (e.g. `[textv, Point{..}]`) is a type error - a `[T]` holds one element
@@ -3108,7 +3204,7 @@ define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, enc: text, inner_id: 
     edit current_fn = fn_value
     edit current_scope = scope
     inner_enum = declared_name(inner_type)
-    sub_variant = nested_binding_variant(enc)
+    sub_variant = variant_said(scope, inner_enum, nested_binding_variant(enc))
     sub_names = nested_binding_names(enc)
     v_idx = scope_lookup_enum_variant(scope, inner_enum, sub_variant)
     if v_idx < 0:
@@ -3126,7 +3222,7 @@ define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, enc: text, inner_id: 
     current_fn = pr_br.function
     pr_lbl = ir_fn_push(current_fn, ir_label(cont_lbl))
     current_fn = pr_lbl.function
-    sub_types = split_csv(scope_lookup_variant_payloads(scope, inner_enum, sub_variant))
+    sub_types = payload_types_in(scope, inner_enum, sub_variant, inner_type)
     n_sub_types = length(sub_types)
     loop si in 0 until length(sub_names):
         st = if si < n_sub_types then sub_types[si] else "i64"
@@ -3173,17 +3269,20 @@ define csv_has(csv: text, name: text) -> truth:
 # Do these nested sub-variants together cover the payload enum of `variant`?
 # `Some(Ok(x))` + `Some(Bad(m))` covers `Some` because Ok|Bad IS all of Res.
 # Only a single-slot payload whose type is an enum can be covered this way.
-define otir_subs_cover(scope: Scope, en: text, variant: text, subs_seen: text) -> truth:
-    payloads = split_csv(scope_lookup_variant_payloads(scope, en, variant))
+define otir_subs_cover(scope: Scope, en: text, variant: text, in_type: text, subs_seen: text) -> truth:
+    payloads = payload_types_in(scope, en, variant, in_type)
     edit covers = false
     if length(payloads) is 1:
         inner_enum = declared_name(payloads[0])
         inner_csv = enum_variant_csv(scope, inner_enum)
         inner_names = split_csv(inner_csv)
+        edit subs = ""
+        loop said in split_csv(subs_seen):
+            subs = "{subs},{variant_said(scope, inner_enum, said)}"
         if length(inner_names) > 0:
             edit all_seen = true
             loop ii in 0 until length(inner_names):
-                if not csv_has(subs_seen, inner_names[ii]):
+                if not csv_has(subs, inner_names[ii]):
                     all_seen = false
             covers = all_seen
     covers
@@ -3192,7 +3291,7 @@ define otir_subs_cover(scope: Scope, en: text, variant: text, subs_seen: text) -
 # How many variants of `en` do these arms cover? A plain variant arm covers
 # its variant outright; nested arms cover theirs only together (see above).
 # Guarded arms cover nothing - their condition can fail at runtime.
-define otir_covered_variants(scope: Scope, arms: [table], en: text) -> number:
+define otir_covered_variants(scope: Scope, arms: [table], en: text, in_type: text) -> number:
     v_names = split_csv(enum_variant_csv(scope, en))
     edit covered = 0
     loop vi in 0 until length(v_names):
@@ -3208,7 +3307,7 @@ define otir_covered_variants(scope: Scope, arms: [table], en: text) -> number:
             if arm_hits and not arm_has_nested(arm):
                 full = true
         if not full:
-            full = otir_subs_cover(scope, en, vn, subs_seen)
+            full = otir_subs_cover(scope, en, vn, in_type, subs_seen)
         if full:
             covered = covered + 1
     covered
@@ -3331,7 +3430,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     probe_fn = pr_tf.function
                     probe_scope = scope_bind(probe_scope, first_binds[tbi], pr_tf.id)
             if fa_enum is not "" and length(first_binds) > 0 and not fa_is_tuple:
-                payload_types_p = split_csv(scope_lookup_variant_payloads(scope, fa_enum, first_pat))
+                payload_types_p = payload_types_in(scope, fa_enum, first_pat, scrut_type)
                 n_pt_p = length(payload_types_p)
                 loop bpi in 0 until length(first_binds):
                     bt_p = if bpi < n_pt_p then payload_types_p[bpi] else "i64"
@@ -3361,6 +3460,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     clean_fn = IRFn{name: scrut_r.function.name, return_type: scrut_r.function.return_type, params: scrut_r.function.params, instructions: part(scrut_r.function.instructions, 0, probe_base)}
     pr_alloca = ir_fn_push(clean_fn, ir_alloca(result_type))
     result_ptr_id = pr_alloca.id
+    edit told_result = "_"
     edit current_fn = pr_alloca.function
     edit current_scope = scrut_r.scope
 
@@ -3405,7 +3505,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # Real coverage, not an arm count: nested arms cover their variant only
         # together (`Some(Ok(x))` + `Some(Bad(m))` covers `Some`), and two arms
         # naming the SAME variant must not count twice.
-        covered_variants = otir_covered_variants(scope, arms, matched_enum)
+        covered_variants = otir_covered_variants(scope, arms, matched_enum, scrut_type)
         if covered_variants < total_variants:
             mline = if has(node, "line") then get_int(node, "line") else 0
             mcol = if has(node, "col") then get_int(node, "col") else 0
@@ -3520,8 +3620,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if n_arm_bindings is not arm_want:
                 compile_error("orion: ERROR - match arm `{pat_value}` binds {n_arm_bindings} value(s) but the variant carries {arm_want}")
         if do_variant_pat and n_arm_bindings > 0:
-            payload_csv = scope_lookup_variant_payloads(scope, variant_enum, pat_value)
-            payload_types = split_csv(payload_csv)
+            payload_types = payload_types_in(scope, variant_enum, pat_value, scrut_type)
             n_payload_types = length(payload_types)
             loop abi in 0 until n_arm_bindings:
                 bind_name = bindings[abi]
@@ -3588,6 +3687,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 pr_void = ir_fn_push(current_fn, ir_iconst(0))
                 current_fn = pr_void.function
                 arm_value_id = pr_void.id
+            told_result = met_told(told_result, told_type(current_fn, arm_value_id), node)
             pr_store = ir_fn_push(current_fn, ir_store(result_ptr_id, arm_value_id))
             current_fn = pr_store.function
             pr_br_end = ir_fn_push(current_fn, ir_br(end_lbl))
@@ -3610,8 +3710,13 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 
     # End block: load result.
     pr_end_lbl = ir_fn_push(current_fn, ir_label(end_lbl))
-    pr_load = ir_fn_push(pr_end_lbl.function, ir_load(result_ptr_id, result_type))
+    result_type = met_type(result_type, told_result)
+    pr_load = ir_fn_push(retype_slot(pr_end_lbl.function, result_ptr_id, result_type), ir_load(result_ptr_id, result_type))
     ConvResult{function: pr_load.function, scope: scrut_r.scope, id: pr_load.id}
+
+define retype_slot(fn_value: IRFn, slot_id: number, type_text: text) -> IRFn:
+    was = fn_value.instructions[slot_id]
+    ir_fn_set_inst(fn_value, slot_id, Inst{op: was.op, type_text: type_text, value: was.value, lhs: was.lhs, rhs: was.rhs, name: was.name, args: was.args})
 
 
 # `(a, b, ...)` - a tuple. Lower each element (once), then build an anonymous
@@ -3664,7 +3769,12 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     edit current_fn = fn_value
     edit current_scope = scope
     edit value_ids = []
+    gens = generics_of(struct_name)
+    edit binds = part([""], 0, 0)
+    loop g in gens:
+        binds = append(binds, "")
     loop di in 0 until n_fields_decl:
+        edit src = member_source(struct_name, di)
         decl_part = parts[di]
         # The field's IR type (the spec stores ast_type_to_ir output, so this is
         # "struct:X"/"text"/"list:T"/"i64" - ready for concrete_ptr_kind).
@@ -3713,12 +3823,14 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                     ms_fp = otir_mask_to(current_fn, matched_id, decl_field_type)
                     current_fn = ms_fp.function
                     matched_id = ms_fp.id
-                if value_clashes(current_fn, matched_id, decl_field_type, true):
+                if value_clashes(current_fn, matched_id, decl_field_type, not is_open_source(src, gens)):
                     fc_line = if has(prov, "line") then get_int(prov, "line") else (if has(node, "line") then get_int(node, "line") else 0)
                     fc_col = if has(prov, "col") then get_int(prov, "col") else 0
                     compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - field `{decl_name}` of `{struct_name}` is declared `{friendly_type(decl_field_type)}` but got a `{friendly_type(fld_val_ty)}`")
                 # A variant's slots are words; what one holds is said beside it.
                 # `i64` there may be a type variable, so it promises nothing.
+                if has(prov, "src"):
+                    src = get(prov, "src")
                 if has(prov, "holds") and value_clashes(current_fn, matched_id, get(prov, "holds"), false):
                     compile_error("orion: ERROR at {otir_where(get_int(node, "line"), 0)} - `{get(prov, "variant")}` holds a `{friendly_type(get(prov, "holds"))}` here, got a `{friendly_type(fld_val_ty)}`")
         if matched_id is (0 - 1):
@@ -3733,7 +3845,18 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
             else:
                 compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` needs its field `{decl_name}`")
         value_ids = append(value_ids, matched_id)
-    pr = ir_fn_push(current_fn, ir_struct_cons(struct_name, n_fields_decl, value_ids))
+        if src is not "":
+            seen = get_value_type(current_fn, matched_id)
+            sure = told_type(current_fn, matched_id)
+            told = if sure is "_" and seen is "text" then seen else sure
+            so_far = tv_subst(src, "_", gens, binds, binds)
+            binds = tv_unify(src, told, gens, binds)
+            if elems_clash(so_far, true, told, true):
+                compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` holds a `{friendly_type(so_far)}` in one place and a `{friendly_type(told)}` in another, and both are its `{src}`")
+            if text_list_has(binds, "f64"):
+                compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` cannot hold numbers with fractions in its `{src}`")
+    cons = ir_struct_cons(struct_name, n_fields_decl, value_ids)
+    pr = ir_fn_push(current_fn, Inst{op: cons.op, type_text: made_of(struct_name, binds), value: cons.value, lhs: cons.lhs, rhs: cons.rhs, name: cons.name, args: cons.args})
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
 
 
@@ -3777,22 +3900,11 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if not handled_enum:
         obj_r = ast_expr_to_ir(fn_value, scope, obj_node)
         obj_type = get_value_type(obj_r.function, obj_r.id)
-        edit struct_name = ""
-        obj_bytes = bytes_of(obj_type)
-        n = length(obj_bytes)
-        edit past_colon = 0
-        loop ci in 0 until n:
-            b = obj_bytes[ci]
-            if past_colon is 1:
-                single = text_of([b])
-                struct_name = "{struct_name}{single}"
-            else:
-                if b is 58:
-                    past_colon = 1
+        struct_name = strip_struct_prefix(obj_type)
         spec = scope_lookup_data_spec(scope, struct_name)
         parts = parse_data_spec(spec)
         field_idx = find_field_index(parts, field_name)
-        field_type = field_type_at(parts, field_idx)
+        field_type = member_type(struct_name, field_idx, field_type_at(parts, field_idx), obj_type)
         if field_idx < 0:
             line = if has(node, "line") then get_int(node, "line") else 0
             col = if has(node, "col") then get_int(node, "col") else 0
@@ -4386,6 +4498,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     edit pf_field = {"name": "p{pfi}", "value": pf_val}
                     if pfi < n_cargs and pfi < length(pl_types):
                         pf_field = set(set(pf_field, "holds", pl_types[pfi]), "variant", method)
+                        pf_field = set(pf_field, "src", member_source("{enum_name}${method}", pfi))
                     cons_fields = append(cons_fields, pf_field)
                 cons_node = {"kind": "StructCons", "name": enum_name, "fields": cons_fields, "line": if has(node, "line") then get_int(node, "line") else 0}
                 result = ast_struct_cons_to_ir(fn_value, scope, cons_node)
@@ -4473,7 +4586,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         edit q_payload_type = "i64"
         q_ok_variant = enum_first_variant(scope, q_enum)
         if q_ok_variant is not "":
-            q_payloads = split_csv(scope_lookup_variant_payloads(scope, q_enum, q_ok_variant))
+            q_payloads = payload_types_in(scope, q_enum, q_ok_variant, get_value_type(cur_fn, tmp_id))
             if length(q_payloads) > 0:
                 q_payload_type = q_payloads[0]
         pr_val = ir_fn_push(cur_fn, ir_field_load(tmp_id, 1, q_payload_type))
@@ -4597,11 +4710,16 @@ define type_src_text(type_node: table) -> text:
     if kind is "List":
         inner = type_src_text(get(type_node, "elem"))
         "[{inner}]"
+    else if kind is "Named":
+        name: text = get(type_node, "name")
+        if not has(type_node, "args"):
+            return name
+        edit inner = ""
+        loop arg in get_list(type_node, "args"):
+            inner = inner + (if inner is "" then "" else ";") + type_src_text(arg)
+        "{name}<{inner}>"
     else:
-        if kind is "Named":
-            get(type_node, "name")
-        else:
-            ""
+        "_"
 
 # Index of `name` in the type-var list, or -1.
 define tv_slot(gens: [text], name: text) -> number:
@@ -4636,29 +4754,82 @@ define tv_unify(src: text, actual: text, gens: [text], binds: [text]) -> [text]:
         # `[X]` against `list:E` - recurse on the element.
         if is_list_type(actual):
             out = tv_unify(inner_src, extract_list_elem(actual), gens, out)
-    else:
-        slot = tv_slot(gens, src)
-        if slot >= 0:
-            if out[slot] is "" or (actual is "f64" and is_whole_ir(out[slot])):
-                out = set(out, slot, actual)
+        return out
+    args = generic_args(src)
+    if length(args) > 0:
+        held = if generic_name(src) is "table" and type_kind(actual) is "table" then [extract_map_val(actual)] else held_types(actual)
+        if length(held) is length(args):
+            loop i in 0 until length(args):
+                out = tv_unify(args[i], held[i], gens, out)
+        return out
+    slot = tv_slot(gens, src)
+    if slot >= 0 and actual is not "_":
+        if out[slot] is "" or (actual is "f64" and is_whole_ir(out[slot])):
+            out = set(out, slot, actual)
+        else:
+            out = set(out, slot, joined(out[slot], actual))
     out
 
-# Substitute bound type vars into a declared source type, producing an IR type.
-# "" means "nothing to substitute" - the caller keeps the erased type.
-define tv_subst(src: text, gens: [text], binds: [text]) -> text:
+# The type `src` stands for once its type vars are bound; `erased` where they
+# are not. Inside a generic type only what is `told` counts.
+define tv_subst(src: text, erased: text, gens: [text], binds: [text], told: [text]) -> text:
     inner_src = strip_brackets(src)
     if inner_src is not "":
-        inner_ir = tv_subst(inner_src, gens, binds)
-        if inner_ir is "":
-            ""
-        else:
-            "list:{inner_ir}"
-    else:
-        slot = tv_slot(gens, src)
-        if slot < 0:
-            ""
-        else:
-            binds[slot]
+        return "list:" + tv_subst(inner_src, if erased is "_" then "_" else extract_list_elem(erased), gens, binds, told)
+    args = generic_args(src)
+    if length(args) > 0:
+        if type_kind(erased) is "table":
+            return "map:" + tv_subst(args[0], extract_map_val(erased), gens, binds, told)
+        if type_kind(erased) is not "struct":
+            return erased
+        known = held_types(erased)
+        edit held = part([""], 0, 0)
+        loop i in 0 until length(args):
+            held = append(held, tv_subst(args[i], if i < length(known) then known[i] else "_", gens, told, told))
+        return made_of(strip_struct_prefix(erased), held)
+    slot = tv_slot(gens, src)
+    if slot < 0 or binds[slot] is "" then erased else binds[slot]
+
+# Is this source type a type variable, bare or inside lists and tables?
+define is_open_source(src: text, gens: [text]) -> truth:
+    inner_src = strip_brackets(src)
+    if inner_src is not "":
+        return is_open_source(inner_src, gens)
+    args = generic_args(src)
+    if length(args) > 0 and generic_name(src) is "table" then is_open_source(args[0], gens) else tv_slot(gens, src) >= 0
+
+define generics_of(type_name: text) -> [text]:
+    key = otir_k1("tygen", type_name)
+    if slot_has(key) then split_csv(slot_get(key)) else part([""], 0, 0)
+
+# Remember how member `index` of a type was written: `owner` is `Pair` for a
+# field, `Option$Some` for what a variant holds.
+define note_member_source(decl: table, owner: text, index: number, type_node: table):
+    names: [text] = if has(decl, "generics") then get_list(decl, "generics") else []
+    if length(names) > 0:
+        edit gens = ""
+        loop g in names:
+            gens = gens + (if gens is "" then "" else ",") + g
+        slot_set(otir_k1("tygen", get(decl, "name")), gens)
+        slot_set(otir_k2("membersrc", owner, "{index}"), type_src_text(type_node))
+
+define member_source(owner: text, index: number) -> text:
+    key = otir_k2("membersrc", owner, "{index}")
+    if slot_has(key) then slot_get(key) else ""
+
+# The type of that member in a value of type `in_type`.
+define member_type(owner: text, index: number, erased: text, in_type: text) -> text:
+    held = held_types(in_type)
+    gens = generics_of(strip_struct_prefix(in_type))
+    if length(held) is 0 or length(held) is not length(gens) then erased else filled(tv_subst(member_source(owner, index), erased, gens, held, held))
+
+# What the variant's slots hold in a value of type `in_type`.
+define payload_types_in(scope: Scope, enum_name: text, variant: text, in_type: text) -> [text]:
+    erased = split_csv(scope_lookup_variant_payloads(scope, enum_name, variant))
+    edit types = part([""], 0, 0)
+    loop i in 0 until length(erased):
+        types = append(types, member_type("{enum_name}${variant}", i, erased[i], in_type))
+    types
 
 # Is this IR type pointer-shaped in the emitted module? (An i64 slot holding a
 # refined pointer type needs an explicit re-type; a refined `int`/`f64` does not
@@ -4716,23 +4887,22 @@ define is_ptr_ir_type(t: text) -> truth:
 # The result type of a call to a generic fn, given the actual argument types.
 # Returns the erased type unchanged for a non-generic callee, for a return type
 # that names no type var, or when the arguments do not pin the var down.
-define otir_call_ret_generic(fn_name: text, arg_types: [text], erased_ret: text) -> text:
+define otir_call_ret_generic(fn_name: text, fn_value: IRFn, arg_ids: [number], erased_ret: text) -> text:
     gen_key = "otir:gen:" + fn_name
     ret_key = "otir:rsrc:" + fn_name
-    edit out = erased_ret
-    if slot_has(gen_key) and slot_has(ret_key):
-        gens = split_csv(slot_get(gen_key))
-        edit binds = part([""], 0, 0)
-        loop gi in 0 until length(gens):
-            binds = append(binds, "")
-        loop ai in 0 until length(arg_types):
-            p_key = "otir:psrc:" + fn_name + ":{ai}"
-            if slot_has(p_key):
-                binds = tv_unify(slot_get(p_key), arg_types[ai], gens, binds)
-        instantiated = tv_subst(slot_get(ret_key), gens, binds)
-        if instantiated is not "":
-            out = instantiated
-    out
+    if not slot_has(gen_key) or not slot_has(ret_key):
+        return erased_ret
+    gens = split_csv(slot_get(gen_key))
+    edit binds = part([""], 0, 0)
+    loop gi in 0 until length(gens):
+        binds = append(binds, "")
+    edit told = binds
+    loop ai in 0 until length(arg_ids):
+        p_key = "otir:psrc:" + fn_name + ":{ai}"
+        if slot_has(p_key):
+            binds = tv_unify(slot_get(p_key), get_value_type(fn_value, arg_ids[ai]), gens, binds)
+            told = tv_unify(slot_get(p_key), told_type(fn_value, arg_ids[ai]), gens, told)
+    filled(tv_subst(slot_get(ret_key), erased_ret, gens, binds, told))
 
 # The concrete pointer SHAPE for the return-type guard: "text", "list" or
 # "struct", or "" for a WILDCARD kind (map, fn, int, float, generic/unknown)
@@ -4800,6 +4970,8 @@ define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: tr
     types_clash(want, want_sure, get_value_type(fn_value, value_id), is_sure_number(fn_value, value_id))
 
 define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
+    if want is "_" or got is "_":
+        return false
     if (want is "i64" and not want_sure) or (got is "i64" and not got_sure):
         return false
     if is_enum_type(want) and is_enum_type(got):
@@ -4813,8 +4985,25 @@ define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> 
     if want_kind is "table" and got_kind is "table":
         return elems_clash(extract_map_val(want), want_sure, extract_map_val(got), got_sure)
     if want_kind is "struct" and got_kind is "struct":
-        return want is not got
+        tuples = length(tuple_types(want)) > 0 and length(tuple_types(want)) is length(tuple_types(got))
+        if not tuples and strip_struct_prefix(want) is not strip_struct_prefix(got):
+            return true
+        want_held = if tuples then tuple_types(want) else held_types(want)
+        got_held = if tuples then tuple_types(got) else held_types(got)
+        loop i in 0 until length(want_held):
+            if i < length(got_held) and elems_clash(want_held[i], true, got_held[i], true):
+                return true
+        return false
     want_kind is not got_kind
+
+define tuple_types(t: text) -> [text]:
+    key = otir_k1("tupspec", strip_struct_prefix(t))
+    edit types = part([""], 0, 0)
+    if slot_has(key):
+        parts = parse_data_spec(slot_get(key))
+        loop i in 0 until length(parts):
+            types = append(types, field_type_at(parts, i))
+    types
 
 # Inside a container nothing converts, so whole and real differ there too.
 define elems_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
@@ -4858,24 +5047,62 @@ define storage_is_ptr(t: text) -> truth:
 # get_list/get_int) is worth diffing against the declared return type. Recurses
 # only into strictly-earlier value ids so it always terminates.
 define is_unreliable_ptr(fn_value: IRFn, value_id: number) -> truth:
+    is_dynamic_read(fn_value, value_id, false)
+
+# With `by_table`, a read out of a table that says what it holds is believed.
+define is_dynamic_read(fn_value: IRFn, value_id: number, by_table: truth) -> truth:
     if value_id < 0:
         false
     else:
         inst = fn_value.instructions[value_id]
         op = inst.op
-        if op is "slot_get" or op is "map_get" or op is "map_get_or":
+        if op is "map_get" or op is "map_get_or":
+            not by_table or type_kind(get_value_type(fn_value, inst.value)) is not "table" or is_guessed_table(fn_value, inst.value)
+        else if op is "slot_get":
             true
         else if op is "phi":
-            (inst.lhs < value_id and is_unreliable_ptr(fn_value, inst.lhs)) or (inst.rhs < value_id and is_unreliable_ptr(fn_value, inst.rhs))
+            (inst.lhs < value_id and is_dynamic_read(fn_value, inst.lhs, by_table)) or (inst.rhs < value_id and is_dynamic_read(fn_value, inst.rhs, by_table))
         # What a binding or a list was given by such a read is no better known.
         else if op is "load" and fn_value.instructions[inst.value].op is "alloca":
-            fn_value.instructions[inst.value].name is not "declared" and is_unreliable_ptr(fn_value, first_stored(fn_value, inst.value))
+            fn_value.instructions[inst.value].name is not "declared" and is_dynamic_read(fn_value, first_stored(fn_value, inst.value), by_table)
         else if op is "list_lit" and length(inst.args) > 0:
-            is_unreliable_ptr(fn_value, inst.args[0])
+            is_dynamic_read(fn_value, inst.args[0], by_table)
         else if op is "list_push" or op is "list_at" or op is "list_slice":
-            is_unreliable_ptr(fn_value, inst.value)
+            is_dynamic_read(fn_value, inst.value, by_table)
         else:
             false
+
+# Was the slot read while something it holds was taken for a plain word?
+define read_too_early(fn_value: IRFn, slot_id: number, was: text, now: text) -> truth:
+    held = held_types(was)
+    edit misread = false
+    more = held_types(now)
+    loop i in 0 until length(more):
+        misread = misread or filled(more[i]) is not (if i < length(held) then filled(held[i]) else "i64")
+    if misread:
+        loop i in slot_id until length(fn_value.instructions):
+            if fn_value.instructions[i].op is "load" and fn_value.instructions[i].value is slot_id:
+                return true
+    false
+
+# Two ways to one value, by what is told of each.
+define met_told(a: text, b: text, node: table) -> text:
+    if strip_struct_prefix(a) is not a and strip_struct_prefix(a) is strip_struct_prefix(b) and types_clash(a, true, b, true):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this is a `{friendly_type(a)}` one way and a `{friendly_type(b)}` another")
+    joined(a, b)
+
+# The type of their value; `first` is what the first of them said alone.
+define met_type(first: text, told: text) -> text:
+    if is_ptr_ir_type(first) and type_kind(told) is type_kind(first) and not is_fn_type(first) then filled(joined(told, untold(first))) else first
+
+# What is known for sure about a value's type.
+define told_type(fn_value: IRFn, value_id: number) -> text:
+    if is_dynamic_read(fn_value, value_id, true):
+        return "_"
+    t = get_value_type(fn_value, value_id)
+    if t is "dyn" or t is "void" or t is "ptr":
+        return "_"
+    if is_sure_number(fn_value, value_id) then t else untold(t)
 
 # Does this table's value type come from a literal's first values rather than
 # from a declaration?
@@ -4985,25 +5212,35 @@ define friendly_type(t: text) -> text:
         "map"
     else:
         # struct:Foo -> Foo; text / fn / ptr pass through unchanged.
-        fb = bytes_of(t)
-        fn2 = length(fb)
-        edit is_struct = false
-        if fn2 >= 7:
-            if fb[0] is 115 and fb[1] is 116 and fb[2] is 114 and fb[3] is 117 and fb[4] is 99 and fb[5] is 116 and fb[6] is 58:
-                is_struct = true
-        if is_struct:
-            edit r = ""
-            loop fi in 7 until fn2:
-                # Temp var, NOT `[fb[fi]]` inline: a list literal inside a
-                # `{...}` interpolation trips older self-host compilers during
-                # bootstrap (the interpolation splitter mis-tokenizes the `[`
-                # and `)`), which stalls the whole self-host chain.
-                one = [fb[fi]]
-                r = "{r}{text_of(one)}"
-            r
-        else:
-            t
+        name = strip_struct_prefix(t)
+        held = held_types(t)
+        if length(held) is 0:
+            return name
+        if name is "Option" or name is "Result":
+            return (if name is "Option" then "maybe " else "result ") + friendly_type(held[0])
+        edit inner = ""
+        loop h in held:
+            inner = inner + (if inner is "" then "" else ", ") + friendly_type(h)
+        "{name}<{inner}>"
 
+
+# `Pair<text, T>` as written: the type variable is not known here.
+define written_type(name: text, type_node: table) -> text:
+    edit held = part([""], 0, 0)
+    if has(type_node, "args"):
+        loop arg in get_list(type_node, "args"):
+            arg_type = ast_type_to_ir(arg)
+            held = append(held, if names_tyvar(arg) then untold(arg_type) else arg_type)
+    made_of(name, held)
+
+define names_tyvar(type_node: table) -> truth:
+    if get(type_node, "kind") is "List":
+        return names_tyvar(get_map(type_node, "elem"))
+    if not has(type_node, "name"):
+        return false
+    if get(type_node, "name") is "table" and has(type_node, "args"):
+        return names_tyvar(get_list(type_node, "args")[0])
+    tv_type(get(type_node, "name")) is not ""
 
 define ast_type_to_ir(type_node: table) -> text:
     kind = get(type_node, "kind")
@@ -5112,7 +5349,7 @@ define ast_type_to_ir(type_node: table) -> text:
                             if first >= 65 and first <= 90:
                                 starts_cap = true
                         refuse_unknown_type(type_node, name)
-                        if starts_cap then "struct:{name}" else "i64"
+                        if starts_cap then written_type(name, type_node) else "i64"
 
 # A misspelled type used to be a number. `int` is what the number pass writes
 # for a whole one.
@@ -5224,7 +5461,7 @@ define ast_type_to_ir_with_scope(type_node: table, scope: Scope) -> text:
                                 is_struct = true
                         if not is_struct:
                             refuse_unknown_type(type_node, name)
-                        if is_struct then "struct:{name}" else "i64"
+                        if is_struct then written_type(name, type_node) else "i64"
 
 
 public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
@@ -7616,8 +7853,27 @@ define num_held_type(t: table) -> table:
         return get_list(t, "args")[0]
     {"kind": ""}
 
+# `maybe T`, `result T`, `Pair<T, ..>`: a list in the first `T` answers for the
+# value's own elements, so `maybe [number]` is one site as `[number]` is.
+define num_wraps(t: table) -> truth:
+    get(t, "kind") is "Named" and has(t, "args") and length(get_list(t, "args")) > 0 and get(num_held_type(t), "kind") is ""
+
+# What a value like that was built from, `some(xs)` -> `xs`.
+define num_wrapped(node: table) -> [table]:
+    edit held: [table] = []
+    kind = get(node, "kind")
+    if kind is "Call" or kind is "MethodCall":
+        variant = spoken_declared(get(node, if kind is "Call" then "callee" else "method"))
+        args = get_list(node, "args")
+        loop i in 0 until length(args):
+            if slot_has(num_k_note("wraps", variant, "{i}")):
+                held = append(held, args[i])
+    held
+
 # `list of number`, `table of number`, and those nested in each other.
 define num_holds_number(t: table) -> truth:
+    if num_wraps(t):
+        return num_holds_number(get_list(t, "args")[0])
     held = num_held_type(t)
     get(held, "kind") is not "" and (num_is_number(held) or num_holds_number(held))
 
@@ -7659,7 +7915,9 @@ define num_callee(fn_name: text, callee: text) -> text:
 # Nothing settles a lambda's parameters or its answer: one that holds numbers
 # holds real ones.
 define num_mark_held(site: text, t: table):
-    if num_holds_number(t):
+    if num_wraps(t):
+        num_mark_held(site, get_list(t, "args")[0])
+    else if num_holds_number(t):
         if num_is_number(num_held_type(t)):
             num_mark(site)
         num_mark_held(num_k_in(site, 1), num_held_type(t))
@@ -7975,6 +8233,8 @@ define num_elem_site(given: table, fn_name: text) -> text:
         return num_k_elem(fn_name, get(node, "name"))
     if kind is "Field":
         return num_k_in(num_k_field(get(node, "field")), 1)
+    if kind is "StructCons" and slot_has(num_k_note("wraps", get(node, "name"), "")):
+        return num_k_in(num_k_field(slot_get(num_k_note("wraps", get(node, "name"), ""))), 1)
     if kind is "Index":
         outer = num_elem_site(get(node, "object"), fn_name)
         return if outer is "" then "" else num_k_in(outer, 1)
@@ -8028,6 +8288,9 @@ define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
             it_real = if depth is 0 then num_expr_real(it, fn_name) else num_elem_real(it, fn_name, depth - 1)
             if it_real:
                 real = true
+        loop inner in num_wrapped(one):
+            if num_elem_real(inner, fn_name, depth):
+                real = true
         site = num_elem_site(one, fn_name)
         if site is not "" and slot_has(num_k_in(site, depth)):
             real = true
@@ -8039,6 +8302,8 @@ define num_mark_elems(node: table, fn_name: text, depth: number):
         site = num_elem_site(one, fn_name)
         if site is not "":
             num_mark(num_k_in(site, depth))
+        loop inner in num_wrapped(one):
+            num_mark_elems(inner, fn_name, depth)
         if depth > 0 and get(one, "kind") is "ListLit":
             loop it in get_list(one, "items"):
                 num_mark_elems(it, fn_name, depth - 1)
@@ -8401,8 +8666,11 @@ define num_scan_expr(given: table, fn_name: text):
                 num_note_kind(fn_name, bnds[bi], false)
                 if slot_has(num_k_vpay(get(arm, "pattern"), bi)):
                     num_mark(num_k_var(fn_name, bnds[bi]))
+                bound = {"kind": "Ident", "name": bnds[bi]}
                 if slot_has(num_k_note("payheld", get(arm, "pattern"), "{bi}")):
-                    num_agree({"kind": "Ident", "name": bnds[bi]}, fn_name, num_k_in(num_k_vpay(get(arm, "pattern"), bi), 1), 0)
+                    num_agree(bound, fn_name, num_k_in(num_k_vpay(get(arm, "pattern"), bi), 1), 0)
+                if slot_has(num_k_note("wraps", spoken_declared(get(arm, "pattern")), "{bi}")):
+                    num_agree(get_map(node, "scrutinee"), fn_name, num_k_elem(fn_name, bnds[bi]), 0)
 
 # Every `number` parameter in the program, by position and by name, so a call
 # site can say which one its argument reached.
@@ -8475,6 +8743,8 @@ define num_register(decls: [table]):
         if get(d, "kind") is "Data":
             data_gens = if has(d, "generics") then get_list(d, "generics") else []
             loop fd in get_list(d, "fields"):
+                if length(data_gens) > 0 and get(get(fd, "type"), "name") is data_gens[0]:
+                    slot_set(num_k_note("wraps", get(d, "name"), ""), get(fd, "name"))
                 num_note_kind("", get(fd, "name"), num_is_no_number(get(fd, "type"), data_gens))
                 num_tell(num_k_note("typed", "", get(fd, "name")), get(get(fd, "type"), "name"))
                 # Fields share a site by name, so one that holds no numbers says so.
@@ -8494,12 +8764,15 @@ define num_register(decls: [table]):
                             slot_set(num_k_ffpar(get(fd, "name"), ffj), 1)
         # An enum's variant payloads, the same way.
         if get(d, "kind") is "Enum":
+            enum_gens: [text] = if has(d, "generics") then get_list(d, "generics") else []
             loop vr in get_list(d, "variants"):
                 vname = get(vr, "name")
                 num_tell(num_k_note("first", get(d, "name"), ""), vname)
                 slot_set(num_k_note("nofn", "", vname), 1)
                 pl = get_list(vr, "payload")
                 loop qi in 0 until length(pl):
+                    if length(enum_gens) > 0 and get(pl[qi], "name") is enum_gens[0]:
+                        slot_set(num_k_note("wraps", vname, "{qi}"), 1)
                     # The wasm path lowers a program this pass already settled,
                     # so the word may be `int` or `float` by now.
                     if num_is_number(pl[qi]) or num_is_declared_real(get(pl[qi], "name")) or get(pl[qi], "name") is "int" or is_whole_ir(get(pl[qi], "name")):
@@ -8577,6 +8850,9 @@ define num_resolve_site(t: table, key: text, elem_key: text) -> table:
         # A list or table keeps functions of whole numbers only.
         held = num_resolve_fntype(num_held_type(t), "", "", false)
         return if get(t, "kind") is "List" then set(t, "elem", held) else set(t, "args", append([], held))
+    if num_wraps(t) and num_holds_number(t):
+        args: [table] = get_list(t, "args")
+        return set(t, "args", set(args, 0, num_resolve_site(args[0], key, elem_key)))
     if num_holds_number(t):
         held = num_resolve_site(num_held_type(t), elem_key, num_k_in(elem_key, 1))
         if get(t, "kind") is "List":
@@ -8730,6 +9006,11 @@ define num_real_elems(node: table, fn_name: text, site: text) -> table:
         loop arm in get_list(node, "arms"):
             arms = append(arms, set(arm, "body", num_real_elems(get_map(arm, "body"), fn_name, site)))
         return set(node, "arms", arms)
+    if length(num_wrapped(node)) > 0:
+        edit args: [table] = []
+        loop arg in get_list(node, "args"):
+            args = append(args, num_real_elems(arg, fn_name, site))
+        return set(node, "args", args)
     node
 
 # `slot_get_number(k)` becomes the REAL read when that key was written with a
@@ -9518,6 +9799,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 fld = data_fields[fi]
                 fld_name = get(fld, "name")
                 fld_type = ast_type_to_ir(get(fld, "type"))
+                note_member_source(decl, struct_name, fi, get(fld, "type"))
                 sep = if fi is 0 then "" else "|"
                 spec = "{spec}{sep}{fld_name}:{fld_type}"
             # Two `data` decls of the same NAME but a different layout are a
@@ -9567,6 +9849,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 loop pli in 0 until n_pl:
                     pl_sep = if pli is 0 then "" else ","
                     pl_type = ast_type_to_ir(v_payloads[pli])
+                    note_member_source(decl, "{enum_name}${v_name}", pli, v_payloads[pli])
                     pl_csv = "{pl_csv}{pl_sep}{pl_type}"
                 sig_scope = scope_add_enum_decl(sig_scope, "{enum_name}${v_name}", pl_csv)
             sig_scope = scope_add_enum_decl(sig_scope, enum_name, csv)
