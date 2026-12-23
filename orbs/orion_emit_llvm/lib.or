@@ -1224,6 +1224,31 @@ define emit_page_function(fn_value: IRFn, emit_name: text) -> text:
     params = emit_param_list(fn_value.params)
     "define i64 @page.answer.{emit_name}({params}){emit_export_name(fn_value.name)} \{\n    %answer = call i64 @{emit_name}({params})\n    call void @orion_page_answer(i64 %answer)\n    ret i64 %answer\n\}\n"
 
+# How many copies of itself a function that calls itself is given to call instead,
+# one inside the other. clang puts them in place, so one call does the work of
+# several. It would not do so by itself, and with a sum that can stop the program
+# it cannot turn such a call into a loop either.
+define copies_within(fn_value: IRFn) -> number:
+    size = length(fn_value.instructions)
+    if fn_value.name is "main" or size > 100 or slot_get_number("drv:trace") is 1:
+        return 0
+    edit calls = 0
+    loop inst in fn_value.instructions:
+        if inst.op is "call" and inst.name is fn_value.name:
+            calls = calls + 1
+    if calls is 0:
+        return 0
+    edit copies = 0
+    edit wide = calls
+    edit all = size + size * wide
+    loop:
+        if copies is 3 or all > 300:
+            break
+        copies = copies + 1
+        wide = wide * calls
+        all = all + size * wide
+    copies
+
 public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: CountFacts) -> text:
     name = fn_value.name
     # Skip compile-time aliases: their callers are dispatched straight to the
@@ -1240,6 +1265,7 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         # concat re-copies the whole accumulated text per line, O(n²)
         # over a multi-thousand-instruction function body.
         edit chunks = []
+        edit body: list of text = []
         is_public = slot_has("web:export:{name}")
         # A counted answer goes out through emit_page_function.
         export = if is_public and facts.answers[place] then emit_export_name(name) else ""
@@ -1259,20 +1285,27 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         loop hi in 0 until total:
             h_inst = fn_value.instructions[hi]
             if h_inst.op is "alloca":
-                chunks = append(chunks, emit_instruction(h_inst, hi, fn_value, module, plan))
-                chunks = append(chunks, "\n")
+                body = append(body, emit_instruction(h_inst, hi, fn_value, module, plan))
+                body = append(body, "\n")
                 if not plan.plain[hi]:
                     vars = append(vars, hi)
                     empty = if llvm_type_of(h_inst.type_text) is "ptr" then "ptr null" else "i64 0"
-                    chunks = append(chunks, "    store {empty}, ptr {value_ref(hi)}\n")
+                    body = append(body, "    store {empty}, ptr {value_ref(hi)}\n")
             else if plan.made[hi] is 2:
                 vars = append(vars, hi)
-                chunks = append(chunks, "    %v{hi}.o = alloca i64, align 8\n    store i64 0, ptr %v{hi}.o\n")
+                body = append(body, "    %v{hi}.o = alloca i64, align 8\n    store i64 0, ptr %v{hi}.o\n")
         loop index in 0 until total:
             inst = fn_value.instructions[index]
             if inst.op is not "alloca":
-                chunks = append(chunks, emit_counted(index, fn_value, module, plan, vars))
-        chunks = append(chunks, "\}\n")
+                body = append(body, emit_counted(index, fn_value, module, plan, vars))
+        body = append(body, "\}\n")
+        copies = copies_within(fn_value)
+        whole = orion_text_join(body)
+        loop k in 0 to copies:
+            # Copy k calls the next one, and the last the function itself.
+            if k > 0:
+                chunks = append(chunks, "define internal {ret_type} @{emit_name}.in{k}({param_list}) alwaysinline \{\nentry:\n")
+            chunks = append(chunks, if k is copies then whole else replace(whole, "@{emit_name}(", "@{emit_name}.in{k + 1}("))
         if is_public and not facts.answers[place]:
             chunks = append(chunks, emit_page_function(fn_value, emit_name))
         chunks = append(chunks, emit_places(fn_value))
