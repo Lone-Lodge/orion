@@ -126,6 +126,27 @@ char *orion_text_alloc(long long len) {
     return base + 16;
 }
 
+/* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
+ * [cap, len, items]. */
+const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
+    if (lo < 0) lo = 0;
+    if (hi > list[1]) hi = list[1];
+    if (hi < lo) hi = lo;
+    char *out = orion_text_alloc(hi - lo);
+    for (long long i = lo; i < hi; i++) out[i - lo] = (char)list[2 + i];
+    return out;
+}
+
+/* A text of one byte is read-only like any other, so there is one of each. */
+typedef struct { long long h; long long l; char z[8]; } OrionByteText;
+static OrionByteText otx_byte[256];
+const char *orion_byte_text(long long byte) {
+    OrionByteText *t = &otx_byte[byte & 255];
+    t->z[0] = (char)byte;
+    t->l = 1;
+    return t->z;
+}
+
 long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
 
 /* A real number as the SHORTEST decimal that reads back as the same double.
@@ -242,8 +263,13 @@ long long orion_text_hash(const char *p) {
     if (h != 0) return h;
     long long len = ((const long long *)p)[-1];
     h = 5381;
-    for (long long i = 0; i < len; i++)
-        h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
+    /* Four bytes to a remainder: h < 2^30 and 131^4 < 2^29, so it fits. */
+    long long i = 0;
+    for (; i + 4 <= len; i += 4) {
+        const unsigned char *b = (const unsigned char *)p + i;
+        h = (h * 294499921 + b[0] * 2248091LL + b[1] * 17161 + b[2] * 131 + b[3]) % OTX_MOD;
+    }
+    for (; i < len; i++) h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
     if (h == 0) h = 1;
     ((long long *)p)[-2] = h;
     return h;
