@@ -24,7 +24,7 @@ way. 100 programs held.
 
 ## 3. Types mixed up
 
-- `type_var_mismatch`, `arm_types_differ`, `inline_if_types_differ`: crash.
+- `type_var_mismatch`: crash.
 - `bare_function_answer`: the answer of a parameter typed `function` is believed.
 - `function_from_list`, `lambda_from_list`, `write_to_answer`: a function taken
   from a list, `some` or a loop loses its answer type. `lambda_from_list` was
@@ -61,8 +61,7 @@ Three of five programs written from the docs met this first.
 ## 7. Right code refused
 
 - The programs here: fractions in `ok`, `some` and own generics, `ok(round(x))`,
-  an unannotated `ok(struct)`, branches of an `if` statement that end in
-  different types, collecting a loop of lists, a lambda with untold parameters
+  an unannotated `ok(struct)`, collecting a loop of lists, a lambda with untold parameters
   in a struct field.
 - A list literal, call arguments and `+` cannot continue on the next line.
 - `then:` in an arm; `collect` first; `u, v = v, u` without parentheses.
