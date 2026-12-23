@@ -1216,10 +1216,17 @@ define emit_let_go(place: text, name: text, llvm_type: text) -> text:
 # The instruction at `id` with the counting `plan` puts around it.
 define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPlan, vars: list of number) -> text:
     inst = fn_value.instructions[id]
-    line = emit_instruction(inst, id, fn_value, module, plan)
+    edit line = emit_instruction(inst, id, fn_value, module, plan)
+    edit in_place = false
     edit before = ""
     edit after = ""
-    if inst.op is "store" and not plan.plain[inst.value]:
+    if inst.op is "store" and not plan.plain[inst.value] and not plan.moved[id] and not plan.plain[inst.lhs]:
+        var_type = llvm_type_of(fn_value.instructions[inst.value].type_text)
+        value_type = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
+        if var_type is value_type:
+            line = "    call void @orion_keep_in_{var_type}(ptr {value_ref(inst.value)}, {var_type} {value_ref(inst.lhs)})\n    %v{id} = add i64 0, 0"
+            in_place = true
+    if inst.op is "store" and not in_place and not plan.plain[inst.value]:
         # Held before the old value is dropped: they may be the same one.
         var_type = llvm_type_of(fn_value.instructions[inst.value].type_text)
         if not plan.moved[id] and not plan.plain[inst.lhs]:
@@ -1431,6 +1438,25 @@ define emit_runtime() -> text:
     text = "{text}  call void @orion_drop_shared(ptr %head)\n"
     text = "{text}  ret void\n"
     text = "{text}\}\n\n"
+    # A variable gets a value. It is often the one it has, changed in place.
+    loop kind in ["ptr", "i64"]:
+        text = "{text}define internal void @orion_keep_in_{kind}(ptr %place, {kind} %new) alwaysinline \{\n"
+        text = "{text}entry:\n"
+        text = "{text}  %was = load {kind}, ptr %place\n"
+        text = "{text}  %same = icmp eq {kind} %was, %new\n"
+        text = "{text}  br i1 %same, label %done, label %other\n"
+        text = "{text}other:\n"
+        cast = if kind is "ptr" then "ptrtoint ptr" else "add i64 0,"
+        to = if kind is "ptr" then " to i64" else ""
+        text = "{text}  %in = {cast} %new{to}\n"
+        text = "{text}  %out = {cast} %was{to}\n"
+        text = "{text}  call void @orion_hold(i64 %in)\n"
+        text = "{text}  store {kind} %new, ptr %place\n"
+        text = "{text}  call void @orion_drop(i64 %out)\n"
+        text = "{text}  br label %done\n"
+        text = "{text}done:\n"
+        text = "{text}  ret void\n"
+        text = "{text}\}\n\n"
     # `home` has a value of ours in it (heap_head.holds).
     text = "{text}define void @orion_mark_holding(ptr %home) \{\n"
     text = "{text}entry:\n"
