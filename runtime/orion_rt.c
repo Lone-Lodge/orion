@@ -2446,6 +2446,7 @@ long long orion_stderr_line(const char *s) {
 #define ORION_TASK_STACK (256 * 1024)         /* at first; it may grow like main's */
 #else
 #define ORION_TASK_STACK (64 * 1024 * 1024)   /* room to grow into, not memory taken */
+#define TASK_STACK_TOP (64 * 1024)
 #endif
 
 /* 0 = free, 1 = ready, 2 = running, 3 = done, 4 = sleeping until `wake_ms`,
@@ -3205,8 +3206,10 @@ long long orion_task_spawn(void *clos, long long arg) {
         return -1;
     }
     getcontext(&orion_task_ctx[idx]);
-    orion_task_ctx[idx].uc_stack.ss_sp = orion_task_stack[idx];
-    orion_task_ctx[idx].uc_stack.ss_size = ORION_TASK_STACK;
+    /* Only the high end is named, where the task begins: a Mac writes zeros over
+     * all it is told of, which is 64 MB, and the page that may not be touched. */
+    orion_task_ctx[idx].uc_stack.ss_sp = orion_task_stack[idx] + ORION_TASK_STACK - TASK_STACK_TOP;
+    orion_task_ctx[idx].uc_stack.ss_size = TASK_STACK_TOP;
     orion_task_ctx[idx].uc_link = &orion_sched_ctx;
     makecontext(&orion_task_ctx[idx], (void (*)(void))orion_task_entry, 1, idx);
     return idx;
