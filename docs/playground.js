@@ -106,9 +106,9 @@
       let text = '', code;
       const host = orionHost(t => { text += t; });
       const { instance } = await WebAssembly.instantiate(bytes, { env: host.env });
-      host.memory = instance.exports.memory;
+      const program = host.start(instance);
       try {
-        code = instance.exports.main();
+        code = program.main();
       } catch (e) {
         if (!(e instanceof OrionExit)) throw e;
         code = e.code;

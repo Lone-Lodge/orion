@@ -1,10 +1,8 @@
 #!/bin/bash
 # bundle_app.sh - flatten an app and every orb it uses into ONE .or file.
 #
-# The wasm backend compiles a single source; it has no orb loader. A program
-# that lives across a dozen orbs cannot reach it at all - orion.exe says
-# "orbs 0" and then reports every function in every orb as unknown, which
-# reads like a backend that cannot lower them when really it never saw them.
+# Neither `orbit build` nor `orbit web` needs it: the compiler loads orbs itself.
+# It is for handing a program over as a single source.
 #
 # This is bundle_orbs.sh generalised: instead of a hard-coded list of the
 # compiler's own orbs, it follows the `use` lines out of the app and out of
