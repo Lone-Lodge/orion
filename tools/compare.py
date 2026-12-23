@@ -8,10 +8,12 @@ examples/bench/compare/<program>.<language> are written the plain way in each
 language, not tuned. A language whose tool is missing is left out, and so is one
 with no file for a program (C has no table). An answer that differs from the
 others is an error: a fast wrong answer is no result. Time is the best of three
-runs, memory the most any of them held. Needs Linux or macOS, and dist/orbit.exe.
+runs, memory the most any of them held, and code the words, numbers and signs in
+the source, so that how the lines are broken does not matter. Needs Linux or macOS, and dist/orbit.exe.
 """
 import csv
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,6 +68,12 @@ def run(command, folder):
     return done.stdout.strip(), float(seconds), int(held) / (1024 * 1024 if sys.platform == "darwin" else 1024)
 
 
+def parts(source):
+    """How many words, numbers and signs a program takes to write."""
+    with open(source, encoding="utf-8") as text:
+        return len(re.findall(r"\d[\w.]*|\w+|[-+*/%<>=!&|?:]+|[^\w\s]", text.read()))
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "dist/compare.csv")
     programs = sys.argv[2:] or sorted({name.split(".")[0] for name in os.listdir(SOURCES)})
@@ -84,6 +92,7 @@ def main():
             shutil.rmtree(folder, ignore_errors=True)
             os.makedirs(folder)
             shutil.copy(source, os.path.join(folder, f"main.{extension}"))
+            rows.append(["code", program, language, parts(source), "parts"])
             if build:
                 builds = []
                 for _ in range(2):  # the first may fill a cache that every later one uses
