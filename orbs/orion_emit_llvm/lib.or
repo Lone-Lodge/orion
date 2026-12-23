@@ -383,7 +383,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         result = "    {value_ref(my_id)} = sitofp i64 {value_ref(inst.value)} to double"
 
     if op is "fptosi":
-        result = "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64"
+        result = if inst.name is "" then "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64" else "    {value_ref(my_id)} = call i64 @orion_whole(double {value_ref(inst.value)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "iadd":
         result = "    {value_ref(my_id)} = add i64 {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
@@ -392,9 +392,9 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     if op is "imul":
         result = "    {value_ref(my_id)} = mul i64 {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
     if op is "idiv":
-        result = "    {value_ref(my_id)} = call i64 @orion_idiv(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+        result = "    {value_ref(my_id)} = call i64 @orion_idiv(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
     if op is "imod":
-        result = "    {value_ref(my_id)} = call i64 @orion_imod(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+        result = "    {value_ref(my_id)} = call i64 @orion_imod(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
     # Bitwise + shifts map straight onto LLVM. `shr` is ARITHMETIC (ashr): an
     # Orion int is signed, so shifting a negative right must keep its sign.
     if op is "bit_and":
@@ -413,7 +413,6 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         bool_name = "%v{my_id}.b"
         lhs_ll = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
         rhs_ll = llvm_type_of(ssa_value_type(inst.rhs, fn_value, module))
-        both_i64 = lhs_ll is "i64" and rhs_ll is "i64"
         both_ptr = lhs_ll is "ptr" and rhs_ll is "ptr"
         # ptrtoint any ptr operand so we can always do icmp i64. Both-ptr
         # keeps identity semantics; mixed casts the ptr side to i64.
@@ -699,17 +698,17 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         la_pre = if la_i64 then "    {la_src} = inttoptr i64 {value_ref(inst.value)} to ptr\n" else ""
         if elem_ll is "ptr":
             int_name = "%v{my_id}.i"
-            l1 = "    {int_name} = call i64 @orion_list_at(ptr {la_src}, i64 {value_ref(inst.lhs)})"
+            l1 = "    {int_name} = call i64 @orion_list_read(ptr {la_src}, i64 {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             l2 = "    {value_ref(my_id)} = inttoptr i64 {int_name} to ptr"
             result = "{la_pre}{l1}\n{l2}"
         else:
             if elem_ll is "double":
                 di_name = "%v{my_id}.di"
-                l1 = "    {di_name} = call i64 @orion_list_at(ptr {la_src}, i64 {value_ref(inst.lhs)})"
+                l1 = "    {di_name} = call i64 @orion_list_read(ptr {la_src}, i64 {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
                 l2 = "    {value_ref(my_id)} = bitcast i64 {di_name} to double"
                 result = "{la_pre}{l1}\n{l2}"
             else:
-                result = "{la_pre}    {value_ref(my_id)} = call i64 @orion_list_at(ptr {la_src}, i64 {value_ref(inst.lhs)})"
+                result = "{la_pre}    {value_ref(my_id)} = call i64 @orion_list_read(ptr {la_src}, i64 {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "list_len":
         ll_ll = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
@@ -860,22 +859,22 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         lsv_val_inst = fn_value.instructions[inst.rhs]
         lsv_val_ty = llvm_type_of(lsv_val_inst.type_text)
         # A constant is plain, but what it replaces need not be.
-        lsv_set = if plan.plain[inst.rhs] and lsv_val_ty is not "ptr" then "orion_list_set" else "orion_list_swap"
+        lsv_set = if plan.plain[inst.rhs] and lsv_val_ty is not "ptr" then "orion_list_write" else "orion_list_swap"
         if lsv_val_ty is "ptr":
             tmp = "%v{my_id}.p"
             l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.rhs)} to i64"
-            l2 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp})"
+            l2 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp}, ptr {emit_place(inst, my_id, fn_value)})"
             l3 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
             result = "{l1}\n{l2}\n{l3}"
         else:
             if lsv_val_ty is "double":
                 tmp = "%v{my_id}.sf"
                 l1 = "    {tmp} = bitcast double {value_ref(inst.rhs)} to i64"
-                l2 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp})"
+                l2 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp}, ptr {emit_place(inst, my_id, fn_value)})"
                 l3 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
                 result = "{l1}\n{l2}\n{l3}"
             else:
-                l1 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+                l1 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
                 l2 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
                 result = "{l1}\n{l2}"
 
@@ -934,7 +933,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         ty = llvm_type_of(inst.type_text)
         if inst.type_text is "map":
             # The empty list below is no table: read as one, its header crashed.
-            word = "    {value_ref(my_id)}.i = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            word = "    {value_ref(my_id)}.i = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             result = "{word}\n    {value_ref(my_id)} = call ptr @orion_map_table_of(i64 {value_ref(my_id)}.i)"
         else if ty is "ptr":
             # A stored 0 (a JSON null, an AST field left out) is no pointer:
@@ -946,17 +945,17 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             null_name = "%v{my_id}.isnull"
             raw_name = "%v{my_id}.raw"
             mg_empty = if inst.type_text is "text" then "getelementptr(i8, ptr @.str_empty_h, i64 16)" else "@orion_empty_list"
-            l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             l2 = "    {raw_name} = inttoptr i64 {int_name} to ptr"
             l3 = "    {null_name} = icmp eq i64 {int_name}, 0"
             l4 = "    {value_ref(my_id)} = select i1 {null_name}, ptr {mg_empty}, ptr {raw_name}"
             result = "{l1}\n{l2}\n{l3}\n{l4}"
         else if ty is "double":
             mgd = "%v{my_id}.di"
-            m1 = "    {mgd} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            m1 = "    {mgd} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             result = "{m1}\n    {value_ref(my_id)} = bitcast i64 {mgd} to double"
         else:
-            result = "    {value_ref(my_id)} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            result = "    {value_ref(my_id)} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "map_has":
         mh_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
@@ -1127,6 +1126,22 @@ define emit_web_import(fn_value: IRFn) -> text:
         "declare {llvm_type_of(fn_value.return_type)} @{name}({types}) {import}"
 
 # Value `home` now has value `id` in it, `word` as a word.
+# Where instruction `id` stands in the source, as a C text for the message that
+# stops the program. The texts follow the function: see emit_places.
+define emit_place(inst: Inst, id: number, fn_value: IRFn) -> text:
+    if inst.name is "" then "null" else "@\".at.{fn_value.name}.{id}\""
+
+define has_place(inst: Inst) -> truth:
+    op = inst.op
+    inst.name is not "" and (op is "list_at" or op is "list_set_val" or op is "map_get" or op is "idiv" or op is "imod" or op is "fptosi")
+
+define emit_places(fn_value: IRFn) -> text:
+    edit lines: list of text = []
+    loop i, inst in fn_value.instructions:
+        if has_place(inst):
+            lines = append(lines, "{emit_place(inst, i, fn_value)} = private unnamed_addr constant [{bytes_count(inst.name) + 1} x i8] c\"{llvm_escape(inst.name)}\\00\"\n")
+    orion_text_join(lines)
+
 define emit_keep(home: number, word: text, id: number, plan: CountPlan) -> text:
     if plan.plain[id]:
         ""
@@ -1264,6 +1279,7 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         chunks = append(chunks, "\}\n")
         if is_public and not facts.answers[place]:
             chunks = append(chunks, emit_page_function(fn_value, emit_name))
+        chunks = append(chunks, emit_places(fn_value))
         orion_text_join(chunks)
 
 
@@ -1323,8 +1339,11 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_slot_watch(ptr)\n"
     text = "{text}declare i64 @orion_dbg_t(ptr, ptr)\n"
     text = "{text}declare i64 @orion_trail_note_trap()\n"
-    text = "{text}declare void @orion_no_key(ptr) cold noreturn\n"
-    text = "{text}declare void @orion_no_key_ik(i64) cold noreturn\n"
+    text = "{text}declare void @orion_no_key_at(ptr, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_no_key_ik_at(i64, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_no_item_at(i64, i64, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_by_zero_at(i64, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_not_whole_at(double, ptr) cold noreturn\n"
     text = "{text}declare i64 @orion_breakpoint(ptr)\n"
     # Regions, which are gone: older programs still name them (orion_rt.c).
     loop name in ["arena_on", "arena_off", "arena_active", "frame_on", "frame_off", "frame_reset", "frame_used", "persist_on", "persist_off", "pool_alloc", "pool_off", "arena_reset", "slot_gc", "arena_used", "arena_high", "alloc_total", "arena_cap", "frame_high", "frame_cap", "ledger_off", "ledger_dump", "alloc_malloc_total"]:
@@ -1675,9 +1694,6 @@ define emit_runtime() -> text:
     text = "{text}@.fmt_gp = private unnamed_addr constant [5 x i8] c\"%.*g\\00\"\n"
     text = "{text}declare double @strtod(ptr, ptr)\n"
     text = "{text}@.fmt_int_raw = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n"
-    text = "{text}@.msg_oob = private unnamed_addr constant [48 x i8] c\"orion: list index %lld out of range (len %lld)\\0A\\00\"\n"
-    text = "{text}@.msg_divz = private unnamed_addr constant [25 x i8] c\"orion: division by zero\\0A\\00\"\n"
-    text = "{text}@.msg_modz = private unnamed_addr constant [23 x i8] c\"orion: modulo by zero\\0A\\00\"\n"
     text = "{text}@.msg_require = private unnamed_addr constant [27 x i8] c\"orion: requirement failed\\0A\\00\"\n"
     text = "{text}@.msg_ensure = private unnamed_addr constant [29 x i8] c\"orion: postcondition failed\\0A\\00\"\n"
     text = "{text}declare void @exit(i32)\n"
@@ -2034,7 +2050,12 @@ define emit_runtime() -> text:
     text = "{text}  %len = load i64, ptr %len_slot\n"
     text = "{text}  ret i64 %len\n"
     text = "{text}\}\n\n"
+    # The runtime's own reads have no place in the source.
     text = "{text}define internal i64 @orion_list_at(ptr %list, i64 %idx) \{\n"
+    text = "{text}  %v = call i64 @orion_list_read(ptr %list, i64 %idx, ptr null)\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}\}\n\n"
+    text = "{text}define internal i64 @orion_list_read(ptr %list, i64 %idx, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %at_len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %at_len = load i64, ptr %at_len_slot\n"
@@ -2044,9 +2065,7 @@ define emit_runtime() -> text:
     text = "{text}  %at_oob = icmp uge i64 %idx, %at_len\n"
     text = "{text}  br i1 %at_oob, label %at_fail, label %at_ok\n"
     text = "{text}at_fail:\n"
-    text = "{text}  %_atp = call i32 (ptr, ...) @printf(ptr @.msg_oob, i64 %idx, i64 %at_len)\n"
-    text = "{text}  %_att = call i64 @orion_trail_note_trap()\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_no_item_at(i64 %idx, i64 %at_len, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}at_ok:\n"
     # A list of truths has a byte for each, and its room below zero
@@ -2068,17 +2087,31 @@ define emit_runtime() -> text:
     text = "{text}\}\n\n"
     parts = append(parts, text)
     text = ""
+    # A real number as a whole one. What does not fit is no number at all: the
+    # processor answered with whatever it had. NaN fails both questions.
+    text = "{text}define internal i64 @orion_whole(double %x, ptr %where) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %low = fcmp oge double %x, -9223372036854775808.0\n"
+    text = "{text}  %high = fcmp olt double %x, 9223372036854775808.0\n"
+    text = "{text}  %fits = and i1 %low, %high\n"
+    text = "{text}  br i1 %fits, label %whole, label %none\n"
+    text = "{text}none:\n"
+    text = "{text}  call void @orion_not_whole_at(double %x, ptr %where)\n"
+    text = "{text}  unreachable\n"
+    text = "{text}whole:\n"
+    text = "{text}  %v = fptosi double %x to i64\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}\}\n\n"
     # Checked integer division / modulo. Raw sdiv/srem by zero raises SIGFPE
     # (an ugly crash with no message); route through these so a runtime `x / 0`
     # prints a clear line and exits. The literal `/ 0` is still caught earlier
     # at compile time.
-    text = "{text}define internal i64 @orion_idiv(i64 %a, i64 %b) \{\n"
+    text = "{text}define internal i64 @orion_idiv(i64 %a, i64 %b, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %dz = icmp eq i64 %b, 0\n"
     text = "{text}  br i1 %dz, label %dfail, label %dok\n"
     text = "{text}dfail:\n"
-    text = "{text}  %_dp = call i32 (ptr, ...) @printf(ptr @.msg_divz)\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_by_zero_at(i64 0, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}dok:\n"
     # `//` floors and `%` takes the divisor's sign, for whole numbers as for
@@ -2100,13 +2133,12 @@ define emit_runtime() -> text:
     text = "{text}  %dfl = add i64 %dq, %dsub\n"
     text = "{text}  ret i64 %dfl\n"
     text = "{text}\}\n\n"
-    text = "{text}define internal i64 @orion_imod(i64 %a, i64 %b) \{\n"
+    text = "{text}define internal i64 @orion_imod(i64 %a, i64 %b, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %mz = icmp eq i64 %b, 0\n"
     text = "{text}  br i1 %mz, label %mfail, label %mok\n"
     text = "{text}mfail:\n"
-    text = "{text}  %_mp = call i32 (ptr, ...) @printf(ptr @.msg_modz)\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_by_zero_at(i64 1, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}mok:\n"
     text = "{text}  %mneg1 = icmp eq i64 %b, -1\n"
@@ -2175,6 +2207,10 @@ define emit_runtime() -> text:
     # A write outside the list stops the program, as a read does. The check
     # also guards the interned empty list.
     text = "{text}define internal void @orion_list_set(ptr %list, i64 %idx, i64 %val) \{\n"
+    text = "{text}  call void @orion_list_write(ptr %list, i64 %idx, i64 %val, ptr null)\n"
+    text = "{text}  ret void\n"
+    text = "{text}\}\n\n"
+    text = "{text}define internal void @orion_list_write(ptr %list, i64 %idx, i64 %val, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %len = load i64, ptr %len_slot\n"
@@ -2196,15 +2232,13 @@ define emit_runtime() -> text:
     text = "{text}  store i64 %val, ptr %slot\n"
     text = "{text}  ret void\n"
     text = "{text}outside:\n"
-    text = "{text}  %_wp = call i32 (ptr, ...) @printf(ptr @.msg_oob, i64 %idx, i64 %len)\n"
-    text = "{text}  %_wt = call i64 @orion_trail_note_trap()\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_no_item_at(i64 %idx, i64 %len, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}\}\n\n"
     # The same where what is written, or what it replaces, may be counted.
-    text = "{text}define internal void @orion_list_swap(ptr %list, i64 %idx, i64 %val) \{\n"
+    text = "{text}define internal void @orion_list_swap(ptr %list, i64 %idx, i64 %val, ptr %where) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %was = call i64 @orion_list_at(ptr %list, i64 %idx)\n"
+    text = "{text}  %was = call i64 @orion_list_read(ptr %list, i64 %idx, ptr %where)\n"
     text = "{text}  call void @orion_list_put(ptr %list, i64 %idx, i64 %val)\n"
     text = "{text}  ret void\n"
     text = "{text}\}\n\n"
@@ -2322,7 +2356,7 @@ define emit_runtime() -> text:
     text = ""
     # `t[k]`: a key that is not there stops the program, as a list index does.
     # Only a stored 0 costs a second look.
-    text = "{text}define internal i64 @orion_map_at(ptr %map, ptr %key) \{\n"
+    text = "{text}define internal i64 @orion_map_at(ptr %map, ptr %key, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %v = call i64 @orion_map_get(ptr %map, ptr %key)\n"
     text = "{text}  %some = icmp ne i64 %v, 0\n"
@@ -2334,10 +2368,10 @@ define emit_runtime() -> text:
     text = "{text}hit:\n"
     text = "{text}  ret i64 %v\n"
     text = "{text}miss:\n"
-    text = "{text}  call void @orion_no_key(ptr %key)\n"
+    text = "{text}  call void @orion_no_key_at(ptr %key, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}\}\n\n"
-    text = "{text}define internal i64 @orion_map_at_ik(ptr %map, i64 %key) \{\n"
+    text = "{text}define internal i64 @orion_map_at_ik(ptr %map, i64 %key, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %v = call i64 @orion_map_get_ik(ptr %map, i64 %key)\n"
     text = "{text}  %some = icmp ne i64 %v, 0\n"
@@ -2349,7 +2383,7 @@ define emit_runtime() -> text:
     text = "{text}hit:\n"
     text = "{text}  ret i64 %v\n"
     text = "{text}miss:\n"
-    text = "{text}  call void @orion_no_key_ik(i64 %key)\n"
+    text = "{text}  call void @orion_no_key_ik_at(i64 %key, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}\}\n\n"
     text = "{text}define i64 @orion_map_has(ptr %map, ptr %key) \{\n"

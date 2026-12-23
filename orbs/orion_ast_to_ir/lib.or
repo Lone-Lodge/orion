@@ -52,18 +52,33 @@ define th_surface(t: text) -> text:
     else t
 
 define otir_where(line: number, col: number) -> text:
+    # Every read that can stop the program asks, and mostly from the file the
+    # last one stood in.
+    if slot_has(otir_k1("where", "path")) and line >= slot_get_number(otir_k1("where", "from")) and line < slot_get_number(otir_k1("where", "to")):
+        return "{slot_get(otir_k1("where", "path"))}:{line - slot_get_number(otir_k1("where", "from"))}:{col}"
     total = if slot_has("src:map:n") then slot_get_number("src:map:n") else 0
     edit best_at = 0
     edit best_path = ""
+    edit next_at = 1000000000
     loop i in 0 until total:
         chunk_at = slot_get_number("src:map:{i}:at")
         if chunk_at <= line and chunk_at > best_at:
             best_at = chunk_at
             best_path = slot_get("src:map:{i}:path")
+        if chunk_at > line and chunk_at < next_at:
+            next_at = chunk_at
     if best_path is "":
         "line {line}:{col}"
     else:
+        slot_set(otir_k1("where", "path"), best_path)
+        slot_set(otir_k1("where", "from"), best_at)
+        slot_set(otir_k1("where", "to"), next_at)
         "{best_path}:{line - best_at}:{col}"
+
+# Where `node` stands, for a stop while the program runs.
+define otir_place(node: table) -> text:
+    line = if has(node, "line") then get_int(node, "line") else 0
+    if line is 0 then "" else otir_where(line, if has(node, "col") then get_int(node, "col") else 0)
 
 # True if the name contains '$' - synthetic "Enum$Variant" payload
 # entries in the enum tables, never real enums.
@@ -572,7 +587,7 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
     pm = otir_mask_to(base.function, base.id, dtn)
     ConvResult{function: pm.function, scope: base.scope, id: pm.id}
 
-define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, right_id: number) -> ConvResult:
+define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, right_id: number, node: table) -> ConvResult:
     edit pr = PushResult{function: fn2, id: 0 - 1}
     if op is "+":
         pr = ir_fn_push(fn2, ir_iadd(left_id, right_id))
@@ -581,9 +596,9 @@ define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, righ
     if op is "*":
         pr = ir_fn_push(fn2, ir_imul(left_id, right_id))
     if op is "//":
-        pr = ir_fn_push(fn2, ir_idiv(left_id, right_id))
+        pr = ir_fn_push(fn2, ir_placed(ir_idiv(left_id, right_id), otir_place(node)))
     if op is "%":
-        pr = ir_fn_push(fn2, ir_imod(left_id, right_id))
+        pr = ir_fn_push(fn2, ir_placed(ir_imod(left_id, right_id), otir_place(node)))
     if op is "and":
         pr = ir_fn_push(fn2, ir_iand(left_id, right_id))
     if op is "or":
@@ -1116,8 +1131,8 @@ define ast_for_range_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvRes
     step_lbl = "for_{n}_step"
     end_lbl = "for_{n}_end"
 
-    low_r = demote_number_index(ast_expr_to_ir(fn_value, scope, low_node))
-    high_r = demote_number_index(ast_expr_to_ir(low_r.function, low_r.scope, high_node))
+    low_r = demote_number_index(ast_expr_to_ir(fn_value, scope, low_node), node)
+    high_r = demote_number_index(ast_expr_to_ir(low_r.function, low_r.scope, high_node), node)
     pr_alloca = ir_fn_push(high_r.function, ir_alloca("i64"))
     counter_ptr_id = pr_alloca.id
     pr_init_store = ir_fn_push(pr_alloca.function, ir_store(counter_ptr_id, low_r.id))
@@ -1338,9 +1353,9 @@ define refuse_index(fn_value: IRFn, held_id: number, key_id: number, node: table
     if why is not "":
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
 
-define demote_number_index(prior: ConvResult) -> ConvResult:
+define demote_number_index(prior: ConvResult, node: table) -> ConvResult:
     if get_value_type(prior.function, prior.id) is "f64":
-        pr_dm = ir_fn_push(prior.function, ir_fptosi(prior.id))
+        pr_dm = ir_fn_push(prior.function, ir_placed(ir_fptosi(prior.id), otir_place(node)))
         ConvResult{function: pr_dm.function, scope: prior.scope, id: pr_dm.id}
     else:
         prior
@@ -1551,7 +1566,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr_cat.function, scope: right_result.scope, id: pr_cat.id}
     is_plain_binary = (is_text_cmp is false) and (is_text_concat is false)
     if is_plain_binary:
-        result = ast_binary_to_ir(right_result.function, right_result.scope, op, left_result.id, right_result.id)
+        result = ast_binary_to_ir(right_result.function, right_result.scope, op, left_result.id, right_result.id, node)
     result
 
 # Find the label of the basic block currently being emitted into.
@@ -2314,7 +2329,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         ti_r = ast_expr_to_ir(fn_value, scope, args[0])
         ti_type = get_value_type(ti_r.function, ti_r.id)
         if ti_type is "f64":
-            ti_pr = ir_fn_push(ti_r.function, ir_fptosi(ti_r.id))
+            ti_pr = ir_fn_push(ti_r.function, ir_placed(ir_fptosi(ti_r.id), otir_place(node)))
             result = ConvResult{function: ti_pr.function, scope: ti_r.scope, id: ti_pr.id}
         else:
             if ti_type is "text":
@@ -2418,7 +2433,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         list_node = args[0]
         idx_node = args[1]
         list_r = ast_expr_to_ir(fn_value, scope, list_node)
-        idx_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, idx_node))
+        idx_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, idx_node), node)
         # Closure env read: `__env[const]` inside a synth lambda. The env
         # list is i64, so a capture is stored as its word - read it as i64, then
         # give it back the type recorded at make_closure.
@@ -2429,7 +2444,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if slot_has(cap_key):
                 cap_type = slot_get(cap_key)
         if cap_type is "f64" or storage_is_ptr(cap_type):
-            pr_at = ir_fn_push(idx_r.function, ir_list_at(list_r.id, idx_r.id))
+            pr_at = ir_fn_push(idx_r.function, ir_placed(ir_list_at(list_r.id, idx_r.id), otir_place(node)))
             pr_rt = ir_fn_push(pr_at.function, if cap_type is "f64" then ir_real_of_bits(pr_at.id) else ir_int_to_ptr(pr_at.id, cap_type))
             result = ConvResult{function: pr_rt.function, scope: idx_r.scope, id: pr_rt.id}
         else:
@@ -2437,7 +2452,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # the list_at inst so downstream type checks (e.g. text_cmp) see it.
             list_type = get_value_type(idx_r.function, list_r.id)
             elem_type = if cap_type is "" then extract_list_elem(list_type) else cap_type
-            at_inst = ir_list_at(list_r.id, idx_r.id)
+            at_inst = ir_placed(ir_list_at(list_r.id, idx_r.id), otir_place(node))
             at_inst_typed = Inst{op: at_inst.op, type_text: elem_type, value: at_inst.value, lhs: at_inst.lhs, rhs: at_inst.rhs, name: at_inst.name, args: at_inst.args}
             pr = ir_fn_push(idx_r.function, at_inst_typed)
             result = ConvResult{function: pr.function, scope: idx_r.scope, id: pr.id}
@@ -2501,7 +2516,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # and made `get(m,a) + get(m,b)` concat int values as pointers (crash).
         get_map_type = get_value_type(map_r.function, map_r.id)
         get_type = extract_map_val(get_map_type)
-        pr = ir_fn_push(key_r.function, ir_map_get(map_r.id, key_r.id, get_type))
+        pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, get_type), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_has:
         map_node = args[0]
@@ -2515,7 +2530,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # or the key is text; list when the target types as a list or the
         # key is an int index.
         sc_tgt = ast_expr_to_ir(fn_value, scope, args[0])
-        sc_key = demote_number_index(ast_expr_to_ir(sc_tgt.function, sc_tgt.scope, args[1]))
+        sc_key = demote_number_index(ast_expr_to_ir(sc_tgt.function, sc_tgt.scope, args[1]), node)
         sc_val = ast_expr_to_ir(sc_key.function, sc_key.scope, args[2])
         sc_tgt_type = get_value_type(sc_val.function, sc_tgt.id)
         sc_key_type = get_value_type(sc_val.function, sc_key.id)
@@ -2542,7 +2557,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             result = ConvResult{function: pr_ms.function, scope: sc_mv.scope, id: pr_ms.id}
         if sc_is_list:
             sc_lv = if is_list_type(sc_tgt_type) then fit_elem(sc_val, sc_tgt.id, extract_list_elem(sc_tgt_type), node) else sc_val
-            pr_ls = ir_fn_push(sc_lv.function, ir_list_set_val(sc_tgt.id, sc_key.id, sc_lv.id, sc_tgt_type))
+            pr_ls = ir_fn_push(sc_lv.function, ir_placed(ir_list_set_val(sc_tgt.id, sc_key.id, sc_lv.id, sc_tgt_type), otir_place(node)))
             result = ConvResult{function: pr_ls.function, scope: sc_lv.scope, id: pr_ls.id}
     if is_map_keys:
         mk_r = ast_expr_to_ir(fn_value, scope, args[0])
@@ -2697,8 +2712,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         lo_node = args[1]
         hi_node = args[2]
         text_r = ast_expr_to_ir(fn_value, scope, text_node)
-        lo_r = demote_number_index(ast_expr_to_ir(text_r.function, text_r.scope, lo_node))
-        hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, hi_node))
+        lo_r = demote_number_index(ast_expr_to_ir(text_r.function, text_r.scope, lo_node), node)
+        hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, hi_node), node)
         # Interp part() is list-only; text keeps the old lowering for
         # any text-typed arg.
         sl_type = get_value_type(hi_r.function, text_r.id)
@@ -2773,12 +2788,12 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if tob_piece:
         piece = get_list(args[0], "args")
         list_r = ast_expr_to_ir(fn_value, scope, piece[0])
-        lo_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, piece[1]))
-        hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, piece[2]))
+        lo_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, piece[1]), node)
+        hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, piece[2]), node)
         pr = ir_fn_push(hi_r.function, ir_bytes_piece(list_r.id, lo_r.id, hi_r.id, get_value_type(hi_r.function, list_r.id) is "text"))
         result = ConvResult{function: pr.function, scope: hi_r.scope, id: pr.id}
     if tob_one:
-        one_r = demote_number_index(ast_expr_to_ir(fn_value, scope, get_list(args[0], "items")[0]))
+        one_r = demote_number_index(ast_expr_to_ir(fn_value, scope, get_list(args[0], "items")[0]), node)
         pr = ir_fn_push(one_r.function, ir_byte_text(one_r.id))
         result = ConvResult{function: pr.function, scope: one_r.scope, id: pr.id}
     if is_b_to_t and not tob_piece and not tob_one:
@@ -2795,8 +2810,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # left out, and after `int` became `number` an ordinary subtraction
         # is a real - so every caller had to say `to_whole` or the build
         # would not link.
-        lo_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, lo_node))
-        hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, hi_node))
+        lo_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, lo_node), node)
+        hi_r = demote_number_index(ast_expr_to_ir(lo_r.function, lo_r.scope, hi_node), node)
         pr = ir_fn_push(hi_r.function, ir_bytes_slice(list_r.id, lo_r.id, hi_r.id))
         result = ConvResult{function: pr.function, scope: hi_r.scope, id: pr.id}
     if is_b_concat:
@@ -2809,14 +2824,14 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_b_zeros:
         n_node = args[0]
         # How many bytes is a count, and a count is whole.
-        n_r = demote_number_index(ast_expr_to_ir(fn_value, scope, n_node))
+        n_r = demote_number_index(ast_expr_to_ir(fn_value, scope, n_node), node)
         pr = ir_fn_push(n_r.function, ir_bytes_zeros(n_r.id))
         result = ConvResult{function: pr.function, scope: n_r.scope, id: pr.id}
     if is_byte_at:
         list_node = args[0]
         idx_node = args[1]
         list_r = ast_expr_to_ir(fn_value, scope, list_node)
-        idx_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, idx_node))
+        idx_r = demote_number_index(ast_expr_to_ir(list_r.function, list_r.scope, idx_node), node)
         # A TEXT is already the packed form, so read the byte where it lies.
         # Handed one, this used to read a text pointer as a list header and
         # answer 5381 for the letter A - no error, just a number from the
@@ -2826,7 +2841,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             pr_tb = ir_fn_push(idx_r.function, ir_text_byte_at(list_r.id, idx_r.id))
             result = ConvResult{function: pr_tb.function, scope: idx_r.scope, id: pr_tb.id}
         else:
-            pr = ir_fn_push(idx_r.function, ir_list_at(list_r.id, idx_r.id))
+            pr = ir_fn_push(idx_r.function, ir_placed(ir_list_at(list_r.id, idx_r.id), otir_place(node)))
             result = ConvResult{function: pr.function, scope: idx_r.scope, id: pr.id}
     if is_b_length:
         list_node = args[0]
@@ -2886,14 +2901,14 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         key_node = args[1]
         map_r = ast_expr_to_ir(fn_value, scope, map_node)
         key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
-        pr = ir_fn_push(key_r.function, ir_map_get(map_r.id, key_r.id, "i64"))
+        pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, "i64"), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_get_map:
         map_node = args[0]
         key_node = args[1]
         map_r = ast_expr_to_ir(fn_value, scope, map_node)
         key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
-        pr = ir_fn_push(key_r.function, ir_map_get(map_r.id, key_r.id, "map"))
+        pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, "map"), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_get_list or is_get_text_list or is_get_int_list:
         map_node = args[0]
@@ -2905,7 +2920,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # default, a list of maps, which is what AST walking wants.
         gl_declared = extract_map_val(get_value_type(key_r.function, map_r.id))
         gl_elem = if is_get_text_list then "list:text" else (if is_get_int_list then "list:i64" else (if is_list_type(gl_declared) then gl_declared else "list:dyn"))
-        pr = ir_fn_push(key_r.function, ir_map_get(map_r.id, key_r.id, gl_elem))
+        pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, gl_elem), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_struct_field_int is false) and (is_struct_field_text is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false) and (is_own is false)
     if is_resume:
@@ -4181,7 +4196,7 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # First get an i64 value (fptosi if the source is a float).
             edit base = inner
             if src is "f64":
-                pr = ir_fn_push(inner.function, ir_fptosi(inner.id))
+                pr = ir_fn_push(inner.function, ir_placed(ir_fptosi(inner.id), otir_place(node)))
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
             # Then narrow to a sized target's width (native ints are i64) - the
             # shared wrap path, which also TYPES the result as the target so
@@ -4337,7 +4352,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         refuse_index(key_r.function, obj_r.id, key_r.id, node)
         if is_map_type(obj_type):
             get_type = extract_map_val(obj_type)
-            pr = ir_fn_push(key_r.function, ir_map_get(obj_r.id, key_r.id, get_type))
+            pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(obj_r.id, key_r.id, get_type), otir_place(node)))
             return ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
         else:
             # `xs[i]` is `at(xs, i)` and has to demote a whole `number` index
@@ -4345,9 +4360,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # and it is a perfectly ordinary way to say how many pairs a list
             # holds. Without this the two spellings mean different things and
             # the IR comes out with a double where an index belongs.
-            whole_r = demote_number_index(key_r)
+            whole_r = demote_number_index(key_r, node)
             elem_type = extract_list_elem(obj_type)
-            at_inst = ir_list_at(obj_r.id, whole_r.id)
+            at_inst = ir_placed(ir_list_at(obj_r.id, whole_r.id), otir_place(node))
             at_inst_typed = Inst{op: at_inst.op, type_text: elem_type, value: at_inst.value, lhs: at_inst.lhs, rhs: at_inst.rhs, name: at_inst.name, args: at_inst.args}
             pr = ir_fn_push(whole_r.function, at_inst_typed)
             return ConvResult{function: pr.function, scope: whole_r.scope, id: pr.id}

@@ -1153,17 +1153,37 @@ long long orion_trail_note_trap(void) {
     return n;
 }
 
-/* `t[k]` for a key the table does not hold. */
-void orion_no_key(const char *key) {
-    printf("orion: no key \"%s\" in the table\n", key);
+/* What stops a program that asks for what cannot be had. `where` is the place
+ * in the source, or NULL where the runtime itself asked. */
+static void orion_stop_at(const char *where) {
+    if (where) printf(" at %s", where);
+    printf("\n");
     orion_trail_note_trap();
     exit(70);
 }
-void orion_no_key_ik(long long key) {
-    printf("orion: no key %lld in the table\n", key);
-    orion_trail_note_trap();
-    exit(70);
+void orion_no_key_at(const char *key, const char *where) {
+    printf("orion: no key \"%s\" in the table", key);
+    orion_stop_at(where);
 }
+void orion_no_key_ik_at(long long key, const char *where) {
+    printf("orion: no key %lld in the table", key);
+    orion_stop_at(where);
+}
+void orion_no_item_at(long long idx, long long len, const char *where) {
+    printf("orion: list index %lld out of range (len %lld)", idx, len);
+    orion_stop_at(where);
+}
+void orion_by_zero_at(long long rest, const char *where) {
+    printf("orion: %s by zero", rest ? "modulo" : "division");
+    orion_stop_at(where);
+}
+void orion_not_whole_at(double x, const char *where) {
+    printf("orion: %g does not fit in a whole number", x);
+    orion_stop_at(where);
+}
+/* What a program built by an older compiler calls. */
+void orion_no_key(const char *key) { orion_no_key_at(key, NULL); }
+void orion_no_key_ik(long long key) { orion_no_key_ik_at(key, NULL); }
 
 #if !defined(_WIN32) && !defined(__wasm__)
 #include <unistd.h>
