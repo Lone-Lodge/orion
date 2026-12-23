@@ -794,7 +794,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # in-place rewrite silently mutated shared spines when x was
             # an alias (astra's compile cache, let-destructure envs).
             # Audited hot accumulators opt into `append(x, v)`.
-            value_node = get(stmt, "value")
+            value_node = own_told(stmt, current_fn, current_scope)
             er = let_value_to_ir(current_fn, current_scope, stmt, value_node)
             current_fn = er.function
             current_scope = er.scope
@@ -2655,7 +2655,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # A copy of a list or a table, see `own_pass`. Anything else has nothing
         # inside it that a write could reach.
         result = ast_expr_to_ir(fn_value, scope, args[0])
-        own_type = get_value_type(result.function, result.id)
+        seen_type = get_value_type(result.function, result.id)
+        # What a slot answers with is only known by the name it goes to.
+        own_type = if has(node, "told") and not is_list_type(seen_type) and not is_map_type(seen_type) then get(node, "told") else seen_type
+        if not is_list_type(own_type) and not is_map_type(own_type) and is_unreliable_ptr(result.function, result.id):
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this value is written to later, and nothing here says if it is a list or a table; say so where it gets its name: `edit x: list of number = ...`")
         if is_list_type(own_type):
             own_lo = ir_fn_push(result.function, ir_iconst(0))
             own_hi = ir_fn_push(own_lo.function, ir_list_len(result.id))
@@ -7281,6 +7285,49 @@ define own_drop(names: [text], gone: text) -> [text]:
 define own_wrap(e: table) -> table:
     {"kind": "Call", "callee": "__own", "args": [e], "line": dfv_line(e), "col": dfv_col(e)}
 
+# The value of a binding, with the type of its name on each copy in it.
+define own_told(stmt: table, fn_value: IRFn, scope: Scope) -> table:
+    value = get_map(stmt, "value")
+    if not own_copies(value):
+        return value
+    if has(stmt, "decl_type"):
+        return own_tell(value, ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), scope))
+    name = get(stmt, "name")
+    if scope_is_mut(scope, name) is not 1:
+        return value
+    own_tell(value, fn_value.instructions[scope_lookup(scope, name)].type_text)
+
+# Can the value of this be a copy `own_pass` put here?
+define own_copies(e: table) -> truth:
+    kind = get(e, "kind")
+    if kind is "Call":
+        return get(e, "callee") is "__own"
+    if kind is "If" or kind is "IfBlock" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
+        loop kid in own_kids(e, "leaf", "read"):
+            if get(kid, "how") is "leaf" and own_copies(get_map(kid, "n")):
+                return true
+    false
+
+define own_tell(e: table, told: text) -> table:
+    kind = get(e, "kind")
+    if kind is "Call" and get(e, "callee") is "__own":
+        return set(e, "told", told)
+    if kind is "ExprStmt":
+        return set(e, "expr", own_tell(get_map(e, "expr"), told))
+    if kind is "If" or kind is "IfBlock":
+        return set(set(e, "then", own_tell(get_map(e, "then"), told)), "else", own_tell(get_map(e, "else"), told))
+    if kind is "Block":
+        stmts = get_list(e, "stmts")
+        last = length(stmts) - 1
+        if last >= 0:
+            return set(e, "stmts", num_replace_last(stmts, own_tell(stmts[last], told)))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop a in get_list(e, "arms"):
+            arms = append(arms, set(a, "body", own_tell(get_map(a, "body"), told)))
+        return set(e, "arms", arms)
+    e
+
 define own_kid(n: table, how: text) -> table:
     {"n": n, "how": how}
 
@@ -7646,7 +7693,11 @@ define own_expr(e: table, how: text, self: text) -> table:
                 loop i in 1 until length(args):
                     if own_mentions(args[i], self):
                         late = true
-            args = set(args, 0, own_expr(target, "own", if how is "own" and not late then self else ""))
+            edit into = own_expr(target, "own", if how is "own" and not late then self else "")
+            # A key that is text says it is a table.
+            if length(args) > 1 and get(args[1], "kind") is "Str":
+                into = own_tell(into, "map")
+            args = set(args, 0, into)
             return set(out, "args", args)
         out = set(out, "args", args)
     if how is "own" and not own_fresh(e, self, false, slot_get("own:in")):
