@@ -2448,7 +2448,15 @@ static void orion_task_stuck(const char *why) {
     exit(70);
 }
 
+/* The task that runs here, or -1. The scheduler belongs to one thread, so the
+ * turns of a parallel loop are outside it: they wait by standing still. */
+static int task_here(void) { return par_inside ? -1 : orion_task_current; }
+static void task_not_in_turn(void) {
+    if (par_inside) orion_task_stuck("a turn of loop parallel cannot start tasks or wait for them; do that before or after the loop");
+}
+
 static int orion_task_alloc(void *clos, long long arg) {
+    task_not_in_turn();
     for (int i = 0; i < ORION_MAX_TASKS; i++) {
         if (orion_tasks[i].state == 0) {
             orion_tasks[i].clos = clos;
@@ -3007,7 +3015,7 @@ long long orion_task_spawn(void *clos, long long arg) {
 }
 
 long long orion_task_yield(void) {
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) return 0;              /* not inside a task: nothing to park */
     orion_tasks[me].state = 1;
     SwitchToFiber(orion_sched_fiber);
@@ -3080,7 +3088,7 @@ static long long orion_sched_drive(int until_idx) {
 /* Park the current task until `ms` from now. Outside a task this is an ordinary
  * blocking sleep, so the same call is correct in both places. */
 long long orion_task_sleep(long long ms) {
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) {
         __orion_sleep_ms(ms);
         return 0;
@@ -3094,7 +3102,7 @@ long long orion_task_sleep(long long ms) {
 /* Park until `fd` is ready (readable, or writable when `want_write`), or `ms`
  * passes. 1 = ready, 0 = timed out. */
 long long sock_wait_ready(long long fd, long long ms, long long want_write) {
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) return orion_io_wait_blocking(fd, ms, (int)want_write);
     orion_tasks[me].wait_fd = fd;
     orion_tasks[me].wait_write = want_write ? 1 : 0;
@@ -3108,7 +3116,7 @@ long long sock_wait_ready(long long fd, long long ms, long long want_write) {
 /* Park until job `id` exits, or `ms` passes. 1 = exited, 0 = timed out. */
 long long proc_wait_ready(long long id, long long ms) {
     if (orion_proc_poll((int)id)) return 1;
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) return orion_proc_wait_blocking(id, ms);
     orion_tasks[me].wait_fd = id;
     orion_tasks[me].wake_ms = __orion_monotonic_ms() + (ms > 0 ? ms : 0);
@@ -3161,7 +3169,7 @@ long long orion_task_spawn(void *clos, long long arg) {
 }
 
 long long orion_task_yield(void) {
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) return 0;
     orion_tasks[me].state = 1;
     swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
@@ -3228,7 +3236,7 @@ static long long orion_sched_drive(int until_idx) {
 }
 
 long long orion_task_sleep(long long ms) {
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) {
         __orion_sleep_ms(ms);
         return 0;
@@ -3242,7 +3250,7 @@ long long orion_task_sleep(long long ms) {
 /* Park until `fd` is ready (readable, or writable when `want_write`), or `ms`
  * passes. 1 = ready, 0 = timed out. */
 long long sock_wait_ready(long long fd, long long ms, long long want_write) {
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) return orion_io_wait_blocking(fd, ms, (int)want_write);
     orion_tasks[me].wait_fd = fd;
     orion_tasks[me].wait_write = want_write ? 1 : 0;
@@ -3256,7 +3264,7 @@ long long sock_wait_ready(long long fd, long long ms, long long want_write) {
 /* Park until job `id` exits, or `ms` passes. 1 = exited, 0 = timed out. */
 long long proc_wait_ready(long long id, long long ms) {
     if (orion_proc_poll((int)id)) return 1;
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) return orion_proc_wait_blocking(id, ms);
     orion_tasks[me].wait_fd = id;
     orion_tasks[me].wake_ms = __orion_monotonic_ms() + (ms > 0 ? ms : 0);
@@ -3277,10 +3285,11 @@ static void orion_task_release(int idx) {
  * exactly once; awaiting a finished or unknown id yields 0 rather than
  * corrupting the table. */
 long long orion_task_await(long long id) {
+    task_not_in_turn();
     if (id < 0 || id >= ORION_MAX_TASKS) return 0;
     int idx = (int)id;
     if (orion_tasks[idx].state == 0) return 0;
-    int me = orion_task_current;
+    int me = task_here();
     if (me < 0) {
         orion_sched_drive(idx);
     } else if (orion_tasks[idx].state != 3) {
@@ -3303,6 +3312,7 @@ long long orion_task_await(long long id) {
 /* Run every ready task to completion; returns how many finished. Results are
  * still collected with await. */
 long long orion_task_run_all(void) {
+    task_not_in_turn();
     if (orion_task_current >= 0) orion_task_stuck("run_all() inside a task would wait for the task itself; await the tasks you need");
     orion_sched_drive(-1);
     long long done = 0;
@@ -3317,6 +3327,7 @@ long long orion_task_run_all(void) {
  * own work (accepting connections) while detached tasks run - run_all()
  * would block it until every task finished. Returns tasks given a slice. */
 long long orion_task_pump(void) {
+    task_not_in_turn();
     if (orion_task_current >= 0) return orion_task_yield();
     orion_sched_wake_due();
     long long ran = 0;
@@ -3354,6 +3365,7 @@ long long orion_task_state(long long id) {
  * a finished task someone still intends to await would lose its
  * result here. */
 long long orion_task_reap_finished(void) {
+    task_not_in_turn();
     long long n = 0;
     for (int i = 0; i < ORION_MAX_TASKS; i++)
         if (orion_tasks[i].state == 3) { orion_task_release(i); n++; }
@@ -3461,7 +3473,7 @@ static void __stdcall orion_ms_handler_entry(void *param) {
 /* Called from INSIDE a task: run `handler` with `arg`, letting it resume this
  * point any number of times. Returns whatever the perform site should see. */
 long long orion_ms_perform(void *handler_clos, long long arg) {
-    int idx = orion_task_current;
+    int idx = task_here();
     if (idx < 0) return value_hand_over(orion_call_one(handler_clos, arg));   /* not in a task */
     volatile char marker = 0;
     orion_ms_slot *m = &orion_ms[idx];
