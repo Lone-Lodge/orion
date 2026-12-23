@@ -1368,6 +1368,7 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_slot_watch(ptr)\n"
     text = "{text}declare i64 @orion_dbg_t(ptr, ptr)\n"
     text = "{text}declare i64 @orion_trail_note_trap()\n"
+    text = "{text}declare void @orion_begin(ptr)\n"
     text = "{text}declare void @orion_no_key_at(ptr, ptr) cold noreturn\n"
     text = "{text}declare void @orion_no_key_ik_at(i64, ptr) cold noreturn\n"
     text = "{text}declare void @orion_no_item_at(i64, i64, ptr) cold noreturn\n"
@@ -2662,6 +2663,71 @@ define emit_uses_print_raw(module: IRModule) -> truth:
                 found = true
     found
 
+# The functions that can end up in themselves. Those that call nobody left, and
+# those that nobody left calls, are taken away until there are none; what then
+# remains goes round, or lies between two that do.
+define find_recursive(module: IRModule) -> list of number:
+    n = length(module.functions)
+    edit callees: list of list of number = []
+    edit callers: list of list of number = []
+    edit gone: list of truth = []
+    loop _ in 0 until n:
+        callers = append(callers, [])
+        gone = append(gone, false)
+    loop i in 0 until n:
+        edit mine: list of number = []
+        loop inst in module.functions[i].instructions:
+            if inst.op is "call" or inst.op is "fn_ref" or inst.op is "make_closure":
+                to = function_place(module, "emit:last:", inst.name)
+                if to >= 0 and not has(mine, to):
+                    mine = append(mine, to)
+                    callers[to] = append(callers[to], i)
+        callees = append(callees, mine)
+    edit calls: list of number = []
+    edit called: list of number = []
+    edit queue: list of number = []
+    loop i in 0 until n:
+        calls = append(calls, length(callees[i]))
+        called = append(called, length(callers[i]))
+        if calls[i] is 0 or called[i] is 0:
+            queue = append(queue, i)
+    edit next = 0
+    loop:
+        if next is length(queue):
+            break
+        at = queue[next]
+        next = next + 1
+        if gone[at]:
+            continue
+        gone[at] = true
+        loop from in callers[at]:
+            calls[from] = calls[from] - 1
+            if calls[from] is 0:
+                queue = append(queue, from)
+        loop to in callees[at]:
+            called[to] = called[to] - 1
+            if called[to] is 0:
+                queue = append(queue, to)
+    edit kept: list of number = []
+    loop i in 0 until n:
+        if not gone[i]:
+            kept = append(kept, i)
+    kept
+
+# What the runtime (orion_stack.c) and a page (orion_host.js) name a function by
+# when it has called itself too deep: where it starts, and what to say. The last
+# has no name; in a native program it starts after all the others.
+define emit_recursive(module: IRModule) -> text:
+    edit names = ""
+    edit rows = ""
+    loop i in find_recursive(module):
+        name = module.functions[i].name
+        said = slot_get("fn:said:{name}")
+        names = "{names}@.rec_{i} = private unnamed_addr constant [{bytes_count(said) + 1} x i8] c\"{llvm_escape(said)}\\00\"\n"
+        rows = "{rows}\{ ptr, ptr \} \{ ptr @{if name is "main" then "orion_main" else name}, ptr @.rec_{i} \}, "
+    last = if slot_has("drv:web") then "null" else "@main"
+    "{names}@orion_recursive = constant [{length(split(rows, "@.rec_"))} x \{ ptr, ptr \}] [{rows}\{ ptr, ptr \} \{ ptr {last}, ptr null \}]\n"
+
 public define emit_module(module: IRModule) -> text:
     note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
@@ -2713,11 +2779,14 @@ public define emit_module(module: IRModule) -> text:
     # orion_main, which is the correct error.
     chunks = append(chunks, "@orion_argc = global i64 0\n")
     chunks = append(chunks, "@orion_argv = global ptr null\n\n")
+    chunks = append(chunks, emit_recursive(module))
     chunks = append(chunks, "define i32 @main(i32 %argc, ptr %argv) \{\n")
     chunks = append(chunks, "entry:\n")
     chunks = append(chunks, "  %argc64 = sext i32 %argc to i64\n")
     chunks = append(chunks, "  store i64 %argc64, ptr @orion_argc\n")
     chunks = append(chunks, "  store ptr %argv, ptr @orion_argv\n")
+    if not slot_has("drv:web"):
+        chunks = append(chunks, "  call void @orion_begin(ptr @orion_recursive)\n")
     chunks = append(chunks, "  %ret = call i64 @orion_main()\n")
     # Left out of a web page unless asked for: it would need more of the page.
     asks = slot_has("drv:leaks") or not slot_has("drv:web")

@@ -89,6 +89,8 @@ lines ask for from its own JavaScript, calls `main` and the `public` functions o
 file, and hands over the rest with `orionHost` from `orion_host.js`;
 `examples/wasm_demo` shows the first half and `docs/playground.js` the second. An
 Orion `int` or whole `number` crosses as a BigInt, a real as a number.
+Called through `host.start(instance)`, a function that calls itself too deep stops
+with the same message as natively.
 
 What a page does not have (sockets, processes, tasks that wait) is refused by name
 when it is built. `node tools/playground.js` serves the Field Guide with its samples
