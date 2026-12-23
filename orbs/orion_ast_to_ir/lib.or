@@ -6327,6 +6327,12 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
         if ck is "Block":
             blk_r = nlam_block_caps(cur, bound, out)
             out = get_list(blk_r, "caps")
+        # What a lambda in here captures passes through this one.
+        if ck is "Lambda":
+            out = nlam_expr_caps(get(cur, "body"), own_join(bound, get_text_list(cur, "params")), out)
+        if ck is "MakeClosure":
+            loop held_cap in get_list(cur, "caps"):
+                worklist = append(worklist, held_cap)
         if ck is "Match":
             worklist = append(worklist, get(cur, "scrutinee"))
             ms_arms = get_list(cur, "arms")
@@ -6455,9 +6461,10 @@ define nlam_works_on(node: table, name: text) -> truth:
             return true
     false
 
-# Synthesize the fn `synth_name` for `lam`; return {closure: MakeClosure, decl: Fn}.
+# Synthesize the fn `synth_name` for `lam`; return {closure: MakeClosure, decls: [Fn]}.
 # The captures live in the closure list __env; a prologue binds each by name so
-# the body is unchanged.
+# the body is unchanged. The lambdas inside it follow in `decls`: a capture's
+# type is settled where its closure is made, so the outer body is lowered first.
 define nlam_synth(lam: table, synth_name: text) -> table:
     lam_params = get_list(lam, "params")
     n_lp = length(lam_params)
@@ -6496,7 +6503,7 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         copied = has(lam, "own") and upp_contains_name(get_text_list(lam, "own"), caps[cj])
         cap_nodes = append(cap_nodes, if copied then own_wrap(cap_node) else cap_node)
     closure = {"kind": "MakeClosure", "fn": synth_name, "caps": cap_nodes, "is_lambda": 1, "untold": untold}
-    {"closure": closure, "decl": synth_decl}
+    {"closure": closure, "decls": defer_concat([synth_decl], get_list(inner, "synths"))}
 
 # Lift lambdas inside an expression; return {node: rewritten, synths: [Fn]}.
 define nlam_lift(node: table) -> table:
@@ -6506,8 +6513,7 @@ define nlam_lift(node: table) -> table:
         ctr = slot_get_number("otir:nlam_ctr")
         slot_set("otir:nlam_ctr", ctr + 1)
         s = nlam_synth(node, "__nlambda_{ctr}")
-        synths = append(synths, get(s, "decl"))
-        return {"node": get(s, "closure"), "synths": synths}
+        return {"node": get(s, "closure"), "synths": get_list(s, "decls")}
     edit out = node
     if kind is "Call":
         args = get_list(node, "args")
@@ -9967,7 +9973,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
                             lam = if is_let_lambda then get(stmt, "value") else get(stmt, "expr")
                             lifted = nlam_synth(lam, "__lambda_{lambda_counter}")
                             lambda_counter = lambda_counter + 1
-                            synth_decls = append(synth_decls, set(get_map(lifted, "decl"), "orb", orb_lam))
+                            loop synth in get_list(lifted, "decls"):
+                                synth_decls = append(synth_decls, set(synth, "orb", orb_lam))
                             if is_let_lambda:
                                 new_stmts = append(new_stmts, {"kind": stmt_kind, "name": get(stmt, "name"), "value": get(lifted, "closure")})
                             if is_expr_lambda:
