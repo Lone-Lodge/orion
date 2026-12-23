@@ -66,6 +66,7 @@ The ones worth knowing by name:
 | `tools/region_shrink_test.sh` | the arena gives memory back and does not thrash |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory and open faults as CSV |
+| `tools/compare.py` | the same small programs in Orion, C, Rust, Go, Java, JavaScript and Python |
 | `tools/runtime_bench.sh` | how fast the code it emits runs |
 
 CI runs the same file on Linux, Windows and macOS, from a checkout with no binary on
