@@ -13,15 +13,6 @@ model with deep copies. It knows every shape that once let two names share a
 list, but for a function in a field: `number_list_function_field` stands in the
 way. 100 programs held.
 
-## 2. Parallel loops
-
-- `table_in_parallel`: entries lost, sometimes a crash or a hang. `slot_set` too.
-- `nested_parallel`: hangs, `orion_par_run` has one static task pool. A loop
-  directly inside another gives "unhandled Lambda".
-- `return_in_parallel`: ignored.
-- `neighbour_read`: the answer depends on timing; `docs/index.html` promises
-  deterministic.
-
 ## 3. Types mixed up
 
 - `type_var_mismatch`, `arm_types_differ`, `inline_if_types_differ`: crash.
@@ -44,9 +35,7 @@ Done.
 
 ## 6. Single faults
 
-- `arena_*`: a list or table born outside an arena and grown inside is
-  overwritten after `arena_reset`. Slots have a check. Arena reset across
-  `yield_now` is not settled.
+- Arena reset across `yield_now` is not settled.
 
 ## 7. Right code refused
 

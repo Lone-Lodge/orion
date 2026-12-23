@@ -190,6 +190,33 @@ define find_fn_return_type(module: IRModule, fn_name: text) -> text:
     result
 
 
+define emit_list_push(name: text, alloc: text) -> text:
+    edit text = "define ptr @{name}(ptr %list, i64 %val) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
+    text = "{text}  %len = load i64, ptr %len_slot\n"
+    text = "{text}  %need = add i64 %len, 1\n"
+    text = "{text}  %cap2 = mul i64 %need, 2\n"
+    text = "{text}  %too_small = icmp slt i64 %cap2, 4\n"
+    text = "{text}  %new_cap = select i1 %too_small, i64 4, i64 %cap2\n"
+    text = "{text}  %bytes = mul i64 %new_cap, 8\n"
+    text = "{text}  %total = add i64 %bytes, 16\n"
+    text = "{text}  %new_list = call ptr {alloc}i64 %total)\n"
+    text = "{text}  store i64 %new_cap, ptr %new_list\n"
+    text = "{text}  %new_len_slot = getelementptr i64, ptr %new_list, i64 1\n"
+    text = "{text}  store i64 %need, ptr %new_len_slot\n"
+    text = "{text}  %dst_items = getelementptr i64, ptr %new_list, i64 2\n"
+    text = "{text}  %src_items = getelementptr i64, ptr %list, i64 2\n"
+    text = "{text}  %copy_bytes = mul i64 %len, 8\n"
+    text = "{text}  %_cp = call ptr @memcpy(ptr %dst_items, ptr %src_items, i64 %copy_bytes)\n"
+    text = "{text}  %app_idx = add i64 %len, 2\n"
+    text = "{text}  %app_slot = getelementptr i64, ptr %new_list, i64 %app_idx\n"
+    text = "{text}  store i64 %val, ptr %app_slot\n"
+    text = "{text}  ret ptr %new_list\n"
+    text = "{text}\}\n\n"
+    text
+
+
 # Actual produced type of an SSA value. For call ops, look up the called
 # fn's return type (the call inst itself has a placeholder type).
 define ssa_value_type(value_id: number, fn_value: IRFn, module: IRModule) -> text:
@@ -685,7 +712,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # all writes. Empty literals in per-frame code otherwise malloc
         # 16 bytes each, forever (~32 B per idle frame in cubsy).
         if n is 0:
-            return "    {value_ref(my_id)} = getelementptr i64, ptr @orion_empty_list, i64 0"
+            return "    {value_ref(my_id)} = call ptr @orion_list_none(ptr @orion_empty_list)"
         edit text = "    {value_ref(my_id)} = call ptr @orion_list_new(i64 {n})"
         # Box each element by the LIST's element type - the SAME source
         # list_at reads back through. Keying off the individual element's
@@ -757,21 +784,22 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             result = "    {value_ref(my_id)} = call ptr @orion_list_slice(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
 
     if op is "list_push":
+        push_fn = if inst.name is "self" then "orion_list_grow" else "orion_list_push"
         val_inst = fn_value.instructions[inst.lhs]
         val_ty = llvm_type_of(val_inst.type_text)
         if val_ty is "ptr":
             tmp = "%v{my_id}.p"
             l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.lhs)} to i64"
-            l2 = "    {value_ref(my_id)} = call ptr @orion_list_push(ptr {value_ref(inst.value)}, i64 {tmp})"
+            l2 = "    {value_ref(my_id)} = call ptr @{push_fn}(ptr {value_ref(inst.value)}, i64 {tmp})"
             result = "{l1}\n{l2}"
         else:
             if val_ty is "double":
                 tmp = "%v{my_id}.pf"
                 l1 = "    {tmp} = bitcast double {value_ref(inst.lhs)} to i64"
-                l2 = "    {value_ref(my_id)} = call ptr @orion_list_push(ptr {value_ref(inst.value)}, i64 {tmp})"
+                l2 = "    {value_ref(my_id)} = call ptr @{push_fn}(ptr {value_ref(inst.value)}, i64 {tmp})"
                 result = "{l1}\n{l2}"
             else:
-                result = "    {value_ref(my_id)} = call ptr @orion_list_push(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)})"
+                result = "    {value_ref(my_id)} = call ptr @{push_fn}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)})"
 
     if op is "list_push_mut":
         val_inst = fn_value.instructions[inst.lhs]
@@ -1335,6 +1363,8 @@ define emit_runtime() -> text:
     # the arena on per frame. Control fns declared too - orion_ prefix
     # skips the auto-extern path but these live in C, not inline IR.
     text = "{text}declare ptr @orion_alloc(i64)\n"
+    text = "{text}declare ptr @orion_alloc_beside(ptr, i64)\n"
+    text = "{text}declare ptr @orion_list_none(ptr)\n"
     text = "{text}declare ptr @orion_par_madd(ptr, ptr, i64)\n"
     text = "{text}declare i64 @orion_arena_init(i64)\n"
     text = "{text}declare i64 @orion_arena_on()\n"
@@ -1402,7 +1432,7 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @orion_stdin_read(i64)\n"
     text = "{text}declare i64 @orion_stdout_write(ptr)\n"
     text = "{text}declare i64 @orion_stderr_line(ptr)\n"
-    text = "{text}declare ptr @orion_key_copy(ptr)\n"
+    text = "{text}declare ptr @orion_map_key(ptr, ptr)\n"
     text = "{text}declare i64 @orion_file_stamp(ptr)\n"
     text = "{text}declare i64 @orion_audio_init()\n"
     text = "{text}declare i64 @orion_audio_load(ptr)\n"
@@ -2329,29 +2359,9 @@ define emit_runtime() -> text:
     # buffer; the input list is untouched). Used for every push except
     # the `x = append(x, v)` self-rebind statement. Result gets 2x spare
     # capacity so a chain of subsequent self-rebind pushes runs in-place.
-    text = "{text}define ptr @orion_list_push(ptr %list, i64 %val) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %need = add i64 %len, 1\n"
-    text = "{text}  %cap2 = mul i64 %need, 2\n"
-    text = "{text}  %too_small = icmp slt i64 %cap2, 4\n"
-    text = "{text}  %new_cap = select i1 %too_small, i64 4, i64 %cap2\n"
-    text = "{text}  %bytes = mul i64 %new_cap, 8\n"
-    text = "{text}  %total = add i64 %bytes, 16\n"
-    text = "{text}  %new_list = call ptr @orion_alloc(i64 %total)\n"
-    text = "{text}  store i64 %new_cap, ptr %new_list\n"
-    text = "{text}  %new_len_slot = getelementptr i64, ptr %new_list, i64 1\n"
-    text = "{text}  store i64 %need, ptr %new_len_slot\n"
-    text = "{text}  %dst_items = getelementptr i64, ptr %new_list, i64 2\n"
-    text = "{text}  %src_items = getelementptr i64, ptr %list, i64 2\n"
-    text = "{text}  %copy_bytes = mul i64 %len, 8\n"
-    text = "{text}  %_cp = call ptr @memcpy(ptr %dst_items, ptr %src_items, i64 %copy_bytes)\n"
-    text = "{text}  %app_idx = add i64 %len, 2\n"
-    text = "{text}  %app_slot = getelementptr i64, ptr %new_list, i64 %app_idx\n"
-    text = "{text}  store i64 %val, ptr %app_slot\n"
-    text = "{text}  ret ptr %new_list\n"
-    text = "{text}\}\n\n"
+    # `orion_list_grow` is the same for a list that grows under its own name:
+    # the new buffer lives where the list was born.
+    text = "{text}{emit_list_push("orion_list_push", "@orion_alloc(")}{emit_list_push("orion_list_grow", "@orion_alloc_beside(ptr %list, ")}"
     # In-place push (amortized O(1)) - the self-rebind fast path.
     text = "{text}define ptr @orion_list_push_mut(ptr %list, i64 %val) \{\n"
     text = "{text}entry:\n"
@@ -2368,7 +2378,7 @@ define emit_runtime() -> text:
     text = "{text}  store i64 %new_len, ptr %len_slot\n"
     text = "{text}  ret ptr %list\n"
     text = "{text}grow:\n"
-    text = "{text}  %fallback = call ptr @orion_list_push(ptr %list, i64 %val)\n"
+    text = "{text}  %fallback = call ptr @orion_list_grow(ptr %list, i64 %val)\n"
     text = "{text}  ret ptr %fallback\n"
     text = "{text}\}\n\n"
     # Maps: INDIRECT layout. Handle = [ptr entries, i64 cap, i64 len];
@@ -2449,7 +2459,7 @@ define emit_runtime() -> text:
     text = "{text}grow:\n"
     text = "{text}  %new_cap = mul i64 %cap, 2\n"
     text = "{text}  %new_bytes = mul i64 %new_cap, 16\n"
-    text = "{text}  %new_entries = call ptr @orion_alloc(i64 %new_bytes)\n"
+    text = "{text}  %new_entries = call ptr @orion_alloc_beside(ptr %map, i64 %new_bytes)\n"
     text = "{text}  %old_bytes = mul i64 %len, 16\n"
     text = "{text}  %_cp = call ptr @memcpy(ptr %new_entries, ptr %entries, i64 %old_bytes)\n"
     text = "{text}  store ptr %new_entries, ptr %map\n"
@@ -2461,7 +2471,7 @@ define emit_runtime() -> text:
     text = "{text}  %app_k_slot = getelementptr i64, ptr %entries2, i64 %app_idx2\n"
     text = "{text}  %app_vi = add i64 %app_idx2, 1\n"
     text = "{text}  %app_v_slot = getelementptr i64, ptr %entries2, i64 %app_vi\n"
-    text = "{text}  %key_owned = call ptr @orion_key_copy(ptr %key)\n"
+    text = "{text}  %key_owned = call ptr @orion_map_key(ptr %map, ptr %key)\n"
     text = "{text}  %key_int = ptrtoint ptr %key_owned to i64\n"
     text = "{text}  store i64 %key_int, ptr %app_k_slot\n"
     text = "{text}  store i64 %val, ptr %app_v_slot\n"
@@ -2528,7 +2538,7 @@ define emit_runtime() -> text:
     text = "{text}grow:\n"
     text = "{text}  %new_cap = mul i64 %cap, 2\n"
     text = "{text}  %new_bytes = mul i64 %new_cap, 16\n"
-    text = "{text}  %new_entries = call ptr @orion_alloc(i64 %new_bytes)\n"
+    text = "{text}  %new_entries = call ptr @orion_alloc_beside(ptr %map, i64 %new_bytes)\n"
     text = "{text}  %old_bytes = mul i64 %len, 16\n"
     text = "{text}  %_cp = call ptr @memcpy(ptr %new_entries, ptr %entries, i64 %old_bytes)\n"
     text = "{text}  store ptr %new_entries, ptr %map\n"

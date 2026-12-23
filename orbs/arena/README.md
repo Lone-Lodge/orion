@@ -30,5 +30,9 @@ Measured on a reader grinding 256 MB in blocks: 1615 MB peak without the reset,
 line: a value born in the arena POINTS into it, and after a reset the next
 cycle writes over it with nothing to say so.
 
+A list or a table born before the arena can grow inside it: its room and a
+table's keys stay outside, with it. What you put INTO it does not. A text made in
+the cycle goes in as `persisted(t)`, or the reset takes it.
+
 The externs live in `runtime/orion_rt.c`. `app`, `typeface` and `orion_ir` each
 declare their own copy of them today; this orb is where they belong.
