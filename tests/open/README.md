@@ -9,35 +9,9 @@ per cause, and delete the program here in the same commit. `lib.or` below is
 `orbs/orion_ast_to_ir/lib.or`; look functions up by name.
 
 `python tests/open/fuzz.py 0 20` runs random list programs against a Python
-model with deep copies. 180 programs held. It does not know the shapes under 1
-yet: teach `gen.py` them once they are fixed.
-
-## 1. Two names share a list
-
-A list is a value, but the pass that removes needless copies (`own_*`, `upp_*`)
-answers "no copy" for shapes it does not recognise. Turn that round: copy when
-unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
-after.
-
-- `arm_answers_param`, `last_line_binds`: `own_ends_fresh` should recurse only
-  into `Block`, `If`, `IfBlock` and `Match`, and ask `own_fresh` about the rest.
-  `own_born_fresh` must not say yes for a name with no binding it has seen.
-- `shadow_in_branches`: the `If` path of `own_branches` must join `after` into
-  live, as the `Match` path does.
-- `function_field`: `own_keeps` and `own_fresh` judge `b.get(xs)` by a global of
-  the same name. The `ffargs` note knows the function-typed fields.
-- `loop_over_if`: `own_loop` copies only a bare name. Copy whenever the body
-  writes a name the walked expression mentions and that is not `own_fresh`.
-- `spread_not_walked`, `spread_run_per_field`: nine walkers skip the `spread` key
-  of `StructCons` (`subst_expr`, `nlam_expr_caps`, `nlam_lift`, `nlam_has`,
-  `upp_bad_expr`, `own_kids`, `own_expr`, `num_scan_expr`, `num_rewrite_call`),
-  and lowering evaluates it once per missing field. The old web backend reads the
-  same key. Compare all the parser's node kinds with what `own_kids` walks.
-- `append_after_if`: `upp_ordered_block` should be strict before the last push.
-- `nested_if_in_arm`: `upp_bad_arms` must look at the tails of a nested `if`.
-- `slot_get_annotated`: lowering of `is_own` copies by the expression's type; it
-  needs the binding's declared type, and to refuse when neither tells.
-- `later_argument`: in `own_args`, copy an argument that a later one writes. Rare.
+model with deep copies. It knows every shape that once let two names share a
+list, but for a function in a field: `number_list_function_field` stands in the
+way. 100 programs held.
 
 ## 2. Parallel loops
 
@@ -76,6 +50,8 @@ Three of five programs written from the docs met this first.
 - `arena_*`: a list or table born outside an arena and grown inside is
   overwritten after `arena_reset`. Slots have a check. Arena reset across
   `yield_now` is not settled.
+- `true_in_choose`: `true` and `false` as patterns are taken for new names, so
+  the first arm always wins.
 
 ## 7. Right code refused
 
@@ -92,6 +68,8 @@ Three of five programs written from the docs met this first.
 
 ## Also seen
 
+- `xs or ys` between two lists or tables is invalid IR; `if xs` is refused with a
+  line.
 - `100000000 / 1` prints `1e+08`.
 - The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
