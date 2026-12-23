@@ -1186,6 +1186,17 @@ long long orion_trail_note_trap(void) {
 }
 
 #if !defined(__wasm__)
+#ifdef _WIN32
+/* winsock2 must precede windows.h (the classic ordering fix) - the tcp_*
+ * functions at the end of this file are the `net` orb's floor. FD_SETSIZE
+ * must precede winsock2.h too: the default 64 is smaller than the task table,
+ * and the scheduler selects over every socket a task is parked on. */
+#define FD_SETSIZE 1024
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#include <windows.h>
+#endif
 #include "orion_stack.c"
 #endif
 
@@ -1274,16 +1285,6 @@ long long orion_breakpoint(const char *where) {
     }
 }
 #ifdef _WIN32
-/* winsock2 must precede windows.h (the classic ordering fix) - the tcp_*
- * functions at the end of this file are the `net` orb's floor. FD_SETSIZE
- * must precede winsock2.h too: the default 64 is smaller than the task table,
- * and the scheduler selects over every socket a task is parked on. */
-#define FD_SETSIZE 1024
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
-#include <windows.h>
-
 /* Crash forensics: on an unhandled fault, print the exception code
  * and the MODULE-RELATIVE offset (symbolizable against the link map
  * orbit emits next to the exe) before dying. Fail fast, but say

@@ -44,8 +44,6 @@ static void stack_say(const uintptr_t *sp, char *out, size_t room) {
 }
 
 #if defined(_WIN32)
-#include <windows.h>
-
 /* Room to say it in, on the stack that ran out. Asked for by every thread and
  * every task. */
 void orion_stack_guard(void) {
