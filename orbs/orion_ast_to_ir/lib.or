@@ -8486,6 +8486,8 @@ define num_k_vpnum(variant: text, i: number) -> text:
 # Constructing a variant writes its payload: a bare number marks the slot, a list
 # and the slot are one answer.
 define num_scan_payload(variant: text, args: [table], fn_name: text):
+    if not num_is_variant(variant):
+        return
     loop i in 0 until length(args):
         if slot_has(num_k_vpnum(variant, i)) and num_expr_real(args[i], fn_name):
             num_mark(num_k_vpay(variant, i))
@@ -8493,6 +8495,8 @@ define num_scan_payload(variant: text, args: [table], fn_name: text):
             num_agree(args[i], fn_name, num_k_in(num_k_vpay(variant, i), 1), 0)
 
 define num_build_payload(variant: text, args: [table], fn_name: text) -> [table]:
+    if not num_is_variant(variant):
+        return args
     edit out: [table] = []
     loop i in 0 until length(args):
         out = append(out, if slot_has(num_k_note("payheld", variant, "{i}")) then num_real_elems(args[i], fn_name, num_k_in(num_k_vpay(variant, i), 1)) else args[i])
@@ -8544,11 +8548,15 @@ define num_wrapped(node: table) -> [table]:
     if kind is "Call" or kind is "MethodCall":
         variant = spoken_declared(get(node, if kind is "Call" then "callee" else "method"))
         args = get_list(node, "args")
-        loop i in 0 until length(args):
+        loop i in 0 until (if num_is_variant(variant) then length(args) else 0):
             level = num_wrap_level(variant, i)
             if level >= 0:
                 held = append(held, {"arg": args[i], "level": level, "at": i})
     held
+
+# `num_register` notes a variant as no function.
+define num_is_variant(name: text) -> truth:
+    slot_has(num_k_note("nofn", "", name))
 
 define num_wrap_level(variant: text, i: number) -> number:
     slot_int_or_zero(num_k_note("wraps", spoken_declared(variant), "{i}")) - 1
@@ -9036,8 +9044,28 @@ define num_answers(node: table) -> [table]:
 
 # Are the values `depth` levels inside this list or table real?
 define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
-    edit real = false
+    holders = num_holders(node)
+    num_holders_real(holders, num_sites(holders, fn_name), fn_name, depth)
+
+# The answers of `node` that can hold something, and the site of each.
+define num_holders(node: table) -> [table]:
+    edit out: [table] = []
     loop one in num_answers(node):
+        kind = get(one, "kind")
+        if not (kind is "Int" or kind is "Str" or kind is "Float" or kind is "Binary" or kind is "Unary" or kind is "Cast" or kind is "Lambda"):
+            out = append(out, one)
+    out
+
+define num_sites(holders: [table], fn_name: text) -> [text]:
+    edit out = part([""], 0, 0)
+    loop one in holders:
+        out = append(out, num_elem_site(one, fn_name))
+    out
+
+define num_holders_real(holders: [table], sites: [text], fn_name: text, depth: number) -> truth:
+    edit real = false
+    loop oi in 0 until length(holders):
+        one = holders[oi]
         kind = get(one, "kind")
         edit held: [table] = []
         if kind is "ListLit":
@@ -9062,8 +9090,7 @@ define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
                 real = true
         if kind is "Question" and num_elem_real(get_map(one, "inner"), fn_name, depth + 1):
             real = true
-        site = num_elem_site(one, fn_name)
-        if site is not "" and slot_has(num_k_in(site, depth)):
+        if sites[oi] is not "" and slot_has(num_k_in(sites[oi], depth)):
             real = true
     real
 
@@ -9087,8 +9114,12 @@ define num_mark_elems(node: table, fn_name: text, depth: number):
 # real on either side is real on both. `from` says how far inside `node` the
 # site's own elements sit.
 define num_agree(node: table, fn_name: text, site: text, from: number):
+    holders = num_holders(node)
+    if length(holders) is 0:
+        return
+    sites = num_sites(holders, fn_name)
     loop d in 0 until num_levels():
-        if num_elem_real(node, fn_name, d + from):
+        if num_holders_real(holders, sites, fn_name, d + from):
             num_mark(num_k_in(site, d))
         if slot_has(num_k_in(site, d)):
             num_mark_elems(node, fn_name, d + from)
@@ -9314,10 +9345,14 @@ define num_scan_expr(given: table, fn_name: text):
     if kind is "Call":
         callee = num_callee(fn_name, get(node, "callee"))
         args = get_list(node, "args")
+        # Without a first parameter it is nothing `num_register` knows.
+        has_params = slot_has(num_k_pname(callee, 0))
         loop arg_index in 0 until length(args):
             arg = num_arg_value(args[arg_index])
-            ai = num_arg_slot(callee, args[arg_index], arg_index)
             num_scan_expr(arg, fn_name)
+            if not has_params:
+                continue
+            ai = num_arg_slot(callee, args[arg_index], arg_index)
             if slot_has(num_k_pnum(callee, ai)) and num_expr_real(arg, fn_name):
                 num_mark(num_k_var(callee, slot_get(num_k_pname(callee, ai))))
             # A LIST argument and its parameter must AGREE, not merely taint
