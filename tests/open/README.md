@@ -33,11 +33,6 @@ way. 100 programs held.
 - `lambda_named_like_builtin`: the builtin wins, silently since `428b678`.
 - `untold_some_struct`: invalid IR.
 
-## 4. Lowercase types become `number`
-
-As a field, in lists, and inside `maybe`, `result`, `list of`, `table of`.
-Three of five programs written from the docs met this first.
-
 ## 5. The docs promise what is not so
 
 - `edit_parameter`: decided to be in-out and marked at the call,
