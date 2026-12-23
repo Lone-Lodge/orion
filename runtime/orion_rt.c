@@ -1882,6 +1882,18 @@ long long orion_trail_note_trap(void) {
     return n;
 }
 
+/* `t[k]` for a key the table does not hold. */
+void orion_no_key(const char *key) {
+    printf("orion: no key \"%s\" in the table\n", key);
+    orion_trail_note_trap();
+    exit(70);
+}
+void orion_no_key_ik(long long key) {
+    printf("orion: no key %lld in the table\n", key);
+    orion_trail_note_trap();
+    exit(70);
+}
+
 #if !defined(_WIN32) && !defined(__wasm__)
 #include <unistd.h>
 #endif
