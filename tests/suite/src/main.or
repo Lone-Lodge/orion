@@ -6,9 +6,10 @@ external define orion_console_color() -> int
 #
 # Each tests/test_<EXPECTED>.or contains an Orion source program that
 # should compile and run with exit code EXPECTED. Two phases:
-#   1. EMIT (serial, in-process): lex/parse/emit every test to LLVM IR.
-#      The compiler's recursion needs the main stack - it does not fit a
-#      task's 256 KB fiber, which is why this phase stays out of tasks.
+#   1. EMIT (parallel): lex/parse/emit every test to LLVM IR. The compiler's
+#      recursion needs a main stack - it does not fit a task's 256 KB fiber -
+#      and each compile leaves 40 MB behind, so the runner starts ITSELF on a
+#      few tests at a time and the memory goes back with the child.
 #   2. LINK+RUN (parallel): a pool of worker tasks, one per hardware
 #      thread. clang and the test exe are CHILD PROCESSES started with
 #      start_command_to_file; `finished_within` parks the task, so the
@@ -113,6 +114,39 @@ define emit_one(src_path: text, ll_path: text, mangle: text, host_triple: text) 
         write_file("{ll_path}.host.ll", host_text)
     1
 
+
+define emit_batch() -> number: 20
+
+# What this program is as a child: emit the tests `from until to`. A test that
+# was emitted leaves how long it took beside its .ll; one without that failed.
+define emit_some(files: [text], from: number, to: number):
+    # Keep the in-process compiler's per-file "orbs N" chatter off the progress
+    # line (it prints once per compile otherwise).
+    slot_set("drv:quiet", 1)
+    loop i in from until to:
+        emit_start = now()
+        if emit_one("tests/{files[i]}", "dist/{files[i]}.ll", host_mangle(), host_triple_of()) is 1:
+            write_file("dist/.emitted_{files[i]}.txt", "{elapsed(emit_start)}")
+
+# One worker task of phase 1: take the next batch, wait for its child, repeat.
+define emitter(w: number) -> number:
+    files = or_files()
+    total = length(files)
+    loop:
+        from = slot_get_number("next")
+        if from >= total:
+            break
+        to = if from + emit_batch() < total then from + emit_batch() else total
+        slot_set("next", to)
+        child = start_command(arg(0), [if arg_count() > 1 then arg(1) else "", "emit", "{from}", "{to}"])
+        if child < 0 or not finished_within(child, 600000):
+            stopped = stop_command(child)
+        reaped = command_result(child)
+        loop i in from until to:
+            took = read_file("dist/.emitted_{files[i]}.txt")
+            slot_set("ok:{files[i]}", if took is "" then 0 else 1)
+            slot_set("ems:{files[i]}", if took is "" then 0 else to_whole(took as number))
+    0
 
 # Link one emitted test with clang and run the exe, both as child processes
 # the task can park on. Records the outcome in the shared counters and
@@ -235,11 +269,12 @@ define worker(w: number) -> number:
 
 
 define main() -> number:
+    if arg_count() is 5 and arg(2) is "emit":
+        emit_some(or_files(), to_whole(arg(3) as number), to_whole(arg(4) as number))
+        return 0
     wall_start = now()
     mkdir_all("dist")
     clang_path = host_clang()
-    mangle = host_mangle()
-    host_triple = host_triple_of()
     rt_obj = "dist/orion_rt.o"
     rt_c = "../../runtime/orion_rt.c"
     # Pre-compile the runtime ONCE to object files. Every test then just
@@ -276,20 +311,18 @@ define main() -> number:
     print_line("")
 
     is_tty = orion_console_color() is 1
-    # Keep the in-process compiler's per-file "orbs N" chatter off the progress
-    # line (it prints once per compile otherwise).
-    slot_set("drv:quiet", 1)
-
-    # Phase 1: emit every test to IR, serially, on the main stack.
-    loop file_index in 0 until total_tests:
-        filename = files[file_index]
-        emit_start = now()
-        ok = emit_one("tests/{filename}", "dist/{filename}.ll", mangle, host_triple)
-        slot_set("ok:{filename}", ok)
-        slot_set("ems:{filename}", elapsed(emit_start))
-        if is_tty:
-            shown = file_index + 1
-            print("{cr}  {c_dim}emit {shown}/{total_tests}  {filename}{c_off}{esc}[K")
+    # Phase 1: emit every test to IR, a batch to each child.
+    jobs = cpu_count()
+    loop filename in files:
+        junk = remove_file("dist/.emitted_{filename}.txt")
+    slot_set("next", 0)
+    if is_tty:
+        print("  {c_dim}emit {total_tests}{c_off}")
+    edit emitters = []
+    loop w in 0 until jobs:
+        emitters = append(emitters, spawn(emitter, w))
+    loop t in 0 until length(emitters):
+        junk = await(emitters[t])
     if is_tty:
         print("{cr}{esc}[K")
 
@@ -303,7 +336,6 @@ define main() -> number:
     slot_set("tbytes", 0)
     slot_set("total", total_tests)
     slot_set("tty", if is_tty then 1 else 0)
-    jobs = cpu_count()
     edit workers = []
     loop w in 0 until jobs:
         workers = append(workers, spawn(worker, w))
