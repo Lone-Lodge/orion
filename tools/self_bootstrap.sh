@@ -69,7 +69,7 @@ link_stage() {
         sed -e "2s#e-m:w#e-m:${MANGLE}#" \
             -e "3s#x86_64-pc-windows-msvc[0-9.]*#${HOST_TRIPLE}#" \
             "$1" > "$1.host.ll"
-        "$CLANG" $OPT "$1.host.ll" "$RT" $STACK_LINK -o "$2"
+        "$CLANG" $OPT "$1.host.ll" "$RT" -lm -o "$2"
         rm -f "$1.host.ll"
     else
         "$CLANG" $OPT "$1" "$RT" $STACK_LINK -o "$2"

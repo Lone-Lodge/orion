@@ -51,9 +51,9 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 # Windows triple, so POSIX hosts rewrite the two header lines before clang.
 case "$(uname -s 2>/dev/null || echo Linux)" in
     MINGW*|MSYS*|CYGWIN*|Windows*) MANGLE=""; TRIPLE=""; STACK="-Xlinker /STACK:67108864" ;;
-    Darwin) MANGLE="o"; STACK=""
+    Darwin) MANGLE="o"; STACK="-lm"
             if [ "$(uname -m)" = "arm64" ]; then TRIPLE="arm64-apple-macosx"; else TRIPLE="x86_64-apple-macosx"; fi ;;
-    *)      MANGLE="e"; TRIPLE="x86_64-unknown-linux-gnu"; STACK="" ;;
+    *)      MANGLE="e"; TRIPLE="x86_64-unknown-linux-gnu"; STACK="-lm" ;;
 esac
 
 echo "==> pre-building the runtime once"

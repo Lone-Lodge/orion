@@ -21,10 +21,10 @@ CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 # self_bootstrap.sh for the rationale). POSIX retargets the emitted IR;
 # Windows links it natively with a /STACK reserve for deep recursion.
 case "$(uname -s 2>/dev/null || echo unknown)" in
-    Linux)  HOST_TRIPLE="x86_64-unknown-linux-gnu"; MANGLE="e"; RETARGET=1; STACK_LINK="" ;;
+    Linux)  HOST_TRIPLE="x86_64-unknown-linux-gnu"; MANGLE="e"; RETARGET=1; STACK_LINK="-lm" ;;
     Darwin)
         if [ "$(uname -m)" = "arm64" ]; then HOST_TRIPLE="arm64-apple-macosx"; else HOST_TRIPLE="x86_64-apple-macosx"; fi
-        MANGLE="o"; RETARGET=1; STACK_LINK="" ;;
+        MANGLE="o"; RETARGET=1; STACK_LINK="-lm" ;;
     MINGW*|MSYS*|CYGWIN*|Windows*)
         RETARGET=0
         # UTF-8 code page for orbit itself, same as every exe it links
@@ -32,7 +32,7 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
         # Dash-prefixed so MSYS/Git-Bash does not mistake "/MANIFESTINPUT:path"
         # for a POSIX path list and rewrite it. lld-link takes either prefix.
         STACK_LINK="-Xlinker /STACK:67108864 -Xlinker -MANIFEST:EMBED -Xlinker -MANIFESTINPUT:$ROOT/runtime/orion.manifest" ;;
-    *)      HOST_TRIPLE="x86_64-unknown-linux-gnu"; MANGLE="e"; RETARGET=1; STACK_LINK="" ;;
+    *)      HOST_TRIPLE="x86_64-unknown-linux-gnu"; MANGLE="e"; RETARGET=1; STACK_LINK="-lm" ;;
 esac
 
 echo "==> compile tools/orbit.or -> orbit.ll"
