@@ -123,13 +123,20 @@ define jsn_text(b: [number], start: number, after: number) -> text:
     to = after - 1
     if jsn_has_escape(b, from, to) then jsn_unescape(b, from, to) else text_of(bytes_part(b, from, to))
 
+# What each key holds, kept beside the table itself: see orion_rt.c.
+external define table_note(t: table, note: table) -> int
+external define table_noted(t: table, key: text) -> int
+
 # --- values ---
 # Every parser returns {"v": value, "i": index-just-past}. The caller knows
-# which shape it asked for and reads "v" with the matching typed getter. What
+# which shape it asked for and reads "v" with the matching typed getter. "k"
+# is the kind, a place in `jsn_kinds`. What
 # is not JSON at byte `p` answers an "i" of -1 - p, and everyone passes it on.
 
+jsn_kinds = ["unknown", "number", "text", "truth", "object", "list", "null"]
+
 define jsn_bad(at: number) -> table:
-    {"v": 0, "i": 0 - 1 - at}
+    {"v": 0, "k": 0, "i": 0 - 1 - at}
 
 define jsn_value(b: [number], start: number) -> table:
     i = jsn_ws(b, start)
@@ -142,23 +149,23 @@ define jsn_value(b: [number], start: number) -> table:
         return jsn_array(b, i)
     if c is 34:
         after = jsn_str_end(b, i)
-        return if after < 0 then jsn_bad(i) else {"v": jsn_text(b, i, after), "i": after}
+        return if after < 0 then jsn_bad(i) else {"v": jsn_text(b, i, after), "k": 2, "i": after}
     if c is 116:
-        return jsn_word(b, i, "true", 1)
+        return jsn_word(b, i, "true", 1, 3)
     if c is 102:
-        return jsn_word(b, i, "false", 0)
+        return jsn_word(b, i, "false", 0, 3)
     if c is 110:
-        return jsn_word(b, i, "null", 0)
+        return jsn_word(b, i, "null", 0, 6)
     jsn_number(b, i)
 
-define jsn_word(b: [number], start: number, word: text, value: number) -> table:
+define jsn_word(b: [number], start: number, word: text, value: number, kind: number) -> table:
     after = start + bytes_count(word)
     if after > length(b):
         return jsn_bad(start)
     loop k in start until after:
         if b[k] is not byte_at(word, k - start):
             return jsn_bad(start)
-    {"v": value, "i": after}
+    {"v": value, "k": kind, "i": after}
 
 # Index just past the digits from `start`.
 define jsn_digits(b: [number], start: number) -> number:
@@ -197,14 +204,15 @@ define jsn_number(b: [number], start: number) -> table:
         i = jsn_digits(b, power)
         if i is power:
             return jsn_bad(start)
-    {"v": if neg then 0 - v else v, "i": i}
+    {"v": if neg then 0 - v else v, "k": 1, "i": i}
 
 define jsn_object(b: [number], start: number) -> table:
     n = length(b)
     edit out = {}
+    edit kinds: table of number = {}
     edit i = jsn_ws(b, start + 1)
     if i < n and b[i] is 125:
-        return {"v": out, "i": i + 1}
+        return {"v": out, "k": 4, "i": i + 1}
     loop:
         if i >= n or b[i] is not 34:
             return jsn_bad(i)
@@ -220,20 +228,22 @@ define jsn_object(b: [number], start: number) -> table:
         if i < 0:
             return vr
         out = set(out, key, get(vr, "v"))
+        kinds[key] = get_int(vr, "k")
         i = jsn_ws(b, i)
         if i < n and b[i] is 125:
             break
         if i >= n or b[i] is not 44:
             return jsn_bad(i)
         i = jsn_ws(b, i + 1)
-    {"v": out, "i": i + 1}
+    table_note(out, kinds)
+    {"v": out, "k": 4, "i": i + 1}
 
 define jsn_array(b: [number], start: number) -> table:
     n = length(b)
     edit items = []
     edit i = jsn_ws(b, start + 1)
     if i < n and b[i] is 93:
-        return {"v": items, "i": i + 1}
+        return {"v": items, "k": 5, "i": i + 1}
     loop:
         vr = jsn_value(b, i)
         i = get_int(vr, "i")
@@ -246,7 +256,7 @@ define jsn_array(b: [number], start: number) -> table:
         if i >= n or b[i] is not 44:
             return jsn_bad(i)
         i = i + 1
-    {"v": items, "i": i + 1}
+    {"v": items, "k": 5, "i": i + 1}
 
 # --- public surface ---
 
@@ -280,13 +290,29 @@ define jsn_stop(why: text) -> table:
     stop_with("json_parse: {why}")
     {}
 
+# What a key holds: "number", "text", "truth", "object", "list" or "null"; ""
+# when it is not there, "unknown" when the table was changed after it was read.
+public define json_kind(o: table, key: text) -> text:
+    example json_kind(json_parse("\{\"s\": \"hi\"\}"), "s") is "text"
+    if has(o, key) then jsn_kinds[table_noted(o, key)] else ""
+
+# Is there a value, to be read as `wanted`? null is none.
+define jsn_holds(o: table, key: text, reader: text, wanted: text) -> truth:
+    kind = json_kind(o, key)
+    if kind is "" or kind is "null":
+        return false
+    fits = kind is wanted or kind is "unknown" or (kind is "truth" and wanted is "number")
+    if not fits:
+        stop_with("{reader}: \"{key}\" holds {kind}, ask `json_kind` first")
+    true
+
 public define json_obj(o: table, key: text) -> table:
     example json_has(json_obj(json_parse("\{\"o\": \{\"k\": 1\}\}"), "o"), "k")
-    if has(o, key) then get_map(o, key) else {}
+    if jsn_holds(o, key, "json_obj", "object") then get_map(o, key) else {}
 
 public define json_text(o: table, key: text) -> text:
     example json_text(json_parse("\{\"s\": \"hi\"\}"), "s") is "hi"
-    if has(o, key) then get(o, key) else ""
+    if jsn_holds(o, key, "json_text", "text") then get(o, key) else ""
 
 # A WHOLE number out of the dynamic reader, and the name says so: a table
 # slot is one machine word, and this side of the orb puts a whole number in
@@ -299,11 +325,11 @@ public define json_text(o: table, key: text) -> text:
 public define json_whole(o: table, key: text) -> number:
     example json_whole(json_parse("\{\"n\": 7\}"), "n") is 7
     example json_whole(json_parse("\{\"x\": 1.5\}"), "x") is 1
-    if has(o, key) then get_int(o, key) else 0
+    if jsn_holds(o, key, "json_whole", "number") then get_int(o, key) else 0
 
 public define json_list(o: table, key: text) -> [table]:
     example length(json_list(json_parse("\{\"xs\": [1, 2]\}"), "xs")) is 2
-    if has(o, key) then get_list(o, key) else []
+    if jsn_holds(o, key, "json_list", "list") then get_list(o, key) else []
 
 public define json_has(o: table, key: text) -> truth:
     example json_has(json_parse("\{\"a\": 1\}"), "a")
