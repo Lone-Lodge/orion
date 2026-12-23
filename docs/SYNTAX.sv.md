@@ -42,6 +42,8 @@ En tables **element är dess nyckel**. `table of T` säger vad värdena är, pre
 `list of T` säger vad elementen är. En **bar `table` vägrar `t[k]`**: den gissade `text`,
 så att läsa ett tal ur en gav programmet en pekare byggd av talet. `loop k in t:` ger nycklarna, `loop k, v in t:` ger båda,
 `contains(t, k)` frågar efter nyckeln. Från en nyckel når du värdet, från ett värde når du inte nyckeln.
+Utan utskriven typ gäller de första värdena: `edit t = {"a": 1}` tar bara tal, och
+`edit t: table = {"a": 1}` tar vad som helst.
 En table vars värden verkligen skiljer sig vägrar också, och hänvisar till
 `get_int` / `get_map` / `get_list`. Det är kompilatorns egen AST, inte vanlig kod.
 
@@ -174,8 +176,7 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 **Inget faller bort tyst.** Kompilatorn vägrar det som ser glömt ut:
 
 - Ett svar som ingen tar emot. `save(w)` där `save` svarar med något skrivs `_ = save(w)` när
-  svaret inte spelar någon roll. Det gäller funktioner som skriver ut sitt svar med `->`, och
-  de som skickar vidare ett `result` eller `maybe`.
+  svaret inte spelar någon roll. Det gäller också en funktion utan `->`, om den slutar i ett värde.
 - Ett namn eller en parameter som aldrig läses. Heter det `_något` är det meningen.
 - En rad som bara är ett värde: `x is 5` där `x = 5` var tänkt.
 
