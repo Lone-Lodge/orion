@@ -9,16 +9,9 @@ per cause, and delete the program here in the same commit. `lib.or` below is
 `orbs/orion_ast_to_ir/lib.or`; look functions up by name.
 
 `python tests/open/fuzz.py 0 20` runs random list programs against a Python
-model with deep copies. 180 programs held. It does not know the shapes under 1
-yet: teach `gen.py` them once they are fixed.
-
-## 1. Two names share a list
-
-A list is a value, but the pass that removes needless copies (`own_*`, `upp_*`)
-answers "no copy" for shapes it does not recognise. Turn that round: copy when
-unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
-after.
-
+model with deep copies. It knows every shape that once let two names share a
+list, but for a function in a field: `number_list_function_field` stands in the
+way. 100 programs held.
 
 ## 2. Parallel loops
 
@@ -61,6 +54,8 @@ Three of five programs written from the docs met this first.
 - `arena_*`: a list or table born outside an arena and grown inside is
   overwritten after `arena_reset`. Slots have a check. Arena reset across
   `yield_now` is not settled.
+- `true_in_choose`: `true` and `false` as patterns are taken for new names, so
+  the first arm always wins.
 - `variant_named_add`: an enum variant named `add` breaks `orbs/math`.
 
 ## 7. Right code refused
@@ -79,6 +74,8 @@ Three of five programs written from the docs met this first.
 
 ## Also seen
 
+- `xs or ys` between two lists or tables is invalid IR; `if xs` is refused with a
+  line.
 - `100000000 / 1` prints `1e+08`. `round(-2.5)` is -3, which no doc says.
 - The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
