@@ -239,7 +239,7 @@ static size_t blocks_take(size_t count, size_t fill) {
 }
 
 static void blocks_release(size_t b, size_t count) {
-    size_t limit = HEAP_KEEP + heap_lent / 8;
+    size_t limit = HEAP_KEEP + heap_lent / 32;
     for (size_t i = b; i < b + count; i++) {
         heap_info[i].state = BLOCK_FREE;
         if (heap_info[i].committed) heap_idle++;
@@ -337,12 +337,37 @@ static heap_head *large_take(size_t size, size_t room) {
     return (heap_head *)(heap_base + (b << BLOCK_SHIFT));
 }
 
+/* Can a large cell take the blocks after it too, so that it has `span`? */
+static int large_stretch(size_t b, size_t span) {
+    heap_block *info = &heap_info[b];
+    size_t end = b + span, had = b + info->next;
+    if (end > heap_blocks) return 0;
+    for (size_t i = had; i < end && i < heap_used; i++)
+        if (heap_info[i].state != BLOCK_FREE) return 0;
+    if (end > heap_used) {
+#if defined(__wasm__)
+        if (end > info_room) return 0;
+#else
+        if (!os_commit(heap_info + heap_used, (end - heap_used) * sizeof *heap_info)) return 0;
+#endif
+        heap_used = end;
+    }
+    for (size_t i = had; i < end; i++) {
+        if (heap_info[i].committed) heap_idle--;
+        heap_info[i].state = BLOCK_REST;
+        heap_info[i].next = (unsigned int)(i - b);
+    }
+    info->next = (unsigned int)span;
+    os_large_pages(heap_base + (had << BLOCK_SHIFT), (end - had) << BLOCK_SHIFT);
+    return 1;
+}
+
 /* Is there room for `size` bytes where the large cell already lies? */
 static int large_widen(heap_head *cell, size_t size) {
     size_t b = (size_t)((unsigned char *)cell - heap_base) >> BLOCK_SHIFT;
     size_t fill = (size + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
     heap_block *info = &heap_info[b];
-    if (info->state != BLOCK_LARGE || fill > info->next) return 0;
+    if (info->state != BLOCK_LARGE || (fill > info->next && !large_stretch(b, fill))) return 0;
     if (fill > info->live) {
         blocks_lend(b + info->live, fill - info->live);
         info->live = (unsigned int)fill;
@@ -573,9 +598,28 @@ void *realloc(void *p, size_t n) {
 }
 #endif
 
-/* ---- Lists: [room, length, items] ---- */
+/* ---- Lists: [room, length, items] ----
+ * An item is a word. In a list that began as truths it is a byte, and the room
+ * is written as a negative number. Whoever reads an item looks at that sign, so
+ * nobody has to know beforehand which kind a list is. */
+static inline int list_narrow(const long long *list) { return list[0] < 0; }
+static inline long long list_room(const long long *list) { return list_narrow(list) ? -list[0] : list[0]; }
+
+static long long list_item(const long long *list, long long at) {
+    return list_narrow(list) ? ((const unsigned char *)(list + 2))[at] : list[at + 2];
+}
+
+static void list_write(long long *list, long long at, long long word) {
+    if (list_narrow(list)) ((unsigned char *)(list + 2))[at] = (unsigned char)word;
+    else list[at + 2] = word;
+}
+
+static size_t list_size(long long room, int narrow) {
+    return (size_t)(16 + (narrow ? (room + 7) & ~7LL : room * 8));
+}
+
 void *orion_list_make(long long n) {
-    long long *list = (long long *)orion_new(16 + n * 8, KIND_LIST);
+    long long *list = (long long *)orion_new((long long)list_size(n, 0), KIND_LIST);
     list[0] = list[1] = n;
     return list;
 }
@@ -583,46 +627,61 @@ void *orion_list_make(long long n) {
 /* The items just copied into `list` lie in both lists now. */
 void orion_keep_items(void *list, const void *from) {
     const long long *at = (const long long *)list;
+    if (list_narrow(at)) return;
     if (from && value_at((long long)(uintptr_t)from) && !((const heap_head *)from)[-1].holds) return;
     for (long long i = 0; i < at[1]; i++) orion_keep(list, at[i + 2]);
+}
+
+/* A copy of `from` with this much room, and maybe addresses to spare. */
+static long long *list_copy(const long long *from, long long room, int narrow, int spare) {
+    size_t size = list_size(room, narrow);
+    long long *list = (long long *)value_new((long long)size, (long long)(spare && size > HEAP_SMALL && !HEAP_PAGE ? size * 4 : size), KIND_LIST);
+    list[0] = narrow ? -room : room;
+    list[1] = from[1];
+    if (narrow == list_narrow(from)) {
+        memcpy(list + 2, from + 2, narrow ? (size_t)from[1] : (size_t)from[1] * 8);
+        orion_keep_items(list, from);
+    } else {
+        for (long long i = 0; i < from[1]; i++) list_write(list, i, list_item(from, i));
+    }
+    return list;
 }
 
 /* A copy with room to grow. */
 void *orion_list_wider(const void *from) {
     const long long *old = (const long long *)from;
-    long long n = old[1], room = n < 1 ? 4 : (n + 1) * 2;
-    long long *list = (long long *)orion_list_make(room);
-    list[1] = n;
-    memcpy(list + 2, old + 2, (size_t)n * 8);
-    orion_keep_items(list, from);
-    return list;
+    return list_copy(old, old[1] < 1 ? 4 : (old[1] + 1) * 2, list_narrow(old), 0);
+}
+
+/* The same where a truth comes next: what is empty becomes a list of bytes. */
+void *orion_list_wider_truth(const void *from) {
+    const long long *old = (const long long *)from;
+    return old[1] ? orion_list_wider(from) : list_copy(old, 16, 1, 0);
 }
 
 /* A full list that is written in place gets `word` too. A large one grows where
- * it lies: it is made with addresses to spare, which cost nothing. */
+ * it lies: it is made with addresses to spare, which cost nothing. A list of
+ * bytes comes here for every word that was not known to be a truth. */
 void *orion_list_more(long long *list, long long word) {
-    long long n = list[1], room = n < 2 ? 4 : n * 2;
-    size_t size = (size_t)(16 + room * 8);
-    long long *wider = list;
-    if (size > HEAP_SMALL && list[0] && large_widen((heap_head *)list - 1, size + sizeof(heap_head))) {
-        list[0] = room;
-    } else {
-        int large = size > HEAP_SMALL && !HEAP_PAGE;
-        wider = (long long *)value_new((long long)size, (long long)(large ? size * 4 : size), KIND_LIST);
-        wider[0] = room;
-        wider[1] = n;
-        memcpy(wider + 2, list + 2, (size_t)n * 8);
-        orion_keep_items(wider, list);
+    long long n = list[1], room = list_room(list);
+    int narrow = list_narrow(list), fits = !narrow || (word & ~1LL) == 0;
+    if (n >= room || !fits) {
+        if (n >= room) room = n < 2 ? 4 : n * 2;
+        size_t size = list_size(room, narrow);
+        if (fits && list[0] && size > HEAP_SMALL && large_widen((heap_head *)list - 1, size + sizeof(heap_head)))
+            list[0] = narrow ? -room : room;
+        else
+            list = list_copy(list, room, narrow && fits, 1);
     }
-    wider[n + 2] = word;
-    wider[1] = n + 1;
-    return wider;
+    list_write(list, n, word);
+    list[1] = n + 1;
+    return list;
 }
 
 void orion_list_put(void *list, long long at, long long word) {
-    long long *slot = (long long *)list + at + 2, was = *slot;
+    long long was = list_item((long long *)list, at);
     orion_keep(list, word);
-    *slot = word;
+    list_write((long long *)list, at, word);
     orion_drop(was);
 }
 
