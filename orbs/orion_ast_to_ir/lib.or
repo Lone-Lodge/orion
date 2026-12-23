@@ -8652,15 +8652,26 @@ define num_never(node: table, fn_name: text) -> truth:
     false
 
 # The site that says what this list or table holds, or "" when it has none.
+# `t._1` is one place in a tuple, and each place is whole or not on its own:
+# `(1.5, 2)` must not make the 2 a fraction. "" when `node` is not such a read.
+define num_tuple_place(node: table, fn_name: text) -> text:
+    held = get(node, "object")
+    if get(held, "kind") is not "Ident" or not slot_has(num_k_note("tuple", fn_name, get(held, "name"))):
+        return ""
+    field = get(node, "field")
+    num_k_tvar(fn_name, get(held, "name"), parse_int(part(field, 1, length(field))))
+
 define num_elem_site(given: table, fn_name: text) -> text:
     node = num_as_call(given)
     kind = get(node, "kind")
     if kind is "Ident":
         return num_k_elem(fn_name, get(node, "name"))
     if kind is "Field":
-        return num_k_in(num_k_field(get(node, "field")), 1)
+        place = num_tuple_place(node, fn_name)
+        return num_k_in(if place is "" then num_k_field(get(node, "field")) else place, 1)
     if kind is "StructCons":
         return num_struct_site(get(node, "name"))
+
     if kind is "Index":
         outer = num_elem_site(get(node, "object"), fn_name)
         return if outer is "" then "" else num_k_in(outer, 1)
@@ -8835,18 +8846,13 @@ define num_expr_real(node: table, fn_name: text) -> truth:
         if slot_has(num_k_ftret(fn_name, get(node, "callee"))) or num_generic_real(node, fn_name, 0):
             real = true
     if kind is "Field":
-        real = slot_has(num_k_field(get(node, "field")))
+        place = num_tuple_place(node, fn_name)
+        real = slot_has(if place is "" then num_k_field(get(node, "field")) else place)
     if kind is "Question":
         real = slot_has(num_k_vpay(num_unwraps(node, fn_name), 0)) or num_elem_real(get_map(node, "inner"), fn_name, 0)
     if kind is "Index":
         real = num_elem_real(get(node, "object"), fn_name, 0)
-        # A TUPLE read is per POSITION: destructuring lowers to `temp[i]` with
-        # a literal i, so the position is known and each one keeps its own
-        # answer. A list shares one answer across all its elements; a tuple
-        # must not, or `(1.5, 2)` would make the 2 a double nobody asked for.
-        if get(get(node, "object"), "kind") is "Ident" and get(get(node, "index"), "kind") is "Int":
-            if slot_has(num_k_tvar(fn_name, get(get(node, "object"), "name"), parse_int(get(get(node, "index"), "value")))):
-                real = true
+
     if kind is "Perform":
         real = slot_has(num_k_ret(get(num_as_call(node), "callee")))
     if kind is "MethodCall":
@@ -8916,6 +8922,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_tell(num_k_note("typed", fn_name, get(stmt, "name")), num_type_of(val, fn_name))
         # A binding that holds a TUPLE keeps one answer per position.
         num_bind_tuple(val, fn_name, get(stmt, "name"))
+        num_same_tuple(val, fn_name, get(stmt, "name"))
         if has(stmt, "decl_type"):
             num_register_fntype(get_map(stmt, "decl_type"), fn_name, get(stmt, "name"))
         num_hold_fn(num_name_site(fn_name, get(stmt, "name")), val, fn_name)
@@ -8924,6 +8931,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_scan_expr(rex, fn_name)
         if num_expr_real(rex, fn_name):
             num_mark(num_k_ret(fn_name))
+        num_tuple_answer(rex, fn_name)
         num_agree(rex, fn_name, num_k_eret(fn_name), 0)
         if slot_has(num_k_note("fnp", fn_name, "")):
             num_hold_fn(num_name_site(fn_name, ""), rex, fn_name)
@@ -9004,6 +9012,7 @@ define num_scan_expr(given: table, fn_name: text):
                 loop tii in 0 until length(t_items):
                     if num_expr_real(t_items[tii], fn_name):
                         num_mark(num_k_tvar(callee, t_pname, tii))
+                    num_agree(t_items[tii], fn_name, num_k_in(num_k_tvar(callee, t_pname, tii), 1), 0)
             if slot_has(num_k_lpnum(callee, ai)):
                 num_agree(arg, fn_name, num_k_elem(callee, slot_get(num_k_pname(callee, ai))), 0)
         if slot_has(num_k_note("fnp", fn_name, get(node, "callee"))):
@@ -9169,6 +9178,7 @@ define num_register(decls: [table]):
                 # call mark the fields its argument actually fills.
                 if has(p, "type") and get(get(p, "type"), "kind") is "TupleType":
                     slot_set(num_k_tpnum(fname, pi), 1)
+                    slot_set(num_k_note("tuple", fname, get(p, "name")), 1)
                     tp_els = get_list(get(p, "type"), "elems")
                     loop tpj in 0 until length(tp_els):
                         if num_is_declared_real(get(tp_els[tpj], "name")):
@@ -9270,23 +9280,40 @@ define num_scan_fn(d: table):
 define num_bind_tuple(val: table, fn_name: text, name: text):
     if get(val, "kind") is "Tuple":
         items = get_list(val, "items")
+        num_mark(num_k_note("tuple", fn_name, name))
         loop ti in 0 until length(items):
             if num_expr_real(items[ti], fn_name):
                 num_mark(num_k_tvar(fn_name, name, ti))
+            num_agree(items[ti], fn_name, num_k_in(num_k_tvar(fn_name, name, ti), 1), 0)
     if get(val, "kind") is "Call":
         callee = get(val, "callee")
         if slot_has(num_k_tnum(callee)):
+            num_mark(num_k_note("tuple", fn_name, name))
             loop tj in 0 until 8:
                 if slot_has(num_k_tret(callee, tj)):
                     num_mark(num_k_tvar(fn_name, name, tj))
+                num_one_answer([num_k_in(num_k_tret(callee, tj), 1), num_k_in(num_k_tvar(fn_name, name, tj), 1)])
 
 # A tuple in answer position marks each of its positions.
+# Two names for one tuple agree place by place.
+define num_same_tuple(val: table, fn_name: text, name: text):
+    from = get(val, "name")
+    if get(val, "kind") is "Ident" and slot_has(num_k_note("tuple", fn_name, from)):
+        num_mark(num_k_note("tuple", fn_name, name))
+        loop ti in 0 until 8:
+            a = num_k_tvar(fn_name, from, ti)
+            b = num_k_tvar(fn_name, name, ti)
+            num_one_answer([a, b])
+            num_one_answer([num_k_in(a, 1), num_k_in(b, 1)])
+
 define num_tuple_answer(val: table, fn_name: text):
-    if get(val, "kind") is "Tuple":
-        items = get_list(val, "items")
-        loop ti in 0 until length(items):
-            if num_expr_real(items[ti], fn_name):
-                num_mark(num_k_tret(fn_name, ti))
+    loop one in num_answers(val):
+        if get(one, "kind") is "Tuple":
+            items = get_list(one, "items")
+            loop ti in 0 until length(items):
+                if num_expr_real(items[ti], fn_name):
+                    num_mark(num_k_tret(fn_name, ti))
+                num_agree(items[ti], fn_name, num_k_in(num_k_tret(fn_name, ti), 1), 0)
 
 # A tail statement is the value; unwrap the one wrapper it arrives in.
 define num_tail_expr(stmt: table) -> table:
@@ -9378,6 +9405,8 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
     if kind is "LetOrAssign" or kind is "MutLet":
         out = set(out, "value", num_rewrite_call(get(stmt, "value"), fn_name))
         out = set(out, "value", num_real_elems(get(out, "value"), fn_name, num_k_elem(fn_name, get(stmt, "name"))))
+        if get(get(out, "value"), "kind") is "Tuple":
+            out = set(out, "value", num_real_tuple(get_map(out, "value"), fn_name, fn_name, get(stmt, "name")))
         # A binding whose site came out REAL, started from a whole literal:
         # `edit line_w = 0` followed by a real somewhere later. The slot was
         # made whole and the later assignment could not fit in it. The literal
@@ -9426,6 +9455,8 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
         out = num_rewrite_held(stmt, fn_name, ["expr"])
     if kind is "Return":
         out = set(out, "expr", num_real_elems(num_rewrite_call(get(stmt, "expr"), fn_name), fn_name, num_k_eret(fn_name)))
+        if slot_has(num_k_tnum(fn_name)):
+            out = set(out, "expr", num_real_tuple(get_map(out, "expr"), fn_name, fn_name, ""))
     # A statement that is an expression itself.
     num_rewrite_call(out, fn_name)
 
@@ -9524,16 +9555,30 @@ define num_reads_real_slot(call: table, fn_name: text) -> truth:
 # `(1.5, 2)` answered from a function whose second position is real has to
 # build that 2 as a real - the slot is read as a double, and an i64 bit
 # pattern read that way is 9.88e-324 rather than two.
-define num_real_tuple(node: table, fn_name: text, key_fn: text) -> table:
-    if get(node, "kind") is not "Tuple":
+# A tuple is named by `owner` and `name`; with no name it is what `owner` answers.
+define num_real_tuple(node: table, fn_name: text, owner: text, name: text) -> table:
+    kind = get(node, "kind")
+    if kind is "ExprStmt":
+        return set(node, "expr", num_real_tuple(get_map(node, "expr"), fn_name, owner, name))
+    if kind is "If" or kind is "IfBlock":
+        then_real = num_real_tuple(get_map(node, "then"), fn_name, owner, name)
+        return set(set(node, "then", then_real), "else", num_real_tuple(get_map(node, "else"), fn_name, owner, name))
+    if kind is "Block":
+        stmts: [table] = get_list(node, "stmts")
+        return if length(stmts) is 0 then node else set(node, "stmts", num_replace_last(stmts, num_real_tuple(stmts[length(stmts) - 1], fn_name, owner, name)))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(node, "arms"):
+            arms = append(arms, set(arm, "body", num_real_tuple(get_map(arm, "body"), fn_name, owner, name)))
+        return set(node, "arms", arms)
+    if kind is not "Tuple":
         return node
-    edit items = []
-    src = get_list(node, "items")
+    edit items: [table] = []
+    src: [table] = get_list(node, "items")
     loop ti in 0 until length(src):
-        edit it2 = src[ti]
-        if slot_has(num_k_tret(key_fn, ti)) and get(it2, "kind") is "Int":
-            it2 = {"kind": "Float", "value": "{get(it2, \"value\")}.0"}
-        items = append(items, it2)
+        key = if name is "" then num_k_tret(owner, ti) else num_k_tvar(owner, name, ti)
+        it2 = num_real_elems(src[ti], fn_name, num_k_in(key, 1))
+        items = append(items, if slot_has(key) then num_real_value(it2, fn_name) else it2)
     set(node, "items", items)
 
 # The expressions a node holds under `keys`, rewritten.
@@ -9591,6 +9636,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
                 a2 = if get(a2, "kind") is "NamedArg" then set(a2, "value", num_real_elems(get_map(a2, "value"), fn_name, site)) else num_real_elems(a2, fn_name, site)
             if slot_has(num_k_note("fnp", fn_name, get(node, "callee"))):
                 a2 = num_real_elems(a2, fn_name, num_k_in(num_k_ftpar(fn_name, get(node, "callee"), ai), 1))
+            if slot_has(num_k_tpnum(callee, at)) and get(a2, "kind") is "Tuple":
+                a2 = num_real_tuple(a2, fn_name, callee, num_told(num_k_pname(callee, at)))
             # And one handed to a fn-typed PARAMETER takes that one's.
             if slot_has(num_k_fpnum(callee, ai)):
                 a2 = num_typed_lambda(a2, "num:ftpn:{slot_int_or_zero(\"otir:ep\")}:{callee}:{slot_get(num_k_pname(callee, ai))}")
@@ -9693,7 +9740,7 @@ define num_rewrite_fn(d: table) -> table:
                 edit ptel = []
                 ptels = get_list(get(p, "type"), "elems")
                 loop pti in 0 until length(ptels):
-                    ptel = append(ptel, num_resolve_type(ptels[pti], num_k_tvar(fname, get(p, "name"), pti)))
+                    ptel = append(ptel, num_resolve_part(ptels[pti], num_k_tvar(fname, get(p, "name"), pti)))
                 p2 = set(p, "type", set(get(p, "type"), "elems", ptel))
             else:
                 p2 = set(p, "type", num_resolve_site(get(p, "type"), num_k_var(fname, get(p, "name")), num_k_elem(fname, get(p, "name"))))
@@ -9706,7 +9753,7 @@ define num_rewrite_fn(d: table) -> table:
             edit tel = []
             tels = get_list(get(d, "ret"), "elems")
             loop ti in 0 until length(tels):
-                tel = append(tel, num_resolve_type(tels[ti], num_k_tret(fname, ti)))
+                tel = append(tel, num_resolve_part(tels[ti], num_k_tret(fname, ti)))
             out = set(out, "ret", set(get(d, "ret"), "elems", tel))
         else:
             out = set(out, "ret", num_resolve_site(num_resolve_fntype(get_map(d, "ret"), fname, "", false), num_k_ret(fname), num_k_eret(fname)))
@@ -9714,11 +9761,7 @@ define num_rewrite_fn(d: table) -> table:
     tstmts = get_list(body2, "stmts")
     tn = length(tstmts)
     if tn > 0 and slot_has(num_k_tnum(fname)):
-        tlast = tstmts[tn - 1]
-        if get(tlast, "kind") is "ExprStmt":
-            body2 = set(body2, "stmts", num_replace_last(tstmts, set(tlast, "expr", num_real_tuple(get(tlast, "expr"), fname, fname))))
-        else:
-            body2 = set(body2, "stmts", num_replace_last(tstmts, num_real_tuple(tlast, fname, fname)))
+        body2 = num_real_tuple(body2, fname, fname, "")
     set(out, "body", body2)
 
 # A data declaration's `number` fields take the answer the field name got.
