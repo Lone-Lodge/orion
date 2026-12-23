@@ -578,6 +578,27 @@ char *orion_text_alloc(long long len) {
     return base + 16;
 }
 
+/* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
+ * [cap, len, items]. */
+const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
+    if (lo < 0) lo = 0;
+    if (hi > list[1]) hi = list[1];
+    if (hi < lo) hi = lo;
+    char *out = orion_text_alloc(hi - lo);
+    for (long long i = lo; i < hi; i++) out[i - lo] = (char)list[2 + i];
+    return out;
+}
+
+/* A text of one byte is read-only like any other, so there is one of each. */
+typedef struct { long long h; long long l; char z[8]; } OrionByteText;
+static OrionByteText otx_byte[256];
+const char *orion_byte_text(long long byte) {
+    OrionByteText *t = &otx_byte[byte & 255];
+    t->z[0] = (char)byte;
+    t->l = 1;
+    return t->z;
+}
+
 long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
 
 /* A real number as the SHORTEST decimal that reads back as the same double.
