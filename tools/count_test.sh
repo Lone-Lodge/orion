@@ -45,7 +45,9 @@ check() { # test file: says something only when it is wrong
 }
 export -f link check
 
-ls "$ROOT"/tests/suite/tests/test_*"${1:-}"*.or | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'check {}' > "$WORK/wrong"
+TESTS="$(find "$ROOT/tests/suite/tests" -name "test_*.or" -name "*${1:-}*")"
+[ -n "$TESTS" ] || { echo "no test matches: $1"; exit 1; }
+printf '%s\n' "$TESTS" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'check {}' > "$WORK/wrong"
 
 # The planted faults: one drop too few, one too many.
 printf 'define main() -> number:\n    length("text {length(arguments)}")\n' > "$WORK/fault.or"

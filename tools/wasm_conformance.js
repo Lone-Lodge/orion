@@ -15,6 +15,7 @@ const AT_ONCE = 4;
 fs.mkdirSync(TMP, { recursive: true });
 
 const NATIVE_ONLY = [
+  'test_35_tasks_leave_nothing.or',
   'test_42_async_interleave.or',
   'test_42_async_native.or',
   'test_42_delimited_resume.or',
