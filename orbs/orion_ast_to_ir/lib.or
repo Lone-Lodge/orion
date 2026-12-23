@@ -8366,6 +8366,25 @@ define num_site_mark(site: table, j: number):
     else if get(site, "at") is not "fn" or j < 0 or slot_has(num_k_pnum(get(site, "name"), j)):
         num_mark(num_site_key(site, j))
 
+# Where the numbers inside a list at that place are settled.
+define num_site_elem(site: table, j: number) -> text:
+    owner = get(site, "owner")
+    name = get(site, "name")
+    choose get(site, "at"):
+        "lambda" then if j < 0 then num_k_in(num_site_key(site, j), 1) else num_k_elem(owner, get_text_list(get_map(site, "lam"), "params")[j])
+        "fn" then if j < 0 then num_k_eret(name) else num_k_elem(name, num_told(num_k_pname(name, j)))
+        else num_k_in(num_site_key(site, j), 1)
+
+define num_join_elems(a: table, b: table, j: number):
+    if j < num_site_count(a) and j < num_site_count(b):
+        loop d in 0 until num_levels():
+            a_key = num_k_in(num_site_elem(a, j), d)
+            b_key = num_k_in(num_site_elem(b, j), d)
+            if slot_has(a_key):
+                num_mark(b_key)
+            if slot_has(b_key):
+                num_mark(a_key)
+
 # `name` of `owner` holds this value: a function there has one signature.
 define num_hold_fn(home: table, value: table, fn_name: text):
     loop site in num_fn_sites(value, fn_name):
@@ -8374,6 +8393,7 @@ define num_hold_fn(home: table, value: table, fn_name: text):
         num_site_takes(home, num_site_count(site))
         num_site_takes(site, num_site_count(home))
         loop j in 0 - 1 until num_site_count(home):
+            num_join_elems(home, site, j)
             if num_site_real(home, j):
                 num_site_mark(site, j)
             else if num_site_real(site, j):
@@ -8399,6 +8419,7 @@ define num_scan_handed_call(name: text, args: [table], fn_name: text):
     loop j in 0 until length(args):
         if num_expr_real(args[j], fn_name):
             num_mark(num_k_ftpar(fn_name, name, j))
+        num_agree(args[j], fn_name, num_k_in(num_k_ftpar(fn_name, name, j), 1), 0)
         num_tell(num_k_note("fttv", fn_name, "{name}:{j}"), num_tv(args[j], fn_name, 0))
         num_tell(num_k_note("fttype", fn_name, "{name}:{j}"), num_type_of(args[j], fn_name))
 
@@ -8410,6 +8431,9 @@ define num_join_handed(callee: text, at: number, handed: table, args: [table], f
     answer = num_k_ftret(callee, pname)
     loop site in num_fn_sites(handed, fn_name):
         num_site_takes(site, n_args)
+        # A generic one asks again for every call.
+        loop j in 0 - 1 until (if slot_has(num_k_note("generic", callee, "")) then 0 - 1 else n_args):
+            num_join_elems(num_name_site(callee, pname), site, j)
         loop j in 0 until n_args:
             tv = num_told(num_k_note("fttv", callee, "{pname}:{j}"))
             if slot_has(num_k_ftpar(callee, pname, j)) or (tv is not "" and num_bound_real(callee, tv, 0, args, fn_name)):
@@ -8509,6 +8533,8 @@ define num_elem_site(given: table, fn_name: text) -> text:
     if kind is "Index":
         outer = num_elem_site(get(node, "object"), fn_name)
         return if outer is "" then "" else num_k_in(outer, 1)
+    if kind is "MethodCall" and slot_has(num_k_note("ffargs", "", get(node, "method"))):
+        return num_k_in(num_k_ffret(get(node, "method")), 1)
     if kind is "Question" and slot_has(num_k_note("payheld", num_unwraps(node, fn_name), "0")):
         return num_k_in(num_k_vpay(num_unwraps(node, fn_name), 0), 1)
     if kind is "Call":
@@ -8517,6 +8543,8 @@ define num_elem_site(given: table, fn_name: text) -> text:
             return num_elem_site(get_list(node, "args")[0], fn_name)
         if slot_has(num_k_lret(callee)):
             return num_k_eret(callee)
+        if slot_has(num_k_note("fnp", fn_name, get(node, "callee"))):
+            return num_k_in(num_k_ftret(fn_name, get(node, "callee")), 1)
     ""
 
 # The expressions this one can answer with: itself, or its branches.
@@ -8884,6 +8912,8 @@ define num_scan_expr(given: table, fn_name: text):
             num_scan_expr(margs[mi], fn_name)
             if num_expr_real(margs[mi], fn_name):
                 num_mark(num_k_ffpar(get(node, "method"), mi))
+            if slot_has(num_k_note("ffargs", "", get(node, "method"))):
+                num_agree(margs[mi], fn_name, num_k_in(num_k_ffpar(get(node, "method"), mi), 1), 0)
         # `ra.R(0.25)` builds a variant too - the qualified form is a
         # MethodCall, not a Call, and marking only one of them left the
         # payload looking whole. It then read a double's bit pattern through
@@ -8921,6 +8951,8 @@ define num_scan_expr(given: table, fn_name: text):
             num_note_kind(fn_name, names[i], false)
             if has(node, "param_types") and num_is_declared_real(get(get_list(node, "param_types")[i], "name")):
                 num_real_lambda_param(node, fn_name, i)
+            if has(node, "param_types"):
+                num_mark_held(num_k_elem(fn_name, names[i]), get_list(node, "param_types")[i])
         num_scan_expr(get(node, "body"), fn_name)
         if has(node, "ret"):
             answer = num_k_in(num_k_lampar(node, fn_name, 0 - 1), 1)
@@ -9151,8 +9183,11 @@ define num_resolve_fntype(t: table, fn_name: text, pname: text, is_param: truth)
     edit ps = []
     fps = get_list(t, "params")
     loop fj in 0 until length(fps):
-        ps = append(ps, num_resolve_type(fps[fj], num_k_ftpar(fn_name, pname, fj)))
-    set(set(t, "params", ps), "ret", num_resolve_type(get(t, "ret"), num_k_ftret(fn_name, pname)))
+        ps = append(ps, num_resolve_part(fps[fj], num_k_ftpar(fn_name, pname, fj)))
+    set(set(t, "params", ps), "ret", num_resolve_part(get_map(t, "ret"), num_k_ftret(fn_name, pname)))
+
+define num_resolve_part(t: table, key: text) -> table:
+    if get(t, "kind") is "FnType" then t else num_resolve_site(t, key, num_k_in(key, 1))
 
 define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
     kind = get(stmt, "kind")
@@ -9367,6 +9402,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
             if slot_has(num_k_lpnum(callee, at)):
                 site = num_k_elem(callee, slot_get(num_k_pname(callee, at)))
                 a2 = if get(a2, "kind") is "NamedArg" then set(a2, "value", num_real_elems(get_map(a2, "value"), fn_name, site)) else num_real_elems(a2, fn_name, site)
+            if slot_has(num_k_note("fnp", fn_name, get(node, "callee"))):
+                a2 = num_real_elems(a2, fn_name, num_k_in(num_k_ftpar(fn_name, get(node, "callee"), ai), 1))
             # And one handed to a fn-typed PARAMETER takes that one's.
             if slot_has(num_k_fpnum(callee, ai)):
                 a2 = num_typed_lambda(a2, "num:ftpn:{slot_int_or_zero(\"otir:ep\")}:{callee}:{slot_get(num_k_pname(callee, ai))}")
@@ -9399,7 +9436,11 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
     if kind is "ListLit" or kind is "Tuple":
         out = set(node, "items", num_rewrite_all(get_list(node, "items"), fn_name))
     if kind is "MethodCall":
-        out = set(num_rewrite_held(node, fn_name, ["receiver"]), "args", num_build_payload(get(node, "method"), num_rewrite_all(get_list(node, "args"), fn_name), fn_name))
+        edit margs = num_rewrite_all(get_list(node, "args"), fn_name)
+        if slot_has(num_k_note("ffargs", "", get(node, "method"))):
+            loop mi in 0 until length(margs):
+                margs = set(margs, mi, num_real_elems(margs[mi], fn_name, num_k_in(num_k_ffpar(get(node, "method"), mi), 1)))
+        out = set(num_rewrite_held(node, fn_name, ["receiver"]), "args", num_build_payload(get(node, "method"), margs, fn_name))
     if kind is "MapLit":
         edit pairs: [table] = []
         loop pr in get_list(node, "pairs"):
@@ -9499,8 +9540,8 @@ define num_rewrite_data(d: table) -> table:
             edit fwps = []
             fwsrc = get_list(fwt, "params")
             loop fwj in 0 until length(fwsrc):
-                fwps = append(fwps, num_resolve_type(fwsrc[fwj], num_k_ffpar(get(fd, "name"), fwj)))
-            f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_type(get(fwt, "ret"), num_k_ffret(get(fd, "name")))))
+                fwps = append(fwps, num_resolve_part(fwsrc[fwj], num_k_ffpar(get(fd, "name"), fwj)))
+            f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_part(get_map(fwt, "ret"), num_k_ffret(get(fd, "name")))))
         if num_is_number(get(fd, "type")) or num_holds_number(get(fd, "type")):
             f2 = set(fd, "type", num_resolve_site(get(fd, "type"), num_k_field(get(fd, "name")), num_k_in(num_k_field(get(fd, "name")), 1)))
         fs = append(fs, f2)
@@ -9559,22 +9600,14 @@ define num_settle_fnsigs(decls: [table]):
                     gens: [text] = if has(d, "generics") then get_list(d, "generics") else []
                     loop j in 0 until length(ps):
                         if tv_slot(gens, get(ps[j], "name")) < 0:
-                            slot_set("num:ftpn:{slot_int_or_zero(\"otir:ep\")}:{fname}:{get(p, \"name\")}:{j}", num_settled_name(ps[j], num_k_ftpar(fname, get(p, "name"), j)))
+                            slot_set("num:ftpn:{slot_int_or_zero(\"otir:ep\")}:{fname}:{get(p, \"name\")}:{j}", num_resolve_part(ps[j], num_k_ftpar(fname, get(p, "name"), j)))
         if get(d, "kind") is "Data":
             loop fd in get_list(d, "fields"):
                 if get(get(fd, "type"), "kind") is "FnType":
                     fps = get_list(get(fd, "type"), "params")
                     loop fj in 0 until length(fps):
-                        slot_set("num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(fd, \"name\")}:{fj}", num_settled_name(fps[fj], num_k_ffpar(get(fd, "name"), fj)))
+                        slot_set("num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(fd, \"name\")}:{fj}", num_resolve_part(fps[fj], num_k_ffpar(get(fd, "name"), fj)))
 
-# The word a type node settled on: `number` takes the site's answer, anything
-# else keeps what it says.
-define num_settled_name(t: table, key: text) -> text:
-    if num_is_number(t):
-        if slot_has(key):
-            return "float"
-        return "int"
-    get(t, "name")
 
 # Give a lambda the parameter types the slot it lands in declares. `pfx` is
 # the slot-key prefix that names those types.
@@ -9588,7 +9621,8 @@ define num_typed_lambda(node: table, pfx: text) -> table:
         k = "{pfx}:{j}"
         if slot_has(k):
             any_known = true
-            tys = append(tys, {"kind": "Named", "name": slot_get(k)})
+            settled: table = slot_get(k)
+            tys = append(tys, settled)
         else:
             tys = append(tys, {"kind": "Named", "name": "int"})
     if not any_known:
