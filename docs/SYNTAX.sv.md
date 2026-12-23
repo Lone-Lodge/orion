@@ -183,6 +183,20 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 Ett stopp när programmet kör (index utanför, nyckel som saknas, delat med noll, tal som inte
 ryms) säger fil, rad och kolumn.
 
+**Är stoppet säkert vägras programmet redan när det byggs.** Kompilatorn följer det som koden
+själv säger, i en lista som står utskriven, ett `if`, en loops gränser och ett `require`:
+
+```
+xs = [1, 2, 3]
+xs[5]                                     # finns inte
+loop i in 0 to length(xs): use(xs[i])     # ett varv för långt, `until` stannar rätt
+if not has(t, "bo"): use(t["bo"])         # nyckeln saknas, det står på samma rad
+half_root(-4)                             # half_root börjar med `require n >= 0`
+```
+
+Det den inte kan avgöra prövas när programmet kör, som förut. `require false` går bra att
+skriva där ingen ska kunna hamna.
+
 ## Kontrakt, effekter, determinism
 
 - `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på

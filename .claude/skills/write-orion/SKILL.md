@@ -45,6 +45,9 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 - Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
   a name or parameter never read (call it `_name`), a line that is only a value.
 - A sum past 64 bits stops the program. Hashes say `wrapped(h * 31 + c)`.
+- What is sure to stop when it runs is refused when it is built: an item or key that
+  is not there, a call that breaks a `require`. A test of the stop itself hands the
+  value over as an argument.
 - `+` takes two numbers or two texts: `"{x}{y}"` for a mix.
 - `ensure` is checked when its block is left, not where it stands.
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
