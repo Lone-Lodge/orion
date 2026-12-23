@@ -66,6 +66,7 @@ De som är värda att kunna vid namn:
 | `tools/count_test.sh` | varje värde ges tillbaka, och inget medan det används |
 | `tools/compile_bench.sh` | hur snabbt kompilatorn går |
 | `tools/health.or` | gates, fart, minne och öppna fel som CSV |
+| `tools/health_ci.py` | samma från en CI-körning, för Windows och macOS |
 | `tools/compare.py` | samma små program i Orion, C, Rust, Go, Java, JavaScript och Python |
 | `tools/runtime_bench.sh` | hur snabb koden den skickar ut är |
 
