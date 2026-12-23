@@ -24,11 +24,6 @@ way. 100 programs held.
 - `lambda_named_like_builtin`: the builtin wins, silently since `428b678`.
 - `untold_some_struct`: invalid IR.
 
-## 4. Lowercase types become `number`
-
-As a field, in lists, and inside `maybe`, `result`, `list of`, `table of`.
-Three of five programs written from the docs met this first.
-
 ## 5. The docs promise what is not so
 
 Done.
@@ -43,12 +38,8 @@ Done.
   an unannotated `ok(struct)`, branches of an `if` statement that end in
   different types, collecting a loop of lists, a lambda with untold parameters
   in a struct field.
-- A list literal, call arguments and `+` cannot continue on the next line.
-- `then:` in an arm; `collect` first; `u, v = v, u` without parentheses.
 - A lambda in a `choose` arm, a table literal or another lambda.
 - `-> (list of number, number)` answered with whole lists.
-- Messages teach retired words (`mut`, `->`, `fn`, `yield`), point at 0:0, or say
-  `[number]` but `[number]`. `{{` in text gets no hint of `\{`.
 
 ## Also seen
 
