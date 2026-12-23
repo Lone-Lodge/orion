@@ -2751,8 +2751,15 @@ long long atlas_monotonic_us(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
-/* POSIX twin of atlas_rss_kb - 0 until the Linux track is verified. */
-long long atlas_rss_kb(void) { return 0; }
+/* POSIX twin of atlas_rss_kb - 0 on macOS, which has no /proc. */
+long long atlas_rss_kb(void) {
+    long long total = 0, resident = 0;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (!f) return 0;
+    if (fscanf(f, "%lld %lld", &total, &resident) != 2) resident = 0;
+    fclose(f);
+    return resident * (sysconf(_SC_PAGESIZE) / 1024);
+}
 /* Best-effort mkdir (single dir) - games route saves under saves/. Named
  * atlas_* so the compiler auto-declares it for a plain `extern fn`. */
 long long atlas_mkdir(const char *path) {

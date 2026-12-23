@@ -65,6 +65,7 @@ The ones worth knowing by name:
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
 | `tools/region_shrink_test.sh` | the arena gives memory back and does not thrash |
 | `tools/compile_bench.sh` | how fast the compiler runs |
+| `tools/health.or` | gates, speed, memory and open faults as CSV |
 | `tools/runtime_bench.sh` | how fast the code it emits runs |
 
 CI runs the same file on Linux, Windows and macOS, from a checkout with no binary on

@@ -65,6 +65,7 @@ De som är värda att kunna vid namn:
 | `tools/lsp_test.sh` | editorservern svarar som en editor frågar |
 | `tools/region_shrink_test.sh` | arenan ger minne tillbaka och tröskar inte |
 | `tools/compile_bench.sh` | hur snabbt kompilatorn går |
+| `tools/health.or` | gates, fart, minne och öppna fel som CSV |
 | `tools/runtime_bench.sh` | hur snabb koden den skickar ut är |
 
 CI kör samma fil på Linux, Windows och macOS, från en utcheckning utan en enda binär
