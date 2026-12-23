@@ -1,0 +1,182 @@
+# health - one measured picture of the toolchain, as CSV rows to draw or compare.
+#
+#   orbit run tools/health.or                             # measure all, add to dist/health.csv
+#   orbit run tools/health.or main runs.csv               # add to another file
+#   orbit run tools/health.or main runs.csv compile open  # only these parts
+#
+# (`orbit run` takes the first word after the file as the function to start.)
+# Parts: gates, compile, runtime, open. Every run adds rows and keeps the old
+# ones, so one file can hold several commits and several machines. What a
+# machine cannot measure gives no row, never a zero.
+#
+# Needs dist/orion.exe and dist/orbit.exe: bash tools/bootstrap.sh
+
+type entry:
+    group: text
+    name: text
+    status: text
+    value: text
+    unit: text
+    baseline: text
+    note: text
+
+define words_of(line: text) -> list of text:
+    found = loop w in split(trim(line), " ") where w is not "": collect w
+    found
+
+define quoted(field: text) -> text:
+    example quoted("a") is "\"a\""
+    example quoted("say \"a\"") is "\"say \"\"a\"\"\""
+    "\"" + replace(field, "\"", "\"\"") + "\""
+
+define os_name() -> text:
+    choose os_kind():
+        0 then "windows"
+        2 then "macos"
+        else "linux"
+
+# ---- gates ----
+
+define gate_entries() -> list of entry uses files:
+    out = capture_stdout("bash", ["tools/gates.sh"])
+    edit found: list of entry = []
+    loop line in lines(out):
+        w = words_of(line)
+        if length(w) > 2:
+            if (w[0] is "ok" or w[0] is "FAIL") and ends_with(w[2], "s"):
+                extra = loop i in 3 until length(w): collect w[i]
+                rest = join(extra, " ")
+                status = if w[0] is "FAIL" then "fail" else if rest is "" then "ok" else "skip"
+                found = append(found, entry{group: "gate", name: w[1], status: status, value: replace(w[2], "s", ""), unit: "s", baseline: "", note: rest})
+    append(found, smoke_entry())
+
+define smoke_entry() -> entry uses files:
+    edit passed = ""
+    edit total = ""
+    loop line in lines(read_file("dist/.gates/test.log")):
+        if contains(line, "Pass: "):
+            w = words_of(replace(line, "\r", ""))
+            loop i in 0 until length(w) - 3:
+                if ends_with(w[i], "Pass:"):
+                    passed = w[i + 1]
+                    # The runner paints the line: 288 is followed by an escape.
+                    total = split(w[i + 3], text_of([27]))[0]
+    entry{group: "smoke", name: "smoke tests", status: "", value: passed, unit: "tests", baseline: "", note: total}
+
+# ---- speed ----
+
+# Both benches end in `case 12 ms vs 10 ms baseline`. The baseline belongs to the
+# machine that recorded it, so the row carries it and judges nothing.
+define bench_entries(group: text, out: text) -> list of entry:
+    edit found: list of entry = []
+    loop line in lines(out):
+        w = words_of(line)
+        if length(w) > 6:
+            if w[2] is "ms" and w[3] is "vs":
+                found = append(found, entry{group: group, name: w[0], status: "", value: w[1], unit: "ms", baseline: w[4], note: ""})
+    found
+
+define compile_entries() -> list of entry:
+    out = capture_stdout("env", ["GATE=0", "bash", "tools/compile_bench.sh"])
+    edit found = bench_entries("compile", out)
+    loop line in lines(out):
+        w = words_of(line)
+        if length(w) is 8 and w[1] is not "ms" and w[2] is not "ms":
+            # 0 is what a machine without a way to read its memory says.
+            if w[0] is not "case" and w[7] is not "0":
+                found = append(found, entry{group: "memory", name: w[0], status: "", value: w[7], unit: "MB", baseline: "", note: ""})
+            if w[0] is "bundle":
+                loop i, phase in ["lex", "parse", "ir", "emit"]:
+                    found = append(found, entry{group: "phase", name: phase, status: "", value: w[i + 2], unit: "ms", baseline: "", note: ""})
+    found
+
+define runtime_entries() -> list of entry:
+    out = capture_stdout("env", ["GATE=0", "bash", "tools/runtime_bench.sh"])
+    edit ops: table of text = {}
+    loop line in lines(out):
+        w = words_of(line)
+        if length(w) is 4:
+            ops[w[0]] = w[2]
+    found = loop e in bench_entries("runtime", out): collect entry{group: e.group, name: e.name, status: "", value: e.value, unit: "ms", baseline: e.baseline, note: ops[e.name]}
+    found
+
+# ---- open faults ----
+
+# What a program in tests/open does today. "answers" is not "right": the answer
+# is in the note, for a person to judge.
+define fault_entry(file: text, heading: text) -> entry uses files:
+    # A folder of its own: `orbit run` builds build/orion_cli.exe where it stands,
+    # and that is the program doing the measuring. A copy of the fault, since a
+    # path that is not relative gets its program built beside the source.
+    dir = "dist/.health"
+    log = "{dir}/open.log"
+    copy_file("tests/open/{file}", "{dir}/{file}")
+    job = start_command_to_file_in(dir, "{cwd()}/dist/orbit.exe", ["run", file], log)
+    done = finished_within(job, 20000)
+    if not done:
+        stop_command(job)
+    code = command_result(job)
+    out = read_file(log)
+    edit last = ""
+    edit refusal = ""
+    loop line in lines(replace(out, "\r", "")):
+        if trim(line) is not "":
+            last = trim(line)
+        if contains(line, "ERROR") and refusal is "":
+            refusal = replace(trim(line), "orion: ERROR at ", "")
+    status = if not done then "hangs" else if refusal is not "" then "refused" else if contains(out, "error generated") then "invalid IR" else if code is not 0 then "crashes" else "answers"
+    note = if refusal is not "" then refusal else if status is "invalid IR" then "" else last
+    entry{group: "open", name: replace(file, ".or", ""), status: status, value: "", unit: "", baseline: heading, note: note}
+
+# `## 2. Parallel loops` in the README names the 2 in 2_table_in_parallel.or.
+define heading_of(readme: text, file: text) -> text:
+    example heading_of("## 2. Parallel loops", "2_x.or") is "2. Parallel loops"
+    point = "## {part(file, 0, 1)}. "
+    edit found = ""
+    loop line in lines(readme):
+        if starts_with(line, point):
+            found = trim(part(line, 3, length(line)))
+    found
+
+define open_entries() -> list of entry uses files:
+    readme = read_file("tests/open/README.md")
+    names = split(capture_stdout("ls", ["tests/open"]), "\n")
+    mkdir_all("dist/.health")
+    edit found: list of entry = []
+    loop name in names:
+        file = trim(name)
+        if ends_with(file, ".or"):
+            found = append(found, fault_entry(file, heading_of(readme, file)))
+    found
+
+# ---- the file ----
+
+define csv_row(prefix: text, e: entry) -> text:
+    "{prefix},{quoted(e.group)},{quoted(e.name)},{quoted(e.status)},{quoted(e.value)},{quoted(e.unit)},{quoted(e.baseline)},{quoted(e.note)}"
+
+define main() uses files, console, clock:
+    args = arguments()
+    path = if length(args) > 1 then args[1] else "dist/health.csv"
+    parts = loop i in 2 until length(args): collect args[i]
+    commit = trim(capture_stdout("git", ["describe", "--always", "--dirty"]))
+    prefix = "{quoted(utc_time(now_unix(), "%Y-%m-%dT%H:%M:%SZ"))},{quoted(commit)},{quoted(os_name())}"
+    edit out = read_file(path)
+    if out is "":
+        out = "at,commit,os,group,name,status,value,unit,baseline,note\n"
+    loop name in ["gates", "compile", "runtime", "open"]:
+        edit picked = length(parts) is 0
+        loop p in parts:
+            if p is name:
+                picked = true
+        if picked:
+            print_line("measuring {name}")
+            found = choose name:
+                "gates" then gate_entries()
+                "compile" then compile_entries()
+                "runtime" then runtime_entries()
+                else open_entries()
+            loop e in found:
+                out = out + csv_row(prefix, e) + "\n"
+            print_line("  {length(found)} rows")
+    write_file(path, out)
+    print_line("wrote {path}")
