@@ -924,6 +924,21 @@ extern void *orion_map_new_persist(void);
 extern long long orion_map_idx_find(void *m, const char *key);
 extern void orion_map_set_persist(void *m, const char *key, long long v);
 
+/* The slot store is shared by every thread. `par_live` is only changed while no
+ * worker runs, so a program without them pays for one load. */
+#if defined(_WIN32)
+struct _RTL_SRWLOCK; /* windows.h comes further down */
+__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+static volatile long par_live = 0;
+static void *slot_lock = NULL; /* SRWLOCK_INIT is a null pointer */
+static void slots_enter(void) { if (par_live) AcquireSRWLockExclusive((void *)&slot_lock); }
+static void slots_leave(void) { if (par_live) ReleaseSRWLockExclusive((void *)&slot_lock); }
+#else
+static void slots_enter(void) {}
+static void slots_leave(void) {}
+#endif
+
 /* A slot is one untyped word, so what was written is kept beside it: a read
  * of another kind stops instead of answering with somebody else's bits. No
  * slot is ever removed, so an entry's position is its identity. The emitter
@@ -937,6 +952,7 @@ static long long *slot_word(long long at) {
 }
 
 long long orion_slot_put(const char *key, long long word, long long kind) {
+    slots_enter();
     if (!orion_slots) orion_slots = orion_map_new_persist();
     long long at = orion_map_idx_find(orion_slots, key);
     if (at >= 0) {
@@ -954,14 +970,25 @@ long long orion_slot_put(const char *key, long long word, long long kind) {
         orion_map_set_persist(orion_slots, key, word);
     }
     slot_kinds[at] = (unsigned char)kind;
+    slots_leave();
     return 0;
 }
 
-static long long slot_find(const char *key) {
-    return orion_slots ? orion_map_idx_find(orion_slots, key) : -1;
+typedef struct { long long at, word, kind; } slot_seen;
+
+static slot_seen slot_find(const char *key) {
+    slot_seen seen = {-1, 0, SLOT_WHOLE};
+    slots_enter();
+    if (orion_slots) seen.at = orion_map_idx_find(orion_slots, key);
+    if (seen.at >= 0) {
+        seen.word = *slot_word(seen.at);
+        seen.kind = slot_kinds[seen.at];
+    }
+    slots_leave();
+    return seen;
 }
 
-long long orion_slot_holds(const char *key) { return slot_find(key) >= 0; }
+long long orion_slot_holds(const char *key) { return slot_find(key).at >= 0; }
 
 long long orion_trail_note_trap(void);
 
@@ -976,27 +1003,25 @@ static void slot_wrong_kind(const char *key, long long at, const char *wanted) {
 }
 
 long long orion_slot_whole(const char *key) {
-    long long at = slot_find(key);
-    if (at < 0) return 0;
-    if (slot_kinds[at] != SLOT_WHOLE) slot_wrong_kind(key, at, "a whole number");
-    return *slot_word(at);
+    slot_seen seen = slot_find(key);
+    if (seen.kind != SLOT_WHOLE) slot_wrong_kind(key, seen.kind, "a whole number");
+    return seen.word;
 }
 
 double orion_slot_real(const char *key) {
-    long long at = slot_find(key);
-    if (at < 0) return 0;
-    if (slot_kinds[at] == SLOT_POINTER) slot_wrong_kind(key, at, "a number");
-    if (slot_kinds[at] == SLOT_WHOLE) return (double)*slot_word(at);
+    slot_seen seen = slot_find(key);
+    if (seen.kind == SLOT_POINTER) slot_wrong_kind(key, seen.kind, "a number");
+    if (seen.kind == SLOT_WHOLE) return (double)seen.word;
     double real;
-    memcpy(&real, slot_word(at), sizeof real);
+    memcpy(&real, &seen.word, sizeof real);
     return real;
 }
 
 const char *orion_slot_pointer(const char *key) {
-    long long at = slot_find(key);
-    if (at < 0) return orion_text_empty();
-    if (slot_kinds[at] != SLOT_POINTER) slot_wrong_kind(key, at, "text, a list or a table");
-    return (const char *)(uintptr_t)*slot_word(at);
+    slot_seen seen = slot_find(key);
+    if (seen.at < 0) return orion_text_empty();
+    if (seen.kind != SLOT_POINTER) slot_wrong_kind(key, seen.kind, "text, a list or a table");
+    return (const char *)(uintptr_t)seen.word;
 }
 
 /* Queue the key's OLD value for deferred free, if it was one of our
@@ -1092,7 +1117,7 @@ long long orion_slot_gc(void) {
     return freed;
 }
 
-const char *orion_slot_evac(const char *p, const char *key, long long code) {
+static const char *slot_evac(const char *p, const char *key, long long code) {
     oe_queue_old(key, p, code);
     if (!p || !oe_in_region(p)) return p;
     if (code == 1) return oe_text(p);
@@ -1115,6 +1140,13 @@ const char *orion_slot_evac(const char *p, const char *key, long long code) {
         return (const char *)d;
     }
     oe_fatal("value", key);
+    return p;
+}
+
+const char *orion_slot_evac(const char *p, const char *key, long long code) {
+    slots_enter();
+    p = slot_evac(p, key, code);
+    slots_leave();
     return p;
 }
 
