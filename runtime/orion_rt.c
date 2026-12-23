@@ -134,6 +134,13 @@ static void lock_give(thread_lock *lock) { pthread_mutex_unlock(lock); }
 /* For whoever takes a free place among the open files or child processes. */
 static thread_lock handle_lock = THREAD_LOCK_NEW;
 
+/* Several turns may fail at once. The first one here says why and ends the
+ * program; the others wait for that. */
+static void trap_enter(void) {
+    static thread_lock lock = THREAD_LOCK_NEW;
+    static ORION_TLS int trapped = 0;
+    if (THREADS_LIVE && !trapped++) lock_take(&lock);
+}
 #include "orion_heap.c"
 
 typedef struct { long long h; long long l; char z[1]; } OrionEmptyText;
@@ -392,6 +399,7 @@ long long orion_slot_holds(const char *key) { return slot_read(key).at >= 0; }
 long long orion_trail_note_trap(void);
 
 static void slot_wrong_kind(const char *key, long long kind, const char *wanted) {
+    trap_enter();
     static const char *const held[] = {
         "a whole number", "a number with decimals", "text, a list or a table"};
     fflush(stdout);
@@ -709,6 +717,7 @@ long long text_is_number(const char *s) {
 }
 
 static void not_a_number(const char *s, const char *what) {
+    trap_enter();
     printf("orion: \"%s\" is not %s\n", s, what);
     orion_trail_note_trap();
     exit(70);
@@ -716,6 +725,7 @@ static void not_a_number(const char *s, const char *what) {
 
 /* An orb stops the program and says why. */
 long long stop_with(const char *why) {
+    trap_enter();
     printf("orion: %s\n", why);
     orion_trail_note_trap();
     exit(70);
@@ -1083,6 +1093,7 @@ const char *orion_fx_text(const char *tag, const char *(*live)(const char *), co
 long long orion_trail_note_trap(void);
 
 static void orion_contract_fail(const char *kind, const char *where) {
+    trap_enter();
     fflush(stdout);
     fprintf(stderr, "orion: %s failed at %s\n", kind, where);
     orion_trail_note_trap();
@@ -1160,6 +1171,7 @@ long long orion_trail_print(void) {
  * trailen, LOKALERNA (watch-kartan ar fylld i --trace-byggen) och en
  * flushad sparlogg - debuggerns tidslinje oppnar pa kraschogonblicket. */
 long long orion_trail_note_trap(void) {
+    trap_enter();
     fflush(stdout);
     if (orion_trace_f) fflush(orion_trace_f);
     /* tracade byggen vet SENASTE SATSEN - index-trappar m.fl. far en
@@ -1180,30 +1192,37 @@ static void orion_stop_at(const char *where) {
     exit(70);
 }
 void orion_no_key_at(const char *key, const char *where) {
+    trap_enter();
     printf("orion: no key \"%s\" in the table", key);
     orion_stop_at(where);
 }
 void orion_no_key_ik_at(long long key, const char *where) {
+    trap_enter();
     printf("orion: no key %lld in the table", key);
     orion_stop_at(where);
 }
 void orion_no_item_at(long long idx, long long len, const char *where) {
+    trap_enter();
     printf("orion: list index %lld out of range (len %lld)", idx, len);
     orion_stop_at(where);
 }
 void orion_no_byte_at(long long idx, long long len, const char *where) {
+    trap_enter();
     printf("orion: byte %lld is outside the text (it has %lld)", idx, len);
     orion_stop_at(where);
 }
 void orion_by_zero_at(long long rest, const char *where) {
+    trap_enter();
     printf("orion: %s by zero", rest ? "modulo" : "division");
     orion_stop_at(where);
 }
 void orion_not_whole_at(double x, const char *where) {
+    trap_enter();
     printf("orion: %g does not fit in a whole number", x);
     orion_stop_at(where);
 }
 void orion_no_room_at(long long a, long long b, long long op, const char *where) {
+    trap_enter();
     if (op == '<' || op == '>') printf("orion: cannot shift by %lld, only by 0 to 63", b);
     else printf("orion: %lld %c %lld does not fit in a whole number", a, (char)op, b);
     orion_stop_at(where);
@@ -2446,6 +2465,7 @@ static void orion_task_wake_waiters(void) {
 }
 
 static void orion_task_stuck(const char *why) {
+    trap_enter();
     fflush(stdout);
     fprintf(stderr, "orion: %s\n", why);
     orion_trail_note_trap();
