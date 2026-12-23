@@ -6329,8 +6329,8 @@ define nlam_names_has(names: [text], name: text) -> truth:
 
 # Every Ident an EXPRESSION reads that `bound` does not already cover. This
 # is the whole capture set for an expression-bodied lambda, and the
-# per-statement half of the block walk below. A nested Lambda is NOT
-# descended into - its own lift computes its captures.
+# per-statement half of the block walk below. What a nested lambda reads has to
+# be captured here too, or it is not there when that one is made.
 define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
     init_work = [node]
     edit worklist = init_work
@@ -6401,6 +6401,11 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
         if ck is "Block":
             blk_r = nlam_block_caps(cur, bound, out)
             out = get_list(blk_r, "caps")
+        if ck is "Lambda":
+            edit in_bound = bound
+            loop lp in get_text_list(cur, "params"):
+                in_bound = append(in_bound, lp)
+            out = nlam_expr_caps(get_map(cur, "body"), in_bound, out)
         if ck is "Match":
             worklist = append(worklist, get(cur, "scrutinee"))
             ms_arms = get_list(cur, "arms")
@@ -6554,7 +6559,10 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         cap_slot = 2 + ci
         at_call = {"kind": "Call", "callee": "at", "args": [{"kind": "Ident", "name": "__env"}, {"kind": "Int", "value": "{cap_slot}"}]}
         synth_stmts = append(synth_stmts, {"kind": "LetOrAssign", "name": caps[ci], "value": at_call})
-    synth_stmts = append(synth_stmts, {"kind": "ExprStmt", "expr": lam_body})
+    # A lambda inside this one is lifted out of it, and reads what it needs from
+    # what this one captured.
+    within = nlam_lift(lam_body)
+    synth_stmts = append(synth_stmts, {"kind": "ExprStmt", "expr": get_map(within, "node")})
     synth_body = {"kind": "Block", "stmts": synth_stmts}
     # The hoisted function inherits the LAMBDA's position: a return-type
     # complaint about `__nlambda_3` is unreadable without it, and printed
@@ -6570,7 +6578,7 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         copied = has(lam, "own") and upp_contains_name(get_text_list(lam, "own"), caps[cj])
         cap_nodes = append(cap_nodes, if copied then own_wrap(cap_node) else cap_node)
     closure = {"kind": "MakeClosure", "fn": synth_name, "caps": cap_nodes, "is_lambda": 1, "untold": untold}
-    {"closure": closure, "decl": synth_decl}
+    {"closure": closure, "decl": synth_decl, "inner": get_list(within, "synths")}
 
 # Lift lambdas inside an expression; return {node: rewritten, synths: [Fn]}.
 define nlam_lift(node: table) -> table:
@@ -6580,7 +6588,7 @@ define nlam_lift(node: table) -> table:
         ctr = slot_get_number("otir:nlam_ctr")
         slot_set("otir:nlam_ctr", ctr + 1)
         s = nlam_synth(node, "__nlambda_{ctr}")
-        synths = append(synths, get(s, "decl"))
+        synths = defer_concat(append(synths, get(s, "decl")), get_list(s, "inner"))
         return {"node": get(s, "closure"), "synths": synths}
     edit out = node
     if kind is "Call":
@@ -6666,8 +6674,42 @@ define nlam_lift(node: table) -> table:
         out = set(out, qk, get(qr, "node"))
         loop qj in 0 until length(get_list(qr, "synths")):
             synths = append(synths, get_list(qr, "synths")[qj])
-    if kind is "Perform" or kind is "ListLit" or kind is "Tuple":
-        lk = if kind is "Perform" then "args" else "items"
+    if kind is "Cast":
+        cr = nlam_lift(get_map(node, "expr"))
+        out = set(out, "expr", get(cr, "node"))
+        synths = defer_concat(synths, get_list(cr, "synths"))
+    if kind is "MethodCall":
+        mr = nlam_lift(get_map(node, "receiver"))
+        out = set(out, "receiver", get(mr, "node"))
+        synths = defer_concat(synths, get_list(mr, "synths"))
+    if kind is "Block":
+        br = nlam_lift_block(node)
+        out = get_map(br, "block")
+        synths = get_list(br, "synths")
+    if kind is "Match":
+        sr = nlam_lift(get_map(node, "scrutinee"))
+        out = set(out, "scrutinee", get(sr, "node"))
+        synths = defer_concat(synths, get_list(sr, "synths"))
+        edit new_arms: [table] = []
+        loop arm in get_list(node, "arms"):
+            ab = nlam_lift(get_map(arm, "body"))
+            synths = defer_concat(synths, get_list(ab, "synths"))
+            edit new_arm = set(arm, "body", get(ab, "node"))
+            if has(arm, "guard"):
+                ag = nlam_lift(get_map(arm, "guard"))
+                synths = defer_concat(synths, get_list(ag, "synths"))
+                new_arm = set(new_arm, "guard", get(ag, "node"))
+            new_arms = append(new_arms, new_arm)
+        out = set(out, "arms", new_arms)
+    if kind is "MapLit":
+        edit new_pairs: [table] = []
+        loop pr in get_list(node, "pairs"):
+            pv = nlam_lift(get_map(pr, "value"))
+            synths = defer_concat(synths, get_list(pv, "synths"))
+            new_pairs = append(new_pairs, set(pr, "value", get(pv, "node")))
+        out = set(out, "pairs", new_pairs)
+    if kind is "Perform" or kind is "ListLit" or kind is "Tuple" or kind is "MethodCall":
+        lk = if kind is "Perform" or kind is "MethodCall" then "args" else "items"
         lsrc = get_list(node, lk)
         edit new_l = part(lsrc, 0, 0)
         loop li in 0 until length(lsrc):
@@ -6698,7 +6740,7 @@ define nlam_lift_stmt(stmt: table) -> table:
     # through; the statement IS the expression. Every `example` line the
     # checker wraps looks exactly like this, which is how three of `iter`'s own
     # examples had been failing.
-    if kind is "If" or kind is "Match":
+    if kind is "If" or kind is "Match" or kind is "Block":
         ir2 = nlam_lift(stmt)
         out = get_map(ir2, "node")
         synths = get_list(ir2, "synths")
@@ -6808,8 +6850,23 @@ define nlam_has(node: table) -> truth:
             found = true
         if nlam_has(get_map(node, "else")):
             found = true
-    if kind is "Perform" or kind is "ListLit" or kind is "Tuple":
-        hk = if kind is "Perform" then "args" else "items"
+    if kind is "Cast":
+        found = nlam_has(get_map(node, "expr"))
+    if kind is "MethodCall":
+        found = nlam_has(get_map(node, "receiver"))
+    if kind is "Block":
+        found = nlam_block_has(node)
+    if kind is "Match":
+        found = nlam_has(get_map(node, "scrutinee"))
+        loop arm in get_list(node, "arms"):
+            if nlam_has(get_map(arm, "body")) or (has(arm, "guard") and nlam_has(get_map(arm, "guard"))):
+                found = true
+    if kind is "MapLit":
+        loop pr in get_list(node, "pairs"):
+            if nlam_has(get_map(pr, "value")):
+                found = true
+    if kind is "Perform" or kind is "ListLit" or kind is "Tuple" or kind is "MethodCall":
+        hk = if kind is "Perform" or kind is "MethodCall" then "args" else "items"
         loop hn in get_list(node, hk):
             if nlam_has(hn):
                 found = true
@@ -6832,6 +6889,8 @@ define nlam_has(node: table) -> truth:
 define nlam_stmt_has(stmt: table) -> truth:
     kind = get(stmt, "kind")
     edit found = false
+    if kind is "If" or kind is "Match" or kind is "Block":
+        found = nlam_has(stmt)
     if kind is "MutLet" or kind is "LetOrAssign":
         found = nlam_has(get(stmt, "value"))
     if kind is "ExprStmt" or kind is "Return" or kind is "Require" or kind is "Ensure" or kind is "Defer":
@@ -10312,6 +10371,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
                             lifted = nlam_synth(lam, "__lambda_{lambda_counter}")
                             lambda_counter = lambda_counter + 1
                             synth_decls = append(synth_decls, set(get_map(lifted, "decl"), "orb", orb_lam))
+                            loop inner in get_list(lifted, "inner"):
+                                synth_decls = append(synth_decls, set(inner, "orb", orb_lam))
                             if is_let_lambda:
                                 new_stmts = append(new_stmts, {"kind": stmt_kind, "name": get(stmt, "name"), "value": get(lifted, "closure")})
                             if is_expr_lambda:
