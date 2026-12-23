@@ -24,7 +24,6 @@ way. 100 programs held.
 
 ## 3. Types mixed up
 
-- `lambda_named_like_builtin`: the builtin wins, silently since `428b678`.
 
 ## 4. Lowercase types become `number`
 
