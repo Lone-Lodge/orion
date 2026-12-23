@@ -5,6 +5,13 @@
 external define orion_console_color() -> int
 external define host_self_exe() -> text
 external define host_subdirs(dir: text) -> text
+external define sha256_hex(t: text) -> text
+
+# A full disk or a locked file is told here, not by what is missing later.
+define write_or_stop(path: text, body: text):
+    if write_file(path, body) is 0:
+        eprint("orbit: cannot write `{path}`")
+        exit_with(1)
 
 # Self-locating toolchain: orbit and orion.exe ship together in <root>/dist,
 # with the runtime at <root>/runtime. Derive both from orbit's OWN path so a
@@ -85,6 +92,28 @@ define nb_rt_objects(runtime: text) -> [text]:
         outs = append(outs, dir + "/" + n + ".o")
     outs
 
+# ---- a program that has not changed is not built again ----
+#
+# The compiler takes hundredths of a second, clang and the linker ten times
+# that. So the compiler always runs, and when what it wrote, the link line and
+# the runtime are those of the last build, the exe that build made is kept.
+# One small note for each exe says what it was made from.
+define nb_note_path(runtime: text, exe: text) -> text:
+    path_parent(runtime) + "/dist/rtcache/built/" + sha256_hex(cwd() + "\n" + exe)
+
+# What `exe` would be made from. "" when something is linked in that this does
+# not look at: a project's own C files, or an icon.
+define nb_made_from(runtime: text, ll: text, link_args: [text], extra_link: text) -> text:
+    if extra_link is not "" or slot_has("orbit:res"):
+        return ""
+    line = join(link_args, "\n")
+    sha256_hex("{nb_rt_newest(runtime)}\n{line}\n{read_file(ll)}")
+
+# The note also holds the exe's time and size: one that something else wrote
+# since is not ours to keep.
+define nb_note(made_from: text, exe: text) -> text:
+    "{made_from} {modified_at(exe)} {size_of(exe)}"
+
 # The runtime part of a link line: the cached objects when they exist, the
 # sources when they do not.
 define nb_rt_link_inputs(runtime: text) -> [text]:
@@ -92,6 +121,22 @@ define nb_rt_link_inputs(runtime: text) -> [text]:
     if length(objs) is 3:
         return objs
     [runtime + "/orion_rt.c", runtime + "/orion_cli.c", runtime + "/net_min.c"]
+
+# Apple's clang has no wasm32 target, so a Mac names another one here.
+define web_clang() -> text:
+    named = env("ORION_WEB_CLANG")
+    if named is "" then nb_clang() else named
+
+# The runtime for web pages, one object, cached the same way.
+define nb_rt_web(runtime: text) -> text:
+    dir = path_parent(runtime) + "/dist/rtcache"
+    o = dir + "/orion_wasm.o"
+    if not file_exists(o) or modified_at(o) < nb_rt_newest(runtime):
+        mkdir_all(dir)
+        args = ["--target=wasm32", "-c", runtime + "/orion_wasm.c", "-O2", "-ffreestanding", "-mbulk-memory", "-ffunction-sections", "-fdata-sections", "-o", o]
+        if run_command(web_clang(), args) is not 0:
+            die("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
+    o
 
 define default_orbs() -> text:
     d = self_dist_dir()
@@ -168,6 +213,7 @@ define usage():
     eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or]             " + c_dim("compile and link to an exe beside the source"))
+    eprint("  web [file.or]               " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it"))
     eprint("  new <name>                  " + c_dim("scaffold a project"))
     eprint("  test                        " + c_dim("run the project's tests"))
     eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
@@ -175,7 +221,7 @@ define usage():
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
     eprint("  fmt                         " + c_dim("format the sources in place"))
     eprint("  package                     " + c_dim("a shippable dist/<name>/ (exe + assets, no console) and a zip of it"))
-  eprint("  setup <name> <ver> <zip>    " + c_dim("a setup exe from any zip; [path-subdir] joins the user PATH"))
+    eprint("  setup <name> <ver> <zip>    " + c_dim("a setup exe from any zip; [path-subdir] joins the user PATH"))
     eprint("")
     eprint(c_bold("  projects and games"))
     eprint("  dev [dev|bench|off]         " + c_dim("build fresh + reference-check + launch (the one command)"))
@@ -265,7 +311,7 @@ define copy_template(src_dir: text, dst_dir: text, name: text, packages: text):
 define copy_template_file(src: text, dst: text, name: text, packages: text):
     body = read_file(src)
     with_name = replace(body, "__NAME__", name)
-    write_file(dst, replace(with_name, "__PACKAGES__", packages))
+    write_or_stop(dst, replace(with_name, "__PACKAGES__", packages))
 
 # How many `../` it takes to climb from the new project back to the
 # workspace root, so `packages` resolves wherever the project is made.
@@ -313,9 +359,9 @@ define cmd_new():
 define cmd_new_orb(name: text):
     mkdir_all(name + "/src")
     toml_body = "[package]\nname = \"" + name + "\"\nversion = \"0.0.1\"\n\n[orbs]\n"
-    write_file(name + "/Orbit.toml", toml_body)
+    write_or_stop(name + "/Orbit.toml", toml_body)
     main_body = "define add(left: number, right: number) -> number = left + right\n\n# `orbit test` runs every function named test_*.\ndefine test_add():\n    require add(2, 3) is 5\n"
-    write_file(name + "/src/main.or", main_body)
+    write_or_stop(name + "/src/main.or", main_body)
     print_line("created `" + name + "`")
     print_line("  " + name + "/Orbit.toml")
     print_line("  " + name + "/src/main.or")
@@ -351,7 +397,7 @@ define cmd_add():
         print_line(orb_name + ": already an orb")
     else:
         updated = insert_orb_line(existing, orb_name)
-        write_file("Orbit.toml", updated)
+        write_or_stop("Orbit.toml", updated)
         print_line("added `" + orb_name + "` to Orbit.toml")
 
 # ---------- build / run / test ----------
@@ -378,6 +424,51 @@ define cmd_build():
         # guess the filename, which for a single file is the one thing you
         # actually wanted to know.
         print_line(c_bold(exe) + " " + c_green("ok"))
+
+# `orbit web file.or` - file.wasm, and orion_host.js beside it: the imports it
+# needs from the page. The page can call `main` and the file's public functions.
+define cmd_web():
+    path = resolve_path()
+    edit compiler = default_compiler()
+    edit runtime = default_runtime()
+    edit dirs = [default_orbs()]
+    if file_exists("Orbit.toml"):
+        lines = nb_lines(read_file("Orbit.toml"))
+        compiler = nb_setting(lines, "compiler", compiler)
+        runtime = nb_setting(lines, "runtime", runtime)
+        dirs = nb_orb_dirs(lines)
+    if not file_exists(path):
+        die("orbit: no such file `" + path + "`")
+    stem = path_drop_or(path)
+    ll = stem + ".web.ll"
+    wasm = stem + ".wasm"
+    if file_exists(wasm):
+        remove_file(wasm)
+    edit compile_args = [path, ll, "--web", "--quiet"]
+    # A page has no environment to ask, so the asking is built in.
+    if env("ORION_LEAKS") is not "":
+        compile_args = append(compile_args, "--leaks")
+    loop dir in dirs:
+        compile_args = append(compile_args, dir)
+    if run_command(compiler, compile_args) is not 0:
+        exit_with(1)
+    link_args = ["--target=wasm32", "-O2", "-nostdlib", "-ffunction-sections", ll, nb_rt_web(runtime), "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm]
+    said = capture_output_in(".", web_clang(), link_args)
+    _ = remove_file(ll)
+    if not file_exists(wasm):
+        edit missing = []
+        loop line in split(said, "\n"):
+            parts = split(line, "undefined symbol: ")
+            if length(parts) is 2 and not list_contains(missing, trim(parts[1])):
+                missing = append(missing, trim(parts[1]))
+        if length(missing) is 0:
+            eprint(said)
+        loop name in missing:
+            eprint("orbit: a web page has no `" + name + "`, which this program uses")
+        exit_with(1)
+    if copy_file(runtime + "/orion_host.js", path_parent(wasm) + "/orion_host.js") is not 0:
+        die("orbit: could not put orion_host.js beside " + wasm)
+    print_line(c_bold(wasm) + " " + c_green("ok"))
 
 define cmd_run():
     # `orbit run [file.or] [fn] [args...]` - file defaults to src/main.or,
@@ -452,7 +543,7 @@ define build_icon(icon: text) -> text:
         die("orbit: no such icon `" + icon + "`")
     rc_path = "build/icon.rc"
     res_path = "build/icon.res"
-    write_file(rc_path, "1 ICON \"" + replace(icon, "\\", "/") + "\"\n")
+    write_or_stop(rc_path, "1 ICON \"" + replace(icon, "\\", "/") + "\"\n")
     rc_tool = path_parent(nb_clang()) + "/llvm-rc.exe"
     if not file_exists(rc_tool):
         print_line(c_dim("(no llvm-rc beside clang - the exe keeps the default icon)"))
@@ -483,7 +574,7 @@ define cmd_package():
     version = nb_setting(lines, "version", "0.0.0")
     assets = nb_setting(lines, "assets", "")
     out = "dist/" + name
-    remove_tree(out)
+    _ = remove_tree(out)
     mkdir_all(out)
     mkdir_all("build")
     res = build_icon(nb_setting(lines, "icon", ""))
@@ -515,7 +606,7 @@ define cmd_package():
     # A project that never opens a webview ships clean.
     loader = default_runtime() + "/WebView2Loader.dll"
     if os_kind() is 0 and file_exists(loader) and webview_project():
-        loader_copied = copy_file(loader, path_join(out, "WebView2Loader.dll"))
+        _ = copy_file(loader, path_join(out, "WebView2Loader.dll"))
     print_line(c_bold(shipped) + " " + c_green("ok"))
     # The archive is a convenience, not the deliverable: if the system has no
     # tar the folder above is still what ships, so say so and stop there.
@@ -566,7 +657,7 @@ define build_setup(name: text, version: text, publisher: text, res: text, zipped
     link_args = append(link_args, stub_exe)
     if run_command(nb_clang(), link_args) is not 0:
         return ""
-    remove_file(ll)
+    _ = remove_file(ll)
     exe_line = if exe_rel is "" then name + ".exe" else exe_rel
     edit manifest = "name=" + name + "\nversion=" + version + "\npublisher=" + publisher + "\nexe=" + exe_line + "\n"
     # `path=` asks the stub to put <install-dir>/<path_sub> on the user
@@ -657,7 +748,7 @@ define fmt_one_file(file_path: text):
         # No-op file - don't even rewrite. Keeps mtimes stable.
         print_line("  unchanged " + file_path)
     else:
-        write_file(file_path, normalized)
+        write_or_stop(file_path, normalized)
         print_line("  formatted " + file_path)
 
 define cmd_fmt():
@@ -864,7 +955,7 @@ define cmd_get():
                     more = nb_git_deps(nb_lines(read_file(sub_toml)))
                     loop m_index in 0 until length(more):
                         queue = append(queue, more[m_index])
-    write_file("Orbit.lock", join(lock_out, "\n") + "\n")
+    write_or_stop("Orbit.lock", join(lock_out, "\n") + "\n")
     if failures > 0:
         exit_with(1)
 
@@ -881,10 +972,10 @@ define cmd_update():
         parts = split(rows[i], " ")
         name = parts[0]
         if target is "" or name is target:
-            fs_junk = remove_tree("orbs_pkg/" + name)
+            _ = remove_tree("orbs_pkg/" + name)
         else:
             kept = append(kept, rows[i])
-    write_file("Orbit.lock", join(kept, "\n") + "\n")
+    write_or_stop("Orbit.lock", join(kept, "\n") + "\n")
     cmd_get()
 
 # Collect an orb's dir plus every orb reachable through its own Orbit.toml,
@@ -1077,7 +1168,7 @@ define entry_path(name: text) -> text:
         q = text_of(append([], 34))
         src = "use atlas_project\n\ndefine main() -> number:\n    project_run(" + q + name + ".toml" + q + ", " + q + name + ":" + q + ")\n"
         mkdir_all("target")
-        write_file("target/main_gen.or", src)
+        write_or_stop("target/main_gen.or", src)
         "target/main_gen.or"
 
 # Platform link config, keyed by target OS (0 = Windows, 1 = Linux, 2 =
@@ -1196,7 +1287,7 @@ define build_native_entry(variant: text, entry_override: text) -> text:
         link_args = append(link_args, "-lX11")
     if run_command(nb_clang(), link_args) is not 0:
         die("orbit: link failed")
-    remove_file(ll)
+    _ = remove_file(ll)
     if variant is "ship":
         remove_file("build/scripts_embed.c")
         # Stage under build/ship/ as <name>.exe (never clobbers the
@@ -1290,7 +1381,7 @@ define cli_build(path: text) -> text:
         # carries the Windows-triple literal to do exactly this retarget).
         txt = replace(txt, "datalayout = \"e-m:w", "datalayout = \"e-m:" + mangle)
         txt = replace(txt, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"" + triple + "\"")
-        write_file(ll, txt)
+        write_or_stop(ll, txt)
     # /STACK is a Windows PE linker flag; POSIX raises the stack via ulimit
     # (Linux) or a link-time flag (macOS - main-thread stack is capped there).
     # -Wno-override-module silences the retargeted-triple note (no-op on Win).
@@ -1305,7 +1396,8 @@ define cli_build(path: text) -> text:
     loop rt_flag in ["-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections"]:
         link_args = append(link_args, rt_flag)
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not
-    # in libc there. Windows and macOS carry them in the C runtime.
+    # in libc there. Windows and macOS carry them in the C runtime. Named once:
+    # Apple's linker warns about a library it is given twice, on every build.
     if os_kind() is not 0:
         link_args = append(link_args, "-lm")
     if os_kind() is 0:
@@ -1315,12 +1407,8 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, "/OPT:ICF")
     else if os_kind() is 2:
         link_args = append(link_args, "-Wl,-dead_strip")
-        link_args = append(link_args, "-lm")
     else:
         link_args = append(link_args, "-Wl,--gc-sections")
-        # POSIX keeps the transcendentals in libm; the Windows CRT has them
-        # already. A program that touches a real number would not link.
-        link_args = append(link_args, "-lm")
     if extra_link is not "":
         extras = split(extra_link, " ")
         loop x_index in 0 until length(extras):
@@ -1349,16 +1437,23 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, "-MANIFESTINPUT:" + runtime + "/orion.manifest")
     link_args = append(link_args, "-o")
     link_args = append(link_args, exe)
-    if run_command(nb_clang(), link_args) is not 0:
-        return ""
-    remove_file(ll)
+    made_from = nb_made_from(runtime, ll, link_args, extra_link)
+    note = nb_note_path(runtime, exe)
+    kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
+    if not kept:
+        if run_command(nb_clang(), link_args) is not 0:
+            return ""
+        if made_from is not "":
+            mkdir_all(path_parent(note))
+            write_or_stop(note, nb_note(made_from, exe))
+    _ = remove_file(ll)
     # A project build gets the webview loader beside its exe, so a dev run's
     # open_app_window finds it the same way a shipped one does. Projects
     # that never open a webview stay clean.
     if not standalone and os_kind() is 0 and webview_project():
         loader = runtime + "/WebView2Loader.dll"
         if file_exists(loader):
-            loader_beside = copy_file(loader, "build/WebView2Loader.dll")
+            _ = copy_file(loader, "build/WebView2Loader.dll")
     exe
 
 # Returns the PROGRAM's exit code, not a pass/fail. Every Orion main returns an
@@ -1366,10 +1461,13 @@ define cli_build(path: text) -> text:
 # collapsed anything non-zero to 1, so the one promise the language makes about
 # main stopped being true the moment you ran it through the tool. 1 stays
 # reserved for "the build itself failed".
-define __os_orbit_run(path: text, fname: text, args: [text]) -> number:
+define __os_orbit_run(path: text, _fname: text, args: [text]) -> number:
     exe = cli_build(path)
     if exe is "":
         return 1
+    source = "\n" + read_file(path)
+    if not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
+        die("orbit: `" + path + "` has no `main`, so there is nothing to run")
     run_command(exe, args)
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
@@ -1406,7 +1504,7 @@ define __os_orbit_test_keeping(path: text, keep: truth) -> number:
                 # the copy must sit where the original sits. Deleted
                 # after the run either way.
                 driver = ot_dirname(f) + "__tests_" + ot_target_tag(f) + ".or"
-                write_file(driver, ot_driver(src, names))
+                write_or_stop(driver, ot_driver(src, names))
                 print_line(c_dim(f))
                 exe = cli_build(driver)
                 if exe is "" or run_command(exe, []) is not 0:
@@ -1502,6 +1600,13 @@ define ot_test_names(src: text) -> [text]:
             out = append(out, nm)
     out
 
+# A test that answers with a truth has to answer `true`.
+define ot_call(lines: [text], name: text) -> text:
+    loop line in lines:
+        if ot_line_name(line) is name and contains(line, "->"):
+            return (if contains(line, "-> truth") then "require " else "_ = ") + name + "()"
+    name + "()"
+
 define ot_driver(src: text, names: [text]) -> text:
     lines = nb_lines(src)
     edit out = ""
@@ -1519,7 +1624,7 @@ define ot_driver(src: text, names: [text]) -> text:
         # so a failed `require` aborts mid-line and the line itself
         # says which test died: `test_x ... orion: requirement failed`.
         out = out + "    print(\"" + nm + " ... \")\n"
-        out = out + "    " + nm + "()\n"
+        out = out + "    " + ot_call(lines, nm) + "\n"
         out = out + "    print_line(\"ok\")\n"
     out + "    print_line(\"{length(names)} test(s) passed\")\n"
 
@@ -1544,17 +1649,18 @@ define cmd_native():
     variant = first_param()
     if variant is not "" and variant is not "gpu" and variant is not "ship":
         die("usage: orbit native [gpu|ship]")
-    build_native(variant)
+    _ = build_native(variant)
 
 # Free a locked exe - a running instance blocks the relink. Best-effort:
 # nothing running is not an error, so the result is ignored. Windows kills
-# by image name, POSIX by command match.
+# by image name, POSIX by the program that runs: a command that only names it,
+# a linker given `app_cli.o` or an editor with the file open, is left alone.
 # Quiet on purpose: "no such process" is the NORMAL case, not news.
 define kill_running(name: text):
     if os_kind() is 0:
-        killed_w = run_command_quiet("taskkill", ["/F", "/IM", name + ".exe"])
+        _ = run_command_quiet("taskkill", ["/F", "/IM", name + ".exe"])
     else:
-        killed_p = run_command_quiet("pkill", ["-f", name])
+        _ = run_command_quiet("pkill", ["-f", "^([^ ]*/)?" + name + "[.]exe( |$)"])
 
 # orbit dev [mode] - THE build-and-run loop for a windowed app, one command
 # on any host (no _gpu dance, no PowerShell): free the locked exe, build
@@ -1596,24 +1702,6 @@ define cmd_shot():
 # emits/spawns, optionally filtered ("orbit facts score" = which
 # rules touch score).
 # usage: orbit facts [name]
-# orbit memfacts - every slot store in THIS build whose value shape has no
-# copier at the persistence boundary. Those are the sites that abort instead of
-# evacuating if the value turns out to be region-born, and the compiler knows
-# all of them statically. The build already prints the count next to its
-# timings; this names them.
-define cmd_memfacts():
-    if not file_exists("Orbit.toml"):
-        die("orbit memfacts: no Orbit.toml in this directory")
-    lines = nb_lines(read_file("Orbit.toml"))
-    compiler = nb_setting(lines, "compiler", default_compiler())
-    if not file_exists(compiler):
-        die("orbit memfacts: compiler not found at `" + compiler + "`")
-    edit args = [resolve_path(), "memfacts"]
-    dirs = nb_orb_dirs(lines)
-    loop i in 0 until length(dirs):
-        args = append(args, dirs[i])
-    exit_with(run_command(compiler, args))
-
 # orbit slowfacts - every list in THIS build that is copied on every append,
 # which is a loop that is quadratic in how much it collects. The build prints
 # the count next to its timings; this names them and says how to fix each.
@@ -1637,7 +1725,7 @@ define cmd_facts():
     q = text_of(append([], 34))
     src = "use atlas_project\n\ndefine main() -> number:\n    project_facts(" + q + name + ".toml" + q + ", " + q + name + ":" + q + ", " + q + filter + q + ")\n"
     mkdir_all("target")
-    write_file("target/facts_gen.or", src)
+    write_or_stop("target/facts_gen.or", src)
     exe = build_native_entry("facts", "target/facts_gen.or")
     exit_with(run_command(exe, []))
 
@@ -1652,7 +1740,7 @@ define synth_analysis(fn_name: text, gen: text, arg: text):
     call = if arg is "" then fn_name + "(" + q + name + ".toml" + q + ", " + q + name + ":" + q + ")" else fn_name + "(" + q + name + ".toml" + q + ", " + q + name + ":" + q + ", " + q + arg + q + ")"
     src = "use atlas_project\n\ndefine main() -> number:\n    " + call + "\n"
     mkdir_all("target")
-    write_file("target/" + gen + "_gen.or", src)
+    write_or_stop("target/" + gen + "_gen.or", src)
     exe = build_native_entry(gen, "target/" + gen + "_gen.or")
     exit_with(run_command(exe, []))
 
@@ -1693,7 +1781,7 @@ define cmd_try():
     q = text_of(append([], 34))
     src = "use atlas_project\n\ndefine main() -> number:\n    project_try(" + q + name + ".toml" + q + ", " + q + name + ":" + q + ", {ticks}, {seed})\n"
     mkdir_all("target")
-    write_file("target/try_gen.or", src)
+    write_or_stop("target/try_gen.or", src)
     exe = build_native_entry("try", "target/try_gen.or")
     exit_with(run_command(exe, []))
 
@@ -1710,7 +1798,7 @@ define cmd_soak():
     q = text_of(append([], 34))
     src = "use atlas_project\n\ndefine main() -> number:\n    project_soak(" + q + name + ".toml" + q + ", " + q + name + ":" + q + ", {ticks}, {seed})\n"
     mkdir_all("target")
-    write_file("target/soak_gen.or", src)
+    write_or_stop("target/soak_gen.or", src)
     exe = build_native_entry("soak", "target/soak_gen.or")
     exit_with(run_command(exe, []))
 
@@ -1753,6 +1841,8 @@ public define main():
             cmd_package()
         else if command is "setup":
             cmd_setup()
+        else if command is "web":
+            cmd_web()
         else if command is "debug":
             cmd_debug()
         else:
@@ -1786,9 +1876,7 @@ public define main():
                                                 if command is "try":
                                                     cmd_try()
                                                 else:
-                                                    if command is "memfacts":
-                                                        cmd_memfacts()
-                                                    else if command is "slowfacts":
+                                                    if command is "slowfacts":
                                                         cmd_slowfacts()
                                                     else if command is "facts":
                                                         cmd_facts()

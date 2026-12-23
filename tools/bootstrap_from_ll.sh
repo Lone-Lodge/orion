@@ -37,5 +37,5 @@ esac
 sed -e "2s#e-m:w#e-m:${MANGLE}#" \
     -e "3s#x86_64-pc-windows-msvc[0-9.]*#${TRIPLE}#" \
     "$LL" > "$R/dist/host.ll"
-"$CLANG" "$R/dist/host.ll" "$R/runtime/orion_rt.c" -Os -o "$R/dist/orion.exe"
+"$CLANG" "$R/dist/host.ll" "$R/runtime/orion_rt.c" -Os -lm -o "$R/dist/orion.exe"
 echo "built dist/orion.exe for $(uname -s) ($TRIPLE) - verify: printf 'fn main()->int:\\n 42\\n' > /tmp/t.or && dist/orion.exe /tmp/t.or /tmp/t.ll"

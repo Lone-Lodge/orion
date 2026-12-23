@@ -1,124 +1,133 @@
-// Measure the smoke suite through the wasm backend. Each tests/test_<N>_*.or
-// must exit with code N natively; here we compile it to wasm, run it in node,
-// and compare main()'s return to N. Categories: OK, MISMATCH (wasm gives a
-// different answer than native -> a real codegen bug), UNSUPPORTED (the backend
-// refuses to lower something -> a known gap), FAIL (other compile error), TRAP,
-// HANG (wasm runs but never returns -> a control-flow bug). Each wasm runs in a
-// child process with a timeout so an infinite loop is caught, not fatal.
+// Run the smoke suite as web programs. tests/test_<N>_*.or must answer N
+// natively; here `orbit web` builds it, node runs it, and the answer has to be
+// the same. A program that needs what a page does not have (sockets, tasks,
+// processes) must be refused, and only those named below may be.
+// Every one is built to end with 71 if a value is left behind.
 // Args: <root> [comma,separated,filter substrings]
-const fs = require('fs'), cp = require('child_process'), path = require('path');
-const ROOT = process.argv[2] || '.';
+const fs = require('fs'), path = require('path');
+const { execFile } = require('child_process');
+const ROOT = path.resolve(process.argv[2] || '.');
 const TESTS = path.join(ROOT, 'tests/suite/tests');
-const ORION = path.join(ROOT, 'dist/orion.exe');
+const ORBIT = path.join(ROOT, 'dist/orbit.exe');
 const RUNNER = path.join(__dirname, 'wasm_run.js');
 const TMP = path.join(ROOT, 'dist/.wasmconf');
-try { fs.mkdirSync(TMP, { recursive: true }); } catch {}
+const AT_ONCE = 4;
+fs.mkdirSync(TMP, { recursive: true });
 
-function expectedOf(name) {
-  const m = name.match(/^test_(\d+)/);
-  return m ? parseInt(m[1], 10) : null;
-}
+const NATIVE_ONLY = [
+  'test_35_tasks_leave_nothing.or',
+  'test_42_async_interleave.or',
+  'test_42_async_native.or',
+  'test_42_delimited_resume.or',
+  'test_42_effects_in_tasks.or',
+  'test_42_general_floor.or',
+  'test_42_net_concurrent.or',
+  'test_42_net_loopback.or',
+  'test_42_net_scoped.or',
+  'test_42_net_timeout.or',
+  'test_42_proc_parallel.or',
+  'test_42_scheduler.or',
+  'test_42_scheduler_tasks.or',
+  'test_42_task_awaits_task.or',
+  'test_42_udp_loopback.or',
+  'test_42_watch_core.or',
+  'test_44_async_sleep.or',
+  'test_49_timers_are_tasks.or',
+  'test_70_tasks_wait_in_a_ring.or',
+];
 
 const filter = process.argv[3] ? process.argv[3].split(',') : null;
-let files = fs.readdirSync(TESTS).filter(f => f.endsWith('.or')).sort();
-if (filter) files = files.filter(f => filter.some(s => f.includes(s)));
+const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
+  && (!filter || filter.some((s) => f.includes(s)))).sort();
 
-const cats = { OK: [], MISMATCH: [], UNSUPPORTED: [], FAIL: [], TRAP: [], HANG: [] };
-const feats = {};
-for (const f of files) {
-  const exp = expectedOf(f);
-  if (exp === null) continue;
-  const src = fs.readFileSync(path.join(TESTS, f), 'utf8');
-  const sf = path.join(TMP, f), wf = sf.replace(/\.or$/, '.wasm');
-  try { fs.unlinkSync(wf); } catch {}
-  fs.writeFileSync(sf, src);
-  const r = cp.spawnSync(ORION, [sf, wf, 'orbs', '--quiet'], { encoding: 'utf8', timeout: 20000 });
-  const err = (r.stdout || '') + (r.stderr || '');
-  if (!fs.existsSync(wf) || /FAILED/.test(err)) {
-    if (/does not support/.test(err)) {
-      cats.UNSUPPORTED.push(f);
-      for (const m of err.matchAll(/does not support `([^`]+)`|calling `([A-Za-z_]+)`/g)) {
-        const k = (m[1] || m[2]); feats[k] = (feats[k] || 0) + 1;
-      }
-    } else cats.FAIL.push(f + '  :: ' + (err.trim().split('\n').pop() || '').slice(0, 90));
-    continue;
+const checked = { ...process.env, ORION_LEAKS: '1' };
+const run = (exe, args, timeout, env = checked) => new Promise((done) => {
+  execFile(exe, args, { timeout, encoding: 'utf8', env }, (err, out, errText) => done({ err, out, log: out + errText }));
+});
+
+async function check(f) {
+  const source = path.join(TMP, f), wasm = source.replace(/\.or$/, '.wasm');
+  fs.copyFileSync(path.join(TESTS, f), source);
+  fs.rmSync(wasm, { force: true });
+  const built = await run(ORBIT, ['web', source], 60000);
+  if (!fs.existsSync(wasm)) {
+    const missing = [...built.log.matchAll(/a web page has no `([^`]+)`/g)].map((m) => m[1]);
+    return missing.length ? { refused: missing.join(' ') } : { wrong: `not built: ${built.log.trim().split('\n').pop().slice(0, 120)}` };
   }
-  // Run in a child with a 5s timeout so an infinite loop is a HANG, not a freeze.
-  const run = cp.spawnSync('node', [RUNNER, wf], { encoding: 'utf8', timeout: 5000 });
-  if (run.error || run.status === null) { cats.HANG.push(f); continue; }
-  let out;
-  try { out = JSON.parse(run.stdout); } catch { cats.TRAP.push(f + '  :: bad runner output'); continue; }
-  if (out.trap) cats.TRAP.push(f + '  :: ' + out.trap);
-  else if (out.actual === exp) cats.OK.push(f);
-  else cats.MISMATCH.push(`${f}  expected ${exp} got ${out.actual}`);
-}
-const shown = files.length;
-console.log(`\n=== wasm conformance: ${shown} test(s) ===`);
-for (const k of ['OK', 'MISMATCH', 'UNSUPPORTED', 'FAIL', 'TRAP', 'HANG'])
-  console.log(`${k.padEnd(12)} ${cats[k].length}`);
-if (Object.keys(feats).length) {
-  console.log('\n-- unsupported features (count) --');
-  Object.entries(feats).sort((a,b)=>b[1]-a[1]).forEach(([k,v]) => console.log(`  ${String(v).padStart(3)}  ${k}`));
-}
-for (const k of ['MISMATCH', 'TRAP', 'HANG', 'FAIL']) {
-  if (cats[k].length) { console.log(`\n-- ${k} --`); cats[k].slice(0, 50).forEach(x => console.log('  ' + x)); }
-}
-if (cats.UNSUPPORTED.length && filter) {
-  console.log('\n-- UNSUPPORTED --'); cats.UNSUPPORTED.forEach(x => console.log('  ' + x));
+  const ran = await run('node', [RUNNER, wasm], 10000);
+  if (ran.err) return { wrong: ran.err.killed ? 'never ended' : 'the runner failed' };
+  const { actual, trap } = JSON.parse(ran.out);
+  const expected = Number(/^test_(\d+)/.exec(f)[1]);
+  if (trap) return { wrong: `trap: ${trap}` };
+  return actual === expected ? {} : { wrong: `expected ${expected}, got ${actual}` };
 }
 
-// Regression gate (only when run over the whole suite, i.e. no filter). The
-// wasm backend is secondary and has known-unsupported features, so we do NOT
-// require 100%. Instead: the OK count must not drop below a baseline, and there
-// must be no MISMATCH (wrong answer) or FAIL (compile/link crash). Expected
-// runtime aborts (divide-by-zero, out-of-range, require) land in TRAP and are
-// tolerated. Bump BASELINE_OK when real coverage rises.
-// 163 -> 164 on 2026-08-21: a real reaching a binding widens it.
-// 162 -> 163 on 2026-08-21: mixed whole/real if-branches.
-// 161 -> 162 on 2026-08-20: a real number into an effect.
-// 160 -> 161 on 2026-08-20: a truth says true.
-// 159 -> 160 on 2026-08-20: exponent literals.
-// 158 -> 159 on 2026-08-20: a text counts in characters.
-// 157 -> 158 on 2026-08-19: byte reads straight off a text.
-// 156 -> 157 on 2026-08-19: the effect real carrier.
-// 154 -> 156 on 2026-08-19: a LIST parameter records its element type here
-// too, so a `[float]` argument is walked eight bytes at a time rather than
-// four. That was a standing gap; `number` on a list is what walked into it.
-// 141 -> 154 on 2026-08-19: the spoken maybe/result surface reaches this
-// backend, and the four tests for it pass here too. Thirteen tests of slack
-// in the number is not a baseline, it is a place for a regression to hide.
-// 142 -> 141 on 2026-08-04: test_42_general_floor gained copy/move/cwd and
-// moved OK -> UNSUPPORTED (honestly native-only). Not a lost capability.
-const BASELINE_OK = 164;
-// Tests that are correct natively but rely on an idiom the wasm backend does
-// not share, each with a tracked reason. They must NOT silently count as
-// regressions, but they are listed loudly so the set cannot grow unnoticed.
-const KNOWN_GAPS = {
-  // The native backend prints the SHORTEST decimal that reads back as the same
-  // double (snprintf %.*g, precision 1..17, checked with strtod). The wasm
-  // backend has its own hand-written formatter and rounds differently. Closing
-  // it needs an f64-taking host import - wasm imports are i32-only today - so
-  // the host's own String(x), which is already the shortest form, can answer.
-  'test_43_float_text.or': 'wasm writes six decimals and trims them; native prints the SHORTEST decimal that reads back, so 0.1 + 0.2 differs. Whole numbers and simple decimals agree now',
-  // The wasm backend says so itself: "the wasm backend does not support
-  // `Lambda` expressions yet". Not a gap this test opened - it is the whole
-  // lambda feature, and every lambda test would sit here if one existed.
-  'test_57_lambda_answers.or': 'the wasm backend has no lambdas at all, so a test about what a lambda answers cannot run there',
-};
-if (!filter) {
-  const isGap = (line) => Object.keys(KNOWN_GAPS).some((f) => line.startsWith(f));
-  const unexpected = [...cats.MISMATCH, ...cats.FAIL].filter((x) => !isGap(x));
-  const okCount = cats.OK.length;
-  const regressed = okCount < BASELINE_OK;
-  if (Object.keys(KNOWN_GAPS).length) {
-    console.log('\n-- known wasm gaps (tolerated, tracked) --');
-    for (const [f, why] of Object.entries(KNOWN_GAPS)) console.log(`  ${f}: ${why}`);
-  }
-  if (regressed) console.log(`\nREGRESSION: OK ${okCount} < baseline ${BASELINE_OK}`);
-  if (unexpected.length) {
-    console.log(`\nREGRESSION: ${unexpected.length} unexpected MISMATCH/FAIL (must be 0):`);
-    unexpected.forEach((x) => console.log('  ' + x));
-  }
-  if (regressed || unexpected.length) process.exit(1);
-  console.log(`\nwasm gate OK: ${okCount} pass (>= ${BASELINE_OK}), no unexpected mismatch/fail`);
+// The page calls a public function, which calls the page's own back.
+async function demo() {
+  const source = path.join(TMP, 'demo.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/wasm_demo/demo.or'), source);
+  // As a page builds it, for a page that offers only what it draws with.
+  await run(ORBIT, ['web', source], 60000, { ...process.env, ORION_LEAKS: '' });
+  const colors = [];
+  const env = { clear() {}, fill_circle(x, y, r, color) { colors.push(Number(color)); }, host_sin: Math.sin, host_cos: Math.cos };
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'demo.wasm')), { env });
+  instance.exports.render(1.5);
+  if (colors.join() !== '0,1,2,3,4,5,6,7') throw new Error(`drew ${colors.join()}`);
 }
+
+// A page may ask for a text as often as it likes: each answer is given back at
+// the next call.
+async function answers() {
+  const source = path.join(TMP, 'answers.or');
+  fs.writeFileSync(source, 'public define name(i: number) -> text:\n    "name {i}"\n\ndefine main() -> number:\n    0\n');
+  await run(ORBIT, ['web', source], 60000);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'answers.wasm')), { env: host.env });
+  const { memory, name } = instance.exports;
+  name(1n);
+  const before = memory.buffer.byteLength;
+  let at;
+  for (let i = 0n; i < 200000n; i++) at = Number(name(i));
+  const said = Buffer.from(memory.buffer, at, 11).toString();
+  if (said !== 'name 199999') throw new Error(`answered ${said}`);
+  if (memory.buffer.byteLength > before + 1000000) throw new Error('kept every answer');
+}
+
+// Two exports of one name make a file no browser opens.
+async function clash() {
+  const source = path.join(TMP, 'clash.or');
+  fs.writeFileSync(source, 'public define memory() -> number:\n    1\npublic define main() -> number:\n    memory()\n');
+  await run(ORBIT, ['web', source], 60000);
+  if (fs.existsSync(path.join(TMP, 'clash.wasm'))) throw new Error('a public `memory` was let through');
+}
+
+(async () => {
+  const wrong = [], refused = [], right = [];
+  const settle = async (f) => {
+    const said = await check(f);
+    if (said.wrong) wrong.push(`${f}  ${said.wrong}`);
+    else if (said.refused) {
+      refused.push(`${f}  ${said.refused}`);
+      if (!NATIVE_ONLY.includes(f)) wrong.push(`${f}  refused, and not listed as native only: ${said.refused}`);
+    } else {
+      right.push(f);
+      if (NATIVE_ONLY.includes(f)) wrong.push(`${f}  runs on the web now: take it off the native only list`);
+    }
+  };
+  // The first alone: it builds the runtime object the others link.
+  await settle(files[0]);
+  let next = 1;
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    while (next < files.length) await settle(files[next++]);
+  }));
+  if (!filter) {
+    await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
+    await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
+    await clash().catch((e) => wrong.push(`export names  ${e.message}`));
+  }
+  console.log(`wasm conformance: ${files.length} test(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
+  wrong.sort().forEach((x) => console.log(`  ${x}`));
+  if (filter) refused.sort().forEach((x) => console.log(`  native only: ${x}`));
+  if (wrong.length) process.exit(1);
+})();

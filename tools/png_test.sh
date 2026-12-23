@@ -25,6 +25,9 @@ extern const char *host_image_load(const char *path);
 void *orion_slots = 0;
 long long orion_map_has(void *m, const char *key) { (void)m; (void)key; return 0; }
 long long orion_map_get(void *m, const char *key) { (void)m; (void)key; return 0; }
+void *orion_map_new_persist(void) { return 0; }
+long long orion_map_idx_find(void *m, const char *key) { (void)m; (void)key; return -1; }
+void orion_map_set_persist(void *m, const char *key, long long v) { (void)m; (void)key; (void)v; }
 static long long tlen(const char *p){ return ((const long long*)p)[-1]; }
 static const unsigned char PNG[] = {
 137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,4,0,0,0,2,8,6,0,0,0,127,

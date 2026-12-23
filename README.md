@@ -3,9 +3,8 @@
 [På svenska](README.sv.md)
 
 A small, indentation-structured language that compiles to LLVM IR and then to a
-native binary. No null, no exceptions, no garbage collector: allocation goes
-through an arena the compiler checks for balanced scopes before anything runs.
-The compiler is written in Orion and compiles itself.
+native binary. No null, no exceptions, no garbage collector: every value
+counts who holds it and is given back when nobody does. The compiler is written in Orion and compiles itself.
 
 ```python
 define main() -> number:
@@ -15,7 +14,7 @@ define main() -> number:
 ```
 
 **[Field Guide](https://lone-lodge.github.io/orion/)** - the whole language on
-one page, in ten minutes, every sample runnable in the browser.
+one page, in ten minutes, most samples runnable in the browser.
 **[Library reference](https://lone-lodge.github.io/orion/reference.html)** -
 every orb and every function it exports, generated from the source so it cannot
 drift. Both are plain HTML in [docs/](docs/) as well: open the file, no server
@@ -23,7 +22,10 @@ and no network needed.
 
 ## Build
 
-You need `clang`. Nothing else - no Rust, no Node, no package manager.
+You need `clang`, and `bash` (Git Bash on Windows). Nothing else to build and use
+Orion. The lsp and wasm gates and the playground also want `node`, the last two
+a clang with the wasm32 target and `wasm-ld`, and the docs gate all of them and
+`python`.
 
 ```sh
 bash tools/bootstrap.sh
@@ -43,22 +45,31 @@ No project file, no output path to name, no clang line to write.
 
 ## Check
 
+```sh
+bash tools/gates.sh              # every gate, a few at a time
+bash tools/gates.sh negative lsp # only the ones whose name contains a word
+```
+
+The ones worth knowing by name:
+
 | gate | what it proves |
 |---|---|
 | `tools/seed_check.sh` | the committed seed still builds the compiler, so a fresh clone can bootstrap |
-| `tools/test.sh` | 228 smoke tests, one feature each |
+| `tools/test.sh` | the smoke suite, one feature per program |
 | `tools/project_test.sh` | the gates that need a project: the deterministic certificate, orb visibility |
-| `tools/negative_test.sh` | 37 programs that must be *rejected*, with the right message |
+| `tools/negative_test.sh` | programs that must be *rejected*, with the right message |
 | `tools/combo_test.sh` | every pair of features used together |
-| `tools/demos_smoke.sh` | the 23 demo programs still run |
+| `tools/demos_smoke.sh` | the demo programs still run |
 | `tools/docs_check.sh` | every code sample in the Field Guide compiles |
-| `tools/wasm_conformance.sh` | the wasm backend does not regress |
+| `tools/wasm_conformance.sh` | the smoke tests answer the same in a web page |
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
-| `tools/region_shrink_test.sh` | the arena gives memory back and does not thrash |
+| `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/compile_bench.sh` | how fast the compiler runs |
+| `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
+| `tools/compare.py` | the same small programs in Orion, C, Rust, Go, Java, JavaScript and Python |
 | `tools/runtime_bench.sh` | how fast the code it emits runs |
 
-CI runs them on Linux, Windows and macOS, from a checkout with no binary on
+CI runs the same file on Linux, Windows and macOS, from a checkout with no binary on
 disk, by hand from the Actions tab and on every pull request. The first time it
 ever ran it found eleven real faults: unguarded Windows APIs in the runtime,
 MSVC linker flags handed to the macOS linker, a stale seed, and five gates that
@@ -67,20 +78,23 @@ author's machine too. That is what a gate nobody runs is worth.
 
 ## WebAssembly
 
-An output path ending in `.wasm` uses the wasm backend instead of LLVM:
-
 ```sh
-orion prog.or prog.wasm orbs
+dist/orbit.exe web prog.or     # prog.wasm, and orion_host.js beside it
 ```
 
-The module is self-contained: the host provides capabilities (draw, input,
-`print`), never data-structure semantics. `node tools/playground.js` serves the
-Field Guide with every sample runnable in the browser.
+It is the same compiler and the same runtime as a native program, built for the
+browser with clang and `wasm-ld`. The page gets what the program's `external define`
+lines ask for from its own JavaScript, calls `main` and the `public` functions of the
+file, and hands over the rest with `orionHost` from `orion_host.js`;
+`examples/wasm_demo` shows the first half and `docs/playground.js` the second. An
+Orion `int` or whole `number` crosses as a BigInt, a real as a number.
 
-It is a secondary backend, not a mirror of the native one. The smoke suite run
-through wasm gets the right answer on 164 of 228; the rest use a feature it does
-not have. CI gates against regression, not against 100%. The async scheduler
-(`spawn`/`await` with parked tasks) needs real stack switching and stays native.
+What a page does not have (sockets, processes, tasks that wait) is refused by name
+when it is built. `node tools/playground.js` serves the Field Guide with its samples
+runnable in the browser.
+
+`orion prog.or prog.wasm orbs` still reaches an older backend that writes wasm
+directly. No page here uses it any more, and only `negative_test.sh` runs it.
 
 ## Layout
 
@@ -101,10 +115,9 @@ same IR on either host.
 
 Known gaps:
 
-- **`x = push(x, v)` copies** when the compiler cannot prove `x` is uniquely
-  owned. The common `mut x = []` build-in-a-loop is proven and pushes in place;
-  a list that is aliased, stored or captured stays a copy. `push_mut` is the
-  way out.
+- **`x = append(x, v)` copies** when the compiler cannot prove `x` is uniquely
+  owned. The common `edit x = []` build-in-a-loop is proven and appends in place;
+  a list that is aliased, stored or captured stays a copy.
 - **Multi-shot effects are experimental.** One-shot (`perform` / `handle` /
   `resume`) is the supported core and works everywhere. `ask` / `resume_with`
   runs on Windows fibers only; elsewhere `resumable_ok()` reports 0 and `ask`

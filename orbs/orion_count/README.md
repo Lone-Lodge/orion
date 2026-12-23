@@ -1,0 +1,22 @@
+# orion_count
+
+Where a program holds its values and where it gives them back. Every text, list,
+table, record and function value counts its holders (`runtime/orion_heap.c`); this
+pass reads the finished IR and says, for each instruction, which counts change.
+
+```
+orion_ast_to_ir -> orion_count -> orion_emit_llvm
+```
+
+- A **variable** holds what is stored in it until something else is, or the
+  function returns.
+- A **value** made or read in a block is given back after its last use there. One
+  that is used in another block is given back when the function returns, or when
+  the instruction that made it runs again.
+- An **argument** is held by the caller, a **result** is handed over to it.
+- A value read from a variable, list, table or record needs no count of its own
+  while nothing between the read and its last use can give anything back.
+- A **plain** value, a number most of all, is never counted. `count_facts` finds
+  the arguments and results that are plain in every call of the program.
+
+`count_values` answers with a plan; `orion_emit_llvm` writes it out.

@@ -6,7 +6,7 @@ opening its body.
 
 ```orion
 c = connect("127.0.0.1", 8080)
-send(c, "GET / HTTP/1.0\r\n\r\n")
+_ = send(c, "GET / HTTP/1.0\r\n\r\n")   # answers the bytes sent, or -1
 reply = recv(c, 4096)
 close(c)
 

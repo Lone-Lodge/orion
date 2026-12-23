@@ -36,7 +36,7 @@ use os
 use text
 
 define main() -> number:
-    junk = remove_file("scores.db")
+    _ = remove_file("scores.db")
     db = db_open("scores.db")
     if db < 0:
         return 1

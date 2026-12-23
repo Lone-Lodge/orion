@@ -402,12 +402,10 @@ long long interrupt_seen(void) {
 
 /* `n` bytes of OS entropy as a fresh list (the [cap,len,data...] layout every
  * list uses). For tokens and keys - the rand orb's PRNG is for games/sims. */
-extern void *orion_alloc(long long bytes);
+extern void *orion_list_make(long long n);
 long long *entropy_bytes(long long n) {
     if (n < 0) n = 0;
-    long long *out = (long long *)orion_alloc((2 + n) * 8);
-    out[0] = n;
-    out[1] = n;
+    long long *out = (long long *)orion_list_make(n);
 #ifdef _WIN32
     for (long long i = 0; i < n; i++) {
         unsigned int v = 0;

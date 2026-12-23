@@ -1,4 +1,4 @@
-// Loads demo.wasm (compiled from demo.or by orion.exe) and runs it on a
+// Loads demo.wasm (compiled from demo.or by `orbit web`) and runs it on a
 // canvas. The wasm module calls back into these host functions; JS owns
 // the graphics and the clock, Orion owns the animation logic.
 const canvas = document.getElementById('c');
@@ -17,7 +17,7 @@ const env = {
   fill_circle(x, y, r, color) {
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = palette[((color % 8) + 8) % 8];
+    ctx.fillStyle = palette[Number(color) % 8]; // an Orion whole number arrives as a BigInt
     ctx.fill();
   },
   host_sin: Math.sin,

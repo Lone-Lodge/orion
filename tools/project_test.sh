@@ -25,6 +25,47 @@ for dir in "$ROOT"/tests/*/; do
     fi
 done
 
+# `orbit run` stops the run before it, and nothing that only names it.
+case "$(uname -s)" in
+    Linux|Darwin)
+        work=$(mktemp -d)
+        mkdir "$work/src"
+        printf 'name = "stopper"\n' > "$work/Orbit.toml"
+        printf 'define main() -> number: 0\n' > "$work/src/main.or"
+        bash -c 'exec -a "build/stopper_cli.exe" sleep 60' & old=$!
+        bash -c 'exec -a "clang stopper_cli.o" sleep 60' & other=$!
+        sleep 0.5
+        ( cd "$work" && "$ORBIT" run >/dev/null 2>&1 ) || { echo "  FAIL  orbit run in a new project"; fail=$((fail + 1)); }
+        if kill "$old" 2>/dev/null; then echo "  FAIL  the run before is still going"; fail=$((fail + 1)); fi
+        if ! kill "$other" 2>/dev/null; then echo "  FAIL  orbit run stopped a command that only names it"; fail=$((fail + 1)); fi
+        wait "$old" "$other" 2>/dev/null || true
+        rm -rf "$work" ;;
+esac
+
+# A program that has not changed keeps its exe; a changed program, or an exe
+# that something else wrote, is built again.
+work=$(mktemp -d)
+again() { ( cd "$work" && "$ORBIT" run same.or 2>&1 ) || true; }
+printf 'define main() -> number:\n    print_line("one")\n    0\n' > "$work/same.or"
+again > /dev/null
+exe="$work/same"; [ -f "$exe" ] || exe="$work/same.exe"
+sleep 1; touch "$work/mark"
+[ "$(again)" = "one" ] || { echo "  FAIL  the kept exe does not run"; fail=$((fail + 1)); }
+if [ "$exe" -nt "$work/mark" ]; then echo "  FAIL  an unchanged program was built again"; fail=$((fail + 1)); fi
+echo spoiled > "$exe"
+[ "$(again)" = "one" ] || { echo "  FAIL  an exe that was overwritten was kept"; fail=$((fail + 1)); }
+sed -i.old 's/one/two/' "$work/same.or"
+[ "$(again)" = "two" ] || { echo "  FAIL  a changed program was not built again"; fail=$((fail + 1)); }
+rm -rf "$work"
+
+# A test that answers `false` has failed.
+work=$(mktemp -d)
+printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
+if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a test that answers false passed"; fail=$((fail + 1)); fi
+sed -i.old 's/is 2/is 1/' "$work/t.or"
+( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
+rm -rf "$work"
+
 echo
 if [ "$fail" -gt 0 ]; then
     echo "  $fail project gate(s) FAILED"

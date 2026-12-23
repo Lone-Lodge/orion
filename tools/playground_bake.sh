@@ -8,12 +8,12 @@
 # uses that when the code has not been edited, and asks for the local server
 # when it has.
 #
-# A sample the wasm backend cannot lower is baked as its error, so the page
+# A sample that needs what a page does not have is baked as its error, so the page
 # still shows the calm "native only" note rather than nothing at all.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-ORION="$ROOT/dist/orion.exe"
-[ -x "$ORION" ] || { echo "build the compiler first: bash tools/bootstrap.sh"; exit 1; }
+ORBIT="$ROOT/dist/orbit.exe"
+[ -x "$ORBIT" ] || { echo "build the compiler first: bash tools/bootstrap.sh"; exit 1; }
 
 OUT="${1:-$ROOT/docs/samples.json}"
 WORK=$(mktemp -d)
@@ -31,6 +31,8 @@ awk -v dir="$WORK" '
     inblk { print > f }
 ' "$ROOT/docs/index.html"
 
+as_json() { python -c 'import json,sys; print(json.dumps(sys.stdin.buffer.read().decode("utf-8").strip()))' | tr -d '\r'; }
+
 n=0; ok=0
 {
     echo "["
@@ -40,22 +42,19 @@ n=0; ok=0
         n=$((n + 1))
         sed -e 's/<span class="c">//g' -e 's/<\/span>//g' \
             -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e 's/&amp;/\&/g' \
-            "$f" > "$f.clean"
-        # The backend has split/sum/len/print as builtins; pulling those orbs in
-        # drags byte primitives it cannot lower. The server drops them too.
-        sed -e '/^[ \t]*use[ \t]\+\(text\|iter\|bytes\)[ \t]*$/d' "$f.clean" > "$f.or2"
+            "$f" > "$f.web.or"
         [ $first -eq 1 ] || echo ","
         first=0
-        if log=$("$ORION" "$f.or2" "$f.wasm" "$ROOT/orbs" --quiet 2>&1) \
-           && [ -s "$f.wasm" ] && ! printf '%s' "$log" | grep -qE 'ERROR|FAILED|FATAL'; then
+        if log=$("$ORBIT" web "$f.web.or" 2>&1); then
             ok=$((ok + 1))
-            printf '{"wasm":"%s"}' "$(base64 -w0 < "$f.wasm")"
+            printf '{"source":%s,"wasm":"%s"}' "$(as_json < "$f.web.or")" "$(base64 < "$f.web.wasm" | tr -d '\n')"
         else
-            printf '{"error":%s}' "$(printf '%s' "$log" | python -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()))')"
+            printf '{"source":%s,"error":%s}' "$(as_json < "$f.web.or")" "$(printf '%s' "$log" | as_json)"
         fi
     done
     echo
     echo "]"
 } > "$OUT"
+[ -n "$1" ] || cp "$ROOT/runtime/orion_host.js" "$ROOT/docs/orion_host.js"
 
 echo "  playground: $ok of $n samples baked to wasm ($(wc -c < "$OUT") bytes)"

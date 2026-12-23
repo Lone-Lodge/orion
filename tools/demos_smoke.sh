@@ -25,9 +25,10 @@ INCLUDE_NET=0
 [ -x "$ORION" ] || { echo "no dist/orion.exe - run tools/bootstrap_from_ll.sh first"; exit 1; }
 
 # The compiler always emits a Windows triple; on POSIX retarget to the host.
+LIBM="-lm"
 case "$(uname -s 2>/dev/null || echo Linux)" in
     Darwin) MANGLE="o"; if [ "$(uname -m)" = "arm64" ]; then TRIPLE="arm64-apple-macosx"; else TRIPLE="x86_64-apple-macosx"; fi ;;
-    MINGW*|MSYS*|CYGWIN*|Windows*) MANGLE=""; TRIPLE="" ;;
+    MINGW*|MSYS*|CYGWIN*|Windows*) MANGLE=""; TRIPLE=""; LIBM="" ;;
     *) MANGLE="e"; TRIPLE="x86_64-unknown-linux-gnu" ;;
 esac
 # Same resolution as bootstrap/build_orbit: on Windows clang lives in Program
@@ -54,7 +55,7 @@ for f in "$ROOT"/examples/demos/*.or; do
         sed -e "2s#e-m:w#e-m:${MANGLE}#" -e "3s#x86_64-pc-windows-msvc[0-9.]*#${TRIPLE}#" "$ll" > "$TMP/d.host.ll"
         src="$TMP/d.host.ll"
     fi
-    if "$CLANG" "$src" "$RT" -o "$bin" >/dev/null 2>&1; then
+    if "$CLANG" "$src" "$RT" $LIBM -o "$bin" >/dev/null 2>&1; then
         echo "ok    $base"
         pass=$((pass + 1))
     else

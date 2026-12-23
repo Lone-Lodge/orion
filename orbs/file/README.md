@@ -12,7 +12,7 @@ loop:
     if is_end(chunk):
         break
     process(chunk)
-close(h)
+_ = close(h)
 ```
 
 A read at end-of-stream returns `""` - the same convention `net.recv` uses, so

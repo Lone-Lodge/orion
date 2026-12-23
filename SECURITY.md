@@ -12,7 +12,7 @@ than hours.
 
 ## What is in scope
 
-Anything that lets a program do something the language says it cannot: escape
-the arena, read memory it does not own, or reach the machine from a sandbox
+Anything that lets a program do something the language says it cannot: read
+or keep memory it does not own, or reach the machine from a sandbox
 that promised it could not. A crash on malformed input is a bug worth
 reporting; a crash you caused by editing the compiler is not.

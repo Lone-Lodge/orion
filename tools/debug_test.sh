@@ -49,4 +49,21 @@ code=$?
 grep -q 'last 5 call(s)' plain.txt && fail "untraced run printed a trail"
 grep -q 'breakpoint in' plain.txt || fail "breakpoint() should still report in an untraced run"
 
+# Every stop says where in the source it happened, without a debug build.
+stops() {
+    printf 'define at_place(n: number) -> number:\n    t: table of number = {"a": n}\n    edit xs = [1, 2]\n    require length(xs) is 2 and has(t, "a")\n    %b\n\ndefine main() -> number:\n    at_place(0)\n' "$1" > stop.or
+    "$ORBIT" run stop.or < /dev/null > stop.txt 2>&1
+    grep -q "$2.*stop\.or:5:" stop.txt || fail "\`$1\` does not say line 5: $(tail -1 stop.txt)"
+}
+stops 'xs[n + 9]' 'list index 9'
+stops 'xs[n + 9] = 1\n    xs[0]' 'list index 9'
+stops 't["b{n}"]' 'no key'
+stops '7 // n' 'zero'
+stops '7 % n' 'zero'
+stops '9223372036854775807 + (n + 1)' '9223372036854775807 + 1 does not fit'
+stops '-9223372036854775807 - (n + 2)' 'does not fit'
+stops '4611686018427387904 * (n + 2)' 'does not fit'
+stops '1 << (n + 64)' 'cannot shift by 64'
+stops 'to_whole(1000000000000000000000000000000.0 + n)' 'whole'
+
 echo "  debugger: trail on trap + breakpoint + opt-in instrumentation all hold"

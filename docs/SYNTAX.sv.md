@@ -17,7 +17,7 @@ define spawn(at: point, health = 100) -> enemy:
     example spawn(origin).hp is 100
     enemy{position: at, hp: health}
 
-define greet_all(scores: table):
+define greet_all(scores: table of number):
     loop name, points in scores:
         print_line("{name}: {points}")
 ```
@@ -42,8 +42,14 @@ En tables **element är dess nyckel**. `table of T` säger vad värdena är, pre
 `list of T` säger vad elementen är. En **bar `table` vägrar `t[k]`**: den gissade `text`,
 så att läsa ett tal ur en gav programmet en pekare byggd av talet. `loop k in t:` ger nycklarna, `loop k, v in t:` ger båda,
 `contains(t, k)` frågar efter nyckeln. Från en nyckel når du värdet, från ett värde når du inte nyckeln.
+Utan utskriven typ gäller de första värdena: `edit t = {"a": 1}` tar bara tal, och
+`edit t: table = {"a": 1}` tar vad som helst.
 En table vars värden verkligen skiljer sig vägrar också, och hänvisar till
 `get_int` / `get_map` / `get_list`. Det är kompilatorns egen AST, inte vanlig kod.
+
+**En nyckel som saknas stoppar programmet**, precis som ett index utanför en lista: `t[k]`,
+`get(t, k)`, `get_int`, `get_map` och `get_list` hittar aldrig på ett värde. Fråga `has(t, k)` först, eller säg vad som gäller i stället
+med `get_or(t, k, 0)`.
 
 En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` är 13, och
 `part(s, index_of(s, "ö"), index_of(s, "ö") + 1)` ger `"ö"`. Det var byte överallt förut,
@@ -59,16 +65,31 @@ Egna typer, allt gemener:
 ```python
 type player: name: text, hp: number     # produkt
 type tile: empty, wall, loot            # val
+type command: add(text, number), quit   # val som bär värden
+type button: label: text, press: function(number) -> text   # en funktion som fält
 ```
+
+- `player{..p, hp: 60}` är en ny `player` med alla fält ur `p` utom de som skrivs ut.
+- En variant byggs som `command.add("x", 2)`, eller `add("x", 2)`, och läses i `choose`:
+  `add(name, n) then ...`. Ett bart namn betyder din egen variant före en funktion med samma
+  namn. I en orb gäller orbens egna namn: den ser aldrig programmets varianter.
+- `function(number) -> text` är typen för en funktion som tar ett tal och svarar med text.
+  Skriv alltid ut vad den svarar.
 
 Generiskt med `given`, krav med `requires`. En capability är bara en record av funktioner:
 
 ```python
-type order given item: less: (item, item) -> truth
+type order: less: function
 define largest given item requires order (items: list of item) -> item:
+    less = order.less
+    edit best = items[0]
+    loop x in items:
+        if less(best, x):
+            best = x
+    best
 ```
 
-Anropet skickar recorden som named argument: `largest(xs, order: number_order)`.
+Anropet skickar recorden som named argument: `largest(xs, order: order{less: (a, b): a < b})`.
 Dictionary-passing syns i koden, ingen dold resolution.
 
 ## En stavning per sak
@@ -111,8 +132,25 @@ så migrationen var ren omstavning - identisk IR.
 
 ## Muterbarhet
 
-Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x = 0`,
-`define tick(edit world: world):`. Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
+Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x = 0`.
+
+En parameter med `edit` ändrar anroparens värde, och anropet säger det också:
+
+```python
+define bump(edit xs: list of number, by = 1):
+    xs[0] = xs[0] + by
+
+edit hits = [0, 7]
+bump(edit hits)                         # hits är nu [1, 7]
+```
+
+- Efter `edit` i ett anrop står ett namn som självt är `edit`.
+- Värdet går tillbaka när funktionen svarar. Andra namn som hade samma lista behåller sin.
+- Svarar funktionen också med något skrivs det ut: `define pop(edit xs: list of text) -> text:`.
+- Utan `edit` går det inte att skriva i en parameter. Ändra en kopia: `edit mine = xs`.
+- En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
+
+Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 
 ## Kontrollflöde
 
@@ -121,7 +159,13 @@ Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x
   Samma två former över en `table`.
 - `0 to n` till och med, `0 until n` fram till.
 - `collect` samlar ur en loop, `where` filtrerar.
-- `choose x:` med `pattern then body`-armar.
+- `loop parallel i in 0 until n:` kör varven samtidigt, på egna trådar i Windows och i tur
+  och ordning annars, med samma svar. Ett varv skriver bara sin egen plats, `out[i] = ...`,
+  och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
+  värdena, skriv `before = out` före loopen. Allt annat som når utanför varvet vägras.
+- `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
+- `u, v = v, u` byter plats: hela högersidan läses först.
+- En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
 
 ## Fel
@@ -129,11 +173,67 @@ Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x
 Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 `try risky()` packar upp och skickar felet uppåt. Hantera med `choose`.
 
+**Inget faller bort tyst.** Kompilatorn vägrar det som ser glömt ut:
+
+- Ett svar som ingen tar emot. `save(w)` där `save` svarar med något skrivs `_ = save(w)` när
+  svaret inte spelar någon roll. Det gäller också en funktion utan `->`, om den slutar i ett värde.
+- Ett namn eller en parameter som aldrig läses. Heter det `_något` är det meningen.
+- En rad som bara är ett värde: `x is 5` där `x = 5` var tänkt.
+
+Ett stopp när programmet kör (index utanför, nyckel som saknas, delat med noll, tal som inte
+ryms) säger fil, rad och kolumn.
+
+**Är stoppet säkert vägras programmet redan när det byggs.** Kompilatorn följer det som koden
+själv säger, i en lista som står utskriven, ett `if`, en loops gränser och ett `require`:
+
+```
+xs = [1, 2, 3]
+xs[5]                                     # finns inte
+loop i in 0 to length(xs): use(xs[i])     # ett varv för långt, `until` stannar rätt
+if not has(t, "bo"): use(t["bo"])         # nyckeln saknas, det står på samma rad
+half_root(-4)                             # half_root börjar med `require n >= 0`
+```
+
+Det den inte kan avgöra prövas när programmet kör, som förut. `require false` går bra att
+skriva där ingen ska kunna hamna.
+
+Med ordet `proven` före `define` måste den kunna avgöra allt. Då bygger programmet bara om
+funktionen aldrig kan stoppa:
+
+```
+proven define largest_of(xs: list of number) -> number:
+    require length(xs) > 0                 # det här får den som anropar se till
+    edit best = xs[0]
+    loop x in xs:
+        if x > best:
+            best = x
+    best
+```
+
+Säger inget att ett index, en nyckel, en division eller en summa håller, står det i felet vad som
+saknas: `ask first, i < length(..)`. Det gäller också allt som funktionen anropar. Löftet rör inte
+minne som tar slut, för djup rekursion eller en loop utan slut.
+
 ## Kontrakt, effekter, determinism
 
-- `require` / `ensure` - för- och eftervillkor.
-- `defer expr` - kör vid utträde (LIFO).
-- `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer.
+- `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
+  varje väg ut: `ensure r > 0` högst upp gäller värdet `r` har när funktionen svarar.
+- `defer expr` - kör vid utträde (LIFO). Namnen betyder det de betyder där `defer` står;
+  värdet läses när uttrycket körs.
+- `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer:
+
+```python
+effect log:
+    msg: (line: text) -> text           # vad man kan be om
+
+handle log.msg(line: text) -> text:     # vem som svarar
+    print_line(line)
+    resume("ok")                        # tillbaka till den som bad
+
+define work() -> text:
+    perform log.msg("starting")         # "ok"
+```
+
 - Uppgifter: `spawn` / `await` / `yield_now` / `run_all`. En timer är en uppgift:
   `every(200, tick)`, `after(1000, f)`. Ingen update-loop matar dem.
 - `deterministic` - ren och reproducerbar, bit-exakt: fixed-point för bråktal.
@@ -141,14 +241,31 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 ## Builtins (ingen `use`)
 
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
-- `contains(x, y)` - text: delsträng. table: nyckeln. Lista: `includes(xs, v)` ur `list`.
+- `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
+- `has(t, k)` frågar en table efter en nyckel och `has(xs, v)` en lista efter ett värde.
+  `get_or(t, k, d)` och `get_or(xs, i, d)` ger `d` när nyckeln eller platsen inte finns.
+- `is` jämför det som finns inuti: två listor, tabeller eller egna typer är lika när alla delar är
+  det. Bara det som håller en funktion, och en bar `table`, vägras.
+- Allt utom funktioner kan skrivas ut, och ser ut som det skrivs i ett program:
+  `"{[1, 2]}"` är `[1, 2]`, `"{p}"` är `Point{x: 1, name: "a"}`.
 - Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
+- `+` lägger ihop två tal, två texter eller två listor. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
+- Ett helt tal går från -9223372036854775808 till 9223372036854775807. Blir en summa, skillnad
+  eller produkt större stoppar programmet och säger var. Ska räkningen gå runt, som i en hash,
+  skrivs det ut: `wrapped(h * 31 + c)` gäller de `+`, `-` och `*` som står inom parentesen,
+  inte dem i en funktion som anropas där. `u8`, `u16`, `u32` och `i8` … går alltid runt vid sin
+  egen bredd, och `<<` flyttar bitar.
+- `round` går till närmaste heltal, och en halva bort från noll: `round(2.5)` är 3,
+  `round(-2.5)` är -3.
 - Konvertering. **Ett `as` byter TYP, en funktion väljer REPRESENTATION:**
   `x as text`, `"7" as number`, `x as u8`. `to_whole(x)` / `to_real(x)` när du måste
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
+- `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
+  först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
+  `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
 
@@ -188,8 +305,8 @@ Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
 astra gick från 26 rader till 1, folio från 6 till 2, orions egna orbar och verktyg
 från 70 till 1 - `use net` i `setup_stub`, för `local_port` finns i mer än en orb.
 
-En toppnivå-binding ÄR en konstant. `define main():` är startpunkten - ingen returtyp,
-fel går via `result`/effekter, inte exit-koder.
+En toppnivå-binding ÄR en konstant. `define main():` är startpunkten. Fel går via
+`result`/effekter. Svarar `main` med ett tal, `define main() -> number:`, är det exit-koden.
 
 ---
 

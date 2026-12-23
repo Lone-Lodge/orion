@@ -207,10 +207,8 @@ static unsigned int png_be32(const unsigned char *p) {
 
 static int png_abs(int v) { return v < 0 ? -v : v; }
 
-/* An orion Text built on RAW malloc (not orion_alloc): immortal and safe to
- * cache across frames. orion_text_alloc would route through the arena during
- * a render and be freed at reset - a dangling cache. Layout matches: header
- * [hash=0][len] then data then NUL. */
+/* An orion Text built on malloc: it counts no holders, so the cache below can
+ * keep it and free it. Layout matches: header [hash=0][len] then data then NUL. */
 static char *png_text_immortal(long long len) {
     char *base = (char *)malloc((size_t)len + 17);
     if (!base) return NULL;

@@ -52,26 +52,6 @@
     .then(j => { baked = Array.isArray(j) ? j : null; })
     .catch(() => {});
 
-  function readText(mem, ptr) {
-    const u = new Uint8Array(mem.buffer);
-    const len = u[ptr] | (u[ptr + 1] << 8) | (u[ptr + 2] << 16) | (u[ptr + 3] << 24);
-    return new TextDecoder().decode(u.subarray(ptr + 4, ptr + 4 + len));
-  }
-
-  // Write a [len][utf8] string into wasm linear memory using the module's own
-  // bump allocator (the pointer lives at mem[0]) and return its pointer. Lets
-  // host functions like file_read/argv hand a Text back to the program.
-  function allocText(mem, s) {
-    const bytes = new TextEncoder().encode(s);
-    const u8 = new Uint8Array(mem.buffer);
-    const dv = new DataView(mem.buffer);
-    const ptr = dv.getUint32(0, true);
-    dv.setUint32(ptr, bytes.length, true);
-    u8.set(bytes, ptr + 4);
-    dv.setUint32(0, ptr + 4 + bytes.length, true);
-    return ptr;
-  }
-
   // A server answer, or the baked one when the sample is untouched. A static
   // host answers the POST with an HTML 404, so check the content type rather
   // than letting JSON.parse throw a message about a `<`.
@@ -108,19 +88,14 @@
         return;
       }
       if (!res.ok) {
-        // A wasm-backend limitation reads as a calm note; a real syntax/type
+        // What a page cannot do reads as a calm note; a real syntax/type
         // error ("ERROR at line:col") stays red.
-        if (/the wasm backend does not support/.test(res.error)) {
-          const feats = [...new Set([...res.error.matchAll(/does not support `([A-Za-z_]+)`|calling `([A-Za-z_]+)`/g)]
-            .map(m => m[1] || m[2]))].slice(0, 5);
+        const feats = [...res.error.matchAll(/a web page has no `([^`]+)`/g)].map(m => m[1]).slice(0, 5);
+        if (feats.length) {
           status.textContent = 'native only';
           out.className = 'pg-out';
-          out.innerHTML = 'This example uses ' +
-            (feats.length ? '<b>' + feats.join(', ') + '</b>' : 'a language feature') +
-            (feats.length > 1 ? ', which run' : ', which runs') +
-            ' with the native Orion compiler (<code>orbit run</code>), not the ' +
-            'in-browser playground. The playground runs the core: arithmetic, control flow, ' +
-            'functions, lists, maps, structs, f64 and text.';
+          out.innerHTML = 'This example uses <b>' + feats.join(', ') + '</b>, which a web page ' +
+            'does not have. It runs with <code>orbit run</code>.';
         } else {
           status.textContent = 'error'; out.className = 'pg-out err'; out.textContent = res.error;
         }
@@ -128,25 +103,20 @@
       }
       status.textContent = 'running…';
       const bytes = Uint8Array.from(atob(res.wasm), c => c.charCodeAt(0));
-      let mem, text = '';
-      const files = {}; // in-memory sandbox filesystem, fresh per run
-      const env = {
-        __print: (p, nl) => { text += readText(mem, p) + (nl ? '\n' : ''); },
-        host_sin: Math.sin, host_cos: Math.cos, host_sqrt: Math.sqrt,
-        // OS-IO stubs: a browser has no command line or filesystem, so argv is
-        // empty and file IO round-trips through an in-memory sandbox.
-        __argc: () => 1,
-        __argv: (i) => allocText(mem, i === 0 ? 'playground' : ''),
-        __file_write: (p, c) => { files[readText(mem, p)] = readText(mem, c); return 0; },
-        __file_read: (p) => allocText(mem, files[readText(mem, p)] || ''),
-      };
-      const { instance } = await WebAssembly.instantiate(bytes, { env });
-      mem = instance.exports.memory;
-      const rv = instance.exports.main ? instance.exports.main() : null;
+      let text = '', code;
+      const host = orionHost(t => { text += t; });
+      const { instance } = await WebAssembly.instantiate(bytes, { env: host.env });
+      host.memory = instance.exports.memory;
+      try {
+        code = instance.exports.main();
+      } catch (e) {
+        if (!(e instanceof OrionExit)) throw e;
+        code = e.code;
+      }
       out.textContent = text;
       const exit = document.createElement('span');
       exit.className = 'exit';
-      exit.textContent = (text && !text.endsWith('\n') ? '\n' : '') + '→ exit ' + rv;
+      exit.textContent = (text && !text.endsWith('\n') ? '\n' : '') + '→ exit ' + code;
       out.appendChild(exit);
       status.textContent = '';
     } catch (e) {

@@ -5,7 +5,7 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER="${1:-}"
-# Self-hosted orbit (built by tools/build_orbit.sh). No lodge-orion.
+# Self-hosted orbit (built by tools/build_orbit.sh).
 ORION_BIN="$ROOT/dist/orbit.exe"
 [ -x "$ORION_BIN" ] || { echo "build orbit first: bash tools/build_orbit.sh"; exit 1; }
 
@@ -15,6 +15,9 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
     MINGW*|MSYS*|CYGWIN*|Windows*) : ;;
     *) ulimit -s unlimited 2>/dev/null || true ;;
 esac
+
+# A program that leaves a value behind ends with 71 instead of its answer.
+export ORION_LEAKS=1
 
 cd "$ROOT/tests/suite"
 
@@ -26,4 +29,4 @@ rm -rf target dist build 2>/dev/null
 # Stream the runner's per-test rows live (no grep pipe - a pipe both filters
 # out the progress rows and block-buffers, so nothing showed until the end).
 # The runner prints one line per test as it finishes, then the Pass/Fail summary.
-"$ORION_BIN" run src/main.or main
+"$ORION_BIN" run src/main.or main "$FILTER"

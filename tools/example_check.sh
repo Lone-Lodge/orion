@@ -28,6 +28,38 @@ case "$(uname -s 2>/dev/null || echo Windows)" in
     *) LIBM="-lm" ;;
 esac
 
+# Runs one probe. Parallel, so every file it touches carries the probe's name.
+run_probe() {
+    local name="$1" probe="$WORK/$1.or" ll="$WORK/$1.ll" exe="$WORK/$1.exe" rc
+    if ! "$ORION" "$probe" "$ll" "$ROOT/orbs" > "$WORK/$name.log" 2>&1; then
+        printf "  %-28s COMPILE FAILED\n" "$name"; echo FAIL >> "$WORK/fails"
+        return 0
+    fi
+    # -lm: the num orb's transcendentals need libm on Linux. NOT on
+    # Windows - lld-link then demands an m.lib that does not exist.
+    if ! "$CLANG" "$ll" "$WORK/cli.o" "$WORK/rt.o" $LIBM -o "$exe" > /dev/null 2>&1; then
+        printf "  %-28s LINK FAILED\n" "$name"; echo FAIL >> "$WORK/fails"
+        return 0
+    fi
+    # Windows sometimes refuses to execute an exe for a moment after it is
+    # written (126 = cannot execute). That is not the example being false,
+    # so tell the two apart and give the file a breath before believing it.
+    chmod +x "$exe" 2>/dev/null || true
+    "$exe"; rc=$?
+    if [ "$rc" -eq 126 ]; then sleep 1; "$exe"; rc=$?; fi
+    if [ "$rc" -ne 0 ]; then
+        printf "  %-28s FALSE: %s\n" "$name" "$(sed -n 3p "$probe")"
+        echo FAIL >> "$WORK/fails"
+    fi
+    echo x >> "$WORK/count"
+}
+export -f run_probe
+export ROOT ORION CLANG WORK LIBM
+
+"$CLANG" -c "$ROOT/runtime/orion_cli.c" -o "$WORK/cli.o" 2>/dev/null \
+    && "$CLANG" -c "$ROOT/runtime/orion_rt.c" -o "$WORK/rt.o" 2>/dev/null \
+    || { echo "  runtime failed to compile"; exit 1; }
+
 fail=0; count=0; nodoc=0; excused=0
 for orbdir in "$ROOT"/orbs/*/; do
     orb=$(basename "$orbdir")
@@ -79,32 +111,12 @@ EOF
             echo "    else:"
             echo "        1"
         } > "$probe"
-        if ! "$ORION" "$probe" "$WORK/p.ll" "$ROOT/orbs" > "$WORK/log.txt" 2>&1; then
-            printf "  %-28s COMPILE FAILED\n" "$orb #$n"; echo FAIL >> "$WORK/fails"
-            continue
-        fi
-        # -lm: the num orb's transcendentals need libm on Linux. NOT on
-        # Windows - lld-link then demands an m.lib that does not exist.
-        exe="$WORK/${orb}_$n.exe"
-        if ! "$CLANG" "$WORK/p.ll" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/orion_rt.c" $LIBM -o "$exe" > /dev/null 2>&1; then
-            printf "  %-28s LINK FAILED\n" "$orb #$n"; echo FAIL >> "$WORK/fails"
-            continue
-        fi
-        # Windows sometimes refuses to execute an exe for a moment after it is
-        # written (126 = cannot execute). That is not the example being false,
-        # so tell the two apart and give the file a breath before believing it.
-        chmod +x "$exe" 2>/dev/null || true
-        "$exe"; rc=$?
-        if [ "$rc" -eq 126 ]; then sleep 1; "$exe"; rc=$?; fi
-        if [ "$rc" -eq 0 ]; then
-            :
-        else
-            printf "  %-28s FALSE: example %s\n" "$orb #$n" "$expr"
-            echo FAIL >> "$WORK/fails"
-        fi
-        echo x >> "$WORK/count"
+        echo "${orb}_$n" >> "$WORK/probes"
     done
 done
+JOBS=$(( $(getconf _NPROCESSORS_ONLN) / 2 )); [ "$JOBS" -gt 16 ] && JOBS=16; [ "$JOBS" -lt 1 ] && JOBS=1
+xargs -P "$JOBS" -I{} bash -c 'run_probe {}' < "$WORK/probes" \
+    || { echo "  a worker died before it could answer"; exit 1; }
 count=$( [ -f "$WORK/count" ] && wc -l < "$WORK/count" || echo 0 )
 fail=$( [ -f "$WORK/fails" ] && wc -l < "$WORK/fails" || echo 0 )
 echo "  examples: $count ran, $fail false/broken; $nodoc stdlib define(s) uncovered, $excused excused (proven by tests)"

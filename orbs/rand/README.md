@@ -15,8 +15,8 @@ seed once at startup - `srand(monotonic_ms())`. State lives in a global slot,
 the same model as C's `srand`/`rand`, so there is nothing to thread through
 your own code.
 
-The generator is a 64-bit LCG using Knuth's MMIX constants; the multiply wraps
-in i64.
+The generator is a 64-bit LCG using Knuth's MMIX constants; the multiply goes round
+at 64 bits (`wrapped`).
 
 ## Watch out for
 

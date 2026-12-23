@@ -39,11 +39,11 @@ case "$(uname -s 2>/dev/null || echo Linux)" in
         if [ "$(uname -m)" = "arm64" ]; then TRIPLE="arm64-apple-macosx"; else TRIPLE="x86_64-apple-macosx"; fi
         sed -e "2s#e-m:w#e-m:o#" -e "3s#x86_64-pc-windows-msvc[0-9.]*#${TRIPLE}#" \
             "$SEED_LL" > "$WORK/seed.host.ll"
-        "$CLANG" "$WORK/seed.host.ll" "$ROOT/runtime/orion_rt.c" -Os -o "$WORK/seed.exe" ;;
+        "$CLANG" "$WORK/seed.host.ll" "$ROOT/runtime/orion_rt.c" -Os -lm -o "$WORK/seed.exe" ;;
     *)
         sed -e "2s#e-m:w#e-m:e#" -e "3s#x86_64-pc-windows-msvc[0-9.]*#x86_64-unknown-linux-gnu#" \
             "$SEED_LL" > "$WORK/seed.host.ll"
-        "$CLANG" "$WORK/seed.host.ll" "$ROOT/runtime/orion_rt.c" -Os -o "$WORK/seed.exe" ;;
+        "$CLANG" "$WORK/seed.host.ll" "$ROOT/runtime/orion_rt.c" -Os -lm -o "$WORK/seed.exe" ;;
 esac
 
 # The compiler recurses deep; Windows reserves a big stack in the exe
