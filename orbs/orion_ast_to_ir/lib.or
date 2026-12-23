@@ -68,25 +68,14 @@ define otir_where(line: number, col: number) -> text:
 # True if the name contains '$' - synthetic "Enum$Variant" payload
 # entries in the enum tables, never real enums.
 define contains_dollar(name: text) -> truth:
-    bs = bytes_of(name)
-    n = length(bs)
-    edit found = false
-    loop i in 0 until n:
-        if bs[i] is 36:
-            found = true
-    found
+    loop i in 0 until bytes_count(name):
+        if byte_at(name, i) is 36:
+            return true
+    false
 
 # Count fields in a "name:type|name:type" data spec (pipes + 1).
 define count_spec_fields(spec: text) -> number:
-    bs = bytes_of(spec)
-    n = length(bs)
-    if n is 0:
-        return 0
-    edit pipes = 0
-    loop i in 0 until n:
-        if bs[i] is 124:
-            pipes = pipes + 1
-    pipes + 1
+    if spec is "" then 0 else length(split_bytes(spec, 124))
 
 # Payload type spec for one variant: comma csv of IR types, stored as
 # a synthetic "Enum$Variant" entry in the enum tables. "" = no payload
@@ -126,13 +115,7 @@ define enum_has_payloads(scope: Scope, enum_name: text) -> truth:
 # "struct:" IR prefix (enums lower to structs), so strip it before an
 # enum-table lookup keyed by the plain enum name.
 define strip_struct_prefix(t: text) -> text:
-    b = bytes_of(t)
-    n = length(b)
-    edit is_s = false
-    if n >= 7:
-        if b[0] is 115 and b[1] is 116 and b[2] is 114 and b[3] is 117 and b[4] is 99 and b[5] is 116 and b[6] is 58:
-            is_s = true
-    if is_s then generic_name(text_of(bytes_part(b, 7, n))) else t
+    if starts_text(t, "struct:") then generic_name(text_of(bytes_part(bytes_of(t), 7, bytes_count(t)))) else t
 
 # A type made from a generic says what it holds where that is known:
 # `struct:Option<text>`, `struct:Pair<text;_>`. `_` is "not known here", and with
@@ -251,51 +234,14 @@ define is_nested_binding(enc: text) -> truth:
     nested
 
 define nested_binding_variant(enc: text) -> text:
-    b = bytes_of(enc)
-    n = length(b)
-    edit out = ""
-    edit done = false
-    loop i in 1 until n:
-        c = b[i]
-        if c is 58:  # ':'
-            done = true
-        if not done:
-            piece = text_of([c])
-            out = "{out}{piece}"
-    out
+    split_bytes(text_after(enc, 1), 58)[0]
 
 define nested_binding_names(enc: text) -> [text]:
-    b = bytes_of(enc)
-    n = length(b)
-    edit rest = ""
-    edit past = false
-    loop i in 1 until n:
-        c = b[i]
-        if past:
-            piece = text_of([c])
-            rest = "{rest}{piece}"
-        if c is 58:  # ':'
-            past = true
-    split_csv(rest)
+    split_csv(text_after(enc, bytes_count(nested_binding_variant(enc)) + 2))
 
 # Split a comma csv into parts (payload type lists are tiny).
 define split_csv(csv: text) -> [text]:
-    bs = bytes_of(csv)
-    n = length(bs)
-    edit parts = []
-    edit current = ""
-    if n is 0:
-        return parts
-    loop i in 0 until n:
-        b = bs[i]
-        if b is 44:
-            parts = append(parts, current)
-            current = ""
-        else:
-            single = text_of(bytes_part(bs, i, i + 1))
-            current = "{current}{single}"
-    parts = append(parts, current)
-    parts
+    if csv is "" then part([""], 0, 0) else split_bytes(csv, 44)
 
 # Find the index of a variant in an enum. -1 if not enum or no match.
 define scope_lookup_enum_variant(scope: Scope, enum_name: text, variant: text) -> number:
@@ -303,24 +249,11 @@ define scope_lookup_enum_variant(scope: Scope, enum_name: text, variant: text) -
     edit result = 0 - 1
     loop index in 0 until total:
         if scope.en_names[index] is enum_name:
-            csv = scope.en_variants[index]
-            csv_bytes = bytes_of(csv)
-            n = length(csv_bytes)
-            edit current = ""
+            names = split_bytes(scope.en_variants[index], 44)
             edit found_at = 0 - 1
-            edit idx_count = 0
-            loop ci in 0 until n:
-                b = csv_bytes[ci]
-                if b is 44:
-                    if current is variant and found_at is (0 - 1):
-                        found_at = idx_count
-                    current = ""
-                    idx_count = idx_count + 1
-                else:
-                    single = text_of([b])
-                    current = "{current}{single}"
-            if current is variant and found_at is (0 - 1):
-                found_at = idx_count
+            loop i in 0 until length(names):
+                if found_at < 0 and names[i] is variant:
+                    found_at = i
             if found_at >= 0:
                 result = found_at
     result
@@ -393,89 +326,48 @@ define int_to_text_helper(value: number) -> text:
 # An enum without payloads is its tag number in the machine, but not the same
 # type as a number or as another enum: `enum:Color`.
 define is_enum_type(t: text) -> truth:
-    bs = bytes_of(t)
-    length(bs) > 5 and bs[0] is 101 and bs[1] is 110 and bs[2] is 117 and bs[3] is 109 and bs[4] is 58
+    bytes_count(t) > 5 and starts_text(t, "enum:")
 
 # The name a `struct:` or `enum:` type was declared with.
 define declared_name(t: text) -> text:
-    if is_enum_type(t) then text_of(bytes_part(bytes_of(t), 5, length(bytes_of(t)))) else strip_struct_prefix(t)
+    if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
 
 define parse_data_spec(spec: text) -> [text]:
-    bs = bytes_of(spec)
-    total = length(bs)
-    edit parts = []
-    edit current = ""
-    loop index in 0 until total:
-        b = bs[index]
-        if b is 124:  # '|'
-            parts = append(parts, current)
-            current = ""
-        else:
-            single = text_of([b])
-            current = "{current}{single}"
-    if length(bytes_of(current)) > 0:
-        parts = append(parts, current)
-    parts
+    edit parts = split_bytes(spec, 124)
+    if parts[length(parts) - 1] is "" then part(parts, 0, length(parts) - 1) else parts
 
 
 # Given parsed parts ["name:type", ...] find the index of field_name.
 # Returns -1 if not found.
 define find_field_index(parts: [text], field_name: text) -> number:
-    n = length(parts)
-    edit result = 0 - 1
-    loop index in 0 until n:
-        part = parts[index]
-        # Split on ':' to get name
-        bs = bytes_of(part)
-        bs_n = length(bs)
-        edit name_buf = ""
-        edit found_colon = 0
-        loop ci in 0 until bs_n:
-            b = bs[ci]
-            if found_colon is 0:
-                if b is 58:  # ':'
-                    found_colon = 1
-                else:
-                    single = text_of([b])
-                    name_buf = "{name_buf}{single}"
-        if name_buf is field_name and result is (0 - 1):
-            result = index
-    result
+    n = bytes_count(field_name)
+    loop index in 0 until length(parts):
+        one = parts[index]
+        if starts_text(one, field_name) and (bytes_count(one) is n or byte_at(one, n) is 58):
+            return index
+    0 - 1
 
 
 # Given parsed parts and an index, return the type after ':'.
 define field_type_at(parts: [text], idx: number) -> text:
-    n = length(parts)
-    if idx < 0 or idx >= n:
-        "i64"
-    else:
-        part = parts[idx]
-        bs = bytes_of(part)
-        bs_n = length(bs)
-        edit type_buf = ""
-        edit found_colon = 0
-        loop ci in 0 until bs_n:
-            b = bs[ci]
-            if found_colon is 1:
-                single = text_of([b])
-                type_buf = "{type_buf}{single}"
-            else:
-                if b is 58:
-                    found_colon = 1
-        type_buf
+    if idx < 0 or idx >= length(parts):
+        return "i64"
+    one = parts[idx]
+    loop at in 0 until bytes_count(one):
+        if byte_at(one, at) is 58:
+            return text_after(one, at + 1)
+    ""
 
 define scope_add_fn_sig(scope: Scope, fn_name: text, ret_type: text) -> Scope:
     new_names = append(scope.fn_sig_names, fn_name)
     new_rets = append(scope.fn_sig_rets, ret_type)
+    slot_set(otir_k1("sigat", fn_name), length(scope.fn_sig_names))
     Scope{names: scope.names, ids: scope.ids, mut_flags: scope.mut_flags, loop_headers: scope.loop_headers, loop_ends: scope.loop_ends, fn_sig_names: new_names, fn_sig_rets: new_rets, ds_names: scope.ds_names, ds_specs: scope.ds_specs, en_names: scope.en_names, en_variants: scope.en_variants}
 
 define scope_lookup_fn_ret(scope: Scope, fn_name: text) -> text:
-    total = length(scope.fn_sig_names)
-    edit result = ""
-    loop index in 0 until total:
-        if scope.fn_sig_names[index] is fn_name:
-            result = scope.fn_sig_rets[index]
-    result
+    # The last one added under a name is the one that counts.
+    at = slot_get_number(otir_k1("sigat", fn_name))
+    if at < length(scope.fn_sig_names) and scope.fn_sig_names[at] is fn_name then scope.fn_sig_rets[at] else ""
 
 # Same as scope_lookup_fn_ret but emits a source-located error if the function
 # isn't registered. The `node` arg is the Call AST node with optional line/col.
@@ -4800,31 +4692,10 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # Map a parser type-node to an IR type string ("text" / "list" / "i64").
 # Given a "list:T" encoding, return T. Fallback "i64" for plain "list".
 define is_list_type(type_text: text) -> truth:
-    if type_text is "list":
-        true
-    else:
-        bs = bytes_of(type_text)
-        n = length(bs)
-        if n >= 5:
-            bs[0] is 108 and bs[1] is 105 and bs[2] is 115 and bs[3] is 116 and bs[4] is 58
-        else:
-            false
+    type_text is "list" or starts_text(type_text, "list:")
 
 define extract_list_elem(type_text: text) -> text:
-    bs = bytes_of(type_text)
-    n = length(bs)
-    edit is_param = false
-    if n >= 5:
-        if bs[0] is 108 and bs[1] is 105 and bs[2] is 115 and bs[3] is 116 and bs[4] is 58:
-            is_param = true
-    if not is_param:
-        "i64"
-    else:
-        edit result = ""
-        loop ci in 5 until n:
-            single = text_of([bs[ci]])
-            result = "{result}{single}"
-        result
+    if starts_text(type_text, "list:") then text_after(type_text, 5) else "i64"
 
 # ---- generic call-site instantiation (types only) ---------------------
 #
@@ -4997,11 +4868,10 @@ define is_fn_type(t: text) -> truth:
 # What a function kept in a list, a table or a `some` answers with, when its
 # type says: `fn=text`. "" where it does not.
 define fn_answer(t: text) -> text:
-    if bytes_count(t) > 3 and byte_at(t, 0) is 102 and byte_at(t, 1) is 110 and byte_at(t, 2) is 61 then text_of(bytes_part(bytes_of(t), 3, bytes_count(t))) else ""
+    if starts_text(t, "fn=") then text_after(t, 3) else ""
 
 define is_signed_fn(t: text) -> truth:
-    bs = bytes_of(t)
-    length(bs) > 3 and bs[0] is 102 and bs[1] is 110 and bs[2] is 58
+    bytes_count(t) > 3 and starts_text(t, "fn:")
 
 define handed_fn_type(t: text) -> text:
     if is_signed_fn(t) then t else "fn"
@@ -5313,33 +5183,12 @@ define is_map_type(type_text: text) -> truth:
     # than silently doing a MAP length on what might be a text - the one place
     # the ambiguity produces a wrong answer. Annotating the read (`ys: [text] =
     # get_list(m, k)`) resolves it.
-    if type_text is "map" or type_text is "dyn":
-        true
-    else:
-        bs = bytes_of(type_text)
-        n = length(bs)
-        if n >= 4:
-            bs[0] is 109 and bs[1] is 97 and bs[2] is 112 and bs[3] is 58
-        else:
-            false
+    type_text is "map" or type_text is "dyn" or starts_text(type_text, "map:")
 
 # The value type from a `map:<T>` type_text. Bare `map` (or non-map) yields
 # `text` - the historic default for untyped maps.
 define extract_map_val(type_text: text) -> text:
-    bs = bytes_of(type_text)
-    n = length(bs)
-    edit is_param = false
-    if n >= 4:
-        if bs[0] is 109 and bs[1] is 97 and bs[2] is 112 and bs[3] is 58:
-            is_param = true
-    if not is_param:
-        "text"
-    else:
-        edit result = ""
-        loop ci in 4 until n:
-            single = text_of([bs[ci]])
-            result = "{result}{single}"
-        result
+    if starts_text(type_text, "map:") then text_after(type_text, 4) else "text"
 
 # Render an internal type name in the user's terms for error messages:
 # i64 -> int, f64 -> float, list:T -> [T], struct:Foo -> Foo, void -> nothing.
@@ -6656,7 +6505,7 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
 # binds are not collected; their names live inside the pattern encoding.)
 define bound_in_block(block: table, acc: [text]) -> [text]:
     stmts = get_list(block, "stmts")
-    edit out = acc
+    edit out = part(acc, 0, length(acc))
     loop i in 0 until length(stmts):
         s = stmts[i]
         kind = get(s, "kind")
@@ -6908,7 +6757,7 @@ define nlam_works_on(node: table, name: text) -> truth:
             if get(one, "kind") is "Ident" and get(one, "name") is name:
                 return true
     loop kid in own_kids(node, "read", "read"):
-        if nlam_works_on(get_map(kid, "n"), name):
+        if nlam_works_on(kid.n, name):
             return true
     false
 
@@ -7530,11 +7379,10 @@ define upp_mut_names_stmt(s: table, acc0: [text]) -> [text]:
     acc
 
 define upp_contains_name(names: [text], name: text) -> truth:
-    edit f = false
     loop i in 0 until length(names):
         if names[i] is name:
-            f = true
-    f
+            return true
+    false
 
 define upp_is_self_push(value: table, name: text) -> truth:
     if get(value, "kind") is not "Call":
@@ -7816,7 +7664,7 @@ define own_copies(e: table) -> truth:
         return get(e, "callee") is "__own"
     if kind is "If" or kind is "IfBlock" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
         loop kid in own_kids(e, "leaf", "read"):
-            if get(kid, "how") is "leaf" and own_copies(get_map(kid, "n")):
+            if kid.how is "leaf" and own_copies(kid.n):
                 return true
     false
 
@@ -7840,8 +7688,10 @@ define own_tell(e: table, told: text) -> table:
         return set(e, "arms", arms)
     e
 
-define own_kid(n: table, how: text) -> table:
-    {"n": n, "how": how}
+type OwnKid: n: table, how: text
+
+define own_kid(n: table, how: text) -> OwnKid:
+    OwnKid{n: n, how: how}
 
 # The fields of a node whose values are only read.
 define own_reads(node: table) -> [text]:
@@ -7870,9 +7720,9 @@ define own_reads(node: table) -> [text]:
 # The parts of a node, and what happens to the value of each: "keep" (someone
 # holds on to it) or "read". `how` is what happens to the node's own value and
 # `ret` what happens to a returned one. A lambda is a scope of its own.
-define own_kids(node: table, how: text, ret: text) -> [table]:
+define own_kids(node: table, how: text, ret: text) -> [OwnKid]:
     kind = get(node, "kind")
-    edit out: [table] = []
+    edit out: [OwnKid] = []
     loop key in own_reads(node):
         out = append(out, own_kid(get_map(node, key), "read"))
     if kind is "Cast":
@@ -7931,8 +7781,8 @@ define own_leaf(e: table, name: text) -> number:
                 found = own_leaf(args[0], name)
     else if kind is "If" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
         loop kid in own_kids(e, "leaf", "read"):
-            if get(kid, "how") is "leaf":
-                deeper = own_leaf(get_map(kid, "n"), name)
+            if kid.how is "leaf":
+                deeper = own_leaf(kid.n, name)
                 if deeper > found:
                     found = deeper
     found
@@ -7945,7 +7795,7 @@ define own_written(node: table, acc0: [text]) -> [text]:
         if not upp_contains_name(acc, name) and own_leaf(get_map(node, "value"), name) is 2:
             acc = append(acc, name)
     loop kid in own_kids(node, "read", "read"):
-        acc = own_written(get_map(kid, "n"), acc)
+        acc = own_written(kid.n, acc)
     acc
 
 define own_calls_writer(node: table) -> truth:
@@ -7955,7 +7805,7 @@ define own_calls_writer(node: table) -> truth:
     if kind is "Lambda":
         return own_calls_writer(get_map(node, "body"))
     loop kid in own_kids(node, "read", "read"):
-        if own_calls_writer(get_map(kid, "n")):
+        if own_calls_writer(kid.n):
             return true
     false
 
@@ -7982,7 +7832,7 @@ define own_bindings(node: table, acc0: [text]) -> [text]:
     if kind is "Lambda" and not has(node, "par"):
         acc = own_bindings(get_map(node, "body"), acc)
     loop kid in own_kids(node, "read", "read"):
-        acc = own_bindings(get_map(kid, "n"), acc)
+        acc = own_bindings(kid.n, acc)
     acc
 
 define own_mentions(node: table, name: text) -> truth:
@@ -7991,7 +7841,7 @@ define own_mentions(node: table, name: text) -> truth:
     if get(node, "kind") is "Lambda":
         return own_mentions(get_map(node, "body"), name)
     loop kid in own_kids(node, "read", "read"):
-        if own_mentions(get_map(kid, "n"), name):
+        if own_mentions(kid.n, name):
             return true
     false
 
@@ -8070,9 +7920,9 @@ define own_kept(node: table, name: text, how: text, ret: text, fn_name: text) ->
     kids = own_kids(node, how, ret)
     is_call = kind is "Call" or kind is "Perform" or kind is "MethodCall"
     loop i in 0 until length(kids):
-        kid = get_map(kids[i], "n")
+        kid = kids[i].n
         if own_mentions(kid, name):
-            kid_how = if is_call then own_arg_how(node, i, fn_name) else get(kids[i], "how")
+            kid_how = if is_call then own_arg_how(node, i, fn_name) else kids[i].how
             if own_kept(kid, name, kid_how, ret, fn_name):
                 return true
     false
@@ -8087,7 +7937,7 @@ define own_ends_fresh(node: table, how: text, fn_name: text) -> truth:
     if how is "tail" and not inner and not own_fresh(node, "", true, fn_name):
         return false
     loop kid in own_kids(node, if inner then how else "read", "tail"):
-        if not own_ends_fresh(get_map(kid, "n"), get(kid, "how"), fn_name):
+        if not own_ends_fresh(kid.n, kid.how, fn_name):
             return false
     true
 
@@ -8118,9 +7968,9 @@ define own_fresh(e: table, self: text, ends: truth, fn_name: text) -> truth:
     if kind is "If" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
         edit leaves = 0
         loop kid in own_kids(e, "leaf", "read"):
-            if get(kid, "how") is "leaf":
+            if kid.how is "leaf":
                 leaves = leaves + 1
-                if not own_fresh(get_map(kid, "n"), self, ends, fn_name):
+                if not own_fresh(kid.n, self, ends, fn_name):
                     return false
         return leaves > 0
     false
@@ -8133,7 +7983,7 @@ define own_born_fresh(node: table, name: text, fn_name: text) -> truth:
     if upp_contains_name(own_binds(node), name):
         return false
     loop kid in own_kids(node, "read", "read"):
-        if not own_born_fresh(get_map(kid, "n"), name, fn_name):
+        if not own_born_fresh(kid.n, name, fn_name):
             return false
     true
 
@@ -8373,7 +8223,7 @@ define own_find_unkept(node: table):
     if kind is "Loop" or kind is "ForRange" or kind is "ForIn":
         own_unkept(get_map(node, "body"))
     loop kid in own_kids(node, "read", "read"):
-        own_find_unkept(get_map(kid, "n"))
+        own_find_unkept(kid.n)
 
 define own_block(block: table, how: text, self: text) -> table:
     stmts = get_list(block, "stmts")
@@ -8416,7 +8266,7 @@ define par_leaves(node: table):
         par_refuse(at, "`{word}` cannot leave a parallel loop, whose turns run at the same time: keep what each turn found in a list, and answer after the loop")
     if kind is not "Lambda":
         loop kid in own_kids(node, "read", "read"):
-            par_leaves(get_map(kid, "n"))
+            par_leaves(kid.n)
 
 define par_reads(node: table, name: text, place: text):
     kind = get(node, "kind")
@@ -8432,13 +8282,13 @@ define par_reads(node: table, name: text, place: text):
         par_reads(get_map(node, "body"), name, place)
     else:
         loop kid in own_kids(node, "read", "read"):
-            par_reads(get_map(kid, "n"), name, place)
+            par_reads(kid.n, name, place)
 
 define par_in(node: table) -> truth:
     if get(node, "kind") is "Lambda":
         return has(node, "par") or par_in(get_map(node, "body"))
     loop kid in own_kids(node, "read", "read"):
-        if par_in(get_map(kid, "n")):
+        if par_in(kid.n):
             return true
     false
 
@@ -8467,7 +8317,7 @@ define par_scan(node: table, far: [text], near: [text], mine: [text], place: tex
             if is_own_place:
                 out = append(out, get(node, "name"))
     loop kid in own_kids(node, "read", "read"):
-        part_node = get_map(kid, "n")
+        part_node = kid.n
         out = own_join(out, par_scan(part_node, far, near, born, place))
         if kind is "Block" and (get(part_node, "kind") is "MutLet" or get(part_node, "kind") is "LetOrAssign"):
             name = get(part_node, "name")
@@ -10571,7 +10421,7 @@ define early_answers(node: table) -> [table]:
     if get(node, "kind") is "Lambda":
         return out
     loop kid in own_kids(node, "read", "read"):
-        out = defer_concat(out, early_answers(get_map(kid, "n")))
+        out = defer_concat(out, early_answers(kid.n))
     out
 
 define told_answer(d: table) -> table:

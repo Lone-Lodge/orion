@@ -60,22 +60,28 @@ define is_runtime_symbol(name: text) -> truth:
     is_libc = name is "puts" or name is "printf" or name is "malloc" or name is "strlen" or name is "strcpy" or name is "strcat" or name is "strcmp" or name is "snprintf" or name is "memcpy" or name is "strstr" or name is "fopen" or name is "fclose" or name is "fread" or name is "fwrite" or name is "ftell" or name is "fseek"
     starts_orion or starts_uu_orion or is_libc
 
+# Where the functions of the module being emitted stand, by name. An `external
+# define` may be written in several orbs, so a name has a first and a last.
+define note_functions(module: IRModule):
+    n = length(module.functions)
+    loop i in 0 until n:
+        slot_set("emit:last:{module.functions[i].name}", i)
+        slot_set("emit:first:{module.functions[n - 1 - i].name}", n - 1 - i)
+
+# The place `key` holds for `name`, or -1. A place may be left from an earlier
+# module, so it has to hold.
+define function_place(module: IRModule, key: text, name: text) -> number:
+    at = slot_get_number("{key}{name}")
+    if at < length(module.functions) and module.functions[at].name is name then at else 0 - 1
+
 # True if `name` is defined by a user-level fn in the module.
 define is_module_defined(module: IRModule, name: text) -> truth:
-    n_fns = length(module.functions)
-    edit found = false
-    loop fi in 0 until n_fns:
-        f = module.functions[fi]
-        if f.name is name:
-            found = true
-    found
+    function_place(module, "emit:last:", name) >= 0
 
 # True if `name` is an Orion function with a body, not an `external define`.
 define has_orion_body(module: IRModule, name: text) -> truth:
-    loop f in module.functions:
-        if f.name is name:
-            return length(f.instructions) > 0
-    false
+    at = function_place(module, "emit:first:", name)
+    at >= 0 and length(module.functions[at].instructions) > 0
 
 # Walk the module for `call @name(...)` ops where `name` is neither a
 # module-defined fn nor a runtime symbol → emit `declare i64 @name(...)`
@@ -134,20 +140,7 @@ define collect_strings(module: IRModule) -> [text]:
 
 # Split a pipe-separated label list "a|b" into ["a", "b"].
 define split_pipe(text: text) -> [text]:
-    bs = bytes_of(text)
-    total = length(bs)
-    edit parts = []
-    edit current = ""
-    loop index in 0 until total:
-        ch = bs[index]
-        if ch is 124:  # '|'
-            parts = append(parts, current)
-            current = ""
-        else:
-            single = text_of([ch])
-            current = "{current}{single}"
-    parts = append(parts, current)
-    parts
+    split_bytes(text, 124)
 
 
 define icmp_cc(op: text) -> text:
@@ -169,7 +162,6 @@ define icmp_cc(op: text) -> text:
 
 # Look up a fn's return type in the module; defaults to "i64".
 define find_fn_return_type(module: IRModule, fn_name: text) -> text:
-    n = length(module.functions)
     edit result = "i64"
     # Built-in runtime fns we provide in emit_runtime - return types are
     # known statically, no AST entry exists for them.
@@ -183,11 +175,8 @@ define find_fn_return_type(module: IRModule, fn_name: text) -> text:
         result = "text"
     if fn_name is "orion_map_copy":
         result = "map"
-    loop index in 0 until n:
-        f = module.functions[index]
-        if f.name is fn_name:
-            result = f.return_type
-    result
+    at = function_place(module, "emit:last:", fn_name)
+    if at >= 0 then module.functions[at].return_type else result
 
 
 # Actual produced type of an SSA value. For call ops, look up the called
@@ -1339,24 +1328,13 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
 
 # Emit the global for a single string literal, H1-headered:
 # [hash:i64 LE][len:i64 LE][bytes][NUL], align 8 - references GEP
-# +16 to the bytes. Hash is BAKED (rodata cannot lazy-write):
-# polynomial base 131 seed 5381 mod 1e9+7, identical to the
-# runtime's orion_text_hash, remapped 0 -> 1.
+# +16 to the bytes. The hash is BAKED: rodata cannot lazy-write.
 define emit_string_global(text_value: text, idx: number) -> text:
-    bs = bytes_of(text_value)
-    blen = length(bs)
+    blen = bytes_count(text_value)
     n = blen + 17
     escaped = llvm_escape(text_value)
-    h = bake_hash(bs)
-    header = i64_le_escapes(h) + i64_le_escapes(blen)
+    header = i64_le_escapes(text_hash(text_value)) + i64_le_escapes(blen)
     "@.str_{idx} = private unnamed_addr constant [{n} x i8] c\"{header}{escaped}\\00\", align 8"
-
-define bake_hash(bs: [number]) -> number:
-    n = length(bs)
-    edit h = 5381
-    loop i in 0 until n:
-        h = (h * 131 + bs[i]) - ((h * 131 + bs[i]) // 1000000007) * 1000000007
-    if h is 0 then 1 else h
 
 define i64_le_escapes(v: number) -> text:
     edit out = ""
@@ -2565,6 +2543,7 @@ define emit_uses_print_raw(module: IRModule) -> truth:
     found
 
 public define emit_module(module: IRModule) -> text:
+    note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
     # the growing megabyte module text once per appended piece.
     edit chunks = []

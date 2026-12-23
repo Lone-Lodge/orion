@@ -819,18 +819,14 @@ define drv_is_scope_primitive(name: text) -> truth:
     drv_ends(name, "_on") or drv_ends(name, "_off") or drv_ends(name, "_st")
 
 define drv_ends(t: text, suffix: text) -> truth:
-    bt = bytes_of(t)
-    bs = bytes_of(suffix)
-    n = length(bt)
-    m = length(bs)
+    n = bytes_count(t)
+    m = bytes_count(suffix)
     if m > n:
-        false
-    else:
-        edit same = true
-        loop i in 0 until m:
-            if bt[n - m + i] is not bs[i]:
-                same = false
-        same
+        return false
+    loop i in 0 until m:
+        if byte_at(t, n - m + i) is not byte_at(suffix, i):
+            return false
+    true
 
 # `_off` closes, `_on` opens. orion_pool_off/orion_pool_on match the same stem,
 # and orion_pool_reset/_used/_high do not (the stem check above stops at `_o`).
@@ -898,15 +894,7 @@ define drv_inst_at(xs: [Inst], i: number) -> Inst:
     xs[i]
 
 define drv_starts(t: text, p: text) -> truth:
-    tb = bytes_of(t)
-    pb = bytes_of(p)
-    pn = length(pb)
-    if length(tb) < pn:
-        return false
-    loop i in 0 until pn:
-        if tb[i] is not pb[i]:
-            return false
-    true
+    starts_text(t, p)
 
 define drv_flag(x: number, f: number) -> truth:
     (x // f) - (x // (f * 2)) * 2 is 1
@@ -1020,37 +1008,35 @@ define drv_flags_text(bits: number) -> text:
 define drv_reachable(module: IRModule) -> [number]:
     fns = module.functions
     n = length(fns)
-    edit names = []
+    # The first function of each name, plus one.
+    edit place: table of number = {}
+    edit live = part([0], 0, 0)
+    edit found = part([0], 0, 0)
     loop i in 0 until n:
-        names = append(names, drv_fn_at(fns, i).name)
-    edit live = []
-    loop i in 0 until n:
-        nm = names[i]
+        nm = drv_fn_at(fns, i).name
+        if get_or(place, nm, 0) is 0:
+            place = set(place, nm, i + 1)
         # main and handlers are entry points; a handler is reached by the
         # runtime, never by a call instruction.
         root = drv_ends(nm, "main") or drv_ends(nm, "_handler") or contains(nm, "__handler_") or drv_starts(nm, "__orion_handler") or slot_has("web:export:{nm}")
         live = append(live, if root then 1 else 0)
-    edit pass = 0
+        if root:
+            found = append(found, i)
+    edit next = 0
     loop:
-        if pass >= 32:
+        if next >= length(found):
             break
-        edit changed = 0
-        loop i in 0 until n:
-            if drv_int_at(live, i) is 1:
-                f = drv_fn_at(fns, i)
-                loop j in 0 until length(f.instructions):
-                    inst = drv_inst_at(f.instructions, j)
-                    # A call names its callee; fn_ref names a function whose
-                    # address is taken (closures, par_run workers, call_ptr).
-                    if inst.op is "call" or inst.op is "fn_ref" or inst.op is "make_closure" or inst.op is "closure_call":
-                        idx = drv_name_idx(names, inst.name)
-                        if idx >= 0:
-                            if drv_int_at(live, idx) is 0:
-                                live = set(live, idx, 1)
-                                changed = 1
-        if changed is 0:
-            break
-        pass = pass + 1
+        f = drv_fn_at(fns, found[next])
+        next = next + 1
+        loop j in 0 until length(f.instructions):
+            inst = drv_inst_at(f.instructions, j)
+            # A call names its callee; fn_ref names a function whose
+            # address is taken (closures, par_run workers, call_ptr).
+            if inst.op is "call" or inst.op is "fn_ref" or inst.op is "make_closure" or inst.op is "closure_call":
+                at = get_or(place, inst.name, 0) - 1
+                if at >= 0 and live[at] is 0:
+                    live = set(live, at, 1)
+                    found = append(found, at)
     live
 
 # The module with unreachable functions removed.
