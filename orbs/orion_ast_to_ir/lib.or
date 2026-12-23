@@ -863,7 +863,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if slot_ll is not new_ll:
                         line = if has(stmt, "line") then get_int(stmt, "line") else 0
                         col = if has(stmt, "col") then get_int(stmt, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(line, col)} - cannot reassign `{name}` (it holds a `{friendly_type(slot_type)}`, but the new value is a `{friendly_type(new_type)}`)")
+                        compile_error("orion: ERROR at {otir_where(line, col)} - cannot reassign `{subst_spoken_name(name)}` (it holds a `{friendly_type(slot_type)}`, but the new value is a `{friendly_type(new_type)}`)")
                     # Sharpened pointer-subtype rebind guard (mirrors the return
                     # guard): two DIFFERENT concrete pointer shapes (text/list/
                     # struct) are a real type error even though they share ptr
@@ -876,7 +876,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if slot_ll is new_ll and (not is_unreliable_ptr(current_fn, born)) and value_clashes(current_fn, er.id, slot_type, slot_sure):
                         line_rb = if has(stmt, "line") then get_int(stmt, "line") else 0
                         col_rb = if has(stmt, "col") then get_int(stmt, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(line_rb, col_rb)} - cannot reassign `{name}` (it holds a `{friendly_type(slot_type)}` but the new value is a `{friendly_type(new_type)}`)")
+                        compile_error("orion: ERROR at {otir_where(line_rb, col_rb)} - cannot reassign `{subst_spoken_name(name)}` (it holds a `{friendly_type(slot_type)}` but the new value is a `{friendly_type(new_type)}`)")
                     # Resolve an empty list's element type from the first
                     # concrete value stored into it: `edit x = []` allocates
                     # list:i64 (no element to peek), so `x = append(x, textv)`
@@ -901,7 +901,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if nm_hit is not 0 and not has(stmt, "ia"):
                         rbl = if has(stmt, "line") then get_int(stmt, "line") else 0
                         rbc = if has(stmt, "col") then get_int(stmt, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{name}` cannot change (bound stable); `edit {name} = ...` where it is born, or a new name here")
+                        compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{subst_spoken_name(name)}` cannot change (bound stable); `edit {subst_spoken_name(name)} = ...` where it is born, or a new name here")
                     # `x: T = e` - the ANNOTATION decides the type. It used to be
                     # parsed and dropped here, so `ys: [text] = get_list(m, k)`
                     # looked like it fixed the element type and did nothing (the
@@ -1697,7 +1697,7 @@ define check_branch_shadows(before: number, s: Scope, where_txt: text, node: tab
             if outer is 1:
                 line = if has(node, "line") then get_int(node, "line") else 0
                 col = if has(node, "col") then get_int(node, "col") else 0
-                compile_error("orion: ERROR at {otir_where(line, col)} - `{nm}` is reassigned inside a {where_txt}; immutable rebinding cannot cross a block boundary (declare it `mut`, or use an if-expression)")
+                compile_error("orion: ERROR at {otir_where(line, col)} - `{subst_spoken_name(nm)}` is reassigned inside a {where_txt}; immutable rebinding cannot cross a block boundary (declare it `mut`, or use an if-expression)")
 
 define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     cond_node = get(node, "cond")
@@ -6003,6 +6003,11 @@ define subst_own_name(name: text) -> text:
     slot_set(key, seen + 1)
     if seen is 0 then name else "{name}.{seen}"
 
+# A deferred expression is written out at every way out of its block, so in a
+# function that defers, what an inner block binds is a variable of its own too.
+define subst_inner_name(name: text) -> text:
+    if slot_get_number("subst:defers") is 1 then subst_own_name(name) else name
+
 # The name as the person wrote it, `s` for `s.1`.
 define subst_spoken_name(name: text) -> text:
     b = bytes_of(name)
@@ -6142,9 +6147,7 @@ define subst_else(node: table, names: [text], exprs: [table]) -> table:
 define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
     kind = get(s, "kind")
     edit out = s
-    if kind is "MutLet":
-        out = set(out, "value", subst_expr(get(s, "value"), names, exprs))
-    if kind is "LetOrAssign":
+    if kind is "LetOrAssign" or kind is "MutLet":
         out = set(out, "name", subst_name(get(s, "name"), names, exprs))
         out = set(out, "value", subst_expr(get(s, "value"), names, exprs))
     if kind is "ExprStmt":
@@ -6166,10 +6169,16 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
     if kind is "ForRange":
         out = set(out, "low", subst_expr(get(s, "low"), names, exprs))
         out = set(out, "high", subst_expr(get(s, "high"), names, exprs))
-        out = set(out, "body", subst_block(get(s, "body"), names, exprs))
+        own = subst_inner_name(get(s, "var"))
+        out = set(out, "var", own)
+        out = set(out, "body", subst_block(get(s, "body"), append(names, get(s, "var")), subst_hide(exprs, [own])))
     if kind is "ForIn":
         out = set(out, "iter", subst_expr(get(s, "iter"), names, exprs))
-        out = set(out, "body", subst_block(get(s, "body"), names, exprs))
+        own = subst_inner_name(get(s, "var"))
+        own_index = subst_inner_name(get(s, "index_var"))
+        out = set(set(out, "var", own), "index_var", own_index)
+        inner = append(append(names, get(s, "var")), get(s, "index_var"))
+        out = set(out, "body", subst_block(get(s, "body"), inner, subst_hide(exprs, [own, own_index])))
     if kind is "IfBlock":
         out = set(out, "cond", subst_expr(get(s, "cond"), names, exprs))
         out = set(out, "then", subst_block(get(s, "then"), names, exprs))
@@ -6184,11 +6193,20 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
     held = subst_find(names, DEFERS)
     if held >= 0:
         return defer_rewrite_block(block, get_list(exprs[held], "items"))
+    edit seen = names
+    edit with = exprs
     stmts = get_list(block, "stmts")
-    n = length(stmts)
     edit out = part(stmts, 0, 0)
-    loop i in 0 until n:
-        out = append(out, subst_stmt(stmts[i], names, exprs))
+    loop s in stmts:
+        done = subst_stmt(s, seen, with)
+        name = if get(s, "kind") is "MutLet" then get(s, "name") else ""
+        own = subst_inner_name(name)
+        if own is name:
+            out = append(out, done)
+        else:
+            seen = append(seen, name)
+            with = subst_hide(with, [own])
+            out = append(out, set(done, "name", own))
     set(block, "stmts", out)
 
 # Every name a fn BINDS locally: parameters, `edit`/plain bindings and loop
@@ -9444,9 +9462,15 @@ define num_own_names(d: table) -> table:
         slot_set(otir_k2("bound", get(d, "name"), name), 1)
     no_names: [text] = []
     no_exprs: [table] = []
-    body = subst_block(get(d, "body"), no_names, no_exprs)
+    slot_set("subst:defers", get_int(d, "defers"))
+    body = get_map(d, "body")
+    stmts = get_list(body, "stmts")
+    edit out = part(stmts, 0, 0)
+    loop s in stmts:
+        out = append(out, subst_stmt(s, no_names, no_exprs))
     slot_set("subst:owner", "")
-    set(d, "body", body)
+    slot_set("subst:defers", 0)
+    set(d, "body", set(body, "stmts", out))
 
 # The pass. Register, then run rounds until one changes nothing, then rewrite.
 # A program with no `number` in it does one register walk and stops.
