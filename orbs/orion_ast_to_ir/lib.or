@@ -794,7 +794,10 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # in-place rewrite silently mutated shared spines when x was
             # an alias (astra's compile cache, let-destructure envs).
             # Audited hot accumulators opt into `append(x, v)`.
-            value_node = own_told(stmt, current_fn, current_scope)
+            edit value_node = own_told(stmt, current_fn, current_scope)
+            # Grown under its own name, a list stays where it was born.
+            if stmt_kind is "LetOrAssign" and upp_is_self_push(value_node, name):
+                value_node = set(value_node, "self", 1)
             er = let_value_to_ir(current_fn, current_scope, stmt, value_node)
             current_fn = er.function
             current_scope = er.scope
@@ -898,7 +901,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # ("bound once, and the compiler holds you to it") - and the
                     # single most common beginner trap. Teach the fix, don't
                     # cite a rule.
-                    if nm_hit is not 0 and not has(stmt, "ia"):
+                    if nm_hit is not 0 and not has(stmt, "ia") and not slot_has(par_note(stmt)):
                         rbl = if has(stmt, "line") then get_int(stmt, "line") else 0
                         rbc = if has(stmt, "col") then get_int(stmt, "col") else 0
                         compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{subst_spoken_name(name)}` cannot change (bound stable); `edit {subst_spoken_name(name)} = ...` where it is born, or a new name here")
@@ -2585,6 +2588,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if not sc_is_map:
                 sc_is_map = sc_key_type is "text"
                 sc_is_list = not sc_is_map
+        if sc_is_map and slot_int_or_zero(par_note(node)) is 1:
+            par_refuse(node, "the turns of a parallel loop run at the same time, and a table is shared by them: write to a list with a place for every turn, and fill the table after the loop")
         if sc_is_map:
             # A table literal's own type is a guess from its first values, and
             # the compiler's tables are mixed: only a number is fitted here.
@@ -2625,7 +2630,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # `x = append(x, v)` self-rebind can back-patch an empty list's slot.
         push_val_type = get_value_type(val_r.function, val_r.id)
         push_base = ir_list_push(list_r.id, val_r.id)
-        push_typed = Inst{op: push_base.op, type_text: "list:{push_val_type}", value: push_base.value, lhs: push_base.lhs, rhs: push_base.rhs, name: push_base.name, args: push_base.args}
+        push_typed = Inst{op: push_base.op, type_text: "list:{push_val_type}", value: push_base.value, lhs: push_base.lhs, rhs: push_base.rhs, name: if has(node, "self") then "self" else "", args: push_base.args}
         pr = ir_fn_push(val_r.function, push_typed)
         result = ConvResult{function: pr.function, scope: val_r.scope, id: pr.id}
     if is_push_inplace:
@@ -6628,6 +6633,12 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
         if ck is "Block":
             blk_r = nlam_block_caps(cur, bound, out)
             out = get_list(blk_r, "caps")
+        # What a lambda in here captures passes through this one.
+        if ck is "Lambda":
+            out = nlam_expr_caps(get(cur, "body"), own_join(bound, get_text_list(cur, "params")), out)
+        if ck is "MakeClosure":
+            loop held_cap in get_list(cur, "caps"):
+                worklist = append(worklist, held_cap)
         if ck is "Match":
             worklist = append(worklist, get(cur, "scrutinee"))
             ms_arms = get_list(cur, "arms")
@@ -6756,13 +6767,16 @@ define nlam_works_on(node: table, name: text) -> truth:
             return true
     false
 
-# Synthesize the fn `synth_name` for `lam`; return {closure: MakeClosure, decl: Fn}.
+# Synthesize the fn `synth_name` for `lam`; return {closure: MakeClosure, decls: [Fn]}.
 # The captures live in the closure list __env; a prologue binds each by name so
-# the body is unchanged.
+# the body is unchanged. The lambdas inside it follow in `decls`: a capture's
+# type is settled where its closure is made, so the outer body is lowered first.
 define nlam_synth(lam: table, synth_name: text) -> table:
     lam_params = get_list(lam, "params")
     n_lp = length(lam_params)
-    lam_body = get(lam, "body")
+    is_blk = get(get_map(lam, "body"), "kind") is "Block"
+    inner = if is_blk then nlam_lift_block(get_map(lam, "body")) else nlam_lift(get_map(lam, "body"))
+    lam_body = get_map(inner, if is_blk then "block" else "node")
     caps = nlam_capture_scan(lam_body, lam_params)
     n_caps = length(caps)
     edit typed_params = part([lam], 0, 0)
@@ -6797,7 +6811,7 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         copied = has(lam, "own") and upp_contains_name(get_text_list(lam, "own"), caps[cj])
         cap_nodes = append(cap_nodes, if copied then own_wrap(cap_node) else cap_node)
     closure = {"kind": "MakeClosure", "fn": synth_name, "caps": cap_nodes, "is_lambda": 1, "untold": untold}
-    {"closure": closure, "decl": synth_decl}
+    {"closure": closure, "decls": defer_concat([synth_decl], get_list(inner, "synths"))}
 
 # Lift lambdas inside an expression; return {node: rewritten, synths: [Fn]}.
 define nlam_lift(node: table) -> table:
@@ -6807,8 +6821,7 @@ define nlam_lift(node: table) -> table:
         ctr = slot_get_number("otir:nlam_ctr")
         slot_set("otir:nlam_ctr", ctr + 1)
         s = nlam_synth(node, "__nlambda_{ctr}")
-        synths = append(synths, get(s, "decl"))
-        return {"node": get(s, "closure"), "synths": synths}
+        return {"node": get(s, "closure"), "synths": get_list(s, "decls")}
     edit out = node
     if kind is "Call":
         args = get_list(node, "args")
@@ -8173,6 +8186,97 @@ define own_block(block: table, how: text, self: text) -> table:
         out = set(out, i, own_stmt(stmts[i], if i is last then how else "read", if i is last then self else ""))
     set(block, "stmts", out)
 
+# ---- what the turns of a parallel loop may touch ----
+#
+# They run at the same time, so the answer is the same every time only if a turn
+# writes nothing but its own place, `xs[i]`, and never reads another turn's.
+
+define par_note(node: table) -> text:
+    otir_k2("parwrite", "{dfv_line(node)}", "{dfv_col(node)}")
+
+define par_refuse(node: table, why: text):
+    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
+
+define par_is_name(node: table, name: text) -> truth:
+    get(node, "kind") is "Ident" and get(node, "name") is name
+
+# `place` is the loop's variable, or "" when it does not number the turns.
+define par_write(s: table, near: [text], place: text) -> truth:
+    name = get(s, "name")
+    if place is not "" and has(s, "ia") and upp_contains_name(near, name):
+        if par_is_name(get_list(get_map(s, "value"), "args")[1], place):
+            return true
+    advice = if place is "" then "loop over the places, `loop parallel i in 0 until length(xs)`, and write `xs[i] = ...`" else "write `xs[{place}] = ...` to a list with a place for every turn, and gather after the loop"
+    par_refuse(s, "the turns of a parallel loop run at the same time, and `{name}` is shared by them: {advice}")
+    false
+
+define par_leaves(node: table):
+    kind = get(node, "kind")
+    if kind is "Return" or kind is "Question":
+        word = if kind is "Return" then "return" else "?"
+        at = if kind is "Return" then node else get_map(node, "inner")
+        par_refuse(at, "`{word}` cannot leave a parallel loop, whose turns run at the same time: keep what each turn found in a list, and answer after the loop")
+    if kind is not "Lambda":
+        loop kid in own_kids(node, "read", "read"):
+            par_leaves(get_map(kid, "n"))
+
+define par_reads(node: table, name: text, place: text):
+    kind = get(node, "kind")
+    if par_is_name(node, name):
+        par_refuse(node, "another turn of this parallel loop may be writing `{name}` now: a turn reads only its own place, `{name}[{place}]`; for the values from before the loop, keep them first: `before = {name}`")
+    else if kind is "Index" and par_is_name(get_map(node, "object"), name) and par_is_name(get_map(node, "index"), place):
+        return
+    else if kind is "Call" and get(node, "callee") is "length" and par_is_name(get_list(node, "args")[0], name):
+        return
+    else if kind is "LetOrAssign" and has(node, "ia") and get(node, "name") is name:
+        par_reads(get_list(get_map(node, "value"), "args")[2], name, place)
+    else if kind is "Lambda":
+        par_reads(get_map(node, "body"), name, place)
+    else:
+        loop kid in own_kids(node, "read", "read"):
+            par_reads(get_map(kid, "n"), name, place)
+
+define par_in(node: table) -> truth:
+    if get(node, "kind") is "Lambda":
+        return has(node, "par") or par_in(get_map(node, "body"))
+    loop kid in own_kids(node, "read", "read"):
+        if par_in(get_map(kid, "n")):
+            return true
+    false
+
+# `mine` are the names born in this turn, `near` those of the function or turn
+# that runs the loop, `far` those further out. Answers the lists written.
+define par_scan(node: table, far: [text], near: [text], mine: [text], place: text) -> [text]:
+    kind = get(node, "kind")
+    if kind is "Lambda":
+        body = get_map(node, "body")
+        if not has(node, "par"):
+            return par_scan(body, [], [], own_join(own_join(far, near), own_join(mine, get_text_list(node, "params"))), "")
+        par_leaves(body)
+        var = get(node, "place")
+        own_place = if upp_contains_name(own_bindings(body, []), var) then "" else var
+        loop name in par_scan(body, own_join(far, near), mine, [], own_place):
+            par_reads(body, name, own_place)
+        return []
+    edit out: [text] = []
+    edit born = own_join(mine, own_binds(node))
+    if kind is "ForIn" and has(node, "index_var"):
+        born = own_join(born, [get(node, "index_var")])
+    if kind is "LetOrAssign" and not upp_contains_name(mine, get(node, "name")):
+        if upp_contains_name(near, get(node, "name")) or upp_contains_name(far, get(node, "name")):
+            is_own_place = par_write(node, near, place)
+            slot_set(par_note(node), if is_own_place then 1 else 0)
+            if is_own_place:
+                out = append(out, get(node, "name"))
+    loop kid in own_kids(node, "read", "read"):
+        part_node = get_map(kid, "n")
+        out = own_join(out, par_scan(part_node, far, near, born, place))
+        if kind is "Block" and (get(part_node, "kind") is "MutLet" or get(part_node, "kind") is "LetOrAssign"):
+            name = get(part_node, "name")
+            if get(part_node, "kind") is "MutLet" or not (upp_contains_name(near, name) or upp_contains_name(far, name)):
+                born = own_join(born, [name])
+    out
+
 define own_pass(program: table) -> table:
     decls = get_list(program, "decls")
     loop d in decls:
@@ -8185,6 +8289,8 @@ define own_pass(program: table) -> table:
     edit out: [table] = []
     loop d in decls:
         if get(d, "kind") is "Fn":
+            if par_in(get_map(d, "body")):
+                par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
             own_find_unkept(get_map(d, "body"))
             if get(get_map(d, "ret"), "name") is "Unit":
                 own_unkept(get_map(d, "body"))
@@ -10282,7 +10388,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
                             lam = if is_let_lambda then get(stmt, "value") else get(stmt, "expr")
                             lifted = nlam_synth(lam, "__lambda_{lambda_counter}")
                             lambda_counter = lambda_counter + 1
-                            synth_decls = append(synth_decls, set(get_map(lifted, "decl"), "orb", orb_lam))
+                            loop synth in get_list(lifted, "decls"):
+                                synth_decls = append(synth_decls, set(synth, "orb", orb_lam))
                             if is_let_lambda:
                                 new_stmts = append(new_stmts, {"kind": stmt_kind, "name": get(stmt, "name"), "value": get(lifted, "closure")})
                             if is_expr_lambda:
