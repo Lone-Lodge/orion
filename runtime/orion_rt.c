@@ -556,14 +556,22 @@ long long orion_pool_reset(long long i) {
  * 5381, mod 1e9+7 - no overflow in plain i64, no XOR needed. */
 #define OTX_MOD 1000000007LL
 
-void *orion_alloc(long long size);
+#if defined(_WIN32)
+struct _RTL_SRWLOCK; /* windows.h comes further down */
+__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+/* Only changed while no worker thread runs, so a program without them pays
+ * for one load. */
+static volatile long par_live = 0;
+#endif
+#include "orion_heap.c"
 
 typedef struct { long long h; long long l; char z[1]; } OrionEmptyText;
 static const OrionEmptyText otx_empty = {5381, 0, {0}};
 const char *orion_text_empty(void) { return otx_empty.z; }
 
 char *orion_text_alloc(long long len) {
-    char *base = (char *)orion_alloc(len + 17);
+    char *base = (char *)orion_new(len + 17, KIND_TEXT);
     ((long long *)base)[0] = 0;
     ((long long *)base)[1] = len;
     base[16 + len] = 0;
@@ -634,20 +642,16 @@ const char *orion_text_from_c(const char *s) {
  * as Orion Text so a bundle can surface them as ctx bindings. localtime() is
  * the platform's local zone. Named atlas_* so a plain `extern fn` gets its
  * LLVM declare (orion_* names skip that path). */
-/* Box under persist so the Text is malloc-stable - a frame-region text would
- * dangle once the value flows through a queued astra:set and the region resets
- * before the drain (the crash this replaced). Only allocates when the string
- * changes (minute / day), reusing the stable pointer in between, so the persist
- * churn is negligible. */
+/* Only makes a new text when the string changes (minute / day). */
 static const char *box_stable(const char *now, char *last, size_t cap,
                               const char **cached) {
     if (!*cached || strncmp(now, last, cap) != 0) {
         size_t i = 0;
         for (; now[i] && i + 1 < cap; i++) last[i] = now[i];
         last[i] = 0;
-        orion_persist_on();
+        if (*cached) orion_drop((long long)(uintptr_t)*cached);
         *cached = orion_text_from_c(now);
-        orion_persist_off();
+        orion_hold((long long)(uintptr_t)*cached);
     }
     return *cached;
 }
@@ -929,17 +933,10 @@ extern void *orion_slots;
 extern long long orion_map_has(void *m, const char *key);
 extern long long orion_map_get(void *m, const char *key);
 
-extern void *orion_map_new_persist(void);
 extern long long orion_map_idx_find(void *m, const char *key);
-extern void orion_map_set_persist(void *m, const char *key, long long v);
 
-/* The slot store is shared by every thread. `par_live` is only changed while no
- * worker runs, so a program without them pays for one load. */
+/* The slot store is shared by every thread. */
 #if defined(_WIN32)
-struct _RTL_SRWLOCK; /* windows.h comes further down */
-__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
-__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
-static volatile long par_live = 0;
 static void *slot_lock = NULL; /* SRWLOCK_INIT is a null pointer */
 static void slots_enter(void) { if (par_live) AcquireSRWLockExclusive((void *)&slot_lock); }
 static void slots_leave(void) { if (par_live) ReleaseSRWLockExclusive((void *)&slot_lock); }
@@ -952,6 +949,8 @@ static void slots_leave(void) {}
  * table of small numbers beside it, saying what each key holds; the first
  * write to the table drops it. 0 when nothing is known. */
 long long table_note(void *t, void *note) {
+    orion_hold((long long)(uintptr_t)note);
+    table_forget((long long *)t);
     ((long long *)t)[5] = (long long)(uintptr_t)note;
     return 0;
 }
@@ -972,26 +971,42 @@ static long long *slot_word(long long at) {
     return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
 }
 
-long long orion_slot_put(const char *key, long long word, long long kind) {
-    slots_enter();
-    if (!orion_slots) orion_slots = orion_map_new_persist();
-    long long at = orion_map_idx_find(orion_slots, key);
+/* Write `word`, which the caller holds for the slot, and answer what lay there
+ * before. */
+static long long slot_write(const char *key, long long word, long long kind) {
+    if (!orion_slots) orion_slots = orion_table_new(16);
+    long long was = 0, at = orion_map_idx_find(orion_slots, key);
     if (at >= 0) {
-        *slot_word(at) = word;
+        was = *slot_word(at);
     } else {
         at = ((long long *)orion_slots)[2];
         if (at == slot_kinds_cap) {
             slot_kinds_cap = at ? at * 2 : 64;
             slot_kinds = (unsigned char *)realloc(slot_kinds, (size_t)slot_kinds_cap);
-            if (!slot_kinds) {
-                fprintf(stderr, "[orion] out of memory in the slot store\n");
-                exit(70);
-            }
+            if (!slot_kinds) heap_out_of_memory();
         }
-        orion_map_set_persist(orion_slots, key, word);
+        orion_table_set(orion_slots, key, 0);
     }
+    *slot_word(at) = word;
     slot_kinds[at] = (unsigned char)kind;
+    return was;
+}
+
+/* What the emitter calls. */
+long long orion_slot_store(const char *key, long long word, long long kind) {
+    orion_hold(word);
+    slots_enter();
+    long long was = slot_write(key, word, kind);
     slots_leave();
+    orion_drop(was);
+    return 0;
+}
+
+/* What a seed from before the counting calls: its values count no holders, so
+ * nothing in a slot is ever given back. */
+long long orion_slot_put(const char *key, long long word, long long kind) {
+    orion_hold(word);
+    slot_write(key, word, kind);
     return 0;
 }
 
@@ -999,17 +1014,22 @@ typedef struct { long long at, word, kind; } slot_seen;
 
 static slot_seen slot_find(const char *key) {
     slot_seen seen = {-1, 0, SLOT_WHOLE};
-    slots_enter();
     if (orion_slots) seen.at = orion_map_idx_find(orion_slots, key);
     if (seen.at >= 0) {
         seen.word = *slot_word(seen.at);
         seen.kind = slot_kinds[seen.at];
     }
+    return seen;
+}
+
+static slot_seen slot_read(const char *key) {
+    slots_enter();
+    slot_seen seen = slot_find(key);
     slots_leave();
     return seen;
 }
 
-long long orion_slot_holds(const char *key) { return slot_find(key).at >= 0; }
+long long orion_slot_holds(const char *key) { return slot_read(key).at >= 0; }
 
 long long orion_trail_note_trap(void);
 
@@ -1024,13 +1044,13 @@ static void slot_wrong_kind(const char *key, long long kind, const char *wanted)
 }
 
 long long orion_slot_whole(const char *key) {
-    slot_seen seen = slot_find(key);
+    slot_seen seen = slot_read(key);
     if (seen.kind != SLOT_WHOLE) slot_wrong_kind(key, seen.kind, "a whole number");
     return seen.word;
 }
 
 double orion_slot_real(const char *key) {
-    slot_seen seen = slot_find(key);
+    slot_seen seen = slot_read(key);
     if (seen.kind == SLOT_POINTER) slot_wrong_kind(key, seen.kind, "a number");
     if (seen.kind == SLOT_WHOLE) return (double)seen.word;
     double real;
@@ -1038,11 +1058,21 @@ double orion_slot_real(const char *key) {
     return real;
 }
 
-const char *orion_slot_pointer(const char *key) {
-    slot_seen seen = slot_find(key);
+static const char *slot_pointer(const char *key, slot_seen seen) {
     if (seen.at < 0) return orion_text_empty();
     if (seen.kind != SLOT_POINTER) slot_wrong_kind(key, seen.kind, "text, a list or a table");
     return (const char *)(uintptr_t)seen.word;
+}
+
+const char *orion_slot_pointer(const char *key) { return slot_pointer(key, slot_read(key)); }
+
+/* Held once for the caller, before another thread can empty the slot. */
+const char *orion_slot_take(const char *key) {
+    slots_enter();
+    slot_seen seen = slot_find(key);
+    orion_hold(seen.word);
+    slots_leave();
+    return slot_pointer(key, seen);
 }
 
 /* Queue the key's OLD value for deferred free, if it was one of our
@@ -3050,8 +3080,8 @@ static long long orion_call_system(void *clos, void *world, long long dt) {
     long long real = orion_rt_slot(clos, 0);
     long long lam = orion_rt_slot(clos, 1);
     if (lam == 1)
-        return ((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt);
-    return ((long long (*)(void *, long long))(void *)real)(world, dt);
+        return value_let_go(((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt));
+    return value_let_go(((long long (*)(void *, long long))(void *)real)(world, dt));
 }
 
 static long long systems_in_place(void *systems, void *world, long long dt) {
@@ -3140,7 +3170,7 @@ static long long run_in_place(void *closures, long long arg) {
     long long cnt = ((long long *)closures)[1];  /* [cap, len, data...] */
     long long i, sum = 0;
     for (i = 0; i < cnt; i++)
-        sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
+        sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
     return sum;
 }
 #if defined(_WIN32)
@@ -3156,7 +3186,7 @@ static DWORD WINAPI orion_run_worker(LPVOID a) {
     for (;;) {
         WaitForSingleObject(orion_run_go[idx], INFINITE);
         orion_run_task *t = &orion_run_tasks[idx];
-        t->result = orion_call_one(t->clos, t->arg);
+        t->result = value_let_go(orion_call_one(t->clos, t->arg));
         SetEvent(orion_run_done[idx]);
     }
 }
@@ -3193,7 +3223,7 @@ long long orion_par_run(void *closures, long long arg) {
         SetEvent(orion_run_go[i]);
     }
     for (i = nt; i < cnt; i++)
-        sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
+        sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
     par_live = par_inside = 0;
     for (i = 0; i < cnt && i < nt; i++) sum += orion_run_tasks[i].result;
@@ -3322,6 +3352,7 @@ typedef struct {
     int wait_write;     /* 0 = waiting to read, 1 = waiting to write/connect */
     int wait_ok;
     int state;
+    int begun;          /* its function has started, so its stack holds values */
 } orion_task_slot;
 
 static orion_task_slot orion_tasks[ORION_MAX_TASKS];
@@ -3346,7 +3377,10 @@ static int orion_task_alloc(void *clos, long long arg) {
         if (orion_tasks[i].state == 0) {
             orion_tasks[i].clos = clos;
             orion_tasks[i].arg = arg;
+            orion_hold((long long)(uintptr_t)clos);
+            orion_hold(arg);
             orion_tasks[i].result = 0;
+            orion_tasks[i].begun = 0;
             orion_tasks[i].state = 1;
             orion_tasks[i].wake_ms = 0;
             orion_tasks[i].wait_fd = -1;
@@ -3358,6 +3392,15 @@ static int orion_task_alloc(void *clos, long long arg) {
         }
     }
     return -1;
+}
+
+/* The slot is free again, and holds nothing. */
+static void orion_task_clear(int idx) {
+    orion_tasks[idx].state = 0;
+    orion_task_live--;
+    orion_drop((long long)(uintptr_t)orion_tasks[idx].clos);
+    orion_drop(orion_tasks[idx].arg);
+    orion_drop(orion_tasks[idx].result);
 }
 
 /* ---- Waiting on a SOCKET without holding the scheduler ---------------------
@@ -3858,6 +3901,7 @@ static void __stdcall orion_task_entry(void *param) {
     /* The high end of this task's live stack, remembered for the multi-shot
      * snapshot: everything the task pushes lives below it. */
     orion_ms_set_base(idx, (char *)&idx);
+    orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
     orion_tasks[idx].state = 3;
     /* A fiber must never return. Park, and give control to whoever is owed it:
@@ -3880,8 +3924,7 @@ long long orion_task_spawn(void *clos, long long arg) {
     if (idx < 0) return -1;
     orion_tasks[idx].stack_ctx = CreateFiber(ORION_TASK_STACK, orion_task_entry, (void *)(long long)idx);
     if (!orion_tasks[idx].stack_ctx) {
-        orion_tasks[idx].state = 0;
-        orion_task_live--;
+        orion_task_clear(idx);
         return -1;
     }
     return idx;
@@ -4002,8 +4045,7 @@ long long proc_wait_ready(long long id, long long ms) {
 static void orion_task_release(int idx) {
     if (orion_tasks[idx].stack_ctx) DeleteFiber(orion_tasks[idx].stack_ctx);
     orion_tasks[idx].stack_ctx = NULL;
-    orion_tasks[idx].state = 0;
-    orion_task_live--;
+    orion_task_clear(idx);
 }
 
 #else
@@ -4020,6 +4062,7 @@ static char *orion_task_stack[ORION_MAX_TASKS];
  * index spawned. They fought over one slot, and the pool went quiet after a
  * single round with nothing to show and nothing to report. */
 static void orion_task_entry(int idx) {
+    orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
     orion_tasks[idx].state = 3;
     swapcontext(&orion_task_ctx[idx], &orion_sched_ctx);
@@ -4030,8 +4073,7 @@ long long orion_task_spawn(void *clos, long long arg) {
     if (idx < 0) return -1;
     orion_task_stack[idx] = (char *)malloc(ORION_TASK_STACK);
     if (!orion_task_stack[idx]) {
-        orion_tasks[idx].state = 0;
-        orion_task_live--;
+        orion_task_clear(idx);
         return -1;
     }
     getcontext(&orion_task_ctx[idx]);
@@ -4151,8 +4193,7 @@ long long proc_wait_ready(long long id, long long ms) {
 static void orion_task_release(int idx) {
     free(orion_task_stack[idx]);
     orion_task_stack[idx] = NULL;
-    orion_tasks[idx].state = 0;
-    orion_task_live--;
+    orion_task_clear(idx);
 }
 #endif
 
@@ -4177,7 +4218,8 @@ long long orion_task_await(long long id) {
 #endif
     }
     if (orion_tasks[idx].state != 3) orion_task_stuck("this task can never finish: the tasks left all wait for each other");
-    long long r = orion_tasks[idx].result;
+    long long r = value_hand_over(orion_tasks[idx].result);
+    orion_tasks[idx].result = 0;
     orion_task_release(idx);
     return r;
 }
@@ -4240,6 +4282,13 @@ long long orion_task_reap_finished(void) {
     for (int i = 0; i < ORION_MAX_TASKS; i++)
         if (orion_tasks[i].state == 3) { orion_task_release(i); n++; }
     return n;
+}
+
+/* Tasks nobody awaited hold their answers, and one that never began holds what
+ * it was given. */
+static void orion_tasks_let_go(void) {
+    for (int i = 0; i < ORION_MAX_TASKS; i++)
+        if (orion_tasks[i].state == 3 || (orion_tasks[i].state && !orion_tasks[i].begun)) orion_task_release(i);
 }
 
 long long orion_task_live_count(void) { return orion_task_live; }
@@ -4327,6 +4376,7 @@ static void __stdcall orion_ms_handler_entry(void *param) {
          * a delimited handler the HANDLER's value is the value of the handled
          * computation, so it replaces the continuation's own result: the
          * handler is the outer expression, not a callback. */
+        orion_drop(orion_tasks[idx].result);
         orion_tasks[idx].result = orion_ms[idx].handler_result;
     }
     for (;;) SwitchToFiber(orion_sched_fiber);
@@ -4790,4 +4840,26 @@ static const char *env_get_live(const char *name) {
 }
 const char *env_get(const char *name) {
     return orion_fx_text("env", env_get_live, name);
+}
+
+/* The last thing a program does; `answer` is what its main returned. With
+ * ORION_LEAKS set, a value that is still there although nothing can reach it is
+ * a fault in the counting, and the program ends with 71. */
+int orion_end(long long answer) {
+#if !defined(__wasm__) /* a web page only calls this when built to look */
+    if (!getenv("ORION_LEAKS")) return (int)answer;
+    orion_tasks_let_go();
+#endif
+    fflush(stdout);
+    orion_drop(answer);
+    for (long long i = 0; orion_slots && i < ((long long *)orion_slots)[2]; i++) {
+        orion_drop(*slot_word(i));
+        *slot_word(i) = 0;
+    }
+    if (orion_slots) {
+        orion_hold((long long)(uintptr_t)orion_slots);
+        orion_drop((long long)(uintptr_t)orion_slots);
+        orion_slots = NULL;
+    }
+    return heap_left() ? 71 : (int)answer;
 }

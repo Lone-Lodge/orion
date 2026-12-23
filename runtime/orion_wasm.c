@@ -251,58 +251,6 @@ int printf(const char *f, ...) {
     return n;
 }
 
-/* ---- memory ----
- * Blocks are powers of two with their class in front, and a freed one waits
- * in its class's list for the next request of that size. */
-extern unsigned char __heap_base;
-static unsigned char *heap_at = &__heap_base;
-static void *freed[32];
-
-void *malloc(size_t n) {
-    if (n > 0x7fffffe0u) goto out;
-    int class = 32 - __builtin_clz((unsigned)(n + 15));
-    void *p = freed[class];
-    if (p) {
-        freed[class] = *(void **)p;
-        return p;
-    }
-    size_t size = (size_t)1 << class;
-    uintptr_t at = ((uintptr_t)heap_at + 15) & ~(uintptr_t)15;
-    unsigned long long end = (unsigned long long)at + 16 + size;
-    size_t have = __builtin_wasm_memory_size(0);
-    size_t want = (size_t)((end + 65535) >> 16);
-    if (want > have) {
-        size_t more = want - have > have / 2 ? want - have : have / 2;
-        if (__builtin_wasm_memory_grow(0, more) == (size_t)-1 &&
-            __builtin_wasm_memory_grow(0, want - have) == (size_t)-1) goto out;
-    }
-    heap_at = (unsigned char *)(uintptr_t)end;
-    *(int *)at = class;
-    return (void *)(at + 16);
-out:
-    fputs("orion: out of memory\n", stderr);
-    exit(70);
-}
-void free(void *p) {
-    if (!p) return;
-    int class = *(int *)((char *)p - 16);
-    *(void **)p = freed[class];
-    freed[class] = p;
-}
-static void *calloc(size_t count, size_t size) {
-    void *p = malloc(count * size);
-    return memset(p, 0, count * size);
-}
-void *realloc(void *p, size_t n) {
-    void *q = malloc(n);
-    if (p) {
-        size_t had = (size_t)1 << *(int *)((char *)p - 16);
-        memcpy(q, p, had < n ? had : n);
-        free(p);
-    }
-    return q;
-}
-
 /* ---- numbers ---- */
 static size_t number_length(const char *s) {
     size_t n = 0;
@@ -333,6 +281,16 @@ double round(double v) {
     return rest >= 0.5 ? whole + 1 : rest <= -0.5 ? whole - 1 : whole;
 }
 
+/* What clang calls for a product of 128 bits. */
+__int128 __multi3(__int128 a, __int128 b) {
+    unsigned long long x = (unsigned long long)a, y = (unsigned long long)b;
+    unsigned long long x0 = (unsigned)x, x1 = x >> 32, y0 = (unsigned)y, y1 = y >> 32;
+    unsigned long long low = x0 * y0, mid = x1 * y0 + (low >> 32), mid2 = x0 * y1 + (unsigned)mid;
+    unsigned long long high = x1 * y1 + (mid >> 32) + (mid2 >> 32)
+        + (unsigned long long)(a >> 64) * y + x * (unsigned long long)(b >> 64);
+    return (__int128)((unsigned __int128)high << 64 | (mid2 << 32 | (unsigned)low));
+}
+
 /* ---- clocks ---- */
 long long __orion_time_now_ms(void) { return (long long)host_now_ms(); }
 long long __orion_monotonic_ms(void) { return (long long)host_monotonic_ms(); }
@@ -340,3 +298,12 @@ long long __orion_monotonic_ms(void) { return (long long)host_monotonic_ms(); }
 long long atlas_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 64; }
 
 #include "orion_rt.c"
+
+/* What a public function answers the page with is held until the page's next
+ * call, so a text can be read out of memory and nothing has to be given back. */
+void orion_page_answer(long long word) {
+    static long long answered = 0;
+    long long was = answered;
+    answered = word;
+    orion_drop(was);
+}
