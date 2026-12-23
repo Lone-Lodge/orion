@@ -19,9 +19,6 @@ answers "no copy" for shapes it does not recognise. Turn that round: copy when
 unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
 after.
 
-- `arm_answers_param`, `last_line_binds`: `own_ends_fresh` should recurse only
-  into `Block`, `If`, `IfBlock` and `Match`, and ask `own_fresh` about the rest.
-  `own_born_fresh` must not say yes for a name with no binding it has seen.
 - `shadow_in_branches`: the `If` path of `own_branches` must join `after` into
   live, as the `Match` path does.
 - `function_field`: `own_keeps` and `own_fresh` judge `b.get(xs)` by a global of
