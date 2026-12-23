@@ -167,6 +167,7 @@ static long ftell(FILE *f) { return (long)f->at; }
 static int fputs(const char *s, FILE *f) { return (int)fwrite(s, 1, strlen(s), f); }
 static int fputc(int c, FILE *f) { char byte = (char)c; return (int)fwrite(&byte, 1, 1, f); }
 int puts(const char *s) { fputs(s, stdout); return fputc('\n', stdout); }
+int putchar(int c) { return fputc(c, stdout); }
 
 /* The conversions the runtime and the compiler write: d u x X c s g, with
  * flags - and 0, a width and a precision. */

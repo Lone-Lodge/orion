@@ -737,7 +737,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # Grown under its own name, a list stays where it was born.
             if stmt_kind is "LetOrAssign" and upp_is_self_push(value_node, name):
                 value_node = set(value_node, "self", 1)
-            er = let_value_to_ir(current_fn, current_scope, stmt, value_node)
+            edit er = let_value_to_ir(current_fn, current_scope, stmt, value_node)
             current_fn = er.function
             current_scope = er.scope
             refuse_builtin_name(name, get_value_type(current_fn, er.id), dfv_line(stmt), dfv_col(stmt))
@@ -766,6 +766,10 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # `number` was settled by the pass, so the message says the word
                 # the person wrote. A generic's type variable promises nothing.
                 ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
+                if wants_reals(current_fn, er.id, ann_ir):
+                    reals = whole_list_as_real(current_fn, er.id, stmt)
+                    current_fn = reals.function
+                    er = ConvResult{function: current_fn, scope: current_scope, id: reals.id}
                 got_ir = get_value_type(current_fn, er.id)
                 note_answer_read(current_fn, er.id, ann_ir)
                 # Nothing but the name says what a bare `function` answers.
@@ -798,6 +802,10 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # error instead of cryptic LLVM IR rejection.
                     alloca_inst = current_fn.instructions[ptr_id]
                     slot_type = alloca_inst.type_text
+                    if wants_reals(current_fn, er.id, slot_type):
+                        reals = whole_list_as_real(current_fn, er.id, stmt)
+                        current_fn = reals.function
+                        er = ConvResult{function: current_fn, scope: current_scope, id: reals.id}
                     new_type = get_value_type(current_fn, er.id)
                     # All ptr-typed values (text/list/map/struct:T/list:T) share
                     # the same LLVM storage. Only flag a mismatch when one side
@@ -1329,6 +1337,9 @@ define coerce_to_elem(prior: ConvResult, elem_class: text, node: table) -> ConvR
         refuse_misfit(node, elem_class)
         pr_ms = otir_mask_to(prior.function, prior.id, elem_class)
         return ConvResult{function: pr_ms.function, scope: prior.scope, id: pr_ms.id}
+    if wants_reals(prior.function, prior.id, elem_class):
+        reals = whole_list_as_real(prior.function, prior.id, node)
+        return ConvResult{function: reals.function, scope: prior.scope, id: reals.id}
     if elem_class is "f64" and is_whole_ir(value_type):
         pr_pe = ir_fn_push(prior.function, ir_sitofp(prior.id))
         return ConvResult{function: pr_pe.function, scope: prior.scope, id: pr_pe.id}
@@ -1554,7 +1565,11 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
     other = ir_fn_push(no.function, ir_icmp_eq(same.id, no.id))
     ConvResult{function: other.function, scope: same.scope, id: other.id}
 
-# A list of whole numbers where one of reals is wanted: `concat([1], [0.5])`.
+# Is this a list of whole numbers where one of reals is wanted? What nothing is
+# known of, such as an empty list, is left as it is.
+define wants_reals(fn_value: IRFn, id: number, want: text) -> truth:
+    want is "list:f64" and id >= 0 and get_value_type(fn_value, id) is "list:i64" and is_sure_number(fn_value, id) and not is_dynamic_read(fn_value, id, true)
+
 define whole_list_as_real(fn_value: IRFn, id: number, node: table) -> PushResult:
     source = "define reals(a) -> table:\n    edit out: list of number = []\n    loop one in a:\n        out = __push_inplace(out, one as number)\n    out\n"
     name = made_fn("reals", ["list:i64"], source, node)
@@ -4195,6 +4210,10 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                 # pointer kind (text/list/struct) where a DIFFERENT concrete kind
                 # is declared is a type error. map/fn/generic fields = wildcard;
                 # an unreliable value (slot_get/map-get) is skipped.
+                if wants_reals(current_fn, matched_id, decl_field_type):
+                    reals = whole_list_as_real(current_fn, matched_id, node)
+                    current_fn = reals.function
+                    matched_id = reals.id
                 fld_val_ty = get_value_type(current_fn, matched_id)
                 is_open = tv_slot(gens, if has(prov, "src") then get(prov, "src") else src) >= 0
                 # The `number` boundary, field side: a whole-number value
@@ -4537,7 +4556,7 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
         refuse_fraction("argument {index + 1} to `{spoken}`", node)
     if got is "f64" and is_whole_ir(want):
         return ir_fn_push(fn_value, ir_fptosi(value_id))
-    if want is "list:f64" and got is "list:i64" and slot_has(otir_k1("instcallee", callee_g)):
+    if wants_reals(fn_value, value_id, want):
         return whole_list_as_real(fn_value, value_id, node)
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)):
         # A parameter's default is not among the arguments written.
@@ -5426,6 +5445,16 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
         return true
     if op is "list_lit":
         return length(inst.args) > 0 and is_sure_number(fn_value, inst.args[0])
+    # A generic function's list holds what it was handed, any other's what it says.
+    if op is "call" and inst.type_text is "list:i64":
+        callee = if slot_has(otir_k1("instcallee", inst.name)) then slot_get(otir_k1("instcallee", inst.name)) else inst.name
+        if not slot_has(otir_k1("gen", callee)):
+            return slot_has(otir_k1("decl", callee))
+        loop i in 0 until length(inst.args):
+            source = "otir:psrc:" + callee + ":{i}"
+            if slot_has(source) and is_open_source(slot_get(source), split_csv(slot_get(otir_k1("gen", callee)))) and is_sure_number(fn_value, inst.args[i]):
+                return true
+        return false
     if op is "list_push" or op is "list_set_val" or op is "map_set_val":
         return is_sure_number(fn_value, inst.value)
     if op is "param":
