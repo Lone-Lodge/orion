@@ -62,8 +62,6 @@ way. 100 programs held.
 - A lambda in a `choose` arm, a table literal or another lambda.
 - `-> (list of number, number)` answered with whole lists.
 - List functions take numbers only: `reversed` on a list of structs.
-- Messages teach retired words (`mut`, `->`, `fn`, `yield`), point at 0:0, or say
-  `[number]` but `[number]`. `{{` in text gets no hint of `\{`.
 
 ## Also seen
 

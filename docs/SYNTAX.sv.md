@@ -121,7 +121,9 @@ Allt oföränderligt som standard. `edit` markerar det som får ändras: `edit x
   Samma två former över en `table`.
 - `0 to n` till och med, `0 until n` fram till.
 - `collect` samlar ur en loop, `where` filtrerar.
-- `choose x:` med `pattern then body`-armar.
+- `choose x:` med `pattern then body`-armar. `then:` går lika bra.
+- `u, v = v, u` byter plats: hela högersidan läses först.
+- En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
 
 ## Fel
