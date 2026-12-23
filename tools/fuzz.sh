@@ -95,7 +95,7 @@ for i in $(seq "$ITERS"); do
     case "$out" in
         *"ACCESS VIOLATION"*|*"Segmentation fault"*)
             crashes=$((crashes + 1)); report CRASH "$case_file" "$(basename "$seed_file")"; continue ;;
-        *"list index"*|*"out of range"*|*"division by zero"*)
+        *"list index"*|*"out of range"*|*"division by zero"*|*"no key"*)
             # The compiler tripping its OWN runtime guard is an internal error:
             # a malformed program deserves a diagnostic, not a trap. But
             # `ERROR at file:line:col - division by zero` IS the diagnostic -
@@ -105,7 +105,7 @@ for i in $(seq "$ITERS"); do
                 ok=$((ok + 1))
             else
                 internals=$((internals + 1))
-                report INTERNAL "$case_file" "$(echo "$out" | grep -m1 -oE '(list index|out of range|division by zero)[^\"]*' | cut -c1-60)"
+                report INTERNAL "$case_file" "$(echo "$out" | grep -m1 -oE '(list index|out of range|division by zero|no key)[^\"]*' | cut -c1-60)"
             fi
             continue ;;
     esac
