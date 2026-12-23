@@ -729,6 +729,18 @@ define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, righ
             return ConvResult{function: pm.function, scope: scope, id: pm.id}
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
+# Mark a statement whose answer nobody asks for: its branches may end in
+# different types.
+define unread(node: table) -> table:
+    kind = get(node, "kind")
+    if kind is "ExprStmt":
+        return set(node, "expr", unread(get_map(node, "expr")))
+    if kind is "Loop" or kind is "ForIn" or kind is "ForRange":
+        return set(node, "body", unread(get_map(node, "body")))
+    if kind is "If" or kind is "IfBlock" or kind is "Match" or kind is "Block":
+        return set(node, "unread", 1)
+    node
+
 define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     stmts = get_list(node, "stmts")
     total_stmts = length(stmts)
@@ -746,7 +758,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit nm_prev_len = length(current_scope.names)
     edit last_id = 0 - 1
     loop index in 0 until total_stmts:
-        stmt = stmts[index]
+        is_read = index is total_stmts - 1 and not has(node, "unread")
+        stmt = if is_read then stmts[index] else unread(stmts[index])
         stmt_kind = get(stmt, "kind")
         # --trace: varje sats rapporterar sig ("fil:rad:kol") - radnivå-
         # breakpoints och stegning i debuggern. Bara i debugbyggen.
@@ -1699,10 +1712,17 @@ define check_branch_shadows(before: number, s: Scope, where_txt: text, node: tab
                 col = if has(node, "col") then get_int(node, "col") else 0
                 compile_error("orion: ERROR at {otir_where(line, col)} - `{nm}` is reassigned inside a {where_txt}; immutable rebinding cannot cross a block boundary (declare it `mut`, or use an if-expression)")
 
+# Do two ways through a branch answer with values that cannot be one value?
+define answers_differ(fn_value: IRFn, a: number, b: number) -> truth:
+    a_type = get_value_type(fn_value, a)
+    b_type = get_value_type(fn_value, b)
+    is_ptr_ir_type(a_type) is not is_ptr_ir_type(b_type) or (a_type is "f64") is not (b_type is "f64") or signatures_differ(a_type, b_type) or types_clash(told_type(fn_value, a), true, told_type(fn_value, b), true)
+
 define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     cond_node = get(node, "cond")
-    then_node = get(node, "then")
-    else_node = get(node, "else")
+    is_unread = has(node, "unread")
+    then_node = if is_unread then unread(get_map(node, "then")) else get_map(node, "then")
+    else_node = if is_unread then unread(get_map(node, "else")) else get_map(node, "else")
 
     # 1) Evaluate the condition FIRST. It may itself be an
     #    if-EXPRESSION that emits its own if_N_* blocks; taking our
@@ -1759,7 +1779,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit result_fn = pr_merge_lbl.function
     if then_terminated is 0 and else_terminated is 0:
         both_have_value = then_r.id >= 0 and else_r.id >= 0
-        if both_have_value:
+        if both_have_value and not (is_unread and answers_differ(result_fn, then_r.id, else_r.id)):
             then_type = get_value_type(result_fn, then_r.id)
             else_type = get_value_type(result_fn, else_r.id)
             # Branch types must agree for the phi to be well-typed at the
@@ -3392,16 +3412,17 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # bindings so the current scope suffices. This types matches whose
     # arms return structs/enums (astra's Value) correctly instead of
     # guessing i64. Fallback: first-arm Str heuristic, then i64.
+    is_unread = has(node, "unread")
     edit result_type = "i64"
     edit probed = false
     loop pai in 0 until n_arms:
         arm_probe = arms[pai]
-        if get(arm_probe, "pat_kind") is "ident" and get(arm_probe, "pattern") is "_" and not probed:
+        if get(arm_probe, "pat_kind") is "ident" and get(arm_probe, "pattern") is "_" and not probed and not is_unread:
             wc_r = ast_expr_to_ir(scrut_r.function, scrut_r.scope, get(arm_probe, "body"))
             if wc_r.id >= 0:
                 result_type = get_value_type(wc_r.function, wc_r.id)
                 probed = true
-    if not probed:
+    if not probed and not is_unread:
         if n_arms > 0:
             # No wildcard: probe the FIRST arm's body. Bind its pattern
             # variables with their DECLARED payload types (not an i64 scratch)
@@ -3670,7 +3691,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 
         # Phase 3: body - emit for both wildcard and pattern arms.
         arm_before = length(body_scope.names)
-        body_r = ast_expr_to_ir(current_fn, body_scope, body_node)
+        body_r = ast_expr_to_ir(current_fn, body_scope, if is_unread then unread(body_node) else body_node)
         check_branch_shadows(arm_before, body_r.scope, "match arm", node)
         current_fn = body_r.function
         # Arm-locals (payload binds included) die with the arm.
@@ -3687,12 +3708,13 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # "list index -1 out of range". Store a zero for the value the arm does
         # not have, so the match still has a defined result.
         if is_block_terminated(current_fn) is 0:
-            edit arm_value_id = body_r.id
+            edit arm_value_id = if is_unread then 0 - 1 else body_r.id
             if arm_value_id < 0:
                 pr_void = ir_fn_push(current_fn, ir_iconst(0))
                 current_fn = pr_void.function
                 arm_value_id = pr_void.id
-            told_result = met_told(told_result, told_type(current_fn, arm_value_id), node)
+            else:
+                told_result = met_told(told_result, told_type(current_fn, arm_value_id), node)
             pr_store = ir_fn_push(current_fn, ir_store(result_ptr_id, arm_value_id))
             current_fn = pr_store.function
             pr_br_end = ir_fn_push(current_fn, ir_br(end_lbl))
@@ -5135,7 +5157,7 @@ define read_too_early(fn_value: IRFn, slot_id: number, was: text, now: text) -> 
 
 # Two ways to one value, by what is told of each.
 define met_told(a: text, b: text, node: table) -> text:
-    if strip_struct_prefix(a) is not a and strip_struct_prefix(a) is strip_struct_prefix(b) and types_clash(a, true, b, true):
+    if types_clash(a, true, b, true):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this is a `{friendly_type(a)}` one way and a `{friendly_type(b)}` another")
     joined(a, b)
 
