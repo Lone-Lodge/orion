@@ -5,6 +5,7 @@
 external define orion_console_color() -> int
 external define host_self_exe() -> text
 external define host_subdirs(dir: text) -> text
+external define sha256_hex(t: text) -> text
 
 # Self-locating toolchain: orbit and orion.exe ship together in <root>/dist,
 # with the runtime at <root>/runtime. Derive both from orbit's OWN path so a
@@ -84,6 +85,28 @@ define nb_rt_objects(runtime: text) -> [text]:
     loop n in nb_rt_names():
         outs = append(outs, dir + "/" + n + ".o")
     outs
+
+# ---- a program that has not changed is not built again ----
+#
+# The compiler takes hundredths of a second, clang and the linker ten times
+# that. So the compiler always runs, and when what it wrote, the link line and
+# the runtime are those of the last build, the exe that build made is kept.
+# One small note for each exe says what it was made from.
+define nb_note_path(runtime: text, exe: text) -> text:
+    path_parent(runtime) + "/dist/rtcache/built/" + sha256_hex(cwd() + "\n" + exe)
+
+# What `exe` would be made from. "" when something is linked in that this does
+# not look at: a project's own C files, or an icon.
+define nb_made_from(runtime: text, ll: text, link_args: [text], extra_link: text) -> text:
+    if extra_link is not "" or slot_has("orbit:res"):
+        return ""
+    line = join(link_args, "\n")
+    sha256_hex("{nb_rt_newest(runtime)}\n{line}\n{read_file(ll)}")
+
+# The note also holds the exe's time and size: one that something else wrote
+# since is not ours to keep.
+define nb_note(made_from: text, exe: text) -> text:
+    "{made_from} {modified_at(exe)} {size_of(exe)}"
 
 # The runtime part of a link line: the cached objects when they exist, the
 # sources when they do not.
@@ -1411,8 +1434,15 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, "-MANIFESTINPUT:" + runtime + "/orion.manifest")
     link_args = append(link_args, "-o")
     link_args = append(link_args, exe)
-    if run_command(nb_clang(), link_args) is not 0:
-        return ""
+    made_from = nb_made_from(runtime, ll, link_args, extra_link)
+    note = nb_note_path(runtime, exe)
+    kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
+    if not kept:
+        if run_command(nb_clang(), link_args) is not 0:
+            return ""
+        if made_from is not "":
+            mkdir_all(path_parent(note))
+            write_file(note, nb_note(made_from, exe))
     remove_file(ll)
     # A project build gets the webview loader beside its exe, so a dev run's
     # open_app_window finds it the same way a shipped one does. Projects

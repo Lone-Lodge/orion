@@ -42,6 +42,22 @@ case "$(uname -s)" in
         rm -rf "$work" ;;
 esac
 
+# A program that has not changed keeps its exe; a changed program, or an exe
+# that something else wrote, is built again.
+work=$(mktemp -d)
+again() { ( cd "$work" && "$ORBIT" run same.or 2>&1 ) || true; }
+printf 'define main() -> number:\n    print_line("one")\n    0\n' > "$work/same.or"
+again > /dev/null
+exe="$work/same"; [ -f "$exe" ] || exe="$work/same.exe"
+sleep 1; touch "$work/mark"
+[ "$(again)" = "one" ] || { echo "  FAIL  the kept exe does not run"; fail=$((fail + 1)); }
+if [ "$exe" -nt "$work/mark" ]; then echo "  FAIL  an unchanged program was built again"; fail=$((fail + 1)); fi
+echo spoiled > "$exe"
+[ "$(again)" = "one" ] || { echo "  FAIL  an exe that was overwritten was kept"; fail=$((fail + 1)); }
+sed -i.old 's/one/two/' "$work/same.or"
+[ "$(again)" = "two" ] || { echo "  FAIL  a changed program was not built again"; fail=$((fail + 1)); }
+rm -rf "$work"
+
 echo
 if [ "$fail" -gt 0 ]; then
     echo "  $fail project gate(s) FAILED"
