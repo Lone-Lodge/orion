@@ -189,7 +189,7 @@ long long file_mtime(const char *path) {
  * orion-self copies the returned bytes into a headered Text). `redir`
  * decides what happens to the child's stderr - see capture/capture_all. */
 static const char *capture_with(const char *cmd, const char *redir) {
-    static char cbuf[65536];
+    static _Thread_local char cbuf[65536];
     cbuf[0] = 0;
     /* cmd.exe strips the outermost quote pair from a `cmd /c` string, so a
      * command like `"where" "clang"` becomes the garbage `where" "clang`.
@@ -340,7 +340,7 @@ long long fs_remove_tree(const char *path) {
 }
 
 static const char *capture_with(const char *cmd, const char *redir) {
-    static char cbuf[65536];
+    static _Thread_local char cbuf[65536];
     cbuf[0] = 0;
     char wbuf[65600];
     snprintf(wbuf, sizeof(wbuf), "%s%s", cmd, redir);
@@ -447,7 +447,7 @@ long long time_from_parts(long long y, long long mo, long long d,
 }
 
 const char *time_format(long long unix_s, const char *fmt, long long local) {
-    static char buf[256];
+    static _Thread_local char buf[256];
     time_t t = (time_t)unix_s;
     struct tm tmv;
 #ifdef _WIN32
@@ -488,7 +488,7 @@ long long fs_copy_file(const char *from, const char *to) {
 
 /* The current working directory, "" on failure. */
 const char *fs_cwd(void) {
-    static char buf[4096];
+    static _Thread_local char buf[4096];
 #ifdef _WIN32
     DWORD n = GetCurrentDirectoryA((DWORD)sizeof buf, buf);
     if (n == 0 || n >= sizeof buf) buf[0] = 0;
@@ -514,7 +514,7 @@ typedef struct {                       /* BROWSEINFOW, without shlobj.h */
     int iImage;
 } pf_browseinfo;
 const char *pick_folder(const char *title) {
-    static char out[4096];
+    static _Thread_local char out[4096];
     wchar_t wtitle[256], wpath[4096];
     pf_browseinfo bi;
     void *pidl;
@@ -554,7 +554,7 @@ const char *pick_folder(const char *title) { (void)title; return orion_text_from
  * caller typed and can be relative or a bare name, so a shipped app cannot
  * use it to find the files that ship beside it - this can. */
 const char *exe_path(void) {
-    static char buf[4096];
+    static _Thread_local char buf[4096];
     buf[0] = 0;
 #ifdef _WIN32
     if (!GetModuleFileNameA(NULL, buf, (DWORD)sizeof buf)) buf[0] = 0;
@@ -575,7 +575,7 @@ const char *exe_path(void) {
 /* Format a float with a fixed number of decimals - the one formatting ask
  * to_text cannot answer. Decimals clamped to 0..17. */
 const char *fmt_float(double x, long long decimals) {
-    static char buf[64];
+    static _Thread_local char buf[64];
     if (decimals < 0) decimals = 0;
     if (decimals > 17) decimals = 17;
     snprintf(buf, sizeof buf, "%.*f", (int)decimals, x);
@@ -619,7 +619,7 @@ static void sha256_block(unsigned int st[8], const unsigned char *p) {
     st[0]+=a; st[1]+=b; st[2]+=c; st[3]+=d; st[4]+=e; st[5]+=f; st[6]+=g; st[7]+=h;
 }
 const char *sha256_hex(const char *msg) {
-    static char out[65];
+    static _Thread_local char out[65];
     unsigned int st[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
                           0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
     size_t len = (size_t)orion_tlen_c(msg);
