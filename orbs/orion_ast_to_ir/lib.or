@@ -794,7 +794,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # in-place rewrite silently mutated shared spines when x was
             # an alias (astra's compile cache, let-destructure envs).
             # Audited hot accumulators opt into `append(x, v)`.
-            value_node = get(stmt, "value")
+            value_node = own_told(stmt, current_fn, current_scope)
             er = let_value_to_ir(current_fn, current_scope, stmt, value_node)
             current_fn = er.function
             current_scope = er.scope
@@ -2662,7 +2662,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # A copy of a list or a table, see `own_pass`. Anything else has nothing
         # inside it that a write could reach.
         result = ast_expr_to_ir(fn_value, scope, args[0])
-        own_type = get_value_type(result.function, result.id)
+        seen_type = get_value_type(result.function, result.id)
+        # What a slot answers with is only known by the name it goes to.
+        own_type = if has(node, "told") and not is_list_type(seen_type) and not is_map_type(seen_type) then get(node, "told") else seen_type
+        if not is_list_type(own_type) and not is_map_type(own_type) and is_unreliable_ptr(result.function, result.id):
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this value is written to later, and nothing here says if it is a list or a table; say so where it gets its name: `edit x: list of number = ...`")
         if is_list_type(own_type):
             own_lo = ir_fn_push(result.function, ir_iconst(0))
             own_hi = ir_fn_push(own_lo.function, ir_list_len(result.id))
@@ -3777,6 +3781,13 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     edit current_fn = fn_value
     edit current_scope = scope
     edit value_ids = []
+    # `..source` runs once, first. The fields it fills read this name.
+    edit source = {"kind": "Ident", "name": ""}
+    if has(node, "spread"):
+        sp_r = ast_value_to_ir(current_fn, current_scope, get_map(node, "spread"))
+        source = {"kind": "Ident", "name": "__spread_{sp_r.id}", "line": dfv_line(node), "col": dfv_col(node)}
+        current_fn = sp_r.function
+        current_scope = scope_bind(sp_r.scope, get(source, "name"), sp_r.id)
     gens = generics_of(struct_name)
     edit binds = part([""], 0, 0)
     loop g in gens:
@@ -3845,7 +3856,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
             # Field not written explicitly: `{..source, ...}` reads it from the
             # spread source (`source.field`).
             if has(node, "spread"):
-                sp_field_node = {"kind": "Field", "object": get(node, "spread"), "field": decl_name}
+                sp_field_node = {"kind": "Field", "object": source, "field": decl_name}
                 sp_r = ast_value_to_ir(current_fn, current_scope, sp_field_node)
                 current_fn = sp_r.function
                 current_scope = sp_r.scope
@@ -6127,6 +6138,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "pairs", subst_pairs(get_list(node, "pairs"), names, exprs))
     if kind is "StructCons":
         out = set(out, "fields", subst_pairs(get_list(node, "fields"), names, exprs))
+        if has(node, "spread"):
+            out = set(out, "spread", subst_expr(get(node, "spread"), names, exprs))
     if kind is "Match":
         out = set(out, "scrutinee", subst_expr(get(node, "scrutinee"), names, exprs))
         out = set(out, "arms", subst_arms(get_list(node, "arms"), names, exprs))
@@ -6326,6 +6339,8 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
             s_fields = get_list(cur, "fields")
             loop sfi in 0 until length(s_fields):
                 worklist = append(worklist, get(s_fields[sfi], "value"))
+            if has(cur, "spread"):
+                worklist = append(worklist, get(cur, "spread"))
         if ck is "Question":
             worklist = append(worklist, get(cur, "inner"))
         if ck is "Cast":
@@ -6559,6 +6574,11 @@ define nlam_lift(node: table) -> table:
             loop scj in 0 until length(scs):
                 synths = append(synths, scs[scj])
         out = set(out, "fields", new_scf)
+        if has(node, "spread"):
+            spr = nlam_lift(get_map(node, "spread"))
+            out = set(out, "spread", get(spr, "node"))
+            loop one in get_list(spr, "synths"):
+                synths = append(synths, one)
     if kind is "NamedArg":
         nav = nlam_lift(get_map(node, "value"))
         out = set(out, "value", get(nav, "node"))
@@ -6722,6 +6742,8 @@ define nlam_has(node: table) -> truth:
         loop i in 0 until length(scf):
             if nlam_has(get_map(scf[i], "value")):
                 found = true
+        if has(node, "spread") and nlam_has(get_map(node, "spread")):
+            found = true
     if kind is "NamedArg":
         if nlam_has(get_map(node, "value")):
             found = true
@@ -6851,16 +6873,25 @@ define upp_bad_arms(arms: [table], name: text) -> number:
             bad = bad + upp_bad_expr(get_map(a, "guard"), name)
         b = get_map(a, "body")
         if get(b, "kind") is "Block":
-            stmts = get_list(b, "stmts")
             bad = bad + upp_bad_block(b, name)
-            # The last line is the arm's value, and someone may keep it.
-            if length(stmts) > 0:
-                last = stmts[length(stmts) - 1]
-                if get(last, "kind") is "ExprStmt":
-                    bad = bad + upp_bad_expr(get_map(last, "expr"), name)
-        else:
-            bad = bad + upp_bad_expr(b, name)
+        bad = bad + upp_bad_tail(b, name)
     bad
+
+# The last line of an arm is its value, and someone may keep it.
+define upp_bad_tail(node: table, name: text) -> number:
+    kind = get(node, "kind")
+    if kind is "Block":
+        stmts = get_list(node, "stmts")
+        if length(stmts) is 0 then 0 else upp_bad_tail(stmts[length(stmts) - 1], name)
+    else if kind is "IfBlock":
+        upp_bad_tail(get_map(node, "then"), name) + upp_bad_tail(get_map(node, "else"), name)
+    else if kind is "ExprStmt":
+        upp_bad_expr(get_map(node, "expr"), name)
+    else if kind is "MutLet" or kind is "LetOrAssign" or kind is "Return" or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Break" or kind is "Continue" or kind is "Require" or kind is "Ensure" or kind is "Defer" or kind is "Example":
+        # Already counted as a statement.
+        0
+    else:
+        upp_bad_expr(node, name)
 
 define upp_bad_expr(node: table, name: text) -> number:
     kind = get(node, "kind")
@@ -6919,7 +6950,7 @@ define upp_bad_expr(node: table, name: text) -> number:
     else if kind is "MapLit":
         upp_bad_pairs(get_list(node, "pairs"), name)
     else if kind is "StructCons":
-        upp_bad_pairs(get_list(node, "fields"), name)
+        upp_bad_pairs(get_list(node, "fields"), name) + (if has(node, "spread") then upp_bad_expr(get_map(node, "spread"), name) else 0)
     else if kind is "Match":
         upp_bad_expr(get_map(node, "scrutinee"), name) + upp_bad_arms(get_list(node, "arms"), name)
     else:
@@ -7128,7 +7159,8 @@ define upp_safe_ordered(body: table, name: text) -> truth:
 # pushes made it count. Now the branch is read in order like anything else.
 #
 # A LOOP is different and stays strict: what comes after the last push on one
-# turn comes BEFORE the pushes on the next, so order says nothing there.
+# turn comes BEFORE the pushes on the next, so order says nothing there. So does
+# every statement before the one that holds the last push.
 define upp_ordered_block(block: table, name: text) -> truth:
     stmts = get_list(block, "stmts")
     n = length(stmts)
@@ -7140,9 +7172,10 @@ define upp_ordered_block(block: table, name: text) -> truth:
         return upp_bad_block(block, name) is 0
     edit ok = true
     loop i in 0 until n:
-        if i <= last_push:
-            if not upp_ordered_stmt(stmts[i], name):
-                ok = false
+        if i < last_push and upp_bad_stmt(stmts[i], name) is not 0:
+            ok = false
+        if i is last_push and not upp_ordered_stmt(stmts[i], name):
+            ok = false
     ok
 
 define upp_ordered_stmt(s: table, name: text) -> truth:
@@ -7277,6 +7310,49 @@ define own_drop(names: [text], gone: text) -> [text]:
 define own_wrap(e: table) -> table:
     {"kind": "Call", "callee": "__own", "args": [e], "line": dfv_line(e), "col": dfv_col(e)}
 
+# The value of a binding, with the type of its name on each copy in it.
+define own_told(stmt: table, fn_value: IRFn, scope: Scope) -> table:
+    value = get_map(stmt, "value")
+    if not own_copies(value):
+        return value
+    if has(stmt, "decl_type"):
+        return own_tell(value, ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), scope))
+    name = get(stmt, "name")
+    if scope_is_mut(scope, name) is not 1:
+        return value
+    own_tell(value, fn_value.instructions[scope_lookup(scope, name)].type_text)
+
+# Can the value of this be a copy `own_pass` put here?
+define own_copies(e: table) -> truth:
+    kind = get(e, "kind")
+    if kind is "Call":
+        return get(e, "callee") is "__own"
+    if kind is "If" or kind is "IfBlock" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
+        loop kid in own_kids(e, "leaf", "read"):
+            if get(kid, "how") is "leaf" and own_copies(get_map(kid, "n")):
+                return true
+    false
+
+define own_tell(e: table, told: text) -> table:
+    kind = get(e, "kind")
+    if kind is "Call" and get(e, "callee") is "__own":
+        return set(e, "told", told)
+    if kind is "ExprStmt":
+        return set(e, "expr", own_tell(get_map(e, "expr"), told))
+    if kind is "If" or kind is "IfBlock":
+        return set(set(e, "then", own_tell(get_map(e, "then"), told)), "else", own_tell(get_map(e, "else"), told))
+    if kind is "Block":
+        stmts = get_list(e, "stmts")
+        last = length(stmts) - 1
+        if last >= 0:
+            return set(e, "stmts", num_replace_last(stmts, own_tell(stmts[last], told)))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop a in get_list(e, "arms"):
+            arms = append(arms, set(a, "body", own_tell(get_map(a, "body"), told)))
+        return set(e, "arms", arms)
+    e
+
 define own_kid(n: table, how: text) -> table:
     {"n": n, "how": how}
 
@@ -7299,6 +7375,8 @@ define own_reads(node: table) -> [text]:
         ["low", "high"]
     else if kind is "ForIn":
         ["iter"]
+    else if kind is "StructCons" and has(node, "spread"):
+        ["spread"]
     else:
         []
 
@@ -7430,6 +7508,12 @@ define own_mentions(node: table, name: text) -> truth:
             return true
     false
 
+define own_mentions_any(node: table, names: [text]) -> truth:
+    loop name in names:
+        if own_mentions(node, name):
+            return true
+    false
+
 # ---- what a called function does with what it is handed ----
 
 define own_param_names(decl: table) -> [text]:
@@ -7440,21 +7524,23 @@ define own_param_names(decl: table) -> [text]:
 
 # In `fn_name`, does `callee` mean the one function of that name?
 define own_known(callee: text, fn_name: text) -> truth:
-    if not slot_has(num_k_note("ownfn", callee, "")):
-        return false
+    slot_has(num_k_note("ownfn", callee, "")) and not own_binds_name(fn_name, callee)
+
+# Is `name` a parameter of `fn_name`, or given a value in it?
+define own_binds_name(fn_name: text, name: text) -> truth:
     key = num_k_note("ownbound", fn_name, "")
     if not slot_has(key):
         decl: table = slot_get(num_k_note("ownfn", fn_name, ""))
         slot_set(key, own_bindings(get_map(decl, "body"), own_param_names(decl)))
     bound: [text] = slot_get(key)
-    not upp_contains_name(bound, callee)
+    upp_contains_name(bound, name)
 
 # Does the caller still share argument `i` with someone after the call? A
 # question already being asked answers yes, unless it asks itself: a function
 # that only hands the argument on to itself adds nothing.
 define own_keeps(callee: text, i: number, fn_name: text) -> truth:
     if not own_known(callee, fn_name):
-        if not is_builtin_name(callee) or callee is "resume" or callee is "call_ptr" or callee is "par_run":
+        if not is_builtin_name(callee) or own_binds_name(fn_name, callee) or callee is "resume" or callee is "call_ptr" or callee is "par_run":
             return true
         return i > 0 and (num_is_store(callee) or callee is "slot_set" or callee is "get_or")
     decl: table = slot_get(num_k_note("ownfn", callee, ""))
@@ -7483,6 +7569,9 @@ define own_arg_how(node: table, i: number, fn_name: text) -> text:
     kind = get(node, "kind")
     if kind is not "Call" and kind is not "MethodCall":
         return "keep"
+    # `b.get(xs)` calls whatever function the field holds.
+    if kind is "MethodCall" and slot_has(num_k_note("ffargs", "", get(node, "method"))):
+        return "keep"
     if own_keeps(if kind is "Call" then get(node, "callee") else get(node, "method"), i, fn_name) then "keep" else "read"
 
 define own_kept(node: table, name: text, how: text, ret: text, fn_name: text) -> truth:
@@ -7503,9 +7592,14 @@ define own_kept(node: table, name: text, how: text, ret: text, fn_name: text) ->
 
 define own_ends_fresh(node: table, how: text, fn_name: text) -> truth:
     kind = get(node, "kind")
-    if (kind is "ExprStmt" and how is "tail") or kind is "Return":
+    if kind is "Return":
         return own_fresh(get_map(node, "expr"), "", true, fn_name)
-    loop kid in own_kids(node, how, "tail"):
+    # Only these hand on the value of something inside them. Any other last
+    # line is the answer itself, an arm's bare value and `ys = xs` too.
+    inner = kind is "Block" or kind is "ExprStmt" or kind is "If" or kind is "IfBlock" or kind is "Match"
+    if how is "tail" and not inner and not own_fresh(node, "", true, fn_name):
+        return false
+    loop kid in own_kids(node, if inner then how else "read", "tail"):
         if not own_ends_fresh(get_map(kid, "n"), get(kid, "how"), fn_name):
             return false
     true
@@ -7524,7 +7618,7 @@ define own_fresh(e: table, self: text, ends: truth, fn_name: text) -> truth:
             return false
         decl: table = slot_get(num_k_note("ownfn", fn_name, ""))
         body = get_map(decl, "body")
-        return (not upp_contains_name(own_param_names(decl), name)) and own_born_fresh(body, name, fn_name) and not own_kept(body, name, "read", "read", fn_name)
+        return (not upp_contains_name(own_param_names(decl), name)) and own_binds_name(fn_name, name) and own_born_fresh(body, name, fn_name) and not own_kept(body, name, "read", "read", fn_name)
     if kind is "Call":
         callee = get(e, "callee")
         args = get_list(e, "args")
@@ -7573,10 +7667,20 @@ define own_read(node: table) -> table:
 define own_args(node: table, key: text) -> [table]:
     args = get_list(node, key)
     first = if get(node, "kind") is "MethodCall" then 1 else 0
-    edit out: [table] = []
-    loop i in 0 until length(args):
-        out = append(out, own_expr(args[i], own_arg_how(node, i + first, slot_get("own:in")), ""))
+    edit late: [text] = []
+    edit out = part(args, 0, length(args))
+    loop back in 0 until length(args):
+        i = length(args) - 1 - back
+        out = set(out, i, own_before(args[i], own_expr(args[i], own_arg_how(node, i + first, slot_get("own:in")), ""), late))
+        late = own_written(args[i], late)
     out
+
+# What a later argument writes, an earlier one was handed before that. `one`
+# is `e` rewritten.
+define own_before(e: table, one: table, late: [text]) -> table:
+    if length(late) is 0 or not own_mentions_any(e, late) or own_fresh(e, "", false, slot_get("own:in")):
+        return one
+    if get(one, "kind") is "Call" and get(one, "callee") is "__own" then one else own_wrap(one)
 
 # `how` is "read", "keep", or "own": the value goes to a written name, `self`,
 # which must end up its only holder.
@@ -7613,7 +7717,11 @@ define own_expr(e: table, how: text, self: text) -> table:
         out = own_lambda(e)
     else if kind is "Call" or kind is "Perform" or kind is "MethodCall":
         if kind is "MethodCall":
-            out = set(out, "receiver", own_expr(get_map(e, "receiver"), own_arg_how(e, 0, slot_get("own:in")), ""))
+            edit late: [text] = []
+            loop a in get_list(e, "args"):
+                late = own_written(a, late)
+            receiver = get_map(e, "receiver")
+            out = set(out, "receiver", own_before(receiver, own_expr(receiver, own_arg_how(e, 0, slot_get("own:in")), ""), late))
         edit args = own_args(e, "args")
         if kind is "Call" and own_is_writer(get(e, "callee")) and length(args) > 0:
             target = get_list(e, "args")[0]
@@ -7624,7 +7732,11 @@ define own_expr(e: table, how: text, self: text) -> table:
                 loop i in 1 until length(args):
                     if own_mentions(args[i], self):
                         late = true
-            args = set(args, 0, own_expr(target, "own", if how is "own" and not late then self else ""))
+            edit into = own_expr(target, "own", if how is "own" and not late then self else "")
+            # A key that is text says it is a table.
+            if length(args) > 1 and get(args[1], "kind") is "Str":
+                into = own_tell(into, "map")
+            args = set(args, 0, into)
             return set(out, "args", args)
         out = set(out, "args", args)
     if how is "own" and not own_fresh(e, self, false, slot_get("own:in")):
@@ -7663,7 +7775,8 @@ define own_branches(node: table, how: text, self: text) -> table:
         out = set(out, "arms", arms)
         return set(out, "scrutinee", own_expr(get_map(node, "scrutinee"), "keep", ""))
     out = set(out, "then", own_expr(get_map(node, "then"), how, self))
-    before = own_names("live")
+    # An `edit xs` in a branch is another `xs`: the one out here lives on.
+    before = own_join(after, own_names("live"))
     own_note("live", after)
     out = set(out, "else", own_expr(get_map(node, "else"), how, self))
     own_note("live", own_join(before, own_names("live")))
@@ -7724,8 +7837,8 @@ define own_loop(s: table) -> table:
     if get(s, "kind") is "ForIn":
         iter = get_map(s, "iter")
         # The loop goes over the list as it was when it started.
-        if get(iter, "kind") is "Ident" and upp_contains_name(own_written(body, []), get(iter, "name")):
-            out = set(out, "iter", own_wrap(iter))
+        if get(iter, "kind") is not "RangeIter" and own_mentions_any(iter, own_written(body, [])) and not own_fresh(iter, "", false, slot_get("own:in")):
+            out = set(out, "iter", own_wrap(get_map(out, "iter")))
     set(out, "body", own_enter(done, own_binds(s)))
 
 define own_stmt(s: table, how: text, self: text) -> table:
@@ -8735,6 +8848,8 @@ define num_scan_expr(given: table, fn_name: text):
                 num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(get(fd, "name")), 1), 0)
             if slot_has(num_k_note("ffargs", "", get(fd, "name"))):
                 num_hold_fn({"at": "field", "owner": "", "name": get(fd, "name")}, get(fd, "value"), fn_name)
+        if has(node, "spread"):
+            num_scan_expr(get_map(node, "spread"), fn_name)
     if kind is "MethodCall":
         num_scan_expr(get(node, "receiver"), fn_name)
         margs: [table] = get_list(node, "args")
@@ -9202,6 +9317,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
             v2 = num_typed_lambda(v2, "num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(fd, \"name\")}")
             fs2 = append(fs2, set(fd, "value", v2))
         out = set(out, "fields", fs2)
+        if has(node, "spread"):
+            out = num_rewrite_held(out, fn_name, ["spread"])
     call = num_as_call(node)
     if kind is not "Call" and get(call, "kind") is "Call":
         done = num_rewrite_call(call, fn_name)

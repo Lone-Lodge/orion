@@ -16,7 +16,17 @@ def hold(p,n):
     q=q+[n,n]; s=D(q); q[0]=n+1
     return D(s) if n%2==0 else D(q)
 def inner(h,n): return D(h[n%len(h)])
+def last(p): return D(p)
+slot={}
 HELP='''type box: items: list of number, n: number
+define last(p: list of number) -> list of number:
+    q = p
+define arm(p: list of number, q: list of number, n: number) -> list of number:
+    choose n % 2:
+        0 then p
+        else then q
+define boxed(p: list of number) -> box:
+    box{items: p, n: 1}
 define show(tag: text, p: list of number):
     edit s = tag
     loop x in p:
@@ -74,7 +84,7 @@ class G:
         n=s.num(sc); m=s.r.randint(2,3); k=s.r.randint(0,1)
         return f'{n[0]} % {m} is {k}',f'{n[1]} % {m} == {k}'
     def lst(s,sc,d=0):
-        r=s.r; c=r.randint(0,13) if d<2 else 0
+        r=s.r; c=r.randint(0,16) if d<2 else 0
         v=r.choice(sc['L'])
         if c<4: return v,f'D({v})'
         n=s.num(sc)
@@ -87,7 +97,11 @@ class G:
         if c==10: e,f=s.lst(sc,d+1),s.lst(sc,d+1); return f'pick({e[0]}, {f[0]}, {n[0]})',f'pick({e[1]},{f[1]},{n[1]})'
         if c==11: e=s.lst(sc,d+1); w=r.choice(['early','hold']); return f'{w}({e[0]}, {n[0]})',f'{w}({e[1]},{n[1]})'
         if c==12: h=r.choice(sc['H']); return f'inner({h}, {n[0]})',f'inner({h},{n[1]})'
-        e=s.lst(sc,d+1); return f'box{{items: {e[0]}, n: 1}}.items',e[1]
+        e=s.lst(sc,d+1)
+        if c==13: return f'box{{items: {e[0]}, n: 1}}.items',e[1]
+        if c==14: return f'last({e[0]})',f'last({e[1]})'
+        if c==15: return f'box{{..boxed({e[0]}), n: 2}}.items',e[1]
+        f=s.lst(sc,d+1); return f'arm({e[0]}, {f[0]}, {n[0]})',f'pick({e[1]},{f[1]},{n[1]})'
     def sub(s,sc): return {k:list(v) for k,v in sc.items()}
     def block(s,d,sc,loop,inif):
         sc=s.sub(sc); made=[]
@@ -97,19 +111,18 @@ class G:
         if inif: s.emit(d,'show("-", a)')
     def stmt(s,d,sc,loop,inif,made):
         r=s.r; s.budget-=1
-        c=r.randint(0,20)
+        c=r.randint(0,24)
         if s.budget<0 and c>11: c=c%12
         L=[x for x in sc['L'] if x in 'abc']; v=r.choice(L); h=r.choice(['h','g'])
         if c<=2: n=s.num(sc); i=r.choice(['0','1']+sc['I']); s.emit(d,f'{v}[{i}] = {n[0]}',f'{v}[{i}] = {n[1]}')
         elif c==3: e=s.lst(sc); s.emit(d,f'{v} = {e[0]}',f'{v} = {e[1]}')
         elif c==4:
             n=s.num(sc)
-            if inif: s.emit(d,f'{v} = append(part({v}, 0, length({v})), {n[0]})',f'{v} = {v}+[{n[1]}]')
-            else: s.emit(d,f'{v} = append({v}, {n[0]})',f'{v} = {v}+[{n[1]}]')
+            s.emit(d,f'{v} = append({v}, {n[0]})',f'{v} = {v}+[{n[1]}]')
         elif c==5: e=s.lst(sc); x=s.new('v'); s.emit(d,f'{x} = {e[0]}',f'{x} = {e[1]}'); sc['L'].append(x); made.append(x)
         elif c in(6,7):
             e=s.lst(sc)
-            s.emit(d,(f'{h} = append(part({h}, 0, length({h})), {e[0]})' if inif else f'{h} = append({h}, {e[0]})'),f'{h} = {h}+[{e[1]}]')
+            s.emit(d,f'{h} = append({h}, {e[0]})',f'{h} = {h}+[{e[1]}]')
         elif c==8: e=s.lst(sc); i=r.randint(0,1); s.emit(d,f'{h}[{i}] = {e[0]}',f'{h}[{i}] = {e[1]}')
         elif c==9: e=s.lst(sc); k=r.choice('ab'); s.emit(d,f't["{k}"] = {e[0]}',f't["{k}"] = {e[1]}')
         elif c==10:
@@ -142,6 +155,28 @@ class G:
             s.o.append('    '*(d+2)+e[0][0]); s.p.append('    '*(d+1)+f'{tgt} = {e[0][1]}')
             s.o.append('    '*(d+1)+f'_ then {e[1][0]}'); s.p.append('    '*d+f'else: {tgt} = {e[1][1]}')
             if tgt==x: sc['L'].append(x); made.append(x)
+        elif c==21:
+            q=s.cond(sc); s.emit(d,f'if {q[0]}:',f'if {q[1]}:')
+            for side in range(2):
+                e=s.lst(sc); n=s.num(sc)
+                s.emit(d+1,f'edit {v} = {e[0]}',f'out_{v} = {v}; {v} = {e[1]}'); s.emit(d+1,f'{v}[1] = {n[0]}',f'{v}[1] = {n[1]}')
+                s.emit(d+1,f'show("~", {v})',f'show("~", {v}); {v} = out_{v}')
+                if side==0: s.emit(d,'else:')
+        elif c==22:
+            x=s.new('x'); e,f=s.lst(sc),s.lst(sc); q=s.cond(sc)
+            s.emit(d,f'loop {x} in (if {q[0]} then {e[0]} else {f[0]}):',f'for {x} in ({e[1]} if {q[1]} else {f[1]}):')
+            z=s.sub(sc); z['N'].append(x); s.block(d+1,z,True,inif)
+        elif c==23:
+            x=s.new('v'); q,w=s.num(sc),s.cond(sc); e=[s.lst(sc) for _ in range(3)]
+            s.emit(d,f'{x} = choose {q[0]} % 2:',f'{x} = (({e[0][1]} if {w[1]} else {e[1][1]}) if {q[1]} % 2 == 1 else {e[2][1]})')
+            s.o+=['    '*(d+1)+'1 then','    '*(d+2)+f'if {w[0]}:','    '*(d+3)+e[0][0],'    '*(d+2)+'else:','    '*(d+3)+e[1][0],'    '*(d+1)+f'else then {e[2][0]}']
+            sc['L'].append(x); made.append(x)
+        elif c==24:
+            e=s.lst(sc); x=s.new('v'); n=s.num(sc)
+            s.emit(d,f'slot_set("s", {e[0]})',f'slot["s"] = {e[1]}')
+            s.emit(d,f'edit {x}: list of number = slot_get("s")',f'{x} = D(slot["s"])'); s.emit(d,f'{x}[0] = {n[0]}',f'{x}[0] = {n[1]}')
+            s.emit(d,f'edit {x}s: list of number = slot_get("s")',f'{x}s = D(slot["s"])'); s.emit(d,f'show("s", {x}s)')
+            made.append(x)
         else:
             f=s.new('f'); m=s.new('m'); n=s.num(sc); i=r.randint(0,1)
             s.emit(d,f'{f} = ({m}: number): {v}[{i}] + {m}',f'{f} = (lambda q: lambda {m}: q[{i}] + {m})(D({v}))')
