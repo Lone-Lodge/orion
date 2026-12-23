@@ -167,12 +167,12 @@ define generic_args(t: text) -> [text]:
 define held_types(t: text) -> [text]:
     if strip_struct_prefix(t) is t then part([""], 0, 0) else generic_args(t)
 
-# A type variable's slot is a whole word whatever number it carries.
+# A type variable's slot is a word: a whole number, or the bits of a real.
 define made_of(name: text, held: [text]) -> text:
     edit known = false
     edit inner = ""
     loop i in 0 until length(held):
-        piece = if held[i] is "f64" or is_sized_int_name(held[i]) then "i64" else held[i]
+        piece = if is_sized_int_name(held[i]) then "i64" else held[i]
         known = known or (piece is not "_" and piece is not "")
         inner = inner + (if i is 0 then "" else ";") + (if piece is "" then "_" else piece)
     if known then "struct:{name}<{inner}>" else "struct:{name}"
@@ -3858,15 +3858,16 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                 # is declared is a type error. map/fn/generic fields = wildcard;
                 # an unreliable value (slot_get/map-get) is skipped.
                 fld_val_ty = get_value_type(current_fn, matched_id)
+                is_open = tv_slot(gens, if has(prov, "src") then get(prov, "src") else src) >= 0
                 # The `number` boundary, field side: a whole-number value
                 # into an f64-declared field is promoted like an argument.
                 if decl_field_type is "f64" and is_whole_ir(fld_val_ty):
                     pr_fp = ir_fn_push(current_fn, ir_sitofp(matched_id))
                     current_fn = pr_fp.function
                     matched_id = pr_fp.id
-                if fld_val_ty is "f64" and decl_field_type is "i64":
+                if fld_val_ty is "f64" and decl_field_type is "i64" and not is_open:
                     refuse_fraction("field `{decl_name}` of `{struct_name}`", if has(prov, "line") then prov else node)
-                if fld_val_ty is "f64" and is_whole_ir(decl_field_type):
+                if fld_val_ty is "f64" and is_whole_ir(decl_field_type) and not is_open:
                     de_fp = ir_fn_push(current_fn, ir_fptosi(matched_id))
                     current_fn = de_fp.function
                     matched_id = de_fp.id
@@ -3905,8 +3906,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
             binds = tv_unify(src, told, gens, binds)
             if elems_clash(so_far, true, told, true):
                 compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` holds a `{friendly_type(so_far)}` in one place and a `{friendly_type(told)}` in another, and both are its `{src}`")
-            if text_list_has(binds, "f64"):
-                compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` cannot hold numbers with fractions in its `{src}`")
+
     cons = ir_struct_cons(struct_name, n_fields_decl, value_ids)
     pr = ir_fn_push(current_fn, Inst{op: cons.op, type_text: made_of(struct_name, binds), value: cons.value, lhs: cons.lhs, rhs: cons.rhs, name: cons.name, args: cons.args})
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
@@ -4563,7 +4563,8 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # DOUBLE'S BITS. `DrawText(point, words, ink, size, src)`
                     # with a size of 20.0 came back as 4626885667169763328,
                     # and the painter tried to raster a letter that big.
-                    wants_whole = pfi < length(pl_types) and pl_types[pfi] is "i64"
+                    pf_src = member_source("{enum_name}${method}", pfi)
+                    wants_whole = pfi < length(pl_types) and pl_types[pfi] is "i64" and tv_slot(generics_of(enum_name), pf_src) < 0
                     if wants_whole and pfi < n_cargs:
                         pf_val = {"kind": "Cast", "expr": pf_val, "type": {"kind": "Named", "name": "int"}, "whole_for": if enum_name is "Option" then "some" else if method is "Ok" then "ok" else method}
                     if get(pf_val, "kind") is "Cast":
@@ -4574,7 +4575,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     edit pf_field = {"name": "p{pfi}", "value": pf_val}
                     if pfi < n_cargs and pfi < length(pl_types):
                         pf_field = set(set(pf_field, "holds", pl_types[pfi]), "variant", method)
-                        pf_field = set(pf_field, "src", member_source("{enum_name}${method}", pfi))
+                        pf_field = set(pf_field, "src", pf_src)
                     cons_fields = append(cons_fields, pf_field)
                 cons_node = {"kind": "StructCons", "name": enum_name, "fields": cons_fields, "line": if has(node, "line") then get_int(node, "line") else 0}
                 result = ast_struct_cons_to_ir(fn_value, scope, cons_node)
@@ -8203,20 +8204,26 @@ define num_k_tpnum(fn_name: text, i: number) -> text:
 define num_k_fpnum(fn_name: text, i: number) -> text:
     "{slot_get(\"num:run\")}fp:{fn_name}:{i}"
 
-# What a list or a one-argument `table of T` holds, or a node with no kind.
+# What a list, a `table of T`, a `maybe T` or a `Pair<T, ..>` holds, or a node
+# with no kind.
 define num_held_type(t: table) -> table:
     if get(t, "kind") is "List":
         return get_map(t, "elem")
-    if get(t, "kind") is "Named" and (get(t, "name") is "table" or get(t, "name") is "map") and has(t, "args") and length(get_list(t, "args")) is 1:
+    if get(t, "kind") is "Named" and has(t, "args") and length(get_list(t, "args")) > 0:
         return get_list(t, "args")[0]
     {"kind": ""}
 
-# `maybe T`, `result T`, `Pair<T, ..>`: a list in the first `T` answers for the
-# value's own elements, so `maybe [number]` is one site as `[number]` is.
-define num_wraps(t: table) -> truth:
-    get(t, "kind") is "Named" and has(t, "args") and length(get_list(t, "args")) > 0 and get(num_held_type(t), "kind") is ""
+# How many levels down in `t` the type variable `gen` is, or -1.
+define num_open_level(t: table, gen: text) -> number:
+    if get(t, "kind") is "Named" and get(t, "name") is gen:
+        return 0
+    if get(num_held_type(t), "kind") is "":
+        return 0 - 1
+    inner = num_open_level(num_held_type(t), gen)
+    if inner < 0 then inner else inner + 1
 
-# What a value like that was built from, `some(xs)` -> `xs`.
+# What a `maybe`, a `result` or a variant of your own was built from,
+# `some(xs)` -> `xs`, and how far down in it the type variable is.
 define num_wrapped(node: table) -> [table]:
     edit held: [table] = []
     kind = get(node, "kind")
@@ -8224,14 +8231,21 @@ define num_wrapped(node: table) -> [table]:
         variant = spoken_declared(get(node, if kind is "Call" then "callee" else "method"))
         args = get_list(node, "args")
         loop i in 0 until length(args):
-            if slot_has(num_k_note("wraps", variant, "{i}")):
-                held = append(held, args[i])
+            level = num_wrap_level(variant, i)
+            if level >= 0:
+                held = append(held, {"arg": args[i], "level": level, "at": i})
     held
+
+define num_wrap_level(variant: text, i: number) -> number:
+    slot_int_or_zero(num_k_note("wraps", spoken_declared(variant), "{i}")) - 1
+
+# The site of what a generic struct's first type variable stands for: its field
+# of that type, or what that field holds.
+define num_struct_site(name: text) -> text:
+    num_told(num_k_note("opensite", name, ""))
 
 # `list of number`, `table of number`, and those nested in each other.
 define num_holds_number(t: table) -> truth:
-    if num_wraps(t):
-        return num_holds_number(get_list(t, "args")[0])
     held = num_held_type(t)
     get(held, "kind") is not "" and (num_is_number(held) or num_holds_number(held))
 
@@ -8273,9 +8287,7 @@ define num_callee(fn_name: text, callee: text) -> text:
 # Nothing settles a lambda's parameters or its answer: one that holds numbers
 # holds real ones.
 define num_mark_held(site: text, t: table):
-    if num_wraps(t):
-        num_mark_held(site, get_list(t, "args")[0])
-    else if num_holds_number(t):
+    if num_holds_number(t):
         if num_is_number(num_held_type(t)):
             num_mark(site)
         num_mark_held(num_k_in(site, 1), num_held_type(t))
@@ -8333,6 +8345,12 @@ define num_tv(node: table, fn_name: text, level: number) -> text:
             tv = num_told(num_k_note("tv{level}", fn_name, get(one, "name")))
         if kind is "Index":
             tv = num_tv(get(one, "object"), fn_name, level + 1)
+        if kind is "Question":
+            tv = num_tv(get(one, "inner"), fn_name, level + 1)
+        if level > 0:
+            loop inner in num_wrapped(one):
+                if tv is "":
+                    tv = num_tv(get_map(inner, "arg"), fn_name, level - 1 + get_int(inner, "level"))
         if kind is "Call":
             args: [table] = get_list(one, "args")
             callee = get(one, "callee")
@@ -8616,8 +8634,8 @@ define num_elem_site(given: table, fn_name: text) -> text:
         return num_k_elem(fn_name, get(node, "name"))
     if kind is "Field":
         return num_k_in(num_k_field(get(node, "field")), 1)
-    if kind is "StructCons" and slot_has(num_k_note("wraps", get(node, "name"), "")):
-        return num_k_in(num_k_field(slot_get(num_k_note("wraps", get(node, "name"), ""))), 1)
+    if kind is "StructCons":
+        return num_struct_site(get(node, "name"))
     if kind is "Index":
         outer = num_elem_site(get(node, "object"), fn_name)
         return if outer is "" then "" else num_k_in(outer, 1)
@@ -8625,6 +8643,9 @@ define num_elem_site(given: table, fn_name: text) -> text:
         return num_k_in(num_k_ffret(get(node, "method")), 1)
     if kind is "Question" and slot_has(num_k_note("payheld", num_unwraps(node, fn_name), "0")):
         return num_k_in(num_k_vpay(num_unwraps(node, fn_name), 0), 1)
+    if kind is "Question":
+        held_in = num_elem_site(get_map(node, "inner"), fn_name)
+        return if held_in is "" then "" else num_k_in(held_in, 1)
     if kind is "Call":
         callee = num_callee(fn_name, get(node, "callee"))
         if num_is_store(callee) and length(get_list(node, "args")) > 1:
@@ -8676,8 +8697,12 @@ define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
             if it_real:
                 real = true
         loop inner in num_wrapped(one):
-            if num_elem_real(inner, fn_name, depth):
+            at = depth + get_int(inner, "level")
+            it_real = if at is 0 then num_expr_real(get_map(inner, "arg"), fn_name) else num_elem_real(get_map(inner, "arg"), fn_name, at - 1)
+            if it_real:
                 real = true
+        if kind is "Question" and num_elem_real(get_map(one, "inner"), fn_name, depth + 1):
+            real = true
         site = num_elem_site(one, fn_name)
         if site is not "" and slot_has(num_k_in(site, depth)):
             real = true
@@ -8690,7 +8715,11 @@ define num_mark_elems(node: table, fn_name: text, depth: number):
         if site is not "":
             num_mark(num_k_in(site, depth))
         loop inner in num_wrapped(one):
-            num_mark_elems(inner, fn_name, depth)
+            at = depth + get_int(inner, "level")
+            if at > 0:
+                num_mark_elems(get_map(inner, "arg"), fn_name, at - 1)
+        if get(one, "kind") is "Question":
+            num_mark_elems(get_map(one, "inner"), fn_name, depth + 1)
         if depth > 0 and get(one, "kind") is "ListLit":
             loop it in get_list(one, "items"):
                 num_mark_elems(it, fn_name, depth - 1)
@@ -8783,7 +8812,7 @@ define num_expr_real(node: table, fn_name: text) -> truth:
     if kind is "Field":
         real = slot_has(num_k_field(get(node, "field")))
     if kind is "Question":
-        real = slot_has(num_k_vpay(num_unwraps(node, fn_name), 0))
+        real = slot_has(num_k_vpay(num_unwraps(node, fn_name), 0)) or num_elem_real(get_map(node, "inner"), fn_name, 0)
     if kind is "Index":
         real = num_elem_real(get(node, "object"), fn_name, 0)
         # A TUPLE read is per POSITION: destructuring lowers to `temp[i]` with
@@ -9062,8 +9091,17 @@ define num_scan_expr(given: table, fn_name: text):
                 bound = {"kind": "Ident", "name": bnds[bi]}
                 if slot_has(num_k_note("payheld", get(arm, "pattern"), "{bi}")):
                     num_agree(bound, fn_name, num_k_in(num_k_vpay(get(arm, "pattern"), bi), 1), 0)
-                if slot_has(num_k_note("wraps", spoken_declared(get(arm, "pattern")), "{bi}")):
-                    num_agree(get_map(node, "scrutinee"), fn_name, num_k_elem(fn_name, bnds[bi]), 0)
+                level = num_wrap_level(get(arm, "pattern"), bi)
+                if is_nested_binding(bnds[bi]):
+                    loop sub in nested_binding_names(bnds[bi]):
+                        num_note_kind(fn_name, sub, false)
+                        if level is 0 and num_elem_real(get_map(node, "scrutinee"), fn_name, 1):
+                            num_mark(num_k_var(fn_name, sub))
+                else if level is 0 or level is 1:
+                    if level is 0 and num_elem_real(get_map(node, "scrutinee"), fn_name, 0):
+                        num_mark(num_k_var(fn_name, bnds[bi]))
+                    num_agree(get_map(node, "scrutinee"), fn_name, num_k_elem(fn_name, bnds[bi]), 1 - level)
+                    num_carry_tv(fn_name, bnds[bi], get_map(node, "scrutinee"), 1 - level)
 
 # Every `number` parameter in the program, by position and by name, so a call
 # site can say which one its argument reached.
@@ -9137,8 +9175,11 @@ define num_register(decls: [table]):
         if get(d, "kind") is "Data":
             data_gens = if has(d, "generics") then get_list(d, "generics") else []
             loop fd in get_list(d, "fields"):
-                if length(data_gens) > 0 and get(get(fd, "type"), "name") is data_gens[0]:
-                    slot_set(num_k_note("wraps", get(d, "name"), ""), get(fd, "name"))
+                level = if length(data_gens) > 0 then num_open_level(get_map(fd, "type"), data_gens[0]) else 0 - 1
+                if level >= 0:
+                    num_tell(num_k_note("opensite", get(d, "name"), ""), num_k_in(num_k_field(get(fd, "name")), level))
+                if tv_slot(data_gens, get(get(fd, "type"), "name")) >= 0:
+                    slot_set(num_k_note("openfield", get(d, "name"), get(fd, "name")), 1)
                 num_note_kind("", get(fd, "name"), num_is_no_number(get(fd, "type"), data_gens))
                 num_tell(num_k_note("typed", "", get(fd, "name")), get(get(fd, "type"), "name"))
                 # Fields share a site by name, so one that holds no numbers says so.
@@ -9165,8 +9206,9 @@ define num_register(decls: [table]):
                 slot_set(num_k_note("nofn", "", vname), 1)
                 pl = get_list(vr, "payload")
                 loop qi in 0 until length(pl):
-                    if length(enum_gens) > 0 and get(pl[qi], "name") is enum_gens[0]:
-                        slot_set(num_k_note("wraps", vname, "{qi}"), 1)
+                    level = if length(enum_gens) > 0 then num_open_level(pl[qi], enum_gens[0]) else 0 - 1
+                    if level >= 0:
+                        slot_set(num_k_note("wraps", vname, "{qi}"), level + 1)
                     # The wasm path lowers a program this pass already settled,
                     # so the word may be `int` or `float` by now.
                     if num_is_number(pl[qi]) or num_is_declared_real(get(pl[qi], "name")) or get(pl[qi], "name") is "int" or is_whole_ir(get(pl[qi], "name")):
@@ -9244,15 +9286,42 @@ define num_resolve_site(t: table, key: text, elem_key: text) -> table:
         # A list or table keeps functions of whole numbers only.
         held = num_resolve_fntype(num_held_type(t), "", "", false)
         return if get(t, "kind") is "List" then set(t, "elem", held) else set(t, "args", append([], held))
-    if num_wraps(t) and num_holds_number(t):
-        args: [table] = get_list(t, "args")
-        return set(t, "args", set(args, 0, num_resolve_site(args[0], key, elem_key)))
+    if get(t, "kind") is "Named" and has(t, "args"):
+        edit args: [table] = []
+        loop i in 0 until length(get_list(t, "args")):
+            one = get_list(t, "args")[i]
+            args = append(args, if i is 0 then num_resolve_site(one, elem_key, num_k_in(elem_key, 1)) else num_resolve_site(one, num_k_rest(get(t, "name"), i), num_k_in(num_k_rest(get(t, "name"), i), 1)))
+        return set(t, "args", args)
     if num_holds_number(t):
-        held = num_resolve_site(num_held_type(t), elem_key, num_k_in(elem_key, 1))
-        if get(t, "kind") is "List":
-            return set(t, "elem", held)
-        return set(t, "args", append([], held))
+        return set(t, "elem", num_resolve_site(num_held_type(t), elem_key, num_k_in(elem_key, 1)))
     num_resolve_type(t, key)
+
+# The second type variable of a type, and those after it, have one answer in the
+# whole program.
+define num_k_rest(name: text, i: number) -> text:
+    num_k_note("rest", name, "{i}")
+
+# The fields that hold one type variable are one answer.
+define num_settle_data(d: table):
+    gens: [text] = if has(d, "generics") then get_list(d, "generics") else []
+    loop g in 0 until length(gens):
+        edit sites = part([""], 0, 0)
+        if g > 0:
+            sites = append(sites, num_k_rest(get(d, "name"), g))
+        loop fd in get_list(d, "fields"):
+            level = num_open_level(get_map(fd, "type"), gens[g])
+            if level >= 0:
+                sites = append(sites, num_k_in(num_k_field(get(fd, "name")), level))
+        num_one_answer(sites)
+
+define num_one_answer(sites: [text]):
+    loop depth in 0 until (if length(sites) > 1 then num_levels() else 0):
+        edit real = false
+        loop s in sites:
+            real = real or slot_has(num_k_in(s, depth))
+        if real:
+            loop s in sites:
+                num_mark(num_k_in(s, depth))
 
 # A function type: each part takes the answer its own site got.
 define num_resolve_fntype(t: table, fn_name: text, pname: text, is_param: truth) -> table:
@@ -9403,10 +9472,12 @@ define num_real_elems(node: table, fn_name: text, site: text) -> table:
         loop arm in get_list(node, "arms"):
             arms = append(arms, set(arm, "body", num_real_elems(get_map(arm, "body"), fn_name, site)))
         return set(node, "arms", arms)
-    if length(num_wrapped(node)) > 0:
-        edit args: [table] = []
-        loop arg in get_list(node, "args"):
-            args = append(args, num_real_elems(arg, fn_name, site))
+    held_args = num_wrapped(node)
+    if length(held_args) > 0:
+        edit args: [table] = get_list(node, "args")
+        loop one in held_args:
+            at = get_int(one, "at")
+            args = set(args, at, if get_int(one, "level") is 0 then num_real_item(args[at], fn_name, site) else num_real_elems(args[at], fn_name, site))
         return set(node, "args", args)
     node
 
@@ -9463,6 +9534,8 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
             edit v2 = num_rewrite_call(get(fd, "value"), fn_name)
             if not slot_has(num_k_note("fother", get(node, "name"), get(fd, "name"))):
                 v2 = num_real_elems(v2, fn_name, num_k_in(num_k_field(get(fd, "name")), 1))
+            if slot_has(num_k_note("openfield", get(node, "name"), get(fd, "name"))) and slot_has(num_k_field(get(fd, "name"))):
+                v2 = num_real_value(v2, fn_name)
             # A lambda written into a fn-typed FIELD takes that field's
             # declared parameter types.
             v2 = num_typed_lambda(v2, "num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(fd, \"name\")}")
@@ -9990,6 +10063,8 @@ public define num_pass(program: table) -> table:
             # but width; disagreeing cost a right answer.
             if get(d, "kind") is "Enum":
                 num_settle_enum(d)
+            if get(d, "kind") is "Data":
+                num_settle_data(d)
         rounds = rounds + 1
         # The lattice has two points and marks only ever go one way, so this
         # settles. The bound is a guard against a shape nobody thought of, not
