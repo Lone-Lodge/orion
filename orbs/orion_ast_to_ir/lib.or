@@ -898,7 +898,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # ("bound once, and the compiler holds you to it") - and the
                     # single most common beginner trap. Teach the fix, don't
                     # cite a rule.
-                    if nm_hit is not 0 and not has(stmt, "ia"):
+                    if nm_hit is not 0 and not has(stmt, "ia") and not slot_has(par_note(stmt)):
                         rbl = if has(stmt, "line") then get_int(stmt, "line") else 0
                         rbc = if has(stmt, "col") then get_int(stmt, "col") else 0
                         compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{name}` cannot change (bound stable); `edit {name} = ...` where it is born, or a new name here")
@@ -2576,6 +2576,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if not sc_is_map:
                 sc_is_map = sc_key_type is "text"
                 sc_is_list = not sc_is_map
+        if sc_is_map and slot_int_or_zero(par_note(node)) is 1:
+            par_refuse(node, "the turns of a parallel loop run at the same time, and a table is shared by them: write to a list with a place for every turn, and fill the table after the loop")
         if sc_is_map:
             # A table literal's own type is a guess from its first values, and
             # the compiler's tables are mixed: only a number is fitted here.
@@ -7878,6 +7880,97 @@ define own_block(block: table, how: text, self: text) -> table:
         out = set(out, i, own_stmt(stmts[i], if i is last then how else "read", if i is last then self else ""))
     set(block, "stmts", out)
 
+# ---- what the turns of a parallel loop may touch ----
+#
+# They run at the same time, so the answer is the same every time only if a turn
+# writes nothing but its own place, `xs[i]`, and never reads another turn's.
+
+define par_note(node: table) -> text:
+    otir_k2("parwrite", "{dfv_line(node)}", "{dfv_col(node)}")
+
+define par_refuse(node: table, why: text):
+    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
+
+define par_is_name(node: table, name: text) -> truth:
+    get(node, "kind") is "Ident" and get(node, "name") is name
+
+# `place` is the loop's variable, or "" when it does not number the turns.
+define par_write(s: table, near: [text], place: text) -> truth:
+    name = get(s, "name")
+    if place is not "" and has(s, "ia") and upp_contains_name(near, name):
+        if par_is_name(get_list(get_map(s, "value"), "args")[1], place):
+            return true
+    advice = if place is "" then "loop over the places, `loop parallel i in 0 until length(xs)`, and write `xs[i] = ...`" else "write `xs[{place}] = ...` to a list with a place for every turn, and gather after the loop"
+    par_refuse(s, "the turns of a parallel loop run at the same time, and `{name}` is shared by them: {advice}")
+    false
+
+define par_leaves(node: table):
+    kind = get(node, "kind")
+    if kind is "Return" or kind is "Question":
+        word = if kind is "Return" then "return" else "?"
+        at = if kind is "Return" then node else get_map(node, "inner")
+        par_refuse(at, "`{word}` cannot leave a parallel loop, whose turns run at the same time: keep what each turn found in a list, and answer after the loop")
+    if kind is not "Lambda":
+        loop kid in own_kids(node, "read", "read"):
+            par_leaves(get_map(kid, "n"))
+
+define par_reads(node: table, name: text, place: text):
+    kind = get(node, "kind")
+    if par_is_name(node, name):
+        par_refuse(node, "another turn of this parallel loop may be writing `{name}` now: a turn reads only its own place, `{name}[{place}]`; for the values from before the loop, keep them first: `before = {name}`")
+    else if kind is "Index" and par_is_name(get_map(node, "object"), name) and par_is_name(get_map(node, "index"), place):
+        return
+    else if kind is "Call" and get(node, "callee") is "length" and par_is_name(get_list(node, "args")[0], name):
+        return
+    else if kind is "LetOrAssign" and has(node, "ia") and get(node, "name") is name:
+        par_reads(get_list(get_map(node, "value"), "args")[2], name, place)
+    else if kind is "Lambda":
+        par_reads(get_map(node, "body"), name, place)
+    else:
+        loop kid in own_kids(node, "read", "read"):
+            par_reads(get_map(kid, "n"), name, place)
+
+define par_in(node: table) -> truth:
+    if get(node, "kind") is "Lambda":
+        return has(node, "par") or par_in(get_map(node, "body"))
+    loop kid in own_kids(node, "read", "read"):
+        if par_in(get_map(kid, "n")):
+            return true
+    false
+
+# `mine` are the names born in this turn, `near` those of the function or turn
+# that runs the loop, `far` those further out. Answers the lists written.
+define par_scan(node: table, far: [text], near: [text], mine: [text], place: text) -> [text]:
+    kind = get(node, "kind")
+    if kind is "Lambda":
+        body = get_map(node, "body")
+        if not has(node, "par"):
+            return par_scan(body, [], [], own_join(own_join(far, near), own_join(mine, get_text_list(node, "params"))), "")
+        par_leaves(body)
+        var = get(node, "place")
+        own_place = if upp_contains_name(own_bindings(body, []), var) then "" else var
+        loop name in par_scan(body, own_join(far, near), mine, [], own_place):
+            par_reads(body, name, own_place)
+        return []
+    edit out: [text] = []
+    edit born = own_join(mine, own_binds(node))
+    if kind is "ForIn" and has(node, "index_var"):
+        born = own_join(born, [get(node, "index_var")])
+    if kind is "LetOrAssign" and not upp_contains_name(mine, get(node, "name")):
+        if upp_contains_name(near, get(node, "name")) or upp_contains_name(far, get(node, "name")):
+            is_own_place = par_write(node, near, place)
+            slot_set(par_note(node), if is_own_place then 1 else 0)
+            if is_own_place:
+                out = append(out, get(node, "name"))
+    loop kid in own_kids(node, "read", "read"):
+        part_node = get_map(kid, "n")
+        out = own_join(out, par_scan(part_node, far, near, born, place))
+        if kind is "Block" and (get(part_node, "kind") is "MutLet" or get(part_node, "kind") is "LetOrAssign"):
+            name = get(part_node, "name")
+            if get(part_node, "kind") is "MutLet" or not (upp_contains_name(near, name) or upp_contains_name(far, name)):
+                born = own_join(born, [name])
+    out
+
 define own_pass(program: table) -> table:
     decls = get_list(program, "decls")
     loop d in decls:
@@ -7890,6 +7983,8 @@ define own_pass(program: table) -> table:
     edit out: [table] = []
     loop d in decls:
         if get(d, "kind") is "Fn":
+            if par_in(get_map(d, "body")):
+                par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
             own_find_unkept(get_map(d, "body"))
             if get(get_map(d, "ret"), "name") is "Unit":
                 own_unkept(get_map(d, "body"))
