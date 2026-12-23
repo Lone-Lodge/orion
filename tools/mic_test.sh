@@ -16,6 +16,10 @@ ORION="$ROOT/dist/orion.exe"
 [ -x "$ORION" ] || { echo "build orion first: bash tools/build_orbit.sh"; exit 1; }
 CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 [ -x "$CLANG" ] || CLANG="$(command -v clang || echo clang)"
+case "$(uname -s 2>/dev/null || echo Windows)" in
+    MINGW*|MSYS*|CYGWIN*|Windows*) LIBM="" ;;
+    *) LIBM="-lm" ;;
+esac
 WORK="$ROOT/dist/.mictest"
 rm -rf "$WORK"; mkdir -p "$WORK"
 fail() { echo "mic_test: FAIL - $1"; exit 1; }
@@ -54,7 +58,7 @@ EOF
 
 # --- phase 1: null backend (no wasapi_min.c). Runs on any machine.
 "$CLANG" "$WORK/probe.ll" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/orion_rt.c" \
-    -o "$WORK/null.exe" > "$WORK/link.txt" 2>&1 \
+    $LIBM -o "$WORK/null.exe" > "$WORK/link.txt" 2>&1 \
     || { cat "$WORK/link.txt"; fail "null backend did not link"; }
 out=$(cd "$WORK" && ./null.exe); code=$?
 [ "$code" = "42" ] || fail "null backend: expected 42, got $code ($out)"
