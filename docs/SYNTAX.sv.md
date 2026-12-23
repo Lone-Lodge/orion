@@ -215,6 +215,11 @@ define work() -> text:
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
 - `+` lägger ihop två tal eller två texter. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
+- Ett helt tal går från -9223372036854775808 till 9223372036854775807. Blir en summa, skillnad
+  eller produkt större stoppar programmet och säger var. Ska räkningen gå runt, som i en hash,
+  skrivs det ut: `wrapped(h * 31 + c)` gäller de `+`, `-` och `*` som står inom parentesen,
+  inte dem i en funktion som anropas där. `u8`, `u16`, `u32` och `i8` … går alltid runt vid sin
+  egen bredd, och `<<` flyttar bitar.
 - `round` går till närmaste heltal, och en halva bort från noll: `round(2.5)` är 3,
   `round(-2.5)` är -3.
 - Konvertering. **Ett `as` byter TYP, en funktion väljer REPRESENTATION:**
