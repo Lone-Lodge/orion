@@ -41,11 +41,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
-- **No made-up values.** `t[k]` and `get(t, k)` stop the program when the key is
-  not there (they read 0, "" or crashed); `get_or` and `has` are the way to ask.
+- **No made-up values.** `t[k]`, `get`, `get_int`, `get_map` and `get_list` stop
+  the program when the key is not there (they read 0, "" or crashed); `get_or` and `has` are the way to ask.
   A text that is not a number all the way stops `as number`, `parse` and
   `parse_float`; `is_number(t)` asks first. `json_parse` stops on text that is
   not a JSON object, and the new `json_read` answers with a `result`.
+  `json_whole` and the other readers stop on a value of another kind;
+  `json_kind(o, key)` asks first.
 - **A `fn(A, B) -> R` parameter carries its signature.** Wrong argument count is
   a compile error, each argument's shape is checked, and the declared return
   type propagates through the call. Function values are typed end to end.
