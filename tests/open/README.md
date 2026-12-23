@@ -19,7 +19,6 @@ answers "no copy" for shapes it does not recognise. Turn that round: copy when
 unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
 after.
 
-- `nested_if_in_arm`: `upp_bad_arms` must look at the tails of a nested `if`.
 - `slot_get_annotated`: lowering of `is_own` copies by the expression's type; it
   needs the binding's declared type, and to refuse when neither tells.
 - `later_argument`: in `own_args`, copy an argument that a later one writes. Rare.
