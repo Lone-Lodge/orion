@@ -59,7 +59,6 @@ way. 100 programs held.
   an unannotated `ok(struct)`, branches of an `if` statement that end in
   different types, collecting a loop of lists, a lambda with untold parameters
   in a struct field.
-- A list literal, call arguments and `+` cannot continue on the next line.
 - A lambda in a `choose` arm, a table literal or another lambda.
 - `-> (list of number, number)` answered with whole lists.
 - List functions take numbers only: `reversed` on a list of structs.
