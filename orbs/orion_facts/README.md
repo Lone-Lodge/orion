@@ -1,0 +1,21 @@
+# orion_facts
+
+What is sure to stop the program when it runs is refused when it is built.
+
+```
+orion_ast_to_ir -> orion_facts
+```
+
+`sure_faults` follows the finished IR once, from the top, and keeps what is known
+about each value:
+
+- the **least and the most** a whole number can be, and how long a list can be
+- which **keys** a table has, when it was written out here or `has` was asked
+- what an `if`, a `require` or a loop has **settled** on the way
+
+It answers with every index, key, division, sum, shift, `require` and `ensure` that
+stops each time it is reached. What it cannot settle it says nothing about: the
+check stays in the program. A line that no run can reach is left alone, and so is a
+`require` that is the word `false`.
+
+A call is held against the `require` lines that open the function it calls.
