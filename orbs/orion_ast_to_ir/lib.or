@@ -848,6 +848,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # the person wrote. A generic's type variable promises nothing.
                 ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
                 got_ir = get_value_type(current_fn, er.id)
+                note_answer_read(current_fn, er.id, ann_ir)
                 if not is_signed_fn(ann_ir) and not is_signed_fn(got_ir) and value_clashes(current_fn, er.id, ann_ir, not slot_has("otir:gen:" + current_fn.name)):
                     compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{name}` is declared `{friendly_type(ann_ir)}` but is given `{friendly_type(got_ir)}`")
             # If this is MutLet (fresh mut binding): alloca + store + bind as mut.
@@ -4060,6 +4061,8 @@ define otir_mask_to(fn_in: IRFn, id: number, tname: text) -> PushResult:
 # mask below, which left an i64 that merely PRINTED like text: `length(i as
 # text)` was refused as an int, and `3.5 as text` answered "3".
 define ast_cast_to_text(inner: ConvResult, node: table) -> ConvResult:
+    if get_value_type(inner.function, inner.id) is "i64":
+        note_answer_read(inner.function, inner.id, "i64")
     src = get_value_type(inner.function, inner.id)
     if src is "text":
         inner
@@ -4104,6 +4107,13 @@ define note_handed(fn_value: IRFn, value_id: number, callee_g: text, spoken: tex
         slot_set(otir_k1("handed", "{n}"), {"fn": inst.name, "env": inst.lhs, "to": callee_g, "at": index, "spoken": spoken, "where": otir_where(dfv_line(node), dfv_col(node))})
         slot_set(otir_k1("handed", "count"), n + 1)
 
+# What the answer of a function that came in as a parameter is read as.
+define note_answer_read(fn_value: IRFn, value_id: number, as_type: text):
+    if value_id >= 0 and fn_value.instructions[value_id].op is "closure_call":
+        held = fn_value.instructions[fn_value.instructions[value_id].value]
+        if held.op is "param":
+            slot_set(otir_k2("answered", fn_value.name, "{held.value}"), as_type)
+
 # What parameter `index` of `callee` is called with; no "types" when unknown.
 define call_shape(callee: text, index: number, scope: Scope, depth: number) -> table:
     if slot_has(otir_k1("decl", callee)):
@@ -4113,9 +4123,12 @@ define call_shape(callee: text, index: number, scope: Scope, depth: number) -> t
             edit types: [text] = []
             loop p in get_list(t, "params"):
                 types = append(types, if param_type_known(callee, index) then ast_type_to_ir_with_scope(p, scope) else "")
-            return {"types": types}
+            answer = if param_type_known(callee, index) and get(get_map(t, "ret"), "name") is not "Unit" then ast_type_to_ir_with_scope(get_map(t, "ret"), scope) else ""
+            return {"types": types, "answer": answer}
     if slot_has(otir_k2("called", callee, "{index}")):
-        return slot_get(otir_k2("called", callee, "{index}"))
+        shape: table = slot_get(otir_k2("called", callee, "{index}"))
+        read = otir_k2("answered", callee, "{index}")
+        return if slot_has(read) then set(shape, "answer", slot_get(read)) else shape
     if depth < 8 and slot_has(otir_k2("passed", callee, "{index}")):
         next: table = slot_get(otir_k2("passed", callee, "{index}"))
         return call_shape(get(next, "to"), get_int(next, "at"), scope, depth + 1)
@@ -4126,6 +4139,12 @@ define refuse_misfits(scope: Scope):
         one: table = slot_get(otir_k1("handed", "{i}"))
         shape = call_shape(get(one, "to"), get_int(one, "at"), scope, 0)
         name = get(one, "fn")
+        if has(shape, "answer") and get(shape, "answer") is not "" and slot_has(otir_k1("decl", name)):
+            decl: table = slot_get(otir_k1("decl", name))
+            says = not slot_has("otir:gen:" + name) and get(get_map(decl, "ret"), "name") is not "Unit" and not has(get_map(decl, "ret"), "unsaid")
+            answers = scope_lookup_fn_ret(scope, name)
+            if says and types_clash(get(shape, "answer"), true, answers, true):
+                compile_error("orion: ERROR at {get(one, "where")} - {if get_int(one, "env") is 1 then "this function" else "`{friendly_fn_name(name)}`"} answers a `{friendly_type(answers)}`, and `{get(one, "spoken")}` reads its answer as a `{friendly_type(get(shape, "answer"))}`")
         if has(shape, "types") and slot_has("otir:arity:" + name):
             types = get_text_list(shape, "types")
             env = get_int(one, "env")
@@ -4288,7 +4307,7 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         want = slot_get("otir:paramtype:" + callee + ":{i}")
         if is_fn_type(want):
             handed = handed_fn_type(got)
-            if handed is not want:
+            if handed is not handed_fn_type(want):
                 key = key + " {i}=" + handed
         else:
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), got, gens, binds)
@@ -4317,7 +4336,8 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     loop i in 0 until length(params):
         want = slot_get("otir:paramtype:" + callee + ":{i}")
         if is_fn_type(want):
-            handed = handed_fn_type(get_value_type(fn_value, arg_ids[i]))
+            given = handed_fn_type(get_value_type(fn_value, arg_ids[i]))
+            handed = if given is handed_fn_type(want) then want else given
             slot_set(otir_k2("instfn", inst, "{i}"), handed)
             slot_set("otir:paramtype:" + inst + ":{i}", handed)
         else:
@@ -5299,6 +5319,8 @@ define friendly_type(t: text) -> text:
         declared_name(t)
     else if is_signed_fn(t):
         friendly_fn_type(t)
+    else if fn_answer(t) is not "":
+        "function -> {friendly_type(fn_answer(t))}"
     else if t is "ptr" or is_fn_type(t):
         "function"
     else if t is "void" or t is "Unit":
