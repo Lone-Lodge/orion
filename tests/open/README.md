@@ -32,6 +32,8 @@ Done.
 - The compiler copies 103 of its own lists on every append.
 - `use core.option` is accepted and does nothing.
 - Effect operations are never compared with their handler.
+- About one broken program in 200 is refused at `line 0:0`: `ITERS=2500 bash tools/fuzz.sh`
+  prints them as UNLOCATED.
 
 ## Afterwards
 
