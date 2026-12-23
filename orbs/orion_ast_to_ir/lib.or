@@ -1981,8 +1981,8 @@ define otir_k3(kind: text, a: text, b: text, c: text) -> text:
     otir_k2(kind, a, b) + ":" + c
 
 # Register a declaration's generic type variables under a fresh generation
-# stamp so their names lower to opaque i64 slots (or to a real, in the instance
-# `inst` made for one) while THIS decl's field / payload / signature types are
+# stamp so their names lower to opaque i64 slots (or to the type that the
+# instance `inst` was made for) while THIS decl's field / payload / signature types are
 # converted, and a previous decl's `T` can't leak in.
 define otir_bind_tyvars(decl: table, inst: text) -> number:
     g = slot_int_or_zero("otir:tvlast") + 1
@@ -1990,7 +1990,7 @@ define otir_bind_tyvars(decl: table, inst: text) -> number:
     slot_set("otir:tvgen", g)
     gens = if has(decl, "generics") then get_list(decl, "generics") else []
     loop gi in 0 until length(gens):
-        slot_set(otir_k2("tv", "{g}", gens[gi]), if slot_has(otir_k2("instreal", inst, gens[gi])) then "f64" else "i64")
+        slot_set(otir_k2("tv", "{g}", gens[gi]), if slot_has(otir_k2("insttype", inst, gens[gi])) then slot_get(otir_k2("insttype", inst, gens[gi])) else "i64")
     g
 
 # The machine type of a type variable of the declaration being lowered, or "".
@@ -4343,13 +4343,16 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
 # Where a program first needs a copy of a function for numbers with fractions,
 # or "". The wasm backend compiles the one body it was given.
 public define first_instance_at() -> text:
-    if slot_int_or_zero(otir_k1("inst", "count")) is 0:
-        return ""
-    slot_get(otir_k1("instat", slot_get(otir_k1("inst", "0"))))
+    if slot_has(otir_k1("inst", "real")) then slot_get(otir_k1("inst", "real")) else ""
+
+# Does a body have to know this type to compare, print or hand on a value of it?
+# Whole numbers are what the shared body is written for.
+define needs_instance(bound: text) -> truth:
+    bound is "f64" or bound is "truth" or (is_ptr_ir_type(bound) and not is_fn_type(bound))
 
 # The copy of `callee` that these arguments need: a generic whose type variable
-# is a real, or a function handed another function than its parameter declares,
-# is lowered again for them. Everything else shares the one body.
+# is no whole number, or a function handed another function than its parameter
+# declares, is lowered again for them. Everything else shares the one body.
 define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [number], node: table) -> text:
     if not slot_has(otir_k1("decl", callee)):
         return callee
@@ -4371,15 +4374,22 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
             if handed is not handed_fn_type(want):
                 key = key + " {i}=" + handed
         else:
-            binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), got, gens, binds)
+            binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), if is_dynamic_read(fn_value, arg_ids[i], true) then "_" else got, gens, binds)
+    edit whole_only = key is ""
+    edit given = if whole_only then "" else "numbers with fractions"
     loop gi in 0 until length(gens):
-        if binds[gi] is "f64":
-            key = key + " " + gens[gi]
+        if needs_instance(binds[gi]):
+            whole_only = whole_only and binds[gi] is not "f64"
+            given = if binds[gi] is "f64" then "numbers with fractions" else "`{friendly_type(binds[gi])}` for `{gens[gi]}`"
+            key = key + " {gens[gi]}={binds[gi]}"
     if key is "":
         return callee
     known = otir_k2("instof", callee, key)
     if slot_has(known):
         return slot_get(known)
+    if length(key) > 400:
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{friendly_fn_name(callee)}` calls itself with a new type each time, and there is no end to them")
+        return callee
     n = slot_int_or_zero(otir_k1("inst", "count"))
     slot_set(otir_k1("inst", "count"), n + 1)
     inst = callee + "$" + "{n}"
@@ -4389,9 +4399,12 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     if slot_has(otir_k1("gen", callee)):
         slot_set(otir_k1("gen", inst), slot_get(otir_k1("gen", callee)))
     slot_set(otir_k1("instat", inst), otir_where(dfv_line(node), dfv_col(node)))
+    slot_set(otir_k1("instgiven", inst), given)
+    if not whole_only and not slot_has(otir_k1("inst", "real")):
+        slot_set(otir_k1("inst", "real"), otir_where(dfv_line(node), dfv_col(node)))
     loop gi in 0 until length(gens):
-        if binds[gi] is "f64":
-            slot_set(otir_k2("instreal", inst, gens[gi]), 1)
+        if needs_instance(binds[gi]):
+            slot_set(otir_k2("insttype", inst, gens[gi]), binds[gi])
     here = slot_int_or_zero("otir:tvgen")
     _ = otir_bind_tyvars(decl, inst)
     loop i in 0 until length(params):
@@ -11614,7 +11627,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
         inst_decl: table = slot_get(otir_k1("decl", of_fn))
         module = ir_module_add_fn(module, ast_fn_to_ir(set(inst_decl, "name", inst), sig_scope))
         if compile_errors() > errs_before:
-            compile_error("orion: ERROR at {slot_get(otir_k1("instat", inst))} - this call hands `{friendly_fn_name(inst)}` numbers with fractions, and the function cannot take them (see the error above)")
+            compile_error("orion: ERROR at {slot_get(otir_k1("instat", inst))} - this call hands `{friendly_fn_name(inst)}` {slot_get(otir_k1("instgiven", inst))}, and the function cannot take them (see the error above)")
         inst_i = inst_i + 1
     if has_main is 0:
         edit stub = ir_fn_new("main", "i64")
