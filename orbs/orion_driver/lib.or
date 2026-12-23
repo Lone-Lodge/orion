@@ -52,37 +52,11 @@ define drv_use_name(line: text) -> text:
 
 # All `use` names in a source, by walking its lines.
 define drv_uses_of(src: text) -> [text]:
-    bs = bytes_of(src)
-    n = length(bs)
     edit names = []
-    edit line_start = 0
-    edit i = 0
-    loop:
-        if i > n:
-            break
-        at_end = i is n
-        edit is_nl = false
-        if not at_end:
-            is_nl = bs[i] is 10
-        if at_end or is_nl:
-            # A `use` / `public use` line begins with `u` (117) or `p` (112) at
-            # column 0 - that is exactly what drv_use_name requires. Peek that
-            # one byte straight out of `bs` and only materialise a Text (a slice
-            # + a to_text, and a third byte list inside drv_use_name) for the
-            # rare lines that could name an orb. Before this, EVERY line of the
-            # entry allocated three times just to be told it wasn't a `use`,
-            # which exhausted the heap on a multi-megabyte source and crashed
-            # the compiler before it printed a single diagnostic.
-            first = if line_start < i then bs[line_start] else -1
-            if first is 117 or first is 112:
-                line = text_of(bytes_part(bs, line_start, i))
-                name = drv_use_name(line)
-                if name is not "":
-                    names = append(names, name)
-            line_start = i + 1
-        if at_end:
-            break
-        i = i + 1
+    loop line in drv_lines_from(src, "up"):
+        name = drv_use_name(line)
+        if name is not "":
+            names = append(names, name)
     names
 
 # True when the entry file IS the orb named. Pulling an orb in on top of
@@ -130,11 +104,9 @@ define drv_resolve_path(name: text, roots: [text]) -> text:
     path
 
 define drv_count_lines(s: text) -> number:
-    b = bytes_of(s)
-    n = length(b)
     edit count = 0
-    loop i in 0 until n:
-        if b[i] is 10:
+    loop i in 0 until bytes_count(s):
+        if byte_at(s, i) is 10:
             count = count + 1
     count
 
@@ -376,27 +348,42 @@ define drv_index_root(root: text, listing: text):
 # Record every `public define NAME` in one orb. A second orb claiming a name
 # marks it "?" - ambiguous, and the caller must say which.
 define drv_index_orb(root: text, orb: text):
-    src = file_read("{root}{orb}/lib.or")
-    if src is "":
-        return
-    b = bytes_of(src)
-    n = length(b)
-    edit start = 0
+    loop line in drv_lines_from(file_read("{root}{orb}/lib.or"), "p"):
+        drv_note_export(line, orb)
+
+# The lines of `src` whose first byte is one of `heads`, each up to its first
+# `(`: the names these lines declare or use stand before it.
+define drv_lines_from(src: text, heads: text) -> [text]:
+    edit out = part([""], 0, 0)
+    n = bytes_count(src)
     edit i = 0
     loop:
-        if i > n:
+        if i >= n:
             break
-        at_end = i is n
-        is_nl = if at_end then false else b[i] is 10
-        if at_end or is_nl:
-            # Only a line starting with `p` can be `public define`.
-            first = if start < i then b[start] else 0 - 1
-            if first is 112:
-                drv_note_export(text_of(bytes_part(b, start, i)), orb)
-            start = i + 1
-        if at_end:
-            break
+        first = byte_at(src, i)
+        edit wanted = false
+        loop h in 0 until bytes_count(heads):
+            if byte_at(heads, h) is first:
+                wanted = true
+        if wanted:
+            edit line = part([0], 0, 0)
+            loop:
+                if i >= n:
+                    break
+                b = byte_at(src, i)
+                if b is 10 or b is 40:
+                    break
+                line = append(line, b)
+                i = i + 1
+            out = append(out, text_of(line))
+        loop:
+            if i >= n:
+                break
+            if byte_at(src, i) is 10:
+                break
+            i = i + 1
         i = i + 1
+    out
 
 # `expby:<name>` holds every orb that exports it, space-joined. The LIST and
 # not a yes/no, because the one job left for `use` is answering WHICH - and an
@@ -491,30 +478,15 @@ define drv_public_name(line: text) -> text:
 # own bundle pulled in a pile of orbs for mentioning `split`, `trim` and
 # `ok` - names it defines itself - and its emit phase took twice as long.
 define drv_note_defines(src: text, owner: text):
-    b = bytes_of(src)
-    n = length(b)
-    edit start = 0
-    edit i = 0
-    loop:
-        if i > n:
-            break
-        at_end = i is n
-        is_nl = if at_end then false else b[i] is 10
-        if at_end or is_nl:
-            first = if start < i then b[start] else 0 - 1
-            # `define f(` at column 0, or `public define f(`. Also `type T:`
-            # and `public type T:` - a program that declares its own `Point`
-            # must not have one fetched for it, and types are auto-imported
-            # now too. Without it a test that wrote `type Point:` pulled in
-            # `ori_geometry` for the word.
-            if first is 100 or first is 112 or first is 116:
-                nm = drv_declared_name(text_of(bytes_part(b, start, i)))
-                if nm is not "":
-                    slot_set("drvdef:{slot_get_number(\"drv:cnum\")}:{owner}:{nm}", 1)
-            start = i + 1
-        if at_end:
-            break
-        i = i + 1
+    # `define f(` at column 0, or `public define f(`. Also `type T:`
+    # and `public type T:` - a program that declares its own `Point`
+    # must not have one fetched for it, and types are auto-imported
+    # now too. Without it a test that wrote `type Point:` pulled in
+    # `ori_geometry` for the word.
+    loop line in drv_lines_from(src, "dpt"):
+        nm = drv_declared_name(line)
+        if nm is not "":
+            slot_set("drvdef:{slot_get_number(\"drv:cnum\")}:{owner}:{nm}", 1)
 
 # `define foo(` / `public define foo(` -> "foo"; anything else -> "".
 define drv_declared_name(line: text) -> text:
@@ -556,58 +528,44 @@ define drv_declared_name(line: text) -> text:
 # The bytes go into a LIST and become a text once. Built with `out = out + b`
 # it was quadratic, and the compiler's own bundle - a megabyte with thousands
 # of holes - stopped finishing.
-define drv_holes(src: text) -> text:
-    b = bytes_of(src)
-    n = length(b)
+define drv_holes(tokens: [table], from: number, upto: number) -> text:
     edit out = []
-    edit i = 0
-    edit depth = 0
-    edit start = 0
-    loop:
-        if i >= n:
-            break
-        c = b[i]
-        if c is 92:
-            i = i + 2
-        else:
-            if c is 123:
-                if depth is 0:
-                    start = i + 1
-                depth = depth + 1
-                i = i + 1
-            else:
+    loop ti in from until upto:
+        tok = tokens[ti]
+        written = if get(tok, "kind") is "str" then get(tok, "value") else ""
+        if contains(written, "\{"):
+            b = bytes_of(written)
+            n = length(b)
+            edit i = 0
+            edit depth = 0
+            loop:
+                if i >= n:
+                    break
+                c = b[i]
+                if c is 92 and depth is 0:
+                    i = i + 1
+                if c is 123:
+                    depth = depth + 1
                 if c is 125 and depth > 0:
                     depth = depth - 1
                     if depth is 0:
-                        loop hj in start until i:
-                            out = append(out, b[hj])
                         out = append(out, 10)
-                    i = i + 1
-                else:
-                    i = i + 1
+                if depth > 1 or (depth is 1 and c is not 123):
+                    out = append(out, c)
+                i = i + 1
     text_of(out)
 
-define drv_auto_uses(src: text, already: [text], owner: text) -> [text]:
-    edit found = []
-    # A hole is code the lexer never handed over as code. Lex it too, and the
-    # same ident-then-`(` rule applies to both streams.
-    #
-    # `part` makes a list nobody else holds, so the appends grow it in place.
-    # Straight from `self_lex` every append copied all the tokens: 7 GB for
-    # the compiler's own bundle.
-    written = self_lex(src)
-    edit toks = part(written, 0, length(written))
-    loop st in self_lex(drv_holes(src)):
-        toks = append(toks, st)
-    n_toks = length(toks)
+# The orbs that the tokens `from`..<`upto` reach for, added to `found0`.
+define drv_auto_uses(toks: [table], from: number, upto: number, owner: text, found0: [text]) -> [text]:
+    edit found = part(found0, 0, length(found0))
     # Only a name in CALL position - an ident with a `(` right after it. A
     # bare ident is usually a local: `first = xs[0]` pulled in the `list` orb
     # for the word `first`, and one test dragged five orbs in that way. What
     # gets imported has to be what gets called.
-    loop ti in 0 until n_toks:
+    loop ti in from until upto:
         tok = toks[ti]
-        nxt = if ti + 1 < n_toks then toks[ti + 1] else tok
-        is_call = ti + 1 < n_toks and get(nxt, "kind") is "symbol" and get(nxt, "value") is "("
+        nxt = if ti + 1 < upto then toks[ti + 1] else tok
+        is_call = ti + 1 < upto and get(nxt, "kind") is "symbol" and get(nxt, "value") is "("
         # A TYPE is never called, so it gets its own trigger: the ident sits
         # right after `:`, `->`, `of` or `[`. Those four are where a type name
         # can stand and a local cannot. It reads the TYPE index, so a
@@ -619,9 +577,9 @@ define drv_auto_uses(src: text, already: [text], owner: text) -> [text]:
         # own `Param` met atlas's. The index is the NEAR roots now, which is
         # what this project declared, so the name a type resolves to is one
         # the project already depends on.
-        prv = if ti > 0 then toks[ti - 1] else tok
+        prv = if ti > from then toks[ti - 1] else tok
         pv = get(prv, "value")
-        is_type = ti > 0 and (not is_call) and (pv is ":" or pv is "->" or pv is "of" or pv is "[")
+        is_type = ti > from and (not is_call) and (pv is ":" or pv is "->" or pv is "of" or pv is "[")
         if get(tok, "kind") is "ident" and (is_call or is_type):
             name = get(tok, "value")
             # A name is looked up ONCE per compile. The compiler's own bundle
@@ -662,29 +620,42 @@ define drv_auto_uses(src: text, already: [text], owner: text) -> [text]:
                         found = append(found, orb)
     found
 
-# One auto-use round over everything loaded so far plus the entry. Returns the
-# queue, longer by whatever was still missing. Same list back means done.
-define drv_auto_round(queue: [text], loaded_names: [text], owners: [text], sources: [text], entry_src: text, entry_path: text) -> [text]:
-    edit q = queue
-    loop si in 0 until length(sources):
-        owner = owners[si]
-        loop auto_dep in drv_auto_uses(sources[si], q, owner):
-            if auto_dep is not owner:
-                slot_set("drv:autouse:{slot_get_number(\"drv:cnum\")}:{owner}:{auto_dep}", 1)
-                if not drv_list_has(loaded_names, auto_dep):
-                    q = append(q, auto_dep)
-    loop auto in drv_auto_uses(entry_src, q, ""):
-        if not drv_entry_is_orb(entry_path, auto):
-            # Loading the source is only half of it - a name still has to be
-            # VISIBLE, and visibility comes from a `use`. The driver records
-            # the import it just decided on where the resolver looks. The entry
-            # program's own orb name is "".
-            slot_set("drv:autouse:{slot_get_number(\"drv:cnum\")}::{auto}", 1)
-            if not drv_list_has(loaded_names, auto):
-                q = append(q, auto)
+# The orbs one file reaches for. A hole is code the lexer never handed over as
+# code, so it is lexed too and the same rule applies to both.
+define drv_reaches(tokens: [table], from: number, upto: number, owner: text) -> [text]:
+    holes = self_lex(drv_holes(tokens, from, upto))
+    drv_auto_uses(holes, 0, length(holes), owner, drv_auto_uses(tokens, from, upto, owner, []))
+
+# Queue what orb `owner` reaches for and nobody loaded. Loading the source is
+# only half of it - a name still has to be VISIBLE, and visibility comes from a
+# `use`. The import is recorded where the resolver looks.
+define drv_queue_reaches(queue: [text], loaded_names: [text], reaches: [text], owner: text, entry_path: text) -> [text]:
+    edit q = part(queue, 0, length(queue))
+    loop orb in reaches:
+        is_self = if owner is "" then drv_entry_is_orb(entry_path, orb) else orb is owner
+        if not is_self:
+            slot_set("drv:autouse:{slot_get_number(\"drv:cnum\")}:{owner}:{orb}", 1)
+            if not drv_list_has(loaded_names, orb):
+                q = append(q, orb)
     q
 
-public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> text:
+# One file's tokens, all but the last which says it ends, after the mark that
+# tells whose they are.
+define drv_add_chunk(tokens: [table], owner: text, chunk: [table]) -> [table]:
+    edit out = tokens
+    out = __push_inplace(out, {"kind": "ident", "value": "orb", "line": 0, "col": 0})
+    out = __push_inplace(out, {"kind": "str", "value": owner, "line": 0, "col": 4, "holes": 0})
+    out = __push_inplace(out, {"kind": "newline", "value": "\n", "line": 0, "col": 4})
+    loop i in 0 until length(chunk) - 1:
+        out = __push_inplace(out, chunk[i])
+    out
+
+# The entry's own lines are numbered from here, whatever is loaded before it:
+# it is lexed first, and the orbs it needs are known only then.
+const ENTRY_LINE = 100000000
+
+# The whole program as tokens: every orb it needs, then the entry itself.
+public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [table]:
     drv_build_export_index(roots)
     # Everything below is per COMPILE, not per process. One test runner
     # compiles two hundred files in a single process, and a `drvseen:` or
@@ -703,9 +674,13 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> t
         if (not already) and (not is_self):
             queue = append(queue, implicit)
     edit loaded_names = []
+    entry_tokens = self_lex_at(entry_src, ENTRY_LINE + 1)
+    edit tokens: [table] = []
+    # Whose tokens end where, and how many files have been asked what they need.
     edit owners = []
-    edit sources = []
-    edit chunks = []
+    edit ends = []
+    edit asked = 0
+    edit entry_asked = false
     edit qi = 0
     edit orb_count = 0
     edit orb_bytes = 0
@@ -721,10 +696,15 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> t
             # veil for the word `render`, which `veil_web` already exports, and
             # turned a program that built into an ambiguity about an orb nobody
             # named.
-            grown = drv_auto_round(queue, loaded_names, owners, sources, entry_src, entry_path)
-            if length(grown) is length(queue):
-                break
-            queue = grown
+            loop:
+                if asked >= length(owners):
+                    break
+                from = if asked is 0 then 0 else ends[asked - 1]
+                queue = drv_queue_reaches(queue, loaded_names, drv_reaches(tokens, from, ends[asked], owners[asked]), owners[asked], entry_path)
+                asked = asked + 1
+            if not entry_asked:
+                queue = drv_queue_reaches(queue, loaded_names, drv_reaches(entry_tokens, 0, length(entry_tokens), ""), "", entry_path)
+                entry_asked = true
         if qi >= length(queue):
             break
         name = queue[qi]
@@ -738,21 +718,19 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> t
             continue
         drv_map_chunk(map_n, line_at, path)
         map_n = map_n + 1
+        first_line = line_at + 1
         line_at = line_at + drv_count_lines(src) + 2
         orb_count = orb_count + 1
-        orb_bytes = orb_bytes + length(bytes_of(src))
+        orb_bytes = orb_bytes + bytes_count(src)
         # Stamp each chunk with its origin. The program is ONE concatenated
         # text by the time the lexer sees it, so without this marker every
         # function in the build looks like it came from the same place - which
         # is exactly why the namespace was flat and two orbs could not both
         # have a private helper of the same name.
-        q = text_of(append([], 34))
-        chunks = append(chunks, "orb " + q + name + q + "\n")
-        chunks = append(chunks, src)
-        chunks = append(chunks, "\n")
+        tokens = drv_add_chunk(tokens, name, self_lex_at(src, first_line))
         drv_note_defines(src, name)
         owners = append(owners, name)
-        sources = append(sources, src)
+        ends = append(ends, length(tokens))
         deps = drv_uses_of(src)
         n_deps = length(deps)
         loop di in 0 until n_deps:
@@ -762,11 +740,11 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> t
         print_line(drv_dim("  orbs {orb_count} ({okb} KB)"))
     # The entry program is its own scope: `""` owns whatever it declares
     # privately, so a game's local helper cannot collide with an orb's.
-    eq = text_of(append([], 34))
-    drv_map_chunk(map_n, line_at, entry_path)
-    chunks = append(chunks, "orb " + eq + eq + "\n")
-    chunks = append(chunks, entry_src)
-    orion_text_join(chunks)
+    drv_map_chunk(map_n, ENTRY_LINE, entry_path)
+    slot_set("drv:bytes", orb_bytes + bytes_count(entry_src))
+    slot_set("drv:lines", line_at + drv_count_lines(entry_src))
+    tokens = drv_add_chunk(tokens, "", entry_tokens)
+    append(tokens, entry_tokens[length(entry_tokens) - 1])
 
 # ---- Effect inference: facts all the way down (Orion 2 / L2 v0) ----
 # `orion <input> facts` prints every function's inferred effect row
@@ -776,120 +754,15 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> t
 # effect signatures, parallel compiler passes and the B9
 # determinism certificate.
 
-# ---- Region scope balance: the static half of the memory-safety story ----
-#
-# Which region an allocation lands in is a MODE, opened and closed by explicit
-# calls. A function that opens one and does not close it leaves every LATER
-# allocation in the wrong region: an unclosed persist scope routes transient
-# values to the immortal heap, which is the one shape that is a real leak here,
-# and an unclosed pool or arena scope leaves them to die at the next reset,
-# which is a dangle. Both surface far from their cause.
-#
-# They are also visible right here, in the IR, before anything runs: count the
-# opens and the closes per mode per function.
-#
-# HONEST SCOPE: this counts, it does not trace paths. Unequal totals are always
-# wrong. EQUAL totals on divergent paths - an early `return` between the open
-# and the close - are also wrong, and this pass does NOT catch them. Said out
-# loud because a checker that appears to prove more than it does is worse than
-# no checker.
-# EXACT names, never prefixes: `orion_persist_text` is an allocation, not a mode
-# switch, and matching the prefix reported every logging helper in the tree.
-#
-# The ARENA is deliberately absent. It is not used as a balanced scope: the
-# dispatch path opens it if it is not already open and RESETS at exit rather
-# than closing ("entry only ensures the arena is ON"), so open and close counts
-# are not meant to match and demanding they do produces noise, not findings.
-define drv_mode_stem(callee: text) -> text:
-    if callee is "orion_persist_on" or callee is "orion_persist_off":
-        "persist"
-    else if callee is "orion_pool_on" or callee is "orion_pool_off":
-        "pool"
-    else if drv_ends(callee, "state_alloc_on") or drv_ends(callee, "state_alloc_off"):
-        "state_alloc"
-    else if drv_ends(callee, "world_alloc_on") or drv_ends(callee, "world_alloc_off"):
-        "world_alloc"
-    else:
-        ""
-
-# A function whose own name ends in `_on`, `_off` or `_st` IS a scope primitive:
-# opening or closing is its whole job, so it is unbalanced by definition and
-# reporting it says nothing about the code that uses it.
-define drv_is_scope_primitive(name: text) -> truth:
-    drv_ends(name, "_on") or drv_ends(name, "_off") or drv_ends(name, "_st")
-
 define drv_ends(t: text, suffix: text) -> truth:
-    bt = bytes_of(t)
-    bs = bytes_of(suffix)
-    n = length(bt)
-    m = length(bs)
+    n = bytes_count(t)
+    m = bytes_count(suffix)
     if m > n:
-        false
-    else:
-        edit same = true
-        loop i in 0 until m:
-            if bt[n - m + i] is not bs[i]:
-                same = false
-        same
-
-# `_off` closes, `_on` opens. orion_pool_off/orion_pool_on match the same stem,
-# and orion_pool_reset/_used/_high do not (the stem check above stops at `_o`).
-define drv_is_close(callee: text) -> truth:
-    drv_ends(callee, "_off")
-
-# One line per unbalanced (function, mode). Returns how many it found.
-define drv_scope_check(module: IRModule, verbose: number) -> number:
-    fns = module.functions
-    edit bad = 0
-    loop fi in 0 until length(fns):
-        f = drv_fn_at(fns, fi)
-        if drv_is_scope_primitive(f.name):
-            continue
-        edit stems = part([""], 0, 0)
-        edit opens = part([0], 0, 0)
-        edit closes = part([0], 0, 0)
-        edit depth = part([0], 0, 0)      # running open-minus-close, in order
-        loop ii in 0 until length(f.instructions):
-            inst = drv_inst_at(f.instructions, ii)
-            if inst.op is "call":
-                stem = drv_mode_stem(inst.name)
-                if stem is not "":
-                    edit idx = drv_name_idx(stems, stem)
-                    if idx < 0:
-                        stems = append(stems, stem)
-                        opens = append(opens, 0)
-                        closes = append(closes, 0)
-                        depth = append(depth, 0)
-                        idx = length(stems) - 1
-                    if drv_is_close(inst.name):
-                        closes = set(closes, idx, drv_int_at(closes, idx) + 1)
-                        depth = set(depth, idx, drv_int_at(depth, idx) - 1)
-                    else:
-                        opens = set(opens, idx, drv_int_at(opens, idx) + 1)
-                        depth = set(depth, idx, drv_int_at(depth, idx) + 1)
-            # A return reached with a scope still open leaks it on THAT path -
-            # the exact case a whole-function open is close count cannot see (an
-            # early `return` between the open and the matching close). The
-            # final return has depth 0 in a balanced function, so only an early
-            # one trips this.
-            if inst.op is "return":
-                loop si in 0 until length(stems):
-                    if drv_int_at(depth, si) > 0:
-                        bad = bad + 1
-                        if verbose is 1:
-                            print_line("    {f.name}: returns with {text_at_drv(stems, si)} still open (early return between open and close)")
-        loop si in 0 until length(stems):
-            o = drv_int_at(opens, si)
-            c = drv_int_at(closes, si)
-            if o is not c:
-                bad = bad + 1
-                if verbose is 1:
-                    st = text_at_drv(stems, si)
-                    print_line("    {f.name}: {st} opened {o}x, closed {c}x")
-    bad
-
-define text_at_drv(xs: [text], i: number) -> text:
-    xs[i]
+        return false
+    loop i in 0 until m:
+        if byte_at(t, n - m + i) is not byte_at(suffix, i):
+            return false
+    true
 
 define drv_fn_at(fs: [IRFn], i: number) -> IRFn:
     fs[i]
@@ -898,15 +771,7 @@ define drv_inst_at(xs: [Inst], i: number) -> Inst:
     xs[i]
 
 define drv_starts(t: text, p: text) -> truth:
-    tb = bytes_of(t)
-    pb = bytes_of(p)
-    pn = length(pb)
-    if length(tb) < pn:
-        return false
-    loop i in 0 until pn:
-        if tb[i] is not pb[i]:
-            return false
-    true
+    starts_text(t, p)
 
 define drv_flag(x: number, f: number) -> truth:
     (x // f) - (x // (f * 2)) * 2 is 1
@@ -1020,37 +885,35 @@ define drv_flags_text(bits: number) -> text:
 define drv_reachable(module: IRModule) -> [number]:
     fns = module.functions
     n = length(fns)
-    edit names = []
+    # The first function of each name, plus one.
+    edit place: table of number = {}
+    edit live = part([0], 0, 0)
+    edit found = part([0], 0, 0)
     loop i in 0 until n:
-        names = append(names, drv_fn_at(fns, i).name)
-    edit live = []
-    loop i in 0 until n:
-        nm = names[i]
+        nm = drv_fn_at(fns, i).name
+        if get_or(place, nm, 0) is 0:
+            place = set(place, nm, i + 1)
         # main and handlers are entry points; a handler is reached by the
         # runtime, never by a call instruction.
         root = drv_ends(nm, "main") or drv_ends(nm, "_handler") or contains(nm, "__handler_") or drv_starts(nm, "__orion_handler") or slot_has("web:export:{nm}")
         live = append(live, if root then 1 else 0)
-    edit pass = 0
+        if root:
+            found = append(found, i)
+    edit next = 0
     loop:
-        if pass >= 32:
+        if next >= length(found):
             break
-        edit changed = 0
-        loop i in 0 until n:
-            if drv_int_at(live, i) is 1:
-                f = drv_fn_at(fns, i)
-                loop j in 0 until length(f.instructions):
-                    inst = drv_inst_at(f.instructions, j)
-                    # A call names its callee; fn_ref names a function whose
-                    # address is taken (closures, par_run workers, call_ptr).
-                    if inst.op is "call" or inst.op is "fn_ref" or inst.op is "make_closure" or inst.op is "closure_call":
-                        idx = drv_name_idx(names, inst.name)
-                        if idx >= 0:
-                            if drv_int_at(live, idx) is 0:
-                                live = set(live, idx, 1)
-                                changed = 1
-        if changed is 0:
-            break
-        pass = pass + 1
+        f = drv_fn_at(fns, found[next])
+        next = next + 1
+        loop j in 0 until length(f.instructions):
+            inst = drv_inst_at(f.instructions, j)
+            # A call names its callee; fn_ref names a function whose
+            # address is taken (closures, par_run workers, call_ptr).
+            if inst.op is "call" or inst.op is "fn_ref" or inst.op is "make_closure" or inst.op is "closure_call":
+                at = get_or(place, inst.name, 0) - 1
+                if at >= 0 and live[at] is 0:
+                    live = set(live, at, 1)
+                    found = append(found, at)
     live
 
 # The module with unreachable functions removed.
@@ -1109,23 +972,20 @@ define drv_module_names(module: IRModule) -> [text]:
 # RNG is deterministic (wall-clock time, bit 64, is what breaks a replay). This
 # is the compile-time guarantee a deterministic simulation, and rollback
 # netcode, rests on: the compiler proves the fn is replayable.
-define drv_check_deterministic(module: IRModule) -> number:
+define drv_check_deterministic(module: IRModule):
     marked = deterministic_fn_names()
     if length(marked) is 0:
-        return 0
+        return
     names = drv_module_names(module)
     bits = drv_effect_closure(module, names)
     nd_mask = drv_or(drv_or(drv_or(2, 4), drv_or(8, 64)), 128)
-    edit bad = 0
     loop i in 0 until length(marked):
         idx = drv_name_idx(names, marked[i])
         if idx >= 0:
             eff = drv_int_at(bits, idx)
             hit = drv_flag_and(eff, nd_mask)
             if hit is not 0:
-                bad = bad + 1
                 compile_error("orion: ERROR - `deterministic fn` " + drv_deterministic_label(marked[i]) + " is not deterministic: it (transitively) performs " + drv_flags_text(hit))
-    bad
 
 # `orb__name` -> a readable `name` for the error; leaves already-plain names be.
 define drv_deterministic_label(mangled: text) -> text:
@@ -1240,13 +1100,14 @@ public define driver_main() -> number:
         edit roots = near
         loop fr in far:
             roots = append(roots, fr)
-        src = drv_collect(entry_src, roots, in_path)
         # `--trace` (orbit debug): ast_fn_to_ir prefixes every define with a
         # call-trail entry. Communicated by slot, like drv:quiet.
         loop flag_i in 1 until argc():
             if argv(flag_i) is "--trace":
                 slot_set("drv:trace", 1)
             # `orbit web`: the page calls the program's public functions.
+            if argv(flag_i) is "--leaks":
+                slot_set("drv:leaks", 1)
             if argv(flag_i) is "--web":
                 slot_set("drv:web", 1)
         # `types`-laget: lowering skriver TYPEHINT rad:namn:typ for varje
@@ -1258,7 +1119,7 @@ public define driver_main() -> number:
         if out_path is "refs":
             slot_set("drv:refs", 1)
         t0 = monotonic_ms()
-        tokens = self_lex(src)
+        tokens = drv_collect(entry_src, roots, in_path)
         t1 = monotonic_ms()
         ast = self_parse(tokens)
         # BEFORE lowering: `ast_program_to_ir` mangles function names in place
@@ -1282,7 +1143,8 @@ public define driver_main() -> number:
         # Emit only what is reachable: an orb costs what you USE of it, not
         # what it contains (and no linker error for a C symbol behind a
         # function you never call).
-        llvm_text = emit_module(drv_prune(module))
+        # After an error the module has holes in it, and nothing is written.
+        llvm_text = if compile_errors() > 0 then "" else emit_module(drv_prune(module))
         t4 = monotonic_ms()
         d_lex = t1 - t0
         d_parse = t2 - t1
@@ -1296,8 +1158,8 @@ public define driver_main() -> number:
         # baseline, so a slowdown shows up as a number instead of a feeling.
         # Off by default: the row is only useful to a tool, so it needs asking.
         if drv_want_perf():
-            src_bytes = length(bytes_of(src))
-            src_lines = drv_count_lines(src) + 1
+            src_bytes = slot_get_number("drv:bytes")
+            src_lines = slot_get_number("drv:lines")
             n_fns = length(module.functions)
             n_insts = drv_total_insts(module)
             # Two numbers, because they are two things and the row used to
@@ -1309,32 +1171,13 @@ public define driver_main() -> number:
             ckb = orion_os_private_kb()
             per_kloc = if src_lines > 0 then d_total * 1000 // src_lines else 0
             print_line("PERF total_ms={d_total} lex_ms={d_lex} parse_ms={d_parse} ir_ms={d_ir} emit_ms={d_emit} bytes={src_bytes} lines={src_lines} fns={n_fns} insts={n_insts} rss_kb={kb} commit_kb={ckb} ms_per_kloc={per_kloc}")
-        # What the build knows about its own memory safety. The slot-store
-        # boundary decides evacuate-or-abort from a statically derived type
-        # code, so the set of sites that CAN abort is a compile-time fact -
-        # worth stating next to the timings rather than meeting in a crash.
         if out_path is "types" or out_path is "refs":
             return 0
         if out_path is "slowfacts":
             slowfacts_list()
             print_line("")
             return 0
-        if out_path is "memfacts":
-            memfacts_list()
-            print_line("  region scopes: opened and closed in the same function")
-            print_line("")
-            n_bad = drv_scope_check(module, 1)
-            if n_bad is 0:
-                print_line("    every region scope in this build is balanced")
-            print_line("")
-            return 0
-        memfacts_report()
         slowfacts_report()
-        # An unbalanced region scope is a real defect, not a statistic, so it
-        # gets said on every build - but only when there is one.
-        n_unbalanced = drv_scope_check(module, 0)
-        if n_unbalanced > 0:
-            print_line(drv_red("  memory: {n_unbalanced} unbalanced region scope(s) - `orbit memfacts` to name them"))
         n_errors = compile_errors()
         if n_errors > 0:
             print_line(drv_red("orion: compilation FAILED with {n_errors} error(s) - no output written"))

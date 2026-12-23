@@ -4,8 +4,8 @@ A real SQL database in one file, no server.
 
 ```orion
 db = db_open("game.db")
-db_run(db, "CREATE TABLE IF NOT EXISTS scores(name TEXT, points INTEGER)")
-db_run_with(db, "INSERT INTO scores VALUES (?, ?)", ["mio", "42"])
+require db_run(db, "CREATE TABLE IF NOT EXISTS scores(name TEXT, points INTEGER)")
+require db_run_with(db, "INSERT INTO scores VALUES (?, ?)", ["mio", "42"])
 loop row in db_rows(db, "SELECT name, points FROM scores ORDER BY points DESC"):
     cells = columns(row)
 ```

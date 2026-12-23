@@ -3,8 +3,8 @@
 [På svenska](README.sv.md)
 
 A small, indentation-structured language that compiles to LLVM IR and then to a
-native binary. No null, no exceptions, no garbage collector: allocation goes
-through an arena. The compiler is written in Orion and compiles itself.
+native binary. No null, no exceptions, no garbage collector: every value
+counts who holds it and is given back when nobody does. The compiler is written in Orion and compiles itself.
 
 ```python
 define main() -> number:
@@ -63,7 +63,7 @@ The ones worth knowing by name:
 | `tools/docs_check.sh` | every code sample in the Field Guide compiles |
 | `tools/wasm_conformance.sh` | the smoke tests answer the same in a web page |
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
-| `tools/region_shrink_test.sh` | the arena gives memory back and does not thrash |
+| `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
 | `tools/compare.py` | the same small programs in Orion, C, Rust, Go, Java, JavaScript and Python |

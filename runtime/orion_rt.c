@@ -89,463 +89,11 @@ static long long psr_depth_level = 0;
 long long psr_depth_bump(void) { psr_depth_level += 1; return psr_depth_level; }
 long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; return psr_depth_level; }
 
-/* ---- Adaptive regions ------------------------------------------------
- * Regions (arena, frame, pools) start SMALL and the runtime sizes
- * them: at a reset the region is empty by definition, so the backing
- * buffer can be swapped for a bigger one with zero live pointers.
- * Overflow mid-cycle chains onto a per-region list and is freed
- * (poisoned) at that same reset - spill is slow for one cycle, never
- * a leak, and the next reset has grown the buffer to fit. The engine
- * picks how much it needs; nobody hand-tunes byte counts. Grow-only:
- * caps converge to less than ~2.7x the real peak per workload. */
-
-typedef struct orion_ovf {
-    struct orion_ovf *next;
-    size_t size;
-} orion_ovf;
-
-static void *ovf_push(orion_ovf **head, size_t *bytes, size_t size) {
-    orion_ovf *b = (orion_ovf *)malloc(sizeof(orion_ovf) + size);
-    if (!b) return NULL;
-    b->next = *head;
-    b->size = size;
-    *head = b;
-    *bytes += size;
-    return (void *)(b + 1);
-}
-
-static void ovf_drain(orion_ovf **head, size_t *bytes) {
-    orion_ovf *b = *head;
-    while (b) {
-        orion_ovf *n = b->next;
-        memset(b + 1, 0xDD, b->size);
-        free(b);
-        b = n;
-    }
-    *head = NULL;
-    *bytes = 0;
-}
-
-/* Region-lifetime forensics. region_fit frees a region's old buffer when
- * it grows; a struct built in that region and read after the reset now
- * points into freed (or reused) memory - the classic "value outlived its
- * region" bug that is otherwise a cryptic wild-pointer crash. Remember the
- * last few freed ranges (and the live region bounds) so the crash filter
- * can NAME the region a bad pointer belonged to and prescribe the fix. */
-#define ORION_FREED_RING 8
-static struct {
-    uintptr_t lo, hi;
-    const char *name;
-} orion_freed[ORION_FREED_RING];
-static int orion_freed_n = 0;
-static int orion_region_resized = 0; /* any region grown+freed this run */
-
-static void orion_note_freed(const char *name, unsigned char *base, size_t cap) {
-    int i = orion_freed_n % ORION_FREED_RING;
-    orion_freed[i].lo = (uintptr_t)base;
-    orion_freed[i].hi = (uintptr_t)base + cap;
-    orion_freed[i].name = name;
-    orion_freed_n++;
-    orion_region_resized = 1;
-}
-
-/* Which region does `addr` fall in? Returns a human sentence or NULL. Checks
- * freed ranges first (the actionable case), then the live regions. */
-static const char *orion_region_of(uintptr_t a) {
-    for (int i = 0; i < ORION_FREED_RING; i++)
-        if (orion_freed[i].lo && a >= orion_freed[i].lo && a < orion_freed[i].hi)
-            return orion_freed[i].name;
-    return NULL;
-}
-
-/* Swap an EMPTY region's buffer for one that fits what the last cycle
- * actually needed. Call only at reset.
- *
- * GROW when the last cycle's peak crowds the buffer (> 3/4 of cap):
- * double until it fits, so the next cycle bumps instead of spilling.
- *
- * SHRINK when the buffer DWARFS the region's recent working set and has
- * done so for a SUSTAINED stretch: halve one step. A transient spike - a
- * heavy render frame, a compaction - otherwise pins RSS at the
- * high-water for the whole session (the grow-only bug: fireplace idled
- * at 223 MB because one busy frame grew the arena to 54 MB and it never
- * came back).
- *
- * The hysteresis (`streak`) is what stops thrash. Without it, a game that
- * alternates a busy render frame (need ~700 KB) with an idle frame
- * (need ~0) grows on the busy frame and shrinks on the idle one, every
- * frame, forever. So a region only shrinks after `SHRINK_PATIENCE`
- * CONSECUTIVE resets all sat under 1/4 of cap; any single healthy cycle
- * resets the streak. A cap that matches the working set (need in the
- * comfortable [1/4, 3/4] band) is left exactly alone. `high`, if
- * non-NULL, is retracted to `need` on a shrink so the mem report shows
- * the recent peak, not a stale session high-water. `streak` NULL opts a
- * region out of shrinking (pools are ring-bounded and never spike). */
-#define SHRINK_PATIENCE 45  /* ~0.75 s at 60 fps of sustained low use */
-static void region_fit(const char *name, unsigned char **base, size_t *cap,
-                       size_t *high, size_t need, size_t floor, int *streak) {
-    if (!*base) return;
-    if (need > (*cap / 4) * 3) {
-        size_t want = *cap;
-        while ((want / 4) * 3 < need) want *= 2;
-        unsigned char *fresh = (unsigned char *)malloc(want);
-        if (!fresh) return; /* keep the old buffer; spill stays slow */
-        orion_note_freed(name, *base, *cap);
-        free(*base);
-        *base = fresh;
-        *cap = want;
-        if (streak) *streak = 0;
-        fprintf(stderr, "%s[orion] %s region sized to %llu KB%s\n", c_dim(),
-                name, (unsigned long long)(want / 1024u), c_off());
-        return;
-    }
-    if (!streak || *cap <= floor || need >= *cap / 4) {
-        if (streak) *streak = 0; /* healthy use - reset the patience clock */
-        return;
-    }
-    if (++(*streak) < SHRINK_PATIENCE) return;
-    /* Straight down to what actually fits, not half a step at a time. One
-     * expensive frame - the first, which rasterises a font - used to set
-     * the size for the whole session and then take fifteen seconds of
-     * halving to come back, so an app that needs one megabyte held sixty
-     * four. The recent high-water with room to breathe is the honest
-     * answer, and it is reached in one go. */
-    size_t want = *cap / 2;
-    size_t fits = (high && *high > need ? *high : need) * 2;
-    if (fits < want) {
-        want = floor;
-        while (want < fits) want *= 2;
-    }
-    if (want < floor) want = floor;
-    if (want >= *cap) return;
-    unsigned char *fresh = (unsigned char *)malloc(want);
-    if (!fresh) return; /* keep the old buffer; nothing lost */
-    orion_note_freed(name, *base, *cap);
-    free(*base);
-    *base = fresh;
-    *cap = want;
-    *streak = 0;
-    if (high) *high = need;
-    fprintf(stderr, "%s[orion] %s region sized down to %llu KB%s\n", c_dim(),
-            name, (unsigned long long)(want / 1024u), c_off());
-}
-
-/* Thread-local allocation MODE - the foundation for running Orion systems on
- * worker threads. A worker's mode flags default to off/-1 (its own TLS copy),
- * so every allocation it makes falls straight through orion_alloc to malloc
- * (thread-safe) instead of bumping a region pointer shared with the main
- * thread. The bump regions themselves (arena/frame/pool buffers) stay
- * single-threaded: ONLY the main thread ever turns a mode on, so only it ever
- * touches those buffers. Single-threaded behaviour is byte-identical - the main
- * thread is just "thread 0" with the same defaults. Stats counters (alloc_total
- * etc.) may tear across threads; benign (profiling only, never memory safety). */
 #if defined(_WIN32) && defined(_MSC_VER) && !defined(__clang__)
 #define ORION_TLS __declspec(thread)
 #else
 #define ORION_TLS _Thread_local
 #endif
-
-/* ---- Frame arena ---------------------------------------------------
- * Every runtime allocation (lists, maps, text concat/join, structs)
- * routes through orion_alloc. Default mode = plain malloc (compilers
- * and tools never notice). A game loop flips to arena mode per epoch:
- *
- *   orion_arena_reset(); orion_arena_on();
- *   ...gameplay + render (all transients land in the bump arena)...
- *   orion_arena_off();   // before mutating persistent state, or keep
- *                        // persistent state pre-sized so in-place
- *                        // set/push_mut never allocates
- */
-
-static unsigned char *arena_base = NULL;
-static size_t arena_cap = 0;
-static size_t arena_used = 0;
-static size_t arena_peak = 0; /* max used since last reset (rewind lowers used) */
-static size_t arena_high = 0; /* recent high-water (retracted on a shrink) */
-static int arena_lowstreak = 0; /* consecutive under-used resets (shrink hysteresis) */
-static ORION_TLS int arena_on = 0;
-static orion_ovf *arena_ovf = NULL;
-static size_t arena_ovf_bytes = 0;
-
-#define ARENA_START (256u * 1024u)
-
-long long orion_arena_init(long long bytes) {
-    if (arena_base) free(arena_base);
-    arena_cap = (size_t)bytes;
-    arena_base = (unsigned char *)malloc(arena_cap);
-    arena_used = 0;
-    arena_peak = 0;
-    return arena_base ? 1 : 0;
-}
-
-long long orion_arena_on(void) {
-    if (!arena_base) orion_arena_init(ARENA_START);
-    arena_on = 1;
-    return 1;
-}
-
-long long orion_arena_off(void) { arena_on = 0; return 1; }
-long long orion_arena_active(void) { return arena_on; }
-
-/* ---- Frame region: allocations die at end of frame by DEFAULT -------
- * Three lifetimes, nothing else:
- *   epoch   - the bump arena above (render/dispatch), nests innermost
- *   frame   - this region: on for the whole game frame, reset at its
- *             end; the default for everything the frame allocates
- *   persist - orion_persist_on/off scopes route to malloc: the world,
- *             the log, caches - anything that must outlive the frame
- * A missed persist is not a slow leak: the reset POISONS the used
- * range, so a use-after-frame read crashes deterministically on the
- * next frame in every build. */
-
-static unsigned char *frame_base = NULL;
-static size_t frame_cap = 0;
-static size_t frame_used = 0;
-static size_t frame_high = 0;
-static int frame_lowstreak = 0; /* shrink hysteresis, see region_fit */
-static ORION_TLS int frame_on = 0;
-static ORION_TLS int persist_depth = 0;
-static orion_ovf *frame_ovf = NULL;
-static size_t frame_ovf_bytes = 0;
-
-#define FRAME_START (256u * 1024u)
-
-long long orion_frame_init(long long bytes) {
-    if (frame_base) free(frame_base);
-    frame_cap = (size_t)bytes;
-    frame_base = (unsigned char *)malloc(frame_cap);
-    frame_used = 0;
-    return frame_base ? 1 : 0;
-}
-
-long long orion_frame_on(void) {
-    if (!frame_base) orion_frame_init(FRAME_START);
-    frame_on = 1;
-    return 1;
-}
-
-long long orion_frame_off(void) { frame_on = 0; return 1; }
-
-long long orion_frame_reset(void) {
-    size_t need = frame_used + frame_ovf_bytes;
-    ovf_drain(&frame_ovf, &frame_ovf_bytes);
-    if (frame_base && frame_used > 0) {
-        memset(frame_base, 0xDD, frame_used);
-    }
-    region_fit("frame", &frame_base, &frame_cap, &frame_high, need, FRAME_START,
-               &frame_lowstreak);
-    frame_used = 0;
-    return 1;
-}
-
-long long orion_frame_used(void) { return (long long)frame_used; }
-long long orion_frame_high(void) { return (long long)frame_high; }
-long long orion_frame_cap(void) { return (long long)frame_cap; }
-
-long long orion_persist_on(void) { persist_depth++; return 1; }
-long long orion_persist_off(void) {
-    if (persist_depth > 0) persist_depth--;
-    return 1;
-}
-
-/* ---- Pools: generational scratch for retiring data ------------------
- * Two small bump pools for data with RING lifetime (world snapshots):
- * a generation fills one pool while the other's generation ages out of
- * the ring; once retired, the pool resets. Bounded by construction.
- * A pool overrides the persist scope while selected (the caller is
- * explicitly choosing a shorter lifetime). */
-
-/* Pools are DYNAMIC: every world allocates its own set via
- * orion_pool_alloc (atlas takes 4 per world - snapshot ring x2 +
- * tick log x2), so region-as-world scales without shared lifetime
- * clocks. Same retirement proofs, per world. */
-#define POOL_START (128u * 1024u)
-static unsigned char **pool_base = NULL;
-static size_t *pool_cap = NULL;
-static size_t *pool_used = NULL;
-static size_t *pool_high = NULL;
-static orion_ovf **pool_ovf = NULL;
-static size_t *pool_ovf_bytes = NULL;
-static long long pool_count = 0;
-static long long pool_room = 0;
-static ORION_TLS int pool_active = -1;
-
-long long orion_pool_alloc(void) {
-    if (pool_count == pool_room) {
-        pool_room = pool_room == 0 ? 8 : pool_room * 2;
-        pool_base = (unsigned char **)realloc(pool_base,
-                                              pool_room * sizeof(void *));
-        pool_cap = (size_t *)realloc(pool_cap, pool_room * sizeof(size_t));
-        pool_used = (size_t *)realloc(pool_used, pool_room * sizeof(size_t));
-        pool_high = (size_t *)realloc(pool_high, pool_room * sizeof(size_t));
-        pool_ovf = (orion_ovf **)realloc(pool_ovf, pool_room * sizeof(void *));
-        pool_ovf_bytes =
-            (size_t *)realloc(pool_ovf_bytes, pool_room * sizeof(size_t));
-    }
-    long long i = pool_count;
-    pool_base[i] = NULL;
-    pool_cap[i] = 0;
-    pool_used[i] = 0;
-    pool_high[i] = 0;
-    pool_ovf[i] = NULL;
-    pool_ovf_bytes[i] = 0;
-    pool_count++;
-    return i;
-}
-
-/* Pool selection is a small STACK: a log/snapshot pool selected
- * inside a world-state scope must restore the OUTER pool on off,
- * not drop to persist - that drop was an invisible leak-by-scope. */
-static int pool_prev[8];
-static int pool_depth = 0;
-
-long long orion_pool_on(long long i) {
-    if (i < 0 || i >= pool_count) return 0;
-    if (!pool_base[i]) {
-        pool_base[i] = (unsigned char *)malloc(POOL_START);
-        pool_cap[i] = POOL_START;
-        pool_used[i] = 0;
-    }
-    if (pool_depth < 8) pool_prev[pool_depth++] = pool_active;
-    pool_active = (int)i;
-    return 1;
-}
-
-long long orion_pool_off(void) {
-    pool_active = pool_depth > 0 ? pool_prev[--pool_depth] : -1;
-    return 1;
-}
-
-long long orion_pool_used(long long i) {
-    if (i < 0 || i >= pool_count) return 0;
-    return (long long)pool_used[i];
-}
-/* True pressure: in-buffer bytes PLUS the overflow chain - a full
- * pool spills to malloc silently, and compaction thresholds must
- * see that, not a number frozen at capacity. */
-long long orion_pool_pressure(long long i) {
-    if (i < 0 || i >= pool_count) return 0;
-    return (long long)(pool_used[i] + pool_ovf_bytes[i]);
-}
-long long orion_pool_high(long long i) {
-    if (i < 0 || i >= pool_count) return 0;
-    return (long long)pool_high[i];
-}
-long long orion_pool_cap(long long i) {
-    if (i < 0 || i >= pool_count) return 0;
-    return (long long)pool_cap[i];
-}
-
-/* Does this i64, read as an address, point INTO pool i's live buffer?
- *
- * Named atlas_ rather than orion_ deliberately: the emitter skips emitting a
- * `declare` for extern names starting with orion_, on the assumption that it
- * emits their bodies itself. This one lives in orion_rt.c, which is linked
- * per program, so it needs the declare.
- *
- * The persistence boundary is already safe: a pointer born in the arena or
- * frame region and stored into a persistent slot is evacuated as a typed deep
- * copy, or aborts (see orion_arena_ptr_guard / the evacuation codes). What that
- * cannot see is a POOL-GENERATION crossing: at compaction the live state is
- * rebuilt into the other generation and the retiring one is reset, so a value
- * still aiming into the retiring pool is a dangle - and both sides look alike
- * to any persistence check, because both are pools.
- *
- * The cell word that carries such a value is untyped, so the runtime cannot
- * know whether it is an int or a pointer. It CAN say whether it falls inside a
- * live pool buffer, which is enough to build a detector: after a compaction
- * rebuild, any cell field whose value lands inside the RETIRED pool is either a
- * pointer that was copied by bits, or an integer that coincidentally equals a
- * heap address. The first is the bug; the second is a false positive, and the
- * caller reports rather than assumes - which is why this returns a fact, not a
- * verdict. A typed cell layout is what removes the question entirely.
- *
- * Compared against `used`, not `cap`: only the bytes actually handed out can
- * be the target of a live pointer. */
-long long atlas_pool_holds(long long i, long long v) {
-    if (i < 0 || i >= pool_count) return 0;
-    if (!pool_base[i] || pool_used[i] == 0) return 0;
-    const unsigned char *p = (const unsigned char *)(intptr_t)v;
-    return (p >= pool_base[i] && p < pool_base[i] + pool_used[i]) ? 1 : 0;
-}
-
-/* Is this value a TEXT living in some pool - decided structurally, not guessed?
- *
- * The generation-crossing problem exists because a cell word is untyped: an
- * int and a text pointer are the same 64 bits, so compaction cannot know which
- * fields to deep-copy and the writer has had to declare them by hand. Declaring
- * is something you can forget, and forgetting it was a live crash twice in one
- * day.
- *
- * But a text is not shapeless. It is [hash:i64][len:i64][bytes..NUL] with the
- * pointer aimed at the bytes, so a candidate can be CHECKED rather than assumed:
- * it must land inside a live pool, its 16-byte header must fit inside that same
- * pool, the length it claims must fit too, and the byte at that length must be
- * the terminator. An integer that satisfies all four by coincidence is not a
- * thing that happens - it would have to equal a heap address whose preceding
- * sixteen bytes happen to encode its own exact length.
- *
- * That turns "declare your text fields" from a rule you must remember into a
- * question the runtime can answer, which is the difference between a mistake
- * being detectable and being unmakeable. Only POOL texts need this: a literal
- * lives in rodata and a persisted text on the malloc heap, and neither is
- * reclaimed by a generation flip, so sharing those is already safe. */
-long long atlas_any_pool_text(long long v) {
-    if (v == 0) return 0;
-    const unsigned char *p = (const unsigned char *)(intptr_t)v;
-    for (long long i = 0; i < pool_count; i++) {
-        const unsigned char *base = pool_base[i];
-        if (!base || pool_used[i] == 0) continue;
-        const unsigned char *end = base + pool_used[i];
-        if (p < base || p >= end) continue;
-        if (p - 16 < base) return 0;              /* header must fit */
-        long long len = ((const long long *)p)[-1];
-        if (len < 0 || len > (long long)(end - p) - 1) return 0;
-        if (p[len] != 0) return 0;                /* NUL where it claims */
-        return 1;
-    }
-    return 0;
-}
-
-/* Is this value a non-null pointer into some live pool that is NOT a text?
- *
- * A pool text can be relocated across a generation flip because its shape is
- * self-verifying (atlas_any_pool_text). A pool CONTAINER cannot: a list is
- * [cap][len][elems] and a map [entries][cap][len][ix][mask], with no terminator,
- * so cap/len are just plausible integers - detecting one is not certain enough
- * to safely deep-copy it (a misread would dereference garbage). And even if it
- * were, relocating it needs the element types the cell word has erased.
- *
- * So the honest move is not to relocate it silently but to SEE it at spawn. If a
- * cell value lands inside a live pool and is not a verifiable text, it is either
- * a container that will dangle at the next compaction, or an integer that
- * happens to equal a live pool address - both worth a word at the point of
- * creation rather than a wandering crash later. Reports, never aborts, never
- * dereferences: safe even on the rare coincidental integer. */
-long long atlas_unrelocatable_pool_ptr(long long v) {
-    if (v == 0) return 0;
-    if (atlas_any_pool_text(v) == 1) return 0;
-    const unsigned char *p = (const unsigned char *)(intptr_t)v;
-    for (long long i = 0; i < pool_count; i++) {
-        const unsigned char *base = pool_base[i];
-        if (!base || pool_used[i] == 0) continue;
-        if (p >= base && p < base + pool_used[i]) return 1;
-    }
-    return 0;
-}
-
-long long orion_pool_reset(long long i) {
-    if (i < 0 || i >= pool_count) return 0;
-    size_t need = pool_used[i] + pool_ovf_bytes[i];
-    ovf_drain(&pool_ovf[i], &pool_ovf_bytes[i]);
-    if (pool_base[i] && pool_used[i] > 0) {
-        memset(pool_base[i], 0xDD, pool_used[i]);
-    }
-    region_fit("pool", &pool_base[i], &pool_cap[i], &pool_high[i], need,
-               POOL_START, NULL);
-    pool_used[i] = 0;
-    return 1;
-}
 
 /* ---- H1: texts carry identity - [hash:i64][len:i64][bytes..NUL],
  * the POINTER aims at bytes so every strcmp/fprintf/extern keeps
@@ -556,18 +104,47 @@ long long orion_pool_reset(long long i) {
  * 5381, mod 1e9+7 - no overflow in plain i64, no XOR needed. */
 #define OTX_MOD 1000000007LL
 
-void *orion_alloc(long long size);
+#if defined(_WIN32)
+struct _RTL_SRWLOCK; /* windows.h comes further down */
+__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+#endif
+/* Only changed while no worker thread runs, so a program without them pays
+ * for one load. */
+int volatile orion_par_live = 0;
+#include "orion_heap.c"
 
 typedef struct { long long h; long long l; char z[1]; } OrionEmptyText;
 static const OrionEmptyText otx_empty = {5381, 0, {0}};
 const char *orion_text_empty(void) { return otx_empty.z; }
 
 char *orion_text_alloc(long long len) {
-    char *base = (char *)orion_alloc(len + 17);
+    char *base = (char *)orion_new(len + 17, KIND_TEXT);
     ((long long *)base)[0] = 0;
     ((long long *)base)[1] = len;
     base[16 + len] = 0;
     return base + 16;
+}
+
+/* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
+ * [cap, len, items]. */
+const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
+    if (lo < 0) lo = 0;
+    if (hi > list[1]) hi = list[1];
+    if (hi < lo) hi = lo;
+    char *out = orion_text_alloc(hi - lo);
+    for (long long i = lo; i < hi; i++) out[i - lo] = (char)list[2 + i];
+    return out;
+}
+
+/* A text of one byte is read-only like any other, so there is one of each. */
+typedef struct { long long h; long long l; char z[8]; } OrionByteText;
+static OrionByteText otx_byte[256];
+const char *orion_byte_text(long long byte) {
+    OrionByteText *t = &otx_byte[byte & 255];
+    t->z[0] = (char)byte;
+    t->l = 1;
+    return t->z;
 }
 
 long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
@@ -601,15 +178,7 @@ char *orion_text_seal(char *p) {
     return p;
 }
 
-/* Force a FRESH copy of a text into the current allocation region (pool /
- * arena / persist). The compiler folds a bare "{t}" interpolation of a Text
- * value to the same pointer - correct for value semantics, but it defeats a
- * deep copy: the "copy" then shares the source's backing store. A snapshot
- * never noticed (its source outlives it), but COMPACTION resets the source
- * pool, so a shared text dangles. This primitive is the honest deep copy the
- * snapshot/compaction paths need for standalone text values (type names,
- * map keys, cell field names). Composite keys ("{ty}:eids") already allocate
- * via concat and need no help. */
+/* A copy of its own. */
 const char *atlas_text_copy(const char *s) {
     if (!s || !s[0]) return otx_empty.z;
     long long n = orion_tlen_c(s);
@@ -634,20 +203,16 @@ const char *orion_text_from_c(const char *s) {
  * as Orion Text so a bundle can surface them as ctx bindings. localtime() is
  * the platform's local zone. Named atlas_* so a plain `extern fn` gets its
  * LLVM declare (orion_* names skip that path). */
-/* Box under persist so the Text is malloc-stable - a frame-region text would
- * dangle once the value flows through a queued astra:set and the region resets
- * before the drain (the crash this replaced). Only allocates when the string
- * changes (minute / day), reusing the stable pointer in between, so the persist
- * churn is negligible. */
+/* Only makes a new text when the string changes (minute / day). */
 static const char *box_stable(const char *now, char *last, size_t cap,
                               const char **cached) {
     if (!*cached || strncmp(now, last, cap) != 0) {
         size_t i = 0;
         for (; now[i] && i + 1 < cap; i++) last[i] = now[i];
         last[i] = 0;
-        orion_persist_on();
+        if (*cached) orion_drop((long long)(uintptr_t)*cached);
         *cached = orion_text_from_c(now);
-        orion_persist_off();
+        orion_hold((long long)(uintptr_t)*cached);
     }
     return *cached;
 }
@@ -698,231 +263,49 @@ long long orion_text_hash(const char *p) {
     if (h != 0) return h;
     long long len = ((const long long *)p)[-1];
     h = 5381;
-    for (long long i = 0; i < len; i++)
-        h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
+    /* Four bytes to a remainder: h < 2^30 and 131^4 < 2^29, so it fits. */
+    long long i = 0;
+    for (; i + 4 <= len; i += 4) {
+        const unsigned char *b = (const unsigned char *)p + i;
+        h = (h * 294499921 + b[0] * 2248091LL + b[1] * 17161 + b[2] * 131 + b[3]) % OTX_MOD;
+    }
+    for (; i < len; i++) h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
     if (h == 0) h = 1;
     ((long long *)p)[-2] = h;
     return h;
 }
 
-/* Map keys are OWNED by the map: text keys copy on FIRST insert, so a
- * caller's transient key can never dangle inside a longer-lived map.
- * The copy allocates in the current scope - the same lifetime as the
- * spine growth the insert may do. Kills the shared-key-pointer bug
- * class (two poison-caught crashes in one day) at the language level. */
-void *orion_alloc(long long size);
-const char *orion_key_copy(const char *key) {
-    size_t n = strlen(key);
-    char *copy = orion_text_alloc((long long)n);
-    memcpy(copy, key, n);
-    return copy;
-}
-
-/* Lifetime tripwire: a pointer that lies inside the arena buffer is
- * arena-born and dies at the next reset - storing it in a persistent
- * structure is always a latent use-after-reset. Emitted slot-store
- * code calls this for every pointer value; costs two compares.
- * Fail fast: the store is already corrupt the moment this fires, and
- * the alternative is a wandering strcmp crash minutes later. */
-void orion_arena_ptr_guard(const char *p, const char *key) {
-    if (arena_base && (const unsigned char *)p >= arena_base &&
-        (const unsigned char *)p < arena_base + arena_cap) {
-        fprintf(stderr,
-                "%s[orion] FATAL: arena pointer stored in persistent slot "
-                "'%s' - it would dangle at the next arena reset%s\n",
-                c_red(), key, c_off());
-        fflush(stderr);
-        abort();
-    }
-    if (frame_base && (const unsigned char *)p >= frame_base &&
-        (const unsigned char *)p < frame_base + frame_cap) {
-        fprintf(stderr,
-                "%s[orion] FATAL: frame-region pointer stored in persistent "
-                "slot '%s' - wrap the write in a persist scope%s\n",
-                c_red(), key, c_off());
-        fflush(stderr);
-        abort();
-    }
-}
-
-/* ---- Persistence-boundary evacuation (memory-safety class 2) ----
- * slot_set with a pointer value routes here instead of the guard: a
- * pointer into the arena/frame region would dangle at the next reset,
- * so the store EVACUATES a deep copy to the malloc heap, typed by the
- * code the emitter derived statically at the callsite:
- *   0 opaque  (struct/fn/unknown - abort if in-region, can't copy)
- *   1 text    2 flat list    3 list of texts
- *   4 map     5 list of maps
- * Layouts mirror the emitted LLVM exactly: list = [cap][len][elems],
- * map handle = [entries][cap][len] with (key,val) i64 pairs. Map keys
- * copy when they point into a region (text keys born there); int keys
- * never alias region addresses in practice. Map VALUES are untyped -
- * an in-region value still aborts, but now with the reason. */
-/* A region-born value can live in the bump buffer OR in an overflow
- * chunk (ovf_push when the buffer was full) OR in a pool. The overflow
- * chunks were invisible here: a value born in one passed the region
- * check as "ordinary heap", the slot kept the raw pointer, and the next
- * reset's ovf_drain freed the memory under it - a dangling cache that
- * crashed on the first large-enough block (measured: dots' hue cache
- * after an arena grow). Walk the chains too; evac is a slot_set-only
- * cost and the chains are short-lived by construction. */
-static int ovf_owns(const orion_ovf *b, const void *p) {
-    for (; b; b = b->next) {
-        const unsigned char *d = (const unsigned char *)(b + 1);
-        if ((const unsigned char *)p >= d && (const unsigned char *)p < d + b->size)
-            return 1;
-    }
-    return 0;
-}
-static int oe_in_region(const void *p) {
-    if (arena_base && (const unsigned char *)p >= arena_base &&
-        (const unsigned char *)p < arena_base + arena_cap) return 1;
-    if (frame_base && (const unsigned char *)p >= frame_base &&
-        (const unsigned char *)p < frame_base + frame_cap) return 1;
-    if (ovf_owns(arena_ovf, p) || ovf_owns(frame_ovf, p)) return 1;
-    for (long long i = 0; i < pool_count; i++) {
-        if (pool_base && pool_base[i] && (const unsigned char *)p >= pool_base[i] &&
-            (const unsigned char *)p < pool_base[i] + pool_cap[i]) return 1;
-        if (pool_ovf && ovf_owns(pool_ovf[i], p)) return 1;
-    }
-    return 0;
-}
-static void oe_fatal(const char *what, const char *key) {
-    fprintf(stderr,
-            "%s[orion] FATAL: %s born in a region stored in persistent "
-            "slot '%s' - no copier for its type; persist the value "
-            "explicitly%s\n",
-            c_red(), what, key, c_off());
-    fflush(stderr);
-    abort();
-}
-/* ---- Deferred free of overwritten slot copies -----------------------
- * Evacuation mallocs a private copy per slot_set; overwriting the same
- * key used to leak the previous copy forever (measured: ~70KB per
- * recolour in dots' hue cache - every keystroke). The old copy cannot
- * be freed immediately (a parked task may still hold the pointer from
- * slot_get), so it is QUEUED here and freed by orion_slot_gc(), which
- * the server loop calls at the same proven-quiet moment it sweeps the
- * arena (no connection task alive). Safety against aliasing (the same
- * copy stored under two keys): gc rescans the live slot table and only
- * frees queued blocks no slot still points at.
- * evq = "ours": every block evacuation mallocs. Only members are ever
- * queued or freed - program-born malloc values are never touched. */
-static void **evq_tab; static size_t evq_cap, evq_n;
-static void **pend_tab; static size_t pend_cap, pend_n;
-static size_t evq_slot(void **tab, size_t cap, const void *p) {
-    size_t h = ((size_t)(uintptr_t)p) * 2654435761u;
-    return h & (cap - 1);
-}
-static void evq_add(const void *p) {
-    if (!p) return;
-    if (evq_cap == 0 || evq_n * 10 >= evq_cap * 7) {
-        size_t ncap = evq_cap ? evq_cap * 2 : 256;
-        void **nt = (void **)calloc(ncap, sizeof(void *));
-        if (!nt) return;
-        for (size_t i = 0; i < evq_cap; i++)
-            if (evq_tab[i]) {
-                size_t j = evq_slot(nt, ncap, evq_tab[i]);
-                while (nt[j]) j = (j + 1) & (ncap - 1);
-                nt[j] = evq_tab[i];
-            }
-        free(evq_tab);
-        evq_tab = nt;
-        evq_cap = ncap;
-    }
-    size_t j = evq_slot(evq_tab, evq_cap, p);
-    while (evq_tab[j]) {
-        if (evq_tab[j] == p) return;
-        j = (j + 1) & (evq_cap - 1);
-    }
-    evq_tab[j] = (void *)p;
-    evq_n++;
-}
-static int evq_has(const void *p) {
-    if (!p || !evq_cap) return 0;
-    size_t j = evq_slot(evq_tab, evq_cap, p);
-    while (evq_tab[j]) {
-        if (evq_tab[j] == p) return 1;
-        j = (j + 1) & (evq_cap - 1);
-    }
-    return 0;
-}
-/* move a member from the set to the pending-free queue (open addressing
- * cannot delete without tombstones, so membership just moves over) */
-static void evq_queue(const void *p) {
-    if (!p || !evq_cap) return;
-    size_t j = evq_slot(evq_tab, evq_cap, p);
-    while (evq_tab[j]) {
-        if (evq_tab[j] == p) {
-            if (pend_n == pend_cap) {
-                size_t nc = pend_cap ? pend_cap * 2 : 64;
-                void **nt = (void **)realloc(pend_tab, nc * sizeof(void *));
-                if (!nt) return;
-                pend_tab = nt;
-                pend_cap = nc;
-            }
-            pend_tab[pend_n++] = (void *)p;
-            return; /* stays in evq too - gc reconciles both */
-        }
-        j = (j + 1) & (evq_cap - 1);
-    }
-}
-
-static const char *oe_text(const char *p) {
-    if (!p) return otx_empty.z;
-    size_t n = strlen(p);
-    char *c = (char *)malloc(n + 17);
-    ((long long *)c)[0] = 0;
-    ((long long *)c)[1] = (long long)n;
-    memcpy(c + 16, p, n + 1);
-    evq_add(c);
-    return c + 16;
-}
-static long long *oe_list_spine(const long long *src) {
-    long long len = src[1];
-    long long *dst = (long long *)malloc((size_t)(len * 8 + 16));
-    dst[0] = len;
-    dst[1] = len;
-    memcpy(dst + 2, src + 2, (size_t)len * 8);
-    evq_add(dst);
-    return dst;
-}
-static const char *oe_map(const char *p, const char *key) {
-    const long long *h = (const long long *)p;
-    const long long *ent = (const long long *)(uintptr_t)h[0];
-    long long cap = h[1], len = h[2];
-    if (cap < 4) cap = 4;
-    /* 40-byte handle: [entries][cap][len][index][imask]. The evacuated copy
-     * starts with NO hash index (slots 3/4 = 0); it is rebuilt lazily on the
-     * next set/lookup, and its index (malloc'd) then matches this persist copy's
-     * lifetime. See orion_map_idx_build in emit_runtime. */
-    long long *nh = (long long *)malloc(40);
-    long long *ne = (long long *)malloc((size_t)cap * 16);
-    nh[0] = (long long)(uintptr_t)ne;
-    nh[1] = cap;
-    nh[2] = len;
-    nh[3] = 0;
-    nh[4] = 0;
-    for (long long i = 0; i < len; i++) {
-        long long k = ent[i * 2], v = ent[i * 2 + 1];
-        if (oe_in_region((const void *)(uintptr_t)k))
-            k = (long long)(uintptr_t)oe_text((const char *)(uintptr_t)k);
-        if (oe_in_region((const void *)(uintptr_t)v))
-            oe_fatal("map value", key);
-        ne[i * 2] = k;
-        ne[i * 2 + 1] = v;
-    }
-    return (const char *)nh;
-}
 /* The generated slot store: a single map behind @orion_slots, with
  * C-ABI map helpers emitted next to it - reachable from here. */
 extern void *orion_slots;
 extern long long orion_map_has(void *m, const char *key);
 extern long long orion_map_get(void *m, const char *key);
 
-extern void *orion_map_new_persist(void);
 extern long long orion_map_idx_find(void *m, const char *key);
-extern void orion_map_set_persist(void *m, const char *key, long long v);
+
+/* The slot store is shared by every thread. */
+#if defined(_WIN32)
+static void *slot_lock = NULL; /* SRWLOCK_INIT is a null pointer */
+static void slots_enter(void) { if (orion_par_live) AcquireSRWLockExclusive((void *)&slot_lock); }
+static void slots_leave(void) { if (orion_par_live) ReleaseSRWLockExclusive((void *)&slot_lock); }
+#else
+static void slots_enter(void) {}
+static void slots_leave(void) {}
+#endif
+
+/* A mixed table's values are untyped words. Whoever builds one may keep a
+ * table of small numbers beside it, saying what each key holds; the first
+ * write to the table drops it. 0 when nothing is known. */
+long long table_note(void *t, void *note) {
+    orion_hold((long long)(uintptr_t)note);
+    table_forget((long long *)t);
+    ((long long *)t)[5] = (long long)(uintptr_t)note;
+    return 0;
+}
+long long table_noted(void *t, const char *key) {
+    void *note = (void *)(uintptr_t)((long long *)t)[5];
+    return note && orion_map_has(note, key) ? orion_map_get(note, key) : 0;
+}
 
 /* A slot is one untyped word, so what was written is kept beside it: a read
  * of another kind stops instead of answering with somebody else's bits. No
@@ -936,186 +319,98 @@ static long long *slot_word(long long at) {
     return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
 }
 
-long long orion_slot_put(const char *key, long long word, long long kind) {
-    if (!orion_slots) orion_slots = orion_map_new_persist();
-    long long at = orion_map_idx_find(orion_slots, key);
+/* Write `word`, which the caller holds for the slot, and answer what lay there
+ * before. */
+static long long slot_write(const char *key, long long word, long long kind) {
+    if (!orion_slots) orion_slots = orion_table_new(16);
+    long long was = 0, at = orion_map_idx_find(orion_slots, key);
     if (at >= 0) {
-        *slot_word(at) = word;
+        was = *slot_word(at);
     } else {
         at = ((long long *)orion_slots)[2];
         if (at == slot_kinds_cap) {
             slot_kinds_cap = at ? at * 2 : 64;
             slot_kinds = (unsigned char *)realloc(slot_kinds, (size_t)slot_kinds_cap);
-            if (!slot_kinds) {
-                fprintf(stderr, "[orion] out of memory in the slot store\n");
-                exit(70);
-            }
+            if (!slot_kinds) heap_out_of_memory();
         }
-        orion_map_set_persist(orion_slots, key, word);
+        orion_table_set(orion_slots, key, 0);
     }
+    *slot_word(at) = word;
     slot_kinds[at] = (unsigned char)kind;
+    return was;
+}
+
+/* What the emitter calls. */
+long long orion_slot_store(const char *key, long long word, long long kind) {
+    orion_hold(word);
+    slots_enter();
+    long long was = slot_write(key, word, kind);
+    slots_leave();
+    orion_drop(was);
     return 0;
 }
 
-static long long slot_find(const char *key) {
-    return orion_slots ? orion_map_idx_find(orion_slots, key) : -1;
+typedef struct { long long at, word, kind; } slot_seen;
+
+static slot_seen slot_find(const char *key) {
+    slot_seen seen = {-1, 0, SLOT_WHOLE};
+    if (orion_slots) seen.at = orion_map_idx_find(orion_slots, key);
+    if (seen.at >= 0) {
+        seen.word = *slot_word(seen.at);
+        seen.kind = slot_kinds[seen.at];
+    }
+    return seen;
 }
 
-long long orion_slot_holds(const char *key) { return slot_find(key) >= 0; }
+static slot_seen slot_read(const char *key) {
+    slots_enter();
+    slot_seen seen = slot_find(key);
+    slots_leave();
+    return seen;
+}
+
+long long orion_slot_holds(const char *key) { return slot_read(key).at >= 0; }
 
 long long orion_trail_note_trap(void);
 
-static void slot_wrong_kind(const char *key, long long at, const char *wanted) {
+static void slot_wrong_kind(const char *key, long long kind, const char *wanted) {
     static const char *const held[] = {
         "a whole number", "a number with decimals", "text, a list or a table"};
     fflush(stdout);
     fprintf(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
-            key, held[slot_kinds[at]], wanted);
+            key, held[kind], wanted);
     orion_trail_note_trap();
     exit(70);
 }
 
 long long orion_slot_whole(const char *key) {
-    long long at = slot_find(key);
-    if (at < 0) return 0;
-    if (slot_kinds[at] != SLOT_WHOLE) slot_wrong_kind(key, at, "a whole number");
-    return *slot_word(at);
+    slot_seen seen = slot_read(key);
+    if (seen.kind != SLOT_WHOLE) slot_wrong_kind(key, seen.kind, "a whole number");
+    return seen.word;
 }
 
 double orion_slot_real(const char *key) {
-    long long at = slot_find(key);
-    if (at < 0) return 0;
-    if (slot_kinds[at] == SLOT_POINTER) slot_wrong_kind(key, at, "a number");
-    if (slot_kinds[at] == SLOT_WHOLE) return (double)*slot_word(at);
+    slot_seen seen = slot_read(key);
+    if (seen.kind == SLOT_POINTER) slot_wrong_kind(key, seen.kind, "a number");
+    if (seen.kind == SLOT_WHOLE) return (double)seen.word;
     double real;
-    memcpy(&real, slot_word(at), sizeof real);
+    memcpy(&real, &seen.word, sizeof real);
     return real;
 }
 
-const char *orion_slot_pointer(const char *key) {
-    long long at = slot_find(key);
-    if (at < 0) return orion_text_empty();
-    if (slot_kinds[at] != SLOT_POINTER) slot_wrong_kind(key, at, "text, a list or a table");
-    return (const char *)(uintptr_t)*slot_word(at);
+static const char *slot_pointer(const char *key, slot_seen seen) {
+    if (seen.at < 0) return orion_text_empty();
+    if (seen.kind != SLOT_POINTER) slot_wrong_kind(key, seen.kind, "text, a list or a table");
+    return (const char *)(uintptr_t)seen.word;
 }
 
-/* Queue the key's OLD value for deferred free, if it was one of our
- * evacuated copies. code tells the shape: a text's malloc base sits 16
- * bytes before the pointer, a list spine IS its base, and a list:text's
- * elements are queued too. Maps (code 4/5) are skipped in this first
- * step - their copies still leak on overwrite, but map-valued slots are
- * written once, not per keystroke. */
-static void oe_queue_old(const char *key, const void *newp, long long code) {
-    if (!key || !orion_slots) return;
-    if (!orion_map_has(orion_slots, key)) return;
-    const void *old = (const void *)(uintptr_t)orion_map_get(orion_slots, key);
-    if (!old || old == newp) return;
-    if (code == 1) {
-        evq_queue((const char *)old - 16);
-        return;
-    }
-    if (code == 2 || code == 3) {
-        if (!evq_has(old)) return;
-        if (code == 3) {
-            const long long *d = (const long long *)old;
-            for (long long i = 0; i < d[1]; i++) {
-                const void *e = (const void *)(uintptr_t)d[i + 2];
-                if (e) evq_queue((const char *)e - 16);
-            }
-        }
-        evq_queue(old);
-    }
-}
-
-/* Free everything queued that NO slot still points at (aliasing guard:
- * the same copy can be stored under two keys), and drop the freed
- * blocks from the ownership set so a recycled address can never be
- * mistaken for ours. Called by the server loop at its proven-quiet
- * moment - no connection task alive, right after the arena sweep. */
-long long orion_slot_gc(void) {
-    if (!pend_n) return 0;
-    long long freed = 0;
-    long long *lv = NULL;
-    long long ln = 0;
-    if (orion_slots) {
-        const long long *h = (const long long *)orion_slots;
-        const long long *ent = (const long long *)(uintptr_t)h[0];
-        ln = h[2];
-        lv = (long long *)malloc((size_t)(ln > 0 ? ln : 1) * 8);
-        if (!lv) return 0;
-        for (long long i = 0; i < ln; i++) lv[i] = ent[i * 2 + 1];
-    }
-    for (size_t k = 0; k < pend_n; k++) {
-        const char *b = (const char *)pend_tab[k];
-        int live = 0;
-        for (long long i = 0; i < ln; i++) {
-            const char *v = (const char *)(uintptr_t)lv[i];
-            if (v == b || v == b + 16) { live = 1; break; }
-        }
-        if (live) continue;
-        /* the ownership check is the GATE: a block queued twice (same
-         * copy under two keys) is tombstoned on the first pass and
-         * skipped on the second - no double free. Out of the set BEFORE
-         * the free, so a recycled address can never pass evq_has. */
-        int mine = 0;
-        if (evq_cap) {
-            size_t j = evq_slot(evq_tab, evq_cap, b);
-            while (evq_tab[j]) {
-                if (evq_tab[j] == b) { evq_tab[j] = (void *)(uintptr_t)1; mine = 1; break; }
-                j = (j + 1) & (evq_cap - 1);
-            }
-        }
-        if (!mine) continue;
-        free((void *)b);
-        freed++;
-    }
-    /* rebuild the set without tombstones (address 1 markers) */
-    if (freed && evq_cap) {
-        void **nt = (void **)calloc(evq_cap, sizeof(void *));
-        if (nt) {
-            size_t n2 = 0;
-            for (size_t i = 0; i < evq_cap; i++) {
-                void *p = evq_tab[i];
-                if (!p || p == (void *)(uintptr_t)1) continue;
-                size_t j = evq_slot(nt, evq_cap, p);
-                while (nt[j]) j = (j + 1) & (evq_cap - 1);
-                nt[j] = p;
-                n2++;
-            }
-            free(evq_tab);
-            evq_tab = nt;
-            evq_n = n2;
-        }
-    }
-    free(lv);
-    pend_n = 0;
-    return freed;
-}
-
-const char *orion_slot_evac(const char *p, const char *key, long long code) {
-    oe_queue_old(key, p, code);
-    if (!p || !oe_in_region(p)) return p;
-    if (code == 1) return oe_text(p);
-    if (code == 2) return (const char *)oe_list_spine((const long long *)p);
-    if (code == 3) {
-        long long *d = oe_list_spine((const long long *)p);
-        for (long long i = 0; i < d[1]; i++)
-            if (oe_in_region((const void *)(uintptr_t)d[i + 2]))
-                d[i + 2] = (long long)(uintptr_t)
-                    oe_text((const char *)(uintptr_t)d[i + 2]);
-        return (const char *)d;
-    }
-    if (code == 4) return oe_map(p, key);
-    if (code == 5) {
-        long long *d = oe_list_spine((const long long *)p);
-        for (long long i = 0; i < d[1]; i++)
-            if (oe_in_region((const void *)(uintptr_t)d[i + 2]))
-                d[i + 2] = (long long)(uintptr_t)
-                    oe_map((const char *)(uintptr_t)d[i + 2], key);
-        return (const char *)d;
-    }
-    oe_fatal("value", key);
-    return p;
+/* Held once for the caller, before another thread can empty the slot. */
+const char *orion_slot_take(const char *key) {
+    slots_enter();
+    slot_seen seen = slot_find(key);
+    orion_hold(seen.word);
+    slots_leave();
+    return slot_pointer(key, seen);
 }
 
 #if !defined(__wasm__)
@@ -1133,18 +428,6 @@ long long orion_file_stamp(const char *path) {
 #endif
 }
 #endif
-long long orion_arena_reset(void) {
-    size_t need = arena_peak + arena_ovf_bytes;
-    ovf_drain(&arena_ovf, &arena_ovf_bytes);
-    region_fit("arena", &arena_base, &arena_cap, &arena_high, need, ARENA_START,
-               &arena_lowstreak);
-    arena_used = 0;
-    arena_peak = 0;
-    return 1;
-}
-long long orion_arena_used(void) { return (long long)arena_used; }
-long long orion_arena_cap(void) { return (long long)arena_cap; }
-
 /* Process commit charge (what Task Manager calls private bytes) - the
  * number the engine's own report anchors on. K32GetProcessMemoryInfo
  * lives in kernel32 on Win7+, declared by hand to skip psapi. */
@@ -1175,13 +458,6 @@ long long orion_os_private_kb(void) {
 #else
 long long orion_os_private_kb(void) { return 0; }
 #endif
-/* Obstack-style partial rewind - callers save a watermark, evacuate
- * their result, and free everything above it in one move. */
-long long orion_arena_rewind(long long mark) {
-    if (mark >= 0 && (size_t)mark <= arena_used) arena_used = (size_t)mark;
-    return 1;
-}
-
 /* Unbuffered stdout so prints survive crashes and kills. MSVCRT treats
  * _IOLBF as full buffering, so _IONBF is the only honest option; game
  * print volume is low enough that it costs nothing. */
@@ -1316,114 +592,47 @@ void octr_add(long long i, long long n) {
 }
 long long octr_get(long long i) { return (i >= 0 && i < 16) ? octr[i] : 0; }
 
-/* Allocation telemetry: total requested bytes, and the subset served
- * by malloc (arena misses + arena-off) - perf probes read both. */
-static long long alloc_total = 0;
-static long long alloc_malloc = 0;
-long long orion_alloc_total(void) { return alloc_total; }
-long long orion_alloc_malloc_total(void) { return alloc_malloc; }
-
-long long orion_arena_high(void) { return (long long)arena_high; }
-
-/* Priority: epoch arena (innermost) > selected pool (beats persist -
- * an explicit shorter lifetime) > persist scope (malloc) > frame
- * region (the frame default) > malloc (setup/tools).
- * Regions never fall through on overflow: the spill chains onto the
- * region's overflow list (same lifetime, freed at its reset) and the
- * reset grows the buffer - so overflow costs a slow cycle, not a
- * leak, and does not count as persist growth. */
-/* ---- Malloc-fallback ledger: WHO is dripping? ----
- * Orb code brackets suspicious regions with orion_ledger_tag(name);
- * every allocation that falls through to raw malloc credits the
- * innermost active tag. orion_ledger_dump prints the table. Zero
- * bookkeeping on region-served allocations - this watches only the
- * immortal route. Tags nest like pools (small stack). */
-#define OL_MAX 32
-static char ol_names[OL_MAX][24];
-static long long ol_bytes[OL_MAX];
-static int ol_count = 0;
-static int ol_cur = -1;
-static int ol_prev[8];
-static int ol_depth = 0;
-
-long long orion_ledger_tag(const char *name) {
-    int idx = -1;
-    for (int i = 0; i < ol_count; i++)
-        if (strncmp(ol_names[i], name, 23) == 0) { idx = i; break; }
-    if (idx < 0 && ol_count < OL_MAX) {
-        idx = ol_count++;
-        size_t n = strlen(name);
-        if (n > 23) n = 23;
-        memcpy(ol_names[idx], name, n);
-        ol_names[idx][n] = 0;
-        ol_bytes[idx] = 0;
-    }
-    if (ol_depth < 8) ol_prev[ol_depth++] = ol_cur;
-    ol_cur = idx;
-    return idx;
-}
-long long orion_ledger_off(void) {
-    ol_cur = ol_depth > 0 ? ol_prev[--ol_depth] : -1;
-    return 1;
-}
-static long long ol_untagged = 0;
-static void ol_note(long long size) {
-    if (ol_cur >= 0) ol_bytes[ol_cur] += size;
-    else ol_untagged += size;
-}
-long long orion_ledger_dump(void) {
-    long long total = ol_untagged;
-    for (int i = 0; i < ol_count; i++) {
-        total += ol_bytes[i];
-        if (ol_bytes[i] > 0)
-            fprintf(stderr, "[ledger] %-23s %lld B\n", ol_names[i],
-                    ol_bytes[i]);
-    }
-    fprintf(stderr, "[ledger] %-23s %lld B\n", "(untagged)", ol_untagged);
-    return total;
-}
-
-void *orion_alloc(long long size) {
-    alloc_total += size;
-    if (pool_active >= 0 && !arena_on) {
-        int i = pool_active;
-        size_t need = ((size_t)size + 15u) & ~(size_t)15u;
-        if (pool_used[i] + need <= pool_cap[i]) {
-            void *p = pool_base[i] + pool_used[i];
-            pool_used[i] += need;
-            if (pool_used[i] > pool_high[i]) pool_high[i] = pool_used[i];
-            return p;
-        }
-        void *p = ovf_push(&pool_ovf[i], &pool_ovf_bytes[i], (size_t)size);
-        if (p) return p;
-    }
-    if (arena_on && arena_base) {
-        size_t need = ((size_t)size + 15u) & ~(size_t)15u;
-        if (arena_used + need <= arena_cap) {
-            void *p = arena_base + arena_used;
-            arena_used += need;
-            if (arena_used > arena_peak) arena_peak = arena_used;
-            if (arena_used > arena_high) arena_high = arena_used;
-            return p;
-        }
-        void *p = ovf_push(&arena_ovf, &arena_ovf_bytes, (size_t)size);
-        if (p) return p;
-    }
-    if (frame_on && persist_depth == 0 && frame_base && pool_active < 0) {
-        size_t need = ((size_t)size + 15u) & ~(size_t)15u;
-        if (frame_used + need <= frame_cap) {
-            void *p = frame_base + frame_used;
-            frame_used += need;
-            if (frame_used > frame_high) frame_high = frame_used;
-            return p;
-        }
-        void *p = ovf_push(&frame_ovf, &frame_ovf_bytes, (size_t)size);
-        if (p) return p;
-    }
-    alloc_malloc += size;
-    ol_note(size);
-    return malloc((size_t)size);
-}
+/* ---- Regions, which are gone ----
+ * Before values counted their holders a program could only give memory back by
+ * marking off a region and emptying it. Programs written then still say so;
+ * there is nothing left for it to do. */
+#define REGION_CALL(name, ...) long long name(__VA_ARGS__) { return 1; }
+#define REGION_SIZE(name, ...) long long name(__VA_ARGS__) { return 0; }
+REGION_CALL(orion_arena_init, long long bytes)
+REGION_CALL(orion_arena_on, void)
+REGION_CALL(orion_arena_off, void)
+REGION_CALL(orion_arena_reset, void)
+REGION_CALL(orion_arena_rewind, long long mark)
+REGION_SIZE(orion_arena_active, void)
+REGION_SIZE(orion_arena_used, void)
+REGION_SIZE(orion_arena_high, void)
+REGION_SIZE(orion_arena_cap, void)
+REGION_CALL(orion_frame_init, long long bytes)
+REGION_CALL(orion_frame_on, void)
+REGION_CALL(orion_frame_off, void)
+REGION_CALL(orion_frame_reset, void)
+REGION_SIZE(orion_frame_used, void)
+REGION_SIZE(orion_frame_high, void)
+REGION_SIZE(orion_frame_cap, void)
+REGION_CALL(orion_persist_on, void)
+REGION_CALL(orion_persist_off, void)
+REGION_SIZE(orion_pool_alloc, void)
+REGION_CALL(orion_pool_on, long long pool)
+REGION_CALL(orion_pool_off, void)
+REGION_CALL(orion_pool_reset, long long pool)
+REGION_SIZE(orion_pool_used, long long pool)
+REGION_SIZE(orion_pool_pressure, long long pool)
+REGION_SIZE(orion_pool_high, long long pool)
+REGION_SIZE(orion_pool_cap, long long pool)
+REGION_SIZE(orion_slot_gc, void)
+REGION_SIZE(orion_alloc_total, void)
+REGION_SIZE(orion_alloc_malloc_total, void)
+REGION_SIZE(orion_ledger_tag, const char *name)
+REGION_CALL(orion_ledger_off, void)
+REGION_SIZE(orion_ledger_dump, void)
+REGION_SIZE(atlas_pool_holds, long long pool, long long word)
+REGION_SIZE(atlas_any_pool_text, long long word)
+REGION_SIZE(atlas_unrelocatable_pool_ptr, long long word)
 
 /* Float-literal support for the compiler: parse a decimal literal with
  * strtod and return its IEEE-754 bit pattern as a 16-digit hex string
@@ -1433,18 +642,81 @@ void *orion_alloc(long long size) {
 const char *orion_f64_literal_hex(const char *s) {
     union { double d; unsigned long long i; } u;
     u.d = strtod(s, NULL);
-    char *buf = (char *)malloc(19 + 16);
-    ((long long *)buf)[0] = 0;
-    ((long long *)buf)[1] = 18;
-    snprintf(buf + 16, 19, "0x%016llX", u.i);
-    return buf + 16;
+    char *buf = orion_text_alloc(18);
+    snprintf(buf, 19, "0x%016llX", u.i);
+    return buf;
 }
 
-/* to_whole / to_real on a text: parse a leading decimal number (optional
- * sign, surrounding spaces fine), 0 when none. The compiler routes the
- * text-typed argument here; numeric arguments never reach these. */
-long long orion_text_to_int(const char *s) { return strtoll(s, NULL, 10); }
-double orion_text_to_f64(const char *s) { return strtod(s, NULL); }
+/* A decimal number and nothing else but spaces around it. strtod alone would
+ * also take "inf", "nan" and hex. 0 when it is not one, 2 when no whole
+ * number holds it, else 1. */
+static int text_number(const char *s, double *real, long long *whole) {
+    const char *p = s;
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+    const char *start = p;
+    int digits = 0, fraction = 0, wide = 0, neg = *p == '-';
+    long long v = 0;   /* counted downwards: the smallest number has no positive twin */
+    if (*p == '-' || *p == '+') p++;
+    for (; *p >= '0' && *p <= '9'; p++, digits++) {
+        int d = *p - '0';
+        if (v < (INT64_MIN + d) / 10) wide = 1;
+        else v = v * 10 - d;
+    }
+    if (!neg && v == INT64_MIN) wide = 1;
+    else if (!neg) v = -v;
+    if (*p == '.') for (p++, fraction = 1; *p >= '0' && *p <= '9'; p++) digits++;
+    if (!digits) return 0;
+    if (*p == 'e' || *p == 'E') {
+        p++; fraction = 1;
+        if (*p == '-' || *p == '+') p++;
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+    if (*p) return 0;
+    *real = strtod(start, NULL);
+    *whole = v;
+    if (!fraction) return wide ? 2 : 1;
+    if (*real >= -9223372036854775808.0 && *real < 9223372036854775808.0) {
+        *whole = (long long)*real;
+        return 1;
+    }
+    return 2;   /* a real, but no whole number holds it */
+}
+
+/* Is `text as number` safe to write? */
+long long text_is_number(const char *s) {
+    double real; long long whole;
+    return text_number(s, &real, &whole) != 0;
+}
+
+static void not_a_number(const char *s, const char *what) {
+    printf("orion: \"%s\" is not %s\n", s, what);
+    orion_trail_note_trap();
+    exit(70);
+}
+
+/* An orb stops the program and says why. */
+long long stop_with(const char *why) {
+    printf("orion: %s\n", why);
+    orion_trail_note_trap();
+    exit(70);
+}
+
+/* to_whole / to_real on a text. The compiler routes the text-typed argument
+ * here; numeric arguments never reach these. */
+long long orion_text_to_int(const char *s) {
+    double real; long long whole;
+    int got = text_number(s, &real, &whole);
+    if (!got) not_a_number(s, "a number");
+    if (got == 2) not_a_number(s, "a number that fits");
+    return whole;
+}
+double orion_text_to_f64(const char *s) {
+    double real; long long whole;
+    if (!text_number(s, &real, &whole)) not_a_number(s, "a number");
+    return real;
+}
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
@@ -1485,9 +757,8 @@ void orion_crumb_rule(const char *rule) {
  * word 2; a closure is a list too ([fn_ptr, flag, captures…]), which is why
  * the guard, the parallel driver and the closure caller all want this one
  * read. Reading it here rather than calling the compiler-emitted
- * `orion_list_at` keeps orion_rt.c linkable ON ITS OWN, which every pure-C
- * harness depends on (tools/region_shrink_test.sh died with "undefined symbol:
- * orion_list_at" when it did not).
+ * `orion_list_at` keeps orion_rt.c linkable ON ITS OWN, which a pure-C
+ * harness depends on.
  *
  * It lives ABOVE the _WIN32 block on purpose. There used to be three identical
  * copies of it, and the one the parallel system driver called was the copy
@@ -1882,6 +1153,38 @@ long long orion_trail_note_trap(void) {
     return n;
 }
 
+/* What stops a program that asks for what cannot be had. `where` is the place
+ * in the source, or NULL where the runtime itself asked. */
+static void orion_stop_at(const char *where) {
+    if (where) printf(" at %s", where);
+    printf("\n");
+    orion_trail_note_trap();
+    exit(70);
+}
+void orion_no_key_at(const char *key, const char *where) {
+    printf("orion: no key \"%s\" in the table", key);
+    orion_stop_at(where);
+}
+void orion_no_key_ik_at(long long key, const char *where) {
+    printf("orion: no key %lld in the table", key);
+    orion_stop_at(where);
+}
+void orion_no_item_at(long long idx, long long len, const char *where) {
+    printf("orion: list index %lld out of range (len %lld)", idx, len);
+    orion_stop_at(where);
+}
+void orion_by_zero_at(long long rest, const char *where) {
+    printf("orion: %s by zero", rest ? "modulo" : "division");
+    orion_stop_at(where);
+}
+void orion_not_whole_at(double x, const char *where) {
+    printf("orion: %g does not fit in a whole number", x);
+    orion_stop_at(where);
+}
+/* What a program built by an older compiler calls. */
+void orion_no_key(const char *key) { orion_no_key_at(key, NULL); }
+void orion_no_key_ik(long long key) { orion_no_key_ik_at(key, NULL); }
+
 #if !defined(_WIN32) && !defined(__wasm__)
 #include <unistd.h>
 #endif
@@ -2119,8 +1422,8 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
             crash_line("[orion]   (no named frames - see crash.dmp)");
     }
     /* Access violations carry the faulting data address; a 0xdd..dd
-     * byte pattern means a read through region memory poisoned at
-     * reset - a lifetime bug, not a wild pointer. Printed BEFORE the
+     * byte pattern means a read through memory that was given
+     * back - a lifetime bug, not a wild pointer. Printed BEFORE the
      * minidump attempt: dbghelp can nested-fault and kill the filter,
      * and the diagnosis must never depend on it. */
     if (info->ExceptionRecord->ExceptionCode == 0xC0000005 &&
@@ -2131,7 +1434,7 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
                      ((bad >> 16) & 0xffffffffULL) == 0xddddddddULL;
         const char *why;
         if (poison)
-            why = " - 0xDD poison: memory used after its arena was reset (lifetime bug)";
+            why = " - 0xDD poison: memory used after it was given back (lifetime bug)";
         else if (bad == 0xffffffffffffffffULL)
             why = " - value is -1: an uninitialized field or a missing map key read as a pointer";
         else if (bad < 0x1000ULL)
@@ -2142,23 +1445,6 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
                    info->ExceptionRecord->ExceptionInformation[0] ? "writing"
                                                                   : "reading",
                    bad, why);
-        /* Region-lifetime forensics. If the bad address lands in a region
-         * buffer we freed at a resize, this is a value that outlived its
-         * region - name it and prescribe persist. Even when the address is
-         * -1/near-null (the region buffer was freed AND reused, so the
-         * dangling read returns garbage rather than the old range), a resize
-         * having happened at all is the tell - surface it so the next person
-         * doesn't spend hours: this was fireplace's Renderer-in-frame-region
-         * crash exactly. */
-        const char *region = orion_region_of((uintptr_t)bad);
-        if (region)
-            crash_line("[orion]        ^ points into the %s region's buffer, freed at a resize "
-                       "- LIFETIME BUG: this value outlived its region; build it under "
-                       "orion_persist_on()", region);
-        else if (orion_region_resized && (poison || bad == 0xffffffffffffffffULL || bad < 0x1000ULL))
-            crash_line("[orion]        ^ a region was resized (buffer freed) earlier this run - "
-                       "if a struct built in the arena/frame region is read after its reset it "
-                       "dangles; build it under orion_persist_on() (see the 'region sized' line above)");
     }
     fflush(stderr);
     if (crash_tee) {
@@ -2249,31 +1535,6 @@ static LONG WINAPI orion_guard_vector(EXCEPTION_POINTERS *info) {
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-/* The fault may abandon region scopes mid-flight (arena on, pool or
- * ledger stack pushed, persist depth held) - snapshot on arm, restore
- * on catch, or every later allocation lands in the wrong lifetime. */
-typedef struct {
-    int arena, pactive, pdepth, olc, old, persist;
-} guard_alloc_state;
-
-static void guard_save(guard_alloc_state *s) {
-    s->arena = arena_on;
-    s->pactive = pool_active;
-    s->pdepth = pool_depth;
-    s->olc = ol_cur;
-    s->old = ol_depth;
-    s->persist = persist_depth;
-}
-
-static void guard_restore(const guard_alloc_state *s) {
-    arena_on = s->arena;
-    pool_active = s->pactive;
-    pool_depth = s->pdepth;
-    ol_cur = s->olc;
-    ol_depth = s->old;
-    persist_depth = s->persist;
-}
-
 static void guard_install(void) {
     static void *vh = NULL;
     if (!vh) vh = AddVectoredExceptionHandler(1, orion_guard_vector);
@@ -2288,10 +1549,7 @@ static void guard_install(void) {
 long long sup_guard5(long long fn, long long a, long long b, long long c,
                      long long d, long long e) {
     guard_install();
-    guard_alloc_state st;
-    guard_save(&st);
     if (setjmp(guard_jb)) {
-        guard_restore(&st);
         return -1;
     }
     /* Zero the SEH frame slot: longjmp becomes a plain register
@@ -2318,10 +1576,7 @@ long long sup_guard5(long long fn, long long a, long long b, long long c,
 long long sup_guard7(long long fn, long long a, long long b, long long c,
                      long long d, long long e, long long f, long long g) {
     guard_install();
-    guard_alloc_state st;
-    guard_save(&st);
     if (setjmp(guard_jb)) {
-        guard_restore(&st);
         return -1;
     }
     ((unsigned long long *)guard_jb)[0] = 0;
@@ -2789,7 +2044,19 @@ long long host_os(void) { return 1; }
  * The multicore ECS system loop. Output ranges are DISJOINT (each thread owns
  * a contiguous slice), so there are no data races and no locks, and the result
  * is bit-identical to the serial version regardless of thread count or timing
- * - parallel AND deterministic. List layout is [i64 len, data...]. */
+ * - parallel AND deterministic. List layout is [i64 cap, i64 len, data...].
+ *
+ * Each pool below has ONE set of tasks, so only a thread that is not itself
+ * running a parallel turn may hand any out; the others do the work in place. */
+static ORION_TLS int par_inside = 0;
+static long long madd_length(const long long *dst, const long long *src) {
+    return dst[1] < src[1] ? dst[1] : src[1];
+}
+static void *madd_in_place(long long *dst, long long *src, long long k) {
+    long long n = madd_length(dst, src), i;
+    for (i = 0; i < n; i++) dst[2 + i] += src[2 + i] * k;
+    return dst;
+}
 #if defined(_WIN32)
 #include <windows.h>
 #define ORION_POOL_MAX 64
@@ -2827,12 +2094,13 @@ static void orion_pool_init(void) {
     orion_pool_n = nt;
 }
 void *orion_par_madd(void *dstp, void *srcp, long long k) {
+    if (par_inside) return madd_in_place(dstp, srcp, k);
     orion_pool_init();
     long long *dst = (long long *)dstp;
     long long *src = (long long *)srcp;
-    long long n = dst[0];
-    long long *dd = dst + 1;
-    long long *sd = src + 1;
+    long long n = madd_length(dst, src);
+    long long *dd = dst + 2;
+    long long *sd = src + 2;
     long long nt = orion_pool_n;
     if (nt > n) nt = (n > 0 ? n : 1);
     long long chunk = (n + nt - 1) / nt;
@@ -2854,12 +2122,7 @@ void *orion_par_madd(void *dstp, void *srcp, long long k) {
 }
 #else
 void *orion_par_madd(void *dstp, void *srcp, long long k) {
-    long long *dst = (long long *)dstp;
-    long long *src = (long long *)srcp;
-    long long n = dst[0];
-    long long *dd = dst + 1, *sd = src + 1, i;
-    for (i = 0; i < n; i++) dd[i] += sd[i] * k;
-    return dstp;
+    return madd_in_place(dstp, srcp, k);
 }
 #endif
 
@@ -2880,8 +2143,16 @@ static long long orion_call_system(void *clos, void *world, long long dt) {
     long long real = orion_rt_slot(clos, 0);
     long long lam = orion_rt_slot(clos, 1);
     if (lam == 1)
-        return ((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt);
-    return ((long long (*)(void *, long long))(void *)real)(world, dt);
+        return value_let_go(((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt));
+    return value_let_go(((long long (*)(void *, long long))(void *)real)(world, dt));
+}
+
+static long long systems_in_place(void *systems, void *world, long long dt) {
+    long long cnt = ((long long *)systems)[1];
+    long long i;
+    for (i = 0; i < cnt; i++)
+        orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
+    return cnt;
 }
 
 #if defined(_WIN32)
@@ -2893,6 +2164,7 @@ static orion_sys_task orion_sys_tasks[ORION_POOL_MAX];
 static long long orion_sys_n = 0;
 static DWORD WINAPI orion_sys_worker(LPVOID arg) {
     long long idx = (long long)arg;
+    par_inside = 1;
     for (;;) {
         WaitForSingleObject(orion_sys_go[idx], INFINITE);
         orion_sys_task *t = &orion_sys_tasks[idx];
@@ -2914,15 +2186,17 @@ static void orion_sys_pool_init(void) {
     }
     orion_sys_n = nt;
 }
-/* systems = Orion [Fn] with layout [i64 len, elem0, ...]; each elem is a closure
+/* systems = Orion [Fn] with layout [i64 cap, i64 len, elem0, ...]; each elem is a closure
  * pointer. Runs min(len, cores) on workers; any surplus runs inline here (a
  * batch is normally far smaller than the core count). Returns the count run. */
 long long atlas_par_systems(void *systems, void *world, long long dt) {
+    if (par_inside) return systems_in_place(systems, world, dt);
     orion_sys_pool_init();
-    long long cnt = ((long long *)systems)[0];
+    long long cnt = ((long long *)systems)[1];
     long long nt = orion_sys_n;
     HANDLE dones[ORION_POOL_MAX];
     long long made = 0, i;
+    orion_par_live = par_inside = 1;
     for (i = 0; i < cnt && i < nt; i++) {
         orion_sys_tasks[i].clos = (void *)orion_rt_slot(systems, i);
         orion_sys_tasks[i].world = world;
@@ -2933,15 +2207,12 @@ long long atlas_par_systems(void *systems, void *world, long long dt) {
     for (i = nt; i < cnt; i++)
         orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
+    orion_par_live = par_inside = 0;
     return cnt;
 }
 #else
 long long atlas_par_systems(void *systems, void *world, long long dt) {
-    long long cnt = ((long long *)systems)[0];
-    long long i;
-    for (i = 0; i < cnt; i++)
-        orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
-    return cnt;
+    return systems_in_place(systems, world, dt);
 }
 #endif
 
@@ -2958,6 +2229,13 @@ static long long orion_call_one(void *clos, long long arg) {
         return ((long long (*)(void *, long long))(void *)real)(clos, arg);
     return ((long long (*)(long long))(void *)real)(arg);
 }
+static long long run_in_place(void *closures, long long arg) {
+    long long cnt = ((long long *)closures)[1];  /* [cap, len, data...] */
+    long long i, sum = 0;
+    for (i = 0; i < cnt; i++)
+        sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
+    return sum;
+}
 #if defined(_WIN32)
 typedef struct { void *clos; long long arg; long long result; } orion_run_task;
 static HANDLE orion_run_threads[ORION_POOL_MAX];
@@ -2967,10 +2245,11 @@ static orion_run_task orion_run_tasks[ORION_POOL_MAX];
 static long long orion_run_n = 0;
 static DWORD WINAPI orion_run_worker(LPVOID a) {
     long long idx = (long long)a;
+    par_inside = 1;
     for (;;) {
         WaitForSingleObject(orion_run_go[idx], INFINITE);
         orion_run_task *t = &orion_run_tasks[idx];
-        t->result = orion_call_one(t->clos, t->arg);
+        t->result = value_let_go(orion_call_one(t->clos, t->arg));
         SetEvent(orion_run_done[idx]);
     }
 }
@@ -2989,6 +2268,7 @@ static void orion_run_pool_init(void) {
     orion_run_n = nt;
 }
 long long orion_par_run(void *closures, long long arg) {
+    if (par_inside) return run_in_place(closures, arg);
     orion_run_pool_init();
     /* List layout is [cap, len, data...] - slot 1, not slot 0. Reading cap
      * here worked only for a literal list (cap == len); a pushed-into list
@@ -2998,6 +2278,7 @@ long long orion_par_run(void *closures, long long arg) {
     long long nt = orion_run_n;
     HANDLE dones[ORION_POOL_MAX];
     long long made = 0, i, sum = 0;
+    orion_par_live = par_inside = 1;
     for (i = 0; i < cnt && i < nt; i++) {
         orion_run_tasks[i].clos = (void *)orion_rt_slot(closures, i);
         orion_run_tasks[i].arg = arg;
@@ -3005,18 +2286,15 @@ long long orion_par_run(void *closures, long long arg) {
         SetEvent(orion_run_go[i]);
     }
     for (i = nt; i < cnt; i++)
-        sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
+        sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
     if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
+    orion_par_live = par_inside = 0;
     for (i = 0; i < cnt && i < nt; i++) sum += orion_run_tasks[i].result;
     return sum;
 }
 #else
 long long orion_par_run(void *closures, long long arg) {
-    long long cnt = ((long long *)closures)[1];  /* [cap, len, data...] */
-    long long i, sum = 0;
-    for (i = 0; i < cnt; i++)
-        sum += orion_call_one((void *)orion_rt_slot(closures, i), arg);
-    return sum;
+    return run_in_place(closures, arg);
 }
 #endif
 
@@ -3137,6 +2415,7 @@ typedef struct {
     int wait_write;     /* 0 = waiting to read, 1 = waiting to write/connect */
     int wait_ok;
     int state;
+    int begun;          /* its function has started, so its stack holds values */
 } orion_task_slot;
 
 static orion_task_slot orion_tasks[ORION_MAX_TASKS];
@@ -3161,7 +2440,10 @@ static int orion_task_alloc(void *clos, long long arg) {
         if (orion_tasks[i].state == 0) {
             orion_tasks[i].clos = clos;
             orion_tasks[i].arg = arg;
+            orion_hold((long long)(uintptr_t)clos);
+            orion_hold(arg);
             orion_tasks[i].result = 0;
+            orion_tasks[i].begun = 0;
             orion_tasks[i].state = 1;
             orion_tasks[i].wake_ms = 0;
             orion_tasks[i].wait_fd = -1;
@@ -3173,6 +2455,15 @@ static int orion_task_alloc(void *clos, long long arg) {
         }
     }
     return -1;
+}
+
+/* The slot is free again, and holds nothing. */
+static void orion_task_clear(int idx) {
+    orion_tasks[idx].state = 0;
+    orion_task_live--;
+    orion_drop((long long)(uintptr_t)orion_tasks[idx].clos);
+    orion_drop(orion_tasks[idx].arg);
+    orion_drop(orion_tasks[idx].result);
 }
 
 /* ---- Waiting on a SOCKET without holding the scheduler ---------------------
@@ -3673,6 +2964,7 @@ static void __stdcall orion_task_entry(void *param) {
     /* The high end of this task's live stack, remembered for the multi-shot
      * snapshot: everything the task pushes lives below it. */
     orion_ms_set_base(idx, (char *)&idx);
+    orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
     orion_tasks[idx].state = 3;
     /* A fiber must never return. Park, and give control to whoever is owed it:
@@ -3695,8 +2987,7 @@ long long orion_task_spawn(void *clos, long long arg) {
     if (idx < 0) return -1;
     orion_tasks[idx].stack_ctx = CreateFiber(ORION_TASK_STACK, orion_task_entry, (void *)(long long)idx);
     if (!orion_tasks[idx].stack_ctx) {
-        orion_tasks[idx].state = 0;
-        orion_task_live--;
+        orion_task_clear(idx);
         return -1;
     }
     return idx;
@@ -3817,8 +3108,7 @@ long long proc_wait_ready(long long id, long long ms) {
 static void orion_task_release(int idx) {
     if (orion_tasks[idx].stack_ctx) DeleteFiber(orion_tasks[idx].stack_ctx);
     orion_tasks[idx].stack_ctx = NULL;
-    orion_tasks[idx].state = 0;
-    orion_task_live--;
+    orion_task_clear(idx);
 }
 
 #else
@@ -3835,6 +3125,7 @@ static char *orion_task_stack[ORION_MAX_TASKS];
  * index spawned. They fought over one slot, and the pool went quiet after a
  * single round with nothing to show and nothing to report. */
 static void orion_task_entry(int idx) {
+    orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
     orion_tasks[idx].state = 3;
     swapcontext(&orion_task_ctx[idx], &orion_sched_ctx);
@@ -3845,8 +3136,7 @@ long long orion_task_spawn(void *clos, long long arg) {
     if (idx < 0) return -1;
     orion_task_stack[idx] = (char *)malloc(ORION_TASK_STACK);
     if (!orion_task_stack[idx]) {
-        orion_tasks[idx].state = 0;
-        orion_task_live--;
+        orion_task_clear(idx);
         return -1;
     }
     getcontext(&orion_task_ctx[idx]);
@@ -3966,8 +3256,7 @@ long long proc_wait_ready(long long id, long long ms) {
 static void orion_task_release(int idx) {
     free(orion_task_stack[idx]);
     orion_task_stack[idx] = NULL;
-    orion_tasks[idx].state = 0;
-    orion_task_live--;
+    orion_task_clear(idx);
 }
 #endif
 
@@ -3992,7 +3281,8 @@ long long orion_task_await(long long id) {
 #endif
     }
     if (orion_tasks[idx].state != 3) orion_task_stuck("this task can never finish: the tasks left all wait for each other");
-    long long r = orion_tasks[idx].result;
+    long long r = value_hand_over(orion_tasks[idx].result);
+    orion_tasks[idx].result = 0;
     orion_task_release(idx);
     return r;
 }
@@ -4055,6 +3345,13 @@ long long orion_task_reap_finished(void) {
     for (int i = 0; i < ORION_MAX_TASKS; i++)
         if (orion_tasks[i].state == 3) { orion_task_release(i); n++; }
     return n;
+}
+
+/* Tasks nobody awaited hold their answers, and one that never began holds what
+ * it was given. */
+static void orion_tasks_let_go(void) {
+    for (int i = 0; i < ORION_MAX_TASKS; i++)
+        if (orion_tasks[i].state == 3 || (orion_tasks[i].state && !orion_tasks[i].begun)) orion_task_release(i);
 }
 
 long long orion_task_live_count(void) { return orion_task_live; }
@@ -4142,6 +3439,7 @@ static void __stdcall orion_ms_handler_entry(void *param) {
          * a delimited handler the HANDLER's value is the value of the handled
          * computation, so it replaces the continuation's own result: the
          * handler is the outer expression, not a callback. */
+        orion_drop(orion_tasks[idx].result);
         orion_tasks[idx].result = orion_ms[idx].handler_result;
     }
     for (;;) SwitchToFiber(orion_sched_fiber);
@@ -4151,17 +3449,17 @@ static void __stdcall orion_ms_handler_entry(void *param) {
  * point any number of times. Returns whatever the perform site should see. */
 long long orion_ms_perform(void *handler_clos, long long arg) {
     int idx = orion_task_current;
-    if (idx < 0) return orion_call_one(handler_clos, arg);   /* not in a task */
+    if (idx < 0) return value_hand_over(orion_call_one(handler_clos, arg));   /* not in a task */
     volatile char marker = 0;
     orion_ms_slot *m = &orion_ms[idx];
     m->lo = (char *)&marker;
-    if (orion_task_base[idx] <= m->lo) return orion_call_one(handler_clos, arg);
+    if (orion_task_base[idx] <= m->lo) return value_hand_over(orion_call_one(handler_clos, arg));
     m->len = (size_t)(orion_task_base[idx] - m->lo);
     if (m->len > m->snap_cap) {
         free(m->snap);
         m->snap = (char *)malloc(m->len);
         m->snap_cap = m->snap ? m->len : 0;
-        if (!m->snap) return orion_call_one(handler_clos, arg);
+        if (!m->snap) return value_hand_over(orion_call_one(handler_clos, arg));
     }
     memcpy(m->snap, m->lo, m->len);
     m->handler_clos = handler_clos;
@@ -4172,12 +3470,12 @@ long long orion_ms_perform(void *handler_clos, long long arg) {
     m->active = 1;
     if (setjmp(m->ctx) == 0) {
         m->handler_fiber = CreateFiber(ORION_TASK_STACK, orion_ms_handler_entry, (void *)(long long)idx);
-        if (!m->handler_fiber) { m->active = 0; return orion_call_one(handler_clos, arg); }
+        if (!m->handler_fiber) { m->active = 0; return value_hand_over(orion_call_one(handler_clos, arg)); }
         SwitchToFiber(m->handler_fiber);
         /* Back without a longjmp: either the first resume, or the handler
          * finished without resuming at all. */
         if (m->resume_pending) { m->resume_pending = 0; return m->resume_in; }
-        return m->handler_result;
+        return value_hand_over(m->handler_result);
     }
     /* Back via longjmp: a LATER resume replayed the snapshot. */
     m->resume_pending = 0;
@@ -4605,4 +3903,26 @@ static const char *env_get_live(const char *name) {
 }
 const char *env_get(const char *name) {
     return orion_fx_text("env", env_get_live, name);
+}
+
+/* The last thing a program does; `answer` is what its main returned. With
+ * ORION_LEAKS set, a value that is still there although nothing can reach it is
+ * a fault in the counting, and the program ends with 71. */
+int orion_end(long long answer) {
+#if !defined(__wasm__) /* a web page only calls this when built to look */
+    if (!getenv("ORION_LEAKS")) return (int)answer;
+    orion_tasks_let_go();
+#endif
+    fflush(stdout);
+    orion_drop(answer);
+    for (long long i = 0; orion_slots && i < ((long long *)orion_slots)[2]; i++) {
+        orion_drop(*slot_word(i));
+        *slot_word(i) = 0;
+    }
+    if (orion_slots) {
+        orion_hold((long long)(uintptr_t)orion_slots);
+        orion_drop((long long)(uintptr_t)orion_slots);
+        orion_slots = NULL;
+    }
+    return heap_left() ? 71 : (int)answer;
 }

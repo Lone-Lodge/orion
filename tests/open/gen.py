@@ -17,10 +17,16 @@ def hold(p,n):
     return D(s) if n%2==0 else D(q)
 def inner(h,n): return D(h[n%len(h)])
 def last(p): return D(p)
+def bump(p): q=D(p); q[0]=q[0]+1; return q
 slot={}
 HELP='''type box: items: list of number, n: number
+type tool: work: function(list of number) -> list of number, n: number
 define last(p: list of number) -> list of number:
     q = p
+define bump(p: list of number) -> list of number:
+    edit q = p
+    q[0] = q[0] + 1
+    q
 define arm(p: list of number, q: list of number, n: number) -> list of number:
     choose n % 2:
         0 then p
@@ -84,7 +90,7 @@ class G:
         n=s.num(sc); m=s.r.randint(2,3); k=s.r.randint(0,1)
         return f'{n[0]} % {m} is {k}',f'{n[1]} % {m} == {k}'
     def lst(s,sc,d=0):
-        r=s.r; c=r.randint(0,16) if d<2 else 0
+        r=s.r; c=r.randint(0,18) if d<2 else 0
         v=r.choice(sc['L'])
         if c<4: return v,f'D({v})'
         n=s.num(sc)
@@ -101,6 +107,8 @@ class G:
         if c==13: return f'box{{items: {e[0]}, n: 1}}.items',e[1]
         if c==14: return f'last({e[0]})',f'last({e[1]})'
         if c==15: return f'box{{..boxed({e[0]}), n: 2}}.items',e[1]
+        if c==17: w=r.choice(['last','bump']); return f'tool{{work: {w}, n: 1}}.work({e[0]})',f'{w}({e[1]})'
+        if c==18: x=s.new('p'); return f'tool{{work: ({x}: list of number) -> list of number: append({x}, {n[0]}), n: 1}}.work({e[0]})',f'(lambda {x}: {x}+[{n[1]}])({e[1]})'
         f=s.lst(sc,d+1); return f'arm({e[0]}, {f[0]}, {n[0]})',f'pick({e[1]},{f[1]},{n[1]})'
     def sub(s,sc): return {k:list(v) for k,v in sc.items()}
     def block(s,d,sc,loop,inif):
@@ -119,7 +127,7 @@ class G:
         elif c==4:
             n=s.num(sc)
             s.emit(d,f'{v} = append({v}, {n[0]})',f'{v} = {v}+[{n[1]}]')
-        elif c==5: e=s.lst(sc); x=s.new('v'); s.emit(d,f'{x} = {e[0]}',f'{x} = {e[1]}'); sc['L'].append(x); made.append(x)
+        elif c==5: e=s.lst(sc); x=s.new('_v'); s.emit(d,f'{x} = {e[0]}',f'{x} = {e[1]}'); sc['L'].append(x); made.append(x)
         elif c in(6,7):
             e=s.lst(sc)
             s.emit(d,f'{h} = append({h}, {e[0]})',f'{h} = {h}+[{e[1]}]')
@@ -129,7 +137,7 @@ class G:
             w=r.choice([x for x in L if x!=v]); s.emit(d,f'{v}, {w} = ({w}, {v})',f'{v}, {w} = D({w}), D({v})')
         elif c==11:
             if r.random()<.5: x='g' if h=='h' else 'h'; s.emit(d,f'{h} = {x}',f'{h} = D({x})')
-            else: x=s.new('w'); s.emit(d,f'{x} = {h}',f'{x} = D({h})'); sc['H'].append(x)
+            else: x=s.new('_w'); s.emit(d,f'{x} = {h}',f'{x} = D({h})'); sc['H'].append(x)
         elif c in(12,13):
             q=s.cond(sc); s.emit(d,f'if {q[0]}:',f'if {q[1]}:'); s.block(d+1,sc,loop,True)
             if loop and r.random()<.4: s.emit(d+1,r.choice(['break','continue']))
@@ -146,7 +154,7 @@ class G:
             i=s.new('n'); s.emit(d,f'edit {i} = 0',f'{i} = 0'); s.emit(d,'loop:','while True:')
             s.emit(d+1,f'{i} = {i} + 1'); s.emit(d+1,f'if {i} > 3:'); s.emit(d+2,'break'); s.block(d+1,sc,True,inif)
         elif c==19:
-            x=s.new('v'); q=s.num(sc); e=[s.lst(sc) for _ in range(2)]
+            x=s.new('_v'); q=s.num(sc); e=[s.lst(sc) for _ in range(2)]
             tgt=x if r.random()<.5 else v
             s.emit(d,f'{tgt} = choose {q[0]} % 2:',f'if {q[1]} % 2 == 0:')
             s.emit(d+1,'0 then','pass'); s.block(d+2 if 0 else d+2,sc,False,True) if 0 else None
@@ -167,12 +175,12 @@ class G:
             s.emit(d,f'loop {x} in (if {q[0]} then {e[0]} else {f[0]}):',f'for {x} in ({e[1]} if {q[1]} else {f[1]}):')
             z=s.sub(sc); z['N'].append(x); s.block(d+1,z,True,inif)
         elif c==23:
-            x=s.new('v'); q,w=s.num(sc),s.cond(sc); e=[s.lst(sc) for _ in range(3)]
+            x=s.new('_v'); q,w=s.num(sc),s.cond(sc); e=[s.lst(sc) for _ in range(3)]
             s.emit(d,f'{x} = choose {q[0]} % 2:',f'{x} = (({e[0][1]} if {w[1]} else {e[1][1]}) if {q[1]} % 2 == 1 else {e[2][1]})')
             s.o+=['    '*(d+1)+'1 then','    '*(d+2)+f'if {w[0]}:','    '*(d+3)+e[0][0],'    '*(d+2)+'else:','    '*(d+3)+e[1][0],'    '*(d+1)+f'else then {e[2][0]}']
             sc['L'].append(x); made.append(x)
         elif c==24:
-            e=s.lst(sc); x=s.new('v'); n=s.num(sc)
+            e=s.lst(sc); x=s.new('_v'); n=s.num(sc)
             s.emit(d,f'slot_set("s", {e[0]})',f'slot["s"] = {e[1]}')
             s.emit(d,f'edit {x}: list of number = slot_get("s")',f'{x} = D(slot["s"])'); s.emit(d,f'{x}[0] = {n[0]}',f'{x}[0] = {n[1]}')
             s.emit(d,f'edit {x}s: list of number = slot_get("s")',f'{x}s = D(slot["s"])'); s.emit(d,f'show("s", {x}s)')

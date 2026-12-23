@@ -38,7 +38,8 @@ define slx_make_token(kind: text, value: text, line: number, col: number) -> tab
 # --- scanners ---
 # Each scanner returns a Map: {"token": <token Map>, "next": <next byte index>}.
 
-define slx_scan_ident(bytes: [number], start: number, byte_count: number, line: number, col: number) -> table:
+# Where the word that starts at `start` ends.
+define slx_ident_end(bytes: [number], start: number, byte_count: number) -> number:
     edit cursor = start
     loop:
         if cursor >= byte_count:
@@ -46,7 +47,6 @@ define slx_scan_ident(bytes: [number], start: number, byte_count: number, line: 
         if not slx_is_ident_continue(byte_at(bytes, cursor)):
             break
         cursor += 1
-    text_value = text_of(bytes_part(bytes, start, cursor))
     # Every word lexes as `ident`. The PARSER decides what is a keyword, by
     # comparing the value in the position where that keyword is meaningful,
     # which is what lets `type`, `loop` or `data` also be ordinary variable
@@ -62,7 +62,7 @@ define slx_scan_ident(bytes: [number], start: number, byte_count: number, line: 
     # that looks authoritative is worse than no list: deleted. The parser is
     # the single source of truth, and `tools/negative_test.sh` is where a
     # reserved-but-unimplemented word gets its behaviour pinned.
-    {"token": slx_make_token("ident", text_value, line, col), "next": cursor}
+    cursor
 
 define slx_hex_digit(c: number) -> number:
     if c >= 48 and c <= 57:
@@ -165,6 +165,8 @@ define slx_scan_number(bytes: [number], start: number, byte_count: number, line:
                         break
     text_value = text_of(bytes_part(bytes, start, cursor))
     kind = if saw_dot or saw_exp then "float" else "int"
+    if kind is "float":
+        slot_set("lex:reals", 1)
     {"token": slx_make_token(kind, text_value, line, col), "next": cursor}
 
 # Single-byte escape lookup - returns the resolved byte, or -1 to mean
@@ -227,6 +229,22 @@ define slx_scan_char(bytes: [number], start: number, byte_count: number, line: n
         {"token": slx_make_token("int", slx_int_to_text(value), line, col), "next": cursor}
     else:
         {"token": slx_make_token("error", "a character is one letter or one escape between two `'`; write text in `\"`", line, col), "next": slx_skip_comment(bytes, start, byte_count)}
+
+# Where the closing quote of a text without escapes is, or -1.
+define slx_plain_end(bytes: [number], start: number, byte_count: number) -> number:
+    edit depth = 0
+    loop at in start + 1 until byte_count:
+        b = byte_at(bytes, at)
+        if b is 34 and depth is 0:
+            return at
+        if b is 10 or b is 92:
+            return 0 - 1
+        # A `"` in a hole belongs to the code there.
+        if b is 123:
+            depth = depth + 1
+        if b is 125 and depth > 0:
+            depth = depth - 1
+    0 - 1
 
 define slx_scan_string(bytes: [number], start: number, byte_count: number, line: number, col: number) -> table:
     edit cursor = start + 1
@@ -414,41 +432,27 @@ define slx_skip_comment(bytes: [number], start: number, byte_count: number) -> n
         cursor += 1
     cursor
 
+# Can this word put a fraction in a program? A type that holds one, a cast, and
+# every builtin that answers one. The number pass skips its search when no word
+# of the program can.
+define slx_makes_real(word: text) -> truth:
+    word is "as" or word is "float" or word is "f64" or word is "f32" or word is "to_real" or word is "slot_get_real" or word is "sqrt" or word is "sin" or word is "cos" or word is "tan" or word is "exp" or word is "ln" or word is "log2" or word is "floor" or word is "ceil" or word is "round" or word is "pow" or word is "atan2" or word is "/" or word is "/="
+
 # --- main loop ---
 
-# Push a token, but suppress a duplicate `newline` if the previous token
-# was already one: never two newlines in a row, and never one first.
-# No type annotations on the params so Orion
-# treats them as Unknown (table isn't a writeable type name).
-# Mutate the token slot in place - O(1) amortised push instead of
-# the old `append(list, val)` which cloned the entire token list per
-# call (~quadratic for 25k tokens). We track `last_kind` in a
-# separate scalar slot so we never have to read the (now huge)
-# token list back just to peek at its last element.
-define slx_push_token(tokens_in: [table], token: table) -> [table]:
-    last_kind = slot_get("slx:last_kind")
-    is_newline = get(token, "kind") is "newline"
-    last_was_newline = last_kind is "newline" or last_kind is ""
-    suppress = is_newline and last_was_newline
-    edit tokens = tokens_in
-    if not suppress:
-        # Explicit in-place push (__push_inplace = the compiler-internal
-        # spelling; the promotion pass cannot see across this function
-        # boundary). Audited: every caller rebinds
-        # `tokens = slx_push_token(tokens, t)` so the old list has no
-        # live alias.
-        tokens = __push_inplace(tokens, token)
-        slot_set("slx:last_kind", get(token, "kind"))
-    tokens
-
 public define self_lex(source: text) -> [table]:
+    self_lex_at(source, 1)
+
+# The same, for a source whose first line is line `first_line` of the program.
+public define self_lex_at(source: text, first_line: number) -> [table]:
     bytes = bytes_of(source)
     byte_count = bytes_count(bytes)
-    slot_set("slx:last_kind", "")
     edit tokens = []
+    edit after_newline = true
     edit cursor = 0
-    edit line = 1
+    edit line = first_line
     edit line_start = 0
+    slot_set("lex:words", 1)
     loop:
         if cursor >= byte_count:
             break
@@ -462,7 +466,10 @@ public define self_lex(source: text) -> [table]:
         is_digit = slx_is_digit(current)
         is_ident = slx_is_ident_start(current)
         if is_nl:
-            tokens = slx_push_token(tokens, slx_make_token("newline", "\n", line, col))
+            # Never two newlines in a row, and never one first.
+            if not after_newline:
+                tokens = append(tokens, slx_make_token("newline", "\n", line, col))
+            after_newline = true
             line += 1
             cursor += 1
             line_start = cursor
@@ -470,33 +477,45 @@ public define self_lex(source: text) -> [table]:
             cursor += 1
         if is_comment:
             cursor = slx_skip_comment(bytes, cursor, byte_count)
-        if is_string:
+        plain_end = if is_string then slx_plain_end(bytes, cursor, byte_count) else 0 - 1
+        if plain_end >= 0:
+            tokens = append(tokens, set(slx_make_token("str", text_of(bytes_part(bytes, cursor + 1, plain_end)), line, col), "holes", 0))
+            cursor = plain_end + 1
+        if is_string and plain_end < 0:
             scanned = slx_scan_string(bytes, cursor, byte_count, line, col)
-            tokens = slx_push_token(tokens, get(scanned, "token"))
+            tokens = append(tokens, get(scanned, "token"))
             cursor = get_int(scanned, "next")
         if is_char:
             scanned = slx_scan_char(bytes, cursor, byte_count, line, col)
-            tokens = slx_push_token(tokens, get(scanned, "token"))
+            tokens = append(tokens, get(scanned, "token"))
             cursor = get_int(scanned, "next")
         if is_digit:
             scanned = slx_scan_number(bytes, cursor, byte_count, line, col)
-            tokens = slx_push_token(tokens, get(scanned, "token"))
+            tokens = append(tokens, get(scanned, "token"))
             cursor = get_int(scanned, "next")
         if is_ident:
-            scanned = slx_scan_ident(bytes, cursor, byte_count, line, col)
-            tokens = slx_push_token(tokens, get(scanned, "token"))
-            cursor = get_int(scanned, "next")
+            word_end = slx_ident_end(bytes, cursor, byte_count)
+            word = text_of(bytes_part(bytes, cursor, word_end))
+            if slx_makes_real(word):
+                slot_set("lex:reals", 1)
+            tokens = append(tokens, slx_make_token("ident", word, line, col))
+            cursor = word_end
+        if not is_nl and not is_ws and not is_comment:
+            after_newline = false
         is_unknown = not (is_nl or is_ws or is_comment or is_string or is_char or is_digit or is_ident)
         if is_unknown:
             op_text = slx_scan_op(bytes, cursor, byte_count)
             if op_text is "":
-                tokens = slx_push_token(tokens, slx_make_token("error", "this character means nothing in Orion; names use a-z, A-Z, 0-9 and _", line, col))
+                tokens = append(tokens, slx_make_token("error", "this character means nothing in Orion; names use a-z, A-Z, 0-9 and _", line, col))
                 cursor = slx_skip_comment(bytes, cursor, byte_count)
             else:
-                op_length = bytes_count(bytes_of(op_text))
-                tokens = slx_push_token(tokens, slx_make_token("symbol", op_text, line, col))
+                op_length = bytes_count(op_text)
+                if slx_makes_real(op_text):
+                    slot_set("lex:reals", 1)
+                tokens = append(tokens, slx_make_token("symbol", op_text, line, col))
                 cursor += op_length
-    tokens = slx_push_token(tokens, slx_make_token("newline", "\n", line, byte_count - line_start))
+    if not after_newline:
+        tokens = append(tokens, slx_make_token("newline", "\n", line, byte_count - line_start))
     eof_token = slx_make_token("eof", "", line, byte_count - line_start)
     tokens = append(tokens, eof_token)
     tokens

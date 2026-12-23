@@ -29,7 +29,7 @@ define tag_is(b: [number], off: number, c0: number, c1: number, c2: number, c3: 
 # cache: a per-font (gid,size)->pixel-spans memo. Rasterizing a glyph from
 # its outline every frame churned ~800 KB/frame and burned CPU; the spans
 # for a given glyph+size never change, so glyph_spans_cached computes them
-# once (into persist) and replays. The map is a mutable handle, so it is
+# once and replays. The map is a mutable handle, so it is
 # shared across the by-value Font copies that flow through a renderer.
 public type Font: bytes: [number], upm: number, nglyphs: number, loc_fmt: number, off_head: number, off_maxp: number, off_cmap: number, off_loca: number, off_glyf: number, off_hhea: number, off_hmtx: number, off_gpos: number, ok: truth, cache: table
 
@@ -88,16 +88,7 @@ define cmap_sub_cached(f: Font) -> number:
     if has(f.cache, key):
         return get_list(f.cache, key)[0]
     sub = cmap_format4_sub(f)
-    was_on = orion_arena_active()
-    if was_on is 1:
-        orion_arena_off()
-    orion_persist_on()
-    edit one = []
-    one = append(one, sub)
-    __set_inplace(f.cache, key, one)
-    orion_persist_off()
-    if was_on is 1:
-        orion_arena_on()
+    __set_inplace(f.cache, key, [sub])
     sub
 
 define cmap_format4_sub(f: Font) -> number:
@@ -161,16 +152,7 @@ public define glyph_id(f: Font, cp: number) -> number:
     if has(f.cache, key):
         return get_list(f.cache, key)[0]
     g = glyph_id_slow(f, cp)
-    was_on = orion_arena_active()
-    if was_on is 1:
-        orion_arena_off()
-    orion_persist_on()
-    edit one = []
-    one = append(one, g)
-    __set_inplace(f.cache, key, one)
-    orion_persist_off()
-    if was_on is 1:
-        orion_arena_on()
+    __set_inplace(f.cache, key, [g])
     g
 
 define glyph_id_slow(f: Font, cp: number) -> number:
@@ -598,11 +580,9 @@ public define glyph_fill_spans(f: Font, gid: number, scale: f64) -> [number]:
 # AT THE WINDOW'S OWN RESOLUTION - so letters are pixel-exact on every
 # shell, antialiased by 4x supersampled coverage blended over whatever
 # was rendered beneath. Glyph masks are cached per (face, letter, px):
-# the runner warms the cache once from the game's word book (OUTSIDE
-# the frame pools, so the masks live on the persistent heap) and every
+# the runner warms the cache once from the game's word book and every
 # frame after that is pure replay. A miss (say, after a window resize)
-# still draws - rasterized fresh into that frame's pool - it just pays
-# each frame until warmed again.
+# still draws, it just pays each frame until warmed again.
 
 # centered: x is the line's CENTER instead of its left edge - the
 # shell measures the line and splits it, so a sketch never counts
@@ -803,7 +783,6 @@ public define line_width_px(content: text, titled: truth, em_px: number, types: 
 public define draw_words(pixels: [number], width: number, height: number, field_w: number, field_h: number, spoken: list of Word, types: Typeset, ppu: number) -> [number]:
     edit out = pixels
     loop word in spoken:
-        f = if word.titled then types.heading else types.body
         em_px = to_whole(word.em * ppu + 0.5)
         top_px = to_real(height) / 2.0 + (word.y - field_h / 2.0) * ppu
         edit penx = to_real(width) / 2.0 + (word.x - field_w / 2.0) * ppu
@@ -831,11 +810,6 @@ define test_polygon_fill_spans_fills_a_square():
 # atlas_text keeps what is genuinely a renderer's job - coverage bitmaps and
 # tessellated triangles.
 
-public external define orion_persist_on() -> int
-public external define orion_persist_off() -> int
-public external define orion_arena_off() -> int
-public external define orion_arena_on() -> int
-public external define orion_arena_active() -> int
 
 # Parse the sfnt table directory and the head/maxp headers. Returns a Font
 # with ok=false when the file isn't a recognizable TrueType sfnt.
@@ -880,40 +854,16 @@ public define load_font(path: text) -> Font:
     Font{bytes: b, upm: upm, nglyphs: nglyphs, loc_fmt: loc_fmt, off_head: head, off_maxp: maxp, off_cmap: cmap, off_loca: loca, off_glyf: glyf, off_hhea: hhea, off_hmtx: hmtx, off_gpos: gpos, ok: head > 0 and maxp > 0 and glyf > 0 and loca > 0, cache: {}}
 
 # Cached scanline spans for glyph `gid` at integer pixel size `size`. The
-# spans are identical every frame, so rasterize once (arena-scoped, cheap
-# and thrown away) and keep a persist-scoped COPY in the font's cache; every
-# later frame replays the copy — zero re-rasterization, no per-frame churn.
+# spans are identical every frame, so rasterize once and keep them in the
+# font's cache; every later frame replays them.
 # Key packs (gid, size) into one int; size is assumed < 4096 (UI text).
-# A private copy of a span list, so the cached entry does not alias frame
-# memory that is about to be reclaimed.
-define ints_copy(xs: [number]) -> [number]:
-    n = length(xs)
-    edit o = []
-    loop i in 0 until n:
-        o = append(o, xs[i])
-    o
-
 public define glyph_spans_cached(f: Font, gid: number, size: number) -> [number]:
     key = gid * 4096 + size
     if has(f.cache, key):
         return get_list(f.cache, key)
     scale = to_real(size) / to_real(f.upm)
-    raw = glyph_fill_spans(f, gid, scale)
-    # Copy + insert must outlive this frame, so they go to persist (malloc).
-    # orion_alloc gives the arena PRIORITY over the persist scope, so a bare
-    # persist_on is ignored while rendering — the copy would land in the
-    # arena and be clobbered at the next reset. Suspend the arena for just
-    # the copy+insert (raw stays valid; the arena is only paused, not reset),
-    # then restore it. Only misses pay this — warm frames are pure replay.
-    was_on = orion_arena_active()
-    if was_on is 1:
-        orion_arena_off()
-    orion_persist_on()
-    cached = ints_copy(raw)
+    cached = glyph_fill_spans(f, gid, scale)
     __set_inplace(f.cache, key, cached)
-    orion_persist_off()
-    if was_on is 1:
-        orion_arena_on()
     cached
 
 
@@ -1081,14 +1031,5 @@ public define kern_cached(f: Font, left: number, right: number) -> number:
     if has(f.cache, key):
         return get_list(f.cache, key)[0]
     v = kern_pair(f, left, right)
-    was_on = orion_arena_active()
-    if was_on is 1:
-        orion_arena_off()
-    orion_persist_on()
-    edit one = []
-    one = append(one, v)
-    __set_inplace(f.cache, key, one)
-    orion_persist_off()
-    if was_on is 1:
-        orion_arena_on()
+    __set_inplace(f.cache, key, [v])
     v

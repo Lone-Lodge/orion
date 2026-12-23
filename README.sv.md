@@ -3,8 +3,8 @@
 [In English](README.md)
 
 Ett litet språk med indenteringsstruktur som kompilerar till LLVM IR och vidare
-till en binär. Ingen null, inga undantag, ingen skräpsamlare: allokering går
-genom en arena. Kompilatorn är skriven i Orion och kompilerar sig själv.
+till en binär. Ingen null, inga undantag, ingen skräpsamlare: varje värde
+räknar vilka som håller i det och ges tillbaka när ingen gör det. Kompilatorn är skriven i Orion och kompilerar sig själv.
 
 ```python
 define main() -> number:
@@ -63,7 +63,7 @@ De som är värda att kunna vid namn:
 | `tools/docs_check.sh` | varje kodexempel i fältguiden kompilerar |
 | `tools/wasm_conformance.sh` | wasm-backenden faller inte tillbaka |
 | `tools/lsp_test.sh` | editorservern svarar som en editor frågar |
-| `tools/region_shrink_test.sh` | arenan ger minne tillbaka och tröskar inte |
+| `tools/count_test.sh` | varje värde ges tillbaka, och inget medan det används |
 | `tools/compile_bench.sh` | hur snabbt kompilatorn går |
 | `tools/health.or` | gates, fart, minne och öppna fel som CSV |
 | `tools/compare.py` | samma små program i Orion, C, Rust, Go, Java, JavaScript och Python |

@@ -16,6 +16,9 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
     *) ulimit -s unlimited 2>/dev/null || true ;;
 esac
 
+# A program that leaves a value behind ends with 71 instead of its answer.
+export ORION_LEAKS=1
+
 cd "$ROOT/tests/suite"
 
 if [ -n "$FILTER" ]; then

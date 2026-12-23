@@ -60,22 +60,28 @@ define is_runtime_symbol(name: text) -> truth:
     is_libc = name is "puts" or name is "printf" or name is "malloc" or name is "strlen" or name is "strcpy" or name is "strcat" or name is "strcmp" or name is "snprintf" or name is "memcpy" or name is "strstr" or name is "fopen" or name is "fclose" or name is "fread" or name is "fwrite" or name is "ftell" or name is "fseek"
     starts_orion or starts_uu_orion or is_libc
 
+# Where the functions of the module being emitted stand, by name. An `external
+# define` may be written in several orbs, so a name has a first and a last.
+define note_functions(module: IRModule):
+    n = length(module.functions)
+    loop i in 0 until n:
+        slot_set("emit:last:{module.functions[i].name}", i)
+        slot_set("emit:first:{module.functions[n - 1 - i].name}", n - 1 - i)
+
+# The place `key` holds for `name`, or -1. A place may be left from an earlier
+# module, so it has to hold.
+define function_place(module: IRModule, key: text, name: text) -> number:
+    at = slot_get_number("{key}{name}")
+    if at < length(module.functions) and module.functions[at].name is name then at else 0 - 1
+
 # True if `name` is defined by a user-level fn in the module.
 define is_module_defined(module: IRModule, name: text) -> truth:
-    n_fns = length(module.functions)
-    edit found = false
-    loop fi in 0 until n_fns:
-        f = module.functions[fi]
-        if f.name is name:
-            found = true
-    found
+    function_place(module, "emit:last:", name) >= 0
 
 # True if `name` is an Orion function with a body, not an `external define`.
 define has_orion_body(module: IRModule, name: text) -> truth:
-    loop f in module.functions:
-        if f.name is name:
-            return length(f.instructions) > 0
-    false
+    at = function_place(module, "emit:first:", name)
+    at >= 0 and length(module.functions[at].instructions) > 0
 
 # Walk the module for `call @name(...)` ops where `name` is neither a
 # module-defined fn nor a runtime symbol → emit `declare i64 @name(...)`
@@ -134,20 +140,7 @@ define collect_strings(module: IRModule) -> [text]:
 
 # Split a pipe-separated label list "a|b" into ["a", "b"].
 define split_pipe(text: text) -> [text]:
-    bs = bytes_of(text)
-    total = length(bs)
-    edit parts = []
-    edit current = ""
-    loop index in 0 until total:
-        ch = bs[index]
-        if ch is 124:  # '|'
-            parts = append(parts, current)
-            current = ""
-        else:
-            single = text_of([ch])
-            current = "{current}{single}"
-    parts = append(parts, current)
-    parts
+    split_bytes(text, 124)
 
 
 define icmp_cc(op: text) -> text:
@@ -169,7 +162,6 @@ define icmp_cc(op: text) -> text:
 
 # Look up a fn's return type in the module; defaults to "i64".
 define find_fn_return_type(module: IRModule, fn_name: text) -> text:
-    n = length(module.functions)
     edit result = "i64"
     # Built-in runtime fns we provide in emit_runtime - return types are
     # known statically, no AST entry exists for them.
@@ -183,11 +175,8 @@ define find_fn_return_type(module: IRModule, fn_name: text) -> text:
         result = "text"
     if fn_name is "orion_map_copy":
         result = "map"
-    loop index in 0 until n:
-        f = module.functions[index]
-        if f.name is fn_name:
-            result = f.return_type
-    result
+    at = function_place(module, "emit:last:", fn_name)
+    if at >= 0 then module.functions[at].return_type else result
 
 
 # Actual produced type of an SSA value. For call ops, look up the called
@@ -233,15 +222,11 @@ define emit_word_call(my_id: number, callee: text, words: WordArgs, ret_type: te
         "{words.casts}    {value_ref(my_id)} = call {word_type_of(ret_type)} {callee}({words.args})"
 
 
-public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRModule) -> text:
+define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRModule, plan: CountPlan) -> text:
     op = inst.op
     is_icmp = op is "icmp_eq" or op is "icmp_ne" or op is "icmp_lt" or op is "icmp_le" or op is "icmp_gt" or op is "icmp_ge"
     is_logical = op is "iand" or op is "ior"
-    # Default for unknown ops: emit a defined SSA slot (= 0) plus a
-    # marker comment. Without the slot, downstream phi nodes or
-    # consumers would reference undefined `%vN` and clang would reject
-    # the whole module with a confusing error.
-    edit result = "    {value_ref(my_id)} = add i64 0, 0    ; UNSUPPORTED op={op}"
+    edit result = ""
 
     if op is "iconst":
         result = "    {value_ref(my_id)} = add i64 0, {inst.value}"
@@ -298,7 +283,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # Build [fn_ptr_as_int, is_lambda_flag, cap0, cap1, ...] as a list.
         n_caps = length(inst.args)
         total = 2 + n_caps
-        edit mc = "    {value_ref(my_id)} = call ptr @orion_list_new(i64 {total})"
+        edit mc = "    {value_ref(my_id)} = call ptr @orion_list_make(i64 {total})"
         mc = "{mc}\n    %v{my_id}.fp = ptrtoint ptr @{inst.name} to i64"
         mc = "{mc}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 0, i64 %v{my_id}.fp)"
         mc = "{mc}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 1, i64 {inst.lhs})"
@@ -308,9 +293,9 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             cap_ty = llvm_type_of(ssa_value_type(cap_id, fn_value, module))
             if cap_ty is "ptr":
                 mc = "{mc}\n    %v{my_id}.c{ci} = ptrtoint ptr {value_ref(cap_id)} to i64"
-                mc = "{mc}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {cap_slot}, i64 %v{my_id}.c{ci})"
+                mc = "{mc}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {cap_slot}, i64 %v{my_id}.c{ci}){emit_keep(my_id, "%v{my_id}.c{ci}", cap_id, plan)}"
             else:
-                mc = "{mc}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {cap_slot}, i64 {value_ref(cap_id)})"
+                mc = "{mc}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {cap_slot}, i64 {value_ref(cap_id)}){emit_keep(my_id, value_ref(cap_id), cap_id, plan)}"
         result = mc
 
     if op is "closure_call":
@@ -398,7 +383,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         result = "    {value_ref(my_id)} = sitofp i64 {value_ref(inst.value)} to double"
 
     if op is "fptosi":
-        result = "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64"
+        result = if inst.name is "" then "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64" else "    {value_ref(my_id)} = call i64 @orion_whole(double {value_ref(inst.value)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "iadd":
         result = "    {value_ref(my_id)} = add i64 {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
@@ -407,9 +392,9 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
     if op is "imul":
         result = "    {value_ref(my_id)} = mul i64 {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
     if op is "idiv":
-        result = "    {value_ref(my_id)} = call i64 @orion_idiv(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+        result = "    {value_ref(my_id)} = call i64 @orion_idiv(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
     if op is "imod":
-        result = "    {value_ref(my_id)} = call i64 @orion_imod(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+        result = "    {value_ref(my_id)} = call i64 @orion_imod(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
     # Bitwise + shifts map straight onto LLVM. `shr` is ARITHMETIC (ashr): an
     # Orion int is signed, so shifting a negative right must keep its sign.
     if op is "bit_and":
@@ -428,7 +413,6 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         bool_name = "%v{my_id}.b"
         lhs_ll = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
         rhs_ll = llvm_type_of(ssa_value_type(inst.rhs, fn_value, module))
-        both_i64 = lhs_ll is "i64" and rhs_ll is "i64"
         both_ptr = lhs_ll is "ptr" and rhs_ll is "ptr"
         # ptrtoint any ptr operand so we can always do icmp i64. Both-ptr
         # keeps identity semantics; mixed casts the ptr side to i64.
@@ -576,6 +560,15 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             l2 = "    {value_ref(my_id)} = call ptr @orion_bytes_to_text(ptr {cst})"
             result = "{l1}\n{l2}"
 
+    if op is "bytes_piece":
+        is_ptr = llvm_type_of(ssa_value_type(inst.value, fn_value, module)) is "ptr"
+        from_ref = if is_ptr then value_ref(inst.value) else "%v{my_id}.arg"
+        cast = if is_ptr then "" else "    {from_ref} = inttoptr i64 {value_ref(inst.value)} to ptr\n"
+        result = "{cast}    {value_ref(my_id)} = call ptr @orion_bytes_piece(ptr {from_ref}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+
+    if op is "byte_text":
+        result = "    {value_ref(my_id)} = call ptr @orion_byte_text(i64 {value_ref(inst.value)})"
+
     if op is "bytes_slice":
         v_ll = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
         if v_ll is "ptr":
@@ -603,7 +596,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
 
     if op is "slot_get":
         # Always returns ptr; type_text on inst tells caller what to do.
-        result = "    {value_ref(my_id)} = call ptr @orion_slot_pointer(ptr {value_ref(inst.value)})"
+        result = "    {value_ref(my_id)} = call ptr @orion_slot_take(ptr {value_ref(inst.value)})"
 
     if op is "slot_has":
         result = "    {value_ref(my_id)} = call i64 @orion_slot_holds(ptr {value_ref(inst.value)})"
@@ -615,32 +608,15 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         result = "    {value_ref(my_id)} = call i64 @orion_slot_whole(ptr {value_ref(inst.value)})"
 
     if op is "slot_set":
-        # val_id may be i64 or ptr. Pointer values pass the evacuation
-        # boundary: a region-born value deep-copies to the malloc heap
-        # (typed by the static code below) instead of dangling - the
-        # old guard's abort survives only for types with no copier.
         val_inst = fn_value.instructions[inst.lhs]
-        val_ty = llvm_type_of(val_inst.type_text)
-        if val_ty is "ptr":
-            code = evac_code(val_inst.type_text)
-            # STATISTIC, recorded where the fact is known. Code 0 means the
-            # boundary has no copier for this shape, so a region-born value
-            # stored here cannot be evacuated and the runtime aborts instead.
-            # Every such site is a place that CAN abort, and they are all known
-            # at compile time - so count them and be able to name them, rather
-            # than discovering one from a crash report. See memfacts_report.
-            memfact_count("stores")
-            if code is 0:
-                memfact_note(fn_value.name, val_inst.type_text)
-            evp = "%v{my_id}.ev"
+        if llvm_type_of(val_inst.type_text) is "ptr":
             tmp = "%v{my_id}.sp"
-            l0 = "    {evp} = call ptr @orion_slot_evac(ptr {value_ref(inst.lhs)}, ptr {value_ref(inst.value)}, i64 {code})"
-            l1 = "    {tmp} = ptrtoint ptr {evp} to i64"
-            l2 = "    {value_ref(my_id)} = call i64 @orion_slot_put(ptr {value_ref(inst.value)}, i64 {tmp}, i64 2)"
-            result = "{l0}\n{l1}\n{l2}"
+            l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.lhs)} to i64"
+            l2 = "    {value_ref(my_id)} = call i64 @orion_slot_store(ptr {value_ref(inst.value)}, i64 {tmp}, i64 2)"
+            result = "{l1}\n{l2}"
         else:
             real = if val_inst.op is "bits_of_real" then 1 else 0
-            result = "    {value_ref(my_id)} = call i64 @orion_slot_put(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {real})"
+            result = "    {value_ref(my_id)} = call i64 @orion_slot_store(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {real})"
 
     is_text_cmp = op is "text_eq" or op is "text_ne" or op is "text_lt" or op is "text_le" or op is "text_gt" or op is "text_ge"
     if is_text_cmp:
@@ -685,8 +661,8 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # all writes. Empty literals in per-frame code otherwise malloc
         # 16 bytes each, forever (~32 B per idle frame in cubsy).
         if n is 0:
-            return "    {value_ref(my_id)} = getelementptr i64, ptr @orion_empty_list, i64 0"
-        edit text = "    {value_ref(my_id)} = call ptr @orion_list_new(i64 {n})"
+            return "    {value_ref(my_id)} = getelementptr i8, ptr @orion_empty_list, i64 0"
+        edit text = "    {value_ref(my_id)} = call ptr @orion_list_make(i64 {n})"
         # Box each element by the LIST's element type - the SAME source
         # list_at reads back through. Keying off the individual element's
         # SSA type instead desynced store from load (list_lit bitcast a
@@ -701,14 +677,14 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             if elem_ll is "ptr":
                 tmp = "%v{my_id}.lp{ai}"
                 text = "{text}\n    {tmp} = ptrtoint ptr {value_ref(item_id)} to i64"
-                text = "{text}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {ai}, i64 {tmp})"
+                text = "{text}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {ai}, i64 {tmp}){emit_keep(my_id, tmp, item_id, plan)}"
             else:
                 if elem_ll is "double":
                     ftmp = "%v{my_id}.lf{ai}"
                     text = "{text}\n    {ftmp} = bitcast double {value_ref(item_id)} to i64"
                     text = "{text}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {ai}, i64 {ftmp})"
                 else:
-                    text = "{text}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {ai}, i64 {value_ref(item_id)})"
+                    text = "{text}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {ai}, i64 {value_ref(item_id)}){emit_keep(my_id, value_ref(item_id), item_id, plan)}"
         result = text
 
     if op is "list_at":
@@ -722,17 +698,17 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         la_pre = if la_i64 then "    {la_src} = inttoptr i64 {value_ref(inst.value)} to ptr\n" else ""
         if elem_ll is "ptr":
             int_name = "%v{my_id}.i"
-            l1 = "    {int_name} = call i64 @orion_list_at(ptr {la_src}, i64 {value_ref(inst.lhs)})"
+            l1 = "    {int_name} = call i64 @orion_list_read(ptr {la_src}, i64 {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             l2 = "    {value_ref(my_id)} = inttoptr i64 {int_name} to ptr"
             result = "{la_pre}{l1}\n{l2}"
         else:
             if elem_ll is "double":
                 di_name = "%v{my_id}.di"
-                l1 = "    {di_name} = call i64 @orion_list_at(ptr {la_src}, i64 {value_ref(inst.lhs)})"
+                l1 = "    {di_name} = call i64 @orion_list_read(ptr {la_src}, i64 {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
                 l2 = "    {value_ref(my_id)} = bitcast i64 {di_name} to double"
                 result = "{la_pre}{l1}\n{l2}"
             else:
-                result = "{la_pre}    {value_ref(my_id)} = call i64 @orion_list_at(ptr {la_src}, i64 {value_ref(inst.lhs)})"
+                result = "{la_pre}    {value_ref(my_id)} = call i64 @orion_list_read(ptr {la_src}, i64 {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "list_len":
         ll_ll = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
@@ -763,7 +739,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             tmp = "%v{my_id}.p"
             l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.lhs)} to i64"
             l2 = "    {value_ref(my_id)} = call ptr @orion_list_push(ptr {value_ref(inst.value)}, i64 {tmp})"
-            result = "{l1}\n{l2}"
+            result = "{l1}\n{l2}{emit_keep(my_id, tmp, inst.lhs, plan)}"
         else:
             if val_ty is "double":
                 tmp = "%v{my_id}.pf"
@@ -771,7 +747,8 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
                 l2 = "    {value_ref(my_id)} = call ptr @orion_list_push(ptr {value_ref(inst.value)}, i64 {tmp})"
                 result = "{l1}\n{l2}"
             else:
-                result = "    {value_ref(my_id)} = call ptr @orion_list_push(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)})"
+                push = if ssa_value_type(inst.lhs, fn_value, module) is "truth" then "orion_list_push_truth" else "orion_list_push"
+                result = "    {value_ref(my_id)} = call ptr @{push}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}){emit_keep(my_id, value_ref(inst.lhs), inst.lhs, plan)}"
 
     if op is "list_push_mut":
         val_inst = fn_value.instructions[inst.lhs]
@@ -780,7 +757,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             tmp = "%v{my_id}.p"
             l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.lhs)} to i64"
             l2 = "    {value_ref(my_id)} = call ptr @orion_list_push_mut(ptr {value_ref(inst.value)}, i64 {tmp})"
-            result = "{l1}\n{l2}"
+            result = "{l1}\n{l2}{emit_keep(my_id, tmp, inst.lhs, plan)}"
         else:
             if val_ty is "double":
                 tmp = "%v{my_id}.pf"
@@ -788,7 +765,8 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
                 l2 = "    {value_ref(my_id)} = call ptr @orion_list_push_mut(ptr {value_ref(inst.value)}, i64 {tmp})"
                 result = "{l1}\n{l2}"
             else:
-                result = "    {value_ref(my_id)} = call ptr @orion_list_push_mut(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)})"
+                push = if ssa_value_type(inst.lhs, fn_value, module) is "truth" then "orion_list_push_truth_mut" else "orion_list_push_mut"
+                result = "    {value_ref(my_id)} = call ptr @{push}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}){emit_keep(my_id, value_ref(inst.lhs), inst.lhs, plan)}"
 
     # SIMD-style vector ops over int lists. Lowered to elementwise runtime
     # fns (orion_vec_add/sub/mul return ptr; orion_vec_dot returns i64).
@@ -819,7 +797,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # args alternates key/val: [k0, v0, k1, v1, ...]
         n_total = length(inst.args)
         n_pairs = n_total // 2
-        edit text = "    {value_ref(my_id)} = call ptr @orion_map_new(i64 {n_pairs})"
+        edit text = "    {value_ref(my_id)} = call ptr @orion_table_new(i64 {n_pairs})"
         loop pi in 0 until n_pairs:
             key_id = inst.args[pi * 2]
             val_id = inst.args[pi * 2 + 1]
@@ -832,13 +810,13 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             if val_ty is "ptr":
                 tmp = "%v{my_id}.p{pi}"
                 text = "{text}\n    {tmp} = ptrtoint ptr {value_ref(val_id)} to i64"
-                text = "{text}\n    call void @orion_map_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {tmp})"
+                text = "{text}\n    call void @orion_table_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {tmp})"
             else if val_ty is "double":
                 dtmp = "%v{my_id}.d{pi}"
                 text = "{text}\n    {dtmp} = bitcast double {value_ref(val_id)} to i64"
-                text = "{text}\n    call void @orion_map_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {dtmp})"
+                text = "{text}\n    call void @orion_table_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {dtmp})"
             else:
-                text = "{text}\n    call void @orion_map_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {value_ref(val_id)})"
+                text = "{text}\n    call void @orion_table_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {value_ref(val_id)})"
         result = text
 
     if op is "map_set_val":
@@ -846,7 +824,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # re-yield the map pointer as this inst's SSA value. Key shape
         # picks the runtime family (i64 → _ik value compare).
         msv_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
-        msv_fam = if msv_key is "i64" then "orion_map_set_ik" else "orion_map_set"
+        msv_fam = if msv_key is "i64" then "orion_table_set_number" else "orion_table_set"
         msv_kty = if msv_key is "i64" then "i64" else "ptr"
         msv_val_inst = fn_value.instructions[inst.rhs]
         msv_val_ty = llvm_type_of(msv_val_inst.type_text)
@@ -871,7 +849,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # value is map_id, lhs is key_id. In-place swap-remove; the map
         # pointer re-yields as this inst's SSA value.
         mr_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
-        mr_fam = if mr_key is "i64" then "orion_map_remove_ik" else "orion_map_remove"
+        mr_fam = if mr_key is "i64" then "orion_table_remove_number" else "orion_table_remove"
         mr_kty = if mr_key is "i64" then "i64" else "ptr"
         l1 = "    call void @{mr_fam}(ptr {value_ref(inst.value)}, {mr_kty} {value_ref(inst.lhs)})"
         l2 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
@@ -880,21 +858,23 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
     if op is "list_set_val":
         lsv_val_inst = fn_value.instructions[inst.rhs]
         lsv_val_ty = llvm_type_of(lsv_val_inst.type_text)
+        # A constant is plain, but what it replaces need not be.
+        lsv_set = if plan.plain[inst.rhs] and lsv_val_ty is not "ptr" then "orion_list_write" else "orion_list_swap"
         if lsv_val_ty is "ptr":
             tmp = "%v{my_id}.p"
             l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.rhs)} to i64"
-            l2 = "    call void @orion_list_set(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp})"
+            l2 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp}, ptr {emit_place(inst, my_id, fn_value)})"
             l3 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
             result = "{l1}\n{l2}\n{l3}"
         else:
             if lsv_val_ty is "double":
                 tmp = "%v{my_id}.sf"
                 l1 = "    {tmp} = bitcast double {value_ref(inst.rhs)} to i64"
-                l2 = "    call void @orion_list_set(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp})"
+                l2 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {tmp}, ptr {emit_place(inst, my_id, fn_value)})"
                 l3 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
                 result = "{l1}\n{l2}\n{l3}"
             else:
-                l1 = "    call void @orion_list_set(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+                l1 = "    call void @{lsv_set}(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
                 l2 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
                 result = "{l1}\n{l2}"
 
@@ -910,17 +890,17 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         mk_ll = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
         if mk_ll is "i64":
             mkp = "%v{my_id}.m"
-            result = "    {mkp} = inttoptr i64 {value_ref(inst.value)} to ptr\n    {value_ref(my_id)} = call ptr @orion_map_keys(ptr {mkp})"
+            result = "    {mkp} = inttoptr i64 {value_ref(inst.value)} to ptr\n    {value_ref(my_id)} = call ptr @orion_table_list(ptr {mkp}, i64 0)"
         else:
-            result = "    {value_ref(my_id)} = call ptr @orion_map_keys(ptr {value_ref(inst.value)})"
+            result = "    {value_ref(my_id)} = call ptr @orion_table_list(ptr {value_ref(inst.value)}, i64 0)"
 
     if op is "map_values":
         mv_ll = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
         if mv_ll is "i64":
             mvp = "%v{my_id}.m"
-            result = "    {mvp} = inttoptr i64 {value_ref(inst.value)} to ptr\n    {value_ref(my_id)} = call ptr @orion_map_values(ptr {mvp})"
+            result = "    {mvp} = inttoptr i64 {value_ref(inst.value)} to ptr\n    {value_ref(my_id)} = call ptr @orion_table_list(ptr {mvp}, i64 1)"
         else:
-            result = "    {value_ref(my_id)} = call ptr @orion_map_values(ptr {value_ref(inst.value)})"
+            result = "    {value_ref(my_id)} = call ptr @orion_table_list(ptr {value_ref(inst.value)}, i64 1)"
 
     if op is "map_get_or":
         # Key's LLVM shape picks the runtime family: i64 keys → _ik
@@ -948,30 +928,34 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
         # cast back to ptr (for text/list/map) or keep as i64. Key shape
         # picks the runtime family (i64 → _ik value compare).
         mg_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
-        mg_fam = if mg_key is "i64" then "orion_map_get_ik" else "orion_map_get"
+        mg_fam = if mg_key is "i64" then "orion_map_at_ik" else "orion_map_at"
         mg_kty = if mg_key is "i64" then "i64" else "ptr"
         ty = llvm_type_of(inst.type_text)
-        if ty is "ptr":
-            # A MISSING key reads back as 0, and turning that into a pointer
-            # handed the program a null: `length(get_list(m, "nope"))` crashed with
-            # an access violation at address 0x8 instead of answering 0. Both
+        if inst.type_text is "map":
+            # The empty list below is no table: read as one, its header crashed.
+            word = "    {value_ref(my_id)}.i = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
+            result = "{word}\n    {value_ref(my_id)} = call ptr @orion_map_table_of(i64 {value_ref(my_id)}.i)"
+        else if ty is "ptr":
+            # A stored 0 (a JSON null, an AST field left out) is no pointer:
+            # `length(get_list(m, "null"))` crashed with an access violation at
+            # address 0x8 instead of answering 0. Both
             # empty singletons already exist in the module, so substitute the one
             # this read's type calls for. Two instructions, no runtime change.
             int_name = "%v{my_id}.i"
             null_name = "%v{my_id}.isnull"
             raw_name = "%v{my_id}.raw"
             mg_empty = if inst.type_text is "text" then "getelementptr(i8, ptr @.str_empty_h, i64 16)" else "@orion_empty_list"
-            l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             l2 = "    {raw_name} = inttoptr i64 {int_name} to ptr"
             l3 = "    {null_name} = icmp eq i64 {int_name}, 0"
             l4 = "    {value_ref(my_id)} = select i1 {null_name}, ptr {mg_empty}, ptr {raw_name}"
             result = "{l1}\n{l2}\n{l3}\n{l4}"
         else if ty is "double":
             mgd = "%v{my_id}.di"
-            m1 = "    {mgd} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            m1 = "    {mgd} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             result = "{m1}\n    {value_ref(my_id)} = bitcast i64 {mgd} to double"
         else:
-            result = "    {value_ref(my_id)} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)})"
+            result = "    {value_ref(my_id)} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "map_has":
         mh_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
@@ -982,7 +966,7 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
     if op is "struct_cons":
         n_fields = inst.value
         bytes_needed = n_fields * 8
-        edit text2 = "    {value_ref(my_id)} = call ptr @orion_alloc(i64 {bytes_needed})"
+        edit text2 = "    {value_ref(my_id)} = call ptr @orion_new(i64 {bytes_needed}, i64 4)"
         loop fi in 0 until n_fields:
             val_id = inst.args[fi]
             val_inst = fn_value.instructions[val_id]
@@ -992,14 +976,14 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
             if val_ty is "ptr":
                 int_name = "%v{my_id}.f{fi}.i"
                 text2 = "{text2}\n    {int_name} = ptrtoint ptr {value_ref(val_id)} to i64"
-                text2 = "{text2}\n    store i64 {int_name}, ptr {slot_name}"
+                text2 = "{text2}\n    store i64 {int_name}, ptr {slot_name}{emit_keep(my_id, int_name, val_id, plan)}"
             else:
                 if val_ty is "double":
                     bits_name = "%v{my_id}.f{fi}.b"
                     text2 = "{text2}\n    {bits_name} = bitcast double {value_ref(val_id)} to i64"
                     text2 = "{text2}\n    store i64 {bits_name}, ptr {slot_name}"
                 else:
-                    text2 = "{text2}\n    store i64 {value_ref(val_id)}, ptr {slot_name}"
+                    text2 = "{text2}\n    store i64 {value_ref(val_id)}, ptr {slot_name}{emit_keep(my_id, value_ref(val_id), val_id, plan)}"
         result = text2
 
     if op is "field_load":
@@ -1051,89 +1035,15 @@ public define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module
     if op is "return" and slot_get_number("drv:trace") is 1:
         result = "    call i64 @orion_trace_exit()\n{result}"
 
-    # An op no branch above handled would silently emit a placeholder
-    # `add i64 0, 0` - valid LLVM, wrong program. If `result` still
-    # equals the default sentinel, no branch matched: count it as a
-    # compile error so drivers refuse to ship the module.
-    if result is "    {value_ref(my_id)} = add i64 0, 0    ; UNSUPPORTED op={op}":
+    # An op no branch above handled must not become a wrong program: count it as
+    # a compile error so drivers refuse to ship the module.
+    if result is "":
         compile_error("orion: ERROR - IR op `{op}` has no LLVM lowering (fn `{fn_value.name}`)")
 
     result
 
 
 # --- Function and module ---
-
-# ---- memfacts: what the compiler already knows about memory safety ----
-#
-# The slot-store boundary is where a region-born pointer either gets evacuated
-# to the heap or aborts the program, and WHICH of the two is decided by a type
-# code the emitter derives right here, statically. That makes the set of
-# possible aborts a compile-time fact, not a runtime surprise - so record it.
-#
-# Kept in compiler slots rather than threaded through emit_module's signature:
-# the recording site is deep inside per-instruction emission, and this is
-# diagnostics, not semantics.
-define memfact_count(kind: text):
-    slot_set("emit:mf:" + kind, memfact_get(kind) + 1)
-
-define memfact_get(kind: text) -> number:
-    if slot_has("emit:mf:" + kind) then slot_get_number("emit:mf:" + kind) else 0
-
-define memfact_note(fn_name: text, type_text: text):
-    n = memfact_get("opaque")
-    slot_set("emit:mf:opaque", n + 1)
-    slot_set("emit:mfo:{n}", fn_name + "  (" + type_text + ")")
-
-# ONE line, next to the timings, on every build. Anything longer would be
-# noise on a compile that is fine, and noise is how a real warning gets missed.
-public define memfacts_report():
-    stores = memfact_get("stores")
-    opaque = memfact_get("opaque")
-    if stores is 0:
-        return 0
-    if opaque is 0:
-        print_line("  memory: {stores} slot store(s), all evacuable")
-    else:
-        print_line("  memory: {stores} slot store(s), {opaque} with no copier (`orion <file> memfacts` to list)")
-    0
-
-# The sites themselves, on request: `orion <file> memfacts`.
-public define memfacts_list() -> number:
-    stores = memfact_get("stores")
-    opaque = memfact_get("opaque")
-    print_line("")
-    print_line("  slot-store boundary: {stores} pointer store(s), {opaque} with no copier")
-    print_line("")
-    if opaque is 0:
-        print_line("  Every pointer stored in a slot has a deep copier, so a region-born")
-        print_line("  value is evacuated to the heap rather than left to dangle.")
-    else:
-        print_line("  These shapes have no copier at the boundary. If the value is born in")
-        print_line("  the arena, frame or a pool region, the store cannot be evacuated and")
-        print_line("  the runtime aborts. Each one is therefore either wrapped in a persist")
-        print_line("  scope by hand, or a latent abort - and the compiler cannot tell which.")
-        print_line("")
-        loop i in 0 until opaque:
-            print_line("    " + slot_get("emit:mfo:{i}"))
-    print_line("")
-    0
-
-# Evacuation type code for the slot-store boundary - what
-# orion_slot_evac needs to deep-copy a region-born value. 0 = no
-# copier (opaque struct/fn/ptr): in-region still fails fast.
-define evac_code(orion_type: text) -> number:
-    if orion_type is "text":
-        1
-    else if orion_type is "list" or orion_type is "list:i64" or orion_type is "list:f64":
-        2
-    else if orion_type is "list:text":
-        3
-    else if orion_type is "map" or orion_type is "map:i64" or orion_type is "map:text" or orion_type is "map:map":
-        4
-    else if orion_type is "list:map":
-        5
-    else:
-        0
 
 define llvm_type_of(orion_type: text) -> text:
     edit is_struct = false
@@ -1154,7 +1064,7 @@ define llvm_type_of(orion_type: text) -> text:
     if orion_type is "f64":
         "double"
     else:
-        if orion_type is "text" or orion_type is "list" or orion_type is "map" or orion_type is "dyn" or orion_type is "ptr" or orion_type is "fn" or contains(orion_type, "fn:") or is_struct or is_list_elem or is_map_elem then "ptr" else "i64"
+        if orion_type is "text" or orion_type is "list" or orion_type is "map" or orion_type is "dyn" or orion_type is "ptr" or orion_type is "fn" or contains(orion_type, "fn:") or contains(orion_type, "fn=") or is_struct or is_list_elem or is_map_elem then "ptr" else "i64"
 
 
 # Given a "list:T" encoding, return T (or "i64" as fallback).
@@ -1215,7 +1125,110 @@ define emit_web_import(fn_value: IRFn) -> text:
     else:
         "declare {llvm_type_of(fn_value.return_type)} @{name}({types}) {import}"
 
-public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
+# Value `home` now has value `id` in it, `word` as a word.
+# Where instruction `id` stands in the source, as a C text for the message that
+# stops the program. The texts follow the function: see emit_places.
+define emit_place(inst: Inst, id: number, fn_value: IRFn) -> text:
+    if inst.name is "" then "null" else "@\".at.{fn_value.name}.{id}\""
+
+define has_place(inst: Inst) -> truth:
+    op = inst.op
+    inst.name is not "" and (op is "list_at" or op is "list_set_val" or op is "map_get" or op is "idiv" or op is "imod" or op is "fptosi")
+
+define emit_places(fn_value: IRFn) -> text:
+    edit lines: list of text = []
+    loop i, inst in fn_value.instructions:
+        if has_place(inst):
+            lines = append(lines, "{emit_place(inst, i, fn_value)} = private unnamed_addr constant [{bytes_count(inst.name) + 1} x i8] c\"{llvm_escape(inst.name)}\\00\"\n")
+    orion_text_join(lines)
+
+define emit_keep(home: number, word: text, id: number, plan: CountPlan) -> text:
+    if plan.plain[id]:
+        ""
+    else if plan.taken[id] is not home:
+        "\n    call void @orion_keep(ptr {value_ref(home)}, i64 {word})"
+    else if plan.fresh[id] > 0:
+        "\n    call void @orion_mark_holding(ptr {value_ref(home)})"
+    else:
+        "\n    call void @orion_keep_taken(ptr {value_ref(home)}, i64 {word})"
+
+# How far in front of a new value its count lies.
+define emit_head(name: text, id: number, plan: CountPlan) -> text:
+    "    {name} = getelementptr i8, ptr {value_ref(id)}, i64 {if plan.fresh[id] is 1 then 0 - 24 else 0 - 8}\n"
+
+# The value `id` as a word, under `name`: the line that makes it one.
+define emit_word(name: text, id: number, llvm_type: text) -> text:
+    if llvm_type is "ptr" then "    {name} = ptrtoint ptr {value_ref(id)} to i64\n" else "    {name} = add i64 0, {value_ref(id)}\n"
+
+# Empty variable `id`, and give back what it held. `name` is one no other has.
+define emit_let_go(place: text, name: text, llvm_type: text) -> text:
+    if llvm_type is "ptr":
+        "    {name}.p = load ptr, ptr {place}\n    {name} = ptrtoint ptr {name}.p to i64\n    call void @orion_drop(i64 {name})\n"
+    else:
+        "    {name} = load i64, ptr {place}\n    call void @orion_drop(i64 {name})\n"
+
+# The instruction at `id` with the counting `plan` puts around it.
+define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPlan, vars: list of number) -> text:
+    inst = fn_value.instructions[id]
+    edit line = emit_instruction(inst, id, fn_value, module, plan)
+    edit in_place = false
+    edit before = ""
+    edit after = ""
+    if inst.op is "store" and not plan.plain[inst.value] and not plan.moved[id] and not plan.plain[inst.lhs]:
+        var_type = llvm_type_of(fn_value.instructions[inst.value].type_text)
+        value_type = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
+        if var_type is value_type:
+            line = "    call void @orion_keep_in_{var_type}(ptr {value_ref(inst.value)}, {var_type} {value_ref(inst.lhs)})\n    %v{id} = add i64 0, 0"
+            in_place = true
+    if inst.op is "store" and not in_place and not plan.plain[inst.value]:
+        # Held before the old value is dropped: they may be the same one.
+        var_type = llvm_type_of(fn_value.instructions[inst.value].type_text)
+        if not plan.moved[id] and not plan.plain[inst.lhs]:
+            before = "{emit_word("%v{id}.h", inst.lhs, llvm_type_of(ssa_value_type(inst.lhs, fn_value, module)))}    call void @orion_hold(i64 %v{id}.h)\n"
+        if var_type is "ptr":
+            before = "{before}    %v{id}.was = load ptr, ptr {value_ref(inst.value)}\n"
+            after = "    %v{id}.old = ptrtoint ptr %v{id}.was to i64\n    call void @orion_drop(i64 %v{id}.old)\n"
+        else:
+            before = "{before}    %v{id}.was = load i64, ptr {value_ref(inst.value)}\n"
+            after = "    call void @orion_drop(i64 %v{id}.was)\n"
+    if plan.made[id] > 0:
+        after = if plan.fresh[id] > 0 and plan.made[id] is 1 then "" else emit_word("%v{id}.h", id, llvm_type_of(ssa_value_type(id, fn_value, module)))
+        if plan.fresh[id] > 0:
+            after = "{after}{emit_head("%v{id}.c", id, plan)}    store i32 1, ptr %v{id}.c\n"
+        else if not plan.given[id]:
+            after = "{after}    call void @orion_hold(i64 %v{id}.h)\n"
+        if plan.made[id] is 2:
+            after = "{after}    %v{id}.was = load i64, ptr %v{id}.o\n    store i64 %v{id}.h, ptr %v{id}.o\n    call void @orion_drop(i64 %v{id}.was)\n"
+    # What is used here for the last time.
+    edit done = ""
+    edit dead = plan.first[id]
+    loop:
+        if dead < 0:
+            break
+        done = done + (if plan.fresh[dead] > 0 then "    call void @orion_drop_fresh(ptr %v{dead}.c)\n" else "    call void @orion_drop(i64 %v{dead}.h)\n")
+        dead = plan.next[dead]
+    if inst.op is "return":
+        if inst.value >= 0 and not plan.plain[inst.value] and not plan.moved[id]:
+            before = "{emit_word("%v{id}.h", inst.value, llvm_type_of(ssa_value_type(inst.value, fn_value, module)))}    call void @orion_hold(i64 %v{id}.h)\n"
+        before = "{before}{done}"
+        loop v in vars:
+            before = before + (if plan.made[v] is 2 then emit_let_go("%v{v}.o", "%v{id}.o{v}", "i64") else emit_let_go(value_ref(v), "%v{id}.o{v}", llvm_type_of(fn_value.instructions[v].type_text)))
+        "{before}{line}\n"
+    else if inst.op is "br" or inst.op is "br_if":
+        "{done}{line}\n"
+    else:
+        "{before}{line}\n{after}{done}"
+
+define emit_export_name(name: text) -> text:
+    said = slot_get("web:export:{name}")
+    " \"wasm-export-name\"=\"{said}\""
+
+# What the page calls for `fn_value`: its answer is held for the page.
+define emit_page_function(fn_value: IRFn, emit_name: text) -> text:
+    params = emit_param_list(fn_value.params)
+    "define i64 @page.answer.{emit_name}({params}){emit_export_name(fn_value.name)} \{\n    %answer = call i64 @{emit_name}({params})\n    call void @orion_page_answer(i64 %answer)\n    ret i64 %answer\n\}\n"
+
+public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: CountFacts) -> text:
     name = fn_value.name
     # Skip compile-time aliases: their callers are dispatched straight to the
     # typed runtime helpers.
@@ -1231,7 +1244,9 @@ public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
         # concat re-copies the whole accumulated text per line, O(n²)
         # over a multi-thousand-instruction function body.
         edit chunks = []
-        export = if slot_has("web:export:{name}") then " \"wasm-export-name\"=\"{slot_get(\"web:export:{name}\")}\"" else ""
+        is_public = slot_has("web:export:{name}")
+        # A counted answer goes out through emit_page_function.
+        export = if is_public and facts.answers[place] then emit_export_name(name) else ""
         chunks = append(chunks, "define {ret_type} @{emit_name}({param_list}){export} \{\nentry:\n")
         total = length(fn_value.instructions)
         # HOIST allocas to the entry block. `alloca` reserves a stack slot for
@@ -1243,66 +1258,61 @@ public define emit_fn(fn_value: IRFn, module: IRModule) -> text:
         # SSA name is the instruction index, unchanged by emit order, so moving
         # the emission is sound: emit every alloca first (entry block), then the
         # rest in order.
+        plan = count_values(fn_value, place, facts)
+        edit vars: list of number = []    # what holds values until the return
         loop hi in 0 until total:
             h_inst = fn_value.instructions[hi]
             if h_inst.op is "alloca":
-                chunks = append(chunks, emit_instruction(h_inst, hi, fn_value, module))
+                chunks = append(chunks, emit_instruction(h_inst, hi, fn_value, module, plan))
                 chunks = append(chunks, "\n")
+                if not plan.plain[hi]:
+                    vars = append(vars, hi)
+                    empty = if llvm_type_of(h_inst.type_text) is "ptr" then "ptr null" else "i64 0"
+                    chunks = append(chunks, "    store {empty}, ptr {value_ref(hi)}\n")
+            else if plan.made[hi] is 2:
+                vars = append(vars, hi)
+                chunks = append(chunks, "    %v{hi}.o = alloca i64, align 8\n    store i64 0, ptr %v{hi}.o\n")
         loop index in 0 until total:
             inst = fn_value.instructions[index]
             if inst.op is not "alloca":
-                line = emit_instruction(inst, index, fn_value, module)
-                chunks = append(chunks, line)
-                chunks = append(chunks, "\n")
+                chunks = append(chunks, emit_counted(index, fn_value, module, plan, vars))
         chunks = append(chunks, "\}\n")
+        if is_public and not facts.answers[place]:
+            chunks = append(chunks, emit_page_function(fn_value, emit_name))
+        chunks = append(chunks, emit_places(fn_value))
         orion_text_join(chunks)
 
 
 # Emit the global for a single string literal, H1-headered:
 # [hash:i64 LE][len:i64 LE][bytes][NUL], align 8 - references GEP
-# +16 to the bytes. Hash is BAKED (rodata cannot lazy-write):
-# polynomial base 131 seed 5381 mod 1e9+7, identical to the
-# runtime's orion_text_hash, remapped 0 -> 1.
+# +16 to the bytes. The hash is BAKED: rodata cannot lazy-write.
 define emit_string_global(text_value: text, idx: number) -> text:
-    bs = bytes_of(text_value)
-    blen = length(bs)
+    blen = bytes_count(text_value)
     n = blen + 17
     escaped = llvm_escape(text_value)
-    h = bake_hash(bs)
-    header = i64_le_escapes(h) + i64_le_escapes(blen)
+    header = i64_le_escapes(text_hash(text_value)) + i64_le_escapes(blen)
     "@.str_{idx} = private unnamed_addr constant [{n} x i8] c\"{header}{escaped}\\00\", align 8"
 
-define bake_hash(bs: [number]) -> number:
-    n = length(bs)
-    edit h = 5381
-    loop i in 0 until n:
-        h = (h * 131 + bs[i]) - ((h * 131 + bs[i]) // 1000000007) * 1000000007
-    if h is 0 then 1 else h
-
 define i64_le_escapes(v: number) -> text:
-    edit out = ""
+    edit out = part([0], 0, 0)
     edit x = v
     loop i in 0 until 8:
-        b = x - (x // 256) * 256
-        out = out + "\\" + hex2(b)
+        b = x % 256
+        out = append(out, 92)
+        out = append(out, hex_code(b // 16))
+        out = append(out, hex_code(b % 16))
         x = x // 256
-    out
-
-define hex2(b: number) -> text:
-    hi = b // 16
-    lo = b - hi * 16
-    hex1(hi) + hex1(lo)
-
-define hex1(d: number) -> text:
-    if d is 0 then "0" else if d is 1 then "1" else if d is 2 then "2" else if d is 3 then "3" else if d is 4 then "4" else if d is 5 then "5" else if d is 6 then "6" else if d is 7 then "7" else if d is 8 then "8" else if d is 9 then "9" else if d is 10 then "A" else if d is 11 then "B" else if d is 12 then "C" else if d is 13 then "D" else if d is 14 then "E" else "F"
+    text_of(out)
 
 
 # Runtime helpers in LLVM IR. Defined alongside user code so we can
 # stay clang-only without a separate runtime .c file.
 define emit_runtime() -> text:
+    # Joined from pieces: every line below copies the piece it is added to.
+    edit parts = part([""], 0, 0)
     edit text = ""
     if slot_has("drv:web"):
-        text = "target triple = \"wasm32-unknown-unknown\"\n"
+        text = "target triple = \"wasm32-unknown-unknown\"\ndeclare void @orion_page_answer(i64)\n"
     else:
         # Always this triple; the build retargets it for other hosts (docs/PLATFORMS.md).
         text = "{text}target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"
@@ -1329,51 +1339,101 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_slot_watch(ptr)\n"
     text = "{text}declare i64 @orion_dbg_t(ptr, ptr)\n"
     text = "{text}declare i64 @orion_trail_note_trap()\n"
+    text = "{text}declare void @orion_no_key_at(ptr, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_no_key_ik_at(i64, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_no_item_at(i64, i64, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_by_zero_at(i64, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_not_whole_at(double, ptr) cold noreturn\n"
     text = "{text}declare i64 @orion_breakpoint(ptr)\n"
-    # Frame-arena allocator (orion_rt.c): ALL runtime allocations route
-    # through orion_alloc - malloc passthrough unless a game loop turns
-    # the arena on per frame. Control fns declared too - orion_ prefix
-    # skips the auto-extern path but these live in C, not inline IR.
-    text = "{text}declare ptr @orion_alloc(i64)\n"
+    # Regions, which are gone: older programs still name them (orion_rt.c).
+    loop name in ["arena_on", "arena_off", "arena_active", "frame_on", "frame_off", "frame_reset", "frame_used", "persist_on", "persist_off", "pool_alloc", "pool_off", "arena_reset", "slot_gc", "arena_used", "arena_high", "alloc_total", "arena_cap", "frame_high", "frame_cap", "ledger_off", "ledger_dump", "alloc_malloc_total"]:
+        text = "{text}declare i64 @orion_{name}()\n"
+    loop name in ["arena_init", "frame_init", "pool_on", "pool_reset", "arena_rewind", "pool_used", "pool_pressure", "pool_high", "pool_cap"]:
+        text = "{text}declare i64 @orion_{name}(i64)\n"
+    text = "{text}declare i64 @orion_ledger_tag(ptr)\n"
+    # Values and their counts (runtime/orion_heap.c).
+    text = "{text}declare void @orion_hold(i64)\n"
+    text = "{text}declare void @orion_drop(i64)\n"
+    text = "{text}declare void @orion_keep(ptr, i64)\n"
+    text = "{text}declare void @orion_keep_items(ptr, ptr)\n"
+    text = "{text}declare void @orion_keep_taken(ptr, i64)\n"
+    text = "{text}declare void @orion_drop_last(ptr)\n"
+    text = "{text}declare void @orion_drop_shared(ptr)\n"
+    text = "{text}@orion_par_live = external global i32\n"
+    parts = append(parts, text)
+    text = ""
+    # What only the program calls is `internal`: clang drops what it does not
+    # use before any work on it, which is most of the time a small build takes.
+    # orion_map_get, _has and _idx_find are open, the C runtime calls them.
+    # Drop a value known to be ours by its head. The last holder may read the
+    # count as it is; others may be counting too while threads run.
+    text = "{text}define internal void @orion_drop_fresh(ptr %head) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %n = load atomic i32, ptr %head acquire, align 4\n"
+    text = "{text}  %alone = icmp eq i32 %n, 1\n"
+    text = "{text}  br i1 %alone, label %last, label %more\n"
+    text = "{text}last:\n"
+    text = "{text}  call void @orion_drop_last(ptr %head)\n"
+    text = "{text}  ret void\n"
+    text = "{text}more:\n"
+    text = "{text}  %live = load i32, ptr @orion_par_live\n"
+    text = "{text}  %single = icmp eq i32 %live, 0\n"
+    text = "{text}  br i1 %single, label %fewer, label %shared\n"
+    text = "{text}fewer:\n"
+    text = "{text}  %less = sub i32 %n, 1\n"
+    text = "{text}  store i32 %less, ptr %head\n"
+    text = "{text}  ret void\n"
+    text = "{text}shared:\n"
+    text = "{text}  call void @orion_drop_shared(ptr %head)\n"
+    text = "{text}  ret void\n"
+    text = "{text}\}\n\n"
+    # A variable gets a value. It is often the one it has, changed in place.
+    loop kind in ["ptr", "i64"]:
+        text = "{text}define internal void @orion_keep_in_{kind}(ptr %place, {kind} %new) alwaysinline \{\n"
+        text = "{text}entry:\n"
+        text = "{text}  %was = load {kind}, ptr %place\n"
+        text = "{text}  %same = icmp eq {kind} %was, %new\n"
+        text = "{text}  br i1 %same, label %done, label %other\n"
+        text = "{text}other:\n"
+        cast = if kind is "ptr" then "ptrtoint ptr" else "add i64 0,"
+        to = if kind is "ptr" then " to i64" else ""
+        text = "{text}  %in = {cast} %new{to}\n"
+        text = "{text}  %out = {cast} %was{to}\n"
+        text = "{text}  call void @orion_hold(i64 %in)\n"
+        text = "{text}  store {kind} %new, ptr %place\n"
+        text = "{text}  call void @orion_drop(i64 %out)\n"
+        text = "{text}  br label %done\n"
+        text = "{text}done:\n"
+        text = "{text}  ret void\n"
+        text = "{text}\}\n\n"
+    # `home` has a value of ours in it (heap_head.holds).
+    text = "{text}define internal void @orion_mark_holding(ptr %home) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %holds = getelementptr i8, ptr %home, i64 -3\n"
+    text = "{text}  store i8 1, ptr %holds\n"
+    text = "{text}  ret void\n"
+    text = "{text}\}\n\n"
+    text = "{text}declare ptr @orion_new(i64, i64)\n"
+    text = "{text}declare ptr @orion_list_make(i64)\n"
+    text = "{text}declare ptr @orion_list_wider(ptr)\n"
+    text = "{text}declare ptr @orion_list_wider_truth(ptr)\n"
+    text = "{text}declare ptr @orion_list_more(ptr, i64)\n"
+    text = "{text}declare void @orion_list_put(ptr, i64, i64)\n"
+    text = "{text}declare ptr @orion_table_new(i64)\n"
+    text = "{text}declare ptr @orion_table_copy(ptr)\n"
+    text = "{text}declare void @orion_table_set(ptr, ptr, i64)\n"
+    text = "{text}declare void @orion_table_set_number(ptr, i64, i64)\n"
+    text = "{text}declare void @orion_table_remove(ptr, ptr)\n"
+    text = "{text}declare void @orion_table_remove_number(ptr, i64)\n"
+    text = "{text}declare ptr @orion_table_list(ptr, i64)\n"
+    text = "{text}declare i32 @orion_end(i64)\n"
     text = "{text}declare ptr @orion_par_madd(ptr, ptr, i64)\n"
-    text = "{text}declare i64 @orion_arena_init(i64)\n"
-    text = "{text}declare i64 @orion_arena_on()\n"
-    text = "{text}declare i64 @orion_arena_off()\n"
-    text = "{text}declare i64 @orion_arena_active()\n"
-    text = "{text}declare i64 @orion_frame_init(i64)\n"
-    text = "{text}declare i64 @orion_frame_on()\n"
-    text = "{text}declare i64 @orion_frame_off()\n"
-    text = "{text}declare i64 @orion_frame_reset()\n"
-    text = "{text}declare i64 @orion_frame_used()\n"
-    text = "{text}declare i64 @orion_persist_on()\n"
-    text = "{text}declare i64 @orion_persist_off()\n"
-    text = "{text}declare i64 @orion_pool_alloc()\n"
-    text = "{text}declare i64 @orion_pool_on(i64)\n"
-    text = "{text}declare i64 @orion_pool_off()\n"
-    text = "{text}declare i64 @orion_pool_reset(i64)\n"
-    text = "{text}declare i64 @orion_arena_reset()\n"
-    text = "{text}declare i64 @orion_slot_gc()\n"
     text = "{text}declare i64 @orion_busy_inc()\n"
     text = "{text}declare i64 @orion_busy_dec()\n"
     text = "{text}declare i64 @orion_busy_count()\n"
     text = "{text}declare i64 @orion_task_reap_finished()\n"
-    text = "{text}declare i64 @orion_arena_used()\n"
-    text = "{text}declare i64 @orion_arena_rewind(i64)\n"
-    text = "{text}declare i64 @orion_arena_high()\n"
-    text = "{text}declare i64 @orion_alloc_total()\n"
-    text = "{text}declare i64 @orion_arena_cap()\n"
-    text = "{text}declare i64 @orion_frame_high()\n"
-    text = "{text}declare i64 @orion_frame_cap()\n"
-    text = "{text}declare i64 @orion_pool_used(i64)\n"
-    text = "{text}declare i64 @orion_pool_pressure(i64)\n"
-    text = "{text}declare i64 @orion_ledger_tag(ptr)\n"
-    text = "{text}declare i64 @orion_ledger_off()\n"
-    text = "{text}declare i64 @orion_ledger_dump()\n"
-    text = "{text}declare i64 @orion_pool_high(i64)\n"
-    text = "{text}declare i64 @orion_pool_cap(i64)\n"
     text = "{text}declare i64 @orion_os_private_kb()\n"
     text = "{text}declare i64 @orion_console_color()\n"
-    text = "{text}declare i64 @orion_alloc_malloc_total()\n"
     text = "{text}declare i64 @orion_embedded_has(ptr)\n"
     text = "{text}declare ptr @orion_embedded_text(ptr)\n"
     text = "{text}declare ptr @orion_embedded_list()\n"
@@ -1402,7 +1462,6 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @orion_stdin_read(i64)\n"
     text = "{text}declare i64 @orion_stdout_write(ptr)\n"
     text = "{text}declare i64 @orion_stderr_line(ptr)\n"
-    text = "{text}declare ptr @orion_key_copy(ptr)\n"
     text = "{text}declare i64 @orion_file_stamp(ptr)\n"
     text = "{text}declare i64 @orion_audio_init()\n"
     text = "{text}declare i64 @orion_audio_load(ptr)\n"
@@ -1423,8 +1482,6 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_mic_rate()\n"
     text = "{text}declare i64 @orion_mic_take_wav(ptr)\n"
     text = "{text}declare void @orion_mic_close()\n"
-    text = "{text}declare void @orion_arena_ptr_guard(ptr, ptr)\n"
-    text = "{text}declare ptr @orion_slot_evac(ptr, ptr, i64)\n"
     text = "{text}declare void @orion_crumb(ptr, ptr, i64)\n"
     text = "{text}declare void @orion_crumb_rule(ptr)\n"
     # libm - float math builtins lower to these.
@@ -1443,22 +1500,24 @@ define emit_runtime() -> text:
     # Compile-error counter - compiler diagnostics bump this; drivers
     # read it and refuse to write output / exit non-zero when > 0.
     text = "{text}@orion_err_count = global i64 0\n"
+    parts = append(parts, text)
+    text = ""
     # Returns i64 (not void) - Orion externs without `->` type as i64
     # at call sites, and the define must match the call's type.
-    text = "{text}define i64 @orion_err_bump() \{\n"
+    text = "{text}define internal i64 @orion_err_bump() \{\n"
     text = "{text}entry:\n"
     text = "{text}  %n = load i64, ptr @orion_err_count\n"
     text = "{text}  %n1 = add i64 %n, 1\n"
     text = "{text}  store i64 %n1, ptr @orion_err_count\n"
     text = "{text}  ret i64 %n1\n"
     text = "{text}\}\n"
-    text = "{text}define i64 @orion_err_get() \{\n"
+    text = "{text}define internal i64 @orion_err_get() \{\n"
     text = "{text}entry:\n"
     text = "{text}  %n = load i64, ptr @orion_err_count\n"
     text = "{text}  ret i64 %n\n"
     text = "{text}\}\n\n"
     # text_join(parts): sum strlens, one malloc, memcpy each part.
-    text = "{text}define ptr @orion_text_join(ptr %parts) \{\n"
+    text = "{text}define internal ptr @orion_text_join(ptr %parts) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %n = call i64 @orion_list_len(ptr %parts)\n"
     text = "{text}  br label %sum_hdr\n"
@@ -1504,13 +1563,17 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @orion_text_seal(ptr)\n"
     text = "{text}declare ptr @orion_text_from_c(ptr)\n"
     text = "{text}declare i64 @orion_text_hash(ptr)\n"
+    text = "{text}declare ptr @orion_bytes_piece(ptr, i64, i64)\n"
+    text = "{text}declare ptr @orion_byte_text(i64)\n"
+    parts = append(parts, text)
+    text = ""
     # How many CHARACTERS. A byte that is not a UTF-8 continuation
     # (10xxxxxx, mask 0xC0 value 0x80) starts one, so counting them
     # counts characters. `bytes_count` still answers the other question.
     # The byte offset of character `k`. The loop only ever stands at the
     # START of a character, so the lead byte says how far to step: under
     # 0xC0 is one byte, then 0xE0, 0xF0 for two, three and four.
-    text = "{text}define i64 @orion_cpoff(ptr %s, i64 %k) \{\n"
+    text = "{text}define internal i64 @orion_cpoff(ptr %s, i64 %k) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %on = call i64 @orion_tlen(ptr %s)\n"
     text = "{text}  br label %oloop\n"
@@ -1538,7 +1601,7 @@ define emit_runtime() -> text:
     text = "{text}  ret i64 %oi\n"
     text = "{text}\}\n"
     text = "{text}\n"
-    text = "{text}define i64 @orion_tchars(ptr %p) \{\n"
+    text = "{text}define internal i64 @orion_tchars(ptr %p) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %chp = getelementptr i8, ptr %p, i64 -8\n"
     text = "{text}  %cn = load i64, ptr %chp\n"
@@ -1561,7 +1624,9 @@ define emit_runtime() -> text:
     text = "{text}  ret i64 %cc\n"
     text = "{text}\}\n"
     text = "{text}\n"
-    text = "{text}define i64 @orion_tlen(ptr %p) \{\n"
+    parts = append(parts, text)
+    text = ""
+    text = "{text}define internal i64 @orion_tlen(ptr %p) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %hp = getelementptr i8, ptr %p, i64 -8\n"
     text = "{text}  %l = load i64, ptr %hp\n"
@@ -1574,7 +1639,7 @@ define emit_runtime() -> text:
     # hashes fall through to memcmp. Constants carry baked hashes,
     # never 0, so the cache write never touches .rdata.
     text = "{text}declare i32 @memcmp(ptr, ptr, i64)\n"
-    text = "{text}define i64 @orion_text_eq(ptr %a, ptr %b) \{\n"
+    text = "{text}define internal i64 @orion_text_eq(ptr %a, ptr %b) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %same = icmp eq ptr %a, %b\n"
     text = "{text}  br i1 %same, label %yes, label %len_chk\n"
@@ -1629,19 +1694,18 @@ define emit_runtime() -> text:
     text = "{text}@.fmt_gp = private unnamed_addr constant [5 x i8] c\"%.*g\\00\"\n"
     text = "{text}declare double @strtod(ptr, ptr)\n"
     text = "{text}@.fmt_int_raw = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n"
-    text = "{text}@.msg_oob = private unnamed_addr constant [48 x i8] c\"orion: list index %lld out of range (len %lld)\\0A\\00\"\n"
-    text = "{text}@.msg_divz = private unnamed_addr constant [25 x i8] c\"orion: division by zero\\0A\\00\"\n"
-    text = "{text}@.msg_modz = private unnamed_addr constant [23 x i8] c\"orion: modulo by zero\\0A\\00\"\n"
     text = "{text}@.msg_require = private unnamed_addr constant [27 x i8] c\"orion: requirement failed\\0A\\00\"\n"
     text = "{text}@.msg_ensure = private unnamed_addr constant [29 x i8] c\"orion: postcondition failed\\0A\\00\"\n"
     text = "{text}declare void @exit(i32)\n"
     text = "{text}\n"
+    parts = append(parts, text)
+    text = ""
     # Both lengths are O(1) header reads, so the copy is two memcpys.
     # strcpy+strcat re-scanned for the terminator twice (once to find a's
     # end, once more inside strcat) - work we already knew the answer to,
     # and a truncation risk: the buffer is sized from tlen, so a text with
     # an embedded NUL made strcat write past what tlen paid for.
-    text = "{text}define ptr @orion_text_concat(ptr %a, ptr %b) \{\n"
+    text = "{text}define internal ptr @orion_text_concat(ptr %a, ptr %b) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %la = call i64 @orion_tlen(ptr %a)\n"
     text = "{text}  %lb = call i64 @orion_tlen(ptr %b)\n"
@@ -1660,7 +1724,7 @@ define emit_runtime() -> text:
     # over-allocation and no seal pass (text_alloc already set len and
     # zeroed the hash). Magnitude is taken unsigned, so i64 MIN - whose
     # negation overflows - formats correctly too.
-    text = "{text}define ptr @orion_int_to_text(i64 %n) \{\n"
+    text = "{text}define internal ptr @orion_int_to_text(i64 %n) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %scratch = alloca [24 x i8]\n"
     text = "{text}  %neg = icmp slt i64 %n, 0\n"
@@ -1698,7 +1762,9 @@ define emit_runtime() -> text:
     # part(text, lo, hi): copy bytes [lo, hi) into a new null-terminated buffer.
     # Clamps lo/hi to [0, strlen] for safety.
     text = "{text}declare ptr @memcpy(ptr, ptr, i64)\n\n"
-    text = "{text}define ptr @orion_text_slice(ptr %src, i64 %lo, i64 %hi) \{\n"
+    parts = append(parts, text)
+    text = ""
+    text = "{text}define internal ptr @orion_text_slice(ptr %src, i64 %lo, i64 %hi) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %src_len = call i64 @orion_tlen(ptr %src)\n"
     text = "{text}  %lo_neg = icmp slt i64 %lo, 0\n"
@@ -1717,7 +1783,7 @@ define emit_runtime() -> text:
     text = "{text}\}\n\n"
     # contains(text, sub): returns i64 1 if sub is a substring of text, else 0.
     text = "{text}declare ptr @strstr(ptr, ptr)\n\n"
-    text = "{text}define i64 @orion_text_contains(ptr %hay, ptr %needle) \{\n"
+    text = "{text}define internal i64 @orion_text_contains(ptr %hay, ptr %needle) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %hit = call ptr @strstr(ptr %hay, ptr %needle)\n"
     text = "{text}  %is_null = icmp eq ptr %hit, null\n"
@@ -1725,10 +1791,10 @@ define emit_runtime() -> text:
     text = "{text}  ret i64 %result\n"
     text = "{text}\}\n\n"
     # bytes_from_text: text → [int] (list of byte values).
-    text = "{text}define ptr @orion_bytes_from_text(ptr %src) \{\n"
+    text = "{text}define internal ptr @orion_bytes_from_text(ptr %src) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %src_len = call i64 @orion_tlen(ptr %src)\n"
-    text = "{text}  %list = call ptr @orion_list_new(i64 %src_len)\n"
+    text = "{text}  %list = call ptr @orion_list_make(i64 %src_len)\n"
     text = "{text}  br label %hdr\n"
     text = "{text}hdr:\n"
     text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n"
@@ -1744,8 +1810,10 @@ define emit_runtime() -> text:
     text = "{text}after:\n"
     text = "{text}  ret ptr %list\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # bytes_to_text: [int] of bytes → Text (null-terminated).
-    text = "{text}define ptr @orion_bytes_to_text(ptr %list) \{\n"
+    text = "{text}define internal ptr @orion_bytes_to_text(ptr %list) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %list_len = call i64 @orion_list_len(ptr %list)\n"
     text = "{text}  %buf = call ptr @orion_text_alloc(i64 %list_len)\n"
@@ -1767,9 +1835,9 @@ define emit_runtime() -> text:
     text = "{text}  ret ptr %buf\n"
     text = "{text}\}\n\n"
     # bytes_zeros(n): list of n zeros (already-zeroed via calloc-ish).
-    text = "{text}define ptr @orion_bytes_zeros(i64 %n) \{\n"
+    text = "{text}define internal ptr @orion_bytes_zeros(i64 %n) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %list = call ptr @orion_list_new(i64 %n)\n"
+    text = "{text}  %list = call ptr @orion_list_make(i64 %n)\n"
     text = "{text}  br label %hdr\n"
     text = "{text}hdr:\n"
     text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n"
@@ -1783,7 +1851,7 @@ define emit_runtime() -> text:
     text = "{text}  ret ptr %list\n"
     text = "{text}\}\n\n"
     # bytes_part(list, lo, hi) → new list with items [lo, hi).
-    text = "{text}define ptr @orion_bytes_slice(ptr %src, i64 %lo, i64 %hi) \{\n"
+    text = "{text}define internal ptr @orion_bytes_slice(ptr %src, i64 %lo, i64 %hi) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %src_len = call i64 @orion_list_len(ptr %src)\n"
     text = "{text}  %lo_neg = icmp slt i64 %lo, 0\n"
@@ -1793,7 +1861,7 @@ define emit_runtime() -> text:
     text = "{text}  %hi_lt = icmp slt i64 %hi_safe, %lo_safe\n"
     text = "{text}  %hi_final = select i1 %hi_lt, i64 %lo_safe, i64 %hi_safe\n"
     text = "{text}  %new_len = sub i64 %hi_final, %lo_safe\n"
-    text = "{text}  %dst = call ptr @orion_list_new(i64 %new_len)\n"
+    text = "{text}  %dst = call ptr @orion_list_make(i64 %new_len)\n"
     text = "{text}  br label %hdr\n"
     text = "{text}hdr:\n"
     text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n"
@@ -1806,16 +1874,19 @@ define emit_runtime() -> text:
     text = "{text}  %i_next = add i64 %i, 1\n"
     text = "{text}  br label %hdr\n"
     text = "{text}after:\n"
+    text = "{text}  call void @orion_keep_items(ptr %dst, ptr %src)\n"
     text = "{text}  ret ptr %dst\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # bytes_concat(a, b) → new list with a's items followed by b's.
     # Single-loop over total: branch on i < a_len to pick source.
-    text = "{text}define ptr @orion_bytes_concat(ptr %a, ptr %b) \{\n"
+    text = "{text}define internal ptr @orion_bytes_concat(ptr %a, ptr %b) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %a_len = call i64 @orion_list_len(ptr %a)\n"
     text = "{text}  %b_len = call i64 @orion_list_len(ptr %b)\n"
     text = "{text}  %total = add i64 %a_len, %b_len\n"
-    text = "{text}  %dst = call ptr @orion_list_new(i64 %total)\n"
+    text = "{text}  %dst = call ptr @orion_list_make(i64 %total)\n"
     text = "{text}  br label %hdr\n"
     text = "{text}hdr:\n"
     text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %store ]\n"
@@ -1837,6 +1908,7 @@ define emit_runtime() -> text:
     text = "{text}  %i_next = add i64 %i, 1\n"
     text = "{text}  br label %hdr\n"
     text = "{text}after:\n"
+    text = "{text}  call void @orion_keep_items(ptr %dst, ptr null)\n"
     text = "{text}  ret ptr %dst\n"
     text = "{text}\}\n\n"
     # Global slot store - single Map keyed by text. Init on first access.
@@ -1859,24 +1931,8 @@ define emit_runtime() -> text:
     # (`@.str_empty_h` above carries 5381 for exactly this reason.)
     text = "{text}@.str_true_h = constant \{ i64, i64, [5 x i8] \} \{ i64 966814151, i64 4, [5 x i8] c\"true\\00\" \}\n"
     text = "{text}@.str_false_h = constant \{ i64, i64, [6 x i8] \} \{ i64 491283972, i64 5, [6 x i8] c\"false\\00\" \}\n\n"
-    # NULL in = "" out: a missing text (unknown fn result, absent map
-    # field) evacuates to empty instead of strlen(NULL) crashing.
-    text = "{text}define ptr @orion_persist_text(ptr %s) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %is_null = icmp eq ptr %s, null\n"
-    text = "{text}  br i1 %is_null, label %ret_empty, label %copy_it\n"
-    text = "{text}ret_empty:\n"
-    text = "{text}  %eo = getelementptr i8, ptr @.empty_str, i64 16\n"
-    text = "{text}  ret ptr %eo\n"
-    text = "{text}copy_it:\n"
-    text = "{text}  %n = call i64 @orion_tlen(ptr %s)\n"
-    text = "{text}  %tot = add i64 %n, 17\n"
-    text = "{text}  %src_base = getelementptr i8, ptr %s, i64 -16\n"
-    text = "{text}  %copy = call ptr @malloc(i64 %tot)\n"
-    text = "{text}  %_ = call ptr @memcpy(ptr %copy, ptr %src_base, i64 %tot)\n"
-    text = "{text}  %out = getelementptr i8, ptr %copy, i64 16\n"
-    text = "{text}  ret ptr %out\n"
-    text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # ---- Hash index over the packed [key,val] entries (O(1) text lookup) ----
     # The map handle is [entries, cap, len, index, imask]. `index` (0 = none) is
     # a malloc'd i64[imask+1] storing (entry_position + 1); 0 = empty slot. It is
@@ -1948,190 +2004,12 @@ define emit_runtime() -> text:
     text = "{text}pm:\n"
     text = "{text}  ret i64 -1\n"
     text = "{text}\}\n\n"
-    # idx_build(map): (re)build the index from the packed entries. malloc'd so it
-    # never dangles regardless of the map's own lifetime (arena/pool/persist).
-    text = "{text}define void @orion_map_idx_build(ptr %map) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %bls = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %bl = load i64, ptr %bls\n"
-    text = "{text}  %need = mul i64 %bl, 2\n"
-    text = "{text}  br label %sz\n"
-    text = "{text}sz:\n"
-    text = "{text}  %isz = phi i64 [ 16, %entry ], [ %isz2, %szs ]\n"
-    text = "{text}  %szok = icmp sge i64 %isz, %need\n"
-    text = "{text}  br i1 %szok, label %al, label %szs\n"
-    text = "{text}szs:\n"
-    text = "{text}  %isz2 = mul i64 %isz, 2\n"
-    text = "{text}  br label %sz\n"
-    text = "{text}al:\n"
-    text = "{text}  %ib = mul i64 %isz, 8\n"
-    text = "{text}  %ix = call ptr @malloc(i64 %ib)\n"
-    text = "{text}  br label %zh\n"
-    text = "{text}zh:\n"
-    text = "{text}  %zi = phi i64 [ 0, %al ], [ %zi2, %zb ]\n"
-    text = "{text}  %zd = icmp sge i64 %zi, %isz\n"
-    text = "{text}  br i1 %zd, label %fl, label %zb\n"
-    text = "{text}zb:\n"
-    text = "{text}  %zs = getelementptr i64, ptr %ix, i64 %zi\n"
-    text = "{text}  store i64 0, ptr %zs\n"
-    text = "{text}  %zi2 = add i64 %zi, 1\n"
-    text = "{text}  br label %zh\n"
-    text = "{text}fl:\n"
-    text = "{text}  %mk = add i64 %isz, -1\n"
-    text = "{text}  %fe = load ptr, ptr %map\n"
-    text = "{text}  br label %fh\n"
-    text = "{text}fh:\n"
-    text = "{text}  %fi = phi i64 [ 0, %fl ], [ %fi2, %fd2 ]\n"
-    text = "{text}  %fdn = icmp sge i64 %fi, %bl\n"
-    text = "{text}  br i1 %fdn, label %si, label %fb\n"
-    text = "{text}fb:\n"
-    text = "{text}  %fki = mul i64 %fi, 2\n"
-    text = "{text}  %fks = getelementptr i64, ptr %fe, i64 %fki\n"
-    text = "{text}  %fkiv = load i64, ptr %fks\n"
-    text = "{text}  %fkp = inttoptr i64 %fkiv to ptr\n"
-    text = "{text}  %fh0 = call i64 @orion_text_hash(ptr %fkp)\n"
-    text = "{text}  %fhh = and i64 %fh0, %mk\n"
-    text = "{text}  br label %pr\n"
-    text = "{text}pr:\n"
-    text = "{text}  %prs = phi i64 [ %fhh, %fb ], [ %prw, %prc ]\n"
-    text = "{text}  %pri = getelementptr i64, ptr %ix, i64 %prs\n"
-    text = "{text}  %prv = load i64, ptr %pri\n"
-    text = "{text}  %pre = icmp eq i64 %prv, 0\n"
-    text = "{text}  br i1 %pre, label %pp, label %prc\n"
-    text = "{text}prc:\n"
-    text = "{text}  %prs1 = add i64 %prs, 1\n"
-    text = "{text}  %prw = and i64 %prs1, %mk\n"
-    text = "{text}  br label %pr\n"
-    text = "{text}pp:\n"
-    text = "{text}  %fp1 = add i64 %fi, 1\n"
-    text = "{text}  store i64 %fp1, ptr %pri\n"
-    text = "{text}  br label %fd2\n"
-    text = "{text}fd2:\n"
-    text = "{text}  %fi2 = add i64 %fi, 1\n"
-    text = "{text}  br label %fh\n"
-    text = "{text}si:\n"
-    text = "{text}  %ixi = ptrtoint ptr %ix to i64\n"
-    text = "{text}  %sixs = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  store i64 %ixi, ptr %sixs\n"
-    text = "{text}  %smks = getelementptr i64, ptr %map, i64 4\n"
-    text = "{text}  store i64 %mk, ptr %smks\n"
-    text = "{text}  ret void\n"
-    text = "{text}\}\n\n"
-    # idx_add(map, key, posp1): after an append, insert (position+1) into the
-    # index, or rebuild it if the load factor got too high. No-op if no index.
-    text = "{text}define void @orion_map_idx_add(ptr %map, ptr %key, i64 %posp1) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %ixs = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  %ixv = load i64, ptr %ixs\n"
-    text = "{text}  %noix = icmp eq i64 %ixv, 0\n"
-    text = "{text}  br i1 %noix, label %ret, label %chk\n"
-    text = "{text}chk:\n"
-    text = "{text}  %mks = getelementptr i64, ptr %map, i64 4\n"
-    text = "{text}  %mk = load i64, ptr %mks\n"
-    text = "{text}  %isz = add i64 %mk, 1\n"
-    text = "{text}  %need = mul i64 %posp1, 2\n"
-    text = "{text}  %big = icmp sgt i64 %need, %isz\n"
-    text = "{text}  br i1 %big, label %rebuild, label %ins\n"
-    text = "{text}rebuild:\n"
-    text = "{text}  call void @orion_map_idx_build(ptr %map)\n"
-    text = "{text}  br label %ret\n"
-    text = "{text}ins:\n"
-    text = "{text}  %ix = inttoptr i64 %ixv to ptr\n"
-    text = "{text}  %h0 = call i64 @orion_text_hash(ptr %key)\n"
-    text = "{text}  %hh = and i64 %h0, %mk\n"
-    text = "{text}  br label %ph\n"
-    text = "{text}ph:\n"
-    text = "{text}  %ps = phi i64 [ %hh, %ins ], [ %psw, %pst ]\n"
-    text = "{text}  %pisl = getelementptr i64, ptr %ix, i64 %ps\n"
-    text = "{text}  %pv = load i64, ptr %pisl\n"
-    text = "{text}  %pe = icmp eq i64 %pv, 0\n"
-    text = "{text}  br i1 %pe, label %put, label %pst\n"
-    text = "{text}pst:\n"
-    text = "{text}  %ps1 = add i64 %ps, 1\n"
-    text = "{text}  %psw = and i64 %ps1, %mk\n"
-    text = "{text}  br label %ph\n"
-    text = "{text}put:\n"
-    text = "{text}  store i64 %posp1, ptr %pisl\n"
-    text = "{text}  br label %ret\n"
-    text = "{text}ret:\n"
-    text = "{text}  ret void\n"
-    text = "{text}\}\n\n"
-    text = "{text}define ptr @orion_map_new_persist() \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %handle = call ptr @malloc(i64 40)\n"
-    text = "{text}  %entries = call ptr @malloc(i64 256)\n"
-    text = "{text}  store ptr %entries, ptr %handle\n"
-    text = "{text}  %cap_slot = getelementptr i64, ptr %handle, i64 1\n"
-    text = "{text}  store i64 16, ptr %cap_slot\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %handle, i64 2\n"
-    text = "{text}  store i64 0, ptr %len_slot\n"
-    text = "{text}  %ix_slot = getelementptr i64, ptr %handle, i64 3\n"
-    text = "{text}  store i64 0, ptr %ix_slot\n"
-    text = "{text}  %mk_slot = getelementptr i64, ptr %handle, i64 4\n"
-    text = "{text}  store i64 0, ptr %mk_slot\n"
-    text = "{text}  ret ptr %handle\n"
-    text = "{text}\}\n\n"
-    text = "{text}define void @orion_map_set_persist(ptr %map, ptr %key, i64 %val) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %big = icmp sge i64 %len, 8\n"
-    text = "{text}  br i1 %big, label %ens, label %findit\n"
-    text = "{text}ens:\n"
-    text = "{text}  %ixs = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  %ixv = load i64, ptr %ixs\n"
-    text = "{text}  %noix = icmp eq i64 %ixv, 0\n"
-    text = "{text}  br i1 %noix, label %bld, label %findit\n"
-    text = "{text}bld:\n"
-    text = "{text}  call void @orion_map_idx_build(ptr %map)\n"
-    text = "{text}  br label %findit\n"
-    text = "{text}findit:\n"
-    text = "{text}  %pos = call i64 @orion_map_idx_find(ptr %map, ptr %key)\n"
-    text = "{text}  %found = icmp sge i64 %pos, 0\n"
-    text = "{text}  br i1 %found, label %update, label %maybe_grow\n"
-    text = "{text}update:\n"
-    text = "{text}  %ue = load ptr, ptr %map\n"
-    text = "{text}  %uki = mul i64 %pos, 2\n"
-    text = "{text}  %uvi = add i64 %uki, 1\n"
-    text = "{text}  %uvs = getelementptr i64, ptr %ue, i64 %uvi\n"
-    text = "{text}  store i64 %val, ptr %uvs\n"
-    text = "{text}  ret void\n"
-    text = "{text}maybe_grow:\n"
-    text = "{text}  %cap_slot = getelementptr i64, ptr %map, i64 1\n"
-    text = "{text}  %cap = load i64, ptr %cap_slot\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %full = icmp sge i64 %len, %cap\n"
-    text = "{text}  br i1 %full, label %grow, label %append\n"
-    text = "{text}grow:\n"
-    text = "{text}  %new_cap = mul i64 %cap, 2\n"
-    text = "{text}  %new_bytes = mul i64 %new_cap, 16\n"
-    text = "{text}  %new_entries = call ptr @malloc(i64 %new_bytes)\n"
-    text = "{text}  %old_bytes = mul i64 %len, 16\n"
-    text = "{text}  %_cp = call ptr @memcpy(ptr %new_entries, ptr %entries, i64 %old_bytes)\n"
-    text = "{text}  store ptr %new_entries, ptr %map\n"
-    text = "{text}  store i64 %new_cap, ptr %cap_slot\n"
-    text = "{text}  br label %append\n"
-    text = "{text}append:\n"
-    text = "{text}  %entries2 = load ptr, ptr %map\n"
-    text = "{text}  %key_copy = call ptr @orion_persist_text(ptr %key)\n"
-    text = "{text}  %app_idx2 = mul i64 %len, 2\n"
-    text = "{text}  %app_k_slot = getelementptr i64, ptr %entries2, i64 %app_idx2\n"
-    text = "{text}  %app_vi = add i64 %app_idx2, 1\n"
-    text = "{text}  %app_v_slot = getelementptr i64, ptr %entries2, i64 %app_vi\n"
-    text = "{text}  %key_int = ptrtoint ptr %key_copy to i64\n"
-    text = "{text}  store i64 %key_int, ptr %app_k_slot\n"
-    text = "{text}  store i64 %val, ptr %app_v_slot\n"
-    text = "{text}  %new_len = add i64 %len, 1\n"
-    text = "{text}  store i64 %new_len, ptr %len_slot\n"
-    text = "{text}  call void @orion_map_idx_add(ptr %map, ptr %key_copy, i64 %new_len)\n"
-    text = "{text}  ret void\n"
-    text = "{text}\}\n\n"
     # The slot store itself lives in the C runtime, over the map above.
-    text = "{text}declare i64 @orion_slot_put(ptr, i64, i64)\n"
+    text = "{text}declare i64 @orion_slot_store(ptr, i64, i64)\n"
     text = "{text}declare i64 @orion_slot_holds(ptr)\n"
     text = "{text}declare i64 @orion_slot_whole(ptr)\n"
     text = "{text}declare double @orion_slot_real(ptr)\n"
-    text = "{text}declare ptr @orion_slot_pointer(ptr)\n\n"
+    text = "{text}declare ptr @orion_slot_take(ptr)\n\n"
     # File I/O via libc stdio.
     text = "{text}declare ptr @fopen(ptr, ptr)\n"
     text = "{text}declare i32 @fclose(ptr)\n"
@@ -2149,45 +2027,35 @@ define emit_runtime() -> text:
     # fanga dem. Beteendet ar identiskt: "" vid oppningsfel, 1/0 write.
     text = "{text}declare ptr @orion_file_read(ptr)\n"
     text = "{text}declare i64 @orion_file_write(ptr, ptr)\n\n"
-    # Lists: heap buffer [i64 cap, i64 len, i64 item0, ...].
-    # push is amortized O(1): in-place while len < cap, doubling grow
-    # otherwise. Callers MUST rebind (`x = append(x, v)`) - on grow a new
-    # buffer is returned; in-place returns the same pointer, so a stale
-    # alias may observe the append. The whole codebase uses the rebind
-    # convention. list_new(n) is PRE-SIZED (len = n) - list literals
-    # and bytes builders fill slots 0..n-1 via list_set.
-    text = "{text}define ptr @orion_list_new(i64 %cap) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %bytes = mul i64 %cap, 8\n"
-    text = "{text}  %total = add i64 %bytes, 16\n"
-    text = "{text}  %buf = call ptr @orion_alloc(i64 %total)\n"
-    text = "{text}  store i64 %cap, ptr %buf\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %buf, i64 1\n"
-    text = "{text}  store i64 %cap, ptr %len_slot\n"
-    text = "{text}  ret ptr %buf\n"
-    text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # Struct field by declaration index - structs are raw i64 slots in
     # decl order. The text variant re-attaches the pointer type.
-    text = "{text}define i64 @orion_struct_field_int(ptr %s, i64 %i) \{\n"
+    text = "{text}define internal i64 @orion_struct_field_int(ptr %s, i64 %i) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %slot = getelementptr i64, ptr %s, i64 %i\n"
     text = "{text}  %v = load i64, ptr %slot\n"
     text = "{text}  ret i64 %v\n"
     text = "{text}\}\n\n"
-    text = "{text}define ptr @orion_struct_field_text(ptr %s, i64 %i) \{\n"
+    text = "{text}define internal ptr @orion_struct_field_text(ptr %s, i64 %i) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %slot = getelementptr i64, ptr %s, i64 %i\n"
     text = "{text}  %v = load i64, ptr %slot\n"
     text = "{text}  %p = inttoptr i64 %v to ptr\n"
     text = "{text}  ret ptr %p\n"
     text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_list_len(ptr %list) \{\n"
+    text = "{text}define internal i64 @orion_list_len(ptr %list) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %len = load i64, ptr %len_slot\n"
     text = "{text}  ret i64 %len\n"
     text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_list_at(ptr %list, i64 %idx) \{\n"
+    # The runtime's own reads have no place in the source.
+    text = "{text}define internal i64 @orion_list_at(ptr %list, i64 %idx) \{\n"
+    text = "{text}  %v = call i64 @orion_list_read(ptr %list, i64 %idx, ptr null)\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}\}\n\n"
+    text = "{text}define internal i64 @orion_list_read(ptr %list, i64 %idx, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %at_len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %at_len = load i64, ptr %at_len_slot\n"
@@ -2197,27 +2065,53 @@ define emit_runtime() -> text:
     text = "{text}  %at_oob = icmp uge i64 %idx, %at_len\n"
     text = "{text}  br i1 %at_oob, label %at_fail, label %at_ok\n"
     text = "{text}at_fail:\n"
-    text = "{text}  %_atp = call i32 (ptr, ...) @printf(ptr @.msg_oob, i64 %idx, i64 %at_len)\n"
-    text = "{text}  %_att = call i64 @orion_trail_note_trap()\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_no_item_at(i64 %idx, i64 %at_len, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}at_ok:\n"
+    # A list of truths has a byte for each, and its room below zero
+    # (runtime/orion_heap.c).
+    text = "{text}  %room = load i64, ptr %list\n"
+    text = "{text}  %narrow = icmp slt i64 %room, 0\n"
+    text = "{text}  %items = getelementptr i64, ptr %list, i64 2\n"
+    text = "{text}  br i1 %narrow, label %at_byte, label %at_word\n"
+    text = "{text}at_byte:\n"
+    text = "{text}  %byte_slot = getelementptr i8, ptr %items, i64 %idx\n"
+    text = "{text}  %byte = load i8, ptr %byte_slot\n"
+    text = "{text}  %truth = zext i8 %byte to i64\n"
+    text = "{text}  ret i64 %truth\n"
+    text = "{text}at_word:\n"
     text = "{text}  %offset = add i64 %idx, 2\n"
     text = "{text}  %slot = getelementptr i64, ptr %list, i64 %offset\n"
     text = "{text}  %val = load i64, ptr %slot\n"
     text = "{text}  ret i64 %val\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
+    # A real number as a whole one. What does not fit is no number at all: the
+    # processor answered with whatever it had. NaN fails both questions.
+    text = "{text}define internal i64 @orion_whole(double %x, ptr %where) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %low = fcmp oge double %x, -9223372036854775808.0\n"
+    text = "{text}  %high = fcmp olt double %x, 9223372036854775808.0\n"
+    text = "{text}  %fits = and i1 %low, %high\n"
+    text = "{text}  br i1 %fits, label %whole, label %none\n"
+    text = "{text}none:\n"
+    text = "{text}  call void @orion_not_whole_at(double %x, ptr %where)\n"
+    text = "{text}  unreachable\n"
+    text = "{text}whole:\n"
+    text = "{text}  %v = fptosi double %x to i64\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}\}\n\n"
     # Checked integer division / modulo. Raw sdiv/srem by zero raises SIGFPE
     # (an ugly crash with no message); route through these so a runtime `x / 0`
     # prints a clear line and exits. The literal `/ 0` is still caught earlier
     # at compile time.
-    text = "{text}define i64 @orion_idiv(i64 %a, i64 %b) \{\n"
+    text = "{text}define internal i64 @orion_idiv(i64 %a, i64 %b, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %dz = icmp eq i64 %b, 0\n"
     text = "{text}  br i1 %dz, label %dfail, label %dok\n"
     text = "{text}dfail:\n"
-    text = "{text}  %_dp = call i32 (ptr, ...) @printf(ptr @.msg_divz)\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_by_zero_at(i64 0, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}dok:\n"
     # `//` floors and `%` takes the divisor's sign, for whole numbers as for
@@ -2239,13 +2133,12 @@ define emit_runtime() -> text:
     text = "{text}  %dfl = add i64 %dq, %dsub\n"
     text = "{text}  ret i64 %dfl\n"
     text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_imod(i64 %a, i64 %b) \{\n"
+    text = "{text}define internal i64 @orion_imod(i64 %a, i64 %b, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %mz = icmp eq i64 %b, 0\n"
     text = "{text}  br i1 %mz, label %mfail, label %mok\n"
     text = "{text}mfail:\n"
-    text = "{text}  %_mp = call i32 (ptr, ...) @printf(ptr @.msg_modz)\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_by_zero_at(i64 1, ptr %where)\n"
     text = "{text}  unreachable\n"
     text = "{text}mok:\n"
     text = "{text}  %mneg1 = icmp eq i64 %b, -1\n"
@@ -2259,7 +2152,9 @@ define emit_runtime() -> text:
     text = "{text}  %mfl = add i64 %mr, %mplus\n"
     text = "{text}  ret i64 %mfl\n"
     text = "{text}\}\n\n"
-    text = "{text}define double @orion_fmod(double %a, double %b) \{\n"
+    parts = append(parts, text)
+    text = ""
+    text = "{text}define internal double @orion_fmod(double %a, double %b) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %r = frem double %a, %b\n"
     text = "{text}  %rneg = fcmp olt double %r, 0.0\n"
@@ -2279,7 +2174,7 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_require_at(i64, ptr)\n"
     text = "{text}declare i64 @orion_ensure_at(i64, ptr)\n\n"
     # part(list, lo, hi) - half-open [lo, hi), bounds clamped like the interp.
-    text = "{text}define ptr @orion_list_slice(ptr %list, i64 %lo, i64 %hi) \{\n"
+    text = "{text}define internal ptr @orion_list_slice(ptr %list, i64 %lo, i64 %hi) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %n = call i64 @orion_list_len(ptr %list)\n"
     text = "{text}  %hi_neg = icmp slt i64 %hi, 0\n"
@@ -2291,7 +2186,7 @@ define emit_runtime() -> text:
     text = "{text}  %lo_big = icmp sgt i64 %lo0, %hi1\n"
     text = "{text}  %lo1 = select i1 %lo_big, i64 %hi1, i64 %lo0\n"
     text = "{text}  %cnt = sub i64 %hi1, %lo1\n"
-    text = "{text}  %out = call ptr @orion_list_new(i64 %cnt)\n"
+    text = "{text}  %out = call ptr @orion_list_make(i64 %cnt)\n"
     text = "{text}  br label %hdr\n"
     text = "{text}hdr:\n"
     text = "{text}  %i = phi i64 [ 0, %entry ], [ %inext, %body ]\n"
@@ -2304,56 +2199,61 @@ define emit_runtime() -> text:
     text = "{text}  %inext = add i64 %i, 1\n"
     text = "{text}  br label %hdr\n"
     text = "{text}exit:\n"
+    text = "{text}  call void @orion_keep_items(ptr %out, ptr %list)\n"
     text = "{text}  ret ptr %out\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # A write outside the list stops the program, as a read does. The check
     # also guards the interned empty list.
-    text = "{text}define void @orion_list_set(ptr %list, i64 %idx, i64 %val) \{\n"
+    text = "{text}define internal void @orion_list_set(ptr %list, i64 %idx, i64 %val) \{\n"
+    text = "{text}  call void @orion_list_write(ptr %list, i64 %idx, i64 %val, ptr null)\n"
+    text = "{text}  ret void\n"
+    text = "{text}\}\n\n"
+    text = "{text}define internal void @orion_list_write(ptr %list, i64 %idx, i64 %val, ptr %where) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %len = load i64, ptr %len_slot\n"
     text = "{text}  %bad = icmp uge i64 %idx, %len\n"
     text = "{text}  br i1 %bad, label %outside, label %write\n"
     text = "{text}write:\n"
+    text = "{text}  %room = load i64, ptr %list\n"
+    text = "{text}  %narrow = icmp slt i64 %room, 0\n"
+    text = "{text}  %items = getelementptr i64, ptr %list, i64 2\n"
+    text = "{text}  br i1 %narrow, label %write_byte, label %write_word\n"
+    text = "{text}write_byte:\n"
+    text = "{text}  %byte_slot = getelementptr i8, ptr %items, i64 %idx\n"
+    text = "{text}  %byte = trunc i64 %val to i8\n"
+    text = "{text}  store i8 %byte, ptr %byte_slot\n"
+    text = "{text}  ret void\n"
+    text = "{text}write_word:\n"
     text = "{text}  %offset = add i64 %idx, 2\n"
     text = "{text}  %slot = getelementptr i64, ptr %list, i64 %offset\n"
     text = "{text}  store i64 %val, ptr %slot\n"
     text = "{text}  ret void\n"
     text = "{text}outside:\n"
-    text = "{text}  %_wp = call i32 (ptr, ...) @printf(ptr @.msg_oob, i64 %idx, i64 %len)\n"
-    text = "{text}  %_wt = call i64 @orion_trail_note_trap()\n"
-    text = "{text}  call void @exit(i32 70)\n"
+    text = "{text}  call void @orion_no_item_at(i64 %idx, i64 %len, ptr %where)\n"
     text = "{text}  unreachable\n"
+    text = "{text}\}\n\n"
+    # The same where what is written, or what it replaces, may be counted.
+    text = "{text}define internal void @orion_list_swap(ptr %list, i64 %idx, i64 %val, ptr %where) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %was = call i64 @orion_list_read(ptr %list, i64 %idx, ptr %where)\n"
+    text = "{text}  call void @orion_list_put(ptr %list, i64 %idx, i64 %val)\n"
+    text = "{text}  ret void\n"
     text = "{text}\}\n\n"
     # Copying push - persistent value semantics (the result is a FRESH
     # buffer; the input list is untouched). Used for every push except
     # the `x = append(x, v)` self-rebind statement. Result gets 2x spare
     # capacity so a chain of subsequent self-rebind pushes runs in-place.
-    text = "{text}define ptr @orion_list_push(ptr %list, i64 %val) \{\n"
+    text = "{text}define internal ptr @orion_list_push(ptr %list, i64 %val) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %need = add i64 %len, 1\n"
-    text = "{text}  %cap2 = mul i64 %need, 2\n"
-    text = "{text}  %too_small = icmp slt i64 %cap2, 4\n"
-    text = "{text}  %new_cap = select i1 %too_small, i64 4, i64 %cap2\n"
-    text = "{text}  %bytes = mul i64 %new_cap, 8\n"
-    text = "{text}  %total = add i64 %bytes, 16\n"
-    text = "{text}  %new_list = call ptr @orion_alloc(i64 %total)\n"
-    text = "{text}  store i64 %new_cap, ptr %new_list\n"
-    text = "{text}  %new_len_slot = getelementptr i64, ptr %new_list, i64 1\n"
-    text = "{text}  store i64 %need, ptr %new_len_slot\n"
-    text = "{text}  %dst_items = getelementptr i64, ptr %new_list, i64 2\n"
-    text = "{text}  %src_items = getelementptr i64, ptr %list, i64 2\n"
-    text = "{text}  %copy_bytes = mul i64 %len, 8\n"
-    text = "{text}  %_cp = call ptr @memcpy(ptr %dst_items, ptr %src_items, i64 %copy_bytes)\n"
-    text = "{text}  %app_idx = add i64 %len, 2\n"
-    text = "{text}  %app_slot = getelementptr i64, ptr %new_list, i64 %app_idx\n"
-    text = "{text}  store i64 %val, ptr %app_slot\n"
-    text = "{text}  ret ptr %new_list\n"
+    text = "{text}  %new_list = call ptr @orion_list_wider(ptr %list)\n"
+    text = "{text}  %pushed = call ptr @orion_list_push_mut(ptr %new_list, i64 %val)\n"
+    text = "{text}  ret ptr %pushed\n"
     text = "{text}\}\n\n"
     # In-place push (amortized O(1)) - the self-rebind fast path.
-    text = "{text}define ptr @orion_list_push_mut(ptr %list, i64 %val) \{\n"
+    text = "{text}define internal ptr @orion_list_push_mut(ptr %list, i64 %val) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %cap = load i64, ptr %list\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
@@ -2368,107 +2268,61 @@ define emit_runtime() -> text:
     text = "{text}  store i64 %new_len, ptr %len_slot\n"
     text = "{text}  ret ptr %list\n"
     text = "{text}grow:\n"
-    text = "{text}  %fallback = call ptr @orion_list_push(ptr %list, i64 %val)\n"
+    text = "{text}  %fallback = call ptr @orion_list_more(ptr %list, i64 %val)\n"
     text = "{text}  ret ptr %fallback\n"
     text = "{text}\}\n\n"
-    # Maps: INDIRECT layout. Handle = [ptr entries, i64 cap, i64 len];
-    # entries buffer = [k0_ptr, v0, k1_ptr, v1, ...]. Growth swaps the
-    # inner buffer only, so every held map handle stays valid - the old
-    # flat layout had NO capacity check and the 17th append into the
-    # cap-16 slot store wrote past its allocation (heap corruption).
-    text = "{text}define ptr @orion_map_new(i64 %cap) \{\n"
+    parts = append(parts, text)
+    text = ""
+    # The same for a truth.
+    text = "{text}define internal ptr @orion_list_push_truth(ptr %list, i64 %val) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %too_small = icmp slt i64 %cap, 4\n"
-    text = "{text}  %cap2 = select i1 %too_small, i64 4, i64 %cap\n"
-    text = "{text}  %handle = call ptr @orion_alloc(i64 40)\n"
-    text = "{text}  %entry_bytes = mul i64 %cap2, 16\n"
-    text = "{text}  %entries = call ptr @orion_alloc(i64 %entry_bytes)\n"
-    text = "{text}  store ptr %entries, ptr %handle\n"
-    text = "{text}  %cap_slot = getelementptr i64, ptr %handle, i64 1\n"
-    text = "{text}  store i64 %cap2, ptr %cap_slot\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %handle, i64 2\n"
-    text = "{text}  store i64 0, ptr %len_slot\n"
-    text = "{text}  %ixn_slot = getelementptr i64, ptr %handle, i64 3\n"
-    text = "{text}  store i64 0, ptr %ixn_slot\n"
-    text = "{text}  %mkn_slot = getelementptr i64, ptr %handle, i64 4\n"
-    text = "{text}  store i64 0, ptr %mkn_slot\n"
-    text = "{text}  ret ptr %handle\n"
+    text = "{text}  %new_list = call ptr @orion_list_wider_truth(ptr %list)\n"
+    text = "{text}  %pushed = call ptr @orion_list_push_truth_mut(ptr %new_list, i64 %val)\n"
+    text = "{text}  ret ptr %pushed\n"
     text = "{text}\}\n\n"
-    text = "{text}define ptr @orion_map_copy(ptr %map) \{\n"
+    text = "{text}define internal ptr @orion_list_push_truth_mut(ptr %list, i64 %val) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
+    text = "{text}  %cap = load i64, ptr %list\n"
+    text = "{text}  %len_slot = getelementptr i64, ptr %list, i64 1\n"
     text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %out = call ptr @orion_map_new(i64 %len)\n"
-    text = "{text}  %from = load ptr, ptr %map\n"
-    text = "{text}  %to = load ptr, ptr %out\n"
-    text = "{text}  %size = mul i64 %len, 16\n"
-    text = "{text}  %_c = call ptr @memcpy(ptr %to, ptr %from, i64 %size)\n"
-    text = "{text}  %out_len = getelementptr i64, ptr %out, i64 2\n"
-    text = "{text}  store i64 %len, ptr %out_len\n"
-    text = "{text}  %ix_slot = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  %ix = load i64, ptr %ix_slot\n"
-    text = "{text}  %indexed = icmp ne i64 %ix, 0\n"
-    text = "{text}  br i1 %indexed, label %index, label %done\n"
-    text = "{text}index:\n"
-    text = "{text}  call void @orion_map_idx_build(ptr %out)\n"
-    text = "{text}  br label %done\n"
-    text = "{text}done:\n"
-    text = "{text}  ret ptr %out\n"
-    text = "{text}\}\n\n"
-    text = "{text}define void @orion_map_set(ptr %map, ptr %key, i64 %val) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %big = icmp sge i64 %len, 8\n"
-    text = "{text}  br i1 %big, label %ens, label %findit\n"
-    text = "{text}ens:\n"
-    text = "{text}  %ixs = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  %ixv = load i64, ptr %ixs\n"
-    text = "{text}  %noix = icmp eq i64 %ixv, 0\n"
-    text = "{text}  br i1 %noix, label %bld, label %findit\n"
-    text = "{text}bld:\n"
-    text = "{text}  call void @orion_map_idx_build(ptr %map)\n"
-    text = "{text}  br label %findit\n"
-    text = "{text}findit:\n"
-    text = "{text}  %pos = call i64 @orion_map_idx_find(ptr %map, ptr %key)\n"
-    text = "{text}  %found = icmp sge i64 %pos, 0\n"
-    text = "{text}  br i1 %found, label %update, label %maybe_grow\n"
-    text = "{text}update:\n"
-    text = "{text}  %ue = load ptr, ptr %map\n"
-    text = "{text}  %uki = mul i64 %pos, 2\n"
-    text = "{text}  %uvi = add i64 %uki, 1\n"
-    text = "{text}  %uvs = getelementptr i64, ptr %ue, i64 %uvi\n"
-    text = "{text}  store i64 %val, ptr %uvs\n"
-    text = "{text}  ret void\n"
-    text = "{text}maybe_grow:\n"
-    text = "{text}  %cap_slot = getelementptr i64, ptr %map, i64 1\n"
-    text = "{text}  %cap = load i64, ptr %cap_slot\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %full = icmp sge i64 %len, %cap\n"
-    text = "{text}  br i1 %full, label %grow, label %append\n"
-    text = "{text}grow:\n"
-    text = "{text}  %new_cap = mul i64 %cap, 2\n"
-    text = "{text}  %new_bytes = mul i64 %new_cap, 16\n"
-    text = "{text}  %new_entries = call ptr @orion_alloc(i64 %new_bytes)\n"
-    text = "{text}  %old_bytes = mul i64 %len, 16\n"
-    text = "{text}  %_cp = call ptr @memcpy(ptr %new_entries, ptr %entries, i64 %old_bytes)\n"
-    text = "{text}  store ptr %new_entries, ptr %map\n"
-    text = "{text}  store i64 %new_cap, ptr %cap_slot\n"
-    text = "{text}  br label %append\n"
-    text = "{text}append:\n"
-    text = "{text}  %entries2 = load ptr, ptr %map\n"
-    text = "{text}  %app_idx2 = mul i64 %len, 2\n"
-    text = "{text}  %app_k_slot = getelementptr i64, ptr %entries2, i64 %app_idx2\n"
-    text = "{text}  %app_vi = add i64 %app_idx2, 1\n"
-    text = "{text}  %app_v_slot = getelementptr i64, ptr %entries2, i64 %app_vi\n"
-    text = "{text}  %key_owned = call ptr @orion_key_copy(ptr %key)\n"
-    text = "{text}  %key_int = ptrtoint ptr %key_owned to i64\n"
-    text = "{text}  store i64 %key_int, ptr %app_k_slot\n"
-    text = "{text}  store i64 %val, ptr %app_v_slot\n"
+    text = "{text}  %narrow = icmp slt i64 %cap, 0\n"
+    text = "{text}  br i1 %narrow, label %bytes, label %words\n"
+    text = "{text}bytes:\n"
+    text = "{text}  %room = sub i64 0, %cap\n"
+    text = "{text}  %has_room = icmp slt i64 %len, %room\n"
+    text = "{text}  br i1 %has_room, label %inplace, label %grow\n"
+    text = "{text}inplace:\n"
+    text = "{text}  %items = getelementptr i64, ptr %list, i64 2\n"
+    text = "{text}  %slot = getelementptr i8, ptr %items, i64 %len\n"
+    text = "{text}  %byte = trunc i64 %val to i8\n"
+    text = "{text}  store i8 %byte, ptr %slot\n"
     text = "{text}  %new_len = add i64 %len, 1\n"
     text = "{text}  store i64 %new_len, ptr %len_slot\n"
-    text = "{text}  call void @orion_map_idx_add(ptr %map, ptr %key_owned, i64 %new_len)\n"
-    text = "{text}  ret void\n"
+    text = "{text}  ret ptr %list\n"
+    text = "{text}grow:\n"
+    text = "{text}  %grown = call ptr @orion_list_more(ptr %list, i64 %val)\n"
+    text = "{text}  ret ptr %grown\n"
+    text = "{text}words:\n"
+    text = "{text}  %empty = icmp eq i64 %len, 0\n"
+    text = "{text}  br i1 %empty, label %first, label %later\n"
+    text = "{text}first:\n"
+    text = "{text}  %begun = call ptr @orion_list_push_truth(ptr %list, i64 %val)\n"
+    text = "{text}  ret ptr %begun\n"
+    text = "{text}later:\n"
+    text = "{text}  %wide = call ptr @orion_list_push_mut(ptr %list, i64 %val)\n"
+    text = "{text}  ret ptr %wide\n"
+    text = "{text}\}\n\n"
+    text = "{text}define internal ptr @orion_map_copy(ptr %map) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %out = call ptr @orion_table_copy(ptr %map)\n"
+    text = "{text}  ret ptr %out\n"
+    text = "{text}\}\n\n"
+    # Nothing has to be moved to outlive its maker; a missing text is empty.
+    text = "{text}define internal ptr @orion_persist_text(ptr %s) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %is_null = icmp eq ptr %s, null\n"
+    text = "{text}  %out = select i1 %is_null, ptr getelementptr(i8, ptr @.empty_str, i64 16), ptr %s\n"
+    text = "{text}  ret ptr %out\n"
     text = "{text}\}\n\n"
     text = "{text}define i64 @orion_map_get(ptr %map, ptr %key) \{\n"
     text = "{text}entry:\n"
@@ -2485,6 +2339,53 @@ define emit_runtime() -> text:
     text = "{text}miss:\n"
     text = "{text}  ret i64 0\n"
     text = "{text}\}\n\n"
+    # A table read out of a table: a stored 0 is a new empty table, since the
+    # caller may write to it.
+    text = "{text}define internal ptr @orion_map_table_of(i64 %word) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %none = icmp eq i64 %word, 0\n"
+    text = "{text}  br i1 %none, label %empty, label %there\n"
+    text = "{text}there:\n"
+    text = "{text}  %p = inttoptr i64 %word to ptr\n"
+    text = "{text}  ret ptr %p\n"
+    text = "{text}empty:\n"
+    text = "{text}  %e = call ptr @orion_table_new(i64 0)\n"
+    text = "{text}  ret ptr %e\n"
+    text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
+    # `t[k]`: a key that is not there stops the program, as a list index does.
+    # Only a stored 0 costs a second look.
+    text = "{text}define internal i64 @orion_map_at(ptr %map, ptr %key, ptr %where) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %v = call i64 @orion_map_get(ptr %map, ptr %key)\n"
+    text = "{text}  %some = icmp ne i64 %v, 0\n"
+    text = "{text}  br i1 %some, label %hit, label %zero\n"
+    text = "{text}zero:\n"
+    text = "{text}  %has = call i64 @orion_map_has(ptr %map, ptr %key)\n"
+    text = "{text}  %ok = icmp ne i64 %has, 0\n"
+    text = "{text}  br i1 %ok, label %hit, label %miss\n"
+    text = "{text}hit:\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}miss:\n"
+    text = "{text}  call void @orion_no_key_at(ptr %key, ptr %where)\n"
+    text = "{text}  unreachable\n"
+    text = "{text}\}\n\n"
+    text = "{text}define internal i64 @orion_map_at_ik(ptr %map, i64 %key, ptr %where) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %v = call i64 @orion_map_get_ik(ptr %map, i64 %key)\n"
+    text = "{text}  %some = icmp ne i64 %v, 0\n"
+    text = "{text}  br i1 %some, label %hit, label %zero\n"
+    text = "{text}zero:\n"
+    text = "{text}  %has = call i64 @orion_map_has_ik(ptr %map, i64 %key)\n"
+    text = "{text}  %ok = icmp ne i64 %has, 0\n"
+    text = "{text}  br i1 %ok, label %hit, label %miss\n"
+    text = "{text}hit:\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}miss:\n"
+    text = "{text}  call void @orion_no_key_ik_at(i64 %key, ptr %where)\n"
+    text = "{text}  unreachable\n"
+    text = "{text}\}\n\n"
     text = "{text}define i64 @orion_map_has(ptr %map, ptr %key) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %pos = call i64 @orion_map_idx_find(ptr %map, ptr %key)\n"
@@ -2492,140 +2393,7 @@ define emit_runtime() -> text:
     text = "{text}  %r = zext i1 %ok to i64\n"
     text = "{text}  ret i64 %r\n"
     text = "{text}\}\n\n"
-    # Int-keyed map family (_ik): same indirect layout, keys compared
-    # by i64 VALUE instead of strcmp. Emit picks the family per call
-    # site from the key operand's LLVM shape. One map must stick to
-    # one key kind (atlas: buckets keyed by eid, config by text).
-    text = "{text}define void @orion_map_set_ik(ptr %map, i64 %key, i64 %val) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %cap_slot = getelementptr i64, ptr %map, i64 1\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %cap = load i64, ptr %cap_slot\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}hdr:\n"
-    text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %step ]\n"
-    text = "{text}  %done = icmp sge i64 %i, %len\n"
-    text = "{text}  br i1 %done, label %maybe_grow, label %check\n"
-    text = "{text}check:\n"
-    text = "{text}  %idx2 = mul i64 %i, 2\n"
-    text = "{text}  %k_slot = getelementptr i64, ptr %entries, i64 %idx2\n"
-    text = "{text}  %k_int = load i64, ptr %k_slot\n"
-    text = "{text}  %eq = icmp eq i64 %k_int, %key\n"
-    text = "{text}  br i1 %eq, label %update, label %step\n"
-    text = "{text}step:\n"
-    text = "{text}  %i_next = add i64 %i, 1\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}update:\n"
-    text = "{text}  %vi = add i64 %idx2, 1\n"
-    text = "{text}  %v_slot = getelementptr i64, ptr %entries, i64 %vi\n"
-    text = "{text}  store i64 %val, ptr %v_slot\n"
-    text = "{text}  ret void\n"
-    text = "{text}maybe_grow:\n"
-    text = "{text}  %full = icmp sge i64 %len, %cap\n"
-    text = "{text}  br i1 %full, label %grow, label %append\n"
-    text = "{text}grow:\n"
-    text = "{text}  %new_cap = mul i64 %cap, 2\n"
-    text = "{text}  %new_bytes = mul i64 %new_cap, 16\n"
-    text = "{text}  %new_entries = call ptr @orion_alloc(i64 %new_bytes)\n"
-    text = "{text}  %old_bytes = mul i64 %len, 16\n"
-    text = "{text}  %_cp = call ptr @memcpy(ptr %new_entries, ptr %entries, i64 %old_bytes)\n"
-    text = "{text}  store ptr %new_entries, ptr %map\n"
-    text = "{text}  store i64 %new_cap, ptr %cap_slot\n"
-    text = "{text}  br label %append\n"
-    text = "{text}append:\n"
-    text = "{text}  %entries2 = load ptr, ptr %map\n"
-    text = "{text}  %app_idx2 = mul i64 %len, 2\n"
-    text = "{text}  %app_k_slot = getelementptr i64, ptr %entries2, i64 %app_idx2\n"
-    text = "{text}  %app_vi = add i64 %app_idx2, 1\n"
-    text = "{text}  %app_v_slot = getelementptr i64, ptr %entries2, i64 %app_vi\n"
-    text = "{text}  store i64 %key, ptr %app_k_slot\n"
-    text = "{text}  store i64 %val, ptr %app_v_slot\n"
-    text = "{text}  %new_len = add i64 %len, 1\n"
-    text = "{text}  store i64 %new_len, ptr %len_slot\n"
-    text = "{text}  ret void\n"
-    text = "{text}\}\n\n"
-    # In-place swap-remove: found entry gets the LAST entry's key/val,
-    # len shrinks by one. Zero allocation; order is not part of the
-    # map contract (lookups are linear scans).
-    text = "{text}define void @orion_map_remove(ptr %map, ptr %key) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %rixs = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  store i64 0, ptr %rixs\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}hdr:\n"
-    text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %step ]\n"
-    text = "{text}  %done = icmp sge i64 %i, %len\n"
-    text = "{text}  br i1 %done, label %miss, label %check\n"
-    text = "{text}check:\n"
-    text = "{text}  %idx2 = mul i64 %i, 2\n"
-    text = "{text}  %k_slot = getelementptr i64, ptr %entries, i64 %idx2\n"
-    text = "{text}  %k_int = load i64, ptr %k_slot\n"
-    text = "{text}  %k_ptr = inttoptr i64 %k_int to ptr\n"
-    text = "{text}  %cmp = call i64 @orion_text_eq(ptr %k_ptr, ptr %key)\n"
-    text = "{text}  %eq = icmp ne i64 %cmp, 0\n"
-    text = "{text}  br i1 %eq, label %found, label %step\n"
-    text = "{text}step:\n"
-    text = "{text}  %i_next = add i64 %i, 1\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}found:\n"
-    text = "{text}  %last = add i64 %len, -1\n"
-    text = "{text}  %last2 = mul i64 %last, 2\n"
-    text = "{text}  %lk_slot = getelementptr i64, ptr %entries, i64 %last2\n"
-    text = "{text}  %lv_i = add i64 %last2, 1\n"
-    text = "{text}  %lv_slot = getelementptr i64, ptr %entries, i64 %lv_i\n"
-    text = "{text}  %lk = load i64, ptr %lk_slot\n"
-    text = "{text}  %lv = load i64, ptr %lv_slot\n"
-    text = "{text}  %vi = add i64 %idx2, 1\n"
-    text = "{text}  %v_slot = getelementptr i64, ptr %entries, i64 %vi\n"
-    text = "{text}  store i64 %lk, ptr %k_slot\n"
-    text = "{text}  store i64 %lv, ptr %v_slot\n"
-    text = "{text}  store i64 %last, ptr %len_slot\n"
-    text = "{text}  ret void\n"
-    text = "{text}miss:\n"
-    text = "{text}  ret void\n"
-    text = "{text}\}\n\n"
-    text = "{text}define void @orion_map_remove_ik(ptr %map, i64 %key) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}hdr:\n"
-    text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %step ]\n"
-    text = "{text}  %done = icmp sge i64 %i, %len\n"
-    text = "{text}  br i1 %done, label %miss, label %check\n"
-    text = "{text}check:\n"
-    text = "{text}  %idx2 = mul i64 %i, 2\n"
-    text = "{text}  %k_slot = getelementptr i64, ptr %entries, i64 %idx2\n"
-    text = "{text}  %k_int = load i64, ptr %k_slot\n"
-    text = "{text}  %eq = icmp eq i64 %k_int, %key\n"
-    text = "{text}  br i1 %eq, label %found, label %step\n"
-    text = "{text}step:\n"
-    text = "{text}  %i_next = add i64 %i, 1\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}found:\n"
-    text = "{text}  %last = add i64 %len, -1\n"
-    text = "{text}  %last2 = mul i64 %last, 2\n"
-    text = "{text}  %lk_slot = getelementptr i64, ptr %entries, i64 %last2\n"
-    text = "{text}  %lv_i = add i64 %last2, 1\n"
-    text = "{text}  %lv_slot = getelementptr i64, ptr %entries, i64 %lv_i\n"
-    text = "{text}  %lk = load i64, ptr %lk_slot\n"
-    text = "{text}  %lv = load i64, ptr %lv_slot\n"
-    text = "{text}  %vi = add i64 %idx2, 1\n"
-    text = "{text}  %v_slot = getelementptr i64, ptr %entries, i64 %vi\n"
-    text = "{text}  store i64 %lk, ptr %k_slot\n"
-    text = "{text}  store i64 %lv, ptr %v_slot\n"
-    text = "{text}  store i64 %last, ptr %len_slot\n"
-    text = "{text}  ret void\n"
-    text = "{text}miss:\n"
-    text = "{text}  ret void\n"
-    text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_map_get_ik(ptr %map, i64 %key) \{\n"
+    text = "{text}define internal i64 @orion_map_get_ik(ptr %map, i64 %key) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %entries = load ptr, ptr %map\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
@@ -2652,7 +2420,9 @@ define emit_runtime() -> text:
     text = "{text}miss:\n"
     text = "{text}  ret i64 0\n"
     text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_map_has_ik(ptr %map, i64 %key) \{\n"
+    parts = append(parts, text)
+    text = ""
+    text = "{text}define internal i64 @orion_map_has_ik(ptr %map, i64 %key) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %entries = load ptr, ptr %map\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
@@ -2676,7 +2446,7 @@ define emit_runtime() -> text:
     text = "{text}miss:\n"
     text = "{text}  ret i64 0\n"
     text = "{text}\}\n\n"
-    text = "{text}define i64 @orion_map_get_or_ik(ptr %map, i64 %key, i64 %dflt) \{\n"
+    text = "{text}define internal i64 @orion_map_get_or_ik(ptr %map, i64 %key, i64 %dflt) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %has = call i64 @orion_map_has_ik(ptr %map, i64 %key)\n"
     text = "{text}  %miss = icmp eq i64 %has, 0\n"
@@ -2688,19 +2458,21 @@ define emit_runtime() -> text:
     text = "{text}  ret i64 %v\n"
     text = "{text}\}\n\n"
     # map_len: length lives at handle slot 2 (indirect layout).
-    text = "{text}define i64 @orion_map_len(ptr %map) \{\n"
+    text = "{text}define internal i64 @orion_map_len(ptr %map) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
     text = "{text}  %len = load i64, ptr %len_slot\n"
     text = "{text}  ret i64 %len\n"
     text = "{text}\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # map_keys / map_values: snapshot into a fresh pre-sized list.
     # arguments - the program argv as a `list of text`. argc/argv are the C
     # names for the same thing; this is the one a reader should ever meet.
-    text = "{text}define ptr @orion_arguments() \{\n"
+    text = "{text}define internal ptr @orion_arguments() \{\n"
     text = "{text}entry:\n"
     text = "{text}  %n = load i64, ptr @orion_argc\n"
-    text = "{text}  %out = call ptr @orion_list_new(i64 %n)\n"
+    text = "{text}  %out = call ptr @orion_list_make(i64 %n)\n"
     text = "{text}  br label %hdr\n"
     text = "{text}hdr:\n"
     text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n"
@@ -2713,56 +2485,14 @@ define emit_runtime() -> text:
     text = "{text}  %t = call ptr @orion_text_from_c(ptr %raw)\n"
     text = "{text}  %ti = ptrtoint ptr %t to i64\n"
     text = "{text}  call void @orion_list_set(ptr %out, i64 %i, i64 %ti)\n"
-    text = "{text}  %i_next = add i64 %i, 1\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}after:\n"
-    text = "{text}  ret ptr %out\n"
-    text = "{text}\}\n\n"
-    text = "{text}define ptr @orion_map_keys(ptr %map) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %out = call ptr @orion_list_new(i64 %len)\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}hdr:\n"
-    text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n"
-    text = "{text}  %done = icmp sge i64 %i, %len\n"
-    text = "{text}  br i1 %done, label %after, label %bdy\n"
-    text = "{text}bdy:\n"
-    text = "{text}  %ki = mul i64 %i, 2\n"
-    text = "{text}  %k_slot = getelementptr i64, ptr %entries, i64 %ki\n"
-    text = "{text}  %k_int = load i64, ptr %k_slot\n"
-    text = "{text}  call void @orion_list_set(ptr %out, i64 %i, i64 %k_int)\n"
-    text = "{text}  %i_next = add i64 %i, 1\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}after:\n"
-    text = "{text}  ret ptr %out\n"
-    text = "{text}\}\n\n"
-    text = "{text}define ptr @orion_map_values(ptr %map) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %entries = load ptr, ptr %map\n"
-    text = "{text}  %len_slot = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %len = load i64, ptr %len_slot\n"
-    text = "{text}  %out = call ptr @orion_list_new(i64 %len)\n"
-    text = "{text}  br label %hdr\n"
-    text = "{text}hdr:\n"
-    text = "{text}  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n"
-    text = "{text}  %done = icmp sge i64 %i, %len\n"
-    text = "{text}  br i1 %done, label %after, label %bdy\n"
-    text = "{text}bdy:\n"
-    text = "{text}  %ki = mul i64 %i, 2\n"
-    text = "{text}  %vi = add i64 %ki, 1\n"
-    text = "{text}  %v_slot = getelementptr i64, ptr %entries, i64 %vi\n"
-    text = "{text}  %v_int = load i64, ptr %v_slot\n"
-    text = "{text}  call void @orion_list_set(ptr %out, i64 %i, i64 %v_int)\n"
+    text = "{text}  call void @orion_keep(ptr %out, i64 %ti)\n"
     text = "{text}  %i_next = add i64 %i, 1\n"
     text = "{text}  br label %hdr\n"
     text = "{text}after:\n"
     text = "{text}  ret ptr %out\n"
     text = "{text}\}\n\n"
     # get_or(map, key, default) - default when the key is absent.
-    text = "{text}define i64 @orion_map_get_or(ptr %map, ptr %key, i64 %dflt) \{\n"
+    text = "{text}define internal i64 @orion_map_get_or(ptr %map, ptr %key, i64 %dflt) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %has = call i64 @orion_map_has(ptr %map, ptr %key)\n"
     text = "{text}  %miss = icmp eq i64 %has, 0\n"
@@ -2783,7 +2513,9 @@ define emit_runtime() -> text:
     # ten printed as `1e+01` until it did.
     text = "{text}declare void @orion_f64_text_into(ptr, double)\n"
     text = "{text}\n"
-    text = "{text}define ptr @orion_f64_to_text(double %v) \{\n"
+    parts = append(parts, text)
+    text = ""
+    text = "{text}define internal ptr @orion_f64_to_text(double %v) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %buf = call ptr @orion_text_alloc(i64 39)\n"
     text = "{text}  call void @orion_f64_text_into(ptr %buf, double %v)\n"
@@ -2793,22 +2525,22 @@ define emit_runtime() -> text:
     text = "{text}\n"
     # SIMD-style elementwise vector ops over int lists. Scalar fallback;
     # autovectorizer may lift to <N x i64> via -Os.
-    text = "{text}define ptr @orion_vec_add(ptr %a, ptr %b) \{\n"
-    text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  %out = call ptr @orion_list_new(i64 %la)\n  br label %hdr\n"
+    text = "{text}define internal ptr @orion_vec_add(ptr %a, ptr %b) \{\n"
+    text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  %out = call ptr @orion_list_make(i64 %la)\n  br label %hdr\n"
     text = "{text}hdr:\n  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n  %done = icmp sge i64 %i, %la\n  br i1 %done, label %after, label %bdy\n"
     text = "{text}bdy:\n  %xa = call i64 @orion_list_at(ptr %a, i64 %i)\n  %xb = call i64 @orion_list_at(ptr %b, i64 %i)\n  %s = add i64 %xa, %xb\n  call void @orion_list_set(ptr %out, i64 %i, i64 %s)\n  %i_next = add i64 %i, 1\n  br label %hdr\n"
     text = "{text}after:\n  ret ptr %out\n\}\n\n"
-    text = "{text}define ptr @orion_vec_sub(ptr %a, ptr %b) \{\n"
-    text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  %out = call ptr @orion_list_new(i64 %la)\n  br label %hdr\n"
+    text = "{text}define internal ptr @orion_vec_sub(ptr %a, ptr %b) \{\n"
+    text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  %out = call ptr @orion_list_make(i64 %la)\n  br label %hdr\n"
     text = "{text}hdr:\n  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n  %done = icmp sge i64 %i, %la\n  br i1 %done, label %after, label %bdy\n"
     text = "{text}bdy:\n  %xa = call i64 @orion_list_at(ptr %a, i64 %i)\n  %xb = call i64 @orion_list_at(ptr %b, i64 %i)\n  %s = sub i64 %xa, %xb\n  call void @orion_list_set(ptr %out, i64 %i, i64 %s)\n  %i_next = add i64 %i, 1\n  br label %hdr\n"
     text = "{text}after:\n  ret ptr %out\n\}\n\n"
-    text = "{text}define ptr @orion_vec_mul(ptr %a, ptr %b) \{\n"
-    text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  %out = call ptr @orion_list_new(i64 %la)\n  br label %hdr\n"
+    text = "{text}define internal ptr @orion_vec_mul(ptr %a, ptr %b) \{\n"
+    text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  %out = call ptr @orion_list_make(i64 %la)\n  br label %hdr\n"
     text = "{text}hdr:\n  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n  %done = icmp sge i64 %i, %la\n  br i1 %done, label %after, label %bdy\n"
     text = "{text}bdy:\n  %xa = call i64 @orion_list_at(ptr %a, i64 %i)\n  %xb = call i64 @orion_list_at(ptr %b, i64 %i)\n  %s = mul i64 %xa, %xb\n  call void @orion_list_set(ptr %out, i64 %i, i64 %s)\n  %i_next = add i64 %i, 1\n  br label %hdr\n"
     text = "{text}after:\n  ret ptr %out\n\}\n\n"
-    text = "{text}define i64 @orion_vec_dot(ptr %a, ptr %b) \{\n"
+    text = "{text}define internal i64 @orion_vec_dot(ptr %a, ptr %b) \{\n"
     text = "{text}entry:\n  %la = call i64 @orion_list_len(ptr %a)\n  br label %hdr\n"
     text = "{text}hdr:\n  %i = phi i64 [ 0, %entry ], [ %i_next, %bdy ]\n  %acc = phi i64 [ 0, %entry ], [ %acc_next, %bdy ]\n  %done = icmp sge i64 %i, %la\n  br i1 %done, label %after, label %bdy\n"
     text = "{text}bdy:\n  %xa = call i64 @orion_list_at(ptr %a, i64 %i)\n  %xb = call i64 @orion_list_at(ptr %b, i64 %i)\n  %m = mul i64 %xa, %xb\n  %acc_next = add i64 %acc, %m\n  %i_next = add i64 %i, 1\n  br label %hdr\n"
@@ -2820,23 +2552,25 @@ define emit_runtime() -> text:
     # (len) as the first datum overruns the buffer AND clobbers the length field
     # (corruption that only surfaced when a later reader trusted len - e.g. a
     # snapshot/compaction deep-copy - walked past the real elements and crashed).
-    text = "{text}define ptr @orion_vec_addi(ptr %dst, ptr %src) \{\n"
+    text = "{text}define internal ptr @orion_vec_addi(ptr %dst, ptr %src) \{\n"
     text = "{text}entry:\n  %nslot = getelementptr i64, ptr %dst, i64 1\n  %n = load i64, ptr %nslot\n  %db = getelementptr i64, ptr %dst, i64 2\n  %sb = getelementptr i64, ptr %src, i64 2\n  %vend = and i64 %n, -4\n  br label %vhdr\n"
     text = "{text}vhdr:\n  %vi = phi i64 [ 0, %entry ], [ %vin, %vbody ]\n  %vdone = icmp sge i64 %vi, %vend\n  br i1 %vdone, label %shdr, label %vbody\n"
     text = "{text}vbody:\n  %dp = getelementptr i64, ptr %db, i64 %vi\n  %sp = getelementptr i64, ptr %sb, i64 %vi\n  %dv = load <4 x i64>, ptr %dp, align 8\n  %sv = load <4 x i64>, ptr %sp, align 8\n  %vsum = add <4 x i64> %dv, %sv\n  store <4 x i64> %vsum, ptr %dp, align 8\n  %vin = add i64 %vi, 4\n  br label %vhdr\n"
     text = "{text}shdr:\n  %si = phi i64 [ %vend, %vhdr ], [ %sin, %sbody ]\n  %sdone = icmp sge i64 %si, %n\n  br i1 %sdone, label %retb, label %sbody\n"
     text = "{text}sbody:\n  %sdp = getelementptr i64, ptr %db, i64 %si\n  %ssp = getelementptr i64, ptr %sb, i64 %si\n  %sa = load i64, ptr %sdp, align 8\n  %sbv = load i64, ptr %ssp, align 8\n  %sr = add i64 %sa, %sbv\n  store i64 %sr, ptr %sdp, align 8\n  %sin = add i64 %si, 1\n  br label %shdr\n"
     text = "{text}retb:\n  ret ptr %dst\n\}\n\n"
+    parts = append(parts, text)
+    text = ""
     # In-place SIMD multiply-add: dst[i] += src[i] * k, real <4 x i64> loop with
     # a splatted scalar + scalar tail. The physics integrate (pos += vel*dt).
-    text = "{text}define ptr @orion_vec_madd(ptr %dst, ptr %src, i64 %k) \{\n"
+    text = "{text}define internal ptr @orion_vec_madd(ptr %dst, ptr %src, i64 %k) \{\n"
     text = "{text}entry:\n  %nslot = getelementptr i64, ptr %dst, i64 1\n  %n = load i64, ptr %nslot\n  %db = getelementptr i64, ptr %dst, i64 2\n  %sb = getelementptr i64, ptr %src, i64 2\n  %vend = and i64 %n, -4\n  %kv0 = insertelement <4 x i64> undef, i64 %k, i32 0\n  %kv = shufflevector <4 x i64> %kv0, <4 x i64> undef, <4 x i32> zeroinitializer\n  br label %vhdr\n"
     text = "{text}vhdr:\n  %vi = phi i64 [ 0, %entry ], [ %vin, %vbody ]\n  %vdone = icmp sge i64 %vi, %vend\n  br i1 %vdone, label %shdr, label %vbody\n"
     text = "{text}vbody:\n  %dp = getelementptr i64, ptr %db, i64 %vi\n  %sp = getelementptr i64, ptr %sb, i64 %vi\n  %dv = load <4 x i64>, ptr %dp, align 8\n  %sv = load <4 x i64>, ptr %sp, align 8\n  %prod = mul <4 x i64> %sv, %kv\n  %msum = add <4 x i64> %dv, %prod\n  store <4 x i64> %msum, ptr %dp, align 8\n  %vin = add i64 %vi, 4\n  br label %vhdr\n"
     text = "{text}shdr:\n  %si = phi i64 [ %vend, %vhdr ], [ %sin, %sbody ]\n  %sdone = icmp sge i64 %si, %n\n  br i1 %sdone, label %retb, label %sbody\n"
     text = "{text}sbody:\n  %sdp = getelementptr i64, ptr %db, i64 %si\n  %ssp = getelementptr i64, ptr %sb, i64 %si\n  %ma = load i64, ptr %sdp, align 8\n  %mb = load i64, ptr %ssp, align 8\n  %mm = mul i64 %mb, %k\n  %mr = add i64 %ma, %mm\n  store i64 %mr, ptr %sdp, align 8\n  %sin = add i64 %si, 1\n  br label %shdr\n"
     text = "{text}retb:\n  ret ptr %dst\n\}\n\n"
-    text
+    orion_text_join(append(parts, text))
 
 
 # True if any instruction is a print_raw, so its declare rides only in the
@@ -2852,6 +2586,7 @@ define emit_uses_print_raw(module: IRModule) -> truth:
     found
 
 public define emit_module(module: IRModule) -> text:
+    note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
     # the growing megabyte module text once per appended piece.
     edit chunks = []
@@ -2876,6 +2611,7 @@ public define emit_module(module: IRModule) -> text:
         chunks = append(chunks, "\n")
     chunks = append(chunks, "\n")
     total = length(module.functions)
+    facts = count_facts(module.functions)
     loop index in 0 until total:
         fn_value = module.functions[index]
         # Body-less fn = extern declaration → typed declare; the symbol
@@ -2892,7 +2628,7 @@ public define emit_module(module: IRModule) -> text:
                     ret_ll = llvm_type_of(fn_value.return_type)
                     chunks = append(chunks, "declare {ret_ll} @{fn_value.name}({emit_param_types(fn_value.params)})\n\n")
         if not is_extern_decl:
-            chunks = append(chunks, emit_fn(fn_value, module))
+            chunks = append(chunks, emit_fn(fn_value, module, index, facts))
             chunks = append(chunks, "\n")
     # Wrapper @main: stash argc/argv to globals so argc()/argv(i) can read
     # them, then delegate to user's orion_main. We always emit this - if
@@ -2906,7 +2642,9 @@ public define emit_module(module: IRModule) -> text:
     chunks = append(chunks, "  store i64 %argc64, ptr @orion_argc\n")
     chunks = append(chunks, "  store ptr %argv, ptr @orion_argv\n")
     chunks = append(chunks, "  %ret = call i64 @orion_main()\n")
-    chunks = append(chunks, "  %ret32 = trunc i64 %ret to i32\n")
+    # Left out of a web page unless asked for: it would need more of the page.
+    asks = slot_has("drv:leaks") or not slot_has("drv:web")
+    chunks = append(chunks, if asks then "  %ret32 = call i32 @orion_end(i64 %ret)\n" else "  %ret32 = trunc i64 %ret to i32\n")
     chunks = append(chunks, "  ret i32 %ret32\n")
     chunks = append(chunks, "\}\n")
     orion_text_join(chunks)

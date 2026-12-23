@@ -4,6 +4,9 @@
 # Values are Orion's own shapes: object = table, array = list, string = text,
 # number and bool = int, null = 0. Same carrier as the compiler's own AST.
 #
+#   json_read(src)    ok(object), or error(what is wrong and where)
+#   json_parse(src)   the object; stops the program when it is not one
+#
 # PERFORMANCE IS PART OF THE CONTRACT: a whole document arrives as one string,
 # so every scan is single-pass and every cut is one bytes_slice. Building text
 # with `result = result + one_byte` would be quadratic. See README.md.
@@ -22,22 +25,19 @@ define jsn_ws(b: [number], start: number) -> number:
             break
     i
 
-# Index just past the string that starts at the opening quote `start`.
+# Index just past the string that starts at the opening quote `start`, or -1
+# when it never ends.
 define jsn_str_end(b: [number], start: number) -> number:
     n = length(b)
     edit i = start + 1
     loop:
         if i >= n:
-            break
+            return 0 - 1
         c = b[i]
-        if c is 92:
-            i = i + 2
-        else:
-            if c is 34:
-                i = i + 1
-                break
-            i = i + 1
-    i
+        if c is 34:
+            break
+        i = if c is 92 then i + 2 else i + 1
+    i + 1
 
 define jsn_has_escape(b: [number], from: number, to: number) -> truth:
     edit found = false
@@ -117,138 +117,202 @@ define jsn_unescape(b: [number], from: number, to: number) -> text:
                                 out = append(out, 128 + lo)
     text_of(out)
 
+# The text between the quotes of a string that ends just before `after`.
+define jsn_text(b: [number], start: number, after: number) -> text:
+    from = start + 1
+    to = after - 1
+    if jsn_has_escape(b, from, to) then jsn_unescape(b, from, to) else text_of(bytes_part(b, from, to))
+
+# What each key holds, kept beside the table itself: see orion_rt.c.
+external define table_note(t: table, note: table) -> int
+external define table_noted(t: table, key: text) -> int
+
 # --- values ---
 # Every parser returns {"v": value, "i": index-just-past}. The caller knows
-# which shape it asked for and reads "v" with the matching typed getter.
+# which shape it asked for and reads "v" with the matching typed getter. "k"
+# is the kind, a place in `jsn_kinds`. What
+# is not JSON at byte `p` answers an "i" of -1 - p, and everyone passes it on.
+
+jsn_kinds = ["unknown", "number", "text", "truth", "object", "list", "null"]
+
+define jsn_bad(at: number) -> table:
+    {"v": 0, "k": 0, "i": 0 - 1 - at}
 
 define jsn_value(b: [number], start: number) -> table:
     i = jsn_ws(b, start)
-    n = length(b)
-    if i >= n:
-        {"v": 0, "i": i}
-    else:
-        c = b[i]
-        if c is 123:
-            jsn_object(b, i)
-        else:
-            if c is 91:
-                jsn_array(b, i)
-            else:
-                if c is 34:
-                    e = jsn_str_end(b, i)
-                    raw_from = i + 1
-                    raw_to = e - 1
-                    txt = if jsn_has_escape(b, raw_from, raw_to) then jsn_unescape(b, raw_from, raw_to) else text_of(bytes_part(b, raw_from, raw_to))
-                    {"v": txt, "i": e}
-                else:
-                    if c is 116:
-                        {"v": 1, "i": i + 4}
-                    else:
-                        if c is 102:
-                            {"v": 0, "i": i + 5}
-                        else:
-                            if c is 110:
-                                {"v": 0, "i": i + 4}
-                            else:
-                                jsn_number(b, i)
+    if i >= length(b):
+        return jsn_bad(i)
+    c = b[i]
+    if c is 123:
+        return jsn_object(b, i)
+    if c is 91:
+        return jsn_array(b, i)
+    if c is 34:
+        after = jsn_str_end(b, i)
+        return if after < 0 then jsn_bad(i) else {"v": jsn_text(b, i, after), "k": 2, "i": after}
+    if c is 116:
+        return jsn_word(b, i, "true", 1, 3)
+    if c is 102:
+        return jsn_word(b, i, "false", 0, 3)
+    if c is 110:
+        return jsn_word(b, i, "null", 0, 6)
+    jsn_number(b, i)
+
+define jsn_word(b: [number], start: number, word: text, value: number, kind: number) -> table:
+    after = start + bytes_count(word)
+    if after > length(b):
+        return jsn_bad(start)
+    loop k in start until after:
+        if b[k] is not byte_at(word, k - start):
+            return jsn_bad(start)
+    {"v": value, "k": kind, "i": after}
+
+# Index just past the digits from `start`.
+define jsn_digits(b: [number], start: number) -> number:
+    edit i = start
+    loop:
+        if i >= length(b):
+            break
+        if b[i] < 48 or b[i] > 57:
+            break
+        i = i + 1
+    i
 
 define jsn_number(b: [number], start: number) -> table:
     n = length(b)
-    edit i = start
-    edit neg = false
-    if b[i] is 45:
-        neg = true
-        i = i + 1
+    neg = b[start] is 45
+    first = if neg then start + 1 else start
+    edit i = jsn_digits(b, first)
+    if i is first:
+        return jsn_bad(start)
     edit v = 0
-    loop:
-        if i >= n:
-            break
-        c = b[i]
-        if c >= 48 and c <= 57:
-            v = v * 10 + (c - 48)
-            i = i + 1
-        else:
-            break
+    loop k in first until i:
+        v = v * 10 + (b[k] - 48)
     # A fraction or exponent is consumed and DROPPED - `1.5` reads back as
     # `1`. That is why the getter is called `json_whole`: the name is where a
     # reader finds this out, not a comment down here.
-    loop:
-        if i >= n:
-            break
-        c2 = b[i]
-        if c2 is 46 or c2 is 101 or c2 is 69 or c2 is 43 or (c2 >= 48 and c2 <= 57):
+    if i < n and b[i] is 46:
+        frac = i + 1
+        i = jsn_digits(b, frac)
+        if i is frac:
+            return jsn_bad(start)
+    if i < n and (b[i] is 101 or b[i] is 69):
+        i = i + 1
+        if i < n and (b[i] is 43 or b[i] is 45):
             i = i + 1
-        else:
-            if c2 is 45:
-                i = i + 1
-            else:
-                break
-    {"v": if neg then 0 - v else v, "i": i}
+        power = i
+        i = jsn_digits(b, power)
+        if i is power:
+            return jsn_bad(start)
+    {"v": if neg then 0 - v else v, "k": 1, "i": i}
 
 define jsn_object(b: [number], start: number) -> table:
     n = length(b)
     edit out = {}
-    edit i = start + 1
+    edit kinds: table of number = {}
+    edit i = jsn_ws(b, start + 1)
+    if i < n and b[i] is 125:
+        return {"v": out, "k": 4, "i": i + 1}
     loop:
-        i = jsn_ws(b, i)
-        if i >= n:
-            break
-        c = b[i]
-        if c is 125:
-            i = i + 1
-            break
-        if c is 44:
-            i = i + 1
-            continue
-        if c is not 34:
-            i = i + 1
-            continue
+        if i >= n or b[i] is not 34:
+            return jsn_bad(i)
         key_end = jsn_str_end(b, i)
-        key = text_of(bytes_part(b, i + 1, key_end - 1))
+        if key_end < 0:
+            return jsn_bad(i)
+        key = jsn_text(b, i, key_end)
         i = jsn_ws(b, key_end)
-        if i < n:
-            if b[i] is 58:
-                i = i + 1
-        vr = jsn_value(b, i)
-        out = set(out, key, get(vr, "v"))
+        if i >= n or b[i] is not 58:
+            return jsn_bad(i)
+        vr = jsn_value(b, i + 1)
         i = get_int(vr, "i")
-    {"v": out, "i": i}
+        if i < 0:
+            return vr
+        out = set(out, key, get(vr, "v"))
+        kinds[key] = get_int(vr, "k")
+        i = jsn_ws(b, i)
+        if i < n and b[i] is 125:
+            break
+        if i >= n or b[i] is not 44:
+            return jsn_bad(i)
+        i = jsn_ws(b, i + 1)
+    table_note(out, kinds)
+    {"v": out, "k": 4, "i": i + 1}
 
 define jsn_array(b: [number], start: number) -> table:
     n = length(b)
     edit items = []
-    edit i = start + 1
+    edit i = jsn_ws(b, start + 1)
+    if i < n and b[i] is 93:
+        return {"v": items, "k": 5, "i": i + 1}
     loop:
-        i = jsn_ws(b, i)
-        if i >= n:
-            break
-        c = b[i]
-        if c is 93:
-            i = i + 1
-            break
-        if c is 44:
-            i = i + 1
-            continue
         vr = jsn_value(b, i)
-        items = append(items, get(vr, "v"))
         i = get_int(vr, "i")
-    {"v": items, "i": i}
+        if i < 0:
+            return vr
+        items = append(items, get(vr, "v"))
+        i = jsn_ws(b, i)
+        if i < n and b[i] is 93:
+            break
+        if i >= n or b[i] is not 44:
+            return jsn_bad(i)
+        i = i + 1
+    {"v": items, "k": 5, "i": i + 1}
 
 # --- public surface ---
 
+# The object in `src`, or what is wrong with it. For text from outside.
+public define json_read(src: text) -> result table:
+    example err_msg(json_read("\{\"a\": tru\}")) is "not JSON at byte 6"
+    b = bytes_of(src)
+    start = jsn_ws(b, 0)
+    if start >= length(b) or b[start] is not 123:
+        return error("not a JSON object at byte {start}")
+    r = jsn_object(b, start)
+    end = get_int(r, "i")
+    if end < 0:
+        return error("not JSON at byte {0 - 1 - end}")
+    rest = jsn_ws(b, end)
+    if rest < length(b):
+        return error("not JSON at byte {rest}")
+    ok(get_map(r, "v"))
+
+external define stop_with(why: text) -> int
+
+# The object in `src`. Stops the program when there is none; `json_read`
+# answers with the error instead.
 public define json_parse(src: text) -> table:
     example json_has(json_parse("\{\"k\": 1\}"), "k")
-    b = bytes_of(src)
-    r = jsn_value(b, 0)
-    get_map(r, "v")
+    choose json_read(src):
+        ok(o) then o
+        error(why) then jsn_stop(why)
+
+define jsn_stop(why: text) -> table:
+    stop_with("json_parse: {why}")
+    {}
+
+# What a key holds: "number", "text", "truth", "object", "list" or "null"; ""
+# when it is not there, "unknown" when the table was changed after it was read.
+public define json_kind(o: table, key: text) -> text:
+    example json_kind(json_parse("\{\"s\": \"hi\"\}"), "s") is "text"
+    if has(o, key) then jsn_kinds[table_noted(o, key)] else ""
+
+# Is there a value, to be read as `wanted`? null is none.
+define jsn_holds(o: table, key: text, reader: text, wanted: text) -> truth:
+    kind = json_kind(o, key)
+    if kind is "" or kind is "null":
+        return false
+    fits = kind is wanted or kind is "unknown" or (kind is "truth" and wanted is "number")
+    if not fits:
+        stop_with("{reader}: \"{key}\" holds {kind}, ask `json_kind` first")
+    true
 
 public define json_obj(o: table, key: text) -> table:
     example json_has(json_obj(json_parse("\{\"o\": \{\"k\": 1\}\}"), "o"), "k")
-    if has(o, key) then get_map(o, key) else {}
+    if jsn_holds(o, key, "json_obj", "object") then get_map(o, key) else {}
 
 public define json_text(o: table, key: text) -> text:
     example json_text(json_parse("\{\"s\": \"hi\"\}"), "s") is "hi"
-    if has(o, key) then get(o, key) else ""
+    if jsn_holds(o, key, "json_text", "text") then get(o, key) else ""
 
 # A WHOLE number out of the dynamic reader, and the name says so: a table
 # slot is one machine word, and this side of the orb puts a whole number in
@@ -261,11 +325,11 @@ public define json_text(o: table, key: text) -> text:
 public define json_whole(o: table, key: text) -> number:
     example json_whole(json_parse("\{\"n\": 7\}"), "n") is 7
     example json_whole(json_parse("\{\"x\": 1.5\}"), "x") is 1
-    if has(o, key) then get_int(o, key) else 0
+    if jsn_holds(o, key, "json_whole", "number") then get_int(o, key) else 0
 
 public define json_list(o: table, key: text) -> [table]:
     example length(json_list(json_parse("\{\"xs\": [1, 2]\}"), "xs")) is 2
-    if has(o, key) then get_list(o, key) else []
+    if jsn_holds(o, key, "json_list", "list") then get_list(o, key) else []
 
 public define json_has(o: table, key: text) -> truth:
     example json_has(json_parse("\{\"a\": 1\}"), "a")
