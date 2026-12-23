@@ -54,8 +54,8 @@ printf '%s\n' "$TESTS" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'c
 printf 'define main() -> number:\n    length("text {length(arguments)}")\n' > "$WORK/fault.or"
 "$ROOT/dist/orion.exe" "$WORK/fault.or" "$WORK/fault.ll" --quiet > /dev/null
 main_drop='/define i64 @orion_main/,/^}/{/call void @orion_drop/'
-sed "${main_drop}d}" "$WORK/fault.ll" > "$WORK/few.ll"
-sed "${main_drop}p}" "$WORK/fault.ll" > "$WORK/many.ll"
+sed "${main_drop}d;}" "$WORK/fault.ll" > "$WORK/few.ll"
+sed "${main_drop}p;}" "$WORK/fault.ll" > "$WORK/many.ll"
 link_one "$WORK/few.ll" "$WORK/few.exe"; "$WORK/few.exe" 2>&1 | grep -q 'left behind' || echo "a value left behind is not seen" >> "$WORK/wrong"
 link_one "$WORK/many.ll" "$WORK/many.exe"; "$WORK/many.exe" 2>&1 | grep -q 'after it was given back' || echo "a value given back too soon is not seen" >> "$WORK/wrong"
 
