@@ -1461,6 +1461,18 @@ define psr_parse_if(tokens: [table], position: number) -> table:
 define psr_ifchain_at(xs: [table], i: number) -> table:
     xs[i]
 
+# An argument, or `edit name`: the function may change what the name holds.
+define psr_parse_arg(tokens: [table], position: number) -> table:
+    after = psr_peek_value(tokens, position + 1)
+    if psr_peek_value(tokens, position) is not "edit" or psr_peek_kind(tokens, position) is not "ident" or after is "," or after is ")":
+        return psr_parse_expr(tokens, position)
+    over = psr_peek_value(tokens, position + 2)
+    if psr_peek_kind(tokens, position + 1) is not "ident" or not (over is "," or over is ")"):
+        given = psr_parse_expr(tokens, position + 1)
+        return set(given, "node", {"kind": "Error", "why": "`edit` in a call goes before a name, the one that may change", "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)})
+    slot_set("psr:edits", 1)
+    {"node": {"kind": "Edit", "name": psr_peek_value(tokens, position + 1), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": position + 2}
+
 define psr_parse_call(tokens: [table], position: number, callee_name: text) -> table:
     # We're at the ident; `position+1` is `(`. Capture ident's line/col.
     callee_tok = tokens[position]
@@ -1484,11 +1496,11 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
         is_named_arg = psr_peek_kind(tokens, cursor) is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and (psr_peek_value(tokens, cursor + 1) is "=" or psr_peek_value(tokens, cursor + 1) is ":")
         if is_named_arg:
             na_name = psr_peek_value(tokens, cursor)
-            na_val = psr_parse_expr(tokens, cursor + 2)
+            na_val = psr_parse_arg(tokens, cursor + 2)
             args = append(args, {"kind": "NamedArg", "name": na_name, "value": psr_item_node(tokens, na_val)})
             cursor = get_int(na_val, "next")
         else:
-            arg_result = psr_parse_expr(tokens, cursor)
+            arg_result = psr_parse_arg(tokens, cursor)
             args = append(args, psr_item_node(tokens, arg_result))
             cursor = get_int(arg_result, "next")
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
@@ -1738,6 +1750,10 @@ define psr_parse_params(tokens: [table], position: number) -> table:
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ")":
             cursor += 1
             break
+        # `edit name`: what the function leaves in it goes back to the caller.
+        edits = psr_peek_value(tokens, cursor) is "edit" and psr_peek_kind(tokens, cursor + 1) is "ident"
+        if edits:
+            cursor += 1
         # Identifier (param name).
         param_name = psr_peek_value(tokens, cursor)
         cursor += 1
@@ -1754,10 +1770,10 @@ define psr_parse_params(tokens: [table], position: number) -> table:
         has_default = psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "="
         if has_default:
             dflt_r = psr_parse_expr(tokens, cursor + 1)
-            params = append(params, {"name": param_name, "type": p_type, "default": get_map(dflt_r, "node")})
+            params = append(params, {"name": param_name, "type": p_type, "edit": if edits then 1 else 0, "default": get_map(dflt_r, "node")})
             cursor = get_int(dflt_r, "next")
         if not has_default:
-            params = append(params, {"name": param_name, "type": p_type})
+            params = append(params, {"name": param_name, "type": p_type, "edit": if edits then 1 else 0})
         # Optional comma.
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor += 1
@@ -2814,20 +2830,22 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
             ct_col = psr_peek_col(tokens, cursor)
             cursor += 1
         slot_set("psr:defers", 0)
+        slot_set("psr:edits", 0)
         expr_result = psr_parse_expr(tokens, cursor)
         body_node = {"kind": "Block", "stmts": append([], {"kind": "ExprStmt", "expr": get_map(expr_result, "node")})}
         cursor = get_int(expr_result, "next")
         cursor = psr_skip_newlines(tokens, cursor)
         short_mod = if saw_comptime then "comptime" else ""
-        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": body_node, "modifier": short_mod, "mod_line": ct_line, "mod_col": ct_col, "uses": uses_csv, "defers": slot_get_number("psr:defers"), "line": fn_line, "col": fn_col}, "next": cursor}
+        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": body_node, "modifier": short_mod, "mod_line": ct_line, "mod_col": ct_col, "uses": uses_csv, "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": fn_line, "col": fn_col}, "next": cursor}
     else:
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
             cursor += 1
         cursor = psr_skip_newlines(tokens, cursor)
         slot_set("psr:defers", 0)
+        slot_set("psr:edits", 0)
         body_result = psr_parse_body(tokens, cursor)
         cursor = get_int(body_result, "next")
-        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "uses": uses_csv, "defers": slot_get_number("psr:defers"), "line": fn_line, "col": fn_col}, "next": cursor}
+        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "uses": uses_csv, "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": fn_line, "col": fn_col}, "next": cursor}
 
 
 # `resume(v)` is how a handler returns: on a line of its own it is `return v`.
@@ -2870,12 +2888,13 @@ define psr_parse_handle(tokens: [table], position: number) -> table:
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor = cursor + 1
     slot_set("psr:defers", 0)
+    slot_set("psr:edits", 0)
     slot_set("psr:in_handle", 1)
     body_result = psr_parse_body(tokens, cursor)
     cursor = get_int(body_result, "next")
     slot_set("psr:in_handle", 0)
     handler_name = "__handler_{eff_name}_{op_name}"
-    {"node": {"kind": "Fn", "name": handler_name, "generics": [], "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "defers": slot_get_number("psr:defers"), "line": handle_line, "col": handle_col}, "next": cursor}
+    {"node": {"kind": "Fn", "name": handler_name, "generics": [], "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": handle_line, "col": handle_col}, "next": cursor}
 
 # `effect Name:` + an indented `op: function(params) -> ret` line per operation.
 # The operation signatures are the reader's contract; the HANDLER carries the

@@ -1310,6 +1310,8 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if bare_enum is "" and fn_ret is not "":
             # A bare fn name used as a value becomes a plain-fn closure
             # [fn_ptr, 0] - flag 0 so closure_call invokes it without an env.
+            if slot_has(otir_k1("editfn", fn_name_res)):
+                compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{name}` takes an `edit` and cannot be handed on as a value; wrap it in a function that answers with the new value")
             no_caps = part([0], 0, 0)
             pr_fnref = ir_fn_push(fn_value, ir_make_closure(fn_name_res, no_caps, 0, fn_value_type(fn_name_res, 0, fn_ret, node)))
             result = ConvResult{function: pr_fnref.function, scope: scope, id: pr_fnref.id}
@@ -3069,6 +3071,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                         cml = if has(node, "line") then get_int(node, "line") else 0
                         cmc = if has(node, "col") then get_int(node, "col") else 0
                         compile_error("orion: ERROR at {otir_where(cml, cmc)} - `{callee}` declares `uses {ccal}`; the caller must cover `{cmiss}` in its own uses clause")
+            if slot_has(otir_k1("editfn", callee_g)) and get_int(node, "edits") is 0:
+                compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` changes what it is given; say so at the call, `{callee}(edit name)`")
             arity_key = "otir:arity:" + callee_g
             if slot_has(arity_key):
                 want = slot_get_number(arity_key)
@@ -4599,7 +4603,12 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         cur_fn = pr_ret_lbl.function
         if has(node, "cleanup"):
             cur_fn = ast_block_to_ir(cur_fn, inner_r.scope, get_map(node, "cleanup")).function
-        pr_ret = ir_fn_push(cur_fn, ir_return(tmp_id))
+        edit failed_id = tmp_id
+        if has(node, "gives"):
+            gives = ast_expr_to_ir(cur_fn, scope_bind(inner_r.scope, "?failed", tmp_id), get_map(node, "gives"))
+            cur_fn = gives.function
+            failed_id = gives.id
+        pr_ret = ir_fn_push(cur_fn, ir_return(failed_id))
         cur_fn = pr_ret.function
         # Continue block - unwrap the success payload (field 1). Type it from
         # the enum's tag-0 variant's DECLARED payload, not a bare i64: a
@@ -6094,6 +6103,9 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         idx = subst_find(names, get(node, "name"))
         if idx >= 0:
             out = if get(exprs[idx], "kind") is "Own" then set(node, "name", get(exprs[idx], "name")) else exprs[idx]
+    if kind is "Lambda" and edits_walked(names):
+        # What a lambda returns is its own; only its calls are rewritten.
+        return set(node, "body", subst_expr(get(node, "body"), [EDITS], [set(exprs[0], "names", [])]))
     if kind is "Lambda":
         if subst_find(names, DEFERS) >= 0:
             # A lambda is left on its own: only its own defers are pending.
@@ -6117,6 +6129,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
     if kind is "Call":
         out = set(out, "callee", subst_name(get(node, "callee"), names, exprs))
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
+        if edits_walked(names):
+            out = edits_call(out, get(exprs[0], "orb"))
     if kind is "Perform":
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "MethodCall":
@@ -6129,6 +6143,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "index", subst_expr(get(node, "index"), names, exprs))
     if kind is "Question":
         out = set(out, "inner", subst_expr(get(node, "inner"), names, exprs))
+        if edits_walked(names):
+            out = set(out, "gives", edits_give({"kind": "Ident", "name": "?failed"}, names, exprs))
         held = subst_find(names, DEFERS)
         if held >= 0:
             pending = defer_append_reverse([], get_list(exprs[held], "items"), false)
@@ -6169,6 +6185,11 @@ define subst_else(node: table, names: [text], exprs: [table]) -> table:
 define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
     kind = get(s, "kind")
     edit out = s
+    if has(s, "ia"):
+        at = subst_find(names, get(s, "name"))
+        if at >= 0 and has(exprs[at], "fixed"):
+            name = get(s, "name")
+            compile_error("orion: ERROR at {otir_where(dfv_line(s), dfv_col(s))} - `{name}` belongs to the caller, who would not see this; take it as `edit {name}` and call with `edit`, or change a copy, `edit mine = {name}`")
     if kind is "LetOrAssign" or kind is "MutLet":
         out = set(out, "name", subst_name(get(s, "name"), names, exprs))
         out = set(out, "value", subst_expr(get(s, "value"), names, exprs))
@@ -6176,12 +6197,20 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
     if kind is "Return":
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
+        if edits_walked(names):
+            if get_int(exprs[0], "answers") is 0 and not has(s, "bare"):
+                refuse_untold_answer(exprs[0])
+            out = set(out, "expr", edits_give(get_map(out, "expr"), names, exprs))
     if kind is "Require":
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
     if kind is "Ensure":
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
     if kind is "Defer":
+        before = slot_get_number("edits:calls")
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
+        if slot_get_number("edits:calls") > before:
+            at = get_map(s, "expr")
+            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - `defer` runs after the answer is decided, so it cannot `edit` a name")
     # (A `Destroy` branch used to sit here. The parser emits no such statement -
     # `destroy` was an ECS word that never had syntax - so it was unreachable.
     # Found by diffing the kinds this file HANDLES against the kinds the parser
@@ -6210,6 +6239,242 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
         out = set(out, "arms", subst_arms(get(s, "arms"), names, exprs))
     out
 
+# ---- `edit` parameters -----------------------------------------------
+#
+#     define bump(edit xs: list of number):      bump(edit h)
+#         xs[0] = xs[0] + 1
+#
+# is an ordinary function that answers with the new value, and an assignment:
+#
+#     define bump(xs: list of number) -> list of number:      h = bump(h)
+#         edit xs = xs
+#         xs[0] = xs[0] + 1
+#         xs
+#
+# With an answer of its own, or several `edit`, it answers with a record of a
+# type made for it. Every later pass sees only that.
+const EDITS = "?edits"
+
+define edits_walked(names: [text]) -> truth:
+    length(names) > 0 and names[0] is EDITS
+
+define edits_key(orb: text, name: text) -> text:
+    "{slot_get(\"num:run\")}edits:{orb}:{name}"
+
+define edits_of(d: table) -> [text]:
+    edit out: [text] = []
+    loop p in get_list(d, "params"):
+        if has(p, "edit") and get_int(p, "edit") is 1:
+            out = append(out, get(p, "name"))
+    out
+
+define edits_answers(d: table) -> number:
+    if get(get_map(d, "ret"), "name") is "Unit" then 0 else 1
+
+define refuse_untold_answer(holder: table):
+    where = otir_where(get_int(holder, "line"), get_int(holder, "col"))
+    compile_error("orion: ERROR at {where} - `{get(holder, "fn")}` takes an `edit` and answers too; say what it answers with, `-> type`")
+
+# The function `name` means in `orb`, when it has an `edit` parameter.
+define edits_callee(orb: text, name: text) -> table:
+    if slot_has(edits_key(orb, name)):
+        return slot_get(edits_key(orb, name))
+    if slot_has(edits_key("*", name)):
+        return slot_get(edits_key("*", name))
+    {}
+
+# What the function hands back where it would have answered `value`.
+define edits_give(value: table, names: [text], exprs: [table]) -> table:
+    holder = exprs[0]
+    own = get_text_list(holder, "names")
+    if length(own) is 0:
+        return value
+    loop i in 0 until length(own):
+        if subst_find(names, own[i]) is not i + 1:
+            where = otir_where(get_int(holder, "line"), get_int(holder, "col"))
+            compile_error("orion: ERROR at {where} - `{own[i]}` is an `edit` parameter of `{get(holder, "fn")}`, and a name further in hides it where the function answers; give that one another name")
+    edits_record(value, own, get_int(holder, "answers"), get(holder, "type"))
+
+define edits_type(orb: text, name: text) -> text:
+    "__Edits_{orb}_{name}"
+
+# A field's name decides whether its numbers have fractions, so it is the
+# function's own.
+define edits_field(type_name: text, name: text) -> text:
+    "{type_name}__{name}"
+
+define edits_record(value: table, own: [text], answers: number, type_name: text) -> table:
+    if answers is 0 and length(own) is 1:
+        return {"kind": "Ident", "name": own[0]}
+    edit fields: [table] = if answers is 1 then [{"name": edits_field(type_name, ""), "value": value}] else []
+    loop name in own:
+        fields = append(fields, {"name": edits_field(type_name, name), "value": {"kind": "Ident", "name": name}})
+    {"kind": "StructCons", "name": type_name, "fields": fields}
+
+# `f(edit a, b)`: call, put the new value back, and answer.
+define edits_call(node: table, orb: text) -> table:
+    name = get(node, "callee")
+    callee = edits_callee(orb, name)
+    params = if has(callee, "params") then get_list(callee, "params") else []
+    where = otir_where(dfv_line(node), dfv_col(node))
+    edit args: [table] = []
+    edit given: [text] = []
+    edit targets: [table] = []
+    loop i, arg in get_list(node, "args"):
+        named = get(arg, "kind") is "NamedArg"
+        value = if named then get_map(arg, "value") else arg
+        if get(value, "kind") is not "Edit":
+            args = append(args, arg)
+        else:
+            slot_set("edits:calls", slot_get_number("edits:calls") + 1)
+            target = get(value, "name")
+            loop other in targets:
+                if get(other, "name") is target:
+                    compile_error("orion: ERROR at {where} - `{target}` is edited twice in one call")
+            given = append(given, if named then get(arg, "name") else if i < length(params) then get(params[i], "name") else "")
+            targets = append(targets, value)
+            read = set(value, "kind", "Ident")
+            args = append(args, if named then set(arg, "value", read) else read)
+    if length(targets) is 0:
+        return node
+    wanted = edits_of(callee)
+    loop i, param in given:
+        if subst_find(wanted, param) < 0:
+            compile_error("orion: ERROR at {where} - `{name}` does not take `edit {get(targets[i], "name")}`: its parameter is not marked `edit`")
+            return set(node, "args", args)
+    call = set(set(node, "args", args), "edits", 1)
+    if length(given) < length(wanted):
+        return set(call, "edits", 0)
+    answers = edits_answers(callee)
+    n = slot_get_number("edits:calls")
+    temp = "__ed_{n}"
+    edit stmts: [table] = []
+    single = answers is 0 and length(wanted) is 1
+    if not single:
+        stmts = append(stmts, {"kind": "MutLet", "name": temp, "value": call, "line": dfv_line(node), "col": dfv_col(node)})
+    loop i, target in targets:
+        back = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), given[i])}
+        stmts = append(stmts, {"kind": "LetOrAssign", "name": get(target, "name"), "value": if single then call else back, "line": dfv_line(target), "col": dfv_col(target)})
+    if answers is 1:
+        stmts = append(stmts, {"kind": "ExprStmt", "expr": {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), "")}})
+    {"kind": "Block", "stmts": stmts, "edits": 1}
+
+# Such a call as a statement of its own is its statements.
+define edits_spliced(s: table) -> [table]:
+    if get(s, "kind") is "ExprStmt":
+        e = get_map(s, "expr")
+        if get(e, "kind") is "Block" and has(e, "edits"):
+            return get_list(e, "stmts")
+    [s]
+
+# The last line of a function that answers, with the edited values beside it.
+define edits_tail(block: table, own: [text], type_name: text) -> table:
+    stmts = get_list(block, "stmts")
+    n = length(stmts)
+    if n is 0:
+        return block
+    s = stmts[n - 1]
+    kind = get(s, "kind")
+    edit last = s
+    if kind is "ExprStmt":
+        last = set(s, "expr", edits_record(get_map(s, "expr"), own, 1, type_name))
+    if kind is "Match" or kind is "If":
+        last = {"kind": "ExprStmt", "expr": edits_record(s, own, 1, type_name), "line": dfv_line(s), "col": dfv_col(s)}
+    if kind is "IfBlock":
+        last = edits_tail_branches(s, own, type_name)
+    set(block, "stmts", append(part(stmts, 0, n - 1), last))
+
+define edits_tail_branches(s: table, own: [text], type_name: text) -> table:
+    els = get_map(s, "else")
+    other = if get(els, "kind") is "IfBlock" then edits_tail_branches(els, own, type_name) else if get(els, "kind") is "Block" then edits_tail(els, own, type_name) else els
+    set(set(s, "then", edits_tail(get_map(s, "then"), own, type_name)), "else", other)
+
+define edits_fn(d: table, orb: text) -> table:
+    own = edits_of(d)
+    if length(own) is 0 and get_int(d, "edits") is 0:
+        return d
+    answers = edits_answers(d)
+    type_name = edits_type(orb, get(d, "name"))
+    edit names = [EDITS]
+    edit exprs: [table] = [{"kind": "Edits", "orb": orb, "names": own, "answers": answers, "type": type_name, "fn": get(d, "name"), "line": dfv_line(d), "col": dfv_col(d)}]
+    names = defer_concat(names, own)
+    exprs = subst_hide(exprs, own)
+    walked = subst_block(get_map(d, "body"), names, exprs)
+    if length(own) is 0:
+        return set(d, "body", walked)
+    if contains(get(d, "name"), "__handler_"):
+        compile_error("orion: ERROR at {otir_where(dfv_line(d), dfv_col(d))} - a handler cannot take an `edit`; answer with the new value")
+    edit types: [table] = if answers is 1 then [get_map(d, "ret")] else []
+    edit params: [table] = []
+    edit stmts: [table] = []
+    loop p in get_list(d, "params"):
+        edit param = p
+        if has(p, "edit") and get_int(p, "edit") is 1:
+            param = set(p, "type", edits_param_type(p))
+            types = append(types, get_map(param, "type"))
+            name = get(p, "name")
+            stmts = append(stmts, {"kind": "MutLet", "name": name, "value": {"kind": "Ident", "name": name}, "line": dfv_line(d), "col": dfv_col(d)})
+        params = append(params, param)
+    edit ret = types[0]
+    if length(types) > 1:
+        ret = {"kind": "Named", "name": type_name}
+        edit given: [table] = []
+        loop name in get_text_list(d, "generics"):
+            given = append(given, {"kind": "Named", "name": name})
+        if length(given) > 0:
+            ret = set(ret, "args", given)
+    told = get_list(if answers is 1 then edits_tail(walked, own, type_name) else walked, "stmts")
+    stmts = defer_concat(stmts, told)
+    if answers is 0:
+        stmts = append(stmts, {"kind": "ExprStmt", "expr": edits_record({}, own, 0, type_name)})
+    set(set(set(set(d, "params", params), "ret", ret), "edit_fn", 1), "body", {"kind": "Block", "stmts": stmts})
+
+# The record a function with several values to hand back answers with.
+define edits_data(d: table, orb: text) -> [table]:
+    own = edits_of(d)
+    answers = edits_answers(d)
+    if length(own) + answers < 2:
+        return []
+    type_name = edits_type(orb, get(d, "name"))
+    edit fields: [table] = if answers is 1 then [{"name": edits_field(type_name, ""), "type": get_map(d, "ret")}] else []
+    loop p in get_list(d, "params"):
+        if subst_find(own, get(p, "name")) >= 0:
+            fields = append(fields, {"name": edits_field(type_name, get(p, "name")), "type": edits_param_type(p)})
+    [{"kind": "Data", "name": type_name, "generics": get_text_list(d, "generics"), "fields": fields}]
+
+define edits_param_type(p: table) -> table:
+    if get(get_map(p, "type"), "kind") is "Unknown" then {"kind": "Named", "name": "number"} else get_map(p, "type")
+
+define edits_pass(decls: [table]) -> [table]:
+    edit orb = ""
+    edit any = false
+    loop d in decls:
+        kind = get(d, "kind")
+        if kind is "OrbMark":
+            orb = get(d, "name")
+        if kind is "Fn":
+            if get_int(d, "edits") is 1:
+                any = true
+            if length(edits_of(d)) > 0:
+                any = true
+                named = set(d, "edit_type", edits_type(orb, get(d, "name")))
+                slot_set(edits_key(orb, get(d, "name")), named)
+                slot_set(edits_key("*", get(d, "name")), named)
+    if not any:
+        return decls
+    orb = ""
+    edit out: [table] = []
+    loop d in decls:
+        if get(d, "kind") is "OrbMark":
+            orb = get(d, "name")
+        if get(d, "kind") is "Fn":
+            loop record in edits_data(d, orb):
+                out = append(out, record)
+            out = append(out, edits_fn(d, orb))
+        else:
+            out = append(out, d)
+    out
+
 # Rewrite every statement in a Block.
 define subst_block(block: table, names: [text], exprs: [table]) -> table:
     held = subst_find(names, DEFERS)
@@ -6223,8 +6488,9 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
         done = subst_stmt(s, seen, with)
         name = if get(s, "kind") is "MutLet" then get(s, "name") else ""
         own = subst_inner_name(name)
-        if own is name:
-            out = append(out, done)
+        if own is name and (name is "" or subst_find(seen, name) < 0):
+            loop one in edits_spliced(done):
+                out = append(out, one)
         else:
             seen = append(seen, name)
             with = subst_hide(with, [own])
@@ -9586,14 +9852,22 @@ define num_own_names(d: table) -> table:
     slot_set("subst:owner", get(d, "name"))
     loop name in bound_in_block(get(d, "body"), bound):
         slot_set(otir_k2("bound", get(d, "name"), name), 1)
-    no_names: [text] = []
-    no_exprs: [table] = []
+    # An element written to a parameter is written where the caller never looks.
+    edit names: [text] = []
+    edit fixed: [table] = []
+    if not has(d, "edit_fn"):
+        loop p in get_list(d, "params"):
+            names = append(names, get(p, "name"))
+            fixed = append(fixed, {"kind": "Own", "name": get(p, "name"), "fixed": 1})
     slot_set("subst:defers", get_int(d, "defers"))
     body = get_map(d, "body")
     stmts = get_list(body, "stmts")
     edit out = part(stmts, 0, 0)
     loop s in stmts:
-        out = append(out, subst_stmt(s, no_names, no_exprs))
+        out = append(out, subst_stmt(s, names, fixed))
+        if get(s, "kind") is "MutLet" and subst_find(names, get(s, "name")) >= 0:
+            names = append(names, get(s, "name"))
+            fixed = subst_hide(fixed, [get(s, "name")])
     slot_set("subst:owner", "")
     slot_set("subst:defers", 0)
     set(d, "body", set(body, "stmts", out))
@@ -9605,7 +9879,7 @@ public define num_pass(program: table) -> table:
     # Every key below starts with this, so it is spelled once.
     slot_set("num:run", "num:{slot_int_or_zero(\"num:runs\")}:")
     edit decls = []
-    loop d in get_list(program, "decls"):
+    loop d in edits_pass(get_list(program, "decls")):
         decls = append(decls, num_own_names(d))
     num_register(decls)
     edit rounds = 0
@@ -10194,6 +10468,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # here instead of as a runtime pointer crash.
             slot_set("otir:arity:" + fn_name, length(get_list(decl, "params")))
             slot_set(otir_k1("decl", fn_name), decl)
+            if has(decl, "edit_fn"):
+                slot_set(otir_k1("editfn", fn_name), 1)
             slot_set(otir_k1("declorb", fn_name), orb_of)
             # Capability contract registry: `caps` -> csv. A caller
             # with its own declared clause must cover everything its callee

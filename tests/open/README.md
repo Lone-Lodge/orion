@@ -40,18 +40,13 @@ Three of five programs written from the docs met this first.
 
 ## 5. The docs promise what is not so
 
-- `edit_parameter`: decided to be in-out and marked at the call,
-  `update(edit xs)`. Today `edit` counts as an extra parameter.
-- `write_without_edit`: accepted, and lost for the caller.
-- `ensure_at_exit`: decided to be checked when the function answers.
+Done.
 
 ## 6. Single faults
 
 - `arena_*`: a list or table born outside an arena and grown inside is
   overwritten after `arena_reset`. Slots have a check. Arena reset across
   `yield_now` is not settled.
-- `true_in_choose`: `true` and `false` as patterns are taken for new names, so
-  the first arm always wins.
 
 ## 7. Right code refused
 
