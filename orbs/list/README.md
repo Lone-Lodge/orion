@@ -1,6 +1,6 @@
 # list
 
-Everyday integer-list helpers that do not need a closure. For `map` / `filter`
+Everyday list helpers that do not need a closure. For `map` / `filter`
 / `reduce` and friends, see the `iter` orb - the split is exactly that: if it
 takes a function, it belongs there.
 
@@ -15,3 +15,6 @@ filled(4, 0)          # [0, 0, 0, 0]
 ```
 
 Also here: `max_of`, `min_of`, `avg`, `concat`, `unique`, `take`, `drop`.
+
+`reversed`, `take` and `drop` take a list of anything, the rest a list of
+numbers.
