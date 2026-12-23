@@ -2607,7 +2607,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # and made `get(m,a) + get(m,b)` concat int values as pointers (crash).
         get_map_type = get_value_type(map_r.function, map_r.id)
         get_type = extract_map_val(get_map_type)
-        pr = ir_fn_push(key_r.function, ir_map_get(map_r.id, key_r.id, get_type))
+        # A table of one known type answers like `t[k]`. A mixed one is the
+        # compiler's own AST, where a missing key reads as nothing.
+        get_mixed = get_map_type is "dyn" or get_map_type is "map" or not is_map_type(get_map_type) or get_type is "dyn"
+        get_inst = if get_mixed then ir_map_get(map_r.id, key_r.id, get_type) else ir_map_at(map_r.id, key_r.id, get_type)
+        pr = ir_fn_push(key_r.function, get_inst)
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_has:
         map_node = args[0]
@@ -3558,6 +3562,13 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if chk_is_variant:
                 matched_count = matched_count + 1
                 matched_enum = chk_enum
+                # A plain value has no variant inside: reading one took a number
+                # for a pointer. An enum without payloads IS a number, though.
+                if (scrut_type is "i64" and has(chk_arm, "core_variant")) or scrut_type is "f64" or scrut_type is "truth" or scrut_type is "text" or is_list_type(scrut_type) or is_map_type(scrut_type):
+                    written = get(get_list(node, "arms")[chk_idx], "pattern")
+                    from_table = get(scrutinee_node, "kind") is "Index" or (get(scrutinee_node, "kind") is "Call" and get(scrutinee_node, "callee") is "get")
+                    ask_first = if from_table then "; if the key may be missing, ask `has(t, k)` or use `get_or(t, k, default)`" else ""
+                    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{written}` is no pattern for a `{friendly_type(scrut_type)}`{ask_first}")
             # A non-variant bare ident is a binding pattern - covers everything.
             if not chk_is_variant:
                 has_wildcard = true
@@ -4420,7 +4431,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         refuse_index(key_r.function, obj_r.id, key_r.id, node)
         if is_map_type(obj_type):
             get_type = extract_map_val(obj_type)
-            pr = ir_fn_push(key_r.function, ir_map_get(obj_r.id, key_r.id, get_type))
+            pr = ir_fn_push(key_r.function, ir_map_at(obj_r.id, key_r.id, get_type))
             return ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
         else:
             # `xs[i]` is `at(xs, i)` and has to demote a whole `number` index
@@ -6902,7 +6913,7 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         edit p_ty = {"kind": "Named", "name": "int"}
         if has(lam, "param_types"):
             p_ty = get_list(lam, "param_types")[pi]
-        is_untold = get(p_ty, "name") is "int" and not has(p_ty, "said_int") and nlam_works_on(lam_body, lam_params[pi])
+        is_untold = get_or(p_ty, "name", "") is "int" and not has(p_ty, "said_int") and nlam_works_on(lam_body, lam_params[pi])
         untold = append(untold, if is_untold then lam_params[pi] else "")
         typed_params = append(typed_params, {"name": lam_params[pi], "type": p_ty})
     edit synth_stmts = part([lam_body], 0, 0)

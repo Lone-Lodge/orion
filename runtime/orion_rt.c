@@ -1512,11 +1512,76 @@ const char *orion_f64_literal_hex(const char *s) {
     return buf + 16;
 }
 
-/* to_whole / to_real on a text: parse a leading decimal number (optional
- * sign, surrounding spaces fine), 0 when none. The compiler routes the
- * text-typed argument here; numeric arguments never reach these. */
-long long orion_text_to_int(const char *s) { return strtoll(s, NULL, 10); }
-double orion_text_to_f64(const char *s) { return strtod(s, NULL); }
+/* A decimal number and nothing else but spaces around it. strtod alone would
+ * also take "inf", "nan" and hex. 0 when it is not one, 2 when no whole
+ * number holds it, else 1. */
+static int text_number(const char *s, double *real, long long *whole) {
+    const char *p = s;
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+    const char *start = p;
+    int digits = 0, fraction = 0, wide = 0, neg = *p == '-';
+    long long v = 0;   /* counted downwards: the smallest number has no positive twin */
+    if (*p == '-' || *p == '+') p++;
+    for (; *p >= '0' && *p <= '9'; p++, digits++) {
+        int d = *p - '0';
+        if (v < (INT64_MIN + d) / 10) wide = 1;
+        else v = v * 10 - d;
+    }
+    if (!neg && v == INT64_MIN) wide = 1;
+    else if (!neg) v = -v;
+    if (*p == '.') for (p++, fraction = 1; *p >= '0' && *p <= '9'; p++) digits++;
+    if (!digits) return 0;
+    if (*p == 'e' || *p == 'E') {
+        p++; fraction = 1;
+        if (*p == '-' || *p == '+') p++;
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+    if (*p) return 0;
+    *real = strtod(start, NULL);
+    *whole = v;
+    if (!fraction) return wide ? 2 : 1;
+    if (*real >= -9223372036854775808.0 && *real < 9223372036854775808.0) {
+        *whole = (long long)*real;
+        return 1;
+    }
+    return 2;   /* a real, but no whole number holds it */
+}
+
+/* Is `text as number` safe to write? */
+long long text_is_number(const char *s) {
+    double real; long long whole;
+    return text_number(s, &real, &whole) != 0;
+}
+
+static void not_a_number(const char *s, const char *what) {
+    printf("orion: \"%s\" is not %s\n", s, what);
+    orion_trail_note_trap();
+    exit(70);
+}
+
+/* An orb stops the program and says why. */
+long long stop_with(const char *why) {
+    printf("orion: %s\n", why);
+    orion_trail_note_trap();
+    exit(70);
+}
+
+/* to_whole / to_real on a text. The compiler routes the text-typed argument
+ * here; numeric arguments never reach these. */
+long long orion_text_to_int(const char *s) {
+    double real; long long whole;
+    int got = text_number(s, &real, &whole);
+    if (!got) not_a_number(s, "a number");
+    if (got == 2) not_a_number(s, "a number that fits");
+    return whole;
+}
+double orion_text_to_f64(const char *s) {
+    double real; long long whole;
+    if (!text_number(s, &real, &whole)) not_a_number(s, "a number");
+    return real;
+}
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
@@ -1952,6 +2017,18 @@ long long orion_trail_note_trap(void) {
     orion_dbg_locals_print();
     fflush(stderr);
     return n;
+}
+
+/* `t[k]` for a key the table does not hold. */
+void orion_no_key(const char *key) {
+    printf("orion: no key \"%s\" in the table\n", key);
+    orion_trail_note_trap();
+    exit(70);
+}
+void orion_no_key_ik(long long key) {
+    printf("orion: no key %lld in the table\n", key);
+    orion_trail_note_trap();
+    exit(70);
 }
 
 #if !defined(_WIN32) && !defined(__wasm__)

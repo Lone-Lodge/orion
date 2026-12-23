@@ -8,6 +8,15 @@ a list, a string is `text`, a number and a bool are ints, null is 0. That is
 exactly how the compiler's own AST is carried around, so nothing new is needed
 to hold a parsed document.
 
+## Text that may not be JSON
+
+`json_read(src)` answers `ok(object)`, or `error(what is wrong and at which
+byte)`. Use it for everything that comes from outside. `json_parse(src)` is for
+text you know is right: it stops the program when it is not. Both want an object
+at the top.
+
+A value carries no type, so `json_whole` on a string still reads a wrong number.
+
 ## Performance is part of the contract
 
 A `didChange` notification carries the WHOLE document, so a 100 KB file arrives

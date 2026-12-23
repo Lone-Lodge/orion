@@ -45,6 +45,10 @@ så att läsa ett tal ur en gav programmet en pekare byggd av talet. `loop k in 
 En table vars värden verkligen skiljer sig vägrar också, och hänvisar till
 `get_int` / `get_map` / `get_list`. Det är kompilatorns egen AST, inte vanlig kod.
 
+**En nyckel som saknas stoppar programmet**, precis som ett index utanför en lista: `t[k]` och
+`get(t, k)` hittar aldrig på ett värde. Fråga `has(t, k)` först, eller säg vad som gäller i stället
+med `get_or(t, k, 0)`.
+
 En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` är 13, och
 `part(s, index_of(s, "ö"), index_of(s, "ö") + 1)` ger `"ö"`. Det var byte överallt förut,
 och då komponerade de tre inte: `part` kunde skära en bokstav mitt itu.
@@ -204,6 +208,9 @@ define work() -> text:
   `x as text`, `"7" as number`, `x as u8`. `to_whole(x)` / `to_real(x)` när du måste
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
+- `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
+  först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
+  `json_parse(t)` stoppar.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
 
