@@ -482,7 +482,7 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
         edit body_result = psr_parse_arm_body(tokens, match_cursor, arm_col)
         if pat_why is not "":
             body_result = set(body_result, "node", {"kind": "Error", "why": pat_why, "line": pat_line, "col": arm_col_now})
-        edit prim_arm = {"pattern": pat_value, "pat_kind": pat_kind, "bindings": pat_binding_list, "body": get_map(body_result, "node")}
+        edit prim_arm = {"pattern": pat_value, "pat_kind": pat_kind, "bindings": pat_binding_list, "body": get_map(body_result, "node"), "line": pat_line, "col": arm_col_now}
         if has_guard:
             prim_arm = set(prim_arm, "guard", arm_guard)
         arms_list = append(arms_list, prim_arm)
@@ -1513,17 +1513,20 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
     # `to_text` is the odd one out and it goes. Rejected HERE, where a name was
     # read out of the source: interpolation lowers `"{x}"` to a `to_text` call
     # of its own, and that node is built, never parsed.
+    edit retired = ""
     if callee_name is "to_text":
-        compile_error("orion: ERROR at {callee_line}:{callee_col} - `to_text(x)` is retired; write `x as text`")
+        retired = "`to_text(x)` is retired; write `x as text`"
     # `length` counts CHARACTERS now, so `characters` was a second word for a
     # thing the language already had a word for. `bytes_count` is the other
     # question and keeps its own name.
     # A slot holds a `number` - which machine type is the compiler's answer,
     # decided from the write, exactly as everywhere else.
     if callee_name is "slot_get_int":
-        compile_error("orion: ERROR at {callee_line}:{callee_col} - `slot_get_int` is retired; write `slot_get_number` (a slot carries a real too, as its bits)")
+        retired = "`slot_get_int` is retired; write `slot_get_number` (a slot carries a real too, as its bits)"
     if callee_name is "characters":
-        compile_error("orion: ERROR at {callee_line}:{callee_col} - `characters(t)` is retired; `length(t)` counts characters (and `bytes_count(t)` counts bytes)")
+        retired = "`characters(t)` is retired; `length(t)` counts characters (and `bytes_count(t)` counts bytes)"
+    if retired is not "":
+        return {"node": {"kind": "Error", "why": retired, "line": callee_line, "col": callee_col}, "next": cursor}
     {"node": {"kind": "Call", "callee": psr_spoken_builtin(callee_name), "args": args, "line": callee_line, "col": callee_col}, "next": cursor}
 
 # The surface word a builtin is SPOKEN as, mapped to the one the
@@ -1662,11 +1665,11 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
             # one of those two and the two spellings are indistinguishable.
             # The sized types (`i32`, `u8`, `f32`) stay: those pick a WIDTH and
             # a wrap, which is a different question from whole-or-real.
-            if get(as_named, "kind") is "Named":
-                as_word = get(as_named, "name")
-                if as_word is "int" or as_word is "float":
-                    compile_error("orion: ERROR at {as_line}:{as_col} - `as {as_word}` is retired; write `to_whole(x)` for a whole, `to_real(x)` for a real, `x as number` to read a number out of a text")
-            node = {"kind": "Cast", "expr": node, "type": as_named, "line": as_line, "col": as_col}
+            as_word = if get(as_named, "kind") is "Named" then get(as_named, "name") else ""
+            if as_word is "int" or as_word is "float":
+                node = {"kind": "Error", "why": "`as {as_word}` is retired; write `to_whole(x)` for a whole, `to_real(x)` for a real, `x as number` to read a number out of a text", "line": as_line, "col": as_col}
+            else:
+                node = {"kind": "Cast", "expr": node, "type": as_named, "line": as_line, "col": as_col}
             cursor = get_int(as_type, "next")
         if not is_dot and not is_lbracket and not is_question and not is_as:
             break
@@ -2141,8 +2144,10 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             de_count = length(de_pos_list)
             loop de_i in 0 until de_count:
                 de_nm = psr_peek_value(tokens, de_pos_list[de_i])
-                de_read = {"kind": "Field", "object": {"kind": "Ident", "name": de_temp}, "field": "_{de_i}"}
-                statements = append(statements, {"kind": "LetOrAssign", "name": de_nm, "value": de_read})
+                de_line = psr_peek_line(tokens, de_pos_list[de_i])
+                de_col = psr_peek_col(tokens, de_pos_list[de_i])
+                de_read = {"kind": "Field", "object": {"kind": "Ident", "name": de_temp}, "field": "_{de_i}", "line": de_line, "col": de_col}
+                statements = append(statements, {"kind": "LetOrAssign", "name": de_nm, "value": de_read, "line": de_line, "col": de_col})
             cursor = get_int(de_rhs_r, "next")
         if is_struct_destr:
             # `Name{a, b} = expr` -> temp bind + one `field = temp.field` read.
@@ -2153,8 +2158,10 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             sd_count = length(sd_pos_list)
             loop sd_i in 0 until sd_count:
                 sd_fname = psr_peek_value(tokens, sd_pos_list[sd_i])
-                sd_field = {"kind": "Field", "object": {"kind": "Ident", "name": sd_temp}, "field": sd_fname}
-                statements = append(statements, {"kind": "LetOrAssign", "name": sd_fname, "value": sd_field})
+                sd_line = psr_peek_line(tokens, sd_pos_list[sd_i])
+                sd_col = psr_peek_col(tokens, sd_pos_list[sd_i])
+                sd_field = {"kind": "Field", "object": {"kind": "Ident", "name": sd_temp}, "field": sd_fname, "line": sd_line, "col": sd_col}
+                statements = append(statements, {"kind": "LetOrAssign", "name": sd_fname, "value": sd_field, "line": sd_line, "col": sd_col})
             cursor = get_int(sd_rhs_r, "next")
         if is_index_assign:
             ia_name = value_here
@@ -2482,7 +2489,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                     link = {"kind": "IfBlock", "cond": psr_ifchain_at(chain_conds, ci), "then": psr_ifchain_at(chain_bodies, ci), "else": else_node}
                     else_node = {"kind": "Block", "stmts": append([], link)}
                     ci = ci - 1
-                statements = append(statements, {"kind": "IfBlock", "cond": get_map(cond_probe, "node"), "then": get_map(then_body_result, "node"), "else": else_node})
+                statements = append(statements, {"kind": "IfBlock", "cond": get_map(cond_probe, "node"), "then": get_map(then_body_result, "node"), "else": else_node, "line": psr_peek_line(tokens, cursor), "col": if_col})
                 cursor = if_cursor
         is_plain_expr = not (is_example or is_compound_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
         if is_plain_expr:
