@@ -25,6 +25,7 @@ const NATIVE_ONLY = [
   'test_42_net_loopback.or',
   'test_42_net_scoped.or',
   'test_42_net_timeout.or',
+  'test_42_par_turns_meet.or',
   'test_42_proc_parallel.or',
   'test_42_scheduler.or',
   'test_42_scheduler_tasks.or',

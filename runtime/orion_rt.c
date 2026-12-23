@@ -104,14 +104,33 @@ long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; 
  * 5381, mod 1e9+7 - no overflow in plain i64, no XOR needed. */
 #define OTX_MOD 1000000007LL
 
-#if defined(_WIN32)
+/* 1 while the turns of a parallel loop run on several threads. Only changed
+ * while there is one, so a program without them pays for one load. */
+int volatile orion_par_live = 0;
+#if defined(__wasm__)
+/* A web page has one thread. */
+#define THREADS_LIVE 0
+typedef int thread_lock;
+#define THREAD_LOCK_NEW 0
+static void lock_take(thread_lock *lock) { (void)lock; }
+static void lock_give(thread_lock *lock) { (void)lock; }
+#elif defined(_WIN32)
+#define THREADS_LIVE orion_par_live
 struct _RTL_SRWLOCK; /* windows.h comes further down */
 __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+typedef void *thread_lock;
+#define THREAD_LOCK_NEW NULL /* SRWLOCK_INIT */
+static void lock_take(thread_lock *lock) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
+static void lock_give(thread_lock *lock) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
+#else
+#define THREADS_LIVE orion_par_live
+#include <pthread.h>
+typedef pthread_mutex_t thread_lock;
+#define THREAD_LOCK_NEW PTHREAD_MUTEX_INITIALIZER
+static void lock_take(thread_lock *lock) { pthread_mutex_lock(lock); }
+static void lock_give(thread_lock *lock) { pthread_mutex_unlock(lock); }
 #endif
-/* Only changed while no worker thread runs, so a program without them pays
- * for one load. */
-int volatile orion_par_live = 0;
 #include "orion_heap.c"
 
 typedef struct { long long h; long long l; char z[1]; } OrionEmptyText;
@@ -284,14 +303,9 @@ extern long long orion_map_get(void *m, const char *key);
 extern long long orion_map_idx_find(void *m, const char *key);
 
 /* The slot store is shared by every thread. */
-#if defined(_WIN32)
-static void *slot_lock = NULL; /* SRWLOCK_INIT is a null pointer */
-static void slots_enter(void) { if (orion_par_live) AcquireSRWLockExclusive((void *)&slot_lock); }
-static void slots_leave(void) { if (orion_par_live) ReleaseSRWLockExclusive((void *)&slot_lock); }
-#else
-static void slots_enter(void) {}
-static void slots_leave(void) {}
-#endif
+static thread_lock slot_lock = THREAD_LOCK_NEW;
+static void slots_enter(void) { if (THREADS_LIVE) lock_take(&slot_lock); }
+static void slots_leave(void) { if (THREADS_LIVE) lock_give(&slot_lock); }
 
 /* A mixed table's values are untyped words. Whoever builds one may keep a
  * table of small numbers beside it, saying what each key holds; the first
@@ -2049,103 +2063,211 @@ long long host_os(void) { return 1; }
 /* PNG sprite loader (host_image_load) - see png_min.c */
 #include "png_min.c"
 
-/* --- Parallel multiply-add: dst[i] += src[i]*k, split across CPU cores.
- * The multicore ECS system loop. Output ranges are DISJOINT (each thread owns
- * a contiguous slice), so there are no data races and no locks, and the result
- * is bit-identical to the serial version regardless of thread count or timing
- * - parallel AND deterministic. List layout is [i64 cap, i64 len, data...].
+/* --- Several threads for one loop ---
+ * par_turns() runs `turn(what, i)` for every i under `count` and answers with
+ * the sum of what the turns answered. The thread that asks takes turns like the
+ * helpers do, so a short loop is over before anybody has to wake up. Which turn
+ * runs where and when is not promised; at least two run at the same time where
+ * the system has threads, so one turn may wait for another.
  *
- * Each pool below has ONE set of tasks, so only a thread that is not itself
- * running a parallel turn may hand any out; the others do the work in place. */
+ * There is ONE loop at a time: a loop inside a turn runs in place. So does all
+ * of it in a --trace build, where the debugger follows one thread. */
+typedef long long (*par_turn)(void *what, long long i);
 static ORION_TLS int par_inside = 0;
-static long long madd_length(const long long *dst, const long long *src) {
-    return dst[1] < src[1] ? dst[1] : src[1];
+
+static long long turns_in_place(par_turn turn, void *what, long long count) {
+    long long sum = 0;
+    int was = par_inside;
+    par_inside = 1;
+    for (long long i = 0; i < count; i++) sum += turn(what, i);
+    par_inside = was;
+    return sum;
 }
-static void *madd_in_place(long long *dst, long long *src, long long k) {
-    long long n = madd_length(dst, src), i;
-    for (i = 0; i < n; i++) dst[2 + i] += src[2 + i] * k;
-    return dst;
-}
+
+#if defined(__wasm__)
+#define par_turns turns_in_place
+#else
+#define PAR_HELPERS 63
+#define PAR_STACK ((size_t)64 << 20) /* what orbit gives the main thread */
 #if defined(_WIN32)
 #include <windows.h>
-#define ORION_POOL_MAX 64
-typedef struct { long long *dd; long long *sd; long long k; long long lo; long long hi; } orion_madd_task;
-/* Persistent worker pool: threads are created ONCE (lazily) and parked on an
- * auto-reset "go" event, so per-tick dispatch costs a SetEvent + a wait, not a
- * thread creation. Each worker owns a disjoint output slice -> no races. */
-static HANDLE orion_pool_threads[ORION_POOL_MAX];
-static HANDLE orion_pool_go[ORION_POOL_MAX];
-static HANDLE orion_pool_done[ORION_POOL_MAX];
-static orion_madd_task orion_pool_tasks[ORION_POOL_MAX];
-static long long orion_pool_n = 0;
-static DWORD WINAPI orion_pool_worker(LPVOID arg) {
-    long long idx = (long long)arg;
-    for (;;) {
-        WaitForSingleObject(orion_pool_go[idx], INFINITE);
-        orion_madd_task *t = &orion_pool_tasks[idx];
-        long long i;
-        for (i = t->lo; i < t->hi; i++) t->dd[i] += t->sd[i] * t->k;
-        SetEvent(orion_pool_done[idx]);
-    }
+typedef CONDITION_VARIABLE thread_signal;
+#define THREAD_SIGNAL_NEW CONDITION_VARIABLE_INIT
+static void signal_wait(thread_signal *s, thread_lock *lock) { SleepConditionVariableSRW(s, (PSRWLOCK)lock, INFINITE, 0); }
+static void signal_send(thread_signal *s) { WakeConditionVariable(s); }
+static void helper_main(void);
+static DWORD WINAPI helper_entry(LPVOID none) { (void)none; helper_main(); return 0; }
+static int helper_start(void) {
+    HANDLE thread = CreateThread(NULL, PAR_STACK, helper_entry, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (thread) CloseHandle(thread);
+    return thread != NULL;
 }
-static void orion_pool_init(void) {
-    if (orion_pool_n != 0) return;
-    SYSTEM_INFO si; GetSystemInfo(&si);
-    long long nt = (long long)si.dwNumberOfProcessors;
-    if (nt < 1) nt = 1;
-    if (nt > ORION_POOL_MAX) nt = ORION_POOL_MAX;
-    long long i;
-    for (i = 0; i < nt; i++) {
-        orion_pool_go[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
-        orion_pool_done[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
-        orion_pool_threads[i] = CreateThread(NULL, 0, orion_pool_worker, (LPVOID)i, 0, NULL);
-    }
-    orion_pool_n = nt;
-}
-void *orion_par_madd(void *dstp, void *srcp, long long k) {
-    if (par_inside) return madd_in_place(dstp, srcp, k);
-    orion_pool_init();
-    long long *dst = (long long *)dstp;
-    long long *src = (long long *)srcp;
-    long long n = madd_length(dst, src);
-    long long *dd = dst + 2;
-    long long *sd = src + 2;
-    long long nt = orion_pool_n;
-    if (nt > n) nt = (n > 0 ? n : 1);
-    long long chunk = (n + nt - 1) / nt;
-    HANDLE dones[ORION_POOL_MAX];
-    long long made = 0, i;
-    for (i = 0; i < nt; i++) {
-        long long lo = i * chunk;
-        long long hi = lo + chunk;
-        if (hi > n) hi = n;
-        if (lo >= hi) break;
-        orion_pool_tasks[i].dd = dd; orion_pool_tasks[i].sd = sd; orion_pool_tasks[i].k = k;
-        orion_pool_tasks[i].lo = lo; orion_pool_tasks[i].hi = hi;
-        dones[made] = orion_pool_done[i];
-        made++;
-        SetEvent(orion_pool_go[i]);
-    }
-    if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
-    return dstp;
+static long long core_count(void) {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (long long)si.dwNumberOfProcessors;
 }
 #else
-void *orion_par_madd(void *dstp, void *srcp, long long k) {
-    return madd_in_place(dstp, srcp, k);
+#include <unistd.h>
+#if defined(__GLIBC__)
+#if !__GLIBC_PREREQ(2, 34)
+/* Threads are a library of their own here. Without it the turns run in place. */
+#pragma weak pthread_create
+#pragma weak pthread_attr_setstacksize
+#define NO_THREADS (!pthread_create || !pthread_attr_setstacksize)
+#endif
+#endif
+#if !defined(NO_THREADS)
+#define NO_THREADS 0
+#endif
+typedef pthread_cond_t thread_signal;
+#define THREAD_SIGNAL_NEW PTHREAD_COND_INITIALIZER
+static void signal_wait(thread_signal *s, thread_lock *lock) { pthread_cond_wait(s, lock); }
+static void signal_send(thread_signal *s) { pthread_cond_signal(s); }
+static void helper_main(void);
+static void *helper_entry(void *none) { helper_main(); return none; }
+static int helper_start(void) {
+    pthread_t thread;
+    pthread_attr_t how;
+    if (NO_THREADS || pthread_attr_init(&how) != 0) return 0;
+    pthread_attr_setstacksize(&how, PAR_STACK);
+    pthread_attr_setdetachstate(&how, PTHREAD_CREATE_DETACHED);
+    int ok = pthread_create(&thread, &how, helper_entry, NULL) == 0;
+    pthread_attr_destroy(&how);
+    return ok;
+}
+static long long core_count(void) { return (long long)sysconf(_SC_NPROCESSORS_ONLN); }
+#endif
+
+/* The loop that runs now. Only `next` is touched without the lock. */
+static struct {
+    par_turn turn;
+    void *what;
+    long long count, step, next, sum;
+    long long number;  /* which loop this is */
+    int open;          /* a helper may still join */
+    int busy;          /* helpers that have */
+} par_loop;
+static thread_lock par_lock = THREAD_LOCK_NEW;
+static thread_signal par_begun = THREAD_SIGNAL_NEW, par_ended = THREAD_SIGNAL_NEW;
+static int par_helpers = -1; /* -1 until the first loop */
+static int par_asleep = 0;   /* helpers waiting for a loop */
+static int par_called = 0;   /* one of them is on its way up */
+
+/* Wake one helper, who wakes the next if there are turns left when it gets
+ * here. Waking costs more than a short loop does. */
+static void helper_call(void) {
+    if (!par_asleep || par_called) return;
+    par_called = 1;
+    signal_send(&par_begun);
+}
+
+/* Take turns, a few at a time, until none is left. */
+static long long turns_take(void) {
+    long long sum = 0;
+    for (;;) {
+        long long i = __atomic_fetch_add(&par_loop.next, par_loop.step, __ATOMIC_RELAXED);
+        if (i >= par_loop.count) break;
+        long long end = par_loop.count - i < par_loop.step ? par_loop.count : i + par_loop.step;
+        for (; i < end; i++) sum += par_loop.turn(par_loop.what, i);
+    }
+    heap_thread_done();
+    return sum;
+}
+
+static void helper_main(void) {
+    long long seen = 0;
+    par_inside = 1;
+    lock_take(&par_lock);
+    for (;;) {
+        while (!par_loop.open || par_loop.number == seen) {
+            par_asleep++;
+            signal_wait(&par_begun, &par_lock);
+            par_asleep--;
+            par_called = 0;
+        }
+        seen = par_loop.number;
+        if (__atomic_load_n(&par_loop.next, __ATOMIC_RELAXED) >= par_loop.count) continue;
+        helper_call();
+        par_loop.busy++;
+        lock_give(&par_lock);
+        long long sum = turns_take();
+        lock_take(&par_lock);
+        par_loop.sum += sum;
+        if (--par_loop.busy == 0) signal_send(&par_ended);
+    }
+}
+
+static long long par_turns(par_turn turn, void *what, long long count) {
+    if (par_inside || count < 2 || orion_trail_seq) return turns_in_place(turn, what, count);
+    if (par_helpers < 0) {
+        long long want = core_count() - 1;
+        par_helpers = 0;
+        while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && helper_start()) par_helpers++;
+    }
+    if (par_helpers == 0) return turns_in_place(turn, what, count);
+    heap_loop_begins();
+#if defined(_WIN32)
+    /* The supervisor cannot rewind past the helpers: a fault ends the program. */
+    int guarded = guard_armed;
+    guard_armed = 0;
+#endif
+    long long step = count / ((par_helpers + 1) * 8);
+    lock_take(&par_lock);
+    par_loop.turn = turn;
+    par_loop.what = what;
+    par_loop.count = count;
+    par_loop.step = step > 1 ? step : 1;
+    par_loop.next = par_loop.sum = 0;
+    par_loop.number++;
+    par_loop.open = 1;
+    orion_par_live = par_inside = 1;
+    helper_call();
+    lock_give(&par_lock);
+    long long sum = turns_take();
+    lock_take(&par_lock);
+    par_loop.open = 0;
+    while (par_loop.busy) signal_wait(&par_ended, &par_lock);
+    sum += par_loop.sum;
+    orion_par_live = par_inside = 0;
+    lock_give(&par_lock);
+    heap_loop_ended();
+#if defined(_WIN32)
+    guard_armed = guarded;
+#endif
+    return sum;
 }
 #endif
 
-/* --- Parallel SYSTEM runner: run a set of Orion system closures concurrently,
- * one per worker. A system is fn(World, dt)->int; World is a boxed struct, i.e.
- * a single pointer (data values are heap records - see struct_cons), so the ABI
- * is just (ptr world, i64 dt). SAFE only for a footprint BATCH: the scheduler
+/* --- Parallel multiply-add: dst[i] += src[i]*k, a stretch of the list a turn.
+ * The multicore ECS system loop. The stretches are DISJOINT, so there are no
+ * data races and the result is bit-identical to the serial one. List layout is
+ * [i64 cap, i64 len, data...]. */
+#define MADD_STRETCH 8192
+typedef struct { long long *dst, *src, k, count; } madd_work;
+static long long madd_turn(void *what, long long at) {
+    const madd_work *work = (const madd_work *)what;
+    long long i = at * MADD_STRETCH, end = i + MADD_STRETCH;
+    if (end > work->count) end = work->count;
+    for (; i < end; i++) work->dst[i] += work->src[i] * work->k;
+    return 0;
+}
+void *orion_par_madd(void *dstp, void *srcp, long long k) {
+    long long *dst = (long long *)dstp, *src = (long long *)srcp;
+    madd_work work = {dst + 2, src + 2, k, dst[1] < src[1] ? dst[1] : src[1]};
+    par_turns(madd_turn, &work, (work.count + MADD_STRETCH - 1) / MADD_STRETCH);
+    return dstp;
+}
+
+/* --- Parallel SYSTEM runner: a set of Orion system closures, one a turn. A
+ * system is fn(World, dt)->int; World is a boxed struct, i.e. a single pointer
+ * (data values are heap records - see struct_cons), so the ABI is just
+ * (ptr world, i64 dt). SAFE only for a footprint BATCH: the scheduler
  * guarantees the systems write DISJOINT columns and only READ shared world
  * state, so there are no data races and the result is bit-identical to running
- * the batch serially. A worker that allocates falls through orion_alloc to
- * malloc (the alloc mode flags are thread-local and default off on a worker),
- * so allocation is thread-safe too. Structural effects (spawn/despawn via
- * apply_effect, which mutate shared world state) are NOT permitted inside a
- * parallel system - those run on the main thread in their own batch.
+ * the batch serially. Structural effects (spawn/despawn via apply_effect, which
+ * mutate shared world state) are NOT permitted inside a parallel system - those
+ * run on the main thread in their own batch.
  *
  * A closure is a list [fn_ptr, flag]; flag 1 = lambda taking its env first. */
 static long long orion_call_system(void *clos, void *world, long long dt) {
@@ -2155,82 +2277,23 @@ static long long orion_call_system(void *clos, void *world, long long dt) {
         return value_let_go(((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt));
     return value_let_go(((long long (*)(void *, long long))(void *)real)(world, dt));
 }
-
-static long long systems_in_place(void *systems, void *world, long long dt) {
-    long long cnt = ((long long *)systems)[1];
-    long long i;
-    for (i = 0; i < cnt; i++)
-        orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
-    return cnt;
+typedef struct { void *systems, *world; long long dt; } systems_work;
+static long long system_turn(void *what, long long i) {
+    const systems_work *work = (const systems_work *)what;
+    orion_call_system((void *)orion_rt_slot(work->systems, i), work->world, work->dt);
+    return 0;
 }
-
-#if defined(_WIN32)
-typedef struct { void *clos; void *world; long long dt; } orion_sys_task;
-static HANDLE orion_sys_threads[ORION_POOL_MAX];
-static HANDLE orion_sys_go[ORION_POOL_MAX];
-static HANDLE orion_sys_done[ORION_POOL_MAX];
-static orion_sys_task orion_sys_tasks[ORION_POOL_MAX];
-static long long orion_sys_n = 0;
-static DWORD WINAPI orion_sys_worker(LPVOID arg) {
-    long long idx = (long long)arg;
-    par_inside = 1;
-    for (;;) {
-        WaitForSingleObject(orion_sys_go[idx], INFINITE);
-        orion_sys_task *t = &orion_sys_tasks[idx];
-        orion_call_system(t->clos, t->world, t->dt);
-        SetEvent(orion_sys_done[idx]);
-    }
-}
-static void orion_sys_pool_init(void) {
-    if (orion_sys_n != 0) return;
-    SYSTEM_INFO si; GetSystemInfo(&si);
-    long long nt = (long long)si.dwNumberOfProcessors;
-    if (nt < 1) nt = 1;
-    if (nt > ORION_POOL_MAX) nt = ORION_POOL_MAX;
-    long long i;
-    for (i = 0; i < nt; i++) {
-        orion_sys_go[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
-        orion_sys_done[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
-        orion_sys_threads[i] = CreateThread(NULL, 0, orion_sys_worker, (LPVOID)i, 0, NULL);
-    }
-    orion_sys_n = nt;
-}
-/* systems = Orion [Fn] with layout [i64 cap, i64 len, elem0, ...]; each elem is a closure
- * pointer. Runs min(len, cores) on workers; any surplus runs inline here (a
- * batch is normally far smaller than the core count). Returns the count run. */
+/* Answers how many ran. */
 long long atlas_par_systems(void *systems, void *world, long long dt) {
-    if (par_inside) return systems_in_place(systems, world, dt);
-    orion_sys_pool_init();
-    long long cnt = ((long long *)systems)[1];
-    long long nt = orion_sys_n;
-    HANDLE dones[ORION_POOL_MAX];
-    long long made = 0, i;
-    orion_par_live = par_inside = 1;
-    for (i = 0; i < cnt && i < nt; i++) {
-        orion_sys_tasks[i].clos = (void *)orion_rt_slot(systems, i);
-        orion_sys_tasks[i].world = world;
-        orion_sys_tasks[i].dt = dt;
-        dones[made++] = orion_sys_done[i];
-        SetEvent(orion_sys_go[i]);
-    }
-    for (i = nt; i < cnt; i++)
-        orion_call_system((void *)orion_rt_slot(systems, i), world, dt);
-    if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
-    orion_par_live = par_inside = 0;
-    return cnt;
+    systems_work work = {systems, world, dt};
+    long long count = ((long long *)systems)[1];
+    par_turns(system_turn, &work, count);
+    return count;
 }
-#else
-long long atlas_par_systems(void *systems, void *world, long long dt) {
-    return systems_in_place(systems, world, dt);
-}
-#endif
 
-/* --- General parallel run: call each closure(arg) on a worker and return the
- * SUM of their results. A closure is [fn_ptr, flag] (flag 1 = lambda taking
- * its env first). Each worker writes ONLY its own task's result slot, so there
- * are no data races, and the reduction (sum) is order-independent -> the result
- * is deterministic regardless of thread count/timing. Surplus beyond the core
- * count runs inline on the calling thread. Exposed to Orion via `extern fn`. */
+/* --- General parallel run, and what `loop parallel` becomes: call each
+ * closure(arg) and return the SUM of their results, which does not depend on
+ * the order they came in. Exposed to Orion via `extern fn`. */
 static long long orion_call_one(void *clos, long long arg) {
     long long real = orion_rt_slot(clos, 0);
     long long lam = orion_rt_slot(clos, 1);
@@ -2238,74 +2301,15 @@ static long long orion_call_one(void *clos, long long arg) {
         return ((long long (*)(void *, long long))(void *)real)(clos, arg);
     return ((long long (*)(long long))(void *)real)(arg);
 }
-static long long run_in_place(void *closures, long long arg) {
-    long long cnt = ((long long *)closures)[1];  /* [cap, len, data...] */
-    long long i, sum = 0;
-    for (i = 0; i < cnt; i++)
-        sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
-    return sum;
-}
-#if defined(_WIN32)
-typedef struct { void *clos; long long arg; long long result; } orion_run_task;
-static HANDLE orion_run_threads[ORION_POOL_MAX];
-static HANDLE orion_run_go[ORION_POOL_MAX];
-static HANDLE orion_run_done[ORION_POOL_MAX];
-static orion_run_task orion_run_tasks[ORION_POOL_MAX];
-static long long orion_run_n = 0;
-static DWORD WINAPI orion_run_worker(LPVOID a) {
-    long long idx = (long long)a;
-    par_inside = 1;
-    for (;;) {
-        WaitForSingleObject(orion_run_go[idx], INFINITE);
-        orion_run_task *t = &orion_run_tasks[idx];
-        t->result = value_let_go(orion_call_one(t->clos, t->arg));
-        SetEvent(orion_run_done[idx]);
-    }
-}
-static void orion_run_pool_init(void) {
-    if (orion_run_n != 0) return;
-    SYSTEM_INFO si; GetSystemInfo(&si);
-    long long nt = (long long)si.dwNumberOfProcessors;
-    if (nt < 1) nt = 1;
-    if (nt > ORION_POOL_MAX) nt = ORION_POOL_MAX;
-    long long i;
-    for (i = 0; i < nt; i++) {
-        orion_run_go[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
-        orion_run_done[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
-        orion_run_threads[i] = CreateThread(NULL, 0, orion_run_worker, (LPVOID)i, 0, NULL);
-    }
-    orion_run_n = nt;
+typedef struct { void *closures; long long arg; } run_work;
+static long long run_turn(void *what, long long i) {
+    const run_work *work = (const run_work *)what;
+    return value_let_go(orion_call_one((void *)orion_rt_slot(work->closures, i), work->arg));
 }
 long long orion_par_run(void *closures, long long arg) {
-    if (par_inside) return run_in_place(closures, arg);
-    orion_run_pool_init();
-    /* List layout is [cap, len, data...] - slot 1, not slot 0. Reading cap
-     * here worked only for a literal list (cap == len); a pushed-into list
-     * (what `loop parallel:` builds) grows cap past len, and the extra
-     * iterations ran off the end into the bounds trap. */
-    long long cnt = ((long long *)closures)[1];
-    long long nt = orion_run_n;
-    HANDLE dones[ORION_POOL_MAX];
-    long long made = 0, i, sum = 0;
-    orion_par_live = par_inside = 1;
-    for (i = 0; i < cnt && i < nt; i++) {
-        orion_run_tasks[i].clos = (void *)orion_rt_slot(closures, i);
-        orion_run_tasks[i].arg = arg;
-        dones[made++] = orion_run_done[i];
-        SetEvent(orion_run_go[i]);
-    }
-    for (i = nt; i < cnt; i++)
-        sum += value_let_go(orion_call_one((void *)orion_rt_slot(closures, i), arg));
-    if (made > 0) WaitForMultipleObjects((DWORD)made, dones, TRUE, INFINITE);
-    orion_par_live = par_inside = 0;
-    for (i = 0; i < cnt && i < nt; i++) sum += orion_run_tasks[i].result;
-    return sum;
+    run_work work = {closures, arg};
+    return par_turns(run_turn, &work, ((long long *)closures)[1]);
 }
-#else
-long long orion_par_run(void *closures, long long arg) {
-    return run_in_place(closures, arg);
-}
-#endif
 
 /* ---- Blocking stdio: what a language server needs -------------------
  * `orion_console_readline` above is the opposite of this: non-blocking,
