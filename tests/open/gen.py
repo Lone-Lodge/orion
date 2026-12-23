@@ -17,10 +17,16 @@ def hold(p,n):
     return D(s) if n%2==0 else D(q)
 def inner(h,n): return D(h[n%len(h)])
 def last(p): return D(p)
+def bump(p): q=D(p); q[0]=q[0]+1; return q
 slot={}
 HELP='''type box: items: list of number, n: number
+type tool: work: function(list of number) -> list of number, n: number
 define last(p: list of number) -> list of number:
     q = p
+define bump(p: list of number) -> list of number:
+    edit q = p
+    q[0] = q[0] + 1
+    q
 define arm(p: list of number, q: list of number, n: number) -> list of number:
     choose n % 2:
         0 then p
@@ -84,7 +90,7 @@ class G:
         n=s.num(sc); m=s.r.randint(2,3); k=s.r.randint(0,1)
         return f'{n[0]} % {m} is {k}',f'{n[1]} % {m} == {k}'
     def lst(s,sc,d=0):
-        r=s.r; c=r.randint(0,16) if d<2 else 0
+        r=s.r; c=r.randint(0,18) if d<2 else 0
         v=r.choice(sc['L'])
         if c<4: return v,f'D({v})'
         n=s.num(sc)
@@ -101,6 +107,8 @@ class G:
         if c==13: return f'box{{items: {e[0]}, n: 1}}.items',e[1]
         if c==14: return f'last({e[0]})',f'last({e[1]})'
         if c==15: return f'box{{..boxed({e[0]}), n: 2}}.items',e[1]
+        if c==17: w=r.choice(['last','bump']); return f'tool{{work: {w}, n: 1}}.work({e[0]})',f'{w}({e[1]})'
+        if c==18: x=s.new('p'); return f'tool{{work: ({x}: list of number) -> list of number: append({x}, {n[0]}), n: 1}}.work({e[0]})',f'(lambda {x}: {x}+[{n[1]}])({e[1]})'
         f=s.lst(sc,d+1); return f'arm({e[0]}, {f[0]}, {n[0]})',f'pick({e[1]},{f[1]},{n[1]})'
     def sub(s,sc): return {k:list(v) for k,v in sc.items()}
     def block(s,d,sc,loop,inif):

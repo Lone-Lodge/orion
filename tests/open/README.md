@@ -10,8 +10,7 @@ per cause, and delete the program here in the same commit. `lib.or` below is
 
 `python tests/open/fuzz.py 0 20` runs random list programs against a Python
 model with deep copies. It knows every shape that once let two names share a
-list, but for a function in a field: `number_list_function_field` stands in the
-way. 100 programs held.
+list. 100 programs held.
 
 ## 2. Parallel loops
 
