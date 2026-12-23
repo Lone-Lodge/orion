@@ -2055,15 +2055,15 @@ define otir_resolve(name: text) -> text:
 # define. MUST stay in sync with the dispatch flags; a name listed here but
 # not dispatched only over-rejects loudly, the reverse crashes silently.
 define is_builtin_name(n: text) -> truth:
-    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "map_keys" or n is "map_values" or n is "map_remove"
+    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "map_keys" or n is "map_values" or n is "map_remove"
     b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join"
     c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
     a or b or c
 
 define builtin_min_args(callee: text) -> number:
-    one = callee is "length" or callee is "print_line" or callee is "print" or callee is "print_raw" or callee is "to_text" or callee is "to_whole" or callee is "to_real" or callee is "bytes_of" or callee is "text_of" or callee is "bytes_zeros" or callee is "bytes_count" or callee is "map_keys" or callee is "map_values" or callee is "slot_get" or callee is "slot_has" or callee is "slot_get_int" or callee is "slot_get_number" or callee is "slot_get_real" or callee is "text_hash" or callee is "file_read" or callee is "argv" or callee is "resume" or callee is "parse_int"
+    one = callee is "length" or callee is "__own" or callee is "print_line" or callee is "print" or callee is "print_raw" or callee is "to_text" or callee is "to_whole" or callee is "to_real" or callee is "bytes_of" or callee is "text_of" or callee is "bytes_zeros" or callee is "bytes_count" or callee is "map_keys" or callee is "map_values" or callee is "slot_get" or callee is "slot_has" or callee is "slot_get_int" or callee is "slot_get_number" or callee is "slot_get_real" or callee is "text_hash" or callee is "file_read" or callee is "argv" or callee is "resume" or callee is "parse_int"
     two = callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "push" or callee is "append" or callee is "__push_inplace" or callee is "contains" or callee is "map_remove" or callee is "byte_at" or callee is "bytes_concat" or callee is "slot_set" or callee is "file_write" or callee is "call_ptr" or callee is "par_run" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "vec_dot"
-    three = callee is "set" or callee is "part" or callee is "get_or" or callee is "bytes_part" or callee is "vec_madd" or callee is "vec_addi"
+    three = callee is "set" or callee is "__set_inplace" or callee is "part" or callee is "get_or" or callee is "bytes_part" or callee is "vec_madd" or callee is "vec_addi"
     if three:
         3
     else:
@@ -2297,7 +2297,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     is_struct_field_int = callee is "struct_field_int"
     is_struct_field_text = callee is "struct_field_text"
     is_map_remove = callee is "map_remove"
-    is_set_call = callee is "set"
+    is_set_call = callee is "set" or callee is "__set_inplace"
+    is_own = callee is "__own"
     is_map_keys = callee is "map_keys"
     is_map_values = callee is "map_values"
     is_get_or = callee is "get_or"
@@ -2539,6 +2540,19 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         b_r = ast_expr_to_ir(a_r.function, a_r.scope, args[1])
         pr = ir_fn_push(b_r.function, ir_call("orion_struct_field_text", [a_r.id, b_r.id], "text"))
         result = ConvResult{function: pr.function, scope: b_r.scope, id: pr.id}
+    if is_own:
+        # A copy of a list or a table, see `own_pass`. Anything else has nothing
+        # inside it that a write could reach.
+        result = ast_expr_to_ir(fn_value, scope, args[0])
+        own_type = get_value_type(result.function, result.id)
+        if is_list_type(own_type):
+            own_lo = ir_fn_push(result.function, ir_iconst(0))
+            own_hi = ir_fn_push(own_lo.function, ir_list_len(result.id))
+            pr = ir_fn_push(own_hi.function, ir_list_slice(result.id, own_lo.id, own_hi.id, own_type))
+            result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
+        else if is_map_type(own_type):
+            pr = ir_fn_push(result.function, ir_call("orion_map_copy", [result.id], own_type))
+            result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
     if is_map_remove:
         # In-place swap-remove keyed by text or int (family picked at
         # emit from the key's shape). Yields the map back.
@@ -2807,7 +2821,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         gl_elem = if is_get_text_list then "list:text" else (if is_get_int_list then "list:i64" else (if is_list_type(gl_declared) then gl_declared else "list:dyn"))
         pr = ir_fn_push(key_r.function, ir_map_get(map_r.id, key_r.id, gl_elem))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
-    is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_struct_field_int is false) and (is_struct_field_text is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false)
+    is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_struct_field_int is false) and (is_struct_field_text is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false) and (is_own is false)
     if is_resume:
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `resume` gives a handler's answer: write `resume(value)` on a line of its own inside a `handle` block")
     if is_call_ptr:
@@ -4384,7 +4398,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                             result = call_fn_value(cf_fn, cf_scope, pr_fld.id, cf_args, cf_ret, method, node)
                             did_field_call = true
             if not did_field_call:
-                edit new_args_list = [receiver]
+                # Still a method here: a type has a field of the same name, so
+                # `own_pass` could not tell that this writes.
+                edit new_args_list = [if own_is_writer(method) then own_wrap(receiver) else receiver]
                 n_m_args = length(m_args)
                 loop ami in 0 until n_m_args:
                     new_args_list = append(new_args_list, m_args[ami])
@@ -6116,7 +6132,9 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         # position, an error about a free variable inside a lambda (an
         # undefined name, say) reported `line 0:0` - the lambda's own position
         # is the honest answer.
-        cap_nodes = append(cap_nodes, {"kind": "Ident", "name": caps[cj], "line": if has(lam, "line") then get_int(lam, "line") else 0, "col": if has(lam, "col") then get_int(lam, "col") else 0})
+        cap_node = {"kind": "Ident", "name": caps[cj], "line": if has(lam, "line") then get_int(lam, "line") else 0, "col": if has(lam, "col") then get_int(lam, "col") else 0}
+        copied = has(lam, "own") and upp_contains_name(get_text_list(lam, "own"), caps[cj])
+        cap_nodes = append(cap_nodes, if copied then own_wrap(cap_node) else cap_node)
     closure = {"kind": "MakeClosure", "fn": synth_name, "caps": cap_nodes, "is_lambda": 1}
     {"closure": closure, "decl": synth_decl}
 
@@ -6418,7 +6436,7 @@ define upp_is_reader(callee: text) -> truth:
     # slice belongs here: it reads its list and allocates a NEW one (value
     # semantics, no views) - the way to hand ONE cell of a promoted
     # accumulator to another function without losing the promotion.
-    callee is "length" or callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "contains" or callee is "byte_at" or callee is "bytes_count" or callee is "part"
+    callee is "length" or callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "contains" or callee is "byte_at" or callee is "bytes_count" or callee is "part" or callee is "__own"
 
 define upp_fresh(val: table, name: text) -> truth:
     k = get(val, "kind")
@@ -6426,7 +6444,7 @@ define upp_fresh(val: table, name: text) -> truth:
         true
     else if k is "Call":
         callee = get(val, "callee")
-        if callee is "push" or callee is "append":
+        if callee is "push" or callee is "append" or callee is "__own":
             true
         else if callee is "part":
             # `part(xs, a, b)` always allocates a NEW list (value semantics,
@@ -6711,9 +6729,9 @@ define upp_block_has_self_push(block: table, name: text) -> truth:
 # statement that self-pushes `name` must be safe. Statements AFTER that may
 # do anything with it (pass it to a constructor, return it inside a value):
 # promotion only changes what the pushes do, and they have all happened by
-# then. A later `set` behaves identically with or without promotion (list
-# set is in-place either way), so order is all that matters. This is what
-# lets the standard accumulator shape promote:
+# then. A later `set` behaves identically with or without promotion (it
+# writes in place either way, see `own_pass`), so order is all that matters.
+# This is what lets the standard accumulator shape promote:
 #     edit acc = []
 #     loop x in xs: acc = append(acc, f(x))
 #     ListV(acc)                      <- escape AFTER the pushes: fine
@@ -6842,6 +6860,557 @@ define upp_promote_fn(body: table, fn_name: text) -> table:
         body
     else:
         upp_promote_block(body, uniq)
+
+
+# ---- a list or a table is a value ----
+#
+# `xs[i] = v` and `t = set(t, k, v)` write where the data stands. That is only
+# right while nobody else holds the same data, so this pass keeps one promise:
+# a name that is written is the only holder. The copies go where data is shared:
+#   - a written name born from something others may hold starts from a copy, and
+#     so does a written parameter
+#   - handing a written name to someone who keeps it hands over a copy, when the
+#     name may be written again afterwards
+#   - `set` on anything but the name it is assigned to works on a copy
+# The copy is one level deep: what lies inside is reached by a name of its own,
+# and that name gets its own copy when it is written.
+#
+# The walk goes backwards, since "written again afterwards" is known from below.
+
+define own_is_writer(callee: text) -> truth:
+    callee is "set" or callee is "map_remove" or callee is "vec_addi" or callee is "vec_madd" or callee is "par_madd"
+
+define own_is_inplace(callee: text) -> truth:
+    callee is "__push_inplace" or callee is "__set_inplace"
+
+define own_names(what: text) -> [text]:
+    names: [text] = slot_get(num_k_note("own", what, ""))
+    names
+
+define own_note(what: text, names: [text]):
+    slot_set(num_k_note("own", what, ""), names)
+
+define own_join(a: [text], b: [text]) -> [text]:
+    edit out = part(a, 0, length(a))
+    loop n in b:
+        if not upp_contains_name(out, n):
+            out = append(out, n)
+    out
+
+define own_drop(names: [text], gone: text) -> [text]:
+    edit out: [text] = []
+    loop n in names:
+        if n is not gone:
+            out = append(out, n)
+    out
+
+define own_wrap(e: table) -> table:
+    {"kind": "Call", "callee": "__own", "args": [e], "line": dfv_line(e), "col": dfv_col(e)}
+
+define own_kid(n: table, how: text) -> table:
+    {"n": n, "how": how}
+
+# The fields of a node whose values are only read.
+define own_reads(node: table) -> [text]:
+    kind = get(node, "kind")
+    if kind is "Binary":
+        ["left", "right"]
+    else if kind is "Unary":
+        ["operand"]
+    else if kind is "Field":
+        ["object"]
+    else if kind is "Index":
+        ["object", "index"]
+    else if kind is "If" or kind is "IfBlock":
+        ["cond"]
+    else if kind is "Require" or kind is "Ensure" or kind is "Defer":
+        ["expr"]
+    else if kind is "ForRange" or kind is "RangeIter":
+        ["low", "high"]
+    else if kind is "ForIn":
+        ["iter"]
+    else:
+        []
+
+# The parts of a node, and what happens to the value of each: "keep" (someone
+# holds on to it) or "read". `how` is what happens to the node's own value and
+# `ret` what happens to a returned one. A lambda is a scope of its own.
+define own_kids(node: table, how: text, ret: text) -> [table]:
+    kind = get(node, "kind")
+    edit out: [table] = []
+    loop key in own_reads(node):
+        out = append(out, own_kid(get_map(node, key), "read"))
+    if kind is "Cast":
+        out = append(out, own_kid(get_map(node, "expr"), how))
+    else if kind is "Question":
+        out = append(out, own_kid(get_map(node, "inner"), how))
+        if has(node, "cleanup"):
+            out = append(out, own_kid(get_map(node, "cleanup"), "read"))
+    else if kind is "Call" or kind is "Perform" or kind is "MethodCall":
+        if kind is "MethodCall":
+            out = append(out, own_kid(get_map(node, "receiver"), "keep"))
+        loop a in get_list(node, "args"):
+            out = append(out, own_kid(a, "keep"))
+    else if kind is "ListLit" or kind is "Tuple":
+        loop a in get_list(node, "items"):
+            out = append(out, own_kid(a, "keep"))
+    else if kind is "MapLit" or kind is "StructCons":
+        loop p in get_list(node, if kind is "MapLit" then "pairs" else "fields"):
+            out = append(out, own_kid(get_map(p, "value"), "keep"))
+    else if kind is "MutLet" or kind is "LetOrAssign" or kind is "NamedArg":
+        out = append(out, own_kid(get_map(node, "value"), "keep"))
+    else if kind is "If" or kind is "IfBlock":
+        out = append(out, own_kid(get_map(node, "then"), how))
+        out = append(out, own_kid(get_map(node, "else"), how))
+    else if kind is "Match":
+        # A pattern can name the whole value.
+        out = append(out, own_kid(get_map(node, "scrutinee"), "keep"))
+        loop a in get_list(node, "arms"):
+            if has(a, "guard"):
+                out = append(out, own_kid(get_map(a, "guard"), "read"))
+            out = append(out, own_kid(get_map(a, "body"), how))
+    else if kind is "Block":
+        stmts = get_list(node, "stmts")
+        loop i in 0 until length(stmts):
+            out = append(out, own_kid(stmts[i], if i is length(stmts) - 1 then how else "read"))
+    else if kind is "Return":
+        out = append(out, own_kid(get_map(node, "expr"), ret))
+    else if kind is "ExprStmt":
+        out = append(out, own_kid(get_map(node, "expr"), how))
+    else if kind is "Loop" or kind is "ForRange" or kind is "ForIn" or has(node, "par"):
+        out = append(out, own_kid(get_map(node, "body"), "read"))
+    out
+
+# Can this value be `name` itself? 1 if it can, 2 if it is written on the way.
+define own_leaf(e: table, name: text) -> number:
+    kind = get(e, "kind")
+    edit found = 0
+    if kind is "Ident":
+        found = if get(e, "name") is name then 1 else 0
+    else if kind is "Call":
+        args = get_list(e, "args")
+        if length(args) > 0:
+            if own_is_writer(get(e, "callee")):
+                found = if own_leaf(args[0], name) > 0 then 2 else 0
+            if own_is_inplace(get(e, "callee")):
+                found = own_leaf(args[0], name)
+    else if kind is "If" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
+        loop kid in own_kids(e, "leaf", "read"):
+            if get(kid, "how") is "leaf":
+                deeper = own_leaf(get_map(kid, "n"), name)
+                if deeper > found:
+                    found = deeper
+    found
+
+# The names written in here, nested lambdas aside.
+define own_written(node: table, acc0: [text]) -> [text]:
+    edit acc = acc0
+    if get(node, "kind") is "LetOrAssign":
+        name = get(node, "name")
+        if not upp_contains_name(acc, name) and own_leaf(get_map(node, "value"), name) is 2:
+            acc = append(acc, name)
+    loop kid in own_kids(node, "read", "read"):
+        acc = own_written(get_map(kid, "n"), acc)
+    acc
+
+define own_calls_writer(node: table) -> truth:
+    kind = get(node, "kind")
+    if kind is "Call" and own_is_writer(get(node, "callee")):
+        return true
+    if kind is "Lambda":
+        return own_calls_writer(get_map(node, "body"))
+    loop kid in own_kids(node, "read", "read"):
+        if own_calls_writer(get_map(kid, "n")):
+            return true
+    false
+
+# The names here that get their value from a loop, a pattern or a call.
+define own_binds(node: table) -> [text]:
+    kind = get(node, "kind")
+    if kind is "ForRange" or kind is "ForIn":
+        return [get(node, "var")]
+    if kind is "Lambda":
+        return get_text_list(node, "params")
+    edit out: [text] = []
+    if kind is "Match":
+        loop a in get_list(node, "arms"):
+            if has(a, "bindings"):
+                out = own_join(out, get_text_list(a, "bindings"))
+    out
+
+# Every name given a value in here, parameters of lambdas too.
+define own_bindings(node: table, acc0: [text]) -> [text]:
+    kind = get(node, "kind")
+    edit acc = own_join(acc0, own_binds(node))
+    if kind is "MutLet" or kind is "LetOrAssign":
+        acc = append(acc, get(node, "name"))
+    if kind is "Lambda" and not has(node, "par"):
+        acc = own_bindings(get_map(node, "body"), acc)
+    loop kid in own_kids(node, "read", "read"):
+        acc = own_bindings(get_map(kid, "n"), acc)
+    acc
+
+define own_mentions(node: table, name: text) -> truth:
+    if get(node, "kind") is "Ident" and get(node, "name") is name:
+        return true
+    if get(node, "kind") is "Lambda":
+        return own_mentions(get_map(node, "body"), name)
+    loop kid in own_kids(node, "read", "read"):
+        if own_mentions(get_map(kid, "n"), name):
+            return true
+    false
+
+# ---- what a called function does with what it is handed ----
+
+define own_param_names(decl: table) -> [text]:
+    edit out: [text] = []
+    loop p in get_list(decl, "params"):
+        out = append(out, get(p, "name"))
+    out
+
+# In `fn_name`, does `callee` mean the one function of that name?
+define own_known(callee: text, fn_name: text) -> truth:
+    if not slot_has(num_k_note("ownfn", callee, "")):
+        return false
+    key = num_k_note("ownbound", fn_name, "")
+    if not slot_has(key):
+        decl: table = slot_get(num_k_note("ownfn", fn_name, ""))
+        slot_set(key, own_bindings(get_map(decl, "body"), own_param_names(decl)))
+    bound: [text] = slot_get(key)
+    not upp_contains_name(bound, callee)
+
+# Does the caller still share argument `i` with someone after the call? A
+# question already being asked answers yes, unless it asks itself: a function
+# that only hands the argument on to itself adds nothing.
+define own_keeps(callee: text, i: number, fn_name: text) -> truth:
+    if not own_known(callee, fn_name):
+        if not is_builtin_name(callee) or callee is "resume" or callee is "call_ptr" or callee is "par_run":
+            return true
+        return i > 0 and (num_is_store(callee) or callee is "slot_set" or callee is "get_or")
+    decl: table = slot_get(num_k_note("ownfn", callee, ""))
+    if get(decl, "kind") is "ExternFn":
+        return false
+    names = own_param_names(decl)
+    if i >= length(names):
+        return true
+    own_ask(num_k_note("ownkeeps", callee, names[i]), decl, names[i])
+
+# 1 is yes, 0 is no, 2 is being asked. `param` is "" when asking for the answer.
+define own_ask(key: text, decl: table, param: text) -> truth:
+    if slot_has(key):
+        known = slot_get_number(key)
+        return known is 1 or (known is 2 and slot_get("own:asking") is not key)
+    before: text = slot_get("own:asking")
+    slot_set("own:asking", key)
+    slot_set(key, 2)
+    body = get_map(decl, "body")
+    yes = if param is "" then not own_ends_fresh(body, "tail", get(decl, "name")) else (not upp_contains_name(own_written(body, []), param)) and own_kept(body, param, "keep", "keep", get(decl, "name"))
+    slot_set(key, if yes then 1 else 0)
+    slot_set("own:asking", before)
+    yes
+
+define own_arg_how(node: table, i: number, fn_name: text) -> text:
+    kind = get(node, "kind")
+    if kind is not "Call" and kind is not "MethodCall":
+        return "keep"
+    if own_keeps(if kind is "Call" then get(node, "callee") else get(node, "method"), i, fn_name) then "keep" else "read"
+
+define own_kept(node: table, name: text, how: text, ret: text, fn_name: text) -> truth:
+    kind = get(node, "kind")
+    if kind is "Ident":
+        return how is "keep" and get(node, "name") is name
+    if kind is "Lambda" and not has(node, "par"):
+        return own_mentions(get_map(node, "body"), name)
+    kids = own_kids(node, how, ret)
+    is_call = kind is "Call" or kind is "Perform" or kind is "MethodCall"
+    loop i in 0 until length(kids):
+        kid = get_map(kids[i], "n")
+        if own_mentions(kid, name):
+            kid_how = if is_call then own_arg_how(node, i, fn_name) else get(kids[i], "how")
+            if own_kept(kid, name, kid_how, ret, fn_name):
+                return true
+    false
+
+define own_ends_fresh(node: table, how: text, fn_name: text) -> truth:
+    kind = get(node, "kind")
+    if (kind is "ExprStmt" and how is "tail") or kind is "Return":
+        return own_fresh(get_map(node, "expr"), "", true, fn_name)
+    loop kid in own_kids(node, how, "tail"):
+        if not own_ends_fresh(get_map(kid, "n"), get(kid, "how"), fn_name):
+            return false
+    true
+
+# Is this value held by nobody else? `self` may be the value: it is the name it
+# is given to. `ends` when the function ends here, so its own locals may be too.
+define own_fresh(e: table, self: text, ends: truth, fn_name: text) -> truth:
+    kind = get(e, "kind")
+    if kind is "ListLit" or kind is "MapLit" or kind is "Binary" or kind is "Int" or kind is "Float" or kind is "Str" or kind is "StructCons":
+        return true
+    if kind is "Ident":
+        name = get(e, "name")
+        if name is self:
+            return true
+        if not ends:
+            return false
+        decl: table = slot_get(num_k_note("ownfn", fn_name, ""))
+        body = get_map(decl, "body")
+        return (not upp_contains_name(own_param_names(decl), name)) and own_born_fresh(body, name, fn_name) and not own_kept(body, name, "read", "read", fn_name)
+    if kind is "Call":
+        callee = get(e, "callee")
+        args = get_list(e, "args")
+        if own_is_inplace(callee):
+            return own_fresh(args[0], self, ends, fn_name)
+        if not own_known(callee, fn_name):
+            return own_is_writer(callee) or callee is "append" or callee is "push" or callee is "part" or callee is "map_keys" or callee is "map_values" or callee is "bytes_of" or callee is "bytes_part" or callee is "bytes_concat" or callee is "bytes_zeros" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "__own"
+        decl: table = slot_get(num_k_note("ownfn", callee, ""))
+        return get(decl, "kind") is "Fn" and not own_ask(num_k_note("ownshares", callee, ""), decl, "")
+    if kind is "If" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
+        edit leaves = 0
+        loop kid in own_kids(e, "leaf", "read"):
+            if get(kid, "how") is "leaf":
+                leaves = leaves + 1
+                if not own_fresh(get_map(kid, "n"), self, ends, fn_name):
+                    return false
+        return leaves > 0
+    false
+
+define own_born_fresh(node: table, name: text, fn_name: text) -> truth:
+    kind = get(node, "kind")
+    if (kind is "MutLet" or kind is "LetOrAssign") and get(node, "name") is name:
+        if not own_fresh(get_map(node, "value"), if kind is "MutLet" then "" else name, false, fn_name):
+            return false
+    if upp_contains_name(own_binds(node), name):
+        return false
+    loop kid in own_kids(node, "read", "read"):
+        if not own_born_fresh(get_map(kid, "n"), name, fn_name):
+            return false
+    true
+
+# ---- the rewrite ----
+
+define own_is_written(name: text) -> truth:
+    upp_contains_name(own_names("written"), name)
+
+define own_written_later(name: text) -> truth:
+    own_is_written(name) and upp_contains_name(own_names("live"), name)
+
+define own_read(node: table) -> table:
+    edit out = node
+    loop key in own_reads(node):
+        out = set(out, key, own_expr(get_map(node, key), "read", ""))
+    out
+
+define own_args(node: table, key: text) -> [table]:
+    args = get_list(node, key)
+    first = if get(node, "kind") is "MethodCall" then 1 else 0
+    edit out: [table] = []
+    loop i in 0 until length(args):
+        out = append(out, own_expr(args[i], own_arg_how(node, i + first, slot_get("own:in")), ""))
+    out
+
+# `how` is "read", "keep", or "own": the value goes to a written name, `self`,
+# which must end up its only holder.
+define own_expr(e: table, how: text, self: text) -> table:
+    kind = get(e, "kind")
+    if kind is "Ident":
+        name = get(e, "name")
+        if (how is "own" and name is not self) or (how is "keep" and own_written_later(name)):
+            return own_wrap(e)
+        return e
+    if kind is "If" or kind is "IfBlock" or kind is "Match":
+        return own_branches(e, how, self)
+    if kind is "Block":
+        return own_block(e, how, self)
+    inner_how = if how is "own" then "read" else how
+    edit out = own_read(e)
+    if kind is "Cast":
+        out = set(out, "expr", own_expr(get_map(e, "expr"), inner_how, ""))
+    else if kind is "Question":
+        out = set(out, "inner", own_expr(get_map(e, "inner"), inner_how, ""))
+        if has(e, "cleanup"):
+            out = set(out, "cleanup", own_block(get_map(e, "cleanup"), "read", ""))
+    else if kind is "ListLit" or kind is "Tuple":
+        out = set(out, "items", own_args(e, "items"))
+    else if kind is "MapLit" or kind is "StructCons":
+        key = if kind is "MapLit" then "pairs" else "fields"
+        edit pairs: [table] = []
+        loop p in get_list(e, key):
+            pairs = append(pairs, set(p, "value", own_expr(get_map(p, "value"), "keep", "")))
+        out = set(out, key, pairs)
+    else if kind is "NamedArg":
+        out = set(out, "value", own_expr(get_map(e, "value"), "keep", ""))
+    else if kind is "Lambda":
+        out = own_lambda(e)
+    else if kind is "Call" or kind is "Perform" or kind is "MethodCall":
+        if kind is "MethodCall":
+            out = set(out, "receiver", own_expr(get_map(e, "receiver"), own_arg_how(e, 0, slot_get("own:in")), ""))
+        edit args = own_args(e, "args")
+        if kind is "Call" and own_is_writer(get(e, "callee")) and length(args) > 0:
+            target = get_list(e, "args")[0]
+            # In `set(set(x, ..), k, x[0])` the inner write comes before `x[0]`
+            # is read, so it may not touch `x`.
+            edit late = false
+            if get(target, "kind") is not "Ident":
+                loop i in 1 until length(args):
+                    if own_mentions(args[i], self):
+                        late = true
+            args = set(args, 0, own_expr(target, "own", if how is "own" and not late then self else ""))
+            return set(out, "args", args)
+        out = set(out, "args", args)
+    if how is "own" and not own_fresh(e, self, false, slot_get("own:in")):
+        return own_wrap(out)
+    out
+
+define own_lambda(lam: table) -> table:
+    body = get_map(lam, "body")
+    if has(lam, "par"):
+        return set(lam, "body", own_expr(body, "read", ""))
+    params = get_text_list(lam, "params")
+    caps = nlam_capture_scan(body, params)
+    edit copied: [text] = []
+    loop c in caps:
+        if own_written_later(c):
+            copied = append(copied, c)
+    set(set(lam, "body", own_scope(body, own_join(params, caps))), "own", copied)
+
+define own_branches(node: table, how: text, self: text) -> table:
+    after = own_names("live")
+    edit before: [text] = []
+    edit out = node
+    if get(node, "kind") is "Match":
+        edit arms: [table] = []
+        loop a in get_list(node, "arms"):
+            own_note("live", after)
+            edit body = own_expr(get_map(a, "body"), how, self)
+            if has(a, "bindings"):
+                body = own_enter(body, get_text_list(a, "bindings"))
+            edit arm = set(a, "body", body)
+            if has(a, "guard"):
+                arm = set(arm, "guard", own_expr(get_map(a, "guard"), "read", ""))
+            arms = append(arms, arm)
+            before = own_join(before, own_names("live"))
+        own_note("live", own_join(before, after))
+        out = set(out, "arms", arms)
+        return set(out, "scrutinee", own_expr(get_map(node, "scrutinee"), "keep", ""))
+    out = set(out, "then", own_expr(get_map(node, "then"), how, self))
+    before = own_names("live")
+    own_note("live", after)
+    out = set(out, "else", own_expr(get_map(node, "else"), how, self))
+    own_note("live", own_join(before, own_names("live")))
+    own_read(out)
+
+# Names that get their value from outside this block start from a copy if the
+# block writes them.
+define own_enter(body: table, names: [text]) -> table:
+    if get(body, "kind") is not "Block":
+        return body
+    written = own_written(body, [])
+    edit stmts: [table] = []
+    loop n in names:
+        if upp_contains_name(written, n):
+            stmts = append(stmts, {"kind": "LetOrAssign", "name": n, "value": own_wrap({"kind": "Ident", "name": n}), "ia": 1})
+    if length(stmts) is 0:
+        return body
+    set(body, "stmts", defer_concat(stmts, get_list(body, "stmts")))
+
+define own_scope(body: table, names: [text]) -> table:
+    written = own_names("written")
+    live = own_names("live")
+    turn = own_names("turn")
+    own_note("written", own_written(body, []))
+    own_note("live", [])
+    own_note("turn", [])
+    done = own_enter(own_expr(body, "keep", ""), names)
+    own_note("written", written)
+    own_note("live", live)
+    own_note("turn", turn)
+    done
+
+# What one turn of a loop may write that an earlier turn has handed on. A name
+# given a new value before it is written is another value each turn.
+define own_carried(body: table) -> [text]:
+    edit out: [text] = []
+    edit renewed: [text] = []
+    loop s in get_list(body, "stmts"):
+        loop n in own_written(s, []):
+            if not upp_contains_name(renewed, n):
+                out = own_join(out, [n])
+        kind = get(s, "kind")
+        if kind is "MutLet" or (kind is "LetOrAssign" and own_leaf(get_map(s, "value"), get(s, "name")) is 0):
+            renewed = append(renewed, get(s, "name"))
+    out
+
+define own_loop(s: table) -> table:
+    body = get_map(s, "body")
+    after = own_names("live")
+    turn = own_names("turn")
+    next_turn = own_join(after, own_carried(body))
+    own_note("turn", next_turn)
+    own_note("live", next_turn)
+    done = own_block(body, "read", "")
+    own_note("turn", turn)
+    own_note("live", own_join(after, own_names("live")))
+    edit out = own_read(s)
+    if get(s, "kind") is "ForIn":
+        iter = get_map(s, "iter")
+        # The loop goes over the list as it was when it started.
+        if get(iter, "kind") is "Ident" and upp_contains_name(own_written(body, []), get(iter, "name")):
+            out = set(out, "iter", own_wrap(iter))
+    set(out, "body", own_enter(done, own_binds(s)))
+
+define own_stmt(s: table, how: text, self: text) -> table:
+    kind = get(s, "kind")
+    if kind is "MutLet" or kind is "LetOrAssign":
+        name = get(s, "name")
+        value = get_map(s, "value")
+        if not own_is_written(name):
+            return set(s, "value", own_expr(value, "keep", ""))
+        leaf = if kind is "MutLet" then 0 else own_leaf(value, name)
+        if leaf is 0:
+            own_note("live", own_drop(own_names("live"), name))
+        if leaf is 2:
+            own_note("live", own_join(own_names("live"), [name]))
+        return set(s, "value", own_expr(value, "own", if leaf is 0 then "" else name))
+    if kind is "ExprStmt":
+        return set(s, "expr", own_expr(get_map(s, "expr"), how, self))
+    if kind is "Return":
+        own_note("live", [])
+        return set(s, "expr", own_expr(get_map(s, "expr"), "keep", ""))
+    if kind is "Require" or kind is "Ensure":
+        return own_read(s)
+    if kind is "Break" or kind is "Continue":
+        own_note("live", own_names("turn"))
+        return s
+    if kind is "Loop" or kind is "ForRange" or kind is "ForIn":
+        return own_loop(s)
+    own_expr(s, how, self)
+
+define own_block(block: table, how: text, self: text) -> table:
+    stmts = get_list(block, "stmts")
+    last = length(stmts) - 1
+    edit out = part(stmts, 0, last + 1)
+    loop back in 0 until last + 1:
+        i = last - back
+        out = set(out, i, own_stmt(stmts[i], if i is last then how else "read", if i is last then self else ""))
+    set(block, "stmts", out)
+
+define own_pass(program: table) -> table:
+    decls = get_list(program, "decls")
+    loop d in decls:
+        if get(d, "kind") is "Fn" or get(d, "kind") is "ExternFn":
+            slot_set(num_k_note("ownfn", get(d, "name"), ""), d)
+    slot_set("own:asking", "")
+    own_note("written", [])
+    own_note("live", [])
+    own_note("turn", [])
+    edit out: [table] = []
+    loop d in decls:
+        if get(d, "kind") is "Fn" and own_calls_writer(get_map(d, "body")):
+            slot_set("own:in", get(d, "name"))
+            out = append(out, set(d, "body", own_scope(get_map(d, "body"), own_param_names(d))))
+        else:
+            out = append(out, d)
+    set(program, "decls", out)
 
 
 # ---- `number` picks its representation ----
@@ -7038,7 +7607,7 @@ define num_levels() -> number:
     4
 
 define num_is_store(callee: text) -> truth:
-    callee is "append" or callee is "push" or callee is "set" or callee is "__push_inplace"
+    callee is "append" or callee is "push" or callee is "set" or own_is_inplace(callee)
 
 # Something the pass noted about a name, or about a name inside another.
 define num_k_note(what: text, owner: text, name: text) -> text:
@@ -7060,7 +7629,8 @@ define num_as_call(node: table) -> table:
 define num_callee(fn_name: text, callee: text) -> text:
     if slot_has(num_k_note("own", fn_name, callee)) then "{fn_name}.{callee}" else callee
 
-# Nothing settles a lambda's parameters: one that holds numbers holds real ones.
+# Nothing settles a lambda's parameters or its answer: one that holds numbers
+# holds real ones.
 define num_mark_held(site: text, t: table):
     if num_holds_number(t):
         if num_is_number(num_held_type(t)):
@@ -7069,12 +7639,15 @@ define num_mark_held(site: text, t: table):
 
 define num_register_lambda(lam: table, fn_name: text, name: text):
     slot_set(num_k_note("own", fn_name, name), 1)
-    slot_set(num_k_note("lam", num_callee(fn_name, name), ""), lam)
+    callee = num_callee(fn_name, name)
+    slot_set(num_k_note("lam", callee, ""), lam)
+    if has(lam, "ret") and num_holds_number(get_map(lam, "ret")):
+        slot_set(num_k_lret(callee), 1)
+        num_mark_held(num_k_eret(callee), get_map(lam, "ret"))
     if has(lam, "param_types"):
         types = get_list(lam, "param_types")
         names = get_list(lam, "params")
         loop i in 0 until length(types):
-            callee = num_callee(fn_name, name)
             slot_set(num_k_pname(callee, i), names[i])
             if num_holds_number(types[i]):
                 slot_set(num_k_lpnum(callee, i), 1)
@@ -7307,6 +7880,7 @@ define num_settle_lambda(lam: table, fn_name: text) -> table:
     edit out = lam
     if slot_has(num_k_lampar(lam, fn_name, 0 - 1)):
         out = set(out, "body", num_real_value(get_map(lam, "body"), fn_name))
+    out = set(out, "body", num_real_elems(get_map(out, "body"), fn_name, num_k_in(num_k_lampar(lam, fn_name, 0 - 1), 1)))
     if not has(lam, "param_types"):
         return out
     types: [table] = get_list(lam, "param_types")
@@ -7380,7 +7954,7 @@ define num_elem_site(given: table, fn_name: text) -> text:
     if kind is "Question" and slot_has(num_k_note("payheld", num_unwraps(node, fn_name), "0")):
         return num_k_in(num_k_vpay(num_unwraps(node, fn_name), 0), 1)
     if kind is "Call":
-        callee = get(node, "callee")
+        callee = num_callee(fn_name, get(node, "callee"))
         if num_is_store(callee) and length(get_list(node, "args")) > 1:
             return num_elem_site(get_list(node, "args")[0], fn_name)
         if slot_has(num_k_lret(callee)):
@@ -7419,7 +7993,7 @@ define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
                 held = append(held, get_map(pr, "value"))
         if kind is "Call":
             args: [table] = get_list(one, "args")
-            if slot_has(num_k_in(num_k_eret(get(one, "callee")), depth)) or num_generic_real(one, fn_name, depth + 1):
+            if slot_has(num_k_in(num_k_eret(num_callee(fn_name, get(one, "callee"))), depth)) or num_generic_real(one, fn_name, depth + 1):
                 real = true
             if num_is_store(get(one, "callee")) and length(args) > 1:
                 held = append(held, args[length(args) - 1])
@@ -7783,6 +8357,10 @@ define num_scan_expr(given: table, fn_name: text):
             if has(node, "param_types") and num_is_declared_real(get(get_list(node, "param_types")[i], "name")):
                 num_real_lambda_param(node, fn_name, i)
         num_scan_expr(get(node, "body"), fn_name)
+        if has(node, "ret"):
+            answer = num_k_in(num_k_lampar(node, fn_name, 0 - 1), 1)
+            num_mark_held(answer, get_map(node, "ret"))
+            num_agree(get_map(node, "body"), fn_name, answer, 0)
     if kind is "Block":
         num_scan_block(node, fn_name)
     if kind is "Match":
@@ -8187,9 +8765,13 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         out = set(out, "fields", fs2)
     call = num_as_call(node)
     if kind is not "Call" and get(call, "kind") is "Call":
-        args = get_list(num_rewrite_call(call, fn_name), "args")
+        done = num_rewrite_call(call, fn_name)
+        args = get_list(done, "args")
         if kind is "Perform":
             return set(node, "args", args)
+        # The passes after this one look for `set(t, ..)` and `append(xs, ..)`.
+        if is_builtin_name(get(call, "callee")) and not slot_has(num_k_note("nofn", "", get(call, "callee"))):
+            return set(set(done, "line", dfv_line(node)), "col", dfv_col(node))
         return set(set(node, "receiver", args[0]), "args", part(args, 1, length(args)))
     if kind is "Call":
         callee = num_callee(fn_name, get(node, "callee"))
@@ -8722,7 +9304,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # lives on as `subst_*`.)
 
     # Before the lambda lift, which must see the spliced calls.
-    program_const = defer_pass(program_const)
+    program_const = own_pass(defer_pass(program_const))
 
     # Pass -0.5: unique-accumulator promotion. Rewrite `x = append(x, v)` to the
     # in-place push_mut wherever x is a mut local proven uniquely owned, killing
