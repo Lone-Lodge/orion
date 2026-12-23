@@ -30,7 +30,6 @@ way. 100 programs held.
   right in `49662f7`.
 - `number_list_function_field`: a whole number is read as a real.
 - `lambda_named_like_builtin`: the builtin wins, silently since `428b678`.
-- `untold_some_struct`: invalid IR.
 
 ## 4. Lowercase types become `number`
 
@@ -60,7 +59,7 @@ Three of five programs written from the docs met this first.
 ## 7. Right code refused
 
 - The programs here: fractions in `ok`, `some` and own generics, `ok(round(x))`,
-  an unannotated `ok(struct)`, collecting a loop of lists, a lambda with untold parameters
+  collecting a loop of lists, a lambda with untold parameters
   in a struct field.
 - A list literal, call arguments and `+` cannot continue on the next line.
 - `then:` in an arm; `collect` first; `u, v = v, u` without parentheses.
