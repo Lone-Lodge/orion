@@ -19,7 +19,6 @@ answers "no copy" for shapes it does not recognise. Turn that round: copy when
 unsure. Measure `tools/compile_bench.sh` and `tools/runtime_bench.sh` before and
 after.
 
-- `later_argument`: in `own_args`, copy an argument that a later one writes. Rare.
 
 ## 2. Parallel loops
 
