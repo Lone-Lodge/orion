@@ -1,0 +1,522 @@
+# A glade full of wooden figures that walk about, go where one points, climb the stairs,
+# and fall when a ball hits them. All of it can be turned back in time.
+#
+#   orbit run figures.or           in a window: 1 to 3 choose a tool, Z goes a second back,
+#                                  up and down make more of them or fewer
+#   orbit run figures.or -- count  how long a step takes, and where everybody ended up
+#   orbit web figures.or           for the page, where index.html has the buttons
+
+use gpu
+use motion
+use physics
+use render
+use shape
+use window
+
+# Where everybody is on the way to by themselves, and `lead` where they are asked to go.
+type Glade: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, goals: Column<Vec3>, balls: list of Id, made: number, leads: truth, lead: Vec3
+
+# What the player did in a step. The same glade and the same moves give the same again.
+type Move: many: number, leads: truth, lead: Vec3, throws: truth, from: Vec3, way: Vec3
+
+# The glade now, what was done in every step since `first`, and how it stood each second.
+type Play: now: Glade, step: number, moves: list of Move, kept: list of Glade, first: number
+
+tick = 0.016666667
+between = 60
+most_kept = 60
+most_balls = 24
+ball_wide = 0.3
+wide = 34.0
+land_steps = 68
+steps_up = 9
+rise_up = 0.17
+go_in = 0.36
+top_wide = 2.6
+
+# --- The ground ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# A wave, `long` metres from top to top.
+define wave(x: f32, long: f32) -> f32: round_at(x / long).x
+
+# Soft hills that rise to the edge, and flat in the middle.
+define hill(x: f32, z: f32) -> f32:
+    far = sqrt(x * x + z * z)
+    away = clamp((far - 7) / 10, 0, 1)
+    edge = clamp((far - 20) / 14, 0, 1)
+    away * away * (0.55 + 0.45 * wave(x + z * 0.3, 19) + 0.4 * wave(z - x * 0.4, 13)) + edge * edge * 3.2
+
+# As the triangles have it: flat between the corners.
+define height(p: Vec3) -> f32:
+    step = wide * 2 / land_steps
+    u = clamp((p.x + wide) / step, 0, land_steps - 0.001)
+    v = clamp((p.z + wide) / step, 0, land_steps - 0.001)
+    i = floor(u)
+    k = floor(v)
+    a = u - i
+    b = v - k
+    x = i * step - wide
+    z = k * step - wide
+    here = hill(x, z)
+    near = hill(x + step, z)
+    far = hill(x, z + step)
+    last = hill(x + step, z + step)
+    if a + b <= 1 then here + (near - here) * a + (far - here) * b else last + (far - last) * (1 - a) + (near - last) * (1 - b)
+
+# The stairs go up on all four sides to a flat top.
+define ground(p: Vec3) -> f32:
+    out = max(abs(p.x), abs(p.z))
+    if out > top_wide + steps_up * go_in then height(p) else rise_up * (steps_up - floor(max(0, out - top_wide) / go_in + 0.999))
+
+# --- Those who live there ---
+
+woods = [vec3(0.78, 0.24, 0.16), vec3(0.14, 0.36, 0.5), vec3(0.86, 0.6, 0.18), vec3(0.24, 0.42, 0.26), vec3(0.55, 0.28, 0.42), vec3(0.88, 0.82, 0.7)]
+
+define somewhere(n: number) -> Vec3:
+    way = round_at(dice(n))
+    far = 4 + sqrt(dice(n + 77)) * 19
+    vec3(way.x * far, 0, way.y * far)
+
+define add_figure(edit g: Glade):
+    n = g.made
+    g.made += 1
+    id = create(edit g.who)
+    at = somewhere(n * 3)
+    dogs = n % 9 is 4
+    build = if dogs then dog(0.5 + dice(n) * 0.25) else person(if n % 7 is 3 then 1.15 else 1.55 + dice(n) * 0.35, 0.75 + dice(n + 9) * 0.7)
+    paint = woods[to_whole(floor(dice(n + 5) * 5.99))]
+    look = round_at(dice(n + 31))
+    put(edit g.crowd.figures, g.who, id, figure(build, at, vec3(look.x, 0, look.y), paint))
+    put(edit g.goals, g.who, id, at)
+
+define new_glade(many: number) -> Glade:
+    edit g = Glade{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), goals: new_column(), balls: [], made: 0, leads: false, lead: vec3(0, 0, 0)}
+    step = wide * 2 / land_steps
+    edit points: list of Vec3 = []
+    edit threes: list of number = []
+    loop k in 0 to land_steps:
+        loop i in 0 to land_steps: points = append(points, vec3(i * step - wide, hill(i * step - wide, k * step - wide), k * step - wide))
+    loop k in 0 until land_steps:
+        loop i in 0 until land_steps:
+            a = k * (land_steps + 1) + i
+            b = a + land_steps + 1
+            threes = append(append(append(threes, a), b), a + 1)
+            threes = append(append(append(threes, a + 1), b), b + 1)
+    grounds = land(edit g.space, points, threes)
+    floor_id = create(edit g.who)
+    put(edit g.bodies, g.who, floor_id, fixed(grounds, vec3(0, 0, 0)))
+    loop i in 0 until steps_up:
+        out = (top_wide + i * go_in) * 2
+        slab = create(edit g.who)
+        high = rise_up * (steps_up - i)
+        put(edit g.bodies, g.who, slab, fixed(box(vec3(out, high, out)), vec3(0, high / 2, 0)))
+    loop spot in tree_spots():
+        trunk = create(edit g.who)
+        put(edit g.bodies, g.who, trunk, fixed(capsule(0.22 * spot.size, 3), vec3(spot.at.x, spot.at.y + 1.2, spot.at.z)))
+    loop _i in 0 until many: add_figure(edit g)
+    g
+
+type Spot: at: Vec3, size: f32
+
+define tree_spots() -> list of Spot:
+    edit out: list of Spot = []
+    loop i in 0 until 46:
+        way = round_at(i / 46 + dice(i + 900) * 0.02)
+        far = 23.5 + dice(i + 1000) * 8
+        at = vec3(way.x * far, 0, way.y * far)
+        out = append(out, Spot{at: vec3(at.x, height(at), at.z), size: 0.8 + dice(i + 1100) * 0.7})
+    out
+
+# Where the `n`th of a crowd stands around a place, so that all get room.
+define room_for(n: number, middle: Vec3) -> Vec3:
+    way = round_at(n * 0.38196601)
+    far = 0.85 * sqrt(n)
+    vec3(middle.x + way.x * far, 0, middle.z + way.y * far)
+
+# Everybody decides where to go.
+define decide(edit g: Glade, step: number):
+    figures = g.crowd.figures.items
+    edit n = 0
+    loop slot in 0 until length(figures):
+        if g.crowd.figures.turns[slot] is g.who.turns[slot]:
+            f = figures[slot]
+            n += 1
+            if not g.leads and (step + slot * 37) % 900 is 0: g.goals.items[slot] = somewhere(step * 7 + slot)
+            own_goal = g.goals.items[slot]
+            goal = if g.leads then room_for(n, g.lead) else vec3(own_goal.x, 0, own_goal.z)
+            way = vec3(goal.x - f.at.x, 0, goal.z - f.at.z)
+            far = magnitude(way)
+            own = f.build.high * (0.55 + dice(slot + 400) * 0.35)
+            fast = if g.leads then clamp(far * 0.9, own, own * 3.6) else own
+            edit wish = if far < 0.5 then vec3(0, 0, 0) else scale(way, min(fast, far) / far)
+            # Nobody walks into somebody else.
+            loop other in 0 until length(figures):
+                if other is not slot and g.crowd.figures.turns[other] is g.who.turns[other]:
+                    x = f.at.x - figures[other].at.x
+                    z = f.at.z - figures[other].at.z
+                    near = x * x + z * z
+                    if near < 1.2:
+                        away = sqrt(near) + 0.01
+                        push = (1.1 - away) * 1.6 / away
+                        wish = add(wish, vec3((x - z * 0.5) * push, 0, (z + x * 0.5) * push))
+            if far < 0.5 and magnitude(wish) < 0.5: wish = vec3(0, 0, 0)
+            g.crowd.figures.items[slot] = Figure{..f, wish: wish}
+
+define stepped(edit g: Glade, move: Move, step: number):
+    g.leads = move.leads
+    g.lead = move.lead
+    loop _i in 0 until 4:
+        if length(ids_living(g)) < move.many: add_figure(edit g)
+    living = ids_living(g)
+    if length(living) > move.many: _ = remove(edit g.who, living[length(living) - 1])
+    if move.throws:
+        ball_id = create(edit g.who)
+        put(edit g.bodies, g.who, ball_id, Body{..body(ball(ball_wide), move.from), mass: 32, speed: move.way, bounce: 0.35, drag: 0.15})
+        g.balls = append(g.balls, ball_id)
+        if length(g.balls) > most_balls:
+            _ = remove(edit g.who, g.balls[0])
+            g.balls = part(g.balls, 1, length(g.balls))
+    decide(edit g, step)
+    lead(edit g.crowd, edit g.bodies, g.who, ground, tick)
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    follow(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+
+define ids_living(g: Glade) -> list of Id:
+    edit out: list of Id = []
+    loop slot, turn in g.crowd.figures.turns:
+        if turn > 0 and turn is g.who.turns[slot]: out = append(out, Id{slot: slot, turn: turn})
+    out
+
+# --- Time ---
+
+define new_play(many: number) -> Play: Play{now: new_glade(many), step: 0, moves: [], kept: [], first: 0}
+
+define played(edit p: Play, move: Move):
+    if p.step % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            # The oldest second is forgotten.
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move, p.step)
+    p.step += 1
+
+# Time goes back to a step: from the second before it, with the same moves again.
+define back_to(edit p: Play, step: number):
+    if step >= p.step or length(p.kept) is 0: return
+    kept = (step - p.first) // between
+    p.now = p.kept[kept]
+    loop i in kept * between until step - p.first: stepped(edit p.now, p.moves[i], p.first + i)
+    p.step = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(g: Glade) -> number:
+    edit sum = 0
+    all = skeletons(g.crowd, g.bodies, g.who)
+    loop k in 0 until bone_count:
+        loop b in bones(g.crowd, g.who, all, k):
+            sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + to_whole(b.turned.x * 65536) * 17) % 1000000007
+    sum
+
+# --- What the page and the window do with it ---
+
+# Where one looks from, and what the finger does: 0 leads, 1 throws, 2 looks around.
+type Seat: turned: f32, tilt: f32, far: f32, tool: number, hand: Move, runs: truth, late: f32
+
+still = Move{many: 90, leads: false, lead: Vec3{x: 0, y: 0, z: 0}, throws: false, from: Vec3{x: 0, y: 0, z: 0}, way: Vec3{x: 0, y: 0, z: 0}}
+
+define play() -> Play: slot_get("play")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define start():
+    slot_set("play", new_play(still.many))
+    sit(Seat{turned: 0.5, tilt: 0.42, far: 19, tool: 0, hand: still, runs: true, late: 0})
+
+define hand_does(m: Move): sit(Seat{..seat(), hand: m})
+
+public define lead_to(x: f32, z: f32): hand_does(Move{..seat().hand, leads: true, lead: vec3(x, 0, z)})
+
+public define let_go_of(): hand_does(Move{..seat().hand, leads: false})
+
+public define throw(x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32): hand_does(Move{..seat().hand, throws: true, from: vec3(x, y, z), way: vec3(dx, dy, dz)})
+
+public define set_many(many: number): hand_does(Move{..seat().hand, many: clamp(many, 1, 300)})
+
+public define step():
+    edit p = play()
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("play", 0)
+    hand = seat().hand
+    played(edit p, hand)
+    slot_set("play", p)
+    hand_does(Move{..hand, throws: false})
+
+public define turn_back(step: number):
+    edit p = play()
+    slot_set("play", 0)
+    back_to(edit p, clamp(step, p.first, p.step))
+    slot_set("play", p)
+    hand_does(Move{..seat().hand, leads: false, throws: false})
+
+public define run_on(runs: truth): sit(Seat{..seat(), runs: runs, late: 0})
+
+public define now_at() -> number: play().step
+
+public define first_step() -> number: play().first
+
+public define sum() -> number: sum_of(play().now)
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.06, 1.4), far: clamp(it.far / closer, 4, 42)})
+
+# --- Forms ---
+
+# Turned about the up axis like `lathe`, but round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `high` say how full it is at each end: 0.5 is an egg,
+# less is squarer, and `foot` how wide it is there against the other end.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = pow_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+# By the square root of it as many times as it takes: the same on every machine.
+define pow_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand, tail.
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = land_steps * 2
+    step = wide * 2 / count
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step - wide
+            z = k * step - wide
+            m.corners = append(m.corners, Corner{at: vec3(x, height(vec3(x, 0, z)), z), facing: norm(vec3(hill(x - 0.3, z) - hill(x + 0.3, z), 0.6, hill(x, z - 0.3) - hill(x, z + 0.3))), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# Blocks around each step of the stairs, and slabs on top.
+define stair_stones() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 to steps_up:
+        half = top_wide + i * go_in
+        high = rise_up * (steps_up - i)
+        if i < steps_up:
+            n = to_whole(floor(half * 2 / 0.95))
+            long = half * 2 / n
+            loop side in 0 until 4:
+                turned = part_turn(vec3(0, 1, 0), side / 4)
+                loop j in 0 until n:
+                    shade = 0.86 + dice(i * 400 + side * 60 + j) * 0.24
+                    along = j * long - half + long / 2
+                    at = turn(turned, vec3(along, high / 2, half - 0.3))
+                    out = append(out, Copy{at: at, turned: turned, size: vec3(long - 0.012, high, 0.6), paint: scale(vec3(0.74, 0.69, 0.6), shade)})
+    n = 5
+    slab = (top_wide - 0.55) * 2 / n
+    loop i in 0 until n * n:
+        shade = 0.86 + dice(i + 7000) * 0.22
+        out = append(out, copy(vec3((i % n) * slab - top_wide + 0.55 + slab / 2, rise_up * steps_up - 0.1, (i // n) * slab - top_wide + 0.55 + slab / 2), vec3(slab - 0.012, 0.2, slab - 0.012), scale(vec3(0.76, 0.71, 0.63), shade)))
+    out
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, land: Copies, stairs: Copies, trunks: Copies, leaves: Copies, forms: list of Model, ball: Model
+
+wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+stone = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.3, fine: 9}
+leaf = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.35, fine: 5}
+
+define begin(_s: Screen) -> Drawn:
+    start()
+    round = model(egg(1, 1, 1))
+    edit trunks: list of Copy = []
+    edit leaves: list of Copy = []
+    loop i, spot in tree_spots():
+        s = spot.size
+        trunks = append(trunks, copy(add(spot.at, vec3(0, 1.1 * s, 0)), vec3(0.42 * s, 2.8 * s, 0.42 * s), vec3(0.4, 0.27, 0.18)))
+        green = mix(vec3(0.36, 0.5, 0.16), vec3(0.82, 0.5, 0.14), dice(i + 1200) * dice(i + 1300))
+        loop j in 0 until 3:
+            way = round_at(j / 3 + dice(i))
+            leaves = append(leaves, copy(add(spot.at, vec3(way.x * 0.75 * s, (2.9 + j * 0.55) * s, way.y * 0.75 * s)), vec3(2.5 * s, 2.2 * s, 2.5 * s), scale(green, 0.85 + j * 0.12)))
+    Drawn{
+        render: new_render(), land: Copies{..copies(model(land_mesh()), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), stone), look: some(own_look(shader_of(paint_land)))},
+        stairs: copies(model(stone_mesh(vec3(1, 1, 1), 0.012)), keep_data(stair_stones()), stone), trunks: copies(round, keep_data(trunks), leaf), leaves: copies(round, keep_data(leaves), leaf),
+        forms: loop m in figure_forms(): collect model(m), ball: round}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    away = it.far * max(1, 1.1 / sqrt(s.width / max(s.height, 1)))
+    middle = vec3(0, 1.2, 0)
+    seen = eye_round(middle, it.turned, it.tilt, away)
+    # The eye stays over the hills.
+    eye = Eye{..seen, from: vec3(seen.from.x, max(seen.from.y, height(seen.from) + 0.6), seen.from.z)}
+    light = Daylight{..day(16.2), reach: 34, fog: 160}
+    v = view(s, eye, light)
+    use_hands(s, v, it)
+    if seat().runs:
+        now = seat()
+        edit late = min(now.late + s.step, 0.05)
+        loop _i in 0 until 3:
+            if late >= tick:
+                late -= tick
+                step()
+        sit(Seat{..seat(), late: late})
+    g = play().now
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit scene = [d.land, d.stairs, d.trunks, d.leaves]
+    edit eyes: list of Copy = []
+    loop k in 0 until bone_count:
+        found = bones(g.crowd, g.who, all, k)
+        if k is 4:
+            loop b in found:
+                loop side in 0 until 2:
+                    at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
+                    eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), min(b.size.y, 0.3)), paint: vec3(0.05, 0.04, 0.04)})
+        if length(found) > 0: scene = append(scene, copies(d.forms[form_of(k)], data(dressed(found, k)), wood))
+    if length(eyes) > 0: scene = append(scene, copies(d.ball, data(eyes), Material{..wood, rough: 0.2, grain: 0}))
+    edit balls: list of Copy = []
+    loop id in g.balls:
+        b = g.bodies.items[id.slot]
+        balls = append(balls, Copy{at: b.at, turned: b.turned, size: vec3(ball_wide * 2, ball_wide * 2, ball_wide * 2), paint: vec3(0.85, 0.2, 0.12)})
+    if length(balls) > 0: scene = append(scene, copies(d.ball, data(balls), wood))
+    draw_scene(edit d.render, v, scene)
+    d
+
+# Bare wood but for hips, waist and chest, which have the colour of whoever it is.
+define dressed(found: list of Bone, k: number) -> list of Bone:
+    if k < 3: return found
+    edit out: list of Bone = []
+    loop b in found: out = append(out, Bone{..b, paint: mix(vec3(0.86, 0.66, 0.44), b.paint, 0.12)})
+    out
+
+# Where a look from `eye` along `way` meets the ground.
+define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
+    edit far: f32 = 0
+    loop _i in 0 until 500:
+        p = add(eye, scale(way, far))
+        if p.y < ground(p): break
+        far += 0.15
+    p = add(eye, scale(way, far))
+    scale(p, min(1, 27 / max(0.01, magnitude(vec3(p.x, 0, p.z)))))
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "z"): turn_back(now_at() - 60)
+    if pressed(s, "up"): set_many(it.hand.many + 20)
+    if pressed(s, "down"): set_many(it.hand.many - 20)
+    way = way_to(v, s.mouse_x, s.mouse_y)
+    if it.tool is 0:
+        if pressed(s, "mouse_left") or held(s, "mouse_left"):
+            at = seen_ground(v.eye.from, way)
+            lead_to(at.x, at.z)
+        if released(s, "mouse_left"): let_go_of()
+    if it.tool is 1 and pressed(s, "mouse_left"):
+        from = add(v.eye.from, scale(way, 1.5))
+        to = seen_ground(v.eye.from, way)
+        far = distance(from, to)
+        # Fast enough to come there, with what it falls on the way.
+        time = max(0.25, far / 24)
+        throw(from.x, from.y - 0.3, from.z, (to.x - from.x) / time, (to.y + 0.9 - from.y + 0.3) / time + 4.9 * time, (to.z - from.z) / time)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or it.tool is 2 and held(s, "mouse_left") and not pressed(s, "mouse_left"):
+        look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    broad = noise(scale(p, 0.22))
+    patch = noise(scale(p, 1.7))
+    grain = noise(vec3(p.x * 16, 0, p.z * 16))
+    grass = scale(mix(vec3(0.09, 0.15, 0.028), vec3(0.24, 0.22, 0.05), broad * 0.75 + patch * 0.25), 0.72 + 0.56 * grain)
+    # Trodden earth around the stairs.
+    out = max(abs(p.x), abs(p.z)) + (patch - 0.5) * 2.4
+    worn = clamp((out - 6.3) / 1.6, 0, 1)
+    earth = scale(vec3(0.33, 0.235, 0.14), 0.75 + 0.5 * grain)
+    k = Skin{colour: mix(earth, grass, worn * worn * (3 - 2 * worn)), facing: facing, rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Is it the same everywhere? ---
+
+# They are led up the stairs and away again, balls are thrown at them, and then all of it
+# once more from the second second.
+public define do_all():
+    loop i in 0 until 240:
+        if i is 20: lead_to(0, 0)
+        if i is 150: lead_to(9, 4)
+        if i % 40 is 39: throw(0, 5, 14, i % 3 - 1, 1, -16)
+        step()
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Figures", 1280, 800, begin, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    p = play()
+    edit lying = 0
+    loop f in p.now.crowd.figures.items:
+        if f.up < 0: lying += 1
+    print_line("{length(ids_living(p.now))} figures, {lying} of them down, {(after - t) / 240} ms a step, sum {sum()}")
+    was = sum()
+    moves = p.moves
+    edit again = p
+    back_to(edit again, 70)
+    loop i in 70 until 240: played(edit again, moves[i])
+    print_line(if sum_of(again.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")
