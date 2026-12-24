@@ -103,14 +103,15 @@ async function swarm() {
 }
 
 // A castle that is shot at falls the same way on all cores and on the page's only one.
-async function castle() {
-  const source = path.join(TMP, 'castle.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/castle/castle.or'), source);
+// And so does a car with a trailer over hills and a hanging bridge.
+async function same_fall(name) {
+  const source = path.join(TMP, `${name}.or`);
+  fs.copyFileSync(path.join(ROOT, `examples/${name}/${name}.or`), source);
   await run(ORBIT, ['web', source], 60000);
   const native = (await run(ORBIT, ['run', source], 60000)).out;
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'castle.wasm')), { env: host.env });
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env });
   const program = host.start(instance);
   program.start();
   program.do_all();
@@ -291,7 +292,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    await castle().catch((e) => wrong.push(`examples/castle  ${e.message}`));
+    for (const name of ['castle', 'drive']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));

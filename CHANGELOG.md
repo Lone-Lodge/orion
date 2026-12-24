@@ -22,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   rest, in 2D and 3D: pushes, lifts, ghosts, rays, and fast bodies that stop at walls. The
   same steps give the same answer on one core, on all of them and on the web, so a game
   can be taken back in time. `examples/castle` is a castle of loose bricks to try it on.
+- **Joints, ground and bodies of several shapes in `physics`**: `pin`, `hinge`, `slide`, `weld`,
+  `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
+  `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
+  `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
 - **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
   against the type and packs it to binary while the program is built; a wrong field or
   value is an error with the file and the line. `text as result T` does the same while the
