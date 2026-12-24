@@ -5,8 +5,8 @@ wings, windows, a door and a roof of tiles, a cobbled road. Also while the game 
 
 ```orion
 edit lines = [
-    draw(1, "wall", [vec3(-20, 0, 0), vec3(20, 0, 0)]),
-    draw(2, "road", [vec3(0, 0, -10), vec3(0, 0, 10)])
+    drawn(1, "wall", [vec3(-20, 0, 0), vec3(20, 0, 0)]),
+    drawn(2, "road", [vec3(0, 0, -10), vec3(0, 0, 10)])
 ]
 edit town = build(lines, ground, town_rules)
 stones = pieces(town, Form.stone)
@@ -41,7 +41,7 @@ define fence(p: Part) -> list of Part:
 define my_rules(site: Site) -> list of Rule:
     with_rule(town_rules(site), "fence", fence)
 
-town = build([draw(3, "fence", line)], ground, my_rules)
+town = build([drawn(3, "fence", line)], ground, my_rules)
 ```
 
 - **The rule works as if the line were straight.** x is along it, y up and z across; what
@@ -57,7 +57,7 @@ town = build([draw(3, "fence", line)], ground, my_rules)
 
 | | |
 |---|---|
-| lines | `draw` `tidy_draw` `pull` `line_near` |
+| lines | `drawn` `tidy_draw` `pull` `line_near` |
 | build | `build` `rebuild` `pieces` `form_mesh` `why` |
 | rules | `town_rules` `with_rule` `grow` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` |

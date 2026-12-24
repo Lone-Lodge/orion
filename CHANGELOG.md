@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
+  through the day, soft shadows, lamps, materials, and looks of your own in Orion.
+  `examples/town` is drawn with it, in a window and in a page, and has day and night.
 - **`bridge` orb and `orbit ask`** - change a scene's file and the running game follows,
   save what was moved in the game back to the file, and ask or change a running program from
   a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is

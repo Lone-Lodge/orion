@@ -60,7 +60,7 @@ No orb, no compiler code, no tool changes.
 
 ## Seam 3 - the engine blocks (window / pixels / audio / input)
 
-**The orbs `window`, `gpu` and `shader`** work on every platform, and `orbit` links what they
+**The orbs `window`, `gpu`, `shader` and `render`** work on every platform, and `orbit` links what they
 need by itself when a program uses them: `window_win.c` and `gpu_vulkan.c` on Windows,
 `window_x11.c` and `gpu_vulkan.c` on Linux, `window_mac.m` and `gpu_metal.m` on Mac, and
 `screen_web.c` with `orion_screen.js` in a page. They share `runtime/screen.h`. A new
