@@ -1,0 +1,304 @@
+# orion_lanes - loops over lists of numbers that ask once, before they start, and
+# then run several items at a time.
+#
+#   orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
+#
+# A loop that only reckons is written twice. The copy runs when every list is known
+# to hold what it should and to be long enough. See README.md.
+
+use orion_ir
+use orion_pack
+
+# What stands in the place of an instruction that need not ask: there is no place in
+# the source where it could stop.
+public define sure_mark() -> text: "sure"
+
+# The instructions that a loop may hold.
+define lane_ops() -> table of truth:
+    edit ops: table of truth = {}
+    loop op in ["iconst", "fconst", "iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "inot", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "sitofp", "fptosi", "round32", "widen64", "select", "fmath1", "fmath2", "alloca", "load", "store", "label", "br", "br_if", "phi", "list_at", "list_len", "list_set_val", "item_at", "item_load", "item_set", "field_load"]:
+        ops[op] = true
+    ops
+
+# A loop: its label, the jump back that ends it, its number and where that one ends.
+type Lanes: head: number, last: number, index: number, limit: number, up_to: truth
+
+# --- Finding them ---
+
+public define lane_loops(functions: list of IRFn) -> list of IRFn:
+    ops = lane_ops()
+    reads = ir_reads()
+    edit out: list of IRFn = []
+    loop f in functions:
+        found = find_loops(f, ops, reads)
+        out = append(out, if length(found) > 0 then with_lanes(f, found, reads) else f)
+    out
+
+define find_loops(f: IRFn, ops: table of truth, reads: table of number) -> list of Lanes:
+    insts = f.instructions
+    edit found: list of Lanes = []
+    edit head = 0 - 1
+    edit uses: list of number = []
+    loop i, inst in insts:
+        # The innermost loop is the last label before the first jump back to one, with
+        # nothing between them that a copy cannot hold.
+        if not has(ops, inst.op):
+            head = 0 - 1
+        else if inst.op is "label" and is_loop_start(insts, i):
+            head = i
+        else if inst.op is "br" and head >= 0 and inst.name is insts[head].name:
+            if length(uses) is 0: uses = last_uses(insts, reads)
+            lanes = Lanes{head: head, last: i, index: head + 1, limit: insts[head + 2].rhs, up_to: insts[head + 2].op is "icmp_le"}
+            if stands_alone(insts, lanes, uses) and touches_lists(insts, lanes):
+                found = append(found, lanes)
+            head = 0 - 1
+    found
+
+# `loop i in a until b` starts by reading `i`, holding it against an end that was there
+# before, and leaving or going on.
+define is_loop_start(insts: list of Inst, at: number) -> truth:
+    if at + 3 >= length(insts) or at is 0:
+        return false
+    now = insts[at + 1]
+    test = insts[at + 2]
+    now.op is "load" and now.type_text is "i64" and (test.op is "icmp_lt" or test.op is "icmp_le") and test.lhs is at + 1 and test.rhs < at and insts[at + 3].op is "br_if" and insts[at + 3].value is at + 2 and insts[at - 1].op is "br" and insts[at - 1].name is insts[at].name
+
+# The last instruction that reads each value.
+define last_uses(insts: list of Inst, reads: table of number) -> list of number:
+    edit last: list of number = []
+    loop i, inst in insts:
+        last = append(last, i)
+        kinds = get_or(reads, inst.op, 15)
+        if kinds % 2 is 1 and inst.value >= 0 and inst.value < i: last[inst.value] = i
+        if kinds // 2 % 2 is 1 and inst.lhs >= 0 and inst.lhs < i: last[inst.lhs] = i
+        if kinds // 4 % 2 is 1 and inst.rhs >= 0 and inst.rhs < i: last[inst.rhs] = i
+        if kinds >= 8:
+            loop arg in inst.args:
+                if arg >= 0 and arg < i: last[arg] = i
+    last
+
+define labels_inside(insts: list of Inst, lanes: Lanes) -> table of number:
+    edit places: table of number = {}
+    loop i in lanes.head to lanes.last:
+        if insts[i].op is "label": places[insts[i].name] = i
+    places
+
+# Is there no way into the loop but its start, no other way back, a number that only
+# the loop itself counts up, and nothing inside that is read after it?
+define stands_alone(insts: list of Inst, lanes: Lanes, uses: list of number) -> truth:
+    labels = labels_inside(insts, lanes)
+    counter = insts[lanes.index].value
+    edit steps = 0
+    loop i in lanes.head to lanes.last:
+        inst = insts[i]
+        if inst.op is not "alloca" and uses[i] > lanes.last:
+            return false
+        if inst.op is "store" and inst.value is counter:
+            step = insts[inst.lhs]
+            if step.op is not "iadd" or step.lhs is not lanes.index or insts[step.rhs].op is not "iconst" or insts[step.rhs].value < 1:
+                return false
+            steps = steps + 1
+        if inst.op is "br" or inst.op is "br_if":
+            loop name in split_bytes(inst.name, 124):
+                if i is not lanes.last and get_or(labels, name, i + 1) <= i:
+                    return false
+    loop i, inst in insts:
+        if i >= lanes.head - 1 and i <= lanes.last:
+            continue
+        if inst.op is "br" or inst.op is "br_if" or inst.op is "phi":
+            loop name in split_bytes(inst.name, 124):
+                if has(labels, name):
+                    return false
+    steps is 1
+
+# --- The lists ---
+
+# Is this value the same all through the loop? Then it can be read before it. A list
+# that is written in place is the same list afterwards.
+define is_same(insts: list of Inst, lanes: Lanes, id: number) -> truth:
+    if id < lanes.head:
+        return true
+    if id > lanes.last:
+        return false
+    inst = insts[id]
+    if inst.op is "field_load": is_same(insts, lanes, inst.value)
+    else if inst.op is "list_set_val" or inst.op is "item_set": is_same(insts, lanes, inst.value)
+    else if inst.op is "load": is_same_variable(insts, lanes, inst.value)
+    else: false
+
+define is_same_variable(insts: list of Inst, lanes: Lanes, home: number) -> truth:
+    if home >= lanes.head:
+        return false
+    loop i in lanes.head to lanes.last:
+        if insts[i].op is "store" and insts[i].value is home and not puts_back(insts, insts[i].lhs, home):
+            return false
+    true
+
+# Is `id` what variable `home` held, written in place?
+define puts_back(insts: list of Inst, id: number, home: number) -> truth:
+    inst = insts[id]
+    if inst.op is "list_set_val" or inst.op is "item_set":
+        puts_back(insts, inst.value, home) or (insts[inst.value].op is "load" and insts[inst.value].value is home)
+    else:
+        false
+
+# Does it read or write an item of a list?
+public define is_access(op: text) -> truth:
+    op is "list_at" or op is "list_set_val" or op is "item_at" or op is "item_set"
+
+# The shape a list must have for what `inst` does with it (runtime/orion_heap.c).
+define shape_asked(insts: list of Inst, inst: Inst) -> number:
+    if inst.op is "item_at": return shape_number(inst.type_text)
+    held = list_held(insts, inst)
+    if inst.op is "item_set": return shape_number(held)
+    scalar = scalar_shape(held)
+    if scalar < 0 then 8 else scalar
+
+define list_held(insts: list of Inst, inst: Inst) -> text:
+    kind = insts[inst.value].type_text
+    if starts_text(kind, "list:") then text_after(kind, 5) else ""
+
+# Is `inst` a read or a write at the loop's own number, of nothing but a number? A
+# whole number written may take the place of something else, and is left alone.
+define is_sure(insts: list of Inst, lanes: Lanes, inst: Inst) -> truth:
+    if not is_access(inst.op) or inst.lhs is not lanes.index:
+        return false
+    if inst.op is "item_at" or inst.op is "item_set":
+        return true
+    held = list_held(insts, inst)
+    scalar_shape(held) >= 0 and (inst.op is "list_at" or held is not "i64")
+
+define touches_lists(insts: list of Inst, lanes: Lanes) -> truth:
+    edit sure = 0
+    loop i in lanes.head to lanes.last:
+        inst = insts[i]
+        if is_access(inst.op):
+            if list_held(insts, inst) is "" or not is_same(insts, lanes, inst.value):
+                return false
+            if is_sure(insts, lanes, inst): sure = sure + 1
+    sure > 0
+
+# --- The copy ---
+
+define with_lanes(f: IRFn, found: list of Lanes, reads: table of number) -> IRFn:
+    insts = f.instructions
+    edit out: list of Inst = []
+    edit ids: list of number = []
+    edit next = 0
+    edit asked_at = 0
+    loop i, inst in insts:
+        starts = next < length(found) and i is found[next].head - 1
+        if starts:
+            # The jump into the loop, which now has two to choose from.
+            asked_at = length(out)
+            loop made in question(insts, found[next], ids, length(out), reads):
+                out = append(out, made)
+        else:
+            out = append(out, moved_inst(inst, ids, reads))
+        ids = append(ids, length(out) - 1)
+        if next < length(found) and i is found[next].last:
+            loop made in fast_copy(insts, found[next], ids, length(out), asked_at, reads):
+                out = append(out, made)
+            next = next + 1
+    IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: out}
+
+# The lists of the loop as they are before it. `same` says where each value that stays
+# the same is found, by its number in the loop, and `lines` are what reads them. The
+# first of `lines` gets the number `at`.
+type Before: lines: list of Inst, same: table of number
+
+define read_before(insts: list of Inst, lanes: Lanes, id: number, ids: list of number, at: number, so_far: Before, reads: table of number) -> Before:
+    if id < lanes.head or has(so_far.same, "{id}"):
+        return so_far
+    inst = insts[id]
+    # A list written in place is the list it was.
+    from = if inst.op is "load" then so_far else read_before(insts, lanes, inst.value, ids, at, so_far, reads)
+    edit lines = from.lines
+    edit same = from.same
+    if inst.op is "list_set_val" or inst.op is "item_set":
+        same["{id}"] = found_at(inst.value, ids, same)
+        return Before{lines: lines, same: same}
+    key = "{inst.op}:{inst.value}:{inst.lhs}"
+    if inst.op is "load" and has(same, key):
+        same["{id}"] = same[key]
+        return Before{lines: lines, same: same}
+    lines = append(lines, Inst{..inst, value: found_at(inst.value, ids, same)})
+    same["{id}"] = at + length(lines) - 1
+    same[key] = at + length(lines) - 1
+    Before{lines: lines, same: same}
+
+define found_at(id: number, ids: list of number, same: table of number) -> number:
+    if has(same, "{id}") then same["{id}"] else moved_id(id, ids)
+
+define all_before(insts: list of Inst, lanes: Lanes, ids: list of number, at: number, reads: table of number) -> Before:
+    edit before = Before{lines: [], same: {}}
+    loop i in lanes.head to lanes.last:
+        if is_access(insts[i].op):
+            before = read_before(insts, lanes, insts[i].value, ids, at, before, reads)
+    before
+
+# What stands before the loop: every list is asked once, and the answers choose.
+define question(insts: list of Inst, lanes: Lanes, ids: list of number, at: number, reads: table of number) -> list of Inst:
+    before = all_before(insts, lanes, ids, at, reads)
+    edit out = before.lines
+    out = append(out, ir_load(moved_id(insts[lanes.index].value, ids), "i64"))
+    start = at + length(out) - 1
+    edit asked: table of truth = {}
+    edit all = 0 - 1
+    loop i in lanes.head to lanes.last:
+        inst = insts[i]
+        if not is_access(inst.op):
+            continue
+        list = found_at(inst.value, ids, before.same)
+        shape = shape_asked(insts, inst)
+        # 0 asks for the shape alone, 1 for room before the end, 2 for room with it.
+        reach = if not is_sure(insts, lanes, inst) then 0 else if lanes.up_to then 2 else 1
+        key = "{list}:{shape}:{reach}"
+        if has(asked, key):
+            continue
+        asked[key] = true
+        out = append(out, Inst{op: "lanes_ok", type_text: "i64", value: list, lhs: moved_id(lanes.limit, ids), rhs: start, name: "", args: [shape, reach]})
+        one = at + length(out) - 1
+        if all >= 0:
+            out = append(out, ir_iand(all, one))
+        all = at + length(out) - 1
+    name = insts[lanes.head].name
+    append(out, ir_br_if(all, "{name}.lanes", name))
+
+# The loop once more, with nothing asked where the question has answered.
+define fast_copy(insts: list of Inst, lanes: Lanes, ids: list of number, at: number, asked_at: number, reads: table of number) -> list of Inst:
+    # The same lines as before the loop, only to know where each went.
+    same = all_before(insts, lanes, ids, asked_at, reads).same
+    labels = labels_inside(insts, lanes)
+    edit mine = ids
+    edit out: list of Inst = []
+    loop i in lanes.head to lanes.last:
+        inst = insts[i]
+        if inst.op is "alloca":
+            # One variable is enough for both.
+            continue
+        if has(same, "{i}") and not is_access(inst.op):
+            mine[i] = same["{i}"]
+            continue
+        if inst.op is "store" and is_put_back(insts, lanes, inst):
+            continue
+        moved = moved_inst(inst, mine, reads)
+        name = if inst.op is "label" or inst.op is "br" or inst.op is "br_if" or inst.op is "phi" then renamed(inst.name, labels)
+            else if is_sure(insts, lanes, inst) then sure_mark()
+            else inst.name
+        writes = inst.op is "list_set_val" or inst.op is "item_set"
+        # A write that need not ask answers nothing either: the list is known.
+        puts = writes and is_sure(insts, lanes, inst)
+        op = if not puts then inst.op else if inst.op is "item_set" then "item_put" else "list_put"
+        out = append(out, Inst{..moved, op: op, name: name})
+        mine[i] = if writes then mine[inst.value] else at + length(out) - 1
+    out
+
+define is_put_back(insts: list of Inst, lanes: Lanes, inst: Inst) -> truth:
+    puts_back(insts, inst.lhs, inst.value) and is_same_variable(insts, lanes, inst.value)
+
+define renamed(names: text, labels: table of number) -> text:
+    edit out = ""
+    loop i, name in split_bytes(names, 124):
+        out = "{out}{if i is 0 then "" else "|"}{name}{if has(labels, name) then ".lanes" else ""}"
+    out

@@ -701,6 +701,12 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
                     text = "{text}\n    call void @orion_list_set(ptr {value_ref(my_id)}, i64 {ai}, i64 {value_ref(item_id)}){emit_keep(my_id, value_ref(item_id), item_id, plan)}"
         result = text
 
+    if op is "list_put" or op is "item_put" or (is_access(op) and inst.name is sure_mark()):
+        return emit_sure(inst, my_id, fn_value, module)
+
+    if op is "lanes_ok":
+        result = "    {value_ref(my_id)} = call i64 @orion_lanes_ok(ptr {value_ref(inst.value)}, i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, i64 {inst.args[0]}, i64 {inst.args[1]})"
+
     if op is "item_at":
         in_word = llvm_type_of(ssa_value_type(inst.value, fn_value, module)) is "i64"
         list = if in_word then "%v{my_id}.m" else value_ref(inst.value)
@@ -780,7 +786,9 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             result = "    {value_ref(my_id)} = call i64 @orion_list_len(ptr {value_ref(inst.value)})"
 
     if op is "fmath1":
-        result = "    {value_ref(my_id)} = call double @{inst.name}(double {value_ref(inst.value)})"
+        # A square root is one instruction, and clang can take several at a time.
+        callee = if inst.name is "sqrt" then "llvm.sqrt.f64" else inst.name
+        result = "    {value_ref(my_id)} = call double @{callee}(double {value_ref(inst.value)})"
 
     if op is "fmath2":
         result = "    {value_ref(my_id)} = call double @{inst.name}(double {value_ref(inst.value)}, double {value_ref(inst.lhs)})"
@@ -1194,6 +1202,24 @@ define emit_item_stores(my_id: number, at: text, record: text, numbers: list of 
         lines = append(lines, if scalar_bytes(scalar_shape(leaf)) is 8 then "    store {kind} {value}, ptr {name}.p, align 8\n" else emit_narrow_store(name, "{name}.p", leaf, value))
     orion_text_join(lines)
 
+# A read or a write of an item that is known to be there (orbs/orion_lanes).
+define emit_sure(inst: Inst, my_id: number, fn_value: IRFn, module: IRModule) -> text:
+    id = value_ref(my_id)
+    list = value_ref(inst.value)
+    held = list_elem_type(ssa_value_type(inst.value, fn_value, module))
+    record = if inst.op is "item_at" then inst.type_text else held
+    in_records = inst.op is "item_at" or inst.op is "item_put"
+    size = if in_records then shape_size(record) else scalar_bytes(scalar_shape(held))
+    at = if inst.op is "item_at" then id else "{id}.at"
+    where = "    {id}.off = mul nsw i64 {value_ref(inst.lhs)}, {size}\n    {id}.items = getelementptr inbounds i8, ptr {list}, i64 16\n    {at} = getelementptr inbounds i8, ptr {id}.items, i64 {id}.off\n"
+    lines = if inst.op is "item_at" then where
+        else if inst.op is "item_put" then "{where}{emit_item_stores(my_id, at, record, inst.args, 0, fn_value, module)}"
+        else if inst.op is "list_at" and size is 8 then "{where}    {id} = load {llvm_type_of(held)}, ptr {at}, align 8\n"
+        else if inst.op is "list_at" then where + emit_narrow_load(id, at, held)
+        else if size is 8 then "{where}    store double {value_ref(inst.rhs)}, ptr {at}, align 8\n"
+        else where + emit_narrow_store("{id}.w", at, held, value_ref(inst.rhs))
+    part(lines, 0, length(lines) - 1)
+
 # How the running program reads, writes and grows lists whose items are less than
 # a word, or records.
 define emit_shaped_lists(used: list of text) -> text:
@@ -1203,6 +1229,9 @@ define emit_shaped_lists(used: list of text) -> text:
     # from bit 40 up (runtime/orion_heap.c).
     text = "{text}define internal i1 @orion_has_shape(ptr %list, i64 %shape) alwaysinline \{\n  %room = load i64, ptr %list\n  %up = sub i64 0, %room\n  %is = ashr i64 %up, 40\n  %same = icmp eq i64 %is, %shape\n  ret i1 %same\n\}\n"
     text = "{text}define internal void @orion_item_inside(ptr %list, i64 %idx, ptr %where) alwaysinline \{\n  %n_at = getelementptr i64, ptr %list, i64 1\n  %n = load i64, ptr %n_at\n  %out = icmp uge i64 %idx, %n\n  br i1 %out, label %fail, label %ok\nfail:\n  call void @orion_no_item_at(i64 %idx, i64 %n, ptr %where)\n  unreachable\nok:\n  ret void\n\}\n"
+    # Are items %from until %end (to %end if %reach is 2) there, and of this shape?
+    # %reach 0 asks for the shape alone.
+    text = "{text}define internal i64 @orion_lanes_ok(ptr %list, i64 %end, i64 %from, i64 %shape, i64 %reach) alwaysinline \{\nentry:\n  %none = icmp eq ptr %list, null\n  br i1 %none, label %no, label %look\nlook:\n  %room = load i64, ptr %list\n  %words = icmp sge i64 %room, 0\n  %want = icmp eq i64 %shape, 8\n  %same = call i1 @orion_has_shape(ptr %list, i64 %shape)\n  %fits = select i1 %want, i1 %words, i1 %same\n  br i1 %fits, label %long, label %no\nlong:\n  %n_at = getelementptr i64, ptr %list, i64 1\n  %n = load i64, ptr %n_at\n  %open = icmp sle i64 %end, %n\n  %closed = icmp slt i64 %end, %n\n  %with = icmp eq i64 %reach, 2\n  %there = select i1 %with, i1 %closed, i1 %open\n  %up = icmp sge i64 %from, 0\n  %in = and i1 %there, %up\n  %any = icmp eq i64 %reach, 0\n  %ok = or i1 %in, %any\n  %word = zext i1 %ok to i64\n  ret i64 %word\nno:\n  ret i64 0\n\}\n"
     # Where a record lies, to be read or written.
     loop way in ["at", "to"]:
         other = if way is "at" then "@orion_item_out(ptr %list, i64 %idx, i64 %shape)" else "@orion_item_draft()"
@@ -1305,7 +1334,7 @@ define emit_place(inst: Inst, id: number, fn_value: IRFn) -> text:
 
 define has_place(inst: Inst) -> truth:
     op = inst.op
-    inst.name is not "" and (op is "list_at" or op is "item_at" or op is "item_set" or op is "text_byte_at" or op is "list_set_val" or op is "map_get" or op is "idiv" or op is "imod" or op is "fptosi" or op is "iadd" or op is "isub" or op is "imul" or op is "shl" or op is "shr")
+    inst.name is not "" and inst.name is not sure_mark() and (op is "list_at" or op is "item_at" or op is "item_set" or op is "text_byte_at" or op is "list_set_val" or op is "map_get" or op is "idiv" or op is "imod" or op is "fptosi" or op is "iadd" or op is "isub" or op is "imul" or op is "shl" or op is "shr")
 
 define emit_places(fn_value: IRFn) -> text:
     edit lines: list of text = []
@@ -1718,6 +1747,7 @@ define emit_runtime() -> text:
     text = "{text}declare void @orion_mic_close()\n"
     # libm - float math builtins lower to these.
     text = "{text}declare double @sqrt(double)\n"
+    text = "{text}declare double @llvm.sqrt.f64(double)\n"
     text = "{text}declare double @sin(double)\n"
     text = "{text}declare double @cos(double)\n"
     text = "{text}declare double @tan(double)\n"
@@ -2851,7 +2881,7 @@ define emit_recursive(module: IRModule) -> text:
     "{names}@orion_recursive = constant [{length(split(rows, "@.rec_"))} x \{ ptr, ptr \}] [{rows}\{ ptr, ptr \} \{ ptr {last}, ptr null \}]\n"
 
 public define emit_module(lowered: IRModule) -> text:
-    module = IRModule{functions: join_numbers(pack_records(lowered.functions))}
+    module = IRModule{functions: join_numbers(lane_loops(pack_records(lowered.functions)))}
     note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
     # the growing megabyte module text once per appended piece.
