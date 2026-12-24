@@ -28,12 +28,17 @@ loop id in count_down(edit g.fuse, g.who, dt):
   A system gives an object its new part from what that object had, and nothing else.
 - **Time can be turned back.** A world and its columns are values: `kept = g` keeps the
   moment, `g = kept` goes back to it, and the same steps from there give the same again.
+- **An object can be under another**, as a wall under its house: `put_under`. Remove the
+  house and its walls go too. Give each one its place in its parent, and `pass_down`
+  works out the places in the world, however deep it goes:
+  `pass_down(edit g.placed, g.at, g.who, add)`, or `Mat4` and `mat_times` when they turn.
 - **Make and remove after a system, not in it**: `ids_where` and `count_down` answer
   who it is about, in the order of their places.
 
 | | |
 |---|---|
 | who there is | `new_world` `create` `remove` `exists` `population` `ids` |
+| who is under whom | `put_under` `let_go` `parent_or` `children` `pass_down` |
 | what they have | `new_column` `put` `take_out` `has_part` `part_or` |
 | systems | `update` `update_with` `update_with_two` |
 | who is it about | `ids_where` `count_down` |

@@ -1,6 +1,7 @@
 # world - many objects at once: who exists, and a column for each kind of data.
 #
 #   new_world  create  remove  exists  population  ids
+#   put_under  let_go  parent_or  children  pass_down
 #   new_column  put  take_out  has_part  part_or
 #   update  update_with  update_with_two  ids_where  count_down
 #
@@ -17,8 +18,12 @@
 public type Id: slot: u32, turn: u32
 
 # Who exists. A place has an odd turn while an object is in it. The first `left` of
-# `free` are places that were left.
-public type World: turns: list of u32, free: list of u32, left: number, alive: number
+# `free` are places that were left. `links` is empty until somebody is under another.
+public type World: turns: list of u32, free: list of u32, left: number, alive: number, links: list of Link
+
+# Who an object is under, the first of those under it, and its neighbours there: places,
+# counted from 1, and 0 is nobody. The one before the first is the last.
+public type Link: above: u32, first: u32, before: u32, next: u32
 
 # One kind of data, a place for every object. `turns` says whose each item is, 0
 # where there has been none; what a removed object had is nobody's.
@@ -28,7 +33,7 @@ last_turn = 4294967295
 
 public define new_world() -> World:
     example population(new_world()) is 0
-    World{turns: [], free: [], left: 0, alive: 0}
+    World{turns: [], free: [], left: 0, alive: 0, links: []}
 
 public define population(world: World) -> number:
     example population(new_world()) is 0
@@ -46,23 +51,44 @@ public define create(edit world: World) -> Id:
     world.turns[slot] = world.turns[slot] + 1
     Id{slot: slot, turn: world.turns[slot]}
 
-# The object is gone, and so is all it had. `false` if it already was.
+# The object is gone, and so is all it had and everybody under it. `false` if it
+# already was.
 # no example: changes what it is given - proven by test_an_old_id_never_means_a_new_object
 public define remove(edit world: World, id: Id) -> truth:
     if not exists(world, id):
         return false
-    world.alive -= 1
-    if id.turn is last_turn:
-        # Its turns are used up, and nobody gets the place again.
-        world.turns[id.slot] = 2
-    else:
-        world.turns[id.slot] = id.turn + 1
-        if world.left < length(world.free):
-            world.free[world.left] = id.slot
-        else:
-            world.free = append(world.free, id.slot)
-        world.left += 1
+    if id.slot >= length(world.links):
+        leave(edit world, id.slot)
+        return true
+    untie(edit world.links, id.slot)
+    edit gone: list of u32 = [id.slot]
+    edit i = 0
+    loop:
+        if i >= length(gone): break
+        slot = gone[i]
+        edit child = world.links[slot].first
+        loop:
+            if child is 0: break
+            gone = append(gone, child - 1)
+            child = world.links[child - 1].next
+        world.links[slot] = nobody()
+        leave(edit world, slot)
+        i += 1
     true
+
+# Nobody is in the place now.
+define leave(edit world: World, slot: number):
+    world.alive -= 1
+    if world.turns[slot] is last_turn:
+        # Its turns are used up, and nobody gets the place again.
+        world.turns[slot] = 2
+    else:
+        world.turns[slot] = world.turns[slot] + 1
+        if world.left < length(world.free):
+            world.free[world.left] = slot
+        else:
+            world.free = append(world.free, slot)
+        world.left += 1
 
 public define exists(world: World, id: Id) -> truth:
     example not exists(new_world(), Id{slot: 0, turn: 1})
@@ -76,6 +102,95 @@ public define ids(world: World) -> list of Id:
         if turn % 2 is 1:
             out = append(out, Id{slot: slot, turn: turn})
     out
+
+# --- Who is under whom ---
+
+# Puts an object under another, last of those there: a wall under its house. It leaves
+# the one it was under. Nobody can be under itself, or under someone below it.
+# no example: changes what it is given - proven by test_who_is_under_goes_with_it
+public define put_under(edit world: World, id: Id, parent: Id):
+    require exists(world, id) and exists(world, parent) and not is_under(world.links, parent.slot, id.slot)
+    loop _new in length(world.links) to max(id.slot, parent.slot):
+        world.links = append(world.links, nobody())
+    untie(edit world.links, id.slot)
+    tie(edit world.links, id.slot, parent.slot)
+
+# The object is under nobody. Those under it stay there.
+# no example: changes what it is given - proven by test_who_is_under_goes_with_it
+public define let_go(edit world: World, id: Id):
+    if exists(world, id) and id.slot < length(world.links): untie(edit world.links, id.slot)
+
+# Who the object is under, or `other` if it is under nobody or is gone.
+public define parent_or(world: World, id: Id, other: Id) -> Id:
+    example parent_or(new_world(), Id{slot: 0, turn: 1}, Id{slot: 9, turn: 1}).slot is 9
+    if not exists(world, id) or id.slot >= length(world.links) or world.links[id.slot].above is 0:
+        return other
+    above = world.links[id.slot].above - 1
+    Id{slot: above, turn: world.turns[above]}
+
+# Those right under the object, in the order they were put there.
+public define children(world: World, id: Id) -> list of Id:
+    example children(new_world(), Id{slot: 0, turn: 1}) is []
+    edit out: list of Id = []
+    if not exists(world, id) or id.slot >= length(world.links):
+        return out
+    edit child = world.links[id.slot].first
+    loop:
+        if child is 0: break
+        out = append(out, Id{slot: child - 1, turn: world.turns[child - 1]})
+        child = world.links[child - 1].next
+    out
+
+define nobody() -> Link: Link{above: 0, first: 0, before: 0, next: 0}
+
+# Is `slot` the place `above`, or somewhere below it?
+define is_under(links: list of Link, slot: number, above: number) -> truth:
+    edit at = slot
+    loop:
+        if at is above or at >= length(links) or links[at].above is 0: break
+        at = links[at].above - 1
+    at is above
+
+define tie(edit links: list of Link, slot: number, above: number):
+    edit me = links[slot]
+    edit up = links[above]
+    me.above = above + 1
+    if up.first is 0:
+        up.first = slot + 1
+        links[above] = up
+        me.before = slot + 1
+    else:
+        edit first = links[up.first - 1]
+        me.before = first.before
+        first.before = slot + 1
+        links[up.first - 1] = first
+        # Read after the first is written: it may be the last as well.
+        edit last = links[me.before - 1]
+        last.next = slot + 1
+        links[me.before - 1] = last
+    links[slot] = me
+
+define untie(edit links: list of Link, slot: number):
+    edit me = links[slot]
+    if me.above is 0: return
+    edit up = links[me.above - 1]
+    if up.first is slot + 1:
+        up.first = me.next
+        links[me.above - 1] = up
+    else:
+        edit before = links[me.before - 1]
+        before.next = me.next
+        links[me.before - 1] = before
+    # The next one, or the first when this was the last, has another before it.
+    after = if me.next is 0 then up.first else me.next
+    if after is not 0:
+        edit neighbour = links[after - 1]
+        neighbour.before = me.before
+        links[after - 1] = neighbour
+    me.above = 0
+    me.before = 0
+    me.next = 0
+    links[slot] = me
 
 # --- One kind of data ---
 
@@ -175,7 +290,95 @@ define change_three given item, second, third (edit items: list of item, turns: 
     loop parallel i in 0 until n:
         if turns[i] is now[i] and second_turns[i] is now[i] and third_turns[i] is now[i]: items[i] = change(items[i], seconds[i], thirds[i])
 
+# What each object has of its own, joined with what is above it, from the top down: with
+# `own` its place in its parent, `down` becomes its place in the world. One without the
+# part is passed over.
+# no example: changes what it is given - proven by test_a_house_moves_with_its_walls
+public define pass_down given item (edit down: Column<item>, own: Column<item>, world: World, join: function(item, item) -> item):
+    down = own
+    join_down(edit down.items, own.turns, world.turns, world.links, join)
+
+nowhere = 4294967295
+
+define join_down given item (edit items: list of item, turns: list of u32, now: list of u32, links: list of Link, join: function(item, item) -> item):
+    # Whose part each place hands on, counted from 1; 0 is not known yet.
+    edit hands: list of u32 = []
+    # Those on the way up to someone who is known.
+    edit way: list of u32 = []
+    loop _i in 0 until length(links):
+        hands = append(hands, 0 as u32)
+        way = append(way, 0 as u32)
+    loop start in 0 until length(links):
+        edit at = start
+        edit steps = 0
+        loop:
+            if links[at].above is 0 or hands[at] is not 0: break
+            way[steps] = at
+            steps += 1
+            at = links[at].above - 1
+        edit from = hands[at] as number
+        if from is 0:
+            from = if at < length(items) and turns[at] is now[at] then at + 1 else nowhere
+            hands[at] = from as u32
+        loop step in 1 to steps:
+            slot = way[steps - step]
+            if slot < length(items) and turns[slot] is now[slot]:
+                if from is not nowhere: items[slot] = join(items[from - 1], items[slot])
+                from = slot + 1
+            hands[slot] = from as u32
+
 # --- Tests ---
+
+define test_who_is_under_goes_with_it():
+    edit w = new_world()
+    house = create(edit w)
+    a = create(edit w)
+    b = create(edit w)
+    c = create(edit w)
+    window = create(edit w)
+    loop wall in [a, b, c]: put_under(edit w, wall, house)
+    put_under(edit w, window, b)
+    require children(w, house) is [a, b, c] and parent_or(w, window, a) is b and parent_or(w, house, a) is a
+    # The first, the last and the one between can leave, and come back last.
+    loop wall in [a, c, b]:
+        let_go(edit w, wall)
+        require length(children(w, house)) is 2 and parent_or(w, wall, wall) is wall
+        put_under(edit w, wall, house)
+    require children(w, house) is [a, c, b]
+    put_under(edit w, c, a)
+    require children(w, house) is [a, b] and children(w, a) is [c]
+    kept = w
+    require remove(edit w, b) and not exists(w, window) and population(w) is 3 and children(w, house) is [a]
+    require remove(edit w, house) and population(w) is 0
+    # Whoever gets the places is under nobody.
+    loop _i in 0 until 5:
+        new = create(edit w)
+        require parent_or(w, new, house) is house and children(w, new) is []
+    require population(kept) is 5 and children(kept, b) is [window]
+
+define test_a_house_moves_with_its_walls():
+    edit w = new_world()
+    edit own: Column<text> = new_column()
+    edit placed: Column<text> = new_column()
+    # The window is made first, so it lies before what it is under.
+    window = create(edit w)
+    wall = create(edit w)
+    group = create(edit w)
+    house = create(edit w)
+    tree = create(edit w)
+    put(edit own, w, window, "window")
+    put(edit own, w, wall, "wall")
+    put(edit own, w, house, "house")
+    put(edit own, w, tree, "tree")
+    put_under(edit w, window, wall)
+    put_under(edit w, wall, group)
+    put_under(edit w, group, house)
+    pass_down(edit placed, own, w, (above: text, its: text) -> text: "{above}/{its}")
+    require part_or(placed, w, window, "") is "house/wall/window" and part_or(placed, w, wall, "") is "house/wall"
+    require part_or(placed, w, tree, "") is "tree" and not has_part(placed, w, group)
+    put(edit own, w, house, "castle")
+    pass_down(edit placed, own, w, (above: text, its: text) -> text: "{above}/{its}")
+    require part_or(placed, w, window, "") is "castle/wall/window" and part_or(own, w, window, "") is "window"
 
 define test_an_old_id_never_means_a_new_object():
     edit w = new_world()
