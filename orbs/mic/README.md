@@ -1,7 +1,6 @@
 # mic
 
-Microphone capture, the other half of the audio stack. atlas_audio can make
-sound; nothing in Orion could hear until this.
+Microphone capture.
 
 ```orion
 if mic_open(16000):

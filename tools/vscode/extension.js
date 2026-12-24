@@ -121,26 +121,13 @@ const PANEL_SECTIONS = [
     { label: "Shot", cli: "orbit shot", icon: "camera", command: "orion.shot", tip: "Headless one-frame render to BMP" },
   ]},
   { title: "Ship", rows: [
-    { label: "Dev build + launch", cli: "orbit dev", icon: "rocket", command: "orion.dev", tip: "Fresh native build, reference check, launch" },
+    { label: "Dev build + launch", cli: "orbit dev", icon: "rocket", command: "orion.dev", tip: "Fresh native build, launch" },
     { label: "Package installer", cli: "orbit package", icon: "box", command: "orion.package", tip: "dist folder, zip and setup exe" },
   ]},
   { title: "Project", rows: [
     { label: "New project", cli: "orbit new", icon: "plus", command: "orion.new", tip: "Scaffold a project" },
     { label: "Add orb", cli: "orbit add", icon: "puzzle", command: "orion.addOrb", tip: "Add a library to Orbit.toml" },
     { label: "Restart language server", cli: "orion-lsp", icon: "refresh", command: "orion.restartServer", tip: "Restart orion-lsp" },
-  ]},
-];
-
-// A declared game is a different job from a program: you probe it, you live
-// with it in a window, and you may read its sketch in your own tongue. These
-// rows appear only when the workspace actually holds a sketch, so an orion
-// project never grows buttons for a language it does not use.
-const ASTRA_SECTIONS = [
-  { title: "Sketch", rows: [
-    { label: "Probe", cli: "probe.sh", icon: "beaker", command: "astra.probe", tip: "Drive the game headless through its scenarios - the claims say green or red" },
-    { label: "Kin window", cli: "game_kin.sh", icon: "rocket", command: "astra.kin", tip: "Build and run the sketch as its own frameless companion window" },
-    { label: "Read in...", cli: "dialect.sh", icon: "globe", command: "astra.tongue", tip: "Turn this sketch's WORDS between English and Swedish - the same game either way" },
-    { label: "Canonicalize all", cli: "dialect.sh en", icon: "shield", command: "astra.canonicalize", tip: "Put every sketch back in canonical English - run before you commit" },
   ]},
 ];
 
@@ -157,40 +144,7 @@ const PANEL_ICONS = {
   plus: '<path d="M7 3.5v7M3.5 7h7"/>',
   puzzle: '<path d="M5.5 2.5h3v2a1.25 1.25 0 1 0 2.5 0h.5v3h-2a1.25 1.25 0 1 0 0 2.5v1.5h-3v-2a1.25 1.25 0 1 0-2.5 0h-1.5v-3h2a1.25 1.25 0 1 0 0-2.5z"/>',
   refresh: '<path d="M11.5 7A4.5 4.5 0 1 1 7 2.5c1.8 0 3.2.9 4 2.2M11.5 2v3h-3"/>',
-  globe: '<circle cx="7" cy="7" r="5.2"/><path d="M1.8 7h10.4M7 1.8c1.4 1.5 2.1 3.3 2.1 5.2S8.4 10.7 7 12.2C5.6 10.7 4.9 8.9 4.9 7s.7-3.7 2.1-5.2z"/>',
 };
-
-// Every sketch the workspace can see - the dialect and probe rows act on
-// these, and their absence is what hides the Sketch section entirely.
-function sketchFolders() {
-  const out = [];
-  for (const dir of projectCandidates()) {
-    try {
-      if (fs.readdirSync(dir).some((name) => name.endsWith(".astra"))) out.push(dir);
-    } catch (e) { /* unreadable folder: not a project */ }
-  }
-  return out;
-}
-
-// The engine's dialect tool, beside whichever atlas0.0.1 this workspace has.
-function dialectScript() {
-  for (const dir of projectCandidates()) {
-    const script = path.join(path.dirname(dir), "atlas0.0.1", "tools", "dialect.sh");
-    if (fs.existsSync(script)) return script;
-    const own = path.join(dir, "tools", "dialect.sh");
-    if (fs.existsSync(own)) return own;
-  }
-  return null;
-}
-
-// Which tongue a sketch is written in right now, read from the file itself:
-// the header word says it (`game` / `spel`), and a file with no header falls
-// back to the words in its body.
-function tongueOf(text) {
-  if (/^\s*(game|view:)/m.test(text)) return "en";
-  if (/^\s*(spel|vy:)/m.test(text)) return "sv";
-  return /^\s+(regel|handling|värde|rita|etikett)\b/m.test(text) ? "sv" : "en";
-}
 
 function panelProject() {
   for (const folder of vscode.workspace.workspaceFolders || []) {
@@ -215,8 +169,7 @@ function panelHtml() {
       <span class="lbl">${r.label}</span>
       <span class="cli">${r.cli}</span>
     </div>`).join("");
-  const shown = sketchFolders().length ? PANEL_SECTIONS.concat(ASTRA_SECTIONS) : PANEL_SECTIONS;
-  const sections = shown.map((s) => `
+  const sections = PANEL_SECTIONS.map((s) => `
     <div class="section">
       <div class="head">${s.title}</div>
       ${rows(s)}
@@ -350,29 +303,12 @@ function playProjectFolder(context) {
   return armed.find((dir) => dir === saved) || armed[0];
 }
 
-function engineToolsFor(folder) {
-  const engine = path.join(path.dirname(folder), "atlas0.0.1", "tools");
-  return fs.existsSync(path.join(engine, "game_native.sh")) ? engine : null;
-}
-
 function playTargets(folder) {
   const targets = [];
-  // A project with its own scripts (pong, the proof project) runs them.
   if (fs.existsSync(path.join(folder, "src", "main.or")))
     targets.push({ id: "native", label: "native window", description: "orbit dev" });
   if (fs.existsSync(path.join(folder, "tools", "build_web.sh")))
     targets.push({ id: "web", label: "web browser", description: "tools/build_web.sh + open dist html" });
-  if (fs.existsSync(path.join(folder, "tools", "build_editor.sh")))
-    targets.push({ id: "editor", label: "atlas editor", description: "tools/build_editor.sh + open dist html" });
-  if (targets.length) return targets;
-  // A blank declared game (a sketch and its assets): the ENGINE runs it.
-  const sketch = fs.readdirSync(folder).find((name) => name.endsWith(".astra"));
-  const engine = engineToolsFor(folder);
-  if (sketch && engine) {
-    targets.push({ id: "native", label: "native window", description: "engine game_native.sh" });
-    targets.push({ id: "web", label: "web browser", description: "engine game_web.sh + open dist html" });
-    targets.push({ id: "editor", label: "atlas editor", description: "engine game_editor.sh + open dist html" });
-  }
   return targets;
 }
 
@@ -415,15 +351,11 @@ function activate(context) {
   };
 
   const clientOptions = {
-    // A sketch is a source file too: F12 from `bar hunger` to the `stat`
-    // that declares it is the difference between reading a sketch and
-    // scrolling one.
     documentSelector: [
       { scheme: "file", language: "orion" },
-      { scheme: "file", language: "astra" },
     ],
     synchronize: {
-      fileEvents: vscode.workspace.createFileSystemWatcher("**/*.{or,astra}"),
+      fileEvents: vscode.workspace.createFileSystemWatcher("**/*.or"),
     },
     initializationOptions: toolchainOptions(command),
   };
@@ -517,7 +449,7 @@ function activate(context) {
       if (!armed.length) {
         vscode.window.showInformationMessage(
           "Orion: no play target in " + candidates.map((d) => path.basename(d)).join(", ") +
-          " (src/main.or, tools/build_web.sh, or a .astra sketch beside the engine).");
+          " (src/main.or or tools/build_web.sh).");
         return;
       }
       let folder = armed.find((dir) => dir === context.workspaceState.get("orion.playProject")) || armed[0];
@@ -539,30 +471,19 @@ function activate(context) {
         await context.workspaceState.update("orion.playTarget", target.id);
         updatePlayStatus();
       }
-      const engine = target.description.startsWith("engine") ? engineToolsFor(folder) : null;
-      if (target.id === "web" || target.id === "editor") {
-        const script = target.id === "web" ? "build_web.sh" : "build_editor.sh";
-        const engineScript = target.id === "web" ? "game_web.sh" : "game_editor.sh";
-        playWeb(folder, playOutput,
-          engine ? [path.join(engine, engineScript), "."] : ["tools/" + script]);
+      if (target.id === "web") {
+        playWeb(folder, playOutput, ["tools/build_web.sh"]);
       } else {
         let term = vscode.window.terminals.find((t) => t.name === "Play");
         if (!term) term = vscode.window.createTerminal({ name: "Play", cwd: folder });
         term.show();
-        if (engine) {
-          term.sendText('bash "' + path.join(engine, "game_native.sh").replace(/\\/g, "/") + '" .');
-        } else {
-          // A declared game regenerates from its .astra before running.
-          const astraFirst = fs.existsSync(path.join(folder, "tools", "build_astra.sh"))
-            ? "bash tools/build_astra.sh; " : "";
-          term.sendText(astraFirst + "orbit dev");
-        }
+        term.sendText("orbit dev");
       }
     }),
     vscode.commands.registerCommand("orion.playTarget", async () => {
       const armed = projectCandidates().filter((dir) => playTargets(dir).length);
       if (!armed.length) {
-        vscode.window.showInformationMessage("Orion: no play target (src/main.or, tools/build_web.sh, or a .astra sketch).");
+        vscode.window.showInformationMessage("Orion: no play target (src/main.or or tools/build_web.sh).");
         return;
       }
       let folder = armed[0];
@@ -594,129 +515,6 @@ function activate(context) {
         }
       }
       vscode.window.showInformationMessage("Orion: no tools/gates.sh in this workspace.");
-    })
-  );
-
-  // ---- astra: the declared-game commands ----
-  // Each one runs the engine script a terminal user would type, in a
-  // terminal, on the project the active sketch belongs to.
-  const sketchFolder = () => {
-    const open = vscode.window.activeTextEditor;
-    if (open && open.document.fileName.endsWith(".astra")) {
-      const dir = path.dirname(open.document.fileName);
-      if (sketchFolders().includes(dir)) return dir;
-    }
-    return sketchFolders()[0] || null;
-  };
-  const runEngine = (name, script, args = "") => {
-    const folder = sketchFolder();
-    const engine = folder && engineToolsFor(folder);
-    if (!folder || !engine) {
-      vscode.window.showInformationMessage("Astra: no sketch and engine (atlas0.0.1) in this workspace.");
-      return;
-    }
-    let term = vscode.window.terminals.find((t) => t.name === name);
-    if (!term) term = vscode.window.createTerminal({ name, cwd: folder });
-    term.show();
-    term.sendText(`bash "${path.join(engine, script)}" .${args ? " " + args : ""}`);
-  };
-
-  // The tongue of the sketch you are looking at, and one click to turn it.
-  // The file itself is what changes - no hidden buffer state, no save hook
-  // fighting the editor - and `Canonicalize all` is what you run before a
-  // commit so the corpus stays one language (see atlas0.0.1/orbs/dialect).
-  const tongueStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 89);
-  tongueStatus.command = "astra.tongue";
-  const tongueNames = { en: "English", sv: "svenska" };
-  const updateTongueStatus = () => {
-    const open = vscode.window.activeTextEditor;
-    if (!open || !open.document.fileName.endsWith(".astra") || !dialectScript()) {
-      tongueStatus.hide();
-      return;
-    }
-    const tongue = tongueOf(open.document.getText());
-    tongueStatus.text = `$(globe) ${tongueNames[tongue] || tongue}`;
-    tongueStatus.tooltip = "This sketch's words. Click to read it in the other tongue - the game is the same either way.";
-    tongueStatus.show();
-  };
-  updateTongueStatus();
-  context.subscriptions.push(tongueStatus,
-    vscode.window.onDidChangeActiveTextEditor(updateTongueStatus),
-    vscode.workspace.onDidSaveTextDocument(updateTongueStatus));
-
-  const turnFiles = (files, tongue) => new Promise((resolve) => {
-    const script = dialectScript();
-    if (!script || !files.length) return resolve(0);
-    let left = files.length;
-    for (const file of files) {
-      execFile("bash", [script, file, tongue, "--write"], { maxBuffer: 4 * 1024 * 1024 }, () => {
-        if (--left === 0) resolve(files.length);
-      });
-    }
-  });
-
-  // Every sketch the workspace holds, so a tongue is a MODE over the
-  // project rather than a per-file accident.
-  const allSketches = () => {
-    const found = [];
-    for (const dir of sketchFolders())
-      for (const name of fs.readdirSync(dir))
-        if (name.endsWith(".astra")) found.push(path.join(dir, name));
-    return found;
-  };
-
-  // The chosen tongue sticks: it is remembered, every sketch is turned
-  // to it, and a file that arrives in the other one (git, a teammate, a
-  // generated file) is turned on open. Changing back is the only way out.
-  const tongueSetting = () => vscode.workspace.getConfiguration("astra").get("tongue") || "en";
-  const setTongue = async (tongue) => {
-    await vscode.workspace.getConfiguration("astra").update("tongue", tongue, vscode.ConfigurationTarget.Workspace);
-    await vscode.workspace.saveAll(false);
-    const turned = await turnFiles(allSketches(), tongue);
-    await vscode.commands.executeCommand("workbench.action.files.revert");
-    updateTongueStatus();
-    return turned;
-  };
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand("astra.probe", () => runEngine("Probe", "probe.sh")),
-    vscode.commands.registerCommand("astra.kin", () => runEngine("Kin", "game_kin.sh")),
-    vscode.commands.registerCommand("astra.tongue", async () => {
-      if (!dialectScript() || !allSketches().length) {
-        vscode.window.showInformationMessage("Astra: no sketch and engine (atlas0.0.1) in this workspace.");
-        return;
-      }
-      const now = tongueSetting();
-      const picked = await vscode.window.showQuickPick(
-        [
-          { label: "English", description: "canonical - what the corpus and the compiler speak", tongue: "en" },
-          { label: "svenska", description: "the same sketches, read in Swedish", tongue: "sv" },
-        ].map((p) => ({ ...p, picked: p.tongue === now })),
-        { placeHolder: `This project's sketches are in ${tongueNames[now]}. Write them in...` }
-      );
-      if (!picked || picked.tongue === now) return;
-      const turned = await setTongue(picked.tongue);
-      vscode.window.showInformationMessage(`Astra: ${turned} sketch${turned === 1 ? "" : "es"} in ${tongueNames[picked.tongue]}.`);
-    }),
-    vscode.commands.registerCommand("astra.canonicalize", async () => {
-      if (!dialectScript() || !allSketches().length) {
-        vscode.window.showInformationMessage("Astra: no sketches to canonicalize.");
-        return;
-      }
-      const turned = await setTongue("en");
-      vscode.window.showInformationMessage(`Astra: ${turned} sketch${turned === 1 ? "" : "es"} back in canonical English.`);
-    }),
-    // A sketch that arrives in the other tongue joins the project's:
-    // pulled from git, written by a teammate, or generated. The mode is
-    // the truth, and it holds until you change it.
-    vscode.workspace.onDidOpenTextDocument(async (doc) => {
-      if (!doc.fileName.endsWith(".astra") || !dialectScript()) return;
-      const want = tongueSetting();
-      if (tongueOf(doc.getText()) === want) return;
-      if (!allSketches().includes(doc.fileName)) return;
-      await turnFiles([doc.fileName], want);
-      await vscode.commands.executeCommand("workbench.action.files.revert");
-      updateTongueStatus();
     })
   );
 

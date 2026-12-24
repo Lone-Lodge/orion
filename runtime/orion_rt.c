@@ -157,6 +157,24 @@ char *orion_text_alloc(long long len) {
     return base + 16;
 }
 
+/* A number between two texts, either of which may be empty: "item {i}". */
+const char *orion_text_number(const char *before, long long number, const char *after) {
+    char digits[20];
+    int at = 20;
+    unsigned long long left = number < 0 ? 0ULL - (unsigned long long)number : (unsigned long long)number;
+    do {
+        digits[--at] = (char)('0' + left % 10);
+        left /= 10;
+    } while (left);
+    long long a = ((const long long *)before)[-1], b = ((const long long *)after)[-1], n = 20 - at;
+    char *text = orion_text_alloc(a + (number < 0) + n + b), *to = text + a;
+    memcpy(text, before, (size_t)a);
+    if (number < 0) *to++ = '-';
+    for (; at < 20; at++) *to++ = digits[at];
+    memcpy(to, after, (size_t)b);
+    return text;
+}
+
 /* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
  * [cap, len, items]. */
 const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
@@ -209,15 +227,6 @@ char *orion_text_seal(char *p) {
     return p;
 }
 
-/* A copy of its own. */
-const char *atlas_text_copy(const char *s) {
-    if (!s || !s[0]) return otx_empty.z;
-    long long n = orion_tlen_c(s);
-    char *p = orion_text_alloc(n);
-    memcpy(p, s, (size_t)n);
-    return p;
-}
-
 /* Wrap a foreign C string (argv, env) into a headered text. */
 const char *orion_text_from_c(const char *s) {
     if (!s || !s[0]) return otx_empty.z;
@@ -226,68 +235,6 @@ const char *orion_text_from_c(const char *s) {
     memcpy(p, s, n);
     return p;
 }
-
-#if !defined(__wasm__)
-#include <time.h>
-/* Wall-clock strings for the OrionOS lock screen. Formatted in C (zero-pad;
- * Swedish ASCII day/month names - the glyph pipeline is byte-based) and boxed
- * as Orion Text so a bundle can surface them as ctx bindings. localtime() is
- * the platform's local zone. Named atlas_* so a plain `extern fn` gets its
- * LLVM declare (orion_* names skip that path). */
-/* Only makes a new text when the string changes (minute / day). */
-static const char *box_stable(const char *now, char *last, size_t cap,
-                              const char **cached) {
-    if (THREADS_LIVE) return orion_text_from_c(now); /* another may let go of the shared one */
-    if (!*cached || strncmp(now, last, cap) != 0) {
-        size_t i = 0;
-        for (; now[i] && i + 1 < cap; i++) last[i] = now[i];
-        last[i] = 0;
-        if (*cached) orion_drop((long long)(uintptr_t)*cached);
-        *cached = orion_text_from_c(now);
-        orion_hold((long long)(uintptr_t)*cached);
-    }
-    return *cached;
-}
-const char *atlas_clock_text(void) {
-    static char last[8]; static const char *cached = 0;
-    time_t t = time(NULL);
-    struct tm lt = *localtime(&t);
-    char buf[8];
-    snprintf(buf, sizeof buf, "%02d:%02d", lt.tm_hour, lt.tm_min);
-    return box_stable(buf, last, sizeof last, &cached);
-}
-const char *atlas_date_text(void) {
-    static const char *wd[7] = {"son", "man", "tis", "ons", "tor", "fre", "lor"};
-    static const char *mo[12] = {"januari", "februari", "mars", "april", "maj",
-                                 "juni", "juli", "augusti", "september",
-                                 "oktober", "november", "december"};
-    static char last[40]; static const char *cached = 0;
-    time_t t = time(NULL);
-    struct tm lt = *localtime(&t);
-    char buf[40];
-    snprintf(buf, sizeof buf, "%s %d %s",
-             wd[lt.tm_wday % 7], lt.tm_mday, mo[lt.tm_mon % 12]);
-    return box_stable(buf, last, sizeof last, &cached);
-}
-
-/* Wall-clock as plain INTS - surfaced as ctx bindings (like mouse_x/y) and
- * copied into state by an every-1s rule, then rendered digit-by-digit
- * ("{h}:{mt}{mo}") so the minute zero-pads. Ints flow through a queued
- * astra:set BY VALUE, so unlike the text form (box_stable above) they never
- * dangle - this is the safe path for a live clock. */
-long long atlas_clock_hour(void) {
-    time_t t = time(NULL);
-    return (long long)localtime(&t)->tm_hour;
-}
-long long atlas_clock_min_tens(void) {
-    time_t t = time(NULL);
-    return (long long)(localtime(&t)->tm_min / 10);
-}
-long long atlas_clock_min_ones(void) {
-    time_t t = time(NULL);
-    return (long long)(localtime(&t)->tm_min % 10);
-}
-#endif
 
 
 long long orion_text_hash(const char *p) {
@@ -312,8 +259,6 @@ long long orion_text_hash(const char *p) {
 extern void *orion_slots;
 extern long long orion_map_has(void *m, const char *key);
 extern long long orion_map_get(void *m, const char *key);
-
-extern long long orion_map_idx_find(void *m, const char *key);
 
 /* The slot store is shared by every thread. */
 static thread_lock slot_lock = THREAD_LOCK_NEW;
@@ -350,7 +295,7 @@ static long long *slot_word(long long at) {
  * before. */
 static long long slot_write(const char *key, long long word, long long kind) {
     if (!orion_slots) orion_slots = orion_table_new(16);
-    long long was = 0, at = orion_map_idx_find(orion_slots, key);
+    long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
         was = *slot_word(at);
     } else {
@@ -381,7 +326,7 @@ typedef struct { long long at, word, kind; } slot_seen;
 
 static slot_seen slot_find(const char *key) {
     slot_seen seen = {-1, 0, SLOT_WHOLE};
-    if (orion_slots) seen.at = orion_map_idx_find(orion_slots, key);
+    if (orion_slots) seen.at = orion_table_find(orion_slots, key);
     if (seen.at >= 0) {
         seen.word = *slot_word(seen.at);
         seen.kind = slot_kinds[seen.at];
@@ -611,57 +556,6 @@ __attribute__((weak)) const char *orion_embedded_data(const char *path,
 }
 #endif
 
-/* Counter rack for probe builds: temporary orb instrumentation taps
- * orion_ctr_add, gates read totals. Sixteen anonymous slots - the
- * probe defines what they mean, nothing here persists meaning. */
-static long long octr[16];
-void octr_add(long long i, long long n) {
-    if (i >= 0 && i < 16) octr[i] += n;
-}
-long long octr_get(long long i) { return (i >= 0 && i < 16) ? octr[i] : 0; }
-
-/* ---- Regions, which are gone ----
- * Before values counted their holders a program could only give memory back by
- * marking off a region and emptying it. Programs written then still say so;
- * there is nothing left for it to do. */
-#define REGION_CALL(name, ...) long long name(__VA_ARGS__) { return 1; }
-#define REGION_SIZE(name, ...) long long name(__VA_ARGS__) { return 0; }
-REGION_CALL(orion_arena_init, long long bytes)
-REGION_CALL(orion_arena_on, void)
-REGION_CALL(orion_arena_off, void)
-REGION_CALL(orion_arena_reset, void)
-REGION_CALL(orion_arena_rewind, long long mark)
-REGION_SIZE(orion_arena_active, void)
-REGION_SIZE(orion_arena_used, void)
-REGION_SIZE(orion_arena_high, void)
-REGION_SIZE(orion_arena_cap, void)
-REGION_CALL(orion_frame_init, long long bytes)
-REGION_CALL(orion_frame_on, void)
-REGION_CALL(orion_frame_off, void)
-REGION_CALL(orion_frame_reset, void)
-REGION_SIZE(orion_frame_used, void)
-REGION_SIZE(orion_frame_high, void)
-REGION_SIZE(orion_frame_cap, void)
-REGION_CALL(orion_persist_on, void)
-REGION_CALL(orion_persist_off, void)
-REGION_SIZE(orion_pool_alloc, void)
-REGION_CALL(orion_pool_on, long long pool)
-REGION_CALL(orion_pool_off, void)
-REGION_CALL(orion_pool_reset, long long pool)
-REGION_SIZE(orion_pool_used, long long pool)
-REGION_SIZE(orion_pool_pressure, long long pool)
-REGION_SIZE(orion_pool_high, long long pool)
-REGION_SIZE(orion_pool_cap, long long pool)
-REGION_SIZE(orion_slot_gc, void)
-REGION_SIZE(orion_alloc_total, void)
-REGION_SIZE(orion_alloc_malloc_total, void)
-REGION_SIZE(orion_ledger_tag, const char *name)
-REGION_CALL(orion_ledger_off, void)
-REGION_SIZE(orion_ledger_dump, void)
-REGION_SIZE(atlas_pool_holds, long long pool, long long word)
-REGION_SIZE(atlas_any_pool_text, long long word)
-REGION_SIZE(atlas_unrelocatable_pool_ptr, long long word)
-
 /* Float-literal support for the compiler: parse a decimal literal with
  * strtod and return its IEEE-754 bit pattern as a 16-digit hex string
  * ("0x3FE0000000000000"). String-in/string-out so the COMPILER's own
@@ -750,42 +644,9 @@ double orion_text_to_f64(const char *s) {
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
-/* ---- The WHY: cause breadcrumbs (PORTABLE) ----
- * The engine always knows which bundle/event/rule is executing - a crash
- * should say so. Dispatch layers drop crumbs (bounded copies into static
- * rings, zero alloc, ~20ns). Recording is zero-API, so it lives OUTSIDE the
- * platform guard: the emitter calls orion_crumb / orion_crumb_rule on every
- * platform (astra's `rule` construct does). Only the crash READER below -
- * which prints the trail newest-first - is Windows-specific for now. */
-#define CRUMB_N 8
-static char crumb_bundle[CRUMB_N][40];
-static char crumb_event[CRUMB_N][24];
-static long long crumb_tick_v[CRUMB_N];
-static int crumb_head = -1;
-static char crumb_rule[64];
-
-static void crumb_copy(char *dst, const char *src, size_t cap) {
-    size_t i = 0;
-    if (src)
-        while (src[i] && i < cap - 1) { dst[i] = src[i]; i++; }
-    dst[i] = 0;
-}
-
-void orion_crumb(const char *bundle, const char *event, long long tick) {
-    crumb_head = (crumb_head + 1) % CRUMB_N;
-    crumb_copy(crumb_bundle[crumb_head], bundle, sizeof crumb_bundle[0]);
-    crumb_copy(crumb_event[crumb_head], event, sizeof crumb_event[0]);
-    crumb_tick_v[crumb_head] = tick;
-    crumb_rule[0] = 0;
-}
-
-void orion_crumb_rule(const char *rule) {
-    crumb_copy(crumb_rule, rule, sizeof crumb_rule);
-}
-
 /* Word i of a list's DATA. A list is [cap, len, data…], so the data starts at
  * word 2; a closure is a list too ([fn_ptr, flag, captures…]), which is why
- * the guard, the parallel driver and the closure caller all want this one
+ * the parallel driver and the closure caller both want this one
  * read. Reading it here rather than calling the compiler-emitted
  * `orion_list_at` keeps orion_rt.c linkable ON ITS OWN, which a pure-C
  * harness depends on.
@@ -1288,7 +1149,7 @@ long long orion_breakpoint(const char *where) {
 /* Crash forensics: on an unhandled fault, print the exception code
  * and the MODULE-RELATIVE offset (symbolizable against the link map
  * orbit emits next to the exe) before dying. Fail fast, but say
- * where. The crumb trail recorded above prints newest-first. */
+ * where. */
 
 /* The report goes to stderr AND crash.txt - a console window dies
  * with the process, a file survives to be read (by the pilot or by
@@ -1309,24 +1170,6 @@ static void crash_line(const char *fmt, ...) {
     }
 }
 
-static void crash_print_crumbs(void) {
-    if (crumb_head < 0) return;
-    if (crumb_rule[0])
-        crash_line("[orion]   while rule `%s`", crumb_rule);
-    char trail[512];
-    trail[0] = 0;
-    size_t off = 0;
-    for (int k = 0; k < CRUMB_N; k++) {
-        int i = (crumb_head - k + CRUMB_N) % CRUMB_N;
-        if (!crumb_bundle[i][0] && !crumb_event[i][0]) break;
-        int wrote = snprintf(trail + off, sizeof(trail) - off, " %s/%s@%lld",
-                             crumb_bundle[i], crumb_event[i], crumb_tick_v[i]);
-        if (wrote <= 0) break;
-        off += (size_t)wrote;
-        if (off >= sizeof(trail) - 1) break;
-    }
-    crash_line("[orion]   cause trail:%s", trail);
-}
 
 /* Crashes symbolize THEMSELVES: the filter loads the link map that
  * orbit always emits next to the exe (<exe>.map) and resolves every
@@ -1436,7 +1279,6 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
     crash_line("[orion] FATAL: %s  (0x%lx)  at %s",
                orion_exc_name(info->ExceptionRecord->ExceptionCode),
                (unsigned long)info->ExceptionRecord->ExceptionCode, sym);
-    crash_print_crumbs();
     /* The --trace call trail, when there is one. An untraced binary has
      * nothing to show - say HOW to get it instead of showing nothing. */
     if (orion_trail_print() == 0)
@@ -1550,112 +1392,6 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
 
 static void orion_crash_filter_install(void) {
     SetUnhandledExceptionFilter(orion_crash_filter);
-}
-
-/* ---- Supervision: run a rule dispatch under a fault net (B6 step 2).
- * sup_guard5/7 call an Orion fn ref with the caller's own arguments; a
- * hardware fault inside does NOT kill the process. The vectored handler
- * writes the full crash report first (same trinity, same crash.txt -
- * supervision never costs diagnosis), then steers the faulting thread
- * into a longjmp back here and the guard returns -1 so the engine can
- * quarantine the rule and rewind the world. The net exists only while
- * a guard is armed on this thread; everything else still dies loudly
- * through the unhandled filter. Stack overflow stays fatal by design:
- * the report machinery cannot run on an exhausted stack. */
-static jmp_buf guard_jb;
-static volatile unsigned long guard_tid = 0;
-static volatile int guard_armed = 0;
-
-static void guard_bounce(void) { longjmp(guard_jb, 1); }
-
-static LONG WINAPI orion_guard_vector(EXCEPTION_POINTERS *info) {
-    if (!guard_armed || GetCurrentThreadId() != guard_tid)
-        return EXCEPTION_CONTINUE_SEARCH;
-    DWORD code = info->ExceptionRecord->ExceptionCode;
-    if (code != 0xC0000005 /* AV */ && code != 0xC0000094 /* idiv 0 */ &&
-        code != 0xC000001D /* illegal instr */)
-        return EXCEPTION_CONTINUE_SEARCH;
-    guard_armed = 0; /* a fault inside the report must fall through */
-    orion_crash_filter(info);
-    fprintf(stderr, "%s[orion] caught by supervisor - quarantine + rewind%s\n",
-            c_red(), c_off());
-    /* The longjmp must run OUTSIDE the exception dispatcher: point the
-     * resumed context at guard_bounce. Rsp realigned as if just called
-     * (entry alignment = 16n-8); the garbage return address is fine,
-     * guard_bounce never returns. */
-    info->ContextRecord->Rsp = (info->ContextRecord->Rsp & ~0xFULL) - 8;
-    info->ContextRecord->Rip = (unsigned long long)(void *)guard_bounce;
-    return EXCEPTION_CONTINUE_EXECUTION;
-}
-
-static void guard_install(void) {
-    static void *vh = NULL;
-    if (!vh) vh = AddVectoredExceptionHandler(1, orion_guard_vector);
-}
-
-/* An Orion fn-ref arrives here as a CLOSURE list [fn_addr, flag] - the
- * compiler wraps every fn-ref value that way (flag 1 = a lambda that takes
- * its env as a leading arg, else a plain fn-ref). The old code cast this
- * list pointer straight to code and jumped into the list's own memory (the
- * wild 0xAA crash the GUI hit; soak never armed the guard). Unwrap it the
- * way closure_call does: element 0 is the real function, element 1 the flag. */
-long long sup_guard5(long long fn, long long a, long long b, long long c,
-                     long long d, long long e) {
-    guard_install();
-    if (setjmp(guard_jb)) {
-        return -1;
-    }
-    /* Zero the SEH frame slot: longjmp becomes a plain register
-     * restore instead of RtlUnwindEx through frames the fault left
-     * in an unknown state. Nothing between arm and fault owns
-     * destructors - this runtime has none. */
-    ((unsigned long long *)guard_jb)[0] = 0;
-    guard_tid = GetCurrentThreadId();
-    guard_armed = 1;
-    void *clos = (void *)fn;
-    long long real = orion_rt_slot(clos, 0);
-    long long lam = orion_rt_slot(clos, 1);
-    long long r;
-    if (lam == 1)
-        r = ((long long (*)(void *, long long, long long, long long, long long,
-                            long long))(void *)real)(clos, a, b, c, d, e);
-    else
-        r = ((long long (*)(long long, long long, long long, long long,
-                            long long))(void *)real)(a, b, c, d, e);
-    guard_armed = 0;
-    return r;
-}
-
-long long sup_guard7(long long fn, long long a, long long b, long long c,
-                     long long d, long long e, long long f, long long g) {
-    guard_install();
-    if (setjmp(guard_jb)) {
-        return -1;
-    }
-    ((unsigned long long *)guard_jb)[0] = 0;
-    guard_tid = GetCurrentThreadId();
-    guard_armed = 1;
-    void *clos = (void *)fn;
-    long long real = orion_rt_slot(clos, 0);
-    long long lam = orion_rt_slot(clos, 1);
-    long long r;
-    if (lam == 1)
-        r = ((long long (*)(void *, long long, long long, long long, long long,
-                            long long, long long, long long))(void *)real)(
-            clos, a, b, c, d, e, f, g);
-    else
-        r = ((long long (*)(long long, long long, long long, long long,
-                            long long, long long, long long))(void *)real)(
-            a, b, c, d, e, f, g);
-    guard_armed = 0;
-    return r;
-}
-
-/* Which rule was executing when the guard tripped - the quarantine
- * key. Headered per H1 (every Text the runtime hands out carries
- * [hash][len]). */
-const char *sup_rule_name(void) {
-    return orion_text_from_c(crumb_rule[0] ? crumb_rule : "");
 }
 
 /* Newline-joined file names in `dir` (no paths, no subdirs). Empty
@@ -1836,29 +1572,8 @@ long long __orion_monotonic_ms(void) {
     QueryPerformanceCounter(&c);
     return (long long)(c.QuadPart * 1000 / freq.QuadPart);
 }
-/* Same QPC source in microseconds: sub-millisecond frame costs round to
- * 0 in the ms clock, so any per-frame capability metric needs this.
- * Named atlas_* (not orion_*) on purpose: orion_* symbols are treated as
- * compiler builtins and skip the auto-extern-declare path, so a plain
- * `extern fn` on an orion_-named symbol never gets its LLVM `declare`. */
-long long atlas_monotonic_us(void) {
-    static LARGE_INTEGER freq;
-    LARGE_INTEGER c;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&c);
-    return (long long)(c.QuadPart * 1000000 / freq.QuadPart);
-}
-/* Best-effort mkdir (single dir) - games route saves under saves/. Named
- * atlas_* so the compiler auto-declares it for a plain `extern fn`. */
-long long atlas_mkdir(const char *path) {
-    CreateDirectoryA(path, NULL);
-    return 1;
-}
-/* Resident memory in KB - the number Task Manager shows. The engine's
- * flat-memory gate asserts it stops growing over thousands of frames:
- * a leak class that shipped once is a red gate forever after. Uses the
- * same hand-declared K32 call as orion_os_private_kb above. */
-long long atlas_rss_kb(void) {
+/* Resident memory in KB - the number Task Manager shows. */
+long long host_rss_kb(void) {
     orion_pmc pmc;
     pmc.cb = sizeof(pmc);
     if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
@@ -1893,24 +1608,14 @@ long long __orion_monotonic_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
-long long atlas_monotonic_us(void) {
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-/* POSIX twin of atlas_rss_kb - 0 on macOS, which has no /proc. */
-long long atlas_rss_kb(void) {
+/* POSIX twin of host_rss_kb - 0 on macOS, which has no /proc. */
+long long host_rss_kb(void) {
     long long total = 0, resident = 0;
     FILE *f = fopen("/proc/self/statm", "r");
     if (!f) return 0;
     if (fscanf(f, "%lld %lld", &total, &resident) != 2) resident = 0;
     fclose(f);
     return resident * (sysconf(_SC_PAGESIZE) / 1024);
-}
-/* Best-effort mkdir (single dir) - games route saves under saves/. Named
- * atlas_* so the compiler auto-declares it for a plain `extern fn`. */
-long long atlas_mkdir(const char *path) {
-    mkdir(path, 0755);
-    return 1;
 }
 void __orion_sleep_ms(long long ms) {
     if (ms > 0) {
@@ -2238,11 +1943,6 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     }
     if (par_helpers == 0) return turns_in_place(turn, what, count);
     heap_loop_begins();
-#if defined(_WIN32)
-    /* The supervisor cannot rewind past the helpers: a fault ends the program. */
-    int guarded = guard_armed;
-    guard_armed = 0;
-#endif
     long long step = count / ((par_helpers + 1) * 8);
     lock_take(&par_lock);
     par_loop.turn = turn;
@@ -2263,9 +1963,6 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     orion_par_live = par_inside = 0;
     lock_give(&par_lock);
     heap_loop_ended();
-#if defined(_WIN32)
-    guard_armed = guarded;
-#endif
     return sum;
 }
 #endif
@@ -2288,38 +1985,6 @@ void *orion_par_madd(void *dstp, void *srcp, long long k) {
     madd_work work = {dst + 2, src + 2, k, dst[1] < src[1] ? dst[1] : src[1]};
     par_turns(madd_turn, &work, (work.count + MADD_STRETCH - 1) / MADD_STRETCH);
     return dstp;
-}
-
-/* --- Parallel SYSTEM runner: a set of Orion system closures, one a turn. A
- * system is fn(World, dt)->int; World is a boxed struct, i.e. a single pointer
- * (data values are heap records - see struct_cons), so the ABI is just
- * (ptr world, i64 dt). SAFE only for a footprint BATCH: the scheduler
- * guarantees the systems write DISJOINT columns and only READ shared world
- * state, so there are no data races and the result is bit-identical to running
- * the batch serially. Structural effects (spawn/despawn via apply_effect, which
- * mutate shared world state) are NOT permitted inside a parallel system - those
- * run on the main thread in their own batch.
- *
- * A closure is a list [fn_ptr, flag]; flag 1 = lambda taking its env first. */
-static long long orion_call_system(void *clos, void *world, long long dt) {
-    long long real = orion_rt_slot(clos, 0);
-    long long lam = orion_rt_slot(clos, 1);
-    if (lam == 1)
-        return value_let_go(((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt));
-    return value_let_go(((long long (*)(void *, long long))(void *)real)(world, dt));
-}
-typedef struct { void *systems, *world; long long dt; } systems_work;
-static long long system_turn(void *what, long long i) {
-    const systems_work *work = (const systems_work *)what;
-    orion_call_system((void *)orion_rt_slot(work->systems, i), work->world, work->dt);
-    return 0;
-}
-/* Answers how many ran. */
-long long atlas_par_systems(void *systems, void *world, long long dt) {
-    systems_work work = {systems, world, dt};
-    long long count = ((long long *)systems)[1];
-    par_turns(system_turn, &work, count);
-    return count;
 }
 
 /* --- General parallel run, and what `loop parallel` becomes: call each

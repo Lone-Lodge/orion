@@ -1,7 +1,6 @@
 # timer
 
-Deterministic tick-based timers - the systems-level counterpart to astra's
-`every`.
+Deterministic tick-based timers.
 
 You feed `dt_ms` per frame and the timer advances. No wall clock, no sleep, no
 RNG, so the same inputs replay to the same outputs. That is what makes it safe

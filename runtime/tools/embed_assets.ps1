@@ -7,7 +7,7 @@
 # return d$i+16. Hash = polynomial base 131 seed 5381 mod 1e9+7,
 # identical to orion_text_hash, 0 remapped to 1.
 #
-# Usage: embed_assets.ps1 -Out scripts_embed.c -Files cubsy.json,scripts\board.astra,...
+# Usage: embed_assets.ps1 -Out scripts_embed.c -Files sounds/hit.wav,sounds/step.wav,...
 # Paths are stored EXACTLY as passed (games look them up with the same
 # relative paths they use for file reads) but with backslashes
 # normalized to forward slashes.

@@ -1,0 +1,93 @@
+# receipts - what the money went to: one purchase a line, summed by kind.
+#
+#   dist/orbit.exe run examples/small/receipts.or
+#   dist/orbit.exe web examples/small/receipts.or
+#
+# A line is `kind amount note`, as in `mat 129,50 ICA`. Money is counted in
+# whole öre, so nothing is lost to rounding.
+
+EXAMPLE = "mat 429,50 storhandling\nresor 39 buss\nmat 86,90 lunch\nnöje 149 bio\nhem 1299 lampa\nmat tolv kronor\nresor 612,40 tåg\nnöje 89,90 bok"
+
+type purchase: kind: text, amount: number, note: text
+type total: kind: text, amount: number, count: number
+
+# "129,50" is 12950. More than two decimals, or a minus, is not a price.
+define read_amount(t: text) -> maybe number:
+    pieces = split(replace(t, ".", ","), ",")
+    if length(pieces) > 2 or not all_digits(pieces[0]) or length(pieces[0]) > 9:
+        return none
+    whole = (pieces[0] as number) * 100
+    if length(pieces) is 1:
+        return some(whole)
+    if not all_digits(pieces[1]) or length(pieces[1]) > 2:
+        return none
+    some(whole + (pad_right(pieces[1], 2, "0") as number))
+
+define all_digits(t: text) -> truth:
+    loop i in 0 until length(t):
+        if not contains("0123456789", part(t, i, i + 1)):
+            return false
+    length(t) > 0
+
+define read_purchase(line: text) -> result purchase:
+    words = keep(split(trim(line), " "), (w: text): w is not "")
+    if length(words) < 2:
+        return error("skriv sort och belopp, som: mat 129,50")
+    choose read_amount(words[1]):
+        some(amount) then ok(purchase{kind: lower(words[0]), amount: amount, note: join(part(words, 2, length(words)), " ")})
+        none then error("{words[1]} är inget belopp")
+
+define money(ore: number) -> text:
+    "{ore // 100},{pad_left((ore % 100) as text, 2, "0")} kr"
+
+define totals(purchases: list of purchase) -> list of total:
+    edit by_kind: table of total = {}
+    loop p in purchases:
+        before = get_or(by_kind, p.kind, total{kind: p.kind, amount: 0, count: 0})
+        by_kind[p.kind] = total{..before, amount: before.amount + p.amount, count: before.count + 1}
+    all = loop kind in by_kind:
+        collect by_kind[kind]
+    sorted(all, order: order_of{less: (a: total, b: total): a.amount > b.amount})
+
+define report(t: text) uses console:
+    edit purchases: list of purchase = []
+    loop i, line in split(t, "\n"):
+        if trim(line) is not "":
+            choose read_purchase(line):
+                ok(p) then:
+                    purchases = append(purchases, p)
+                error(why) then print_line("rad {i + 1}: {why}")
+    if length(purchases) is 0:
+        print_line("Inga köp än.")
+        return
+    sum = combine(purchases, 0, (so_far: number, p: purchase): so_far + p.amount)
+    loop kind in totals(purchases):
+        share = kind.amount * 100 // max(sum, 1)
+        print_line("{pad_right(kind.kind, 8, " ")}{pad_left(money(kind.amount), 14, " ")}  {pad_left(share as text, 3, " ")} %  {repeat("#", share // 4)}")
+    print_line("{pad_right("summa", 8, " ")}{pad_left(money(sum), 14, " ")}")
+    edit dearest = purchases[0]
+    loop p in purchases:
+        if p.amount > dearest.amount:
+            dearest = p
+    what = if dearest.note is "" then dearest.kind else dearest.note
+    print_line("Dyrast: {what} för {money(dearest.amount)}")
+
+# ---- what a page calls: the text comes byte by byte, the report is printed ----
+
+define typed() -> list of number:
+    if not slot_has("typed"):
+        return []
+    bytes: list of number = slot_get("typed")
+    bytes
+
+public define type_byte(b: number):
+    slot_set("typed", append(typed(), b))
+
+public define enter() uses console:
+    written = text_of(typed())
+    empty: list of number = []
+    slot_set("typed", empty)
+    report(written)
+
+define main():
+    report(EXAMPLE)

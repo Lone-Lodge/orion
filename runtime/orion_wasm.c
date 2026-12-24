@@ -296,7 +296,7 @@ __int128 __multi3(__int128 a, __int128 b) {
 long long __orion_time_now_ms(void) { return (long long)host_now_ms(); }
 long long __orion_monotonic_ms(void) { return (long long)host_monotonic_ms(); }
 /* A page's memory only grows, so what it holds is what it has asked for. */
-long long atlas_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 64; }
+long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 64; }
 
 #include "orion_rt.c"
 

@@ -60,7 +60,7 @@ define count_effects() -> table of number:
 # What always makes a new value: a text (1), or anything else (2).
 define count_fresh() -> table of number:
     edit fresh: table of number = {}
-    loop op in ["text_concat", "text_join", "int_to_text", "f64_to_text", "text_slice", "bytes_to_text", "bytes_piece"]:
+    loop op in ["text_concat", "text_number", "text_join", "int_to_text", "f64_to_text", "text_slice", "bytes_to_text", "bytes_piece"]:
         fresh[op] = 1
     loop op in ["list_slice", "list_push", "bytes_from_text", "bytes_slice", "bytes_concat", "bytes_zeros", "map_lit", "map_keys", "map_values", "struct_cons", "make_closure"]:
         fresh[op] = 2
@@ -73,6 +73,55 @@ define count_ops() -> CountOps:
 
 define is_plain_type(type_text: text) -> truth:
     type_text is "f64" or type_text is "truth" or type_text is "void"
+
+# --- Numbers in texts ---
+
+# "item {i}" is a number made a text and then joined to another. Where only the
+# join reads the number's text, `text_number` writes both at once instead.
+public define join_numbers(functions: list of IRFn) -> list of IRFn:
+    reads = count_reads()
+    edit out: list of IRFn = []
+    loop f in functions:
+        out = append(out, if has_numbers(f) then join_numbers_in(f, reads) else f)
+    out
+
+define has_numbers(f: IRFn) -> truth:
+    loop inst in f.instructions:
+        if inst.op is "int_to_text":
+            return true
+    false
+
+define join_numbers_in(f: IRFn, reads: table of number) -> IRFn:
+    edit insts = f.instructions
+    n = length(insts)
+    edit uses: list of number = []
+    loop inst in insts:
+        uses = append(uses, 0)
+    loop inst in insts:
+        kinds = get_or(reads, inst.op, 15)
+        edit read: list of number = if kinds >= 8 then inst.args else []
+        if kinds % 2 is 1:
+            read = append(read, inst.value)
+        if kinds // 2 % 2 is 1:
+            read = append(read, inst.lhs)
+        if kinds // 4 % 2 is 1:
+            read = append(read, inst.rhs)
+        loop id in read:
+            if id >= 0 and id < n:
+                uses[id] = uses[id] + 1
+    loop i in 0 until n:
+        inst = insts[i]
+        if inst.op is "text_concat":
+            right = is_lone_number(insts[inst.rhs], uses[inst.rhs])
+            left = is_lone_number(insts[inst.lhs], uses[inst.lhs])
+            if left or right:
+                at = if right then inst.rhs else inst.lhs
+                insts[i] = Inst{op: "text_number", type_text: "text", value: insts[at].value, lhs: if right then inst.lhs else 0 - 1, rhs: if right then 0 - 1 else inst.rhs, name: "", args: []}
+                insts[at] = Inst{op: "iconst", type_text: "i64", value: 0, lhs: 0, rhs: 0, name: "", args: []}
+    IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: insts}
+
+define is_lone_number(inst: Inst, uses: number) -> truth:
+    inst.op is "int_to_text" and uses is 1
 
 # --- Plain values ---
 
@@ -240,10 +289,10 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
     edit first: list of number = []
     edit next: list of number = []
     edit block: list of number = []
-    edit root: list of number = []     # the value this one is another name for
-    edit last: list of number = []     # where it is used last
-    edit spread: list of truth = []    # used outside its own block
-    edit wiped: list of number = []    # per variable: the nearest store below
+    edit root: list of number = []   # the value this one is another name for
+    edit last: list of number = []   # where it is used last
+    edit spread: list of truth = []  # used outside its own block
+    edit wiped: list of number = []  # per variable: the nearest store below
     # An argument, or something in one: the caller holds it all along.
     edit lent: list of truth = []
     # Something in a value that no name here can write in: there as long as that is.
