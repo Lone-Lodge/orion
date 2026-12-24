@@ -126,6 +126,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A list or a table may keep functions of numbers with fractions**, and one taken out answers
+  with its own type. One in a field of lists was called with the fraction cut off.
+- **`words`** asked for an orb that is no longer there.
 - **An `if` in a shader whose branches end in assignments** was refused with "a value is `void`".
 - **`get_or` on a `table of f32`** failed in clang, and answers with what the table holds.
 - **A function kept in a field of a generic type** answers with the type the value says: `t.begins(1)`

@@ -3609,7 +3609,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         map_r = ast_expr_to_ir(fn_value, scope, map_node)
         if is_sure_list(map_r):
             held = scope_bind(map_r.scope, "__held_{map_r.id}", map_r.id)
-            item = ast_expr_to_ir(map_r.function, held, {"kind": "Index", "object": temp_name(node, map_r.id), "index": key_node, "line": dfv_line(node), "col": dfv_col(node)})
+            item = ast_value_to_ir(map_r.function, held, {"kind": "Index", "object": temp_name(node, map_r.id), "index": key_node, "line": dfv_line(node), "col": dfv_col(node)})
             return ConvResult{function: item.function, scope: map_r.scope, id: item.id}
         refuse_no_table(map_r, callee, node)
         key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
@@ -3639,7 +3639,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         sc_named = get(args[0], "kind") is "Ident"
         sc_first = if sc_named then ConvResult{function: fn_value, scope: scope, id: 0} else ast_expr_to_ir(fn_value, scope, args[0])
         sc_key = demote_number_index(ast_expr_to_ir(sc_first.function, sc_first.scope, args[1]), node)
-        sc_last = ast_expr_to_ir(sc_key.function, sc_key.scope, args[2])
+        sc_last = ast_value_to_ir(sc_key.function, sc_key.scope, args[2])
         sc_tgt = if sc_named then ast_expr_to_ir(sc_last.function, sc_last.scope, args[0]) else sc_first
         sc_val = if sc_named then ConvResult{function: sc_tgt.function, scope: sc_tgt.scope, id: sc_last.id} else sc_last
         sc_tgt_type = get_value_type(sc_val.function, sc_tgt.id)
@@ -3658,6 +3658,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             par_refuse(node, "the turns of a parallel loop run at the same time, and a table is shared by them: write to a list with a place for every turn, and fill the table after the loop")
         if sc_is_map:
             edit sc_mv = sc_val
+            if type_kind(sc_tgt_type) is not "table" and is_signed_fn(get_value_type(sc_val.function, sc_val.id)): refuse_function_here(args[2])
             if type_kind(sc_tgt_type) is "table":
                 sc_mv = fit_elem(sc_val, sc_tgt.id, extract_map_val(sc_tgt_type), node)
             pr_ms = ir_fn_push(sc_mv.function, ir_map_set_val(sc_tgt.id, sc_key.id, sc_mv.id, sc_tgt_type))
@@ -3689,7 +3690,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         list_node = args[0]
         val_node = args[1]
         list_r = ast_expr_to_ir(fn_value, scope, list_node)
-        val_pre = ast_expr_to_ir(list_r.function, list_r.scope, val_node)
+        val_pre = ast_value_to_ir(list_r.function, list_r.scope, val_node)
         # The `number` boundary, element side: coerce a pushed value to
         # the list's known element class, both directions, exactly.
         val_r = fit_elem(val_pre, list_r.id, extract_list_elem(get_value_type(val_pre.function, list_r.id)), node)
@@ -3708,7 +3709,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         list_node = args[0]
         val_node = args[1]
         list_r = ast_expr_to_ir(fn_value, scope, list_node)
-        val_pre = ast_expr_to_ir(list_r.function, list_r.scope, val_node)
+        val_pre = ast_value_to_ir(list_r.function, list_r.scope, val_node)
         val_r = fit_elem(val_pre, list_r.id, extract_list_elem(get_value_type(val_pre.function, list_r.id)), node)
         # Carry the element type onto the result, exactly like `push` above.
         # Without this, `edit x = []` (allocated list:i64) stays list:i64 through
@@ -4268,7 +4269,8 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
     edit first_elem_class = ""
     loop index in 0 until n_items:
         item_node = items[index]
-        item_pre = ast_expr_to_ir(current_fn, current_scope, item_node)
+        item_pre = ast_value_to_ir(current_fn, current_scope, item_node)
+        if index > 0 and signatures_differ(get_value_type(item_pre.function, item_pre.id), get_value_type(item_pre.function, item_ids[0])): refuse_function_here(item_node)
         # A literal's element class is set by its first item; later
         # number/whole items coerce to it ([1, 2.5] is a number list).
         edit item_r = item_pre
@@ -5154,9 +5156,10 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
         # Emit const_str for key, walk value expr.
         pr_key = ir_fn_push(current_fn, ir_const_str(key_text))
         current_fn = pr_key.function
-        val_r = ast_expr_to_ir(current_fn, current_scope, val_node)
+        val_r = ast_value_to_ir(current_fn, current_scope, val_node)
         current_fn = val_r.function
         current_scope = val_r.scope
+        if index > 0 and signatures_differ(get_value_type(current_fn, val_r.id), get_value_type(current_fn, pair_ids[1])): refuse_function_here(val_node)
         pair_ids = append(pair_ids, pr_key.id)
         pair_ids = append(pair_ids, val_r.id)
     # The value type comes from the pairs, so get()/[] recover it later.
@@ -5486,9 +5489,11 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # those places ask `ast_value_to_ir`, and everything else refuses it here.
 public define ast_expr_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     r = ast_value_to_ir(fn_value, scope, node)
-    if is_signed_fn(get_value_type(r.function, r.id)):
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a function of numbers with fractions can be called, bound to a name, handed to a function or kept in a field declared `function(number) -> number`, but not used here")
+    if is_signed_fn(get_value_type(r.function, r.id)): refuse_function_here(node)
     r
+
+define refuse_function_here(node: table):
+    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a function of numbers with fractions can be called, bound to a name, handed to a function, kept in a list or a table of such functions, or in a field declared `function(number) -> number`, but not used here")
 
 # Call through a function value, giving each argument the register its
 # signature says.
@@ -5498,7 +5503,7 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
     if is_known_number(fn_value, held_id) or (held_kind is not "" and held_kind is not "number" and held_kind is not "function" and not is_unreliable_ptr(fn_value, held_id)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{spoken}` is a `{friendly_type(held_type)}`, not a function")
         return ConvResult{function: fn_value, scope: scope, id: held_id}
-    sig = bytes_of(held_type)
+    sig = bytes_of(fn_registers(held_type))
     signed = is_signed_fn(held_type)
     n = length(arg_ids)
     if signed and length(sig) - 5 is not n:
@@ -6253,25 +6258,32 @@ define fn_type_text(params: [text], ret: text) -> text:
         sig = sig + (if is_real_ir(p) then "r" else "w")
     sig = sig + (if is_real_ir(ret) then ".r" else ".w")
     if contains(sig, "r"):
-        return "fn:" + sig
+        return "fn:" + sig + (if storage_is_ptr(ret) or ret is "truth" then "=" + ret else "")
     if storage_is_ptr(ret) or ret is "truth" then "fn=" + ret else "fn"
 
 define is_fn_type(t: text) -> truth:
     t is "fn" or is_signed_fn(t) or fn_answer(t) is not ""
 
 # What a function kept in a list, a table or a `some` answers with, when its
-# type says: `fn=text`. "" where it does not.
+# type says: `fn=text`, `fn:r.w=text`. "" where it does not.
 define fn_answer(t: text) -> text:
-    if starts_text(t, "fn=") then text_after(t, 3) else ""
+    if starts_text(t, "fn=") then text_after(t, 3) else text_after(t, bytes_count(fn_registers(t)) + 1)
+
+# `fn:r.w` of `fn:r.w=text`: where its numbers travel, and nothing of what it answers.
+define fn_registers(t: text) -> text:
+    if not starts_text(t, "fn:"): return t
+    loop i in 3 until bytes_count(t):
+        if byte_at(t, i) is 61: return part(t, 0, i)
+    t
 
 define is_signed_fn(t: text) -> truth:
     bytes_count(t) > 3 and starts_text(t, "fn:")
 
 define handed_fn_type(t: text) -> text:
-    if is_signed_fn(t) then t else "fn"
+    if is_signed_fn(t) then fn_registers(t) else "fn"
 
 define signatures_differ(a: text, b: text) -> truth:
-    (is_signed_fn(a) or is_signed_fn(b)) and a is not b
+    (is_signed_fn(a) or is_signed_fn(b)) and fn_registers(a) is not fn_registers(b)
 
 # The type of function `fn_name` used as a value; `skip` leaves out a lambda's env.
 define fn_value_type(fn_name: text, skip: number, ret: text, node: table) -> text:
@@ -6430,11 +6442,15 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
 
 # Does value `value_id` break the promise `want`? Dynamic reads are believed.
 define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: truth) -> truth:
-    if is_signed_fn(want) or is_signed_fn(get_value_type(fn_value, value_id)):
-        return get_value_type(fn_value, value_id) is not want
+    got = get_value_type(fn_value, value_id)
+    if is_signed_fn(want) or is_signed_fn(got):
+        return signatures_differ(want, got) or answers_clash(want, got)
     if is_unreliable_ptr(fn_value, value_id):
         return false
     types_clash(want, want_sure, get_value_type(fn_value, value_id), is_sure_number(fn_value, value_id))
+
+define answers_clash(want: text, got: text) -> truth:
+    fn_answer(want) is not "" and fn_answer(got) is not "" and types_clash(fn_answer(want), false, fn_answer(got), false)
 
 define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
     if want is "_" or got is "_":
@@ -6447,8 +6463,8 @@ define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> 
     got_kind = type_kind(got)
     if want_kind is "" or got_kind is "":
         return false
-    if want_kind is "function" and got_kind is "function" and fn_answer(want) is not "" and fn_answer(got) is not "":
-        return types_clash(fn_answer(want), false, fn_answer(got), false)
+    if want_kind is "function" and got_kind is "function":
+        return signatures_differ(want, got) or answers_clash(want, got)
     if want_kind is "list" and got_kind is "list":
         return elems_clash(extract_list_elem(want), want_sure, extract_list_elem(got), got_sure)
     if want_kind is "table" and got_kind is "table":
@@ -6620,12 +6636,12 @@ define friendly_fn_name(n: text) -> text:
 # i64-vs-pointer and exempts f64 - so collapsing both to `number` cannot make
 # an error read "declared number but returns number".
 define friendly_fn_type(t: text) -> text:
-    b = bytes_of(t)
+    b = bytes_of(fn_registers(t))
     n = length(b)
     edit out = ""
     loop i in 3 until n - 2:
         out = out + (if i is 3 then "" else ", ") + (if b[i] is 114 then "number" else "_")
-    "function({out})" + (if b[n - 1] is 114 then " -> number" else "")
+    "function({out})" + (if b[n - 1] is 114 then " -> number" else if fn_answer(t) is not "" then " -> {friendly_type(fn_answer(t))}" else "")
 
 define friendly_type(t: text) -> text: friendly_with(t, "number")
 
@@ -10858,7 +10874,21 @@ define num_fn_sites(node: table, fn_name: text) -> [table]:
             callee = num_callee(fn_name, get(one, "callee"))
             if slot_has(num_k_note("fnp", callee, "")):
                 out = append(out, num_name_site(callee, ""))
+        if slot_has(num_k_note("keepsfns", "", "")):
+            loop holder in num_taken_from(one):
+                kept = num_elem_site(holder, fn_name)
+                if kept is not "" and num_site_count(num_kept_site(kept)) > 0: out = append(out, num_kept_site(kept))
+                # `[half, twice][i]`
+                loop it in num_stored(holder): out = out + num_fn_sites(it, fn_name)
     out
+
+# The list or table `node` takes a value out of.
+define num_taken_from(node: table) -> [table]:
+    kind = get(node, "kind")
+    reads = kind is "Call" and (get(node, "callee") is "get" or get(node, "callee") is "at" or get(node, "callee") is "get_or")
+    if kind is "Index": return num_holders(get_map(node, "object"))
+    if kind is "Question": return num_holders(get_map(node, "inner"))
+    if reads and length(get_list(node, "args")) > 0 then num_holders(get_list(node, "args")[0]) else []
 
 define num_name_site(owner: text, name: text) -> table:
     {"at": "name", "owner": owner, "name": name}
@@ -10869,12 +10899,13 @@ define num_site_count(site: table) -> number:
         "lambda" then length(get_list(get_map(site, "lam"), "params"))
         "fn" then slot_int_or_zero(num_k_note("isfn", "", name))
         "field" then slot_int_or_zero(num_k_note("ffargs", "", name))
+        "kept" then slot_int_or_zero(num_k_note("keptargs", "", name))
         else slot_int_or_zero(num_k_note("fnargs", get(site, "owner"), name))
 
 # At least `n` arguments reach the function this name holds.
 define num_site_takes(site: table, n: number):
-    if get(site, "at") is "name" and n > num_site_count(site):
-        slot_set(num_k_note("fnargs", get(site, "owner"), get(site, "name")), n)
+    if (get(site, "at") is "name" or get(site, "at") is "kept") and n > num_site_count(site):
+        slot_set(num_k_note(if get(site, "at") is "name" then "fnargs" else "keptargs", get(site, "owner"), get(site, "name")), n)
         slot_set("num:changed", 1)
 
 define num_site_key(site: table, j: number) -> text:
@@ -10884,6 +10915,7 @@ define num_site_key(site: table, j: number) -> text:
         "lambda" then num_k_lampar(get_map(site, "lam"), owner, j)
         "fn" then if j < 0 then num_k_ret(name) else num_k_var(name, num_told(num_k_pname(name, j)))
         "field" then if j < 0 then num_k_ffret(name) else num_k_ffpar(name, j)
+        "kept" then "{name}:fn:{j}"
         else if j < 0 then num_k_ftret(owner, name) else num_k_ftpar(owner, name, j)
 
 define num_site_real(site: table, j: number) -> truth:
@@ -10929,6 +10961,64 @@ define num_hold_fn(home: table, value: table, fn_name: text):
                 num_site_mark(site, j)
             else if num_site_real(site, j):
                 num_site_mark(home, j)
+
+# The functions a list or a table keeps have one signature: `site` is where its elements
+# are asked about.
+define num_kept_site(site: text) -> table:
+    {"at": "kept", "owner": "", "name": site}
+
+define num_holds_fn(t: table) -> truth:
+    held = num_held_type(t)
+    get(held, "kind") is "FnType" or (get(held, "kind") is not "" and num_holds_fn(held))
+
+# What a type that keeps functions says about them.
+define num_register_kept(t: table, site: text):
+    held = num_held_type(t)
+    if get(held, "kind") is "FnType":
+        num_mark(num_k_note("keepsfns", "", ""))
+        home = num_kept_site(site)
+        ps = get_list(held, "params")
+        num_site_takes(home, length(ps))
+        if num_is_declared_real(get_or(get_map(held, "ret"), "name", "")): num_mark(num_site_key(home, 0 - 1))
+        loop j, p in ps:
+            if num_is_declared_real(get_or(p, "name", "")): num_mark(num_site_key(home, j))
+    else if get(held, "kind") is not "":
+        num_register_kept(held, num_k_in(site, 1))
+
+# `node` lands in the list or table asked about at `site`, `depth` levels in.
+define num_keep_fns(node: table, fn_name: text, site: text, depth: number):
+    holders = num_holders(node)
+    sites = num_sites(holders, fn_name)
+    home = num_kept_site(site)
+    loop i, one in holders:
+        loop it in num_stored(one):
+            if depth is 0 then num_hold_fn(home, it, fn_name) else num_keep_fns(it, fn_name, site, depth - 1)
+        loop inner in num_wrapped(one):
+            at = depth + get_int(inner, "level")
+            if at is 0 then num_hold_fn(home, get_map(inner, "arg"), fn_name) else num_keep_fns(get_map(inner, "arg"), fn_name, site, at - 1)
+        if sites[i] is not "" and num_k_in(sites[i], depth) is not site: num_one_signature(home, num_kept_site(num_k_in(sites[i], depth)))
+
+# The values written in a literal, or the one a store puts there.
+define num_stored(node: table) -> [table]:
+    edit out: [table] = []
+    kind = get(node, "kind")
+    if kind is "ListLit": return get_list(node, "items")
+    if kind is "MapLit":
+        loop pair in get_list(node, "pairs"): out = append(out, get_map(pair, "value"))
+    if kind is "Call" and num_is_store(get(node, "callee")) and length(get_list(node, "args")) > 1:
+        args = get_list(node, "args")
+        out = append(out, args[length(args) - 1])
+    out
+
+define num_one_signature(a: table, b: table):
+    num_site_takes(a, num_site_count(b))
+    num_site_takes(b, num_site_count(a))
+    loop j in 0 - 1 until num_site_count(a):
+        num_join_elems(a, b, j)
+        if num_site_real(a, j):
+            num_site_mark(b, j)
+        else if num_site_real(b, j):
+            num_site_mark(a, j)
 
 # What a written function type says about the function `name` of `owner` holds.
 define num_register_fntype(t: table, owner: text, name: text):
@@ -11222,6 +11312,8 @@ define num_agree(node: table, fn_name: text, site: text, from: number):
             num_mark(num_k_in(site, d))
         if slot_has(num_k_in(site, d)):
             num_mark_elems(node, fn_name, d + from)
+        if slot_has(num_k_note("keepsfns", "", "")):
+            num_keep_fns(node, fn_name, num_k_in(site, d), d + from)
 
 define num_k_pname(fn_name: text, i: number) -> text:
     "{slot_get(\"num:run\")}pnm:{fn_name}:{i}"
@@ -11380,6 +11472,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_same_tuple(val, fn_name, get(stmt, "name"))
         if has(stmt, "decl_type"):
             num_register_fntype(get_map(stmt, "decl_type"), fn_name, get(stmt, "name"))
+            num_register_kept(get_map(stmt, "decl_type"), num_k_elem(fn_name, get(stmt, "name")))
         num_hold_fn(num_name_site(fn_name, get(stmt, "name")), val, fn_name)
     if kind is "Return":
         rex = get(stmt, "expr")
@@ -11405,6 +11498,8 @@ define num_scan_stmt(stmt: table, fn_name: text):
         if num_elem_real(get(stmt, "iter"), fn_name, 0):
             num_mark(num_k_var(fn_name, get(stmt, "var")))
         num_agree(get(stmt, "iter"), fn_name, num_k_elem(fn_name, get(stmt, "var")), 1)
+        if slot_has(num_k_note("keepsfns", "", "")):
+            num_hold_fn(num_name_site(fn_name, get(stmt, "var")), {"kind": "Index", "object": get_map(stmt, "iter"), "index": {"kind": "Int", "value": "0"}}, fn_name)
         num_carry_tv(fn_name, get(stmt, "var"), get(stmt, "iter"), 1)
         num_scan_block(get(stmt, "body"), fn_name)
     if kind is "ForRange":
@@ -11557,6 +11652,8 @@ define num_scan_expr(given: table, fn_name: text):
         num_scan_expr(get(node, "cond"), fn_name)
         num_scan_expr(get(node, "then"), fn_name)
         num_scan_expr(get(node, "else"), fn_name)
+    loop it in num_stored(node):
+        if length(num_fn_sites(it, fn_name)) > 0: num_mark(num_k_note("keepsfns", "", ""))
     if kind is "ListLit" or kind is "Tuple":
         loop it in get_list(node, "items"):
             num_scan_expr(it, fn_name)
@@ -11639,8 +11736,9 @@ define num_register(decls: [table]):
                 # "the site holds numbers", both have to AGREE with the
                 # argument rather than promote it, and both build a literal
                 # written at the call real.
-                if has(p, "type") and num_holds_number(get(p, "type")):
+                if has(p, "type") and (num_holds_number(get(p, "type")) or num_holds_fn(get(p, "type"))):
                     slot_set(num_k_lpnum(fname, pi), 1)
+                    num_register_kept(get_map(p, "type"), num_k_elem(fname, get(p, "name")))
                 # A TUPLE parameter is one site per field, the same way a
                 # tuple return already was. Registering it here is what lets a
                 # call mark the fields its argument actually fills.
@@ -11665,8 +11763,9 @@ define num_register(decls: [table]):
                 slot_set(num_k_ret(fname), 1)
             if has(d, "ret"):
                 num_register_fntype(get(d, "ret"), fname, "")
-            if has(d, "ret") and num_holds_number(get(d, "ret")):
+            if has(d, "ret") and (num_holds_number(get(d, "ret")) or num_holds_fn(get(d, "ret"))):
                 slot_set(num_k_lret(fname), 1)
+                num_register_kept(get_map(d, "ret"), num_k_eret(fname))
             # A TUPLE answer: note it, and seed any position declared real.
             if has(d, "ret") and get(get(d, "ret"), "kind") is "TupleType":
                 slot_set(num_k_tnum(fname), 1)
@@ -11692,6 +11791,7 @@ define num_register(decls: [table]):
                     slot_set(num_k_note("fother", get_or(d, "name", ""), get(fd, "name")), 1)
                 if num_is_declared_real(get_or(get(fd, "type"), "name", "")):
                     slot_set(num_k_field(get(d, "name"), get(fd, "name")), 1)
+                num_register_kept(get_map(fd, "type"), num_k_in(num_k_field(get(d, "name"), get(fd, "name")), 1))
                 if get(get(fd, "type"), "kind") is "FnType":
                     slot_set(num_k_note("nofn", "", get(fd, "name")), 1)
                     ffty = get(fd, "type")
@@ -11804,8 +11904,10 @@ define num_resolve_type(t: table, key: text) -> table:
 # it holds. `elem_key` answers the second.
 define num_resolve_site(t: table, key: text, elem_key: text) -> table:
     if get(num_held_type(t), "kind") is "FnType":
-        # A list or table keeps functions of whole numbers only.
-        held = num_resolve_fntype(num_held_type(t), "", "", false)
+        fn_type = num_held_type(t)
+        edit ps: [table] = []
+        loop j, p in get_list(fn_type, "params"): ps = append(ps, num_resolve_part(p, "{elem_key}:fn:{j}"))
+        held = set(set(fn_type, "params", ps), "ret", num_resolve_part(get_map(fn_type, "ret"), "{elem_key}:fn:-1"))
         return if get(t, "kind") is "List" then set(t, "elem", held) else set(t, "args", append([], held))
     if get(t, "kind") is "Named" and has(t, "args"):
         edit args: [table] = []
@@ -12262,7 +12364,7 @@ define num_rewrite_data(d: table) -> table:
             loop fwj in 0 until length(fwsrc):
                 fwps = append(fwps, num_resolve_part(fwsrc[fwj], num_k_ffpar(get(fd, "name"), fwj)))
             f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_part(get_map(fwt, "ret"), num_k_ffret(get(fd, "name")))))
-        if num_is_number(get(fd, "type")) or num_holds_number(get(fd, "type")):
+        if num_is_number(get(fd, "type")) or num_holds_number(get(fd, "type")) or num_holds_fn(get(fd, "type")):
             site = num_k_field(get(d, "name"), get(fd, "name"))
             f2 = set(fd, "type", num_resolve_site(get(fd, "type"), site, num_k_in(site, 1)))
         fs = append(fs, f2)
