@@ -38,12 +38,23 @@ harbour.mole: wall.height = 5
 |---|---|
 | look | `state` `things [path]` `see <path>` `help` |
 | change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` |
+| see it | `picture [name]` |
 | time | `pause` `go` `step [n]` `back [n]` |
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
   it does not read, the answer says why, and the file is as it was.
 - **Time goes back** since a game is a value: `back 60` is how it was 60 steps ago. The file
   stays as it is now, so change a wall, go back, and see what would have happened.
+- **An AI can see the game.** `orbit ask picture before` answers `build/pictures/before.png`,
+  which is what the game shows right then. Go back, change a wall, step as far again and take
+  another, and there are two to lay side by side. The game gives it when it has drawn:
+
+```orion
+if picture_asked(live): give_picture(edit live, s.width, s.height, screen_pixels())
+```
+
+  `screen_pixels` is from `gpu`. Any list of pixels does, so a game without a window can
+  draw a map of itself.
 - **Questions of the game's own**: what the bridge does not know comes in `asked(live)`, and
   `answer` answers it. `ask` and `last_answer` do the same from inside the program, for a
   page or a line to type in.
@@ -60,6 +71,7 @@ can ask, and web pages that try are hung up on.
 | in the loop | `open_bridge` `meet` `usual_port` |
 | to the file | `save_thing` `add_thing` `remove_thing` |
 | questions | `asked` `answer` `ask` `last_answer` `ask_bridge` |
+| pictures | `picture_asked` `give_picture` |
 | how it is | `bridge_step` `bridge_why` |
 | no file, as in a page | `give_text` `bridge_text` |
 
