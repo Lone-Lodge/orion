@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`world` orb** - many objects at once (ECS): ids that never mean another object,
   a packed column for each kind of data, and systems that run on all cores with the
   same answer every time. It takes the place of `store` and `timer`, which are gone.
+- **`math` has vectors, turns and matrices**: `Vec2`, `Vec3`, `Vec4`, `Quat` and `Mat4`
+  in `f32`. `ori` uses them; its own `V3` is gone.
+- **`examples/swarm`** - 100,000 moving objects, on its own and in a page, with the same
+  answer in both.
 - **`p.xs[i] = v` and `f(edit p.xs)`** change a list in a field where it stands, and
   `edit` parameters no longer copy the list they are given.
 - **Small functions over records of numbers cost nothing**: they are put where they
