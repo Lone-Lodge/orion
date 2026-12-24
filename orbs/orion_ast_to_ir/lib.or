@@ -594,6 +594,9 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
     if dtn is "f32":
         near = as_real(base.function, base.id, "f32")
         return ConvResult{function: near.function, scope: base.scope, id: near.id}
+    if dtn is "int":
+        wide = as_wide(base.function, base.id)
+        return ConvResult{function: wide.function, scope: base.scope, id: wide.id}
     if not is_sized_int_name(dtn):
         return base
     pm = otir_mask_to(base.function, base.id, dtn)
@@ -607,7 +610,8 @@ define otir_kept(inst: Inst, rounds: truth, node: table) -> Inst:
 define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, right_id: number, node: table) -> ConvResult:
     edit pr = PushResult{function: fn2, id: 0 - 1}
     # A sized number goes round at its own width, below.
-    rounds = has(node, "wraps") or sized_peer(get_value_type(fn2, left_id), get_value_type(fn2, right_id)) is not ""
+    peer = sized_peer(node, op, get_value_type(fn2, left_id), get_value_type(fn2, right_id))
+    rounds = has(node, "wraps") or peer is not ""
     if op is "+":
         pr = ir_fn_push(fn2, otir_kept(ir_iadd(left_id, right_id), rounds, node))
     if op is "-":
@@ -651,11 +655,9 @@ define ast_binary_to_ir(fn2: IRFn, scope: Scope, op: text, left_id: number, righ
     # Comparisons and the truth ops stay unmasked: their result is 0/1, and
     # sub-64 sized values in i64 storage are always in signed range anyway.
     wrapping = op is "+" or op is "-" or op is "*" or op is "//" or op is "%" or op is "&" or op is "|" or op is "^" or op is "<<"
-    if wrapping and pr.id >= 0:
-        peer = sized_peer(get_value_type(pr.function, left_id), get_value_type(pr.function, right_id))
-        if peer is not "":
-            pm = otir_mask_to(pr.function, pr.id, peer)
-            return ConvResult{function: pm.function, scope: scope, id: pm.id}
+    if wrapping and pr.id >= 0 and peer is not "":
+        pm = otir_mask_to(pr.function, pr.id, peer)
+        return ConvResult{function: pm.function, scope: scope, id: pm.id}
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
 # Mark a statement whose answer nobody asks for: its branches may end in
@@ -678,6 +680,22 @@ define marked_as(node: table, by: table) -> table:
     if has(by, "unread"):
         return marked(node, "unread")
     if has(by, "unsaid") then marked(node, "unsaid") else node
+
+# A whole number on its way into a name that holds fewer bits. One declared so goes
+# round, and one that only began so is no reason to lose anything.
+define cut_to_name(fn_value: IRFn, id: number, slot_id: number, name: text, stmt: table) -> PushResult:
+    slot = fn_value.instructions[slot_id]
+    held = slot.type_text
+    # An `edit` parameter is declared where the function is.
+    declared = slot.name is "declared" or fn_value.instructions[fn_value.instructions[slot_id + 1].lhs].op is "param"
+    given = get_value_type(fn_value, id)
+    value = get_map(stmt, "value")
+    if not is_whole_ir(given) or given is held or is_written_in(value, held) or (sized_width(given) > 0 and sized_width(given) < sized_width(held)):
+        return PushResult{function: fn_value, id: id}
+    refuse_misfit(value, held)
+    if not declared:
+        compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{subst_spoken_name(name)}` began as a `{held}` and cannot hold every `{friendly_type(given)}`; say what it is where it begins, `edit {subst_spoken_name(name)}: number = ...`, or `: {held}` to go round")
+    otir_mask_to(fn_value, id, held)
 
 define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     stmts = get_list(node, "stmts")
@@ -797,7 +815,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # inference can't recover the element type of an empty `[]`.
                 value_type = if has(stmt, "decl_type") then ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), current_scope) else get_value_type(current_fn, er.id)
                 refuse_other_signature(current_fn, er.id, value_type, name, stmt)
-                pr_alloca = ir_fn_push(current_fn, if has(stmt, "decl_type") then ir_declared_alloca(value_type) else ir_alloca(value_type))
+                pr_alloca = ir_fn_push(current_fn, if has(stmt, "decl_type") or get(get_map(stmt, "value"), "kind") is "Cast" then ir_declared_alloca(value_type) else ir_alloca(value_type))
                 ptr_id = pr_alloca.id
                 pr_store = ir_fn_push(pr_alloca.function, ir_store(ptr_id, er.id))
                 current_fn = pr_store.function
@@ -822,6 +840,10 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                         same_width = as_real(current_fn, er.id, slot_type)
                         current_fn = same_width.function
                         er = ConvResult{function: current_fn, scope: current_scope, id: same_width.id}
+                    if sized_width(slot_type) > 0:
+                        cut = cut_to_name(current_fn, er.id, ptr_id, name, stmt)
+                        current_fn = cut.function
+                        er = ConvResult{function: current_fn, scope: current_scope, id: cut.id}
                     new_type = get_value_type(current_fn, er.id)
                     # All ptr-typed values (text/list/map/struct:T/list:T) share
                     # the same LLVM storage. Only flag a mismatch when one side
@@ -1363,8 +1385,7 @@ define coerce_to_elem(prior: ConvResult, elem_class: text, node: table) -> ConvR
         return ConvResult{function: pr_ms.function, scope: prior.scope, id: pr_ms.id}
     if elem_class is "i64" and sized_width(value_type) > 0:
         # A `u8` in a list of `number` is a `number`, and so is what comes after it.
-        no_more = ir_fn_push(prior.function, ir_iconst(0))
-        whole = ir_fn_push(no_more.function, ir_iadd(prior.id, no_more.id))
+        whole = as_wide(prior.function, prior.id)
         return ConvResult{function: whole.function, scope: prior.scope, id: whole.id}
     if wants_reals(prior.function, prior.id, elem_class):
         reals = list_as_real(prior.function, prior.id, elem_class, node)
@@ -3349,7 +3370,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 result = ConvResult{function: ti_tp.function, scope: ti_r.scope, id: ti_tp.id}
             else:
                 refuse_operand(ti_r.function, ti_r.id, 78, callee, node)
-                result = ti_r
+                wide = as_wide(ti_r.function, ti_r.id)
+                result = ConvResult{function: wide.function, scope: ti_r.scope, id: wide.id}
     if is_print_line:
         arg0 = args[0]
         arg_kind = get(arg0, "kind")
@@ -4218,6 +4240,8 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
             first_elem_class = "f64"
             item_r = coerce_to_elem(item_pre, "f64", item_node)
         else:
+            # `[b, 70000]` holds numbers although `b` is a `u8`; `[1 as u8, n]` says `u8`.
+            if get(items[0], "kind") is not "Cast": first_elem_class = wider_whole(first_elem_class, get_value_type(item_pre.function, item_pre.id), item_node)
             item_r = coerce_to_elem(item_pre, first_elem_class, item_node)
         if index is 0 and first_elem_class is "f64":
             item_r = coerce_to_elem(item_pre, "f64", item_node)
@@ -4232,6 +4256,10 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
                 wide = as_real(current_fn, item_ids[at], "f64")
                 current_fn = wide.function
                 item_ids[at] = wide.id
+        if is_whole_ir(first_elem_class) and first_elem_class is not get_value_type(current_fn, item_ids[0]):
+            grown = if first_elem_class is "i64" then as_wide(current_fn, item_ids[0]) else otir_mask_to(current_fn, item_ids[0], first_elem_class)
+            current_fn = grown.function
+            item_ids[0] = grown.id
         first_id = item_ids[0]
         elem_type = get_value_type(current_fn, first_id)
         edit told = "_"
@@ -5130,17 +5158,56 @@ define sized_width(t: text) -> number:
         return 32
     0
 
-# The type a two-sided integer op computes IN: a sized side captures a plain
-# i64 side (that is how a literal takes the sized type in arithmetic), the
-# wider of two sized sides wins, anything else means "leave it alone".
-define sized_peer(lt: text, rt: text) -> text:
+# The type a sum of whole numbers goes round in, or "" for a `number`, which holds
+# more than any of the others. The wider of two wins, and a written number takes the
+# type of what it stands beside when it fits there: `b + 1` is a `u8` when `b` is.
+# How far a value is shifted says nothing about the value.
+define sized_peer(node: table, op: text, lt: text, rt: text) -> text:
     lw = sized_width(lt)
     rw = sized_width(rt)
-    if lw > 0 and (rw > 0 or rt is "i64"):
+    if op is "<<" or op is ">>":
+        return if lw > 0 then lt else ""
+    if lw > 0 and rw > 0:
         return if rw > lw then rt else lt
-    if rw > 0 and lt is "i64":
+    if lw > 0 and rt is "i64" and is_written_in(get_map(node, "right"), lt):
+        return lt
+    if rw > 0 and lt is "i64" and is_written_in(get_map(node, "left"), rt):
         return rt
     ""
+
+# The type that holds both what is of type `t` and the whole number `node`.
+define wider_whole(t: text, given: text, node: table) -> text:
+    if sized_width(t) is 0 or is_written_in(node, t): return t
+    if given is "i64" or sized_width(given) > sized_width(t) then given else t
+
+# Is `node` a number written out, such as `255`, `-1` or `1 << 4`, that `t` can hold?
+define is_written_in(node: table, t: text) -> truth:
+    choose written_whole(node):
+        some(v) then otir_int_fits(v, t)
+        none then false
+
+define written_whole(node: table) -> maybe number:
+    kind = get(node, "kind")
+    if kind is "Int" and not has(node, "truth"): return some(parse_int(get(node, "value")))
+    if kind is "Unary" and get(node, "op") is "neg":
+        return some(0 - written_whole(get_map(node, "operand"))?)
+    if kind is not "Binary": return none
+    a = written_whole(get_map(node, "left"))?
+    b = written_whole(get_map(node, "right"))?
+    op = get(node, "op")
+    # What is far outside every type cannot fit, and must not stop the compiler.
+    if not otir_int_fits(a, "u32") or not otir_int_fits(b, "i32"): return none
+    if op is "+" then some(a + b)
+    else if op is "-" then some(a - b)
+    else if op is "*" then some(a * b)
+    else if op is "<<" and b >= 0 and b < 32 then some(a * (1 << b))
+    else none
+
+# A `u8` where a `number` is asked for, as a `number`.
+define as_wide(fn_value: IRFn, id: number) -> PushResult:
+    if sized_width(get_value_type(fn_value, id)) is 0: return PushResult{function: fn_value, id: id}
+    nothing = ir_fn_push(fn_value, ir_iconst(0))
+    ir_fn_push(nothing.function, ir_iadd(id, nothing.id))
 
 # Wrap `id` to `tname`'s width, and TYPE the result as `tname` so the next
 # op in a chain wraps too: unsigned masks with AND, signed sign-extends via
@@ -6919,6 +6986,10 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             pr_rt = as_real(tail_fn, tail_id, ret_type)
             tail_fn = pr_rt.function
             tail_id = pr_rt.id
+        if sized_width(ret_type) > 0 and is_whole_ir(rt_body) and rt_body is not ret_type:
+            cut = otir_mask_to(tail_fn, tail_id, ret_type)
+            tail_fn = cut.function
+            tail_id = cut.id
         if is_real_ir(rt_body) and ret_type is "i64" and not ret_undeclared and not slot_has(otir_k1("gen", name)):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` answers a whole number, and this answer may have a fraction; round it")
         if is_real_ir(rt_body) and is_whole_ir(ret_type):
@@ -10307,13 +10378,14 @@ define num_k_ret(fn_name: text) -> text:
 define num_k_pnum(fn_name: text, i: number) -> text:
     "{slot_get(\"num:run\")}pn:{fn_name}:{i}"
 
-# A FIELD site, keyed by the field NAME alone rather than by type-and-name.
-# A read `c.hi` does not say which type `c` is - the pass runs before anything
-# resolves that - so the name is what both ends can agree on. Two types that
-# share a field name share its answer, which over-approximates, which is the
-# safe direction.
-define num_k_field(field: text) -> text:
-    "{slot_get(\"num:run\")}f:{field}"
+# A FIELD site. `owner_pass` has written which type `c` is of into `c.hi`, and each
+# type answers for its own field. Where it could not tell, the type is "": that site is
+# real when the field is in any type that has one, which is the safe direction.
+define num_k_field(of_type: text, field: text) -> text:
+    "{slot_get(\"num:run\")}f:{of_type}:{field}"
+
+define num_field_site(node: table) -> text:
+    num_k_field(get_or(node, "of", ""), get(node, "field"))
 
 # The ELEMENT site of a list. `xs: [number]` is two questions - what the
 # binding is, and what it holds - and only the second one has an answer here.
@@ -10908,7 +10980,7 @@ define num_never(node: table, fn_name: text) -> truth:
     if kind is "Ident":
         return num_only_other(fn_name, get(node, "name"))
     if kind is "Field":
-        return num_only_other("", get(node, "field"))
+        return num_only_other("", num_field_site(node))
     if kind is "Call":
         return slot_has(num_k_note("rother", "", num_callee(fn_name, get(node, "callee"))))
     if kind is "If" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
@@ -10935,9 +11007,11 @@ define num_elem_site(given: table, fn_name: text) -> text:
         return num_k_elem(fn_name, get(node, "name"))
     if kind is "Field":
         place = num_tuple_place(node, fn_name)
-        return num_k_in(if place is "" then num_k_field(get(node, "field")) else place, 1)
+        # A list read out of a type nobody knows may be any type's.
+        if place is "" and not has(node, "of"): num_mark(num_k_note("anyof", "", get(node, "field")))
+        return num_k_in(if place is "" then num_field_site(node) else place, 1)
     if kind is "StructCons":
-        return num_struct_site(get(node, "name"))
+        return num_struct_site(get_or(node, "of", get(node, "name")))
 
     if kind is "Index":
         outer = num_elem_site(get(node, "object"), fn_name)
@@ -11104,7 +11178,7 @@ define num_type_of(given: table, fn_name: text) -> text:
     if kind is "Ident":
         return num_told(num_k_note("typed", fn_name, get(node, "name")))
     if kind is "Field":
-        return num_told(num_k_note("typed", "", get(node, "field")))
+        return num_told(num_k_note("typed", "", num_field_site(node)))
     if kind is "Call":
         return num_told(num_k_note("typed", num_callee(fn_name, get(node, "callee")), ""))
     ""
@@ -11143,7 +11217,7 @@ define num_expr_real(node: table, fn_name: text) -> truth:
             real = true
     if kind is "Field":
         place = num_tuple_place(node, fn_name)
-        real = slot_has(if place is "" then num_k_field(get(node, "field")) else place)
+        real = slot_has(if place is "" then num_field_site(node) else place)
     if kind is "Question":
         real = slot_has(num_k_vpay(num_unwraps(node, fn_name), 0)) or num_elem_real(get_map(node, "inner"), fn_name, 0)
     if kind is "Index":
@@ -11349,12 +11423,14 @@ define num_scan_expr(given: table, fn_name: text):
                 if num_elem_real(args[0], fn_name, d):
                     num_mark_elems(stored, fn_name, d - 1)
     if kind is "StructCons":
+        of_type = get_or(node, "of", get(node, "name"))
         loop fd in get_list(node, "fields"):
             num_scan_expr(get(fd, "value"), fn_name)
+            if of_type is "": num_mark(num_k_note("anyof", "", get(fd, "name")))
             if num_expr_real(get(fd, "value"), fn_name):
-                num_mark(num_k_field(get(fd, "name")))
-            if not slot_has(num_k_note("fother", get(node, "name"), get(fd, "name"))):
-                num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(get(fd, "name")), 1), 0)
+                num_mark(num_k_field(of_type, get(fd, "name")))
+            if not slot_has(num_k_note("fother", of_type, get(fd, "name"))):
+                num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(of_type, get(fd, "name")), 1), 0)
             if slot_has(num_k_note("ffargs", "", get(fd, "name"))):
                 num_hold_fn({"at": "field", "owner": "", "name": get(fd, "name")}, get(fd, "value"), fn_name)
         if has(node, "spread"):
@@ -11515,16 +11591,17 @@ define num_register(decls: [table]):
             loop fd in get_list(d, "fields"):
                 level = if length(data_gens) > 0 then num_open_level(get_map(fd, "type"), data_gens[0]) else 0 - 1
                 if level >= 0:
-                    num_tell(num_k_note("opensite", get(d, "name"), ""), num_k_in(num_k_field(get(fd, "name")), level))
+                    num_tell(num_k_note("opensite", get(d, "name"), ""), num_k_in(num_k_field(get(d, "name"), get(fd, "name")), level))
                 if tv_slot(data_gens, get_or(get(fd, "type"), "name", "")) >= 0:
                     slot_set(num_k_note("openfield", get(d, "name"), get(fd, "name")), 1)
-                num_note_kind("", get(fd, "name"), num_is_no_number(get(fd, "type"), data_gens))
-                num_tell(num_k_note("typed", "", get(fd, "name")), get_or(get(fd, "type"), "name", ""))
+                loop of_type in ["", get(d, "name")]:
+                    num_note_kind("", num_k_field(of_type, get(fd, "name")), num_is_no_number(get(fd, "type"), data_gens))
+                    num_tell(num_k_note("typed", "", num_k_field(of_type, get(fd, "name"))), get_or(get(fd, "type"), "name", ""))
                 # Fields share a site by name, so one that holds no numbers says so.
                 if num_is_other(num_innermost(get(fd, "type")), data_gens):
                     slot_set(num_k_note("fother", get_or(d, "name", ""), get(fd, "name")), 1)
                 if num_is_declared_real(get_or(get(fd, "type"), "name", "")):
-                    slot_set(num_k_field(get(fd, "name")), 1)
+                    slot_set(num_k_field(get(d, "name"), get(fd, "name")), 1)
                 if get(get(fd, "type"), "kind") is "FnType":
                     slot_set(num_k_note("nofn", "", get(fd, "name")), 1)
                     ffty = get(fd, "type")
@@ -11665,8 +11742,15 @@ define num_settle_data(d: table):
         loop fd in get_list(d, "fields"):
             level = num_open_level(get_map(fd, "type"), gens[g])
             if level >= 0:
-                sites = append(sites, num_k_in(num_k_field(get(fd, "name")), level))
+                sites = append(sites, num_k_in(num_k_field(get(d, "name"), get(fd, "name")), level))
         num_one_answer(sites)
+    loop fd in get_list(d, "fields"):
+        own = num_k_field(get(d, "name"), get(fd, "name"))
+        any_type = num_k_field("", get(fd, "name"))
+        shared = slot_has(num_k_note("anyof", "", get(fd, "name")))
+        if slot_has(own): num_mark(any_type)
+        if shared and num_is_number(get_map(fd, "type")) and slot_has(any_type): num_mark(own)
+        if shared and num_holds_number(get_map(fd, "type")): num_one_answer([num_k_in(own, 1), num_k_in(any_type, 1)])
 
 define num_one_answer(sites: [text]):
     loop depth in 0 until (if length(sites) > 1 then num_levels() else 0):
@@ -11908,13 +11992,14 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         edit fs2 = []
         loop fd in get_list(node, "fields"):
             edit v2 = num_rewrite_call(get(fd, "value"), fn_name)
-            if not slot_has(num_k_note("fother", get(node, "name"), get(fd, "name"))):
-                v2 = num_real_elems(v2, fn_name, num_k_in(num_k_field(get(fd, "name")), 1))
-            if slot_has(num_k_note("openfield", get(node, "name"), get(fd, "name"))) and slot_has(num_k_field(get(fd, "name"))):
+            of_type = get_or(node, "of", get(node, "name"))
+            if not slot_has(num_k_note("fother", of_type, get(fd, "name"))):
+                v2 = num_real_elems(v2, fn_name, num_k_in(num_k_field(of_type, get(fd, "name")), 1))
+            if slot_has(num_k_note("openfield", of_type, get(fd, "name"))) and slot_has(num_k_field(of_type, get(fd, "name"))):
                 v2 = num_real_value(v2, fn_name)
             # A lambda written into a fn-typed FIELD takes that field's
             # declared parameter types.
-            v2 = num_typed_lambda(v2, "num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(node, \"name\")}.{get(fd, \"name\")}")
+            v2 = num_typed_lambda(v2, "num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{of_type}.{get(fd, \"name\")}")
             fs2 = append(fs2, set(fd, "value", v2))
         out = set(out, "fields", fs2)
         if has(node, "spread"):
@@ -12086,7 +12171,8 @@ define num_rewrite_data(d: table) -> table:
                 fwps = append(fwps, num_resolve_part(fwsrc[fwj], num_k_ffpar(get(fd, "name"), fwj)))
             f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_part(get_map(fwt, "ret"), num_k_ffret(get(fd, "name")))))
         if num_is_number(get(fd, "type")) or num_holds_number(get(fd, "type")):
-            f2 = set(fd, "type", num_resolve_site(get(fd, "type"), num_k_field(get(fd, "name")), num_k_in(num_k_field(get(fd, "name")), 1)))
+            site = num_k_field(get(d, "name"), get(fd, "name"))
+            f2 = set(fd, "type", num_resolve_site(get(fd, "type"), site, num_k_in(site, 1)))
         fs = append(fs, f2)
     set(d, "fields", fs)
 
@@ -12446,6 +12532,317 @@ define tell_answers(decls: [table]) -> [table]:
     num_register(told)
     out
 
+# ---- Which type a field belongs to ----
+# `a.slot` and `b.slot` are two questions when `a` and `b` are of two types. The walk
+# below follows the types a function's names have, as far as the source alone tells, and
+# writes the type into every `Field` and `StructCons` as `of`. What it cannot tell is
+# left without, and then asks for every type with a field of that name.
+
+type Placed: n: table, t: table
+
+define owner_as(name: text, args: [table]) -> table:
+    if length(args) is 0 then plain_type(name) else set(plain_type(name), "args", args)
+
+# The declaration a type names, by way of `type P = Q`.
+define owner_decl(t: table) -> table:
+    name = if get(t, "kind") is "Named" then get_or(t, "name", "") else ""
+    from = otir_k1("tyaliassrc", name)
+    if name is "" then untold_type() else declared_as("typeof", if slot_has(from) then slot_get(from) else name)
+
+# `t` with the type variables `gens` put in as `args`.
+define owner_put(t: table, gens: [text], args: [table]) -> table:
+    kind = get(t, "kind")
+    at = if kind is "Named" then tv_slot(gens, get_or(t, "name", "")) else 0 - 1
+    if length(gens) is 0: return t
+    if at >= 0: return if at < length(args) then args[at] else untold_type()
+    if kind is "List": return set(t, "elem", owner_put(get_map(t, "elem"), gens, args))
+    if kind is "Named" and has(t, "args"): return set(t, "args", owner_put_all(get_list(t, "args"), gens, args))
+    if kind is "TupleType": return set(t, "elems", owner_put_all(get_list(t, "elems"), gens, args))
+    if kind is "FnType": return set(t, "ret", owner_put(get_map(t, "ret"), gens, args))
+    t
+
+define owner_put_all(ts: [table], gens: [text], args: [table]) -> [table]:
+    edit out = part(ts, 0, 0)
+    loop t in ts: out = append(out, owner_put(t, gens, args))
+    out
+
+# What `gens` stand for when a value of type `given` lands where `wanted` is declared.
+define owner_match(wanted: table, given: table, gens: [text], known: [table]) -> [table]:
+    kind = get(wanted, "kind")
+    at = if kind is "Named" then tv_slot(gens, get_or(wanted, "name", "")) else 0 - 1
+    edit out = known
+    if at >= 0:
+        if get(out[at], "kind") is "" or lacks_held(out[at]): out[at] = given
+        return out
+    if kind is not get(given, "kind"): return out
+    if kind is "List": return owner_match(get_map(wanted, "elem"), get_map(given, "elem"), gens, out)
+    if kind is "FnType": return owner_match(get_map(wanted, "ret"), get_map(given, "ret"), gens, out)
+    key = if kind is "TupleType" then "elems" else "args"
+    if has(wanted, key) and has(given, key) and get_or(wanted, "name", "") is get_or(given, "name", ""):
+        theirs = get_list(given, key)
+        loop i, one in get_list(wanted, key):
+            if i < length(theirs): out = owner_match(one, theirs[i], gens, out)
+    out
+
+define owner_gens(decl: table) -> [text]:
+    if has(decl, "generics") then get_list(decl, "generics") else []
+
+# What the type variables of `decl` are when `given` land in `wanted`.
+define owner_solved(decl: table, wanted: [table], given: [table]) -> [table]:
+    gens = owner_gens(decl)
+    edit known: [table] = []
+    loop _g in gens: known = append(known, untold_type())
+    loop i, one in wanted:
+        if length(gens) > 0 and i < length(given): known = owner_match(one, given[i], gens, known)
+    known
+
+define owner_types(params: [table]) -> [table]:
+    edit out: [table] = []
+    loop p in params: out = append(out, if has(p, "type") then get_map(p, "type") else untold_type())
+    out
+
+define owner_payload(decl: table, variant: text) -> [table]:
+    loop v in (if get(decl, "kind") is "Enum" then get_list(decl, "variants") else []):
+        if get(v, "name") is variant: return get_list(v, "payload")
+    []
+
+# What `callee(..)` answers with, given arguments of the types `given`.
+define owner_answer(callee: text, given: [table], names: table) -> table:
+    if has(names, callee):
+        held = get_map(names, callee)
+        return if get(held, "kind") is "FnType" then get_map(held, "ret") else untold_type()
+    decl = declared_as("tdfn", callee)
+    if get(decl, "kind") is "Fn":
+        if get_or(get_map(decl, "ret"), "name", "") is "Unit": return untold_type()
+        return owner_put(get_map(decl, "ret"), owner_gens(decl), owner_solved(decl, owner_types(get_list(decl, "params")), given))
+    if num_is_store(callee) or callee is "part" or callee is "map_remove" or callee is "__own" or callee is "__move":
+        first = if length(given) > 0 then given[0] else untold_type()
+        if (callee is "append" or callee is "push" or callee is "__push_inplace") and get(first, "kind") is "" and length(given) > 1 and is_told(given[1]):
+            return {"kind": "List", "elem": given[1]}
+        return first
+    if (callee is "get" or callee is "at" or callee is "get_or") and length(given) > 0:
+        return owner_held(given[0])
+    if is_builtin_name(callee): return untold_type()
+    owner_variant(callee, given)
+
+define owner_variant(name: text, given: [table]) -> table:
+    decl = declared_as("variantof", spoken_declared(name))
+    if get(decl, "kind") is not "Enum": return untold_type()
+    known = owner_solved(decl, owner_payload(decl, spoken_declared(name)), given)
+    loop one in known:
+        if get(one, "kind") is "": return plain_type(get(decl, "name"))
+    owner_as(get(decl, "name"), known)
+
+# What a list or a table holds.
+define owner_held(t: table) -> table:
+    name = get_or(t, "name", "")
+    if get(t, "kind") is "List" or name is "table" or name is "list" or name is "map" then num_held_type(t) else untold_type()
+
+# The type a field is declared with, in an object of type `t`.
+define owner_field(t: table, field: text) -> table:
+    if get(t, "kind") is "TupleType":
+        at = if starts_with(field, "_") and is_number(part(field, 1, length(field))) then parse_int(part(field, 1, length(field))) else 0 - 1
+        elems = get_list(t, "elems")
+        return if at >= 0 and at < length(elems) then elems[at] else untold_type()
+    decl = owner_decl(t)
+    loop f in (if get(decl, "kind") is "Data" then get_list(decl, "fields") else []):
+        if get(f, "name") is field:
+            return owner_put(get_map(f, "type"), owner_gens(decl), if has(t, "args") then get_list(t, "args") else [])
+    untold_type()
+
+# The type an object is of: the one the walk found, or the only one with that field.
+define owner_name(t: table, field: text) -> text:
+    decl = owner_decl(t)
+    if get(decl, "kind") is "Data" then get(decl, "name") else num_told(num_k_note("oneowner", "", field))
+
+define owner_all(nodes: [table], names: table) -> list of Placed:
+    edit out: list of Placed = []
+    loop one in nodes: out = append(out, owner_in(one, names))
+    out
+
+define owner_nodes(placed: list of Placed) -> [table]:
+    edit out: [table] = []
+    loop one in placed: out = append(out, one.n)
+    out
+
+define owner_told(placed: list of Placed) -> [table]:
+    edit out: [table] = []
+    loop one in placed: out = append(out, one.t)
+    out
+
+# The names a `choose` arm binds, and what they hold.
+define owner_arm(arm: table, scrutinee: table, names: table) -> table:
+    edit out = names
+    pattern = spoken_declared(get_or(arm, "pattern", ""))
+    decl = declared_as("variantof", pattern)
+    known = get(decl, "kind") is "Enum"
+    payload = owner_payload(decl, pattern)
+    args = if has(scrutinee, "args") and get_or(scrutinee, "name", "") is get_or(decl, "name", "") then get_list(scrutinee, "args") else []
+    if not known and get_or(arm, "pat_kind", "") is "ident": out[get(arm, "pattern")] = untold_type()
+    loop i, one in (if has(arm, "bindings") then get_text_list(arm, "bindings") else []):
+        if is_nested_binding(one):
+            loop inner in nested_binding_names(one): out[inner] = untold_type()
+        else:
+            out[one] = if i < length(payload) then owner_put(payload[i], owner_gens(decl), args) else untold_type()
+    out
+
+define owner_block(block: table, names: table) -> Placed:
+    edit within = names
+    edit out: [table] = []
+    edit last = untold_type()
+    loop s in get_list(block, "stmts"):
+        kind = get(s, "kind")
+        done = owner_in(s, within)
+        out = append(out, done.n)
+        last = done.t
+        if kind is "LetOrAssign" or kind is "MutLet":
+            name = get(s, "name")
+            was = if has(within, name) then get_map(within, name) else untold_type()
+            # `edit best = none`, and what it holds is told further down.
+            if kind is "MutLet" or has(s, "decl_type") or get(was, "kind") is "" or lacks_held(was): within[name] = done.t
+    Placed{n: set(block, "stmts", out), t: last}
+
+define owner_in(node: table, names: table) -> Placed:
+    kind = get_or(node, "kind", "")
+    if kind is "Block": return owner_block(node, names)
+    if kind is "Str" or kind is "Int" or kind is "Float":
+        return Placed{n: node, t: plain_type(if has(node, "truth") then "truth" else if kind is "Str" then "text" else "number")}
+    if kind is "Ident":
+        name = get(node, "name")
+        return Placed{n: node, t: if has(names, name) then get_map(names, name) else owner_variant(name, [])}
+    if kind is "Field":
+        object = owner_in(get_map(node, "object"), names)
+        of_type = if get(object.t, "kind") is "TupleType" then "" else owner_name(object.t, get(node, "field"))
+        out = set(node, "object", object.n)
+        held = if of_type is "" or get(object.t, "kind") is not "" then object.t else plain_type(of_type)
+        return Placed{n: if of_type is "" then out else set(out, "of", of_type), t: owner_field(held, get(node, "field"))}
+    if kind is "StructCons": return owner_cons(node, names)
+    if kind is "Call":
+        args = owner_all(get_list(node, "args"), names)
+        return Placed{n: set(node, "args", owner_nodes(args)), t: owner_answer(get(node, "callee"), owner_told(args), names)}
+    if kind is "MethodCall" or kind is "Perform":
+        args = owner_all(get_list(node, "args"), names)
+        edit out = set(node, "args", owner_nodes(args))
+        if kind is "Perform": return Placed{n: out, t: untold_type()}
+        from = owner_in(get_map(node, "receiver"), names)
+        out = set(out, "receiver", from.n)
+        call = num_as_call(node)
+        if get(call, "kind") is "Call": return Placed{n: out, t: owner_answer(get(call, "callee"), defer_concat([from.t], owner_told(args)), names)}
+        held = owner_field(from.t, get(node, "method"))
+        return Placed{n: out, t: if get(held, "kind") is "FnType" then get_map(held, "ret") else owner_variant(get(node, "method"), owner_told(args))}
+    if kind is "Lambda":
+        types = if has(node, "param_types") then get_list(node, "param_types") else []
+        edit within = names
+        loop i, name in get_text_list(node, "params"): within[name] = if i < length(types) then types[i] else untold_type()
+        body = owner_in(get_map(node, "body"), within)
+        return Placed{n: set(node, "body", body.n), t: {"kind": "FnType", "params": types, "ret": if has(node, "ret") then get_map(node, "ret") else body.t}}
+    if kind is "Match":
+        scrutinee = owner_in(get_map(node, "scrutinee"), names)
+        edit arms: [table] = []
+        edit all: [table] = []
+        loop arm in get_list(node, "arms"):
+            within = owner_arm(arm, scrutinee.t, names)
+            body = owner_in(get_map(arm, "body"), within)
+            edit made = set(arm, "body", body.n)
+            if has(arm, "guard"): made = set(made, "guard", owner_in(get_map(arm, "guard"), within).n)
+            arms = append(arms, made)
+            all = append(all, body.t)
+        return Placed{n: set(set(node, "scrutinee", scrutinee.n), "arms", arms), t: owner_same(all)}
+    if kind is "ListLit" or kind is "Tuple":
+        items = owner_all(get_list(node, "items"), names)
+        told = owner_told(items)
+        made = if kind is "Tuple" then {"kind": "TupleType", "elems": told} else if length(told) > 0 and get(told[0], "kind") is not "" then {"kind": "List", "elem": told[0]} else untold_type()
+        return Placed{n: set(node, "items", owner_nodes(items)), t: made}
+    if kind is "ForIn":
+        iter = owner_in(get_map(node, "iter"), names)
+        edit within = names
+        within[get(node, "var")] = if get(iter.t, "kind") is "List" or get_or(iter.t, "name", "") is "list" then num_held_type(iter.t) else untold_type()
+        within[get_or(node, "index_var", "")] = untold_type()
+        return Placed{n: set(set(node, "iter", iter.n), "body", owner_in(get_map(node, "body"), within).n), t: untold_type()}
+    edit within = names
+    if kind is "ForRange": within[get(node, "var")] = plain_type("number")
+    edit out = node
+    edit t = untold_type()
+    if kind is "MapLit":
+        edit pairs: [table] = []
+        loop one in get_list(node, "pairs"):
+            value = owner_in(get_map(one, "value"), names)
+            pairs = append(pairs, set(one, "value", value.n))
+            if get(t, "kind") is "" and get(value.t, "kind") is not "": t = owner_as("table", [value.t])
+        return Placed{n: set(node, "pairs", pairs), t: t}
+    edit sides: [table] = []
+    loop key in ["left", "right", "operand", "expr", "inner", "object", "index", "cond", "low", "high", "then", "else", "value", "body", "cleanup"]:
+        if has(node, key):
+            done = owner_in(get_map(node, key), within)
+            out = set(out, key, done.n)
+            if key is "then" or key is "else" or key is "left" or key is "right": sides = append(sides, done.t)
+            if key is "expr" or key is "value" or key is "object" or key is "inner": t = done.t
+    if kind is "Cast": t = get_map(node, "type")
+    if kind is "Binary" or kind is "Unary": t = if num_is_truth_op(get(node, "op")) then plain_type("truth") else if length(sides) > 0 and get(node, "op") is "+" then owner_same(sides) else plain_type("number")
+    if kind is "If" or kind is "IfBlock": t = owner_same(sides)
+    if kind is "Index": t = owner_held(t)
+    if kind is "Question": t = num_held_type(t)
+    if has(node, "decl_type"): t = get_map(node, "decl_type")
+    Placed{n: out, t: t}
+
+# The one type all of `types` are, as far as any of them tells.
+define owner_same(types: [table]) -> table:
+    edit found = untold_type()
+    loop t in types:
+        if get(found, "kind") is "" or lacks_held(found): found = t
+    found
+
+define owner_cons(node: table, names: table) -> Placed:
+    edit out = node
+    edit t = plain_type(get(node, "name"))
+    if has(node, "spread"):
+        from = owner_in(get_map(node, "spread"), names)
+        out = set(out, "spread", from.n)
+        if get(node, "name") is "" or has(from.t, "args"): t = from.t
+    edit fields: [table] = []
+    edit given: [table] = []
+    loop f in get_list(node, "fields"):
+        value = owner_in(get_map(f, "value"), names)
+        fields = append(fields, set(f, "value", value.n))
+        given = append(given, value.t)
+    out = set(out, "fields", fields)
+    first = if length(fields) > 0 then get(fields[0], "name") else ""
+    of_type = owner_name(t, first)
+    if of_type is "": return Placed{n: out, t: t}
+    if get(t, "kind") is "": t = plain_type(of_type)
+    Placed{n: set(out, "of", of_type), t: owner_filled(t, get_list(node, "fields"), given)}
+
+# `Box{held: v}` is a `Box` of what `v` is.
+define owner_filled(t: table, fields: [table], given: [table]) -> table:
+    decl = owner_decl(t)
+    if has(t, "args") or length(owner_gens(decl)) is 0: return t
+    edit wanted: [table] = []
+    loop f in fields:
+        edit one = untold_type()
+        loop d in get_list(decl, "fields"):
+            if get(d, "name") is get(f, "name"): one = get_map(d, "type")
+        wanted = append(wanted, one)
+    owner_as(get(decl, "name"), owner_solved(decl, wanted, given))
+
+define owner_fn(d: table) -> table:
+    edit names: table = {}
+    edit params: [table] = []
+    loop p in get_list(d, "params"):
+        names[get(p, "name")] = if has(p, "type") then get_map(p, "type") else untold_type()
+        params = append(params, if has(p, "default") then set(p, "default", owner_in(get_map(p, "default"), {}).n) else p)
+    set(set(d, "params", params), "body", owner_in(get_map(d, "body"), names).n)
+
+define owner_pass(decls: [table]) -> [table]:
+    if num_none(): return decls
+    edit owners: table of text = {}
+    loop d in decls:
+        loop f in (if get(d, "kind") is "Data" then get_list(d, "fields") else []):
+            owners[get(f, "name")] = if has(owners, get(f, "name")) then "" else get(d, "name")
+    loop name in map_keys(owners): num_tell(num_k_note("oneowner", "", name), owners[name])
+    edit out: [table] = []
+    loop d in decls: out = append(out, if get(d, "kind") is "Fn" then owner_fn(d) else d)
+    out
+
 # ---- A small sum that follows its numbers ----
 # `min(a, b)` is whole for two whole numbers and has a fraction when one of them
 # has. Were it settled once, a fraction given to it anywhere would make every other
@@ -12590,7 +12987,7 @@ define num_pass(program: table) -> table:
         decls = append(decls, num_own_names(d))
     decls = follow_numbers(decls)
     num_register(decls)
-    decls = tell_answers(decls)
+    decls = owner_pass(tell_answers(decls))
     edit rounds = 0
     loop:
         slot_set("num:changed", 0)
