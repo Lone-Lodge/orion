@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`physics` orb** - balls, capsules, boxes and hulls that fall, meet, stack and come to
+  rest, in 2D and 3D: pushes, lifts, ghosts, rays, and fast bodies that stop at walls. The
+  same steps give the same answer on one core, on all of them and on the web, so a game
+  can be taken back in time. `examples/castle` is a castle of loose bricks to try it on.
 - **`world` orb** - many objects at once (ECS): ids that never mean another object,
   a packed column for each kind of data, and systems that run on all cores with the
   same answer every time. An object can be under another, as a wall under its house: it
