@@ -126,6 +126,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **An `if` in a shader whose branches end in assignments** was refused with "a value is `void`".
+- **`get_or` on a `table of f32`** failed in clang, and answers with what the table holds.
+- **A function kept in a field of a generic type** answers with the type the value says: `t.begins(1)`
+  in a `Trial<Game>` is a `Game`, not a number.
 - **`choose` with whole patterns works on a number with a fraction**, which failed in clang.
 - **A function without `->` answers with what its body ends in** also when that is a text with
   one value in it, a collecting loop, a table or what a builtin or a generic function answers.
