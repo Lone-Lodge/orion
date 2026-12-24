@@ -1,0 +1,1055 @@
+# motion - figures with a skeleton that move by themselves: people and animals.
+#
+#   person  dog  Build  leg_length  top_speed
+#   new_crowd  Crowd  figure  Figure
+#   walk  or, with physics:  lead  follow  fall
+#   skeletons  parts  part_count  Part
+#   pose_of  mix_pose  rest_pose  Pose  Limb  joints_of  bone_at  stand
+#
+#   id = create(edit g.who)
+#   put(edit g.crowd.figures, g.who, id, Figure{..figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), wish: vec3(0, 0, 1.4)})
+#
+#   lead(edit g.crowd, edit g.bodies, g.who, ground, dt)
+#   simulate(edit g.bodies, edit g.space, g.who, dt)
+#   follow(edit g.crowd, edit g.bodies, edit g.space, edit g.who, dt)
+#
+# Three things follow on each other, and each can be swapped for another:
+#   where the body goes and which foot is where (`walk`, all of it in `Figure`)
+#   how the skeleton is held for that (`pose_of`, which remembers nothing)
+#   what is drawn (`parts`)
+#
+# Ahead is z, up is y, and left is x. Nothing here uses the machine's own sine, which is
+# not the same everywhere. See README.md.
+
+use math
+use physics
+use shape (round_at, part_turn)
+use world
+
+# --- What a figure is ---
+
+# How somebody is built, in metres. `legs` is 2, or 4 who walks on its arms as well. The
+# places are for the left side, as seen from the joint above: `hip` from the middle of
+# the hips, `waist` from there, `back` from the waist to the middle between the shoulders,
+# `shoulder` and `neck` from there. `sole` is from the ankle down.
+public type Build: legs: u8, high: f32, mass: f32, stout: f32, hip: Vec3, waist: Vec3, back: Vec3, shoulder: Vec3, neck: Vec3, thigh: f32, shin: f32, sole: f32, foot: f32, arm: f32, forearm: f32, hand: f32, head: f32, tail: f32
+
+# One foot. It stands `at` a place in the world until it is lifted, and is then on its way
+# from where it `left`. `gone` is how much of that way, 1 for who stands. `up` is out of the ground.
+public type Foot: at: Vec3, left: Vec3, ahead: Vec3, up: Vec3, gone: f32
+
+# One figure. Yours to change whenever you like:
+#   wish     where it wants to go and how fast, metres a second; it does what it can
+#   face     where it wants to look and turn; zero is the way it goes
+#   paint    for `parts`
+# and the rest is how it is now: `at` is on the ground under its hips, `beat` how far it is
+# in its stride, 0 to 1, `age` a clock that is 0 for who is new, `rise` how high the ground is that it stands on, `slope` how it
+# goes from hind legs to front. `lean` is how the body leans and `swings` how fast that
+# changes. `up` is 1 for who stands, less while it gets up, and -1 while it lies.
+public type Figure: build: Build, wish: Vec3, face: Vec3, paint: Vec3, at: Vec3, ahead: Vec3, look: Vec3, speed: Vec3, beat: f32, goes: truth, age: f32, rise: f32, slope: f32, lean: Vec3, swings: Vec3, up: f32
+
+# Where the feet of a figure are, and the hands of who walks on them.
+public type Feet: foot_left: Foot, foot_right: Foot, hand_left: Foot, hand_right: Foot
+
+# An arm or a leg: how each part is turned in the world. As it hangs straight down, not
+# at all.
+public type Limb: upper: Quat, lower: Quat, tip: Quat
+
+# How a skeleton is held: where the middle of the hips is, and how every bone is turned in
+# the world. It says nothing of how long the bones are, so it fits another build too.
+# `wag` is how far to the left the tail is, in radians.
+public type Pose: at: Vec3, hips: Quat, chest: Quat, head: Quat, wag: f32, arm_left: Limb, arm_right: Limb, leg_left: Limb, leg_right: Limb
+
+# Who has fallen: the bodies it is made of meanwhile, all under `hold`, and how it lay when
+# it began to get up. `still` is for how long it has been, and `since` when it fell.
+public type Down: hold: Id, hips: Id, chest: Id, head: Id, arm_left: Two, arm_right: Two, leg_left: Two, leg_right: Two, still: f32, since: f32, lies: Pose
+public type Two: upper: Id, lower: Id
+
+# Everybody: put a `Figure` in `figures`, and the rest is seen to. `feet` is where their
+# feet are, `downs` those who have fallen, and `sent` the speed that each body was given.
+# The numbers are yours to change:
+#   falls_at   the change of speed, metres a second, that throws somebody of a man's size
+#   lies_for   seconds that who has fallen lies still before it gets up; less than 0 is for ever
+public type Crowd: figures: Column<Figure>, feet: Column<Feet>, downs: Column<Down>, sent: list of Vec3, falls_at: f32, lies_for: f32
+
+# One thing to draw, as a `Copy` in the orb `render`: its middle, turn, size and colour.
+public type Part: at: Vec3, turned: Quat, size: Vec3, paint: Vec3
+
+# A record of more than 256 bytes is not kept packed in a list, and costs ten times as much
+# (`orbs/orion_pack`). `Figure` and `Pose` are just that large, so nothing more fits in them.
+
+origin = Vec3{x: 0, y: 0, z: 0}
+above = Vec3{x: 0, y: 1, z: 0}
+no_turn = Quat{x: 0, y: 0, z: 0, w: 1}
+nobody = Id{slot: 0, turn: 0}
+gravity = 9.81
+# Seconds to get up, for a man.
+rising = 1.5
+
+# Somebody on two legs, `high` metres tall. `stout` is 1 for most.
+public define person(high: f32, stout: f32 = 1) -> Build:
+    example person(2).legs is 2
+    h = high
+    Build{
+        legs: 2, high: h, mass: 22 * h * h * stout, stout: stout,
+        hip: vec3(0.052 * h, -0.01 * h, 0), waist: vec3(0, 0.09 * h, 0), back: vec3(0, 0.2 * h, 0), shoulder: vec3(0.105 * h * (0.7 + 0.3 * stout), -0.01 * h, 0), neck: vec3(0, 0.055 * h, 0.01 * h),
+        thigh: 0.24 * h, shin: 0.24 * h, sole: 0.04 * h, foot: 0.15 * h, arm: 0.165 * h, forearm: 0.15 * h, hand: 0.09 * h, head: 0.135 * h, tail: 0
+    }
+
+# Somebody on four, `high` at the shoulders: 0.6 is a dog, and 1.6 a horse with a dog's
+# neck. All of a `Build` can be changed to make another animal.
+public define dog(high: f32, stout: f32 = 1) -> Build:
+    example dog(0.6).legs is 4
+    h = high
+    Build{
+        legs: 4, high: h, mass: 120 * h * h * h * stout, stout: stout,
+        hip: vec3(0.13 * h, -0.06 * h, -0.02 * h), waist: vec3(0, 0.03 * h, 0.36 * h), back: vec3(0, 0, 0.58 * h), shoulder: vec3(0.13 * h, -0.08 * h, 0), neck: vec3(0, 0.27 * h, 0.24 * h),
+        thigh: 0.43 * h, shin: 0.41 * h, sole: 0.08 * h, foot: 0.17 * h, arm: 0.42 * h, forearm: 0.4 * h, hand: 0.08 * h, head: 0.3 * h, tail: 0.42 * h
+    }
+
+# From the ground to the hips when the legs are straight.
+public define leg_length(b: Build) -> f32:
+    example leg_length(Build{..person(2), thigh: 0.5, shin: 0.5, sole: 0.25}) is 1.25
+    b.thigh + b.shin + b.sole
+
+# As fast as it can run, metres a second.
+public define top_speed(b: Build) -> f32:
+    example top_speed(person(1.75)) > 6 is true
+    pace_of(b) * (if b.legs is 4 then 3.2 else 2.3)
+
+# The speed that means the same for long legs and short: at 0.5 one walks, and at 1 one runs.
+define pace_of(b: Build) -> f32: sqrt(gravity * leg_length(b))
+
+# Somebody who stands `at` a place on the ground and looks `ahead`.
+public define figure(build: Build, at: Vec3, ahead: Vec3, paint: Vec3 = vec3(0.8, 0.6, 0.4)) -> Figure:
+    example figure(person(1.8), vec3(1, 0, 2), vec3(0, 0, 5)).ahead is vec3(0, 0, 1)
+    seen = norm(level(ahead))
+    way = if seen is origin then vec3(0, 0, 1) else seen
+    Figure{build: build, wish: origin, face: origin, paint: paint, at: at, ahead: way, look: way, speed: origin, beat: 0, goes: false, age: 0, rise: at.y, slope: 0, lean: origin, swings: origin, up: 1}
+
+# Where the feet are of somebody who just stands there.
+public define stand(f: Figure) -> Feet:
+    example stand(figure(person(1.8), vec3(3, 0, 2), vec3(0, 0, 1))).foot_left.at.z is 2
+    Feet{foot_left: standing_at(f, home_of(f, 0, 1)), foot_right: standing_at(f, home_of(f, 1, 1)), hand_left: standing_at(f, home_of(f, 2, 1)), hand_right: standing_at(f, home_of(f, 3, 1))}
+
+define standing_at(f: Figure, at: Vec3) -> Foot: Foot{at: at, left: at, ahead: f.ahead, up: above, gone: 1}
+
+# --- Small sums ---
+
+define level(v: Vec3) -> Vec3: Vec3{x: v.x, y: 0, z: v.z}
+
+# To the left of somebody who looks `ahead`.
+define left_of(ahead: Vec3) -> Vec3: Vec3{x: ahead.z, y: 0, z: 0 - ahead.x}
+
+define small_of(a: f32, b: f32) -> f32: if a < b then a else b
+define large_of(a: f32, b: f32) -> f32: if a > b then a else b
+define within(x: f32) -> f32: if x < 0 then 0 else if x > 1 then 1 else x
+
+# From 0 at 0 to 1 at 1, softly in both ends, and flat outside.
+define soft(x: f32) -> f32:
+    t = within(x)
+    t * t * (3 - 2 * t)
+
+define rest_of(x: f32) -> f32: x - floor(x)
+
+# Up `part` of a whole turn: 1 at 0 and -1 half way.
+define wave(part: f32) -> f32: round_at(part).x
+
+# About x: positive takes the head forward and a hanging foot back. An angle in radians.
+define nod(angle: f32) -> Quat: part_turn(Vec3{x: 1, y: 0, z: 0}, angle * 0.15915494)
+define twist(angle: f32) -> Quat: part_turn(above, angle * 0.15915494)
+define tilt(angle: f32) -> Quat: part_turn(Vec3{x: 0, y: 0, z: 1}, angle * 0.15915494)
+
+# Half way and so on between two turns, the shortest way. Quicker than `quat_mix`, and the
+# same on every machine.
+define between(a: Quat, b: Quat, share: f32) -> Quat:
+    near = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    to = if near < 0 then 0 - share else share
+    from = 1 - share
+    quat_norm(Quat{x: a.x * from + b.x * to, y: a.y * from + b.y * to, z: a.z * from + b.z * to, w: a.w * from + b.w * to})
+
+# The turn that takes y to `up`, and z as near to `ahead` as it can come.
+define upright(up: Vec3, ahead: Vec3) -> Quat:
+    y = norm(up)
+    x = norm(cross(y, ahead))
+    z = cross(x, y)
+    sum = x.x + y.y + z.z
+    if sum > 0:
+        s = sqrt(sum + 1) * 2
+        Quat{x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s * 0.25}
+    else if x.x > y.y and x.x > z.z:
+        s = sqrt(large_of(1 + x.x - y.y - z.z, 0.000001)) * 2
+        Quat{x: s * 0.25, y: (x.y + y.x) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s}
+    else if y.y > z.z:
+        s = sqrt(large_of(1 + y.y - x.x - z.z, 0.000001)) * 2
+        Quat{x: (x.y + y.x) / s, y: s * 0.25, z: (y.z + z.y) / s, w: (z.x - x.z) / s}
+    else:
+        s = sqrt(large_of(1 + z.z - x.x - y.y, 0.000001)) * 2
+        Quat{x: (z.x + x.z) / s, y: (y.z + z.y) / s, z: s * 0.25, w: (x.y - y.x) / s}
+
+# --- Where it goes, and its feet ---
+
+# How the legs go at a speed. `run` is 0 for who walks and 1 for who runs, `often` strides
+# a second, and `down` the share of a stride that a foot stands.
+type Gait: run: f32, often: f32, down: f32
+
+define gait_of(b: Build, fast: f32) -> Gait:
+    long = leg_length(b)
+    v = fast / sqrt(gravity * long)
+    run = soft((v - 0.6) / 0.3)
+    walks = 0.16 + 0.3 * v
+    runs = 0.36 + 0.06 * v
+    stands = 0.66 - 0.06 * v
+    flies = large_of(0.2, 0.46 - 0.1 * v)
+    Gait{run: run, often: (walks + (runs - walks) * run) * sqrt(gravity / long), down: stands + (flies - stands) * run}
+
+# How far after the left foot each one is: right foot, left hand, right hand. Four legs
+# walk one at a time, and trot two and two across.
+define late_of(limb: number, run: f32) -> f32:
+    if limb is 0 then 0 else if limb is 1 then 0.5 else if limb is 2 then 0.75 - 0.25 * run else 0.25 - 0.25 * run
+
+# Where a foot belongs when it stands. The faster, the closer under the body: `wide`.
+define home_of(f: Figure, limb: number, wide: f32) -> Vec3:
+    side = if limb % 2 is 0 then 1.0 else 0 - 1.0
+    b = f.build
+    x = (if limb < 2 then b.hip.x else b.shoulder.x) * side * wide
+    z = if limb < 2 then b.hip.z else b.waist.z + b.back.z + b.shoulder.z
+    add(f.at, add(scale(left_of(f.ahead), x), scale(f.ahead, z)))
+
+# Everybody a step on, `dt` seconds. `ground` answers how high the ground is at a place.
+# This is all it takes where nobody is hit; else see `lead`.
+# no example: changes what it is given - proven by test_feet_do_not_slide
+public define walk(edit crowd: Crowd, world: World, ground: function(Vec3) -> f32, dt: f32):
+    loop slot in 0 until length(crowd.figures.items):
+        if crowd.figures.turns[slot] is world.turns[slot]:
+            id = Id{slot: slot, turn: world.turns[slot]}
+            if crowd.figures.items[slot].age is 0 or not has_part(crowd.feet, world, id):
+                f = crowd.figures.items[slot]
+                high = ground(f.at)
+                g = Figure{..f, age: 0.001, rise: high, at: Vec3{x: f.at.x, y: high, z: f.at.z}}
+                crowd.figures.items[slot] = g
+                put(edit crowd.feet, world, id, settled(stand(g), ground))
+    bodies_on(edit crowd.figures.items, crowd.feet.items, crowd.figures.turns, world.turns, dt)
+    feet_on(edit crowd.feet.items, crowd.figures.items, crowd.figures.turns, world.turns, ground, dt)
+
+define bodies_on(edit figures: list of Figure, feet: list of Feet, turns: list of u32, now: list of u32, dt: f32):
+    loop parallel i in 0 until length(figures):
+        if turns[i] is now[i]: figures[i] = body_on(figures[i], feet[i], dt)
+
+define feet_on(edit feet: list of Feet, figures: list of Figure, turns: list of u32, now: list of u32, ground: function(Vec3) -> f32, dt: f32):
+    loop parallel i in 0 until length(feet):
+        if turns[i] is now[i]: feet[i] = all_feet_on(feet[i], figures[i], ground, dt)
+
+# Who is new, or on the way up, gets its feet on the ground.
+define settled(o: Feet, ground: function(Vec3) -> f32) -> Feet:
+    Feet{foot_left: put_down(o.foot_left, ground), foot_right: put_down(o.foot_right, ground), hand_left: put_down(o.hand_left, ground), hand_right: put_down(o.hand_right, ground)}
+
+define put_down(o: Foot, ground: function(Vec3) -> f32) -> Foot:
+    at = Vec3{x: o.at.x, y: ground(o.at), z: o.at.z}
+    Foot{..o, at: at, left: at}
+
+define body_on(f: Figure, o: Feet, dt: f32) -> Figure:
+    if f.up < 0: return f
+    b = f.build
+    long = leg_length(b)
+    pace = sqrt(gravity * long)
+    quick = sqrt(0.93 / long)
+    up = if f.up < 1 then small_of(1, f.up + dt * quick / rising) else f.up
+
+    # It turns first and goes then, so that a new way becomes a bend and not a corner.
+    asked = if up < 1 then origin else level(f.wish)
+    want = small_of(magnitude(asked), pace * (if b.legs is 4 then 3.2 else 2.3))
+    turns_to = norm(level(f.face))
+    aim = if turns_to is not origin and up >= 1 then turns_to else if want > 0.01 then norm(asked) else f.ahead
+    fast = magnitude(f.speed)
+    ahead = turned_to(f.ahead, aim, 6.5 * quick / (1 + 0.7 * fast / pace), dt)
+    way = if turns_to is not origin then asked else scale(ahead, want * large_of(0.12, dot(ahead, aim)))
+    more = sub(way, f.speed)
+    most = gravity * (if dot(more, f.speed) < 0 then 0.6 else 0.5) * dt
+    change = scale(more, small_of(1, most / large_of(magnitude(more), 0.00001)))
+    speed = add(f.speed, change)
+
+    # The body leans into what the legs do to it, as on a spring.
+    leans_to = add(scale(change, 0.45 / (gravity * dt)), scale(speed, 0.05 / pace))
+    swings = add(f.swings, scale(sub(scale(sub(leans_to, f.lean), 80), scale(f.swings, 12)), dt))
+
+    moves = magnitude(speed)
+    gait = gait_of(b, moves)
+    goes = moves > 0.04 * pace or want > 0.01
+    # The foot that is furthest behind goes first.
+    left_back = dot(sub(o.foot_left.at, o.foot_right.at), if want > 0.01 then aim else f.speed) <= 0
+    starts = if left_back then gait.down else gait.down + 0.5
+    beat = if goes and not f.goes then starts else f.beat
+
+    # As high as the feet stand, and as steep as from the hind ones to the front.
+    low = (under_foot(o.foot_left, f, gait, long) + under_foot(o.foot_right, f, gait, long)) * 0.5
+    front = if b.legs is 4 then (under_foot(o.hand_left, f, gait, long) + under_foot(o.hand_right, f, gait, long)) * 0.5 else low
+    rises = if b.legs is 4 then (front - low) / (b.waist.z + b.back.z) else 0.0
+    rise = f.rise + (low - f.rise) * small_of(1, (8 + 6 * moves / pace) * dt)
+    Figure{
+        ..f, up: up, age: if f.age > 960 then dt else f.age + dt, ahead: ahead, look: turned_to(f.look, aim, 9 * quick, dt), speed: speed,
+        at: Vec3{x: f.at.x + speed.x * dt, y: rise, z: f.at.z + speed.z * dt}, swings: swings, lean: add(f.lean, scale(swings, dt)),
+        goes: goes, beat: if goes then rest_of(beat + gait.often * dt) else beat, rise: rise, slope: f.slope + (rises - f.slope) * small_of(1, 9 * dt)
+    }
+
+define under_foot(o: Foot, f: Figure, gait: Gait, long: f32) -> f32: o.at.y - over_ground(o.gone, f.goes, gait.run, long)
+
+define all_feet_on(o: Feet, f: Figure, ground: function(Vec3) -> f32, dt: f32) -> Feet:
+    if f.up < 0: return o
+    b = f.build
+    long = leg_length(b)
+    moves = magnitude(f.speed)
+    gait = gait_of(b, moves)
+    s = Stride{goes: f.goes, beat: f.beat, down: gait.down, often: gait.often, run: gait.run, speed: f.speed, ahead: f.ahead, long: long, quick: sqrt(0.93 / long), toe: b.foot, dt: dt}
+    narrow = 1 - 0.55 * within(moves / sqrt(gravity * long))
+    # Who stands still lifts one at a time.
+    free = o.foot_left.gone >= 1 and o.foot_right.gone >= 1 and o.hand_left.gone >= 1 and o.hand_right.gone >= 1
+    foot_left = foot_on(o.foot_left, s, home_of(f, 0, narrow), 0, free, ground)
+    free_right = free and foot_left.gone >= 1
+    foot_right = foot_on(o.foot_right, s, home_of(f, 1, narrow), 0.5, free_right, ground)
+    if b.legs is 2: return Feet{..o, foot_left: foot_left, foot_right: foot_right}
+    free_left = free_right and foot_right.gone >= 1
+    hand_left = foot_on(o.hand_left, s, home_of(f, 2, narrow), late_of(2, gait.run), free_left, ground)
+    hand_right = foot_on(o.hand_right, s, home_of(f, 3, narrow), late_of(3, gait.run), free_left and hand_left.gone >= 1, ground)
+    Feet{foot_left: foot_left, foot_right: foot_right, hand_left: hand_left, hand_right: hand_right}
+
+# Towards where it wants to look, at most `most` radians a second and softly at the end.
+define turned_to(ahead: Vec3, aim: Vec3, most: f32, dt: f32) -> Vec3:
+    side = left_of(ahead)
+    away = distance(ahead, aim)
+    by = small_of(most, away * 7) * dt
+    norm(add(ahead, scale(side, if dot(side, aim) < 0 then 0 - by else by)))
+
+type Stride: goes: truth, beat: f32, down: f32, often: f32, run: f32, speed: Vec3, ahead: Vec3, long: f32, quick: f32, toe: f32, dt: f32
+
+# How high a foot is over the way it goes along the ground.
+define over_ground(gone: f32, goes: truth, run: f32, long: f32) -> f32:
+    x = if gone >= 1 then 0.0 else 1 - gone
+    # Highest a little before the middle.
+    x * x * gone * 6.75 * long * (if goes then 0.07 + 0.2 * run else 0.07)
+
+# One foot a step on. Who stands stays exactly where it is, until it is time to lift it or
+# the body has gone too far from it.
+define foot_on(o: Foot, s: Stride, home: Vec3, late: f32, free: truth, ground: function(Vec3) -> f32) -> Foot:
+    at_beat = rest_of(s.beat + late)
+    off = level(sub(home, o.at))
+    away = magnitude(off)
+    lifts = if s.goes then (at_beat >= s.down and at_beat < (1 + s.down) * 0.5) or away > s.long * 0.7 / (1 - 0.35 * s.run) else free and (away > s.long * 0.09 or dot(o.ahead, s.ahead) < 0.93)
+    if o.gone >= 1 and not lifts: return o
+    left = if o.gone >= 1 then o.at else o.left
+    rate = if s.goes then s.often / (1 - s.down) else 2.8 * s.quick
+    gone = small_of(1, (if o.gone >= 1 then 0 else o.gone) + rate * s.dt)
+    # Where the body will be when the foot comes down, and as far on as it will have to
+    # stand there: a little less, for the heel is lifted before the foot is.
+    on = if s.goes then (1 - gone) / rate + (0.43 - 0.09 * s.run) * s.down / s.often else 0.0
+    to = add(home, scale(s.speed, on))
+    high = ground(to)
+    share = soft(gone)
+    # Up a step it rises first and goes then, and down it is the other way.
+    climbs = if high > left.y then soft(gone * 1.5) else soft(gone * 1.5 - 0.5)
+    toe = s.toe
+    side = left_of(s.ahead)
+    rises = clamp((ground(add(to, scale(s.ahead, toe))) - high) / toe, -0.8, 0.8)
+    leans = clamp((ground(add(to, scale(side, toe))) - high) / toe, -0.8, 0.8)
+    Foot{
+        at: Vec3{x: left.x + (to.x - left.x) * share, y: left.y + (high - left.y) * climbs + over_ground(gone, s.goes, s.run, s.long), z: left.z + (to.z - left.z) * share},
+        left: left, ahead: norm(mix(o.ahead, s.ahead, share)), up: norm(mix(o.up, sub(above, add(scale(s.ahead, rises), scale(side, leans))), share)), gone: gone
+    }
+
+# --- How the body is held for that ---
+
+# The skeleton for how a figure goes now. It remembers nothing, so ask only for those who
+# are seen. For who has fallen, or is getting up, see `skeletons`.
+public define pose_of(f: Figure, o: Feet) -> Pose:
+    example pose_of(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)), stand(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)))).at.x is 3
+    b = f.build
+    long = leg_length(b)
+    fast = magnitude(f.speed) / sqrt(gravity * long)
+    gait = gait_of(b, magnitude(f.speed))
+    strides = soft(fast * 3)
+    four = b.legs is 4
+    left = left_of(f.ahead)
+    # How far ahead of its hips each foot is, in legs.
+    before_left = dot(sub(o.foot_left.at, f.at), f.ahead) / long
+    before_right = dot(sub(o.foot_right.at, f.at), f.ahead) / long
+    apart = clamp(before_left - before_right, -1.2, 1.2)
+    squats = 1 - soft(f.up * 2 - 1)
+    breath = wave(rest_of(f.age * 0.27))
+
+    # The hips are over the foot that stands, highest in the middle of its step when it
+    # walks, and lowest when it runs.
+    middle = f.beat - gait.down * 0.5
+    bounce = wave(rest_of(middle * 2)) * strides * (0.02 - 0.065 * gait.run)
+    sways = wave(rest_of(middle)) * strides * (1 - gait.run * 0.6) * (if four then 0.02 else 0.035) + (1 - strides) * 0.012 * wave(rest_of(f.age * 0.11))
+    stands = long * (0.985 - 0.06 * gait.run + bounce + (1 - strides) * 0.003 * breath) * (1 - squats * 0.5)
+    edit at = add(Vec3{x: f.at.x, y: f.rise + stands, z: f.at.z}, scale(left, sways * long))
+    edit bend = if four then 0.0 else squats * 0.75
+    at = sub(at, scale(f.ahead, bend * long * 0.25))
+
+    spine = norm(sub(above, scale(f.ahead, f.slope)))
+    lean = Vec3{x: f.lean.x, y: 0, z: f.lean.z}
+    hips = quat_times(quat_times(upright(add(spine, add(scale(lean, if four then 0.15 else 0.4), scale(f.ahead, bend * 0.6))), f.ahead), twist(0 - apart * 0.22)), tilt(0 - wave(rest_of(middle)) * strides * 0.06))
+    chest = quat_times(upright(add(spine, add(scale(lean, if four then 0.2 else 1.0), scale(f.ahead, bend * 1.4 + 0.02 * breath + 0.14 * gait.run))), f.ahead), twist(apart * (if four then 0.12 else 0.3 + 0.1 * gait.run)))
+    # The legs reach no further than they are long: the hips come down to them.
+    edit low = reach_under(at, hips, b, o.foot_left, 0, f, gait, strides)
+    low = small_of(low, reach_under(at, hips, b, o.foot_right, 1, f, gait, strides))
+    at.y = small_of(at.y, low)
+
+    look = norm(add(f.look, scale(f.ahead, 0.35)))
+    head = upright(add(above, add(scale(lean, 0.3), scale(f.ahead, bend * 0.5))), look)
+    wags = wave(rest_of(f.age * (1.2 + fast))) * (0.55 - 0.3 * gait.run)
+    shoulders = add(add(at, turn(hips, b.waist)), turn(chest, b.back))
+
+    leg_left = leg_to(add(at, turn(hips, b.hip)), o.foot_left, b, f, 0, gait, strides)
+    leg_right = leg_to(add(at, turn(hips, mirrored(b.hip))), o.foot_right, b, f, 1, gait, strides)
+    if four:
+        arm_left = leg_to(add(shoulders, turn(chest, b.shoulder)), o.hand_left, b, f, 2, gait, strides)
+        arm_right = leg_to(add(shoulders, turn(chest, mirrored(b.shoulder))), o.hand_right, b, f, 3, gait, strides)
+        return Pose{at: at, hips: hips, chest: chest, head: head, wag: wags, arm_left: arm_left, arm_right: arm_right, leg_left: leg_left, leg_right: leg_right}
+
+    # An arm goes with the leg on the other side, and is bent by who runs.
+    hangs = quat_times(upright(add(above, scale(lean, 0.6)), f.ahead), twist(apart * 0.35))
+    swing = 0.4 + 0.6 * gait.run
+    flex = 0.2 + strides * 0.08 + 1.3 * gait.run
+    reaches = bend * 1.1
+    arm_left = arm_held(hangs, 0 - apart * swing + reaches - gait.run * 0.15, flex, 1, b, breath)
+    arm_right = arm_held(hangs, apart * swing + reaches - gait.run * 0.15, flex, -1, b, breath)
+    Pose{at: at, hips: hips, chest: chest, head: head, wag: wags, arm_left: arm_left, arm_right: arm_right, leg_left: leg_left, leg_right: leg_right}
+
+define mirrored(v: Vec3) -> Vec3: Vec3{x: 0 - v.x, y: v.y, z: v.z}
+
+# An arm that hangs, `ahead` of straight down and with the elbow bent by `flex`.
+define arm_held(hangs: Quat, ahead: f32, flex: f32, side: f32, b: Build, breath: f32) -> Limb:
+    out = 0.1 + 0.07 * b.stout + 0.01 * breath
+    upper = quat_times(quat_times(hangs, tilt(side * out)), nod(0 - ahead))
+    # Forward it bends more than back.
+    lower = quat_times(quat_times(upper, twist(0 - side * 0.35)), nod(0 - flex - large_of(0, ahead) * 0.35))
+    Limb{upper: upper, lower: lower, tip: quat_times(lower, nod(-0.1))}
+
+# How far the heel is up, or the toes when it is less than 0, in radians.
+define heel_of(o: Foot, f: Figure, limb: number, gait: Gait, strides: f32) -> f32:
+    toes = 0.32 - 0.2 * gait.run
+    lifted = 0.75 + 0.25 * gait.run
+    edit angle: f32 = 0
+    if o.gone < 1:
+        # Behind the body it hangs, and the toes come up before it lands.
+        angle = lifted - (lifted + toes) * soft(o.gone * 1.15)
+    else if f.goes:
+        x = rest_of(f.beat + late_of(limb, gait.run)) / gait.down
+        if x < 0.2: angle = 0 - toes * (1 - x * 5)
+        else if x > 0.5:
+            y = small_of(1, (x - 0.5) * 2)
+            angle = lifted * y * y
+    angle * strides * (if f.build.legs is 4 then 0.6 else 1.0)
+
+# Where the ankle is: over a foot that stands on its heel, its sole or its toes.
+define ankle_of(o: Foot, b: Build, heel: f32) -> Vec3:
+    flat = upright(o.up, o.ahead)
+    out = if heel > 0 then b.foot * 0.55 else 0 - b.foot * 0.2
+    on = Vec3{x: 0, y: 0, z: out}
+    add(o.at, turn(flat, add(on, turn(nod(heel), Vec3{x: 0, y: b.sole, z: 0 - out}))))
+
+# How high the hips may be for a leg to reach its foot. Who has it in the air is freer.
+define reach_under(at: Vec3, hips: Quat, b: Build, o: Foot, limb: number, f: Figure, gait: Gait, strides: f32) -> f32:
+    ankle = ankle_of(o, b, heel_of(o, f, limb, gait, strides))
+    joint = turn(hips, if limb is 0 then b.hip else mirrored(b.hip))
+    off = level(sub(add(at, joint), ankle))
+    long = (b.thigh + b.shin) * 0.995
+    slack = if o.gone < 1 then small_of(o.gone, 1 - o.gone) * leg_length(b) else 0.0
+    ankle.y + sqrt(large_of(long * long - dot(off, off), long * long * 0.1)) - joint.y + slack
+
+# A leg from its joint down to a foot, with the knee ahead, or a front leg with the elbow
+# behind.
+define leg_to(joint: Vec3, o: Foot, b: Build, f: Figure, limb: number, gait: Gait, strides: f32) -> Limb:
+    heel = heel_of(o, f, limb, gait, strides)
+    ankle = ankle_of(o, b, heel)
+    front = limb >= 2
+    knee_to = norm(add(f.ahead, o.ahead))
+    ahead = if front then scale(knee_to, -1) else knee_to
+    upper = if front then b.arm else b.thigh
+    lower = if front then b.forearm else b.shin
+    line = sub(ankle, joint)
+    far = clamp(magnitude(line), large_of(upper, lower) * 0.35, (upper + lower) * 0.9995)
+    way = norm(line)
+    # Both parts and the line between their ends make a triangle.
+    along = (upper * upper - lower * lower + far * far) / (2 * far)
+    out = sqrt(large_of(0, upper * upper - along * along))
+    side = norm(sub(ahead, scale(way, dot(ahead, way))))
+    thigh = add(scale(way, along), scale(side, out))
+    shin = sub(scale(way, far), thigh)
+    Limb{upper: upright(scale(thigh, -1), knee_to), lower: upright(scale(shin, -1), knee_to), tip: quat_times(upright(o.up, o.ahead), nod(heel))}
+
+# Straight up with the arms down and no bone turned: how a `Build` is measured, and how a
+# mesh for it should be made.
+public define rest_pose(at: Vec3) -> Pose:
+    example rest_pose(vec3(0, 1, 0)).at.y is 1
+    limb = Limb{upper: quat_none(), lower: quat_none(), tip: quat_none()}
+    Pose{at: at, hips: quat_none(), chest: quat_none(), head: quat_none(), wag: 0, arm_left: limb, arm_right: limb, leg_left: limb, leg_right: limb}
+
+# From `a` at 0 to `b` at 1, bone by bone: to go from one way of moving to another, or from
+# what was recorded to what `pose_of` says.
+public define mix_pose(a: Pose, b: Pose, share: f32) -> Pose:
+    example mix_pose(rest_pose(vec3(0, 0, 0)), rest_pose(vec3(4, 0, 0)), 0.5).at.x is 2
+    mixed(a, b, share, share, share, share)
+
+define mixed(a: Pose, b: Pose, place: f32, body: f32, arms: f32, legs: f32) -> Pose:
+    Pose{
+        at: mix(a.at, b.at, place), hips: between(a.hips, b.hips, body), chest: between(a.chest, b.chest, body), head: between(a.head, b.head, body), wag: a.wag + (b.wag - a.wag) * body,
+        arm_left: limb_between(a.arm_left, b.arm_left, arms), arm_right: limb_between(a.arm_right, b.arm_right, arms),
+        leg_left: limb_between(a.leg_left, b.leg_left, legs), leg_right: limb_between(a.leg_right, b.leg_right, legs)
+    }
+
+define limb_between(a: Limb, b: Limb, share: f32) -> Limb:
+    Limb{upper: between(a.upper, b.upper, share), lower: between(a.lower, b.lower, share), tip: between(a.tip, b.tip, share)}
+
+# --- Where every bone is ---
+
+# How many `parts` a figure has: hips, waist, chest, neck, head, six of the arms, six of the
+# legs, and a tail.
+public part_count = 18
+
+# Bone `k` of a pose, from its joint: where that is, and how the bone is turned. 0 hips,
+# 1 waist, 2 chest, 3 neck, 4 head, then upper, lower and end of the left arm, the right
+# arm, the left leg and the right leg, and 17 the tail.
+public define bone_at(b: Build, p: Pose, k: number) -> Mat4:
+    example mat_point(bone_at(person(1), rest_pose(vec3(0, 5, 0)), 0), vec3(0, 0, 0)) is vec3(0, 5, 0)
+    j = joint_of(b, p, k)
+    mat_place(j.at, j.turned, vec3(1, 1, 1))
+
+type Joined: at: Vec3, turned: Quat
+
+# Where every joint of a pose is in the world: `waist`, the middle between the `shoulders`,
+# the bottom of the `head`, the root of the `tail`, and for each arm and leg its root, its
+# middle and its end.
+public type Joints: waist: Vec3, shoulders: Vec3, head: Vec3, tail: Vec3, arm_left: Vec3, elbow_left: Vec3, wrist_left: Vec3, arm_right: Vec3, elbow_right: Vec3, wrist_right: Vec3, leg_left: Vec3, knee_left: Vec3, ankle_left: Vec3, leg_right: Vec3, knee_right: Vec3, ankle_right: Vec3
+
+public define joints_of(b: Build, p: Pose) -> Joints:
+    example joints_of(person(1), rest_pose(vec3(0, 5, 0))).waist is vec3(0, 5.09, 0)
+    waist = add(p.at, turn(p.hips, b.waist))
+    top = add(waist, turn(p.chest, b.back))
+    arm_left = add(top, turn(p.chest, b.shoulder))
+    arm_right = add(top, turn(p.chest, mirrored(b.shoulder)))
+    leg_left = add(p.at, turn(p.hips, b.hip))
+    leg_right = add(p.at, turn(p.hips, mirrored(b.hip)))
+    elbow_left = below(arm_left, p.arm_left.upper, b.arm)
+    elbow_right = below(arm_right, p.arm_right.upper, b.arm)
+    knee_left = below(leg_left, p.leg_left.upper, b.thigh)
+    knee_right = below(leg_right, p.leg_right.upper, b.thigh)
+    Joints{
+        waist: waist, shoulders: top, head: add(top, turn(p.chest, b.neck)), tail: add(p.at, turn(p.hips, Vec3{x: 0, y: b.waist.y, z: b.hip.z - b.sole * 1.6})),
+        arm_left: arm_left, elbow_left: elbow_left, wrist_left: below(elbow_left, p.arm_left.lower, b.forearm),
+        arm_right: arm_right, elbow_right: elbow_right, wrist_right: below(elbow_right, p.arm_right.lower, b.forearm),
+        leg_left: leg_left, knee_left: knee_left, ankle_left: below(knee_left, p.leg_left.lower, b.shin),
+        leg_right: leg_right, knee_right: knee_right, ankle_right: below(knee_right, p.leg_right.lower, b.shin)
+    }
+
+define below(at: Vec3, turned: Quat, long: f32) -> Vec3: add(at, turn(turned, Vec3{x: 0, y: 0 - long, z: 0}))
+
+# One of two, number by number: a whole record that is one of two takes memory to choose
+# (`orbs/orion_inline`), and `parts` asks this for every bone of everybody.
+define either(first: truth, a: Vec3, b: Vec3) -> Vec3:
+    Vec3{x: if first then a.x else b.x, y: if first then a.y else b.y, z: if first then a.z else b.z}
+
+define either_turn(first: truth, a: Quat, b: Quat) -> Quat:
+    Quat{x: if first then a.x else b.x, y: if first then a.y else b.y, z: if first then a.z else b.z, w: if first then a.w else b.w}
+
+define joint_of(b: Build, p: Pose, k: number) -> Joined:
+    j = joints_of(b, p)
+    if k < 5: return trunk_joint(p, j, k)
+    if k is 17: return Joined{at: j.tail, turned: tail_turned(p)}
+    limb = (k - 5) // 3
+    down = (k - 5) % 3
+    if limb < 2: return limb_joint(limb is 0, down, p.arm_left, p.arm_right, j.arm_left, j.elbow_left, j.wrist_left, j.arm_right, j.elbow_right, j.wrist_right)
+    limb_joint(limb is 2, down, p.leg_left, p.leg_right, j.leg_left, j.knee_left, j.ankle_left, j.leg_right, j.knee_right, j.ankle_right)
+
+define tail_turned(p: Pose) -> Quat: quat_times(quat_times(p.hips, twist(p.wag)), nod(0.9))
+
+define trunk_joint(p: Pose, j: Joints, k: number) -> Joined:
+    low = either(k is 0, p.at, j.waist)
+    high = either(k is 3, j.shoulders, j.head)
+    Joined{at: either(k < 3, low, high), turned: either_turn(k is 0, p.hips, either_turn(k is 4, p.head, p.chest))}
+
+# `down` is how far down in the limb, 0 to 2, and the places are those of the left one and
+# then of the right.
+define limb_joint(left: truth, down: number, l: Limb, r: Limb, l0: Vec3, l1: Vec3, l2: Vec3, r0: Vec3, r1: Vec3, r2: Vec3) -> Joined:
+    turned = either_turn(down is 0, either_turn(left, l.upper, r.upper), either_turn(down is 1, either_turn(left, l.lower, r.lower), either_turn(left, l.tip, r.tip)))
+    Joined{at: either(left, either(down is 0, l0, either(down is 1, l1, l2)), either(down is 0, r0, either(down is 1, r1, r2))), turned: turned}
+
+# --- With physics: who is hit falls, and gets up again ---
+
+public define new_crowd() -> Crowd:
+    example new_crowd().lies_for > 0 is true
+    Crowd{figures: new_column(), feet: new_column(), downs: new_column(), sent: [], falls_at: 2.4, lies_for: 1.2}
+
+# The body that others meet: a capsule that never turns and hangs a little over the ground.
+define body_of(f: Figure) -> Body:
+    b = f.build
+    wide = body_wide(b)
+    Body{..body(capsule(wide, large_of(0, b.high * 0.8 - wide * 2)), body_place(f)), mass: b.mass, speed: f.speed, turns: false, pull: 0, grip: 0, drag: 0, group: standing_bit}
+
+define body_wide(b: Build) -> f32: if b.legs is 4 then 0.36 * b.high else 0.125 * b.high * (0.5 + 0.5 * b.stout)
+
+define body_place(f: Figure) -> Vec3:
+    b = f.build
+    middle = if b.legs is 4 then (b.waist.z + b.back.z) * 0.5 else 0.0
+    Vec3{x: f.at.x + f.ahead.x * middle, y: f.at.y + b.high * 0.6, z: f.at.z + f.ahead.z * middle}
+
+# The bits in a `Body` that say who may meet whom. What has fallen passes through what
+# else has fallen of the same kind, and meets everything else.
+standing_bit = 1
+fallen_bit = 2
+
+# The first half of a step: everybody decides where to go, and their bodies are sent there.
+# Who has none yet gets one, in its own place in `bodies`.
+# `simulate` or another step of the physics comes next, and then `follow`.
+# no example: changes what it is given - proven by test_a_hit_throws_somebody_who_gets_up
+public define lead(edit crowd: Crowd, edit bodies: Column<Body>, world: World, ground: function(Vec3) -> f32, dt: f32):
+    walk(edit crowd, world, ground, dt)
+    edit sent: list of Vec3 = []
+    loop slot, f in crowd.figures.items:
+        edit speed = origin
+        if crowd.figures.turns[slot] is world.turns[slot] and f.up >= 0:
+            id = Id{slot: slot, turn: world.turns[slot]}
+            if not has_part(bodies, world, id): put(edit bodies, world, id, body_of(f))
+            place = bodies.items[slot].at
+            speed = scale(sub(body_place(f), place), 1 / dt)
+            bodies.items[slot] = Body{..bodies.items[slot], speed: speed, still: 0}
+        sent = append(sent, speed)
+    crowd.sent = sent
+
+# The second half: who was stopped is where it was stopped, who was pushed staggers, who
+# was hit hard falls, and who has lain long enough gets up.
+# no example: changes what it is given - proven by test_a_hit_throws_somebody_who_gets_up
+public define follow(edit crowd: Crowd, edit bodies: Column<Body>, edit space: Space, edit world: World, dt: f32):
+    n = length(crowd.figures.items)
+    edit falls: list of Id = []
+    loop slot in 0 until n:
+        if crowd.figures.turns[slot] is world.turns[slot]:
+            f = crowd.figures.items[slot]
+            if f.up >= 0:
+                b = bodies.items[slot]
+                place = body_place(f)
+                off = level(sub(b.at, place))
+                hit = level(sub(b.speed, crowd.sent[slot]))
+                # Over an edge there is nothing to stand on.
+                if (crowd.feet.items[slot].foot_left.at.y + crowd.feet.items[slot].foot_right.at.y) * 0.5 < f.rise - leg_length(f.build) * 0.6: falls = append(falls, Id{slot: slot, turn: world.turns[slot]})
+                if dot(off, off) > 0.00000001 or dot(hit, hit) > 0.0001:
+                    felt = magnitude(hit)
+                    edit g = Figure{..f, at: add(f.at, off)}
+                    if felt > least_felt:
+                        g.speed = add(f.speed, hit)
+                        g.swings = add(f.swings, scale(hit, 1.2))
+                    else: g.speed = add(f.speed, scale(hit, 0.3))
+                    crowd.figures.items[slot] = g
+                    if felt > crowd.falls_at * sqrt(f.build.high / 1.75): falls = append(falls, Id{slot: slot, turn: world.turns[slot]})
+    loop id in falls: fall(edit crowd, edit bodies, edit space, edit world, id)
+    look_after(edit crowd, bodies, edit world, dt)
+
+# Less than this, metres a second, is only somebody in the way.
+least_felt = 0.5
+
+# The parts of a body as physics sees them.
+type Lump: at: Vec3, shape: Shape, turned: Quat, mass: f32
+
+# Somebody loses hold of its body and falls, with the speed it has: from `follow`, or when
+# you say so.
+# no example: changes what it is given - proven by test_a_hit_throws_somebody_who_gets_up
+public define fall(edit crowd: Crowd, edit bodies: Column<Body>, edit space: Space, edit world: World, id: Id):
+    if not has_part(crowd.figures, world, id): return
+    f = crowd.figures.items[id.slot]
+    if f.up < 0: return
+    b = f.build
+    p = pose_now(f, crowd.feet.items[id.slot], crowd.downs, world, id)
+    hold = create(edit world)
+    put_under(edit world, hold, id)
+    s = Falling{hold: hold, speed: f.speed, middle: p.at, spin: scale(cross(above, f.speed), (if b.legs is 4 then 0.25 else 0.9) / b.high)}
+    m = b.mass
+    trunk = trunk_of(b)
+    hips = lump(edit bodies, edit world, s, Lump{at: add(p.at, turn(p.hips, trunk.hips_at)), shape: box(trunk.hips), turned: p.hips, mass: m * 0.18})
+    chest = lump(edit bodies, edit world, s, Lump{at: add(joint_of(b, p, 1).at, turn(p.chest, trunk.chest_at)), shape: box(trunk.chest), turned: p.chest, mass: m * 0.32})
+    top = joint_of(b, p, 4)
+    head = lump(edit bodies, edit world, s, Lump{at: add(top.at, turn(p.head, Vec3{x: 0, y: b.head * 0.5, z: 0})), shape: ball(b.head * 0.5), turned: p.head, mass: m * 0.08})
+    tie(edit space, edit world, s, Joint{..pin(bodies, hips, chest, joint_of(b, p, 1).at), axis_a: above, axis_b: above, to: 0.6, stiff: m * 1.5, calm: m * 0.15})
+    tie(edit space, edit world, s, Joint{..pin(bodies, chest, head, top.at), axis_a: above, axis_b: above, to: 0.7, stiff: m * 0.4, calm: m * 0.04})
+    arm_left = limb_falls(edit bodies, edit space, edit world, s, b, p, 0, chest)
+    arm_right = limb_falls(edit bodies, edit space, edit world, s, b, p, 1, chest)
+    leg_left = limb_falls(edit bodies, edit space, edit world, s, b, p, 2, hips)
+    leg_right = limb_falls(edit bodies, edit space, edit world, s, b, p, 3, hips)
+    put(edit crowd.downs, world, id, Down{hold: hold, hips: hips, chest: chest, head: head, arm_left: arm_left, arm_right: arm_right, leg_left: leg_left, leg_right: leg_right, still: 0, since: 0, lies: p})
+    crowd.figures.items[id.slot] = Figure{..f, up: -1, speed: origin, lean: origin, swings: origin, goes: false}
+    take_out(edit bodies, id)
+
+type Falling: hold: Id, speed: Vec3, middle: Vec3, spin: Vec3
+
+# Hips and chest as boxes, and where their middles are from the joints above.
+type Trunk: hips: Vec3, hips_at: Vec3, chest: Vec3, chest_at: Vec3
+
+define trunk_of(b: Build) -> Trunk:
+    h = b.high * (0.75 + 0.25 * b.stout)
+    four = b.legs is 4
+    Trunk{
+        hips: either(four, Vec3{x: 0.3 * h, y: 0.3 * h, z: b.waist.z + 0.16 * h}, Vec3{x: 0.17 * h, y: b.waist.y + 0.05 * b.high, z: 0.11 * h}),
+        hips_at: either(four, Vec3{x: 0, y: 0, z: b.waist.z * 0.5 - 0.08 * h}, Vec3{x: 0, y: b.waist.y * 0.5 - 0.025 * b.high, z: 0}),
+        chest: either(four, Vec3{x: 0.32 * h, y: 0.38 * h, z: b.back.z + 0.14 * h}, Vec3{x: 0.19 * h, y: b.back.y, z: 0.12 * h}),
+        chest_at: either(four, Vec3{x: 0, y: -0.03 * h, z: b.back.z * 0.5 + 0.07 * h}, Vec3{x: 0, y: b.back.y * 0.5, z: 0})
+    }
+
+define lump(edit bodies: Column<Body>, edit world: World, s: Falling, l: Lump) -> Id:
+    id = create(edit world)
+    put_under(edit world, id, s.hold)
+    put(edit bodies, world, id, Body{..body(l.shape, l.at), turned: l.turned, mass: l.mass, speed: add(s.speed, cross(s.spin, sub(l.at, s.middle))), spin: s.spin, drag: 0.1, grip: 0.7, group: fallen_bit, meets: 4294967295 - fallen_bit})
+    id
+
+define tie(edit space: Space, edit world: World, s: Falling, j: Joint):
+    id = create(edit world)
+    put_under(edit world, id, s.hold)
+    put(edit space.joints, world, id, Joint{..j, rest: no_turn})
+
+# An arm or a leg in two parts. The end goes with the lower one.
+define limb_falls(edit bodies: Column<Body>, edit space: Space, edit world: World, s: Falling, b: Build, p: Pose, limb: number, from: Id) -> Two:
+    arm = limb < 2
+    m = b.mass
+    one = joint_of(b, p, 5 + limb * 3)
+    two = joint_of(b, p, 6 + limb * 3)
+    long = if arm then b.arm else b.thigh
+    # As far as the lower part goes with what is at its end.
+    low = if arm then b.forearm + b.hand * 0.5 else b.shin + b.sole
+    r = b.high * (if b.legs is 4 then 0.05 else if arm then 0.025 else 0.036)
+    upper = lump(edit bodies, edit world, s, Lump{at: add(one.at, turn(one.turned, Vec3{x: 0, y: long * -0.5, z: 0})), shape: capsule(r, long - r), turned: one.turned, mass: m * (if arm then 0.035 else 0.1)})
+    lower = lump(edit bodies, edit world, s, Lump{at: add(two.at, turn(two.turned, Vec3{x: 0, y: low * -0.5, z: 0})), shape: capsule(r, low - r * 2), turned: two.turned, mass: m * (if arm then 0.025 else 0.05)})
+    down = Vec3{x: 0, y: -1, z: 0}
+    side = if limb % 2 is 0 then 1.0 else 0 - 1.0
+    # Straight down is not the middle of what a joint can do: an arm goes out and forward,
+    # and a leg forward.
+    rests = if b.legs is 4 then down else if arm then norm(Vec3{x: side * 0.7, y: -0.6, z: 0.5}) else norm(Vec3{x: side * 0.15, y: -1, z: 0.45})
+    tie(edit space, edit world, s, Joint{..pin(bodies, from, upper, one.at), axis_a: rests, axis_b: down, to: if arm then 1.35 else 0.95, calm: m * (if arm then 0.012 else 0.05)})
+    bends = Joint{..hinge(bodies, upper, lower, two.at, above), axis_a: Vec3{x: 1, y: 0, z: 0}, axis_b: Vec3{x: 1, y: 0, z: 0}, calm: m * (if arm then 0.008 else 0.03)}
+    tie(edit space, edit world, s, if arm then Joint{..bends, from: -2.4, to: 0} else Joint{..bends, from: 0, to: 2.4})
+    Two{upper: upper, lower: lower}
+
+# Those who lie: one that is still, and has been for long enough, gets up.
+define look_after(edit crowd: Crowd, bodies: Column<Body>, edit world: World, dt: f32):
+    loop slot in 0 until length(crowd.downs.items):
+        if crowd.downs.turns[slot] is world.turns[slot]:
+            f = crowd.figures.items[slot]
+            if f.up < 0 and has_part(bodies, world, crowd.downs.items[slot].chest):
+                edit d = crowd.downs.items[slot]
+                b = bodies.items[d.chest.slot]
+                slow = dot(b.speed, b.speed) < 0.12
+                d.since += dt
+                d.still = if slow then d.still + dt else 0
+                crowd.downs.items[slot] = d
+                if crowd.lies_for >= 0 and (d.still > crowd.lies_for or d.since > crowd.lies_for + 8):
+                    get_up(edit crowd, bodies, edit world, Id{slot: slot, turn: world.turns[slot]})
+            else if f.up >= 1: take_out(edit crowd.downs, Id{slot: slot, turn: world.turns[slot]})
+
+define get_up(edit crowd: Crowd, bodies: Column<Body>, edit world: World, id: Id):
+    f = crowd.figures.items[id.slot]
+    edit d = crowd.downs.items[id.slot]
+    p = pose_lying(f, d, bodies)
+    d.lies = p
+    # On its back it sits up towards its feet, and on its face it rises towards its head.
+    along = level(turn(p.chest, if f.build.legs is 4 then Vec3{x: 0, y: 0, z: 1} else above))
+    on_back = f.build.legs is 2 and turn(p.chest, Vec3{x: 0, y: 0, z: 1}).y > 0
+    way = norm(if on_back then scale(along, -1) else along)
+    ahead = if way is origin then f.ahead else way
+    under = trunk_of(f.build).hips.z * 0.5
+    at = add(p.at, scale(ahead, if on_back then 0.22 * f.build.high else 0.0))
+    g = Figure{..f, up: 0, age: 0, ahead: ahead, look: ahead, at: Vec3{x: at.x, y: p.at.y - under, z: at.z}, rise: p.at.y - under, slope: 0, speed: origin, goes: false}
+    crowd.figures.items[id.slot] = g
+    crowd.downs.items[id.slot] = d
+    _ = remove(edit world, d.hold)
+
+# The skeleton of who lies, out of its bodies.
+define pose_lying(f: Figure, d: Down, bodies: Column<Body>) -> Pose:
+    hips = bodies.items[d.hips.slot]
+    trunk = trunk_of(f.build)
+    turned = hips.turned
+    Pose{
+        at: sub(hips.at, turn(turned, trunk.hips_at)), hips: turned, chest: bodies.items[d.chest.slot].turned, head: bodies.items[d.head.slot].turned, wag: 0,
+        arm_left: limb_lying(d.arm_left, bodies, 0), arm_right: limb_lying(d.arm_right, bodies, 0),
+        leg_left: limb_lying(d.leg_left, bodies, 0.7), leg_right: limb_lying(d.leg_right, bodies, 0.7)
+    }
+
+define limb_lying(two: Two, bodies: Column<Body>, hangs: f32) -> Limb:
+    upper = bodies.items[two.upper.slot]
+    under = bodies.items[two.lower.slot]
+    lower = quat_norm(under.turned)
+    Limb{upper: quat_norm(upper.turned), lower: lower, tip: quat_times(lower, nod(hangs))}
+
+# The skeleton of one who may be on the way up.
+define pose_now(f: Figure, o: Feet, downs: Column<Down>, world: World, id: Id) -> Pose:
+    p = pose_of(f, o)
+    if f.up >= 1 or not has_part(downs, world, id): return p
+    u = f.up
+    # The legs are drawn in first, then the body comes up over them.
+    mixed(downs.items[id.slot].lies, p, soft(u / 0.55), soft(u / 0.6), soft(u / 0.5), soft(u / 0.4))
+
+# --- What to draw ---
+
+# Everybody's skeleton, one for each place in `crowd.figures`.
+public type Skeletons: poses: list of Pose, joints: list of Joints
+
+# The skeletons of everybody, those who walk, lie and get up. Ask once a picture.
+# no example: needs a world - proven by test_a_hit_throws_somebody_who_gets_up
+public define skeletons(crowd: Crowd, bodies: Column<Body>, world: World) -> Skeletons:
+    figures = crowd.figures.items
+    empty = rest_pose(origin)
+    edit all: list of Pose = []
+    loop _f in figures: all = append(all, empty)
+    held_as(edit all, crowd, bodies, world)
+    still = joints_of(person(1), empty)
+    edit joints: list of Joints = []
+    loop _f in figures: joints = append(joints, still)
+    joined_as(edit joints, all, figures)
+    Skeletons{poses: all, joints: joints}
+
+define held_as(edit all: list of Pose, crowd: Crowd, bodies: Column<Body>, world: World):
+    figures = crowd.figures.items
+    feet = crowd.feet.items
+    turns = crowd.figures.turns
+    # Who was put there after the last step has no feet yet.
+    n = min(length(all), length(feet))
+    loop parallel i in 0 until n:
+        if turns[i] is world.turns[i]:
+            all[i] = if figures[i].up < 0 then pose_lying(figures[i], crowd.downs.items[i], bodies) else pose_now(figures[i], feet[i], crowd.downs, world, Id{slot: i, turn: turns[i]})
+
+define joined_as(edit joints: list of Joints, all: list of Pose, figures: list of Figure):
+    loop parallel i in 0 until length(joints): joints[i] = joints_of(figures[i].build, all[i])
+
+# Bone `k` of everybody, as `Copy` lies in the orb `render`: one mesh each, one metre from
+# side to side, drawn `part_count` times. `all` is what `skeletons` answered. See `bone_at`
+# for which bone is which, and those without a tail are left out of 17.
+# no example: needs a world - proven by test_a_hit_throws_somebody_who_gets_up
+public define parts(crowd: Crowd, world: World, all: Skeletons, k: number) -> list of Part:
+    require length(all.poses) is length(crowd.figures.items) and k >= 0 and k < part_count
+    empty = Part{at: origin, turned: no_turn, size: origin, paint: origin}
+    edit who: list of u32 = []
+    edit out: list of Part = []
+    loop i in 0 until length(all.poses):
+        if crowd.figures.turns[i] is world.turns[i] and has_feet(crowd, i) and (k is not 17 or crowd.figures.items[i].build.tail > 0):
+            who = append(who, i as u32)
+            out = append(out, empty)
+    figures = crowd.figures.items
+    if k < 5: trunks_in(edit out, who, figures, all.poses, all.joints, k)
+    else if k is 17: tails_in(edit out, who, figures, all.poses, all.joints)
+    else: limbs_in(edit out, who, figures, all.poses, all.joints, k)
+    out
+
+define has_feet(crowd: Crowd, slot: number) -> truth: slot < length(crowd.feet.turns) and crowd.feet.turns[slot] is crowd.figures.turns[slot]
+
+define trunks_in(edit out: list of Part, who: list of u32, figures: list of Figure, poses: list of Pose, joints: list of Joints, k: number):
+    loop parallel i in 0 until length(out):
+        w = who[i]
+        out[i] = laid(trunk_joint(poses[w], joints[w], k), trunk_size(figures[w].build, k), figures[w].paint)
+
+define tails_in(edit out: list of Part, who: list of u32, figures: list of Figure, poses: list of Pose, joints: list of Joints):
+    loop parallel i in 0 until length(out):
+        w = who[i]
+        b = figures[w].build
+        size = Sized{middle: Vec3{x: 0, y: 0, z: b.tail * -0.5}, size: Vec3{x: 0.09 * b.high, y: 0.09 * b.high, z: b.tail}}
+        out[i] = laid(Joined{at: joints[w].tail, turned: tail_turned(poses[w])}, size, figures[w].paint)
+
+define limbs_in(edit out: list of Part, who: list of u32, figures: list of Figure, poses: list of Pose, joints: list of Joints, k: number):
+    limb = (k - 5) // 3
+    down = (k - 5) % 3
+    if limb < 2:
+        loop parallel i in 0 until length(out):
+            w = who[i]
+            p = poses[w]
+            j = joints[w]
+            out[i] = laid(limb_joint(limb is 0, down, p.arm_left, p.arm_right, j.arm_left, j.elbow_left, j.wrist_left, j.arm_right, j.elbow_right, j.wrist_right), limb_size(figures[w].build, true, down), figures[w].paint)
+    else:
+        loop parallel i in 0 until length(out):
+            w = who[i]
+            p = poses[w]
+            j = joints[w]
+            out[i] = laid(limb_joint(limb is 2, down, p.leg_left, p.leg_right, j.leg_left, j.knee_left, j.ankle_left, j.leg_right, j.knee_right, j.ankle_right), limb_size(figures[w].build, false, down), figures[w].paint)
+
+define laid(j: Joined, s: Sized, paint: Vec3) -> Part:
+    Part{at: add(j.at, turn(j.turned, s.middle)), turned: j.turned, size: s.size, paint: paint}
+
+type Sized: middle: Vec3, size: Vec3
+
+# How large a bone is with what is on it, and where its middle is from its joint.
+define trunk_size(b: Build, k: number) -> Sized:
+    h = b.high
+    four = b.legs is 4
+    trunk = trunk_of(b)
+    belly = if four then 0.33 * h else 0.12 * h * (0.4 + 0.6 * b.stout)
+    throat = if four then 0.17 * h else 0.055 * h
+    neck = Vec3{x: throat, y: magnitude(b.neck) + throat * 0.6, z: throat}
+    head = Vec3{x: b.head * (if four then 0.7 else 0.72), y: b.head * (if four then 0.75 else 1.0), z: b.head * (if four then 1.4 else 0.85)}
+    middle_low = either(k is 0, trunk.hips_at, either(k is 1, origin, trunk.chest_at))
+    middle_high = either(k is 3, scale(b.neck, 0.5), Vec3{x: 0, y: b.head * 0.5, z: if four then b.head * 0.25 else 0.0})
+    size_low = either(k is 0, trunk.hips, either(k is 1, Vec3{x: belly, y: belly, z: belly}, trunk.chest))
+    Sized{middle: either(k < 3, middle_low, middle_high), size: either(k < 3, size_low, either(k is 3, neck, head))}
+
+define limb_size(b: Build, arm: truth, down: number) -> Sized:
+    h = b.high
+    four = b.legs is 4
+    thick = h * (if four then 0.1 else if arm then 0.052 else 0.078) * (0.6 + 0.4 * b.stout) * (if down is 1 then 0.8 else 1.0)
+    long = if arm then (if down is 0 then b.arm else b.forearm) else if down is 0 then b.thigh else b.shin
+    bone = Vec3{x: thick, y: long + thick * 0.3, z: thick}
+    foot = Vec3{x: b.foot * (if four then 0.7 else 0.38), y: b.sole, z: b.foot}
+    hand = Vec3{x: b.hand * 0.4, y: b.hand, z: b.hand * 0.55}
+    flat = four or not arm
+    at_end = either(flat, Vec3{x: 0, y: b.sole * -0.5, z: b.foot * 0.24}, Vec3{x: 0, y: b.hand * -0.45, z: 0})
+    Sized{middle: either(down < 2, Vec3{x: 0, y: long * -0.5, z: 0}, at_end), size: either(down < 2, bone, either(flat, foot, hand))}
+
+# --- Tests ---
+
+type Yard: who: World, bodies: Column<Body>, space: Space, crowd: Crowd
+
+define plain(_p: Vec3) -> f32: 0
+define slanting(p: Vec3) -> f32: p.z * 0.3
+define stairs(p: Vec3) -> f32: floor(large_of(0, p.z) / 0.3) * 0.17
+
+# The number of the first figure is 1, after the ground.
+define yard_of(f: Figure) -> Yard:
+    edit y = Yard{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd()}
+    floor_id = create(edit y.who)
+    put(edit y.bodies, y.who, floor_id, fixed(box(vec3(100, 2, 100)), vec3(0, -1, 0)))
+    id = create(edit y.who)
+    put(edit y.crowd.figures, y.who, id, f)
+    y
+
+define goes_on(edit y: Yard, steps: number):
+    loop _i in 0 until steps:
+        lead(edit y.crowd, edit y.bodies, y.who, plain, 1 / 60)
+        simulate(edit y.bodies, edit y.space, y.who, 1 / 60)
+        follow(edit y.crowd, edit y.bodies, edit y.space, edit y.who, 1 / 60)
+
+define throws(edit y: Yard, mass: f32, speed: f32):
+    f = y.crowd.figures.items[1]
+    id = create(edit y.who)
+    put(edit y.bodies, y.who, id, Body{..body(ball(0.15), add(f.at, vec3(0, 1.1, 1.5))), mass: mass, speed: vec3(0, 0, 0 - speed)})
+
+# How far the sole of a foot is from where it should stand, for the skeleton.
+define foot_missed(f: Figure, feet: Feet) -> f32:
+    o = feet.foot_left
+    j = joint_of(f.build, pose_of(f, feet), 13)
+    b = f.build
+    # The sole, under the heel and under the toes: one of them is on the ground.
+    heel = add(j.at, turn(j.turned, vec3(0, 0 - b.sole, b.foot * -0.2)))
+    toes = add(j.at, turn(j.turned, vec3(0, 0 - b.sole, b.foot * 0.55)))
+    small_of(distance(heel, add(o.at, scale(o.ahead, b.foot * -0.2))), distance(toes, add(o.at, scale(o.ahead, b.foot * 0.55))))
+
+# Somebody alone, who walks for a while: how it ended, how much a foot that stands was
+# moved, and how far from it the leg ended.
+type Stroll: f: Figure, feet: Feet, slid: f32, missed: f32
+
+define strolls(f: Figure, ground: function(Vec3) -> f32, steps: number) -> Stroll:
+    edit who = new_world()
+    edit crowd = new_crowd()
+    id = create(edit who)
+    put(edit crowd.figures, who, id, f)
+    go_on(edit crowd, who, ground, steps)
+
+define go_on(edit crowd: Crowd, who: World, ground: function(Vec3) -> f32, steps: number) -> Stroll:
+    edit slid: f32 = 0
+    edit missed: f32 = 0
+    edit before = figure_foot(crowd)
+    loop i in 0 until steps:
+        walk(edit crowd, who, ground, 1 / 60)
+        now = figure_foot(crowd)
+        if now.gone >= 1 and now.up is above: missed = large_of(missed, foot_missed(crowd.figures.items[0], crowd.feet.items[0]))
+        if i > 0 and before.gone >= 1 and now.gone >= 1: slid = large_of(slid, distance(before.at, now.at))
+        before = now
+    Stroll{f: crowd.figures.items[0], feet: crowd.feet.items[0], slid: slid, missed: missed}
+
+define figure_foot(crowd: Crowd) -> Foot:
+    if length(crowd.feet.items) > 0 then crowd.feet.items[0].foot_left else standing_at(crowd.figures.items[0], origin)
+
+define walker(b: Build, wish: Vec3) -> Figure: Figure{..figure(b, vec3(0, 0, 0), vec3(0, 0, 1)), wish: wish}
+
+define test_feet_do_not_slide():
+    speeds: list of f32 = [0.5, 1.4, 3, 6]
+    loop v in speeds:
+        s = strolls(walker(person(1.75), vec3(0, 0, v)), plain, 240)
+        require s.slid is 0
+        # A runner's foot is off the ground before its leg is too short, but for a little.
+        require s.missed < 0.06
+        require s.f.at.z > v * 3 and s.f.at.z < v * 4 and abs(s.f.at.x) < 0.001
+
+define test_it_follows_the_ground():
+    s = strolls(walker(person(1.75), vec3(0, 0, 1.2)), slanting, 300)
+    require abs(s.f.at.y - slanting(s.f.at)) < 0.15
+    require s.feet.foot_left.gone < 1 or abs(s.feet.foot_left.at.y - slanting(s.feet.foot_left.at)) < 0.001
+    require s.feet.foot_left.up.z < -0.2
+    require strolls(walker(dog(0.6), vec3(0, 0, 0.9)), slanting, 300).f.slope > 0.2
+    up_stairs = strolls(walker(person(1.75), vec3(0, 0, 1)), stairs, 300).f
+    require up_stairs.at.y > 2 and abs(up_stairs.at.y - stairs(up_stairs.at)) < 0.35
+
+define test_it_stops_and_stands_with_its_feet_together():
+    edit who = new_world()
+    edit crowd = new_crowd()
+    id = create(edit who)
+    put(edit crowd.figures, who, id, walker(person(1.75), vec3(0, 0, 4)))
+    _ = go_on(edit crowd, who, plain, 120)
+    crowd.figures.items[0] = Figure{..crowd.figures.items[0], wish: vec3(0, 0, 0)}
+    s = go_on(edit crowd, who, plain, 150)
+    require s.f.speed is vec3(0, 0, 0) and not s.f.goes
+    require distance(s.feet.foot_left.at, s.feet.foot_right.at) < 0.35
+    require go_on(edit crowd, who, plain, 200).feet is s.feet
+
+define test_it_turns_to_where_it_goes_or_looks():
+    f = strolls(walker(person(1.75), vec3(0, 0, -1.4)), plain, 180).f
+    require f.ahead.z < -0.99 and f.at.z < -1.5
+    # Sideways, with its eyes on something.
+    g = strolls(Figure{..walker(person(1.75), vec3(1, 0, 0)), face: vec3(0, 0, 1)}, plain, 180).f
+    require g.ahead.z > 0.99 and g.at.x > 2
+
+define test_a_hit_throws_somebody_who_gets_up():
+    edit y = yard_of(figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)))
+    goes_on(edit y, 10)
+    require population(y.who) is 2
+    throws(edit y, 25, 12)
+    goes_on(edit y, 60)
+    require y.crowd.figures.items[1].up < 0
+    require population(y.who) > 20
+    all = skeletons(y.crowd, y.bodies, y.who)
+    require all.poses[1].at.y < 0.6
+    require length(parts(y.crowd, y.who, all, 2)) is 1 and length(parts(y.crowd, y.who, all, 17)) is 0
+    goes_on(edit y, 420)
+    f = y.crowd.figures.items[1]
+    require f.up is 1 and population(y.who) is 3
+    require length(ids(y.who)) is 3 and not has_part(y.crowd.downs, y.who, Id{slot: 1, turn: 1})
+    require skeletons(y.crowd, y.bodies, y.who).poses[1].at.y > 0.8
+
+define test_a_push_is_not_a_fall():
+    edit y = yard_of(figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)))
+    goes_on(edit y, 10)
+    throws(edit y, 6, 12)
+    goes_on(edit y, 90)
+    f = y.crowd.figures.items[1]
+    require f.up is 1 and f.at.z < -0.05 and f.speed is vec3(0, 0, 0)
+
+define test_nobody_goes_through_a_wall():
+    edit y = yard_of(walker(person(1.75), vec3(0, 0, 1.4)))
+    id = create(edit y.who)
+    put(edit y.bodies, y.who, id, fixed(box(vec3(6, 4, 0.4)), vec3(0, 2, 2)))
+    goes_on(edit y, 240)
+    f = y.crowd.figures.items[1]
+    require f.up is 1 and f.at.z < 1.7 and f.at.z > 1.3
+
+define test_time_can_be_turned_back():
+    edit y = yard_of(walker(person(1.75), vec3(1, 0, 2)))
+    goes_on(edit y, 20)
+    kept = y
+    throws(edit y, 25, 12)
+    goes_on(edit y, 200)
+    after = skeletons(y.crowd, y.bodies, y.who).poses[1]
+    y = kept
+    throws(edit y, 25, 12)
+    goes_on(edit y, 200)
+    require skeletons(y.crowd, y.bodies, y.who).poses[1] is after
+
+define test_who_is_taken_away_while_it_lies_leaves_nothing():
+    edit y = yard_of(figure(dog(0.6), vec3(0, 0, 0), vec3(0, 0, 1)))
+    goes_on(edit y, 5)
+    fall(edit y.crowd, edit y.bodies, edit y.space, edit y.who, Id{slot: 1, turn: 1})
+    goes_on(edit y, 5)
+    _ = remove(edit y.who, Id{slot: 1, turn: 1})
+    goes_on(edit y, 5)
+    require population(y.who) is 1
