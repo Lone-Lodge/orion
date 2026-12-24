@@ -34,8 +34,12 @@ type Program: functions: list of IRFn, places: table of number, needs: list of n
 type View: strict: truth, last: number, given: list of number, near: list of number, keys: list of number, guess: table of number
 
 # `calls` are the functions it reaches, `asks` the arguments it calls, and `misses`
-# the guesses that did not hold.
-type Walk: found: list of Fault, calls: list of Fault, asks: list of number, answer: Answer, misses: table of number
+# the guesses that did not hold. `held` are the `ensure` lines that always hold.
+type Walk: found: list of Fault, calls: list of Fault, asks: list of number, answer: Answer, misses: table of number, held: list of number
+
+# An `ensure` that is settled when the program is built: which function and which of
+# its instructions, whether it holds or is broken each time it is reached, and where.
+public type Promise: function: number, line: number, holds: truth, at: text
 
 define least() -> number:
     0 - 9223372036854775807 - 1
@@ -621,6 +625,7 @@ define follow(f: IRFn, program: Program, view: View) -> Walk:
     edit calls: list of Fault = []
     edit asks: list of number = []
     edit misses: table of number = {}
+    edit settled: list of number = []
     # `__push_inplace`, for the functions that read these only borrow them, and
     # `append` would copy the whole list each time because of it.
     # By instruction: the value it is, the way in of a label, the end of a loop.
@@ -730,8 +735,12 @@ define follow(f: IRFn, program: Program, view: View) -> Walk:
                     id = way_cur[from][v]
                     if id is not cur[v]:
                         differ = true
-                    low = smaller(low, low_of(lo, chain, way_facts[from], id))
-                    high = larger(high, high_of(hi, chain, way_facts[from], id))
+                    if strict:
+                        low = smaller(low, surely_least(id, lo, hi, chain, way_facts[from]))
+                        high = larger(high, surely_most(id, lo, hi, chain, way_facts[from]))
+                    else:
+                        low = smaller(low, low_of(lo, chain, way_facts[from], id))
+                        high = larger(high, high_of(hi, chain, way_facts[from], id))
                     long = if long is 0 - 2 or long is size[id] then size[id] else 0 - 3
                     from = way_next[from]
                 if differ:
@@ -874,6 +883,9 @@ define follow(f: IRFn, program: Program, view: View) -> Walk:
                                 if turns <= 0 or not times_misses(turns, each_turn):
                                     adds["{at}"] = each_turn
                                     hi[new] = smaller(hi[new], plus_or_edge(surely_most(old, lo, hi, chain, facts), larger(turns, 0) * each_turn))
+                    loop code in moves:
+                        if code % 2 is 0:
+                            marks = __push_inplace(marks, cur[code // 2])
         if not alive:
             continue
         # Reading the same thing again gives the same value.
@@ -1291,12 +1303,16 @@ define follow(f: IRFn, program: Program, view: View) -> Walk:
                     # What it opens with is for the one who calls it to see to.
                     promised = last < 0 and i <= program.opens[program.places[f.name]]
                     if not promised:
-                        if not settle(cond, false, insts, same, lo, hi, chain, ways, facts, true).never:
+                        holds = settle(cond, false, insts, same, lo, hi, chain, ways, facts, true).never
+                        # `ensure false` says itself that nothing gets this far.
+                        if kind is "ensure" and holds is not told.never and (holds or insts[inst.args[0]].op is not "iconst"):
+                            settled = append(settled, if holds then i else -1 - i)
+                        if not holds:
                             found = append(found, Fault{at: where, line: 0, col: 0, why: "nothing here says that this `{kind}` holds", callee: ""})
                 if told.never:
                     # `require false` says itself that nothing gets this far.
                     if not strict and (cond >= length(insts) or insts[inst.args[0]].op is not "iconst"):
-                        found = append(found, Fault{at: where, line: 0, col: 0, why: "this `{kind}` can never hold", callee: ""})
+                        found = append(found, Fault{at: where, line: 0, col: 0, why: if kind is "require" then "this `require` can never hold" else never_kept(), callee: ""})
                     alive = false
                 else:
                     facts = told.facts
@@ -1407,7 +1423,7 @@ define follow(f: IRFn, program: Program, view: View) -> Walk:
             if last < 0:
                 found = append(found, Fault{at: inst.name, line: 0, col: 0, why: why, callee: ""})
             alive = false
-    Walk{found: found, calls: calls, asks: asks, answer: answer, misses: misses}
+    Walk{found: found, calls: calls, asks: asks, answer: answer, misses: misses, held: settled}
 
 # --- Proofs ---
 
@@ -1474,20 +1490,21 @@ define last_opening_require(insts: list of Inst) -> number:
             last = i
     last
 
-# Walks `f` until every guess about its loops holds. After many tries it guesses
-# nothing, so that this ends.
-define prove(f: IRFn, program: Program) -> Walk:
+# Walks `f` until every guess about its loops holds, `rounds` times at most. After a
+# few tries it guesses nothing, so that this ends sooner.
+define prove(f: IRFn, program: Program, rounds: number) -> Walk:
     edit guess: table of number = {}
-    edit walk = Walk{found: [], calls: [], asks: [], answer: Answer{known: false, low: 0, high: 0, short: 0, tall: 0, near: []}, misses: {}}
-    loop _ in 0 until 400:
+    edit walk = no_walk()
+    loop round in 0 until rounds:
         walk = follow(f, program, View{strict: true, last: -1, given: [], near: [], keys: [], guess: guess})
         if length(walk.misses) is 0:
-            break
+            return walk
         loop name, by in walk.misses:
             tries = get_or(guess, "{name}#", 0) + 1
             guess["{name}#"] = tries
-            guess[name] = if tries > 3 then least() else by
-    walk
+            guess[name] = if tries > 3 or round * 2 > rounds then least() else by
+    # What rests on a guess that did not hold is not proved.
+    Walk{..walk, found: append(walk.found, Fault{at: "", line: 0, col: 0, why: "its loops are too many to follow", callee: ""}), answer: no_walk().answer, held: []}
 
 # Everything in the program that stops it each time it is reached.
 public define sure_faults(functions: list of IRFn) -> list of Fault:
@@ -1504,9 +1521,16 @@ public define sure_faults(functions: list of IRFn) -> list of Fault:
                 found = append(found, fault)
     found
 
-# Everything the functions called `names` may stop at, and every call from them to a
-# function that may.
-public define open_questions(functions: list of IRFn, names: list of text) -> list of Fault:
+# A walk through the functions called `names` and all they reach. `order` has the
+# callees first, and `walks` is by function.
+type Proofs: places: table of number, order: list of number, walks: list of Walk
+
+define no_walk() -> Walk:
+    Walk{found: [], calls: [], asks: [], answer: Answer{known: false, low: 0, high: 0, short: 0, tall: 0, near: []}, misses: {}, held: []}
+
+# With `patient` it takes the time it takes. Without, a program must not build
+# slower for one more line, so it looks two calls deep and gives up on the rest.
+define prove_all(functions: list of IRFn, names: list of text, patient: truth) -> Proofs:
     edit places: table of number = {}
     edit opens: list of number = []
     edit answers: list of Answer = []
@@ -1547,24 +1571,73 @@ public define open_questions(functions: list of IRFn, names: list of text) -> li
         opens[at] = last_opening_require(functions[at].instructions)
         reached = append(reached, functions[at])
     steady = is_steady_table_use(reached)
-    # By function: what it may stop at itself, and whom it calls.
-    edit found: list of list of Fault = []
-    edit calls: list of list of Fault = []
+    edit walks: list of Walk = []
+    # How many calls away it is, where that matters.
+    edit away: list of number = []
     loop _ in functions:
-        found = append(found, [])
-        calls = append(calls, [])
+        walks = append(walks, no_walk())
+        away = append(away, if patient then 0 else 3)
+    edit next: list of number = []
+    loop name in names:
+        away[places[name]] = 0
+        next = append(next, places[name])
+    edit k = 0
+    loop:
+        if patient or k >= length(next):
+            break
+        far_off = away[next[k]] + 1
+        loop inst in functions[next[k]].instructions:
+            to = if inst.op is "call" then get_or(places, inst.name, -1) else -1
+            if to >= 0:
+                if away[to] > far_off:
+                    away[to] = far_off
+                    next = append(next, to)
+        k = k + 1
     loop at in order:
-        if length(functions[at].instructions) > 0:
-            walk = prove(functions[at], Program{functions: functions, places: places, needs: [], steady: steady, opens: opens, answers: answers, asks: asks, done: done})
-            found[at] = walk.found
-            calls[at] = walk.calls
+        size = length(functions[at].instructions)
+        if size > 0 and away[at] < 3:
+            rounds = if patient then 400 else larger(1, smaller(24, 4000 // size))
+            walk = prove(functions[at], Program{functions: functions, places: places, needs: [], steady: steady, opens: opens, answers: answers, asks: asks, done: done}, rounds)
+            walks[at] = walk
             asks[at] = walk.asks
             answers[at] = walk.answer
             done[at] = true
+    Proofs{places: places, order: order, walks: walks}
+
+public define never_kept() -> text:
+    "there is a way out of this block where this `ensure` can never hold"
+
+# The `ensure` lines that the compiler can settle.
+public define settled_promises(functions: list of IRFn) -> list of Promise:
+    edit names: list of text = []
+    loop f in functions:
+        loop inst in f.instructions:
+            if inst.op is "call" and inst.name is "orion_ensure_at":
+                names = append(names, f.name)
+                break
+    edit settled: list of Promise = []
+    if length(names) is 0:
+        return settled
+    proofs = prove_all(functions, names, false)
+    loop name in names:
+        at = proofs.places[name]
+        insts = functions[at].instructions
+        loop one in proofs.walks[at].held:
+            line = if one < 0 then -1 - one else one
+            settled = append(settled, Promise{function: at, line: line, holds: one >= 0, at: insts[insts[line].args[1]].name})
+    settled
+
+# Everything the functions called `names` may stop at, and every call from them to a
+# function that may.
+public define open_questions(functions: list of IRFn, names: list of text) -> list of Fault:
+    proofs = prove_all(functions, names, true)
+    places = proofs.places
+    order = proofs.order
+    walks = proofs.walks
     # Who may stop, by themselves or by whom they call: the first place found.
     edit stops: list of number = []
     loop i in 0 until length(functions):
-        stops = append(stops, if length(found[i]) > 0 then i else -1)
+        stops = append(stops, if length(walks[i].found) > 0 then i else -1)
     edit again = true
     loop:
         if not again:
@@ -1572,7 +1645,7 @@ public define open_questions(functions: list of IRFn, names: list of text) -> li
         again = false
         loop at in order:
             if stops[at] < 0:
-                loop call in calls[at]:
+                loop call in walks[at].calls:
                     to = get_or(places, call.callee, -1)
                     if to >= 0:
                         if stops[to] >= 0:
@@ -1582,14 +1655,14 @@ public define open_questions(functions: list of IRFn, names: list of text) -> li
     edit open: list of Fault = []
     loop name in names:
         at = places[name]
-        loop fault in found[at]:
+        loop fault in walks[at].found:
             open = append(open, fault)
-        loop _ in asks[at]:
+        loop _ in walks[at].asks:
             open = append(open, Fault{at: "", line: 0, col: 0, why: "it calls a function it is handed, and nothing here says that it never stops", callee: ""})
-        loop call in calls[at]:
+        loop call in walks[at].calls:
             to = get_or(places, call.callee, -1)
             if to >= 0:
                 if stops[to] >= 0:
-                    first = found[stops[to]][0]
+                    first = walks[stops[to]].found[0]
                     open = append(open, Fault{at: call.at, line: call.line, col: call.col, why: "`NAME` may stop{if first.at is "" then "" else " at {first.at}"}: {first.why}", callee: call.callee})
     open
