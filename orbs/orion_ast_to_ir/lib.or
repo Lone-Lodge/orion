@@ -6644,7 +6644,7 @@ define friendly_with(t: text, whole: text) -> text:
     else if type_kind(t) is "table":
         "table of {friendly_with(extract_map_val(t), whole)}"
     else if is_map_type(t):
-        "map"
+        "table"
     else:
         # struct:Foo -> Foo; text / fn / ptr pass through unchanged.
         name = strip_struct_prefix(t)
@@ -7007,6 +7007,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - this function answers a `{friendly_type(rt_body)}` and does not say so; write it, `(...) -> {friendly_type(rt_body)}: ...`")
         if (not ret_undeclared) and signatures_differ(ret_type, rt_body):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(ret_type, rt_body)}` but its body returns `{friendly_beside(rt_body, ret_type)}`")
+        if ret_undeclared and (is_ptr_ir_type(rt_body) or is_real_ir(rt_body) or rt_body is "truth"):
+            slot_set(otir_k1("untold", name), "ERROR at {otir_where(fn_at_line, fn_at_col)} - `{friendly_fn_name(name)}` answers a `{friendly_type(rt_body)}` that is used, and does not say so; say what it answers with, `-> type`")
         rt_exempt = ret_undeclared or is_fn_type(ret_type) or is_real_ir(ret_type) or ret_type is "Unit" or is_fn_type(rt_body) or is_real_ir(rt_body) or rt_body is "void" or rt_body is "Unit"
         # Bucket by STORAGE: a sized int (u8...) and i64 are the same slot.
         rt_decl_ll = if is_ptr_ir_type(ret_type) then "ptr" else "i64"
@@ -10392,7 +10394,7 @@ define own_pass(program: table) -> table:
             if slot_has(otir_k1("anypar", "")) and par_in(get_map(d, "body")):
                 _ = par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
             own_find_unkept(get_map(d, "body"))
-            if get_or(get_map(d, "ret"), "name", "") is "Unit":
+            if get_or(get_map(d, "ret"), "name", "") is "Unit" or has(d, "read_off"):
                 own_unkept(get_map(d, "body"))
         if get(d, "kind") is "Fn" and own_calls_writer(get_map(d, "body")):
             slot_set("own:in", get_or(d, "name", ""))
@@ -12439,12 +12441,23 @@ define local_type(name: text, fn_decl: table, depth: number) -> table:
     loop p in get_list(fn_decl, "params"):
         if get(p, "name") is name:
             return if has(p, "type") then get_map(p, "type") else untold_type()
+    # `s = s + "!"` asks for the name it gives: that is what it has been so far.
+    so_far = num_k_note("sofar", get(fn_decl, "name"), name)
+    if slot_has(so_far) and get(slot_get(so_far), "kind") is not "done":
+        return slot_get(so_far)
     edit found = untold_type()
+    slot_set(so_far, found)
     loop s in local_births(get_map(fn_decl, "body"), name):
-        one = if has(s, "decl_type") then get_map(s, "decl_type") else answer_type(get_map(s, "value"), fn_decl, depth)
+        value = get_map(s, "value")
+        # `edit out = []` says nothing about what it will hold.
+        if not has(s, "decl_type") and get(value, "kind") is "ListLit" and length(get_list(value, "items")) is 0:
+            continue
+        one = if has(s, "decl_type") then get_map(s, "decl_type") else if has(s, "each") then num_held_type(answer_type(value, fn_decl, depth)) else answer_type(value, fn_decl, depth)
         found = if is_told(found) then same_answer(found, one) else one
+        slot_set(so_far, found)
         if not is_told(found):
-            return found
+            break
+    slot_set(so_far, {"kind": "done"})
     found
 
 # The bindings of `name`; anything else that binds it answers nothing.
@@ -12454,10 +12467,18 @@ define local_births(block: table, name: text) -> [table]:
         kind = get(s, "kind")
         if (kind is "MutLet" or kind is "LetOrAssign") and get(s, "name") is name:
             out = append(out, s)
+        # `xs = loop v in seq: ..` is a block that keeps its list under a name of its own.
+        inner = if kind is "Block" then s else if kind is "MutLet" or kind is "LetOrAssign" then get_map(s, "value") else untold_type()
+        if get(inner, "kind") is "Block":
+            out = defer_concat(out, local_births(inner, name))
         if kind is "IfBlock":
             out = defer_concat(out, local_births(get_map(s, "then"), name))
             els = get_map(s, "else")
             out = defer_concat(out, local_births(if get(els, "kind") is "IfBlock" then {"kind": "Block", "stmts": append([], els)} else els, name))
+        if kind is "ForIn" and get(s, "var") is name:
+            out = append(out, {"kind": "MutLet", "value": get_map(s, "iter"), "each": 1})
+        if (kind is "ForRange" and get(s, "var") is name) or (kind is "ForIn" and get_or(s, "index_var", "") is name):
+            out = append(out, {"kind": "MutLet", "decl_type": plain_type("number")})
         if kind is "Loop" or kind is "ForIn" or kind is "ForRange":
             out = defer_concat(out, local_births(get_map(s, "body"), name))
     out
@@ -12507,6 +12528,11 @@ define answer_type(given: table, fn_decl: table, depth: number) -> table:
         items: [table] = get_list(node, "items")
         held = if length(items) > 0 then answer_type(items[0], fn_decl, depth + 1) else untold_type()
         return if is_told(held) and not lacks_held(held) then {"kind": "List", "elem": held} else untold_type()
+    if kind is "MapLit":
+        edit values: [table] = []
+        loop pair in get_list(node, "pairs"): values = append(values, get_map(pair, "value"))
+        held = one_answer(values, fn_decl, depth + 1)
+        return if is_told(held) and not lacks_held(held) then owner_as("table", [held]) else untold_type()
     if kind is "StructCons":
         decl = declared_as("typeof", get(node, "name"))
         if get(decl, "kind") is not "Data":
@@ -12539,21 +12565,53 @@ define answer_type(given: table, fn_decl: table, depth: number) -> table:
     if kind is "Call":
         callee = get(node, "callee")
         args: [table] = get_list(node, "args")
-        if callee is "__interp_join":
-            return plain_type("text")
-        if callee is "length":
-            return plain_type("number")
-        if is_builtin_name(callee) or slot_has(otir_k2("bound", get(fn_decl, "name"), callee)) or tv_slot(own_param_names(fn_decl), callee) >= 0:
+        if slot_has(otir_k2("bound", get(fn_decl, "name"), callee)) or tv_slot(own_param_names(fn_decl), callee) >= 0:
             return untold_type()
+        if is_builtin_name(callee):
+            return builtin_answer(callee, args, fn_decl, depth + 1)
         if slot_has(num_k_note("tdfn", "", callee)):
             decl = declared_as("tdfn", callee)
             generic = get(decl, "kind") is not "Fn" or (has(decl, "generics") and length(get_list(decl, "generics")) > 0)
-            return if generic or get_or(get_map(decl, "ret"), "name", "") is "Unit" then untold_type() else get_map(decl, "ret")
+            if get(decl, "kind") is not "Fn" or get_or(get_map(decl, "ret"), "name", "") is "Unit":
+                return untold_type()
+            return if generic then generic_answer(decl, args, fn_decl, depth + 1) else get_map(decl, "ret")
         return variant_type(spoken_declared(callee), args, fn_decl, depth + 1)
     if kind is "MethodCall" and slot_has(num_k_note("variantof", "", get(node, "method"))):
         args: [table] = get_list(node, "args")
         return variant_type(get(node, "method"), args, fn_decl, depth + 1)
     untold_type()
+
+# What a builtin answers with, where that is known without running it.
+define builtin_answer(callee: text, args: [table], fn_decl: table, depth: number) -> table:
+    if callee is "__interp_join" or callee is "to_text" or callee is "text_of" or callee is "file_read" or callee is "argv":
+        return plain_type("text")
+    if callee is "length" or callee is "to_whole" or callee is "to_real" or callee is "pow" or callee is "atan2" or callee is "byte_at" or callee is "bytes_count" or callee is "argc" or callee is "wrapped" or callee is "time_now_ms" or callee is "monotonic_ms":
+        return plain_type("number")
+    if callee is "has" or callee is "contains" or callee is "slot_has":
+        return plain_type("truth")
+    if callee is "map_keys" or callee is "bytes_of":
+        return {"kind": "List", "elem": plain_type(if callee is "map_keys" then "text" else "number")}
+    first = if length(args) > 0 then answer_type(args[0], fn_decl, depth) else untold_type()
+    second = if length(args) > 1 and not is_told(first) then answer_type(args[1], fn_decl, depth) else untold_type()
+    adds = callee is "append" or callee is "push"
+    if adds and not is_told(first):
+        return if is_told(second) and not lacks_held(second) then {"kind": "List", "elem": second} else untold_type()
+    if adds or callee is "set" or callee is "part" or callee is "map_remove" or callee is "__own":
+        return first
+    if callee is "at" or callee is "get_or":
+        return owner_held(first)
+    if callee is "map_values" and get_or(first, "name", "") is "table" and has(first, "args"):
+        return {"kind": "List", "elem": owner_held(first)}
+    untold_type()
+
+# What a generic function answers with here, when all its type variables are known.
+define generic_answer(decl: table, args: [table], fn_decl: table, depth: number) -> table:
+    edit given: [table] = []
+    loop arg in args: given = append(given, answer_type(arg, fn_decl, depth))
+    known = owner_solved(decl, owner_types(get_list(decl, "params")), given)
+    loop one in known:
+        if not is_told(one) or lacks_held(one): return untold_type()
+    owner_put(get_map(decl, "ret"), owner_gens(decl), known)
 
 # The answers a body gives with `return`, and none at all when one is bare.
 define early_answers(node: table) -> [table]:
@@ -12571,7 +12629,7 @@ define told_answer(d: table) -> table:
         return d
     body = get_map(d, "body")
     answer = one_answer(defer_concat(num_answers(body), early_answers(body)), d, 0)
-    if is_told(answer) then set(d, "ret", answer) else d
+    if is_told(answer) then set(set(d, "ret", answer), "read_off", 1) else d
 
 define tell_answers(decls: [table]) -> [table]:
     edit any_untold = false
@@ -13193,6 +13251,27 @@ define refuse_hidden_uses(module: IRModule):
                     if missing is not "":
                         through = if contains(inst.name, "__nlambda_") then "a function written in it" else "`{friendly_fn_name(inst.name)}`"
                         compile_error("orion: ERROR at {otir_where(dfv_line(decl), dfv_col(decl))} - `{friendly_fn_name(f.name)}` declares `uses {declared}` but reaches `{missing}` through {through}")
+
+# An answer nobody has told the type of would be read as a whole number.
+define refuse_untold_reads(module: IRModule):
+    reads = ir_reads()
+    edit told: table of number = {}
+    loop f in module.functions:
+        loop i, inst in f.instructions:
+            untold = otir_k1("untold", inst.name)
+            if inst.op is "call" and slot_has(untold) and not has(told, inst.name) and is_read_after(f.instructions, i, reads):
+                told[inst.name] = 1
+                compile_error("orion: {slot_get(untold) as text}")
+
+define is_read_after(insts: list of Inst, at: number, reads: table of number) -> truth:
+    loop i in at + 1 until length(insts):
+        inst = insts[i]
+        kinds = get_or(reads, inst.op, 15)
+        if inst.op is "return": continue
+        if (kinds % 2 is 1 and inst.value is at) or (kinds // 2 % 2 is 1 and inst.lhs is at) or (kinds // 4 % 2 is 1 and inst.rhs is at):
+            return true
+        if kinds >= 8 and has(inst.args, at): return true
+    false
 
 # A function made for several types says the same fault once for each.
 define refuse_sure_faults(module: IRModule):
@@ -13890,6 +13969,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
         module = ir_module_add_fn(module, ret.function)
     if compile_errors() is errs_before:
         refuse_hidden_uses(module)
+        refuse_untold_reads(module)
         refuse_misfits(sig_scope)
     if compile_errors() is errs_before:
         refuse_sure_faults(module)

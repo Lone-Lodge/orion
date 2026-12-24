@@ -126,6 +126,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A function without `->` answers with what its body ends in** also when that is a text with
+  one value in it, a collecting loop, a table or what a builtin or a generic function answers.
+  It gave an address before. Where the type cannot be told and the answer is used, the
+  compiler asks for `-> type`.
 - **`define half(x): x / 2` keeps the fraction of what it is given.** A parameter without a type
   took 0.25 as 0.
 - **A fraction that is only handed over in a `require`, an `ensure` or a `defer`** was refused:
