@@ -32,6 +32,14 @@ ask step 30 > /dev/null
 [ "$(ask see gull)" != "$moved" ] || wrong "the boat lies still"
 ask back 30 > /dev/null
 [ "$(ask see gull)" = "$moved" ] || wrong "back is not where it was"
+# What it shows, as a picture; and only a name can be given to it.
+ask picture before > /dev/null || wrong "picture"
+[ "$(head -c 4 build/pictures/before.png | tail -c 3)" = PNG ] || wrong "the picture is no PNG"
+ask step 60 > /dev/null
+ask picture after > /dev/null
+cmp -s build/pictures/before.png build/pictures/after.png && wrong "the boats do not move in the picture"
+ask back 60 > /dev/null
+if ask picture ../out > /dev/null; then wrong "a picture was written outside its folder"; fi
 # From the file to the game, and from the one who asks to the file.
 sed -i.old 's/light = 9/light = 21/' harbour.scene
 until_said "light = 21" see harbour.beacon || wrong "the file is not followed"
@@ -56,5 +64,30 @@ if grep -qa "orion bridge " "$exe"; then wrong "the door is in a program to be h
 "$exe" > out.txt 2>&1 & game=$!
 sleep 1
 if ask state > /dev/null; then wrong "a program to be handed over answers"; fi
+# A window and a world in one program, and what the window shows through the bridge. It is
+# only built here: there may be no graphics card.
+cat > shown.or << 'END'
+use bridge
+use gpu
+use world
+
+type Parts: at: maybe f32
+type Game: who: World
+type Shown: live: Bridge<Game, Parts>, g: Game
+
+define begin(_s: Screen) -> Shown: Shown{live: open_bridge("", usual_port()), g: Game{who: new_world()}}
+
+define frame(before: Shown, s: Screen) -> Shown:
+    edit live = before.live
+    edit g = before.g
+    if meet(edit live, edit g, (was: Game, _scene: Scene<Parts>) -> Game: was, (_g: Game, _path: text) -> maybe Parts: none): _ = create(edit g.who)
+    background(vec4(1, 0.5, 0, 1))
+    if picture_asked(live): give_picture(edit live, s.width, s.height, screen_pixels())
+    Shown{live: live, g: g}
+
+define main():
+    show("Shown", 64, 48, begin, frame)
+END
+"$ORBIT" build shown.or --live > shown.txt 2>&1 || { grep ERROR shown.txt; wrong "a window, a world and the bridge do not build together"; }
 [ "$fail" = 0 ] && echo "  bridge: green"
 exit "$fail"

@@ -1763,7 +1763,7 @@ define text_source(scope: Scope, t: text) -> text:
     name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
     if enum_variant_csv(scope, name) is "":
         tuple = length(tuple_types(t)) > 0
-        edit out = if tuple then "\"(\"" else "\"{name}{opening}\""
+        edit out = if tuple then "\"(\"" else "\"{spoken_names(name)}{opening}\""
         edit between = ""
         loop field in field_names(scope, t):
             label = if tuple then "" else field + ": "
@@ -2558,7 +2558,7 @@ define otir_mangle(orb: text, name: text) -> text:
     if name is "main":
         name
     else:
-        otir_scope(orb) + "__" + name
+        otir_scope(orb) + "__" + apart_plain(orb, name)
 
 # The name a callee resolves to FROM the orb currently being lowered: its own
 # private of that name if it has one, else the global (pub/extern/builtin) name.
@@ -2629,7 +2629,12 @@ define consts_seen_by(orb: text, all: [table]) -> [table]:
     loop one in all:
         name = get(one, "name")
         owners: [text] = slot_get(otir_k1("constin", name))
-        if length(owners) is 1 or get(one, "orb") is orb:
+        if get(one, "orb") is orb:
+            out = append(out, one)
+        else if get(one, "orb") is "" or has(apart_owners("choice", name), orb) or has(apart_owners("fn", name), orb):
+            # What the program calls its own values is nothing to an orb.
+            continue
+        else if length(owners) is 1:
             out = append(out, one)
         else if not has(owners, orb) and otir_sees(orb, get(one, "orb")):
             edit value = get_map(one, "value")
@@ -2638,6 +2643,294 @@ define consts_seen_by(orb: text, all: [table]) -> [table]:
                     value = {"kind": "Error", "why": "`{name}` is a value in both `{get(one, "orb")}` and `{other}`; let one of them give it by a function, or name your own, `{name} = ...`"}
             out = append(out, set(one, "value", value))
     out
+
+# ---- names that several orbs have ----
+#
+# Two orbs may each have a `draw`, a type `Scene` or a choice `stone`. The passes
+# after this one know a function or a type by its name alone, so where several
+# files have one, an orb's own is called `draw__in_gpu` from here on, and every
+# use of it says so. What the program itself declares keeps its name. A choice
+# keeps its name too, and is written with its type: `Rock.stone`. An error
+# leaves `__in_gpu` out (`spoken_names`).
+
+define apart_name(name: text, orb: text) -> text:
+    if orb is "" then name else "{name}__in_{orb}"
+
+# `draw` for `draw__in_gpu`, when `orb` is where that is.
+define apart_plain(orb: text, name: text) -> text:
+    if orb is not "" and apart_home(name) is orb then text_of(bytes_part(bytes_of(name), 0, bytes_count(name) - bytes_count(orb) - 5)) else name
+
+# `gpu` for `draw__in_gpu`, "" for a name that was not changed.
+define apart_home(name: text) -> text:
+    edit i = bytes_count(name) - 6
+    loop:
+        if i < 1: break
+        if byte_at(name, i) is 95 and byte_at(name, i + 1) is 95 and byte_at(name, i + 2) is 105 and byte_at(name, i + 3) is 110 and byte_at(name, i + 4) is 95: return text_after(name, i + 5)
+        i -= 1
+    ""
+
+define apart_owners(kind: text, name: text) -> [text]:
+    key = otir_k2("apart", kind, name)
+    if slot_has(key) then slot_get(key) else part([""], 0, 0)
+
+define apart_note(kind: text, name: text, orb: text):
+    owners = apart_owners(kind, name)
+    if not has(owners, orb):
+        slot_set(otir_k2("apart", kind, name), append(owners, orb))
+        if length(owners) > 0:
+            slot_set(otir_k1("apartany", ""), 1)
+
+# Where `orb` has `name` from, as a list of one, or of none when that cannot be
+# told. Its own comes first, then what it asked for by name, then the orbs it uses.
+define apart_from(kind: text, name: text, orb: text) -> [text]:
+    owners = apart_owners(kind, name)
+    if length(owners) is 0 or has(owners, orb):
+        return if length(owners) is 0 then owners else [orb]
+    edit asked: [text] = []
+    edit seen: [text] = []
+    edit others: [text] = []
+    loop one in owners:
+        if one is not "":
+            others = append(others, one)
+            if otir_sees(orb, one) and (kind is not "fn" or slot_has(otir_k2("pub", one, name))):
+                if slot_has(otir_k3("only", orb, one, name)): asked = append(asked, one)
+                else if not slot_has(otir_k2("onlyn", orb, one)): seen = append(seen, one)
+    if length(asked) > 0: return asked
+    if length(seen) > 0 or kind is "fn": return seen
+    # A type needs no `use`.
+    others
+
+define apart_type(name: text, orb: text, at: table) -> text:
+    if length(apart_owners("type", name)) < 2:
+        return name
+    from = apart_from("type", name, orb)
+    if length(from) > 1:
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - `{name}` is a type in both `{from[0]}` and `{from[1]}`; say which: `use {from[0]} ({name})`")
+    if length(from) is 0 then name else apart_name(name, from[0])
+
+define apart_fn(name: text, orb: text) -> text:
+    if length(apart_owners("fn", name)) < 2:
+        return name
+    from = apart_from("fn", name, orb)
+    if length(from) is 1 then apart_name(name, from[0]) else name
+
+# The type a choice has to be written with, or "".
+define apart_choice(name: text, orb: text) -> text:
+    kinds = apart_owners("choice", name)
+    if length(kinds) is 0 or length(kinds) + length(apart_owners("const", name)) + length(apart_owners("fn", name)) < 2:
+        return ""
+    own = has(kinds, orb)
+    if not own and (has(apart_owners("const", name), orb) or has(apart_owners("fn", name), orb)):
+        return ""
+    from = apart_from("choice", name, orb)
+    if length(from) is not 1 or slot_has(otir_k3("aparttwice", name, from[0], "")):
+        return ""
+    holder: text = slot_get(otir_k2("apartholder", name, from[0]))
+    if length(apart_owners("type", holder)) < 2 then holder else apart_name(holder, from[0])
+
+define apart_types(nodes: [table], hidden: [text]) -> [table]:
+    edit out = part(nodes, 0, 0)
+    loop one in nodes:
+        out = append(out, apart_in_type(one, hidden))
+    out
+
+define apart_in_type(node: table, hidden: [text]) -> table:
+    kind = get_or(node, "kind", "")
+    edit out = node
+    if kind is "Named":
+        if not has(hidden, get(node, "name")):
+            out = set(out, "name", apart_type(get(node, "name"), slot_get("apart:orb"), node))
+        if has(node, "args"):
+            out = set(out, "args", apart_types(get_list(node, "args"), hidden))
+    if kind is "List":
+        out = set(out, "elem", apart_in_type(get_map(node, "elem"), hidden))
+    if kind is "TupleType":
+        out = set(out, "elems", apart_types(get_list(node, "elems"), hidden))
+    if kind is "FnType":
+        out = set(set(out, "params", apart_types(get_list(node, "params"), hidden)), "ret", apart_in_type(get_map(node, "ret"), hidden))
+    out
+
+define apart_bound_key(name: text) -> text:
+    "apart:bound:{slot_get("apart:at")}:{name}"
+
+# Is `name` a name of the function's own here?
+define apart_is_bound(name: text, hidden: [text]) -> truth:
+    slot_has(apart_bound_key(name)) or has(hidden, name)
+
+define apart_binds(name: text, may_call: truth):
+    slot_set(apart_bound_key(name), 1)
+    if may_call: slot_set(apart_bound_key("{name}()"), 1)
+
+# Can what `value` gives a name be called? `size = size(x)` leaves `size` a function.
+define apart_may_call(name: text, value: table) -> truth:
+    kind = get(value, "kind")
+    if kind is "Call": return get(value, "callee") is not name
+    not (kind is "Binary" or kind is "Int" or kind is "Float" or kind is "Str" or kind is "ListLit" or kind is "MapLit" or kind is "StructCons" or kind is "Cast" or kind is "Unary" or kind is "Tuple")
+
+define apart_note_bound(node: table):
+    kind = get(node, "kind")
+    if kind is "MutLet" or kind is "LetOrAssign":
+        apart_binds(get(node, "name"), apart_may_call(get(node, "name"), get_map(node, "value")))
+    if kind is "ForRange" or kind is "ForIn":
+        apart_binds(get(node, "var"), kind is "ForIn")
+        if kind is "ForIn": apart_binds(get(node, "index_var"), false)
+    if own_is_leaf(node):
+        return
+    if kind is "Lambda":
+        apart_note_bound(get_map(node, "body"))
+        return
+    loop kid in own_kids(node, "read", "read"):
+        apart_note_bound(kid.n)
+
+define apart_list(nodes: [table], hidden: [text]) -> [table]:
+    edit out = part(nodes, 0, 0)
+    loop one in nodes:
+        out = append(out, apart_in(one, hidden))
+    out
+
+define apart_arms(arms: [table], hidden: [text]) -> [table]:
+    edit out = part(arms, 0, 0)
+    loop arm in arms:
+        edit within = hidden
+        if has(arm, "bindings"):
+            loop one in get_text_list(arm, "bindings"):
+                if is_nested_binding(one):
+                    loop inner in nested_binding_names(one): within = append(within, inner)
+                else:
+                    within = append(within, one)
+        edit made = set(arm, "body", apart_in(get_map(arm, "body"), within))
+        if has(arm, "guard"): made = set(made, "guard", apart_in(get_map(arm, "guard"), within))
+        out = append(out, made)
+    out
+
+# One node and what is in it, with its names as `apart:orb` means them.
+define apart_in(node: table, hidden: [text]) -> table:
+    kind = get_or(node, "kind", "")
+    if kind is "Int" or kind is "Str" or kind is "Float" or kind is "":
+        return node
+    orb: text = slot_get("apart:orb")
+    edit out = node
+    if kind is "Ident":
+        name = get(node, "name")
+        if apart_is_bound(name, hidden): return node
+        holder = apart_choice(name, orb)
+        if holder is not "":
+            return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": [], "line": dfv_line(node), "col": dfv_col(node)}
+        called = apart_fn(name, orb)
+        return set(node, "name", if called is name then apart_type(name, orb, node) else called)
+    if kind is "Call":
+        name = get(node, "callee")
+        out = set(out, "args", apart_list(get_list(node, "args"), hidden))
+        if has(hidden, name) or slot_has(apart_bound_key("{name}()")) or is_builtin_name(name): return out
+        holder = apart_choice(name, orb)
+        if holder is not "":
+            return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": get_list(out, "args"), "line": dfv_line(node), "col": dfv_col(node)}
+        return set(out, "callee", apart_fn(name, orb))
+    if kind is "MethodCall":
+        from = get_map(node, "receiver")
+        of_type = get(from, "kind") is "Ident" and not apart_is_bound(get(from, "name"), hidden) and length(apart_owners("type", get(from, "name"))) > 0
+        # `d.roll(9)` may be a function that `d` holds.
+        if not of_type and not slot_has(otir_k2("apart", "field", get(node, "method"))):
+            out = set(out, "method", apart_fn(get(node, "method"), orb))
+    if kind is "Lambda":
+        out = set(out, "param_types", apart_types(get_list(node, "param_types"), []))
+        if has(node, "ret"): out = set(out, "ret", apart_in_type(get_map(node, "ret"), []))
+        return set(out, "body", apart_in(get_map(node, "body"), defer_concat(hidden, get_text_list(node, "params"))))
+    if kind is "StructCons" and get(node, "name") is not "":
+        out = set(out, "name", apart_type(get(node, "name"), orb, node))
+    if kind is "Cast":
+        out = set(out, "type", apart_in_type(get_map(node, "type"), slot_get("apart:tyvars")))
+    if has(node, "decl_type"):
+        out = set(out, "decl_type", apart_in_type(get_map(node, "decl_type"), slot_get("apart:tyvars")))
+    if kind is "Match":
+        out = set(out, "arms", apart_arms(get_list(node, "arms"), hidden))
+    if kind is "MapLit" or kind is "StructCons":
+        key = if kind is "MapLit" then "pairs" else "fields"
+        edit pairs: [table] = []
+        loop one in get_list(node, key):
+            pairs = append(pairs, set(one, "value", apart_in(get_map(one, "value"), hidden)))
+        out = set(out, key, pairs)
+    loop key in ["left", "right", "operand", "expr", "inner", "receiver", "object", "index", "cond", "then", "else", "low", "high", "iter", "body", "scrutinee", "spread"]:
+        if has(node, key):
+            out = set(out, key, apart_in(get_map(node, key), hidden))
+    if has(node, "value") and (kind is "MutLet" or kind is "LetOrAssign" or kind is "NamedArg"):
+        out = set(out, "value", apart_in(get_map(node, "value"), hidden))
+    loop key in ["args", "items", "stmts"]:
+        if has(node, key):
+            out = set(out, key, apart_list(get_list(node, key), hidden))
+    out
+
+define apart_params(params: [table], hidden: [text]) -> [table]:
+    edit out = part(params, 0, 0)
+    loop p in params:
+        edit one = p
+        if has(p, "type"): one = set(one, "type", apart_in_type(get_map(p, "type"), hidden))
+        if has(p, "default"): one = set(one, "default", apart_in(get_map(p, "default"), []))
+        out = append(out, one)
+    out
+
+define apart_decl(d: table, orb: text) -> table:
+    kind = get(d, "kind")
+    hidden: [text] = if has(d, "generics") then get_text_list(d, "generics") else []
+    edit out = d
+    if kind is "Fn":
+        loop p in get_list(d, "params"):
+            apart_binds(get(p, "name"), not has(p, "type") or get(get_map(p, "type"), "kind") is "FnType" or get(get_map(p, "type"), "kind") is "Unknown")
+        apart_note_bound(get_map(d, "body"))
+        out = set(out, "body", apart_in(get_map(d, "body"), []))
+    if kind is "Fn" or kind is "ExternFn":
+        out = set(out, "params", apart_params(get_list(d, "params"), hidden))
+        if has(d, "ret"): out = set(out, "ret", apart_in_type(get_map(d, "ret"), hidden))
+    if kind is "Fn" and length(apart_owners("fn", get(d, "name"))) > 1:
+        out = set(out, "name", apart_name(get(d, "name"), orb))
+    if kind is "Data":
+        out = set(out, "fields", apart_params(get_list(d, "fields"), hidden))
+    if kind is "TypeAlias":
+        out = set(out, "target", apart_in_type(get_map(d, "target"), hidden))
+    if kind is "Const":
+        out = set(out, "value", apart_in(get_map(d, "value"), []))
+    if kind is "Enum":
+        edit variants: [table] = []
+        loop v in get_list(d, "variants"):
+            variants = append(variants, if has(v, "payload") then set(v, "payload", apart_types(get_list(v, "payload"), hidden)) else v)
+        out = set(out, "variants", variants)
+    if (kind is "Data" or kind is "Enum" or kind is "TypeAlias") and length(apart_owners("type", get(d, "name"))) > 1:
+        out = set(out, "name", apart_name(get(d, "name"), orb))
+    out
+
+define apart_pass(program: table) -> table:
+    decls = get_list(program, "decls")
+    edit orb = ""
+    loop d in decls:
+        kind = get(d, "kind")
+        name = get_or(d, "name", "")
+        if kind is "OrbMark": orb = name
+        if kind is "Fn" and name is not "main" and not starts_with(name, "__"): apart_note("fn", name, orb)
+        if kind is "Const": apart_note("const", name, orb)
+        # What `core` has is seen everywhere, and is looked for last.
+        if orb is not "core" and (kind is "Data" or kind is "Enum" or kind is "TypeAlias"):
+            apart_note("type", name, orb)
+            if kind is "Data":
+                loop f in get_list(d, "fields"): slot_set(otir_k2("apart", "field", get(f, "name")), 1)
+            if kind is "Enum":
+                loop v in get_list(d, "variants"):
+                    choice = get(v, "name")
+                    if slot_has(otir_k2("apartholder", choice, orb)): slot_set(otir_k3("aparttwice", choice, orb, ""), 1)
+                    apart_note("choice", choice, orb)
+                    if length(apart_owners("const", choice)) + length(apart_owners("fn", choice)) > 0: slot_set(otir_k1("apartany", ""), 1)
+                    slot_set(otir_k2("apartholder", choice, orb), name)
+        if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
+    if not slot_has(otir_k1("apartany", "")):
+        return program
+    orb = ""
+    edit out = part(decls, 0, 0)
+    loop i, d in decls:
+        if get(d, "kind") is "OrbMark": orb = get(d, "name")
+        slot_set("apart:orb", orb)
+        slot_set("apart:at", otir_k1("{i}", ""))
+        slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
+        out = append(out, apart_decl(d, orb))
+    set(program, "decls", out)
 
 # The name a call binds to, resolved AS THE CALLING ORB SEES IT:
 #   1. its own declarations (private or pub) - always win, so a local helper
@@ -2654,6 +2947,9 @@ define otir_resolve(name: text) -> text:
     mine = otir_priv_key(orb, name)
     if slot_has(mine):
         return slot_get(mine)
+    home = apart_home(name)
+    if home is not "":
+        return otir_mangle(home, name)
     n_def = slot_int_or_zero(otir_k1("defn", name))
     if n_def is 0:
         return name
@@ -12427,6 +12723,24 @@ define keep_promises(module: IRModule) -> IRModule:
             compile_error("orion: ERROR at {one.at} - {never_kept()}")
     IRModule{..module, functions: functions}
 
+define note_types(decls: [table]):
+    loop pd in decls:
+        pk = get(pd, "kind")
+        if pk is "TypeAlias" or pk is "Data" or pk is "Enum" or pk is "ExternFn":
+            slot_set(otir_k1(if pk is "ExternFn" then "extname" else "typename", get(pd, "name")), pk)
+        if pk is "Enum" and is_plain_enum(pd):
+            slot_set(otir_k1("plain", get(pd, "name")), 1)
+
+# `type Name = T` - pre-resolve the target to its IR type string and
+# stash it. A later `x: Name` looks this up in ast_type_to_ir_with_scope.
+define note_aliases(decls: [table]):
+    loop pd in decls:
+        if get(pd, "kind") is "TypeAlias":
+            slot_set(otir_k1("tyalias", get(pd, "name")), ast_type_to_ir(alias_end(decls, get_map(pd, "target"))))
+            target = get_map(pd, "target")
+            if get(target, "kind") is "Named":
+                slot_set(otir_k1("tyaliassrc", get(pd, "name")), get(target, "name"))
+
 public define ast_program_to_ir(program: table) -> IRModule:
     # New EPOCH for the private-name registry. A host can compile many programs
     # in one process (the test runner does 118 in a row), and compiler slots
@@ -12453,12 +12767,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
     pre_decls = get_list(program, "decls")
     pre_n = length(pre_decls)
     edit orb_pre = ""
+    note_types(pre_decls)
     loop pd in pre_decls:
         pk = get(pd, "kind")
-        if pk is "TypeAlias" or pk is "Data" or pk is "Enum" or pk is "ExternFn":
-            slot_set(otir_k1(if pk is "ExternFn" then "extname" else "typename", get(pd, "name")), pk)
-        if pk is "Enum" and is_plain_enum(pd):
-            slot_set(otir_k1("plain", get(pd, "name")), 1)
         if pk is "OrbMark":
             slot_set(otir_k1("orbhere", get(pd, "name")), 1)
             slot_set(otir_k1("orbs", ""), 1)
@@ -12470,13 +12781,6 @@ public define ast_program_to_ir(program: table) -> IRModule:
         # What the program itself declares external, the web page supplies.
         if pk is "ExternFn" and orb_pre is "" and slot_has("drv:web"):
             slot_set("web:import:{get(pd, \"name\")}", get_or(get_map(pd, "ret"), "name", ""))
-        # `type Name = T` - pre-resolve the target to its IR type string and
-        # stash it. A later `x: Name` looks this up in ast_type_to_ir_with_scope.
-        if pk is "TypeAlias":
-            slot_set(otir_k1("tyalias", get(pd, "name")), ast_type_to_ir(alias_end(pre_decls, get_map(pd, "target"))))
-            pd_target = get_map(pd, "target")
-            if get(pd_target, "kind") is "Named":
-                slot_set(otir_k1("tyaliassrc", get(pd, "name")), get(pd_target, "name"))
         if pk is "UseDecl":
             target = get(pd, "name")
             slot_set(otir_k2("uses", orb_pre, target), 1)
@@ -12546,6 +12850,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
             slot_set(otir_k1("dupseen", dnm), 1)
 
     loose_pass(dup_decls)
+    apart = apart_pass(program)
+    note_types(get_list(apart, "decls"))
+    note_aliases(get_list(apart, "decls"))
 
     # Pass -1.7: `const NAME = expr` inlining. Collect const name->value, then
     # substitute reads across every fn/system body (reusing the fact rewriter),
@@ -12553,7 +12860,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # fact pass so a fact RHS that reads a const sees the value. A const may not
     # reference another const (the substitution is single-pass). Const-free
     # programs are untouched.
-    cn_src = get_list(program, "decls")
+    cn_src = get_list(apart, "decls")
     cn_total = length(cn_src)
     edit all_consts: [table] = []
     edit cn_orb = ""
@@ -12568,7 +12875,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             if not has(owners, cn_orb):
                 owners = append(owners, cn_orb)
                 slot_set(cn_key, owners)
-    edit program_const = program
+    edit program_const = apart
     if length(all_consts) > 0:
         edit cn_out = part(cn_src, 0, 0)
         edit cn_seen = consts_seen_by("", all_consts)
@@ -12598,7 +12905,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                     if length(cn_keep_names) > 0:
                         cnd2 = set(cnd2, "body", subst_block(get(cnd2, "body"), cn_keep_names, cn_keep_exprs))
                 cn_out = append(cn_out, cnd2)
-        program_const = set(program, "decls", cn_out)
+        program_const = set(apart, "decls", cn_out)
 
     # Pass -1.6: `number` picks its representation. Runs AFTER const inlining
     # so a const `pi = 3.14159` read is a Float by the time the analysis looks

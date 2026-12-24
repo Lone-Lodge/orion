@@ -6,11 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
+  through the day, soft shadows, lamps, materials, and looks of your own in Orion.
+  `examples/town` is drawn with it, in a window and in a page, and has day and night.
 - **`bridge` orb and `orbit ask`** - change a scene's file and the running game follows,
   save what was moved in the game back to the file, and ask or change a running program from
   a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
   being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
   handed over. `examples/bridge` shows it.
+- **`orbit ask picture`** - what the running game shows, as a file in `build/pictures`, so an
+  AI can look at what it changed. The game gives it with `picture_asked` and `give_picture`.
+- **`png` orb** - writes a picture as a PNG file.
 - **Shaders in Orion.** `shader_of(f)` turns an ordinary function into a shader for the
   graphics card, and refuses what a card cannot do when the program is built.
 - **`gpu` and `shader` orbs** - drawing and counting on the graphics card with those
@@ -126,12 +132,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`gpu` and `world` can be used in one program.** The place of a shader's input was read as a
+  number with a fraction, and every field called `slot` became one with it.
 - **A change is no longer lost on the line that saves the answer**: after `c.last = grow(edit c)`
   what `grow` changed in `c` is still there. So too in `xs = append(xs, f(edit xs))`,
   `n += f(edit n)` and `g(edit n, f(edit n))`. `n = f(edit n)`, where the answer takes the
   place of the change, is refused, as is `n, m = f(edit n)`, and so is `g(n, f(edit n))`, where either `n` could be meant.
-- **Two orbs may each have a value of the same name**: with `limit = 3` in one and `limit = 7`
-  in the other, both read the same one before.
+- **Two orbs may each have a function, a type, a choice or a value of the same name.** Two
+  types called `Scene` were refused, a `draw` in one orb decided whether the other's took
+  fractions, and a value `stone` in the program took the place of a choice `stone` in an orb.
+  Where a type of two orbs is meant from outside, `use scene (Scene)` says which.
+- **`join` of many texts** is fast and small: 40,000 took 1.7 s and 2 GB, and takes 7 ms and
+  13 MB. Memory that waits to be given back can no longer pile up behind a list that is copied.
 - **`min`, `max`, `abs` and `clamp` answer with the kind of number they are given**, call
   by call, as does a function of one's own that only reckons with what it is given. One
   fraction given to `max` used to make every other call of it answer with one.
