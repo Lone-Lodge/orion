@@ -1,0 +1,1139 @@
+# config - data as Orion text, checked against a type of the program's own.
+#
+#   config_from  write_config  pack
+#   change_config  add_to_config  remove_from_config
+#
+#   level = embed "island.scene" as Level                        # read and checked by the build
+#   choose config_from("island.scene") as result Level: ...      # read while the program runs
+#
+# The compiler calls `config_packed` for both, so there is one reader and one set of
+# errors. See README.md for how the text is written.
+
+external define file_bytes(path: text) -> int
+external define config_begin(shape: text) -> int
+external define config_put(word: int, width: int) -> int
+external define config_put_real(value: float, width: int) -> int
+external define config_put_text(value: text) -> int
+external define config_end() -> text
+external define config_open(packed: text, shape: text) -> int
+external define config_take(width: int) -> int
+external define config_take_choice(count: int) -> int
+external define config_take_real(width: int) -> float
+external define config_take_text() -> text
+external define config_take_count() -> int
+external define config_done() -> int
+
+# --- What is written ---
+
+type ConfigSaidKind: said_number, said_text, said_word, said_call, said_list, said_table, said_block, said_over
+
+# One written value, and where. `names` stand beside `items` in a block, a table and a
+# call with names. In a block, `things` are the things that stand in it; each is a
+# block with its name in `word` and what it is made from in `like`. `said_over` is
+# a block that changes parts of the one value in `things`.
+type ConfigSaid: kind: ConfigSaidKind, word: text, like: text, names: list of text, items: list of ConfigSaid, things: list of ConfigSaid, file: text, line: number, col: number, from: number, upto: number
+
+# Reading goes on after a fault with nothing done, so only the first is told.
+type ConfigReader: source: text, at: number, size: number, line: number, line_at: number, file: text, why: text
+
+# A page has a megabyte of stack for all of a program.
+most_deep = 40
+most_things = 1000000
+
+define said(r: ConfigReader, kind: ConfigSaidKind, word: text) -> ConfigSaid:
+    ConfigSaid{kind: kind, word: word, like: "", names: [], items: [], things: [], file: r.file, line: r.line, col: r.at - r.line_at, from: r.at, upto: r.at}
+
+define place_of(file: text, line: number, col: number) -> text:
+    if file is "" then "line {line}:{col}" else "{file}:{line}:{col}"
+
+define told(s: ConfigSaid, why: text) -> text: "{place_of(s.file, s.line, s.col)} - {why}"
+
+define fault(edit r: ConfigReader, why: text):
+    if r.why is "": r.why = "{place_of(r.file, r.line, r.at - r.line_at)} - {why}"
+    r.at = r.size
+
+define piece(whole: text, from: number, upto: number) -> text: text_of(bytes_part(whole, from, upto))
+
+define look(r: ConfigReader) -> number:
+    if r.at < r.size then byte_at(r.source, r.at) else 0
+
+define is_letter(b: number) -> truth:
+    (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b is 95 or b >= 128
+
+define is_digit(b: number) -> truth: b >= 48 and b <= 57
+
+define skip_spaces(edit r: ConfigReader):
+    loop:
+        if look(r) is not 32: break
+        r.at += 1
+
+# Spaces, line ends and comments: what may stand between the parts of a value in brackets.
+define skip_gap(edit r: ConfigReader):
+    loop:
+        b = look(r)
+        if b is 32 or b is 13:
+            r.at += 1
+        else if b is 10:
+            r.at += 1
+            r.line += 1
+            r.line_at = r.at
+        else if b is 35:
+            skip_line(edit r)
+        else:
+            break
+
+define skip_line(edit r: ConfigReader):
+    loop:
+        if r.at >= r.size or look(r) is 10: break
+        r.at += 1
+
+define take_name(edit r: ConfigReader) -> text:
+    from = r.at
+    if is_letter(look(r)):
+        loop:
+            if not is_letter(look(r)) and not is_digit(look(r)): break
+            r.at += 1
+    piece(r.source, from, r.at)
+
+define found_here(r: ConfigReader) -> text:
+    b = look(r)
+    if r.at >= r.size: return "the end of the text"
+    if b is 10 or b is 13: return "the end of the line"
+    if b is 9: return "a tab"
+    "`{piece(r.source, r.at, r.at + 1)}`"
+
+define take_value(edit r: ConfigReader, deep: number) -> ConfigSaid:
+    edit out = said(r, said_word, "")
+    b = look(r)
+    if deep > most_deep:
+        fault(edit r, "this is more than {most_deep} brackets deep")
+    else if b is 34:
+        out.kind = said_text
+        out.word = take_text(edit r)
+    else if is_digit(b) or b is 45:
+        out.kind = said_number
+        out.word = take_number(edit r)
+    else if b is 91:
+        out.kind = said_list
+        take_items(edit r, edit out, 93, deep)
+    else if b is 123:
+        out.kind = said_table
+        take_items(edit r, edit out, 125, deep)
+    else if b is 40:
+        out.kind = said_call
+        take_items(edit r, edit out, 41, deep)
+    else if is_letter(b):
+        out.word = take_name(edit r)
+        if look(r) is 40:
+            out.kind = said_call
+            take_items(edit r, edit out, 41, deep)
+    else:
+        fault(edit r, "a value is wanted here, and this is {found_here(r)}")
+    out.upto = r.at
+    out
+
+define take_items(edit r: ConfigReader, edit out: ConfigSaid, closing: number, deep: number):
+    end = if closing is 93 then "]" else if closing is 125 then "\}" else ")"
+    r.at += 1
+    loop:
+        skip_gap(edit r)
+        if look(r) is closing or r.why is not "": break
+        edit name = ""
+        if closing is 125:
+            if look(r) is not 34: fault(edit r, "a key in a table is a text, as in `\{\"oak\": 3\}`")
+            name = take_text(edit r)
+            skip_gap(edit r)
+            if look(r) is not 58: fault(edit r, "`:` is wanted after the key, and this is {found_here(r)}")
+            r.at += 1
+            skip_gap(edit r)
+        else if closing is 41 and is_letter(look(r)):
+            here = r
+            name = take_name(edit r)
+            if look(r) is 58:
+                r.at += 1
+                skip_gap(edit r)
+            else:
+                name = ""
+                r = here
+        if closing is not 93:
+            if closing is 41 and length(out.items) > 0 and (name is "") is not (out.names[0] is ""):
+                fault(edit r, "name all of the values here, or none")
+            if name is not "" and has(out.names, name): fault(edit r, "`{name}` is said twice")
+            out.names = append(out.names, name)
+        out.items = append(out.items, take_value(edit r, deep + 1))
+        skip_gap(edit r)
+        if look(r) is 44:
+            r.at += 1
+        else if look(r) is not closing:
+            fault(edit r, "`,` or `{end}` is wanted here, and this is {found_here(r)}")
+    if r.why is "": r.at += 1
+
+define take_number(edit r: ConfigReader) -> text:
+    from = r.at
+    if look(r) is 45: r.at += 1
+    if not is_digit(look(r)): fault(edit r, "a number is wanted after `-`")
+    loop:
+        if not is_digit(look(r)): break
+        r.at += 1
+    if look(r) is 46 and r.at + 1 < r.size and is_digit(byte_at(r.source, r.at + 1)):
+        r.at += 1
+        loop:
+            if not is_digit(look(r)): break
+            r.at += 1
+    if is_letter(look(r)) or look(r) is 46: fault(edit r, "a number ends in {found_here(r)}")
+    piece(r.source, from, r.at)
+
+define take_text(edit r: ConfigReader) -> text:
+    edit out = ""
+    r.at += 1
+    edit from = r.at
+    loop:
+        b = look(r)
+        if b is 34: break
+        if r.at >= r.size or b is 10:
+            fault(edit r, "a text has no closing `\"`")
+            return ""
+        if b is 123:
+            fault(edit r, "a config runs no code, so nothing can be worked out in a text; write `\\\{` for the sign itself")
+            return ""
+        if b is 92:
+            sign = if r.at + 1 < r.size then byte_at(r.source, r.at + 1) else 0
+            real = if sign is 110 then "\n" else if sign is 116 then "\t" else if sign is 34 then "\"" else if sign is 92 then "\\" else if sign is 123 then "\{" else if sign is 125 then "\}" else ""
+            if real is "":
+                fault(edit r, "`\\` stands before n, t, a quote, a brace or another `\\`")
+                return ""
+            out = out + piece(r.source, from, r.at) + real
+            r.at += 2
+            from = r.at
+        else:
+            r.at += 1
+    last = piece(r.source, from, r.at)
+    r.at += 1
+    if out is "" then last else out + last
+
+# --- Blocks and things ---
+
+# The lines that stand `indent` in, to the first that stands further out.
+define take_block(edit r: ConfigReader, edit out: ConfigSaid, indent: number, deep: number):
+    # On which line each thing stands, by its name.
+    edit seen: table of number = {}
+    loop:
+        if not at_line(edit r): break
+        stands = r.at - r.line_at
+        if stands < indent:
+            # For the block that it does stand in.
+            r.at = r.line_at
+            break
+        if stands > indent:
+            fault(edit r, "this line stands {stands} in, and the block {indent}")
+            break
+        take_line(edit r, edit out, edit seen, indent, deep)
+        if r.why is not "": break
+        out.upto = r.at
+
+# Goes to the first word of the next line with something on it.
+define at_line(edit r: ConfigReader) -> truth:
+    if r.at is not r.line_at and r.at < r.size: skip_line(edit r)
+    skip_gap(edit r)
+    if look(r) is 9: fault(edit r, "a line is moved in with spaces, not tabs")
+    r.at < r.size
+
+define line_ends(edit r: ConfigReader):
+    skip_spaces(edit r)
+    b = look(r)
+    if r.at < r.size and b is not 10 and b is not 13 and b is not 35:
+        fault(edit r, "the line should end here, and this is {found_here(r)}")
+
+define take_line(edit r: ConfigReader, edit out: ConfigSaid, edit seen: table of number, indent: number, deep: number):
+    edit entry = said(r, said_block, "")
+    if deep > most_deep:
+        fault(edit r, "this is more than {most_deep} blocks deep")
+        return
+    edit path = [take_name(edit r)]
+    if path[0] is "": fault(edit r, "a line begins with a name, and this is {found_here(r)}")
+    loop:
+        if look(r) is not 46: break
+        r.at += 1
+        path = append(path, take_name(edit r))
+        if path[length(path) - 1] is "": fault(edit r, "a name is wanted after `.`")
+    skip_spaces(edit r)
+    b = look(r)
+    if b is 61:
+        r.at += 1
+        skip_spaces(edit r)
+        value = take_value(edit r, 0)
+        line_ends(edit r)
+        put_said(edit r, edit out, path, 0, value)
+    else if b is 58:
+        r.at += 1
+        line_ends(edit r)
+        take_inside(edit r, edit entry, indent, deep)
+        put_said(edit r, edit out, path, 0, entry)
+    else if length(path) > 1:
+        fault(edit r, "`=` or `:` is wanted here, and this is {found_here(r)}")
+    else if path[0] is "use" and b is 34:
+        if indent > 0: fault(edit r, "`use` stands furthest out")
+        entry.kind = said_word
+        entry.like = "use"
+        entry.word = take_text(edit r)
+        out.things = append(out.things, entry)
+        line_ends(edit r)
+    else if is_letter(b):
+        take_thing(edit r, edit entry, path[0], indent)
+        skip_spaces(edit r)
+        if look(r) is 58:
+            r.at += 1
+            line_ends(edit r)
+            take_inside(edit r, edit entry, indent, deep)
+        else:
+            line_ends(edit r)
+            entry.upto = r.at
+        if r.why is "":
+            key = if is_template(entry) then "template {entry.word}" else entry.word
+            if has(seen, key): r.why = told(entry, "there is already `{entry.word}` here, on line {seen[key]}")
+            seen = set(seen, key, entry.line)
+        out.things = append(out.things, entry)
+    else:
+        fault(edit r, "`=`, `:` or a name is wanted here, and this is {found_here(r)}")
+
+# `torch by_door`, `template torch` and `template big_torch like torch`. What is made
+# from is kept as `torch`, `template thing` and `template torch`.
+define take_thing(edit r: ConfigReader, edit entry: ConfigSaid, word: text, indent: number):
+    entry.word = take_name(edit r)
+    entry.like = word
+    if word is "template":
+        if indent > 0: fault(edit r, "a template stands furthest out")
+        if has(["thing", "template", "change", "remove", "use"], entry.word): fault(edit r, "`{entry.word}` is a word of its own, so no template can be called that")
+        entry.like = "template thing"
+        after_name = r
+        skip_spaces(edit r)
+        if is_letter(look(r)):
+            if take_name(edit r) is not "like":
+                r = after_name
+                fault(edit r, "`like` or `:` is wanted here")
+            skip_spaces(edit r)
+            base = take_name(edit r)
+            if base is "": fault(edit r, "the name of a template is wanted after `like`")
+            entry.like = "template {base}"
+
+define is_template(s: ConfigSaid) -> truth: starts_with_bytes(s.like, "template ")
+
+define starts_with_bytes(whole: text, start: text) -> truth:
+    bytes_count(whole) >= bytes_count(start) and piece(whole, 0, bytes_count(start)) is start
+
+define take_inside(edit r: ConfigReader, edit entry: ConfigSaid, indent: number, deep: number):
+    from = r.line
+    stands = if at_line(edit r) then r.at - r.line_at else 0
+    if r.why is "": r.at = r.line_at
+    if stands > indent:
+        take_block(edit r, edit entry, stands, deep + 1)
+    else if r.why is "":
+        r.why = "{place_of(r.file, from, entry.col)} - nothing stands under this line; leave out `:` or move the next line in"
+
+# Puts a value where its name says: `light.reach = 6` is `reach` in the block `light`.
+define put_said(edit r: ConfigReader, edit out: ConfigSaid, path: list of text, at: number, value: ConfigSaid):
+    if r.why is not "": return
+    name = path[at]
+    edit slot = -1
+    loop i, other in out.names:
+        if other is name: slot = i
+    if at is length(path) - 1:
+        if slot < 0:
+            out.names = append(out.names, name)
+            out.items = append(out.items, value)
+            return
+        edit held = out.items[slot]
+        if held.kind is not said_block or value.kind is not said_block:
+            r.why = told(value, "`{name}` is said twice, first on line {held.line}")
+            return
+        loop i, inner in value.names:
+            put_said(edit r, edit held, [inner], 0, value.items[i])
+        out.items[slot] = held
+        return
+    if slot < 0:
+        edit inner = ConfigSaid{..value, kind: said_block, word: "", like: "", names: [], items: [], things: []}
+        put_said(edit r, edit inner, path, at + 1, value)
+        out.names = append(out.names, name)
+        out.items = append(out.items, inner)
+        return
+    edit held = out.items[slot]
+    if held.kind is not said_block:
+        r.why = told(value, "`{name}` is said whole on line {held.line}, so its parts cannot be said as well")
+        return
+    put_said(edit r, edit held, path, at + 1, value)
+    out.items[slot] = held
+
+# --- Files ---
+# A text can hold several files, so that one that uses others is read without asking
+# for anything more: each begins with a line of `\u0001` and its path.
+
+file_mark = 1
+
+# The file at `path` and all it uses, as one text for `as result`.
+# no example: reads a file - proven by test_106_config.or
+public define config_from(path: text) -> text uses files:
+    edit seen = [path]
+    edit out = ""
+    edit i = 0
+    loop:
+        if i >= length(seen): break
+        if file_bytes(seen[i]) >= 0:
+            content = file_read(seen[i])
+            out = "{out}{text_of([file_mark])}{seen[i]}\n{content}\n"
+            loop line in lines_that_use(content):
+                next = beside(seen[i], line)
+                if not has(seen, next): seen = append(seen, next)
+        i += 1
+    if out is "" then "{text_of([file_mark])}{path}\n{text_of([file_mark, file_mark])}\n" else out
+
+define lines_that_use(content: text) -> list of text:
+    edit out: list of text = []
+    edit r = reader_of(content, "")
+    loop:
+        if not at_line(edit r): break
+        if r.at is r.line_at and take_name(edit r) is "use":
+            skip_spaces(edit r)
+            if look(r) is 34: out = append(out, take_text(edit r))
+        skip_line(edit r)
+    out
+
+# The path `other` as it is written in the file `path`.
+define beside(path: text, other: text) -> text:
+    edit cut = 0
+    loop i in 0 until bytes_count(path):
+        if byte_at(path, i) is 47: cut = i + 1
+    edit out = piece(path, 0, cut)
+    edit rest = other
+    loop:
+        if not starts_with_bytes(rest, "../") or bytes_count(out) < 2: break
+        edit up = 0
+        loop i in 0 until bytes_count(out) - 1:
+            if byte_at(out, i) is 47: up = i + 1
+        if piece(out, up, bytes_count(out)) is "../": break
+        out = piece(out, 0, up)
+        rest = piece(rest, 3, bytes_count(rest))
+    out + rest
+
+define reader_of(source: text, file: text) -> ConfigReader:
+    ConfigReader{source: source, at: 0, size: bytes_count(source), line: 1, line_at: 0, file: file, why: ""}
+
+define read_file_text(source: text, file: text) -> result ConfigSaid:
+    edit r = reader_of(source, file)
+    edit whole = said(r, said_block, "")
+    if at_line(edit r):
+        take_block(edit r, edit whole, 0, 0)
+    if r.why is not "" then error(r.why) else ok(whole)
+
+# Every file in the text, read, by its path. The first is the one that was asked for.
+define read_files(source: text) -> result list of ConfigSaid:
+    edit out: list of ConfigSaid = []
+    if bytes_count(source) is 0 or byte_at(source, 0) is not file_mark:
+        whole = try read_file_text(source, "")
+        return ok([whole])
+    size = bytes_count(source)
+    edit at = 0
+    loop:
+        if at >= size: break
+        edit name_end = at
+        loop:
+            if name_end >= size or byte_at(source, name_end) is 10: break
+            name_end += 1
+        name = piece(source, at + 1, name_end)
+        edit end = min(name_end + 1, size)
+        loop:
+            if end >= size or byte_at(source, end) is file_mark: break
+            end += 1
+        if end < size and end is name_end + 1 and end + 1 < size and byte_at(source, end + 1) is file_mark:
+            return error("{name} - there is no such file")
+        whole = try read_file_text(piece(source, min(name_end + 1, size), end), name)
+        out = append(out, ConfigSaid{..whole, word: name})
+        at = end
+    ok(out)
+
+# --- Templates ---
+
+# A thing with all it is made from in it. Things in it are made as well, `change` and
+# `remove` are followed, and `like` is empty.
+type ConfigMaker: templates: table of ConfigSaid, made: table of ConfigSaid, count: number, why: text
+
+define make_all(files: list of ConfigSaid) -> result ConfigSaid:
+    edit m = ConfigMaker{templates: {}, made: {}, count: 0, why: ""}
+    loop file in files:
+        loop t in file.things:
+            if t.like is "use":
+                wanted = beside(file.word, t.word)
+                edit there = false
+                loop other in files:
+                    if other.word is wanted: there = true
+                if not there:
+                    return error(told(t, if file.word is "" then "a text on its own has no other files; read it with `config_from`" else "there is no file `{wanted}`"))
+            if is_template(t):
+                if has(m.templates, t.word):
+                    return error(told(t, "there is already a template `{t.word}`, at {place_of(m.templates[t.word].file, m.templates[t.word].line, m.templates[t.word].col)}"))
+                m.templates = set(m.templates, t.word, t)
+    loop i, file in files:
+        if i > 0 and (length(file.items) > 0 or has_things(file)):
+            return error("{file.word} - a file that is used holds templates and nothing else")
+    # A template nobody uses is checked for what it is made from all the same.
+    loop name in m.templates:
+        _ = made_template(edit m, name, m.templates[name], 0)
+    edit out = files[0]
+    out.things = made_things(edit m, out.things, 0)
+    if m.why is not "" then error(m.why) else ok(out)
+
+define has_things(file: ConfigSaid) -> truth:
+    loop t in file.things:
+        if t.like is not "use" and not is_template(t): return true
+    false
+
+# Things of its own in a block, made. `change` and `remove` are left for `over`.
+define made_things(edit m: ConfigMaker, things: list of ConfigSaid, deep: number) -> list of ConfigSaid:
+    edit out: list of ConfigSaid = []
+    loop t in things:
+        if m.why is not "": break
+        if t.like is "change" or t.like is "remove":
+            if deep is 0: m.why = told(t, "`{t.like}` is about a thing in a template, and stands in a thing made from it")
+            edit left = t
+            left.things = made_things(edit m, t.things, deep + 1)
+            out = append(out, left)
+        else if t.like is not "use" and not is_template(t):
+            out = append(out, made_thing(edit m, t, t.like, deep))
+    out
+
+define made_thing(edit m: ConfigMaker, t: ConfigSaid, like: text, deep: number) -> ConfigSaid:
+    m.count += 1
+    if m.count > most_things and m.why is "": m.why = told(t, "this makes more than {most_things} things")
+    if deep > most_deep and m.why is "": m.why = told(t, "`{t.word}` is more than {most_deep} things deep, or made from itself")
+    if m.why is not "": return t
+    edit mine = t
+    mine.like = ""
+    mine.things = made_things(edit m, t.things, deep + 1)
+    if like is "thing":
+        loop inner in mine.things:
+            if inner.like is not "" and m.why is "": m.why = told(inner, "`{t.word}` is made from nothing, so there is no `{inner.word}` to {inner.like}")
+        return mine
+    if not has(m.templates, like):
+        m.why = told(t, "there is no template `{like}`{known_words(map_keys(m.templates))}; a thing made from nothing is `thing {t.word}`")
+        return t
+    base = made_template(edit m, like, t, deep)
+    if m.why is not "" then t else over(edit m, base, mine, like)
+
+define made_template(edit m: ConfigMaker, name: text, from: ConfigSaid, deep: number) -> ConfigSaid:
+    if has(m.made, name):
+        made = m.made[name]
+        # What is copied counts, or a small text could fill the memory.
+        m.count += made.upto
+        return made
+    before = m.count
+    t = m.templates[name]
+    edit made = made_thing(edit m, t, piece(t.like, 9, bytes_count(t.like)), deep + 1)
+    if m.why is "" and is_template(made): m.why = told(from, "`{name}` is made from itself")
+    made.upto = m.count - before
+    m.made = set(m.made, name, made)
+    made
+
+# `top` over `base`: what is said on top holds, and the rest is as it was.
+define over(edit m: ConfigMaker, base: ConfigSaid, top: ConfigSaid, like: text) -> ConfigSaid:
+    edit out = ConfigSaid{..top, names: base.names, items: base.items, things: base.things}
+    loop i, name in top.names:
+        edit slot = -1
+        loop j, other in out.names:
+            if other is name: slot = j
+        if slot < 0:
+            out.names = append(out.names, name)
+            out.items = append(out.items, top.items[i])
+        else:
+            out.items[slot] = value_over(edit m, out.items[slot], top.items[i])
+    loop t in top.things:
+        edit slot = -1
+        loop j, other in out.things:
+            if other.word is t.word: slot = j
+        if t.like is "":
+            if slot >= 0 and m.why is "": m.why = told(t, "there is already `{t.word}` in `{like}`; write `change {t.word}:`")
+            out.things = append(out.things, t)
+        else if slot < 0:
+            if m.why is "": m.why = told(t, "there is no `{t.word}` in `{like}` to {t.like}")
+        else if t.like is "remove":
+            out.things = part(out.things, 0, slot) + part(out.things, slot + 1, length(out.things))
+        else:
+            edit changed = over(edit m, out.things[slot], t, "{like}.{t.word}")
+            changed.like = ""
+            out.things[slot] = changed
+    out
+
+define value_over(edit m: ConfigMaker, base: ConfigSaid, top: ConfigSaid) -> ConfigSaid:
+    if top.kind is not said_block: return top
+    if base.kind is said_block: return over(edit m, base, top, "")
+    # `at.y = 2` over `at = (0, 1, 0)`: only the type knows which one `y` is.
+    ConfigSaid{..top, kind: said_over, things: [base]}
+
+# Every thing in one list, those above before those under them: a path, the place in the
+# list of the one it is under or -1, and what it has.
+type ConfigFlat: items: list of ConfigSaid
+
+define flat_things(edit out: ConfigFlat, things: list of ConfigSaid, path: text, under: number):
+    loop t in things:
+        own = if path is "" then t.word else "{path}.{t.word}"
+        has = ConfigSaid{..t, things: []}
+        name = ConfigSaid{..t, kind: said_text, word: own, names: [], items: [], things: []}
+        above = ConfigSaid{..name, kind: said_number, word: "{under}"}
+        out.items = append(out.items, ConfigSaid{..t, kind: said_call, word: "", names: ["path", "under", "has"], items: [name, above, has], things: []})
+        flat_things(edit out, t.things, own, length(out.items) - 1)
+
+# --- Shapes ---
+# What the compiler says about a type, a line for each thing: the type itself, then
+# `=type` for each type of the program's own, `.name type` for its fields, or `-name`
+# for its choices and ` type` for what one holds.
+
+type ConfigMember: name: text, types: list of text
+type ConfigShape: whole: text, records: table of list of ConfigMember, choices: table of list of ConfigMember
+
+define shape_from(source: text) -> ConfigShape:
+    edit records: table of list of ConfigMember = {}
+    edit choices: table of list of ConfigMember = {}
+    edit whole = ""
+    edit name = ""
+    edit members: list of ConfigMember = []
+    edit is_choice = false
+    size = bytes_count(source)
+    edit at = 0
+    loop:
+        if at >= size: break
+        edit end = at
+        loop:
+            if end >= size or byte_at(source, end) is 10: break
+            end += 1
+        sign = byte_at(source, at)
+        rest = piece(source, at + 1, end)
+        if at is 0:
+            whole = piece(source, 0, end)
+        else if sign is 61:
+            if name is not "":
+                if is_choice: choices = set(choices, name, members)
+                else: records = set(records, name, members)
+            name = rest
+            members = []
+            is_choice = false
+        else if sign is 46:
+            edit cut = 0
+            loop:
+                if byte_at(rest, cut) is 32: break
+                cut += 1
+            members = append(members, ConfigMember{name: piece(rest, 0, cut), types: [piece(rest, cut + 1, bytes_count(rest))]})
+        else if sign is 45:
+            is_choice = true
+            members = append(members, ConfigMember{name: rest, types: []})
+        else:
+            edit last = members[length(members) - 1]
+            last.types = append(last.types, rest)
+            members[length(members) - 1] = last
+        at = end + 1
+    if name is not "":
+        if is_choice: choices = set(choices, name, members)
+        else: records = set(records, name, members)
+    ConfigShape{whole: whole, records: records, choices: choices}
+
+define after(whole: text, start: text) -> text:
+    if starts_with_bytes(whole, start) then piece(whole, bytes_count(start), bytes_count(whole)) else ""
+
+# How a type is written in a program.
+define spoken_type(t: text) -> text:
+    if t is "i64": return "a whole number (an `f32` takes a fraction)"
+    if t is "f64" or t is "f32": return "a number"
+    if t is "truth": return "`true` or `false`"
+    if t is "text": return "a text"
+    if after(t, "list:") is not "": return "a list, `[...]`"
+    if after(t, "map:") is not "": return "a table, `\{\"key\": ...\}`"
+    if whole_most(t) > 0: return "a whole number from {whole_least(t)} to {whole_most(t)}"
+    "a `{type_name(t)}`"
+
+define type_name(t: text) -> text:
+    named = if after(t, "struct:") is not "" then after(t, "struct:") else if after(t, "enum:") is not "" then after(t, "enum:") else t
+    edit cut = 0
+    loop:
+        if cut >= bytes_count(named) or byte_at(named, cut) is 60: break
+        cut += 1
+    piece(named, 0, cut)
+
+define whole_most(t: text) -> number:
+    if t is "u8" then 255 else if t is "i8" then 127 else if t is "u16" then 65535 else if t is "i16" then 32767 else if t is "u32" then 4294967295 else if t is "i32" then 2147483647 else 0
+
+define whole_least(t: text) -> number:
+    if t is "i8" or t is "i16" or t is "i32" then -1 - whole_most(t) else 0
+
+define width_of(t: text) -> number:
+    if t is "u8" or t is "i8" or t is "truth" then 1 else if t is "u16" or t is "i16" then 2 else if t is "u32" or t is "i32" or t is "f32" then 4 else 8
+
+define known_words(words: list of text) -> text:
+    if length(words) is 0 or length(words) > 12: return ""
+    edit out = ""
+    loop i, word in words:
+        out = out + (if i is 0 then "" else ", ") + "`{word}`"
+    " (there is {out})"
+
+define member_names(members: list of ConfigMember) -> list of text:
+    edit out: list of text = []
+    loop m in members:
+        out = append(out, m.name)
+    out
+
+# --- From what is written to bytes ---
+# Everything goes field by field, as wide as its type is and with nothing between, so
+# the bytes are the same whoever wrote them.
+
+# The text, checked against the shape and packed. One that is packed already goes
+# through if it was packed for the same type.
+# no example: the shape comes from the compiler - proven by test_106_config.or
+public define config_packed(source: text, shape_text: text) -> result text:
+    opened = config_open(source, shape_text)
+    if opened is 0:
+        _ = config_done()
+        return ok(source)
+    if opened is 2: return error("this was packed for another type, or before the type was changed; pack it again")
+    if opened is 3: return error("this was packed, and has been cut or changed since")
+    shape = shape_from(shape_text)
+    files = try read_files(source)
+    whole = try make_all(files)
+    edit top = whole
+    if holds_things(shape):
+        top.names = append(top.names, "things")
+        edit flat = ConfigFlat{items: []}
+        flat_things(edit flat, whole.things, "", -1)
+        top.items = append(top.items, ConfigSaid{..whole, kind: said_list, names: [], items: flat.items, things: []})
+    else if length(whole.things) > 0:
+        return error(told(whole.things[0], "{spoken_type(shape.whole)} has no field `things`, so no thing can stand here"))
+    _ = config_begin(shape_text)
+    why = put_value(shape, top, shape.whole, "the text")
+    if why is not "" then error(why) else ok(config_end())
+
+define holds_things(shape: ConfigShape) -> truth:
+    has(shape.records, shape.whole) and has(member_names(shape.records[shape.whole]), "things")
+
+# Packs one value, or answers what is wrong with it. `what` is its name.
+define put_value(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text:
+    if has(shape.records, t): return put_record(shape, s, t, what)
+    if has(shape.choices, t): return put_choice(shape, s, t, what)
+    if t is "text" and s.kind is said_text:
+        _ = config_put_text(s.word)
+        return ""
+    if t is "truth" and s.kind is said_word and (s.word is "true" or s.word is "false"):
+        _ = config_put(if s.word is "true" then 1 else 0, 1)
+        return ""
+    if s.kind is said_number and (t is "f64" or t is "f32"):
+        _ = config_put_real(s.word as number, width_of(t))
+        return ""
+    if s.kind is said_number and (t is "i64" or whole_most(t) > 0): return put_whole(s, t, what)
+    item = after(t, "list:")
+    if item is not "" and s.kind is said_list:
+        _ = config_put(length(s.items), 4)
+        loop i, one in s.items:
+            why = put_value(shape, one, item, "{what}[{i}]")
+            if why is not "": return why
+        return ""
+    held = after(t, "map:")
+    if held is not "" and s.kind is said_table:
+        _ = config_put(length(s.items), 4)
+        loop i, one in s.items:
+            _ = config_put_text(s.names[i])
+            why = put_value(shape, one, held, "{what}[\"{s.names[i]}\"]")
+            if why is not "": return why
+        return ""
+    told(s, "`{what}` is {spoken_type(t)}, and this is {spoken(s)}")
+
+define spoken(s: ConfigSaid) -> text:
+    if s.kind is said_number: return "the number {s.word}"
+    if s.kind is said_text: return "the text \"{s.word}\""
+    if s.kind is said_word: return "`{s.word}`"
+    if s.kind is said_list: return "a list"
+    if s.kind is said_table: return "a table"
+    if s.kind is said_call: return if s.word is "" then "`(...)`" else "`{s.word}(...)`"
+    "a block"
+
+define put_whole(s: ConfigSaid, t: text, what: text) -> text:
+    edit digits = 0
+    loop i in 0 until bytes_count(s.word):
+        if byte_at(s.word, i) is 46: return told(s, "`{what}` is {spoken_type(t)}, and this is {s.word}")
+        if is_digit(byte_at(s.word, i)): digits += 1
+    if digits > 18: return told(s, "`{what}` is {s.word}, and a whole number has at most 18 digits here")
+    edit value = 0
+    loop i in 0 until bytes_count(s.word):
+        if is_digit(byte_at(s.word, i)): value = value * 10 + byte_at(s.word, i) - 48
+    if byte_at(s.word, 0) is 45: value = 0 - value
+    if whole_most(t) > 0 and (value > whole_most(t) or value < whole_least(t)):
+        return told(s, "`{what}` is {spoken_type(t)}, and this is {s.word}")
+    _ = config_put(value, width_of(t))
+    ""
+
+# The value of one field, or nothing. A value said over another one asks that one last.
+define field_said(s: ConfigSaid, name: text, index: number) -> list of ConfigSaid:
+    if s.kind is said_call and (length(s.names) is 0 or s.names[0] is ""):
+        return if index < length(s.items) then [s.items[index]] else []
+    loop i, other in s.names:
+        if other is name:
+            if s.kind is said_over and s.items[i].kind is said_block:
+                below = field_said(s.things[0], name, index)
+                if length(below) > 0:
+                    return [ConfigSaid{..s.items[i], kind: said_over, things: below}]
+            return [s.items[i]]
+    if s.kind is said_over then field_said(s.things[0], name, index) else []
+
+define put_record(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text:
+    members = shape.records[t]
+    plain = s.kind is said_call and s.word is ""
+    if not plain and s.kind is not said_block and s.kind is not said_over:
+        return told(s, "`{what}` is {spoken_type(t)}, and this is {spoken(s)}")
+    if plain and length(s.names) > 0 and s.names[0] is "" and length(s.items) is not length(members):
+        return told(s, "`{what}` is {spoken_type(t)} with {length(members)} values{known_words(member_names(members))}, and here are {length(s.items)}")
+    if s.kind is said_over and s.things[0].kind is not said_call and s.things[0].kind is not said_over:
+        return told(s, "`{what}` was {spoken(s.things[0])}, so there is nothing to change a part of")
+    loop i, name in s.names:
+        if name is not "" and not has(member_names(members), name):
+            return told(s.items[i], "a `{type_name(t)}` has no `{name}`{known_words(member_names(members))}")
+    loop i, m in members:
+        given = field_said(s, m.name, i)
+        if length(given) > 0:
+            why = put_value(shape, given[0], m.types[0], m.name)
+            if why is not "": return why
+        else if is_maybe(shape, m.types[0]):
+            _ = config_put(tag_of(shape.choices[m.types[0]], "None"), 4)
+        else:
+            return told(s, "{if what is "the text" then what else "`{what}`"} has no `{m.name}`, which is {spoken_type(m.types[0])}")
+    ""
+
+define is_maybe(shape: ConfigShape, t: text) -> truth: has(shape.choices, t) and type_name(t) is "Option"
+
+define tag_of(members: list of ConfigMember, name: text) -> number:
+    edit out = -1
+    loop i, m in members:
+        if m.name is name: out = i
+    out
+
+define put_choice(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text:
+    members = shape.choices[t]
+    if is_maybe(shape, t):
+        if s.kind is said_word and s.word is "none":
+            _ = config_put(tag_of(members, "None"), 4)
+            return ""
+        some_at = tag_of(members, "Some")
+        _ = config_put(some_at, 4)
+        # ConfigSaid over `none`: whole, or not at all.
+        edit value = s
+        if s.kind is said_over and s.things[0].kind is said_word and s.things[0].word is "none":
+            value = ConfigSaid{..s, kind: said_block, things: []}
+        return put_value(shape, value, members[some_at].types[0], what)
+    tag = if s.kind is said_word or (s.kind is said_call and s.word is not "") then tag_of(members, s.word) else -1
+    if tag < 0:
+        return told(s, "`{what}` is {spoken_type(t)}{known_words(member_names(members))}, and this is {spoken(s)}")
+    wanted = members[tag].types
+    if length(wanted) is not length(s.items):
+        return told(s, "`{s.word}` takes {length(wanted)} in its brackets, and here are {length(s.items)}")
+    if length(s.names) > 0 and s.names[0] is not "": return told(s, "the values in `{s.word}(...)` have no names")
+    _ = config_put(tag, 4)
+    loop i, one in s.items:
+        why = put_value(shape, one, wanted[i], s.word)
+        if why is not "": return why
+    ""
+
+# --- From a value to text and bytes ---
+
+# The value packed tight. `packed as result T` gives it back, for the same type only.
+# no example: bytes - proven by test_106_config.or
+public define pack given item (value: item) -> text: __packed(value)
+
+# The value as a config is written, for `as result` to read back.
+public define write_config given item (value: item) -> text:
+    example write_config([1, 2]) is "[1, 2]"
+    packed = __packed(value)
+    shape_text = __shape(value)
+    shape = shape_from(shape_text)
+    _ = config_open(packed, shape_text)
+    out = if has(shape.records, shape.whole) then block_text(shape, shape.whole, "") else value_text(shape, shape.whole)
+    _ = config_done()
+    out
+
+define value_text(shape: ConfigShape, t: text) -> text:
+    if t is "text": return quoted(config_take_text())
+    if t is "truth": return if config_take(1) is 1 then "true" else "false"
+    if t is "f64": return "{config_take_real(8)}"
+    if t is "f32": return "{config_take_real(4) as f32}"
+    if t is "i64": return "{config_take(8)}"
+    if whole_most(t) > 0: return "{config_take(if whole_least(t) < 0 then 0 - width_of(t) else width_of(t))}"
+    edit out = ""
+    edit between = ""
+    item = after(t, "list:")
+    held = after(t, "map:")
+    if item is not "" or held is not "":
+        loop _i in 0 until config_take_count():
+            key = if held is "" then "" else "{quoted(config_take_text())}: "
+            out = "{out}{between}{key}{value_text(shape, if held is "" then item else held)}"
+            between = ", "
+        return if held is "" then "[{out}]" else "\{{out}\}"
+    if has(shape.records, t):
+        loop m in shape.records[t]:
+            name = if is_short(shape, t) then "" else "{m.name}: "
+            out = "{out}{between}{name}{value_text(shape, m.types[0])}"
+            between = ", "
+        return "({out})"
+    chosen = shape.choices[t][config_take(4)]
+    if is_maybe(shape, t): return if chosen.name is "None" then "none" else value_text(shape, chosen.types[0])
+    if length(chosen.types) is 0: return chosen.name
+    loop one in chosen.types:
+        out = "{out}{between}{value_text(shape, one)}"
+        between = ", "
+    "{chosen.name}({out})"
+
+# Is the record written as `(1, 2, 3)`? One of up to four numbers is.
+define is_short(shape: ConfigShape, t: text) -> truth:
+    if not has(shape.records, t) or length(shape.records[t]) > 4: return false
+    loop m in shape.records[t]:
+        if m.types[0] is not "f32" and m.types[0] is not "f64" and m.types[0] is not "i64" and whole_most(m.types[0]) is 0: return false
+    true
+
+define block_text(shape: ConfigShape, t: text, pad: text) -> text:
+    edit out = ""
+    loop m in shape.records[t]:
+        edit kind = m.types[0]
+        edit there = true
+        if is_maybe(shape, kind):
+            chosen = shape.choices[kind][config_take(4)]
+            there = chosen.name is "Some"
+            if there: kind = chosen.types[0]
+        if there:
+            if m.name is "things" and pad is "" and is_things(shape, after(kind, "list:")):
+                out = out + things_text(shape, after(kind, "list:"))
+            else if has(shape.records, kind) and not is_short(shape, kind):
+                inside = block_text(shape, kind, "{pad}    ")
+                if inside is not "": out = "{out}{pad}{m.name}:\n{inside}"
+            else:
+                out = "{out}{pad}{m.name} = {value_text(shape, kind)}\n"
+    out
+
+define is_things(shape: ConfigShape, t: text) -> truth:
+    if not has(shape.records, t): return false
+    m = shape.records[t]
+    member_names(m) is ["path", "under", "has"] and m[1].types[0] is "i64" and has(shape.records, m[2].types[0])
+
+# Things in a flat list as they stand in a file, each in the one it is under.
+define things_text(shape: ConfigShape, t: text) -> text:
+    n = config_take_count()
+    edit names: list of text = []
+    edit unders: list of number = []
+    edit bodies: list of text = []
+    loop _i in 0 until n:
+        path = config_take_text()
+        edit cut = 0
+        loop i in 0 until bytes_count(path):
+            if byte_at(path, i) is 46: cut = i + 1
+        names = append(names, piece(path, cut, bytes_count(path)))
+        unders = append(unders, config_take(8))
+        bodies = append(bodies, block_text(shape, shape.records[t][2].types[0], "    "))
+    # The last first: those under a thing are ready when it is its turn.
+    edit i = n - 1
+    loop:
+        if i < 0: break
+        body = bodies[i]
+        whole = if body is "" then "thing {names[i]}\n" else "thing {names[i]}:\n{body}"
+        bodies[i] = whole
+        i -= 1
+    edit inside: list of text = []
+    loop _i in 0 until n + 1:
+        inside = append(inside, "")
+    i = n - 1
+    loop:
+        if i < 0: break
+        # Those under it were gathered last first.
+        edit mine = bodies[i]
+        if inside[i + 1] is not "":
+            if not contains(mine, ":\n"): mine = "thing {names[i]}:\n"
+            mine = mine + moved_in(inside[i + 1])
+        inside[unders[i] + 1] = mine + inside[unders[i] + 1]
+        i -= 1
+    inside[0]
+
+define moved_in(lines: text) -> text:
+    edit out: list of text = []
+    edit from = 0
+    loop i in 0 until bytes_count(lines):
+        if byte_at(lines, i) is 10:
+            out = append(out, "    " + piece(lines, from, i + 1))
+            from = i + 1
+    edit whole = ""
+    loop line in out:
+        whole = whole + line
+    whole
+
+define quoted(value: text) -> text:
+    edit out = "\""
+    edit from = 0
+    loop i in 0 until bytes_count(value):
+        b = byte_at(value, i)
+        if b is 34 or b is 92 or b is 123 or b is 10 or b is 9:
+            sign = if b is 10 then "\\n" else if b is 9 then "\\t" else "\\" + piece(value, i, i + 1)
+            out = out + piece(value, from, i) + sign
+            from = i + 1
+    out + piece(value, from, bytes_count(value)) + "\""
+
+# --- Changing a file ---
+# One value or one thing is written, and every other line stays as it was, with its
+# comments. `thing` is a path as in `Thing.path`, "" for the file itself. What comes
+# from a template is written as a `change` in the thing that is made from it.
+
+# Says a field anew: `change_config(source, "hall.by_door", "light.reach", "9")`. The
+# value is written as in a file; `write_config` gives one as text.
+public define change_config(source: text, thing: text, field: text, value: text) -> result text:
+    example change_config("speed = 2", "", "speed", "3") is ok("speed = 3")
+    example change_config("wall north", "north", "height", "3") is ok("wall north:\n    height = 3\n")
+    whole = try read_file_text(source, "")
+    place = try place_in(whole, thing)
+    if length(place.missing) is 0:
+        edit at = [place.held]
+        loop name in dotted(field):
+            slot = index_named(at[0], name)
+            if slot < 0:
+                at = []
+                break
+            at = [at[0].items[slot]]
+        if length(at) > 0:
+            old = at[0]
+            if old.kind is said_block: return error(told(old, "`{field}` has parts; change one of them"))
+            return still_reads(piece(source, 0, old.from) + value + piece(source, old.upto, bytes_count(source)))
+    put_lines(source, place, "{field} = {value}\n", false)
+
+# Puts a thing last in another: `add_to_config(source, "hall", "wall north:\n    height = 3")`.
+public define add_to_config(source: text, thing: text, lines: text) -> result text:
+    example add_to_config("thing hall", "hall", "wall north") is ok("thing hall:\n    wall north\n")
+    whole = try read_file_text(source, "")
+    place = try place_in(whole, thing)
+    put_lines(source, place, if ends_line(lines) then lines else lines + "\n", true)
+
+# Takes away a thing and all in it.
+public define remove_from_config(source: text, thing: text) -> result text:
+    example remove_from_config("thing a\nthing b\n", "a") is ok("thing b\n")
+    whole = try read_file_text(source, "")
+    place = try place_in(whole, thing)
+    missing = length(place.missing)
+    if missing is 0 and thing is "": return error("the file itself cannot be removed from it")
+    if missing is 0 and place.held.like is not "change":
+        from = line_start(source, place.held.from)
+        return still_reads(piece(source, 0, from) + piece(source, line_end(source, last_of(place.held)), bytes_count(source)))
+    if missing is 0:
+        # The thing is changed here and comes from a template: say that it is gone instead.
+        end = line_end(source, last_of(place.held))
+        return still_reads("{piece(source, 0, place.held.from)}remove {place.held.word}\n{piece(source, end, bytes_count(source))}")
+    above = ConfigPlace{..place, missing: part(place.missing, 0, missing - 1)}
+    put_lines(source, above, "remove {place.missing[missing - 1]}\n", true)
+
+# The innermost thing on the way that the file has, and the names from there on.
+type ConfigPlace: held: ConfigSaid, is_file: truth, missing: list of text
+
+define place_in(whole: ConfigSaid, thing: text) -> result ConfigPlace:
+    edit out = ConfigPlace{held: whole, is_file: true, missing: []}
+    if thing is "": return ok(out)
+    loop name in dotted(thing):
+        edit next: list of ConfigSaid = []
+        if length(out.missing) is 0:
+            loop t in out.held.things:
+                if t.word is name and t.like is not "use" and not is_template(t): next = [t]
+        if length(next) > 0:
+            if next[0].like is "remove": return error(told(next[0], "`{name}` is removed here"))
+            out.held = next[0]
+            out.is_file = false
+        else if out.is_file:
+            return error("there is no `{name}` in the file")
+        else:
+            out.missing = append(out.missing, name)
+    ok(out)
+
+define dotted(path: text) -> list of text:
+    edit out: list of text = []
+    edit from = 0
+    loop i in 0 until bytes_count(path):
+        if byte_at(path, i) is 46:
+            out = append(out, piece(path, from, i))
+            from = i + 1
+    append(out, piece(path, from, bytes_count(path)))
+
+define index_named(s: ConfigSaid, name: text) -> number:
+    edit out = -1
+    loop i, other in s.names:
+        if other is name: out = i
+    out
+
+define line_start(source: text, at: number) -> number:
+    edit from = at
+    loop:
+        if from is 0: break
+        if byte_at(source, from - 1) is 10: break
+        from -= 1
+    from
+
+# Where the next line begins, or the end of the text.
+define line_end(source: text, at: number) -> number:
+    edit end = at
+    loop:
+        if end >= bytes_count(source): break
+        end += 1
+        if byte_at(source, end - 1) is 10: break
+    end
+
+define ends_line(source: text) -> truth:
+    bytes_count(source) is 0 or byte_at(source, bytes_count(source) - 1) is 10
+
+# The last place in the text that belongs to this.
+define last_of(s: ConfigSaid) -> number:
+    if s.kind is not said_block: return s.upto
+    edit out = s.from
+    loop one in s.items: out = max(out, last_of(one))
+    loop one in s.things: out = max(out, if one.like is "use" then one.from else last_of(one))
+    out
+
+define put_lines(source: text, place: ConfigPlace, lines: text, is_last: truth) -> result text:
+    held = place.held
+    is_empty = length(held.items) + length(held.things) is 0
+    own = held.from - line_start(source, held.from)
+    edit indent = if place.is_file then 0 else own + 4
+    if not is_empty and not place.is_file:
+        first = if length(held.items) > 0 then held.items[0].from else held.things[0].from
+        begins = line_start(source, first)
+        indent = 0
+        loop:
+            if byte_at(source, begins + indent) is not 32: break
+            indent += 1
+    edit whole = lines
+    loop i in 0 until length(place.missing):
+        whole = "change {place.missing[length(place.missing) - 1 - i]}:\n{moved_in(whole)}"
+    edit pad = ""
+    loop _i in 0 until indent: pad = pad + " "
+    edit added = ""
+    edit from = 0
+    loop i in 0 until bytes_count(whole):
+        if byte_at(whole, i) is 10:
+            added = added + (if i is from then "" else pad) + piece(whole, from, i + 1)
+            from = i + 1
+    # Fields go after the last field, and things after everything.
+    edit after_this = if place.is_file then -1 else held.from
+    loop one in held.items:
+        after_this = max(after_this, last_of(one))
+    if is_last or (place.is_file and length(held.items) is 0):
+        loop one in held.things:
+            if is_last or one.like is "use": after_this = max(after_this, if one.like is "use" then one.from else last_of(one))
+    edit at = if after_this < 0 then 0 else line_end(source, after_this)
+    edit before = piece(source, 0, at)
+    if not ends_line(before): before = before + "\n"
+    if is_empty and not place.is_file:
+        name_end = line_name_end(source, held)
+        before = piece(source, 0, name_end) + ":" + piece(before, name_end, bytes_count(before))
+    still_reads(before + added + piece(source, at, bytes_count(source)))
+
+# Where the words of a line such as `torch by_door` end.
+define line_name_end(source: text, held: ConfigSaid) -> number:
+    edit r = reader_of(source, "")
+    r.at = held.from
+    _ = take_name(edit r)
+    skip_spaces(edit r)
+    _ = take_name(edit r)
+    r.at
+
+define still_reads(source: text) -> result text:
+    _whole = try read_file_text(source, "")
+    ok(source)

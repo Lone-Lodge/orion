@@ -3539,6 +3539,139 @@ long long sock_local_port(long long sock) {
 
 #endif
 
+/* ---- Values as bytes (orbs/config) ------------------------------------------
+ * A packed value is a text of bytes: the mark, a hash of the shape of its type, a
+ * hash of what follows, and then the fields one after the other, least byte first
+ * and with nothing between. The compiler writes a function for each type that puts
+ * and takes the fields in order. A reader that comes to the end stops giving, so
+ * bytes from anywhere can be read: `config_done` says whether all was as it should. */
+#define PACK_MARK "\2OrionP1"
+#define PACK_HEAD 24
+static ORION_TLS struct { char *bytes; size_t used, room; } packing;
+static ORION_TLS struct { const unsigned char *at, *end; int broken; long long held; } unpacking;
+
+static unsigned long long pack_hash(const char *bytes, size_t n) {
+    unsigned long long hash = 14695981039346656037ULL, word;
+    for (; n >= 8; bytes += 8, n -= 8) {
+        memcpy(&word, bytes, 8);
+        hash = (hash ^ word) * 1099511628211ULL;
+        hash ^= hash >> 29;
+    }
+    for (; n > 0; bytes++, n--) hash = (hash ^ (unsigned char)*bytes) * 1099511628211ULL;
+    return hash ^ hash >> 32;
+}
+
+static void pack_bytes(const void *from, size_t n) {
+    if (packing.room - packing.used < n) {
+        size_t room = (packing.room + n) * 2 + 256;
+        char *wider = (char *)realloc(packing.bytes, room);
+        if (!wider) { fprintf(stderr, "orion: out of memory\n"); exit(1); }
+        packing.bytes = wider;
+        packing.room = room;
+    }
+    memcpy(packing.bytes + packing.used, from, n);
+    packing.used += n;
+}
+
+long long config_begin(const char *shape) {
+    unsigned long long head[2] = {pack_hash(shape, (size_t)orion_tlen_c(shape)), 0};
+    packing.used = 0;
+    pack_bytes(PACK_MARK, 8);
+    pack_bytes(head, 16);
+    return 0;
+}
+long long config_put(long long word, long long width) { pack_bytes(&word, (size_t)width); return 0; }
+long long config_put_real(double value, long long width) {
+    float narrow = (float)value;
+    if (width == 4) pack_bytes(&narrow, 4); else pack_bytes(&value, 8);
+    return 0;
+}
+long long config_put_text(const char *text) {
+    long long n = orion_tlen_c(text);
+    pack_bytes(&n, 4);
+    pack_bytes(text, (size_t)n);
+    return 0;
+}
+const char *config_end(void) {
+    unsigned long long hash = pack_hash(packing.bytes + PACK_HEAD, packing.used - PACK_HEAD);
+    memcpy(packing.bytes + 16, &hash, 8);
+    char *out = orion_text_alloc((long long)packing.used);
+    memcpy(out, packing.bytes, packing.used);
+    out[packing.used] = 0;
+    free(packing.bytes);
+    memset(&packing, 0, sizeof packing);
+    return out;
+}
+
+static void pack_let_go(void) {
+    long long held = unpacking.held;
+    unpacking.held = 0;
+    if (held) orion_drop(held);
+}
+
+/* The text is held until `config_done`, for the program may be through with it.
+ * 0 when the bytes were packed for the shape, 1 when they are no packed value, 2
+ * when they were packed for another type and 3 when they have been changed. */
+long long config_open(const char *packed, const char *shape) {
+    size_t n = (size_t)orion_tlen_c(packed);
+    unsigned long long head[2];
+    if (n < PACK_HEAD || memcmp(packed, PACK_MARK, 8) != 0) return 1;
+    memcpy(head, packed + 8, 16);
+    if (head[0] != pack_hash(shape, (size_t)orion_tlen_c(shape))) return 2;
+    if (head[1] != pack_hash(packed + PACK_HEAD, n - PACK_HEAD)) return 3;
+    pack_let_go();
+    unpacking.held = (long long)(uintptr_t)packed;
+    orion_hold(unpacking.held);
+    unpacking.at = (const unsigned char *)packed + PACK_HEAD;
+    unpacking.end = (const unsigned char *)packed + n;
+    unpacking.broken = 0;
+    return 0;
+}
+static int pack_take(void *to, long long n) {
+    if (n > unpacking.end - unpacking.at) { unpacking.broken = 1; unpacking.at = unpacking.end; return 0; }
+    memcpy(to, unpacking.at, (size_t)n);
+    unpacking.at += n;
+    return 1;
+}
+/* A width below zero is one of a number that can be below zero too. */
+long long config_take(long long width) {
+    long long word = 0, bytes = width < 0 ? -width : width;
+    if (!pack_take(&word, bytes)) return 0;
+    if (width < 0 && bytes < 8 && word >> (bytes * 8 - 1)) word -= 1LL << (bytes * 8);
+    return word;
+}
+/* Which of `count` choices, 0 and broken when the bytes say one there is not. */
+long long config_take_choice(long long count) {
+    long long at = config_take(4);
+    if (at < count) return at;
+    unpacking.broken = 1;
+    return 0;
+}
+double config_take_real(long long width) {
+    float narrow = 0;
+    double value = 0;
+    if (width == 4) { pack_take(&narrow, 4); return narrow; }
+    pack_take(&value, 8);
+    return value;
+}
+/* How many follow. Each takes a byte at least, so no count can ask for more than is there. */
+long long config_take_count(void) {
+    long long n = config_take(4);
+    if (n > unpacking.end - unpacking.at) { unpacking.broken = 1; return 0; }
+    return n;
+}
+const char *config_take_text(void) {
+    long long n = config_take_count();
+    char *out = orion_text_alloc(n);
+    pack_take(out, n);
+    out[n] = 0;
+    return out;
+}
+long long config_done(void) {
+    pack_let_go();
+    return !unpacking.broken && unpacking.at == unpacking.end;
+}
+
 /* ---- Streaming file IO -----------------------------------------------------
  * Whole-file read/write cannot process anything larger than memory, and a
  * socket reply had to fit one recv. These are the missing primitives: open a

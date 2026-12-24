@@ -1,0 +1,102 @@
+# Data as text: read, refused with its place, packed, written and changed. It is here and
+# not in the orb, because a file that reads data uses `config`, and an orb cannot use itself.
+
+type At: x: f32, y: f32
+type Tile: oak, door(number)
+type Wall: height: f32, stone: text, small: i8, at: maybe At, tiles: list of Tile
+type Has: at: At, name: maybe text
+type Thing: path: text, under: number, has: Has
+type Scene: wall: Wall, costs: table of number, things: list of Thing
+
+wall_text = "wall:\n    height = 3.5\n    stone = \"gr\\\"a\\n\"\n    small = -4\n    tiles = [oak, door(2)]\ncosts = \{\"oak\": 3\}\n"
+
+define read_test(lines: text) -> result Scene: lines as result Scene
+
+define why_not(lines: text) -> text:
+    choose read_test(lines):
+        ok(_s) then ""
+        error(why) then why
+
+define scene_of(lines: text) -> Scene:
+    choose read_test(lines):
+        ok(s) then s
+        error(why) then
+            require why is ""
+            Scene{wall: Wall{height: 0, stone: "", small: 0, at: none, tiles: []}, costs: {}, things: []}
+
+define test_what_is_wrong_is_told_with_its_place():
+    require why_not(wall_text) is ""
+    require why_not(replace(wall_text, "height", "hieght")) is "line 2:13 - a `Wall` has no `hieght` (there is `height`, `stone`, `small`, `at`, `tiles`)"
+    require why_not(replace(wall_text, "3.5", "true")) is "line 2:13 - `height` is a number, and this is `true`"
+    require why_not(replace(wall_text, "-4", "-129")) is "line 4:12 - `small` is a whole number from -128 to 127, and this is -129"
+    require why_not(replace(wall_text, "door(2)", "gate")) is "line 5:18 - `tiles[1]` is a `Tile` (there is `oak`, `door`), and this is `gate`"
+    require why_not(replace(wall_text, "    small = -4\n", "")) is "line 1:0 - `wall` has no `small`, which is a whole number from -128 to 127"
+    require why_not(wall_text + "costs = \{\}") is "line 7:8 - `costs` is said twice, first on line 6"
+    require contains(why_not(replace(wall_text, "3.5", "height()")), "is a number, and this is `height(...)`")
+    require contains(why_not(replace(wall_text, "oak,", "\"\{x\}\",")), "runs no code")
+    require contains(why_not(wall_text + "wal a"), "there is no template `wal`")
+    require contains(why_not(wall_text + "template a like b\ntemplate b like a"), "made from itself")
+    require why_not("\}") is not "" and why_not("\"") is not "" and why_not("a = [") is not "" and why_not("a.") is not "" and why_not("a:") is not ""
+
+# Deeper than anybody writes is refused before the stack runs out.
+define test_too_deep_is_told():
+    edit brackets = wall_text + "costs2 = "
+    edit blocks = wall_text
+    edit pad = ""
+    loop _i in 0 until 1000:
+        brackets = brackets + "["
+        blocks = "{blocks}{pad}thing a:\n"
+        pad = pad + " "
+    require contains(why_not(brackets), "brackets deep") and contains(why_not(blocks), "blocks deep")
+
+# A few lines of templates that would make 8 to the power of 20 things.
+define test_a_small_text_cannot_fill_the_memory():
+    edit lines = wall_text + "template a0:\n    at = (0, 0)\n"
+    loop i in 1 to 20:
+        lines = "{lines}template a{i}:\n"
+        loop j in 0 until 8: lines = "{lines}    a{i - 1} b{j}\n"
+    require contains(why_not(lines), "more than 1000000 things")
+
+define test_templates_and_what_is_changed():
+    lines = wall_text + "template lamp:\n    at = (1, 2)\n    thing bulb:\n        at = (0, 0)\n    thing foot:\n        at = (0, 0)\ntemplate tall like lamp:\n    at.y = 9\nthing hall:\n    at = (0, 0)\n    tall a:\n        name = \"a\"\n        change bulb:\n            at.x = 5\n        remove foot\n    lamp b\n"
+    s = scene_of(lines)
+    edit paths: list of text = []
+    loop thing in s.things: paths = append(paths, "{thing.path} {thing.under} {thing.has.at.x},{thing.has.at.y}")
+    require paths is ["hall -1 0,0", "hall.a 0 1,9", "hall.a.bulb 1 5,0", "hall.b 0 1,2", "hall.b.bulb 3 0,0", "hall.b.foot 3 0,0"]
+    require s.things[1].has.name is some("a") and s.things[3].has.name is none
+    # Written out it is the same scene, with nothing left of the templates.
+    require scene_of(write_config(s)) is s
+
+define test_packed_and_back():
+    s = scene_of(wall_text + "thing a:\n    at = (0.1, -2)\n")
+    kept = pack(s)
+    require scene_of(kept) is s
+    require why_not(pack([1, 2])) is "this was packed for another type, or before the type was changed; pack it again"
+    require why_not(text_of(bytes_part(kept, 0, bytes_count(kept) - 1))) is "this was packed, and has been cut or changed since"
+
+define test_a_file_uses_another():
+    require file_write("config_test_a.tmp", "use \"config_test_b.tmp\"\n" + wall_text + "lamp a\n") is 1
+    require file_write("config_test_b.tmp", "template lamp:\n    at = (3, 4)\n") is 1
+    require scene_of(config_from("config_test_a.tmp")).things[0].has.at is At{x: 3, y: 4}
+    require file_write("config_test_b.tmp", "template lamp:\n    at = (3, 4, 5)\n") is 1
+    require starts_with(why_not(config_from("config_test_a.tmp")), "config_test_b.tmp:2:9 - `at` is a `At` with 2 values")
+    require why_not(config_from("config_test_none.tmp")) is "config_test_none.tmp - there is no such file"
+
+define test_a_changed_file_keeps_its_other_lines():
+    f = "# top\nthing hall:   # big\n    at = 1 # one\n\n    torch t   # t\n\n# end\nthing b"
+    require change_config(f, "hall", "at", "2") is ok(replace(f, "= 1", "= 2"))
+    require change_config(f, "hall", "light.reach", "2") is ok(replace(f, "# one\n", "# one\n    light.reach = 2\n"))
+    require change_config(f, "hall.t.flame", "x", "2") is ok(replace(f, "torch t   # t\n", "torch t:   # t\n        change flame:\n            x = 2\n"))
+    require add_to_config(f, "hall", "wall n:\n    h = 1") is ok(replace(f, "torch t   # t\n", "torch t   # t\n    wall n:\n        h = 1\n"))
+    require remove_from_config(f, "hall.t") is ok(replace(f, "    torch t   # t\n", ""))
+    require remove_from_config(f, "hall.t.flame") is ok(replace(f, "torch t   # t\n", "torch t:   # t\n        remove flame\n"))
+
+define main() -> number:
+    test_what_is_wrong_is_told_with_its_place()
+    test_too_deep_is_told()
+    test_a_small_text_cannot_fill_the_memory()
+    test_templates_and_what_is_changed()
+    test_packed_and_back()
+    test_a_file_uses_another()
+    test_a_changed_file_keeps_its_other_lines()
+    106

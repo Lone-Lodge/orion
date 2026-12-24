@@ -1,0 +1,82 @@
+# config
+
+Settings and scenes as Orion text. A file is checked against a type of the program's
+own, holds nothing that runs, and becomes binary when the program is built.
+
+```orion
+type Light: color: Vec3, reach: f32
+type Lamp: at: Vec3, model: text, light: maybe Light
+
+lamp = embed "lamp.config" as Lamp                    # by the build
+choose config_from("lamp.config") as result Lamp:     # while the program runs
+    ok(lamp) then ...
+    error(why) then print_line(why)
+```
+
+```
+# lamp.config
+at = (2, 1.5, 0)
+model = "lamp.glb"
+light:
+    color = (1, 0.8, 0.5)
+    reach = 6
+```
+
+`reech = 6` does not build: ``lamp.config:6:12 - a `Light` has no `reech` (there is
+`color`, `reach`)``. The two ways of reading use the same reader and say the same.
+
+## How it is written
+
+| | |
+|---|---|
+| `reach = 6` | a field; `light.reach = 6` is a field in a field |
+| `light:` and lines moved in | a type with fields of its own, as a block |
+| `(1, 0.8, 0.5)`, `(x: 1, y: 2)` | the same on one line: all the fields in order, or by name |
+| `"text"` `6` `-1.5` `true` `[1, 2]` `{"oak": 3}` | as in a program |
+| `oak`, `door(3)` | a choice, `type Tile: oak, door(number)` |
+| `none` | nothing; a `maybe` that is not said is `none`, any other field has to be |
+
+A text with `{x}` in it, a sum or a call is refused, so a file from anybody is safe to
+read. How much it can make is limited too: a small text cannot fill the memory.
+
+## Things and templates
+
+A type with a field `things` takes things, each with a name and under each other as they
+stand. `orbs/scene` has the type and puts them in a world.
+
+```
+use "lamps.scene"                 # templates from another file
+
+template street_lamp like lamp:   # all of `lamp`, but for what is said here
+    light.reach = 14
+
+thing house:                      # made from nothing
+    at = (0, 0, 0)
+    lamp by_door:                 # made from the template `lamp`
+        at = (1.5, 0, 0.2)
+        change glow:              # something that is in the template
+            at.y = 2.1
+        remove smoke
+    lamp by_window
+```
+
+## Binary
+
+`embed "file" as T` puts the value in the program packed, and unpacking it is all that is
+left to do. `pack(value)` gives the same bytes, and `bytes as result T` reads them: the same words read
+text and binary. Bytes that were packed for another type, or were cut or changed, are
+refused with an error. A scene of 32,000 things is read from text in about half a second
+and unpacked in about 12 ms.
+
+## Changing a file
+
+`change_config(source, "house.by_door", "light.reach", "9")` writes one value and leaves
+every other line as it was, comments too. What comes from a template is written as a
+`change`. `add_to_config` and `remove_from_config` do the same for a thing, and
+`write_config(value)` writes a whole value.
+
+## Watch out for
+
+- A `number` that is never given a fraction in the program is a whole number, and the
+  file cannot give it one either. Write `f32` for what may have one.
+- `config_from` reads the files a file uses as well. A text on its own cannot `use`.
