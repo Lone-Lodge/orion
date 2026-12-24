@@ -644,42 +644,9 @@ double orion_text_to_f64(const char *s) {
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
-/* ---- The WHY: cause breadcrumbs (PORTABLE) ----
- * The engine always knows which bundle/event/rule is executing - a crash
- * should say so. Dispatch layers drop crumbs (bounded copies into static
- * rings, zero alloc, ~20ns). Recording is zero-API, so it lives OUTSIDE the
- * platform guard: the emitter calls orion_crumb / orion_crumb_rule on every
- * platform (astra's `rule` construct does). Only the crash READER below -
- * which prints the trail newest-first - is Windows-specific for now. */
-#define CRUMB_N 8
-static char crumb_bundle[CRUMB_N][40];
-static char crumb_event[CRUMB_N][24];
-static long long crumb_tick_v[CRUMB_N];
-static int crumb_head = -1;
-static char crumb_rule[64];
-
-static void crumb_copy(char *dst, const char *src, size_t cap) {
-    size_t i = 0;
-    if (src)
-        while (src[i] && i < cap - 1) { dst[i] = src[i]; i++; }
-    dst[i] = 0;
-}
-
-void orion_crumb(const char *bundle, const char *event, long long tick) {
-    crumb_head = (crumb_head + 1) % CRUMB_N;
-    crumb_copy(crumb_bundle[crumb_head], bundle, sizeof crumb_bundle[0]);
-    crumb_copy(crumb_event[crumb_head], event, sizeof crumb_event[0]);
-    crumb_tick_v[crumb_head] = tick;
-    crumb_rule[0] = 0;
-}
-
-void orion_crumb_rule(const char *rule) {
-    crumb_copy(crumb_rule, rule, sizeof crumb_rule);
-}
-
 /* Word i of a list's DATA. A list is [cap, len, data…], so the data starts at
  * word 2; a closure is a list too ([fn_ptr, flag, captures…]), which is why
- * the guard, the parallel driver and the closure caller all want this one
+ * the parallel driver and the closure caller both want this one
  * read. Reading it here rather than calling the compiler-emitted
  * `orion_list_at` keeps orion_rt.c linkable ON ITS OWN, which a pure-C
  * harness depends on.
@@ -1182,7 +1149,7 @@ long long orion_breakpoint(const char *where) {
 /* Crash forensics: on an unhandled fault, print the exception code
  * and the MODULE-RELATIVE offset (symbolizable against the link map
  * orbit emits next to the exe) before dying. Fail fast, but say
- * where. The crumb trail recorded above prints newest-first. */
+ * where. */
 
 /* The report goes to stderr AND crash.txt - a console window dies
  * with the process, a file survives to be read (by the pilot or by
@@ -1203,24 +1170,6 @@ static void crash_line(const char *fmt, ...) {
     }
 }
 
-static void crash_print_crumbs(void) {
-    if (crumb_head < 0) return;
-    if (crumb_rule[0])
-        crash_line("[orion]   while rule `%s`", crumb_rule);
-    char trail[512];
-    trail[0] = 0;
-    size_t off = 0;
-    for (int k = 0; k < CRUMB_N; k++) {
-        int i = (crumb_head - k + CRUMB_N) % CRUMB_N;
-        if (!crumb_bundle[i][0] && !crumb_event[i][0]) break;
-        int wrote = snprintf(trail + off, sizeof(trail) - off, " %s/%s@%lld",
-                             crumb_bundle[i], crumb_event[i], crumb_tick_v[i]);
-        if (wrote <= 0) break;
-        off += (size_t)wrote;
-        if (off >= sizeof(trail) - 1) break;
-    }
-    crash_line("[orion]   cause trail:%s", trail);
-}
 
 /* Crashes symbolize THEMSELVES: the filter loads the link map that
  * orbit always emits next to the exe (<exe>.map) and resolves every
@@ -1330,7 +1279,6 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
     crash_line("[orion] FATAL: %s  (0x%lx)  at %s",
                orion_exc_name(info->ExceptionRecord->ExceptionCode),
                (unsigned long)info->ExceptionRecord->ExceptionCode, sym);
-    crash_print_crumbs();
     /* The --trace call trail, when there is one. An untraced binary has
      * nothing to show - say HOW to get it instead of showing nothing. */
     if (orion_trail_print() == 0)
@@ -1444,112 +1392,6 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
 
 static void orion_crash_filter_install(void) {
     SetUnhandledExceptionFilter(orion_crash_filter);
-}
-
-/* ---- Supervision: run a rule dispatch under a fault net (B6 step 2).
- * sup_guard5/7 call an Orion fn ref with the caller's own arguments; a
- * hardware fault inside does NOT kill the process. The vectored handler
- * writes the full crash report first (same trinity, same crash.txt -
- * supervision never costs diagnosis), then steers the faulting thread
- * into a longjmp back here and the guard returns -1 so the engine can
- * quarantine the rule and rewind the world. The net exists only while
- * a guard is armed on this thread; everything else still dies loudly
- * through the unhandled filter. Stack overflow stays fatal by design:
- * the report machinery cannot run on an exhausted stack. */
-static jmp_buf guard_jb;
-static volatile unsigned long guard_tid = 0;
-static volatile int guard_armed = 0;
-
-static void guard_bounce(void) { longjmp(guard_jb, 1); }
-
-static LONG WINAPI orion_guard_vector(EXCEPTION_POINTERS *info) {
-    if (!guard_armed || GetCurrentThreadId() != guard_tid)
-        return EXCEPTION_CONTINUE_SEARCH;
-    DWORD code = info->ExceptionRecord->ExceptionCode;
-    if (code != 0xC0000005 /* AV */ && code != 0xC0000094 /* idiv 0 */ &&
-        code != 0xC000001D /* illegal instr */)
-        return EXCEPTION_CONTINUE_SEARCH;
-    guard_armed = 0; /* a fault inside the report must fall through */
-    orion_crash_filter(info);
-    fprintf(stderr, "%s[orion] caught by supervisor - quarantine + rewind%s\n",
-            c_red(), c_off());
-    /* The longjmp must run OUTSIDE the exception dispatcher: point the
-     * resumed context at guard_bounce. Rsp realigned as if just called
-     * (entry alignment = 16n-8); the garbage return address is fine,
-     * guard_bounce never returns. */
-    info->ContextRecord->Rsp = (info->ContextRecord->Rsp & ~0xFULL) - 8;
-    info->ContextRecord->Rip = (unsigned long long)(void *)guard_bounce;
-    return EXCEPTION_CONTINUE_EXECUTION;
-}
-
-static void guard_install(void) {
-    static void *vh = NULL;
-    if (!vh) vh = AddVectoredExceptionHandler(1, orion_guard_vector);
-}
-
-/* An Orion fn-ref arrives here as a CLOSURE list [fn_addr, flag] - the
- * compiler wraps every fn-ref value that way (flag 1 = a lambda that takes
- * its env as a leading arg, else a plain fn-ref). The old code cast this
- * list pointer straight to code and jumped into the list's own memory (the
- * wild 0xAA crash the GUI hit; soak never armed the guard). Unwrap it the
- * way closure_call does: element 0 is the real function, element 1 the flag. */
-long long sup_guard5(long long fn, long long a, long long b, long long c,
-                     long long d, long long e) {
-    guard_install();
-    if (setjmp(guard_jb)) {
-        return -1;
-    }
-    /* Zero the SEH frame slot: longjmp becomes a plain register
-     * restore instead of RtlUnwindEx through frames the fault left
-     * in an unknown state. Nothing between arm and fault owns
-     * destructors - this runtime has none. */
-    ((unsigned long long *)guard_jb)[0] = 0;
-    guard_tid = GetCurrentThreadId();
-    guard_armed = 1;
-    void *clos = (void *)fn;
-    long long real = orion_rt_slot(clos, 0);
-    long long lam = orion_rt_slot(clos, 1);
-    long long r;
-    if (lam == 1)
-        r = ((long long (*)(void *, long long, long long, long long, long long,
-                            long long))(void *)real)(clos, a, b, c, d, e);
-    else
-        r = ((long long (*)(long long, long long, long long, long long,
-                            long long))(void *)real)(a, b, c, d, e);
-    guard_armed = 0;
-    return r;
-}
-
-long long sup_guard7(long long fn, long long a, long long b, long long c,
-                     long long d, long long e, long long f, long long g) {
-    guard_install();
-    if (setjmp(guard_jb)) {
-        return -1;
-    }
-    ((unsigned long long *)guard_jb)[0] = 0;
-    guard_tid = GetCurrentThreadId();
-    guard_armed = 1;
-    void *clos = (void *)fn;
-    long long real = orion_rt_slot(clos, 0);
-    long long lam = orion_rt_slot(clos, 1);
-    long long r;
-    if (lam == 1)
-        r = ((long long (*)(void *, long long, long long, long long, long long,
-                            long long, long long, long long))(void *)real)(
-            clos, a, b, c, d, e, f, g);
-    else
-        r = ((long long (*)(long long, long long, long long, long long,
-                            long long, long long, long long))(void *)real)(
-            a, b, c, d, e, f, g);
-    guard_armed = 0;
-    return r;
-}
-
-/* Which rule was executing when the guard tripped - the quarantine
- * key. Headered per H1 (every Text the runtime hands out carries
- * [hash][len]). */
-const char *sup_rule_name(void) {
-    return orion_text_from_c(crumb_rule[0] ? crumb_rule : "");
 }
 
 /* Newline-joined file names in `dir` (no paths, no subdirs). Empty
@@ -2101,11 +1943,6 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     }
     if (par_helpers == 0) return turns_in_place(turn, what, count);
     heap_loop_begins();
-#if defined(_WIN32)
-    /* The supervisor cannot rewind past the helpers: a fault ends the program. */
-    int guarded = guard_armed;
-    guard_armed = 0;
-#endif
     long long step = count / ((par_helpers + 1) * 8);
     lock_take(&par_lock);
     par_loop.turn = turn;
@@ -2126,9 +1963,6 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     orion_par_live = par_inside = 0;
     lock_give(&par_lock);
     heap_loop_ended();
-#if defined(_WIN32)
-    guard_armed = guarded;
-#endif
     return sum;
 }
 #endif

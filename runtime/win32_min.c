@@ -123,16 +123,6 @@ static long long lp_y(LPARAM lp) { return (long long)(short)HIWORD(lp); }
  * restores the framebuffer instead of erasing to the class brush. */
 void (*win_paint_hook)(void) = 0;
 
-/* Live-resize: Windows runs a modal message loop while the user drags
- * a window edge, so our main render loop is paused and DWM stretches
- * the last frame. When win_live_resize is on we call atlas_live_frame
- * right here in WM_SIZE - it reattaches the swap chain, re-runs the
- * layout tree, and draws - so the UI reflows LIVE during the drag,
- * exactly like a webview. atlas_live_frame is a pub Orion fn resolved
- * as an extern symbol; declared weak so non-atlas hosts still link. */
-__attribute__((weak)) void atlas_live_frame(long long w, long long h);
-static int g_live_resize = 0;
-
 /* The pointer shape over the client area. An I-beam over text and a hand
  * over something clickable is most of what makes a UI feel like a UI, and
  * Windows resets the cursor on every move unless the window says otherwise
@@ -727,12 +717,6 @@ static LPCWSTR cursor_name(int shape) {
     return IDC_ARROW;
 }
 
-long long win_live_resize(long long on, long long bg) {
-    g_live_resize = (int)on;
-    (void)bg;
-    return 1;
-}
-
 /* ---- frameless window with custom caption (Tauri-style) ----
  * frameless: WM_NCCALCSIZE returns 0 so the client area fills the
  * whole window - native caption gone, WS_THICKFRAME resize kept.
@@ -1165,10 +1149,6 @@ static LRESULT CALLBACK orion_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     }
     case WM_SIZE:
         ev_push(hwnd, 7, 0, (long long)LOWORD(lp), (long long)HIWORD(lp));
-        if (g_live_resize && &atlas_live_frame && wp != SIZE_MINIMIZED
-            && LOWORD(lp) > 0 && HIWORD(lp) > 0) {
-            atlas_live_frame((long long)LOWORD(lp), (long long)HIWORD(lp));
-        }
         return 0;
     case WM_CLOSE:       ev_push(hwnd, 6, 0, 0, 0); DestroyWindow(hwnd); return 0;
     case WM_DESTROY:     PostQuitMessage(0); return 0;
@@ -1317,8 +1297,8 @@ int64_t win_pump(void) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    /* No sleep here - frame pacing is the app loop's job
-     * (atlas app_frame_sleep_since). A raw Sleep(16) quantizes to the
+    /* No sleep here - frame pacing is the app loop's job.
+     * A raw Sleep(16) quantizes to the
      * 15.6ms scheduler tick and doubled up with the app's own pacing,
      * capping every game at ~25fps. */
     return 1;
