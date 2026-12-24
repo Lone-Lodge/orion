@@ -10,6 +10,19 @@ versions follow [Semantic Versioning](https://semver.org/).
   rest, in 2D and 3D: pushes, lifts, ghosts, rays, and fast bodies that stop at walls. The
   same steps give the same answer on one core, on all of them and on the web, so a game
   can be taken back in time. `examples/castle` is a castle of loose bricks to try it on.
+- **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
+  against the type and packs it to binary while the program is built; a wrong field or
+  value is an error with the file and the line. `text as result T` does the same while the
+  program runs, and says what is wrong instead of stopping. A file holds only data (`config` orb).
+- **`scene` orb** - things made of parts and from templates, put in a `world`, and changed
+  there while the program runs. `examples/scene` shows it.
+- **`assets` orb** - files read in the background, in a page too.
+- **`rules` orb** - draw a line and rules build the rest: walls with towers and gates,
+  houses with wings, windows and roofs, roads. Only what is near a change is built again,
+  so it can follow a finger, and a rule of your own is a function from a part to parts.
+- **`shape` orb** - splines, outlines and meshes: tidy a drawn line, walk along it, fill,
+  raise or sweep.
+- **`examples/town`** - an island to draw a village on, in a page, with time to turn back.
 - **`world` orb** - many objects at once (ECS): ids that never mean another object,
   a packed column for each kind of data, and systems that run on all cores with the
   same answer every time. An object can be under another, as a wall under its house: it
@@ -92,6 +105,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **The same value spread before a branch and in it**, `P{..p, x: 1}`, was refused.
+- **`round` of an `f32` works in a page.**
 - **A `0` or `false` in JSON reads as 0.** `json_whole` answered an address.
 - **`capture` answers with all a command says.** It was cut off at 64 KB.
 - **A local binding shadows a same-named const.** Const inlining used to

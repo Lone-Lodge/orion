@@ -45,6 +45,9 @@ const filter = process.argv[3] ? process.argv[3].split(',') : null;
 const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
   && (!filter || filter.some((s) => f.includes(s)))).sort();
 
+// What a test embeds lies beside it.
+for (const f of fs.readdirSync(TESTS)) if (/\.scene$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
+
 const checked = { ...process.env, ORION_LEAKS: '1' };
 const run = (exe, args, timeout, env = checked) => new Promise((done) => {
   execFile(exe, args, { timeout, encoding: 'utf8', env }, (err, out, errText) => done({ err, out, log: out + errText }));
@@ -115,6 +118,33 @@ async function castle() {
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
 
+// The same lines become the same stones on the page, and going back and forth in time
+// leaves nothing behind.
+async function town() {
+  const source = path.join(TMP, 'town.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/town/town.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'town.wasm')), { env: host.env });
+  const program = host.start(instance);
+  program.start();
+  const last = program.moments() - 1n;
+  const there_and_back = () => {
+    for (const moment of [0n, 3n, last]) {
+      program.go_to(moment);
+      program.follow();
+      for (let form = 0n; form < program.form_count(); form++) program.pieces_of(form);
+    }
+  };
+  there_and_back();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 20; i++) there_and_back();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
+}
+
 // A page may ask for a text as often as it likes: each answer is given back at
 // the next call.
 async function answers() {
@@ -132,6 +162,43 @@ async function answers() {
   const said = Buffer.from(memory.buffer, at, 11).toString();
   if (said !== 'name 199999') throw new Error(`answered ${said}`);
   if (memory.buffer.byteLength > before + 1000000) throw new Error('kept every answer');
+}
+
+// A scene is built into a page, and a file that the page fetches comes on a later
+// call. One there is none of is told as missing.
+async function filesInPage() {
+  const { orionHost } = require('../runtime/orion_host.js');
+  const start = async (name) => {
+    const built = await run(ORBIT, ['web', path.join(TMP, `${name}.or`)], 60000);
+    if (built.err) throw new Error(`${name}.or was not built: ${built.log.trim().slice(0, 300)}`);
+    const host = orionHost(() => {});
+    return host.start((await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env })).instance);
+  };
+  for (const f of fs.readdirSync(path.join(ROOT, 'examples/scene'))) fs.copyFileSync(path.join(ROOT, 'examples/scene', f), path.join(TMP, f));
+  const code = (await start('scene')).main();
+  if (Number(code) !== 0) throw new Error(`examples/scene answered ${code}`);
+  fs.writeFileSync(path.join(TMP, 'files.or'), `type Player: speed: f32
+public define look(first: truth) -> number:
+    edit files: Assets = if first then new_assets() else slot_get("files")
+    if first:
+        want(edit files, "player.config")
+        want(edit files, "none")
+    came = arrivals(edit files)
+    slot_set("files", files)
+    if length(came) is 0 or not is_missing(files, "none"): return 0
+    choose asset_or(files, "player.config", "") as result Player:
+        ok(player) then to_whole(player.speed)
+        error(_why) then -1
+define main() -> number: 0
+`);
+  const real = global.fetch;
+  global.fetch = async (name) => (name === 'player.config' ? new Response('speed = 7') : new Response('', { status: 404 }));
+  const program = await start('files');
+  const before = program.look(1n);
+  await new Promise((done) => setTimeout(done, 50));
+  const after = program.look(0n);
+  global.fetch = real;
+  if (Number(before) !== 0 || Number(after) !== 7) throw new Error(`answered ${before} and then ${after}`);
 }
 
 // The browser's own stack ends too deep recursion. The page is told in Orion's
@@ -189,6 +256,8 @@ async function alone() {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
     await castle().catch((e) => wrong.push(`examples/castle  ${e.message}`));
+    await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
+    await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
