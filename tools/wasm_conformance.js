@@ -112,7 +112,7 @@ async function castle() {
   program.start();
   program.do_all();
   const sum = String(program.sum());
-  if (!native.includes(`sum ${sum}\n`) || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
+  if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
 
 // A page may ask for a text as often as it likes: each answer is given back at
