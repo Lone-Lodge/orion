@@ -4920,8 +4920,12 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
                 known_fns = known_fns + " {i}@" + its_fn
         else:
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), if is_dynamic_read(fn_value, arg_ids[i], true) then "_" else got, gens, binds)
+    binds = follow_binds(gens, binds)
     edit given = if key is "" then "" else "numbers with fractions"
     loop gi in 0 until length(gens):
+        # What is no number is refused where the argument is held against its type.
+        if gens[gi] is follow_word() and not is_real_ir(binds[gi]):
+            continue
         if needs_instance(binds[gi]):
             given = if is_real_ir(binds[gi]) then "numbers with fractions" else "`{friendly_type(binds[gi])}` for `{gens[gi]}`"
             key = key + " {gens[gi]}={binds[gi]}"
@@ -5612,7 +5616,11 @@ define otir_call_binds(fn_name: text, fn_value: IRFn, arg_ids: [number], gens: [
         p_key = "otir:psrc:" + fn_name + ":{ai}"
         if slot_has(p_key):
             binds = tv_unify(slot_get(p_key), get_value_type(fn_value, arg_ids[ai]), gens, binds)
-    binds
+    follow_binds(gens, binds)
+
+# A function written with `number` answers in 64 bits, also for an `f32`.
+define follow_binds(gens: [text], binds: [text]) -> [text]:
+    if length(gens) is 1 and gens[0] is follow_word() and binds[0] is "f32" then ["f64"] else binds
 
 # A lambda's parameter without a type is a number. Refuse one that `callee`
 # calls with something else.
@@ -11667,6 +11675,139 @@ define tell_answers(decls: [table]) -> [table]:
     num_register(told)
     out
 
+# ---- A small sum that follows its numbers ----
+# `min(a, b)` is whole for two whole numbers and has a fraction when one of them
+# has. Were it settled once, a fraction given to it anywhere would make every other
+# call answer with one. So a function that only reckons with what it is given gets
+# its number as a type variable, and is made for each kind it is called with.
+
+define follow_word() -> text: "number$"
+
+# May `node` stand in such a function? Nothing but its parameters, whole numbers,
+# sums, choices and other functions that follow their numbers.
+define is_follow_body(node: table, names: [text]) -> truth:
+    kind = get(node, "kind")
+    if has(node, "truth"):
+        return false
+    if kind is "Int" or kind is "Example":
+        return true
+    if kind is "Ident":
+        return tv_slot(names, get(node, "name")) >= 0
+    if kind is "Binary" and (get(node, "op") is "/" or get(node, "op") is "<<" or get(node, "op") is ">>"):
+        return false
+    if kind is "Call" and not slot_has(num_k_note("follow", "", get(node, "callee"))):
+        return false
+    parts = follow_parts(node)
+    loop one in parts:
+        if not is_follow_body(one, names):
+            return false
+    # An `if` without `else` holds an empty block there.
+    length(parts) > 0 or kind is "Block"
+
+define follow_parts(node: table) -> [table]:
+    kind = get(node, "kind")
+    edit out: [table] = []
+    if kind is "Block":
+        return get_list(node, "stmts")
+    if kind is "Call":
+        return get_list(node, "args")
+    keys = if kind is "Binary" then ["left", "right"]
+        else if kind is "Unary" then ["operand"]
+        else if kind is "If" or kind is "IfBlock" then ["cond", "then", "else"]
+        else if kind is "ExprStmt" or (kind is "Return" and not has(node, "bare")) then ["expr"]
+        else []
+    loop key in keys:
+        # An `if` alone answers nothing, and what comes after it does.
+        if key is not "else" or has(node, "else"):
+            out = append(out, get_map(node, key))
+    out
+
+# Does the number `name` become part of the answer? What is only compared does not.
+define is_in_answer(node: table, name: text) -> truth:
+    kind = get(node, "kind")
+    if kind is "Ident":
+        return get(node, "name") is name
+    if (kind is "Binary" or kind is "Unary") and num_is_truth_op(get(node, "op")):
+        return false
+    loop i, one in follow_parts(node):
+        if (i > 0 or (kind is not "If" and kind is not "IfBlock")) and is_in_answer(one, name):
+            return true
+    false
+
+# `d` with its number as a type variable, or `d` when it is no such function.
+define followed(d: table) -> table:
+    if get(d, "kind") is not "Fn" or has(d, "edit_fn") or get(d, "name") is "main" or contains(get(d, "name"), "__"):
+        return d
+    if length(get_list(d, "generics")) > 0 or get_or(get_map(d, "ret"), "name", "") is not "number" or get_int(d, "defers") > 0:
+        return d
+    edit names: [text] = []
+    params = get_list(d, "params")
+    loop p in params:
+        if not has(p, "type") or not num_is_number(get_map(p, "type")) or has(p, "default"):
+            return d
+        names = append(names, get(p, "name"))
+    body = get_map(d, "body")
+    if length(names) is 0 or not is_follow_body(body, names):
+        return d
+    edit any_follows = false
+    edit out_params: [table] = []
+    loop p in params:
+        follows = is_in_answer(body, get(p, "name"))
+        any_follows = any_follows or follows
+        out_params = append(out_params, if follows then set(p, "type", plain_type(follow_word())) else p)
+    if not any_follows:
+        return d
+    slot_set(num_k_note("follow", "", get(d, "name")), 1)
+    out = set(set(d, "params", out_params), "ret", plain_type(follow_word()))
+    set(set(out, "generics", [follow_word()]), "generics_csv", follow_word())
+
+# `each(xs, abs)`: what is handed on is a lambda that calls it, so that it is as whole
+# as what it is called with there.
+define handed_on(d: table, found: [table]) -> table:
+    edit names: [text] = []
+    edit calls: [table] = []
+    loop f in found:
+        name = get(f, "name")
+        if slot_has(otir_k2("bound", get(d, "name"), name)):
+            continue
+        edit own: [text] = []
+        edit types: [table] = []
+        edit args: [table] = []
+        loop p in get_list(f, "params"):
+            own = append(own, "{get(p, "name")}.{name}")
+            types = append(types, plain_type("number"))
+            args = append(args, {"kind": "Ident", "name": "{get(p, "name")}.{name}"})
+        names = append(names, name)
+        calls = append(calls, {"kind": "Lambda", "params": own, "param_types": types, "body": {"kind": "Call", "callee": name, "args": args}})
+    if length(names) is 0 then d else set(d, "body", subst_block(get_map(d, "body"), names, calls))
+
+define follow_numbers(decls: [table]) -> [table]:
+    if num_none():
+        return decls
+    # What is noted here goes by name, so a name that two orbs use is left alone.
+    edit count: table of number = {}
+    loop d in decls:
+        if get(d, "kind") is "Fn": count[get(d, "name")] = get_or(count, get(d, "name"), 0) + 1
+    edit out = decls
+    # One may call another, so a few rounds.
+    loop _round in 0 until 3:
+        edit next: [table] = []
+        edit orb = ""
+        loop d in out:
+            if get(d, "kind") is "OrbMark": orb = get_or(d, "name", "")
+            # A page calls its functions with one kind of number.
+            on_page = get(d, "kind") is "Fn" and slot_has("web:export:{otir_mangle(orb, get(d, "name"))}")
+            alone = get(d, "kind") is "Fn" and count[get(d, "name")] is 1
+            next = append(next, if alone and not on_page then followed(d) else d)
+        out = next
+    edit found: [table] = []
+    loop d in out:
+        if get(d, "kind") is "Fn" and slot_has(num_k_note("follow", "", get(d, "name"))): found = append(found, d)
+    edit done: [table] = []
+    loop d in out:
+        done = append(done, if get(d, "kind") is "Fn" and length(found) > 0 then handed_on(d, found) else d)
+    done
+
 # The pass. Register, then run rounds until one changes nothing, then rewrite.
 # A program with no `number` in it does one register walk and stops.
 define num_pass(program: table) -> table:
@@ -11676,6 +11817,7 @@ define num_pass(program: table) -> table:
     edit decls = []
     loop d in edits_pass(get_list(program, "decls")):
         decls = append(decls, num_own_names(d))
+    decls = follow_numbers(decls)
     num_register(decls)
     decls = tell_answers(decls)
     edit rounds = 0
@@ -12346,7 +12488,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 # so it cannot say WHICH type var a parameter carries.
                 if has(fp, "type"):
                     slot_set("otir:psrc:" + fn_name + ":{fp_i}", type_src_text(get(fp, "type")))
-                fp_known = has(fp, "type") and get(get(fp, "type"), "kind") is not "Unknown" and gen_csv is ""
+                fp_known = has(fp, "type") and get(get(fp, "type"), "kind") is not "Unknown" and (gen_csv is "" or gen_csv is follow_word())
                 slot_set("otir:pknown:" + fn_name + ":{fp_i}", if fp_known then 1 else 0)
             # Generic fns record their type-var names + the source form of the
             # return type. A call site binds the vars from its actual argument
