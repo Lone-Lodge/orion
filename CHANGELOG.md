@@ -126,6 +126,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`slot_get(key, d)` answers `d` when the slot is empty.** The second value was dropped, and
+  a list came out as "out of memory". A builtin given more than it takes is now refused.
+- **A parameter that is called goes before a choice of the same name**, `start(screen)`,
+  also when the choice is in an orb the function does not know.
 - **An `external define` may have the name of an orb's function.** A page with its own
   `external define clear()` did not build once any orb had a `clear`.
 - **`collect` is as fast as `append`** where the loop stands for a value,

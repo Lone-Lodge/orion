@@ -3180,6 +3180,27 @@ define list_get_or_to_ir(xs: ConvResult, index_node: table, default_node: table,
     made = ast_if_to_ir(default.function, scope, sc_if("if", sc_if("and", low, high, sc_truth("0"), node), item, temp_name(node, default.id), node))
     ConvResult{function: made.function, scope: default.scope, id: made.id}
 
+# `slot_get(key, d)`: what the slot holds, read as what `d` is, or `d` when nothing
+# was put there.
+define slot_get_or_to_ir(fn_value: IRFn, scope: Scope, args: [table], node: table) -> ConvResult:
+    key = ast_expr_to_ir(fn_value, scope, args[0])
+    default = ast_expr_to_ir(key.function, key.scope, args[1])
+    within = scope_bind(scope_bind(default.scope, "__held_{key.id}", key.id), "__held_{default.id}", default.id)
+    keys: [table] = [temp_name(node, key.id)]
+    there = {"kind": "Call", "callee": "slot_has", "args": keys, "line": dfv_line(node), "col": dfv_col(node)}
+    held = {"kind": "Call", "callee": "slot_get", "args": keys, "read_as": get_value_type(default.function, default.id), "line": dfv_line(node), "col": dfv_col(node)}
+    made = ast_if_to_ir(default.function, within, sc_if("if", there, held, temp_name(node, default.id), node))
+    ConvResult{function: made.function, scope: default.scope, id: made.id}
+
+define slot_read_as(from: ConvResult, t: text) -> ConvResult:
+    if is_real_ir(t):
+        real = ir_fn_push(from.function, ir_slot_get_real(from.id))
+        near = as_real(real.function, real.id, t)
+        return ConvResult{function: near.function, scope: from.scope, id: near.id}
+    read = if is_whole_ir(t) then ir_slot_get_int(from.id) else ir_slot_get(from.id)
+    made = ir_fn_push(from.function, Inst{..read, type_text: t})
+    ConvResult{function: made.function, scope: from.scope, id: made.id}
+
 # Can what `name` is here be called? Then it goes before a choice of that name.
 define is_callable_here(fn_value: IRFn, scope: Scope, name: text) -> truth:
     id = scope_lookup(scope, name)
@@ -3202,6 +3223,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         compile_error("orion: ERROR at {otir_where(ba_line, ba_col)} - `{callee}` takes {bmin} argument(s), got {length(args)}")
         pr_bad = ir_fn_push(fn_value, ir_iconst(0))
         return ConvResult{function: pr_bad.function, scope: scope, id: pr_bad.id}
+    # What a builtin has no use for was dropped without a word.
+    bmax = if callee is "slot_get" or callee is "slot_get_number" or callee is "slot_get_real" then 2 else if bmin is 1 and callee is not "resume" then 1 else 0
+    if bmax > 0 and length(args) > bmax:
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` takes {bmax} argument(s), got {length(args)}")
     # Named-argument reorder + default fill: `f(y: 3, x: 5)` → positional
     # order via the `otir:param:<fn>:<name>` slots; any slot the call never
     # fills takes its parameter's recorded default (`otir:pdefault:<fn>:<i>`).
@@ -3946,6 +3971,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         else:
             pr = ir_fn_push(list_r.function, ir_list_len(list_r.id))
             result = ConvResult{function: pr.function, scope: list_r.scope, id: pr.id}
+    if length(args) > 1 and (is_slot_get or is_slot_get_int or is_slot_get_real):
+        return slot_get_or_to_ir(fn_value, scope, args, node)
+    if is_slot_get and has(node, "read_as"):
+        return slot_read_as(ast_expr_to_ir(fn_value, scope, args[0]), get(node, "read_as"))
     if is_slot_get:
         key_node = args[0]
         key_r = ast_expr_to_ir(fn_value, scope, key_node)
@@ -9667,7 +9696,7 @@ define own_keeps(callee: text, i: number, fn_name: text) -> truth:
     if not own_known(callee, fn_name):
         if not is_builtin_name(callee) or own_binds_name(fn_name, callee) or callee is "resume" or callee is "call_ptr" or callee is "par_run" or callee is "__par_range":
             return true
-        return i > 0 and (num_is_store(callee) or callee is "slot_set" or callee is "get_or")
+        return i > 0 and (num_is_store(callee) or callee is "slot_set" or callee is "get_or" or callee is "slot_get")
     decl: table = slot_get(num_k_note("ownfn", callee, ""))
     if get(decl, "kind") is "ExternFn":
         return false
@@ -11451,6 +11480,11 @@ define num_scan_expr(given: table, fn_name: text):
             num_agree(args[1], fn_name, num_slot_site(args[0], fn_name), 0)
         if (callee is "slot_get_number" or callee is "slot_get") and length(args) > 0:
             num_note_slot_key(args[0], fn_name)
+            # `slot_get(key, d)` answers with the one or the other.
+            if length(args) > 1:
+                if num_expr_real(args[1], fn_name):
+                    num_mark(num_k_slot(num_slot_key(args[0], fn_name)))
+                num_agree(args[1], fn_name, num_slot_site(args[0], fn_name), 0)
         loop ki in 0 until (if slot_has(num_k_note("takeskey", callee, "")) then length(args) else 0):
             num_join_slot_key(callee, num_told(num_k_pname(callee, num_arg_slot(callee, args[ki], ki))), num_arg_value(args[ki]), fn_name)
         if num_is_store(callee) and length(args) > 1:
@@ -11973,7 +12007,7 @@ define num_reads_real_slot(call: table, fn_name: text) -> truth:
     args = get_list(call, "args")
     if name is "slot_get_real":
         return true
-    if name is not "slot_get_number" or length(args) is 0:
+    if length(args) is 0 or (name is not "slot_get_number" and (name is not "slot_get" or length(args) < 2 or num_never(args[1], fn_name))):
         return false
     slot_has(num_k_slot(num_slot_key(args[0], fn_name)))
 
@@ -12083,8 +12117,9 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
                 real_site = num_k_note("realat", "{deep}", "")
                 slot_set(num_k_in(real_site, deep), 1)
                 a2 = if get(a2, "kind") is "NamedArg" then set(a2, "value", num_real_elems(get_map(a2, "value"), fn_name, real_site)) else num_real_elems(a2, fn_name, real_site)
-            if callee is "slot_set" and ai is 1:
+            if (callee is "slot_set" or callee is "slot_get" or callee is "slot_get_number") and ai is 1:
                 a2 = num_real_elems(a2, fn_name, num_slot_site(args[0], fn_name))
+                if slot_has(num_k_slot(num_slot_key(args[0], fn_name))): a2 = num_real_value(a2, fn_name)
             if num_is_store(callee) and ai > 0 and ai is length(args) - 1:
                 holder_site = num_elem_site(args[0], fn_name)
                 if num_elem_real(args[0], fn_name, 0):
@@ -12660,6 +12695,7 @@ define owner_answer(callee: text, given: [table], names: table) -> table:
         if (callee is "append" or callee is "push" or callee is "__push_inplace") and get(first, "kind") is "" and length(given) > 1 and is_told(given[1]):
             return {"kind": "List", "elem": given[1]}
         return first
+    if callee is "slot_get" and length(given) > 1: return given[1]
     if (callee is "get" or callee is "at" or callee is "get_or") and length(given) > 0:
         return owner_held(given[0])
     if is_builtin_name(callee): return untold_type()
