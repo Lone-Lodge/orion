@@ -2015,11 +2015,13 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     check_branch_shadows(scope_before, then_r.scope, "branch", node)
     then_terminated = is_block_terminated(then_r.function)
     edit then_end_block = ""
+    edit then_leaves = 0 - 1
     edit fn_after_then = then_r.function
     if then_terminated is 0:
         then_end_block = current_block(then_r.function)
         pr_then_br = ir_fn_push(then_r.function, ir_br(merge_lbl))
         fn_after_then = pr_then_br.function
+        then_leaves = pr_then_br.id
 
     # 4) label else; evaluate B - from the TRUNCATED scope: then's
     # branch-locals are dead here by law.
@@ -2028,11 +2030,13 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     check_branch_shadows(scope_before, else_r.scope, "branch", node)
     else_terminated = is_block_terminated(else_r.function)
     edit else_end_block = ""
+    edit else_leaves = 0 - 1
     edit fn_after_else = else_r.function
     if else_terminated is 0:
         else_end_block = current_block(else_r.function)
         pr_else_br = ir_fn_push(else_r.function, ir_br(merge_lbl))
         fn_after_else = pr_else_br.function
+        else_leaves = pr_else_br.id
 
     # 5) Merge label. Emit phi only if at least one branch reaches it.
     pr_merge_lbl = ir_fn_push(fn_after_else, ir_label(merge_lbl))
@@ -2059,21 +2063,25 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # values share LLVM storage, so leave them lenient.
             type_mismatch = (then_ll is not else_ll or signatures_differ(then_type, else_type)) and then_type is not "void" and else_type is not "void"
             # The `number` boundary, branch side: one whole-number branch
-            # and one number branch unify by promoting the whole one -
-            # re-lower this if from the untouched entry state with that
-            # branch wrapped in to_float (IRFn is a value, so the
-            # half-built attempt simply drops).
-            then_is_whole = is_whole_ir(then_type)
-            else_is_whole = is_whole_ir(else_type)
+            # and one number branch unify by promoting the whole one, in a
+            # block of its own on the way from that branch. (Lowering it again
+            # is no way: what is pushed on a function stays there.)
+            then_is_whole = is_whole_ir(then_type) and then_type is not "truth" and not is_enum_type(then_type)
+            else_is_whole = is_whole_ir(else_type) and else_type is not "truth" and not is_enum_type(else_type)
             narrow = then_type is not else_type and is_real_ir(then_type) and is_real_ir(else_type) and is_narrow_sum(result_fn, then_r.id, then_type, else_r.id, else_type)
             if narrow or (type_mismatch and ((is_real_ir(then_type) and else_is_whole) or (is_real_ir(else_type) and then_is_whole))):
                 wrap_then = if narrow then else_type is "f32" else is_real_ir(else_type)
-                kind = {"kind": "Named", "name": if wrap_then then else_type else then_type}
-                then_node0 = get_map(node, "then")
-                else_node0 = get_map(node, "else")
-                wrapped_then = if wrap_then then {"kind": "Cast", "expr": then_node0, "type": kind} else then_node0
-                wrapped_else = if wrap_then then else_node0 else {"kind": "Cast", "expr": else_node0, "type": kind}
-                return ast_if_to_ir(fn_value, scope, set(set(node, "then", wrapped_then), "else", wrapped_else))
+                want = if wrap_then then else_type else then_type
+                fix_lbl = "if_{n}_fix"
+                edit insts = result_fn.instructions
+                insts[if wrap_then then then_leaves else else_leaves] = ir_br(fix_lbl)
+                insts[pr_merge_lbl.id] = ir_label(fix_lbl)
+                fixed = as_real(IRFn{..result_fn, instructions: insts}, if wrap_then then then_r.id else else_r.id, want)
+                pr_fix_br = ir_fn_push(fixed.function, ir_br(merge_lbl))
+                pr_fix_lbl = ir_fn_push(pr_fix_br.function, ir_label(merge_lbl))
+                met = if wrap_then then ir_phi(fixed.id, fix_lbl, else_r.id, else_end_block, want) else ir_phi(then_r.id, then_end_block, fixed.id, fix_lbl, want)
+                pr_met = ir_fn_push(pr_fix_lbl.function, met)
+                return ConvResult{function: pr_met.function, scope: scope_truncate(else_r.scope, scope_before), id: pr_met.id}
             if type_mismatch:
                 line = if has(node, "line") then get_int(node, "line") else 0
                 col = if has(node, "col") then get_int(node, "col") else 0
@@ -11212,13 +11220,6 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         # One branch real and the other whole: widen the whole one HERE, in the
         # pass, before anything is emitted.
         #
-        # The lowering knows how to do this and does it by re-lowering the
-        # whole `if` from the state it started in - which works only if the
-        # half-built attempt is dropped, and it is NOT: the compiler mutates
-        # uniquely-owned values in place, so both attempts ended up in the
-        # function. The first one's `br` pointed at an `else` label that was
-        # never emitted, and clang refused the module. Deciding it here means
-        # there is nothing to undo.
         if_t = get(out, "then")
         if_e = get(out, "else")
         t_real = num_expr_real(if_t, fn_name)
