@@ -126,6 +126,7 @@ så migrationen var ren omstavning - identisk IR.
 - `define` definierar. `public` exponerar ur orben. Utan = privat.
 - Returtyp inferreras för privata, valfri på publika som kontrakt.
 - Named arguments och default-värden: `spawn(at: origin, health: 50)`, `health = 100`.
+  Utan utskriven typ är parametern vad dess värde är: `loud = 1.0` tar tal med decimaler, `who = ""` text.
 - Anonym funktion utan keyword: `(n): n + k`. `each(xs, (n): n * 2)`.
 - `x.f()` betyder `f(x)`.
 - `uses` säger vad en publik funktion rör: `public define save(w: world) uses files:`.
