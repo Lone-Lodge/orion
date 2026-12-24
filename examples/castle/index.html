@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orion: a castle of loose bricks</title>
+<meta name="claude:search" content="A 3D castle of loose stone bricks in evening light. Tap to throw a ball at it, drag a brick to pull it out, drag the ground to look around, and pull the time line to go back to any moment and play on from there. A physics toy, a destruction sandbox, like knocking over building blocks.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #e2a677; color: #fff6ea; font: 16px/1.4 system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; cursor: grab; }
+  #hint { position: fixed; left: 0; right: 0; top: 18px; margin: 0 auto; padding: 0 20px; text-align: center; text-shadow: 0 1px 8px #5a2c1a; pointer-events: none; transition: opacity .8s; }
+  form { position: fixed; left: 50%; bottom: 20px; width: min(680px, calc(100vw - 24px)); transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 16px; background: #3a2119d9; }
+  button { flex: none; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: #ffffff1f; color: inherit; font: inherit; cursor: pointer; }
+  button[aria-pressed=true] { background: #f7c98b; color: #3a2119; }
+  label { flex: 1; min-width: 0; display: flex; align-items: center; }
+  input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: #f7c98b; cursor: pointer; }
+  output { flex: none; min-width: 4.2em; text-align: right; font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid #f7c98b; outline-offset: 2px; }
+  #pace { position: fixed; right: 14px; top: 14px; margin: 0; font-size: 13px; opacity: .85; font-variant-numeric: tabular-nums; pointer-events: none; }
+  @media (max-width: 1100px) { #hint { top: 44px; } }
+  @media (max-width: 600px) { form { bottom: 10px; gap: 7px; } button { padding: 0 10px; font-size: 14px; } output { min-width: 3.4em; font-size: 14px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<p id="hint">Loading…</p>
+<p id="pace"></p>
+<form>
+  <button type="button" id="again"></button>
+  <button type="button" id="slow" aria-pressed="false"></button>
+  <label><input id="time" type="range" min="0" max="0" value="0"></label>
+  <output id="clock">0.0 s</output>
+</form>
+<script src="orion_host.js"></script>
+<script>
+{
+const WORDS = navigator.language.startsWith('sv')
+  ? { hint: 'Tryck för att skjuta. Dra i en sten för att dra ut den. Dra i marken för att se dig om.', again: 'Börja om', slow: 'Sakta', time: 'Tiden', back: 'Släpp för att fortsätta härifrån', pace: (n, ms) => `${n} delar, ${ms} ms per steg`, failed: 'Det gick inte att starta' }
+  : { hint: 'Tap to throw. Drag a brick to pull it out. Drag the ground to look around.', again: 'Start over', slow: 'Slow', time: 'Time', back: 'Let go to play on from here', pace: (n, ms) => `${n} parts, ${ms} ms a step`, failed: 'It did not start' };
+const $ = (id) => document.getElementById(id);
+$('again').textContent = WORDS.again;
+$('slow').textContent = WORDS.slow;
+$('time').setAttribute('aria-label', WORDS.time);
+
+// --- Small sums ---
+const sub = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+const along = (a, d, t) => a.map((v, i) => v + d[i] * t);
+function times(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return out;
+}
+function view(eye, at) {
+  const z = norm(sub(eye, at)), x = norm(cross([0, 1, 0], z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+}
+const perspective = (f, wide, near, far) => new Float32Array([f / wide, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
+const flat = (r, near, far) => new Float32Array([1 / r, 0, 0, 0, 0, 1 / r, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1]);
+
+// --- The picture ---
+const canvas = $('view'), gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
+const SUN = norm([-0.62, 0.5, 0.48]);
+const PLACE = `#version 300 es
+layout(location=0) in vec3 point; layout(location=1) in vec3 facing;
+layout(location=2) in vec4 at; layout(location=3) in vec4 turned; layout(location=4) in vec4 size;
+vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }`;
+const DEEP = `${PLACE}
+uniform mat4 light;
+void main() { gl_Position = light * vec4(at.xyz + turn(turned, point * size.xyz), 1.0); }`;
+const SHAPE = `${PLACE}
+uniform mat4 camera, light;
+out vec3 world, normal, own, big; out vec4 shade; flat out float kind, which;
+void main() {
+  own = point * size.xyz; big = size.xyz; kind = at.w; which = float(gl_InstanceID);
+  world = at.xyz + turn(turned, own); normal = turn(turned, facing);
+  shade = light * vec4(world + normal * 0.03, 1.0);
+  gl_Position = camera * vec4(world, 1.0);
+}`;
+const PAINT = `#version 300 es
+precision highp float; precision highp sampler2DShadow;
+in vec3 world, normal, own, big; in vec4 shade; flat in float kind, which;
+uniform sampler2DShadow shadows; uniform vec3 eye, sun; uniform float held;
+out vec4 colour;
+float dice(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float cloud(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(dice(i), dice(i + vec2(1, 0)), f.x), mix(dice(i + vec2(0, 1)), dice(i + vec2(1, 1)), f.x), f.y); }
+float rough(vec2 p) { return cloud(p) * 0.5 + cloud(p * 2.1) * 0.3 + cloud(p * 4.3) * 0.2; }
+float lit() {
+  vec3 p = shade.xyz * 0.5 + 0.5; float sum = 0.0;
+  if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 1.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) sum += texture(shadows, vec3(p.xy + vec2(x, y) * 0.0007, p.z - 0.0012));
+  return sum / 9.0;
+}
+void main() {
+  vec3 n = normalize(normal), to = normalize(eye - world); vec3 base; float shine = 0.04;
+  if (kind < 0.5) {
+    float r = rough(world.xz * 0.35), fine = rough(world.xz * 5.0);
+    base = mix(vec3(0.20, 0.23, 0.08), vec3(0.36, 0.33, 0.13), r) * (0.72 + 0.5 * fine);
+    float yard = smoothstep(9.5, 5.0, max(abs(world.x), abs(world.z)) + rough(world.xz) * 3.0);
+    base = mix(base, vec3(0.42, 0.31, 0.20) * (0.7 + 0.5 * fine), yard);
+  } else if (kind < 1.5) {
+    float own_tone = dice(vec2(which, 7.3)); vec2 side = abs(own.x) > big.x * 0.499 ? own.zy : abs(own.y) > big.y * 0.499 ? own.xz : own.xy;
+    base = mix(vec3(0.50, 0.42, 0.34), vec3(0.66, 0.58, 0.47), own_tone) * (0.72 + 0.5 * rough(side * 7.0 + which * 3.1));
+    vec3 edge = big * 0.5 - abs(own); float a = min(edge.x, edge.y), b = max(edge.x, edge.y); vec2 two = vec2(min(a, edge.z), min(b, max(a, edge.z)));
+    base *= mix(0.62, 1.0, smoothstep(0.0, 0.055, two.y));
+    n = normalize(n + (vec3(cloud(side * 11.0 + which), cloud(side * 11.0 + 40.0), cloud(side * 11.0 + 80.0)) - 0.5) * 0.22);
+  } else if (kind < 2.5) {
+    float row = fract(own.y * 3.4), step_in = floor(own.y * 3.4);
+    base = mix(vec3(0.40, 0.11, 0.07), vec3(0.60, 0.22, 0.12), dice(vec2(floor(atan(own.x, own.z) * 7.0 + mod(step_in, 2.0) * 0.5), step_in))) * (0.6 + 0.5 * row);
+  } else { base = vec3(0.07, 0.075, 0.09); shine = 0.5; }
+  if (which == held) base = mix(base, vec3(1.0, 0.72, 0.35), 0.45);
+  float day = max(dot(n, sun), 0.0) * lit();
+  vec3 sky = mix(vec3(0.34, 0.22, 0.17), vec3(0.42, 0.50, 0.72), n.y * 0.5 + 0.5);
+  float low = kind < 0.5 ? 1.0 : mix(0.6, 1.0, smoothstep(0.0, 1.2, world.y));
+  vec3 light = base * (vec3(3.6, 2.35, 1.35) * day + sky * low);
+  light += vec3(3.4, 2.3, 1.4) * day * shine * pow(max(dot(n, normalize(to + sun)), 0.0), kind > 2.5 ? 60.0 : 12.0);
+  float far = 1.0 - exp(-max(length(eye - world) - 18.0, 0.0) * 0.022);
+  float into = pow(max(dot(-to, sun), 0.0), 4.0);
+  light = mix(light, mix(vec3(0.78, 0.44, 0.30), vec3(1.5, 0.85, 0.42), into), far);
+  light = light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14);
+  colour = vec4(pow(clamp(light, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}`;
+const SKY = `#version 300 es
+out vec2 at; void main() { at = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(at, 0.9999, 1.0); }`;
+const AIR = `#version 300 es
+precision highp float; in vec2 at; uniform vec3 right, up, ahead, sun; uniform vec2 wide; out vec4 colour;
+void main() {
+  vec3 d = normalize(ahead + right * at.x * wide.x + up * at.y * wide.y); float h = max(d.y, 0.0), near = max(dot(d, sun), 0.0);
+  vec3 c = mix(vec3(0.78, 0.44, 0.30), vec3(0.22, 0.30, 0.52), pow(h, 0.55));
+  c += vec3(1.0, 0.55, 0.2) * pow(near, 6.0) * 0.6 + vec3(6.0, 4.0, 2.0) * smoothstep(0.9992, 0.9996, near);
+  c = mix(c, mix(vec3(0.78, 0.44, 0.30), vec3(1.5, 0.85, 0.42), pow(near, 4.0)), exp(-h * 9.0));
+  c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+  colour = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}`;
+function program(a, b) {
+  const p = gl.createProgram();
+  for (const [kind, source] of [[gl.VERTEX_SHADER, a], [gl.FRAGMENT_SHADER, b]]) {
+    const s = gl.createShader(kind);
+    gl.shaderSource(s, source); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  const at = new Map();
+  return { use: () => gl.useProgram(p), at: (name) => { if (!at.has(name)) at.set(name, gl.getUniformLocation(p, name)); return at.get(name); } };
+}
+const deep = program(DEEP, '#version 300 es\nprecision lowp float; void main() {}'), paint = program(SHAPE, PAINT), air = program(SKY, AIR);
+
+// Corners and facings of a cube, a roof and a ball, all as big as one.
+function cube() {
+  const out = [];
+  for (let axis = 0; axis < 3; axis++) for (const s of [-1, 1]) {
+    const n = [0, 0, 0], u = [0, 0, 0], v = [0, 0, 0];
+    n[axis] = s; u[(axis + 1) % 3] = s; v[(axis + 2) % 3] = 1;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) out.push(...n.map((c, i) => (c + u[i] * a + v[i] * b) / 2), ...n);
+  }
+  return out;
+}
+function roof() {
+  const out = [], ring = (i) => [Math.sin(i * Math.PI / 4), 0, Math.cos(i * Math.PI / 4)];
+  for (let i = 0; i < 8; i++) {
+    const a = ring(i), b = ring(i + 1), n = norm(cross(sub([b[0] * 2.3, 0, b[2] * 2.3], [a[0] * 2.3, 0, a[2] * 2.3]), sub([0, 2.6, 0], [a[0] * 2.3, 0, a[2] * 2.3])));
+    out.push(...a, ...n, ...b, ...n, 0, 1, 0, ...n, ...b, 0, -1, 0, ...a, 0, -1, 0, 0, 0, 0, 0, -1, 0);
+  }
+  return out;
+}
+function globe() {
+  const out = [], N = 24, on = (i, j) => { const a = i / N * Math.PI, b = j / N * 2 * Math.PI; return [Math.sin(a) * Math.sin(b), Math.cos(a), Math.sin(a) * Math.cos(b)]; };
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (const p of [on(i, j), on(i + 1, j), on(i + 1, j + 1), on(i, j), on(i + 1, j + 1), on(i, j + 1)]) out.push(...p.map((v) => v / 2), ...p);
+  return out;
+}
+function mesh(numbers) {
+  const all = gl.createVertexArray(), each = gl.createBuffer();
+  gl.bindVertexArray(all);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(numbers), gl.STATIC_DRAW);
+  for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
+  gl.bindBuffer(gl.ARRAY_BUFFER, each);
+  // As Orion lays them out: place and kind, turn, size and rest.
+  for (const i of [0, 1, 2]) { gl.enableVertexAttribArray(2 + i); gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, 48, i * 16); gl.vertexAttribDivisor(2 + i, 1); }
+  return { all, each, count: numbers.length / 6, start: 0, many: 0 };
+}
+const meshes = [mesh(cube()), mesh(roof()), mesh(globe())];
+const SHADOWS = 2048, picture = gl.createTexture(), dark = gl.createFramebuffer();
+gl.bindTexture(gl.TEXTURE_2D, picture);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOWS, SHADOWS);
+for (const [k, v] of [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, picture, 0);
+gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.CULL_FACE);
+const light = times(flat(19, 1, 90), view(SUN.map((v) => v * 45), [0, 2, 0]));
+
+// --- Where we look from ---
+const look = { turn: 0.62, high: 0.34, far: innerWidth < 600 ? 40 : 24 };
+const FOCUS = 1.9;
+let eye, ahead, right, over;
+function aim() {
+  const c = Math.cos(look.high), at = [0, 2.2, 0];
+  eye = along(at, [Math.sin(look.turn) * c, Math.sin(look.high), Math.cos(look.turn) * c], look.far);
+  ahead = norm(sub(at, eye)); right = norm(cross(ahead, [0, 1, 0])); over = cross(right, ahead);
+}
+const ray = (x, y) => norm(along(along(ahead, right, (x / innerWidth * 2 - 1) / FOCUS * innerWidth / innerHeight), over, (1 - y / innerHeight * 2) / FOCUS));
+
+// The bodies by kind, so that each kind is drawn at once; `which` in the shader is a
+// place in this list, and `names` says whose it is.
+let sorted = new Float32Array(0), names = [];
+function show(places) {
+  const n = places.length / 12;
+  if (sorted.length !== places.length) sorted = new Float32Array(places.length);
+  names = [];
+  let k = 0;
+  meshes.forEach((m, kind) => {
+    m.start = k;
+    for (let i = 0; i < n; i++) if (Math.max(places[i * 12 + 3] - 1, 0) === kind) {
+      sorted.set(places.subarray(i * 12, i * 12 + 12), k * 12);
+      names[k++] = i;
+    }
+    m.many = k - m.start;
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.each);
+    gl.bufferData(gl.ARRAY_BUFFER, sorted.subarray(m.start * 12, k * 12), gl.DYNAMIC_DRAW);
+  });
+}
+function draw(held) {
+  const sharp = Math.min(devicePixelRatio, 2), w = Math.round(innerWidth * sharp), h = Math.round(innerHeight * sharp);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  aim();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
+  gl.viewport(0, 0, SHADOWS, SHADOWS);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  deep.use();
+  gl.uniformMatrix4fv(deep.at('light'), false, light);
+  for (const m of meshes) { gl.bindVertexArray(m.all); gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, m.many); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  paint.use();
+  gl.uniformMatrix4fv(paint.at('camera'), false, times(perspective(FOCUS, w / h, 0.3, 220), view(eye, along(eye, ahead, 1))));
+  gl.uniformMatrix4fv(paint.at('light'), false, light);
+  gl.uniform3fv(paint.at('eye'), eye);
+  gl.uniform3fv(paint.at('sun'), SUN);
+  for (const m of meshes) {
+    const k = names.indexOf(held);
+    gl.uniform1f(paint.at('held'), k >= m.start && k < m.start + m.many ? k - m.start : -1);
+    gl.bindVertexArray(m.all);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, m.many);
+  }
+  air.use();
+  gl.uniform3fv(air.at('right'), right); gl.uniform3fv(air.at('up'), over); gl.uniform3fv(air.at('ahead'), ahead); gl.uniform3fv(air.at('sun'), SUN);
+  gl.uniform2f(air.at('wide'), w / h / FOCUS, 1 / FOCUS);
+  gl.depthFunc(gl.LEQUAL);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.depthFunc(gl.LESS);
+}
+
+// --- The castle ---
+async function run() {
+  const host = orionHost((text) => console.log(text));
+  const file = self.CASTLE ?? await (await fetch('castle.wasm')).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(file, { env: host.env });
+  const castle = host.start(instance);
+  // A picture of every other step, for the time line. Orion keeps what it takes to go on
+  // from any of them.
+  let past = [], base = 0, held = -1, pulled = null, behind = false, owed = 0, before = performance.now(), spent = 0, steps = 0;
+  const places = () => new Float32Array(host.memory.buffer, Number(castle.places()) + 16, Number(castle.how_many()) * 12);
+  const time = $('time');
+  function tell(step) { $('clock').textContent = `${(step / 60).toFixed(1)} s`; }
+  function start() {
+    castle.start();
+    castle.step();
+    past = []; base = 0; behind = false; held = -1; pulled = null;
+    show(places());
+    time.min = 0; time.max = 0; time.value = 0;
+    tell(0);
+  }
+  function keep(step, now) {
+    if (step % 2 === 0) past[step / 2 - base] = now.slice();
+    const first = Number(castle.first_step()) / 2;
+    if (first > base) { past.splice(0, first - base); base = first; }
+    time.min = base * 2; time.max = step; time.value = step;
+    tell(step);
+  }
+  start();
+  $('hint').textContent = WORDS.hint;
+
+  $('again').onclick = start;
+  $('slow').onclick = (e) => e.currentTarget.setAttribute('aria-pressed', e.currentTarget.getAttribute('aria-pressed') !== 'true');
+  // While the time line is held we only look at the past; let go, and it goes on from there.
+  time.oninput = () => {
+    behind = true;
+    const seen = past[Math.floor(time.value / 2) - base];
+    if (seen) show(seen);
+    tell(+time.value);
+    $('hint').textContent = WORDS.back;
+    $('hint').style.opacity = 1;
+  };
+  time.onchange = () => {
+    if (!behind) return;
+    castle.turn_back(BigInt(time.value));
+    past.length = Math.max(Math.floor(time.value / 2) - base + 1, 0);
+    behind = false;
+    before = performance.now();
+    time.max = time.value;
+    $('hint').style.opacity = 0;
+  };
+
+  const fingers = new Map();
+  let moved = 0, apart = 0;
+  function reach(e) {
+    // The brick follows the finger in the plane it was taken in, across the way we look.
+    const d = ray(e.clientX, e.clientY), t = dot(sub(pulled, eye), ahead) / dot(d, ahead), to = along(eye, d, t);
+    to[1] = Math.max(to[1], 0.3);
+    castle.hold(BigInt(held), ...to);
+  }
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, e);
+    moved = 0;
+    if (fingers.size > 1) { if (held >= 0) castle.let_loose(); held = -1; apart = 0; return; }
+    const hit = Number(castle.pointed_at(...eye, ...ray(e.clientX, e.clientY)));
+    if (hit > 0) { held = hit; pulled = null; }
+  };
+  canvas.onpointermove = (e) => {
+    const was = fingers.get(e.pointerId);
+    if (!was) return;
+    const dx = e.clientX - was.clientX, dy = e.clientY - was.clientY;
+    fingers.set(e.pointerId, e);
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (fingers.size > 1) {
+      const [a, b] = [...fingers.values()], now = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (apart) look.far = Math.min(Math.max(look.far * apart / now, 9), 60);
+      apart = now;
+    } else if (held >= 0) {
+      if (moved > 8) {
+        if (!pulled) pulled = [...places().subarray(held * 12, held * 12 + 3)];
+        reach(e);
+        $('hint').style.opacity = 0;
+      }
+    } else {
+      look.turn -= dx * 0.006;
+      look.high = Math.min(Math.max(look.high + dy * 0.005, 0.04), 1.45);
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = (e) => {
+    if (fingers.size === 1 && moved <= 8 && e.type === 'pointerup') {
+      const d = ray(e.clientX, e.clientY), from = along(eye, d, Math.max(look.far - 16, 2));
+      from[1] = Math.max(from[1] - 0.6, 0.7);
+      castle.throw(...from, d[0] * 34, d[1] * 34 + 2.6, d[2] * 34);
+      $('hint').style.opacity = 0;
+    }
+    if (pulled) castle.let_loose();
+    fingers.delete(e.pointerId);
+    held = -1; pulled = null;
+  };
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); look.far = Math.min(Math.max(look.far * Math.exp(e.deltaY * 0.001), 9), 60); }, { passive: false });
+
+  (function frame(now) {
+    // The same steps however fast the screen is. A machine that cannot keep up shows it
+    // slower, and never otherwise.
+    const pace = $('slow').getAttribute('aria-pressed') === 'true' ? 0.2 : 1;
+    owed = Math.min(owed + (now - before) * pace, 34);
+    before = now;
+    if (behind) owed = 0;
+    let news = false;
+    for (; owed >= 1000 / 60; owed -= 1000 / 60) {
+      const t = performance.now();
+      if (!castle.step()) { owed = 0; break; }
+      spent += performance.now() - t;
+      steps++;
+      news = true;
+      const step = Number(castle.now_at());
+      if (step % 2 === 0) keep(step, places());
+    }
+    if (news) show(places());
+    if (steps >= 30) { $('pace').textContent = WORDS.pace(castle.how_many(), (spent / steps).toFixed(1)); spent = steps = 0; }
+    draw(held);
+    requestAnimationFrame(frame);
+  })(before);
+}
+run().catch((e) => { $('hint').textContent = `${WORDS.failed}: ${e.message}`; });
+}
+</script>
+</body>
+</html>
