@@ -1,0 +1,724 @@
+# bridge - a live link between a scene's file, the running game, and whoever asks it.
+#
+#   Bridge  open_bridge  meet  usual_port
+#   save_thing  add_thing  remove_thing  bridge_step  bridge_why
+#   Question  asked  answer  ask  last_answer  ask_bridge
+#   picture_asked  give_picture  give_text  bridge_text
+#
+#   edit live: Bridge<Game, Parts> = open_bridge("island.scene", usual_port())
+#   loop:
+#       if meet(edit live, edit g, stand, parts_now): step(edit g)
+#
+# In a program that is handed to others nothing of this works: `meet` answers true and
+# does no more. See README.md.
+
+use log (channel, warn)
+use net (connect_within, send_raw, recv, close, set_timeout)
+use png
+
+external define live_on() -> int
+external define live_open(port: int) -> int
+external define live_next() -> int
+external define live_question(who: int) -> text
+external define live_answer(who: int, said: text) -> int
+external define file_stamp(path: text) -> int
+external define mkdir_all(path: text) -> int
+
+type BridgeMoment given game: at_step: number, was: game
+
+# Something the game is asked that the bridge has no answer to.
+public type Question: asker: number, text: text
+
+# `source` is the scene's own file and `others` those it uses, as `config_from` gives
+# them. `stamps` tell when they were written, and `new_stamps` that they are being written.
+# `owed` are the steps to take before standing still, and `owed_to` who waits for them.
+# `most_kept` is how many moments there are to go back to, and a game may set it.
+public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text
+
+# Who asks: a caller by number, the program itself, or nobody.
+own_program = -1
+nobody_asks = -2
+
+# Of the moments that are kept the last two in five are every step, and those before them
+# one step in `keep_one_in`.
+keep_one_in = 60
+
+# So long has the game to draw a picture that is asked for.
+picture_ms = 5000
+
+# A file is read when it has stood still for this long: an editor may be writing it.
+settle_ms = 60
+retry_ms = 500
+
+commands = "help                         this list\nstate                        the step, the file, and what is wrong with it\nthings [path]                every thing, or those under one\nsee <path>                   what a thing has in the game now, and where the file says otherwise\nchange <path> <field> <value>   writes one value in the file, as in `change house.lamp light.reach 9`\nadd <path or .> <lines>      writes a new thing in the file, under a thing or furthest out\nremove <path>                takes a thing out of the file\nsave <path>                  writes what a thing has in the game now into the file\npause, go                    time stands still, and goes on\nstep [n]                     n steps, and then time stands still\nback [n]                     back to how it was n steps ago\npicture [name]               what the game shows now, as build/pictures/<name>.png"
+
+public define usual_port() -> number:
+    example usual_port() is 4177
+    4177
+
+# The bridge to the scene in the file `path`, answering at `port` on this computer, or
+# nowhere if it is 0. With no path, the text comes from `give_text`.
+# no example: says its types where it is made - proven by test_a_file_is_followed
+public define open_bridge given game, parts (path: text, port: number) -> Bridge<game, parts>:
+    is_on = live_on() is 1
+    edit door = ""
+    if is_on and port > 0:
+        if live_open(port) < 0: door = "port {port} is taken, so nobody can ask this program anything; is it already running?"
+        if door is not "": warn(channel("bridge"), door, "")
+    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: ""}
+
+# Once a turn of the game's loop: the file, the questions, and time. `stand` puts a scene
+# in the game, and `now` tells what the thing with a path has. True when the game should
+# take a step.
+# no example: changes what it is given - proven by test_a_file_is_followed
+public define meet given game, parts (edit live: Bridge<game, parts>, edit g: game, stand: function(game, Scene<parts>) -> game, now: function(game, text) -> maybe parts) -> truth:
+    if not live.is_on: return true
+    if live.path is not "": look_at_file(edit live)
+    stand_new(edit live, edit g, stand)
+    if live.owed is 0 and live.owed_to is not nobody_asks:
+        tell(edit live, live.owed_to, ok(where_we_are(live)))
+        live.owed_to = nobody_asks
+    loop q in live.waiting:
+        words = split_first(q.text)
+        tell(edit live, q.asker, error("nobody knows what `{words[0]}` is; ask `help`"))
+    live.waiting = []
+    if length(live.pictures) > 0 and to_whole(monotonic_ms()) - live.asked_ms > picture_ms:
+        tell_pictures(edit live, error("this game has given no picture; it does with `if picture_asked(live): give_picture(..)` after it has drawn"))
+    mine = live.own
+    live.own = []
+    loop line in mine: take_question(edit live, edit g, Question{asker: own_program, text: line}, now)
+    loop _i in 0 until 64:
+        # What was changed stands in the game before the next one asks.
+        stand_new(edit live, edit g, stand)
+        asker = live_next()
+        if asker < 0: break
+        take_question(edit live, edit g, Question{asker: asker, text: live_question(asker)}, now)
+    if live.is_paused and live.owed is 0: return false
+    live.owed = max(0, live.owed - 1)
+    keep_moment(edit live, g)
+    live.at_step += 1
+    true
+
+define stand_new given game, parts (edit live: Bridge<game, parts>, edit g: game, stand: function(game, Scene<parts>) -> game):
+    if live.is_new:
+        g = stand(g, live.scene)
+        live.is_new = false
+
+# --- The file to the game ---
+
+define stamps_of(files: list of text) -> text:
+    edit out = ""
+    loop path in files: out = "{out}{file_stamp(path)} "
+    out
+
+define look_at_file given game, parts (edit live: Bridge<game, parts>):
+    stamps = stamps_of(live.files)
+    now_ms = to_whole(monotonic_ms())
+    if live.stamps is not "":
+        # One that is wrong is read again now and then: what it uses may have come.
+        if stamps is live.stamps and (live.why is "" or now_ms - live.tried < retry_ms): return
+        if stamps is not live.stamps and stamps is not live.new_stamps:
+            live.new_stamps = stamps
+            live.new_since = now_ms
+            return
+        if stamps is not live.stamps and now_ms - live.new_since < settle_ms: return
+    live.tried = now_ms
+    read_again(edit live)
+    take_text(edit live, live.source)
+
+define read_again given game, parts (edit live: Bridge<game, parts>):
+    if live.path is "" or not live.is_on: return
+    whole = config_from(live.path)
+    edit files: list of text = []
+    edit own: list of text = []
+    edit others: list of text = []
+    loop line in split(whole, "\n"):
+        if bytes_count(line) > 1 and byte_at(line, 0) is 1 and byte_at(line, 1) is not 1:
+            files = append(files, part(line, 1, length(line)))
+        if length(files) > 1:
+            others = append(others, line)
+        else if bytes_count(line) is 0 or byte_at(line, 0) is not 1:
+            own = append(own, line)
+    live.files = if length(files) is 0 then [live.path] else files
+    # Between two files stands one line end that is in neither.
+    live.source = join(own, "\n")
+    if length(files) is 1: live.source = without_last_end(without_last_end(live.source))
+    live.others = join(others, "\n")
+    live.stamps = stamps_of(live.files)
+
+define without_last_end(t: text) -> text:
+    n = bytes_count(t)
+    if n > 0 and byte_at(t, n - 1) is 10 then text_of(bytes_part(t, 0, n - 1)) else t
+
+# The scene in the text, with the files that it uses.
+define scene_in given game, parts (live: Bridge<game, parts>, source: text) -> result Scene<parts>:
+    whole = if live.path is "" then source else "{text_of([1])}{live.path}\n{source}\n{live.others}"
+    whole as result Scene<parts>
+
+define take_text given game, parts (edit live: Bridge<game, parts>, source: text):
+    choose scene_in(live, source):
+        ok(scene) then
+            live.why = ""
+            live.is_new = live.is_new or scene is not live.scene
+            live.scene = scene
+        error(why) then
+            # The game goes on with the scene it has.
+            if why is not live.why: warn(channel("bridge"), why, "")
+            live.why = why
+
+# --- The game to the file ---
+# A change is made in the text, the text is checked as the build checks it, and only then
+# is it written: the file is never left with something in it that does not read.
+
+type BridgeWrite: text: text, said: text
+
+define write_plan given game, parts (edit live: Bridge<game, parts>, plan: result BridgeWrite) -> result text:
+    choose plan:
+        error(why) then error(why)
+        ok(new) then
+            choose scene_in(live, new.text):
+                error(why) then error(why)
+                ok(scene) then
+                    edit is_written = true
+                    if live.path is not "" and new.text is not live.source:
+                        is_written = file_write(live.path, new.text) is 1
+                        live.stamps = stamps_of(live.files)
+                    if is_written:
+                        live.source = new.text
+                        live.why = ""
+                        live.is_new = live.is_new or scene is not live.scene
+                        live.scene = scene
+                    if is_written then ok(new.said) else error("`{live.path}` cannot be written")
+
+# The scene as the file has it now, for something that is about to be written in it.
+define scene_to_write given game, parts (live: Bridge<game, parts>) -> result Scene<parts>:
+    if not live.is_on: return error("this program was built to be handed over, so its files are not written")
+    scene_in(live, live.source)
+
+# Writes what a thing has now into the file: each value that is another than the scene
+# says, and nothing else. Answers the lines that were written.
+# no example: writes a file - proven by test_a_file_is_followed
+public define save_thing given game, parts (edit live: Bridge<game, parts>, path: text, has_now: parts) -> result text:
+    read_again(edit live)
+    write_plan(edit live, plan_save(live, path, has_now))
+
+define plan_save given game, parts (live: Bridge<game, parts>, path: text, has_now: parts) -> result BridgeWrite:
+    scene = try scene_to_write(live)
+    thing = try thing_called(scene, path)
+    after = leaves_of(write_config(has_now))
+    edit text = live.source
+    edit said = ""
+    loop other in differences(leaves_of(write_config(thing.has)), after):
+        edit new = other
+        choose change_config(text, path, other.field, other.value):
+            ok(changed) then text = changed
+            error(_why) then
+                # Said without names, as in `light = (6, true)`: then it is written whole.
+                new = BridgeLeaf{field: first_name(other.field), value: in_one_line(after, first_name(other.field))}
+                text = try change_config(text, path, new.field, new.value)
+        line = "{new.field} = {new.value}\n"
+        if not contains(said, line): said = said + line
+    ok(BridgeWrite{text: text, said: said})
+
+# Writes a new thing last in the file, or last in the thing `under`. If there is one with
+# that name it is called `wall_2`, and so on. Answers its path.
+# no example: writes a file - proven by test_a_file_is_followed
+public define add_thing given game, parts (edit live: Bridge<game, parts>, under: text, name: text, has: parts) -> result text:
+    read_again(edit live)
+    write_plan(edit live, plan_add(live, under, name, has))
+
+define plan_add given game, parts (live: Bridge<game, parts>, under: text, name: text, has: parts) -> result BridgeWrite:
+    scene = try scene_to_write(live)
+    start = if under is "" then "" else under + "."
+    edit free = name
+    edit i = 2
+    loop:
+        if not is_there(scene, start + free): break
+        free = "{name}_{i}"
+        i += 1
+    edit lines = ""
+    loop line in split(write_config(has), "\n"):
+        if line is not "": lines = "{lines}    {line}\n"
+    head = if lines is "" then "thing {free}\n" else "thing {free}:\n"
+    text = try add_to_config(live.source, under, head + lines)
+    ok(BridgeWrite{text: text, said: start + free})
+
+# Takes a thing out of the file, and all that is under it.
+# no example: writes a file - proven by test_a_file_is_followed
+public define remove_thing given game, parts (edit live: Bridge<game, parts>, path: text) -> result text:
+    read_again(edit live)
+    write_plan(edit live, plan_remove(live, path))
+
+define plan_remove given game, parts (live: Bridge<game, parts>, path: text) -> result BridgeWrite:
+    scene = try scene_to_write(live)
+    _thing = try thing_called(scene, path)
+    text = try remove_from_config(live.source, path)
+    ok(BridgeWrite{text: text, said: path})
+
+# `where lines` and `path field value`, as they were asked.
+define plan_asked given game, parts (live: Bridge<game, parts>, word: text, rest: text) -> result BridgeWrite:
+    words = split_first(rest)
+    if words[0] is "" or words[1] is "": return error(if word is "add" then "say where and what, as in `add house lamp by_door`" else how_to_change)
+    scene = try scene_to_write(live)
+    if word is "add":
+        text = try add_to_config(live.source, if words[0] is "." then "" else words[0], words[1])
+        return ok(BridgeWrite{text: text, said: "it is in the file"})
+    value = split_first(words[1])
+    if value[1] is "": return error(how_to_change)
+    _thing = try thing_called(scene, words[0])
+    text = try change_config(live.source, words[0], value[0], value[1])
+    ok(BridgeWrite{text: text, said: "{words[0]}: {value[0]} = {value[1]}"})
+
+how_to_change = "say which, what and a value, as in `change house.lamp light.reach 9`"
+
+define is_there given parts (scene: Scene<parts>, path: text) -> truth:
+    loop thing in scene.things:
+        if thing.path is path: return true
+    false
+
+define thing_called given parts (scene: Scene<parts>, path: text) -> result Thing<parts>:
+    loop thing in scene.things:
+        if thing.path is path: return ok(thing)
+    error("there is no `{path}` in the scene; `things` says what there is")
+
+# One value of a thing by its whole name, as `light.reach` and `6`.
+type BridgeLeaf: field: text, value: text
+
+# The lines of `write_config`, each with the names it stands under.
+define leaves_of(lines: text) -> list of BridgeLeaf:
+    edit out: list of BridgeLeaf = []
+    edit above: list of text = []
+    loop line in split(lines, "\n"):
+        edit stands = 0
+        loop:
+            if stands >= bytes_count(line) or byte_at(line, stands) is not 32: break
+            stands += 1
+        if stands < bytes_count(line):
+            words = part(line, stands, length(line))
+            above = part(above, 0, stands // 4)
+            cut = index_of(words, " = ")
+            if cut < 0:
+                above = append(above, part(words, 0, length(words) - 1))
+            else:
+                out = append(out, BridgeLeaf{field: join(append(above, part(words, 0, cut)), "."), value: part(words, cut + 3, length(words))})
+    out
+
+define first_name(field: text) -> text:
+    dot = index_of(field, ".")
+    if dot < 0 then field else part(field, 0, dot)
+
+define has_field(leaves: list of BridgeLeaf, name: text) -> truth:
+    loop leaf in leaves:
+        if leaf.field is name or starts_with(leaf.field, name + "."): return true
+    false
+
+# What to write so that what was `before` says `after`.
+define differences(before: list of BridgeLeaf, after: list of BridgeLeaf) -> list of BridgeLeaf:
+    edit out: list of BridgeLeaf = []
+    edit whole: list of text = []
+    loop leaf in after:
+        top = first_name(leaf.field)
+        if not has_field(before, top):
+            # All of it is new, so it is said in one line.
+            if not has(whole, top):
+                whole = append(whole, top)
+                out = append(out, BridgeLeaf{field: top, value: in_one_line(after, top)})
+        else if not has(before, leaf):
+            out = append(out, leaf)
+    loop leaf in before:
+        top = first_name(leaf.field)
+        gone = if has_field(after, top) then leaf.field else top
+        if not has_field(after, gone) and not has(whole, gone):
+            whole = append(whole, gone)
+            out = append(out, BridgeLeaf{field: gone, value: "none"})
+    out
+
+define in_one_line(leaves: list of BridgeLeaf, name: text) -> text:
+    edit out = ""
+    edit seen: list of text = []
+    loop leaf in leaves:
+        if leaf.field is name: return leaf.value
+        if starts_with(leaf.field, name + "."):
+            inner = first_name(part(leaf.field, length(name) + 1, length(leaf.field)))
+            if not has(seen, inner):
+                seen = append(seen, inner)
+                between = if out is "" then "" else ", "
+                out = "{out}{between}{inner}: {in_one_line(leaves, "{name}.{inner}")}"
+    "({out})"
+
+# --- Whoever asks ---
+
+# What the game itself is asked, since the last `meet`. What has no `answer` by the next
+# one is told that nobody knows.
+# no example: needs a caller - proven by test_who_asks_is_answered
+public define asked given game, parts (live: Bridge<game, parts>) -> list of Question: live.waiting
+
+# no example: needs a caller - proven by test_who_asks_is_answered
+public define answer given game, parts (edit live: Bridge<game, parts>, question: Question, said: result text):
+    if not has(live.waiting, question): return
+    edit left: list of Question = []
+    loop other in live.waiting:
+        if other is not question: left = append(left, other)
+    live.waiting = left
+    tell(edit live, question.asker, said)
+
+# Asks from inside the program, as a page or a line to type in does. The next `meet`
+# answers, in `last_answer`.
+# no example: changes what it is given - proven by test_who_asks_is_answered
+public define ask given game, parts (edit live: Bridge<game, parts>, question: text):
+    live.own = append(live.own, question)
+
+# no example: needs a bridge of a type - proven by test_who_asks_is_answered
+public define last_answer given game, parts (live: Bridge<game, parts>) -> text: live.heard
+
+# Asks another program on this computer, one that has a bridge at `port`.
+public define ask_bridge(port: number, question: text) -> result text uses net:
+    example ask_bridge(1, "state") is error("no program with a bridge is running at port 1")
+    sock = connect_within("127.0.0.1", port, 1000)
+    if sock < 0: return error("no program with a bridge is running at port {port}")
+    defer close(sock)
+    _ = set_timeout(sock, 60000)
+    _ = send_raw(sock, "orion bridge {bytes_count(question)}\n{question}")
+    edit got: list of text = []
+    loop:
+        chunk = recv(sock, 65536)
+        if chunk is "": break
+        got = append(got, chunk)
+    whole = join(got, "")
+    cut = index_of(whole, "\n")
+    if cut < 0: return error("the program at port {port} gave no answer")
+    said = part(whole, cut + 1, length(whole))
+    first = split(part(whole, 0, cut), " ")
+    if length(first) is not 2 or first[1] is not "{bytes_count(said)}": return error("the answer from port {port} was cut off")
+    if first[0] is "ok" then ok(said) else error(said)
+
+define tell given game, parts (edit live: Bridge<game, parts>, asker: number, said: result text):
+    edit word = "ok"
+    edit body = ""
+    choose said:
+        ok(value) then body = value
+        error(why) then
+            word = "no"
+            body = why
+    if asker is own_program: live.heard = body
+    if asker >= 0: _ = live_answer(asker, "{word} {bytes_count(body)}\n{body}")
+
+# The first word, and the rest as it stands.
+define split_first(line: text) -> list of text:
+    words = trim(line)
+    edit cut = 0
+    loop:
+        if cut >= bytes_count(words) or byte_at(words, cut) is 32 or byte_at(words, cut) is 10: break
+        cut += 1
+    [text_of(bytes_part(words, 0, cut)), trim(text_of(bytes_part(words, cut, bytes_count(words))))]
+
+define take_question given game, parts (edit live: Bridge<game, parts>, edit g: game, q: Question, now: function(game, text) -> maybe parts):
+    line = split_first(q.text)
+    word = line[0]
+    if word is "step":
+        choose count_said(line[1], 1):
+            ok(n) then
+                # Somebody who waited for steps already is told now.
+                if live.owed_to is not nobody_asks: tell(edit live, live.owed_to, ok(where_we_are(live)))
+                live.is_paused = true
+                live.owed = n
+                live.owed_to = q.asker
+            error(why) then tell(edit live, q.asker, error(why))
+        return
+    if word is "picture":
+        if is_file_word(line[1]):
+            if length(live.pictures) is 0: live.asked_ms = to_whole(monotonic_ms())
+            live.pictures = append(live.pictures, Question{asker: q.asker, text: line[1]})
+        else:
+            tell(edit live, q.asker, error("`{line[1]}` cannot be the name of a picture: letters, digits, `-` and `_`"))
+        return
+    if has(["help", "state", "things", "see", "change", "add", "remove", "save", "pause", "go", "back"], word):
+        tell(edit live, q.asker, done(edit live, edit g, word, line[1], now))
+    else:
+        live.waiting = append(live.waiting, q)
+
+define count_said(words: text, usual: number) -> result number:
+    if words is "": return ok(usual)
+    if not is_number(words) or contains(words, ".") or length(words) > 9: return error("`{words}` is not a number of steps")
+    n = to_whole(words as number)
+    if n < 1 then error("`{words}` is not a number of steps") else ok(n)
+
+define done given game, parts (edit live: Bridge<game, parts>, edit g: game, word: text, rest: text, now: function(game, text) -> maybe parts) -> result text:
+    if word is "help": return ok(commands)
+    if word is "state":
+        file = if live.path is "" then "no file" else live.path
+        wrong = if live.why is "" then "" else "\nwrong in the file, so the scene from before it stands: {live.why}"
+        return ok("{where_we_are(live)}\n{file}, {length(live.scene.things)} things{wrong}")
+    if word is "things": return ok(tree_of(live.scene, rest))
+    if word is "see": return seen(live, g, rest, now)
+    if word is "pause":
+        live.is_paused = true
+        return ok(where_we_are(live))
+    if word is "go":
+        live.is_paused = false
+        return ok(where_we_are(live))
+    if word is "back":
+        choose count_said(rest, 1):
+            ok(n) then return go_back(edit live, edit g, n)
+            error(why) then return error(why)
+    if word is "remove": return remove_thing(edit live, rest)
+    if word is "save":
+        choose now(g, rest):
+            some(has_now) then
+                choose save_thing(edit live, rest, has_now):
+                    ok(said) then return ok(if said is "" then "the file says so already" else said)
+                    error(why) then return error(why)
+            none then return error("the game has no `{rest}`; if it has removed it, `remove {rest}` takes it out of the file as well")
+    read_again(edit live)
+    write_plan(edit live, plan_asked(live, word, rest))
+
+define tree_of given parts (scene: Scene<parts>, path: text) -> text:
+    edit out: list of text = []
+    loop thing in scene.things:
+        if path is "" or thing.path is path or starts_with(thing.path, path + "."): out = append(out, thing.path)
+    join(out, "\n")
+
+# What the thing has, as it is written in a file, and after it what the file says where
+# that is something else.
+define seen given game, parts (live: Bridge<game, parts>, g: game, path: text, now: function(game, text) -> maybe parts) -> result text:
+    thing = try thing_called(live.scene, path)
+    choose now(g, path):
+        some(has_now) then
+            edit out = write_config(has_now)
+            loop other in differences(leaves_of(out), leaves_of(write_config(thing.has))):
+                out = "{out}# the file says {other.field} = {other.value}\n"
+            ok(out)
+        none then ok("# the game has removed it\n{write_config(thing.has)}")
+
+# --- Time ---
+
+define where_we_are given game, parts (live: Bridge<game, parts>) -> text:
+    "step {live.at_step}, {if live.is_paused then "standing still" else "going"}"
+
+# no example: needs a bridge of a type - proven by test_time_goes_back
+public define bridge_step given game, parts (live: Bridge<game, parts>) -> number: live.at_step
+
+# What is wrong with the file, or with the port, or "".
+# no example: needs a bridge of a type - proven by test_a_file_is_followed
+public define bridge_why given game, parts (live: Bridge<game, parts>) -> text:
+    if live.why is "" then live.door else live.why
+
+define keep_moment given game, parts (edit live: Bridge<game, parts>, g: game):
+    if live.most_kept < 1: return
+    live.kept = append(live.kept, BridgeMoment{at_step: live.at_step, was: g})
+    if length(live.kept) <= live.most_kept: return
+    # Now and then, those that are old are thinned out, and the oldest let go.
+    edit left: list of BridgeMoment<game> = []
+    late = length(live.kept) - max(1, live.most_kept * 2 // 5)
+    loop i, moment in live.kept:
+        if i >= late or moment.at_step % keep_one_in is 0: left = append(left, moment)
+    over = length(left) - max(1, live.most_kept * 4 // 5)
+    live.kept = if over > 0 then part(left, over, length(left)) else left
+
+# A game is a value, so how it was is still there. The file stays as it is now, and what
+# has been changed in it since then is put in the game again.
+define go_back given game, parts (edit live: Bridge<game, parts>, edit g: game, n: number) -> result text:
+    wanted = live.at_step - n
+    edit at = -1
+    loop i, moment in live.kept:
+        if at < 0 or moment.at_step <= wanted: at = i
+    if at < 0: return error("there is no step to go back to")
+    moment = live.kept[at]
+    g = moment.was
+    live.at_step = moment.at_step
+    live.kept = part(live.kept, 0, at)
+    live.is_paused = true
+    live.owed = 0
+    live.is_new = length(live.scene.things) > 0 or live.is_new
+    ok(where_we_are(live))
+
+# --- Pictures ---
+
+# True when somebody wants to see what the game shows. When it has drawn it, it says so
+# with `give_picture`.
+# no example: needs a caller - proven by test_a_picture_is_given
+public define picture_asked given game, parts (live: Bridge<game, parts>) -> truth: length(live.pictures) > 0
+
+# The picture that was asked for: its pixels row by row from the top, each as 0xAABBGGRR,
+# as `screen_pixels()` gives them. It is written in build/pictures.
+# no example: changes what it is given - proven by test_a_picture_is_given
+public define give_picture given game, parts (edit live: Bridge<game, parts>, width: number, height: number, pixels: list of u32):
+    if length(live.pictures) is 0: return
+    # A window's size comes as numbers that may have fractions.
+    wide = to_whole(width)
+    high = to_whole(height)
+    file = png_of(wide, high, pixels)
+    mkdir_all("build/pictures")
+    wanted = live.pictures
+    live.pictures = []
+    loop q in wanted:
+        path = "build/pictures/{if q.text is "" then "now" else q.text}.png"
+        is_written = file_write(path, file) is 1
+        tell(edit live, q.asker, if is_written then ok("{path}, {wide} x {high}, {where_we_are(live)}") else error("`{path}` cannot be written"))
+
+define tell_pictures given game, parts (edit live: Bridge<game, parts>, said: result text):
+    wanted = live.pictures
+    live.pictures = []
+    loop q in wanted: tell(edit live, q.asker, said)
+
+# Only a name, so that nobody who asks can point at another folder.
+define is_file_word(name: text) -> truth:
+    loop i in 0 until bytes_count(name):
+        if not contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", text_of([byte_at(name, i)])): return false
+    bytes_count(name) <= 60
+
+# --- A text that is no file ---
+
+# The scene as text, for a program that has it from somewhere else: a page.
+# no example: changes what it is given - proven by test_who_asks_is_answered
+public define give_text given game, parts (edit live: Bridge<game, parts>, source: text):
+    if live.is_on:
+        live.source = source
+        take_text(edit live, source)
+
+# The text as it is now, with all that has been changed from the game.
+# no example: needs a bridge of a type - proven by test_who_asks_is_answered
+public define bridge_text given game, parts (live: Bridge<game, parts>) -> text: live.source
+
+# --- Tests ---
+
+type BridgeTestLight: reach: f32, warm: truth
+type BridgeTestHas: at: maybe f32, name: maybe text, light: maybe BridgeTestLight
+type BridgeTestGame: who: World, at: Column<f32>, placed: Placed<BridgeTestHas>
+
+define bridge_test_stand(before: BridgeTestGame, scene: Scene<BridgeTestHas>) -> BridgeTestGame:
+    edit g = before
+    place(edit g.who, edit g.placed, scene)
+    fill(edit g.at, g.who, g.placed, (has: BridgeTestHas) -> maybe f32: has.at)
+    g
+
+define bridge_test_now(g: BridgeTestGame, path: text) -> maybe BridgeTestHas:
+    lost = Id{slot: 0, turn: 0}
+    id = thing_at(g.who, g.placed, path, lost)
+    if id is lost: return none
+    loop thing in g.placed.scene.things:
+        if thing.path is path: return some(BridgeTestHas{..thing.has, at: maybe_part(g.at, g.who, id)})
+    none
+
+define bridge_test_place(g: BridgeTestGame, path: text) -> f32:
+    part_or(g.at, g.who, thing_at(g.who, g.placed, path, Id{slot: 0, turn: 0}), -1)
+
+define bridge_test_game() -> BridgeTestGame: BridgeTestGame{who: new_world(), at: new_column(), placed: new_placed()}
+
+define told_when_asked(edit live: Bridge<BridgeTestGame, BridgeTestHas>, edit g: BridgeTestGame, question: text) -> text:
+    ask(edit live, question)
+    if meet(edit live, edit g, bridge_test_stand, bridge_test_now): bridge_test_step(edit g)
+    last_answer(live)
+
+define bridge_test_step(edit g: BridgeTestGame):
+    update(edit g.at, g.who, (at: f32) -> f32: at + 1)
+
+define bridge_test_text() -> text: "# a hall\nthing hall:\n    at = 1      # here\n    thing lamp:\n        at = 2\n        light = (reach: 6, warm: true)\n"
+
+define test_who_asks_is_answered():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    give_text(edit live, bridge_test_text())
+    require told_when_asked(edit live, edit g, "things") is "hall\nhall.lamp" and bridge_test_place(g, "hall.lamp") is 3
+    require told_when_asked(edit live, edit g, "pause") is "step 1, standing still"
+    require told_when_asked(edit live, edit g, "see hall") is "at = 2\n# the file says at = 1\n"
+    # One value in the text, and only that is another in the game.
+    require told_when_asked(edit live, edit g, "change hall.lamp at 9") is "hall.lamp: at = 9"
+    _ = told_when_asked(edit live, edit g, "state")
+    require bridge_test_place(g, "hall.lamp") is 9 and bridge_test_place(g, "hall") is 2
+    require bridge_text(live) is replace(bridge_test_text(), "at = 2", "at = 9")
+    # What is wrong is refused, and changes nothing.
+    require contains(told_when_asked(edit live, edit g, "change hall.lamp name 9"), "`name` is a text")
+    require contains(told_when_asked(edit live, edit g, "change hall.door at 9"), "there is no `hall.door`")
+    require bridge_text(live) is replace(bridge_test_text(), "at = 2", "at = 9") and bridge_why(live) is ""
+    # The game answers what the bridge does not know, or nobody does.
+    _ = told_when_asked(edit live, edit g, "dance")
+    require length(asked(live)) is 1
+    loop q in asked(live): answer(edit live, q, ok("la la"))
+    require last_answer(live) is "la la"
+    _ = told_when_asked(edit live, edit g, "sing")
+    require not meet(edit live, edit g, bridge_test_stand, bridge_test_now) and contains(last_answer(live), "nobody knows what `sing` is")
+
+define test_a_value_without_names_is_written_whole():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    give_text(edit live, "thing a:\n    light = (6, true)\n")
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require save_thing(edit live, "a", BridgeTestHas{at: none, name: none, light: some(BridgeTestLight{reach: 7, warm: true})}) is ok("light = (reach: 7, warm: true)\n")
+    require bridge_text(live) is "thing a:\n    light = (reach: 7, warm: true)\n"
+
+define test_a_picture_is_given():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    require contains(told_when_asked(edit live, edit g, "picture ../a"), "cannot be the name of a picture")
+    require not picture_asked(live) and is_file_word("before_2") and not is_file_word("a.b")
+    _ = told_when_asked(edit live, edit g, "picture bridge_test")
+    # A game may take many steps before it draws.
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require picture_asked(live)
+    give_picture(edit live, 2, 1, [255, 65280])
+    require last_answer(live) is "build/pictures/bridge_test.png, 2 x 1, step 3, going" and not picture_asked(live)
+    require file_write("build/pictures/bridge_test.png", "") is 1
+
+define test_time_goes_back():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    live.most_kept = 50
+    give_text(edit live, "thing a:\n    at = 0\nthing b:\n    at = 0\n")
+    loop _i in 0 until 1000:
+        if meet(edit live, edit g, bridge_test_stand, bridge_test_now): bridge_test_step(edit g)
+        require length(live.kept) <= 50
+    require bridge_test_place(g, "a") is 1000 and told_when_asked(edit live, edit g, "back 10") is "step 990, standing still"
+    require bridge_test_place(g, "a") is 990 and not meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    # What was changed in the text stays changed, however far back.
+    _ = told_when_asked(edit live, edit g, "change b at 5")
+    require told_when_asked(edit live, edit g, "back 1") is "step 989, standing still"
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require bridge_test_place(g, "a") is 989 and bridge_test_place(g, "b") is 5
+    # Asked for steps, it answers when they are taken.
+    ask(edit live, "step 3")
+    edit steps = 0
+    loop _i in 0 until 9:
+        if meet(edit live, edit g, bridge_test_stand, bridge_test_now):
+            bridge_test_step(edit g)
+            steps += 1
+    require steps is 3 and last_answer(live) is "step 992, standing still" and bridge_test_place(g, "a") is 992
+
+define test_a_file_is_followed():
+    path = "bridge_test.tmp"
+    require file_write(path, bridge_test_text()) is 1
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge(path, 0)
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require bridge_test_place(g, "hall.lamp") is 2
+    # From an editor to the game.
+    require file_write(path, replace(bridge_test_text(), "at = 2", "at = 22")) is 1
+    loop _i in 0 until 200:
+        _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+        if bridge_test_place(g, "hall.lamp") is 22: break
+        sleep_ms(5)
+    require bridge_test_place(g, "hall.lamp") is 22 and bridge_test_place(g, "hall") is 1
+    # From the game to the file, where every other line is as it was.
+    lamp = BridgeTestHas{at: some(4), name: some("lamp"), light: some(BridgeTestLight{reach: 6, warm: false})}
+    require save_thing(edit live, "hall.lamp", lamp) is ok("at = 4\nname = \"lamp\"\nlight.warm = false\n")
+    require contains(file_read(path), "    at = 1      # here\n") and contains(file_read(path), "light = (reach: 6, warm: false)")
+    require save_thing(edit live, "hall.lamp", lamp) is ok("")
+    require add_thing(edit live, "hall", "lamp", lamp) is ok("hall.lamp_2")
+    require contains(file_read(path), "    thing lamp_2:\n        at = 4\n        name = \"lamp\"\n        light:\n            reach = 6\n")
+    require remove_thing(edit live, "hall.lamp") is ok("hall.lamp")
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require bridge_test_place(g, "hall.lamp") is -1 and bridge_test_place(g, "hall.lamp_2") is 4 and length(live.scene.things) is 2
+    # A fault in the file is told, and the game goes on with what it has.
+    require file_write(path, "thing hall:\n    ta = 1\n") is 1
+    loop _i in 0 until 200:
+        _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+        if bridge_why(live) is not "": break
+        sleep_ms(5)
+    require contains(bridge_why(live), "bridge_test.tmp:2:9 - ") and bridge_test_place(g, "hall") is 1
+    require file_write(path, "") is 1
+
+define test_only_what_is_another_is_written():
+    before = leaves_of("at = 1\nlight:\n    color = (1, 2)\n    reach = 6\nold = 3\n")
+    after = leaves_of("at = 1\nlight:\n    color = (1, 2)\n    reach = 7\nwall:\n    high = 3\n    stone:\n        kind = granite\n")
+    require differences(before, before) is []
+    require differences(before, after) is [BridgeLeaf{field: "light.reach", value: "7"}, BridgeLeaf{field: "wall", value: "(high: 3, stone: (kind: granite))"}, BridgeLeaf{field: "old", value: "none"}]

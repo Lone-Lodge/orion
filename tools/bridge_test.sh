@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# A running program is asked and changed from outside, through its file and with `orbit
+# ask`; and a program that is built to be handed over has no door to come in through.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ORBIT="$ROOT/dist/orbit.exe"
+work=$(mktemp -d)
+cp "$ROOT"/examples/bridge/harbour.* "$work"
+cd "$work" || exit 1
+port=$((20000 + $$ % 20000))
+sed -i.old "s/usual_port()/$port/" harbour.or
+fail=0
+wrong() { echo "  FAIL  $1"; fail=1; }
+ask() { "$ORBIT" ask "$port" "$@" 2>&1; }
+# Asks until the answer has the word in it, for at most ten seconds.
+until_said() {
+    local word="$1" _i; shift
+    for _i in $(seq 100); do case "$(ask "$@")" in *"$word"*) return 0 ;; esac; sleep 0.1; done
+    return 1
+}
+
+"$ORBIT" build harbour.or --live > /dev/null 2>&1 || { echo "  FAIL  it does not build"; exit 1; }
+exe=./harbour; [ -f "$exe" ] || exe=./harbour.exe
+grep -qa "orion bridge " "$exe" || wrong "the door cannot be told by its words any more; look for something else below"
+"$exe" > out.txt 2>&1 & game=$!
+trap 'kill "$game" 2>/dev/null; rm -rf "$work"' EXIT
+until_said "going" state || wrong "nobody answers"
+[ "$(ask pause)" != "" ] || wrong "pause"
+case "$(ask step 60)" in *"standing still") ;; *) wrong "step" ;; esac
+moved=$(ask see gull)
+ask step 30 > /dev/null
+[ "$(ask see gull)" != "$moved" ] || wrong "the boat lies still"
+ask back 30 > /dev/null
+[ "$(ask see gull)" = "$moved" ] || wrong "back is not where it was"
+# What it shows, as a picture; and only a name can be given to it.
+ask picture before > /dev/null || wrong "picture"
+[ "$(head -c 4 build/pictures/before.png | tail -c 3)" = PNG ] || wrong "the picture is no PNG"
+ask step 60 > /dev/null
+ask picture after > /dev/null
+cmp -s build/pictures/before.png build/pictures/after.png && wrong "the boats do not move in the picture"
+ask back 60 > /dev/null
+if ask picture ../out > /dev/null; then wrong "a picture was written outside its folder"; fi
+# From the file to the game, and from the one who asks to the file.
+sed -i.old 's/light = 9/light = 21/' harbour.scene
+until_said "light = 21" see harbour.beacon || wrong "the file is not followed"
+ask change harbour.mole wall.height 5 > /dev/null || wrong "change"
+grep -q "wall = (length: 14, height: 5)" harbour.scene || wrong "the change is not in the file"
+grep -q "# turns back this far" harbour.scene || wrong "a comment is gone"
+ask save gull > /dev/null || wrong "save"
+sed -n '/^boat gull/,/^$/p' harbour.scene | grep -q "at = (3, 0, 4)" && wrong "where the boat is was not saved"
+cp harbour.scene before.scene
+if ask change gull at 5 > /dev/null; then wrong "a wrong value was taken"; fi
+cmp -s harbour.scene before.scene || wrong "a wrong value was written"
+# A web page cannot ask: what it sends begins with another word.
+if [ "$(uname -s)" = Linux ]; then
+    said=$(timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port; printf 'POST / HTTP/1.1\r\n\r\norion bridge 5\nstate' >&3; cat <&3" 2>/dev/null)
+    [ "$said" = "" ] || wrong "a web page was answered"
+fi
+[ "$(ask stop)" = "the boats are in" ] || wrong "the game's own question"
+wait "$game" || wrong "it did not end well"
+
+"$ORBIT" build harbour.or > /dev/null 2>&1 || wrong "it does not build without the bridge"
+if grep -qa "orion bridge " "$exe"; then wrong "the door is in a program to be handed over"; fi
+"$exe" > out.txt 2>&1 & game=$!
+sleep 1
+if ask state > /dev/null; then wrong "a program to be handed over answers"; fi
+# A window and a world in one program, and what the window shows through the bridge. It is
+# only built here: there may be no graphics card.
+cat > shown.or << 'END'
+use bridge
+use gpu
+use world
+
+type Parts: at: maybe f32
+type Game: who: World
+type Shown: live: Bridge<Game, Parts>, g: Game
+
+define begin(_s: Screen) -> Shown: Shown{live: open_bridge("", usual_port()), g: Game{who: new_world()}}
+
+define frame(before: Shown, s: Screen) -> Shown:
+    edit live = before.live
+    edit g = before.g
+    if meet(edit live, edit g, (was: Game, _scene: Scene<Parts>) -> Game: was, (_g: Game, _path: text) -> maybe Parts: none): _ = create(edit g.who)
+    background(vec4(1, 0.5, 0, 1))
+    if picture_asked(live): give_picture(edit live, s.width, s.height, screen_pixels())
+    Shown{live: live, g: g}
+
+define main():
+    show("Shown", 64, 48, begin, frame)
+END
+"$ORBIT" build shown.or --live > shown.txt 2>&1 || { grep ERROR shown.txt; wrong "a window, a world and the bridge do not build together"; }
+[ "$fail" = 0 ] && echo "  bridge: green"
+exit "$fail"
