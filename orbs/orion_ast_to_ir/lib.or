@@ -3708,6 +3708,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if slot_has(cp_key):
                         cp_want = slot_get(cp_key)
                         cp_got = get_value_type(current_fn, arg_ids[cp_i])
+        loop lent_i in 0 until total_args:
+            if has(args[lent_i], "lend"):
+                again = lent_again(current_fn, arg_ids[lent_i])
+                current_fn = again.function
+                arg_ids[lent_i] = again.id
                         if is_real_ir(cp_want) and is_whole_ir(cp_got):
                             cp_real = ir_fn_push(current_fn, ir_sitofp(arg_ids[cp_i]))
                             current_fn = cp_real.function
@@ -4656,6 +4661,14 @@ define part_move_to_ir(fn_value: IRFn, scope: Scope, field: table) -> ConvResult
     if not is_list_type(inst.type_text) and not is_map_type(inst.type_text):
         return ConvResult{function: moved.function, scope: read.scope, id: moved.id}
     owned = ir_fn_push(moved.function, ir_own("own_held", moved.id, inst.type_text))
+# `f(edit n, g(edit n))` hands `f` the `n` that `g` leaves. A list or a record is
+# read again where it is lent out; a number is here.
+define lent_again(fn_value: IRFn, id: number) -> PushResult:
+    inst = fn_value.instructions[id]
+    if inst.op is not "load" or is_ptr_ir_type(inst.type_text) or id + 1 is length(fn_value.instructions):
+        return PushResult{function: fn_value, id: id}
+    ir_fn_push(fn_value, inst)
+
     ConvResult{function: owned.function, scope: read.scope, id: owned.id}
 
 # `__back(p, xs)`: `p` with that name's value in the field it is for.
@@ -7076,14 +7089,20 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "callee", subst_name(get(node, "callee"), names, exprs))
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
         if edits_walked(names):
-            out = edits_call(out, get(exprs[0], "orb"))
+            if slot_get_number("edits:calls") > calls:
+                out = edits_late_call(node, out, get(exprs[0], "orb"))
+            else:
+                out = edits_call(out, get(exprs[0], "orb"))
     if kind is "Perform":
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "MethodCall":
         out = set(out, "receiver", subst_expr(get(node, "receiver"), names, exprs))
+    calls = if edits_walked(names) then slot_get_number("edits:calls") else 0
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "Field":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
+        if has(node, "late") and edits_walked(names) and slot_get_number("edits:calls") > calls:
+            out = edits_late_sum(node, out)
     if kind is "Index":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
         out = set(out, "index", subst_expr(get(node, "index"), names, exprs))
@@ -7131,6 +7150,8 @@ define subst_else(node: table, names: [text], exprs: [table]) -> table:
 define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
     kind = get(s, "kind")
     edit out = s
+            if edits_walked(names) and slot_get_number("edits:calls") > calls:
+                out = edits_late_fields(node, out)
     if has(s, "ia"):
         at = subst_find(names, get(s, "name"))
         if at >= 0 and has(exprs[at], "fixed"):
@@ -7138,7 +7159,11 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
             compile_error("orion: ERROR at {otir_where(dfv_line(s), dfv_col(s))} - `{name}` belongs to the caller, who would not see this; take it as `edit {name}` and call with `edit`, or change a copy, `edit mine = {name}`")
     if kind is "LetOrAssign" or kind is "MutLet":
         out = set(out, "name", subst_name(get(s, "name"), names, exprs))
-        out = set(out, "value", subst_expr(get(s, "value"), names, exprs))
+        value = if kind is "LetOrAssign" and edits_walked(names) then edits_written_back(get_map(s, "value"), get(s, "name")) else get_map(s, "value")
+        calls = if edits_walked(names) then slot_get_number("edits:calls") else 0
+        out = set(out, "value", subst_expr(value, names, exprs))
+        if kind is "LetOrAssign" and edits_walked(names) and slot_get_number("edits:calls") > calls:
+            refuse_lost_edit(value, get(s, "name"))
     if kind is "ExprStmt":
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
     if kind is "Return":
@@ -7345,7 +7370,190 @@ define edits_call(node: table, orb: text) -> table:
         stmts = append(stmts, {"kind": "ExprStmt", "expr": {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), "")}})
     {"kind": "Block", "stmts": stmts, "edits": 1}
 
-# Such a call as a statement of its own is its statements.
+# ---- a name that is read and edited in one statement ----
+#
+# `c.last = grow(edit c)` is `c = C{..c, last: grow(edit c)}`: the `c` to put the
+# answer in is the one `grow` leaves. So is the first `xs` of
+# `xs = append(xs, f(edit xs))` and of `xs += f(edit xs)`. What stands to the right
+# of such a read is worked out before it. All else is read from left to right.
+
+# `p.at.x` for the names that lead to a value, "" for anything else.
+define edits_path(node: table) -> text:
+    kind = get(node, "kind")
+    if kind is "Ident":
+        return get(node, "name")
+    if kind is "NamedArg":
+        return edits_path(get_map(node, "value"))
+    if kind is "Edit":
+        return if has(node, "part") then edits_path(get_map(node, "part")) else get(node, "name")
+    owner = if kind is "Field" then edits_path(get_map(node, "object")) else ""
+    if owner is "" then "" else "{owner}.{get(node, "field")}"
+
+# Is `path` the value `whole` leads to, or a part of it?
+define edits_within(path: text, whole: text) -> truth:
+    path is whole or starts_with(path, "{whole}.")
+
+define edits_meet(a: text, b: text) -> truth:
+    a is not "" and b is not "" and (edits_within(a, b) or edits_within(b, a))
+
+define edits_is_edit(arg: table) -> truth:
+    get(if get(arg, "kind") is "NamedArg" then get_map(arg, "value") else arg, "kind") is "Edit"
+
+# The function in `node` that is given a part of `path` to change, or "".
+define edits_changer(node: table, path: text) -> text:
+    if get(node, "kind") is "Call":
+        loop arg in get_list(node, "args"):
+            if edits_is_edit(arg) and edits_meet(edits_path(arg), path):
+                return get(node, "callee")
+    if not own_is_leaf(node) and get(node, "kind") is not "Lambda":
+        loop kid in own_kids(node, "read", "read"):
+            found = edits_changer(kid.n, path)
+            if found is not "":
+                return found
+    ""
+
+# `value` with a mark, where it is read to be written to: `xs = append(xs, v)`.
+define edits_written_back(value: table, name: text) -> table:
+    kind = get(value, "kind")
+    if kind is "Binary" and edits_path(get_map(value, "left")) is name:
+        return set(value, "late", 1)
+    if kind is "Call":
+        callee = get(value, "callee")
+        args = get_list(value, "args")
+        if (callee is "append" or callee is "push" or callee is "__push_inplace" or own_is_writer(callee)) and length(args) > 0 and edits_path(args[0]) is name:
+            return set(value, "late", 1)
+    value
+
+define edits_late_name() -> text:
+    slot_set("edits:late", slot_get_number("edits:late") + 1)
+    "__late_{slot_get_number("edits:late")}"
+
+define edits_late_block(stmts: [table], last: table) -> table:
+    {"kind": "Block", "stmts": append(stmts, {"kind": "ExprStmt", "expr": last}), "edits": 1, "late": 1}
+
+define edits_late_sum(node: table, out: table) -> table:
+    path = edits_path(get_map(node, "left"))
+    if path is "" or edits_changer(get_map(node, "right"), path) is "":
+        return out
+    name = edits_late_name()
+    right = get_map(out, "right")
+    early = {"kind": "LetOrAssign", "name": name, "value": right, "line": dfv_line(node), "col": dfv_col(node)}
+    edits_late_block([early], set(out, "right", {"kind": "Ident", "name": name, "line": dfv_line(node), "col": dfv_col(node)}))
+
+# The values up to the last that changes `path`, under names of their own, and
+# the one that reads them there. `was` holds them as they were written.
+define edits_early(was: [table], now: [table], from: number, path: text) -> table:
+    edit last = 0 - 1
+    loop i in from until length(was):
+        if edits_changer(was[i], path) is not "":
+            last = i
+    name = edits_late_name()
+    edit stmts: [table] = []
+    edit kept = part(now, 0, length(now))
+    loop i in from until last + 1:
+        kind = get(now[i], "kind")
+        if kind is not "Int" and kind is not "Str" and kind is not "Float" and kind is not "Lambda":
+            line = dfv_line(was[i])
+            col = dfv_col(was[i])
+            stmts = append(stmts, {"kind": "LetOrAssign", "name": "{name}_{i}", "value": now[i], "line": line, "col": col})
+            kept[i] = {"kind": "Ident", "name": "{name}_{i}", "line": line, "col": col}
+    {"stmts": stmts, "kept": kept}
+
+define edits_late_call(node: table, out: table, orb: text) -> table:
+    was = get_list(node, "args")
+    late = has(node, "late")
+    loop i, arg in was:
+        path = if edits_is_edit(arg) or (i is 0 and late) then "" else edits_path(arg)
+        if path is not "":
+            loop j in i + 1 until length(was):
+                by = edits_changer(was[j], path)
+                if by is not "":
+                    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{path}` is read here, and `{by}` changes it on the same line; call `{by}` on a line of its own, `answer = {by}(...)`, before or after `{path}` is read")
+                    return edits_call(out, orb)
+    if late:
+        early = edits_early(was, get_list(out, "args"), 1, edits_path(was[0]))
+        if length(get_list(early, "stmts")) > 0:
+            return edits_late_block(get_list(early, "stmts"), set(out, "args", get_list(early, "kept")))
+    edits_call(out, orb)
+
+define edits_late_fields(node: table, out: table) -> table:
+    path = edits_path(get_map(node, "spread"))
+    if path is "":
+        return out
+    fields = get_list(out, "fields")
+    edit was: [table] = []
+    edit now: [table] = []
+    loop i, field in get_list(node, "fields"):
+        was = append(was, get_map(field, "value"))
+        now = append(now, get_map(fields[i], "value"))
+    early = edits_early(was, now, 0, path)
+    if length(get_list(early, "stmts")) is 0:
+        return out
+    kept = get_list(early, "kept")
+    edit told: [table] = []
+    loop i, field in fields:
+        told = append(told, set(field, "value", kept[i]))
+    edits_late_block(get_list(early, "stmts"), set(out, "fields", told))
+
+# What happens last to `path` when `node` is worked out: "read", "changed", or "".
+define edits_last(node: table, path: text) -> text:
+    here = edits_path(node)
+    if here is not "":
+        return if get(node, "kind") is not "Edit" and edits_meet(here, path) then "read" else ""
+    kind = get(node, "kind")
+    if kind is "Lambda" or own_is_leaf(node):
+        return ""
+    if kind is "If" or kind is "IfBlock":
+        met = edits_last(get_map(node, "cond"), path)
+        return edits_either(met, [edits_last(get_map(node, "then"), path), edits_last(get_map(node, "else"), path)])
+    if kind is "Match":
+        edit ways: [text] = []
+        loop arm in get_list(node, "arms"):
+            ways = append(ways, edits_last(get_map(arm, "body"), path))
+        return edits_either(edits_last(get_map(node, "scrutinee"), path), ways)
+    if kind is "Binary" and (get(node, "op") is "and" or get(node, "op") is "or"):
+        return edits_either(edits_last(get_map(node, "left"), path), [edits_last(get_map(node, "right"), path), ""])
+    edit met = ""
+    loop kid in own_kids(node, "read", "read"):
+        one = edits_last(kid.n, path)
+        if one is not "":
+            met = one
+    if has(node, "late") and met is not "":
+        return "read"
+    if kind is "StructCons" and has(node, "spread") and edits_meet(edits_path(get_map(node, "spread")), path):
+        return "read"
+    if kind is "Call":
+        loop arg in get_list(node, "args"):
+            if edits_is_edit(arg) and edits_within(edits_path(arg), path):
+                return "changed"
+    met
+
+define edits_either(before: text, ways: [text]) -> text:
+    edit untouched = false
+    loop way in ways:
+        if way is "changed":
+            return way
+        if way is "":
+            untouched = true
+    if untouched or length(ways) is 0 then before else "read"
+
+# `n = bump(edit n)`: the answer takes the place of what `bump` left in `n`.
+define refuse_lost_edit(value: table, name: text):
+    edit path = name
+    edit given = value
+    loop:
+        # `p.at.x = v`, from `p` inwards.
+        if get(given, "kind") is not "StructCons" or get(given, "name") is not "":
+            break
+        field = get_list(given, "fields")[0]
+        path = "{path}.{get(field, "name")}"
+        given = get_map(field, "value")
+    if edits_last(given, path) is "changed":
+        by = edits_changer(given, path)
+        compile_error("orion: ERROR at {otir_where(dfv_line(given), dfv_col(given))} - what `{by}` leaves in `{path}` is lost, since `{path}` gets another value on the same line; keep the answer under a name of its own first, `answer = {by}(...)`")
+
+# Such a call as a statement of its own is its statements. So is what an
+# assignment works out before it reads the name it writes to.
 define edits_spliced(s: table) -> [table]:
     if get(s, "kind") is "ExprStmt":
         e = get_map(s, "expr")
@@ -7366,6 +7574,12 @@ define edits_tail(block: table, own: [text], type_name: text) -> table:
         last = set(s, "expr", edits_record(get_map(s, "expr"), own, 1, type_name))
     if kind is "Match" or kind is "If":
         last = {"kind": "ExprStmt", "expr": edits_record(s, own, 1, type_name), "line": dfv_line(s), "col": dfv_col(s)}
+    if get(s, "kind") is "LetOrAssign":
+        e = get_map(s, "value")
+        if get(e, "kind") is "Block" and has(e, "late"):
+            stmts = get_list(e, "stmts")
+            last = length(stmts) - 1
+            return append(part(stmts, 0, last), set(s, "value", get_map(stmts[last], "expr")))
     if kind is "IfBlock":
         last = edits_tail_branches(s, own, type_name)
     set(block, "stmts", append(part(stmts, 0, n - 1), last))
@@ -12314,7 +12528,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             const_name_list = append(const_name_list, get(cnd, "name"))
             const_expr_list = append(const_expr_list, get_map(cnd, "value"))
     edit program_const = program
-    if length(const_name_list) > 0:
+    if length(all_consts) > 0:
         edit cn_out = part(cn_src, 0, 0)
         loop cnj in 0 until cn_total:
             edit cnd2 = cn_src[cnj]
