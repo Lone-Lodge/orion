@@ -1,0 +1,291 @@
+# gpu - drawing and counting on the graphics card, with shaders written in Orion.
+#
+#   show  card_start  card_name  card_stop
+#   look  draw  background  draw_on  draw_on_screen
+#   work  compute
+#   Given  data  one  keep_data  picture  replace_data  read_data  read_pixels  forget
+#
+#   define place(corner: number, item: number, dots: list of Dot) -> Spot: ...
+#   define paint(s: Spot) -> Vec4: ...
+#   dots_look = look(shader_of(place), shader_of(paint))
+#   draw(dots_look, 6, length(dots), [data(dots)])
+#
+# Vulkan on Windows and Linux, Metal on Mac, WebGPU in a page. See README.md.
+
+use math
+use shader
+use window
+
+external define gpu_open(with_window: int, width: int, height: int) -> int
+external define gpu_close()
+external define gpu_says() -> text
+external define gpu_name() -> text
+external define gpu_language() -> int
+external define gpu_begin(width: int, height: int)
+external define gpu_show()
+external define gpu_lend(items: list) -> int
+external define gpu_buffer(items: list) -> int
+external define gpu_buffer_set(id: int, items: list)
+external define gpu_buffer_get(id: int, items: list)
+external define gpu_picture(width: int, height: int, pixels: list of u32) -> int
+external define gpu_pixels(id: int) -> list of u32
+external define gpu_look(corners: text, pixels: text, corner_words: list of u32, pixel_words: list of u32, shapes: text, how: int) -> int
+external define gpu_work(turns: text, words: list of u32, shapes: text) -> int
+external define gpu_give(slot: int, id: int, count: int, bytes: int)
+external define gpu_clear(r: float, g: float, b: float, a: float)
+external define gpu_target(id: int)
+external define gpu_draw(look: int, corners: int, items: int)
+external define gpu_run(work: int, turns: int)
+external define gpu_forget(id: int)
+external define gpu_there(id: int) -> int
+external define list_item_bytes(items: list) -> int
+external define stop_with(why: text) -> int
+
+# How something is drawn: one shader for its corners, one for its pixels.
+public type Look: id: number, name: text, inputs: list of ShaderInput
+
+# Something the card counts out, for every item of a list at the same time.
+public type Work: id: number, name: text, inputs: list of ShaderInput
+
+# What a shader is given to read: `shape` is `list` or `picture`, `bytes` what an item
+# takes, `count` how many there are. Below 0 `id` is something lent for this picture only.
+public type Given: id: number, shape: text, bytes: number, count: number, width: number, height: number
+
+# --- Beginning ---
+
+# What the program keeps from one picture to the next.
+type Held given state: it: state
+
+# The whole program: opens a window, makes the first state with `start`, and then lets
+# `frame` draw one picture after the other and answer with the state for the next, until
+# the window is closed.
+# no example: opens a window - proven by tools/screen_test.sh
+public define show given state (title: text, width: number, height: number, start: function(Screen) -> state, frame: function(state, Screen) -> state):
+    choose window_open(title, width, height):
+        ok(_) then:
+            screen = screen_now(none)
+            opened = gpu_open(1, screen.width, screen.height)
+            if opened is 0: _ = stop_with(gpu_says())
+            slot_set("gpu:state", Held{it: start(screen)})
+            slot_set("gpu:screen", screen)
+            window_loop((_turn: number) -> number: one_picture(frame))
+        error(why) then:
+            _ = stop_with(why)
+
+# The state is taken out of its slot while the picture is made, so that nobody else has
+# it and what is changed in it is changed where it is.
+define one_picture given state (frame: function(state, Screen) -> state) -> number:
+    last: Screen = slot_get("gpu:screen")
+    screen = screen_now(some(last))
+    slot_set("gpu:screen", screen)
+    gpu_begin(screen.width, screen.height)
+    before: Held<state> = slot_get("gpu:state")
+    slot_set("gpu:state", 0)
+    slot_set("gpu:state", Held{it: frame(before.it, screen)})
+    gpu_show()
+    0
+
+# The card without a window: for pictures that are read back, for counting, for tests.
+# The error says why there is none.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define card_start(width: number, height: number) -> result text:
+    if gpu_open(0, width, height) is 0 then error(gpu_says()) else ok(gpu_name())
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define card_name() -> text:
+    gpu_name()
+
+# Gives back all that is on the card. A program that ends does it by itself.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define card_stop():
+    gpu_close()
+
+# --- Shaders ---
+
+define shapes_of(inputs: list of ShaderInput) -> text:
+    edit out = ""
+    loop i in inputs: out = "{out}{if i.shape is "picture" then "p" else "b"}"
+    out
+
+define fitted(shaders: list of Shader) -> list of ShaderInput:
+    choose shader_inputs(shaders):
+        ok(inputs) then inputs
+        error(why) then:
+            _ = stop_with(why)
+            []
+
+define source_of(s: Shader, inputs: list of ShaderInput) -> text:
+    choose gpu_language():
+        2 then shader_metal(s, inputs)
+        3 then shader_wgsl(s, inputs)
+        _ then ""
+
+define words_of(s: Shader, inputs: list of ShaderInput) -> list of u32:
+    if gpu_language() is 1 then shader_spirv(s, inputs) else []
+
+# `look(shader_of(place), shader_of(paint))`: make it once, draw with it many times. With
+# `deep` what is nearer hides what is farther away, in whatever order it is drawn. With
+# `light` its colours are added to what is behind them, as light is; without, they cover it.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define look(corners: text, pixels: text, deep = false, light = false) -> Look:
+    c = read_shader(corners)
+    p = read_shader(pixels)
+    if c.stage is not "vertex" or p.stage is not "pixel":
+        _ = stop_with("`look` takes a shader for corners and one for pixels, `look(shader_of(place), shader_of(paint))`; `{c.name}` is one for {spoken_stage(c.stage)} and `{p.name}` one for {spoken_stage(p.stage)}")
+    inputs = fitted([c, p])
+    id = gpu_look(source_of(c, inputs), source_of(p, inputs), words_of(c, inputs), words_of(p, inputs), shapes_of(inputs), (if deep then 1 else 0) + (if light then 2 else 0))
+    if id is 0: _ = stop_with(gpu_says())
+    Look{id: id, name: c.name, inputs: inputs}
+
+define spoken_stage(stage: text) -> text:
+    if stage is "vertex" then "corners" else if stage is "pixel" then "pixels" else "counting"
+
+# `work(shader_of(move))`, where `define move(i: number, edit xs: list of T, ...)`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define work(turns: text) -> Work:
+    s = read_shader(turns)
+    if s.stage is not "compute":
+        _ = stop_with("`work` takes a function that counts, `define move(i: number, edit xs: list of T, ...)`; `{s.name}` is one for {spoken_stage(s.stage)}")
+    inputs = fitted([s])
+    id = gpu_work(source_of(s, inputs), words_of(s, inputs), shapes_of(inputs))
+    if id is 0: _ = stop_with(gpu_says())
+    Work{id: id, name: s.name, inputs: inputs}
+
+# --- What they read ---
+
+define given_list(id: number, bytes: number, count: number) -> Given:
+    Given{id: id, shape: "list", bytes: bytes, count: count, width: 0, height: 0}
+
+# A list for the picture that is being drawn: it is copied to the card and gone when the
+# picture is done, so there is nothing to give back. An empty one is one item of zeros in
+# a shader, since a card cannot be given nothing.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define data given item (items: list of item) -> Given:
+    given_list(gpu_lend(items), list_item_bytes(items), length(items))
+
+# The same for one record.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define one given item (value: item) -> Given:
+    data([value])
+
+# A list that stays on the card until `forget`: what is large and seldom changed, and
+# what the card itself writes in.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define keep_data given item (items: list of item) -> Given:
+    given_list(gpu_buffer(items), list_item_bytes(items), length(items))
+
+# Puts another list where `g` was. The answer is what to go on with.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define replace_data given item (g: Given, items: list of item) -> Given:
+    refuse_gone(g, "list")
+    gpu_buffer_set(g.id, items)
+    given_list(g.id, list_item_bytes(items), length(items))
+
+# What the card has in `g` now, as items like those of `like`: `xs = read_data(g, xs)`.
+# It waits for the card, so it is nothing for every picture.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define read_data given item (g: Given, like: list of item) -> list of item:
+    refuse_gone(g, "list")
+    if length(like) is not g.count or list_item_bytes(like) is not g.bytes:
+        _ = stop_with("`read_data` wants a list as long as the one on the card, {g.count} items of {g.bytes} bytes; it got {length(like)} of {list_item_bytes(like)}")
+    edit out = like
+    if length(out) > 0:
+        # Writing the first item makes the list this function's own.
+        first = out[0]
+        out[0] = first
+        gpu_buffer_get(g.id, out)
+    out
+
+# A picture on the card, from its pixels row by row from the top, each as
+# 0xAABBGGRR. With no pixels it is empty, to be drawn on.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define picture(width: number, height: number, pixels: list of u32) -> Given:
+    require width > 0 and height > 0
+    require length(pixels) is 0 or length(pixels) is width * height
+    id = gpu_picture(width, height, if list_item_bytes(pixels) is 4 then pixels else in_32_bits(pixels))
+    if id is 0: _ = stop_with(gpu_says())
+    Given{id: id, shape: "picture", bytes: 4, count: width * height, width: width, height: height}
+
+# A list written out, `[4278190335, 0]`, holds each number in 64 bits.
+define in_32_bits(pixels: list of u32) -> list of u32:
+    edit out: list of u32 = []
+    loop p in pixels: out = append(out, p)
+    out
+
+# The pixels of a picture as they are now, each as 0xAABBGGRR. It waits for the card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define read_pixels(g: Given) -> list of u32:
+    refuse_gone(g, "picture")
+    gpu_pixels(g.id)
+
+# The same for what is drawn for the window.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define screen_pixels() -> list of u32:
+    gpu_pixels(0)
+
+# Gives back what a kept list or a picture takes on the card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define forget(g: Given):
+    if g.id > 0: gpu_forget(g.id)
+
+define refuse_gone(g: Given, shape: text):
+    if g.shape is not shape: _ = stop_with("this takes a {shape} on the card, and it got a {g.shape}")
+    if g.id < 0: _ = stop_with("`data` lends a list for one picture only; keep it with `keep_data` to change or read it")
+    if gpu_there(g.id) is 0: _ = stop_with("this {shape} was given back with `forget`")
+
+# --- Drawing ---
+
+# Hands over what the shaders ask for, in the order they ask: the parameters of the first
+# after its numbers, then those of the second that are new.
+define hand_over(name: text, inputs: list of ShaderInput, given: list of Given):
+    if length(inputs) is not length(given):
+        _ = stop_with("`{name}` reads {asked(inputs)}, and it was given {length(given)}")
+    loop i, input in inputs:
+        g = given[i]
+        picture_asked = input.shape is "picture"
+        if picture_asked is not (g.shape is "picture"):
+            _ = stop_with("`{name}` reads `{input.name}` as a {if picture_asked then "picture" else "list"}, and it was given a {g.shape}")
+        if not picture_asked and g.count > 0 and g.bytes is not input.bytes:
+            _ = stop_with("`{name}` reads `{input.name}` {input.bytes} bytes at a time, and it was given items of {g.bytes}: is it another type, or in another order than {asked(inputs)}?")
+        if input.writes and g.id < 0:
+            _ = stop_with("`{name}` writes in `{input.name}`, and `data` only lends it for this picture; keep it with `keep_data`")
+        if g.id > 0 and gpu_there(g.id) is 0:
+            _ = stop_with("`{name}` was given a `{input.name}` that is given back with `forget`")
+        # A card cannot be given nothing, so an empty list is one item of zeros there.
+        gpu_give(i, g.id, max(g.count, 1), input.bytes)
+
+define asked(inputs: list of ShaderInput) -> text:
+    edit names: list of text = []
+    loop input in inputs: names = append(names, "`{input.name}`")
+    if length(names) is 0 then "nothing" else "{length(names)}: {join(names, ", ")}"
+
+# Draws `items` things of `corners` corners each, three for every triangle.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw(l: Look, corners: number, items: number, given: list of Given):
+    require corners % 3 is 0
+    hand_over(l.name, l.inputs, given)
+    if corners > 0 and items > 0: gpu_draw(l.id, corners, items)
+
+# Everything in this colour, before something is drawn on it. Black without it.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define background(colour: Vec4):
+    gpu_clear(colour.x, colour.y, colour.z, colour.w)
+
+# What is drawn from here on goes on this picture, until `draw_on_screen`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_on(g: Given):
+    refuse_gone(g, "picture")
+    gpu_target(g.id)
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_on_screen():
+    gpu_target(0)
+
+# One turn for every item of the first list that is written, all at the same time.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define compute(w: Work, given: list of Given):
+    hand_over(w.name, w.inputs, given)
+    edit turns = 0 - 1
+    loop i, input in w.inputs:
+        if turns < 0 and input.writes: turns = given[i].count
+    if turns > 0: gpu_run(w.id, turns)

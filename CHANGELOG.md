@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Shaders in Orion.** `shader_of(f)` turns an ordinary function into a shader for the
+  graphics card, and refuses what a card cannot do when the program is built.
+- **`gpu` and `shader` orbs** - drawing and counting on the graphics card with those
+  shaders: Vulkan on Windows and Linux, Metal on Mac, WebGPU in a page.
+- **`window` works everywhere**: Windows, Linux, Mac and pages, with keys, mouse and text.
+  The old one, for Windows and its pixel buffer, is gone.
+- **`examples/lights`** - 200,000 lights that the card moves and that follow the mouse.
 - **`physics` orb** - balls, capsules, boxes and hulls that fall, meet, stack and come to
   rest, in 2D and 3D: pushes, lifts, ghosts, rays, and fast bodies that stop at walls. The
   same steps give the same answer on one core, on all of them and on the web, so a game
