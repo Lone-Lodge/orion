@@ -333,6 +333,8 @@ define otir_tuple_register(elem_types: [text]) -> text:
         sep = if si is 0 then "" else "|"
         spec = "{spec}{sep}_{si}:{elem_types[si]}"
     slot_set(otir_k1("tupspec", name), spec)
+    # A plain word in a tuple may be something nothing is known of.
+    slot_set(otir_k1("packed", name), if contains(spec, ":i64") then "" else spec)
     name
 
 # Parse "name:type|name:type|..." into parallel lists.
@@ -589,6 +591,9 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
         return base
     dt = get_map(stmt, "decl_type")
     dtn = if get(dt, "kind") is "Named" then get(dt, "name") else ""
+    if dtn is "f32":
+        near = as_real(base.function, base.id, "f32")
+        return ConvResult{function: near.function, scope: base.scope, id: near.id}
     if not is_sized_int_name(dtn):
         return base
     pm = otir_mask_to(base.function, base.id, dtn)
@@ -774,7 +779,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # the person wrote. A generic's type variable promises nothing.
                 ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
                 if wants_reals(current_fn, er.id, ann_ir):
-                    reals = whole_list_as_real(current_fn, er.id, stmt)
+                    reals = list_as_real(current_fn, er.id, ann_ir, stmt)
                     current_fn = reals.function
                     er = ConvResult{function: current_fn, scope: current_scope, id: reals.id}
                 got_ir = get_value_type(current_fn, er.id)
@@ -810,9 +815,13 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     alloca_inst = current_fn.instructions[ptr_id]
                     slot_type = alloca_inst.type_text
                     if wants_reals(current_fn, er.id, slot_type):
-                        reals = whole_list_as_real(current_fn, er.id, stmt)
+                        reals = list_as_real(current_fn, er.id, slot_type, stmt)
                         current_fn = reals.function
                         er = ConvResult{function: current_fn, scope: current_scope, id: reals.id}
+                    if is_real_ir(slot_type):
+                        same_width = as_real(current_fn, er.id, slot_type)
+                        current_fn = same_width.function
+                        er = ConvResult{function: current_fn, scope: current_scope, id: same_width.id}
                     new_type = get_value_type(current_fn, er.id)
                     # All ptr-typed values (text/list/map/struct:T/list:T) share
                     # the same LLVM storage. Only flag a mismatch when one side
@@ -820,8 +829,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # Storage bucket, not exact name: a sized int (u8...) and a
                     # plain i64 share i64 storage and must interassign - only a
                     # genuine int/float/pointer mismatch is the error here.
-                    slot_ll = if slot_type is "f64" then "f64" else if is_ptr_ir_type(slot_type) then "ptr" else "i64"
-                    new_ll = if new_type is "f64" then "f64" else if is_ptr_ir_type(new_type) then "ptr" else "i64"
+                    slot_ll = if is_real_ir(slot_type) then "f64" else if is_ptr_ir_type(slot_type) then "ptr" else "i64"
+                    new_ll = if is_real_ir(new_type) then "f64" else if is_ptr_ir_type(new_type) then "ptr" else "i64"
                     if slot_ll is not new_ll:
                         line = if has(stmt, "line") then get_int(stmt, "line") else 0
                         col = if has(stmt, "col") then get_int(stmt, "col") else 0
@@ -1340,13 +1349,18 @@ define coerce_to_elem(prior: ConvResult, elem_class: text, node: table) -> ConvR
         refuse_misfit(node, elem_class)
         pr_ms = otir_mask_to(prior.function, prior.id, elem_class)
         return ConvResult{function: pr_ms.function, scope: prior.scope, id: pr_ms.id}
+    if elem_class is "i64" and sized_width(value_type) > 0:
+        # A `u8` in a list of `number` is a `number`, and so is what comes after it.
+        no_more = ir_fn_push(prior.function, ir_iconst(0))
+        whole = ir_fn_push(no_more.function, ir_iadd(prior.id, no_more.id))
+        return ConvResult{function: whole.function, scope: prior.scope, id: whole.id}
     if wants_reals(prior.function, prior.id, elem_class):
-        reals = whole_list_as_real(prior.function, prior.id, node)
+        reals = list_as_real(prior.function, prior.id, elem_class, node)
         return ConvResult{function: reals.function, scope: prior.scope, id: reals.id}
-    if elem_class is "f64" and is_whole_ir(value_type):
-        pr_pe = ir_fn_push(prior.function, ir_sitofp(prior.id))
+    if is_real_ir(elem_class) and value_type is not elem_class and is_number_ir(value_type):
+        pr_pe = as_real(prior.function, prior.id, elem_class)
         return ConvResult{function: pr_pe.function, scope: prior.scope, id: pr_pe.id}
-    if is_whole_ir(elem_class) and value_type is "f64":
+    if is_whole_ir(elem_class) and is_real_ir(value_type):
         refuse_fraction("this list, table or answer", node)
     prior
 
@@ -1386,7 +1400,7 @@ define refuse_index(fn_value: IRFn, held_id: number, key_id: number, node: table
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
 
 define demote_number_index(prior: ConvResult, node: table) -> ConvResult:
-    if get_value_type(prior.function, prior.id) is "f64":
+    if is_real_ir(get_value_type(prior.function, prior.id)):
         pr_dm = ir_fn_push(prior.function, ir_placed(ir_fptosi(prior.id), otir_place(node)))
         ConvResult{function: pr_dm.function, scope: prior.scope, id: pr_dm.id}
     else:
@@ -1398,14 +1412,24 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
     edit current_fn = fn_in
     edit l_id = left_id
     edit r_id = right_id
-    if left_type is not "f64":
+    # Two numbers are compared as far as an `f32` can tell them apart: `x is 0.1`
+    # asks about the 0.1 that `x` can hold.
+    asks = contains("|==|!=|<|<=|>|>=|", "|{op}|") and (left_type is "f32" or right_type is "f32")
+    narrow = asks or is_narrow_sum(fn_in, left_id, left_type, right_id, right_type)
+    if not is_real_ir(left_type):
         pr_l = ir_fn_push(current_fn, ir_sitofp(l_id))
         current_fn = pr_l.function
         l_id = pr_l.id
-    if right_type is not "f64":
+    if not is_real_ir(right_type):
         pr_r = ir_fn_push(current_fn, ir_sitofp(r_id))
         current_fn = pr_r.function
         r_id = pr_r.id
+    if narrow:
+        near_l = as_real(current_fn, l_id, "f32")
+        near_r = as_real(near_l.function, r_id, "f32")
+        current_fn = near_r.function
+        l_id = near_l.id
+        r_id = near_r.id
     edit cc = ""
     if op is "==":
         cc = "oeq"
@@ -1435,7 +1459,7 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
     if op is "//":
         fd_pr = ir_fn_push(current_fn, ir_fbin("fdiv", l_id, r_id))
         fl_pr = ir_fn_push(fd_pr.function, ir_fmath1("floor", fd_pr.id))
-        return ConvResult{function: fl_pr.function, scope: scope, id: fl_pr.id}
+        return real_answer(ConvResult{function: fl_pr.function, scope: scope, id: fl_pr.id}, narrow)
     # `%` on floats: exact by definition, so `number` code keeps its modulo
     # and its determinism.
     if op is "%":
@@ -1444,7 +1468,47 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
         compile_error("orion: ERROR at {otir_here()} - operator `{op}` not supported for f64 operands")
         fop = "fadd"
     pr_f = ir_fn_push(current_fn, ir_fbin(fop, l_id, r_id))
-    ConvResult{function: pr_f.function, scope: scope, id: pr_f.id}
+    real_answer(ConvResult{function: pr_f.function, scope: scope, id: pr_f.id}, narrow)
+
+# A number with a fraction: `number` in 64 bits, or `f32`. An `f32` travels as a
+# `number` that has been rounded to what 32 bits hold, and is stored in 32 where
+# many lie together.
+define is_real_ir(t: text) -> truth:
+    t is "f64" or t is "f32"
+
+define is_number_ir(t: text) -> truth:
+    is_real_ir(t) or is_whole_ir(t)
+
+# The number `id` as `want`, a `number` or an `f32`.
+define as_real(fn_in: IRFn, id: number, want: text) -> PushResult:
+    got = get_value_type(fn_in, id)
+    if got is want or not is_number_ir(got):
+        return PushResult{function: fn_in, id: id}
+    if is_real_ir(got):
+        return ir_fn_push(fn_in, if want is "f32" then ir_round32(id) else ir_widen64(id))
+    wide = ir_fn_push(fn_in, ir_sitofp(id))
+    if want is "f32" then ir_fn_push(wide.function, ir_round32(wide.id)) else wide
+
+define real_answer(made: ConvResult, narrow: truth) -> ConvResult:
+    if not narrow:
+        return made
+    near = as_real(made.function, made.id, "f32")
+    ConvResult{function: near.function, scope: made.scope, id: near.id}
+
+# Is this reckoned in `f32`? When one side is, and the other is too or fits in:
+# a whole number, or a number written out. A `number` beside it keeps its 64 bits.
+define is_narrow_sum(fn_value: IRFn, left_id: number, left_type: text, right_id: number, right_type: text) -> truth:
+    if left_type is not "f32" and right_type is not "f32":
+        return false
+    goes_along(fn_value, left_id, left_type) and goes_along(fn_value, right_id, right_type)
+
+define goes_along(fn_value: IRFn, id: number, t: text) -> truth:
+    t is not "f64" or is_written_real(fn_value, id)
+
+# `0.5`, `-0.5`, which is 0 less that much, or a whole number.
+define is_written_real(fn_value: IRFn, id: number) -> truth:
+    inst = fn_value.instructions[id]
+    inst.op is "fconst" or inst.op is "sitofp" or (inst.op is "fsub" and fn_value.instructions[inst.lhs].op is "fconst" and fn_value.instructions[inst.rhs].op is "fconst")
 
 # Short-circuit `and`/`or` by lowering through the if path: the right
 # operand's instructions live in a branch block, so they DO NOT run
@@ -1468,7 +1532,7 @@ define sc_if(word: text, cond: table, then_e: table, else_e: table, from: table)
 # zero, so only a truth may stand there.
 define refuse_non_truth(fn_value: IRFn, id: number, word: text, node: table):
     t = get_value_type(fn_value, id)
-    if t is "f64" or (is_ptr_ir_type(t) and not is_unreliable_ptr(fn_value, id)) or (t is "i64" and is_sure_number(fn_value, id)):
+    if is_real_ir(t) or (is_ptr_ir_type(t) and not is_unreliable_ptr(fn_value, id)) or (t is "i64" and is_sure_number(fn_value, id)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{word}` needs a truth, and this is a `{friendly_type(t)}`")
 
 define spoken_op(op: text) -> text:
@@ -1547,10 +1611,13 @@ define variant_pattern(scope: Scope, t: text, variant: text, letter: text) -> te
 
 # `a is b`, where both have parts. The sides may be told differently: `xs is []`,
 # and `[1] is [1.0]` compares a whole number with a real as `1 is 1.0` does.
+define as_whole(t: text) -> text:
+    replace(replace(t, "f64", "i64"), "f32", "i64")
+
 define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number, node: table) -> ConvResult:
     left_type = get_value_type(sides.function, left)
     right_type = get_value_type(sides.function, right)
-    if type_kind(left_type) is not type_kind(right_type) or types_clash(replace(left_type, "f64", "i64"), is_sure_number(sides.function, left), replace(right_type, "f64", "i64"), is_sure_number(sides.function, right)):
+    if type_kind(left_type) is not type_kind(right_type) or types_clash(as_whole(left_type), is_sure_number(sides.function, left), as_whole(right_type), is_sure_number(sides.function, right)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{spoken_op(op)}` cannot compare `{friendly_beside(left_type, right_type)}` with `{friendly_beside(right_type, left_type)}`")
         return ConvResult{function: sides.function, scope: sides.scope, id: left}
     both = joined(told_type(sides.function, left), told_type(sides.function, right))
@@ -1571,23 +1638,27 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
 # Is this a list of whole numbers where one of reals is wanted? What nothing is
 # known of, such as an empty list, is left as it is.
 define wants_reals(fn_value: IRFn, id: number, want: text) -> truth:
-    want is "list:f64" and id >= 0 and get_value_type(fn_value, id) is "list:i64" and is_sure_number(fn_value, id) and not is_dynamic_read(fn_value, id, true)
+    if id < 0 or (want is not "list:f64" and want is not "list:f32") or is_dynamic_read(fn_value, id, true):
+        return false
+    got = get_value_type(fn_value, id)
+    (got is "list:i64" and is_sure_number(fn_value, id)) or (got is "list:f64" and want is "list:f32")
 
-define whole_list_as_real(fn_value: IRFn, id: number, node: table) -> PushResult:
-    source = "define reals(a) -> table:\n    edit out: list of number = []\n    loop one in a:\n        out = __push_inplace(out, one as number)\n    out\n"
-    name = made_fn("reals", ["list:i64"], source, node)
-    slot_set(otir_k1("maderet", name), "list:f64")
-    ir_fn_push(fn_value, ir_call(name, [id], "list:f64"))
+define list_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
+    word = if want is "list:f32" then "f32" else "number"
+    source = "define reals(a) -> table:\n    edit out: list of {word} = []\n    loop one in a:\n        out = __push_inplace(out, one as {word})\n    out\n"
+    name = made_fn("reals", [get_value_type(fn_value, id), want], source, node)
+    slot_set(otir_k1("maderet", name), want)
+    ir_fn_push(fn_value, ir_call(name, [id], want))
 
 # `xs + ys`: a new list with the items of both.
 define lists_joined_to_ir(sides: ConvResult, left: number, right: number, node: table) -> ConvResult:
     left_type = get_value_type(sides.function, left)
     right_type = get_value_type(sides.function, right)
     if left_type is "list:i64" and right_type is "list:f64":
-        made = whole_list_as_real(sides.function, left, node)
+        made = list_as_real(sides.function, left, "list:f64", node)
         return lists_joined_to_ir(ConvResult{function: made.function, scope: sides.scope, id: right}, made.id, right, node)
     if left_type is "list:f64" and right_type is "list:i64":
-        made = whole_list_as_real(sides.function, right, node)
+        made = list_as_real(sides.function, right, "list:f64", node)
         return lists_joined_to_ir(ConvResult{function: made.function, scope: sides.scope, id: left}, left, made.id, node)
     if types_clash(left_type, is_sure_number(sides.function, left), right_type, is_sure_number(sides.function, right)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `+` cannot join a `{friendly_beside(left_type, right_type)}` and a `{friendly_beside(right_type, left_type)}`")
@@ -1707,7 +1778,7 @@ define quoted_source() -> text:
 # Arithmetic on a pointer reached clang, which answered about line 6123 of a
 # file nobody wrote.
 define refuse_non_number(node: table, op: text, side: text, ty: text):
-    if not (is_whole_ir(ty) or ty is "f64"):
+    if not is_number_ir(ty):
         line = if has(node, "line") then get_int(node, "line") else 0
         col = if has(node, "col") then get_int(node, "col") else 0
         what = if ty is "text" then "a text" else "not a number"
@@ -1750,7 +1821,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # `x or default` gives the value itself, so more than a truth will do.
         # Anything but a whole word is always there: nothing to fall back from.
         or_type = get_value_type(or_fn, or_left_r.id)
-        if or_type is "f64" or (is_ptr_ir_type(or_type) and not is_unreliable_ptr(or_fn, or_left_r.id)):
+        if is_real_ir(or_type) or (is_ptr_ir_type(or_type) and not is_unreliable_ptr(or_fn, or_left_r.id)):
             compile_error("orion: ERROR at {otir_where(dfv_line(get(node, "left")), dfv_col(get(node, "left")))} - `or` needs a truth or a whole number before it, and this is a `{friendly_type(or_type)}`")
         or_n = length(or_fn.instructions)
         or_tmp = "__or_tmp_{or_n}"
@@ -1772,7 +1843,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # (auto-promoting the int side via sitofp). Must run before the
     # ptr-shaped strcmp heuristic - an f64 is not ptr-shaped, but it
     # must never fall into the i64 integer ops either.
-    either_float = left_type is "f64" or right_type is "f64"
+    either_float = is_real_ir(left_type) or is_real_ir(right_type)
     is_eq_op = op is "==" or op is "!=" or op is "<" or op is "<=" or op is ">" or op is ">="
     if op is "+" and either_text and not both_text:
         refuse_mixed_plus(right_result.function, left_result.id, right_result.id, node)
@@ -1910,7 +1981,7 @@ define check_branch_shadows(before: number, s: Scope, where_txt: text, node: tab
 define answers_differ(fn_value: IRFn, a: number, b: number) -> truth:
     a_type = get_value_type(fn_value, a)
     b_type = get_value_type(fn_value, b)
-    is_ptr_ir_type(a_type) is not is_ptr_ir_type(b_type) or (a_type is "f64") is not (b_type is "f64") or signatures_differ(a_type, b_type) or types_clash(told_type(fn_value, a), true, told_type(fn_value, b), true)
+    is_ptr_ir_type(a_type) is not is_ptr_ir_type(b_type) or is_real_ir(a_type) is not is_real_ir(b_type) or signatures_differ(a_type, b_type) or types_clash(told_type(fn_value, a), true, told_type(fn_value, b), true)
 
 define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     cond_node = get(node, "cond")
@@ -1998,12 +2069,14 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # half-built attempt simply drops).
             then_is_whole = is_whole_ir(then_type)
             else_is_whole = is_whole_ir(else_type)
-            if type_mismatch and ((then_type is "f64" and else_is_whole) or (else_type is "f64" and then_is_whole)):
-                wrap_then = else_type is "f64"
+            narrow = then_type is not else_type and is_real_ir(then_type) and is_real_ir(else_type) and is_narrow_sum(result_fn, then_r.id, then_type, else_r.id, else_type)
+            if narrow or (type_mismatch and ((is_real_ir(then_type) and else_is_whole) or (is_real_ir(else_type) and then_is_whole))):
+                wrap_then = if narrow then else_type is "f32" else is_real_ir(else_type)
+                kind = {"kind": "Named", "name": if wrap_then then else_type else then_type}
                 then_node0 = get_map(node, "then")
                 else_node0 = get_map(node, "else")
-                wrapped_then = if wrap_then then {"kind": "Call", "callee": "to_real", "args": [then_node0]} else then_node0
-                wrapped_else = if wrap_then then else_node0 else {"kind": "Call", "callee": "to_real", "args": [else_node0]}
+                wrapped_then = if wrap_then then {"kind": "Cast", "expr": then_node0, "type": kind} else then_node0
+                wrapped_else = if wrap_then then else_node0 else {"kind": "Cast", "expr": else_node0, "type": kind}
                 return ast_if_to_ir(fn_value, scope, set(set(node, "then", wrapped_then), "else", wrapped_else))
             if type_mismatch:
                 line = if has(node, "line") then get_int(node, "line") else 0
@@ -2017,7 +2090,8 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 if (ift_f is "int" and ife_f is "float") or (ift_f is "float" and ife_f is "int"):
                     ifm_hint = ". Choose one: make both branches whole (`//` divides whole, `/` divides real), or make both real with `to_real(x)`"
                 compile_error("orion: ERROR at {otir_where(line, col)} - in `{friendly_fn_name(bad_fn)}`, the if/else branches have different types ({ift_f} vs {ife_f}){ifm_hint}")
-            pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
+            wide = is_real_ir(then_type) and is_real_ir(else_type) and then_type is not else_type
+            pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, if wide then "f64" else met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
             result_id = pr_phi.id
             result_fn = pr_phi.function
         else:
@@ -2051,7 +2125,7 @@ define math_libm_name(callee: text) -> text:
 
 define coerce_f64(r: ConvResult) -> ConvResult:
     t = get_value_type(r.function, r.id)
-    if t is "f64":
+    if is_real_ir(t):
         r
     else:
         pr = ir_fn_push(r.function, ir_sitofp(r.id))
@@ -2506,7 +2580,7 @@ define list_has_to_ir(xs: ConvResult, value: ConvResult, node: table) -> ConvRes
     held = extract_list_elem(get_value_type(body.function, xs.id))
     kind = if told is "_" and is_whole_ir(held) then get_value_type(body.function, value.id) else held
     word = ir_fn_push(body.function, Inst{..read, type_text: held})
-    item = if kind is "f64" and held is not "f64" then ir_fn_push(word.function, ir_real_of_bits(word.id)) else if is_ptr_ir_type(kind) and is_whole_ir(held) then ir_fn_push(word.function, ir_int_to_ptr(word.id, kind)) else word
+    item = if is_real_ir(kind) and not is_real_ir(held) then ir_fn_push(word.function, ir_real_of_bits(word.id)) else if is_ptr_ir_type(kind) and is_whole_ir(held) then ir_fn_push(word.function, ir_int_to_ptr(word.id, kind)) else word
     scope = scope_bind(scope_bind(value.scope, "__held_{item.id}", item.id), "__held_{value.id}", value.id)
     same = ast_expr_to_ir(item.function, scope, {"kind": "Binary", "op": "==", "left": temp_name(node, item.id), "right": temp_name(node, value.id), "line": dfv_line(node), "col": dfv_col(node)})
     found = ir_fn_push(same.function, ir_br_if(same.id, "fin_{n}_found", "fin_{n}_step"))
@@ -2689,18 +2763,19 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         fm_r = ast_expr_to_ir(fn_value, scope, args[0])
         fm_id = coerce_f64(fm_r)
         fm_pr = ir_fn_push(fm_id.function, ir_fmath1(fmath_name, fm_id.id))
-        result = ConvResult{function: fm_pr.function, scope: fm_id.scope, id: fm_pr.id}
+        result = real_answer(ConvResult{function: fm_pr.function, scope: fm_id.scope, id: fm_pr.id}, get_value_type(fm_id.function, fm_id.id) is "f32")
     if is_fmath2:
         fa_r = ast_expr_to_ir(fn_value, scope, args[0])
         fa_c = coerce_f64(fa_r)
         fb_r = ast_expr_to_ir(fa_c.function, fa_c.scope, args[1])
         fb_c = coerce_f64(fb_r)
+        narrow = is_narrow_sum(fb_c.function, fa_c.id, get_value_type(fb_c.function, fa_c.id), fb_c.id, get_value_type(fb_c.function, fb_c.id))
         f2_pr = ir_fn_push(fb_c.function, ir_fmath2(callee, fa_c.id, fb_c.id))
-        result = ConvResult{function: f2_pr.function, scope: fb_c.scope, id: f2_pr.id}
+        result = real_answer(ConvResult{function: f2_pr.function, scope: fb_c.scope, id: f2_pr.id}, narrow)
     if is_to_float:
         tf_r = ast_expr_to_ir(fn_value, scope, args[0])
         tf_type = get_value_type(tf_r.function, tf_r.id)
-        if tf_type is "f64" or (has(node, "widen") and (tf_type is "truth" or not is_whole_ir(tf_type))):
+        if is_real_ir(tf_type) or (has(node, "widen") and (tf_type is "truth" or not is_whole_ir(tf_type))):
             result = tf_r
         else:
             if tf_type is "text":
@@ -2714,7 +2789,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_to_int:
         ti_r = ast_expr_to_ir(fn_value, scope, args[0])
         ti_type = get_value_type(ti_r.function, ti_r.id)
-        if ti_type is "f64":
+        if is_real_ir(ti_type):
             ti_pr = ir_fn_push(ti_r.function, ir_placed(ir_fptosi(ti_r.id), otir_place(node)))
             result = ConvResult{function: ti_pr.function, scope: ti_r.scope, id: ti_pr.id}
         else:
@@ -2743,7 +2818,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 if arg_type is "f64":
                     pr = ir_fn_push(arg_r.function, ir_print_float(arg_r.id))
                     result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
-                else if has_parts(arg_type) or is_enum_type(arg_type):
+                else if has_parts(arg_type) or is_enum_type(arg_type) or arg_type is "f32":
                     said = ast_cast_to_text(arg_r, node)
                     pr = ir_fn_push(said.function, ir_print_text(said.id))
                     result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
@@ -2833,9 +2908,9 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             cap_key = otir_k2("capty", fn_value.name, "{slot_j}")
             if slot_has(cap_key):
                 cap_type = slot_get(cap_key)
-        if cap_type is "f64" or storage_is_ptr(cap_type):
+        if is_real_ir(cap_type) or storage_is_ptr(cap_type):
             pr_at = ir_fn_push(idx_r.function, ir_placed(ir_list_at(list_r.id, idx_r.id), otir_place(node)))
-            pr_rt = ir_fn_push(pr_at.function, if cap_type is "f64" then ir_real_of_bits(pr_at.id) else ir_int_to_ptr(pr_at.id, cap_type))
+            pr_rt = ir_fn_push(pr_at.function, if is_real_ir(cap_type) then Inst{..ir_real_of_bits(pr_at.id), type_text: cap_type} else ir_int_to_ptr(pr_at.id, cap_type))
             result = ConvResult{function: pr_rt.function, scope: idx_r.scope, id: pr_rt.id}
         else:
             # Carry the element type from a parameterised list ("list:text") onto
@@ -3271,7 +3346,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # A REAL value goes in as its bits: the slot is one 64-bit word and so
         # is a double. `slot_get_number` reads it back the same way round.
         edit sv_id = val_r.id
-        if get_value_type(sw_fn, val_r.id) is "f64":
+        if is_real_ir(get_value_type(sw_fn, val_r.id)):
             pr_sb = ir_fn_push(sw_fn, ir_bits_of_real(val_r.id))
             sw_fn = pr_sb.function
             sv_id = pr_sb.id
@@ -3372,11 +3447,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if slot_has(cp_key):
                         cp_want = slot_get(cp_key)
                         cp_got = get_value_type(current_fn, arg_ids[cp_i])
-                        if cp_want is "f64" and is_whole_ir(cp_got):
+                        if is_real_ir(cp_want) and is_whole_ir(cp_got):
                             cp_real = ir_fn_push(current_fn, ir_sitofp(arg_ids[cp_i]))
                             current_fn = cp_real.function
                             arg_ids = set(arg_ids, cp_i, cp_real.id)
-                        else if (cp_got is "f64" and is_whole_ir(cp_want)) or value_clashes(current_fn, arg_ids[cp_i], cp_want, true):
+                        else if (is_real_ir(cp_got) and is_whole_ir(cp_want)) or value_clashes(current_fn, arg_ids[cp_i], cp_want, true):
                             compile_error("orion: ERROR at {otir_where(get_int(node, "line"), get_int(node, "col"))} - argument {cp_i + 1} to `{callee}` is a `{friendly_type(cp_got)}` and the parameter does not say it takes one; write its type, `(name: {friendly_type(cp_got)})`")
             if slot_has(fnp_gen_key) and slot_get_number(fnp_gen_key) is slot_int_or_zero("otir:tvgen"):
                 want_arity = slot_get_number("otir:fnparam_arity:" + callee)
@@ -3500,9 +3575,10 @@ define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # -x → 0 - x. Dispatch on the operand type: an f64 operand must
             # use a float zero + fsub, else the subtract is emitted as `sub
             # i64` over a double (a negative float literal like -7.0 miscompiled).
-            if get_value_type(operand_r.function, operand_r.id) is "f64":
+            sign_type = get_value_type(operand_r.function, operand_r.id)
+            if is_real_ir(sign_type):
                 pr_z = ir_fn_push(operand_r.function, ir_fconst("0.0"))
-                pr_s = ir_fn_push(pr_z.function, ir_fbin("fsub", pr_z.id, operand_r.id))
+                pr_s = ir_fn_push(pr_z.function, Inst{..ir_fbin("fsub", pr_z.id, operand_r.id), type_text: sign_type})
                 ConvResult{function: pr_s.function, scope: operand_r.scope, id: pr_s.id}
             else:
                 pr_z = ir_fn_push(operand_r.function, ir_iconst(0))
@@ -3541,8 +3617,14 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
             first_elem_class = get_value_type(item_pre.function, item_pre.id)
             first_scan = items
             loop probe_node in first_scan:
-                if get(probe_node, "kind") is "Float":
+                if get(probe_node, "kind") is "Float" and first_elem_class is not "f32":
                     first_elem_class = "f64"
+        else if first_elem_class is "f32" and goes_along(item_pre.function, item_pre.id, get_value_type(item_pre.function, item_pre.id)):
+            item_r = coerce_to_elem(item_pre, "f32", item_node)
+        else if is_real_ir(first_elem_class):
+            # One `number` among them, and they all are.
+            first_elem_class = "f64"
+            item_r = coerce_to_elem(item_pre, "f64", item_node)
         else:
             item_r = coerce_to_elem(item_pre, first_elem_class, item_node)
         if index is 0 and first_elem_class is "f64":
@@ -3553,6 +3635,11 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
     # Peek first item's type to encode "list:T". Default i64 for empty lists.
     edit elem_type = "i64"
     if n_items > 0:
+        if first_elem_class is "f64":
+            loop at in 0 until n_items:
+                wide = as_real(current_fn, item_ids[at], "f64")
+                current_fn = wide.function
+                item_ids[at] = wide.id
         first_id = item_ids[0]
         elem_type = get_value_type(current_fn, first_id)
         edit told = "_"
@@ -3875,7 +3962,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 matched_enum = chk_enum
                 # A plain value has no variant inside: reading one took a number
                 # for a pointer. An enum without payloads IS a number, though.
-                if (scrut_type is "i64" and has(chk_arm, "core_variant")) or scrut_type is "f64" or scrut_type is "truth" or scrut_type is "text" or is_list_type(scrut_type) or is_map_type(scrut_type):
+                if (scrut_type is "i64" and has(chk_arm, "core_variant")) or is_real_ir(scrut_type) or scrut_type is "truth" or scrut_type is "text" or is_list_type(scrut_type) or is_map_type(scrut_type):
                     written = get(get_list(node, "arms")[chk_idx], "pattern")
                     from_table = get(scrutinee_node, "kind") is "Index" or (get(scrutinee_node, "kind") is "Call" and get(scrutinee_node, "callee") is "get")
                     ask_first = if from_table then "; if the key may be missing, ask `has(t, k)` or use `get_or(t, k, default)`" else ""
@@ -4216,20 +4303,20 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                 # is declared is a type error. map/fn/generic fields = wildcard;
                 # an unreliable value (slot_get/map-get) is skipped.
                 if wants_reals(current_fn, matched_id, decl_field_type):
-                    reals = whole_list_as_real(current_fn, matched_id, node)
+                    reals = list_as_real(current_fn, matched_id, decl_field_type, node)
                     current_fn = reals.function
                     matched_id = reals.id
                 fld_val_ty = get_value_type(current_fn, matched_id)
                 is_open = tv_slot(gens, if has(prov, "src") then get(prov, "src") else src) >= 0
                 # The `number` boundary, field side: a whole-number value
                 # into an f64-declared field is promoted like an argument.
-                if decl_field_type is "f64" and is_whole_ir(fld_val_ty):
-                    pr_fp = ir_fn_push(current_fn, ir_sitofp(matched_id))
+                if is_real_ir(decl_field_type) and is_number_ir(fld_val_ty):
+                    pr_fp = as_real(current_fn, matched_id, decl_field_type)
                     current_fn = pr_fp.function
                     matched_id = pr_fp.id
-                if fld_val_ty is "f64" and decl_field_type is "i64" and not is_open:
+                if is_real_ir(fld_val_ty) and decl_field_type is "i64" and not is_open:
                     refuse_fraction("field `{decl_name}` of `{struct_name}`", if has(prov, "line") then prov else node)
-                if fld_val_ty is "f64" and is_whole_ir(decl_field_type) and not is_open:
+                if is_real_ir(fld_val_ty) and is_whole_ir(decl_field_type) and not is_open:
                     de_fp = ir_fn_push(current_fn, ir_fptosi(matched_id))
                     current_fn = de_fp.function
                     matched_id = de_fp.id
@@ -4440,8 +4527,8 @@ define ast_cast_to_text(inner: ConvResult, node: table) -> ConvResult:
             return parts_text_to_ir(inner, src, node)
         if is_ptr_ir_type(src):
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(src)}` has no text of its own; write out the parts you want")
-        if src is "f64":
-            pt = ir_fn_push(inner.function, ir_f64_to_text(inner.id))
+        if is_real_ir(src):
+            pt = ir_fn_push(inner.function, if src is "f32" then ir_f32_to_text(inner.id) else ir_f64_to_text(inner.id))
             ConvResult{function: pt.function, scope: inner.scope, id: pt.id}
         else if src is "truth":
             # `"{3 > 2}"` is `true`: what the program said, not the 1 it is held as.
@@ -4555,14 +4642,14 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
         note_handed(fn_value, value_id, callee_g, spoken, index, node)
     # The `number` boundary, the same rule arithmetic applies: a whole argument
     # is promoted for a real parameter, a real one is cut for a whole one.
-    if want is "f64" and is_whole_ir(got):
-        return ir_fn_push(fn_value, ir_sitofp(value_id))
-    if got is "f64" and want is "i64" and param_type_known(callee_g, index):
+    if is_real_ir(want) and is_number_ir(got):
+        return as_real(fn_value, value_id, want)
+    if is_real_ir(got) and want is "i64" and param_type_known(callee_g, index):
         refuse_fraction("argument {index + 1} to `{spoken}`", node)
-    if got is "f64" and is_whole_ir(want):
+    if is_real_ir(got) and is_whole_ir(want):
         return ir_fn_push(fn_value, ir_fptosi(value_id))
     if wants_reals(fn_value, value_id, want):
-        return whole_list_as_real(fn_value, value_id, node)
+        return list_as_real(fn_value, value_id, want, node)
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)):
         # A parameter's default is not among the arguments written.
         written = get_list(node, "args")
@@ -4592,21 +4679,20 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if to_float or sized_width(tname) > 0:
         if src is not "text":
             refuse_operand(inner.function, inner.id, 78, "as {tname}", node)
-    if has(node, "whole_for") and src is "f64":
+    if has(node, "whole_for") and is_real_ir(src):
         refuse_fraction("`{get(node, "whole_for")}`", node)
     if tname is "text":
         ast_cast_to_text(inner, node)
     else:
         if to_float:
-            if src is "f64":
-                inner
-            else:
-                pr = if src is "text" then ir_fn_push(inner.function, ir_call("orion_text_to_f64", [inner.id], "f64")) else ir_fn_push(inner.function, ir_sitofp(inner.id))
-                ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
+            read = if src is "text" then ir_fn_push(inner.function, ir_call("orion_text_to_f64", [inner.id], "f64")) else PushResult{function: inner.function, id: inner.id}
+            # A word that only the reader knows as a number is one here.
+            made = if is_number_ir(get_value_type(read.function, read.id)) then as_real(read.function, read.id, if tname is "f32" then "f32" else "f64") else ir_fn_push(read.function, ir_sitofp(read.id))
+            ConvResult{function: made.function, scope: inner.scope, id: made.id}
         else:
             # First get an i64 value (fptosi if the source is a float).
             edit base = inner
-            if src is "f64":
+            if is_real_ir(src):
                 pr = ir_fn_push(inner.function, ir_placed(ir_fptosi(inner.id), otir_place(node)))
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
             if src is "text" and sized_width(tname) > 0:
@@ -4651,19 +4737,19 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
             wide = ir_fn_push(out, ir_sitofp(ids[i]))
             out = wide.function
             ids = set(ids, i, wide.id)
-        else if real and got is not "f64":
+        else if real and not is_real_ir(got):
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - argument {i + 1} to `{spoken}` is a `{friendly_type(got)}` but the function takes a `number`")
-        else if got is "f64" and not real:
+        else if is_real_ir(got) and not real:
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - argument {i + 1} to `{spoken}` may have a fraction, and nothing says the function takes one; write its type, `function(number) -> number`")
     kept = fn_answer(held_type)
-    answer = if signed and sig[length(sig) - 1] is 114 then "f64" else if ret is "f64" then "i64" else if ret is "i64" and kept is not "" then kept else ret
+    answer = if signed and sig[length(sig) - 1] is 114 then "f64" else if is_real_ir(ret) then "i64" else if ret is "i64" and kept is not "" then kept else ret
     pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
 # Does a body have to know this type to compare, print or hand on a value of it?
 # Whole numbers are what the shared body is written for.
 define needs_instance(bound: text) -> truth:
-    bound is "f64" or bound is "truth" or (is_ptr_ir_type(bound) and not is_fn_type(bound))
+    is_real_ir(bound) or bound is "truth" or (is_ptr_ir_type(bound) and not is_fn_type(bound))
 
 # The copy of `callee` that these arguments need: a generic whose type variable
 # is no whole number, or a function handed another function than its parameter
@@ -4693,7 +4779,7 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     edit given = if key is "" then "" else "numbers with fractions"
     loop gi in 0 until length(gens):
         if needs_instance(binds[gi]):
-            given = if binds[gi] is "f64" then "numbers with fractions" else "`{friendly_type(binds[gi])}` for `{gens[gi]}`"
+            given = if is_real_ir(binds[gi]) then "numbers with fractions" else "`{friendly_type(binds[gi])}` for `{gens[gi]}`"
             key = key + " {gens[gi]}={binds[gi]}"
     if key is "":
         return callee
@@ -4827,11 +4913,11 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             cap_key = otir_k2("capty", mc_fn_name, "{mci}")
             if slot_has(cap_key) and contains(mc_fn.name, "$") and slot_get(cap_key) is not cap_type:
                 was = slot_get(cap_key)
-                if contains(cap_type + was, "f64") or is_signed_fn(cap_type) or is_signed_fn(was):
+                if is_real_ir(cap_type) or is_real_ir(was) or is_signed_fn(cap_type) or is_signed_fn(was):
                     compile_error("orion: ERROR at {otir_where(dfv_line(mc_caps[mci]), dfv_col(mc_caps[mci]))} - `{get_or(mc_caps[mci], "name", "")}` may have a fraction here, and a function written inside a generic one cannot keep it; pass it as an argument instead")
             else:
                 slot_set(cap_key, cap_type)
-            if cap_type is "f64":
+            if is_real_ir(cap_type):
                 mc_bits = ir_fn_push(mc_fn, ir_bits_of_real(mc_cap_r.id))
                 mc_fn = mc_bits.function
                 mc_cap_ids = append(mc_cap_ids, mc_bits.id)
@@ -4935,9 +5021,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 n_cargs = length(m_args)
                 loop pfi in 0 until n_slots:
                     edit pf_val = if pfi < n_cargs then m_args[pfi] else zero_int
-                    wants_real = pfi < length(pl_types) and pl_types[pfi] is "f64"
+                    wants_real = pfi < length(pl_types) and is_real_ir(pl_types[pfi])
                     if wants_real and pfi < n_cargs:
-                        pf_val = {"kind": "Cast", "expr": pf_val, "type": {"kind": "Named", "name": "float"}}
+                        pf_val = {"kind": "Cast", "expr": pf_val, "type": {"kind": "Named", "name": pl_types[pfi]}}
                     # And the other way, which is the one `number` made
                     # common: a real into a slot declared whole stored the
                     # DOUBLE'S BITS. `DrawText(point, words, ink, size, src)`
@@ -5209,7 +5295,7 @@ define tv_unify(src: text, actual: text, gens: [text], binds: [text]) -> [text]:
         return out
     slot = tv_slot(gens, src)
     if slot >= 0 and actual is not "_":
-        if out[slot] is "" or (actual is "f64" and is_whole_ir(out[slot])):
+        if out[slot] is "" or (is_real_ir(actual) and is_whole_ir(out[slot])) or (actual is "f64" and out[slot] is "f32"):
             out = set(out, slot, actual)
         else:
             out = set(out, slot, joined(out[slot], actual))
@@ -5291,8 +5377,8 @@ define is_whole_ir(t: text) -> truth:
 define fn_type_text(params: [text], ret: text) -> text:
     edit sig = ""
     loop p in params:
-        sig = sig + (if p is "f64" then "r" else "w")
-    sig = sig + (if ret is "f64" then ".r" else ".w")
+        sig = sig + (if is_real_ir(p) then "r" else "w")
+    sig = sig + (if is_real_ir(ret) then ".r" else ".w")
     if contains(sig, "r"):
         return "fn:" + sig
     if storage_is_ptr(ret) or ret is "truth" then "fn=" + ret else "fn"
@@ -5513,15 +5599,15 @@ define tuple_types(t: text) -> [text]:
 
 # Inside a container nothing converts, so whole and real differ there too.
 define elems_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> truth:
-    if want is "f64" and is_whole_ir(got):
+    if is_real_ir(want) and is_whole_ir(got):
         return got is not "i64" or got_sure
-    if got is "f64" and is_whole_ir(want):
+    if is_real_ir(got) and is_whole_ir(want):
         return want is not "i64" or want_sure
     types_clash(want, want_sure, got, got_sure)
 
 # `concrete_ptr_kind`, plus the numbers and the tables whose values are known.
 define type_kind(t: text) -> text:
-    if is_whole_ir(t) or t is "f64":
+    if is_number_ir(t):
         return "number"
     if is_map_type(t) and t is not "map" and t is not "dyn":
         return "table"
@@ -5539,7 +5625,7 @@ define type_kind(t: text) -> text:
 # type is kept as-is so the result still knows it is a text/list for `.field`
 # and `len`, while non-pointer scalars all collapse to `i64`.
 define otir_ret_storage(t: text) -> text:
-    if t is "f64" or storage_is_ptr(t) then t else "i64"
+    if is_real_ir(t) then "f64" else if storage_is_ptr(t) then t else "i64"
 
 define storage_is_ptr(t: text) -> truth:
     is_ptr_ir_type(t) or t is "ptr" or t is "dyn"
@@ -5678,6 +5764,8 @@ define friendly_with(t: text, whole: text) -> text:
         whole
     else if t is "f64":
         "number"
+    else if t is "f32":
+        "f32"
     else if is_enum_type(t):
         declared_name(t)
     else if is_signed_fn(t):
@@ -5833,12 +5921,9 @@ define ast_type_to_ir(type_node: table) -> text:
                     # (see otir_mask_to). i64/u64 erase - they ARE the storage.
                     if is_sized_int_name(name):
                         return name
-                    # `f32` too. It is not narrower storage - nothing in this
-                    # backend is - and falling through to the integer default
-                    # made it a SILENT integer: `a / 2.0` on an `f32` answered
-                    # 4 for four and a half. Wider than asked is a value kept;
-                    # whole where a fraction belongs is a value lost.
-                    if name is "float" or name is "f64" or name is "f32" or name is "number":
+                    if name is "f32":
+                        "f32"
+                    else if name is "float" or name is "f64" or name is "number":
                         "f64"
                     else:
                         # Fields and payloads are lowered before there is a scope to ask.
@@ -5939,12 +6024,9 @@ define ast_type_to_ir_with_scope(type_node: table, scope: Scope) -> text:
                     # Sized integers keep their width (see ast_type_to_ir).
                     if is_sized_int_name(name):
                         return name
-                    # `f32` too. It is not narrower storage - nothing in this
-                    # backend is - and falling through to the integer default
-                    # made it a SILENT integer: `a / 2.0` on an `f32` answered
-                    # 4 for four and a half. Wider than asked is a value kept;
-                    # whole where a fraction belongs is a value lost.
-                    if name is "float" or name is "f64" or name is "f32" or name is "number":
+                    if name is "f32":
+                        "f32"
+                    else if name is "float" or name is "f64" or name is "number":
                         "f64"
                     else:
                         ds_names = scope.ds_names
@@ -5994,7 +6076,10 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             print_line("TYPEHINT {otir_where(fn_at_line, 1)}:{param_name}:{th_surface(friendly_type(param_type))}")
         refuse_builtin_name(param_name, param_type, fn_at_line, fn_at_col)
         fn_value = ir_fn_add_param(fn_value, param_name, param_type)
-        pr = ir_fn_push(fn_value, ir_param(index, param_type))
+        edit pr = ir_fn_push(fn_value, ir_param(index, param_type))
+        # Who calls a function kept as a value hands over a `number`.
+        if param_type is "f32":
+            pr = ir_fn_push(pr.function, ir_round32(pr.id))
         fn_value = pr.function
         scope = scope_bind(scope, param_name, pr.id)
         # A `f: function(A, B) -> R` param carries a real signature the checker can
@@ -6057,7 +6142,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - this function answers a `{friendly_type(rt_body)}` and does not say so; write it, `(...) -> {friendly_type(rt_body)}: ...`")
         if (not ret_undeclared) and signatures_differ(ret_type, rt_body):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(ret_type, rt_body)}` but its body returns `{friendly_beside(rt_body, ret_type)}`")
-        rt_exempt = ret_undeclared or is_fn_type(ret_type) or ret_type is "f64" or ret_type is "Unit" or is_fn_type(rt_body) or rt_body is "f64" or rt_body is "void" or rt_body is "Unit"
+        rt_exempt = ret_undeclared or is_fn_type(ret_type) or is_real_ir(ret_type) or ret_type is "Unit" or is_fn_type(rt_body) or is_real_ir(rt_body) or rt_body is "void" or rt_body is "Unit"
         # Bucket by STORAGE: a sized int (u8...) and i64 are the same slot.
         rt_decl_ll = if is_ptr_ir_type(ret_type) then "ptr" else "i64"
         rt_body_ll = if is_ptr_ir_type(rt_body) then "ptr" else "i64"
@@ -6076,13 +6161,13 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # function declared f64 is promoted, mirroring the argument rule.
         edit tail_id = body_result.id
         edit tail_fn = body_result.function
-        if ret_type is "f64" and is_whole_ir(rt_body):
-            pr_rt = ir_fn_push(tail_fn, ir_sitofp(tail_id))
+        if is_real_ir(ret_type) and is_number_ir(rt_body):
+            pr_rt = as_real(tail_fn, tail_id, ret_type)
             tail_fn = pr_rt.function
             tail_id = pr_rt.id
-        if rt_body is "f64" and ret_type is "i64" and not ret_undeclared and not slot_has(otir_k1("gen", name)):
+        if is_real_ir(rt_body) and ret_type is "i64" and not ret_undeclared and not slot_has(otir_k1("gen", name)):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` answers a whole number, and this answer may have a fraction; round it")
-        if rt_body is "f64" and is_whole_ir(ret_type):
+        if is_real_ir(rt_body) and is_whole_ir(ret_type):
             de_rt = ir_fn_push(tail_fn, ir_fptosi(tail_id))
             tail_fn = de_rt.function
             tail_id = de_rt.id
@@ -7701,6 +7786,8 @@ define upp_bad_expr(node: table, name: text) -> number:
         # they happened to use at().
         indexed = get_map(node, "object")
         upp_bad_expr(get_map(node, "index"), name) + (if upp_is_ident(indexed, name) then 0 else upp_bad_expr(indexed, name))
+    else if kind is "Cast":
+        upp_bad_expr(get_map(node, "expr"), name)
     else if kind is "Question":
         upp_bad_expr(get_map(node, "inner"), name)
     else if kind is "If":
@@ -11743,6 +11830,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
             if slot_has(dkey) and slot_get(dkey) is not spec:
                 compile_error("orion: ERROR at {otir_where(dfv_line(decl), dfv_col(decl))} - data type `{struct_name}` is defined with two different layouts in this build (a type name is a global layout key, not per-orb - rename one)")
             slot_set(dkey, spec)
+            # For orion_pack. A type variable may be anything.
+            slot_set(otir_k1("packed", struct_name), if has(decl, "generics") and length(get_list(decl, "generics")) > 0 then "" else spec)
             # The layout spec writes a fn-typed field as just `fn` - the
             # signature is erased. A fn-typed PARAMETER records its own answer
             # (otir:fnparam_ret); a field needs the same, or a call through it

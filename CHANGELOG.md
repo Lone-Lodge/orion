@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`f32` is 32 bits**, reckoned, compared and written as such. `number` is as it was.
+- **Lists of records of numbers lie packed**, laid out as in C, so they can be handed to
+  a graphics card as they are (`orbs/orion_pack`).
+- **Loops over lists of numbers run several items at a time**, after asking once that
+  every list is long enough (`orbs/orion_lanes`).
 - **Find all references and rename** in the language server, across files and in
   the holes of a text. A rename that is not sure to be right is refused with the
   reason.

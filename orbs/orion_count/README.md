@@ -5,7 +5,7 @@ table, record and function value counts its holders (`runtime/orion_heap.c`); th
 pass reads the finished IR and says, for each instruction, which counts change.
 
 ```
-orion_ast_to_ir -> orion_count -> orion_emit_llvm
+orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
 ```
 
 - A **variable** holds what is stored in it until something else is, or the

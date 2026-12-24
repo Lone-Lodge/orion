@@ -87,6 +87,49 @@ public define split_bytes(t: text, mark: number) -> [text]:
             start = i + 1
     append(parts, text_of(bytes_part(bs, start, length(bs))))
 
+# --- What each instruction reads ---
+
+# Which of value, lhs, rhs and args are ids: 1, 2, 4 and 8, added up.
+# Everything unknown counts as all four, and it is.
+public define ir_reads() -> table of number:
+    edit reads: table of number = {}
+    loop op in ["iconst", "param", "fconst", "const_str", "print_str", "fn_ref", "alloca", "label", "br", "argc", "arguments", "monotonic_ms", "time_now_ms"]:
+        reads[op] = 0
+    loop op in ["iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "text_concat", "phi"]:
+        reads[op] = 6
+    loop op in ["call", "list_lit", "map_lit", "struct_cons", "make_closure"]:
+        reads[op] = 8
+    loop op in ["closure_call", "indirect_call"]:
+        reads[op] = 9
+    loop op in ["field_load", "load", "return", "br_if", "inot", "int_to_ptr", "int_to_text", "truth_text", "f64_to_text", "f32_to_text", "round32", "widen64", "bits_of_real", "real_of_bits", "sitofp", "fptosi", "list_len", "map_len", "text_len", "text_chars", "text_hash", "text_join", "map_keys", "map_values", "slot_get", "slot_get_int", "slot_get_real", "slot_has", "file_read", "print_int", "print_float", "print_text", "print_raw", "bytes_from_text", "bytes_to_text", "byte_text", "bytes_zeros", "argv", "fmath1", "sleep_ms"]:
+        reads[op] = 1
+    loop op in ["store", "list_at", "list_push", "list_push_mut", "map_get", "map_has", "map_remove", "slot_set", "text_byte_at", "text_cpoff", "text_contains", "file_write", "bytes_concat", "fmath2", "vec_add", "vec_addi", "vec_sub", "vec_mul", "vec_dot", "item_at", "item_load"]:
+        reads[op] = 3
+    reads["item_set"] = 11
+    reads["lanes_ok"] = 7
+    reads["list_put"] = 7
+    reads["item_put"] = 11
+    reads["item_push"] = 9
+    reads["item_push_mut"] = 9
+    reads["item_lit"] = 8
+    reads
+
+# The instruction with its values where they are now. Which of `value`, `lhs` and
+# `rhs` are values and which are plain numbers goes by the operation.
+public define moved_inst(inst: Inst, ids: list of number, reads: table of number) -> Inst:
+    kinds = get_or(reads, inst.op, 15)
+    edit args = inst.args
+    if kinds >= 8:
+        loop i in 0 until length(args):
+            args[i] = moved_id(args[i], ids)
+    value = if kinds % 2 is 1 then moved_id(inst.value, ids) else inst.value
+    lhs = if kinds // 2 % 2 is 1 then moved_id(inst.lhs, ids) else inst.lhs
+    rhs = if kinds // 4 % 2 is 1 then moved_id(inst.rhs, ids) else inst.rhs
+    Inst{op: inst.op, type_text: inst.type_text, value: value, lhs: lhs, rhs: rhs, name: inst.name, args: args}
+
+public define moved_id(id: number, ids: list of number) -> number:
+    if id >= 0 and id < length(ids) then ids[id] else id
+
 # --- Instruction builders ---
 
 public define ir_iconst(value: number) -> Inst:
@@ -211,6 +254,13 @@ public define ir_fcmp(cc: text, lhs: number, rhs: number) -> Inst:
 # int → float / float → int conversions.
 public define ir_sitofp(value_id: number) -> Inst:
     Inst{op: "sitofp", type_text: "f64", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
+
+# The nearest number that 32 bits hold, and the same number as a `number`.
+public define ir_round32(value_id: number) -> Inst:
+    Inst{op: "round32", type_text: "f32", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
+
+public define ir_widen64(value_id: number) -> Inst:
+    Inst{op: "widen64", type_text: "f64", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
 
 public define ir_fptosi(value_id: number) -> Inst:
     Inst{op: "fptosi", type_text: "i64", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
@@ -500,6 +550,10 @@ public define ir_map_get_or(map_id: number, key_id: number, dflt_id: number, val
 # f64 → Text ("%g") for interpolation and to_text.
 public define ir_f64_to_text(value_id: number) -> Inst:
     Inst{op: "f64_to_text", type_text: "text", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
+
+# The shortest text that reads back as the same `f32`.
+public define ir_f32_to_text(value_id: number) -> Inst:
+    Inst{op: "f32_to_text", type_text: "text", value: value_id, lhs: 0, rhs: 0, name: "", args: []}
 
 # --- Structs (data decls) ---
 # A struct value is a ptr to a heap buffer of i64 slots, one per field.
