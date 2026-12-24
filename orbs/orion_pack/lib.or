@@ -129,7 +129,7 @@ public define emit_shapes() -> text:
             words = "{words}, i64 {shape.shapes[k]}, i64 {shape.places[k]}"
         out = "{out}@.shape.{i} = private constant [{2 + n * 2} x i64] [{words}]\n"
         rows = if i is 0 then "ptr @.shape.0" else "{rows}, ptr @.shape.{i}"
-    "{out}@orion_shape_rows = internal constant [{if count is 0 then 1 else count} x ptr] [{rows}]\n"
+    "{out}@orion_shape_rows = {if slot_has("drv:web") then "" else "internal "}constant [{if count is 0 then 1 else count} x ptr] [{rows}]\n"
 
 # --- One function ---
 
@@ -153,6 +153,16 @@ define record_of(insts: list of Inst, inst: Inst) -> text:
                 return ""
     type_text
 
+# The record that two ways meet with, when the numbers of both are at hand, or "".
+define record_met(insts: list of Inst, records: list of text, inst: Inst) -> text:
+    if inst.type_text is not "" and is_apart(insts, records, inst.lhs) and is_apart(insts, records, inst.rhs) and records[inst.lhs] is records[inst.rhs] then records[inst.lhs] else ""
+
+define is_apart(insts: list of Inst, records: list of text, id: number) -> truth:
+    op = insts[id].op
+    if records[id] is "" then false
+    else if op is "field_load" then is_apart(insts, records, insts[id].value)
+    else op is "list_at" or op is "struct_cons" or op is "phi"
+
 # Two of one kind go by the same type in the finished program.
 define number_kind(type_text: text) -> text:
     if starts_text(type_text, "struct:") then type_text
@@ -160,10 +170,13 @@ define number_kind(type_text: text) -> text:
     else if scalar_shape(type_text) >= 0 then "whole"
     else ""
 
-public define pack_records(functions: list of IRFn) -> list of IRFn:
+# Another program: nothing is known of its types yet.
+public define begin_shapes():
     round = if slot_has("pack:round") then slot_get_number("pack:round") + 1 else 1
     slot_set("pack:round", round)
     slot_set("pack:count", 0)
+
+public define pack_records(functions: list of IRFn) -> list of IRFn:
     reads = ir_reads()
     edit out: list of IRFn = []
     loop f in functions:
@@ -195,6 +208,9 @@ define find_kept(insts: list of Inst, records: list of text, reads: table of num
                 kept[arg] = kept[arg] or not (in_list and op is "struct_cons") or kept[i]
         if kinds % 2 is 1 and op is not "field_load" and inst.value >= 0:
             kept[inst.value] = true
+        # What two ways bring is taken apart in each of them.
+        if op is "phi" and in_list:
+            continue
         if kinds // 2 % 2 is 1 and inst.lhs >= 0 and not (in_list and (op is "list_push" or op is "list_push_mut")):
             kept[inst.lhs] = true
         if kinds // 4 % 2 is 1 and inst.rhs >= 0 and not (in_list and op is "list_set_val"):
@@ -207,7 +223,7 @@ define pack_function(f: IRFn, reads: table of number) -> IRFn:
     insts = f.instructions
     edit records: list of text = []
     loop inst in insts:
-        records = append(records, record_of(insts, inst))
+        records = append(records, if inst.op is "phi" then record_met(insts, records, inst) else record_of(insts, inst))
     kept = find_kept(insts, records, reads)
     none = 0 - 1
     edit out: list of Inst = []
@@ -236,6 +252,12 @@ define pack_function(f: IRFn, reads: table of number) -> IRFn:
             from = first[inst.value] + leaves_before(insts[inst.value].type_text, inst.lhs)
             loop k in 0 until length(leaves):
                 parts = append(parts, parts[from + k])
+        else if op is "phi":
+            part_at = length(parts)
+            loop k in 0 until length(leaves):
+                met = Inst{..inst, type_text: leaves[k], lhs: parts[first[inst.lhs] + k], rhs: parts[first[inst.rhs] + k]}
+                out = append(out, met)
+                parts = append(parts, length(out) - 1)
         else if op is "list_at":
             out = append(out, Inst{op: "item_at", type_text: record, value: ids[inst.value], lhs: ids[inst.lhs], rhs: 0, name: inst.name, args: []})
             item = length(out) - 1

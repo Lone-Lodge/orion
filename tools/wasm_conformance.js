@@ -80,6 +80,25 @@ async function demo() {
   if (colors.join() !== '0,1,2,3,4,5,6,7') throw new Error(`drew ${colors.join()}`);
 }
 
+// 100,000 objects end up in the same places on all cores and on the page's only one,
+// which never runs `main`, with nothing left of those that were used up.
+async function swarm() {
+  const source = path.join(TMP, 'swarm.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/swarm/swarm.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'swarm.wasm')), { env: host.env });
+  const program = host.start(instance);
+  program.start(100000n);
+  program.step();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 1; i < 600; i++) program.step();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  if (host.memory.buffer.byteLength > before + 4000000) throw new Error('grows for each that is used up');
+}
+
 // A page may ask for a text as often as it likes: each answer is given back at
 // the next call.
 async function answers() {
@@ -152,6 +171,7 @@ async function alone() {
   }));
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
+    await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
