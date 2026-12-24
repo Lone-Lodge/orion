@@ -63,9 +63,9 @@ the height of the water. Set them before the first `survey`.
 
 ## How long it takes
 
-In a village of 7,000 stones, 68 by 64 metres, on a cloud machine: the whole map about
-0.1 seconds once, then nearly nothing until something changes. A way across it is found in
-less than a millisecond, and sixty who walk take one in a step. `plans` is how many
+In a village of 6,000 stones, 68 by 64 metres, on four cores of a cloud machine: the whole
+map 15 ms once, then nearly nothing until something changes. A way across it is found in
+less than a millisecond, and sixty who walk take half of one in a step. `plans` is how many
 get a new way in one step, and `tiles` how many squares are made again.
 
 ## What it does not do
