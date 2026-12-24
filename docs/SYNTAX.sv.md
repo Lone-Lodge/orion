@@ -306,6 +306,23 @@ Små funktioner över sådana poster kostar inget: `add(at, scale(speed, dt))` t
 `int` finns kvar på ett ställe där det är **rätt**: `external define` mot C. Där beskriver
 ordet en främmande ABI, och den tar en int oavsett vad Orion tycker.
 
+## Data i egna filer
+
+Inställningar och scener skrivs som Orion-text utan kod i (`config`-orben), och prövas mot en typ:
+
+```python
+type Lamp: at: Vec3, model: text, reach: f32
+
+lamp = embed "lamp.config" as Lamp                  # läses, prövas och packas när programmet byggs
+choose config_from("lamp.config") as result Lamp:   # läses när programmet kör
+    ok(lamp) then use(lamp)
+    error(why) then print_line(why)                 # `lamp.config:3:8 - ...`
+```
+
+`text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
+i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en
+`world` och ändrar dem medan spelet går. Formen står i `orbs/config/README.md`.
+
 ## Moduler
 
 `orb` = modul. En ensam `.or` kör utan projektfil.

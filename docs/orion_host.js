@@ -67,6 +67,14 @@ function orionHost(write) {
     host_exit: (code) => { throw new OrionExit(code); },
     host_now_ms: () => Date.now(),
     host_monotonic_ms: () => performance.now(),
+    // A file for orbs/assets; it is there on a later frame, or never.
+    host_fetch: (slot, at, n, room) => {
+      const path = new TextDecoder().decode(bytes(at, n));
+      fetch(path).then((answer) => (answer.ok ? answer.arrayBuffer() : null)).catch(() => null).then((file) => {
+        const place = host.functions.get(room)(slot, file ? file.byteLength : -1);
+        if (file && place) bytes(place, file.byteLength).set(new Uint8Array(file));
+      });
+    },
     host_real_text: (at, precision, v) => {
       const text = realText(v, precision);
       for (let i = 0; i < text.length; i++) bytes(at, text.length)[i] = text.charCodeAt(i);
@@ -81,6 +89,7 @@ function orionHost(write) {
   // browser's stack runs out, or the one in memory, which then lies below 0.
   host.start = ({ exports }) => {
     host.memory = exports.memory;
+    host.functions = exports.__indirect_function_table;
     const place = exports.__stack_pointer || { value: 0 }, guarded = {};
     for (const [name, it] of Object.entries(exports)) {
       guarded[name] = typeof it !== 'function' ? it : (...args) => {
