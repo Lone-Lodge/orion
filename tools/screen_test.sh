@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The orbs `window`, `gpu` and `shader`: the same functions on the graphics card and on the
+# processor give the same answers, pictures come out as they should, and a window opens,
+# natively and in a page. Without a card or a screen that part is skipped, and says so.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+work=dist/.screen_test
+mkdir -p "$work"
+cp tests/screen/*.or "$work"
+fail=0
+x=""
+trap '[ -z "$x" ] || kill "$x" 2>/dev/null' EXIT
+
+# judge name file: every line said, and nothing wrong or missing in it.
+judge() {
+    sed "s/^/  $1: /" "$2" | cut -c1-400
+    if grep -q SKIP "$2"; then return; fi
+    grep -qE 'FAIL|Validation|orion:' "$2" && fail=1
+    grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
+}
+
+for name in card window; do
+    (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
+done
+
+# Vulkan checks every call when its layer is there.
+layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
+[ -n "$layers" ] && export ORION_GPU_CHECK=1
+
+timeout 100 "$work/card" > "$work/card.txt" 2>&1
+judge card "$work/card.txt" "can grow"
+
+if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
+    Xvfb :87 -screen 0 800x600x24 > /dev/null 2>&1 &
+    x=$!
+    export DISPLAY=:87
+    sleep 1
+fi
+if grep -q SKIP "$work/card.txt"; then echo "  window: SKIP no graphics card here"
+elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SKIP no screen here"
+else
+    timeout 60 "$work/window" > "$work/window.txt" 2>&1
+    judge window "$work/window.txt" "seen:"
+fi
+
+if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
+else
+    for name in card window; do
+        rm -f "$work/$name.html"
+        dist/orbit.exe web "$work/$name.or" > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
+        timeout 60 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+    done
+    judge "page, card" "$work/card.page.txt" "can grow"
+    judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel"
+fi
+[ "$fail" = 0 ] && echo "screen: ok"
+exit $fail
