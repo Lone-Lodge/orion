@@ -251789,16 +251789,17 @@ if_158_then.lanes:
     %v197.h = ptrtoint ptr %v197 to i64
     call void @orion_hold_word(i64 %v197.h)
     call void @orion_drop_word(i64 %v197.h)
+    %v198 = add i64 0, 0
     br label %if_158_merge.lanes
 if_158_else.lanes:
     br label %if_158_merge.lanes
 if_158_merge.lanes:
     br label %fin_135_step.lanes
 fin_135_step.lanes:
-    %v204 = add i64 0, 1
-    %v205 = add i64 %v179, %v204
-    store i64 %v205, ptr %v137
-    %v206 = add i64 0, 0
+    %v205 = add i64 0, 1
+    %v206 = add i64 %v179, %v205
+    store i64 %v206, ptr %v137
+    %v207 = add i64 0, 0
     br label %fin_135_header.lanes
 fin_135_end:
     br label %if_133_merge
@@ -251807,24 +251808,24 @@ if_133_else:
 if_133_merge:
     br label %fin_5_step
 fin_5_step:
-    %v215 = add i64 0, 1
-    %v216 = add i64 %v11, %v215
-    store i64 %v216, ptr %v6
-    %v217 = add i64 0, 0
+    %v216 = add i64 0, 1
+    %v217 = add i64 %v11, %v216
+    store i64 %v217, ptr %v6
+    %v218 = add i64 0, 0
     br label %fin_5_header
 fin_5_end:
-    %v220 = load ptr, ptr %v3
-    %v221.h = ptrtoint ptr %v220 to i64
-    call void @orion_hold(i64 %v221.h)
-    %v221.o3.p = load ptr, ptr %v3
-    %v221.o3 = ptrtoint ptr %v221.o3.p to i64
-    call void @orion_drop(i64 %v221.o3)
-    %v221.o21 = load i64, ptr %v21.o
-    call void @orion_drop_word(i64 %v221.o21)
-    %v221.o140 = load i64, ptr %v140.o
-    call void @orion_drop_word(i64 %v221.o140)
-    %v221.rc = ptrtoint ptr %v220 to i64
-    ret i64 %v221.rc
+    %v221 = load ptr, ptr %v3
+    %v222.h = ptrtoint ptr %v221 to i64
+    call void @orion_hold(i64 %v222.h)
+    %v222.o3.p = load ptr, ptr %v3
+    %v222.o3 = ptrtoint ptr %v222.o3.p to i64
+    call void @orion_drop(i64 %v222.o3)
+    %v222.o21 = load i64, ptr %v21.o
+    call void @orion_drop_word(i64 %v222.o21)
+    %v222.o140 = load i64, ptr %v140.o
+    call void @orion_drop_word(i64 %v222.o140)
+    %v222.rc = ptrtoint ptr %v221 to i64
+    ret i64 %v222.rc
 }
 @".at.prog__last_uses.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:18910:17\00"
 @".at.prog__last_uses.51" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:18910:66\00"
@@ -254744,12 +254745,12 @@ entry:
     store i64 0, ptr %v19
     %v23.o = alloca i64, align 8
     store i64 0, ptr %v23.o
-    %v80.o = alloca i64, align 8
-    store i64 0, ptr %v80.o
-    %v117.o = alloca i64, align 8
-    store i64 0, ptr %v117.o
-    %v189.o = alloca i64, align 8
-    store i64 0, ptr %v189.o
+    %v93.o = alloca i64, align 8
+    store i64 0, ptr %v93.o
+    %v130.o = alloca i64, align 8
+    store i64 0, ptr %v130.o
+    %v202.o = alloca i64, align 8
+    store i64 0, ptr %v202.o
     %v0 = inttoptr i64 %p0 to ptr
     %v1 = inttoptr i64 %p1 to ptr
     %v2 = inttoptr i64 %p2 to ptr
@@ -254892,283 +254893,306 @@ if_64_merge:
     %v73.cb = icmp ne i64 %v72, 0
     br i1 %v73.cb, label %if_73_then, label %if_73_else
 if_73_then:
+    %v75 = load ptr, ptr %v15
+    %v76 = add i64 0, 0
+    %v77.w = call i64 @prog__ir_iconst(i64 %v76)
+    %v77 = inttoptr i64 %v77.w to ptr
+    %v77.h = ptrtoint ptr %v77 to i64
+    %v78.p = ptrtoint ptr %v77 to i64
+    %v78 = call ptr @orion_list_push_mut(ptr %v75, i64 %v78.p)
+    call void @orion_keep_taken(ptr %v78, i64 %v78.p)
+    call void @orion_keep_in_ptr(ptr %v15, ptr %v78)
+    %v79 = add i64 0, 0
+    %v80 = load ptr, ptr %v15
+    %v81 = call i64 @orion_list_len(ptr %v80)
+    %v82 = call i64 @orion_iadd(i64 %v3, i64 %v81, ptr @".at.prog__fast_copy.82")
+    %v83 = add i64 0, 1
+    %v84 = call i64 @orion_isub(i64 %v82, i64 %v83, ptr @".at.prog__fast_copy.84")
+    %v85 = load ptr, ptr %v12
+    call void @orion_list_write(ptr %v85, i64 %v23, i64 %v84, ptr @".at.prog__fast_copy.86")
+    %v86 = getelementptr i8, ptr %v85, i64 0
+    call void @orion_keep_in_ptr(ptr %v12, ptr %v86)
+    %v87 = add i64 0, 0
     br label %for_17_step
 if_73_else:
     br label %if_73_merge
 if_73_merge:
-    %v79 = load ptr, ptr %v12
-    %v80.a0 = ptrtoint ptr %v27 to i64
-    %v80.a1 = ptrtoint ptr %v79 to i64
-    %v80.a2 = ptrtoint ptr %v5 to i64
-    %v80.w = call i64 @prog__moved_inst(i64 %v80.a0, i64 %v80.a1, i64 %v80.a2)
-    %v80 = inttoptr i64 %v80.w to ptr
-    %v80.h = ptrtoint ptr %v80 to i64
-    %v80.was = load i64, ptr %v80.o
-    store i64 %v80.h, ptr %v80.o
-    call void @orion_drop_word(i64 %v80.was)
-    %v81.slot = getelementptr i64, ptr %v27, i64 0
-    %v81.i = load i64, ptr %v81.slot
-    %v81 = inttoptr i64 %v81.i to ptr
-    %v82 = getelementptr i8, ptr @.str_12289, i64 16
-    %v83.e = call i64 @orion_text_eq(ptr %v81, ptr %v82)
-    %v83 = add i64 %v83.e, 0
-    %v84.cb = icmp ne i64 %v83, 0
-    br i1 %v84.cb, label %if_84_then, label %if_84_else
-if_84_then:
-    br label %if_84_merge
-if_84_else:
-    %v88.slot = getelementptr i64, ptr %v27, i64 0
-    %v88.i = load i64, ptr %v88.slot
-    %v88 = inttoptr i64 %v88.i to ptr
-    %v89 = getelementptr i8, ptr @.str_13890, i64 16
-    %v90.e = call i64 @orion_text_eq(ptr %v88, ptr %v89)
-    %v90 = add i64 %v90.e, 0
-    br label %if_84_merge
-if_84_merge:
-    %v93 = phi i64 [ %v83, %if_84_then ], [ %v90, %if_84_else ]
-    %v94.cb = icmp ne i64 %v93, 0
-    br i1 %v94.cb, label %if_94_then, label %if_94_else
-if_94_then:
-    br label %if_94_merge
-if_94_else:
-    %v98.slot = getelementptr i64, ptr %v27, i64 0
-    %v98.i = load i64, ptr %v98.slot
-    %v98 = inttoptr i64 %v98.i to ptr
-    %v99 = getelementptr i8, ptr @.str_13891, i64 16
-    %v100.e = call i64 @orion_text_eq(ptr %v98, ptr %v99)
-    %v100 = add i64 %v100.e, 0
-    br label %if_94_merge
-if_94_merge:
-    %v103 = phi i64 [ %v93, %if_94_then ], [ %v100, %if_94_else ]
-    %v104.cb = icmp ne i64 %v103, 0
-    br i1 %v104.cb, label %if_104_then, label %if_104_else
-if_104_then:
-    br label %if_104_merge
-if_104_else:
-    %v108.slot = getelementptr i64, ptr %v27, i64 0
-    %v108.i = load i64, ptr %v108.slot
-    %v108 = inttoptr i64 %v108.i to ptr
-    %v109 = getelementptr i8, ptr @.str_12303, i64 16
-    %v110.e = call i64 @orion_text_eq(ptr %v108, ptr %v109)
-    %v110 = add i64 %v110.e, 0
-    br label %if_104_merge
-if_104_merge:
-    %v113 = phi i64 [ %v103, %if_104_then ], [ %v110, %if_104_else ]
-    %v114.cb = icmp ne i64 %v113, 0
-    br i1 %v114.cb, label %if_114_then, label %if_114_else
-if_114_then:
-    %v116.slot = getelementptr i64, ptr %v27, i64 5
-    %v116.i = load i64, ptr %v116.slot
-    %v116 = inttoptr i64 %v116.i to ptr
-    %v117.a0 = ptrtoint ptr %v116 to i64
-    %v117.a1 = ptrtoint ptr %v8 to i64
-    %v117.w = call i64 @prog__renamed(i64 %v117.a0, i64 %v117.a1)
-    %v117 = inttoptr i64 %v117.w to ptr
-    %v117.h = ptrtoint ptr %v117 to i64
-    %v117.was = load i64, ptr %v117.o
-    store i64 %v117.h, ptr %v117.o
-    call void @orion_drop_word(i64 %v117.was)
-    br label %if_114_merge
-if_114_else:
-    %v120.a0 = ptrtoint ptr %v0 to i64
-    %v120.a1 = ptrtoint ptr %v1 to i64
-    %v120.a2 = ptrtoint ptr %v27 to i64
-    %v120 = call i64 @prog__is_sure(i64 %v120.a0, i64 %v120.a1, i64 %v120.a2)
-    %v121.cb = icmp ne i64 %v120, 0
-    br i1 %v121.cb, label %if_121_then, label %if_121_else
-if_121_then:
-    %v123.w = call i64 @prog__sure_mark()
-    %v123 = inttoptr i64 %v123.w to ptr
-    br label %if_121_merge
-if_121_else:
-    %v126.slot = getelementptr i64, ptr %v27, i64 5
-    %v126.i = load i64, ptr %v126.slot
-    %v126 = inttoptr i64 %v126.i to ptr
-    br label %if_121_merge
-if_121_merge:
-    %v129 = phi ptr [ %v123, %if_121_then ], [ %v126, %if_121_else ]
-    br label %if_114_merge
-if_114_merge:
-    %v132 = phi ptr [ %v117, %if_114_then ], [ %v129, %if_121_merge ]
-    %v133.slot = getelementptr i64, ptr %v27, i64 0
-    %v133.i = load i64, ptr %v133.slot
-    %v133 = inttoptr i64 %v133.i to ptr
-    %v134 = getelementptr i8, ptr @.str_13777, i64 16
-    %v135.e = call i64 @orion_text_eq(ptr %v133, ptr %v134)
-    %v135 = add i64 %v135.e, 0
-    %v136.cb = icmp ne i64 %v135, 0
-    br i1 %v136.cb, label %if_136_then, label %if_136_else
-if_136_then:
-    br label %if_136_merge
-if_136_else:
-    %v140.slot = getelementptr i64, ptr %v27, i64 0
-    %v140.i = load i64, ptr %v140.slot
-    %v140 = inttoptr i64 %v140.i to ptr
-    %v141 = getelementptr i8, ptr @.str_13775, i64 16
-    %v142.e = call i64 @orion_text_eq(ptr %v140, ptr %v141)
-    %v142 = add i64 %v142.e, 0
-    br label %if_136_merge
-if_136_merge:
-    %v145 = phi i64 [ %v135, %if_136_then ], [ %v142, %if_136_else ]
-    %v146.cb = icmp ne i64 %v145, 0
-    br i1 %v146.cb, label %if_146_then, label %if_146_else
-if_146_then:
-    %v148.a0 = ptrtoint ptr %v0 to i64
-    %v148.a1 = ptrtoint ptr %v1 to i64
-    %v148.a2 = ptrtoint ptr %v27 to i64
-    %v148 = call i64 @prog__is_sure(i64 %v148.a0, i64 %v148.a1, i64 %v148.a2)
-    br label %if_146_merge
-if_146_else:
-    %v151 = add i64 0, 0
-    br label %if_146_merge
-if_146_merge:
-    %v154 = phi i64 [ %v148, %if_146_then ], [ %v151, %if_146_else ]
-    %v155.n = icmp eq i64 %v154, 0
-    %v155 = zext i1 %v155.n to i64
-    %v156.cb = icmp ne i64 %v155, 0
-    br i1 %v156.cb, label %if_156_then, label %if_156_else
-if_156_then:
-    %v158.slot = getelementptr i64, ptr %v27, i64 0
-    %v158.i = load i64, ptr %v158.slot
-    %v158 = inttoptr i64 %v158.i to ptr
-    br label %if_156_merge
-if_156_else:
-    %v161.slot = getelementptr i64, ptr %v27, i64 0
-    %v161.i = load i64, ptr %v161.slot
-    %v161 = inttoptr i64 %v161.i to ptr
-    %v162 = getelementptr i8, ptr @.str_13775, i64 16
-    %v163.e = call i64 @orion_text_eq(ptr %v161, ptr %v162)
-    %v163 = add i64 %v163.e, 0
-    %v164.cb = icmp ne i64 %v163, 0
-    br i1 %v164.cb, label %if_164_then, label %if_164_else
-if_164_then:
-    %v166 = getelementptr i8, ptr @.str_13658, i64 16
-    br label %if_164_merge
-if_164_else:
-    %v169 = getelementptr i8, ptr @.str_12839, i64 16
-    br label %if_164_merge
-if_164_merge:
-    %v172 = phi ptr [ %v166, %if_164_then ], [ %v169, %if_164_else ]
-    br label %if_156_merge
-if_156_merge:
-    %v175 = phi ptr [ %v158, %if_156_then ], [ %v172, %if_164_merge ]
-    %v176 = load ptr, ptr %v15
-    %v177.slot = getelementptr i64, ptr %v80, i64 1
-    %v177.i = load i64, ptr %v177.slot
-    %v177 = inttoptr i64 %v177.i to ptr
-    %v178.slot = getelementptr i64, ptr %v80, i64 2
-    %v178 = load i64, ptr %v178.slot
-    %v179.slot = getelementptr i64, ptr %v80, i64 3
-    %v179 = load i64, ptr %v179.slot
-    %v180.slot = getelementptr i64, ptr %v80, i64 4
-    %v180 = load i64, ptr %v180.slot
-    %v181.slot = getelementptr i64, ptr %v80, i64 6
-    %v181.i = load i64, ptr %v181.slot
-    %v181 = inttoptr i64 %v181.i to ptr
-    %v182 = call ptr @orion_new(i64 56, i64 4)
-    %v182.f0 = getelementptr i64, ptr %v182, i64 0
-    %v182.f0.i = ptrtoint ptr %v175 to i64
-    store i64 %v182.f0.i, ptr %v182.f0
-    call void @orion_keep(ptr %v182, i64 %v182.f0.i)
-    %v182.f1 = getelementptr i64, ptr %v182, i64 1
-    %v182.f1.i = ptrtoint ptr %v177 to i64
-    store i64 %v182.f1.i, ptr %v182.f1
-    call void @orion_keep(ptr %v182, i64 %v182.f1.i)
-    %v182.f2 = getelementptr i64, ptr %v182, i64 2
-    store i64 %v178, ptr %v182.f2
-    call void @orion_keep(ptr %v182, i64 %v178)
-    %v182.f3 = getelementptr i64, ptr %v182, i64 3
-    store i64 %v179, ptr %v182.f3
-    call void @orion_keep(ptr %v182, i64 %v179)
-    %v182.f4 = getelementptr i64, ptr %v182, i64 4
-    store i64 %v180, ptr %v182.f4
-    call void @orion_keep(ptr %v182, i64 %v180)
-    %v182.f5 = getelementptr i64, ptr %v182, i64 5
-    %v182.f5.i = ptrtoint ptr %v132 to i64
-    store i64 %v182.f5.i, ptr %v182.f5
-    call void @orion_keep(ptr %v182, i64 %v182.f5.i)
-    %v182.f6 = getelementptr i64, ptr %v182, i64 6
-    %v182.f6.i = ptrtoint ptr %v181 to i64
-    store i64 %v182.f6.i, ptr %v182.f6
-    call void @orion_keep(ptr %v182, i64 %v182.f6.i)
-    %v182.c = getelementptr i8, ptr %v182, i64 -8
-    store i32 1, ptr %v182.c
-    %v183.p = ptrtoint ptr %v182 to i64
-    %v183 = call ptr @orion_list_push_mut(ptr %v176, i64 %v183.p)
-    call void @orion_mark_holding(ptr %v183)
-    call void @orion_keep_in_ptr(ptr %v15, ptr %v183)
-    %v184 = add i64 0, 0
-    %v185.cb = icmp ne i64 %v145, 0
-    br i1 %v185.cb, label %if_185_then, label %if_185_else
-if_185_then:
-    %v187 = load ptr, ptr %v12
-    %v188.slot = getelementptr i64, ptr %v27, i64 2
-    %v188 = load i64, ptr %v188.slot
-    %v189 = call i64 @orion_list_read(ptr %v187, i64 %v188, ptr @".at.prog__fast_copy.189")
-    %v189.h = add i64 0, %v189
-    call void @orion_hold_word(i64 %v189.h)
-    %v189.was = load i64, ptr %v189.o
-    store i64 %v189.h, ptr %v189.o
-    call void @orion_drop_word(i64 %v189.was)
-    br label %if_185_merge
-if_185_else:
-    %v192 = load ptr, ptr %v15
-    %v193 = call i64 @orion_list_len(ptr %v192)
-    %v194 = call i64 @orion_iadd(i64 %v3, i64 %v193, ptr @".at.prog__fast_copy.194")
-    %v195 = add i64 0, 1
-    %v196 = call i64 @orion_isub(i64 %v194, i64 %v195, ptr @".at.prog__fast_copy.196")
-    br label %if_185_merge
-if_185_merge:
-    %v199 = phi i64 [ %v189, %if_185_then ], [ %v196, %if_185_else ]
+    %v92 = load ptr, ptr %v12
+    %v93.a0 = ptrtoint ptr %v27 to i64
+    %v93.a1 = ptrtoint ptr %v92 to i64
+    %v93.a2 = ptrtoint ptr %v5 to i64
+    %v93.w = call i64 @prog__moved_inst(i64 %v93.a0, i64 %v93.a1, i64 %v93.a2)
+    %v93 = inttoptr i64 %v93.w to ptr
+    %v93.h = ptrtoint ptr %v93 to i64
+    %v93.was = load i64, ptr %v93.o
+    store i64 %v93.h, ptr %v93.o
+    call void @orion_drop_word(i64 %v93.was)
+    %v94.slot = getelementptr i64, ptr %v27, i64 0
+    %v94.i = load i64, ptr %v94.slot
+    %v94 = inttoptr i64 %v94.i to ptr
+    %v95 = getelementptr i8, ptr @.str_12289, i64 16
+    %v96.e = call i64 @orion_text_eq(ptr %v94, ptr %v95)
+    %v96 = add i64 %v96.e, 0
+    %v97.cb = icmp ne i64 %v96, 0
+    br i1 %v97.cb, label %if_97_then, label %if_97_else
+if_97_then:
+    br label %if_97_merge
+if_97_else:
+    %v101.slot = getelementptr i64, ptr %v27, i64 0
+    %v101.i = load i64, ptr %v101.slot
+    %v101 = inttoptr i64 %v101.i to ptr
+    %v102 = getelementptr i8, ptr @.str_13890, i64 16
+    %v103.e = call i64 @orion_text_eq(ptr %v101, ptr %v102)
+    %v103 = add i64 %v103.e, 0
+    br label %if_97_merge
+if_97_merge:
+    %v106 = phi i64 [ %v96, %if_97_then ], [ %v103, %if_97_else ]
+    %v107.cb = icmp ne i64 %v106, 0
+    br i1 %v107.cb, label %if_107_then, label %if_107_else
+if_107_then:
+    br label %if_107_merge
+if_107_else:
+    %v111.slot = getelementptr i64, ptr %v27, i64 0
+    %v111.i = load i64, ptr %v111.slot
+    %v111 = inttoptr i64 %v111.i to ptr
+    %v112 = getelementptr i8, ptr @.str_13891, i64 16
+    %v113.e = call i64 @orion_text_eq(ptr %v111, ptr %v112)
+    %v113 = add i64 %v113.e, 0
+    br label %if_107_merge
+if_107_merge:
+    %v116 = phi i64 [ %v106, %if_107_then ], [ %v113, %if_107_else ]
+    %v117.cb = icmp ne i64 %v116, 0
+    br i1 %v117.cb, label %if_117_then, label %if_117_else
+if_117_then:
+    br label %if_117_merge
+if_117_else:
+    %v121.slot = getelementptr i64, ptr %v27, i64 0
+    %v121.i = load i64, ptr %v121.slot
+    %v121 = inttoptr i64 %v121.i to ptr
+    %v122 = getelementptr i8, ptr @.str_12303, i64 16
+    %v123.e = call i64 @orion_text_eq(ptr %v121, ptr %v122)
+    %v123 = add i64 %v123.e, 0
+    br label %if_117_merge
+if_117_merge:
+    %v126 = phi i64 [ %v116, %if_117_then ], [ %v123, %if_117_else ]
+    %v127.cb = icmp ne i64 %v126, 0
+    br i1 %v127.cb, label %if_127_then, label %if_127_else
+if_127_then:
+    %v129.slot = getelementptr i64, ptr %v27, i64 5
+    %v129.i = load i64, ptr %v129.slot
+    %v129 = inttoptr i64 %v129.i to ptr
+    %v130.a0 = ptrtoint ptr %v129 to i64
+    %v130.a1 = ptrtoint ptr %v8 to i64
+    %v130.w = call i64 @prog__renamed(i64 %v130.a0, i64 %v130.a1)
+    %v130 = inttoptr i64 %v130.w to ptr
+    %v130.h = ptrtoint ptr %v130 to i64
+    %v130.was = load i64, ptr %v130.o
+    store i64 %v130.h, ptr %v130.o
+    call void @orion_drop_word(i64 %v130.was)
+    br label %if_127_merge
+if_127_else:
+    %v133.a0 = ptrtoint ptr %v0 to i64
+    %v133.a1 = ptrtoint ptr %v1 to i64
+    %v133.a2 = ptrtoint ptr %v27 to i64
+    %v133 = call i64 @prog__is_sure(i64 %v133.a0, i64 %v133.a1, i64 %v133.a2)
+    %v134.cb = icmp ne i64 %v133, 0
+    br i1 %v134.cb, label %if_134_then, label %if_134_else
+if_134_then:
+    %v136.w = call i64 @prog__sure_mark()
+    %v136 = inttoptr i64 %v136.w to ptr
+    br label %if_134_merge
+if_134_else:
+    %v139.slot = getelementptr i64, ptr %v27, i64 5
+    %v139.i = load i64, ptr %v139.slot
+    %v139 = inttoptr i64 %v139.i to ptr
+    br label %if_134_merge
+if_134_merge:
+    %v142 = phi ptr [ %v136, %if_134_then ], [ %v139, %if_134_else ]
+    br label %if_127_merge
+if_127_merge:
+    %v145 = phi ptr [ %v130, %if_127_then ], [ %v142, %if_134_merge ]
+    %v146.slot = getelementptr i64, ptr %v27, i64 0
+    %v146.i = load i64, ptr %v146.slot
+    %v146 = inttoptr i64 %v146.i to ptr
+    %v147 = getelementptr i8, ptr @.str_13777, i64 16
+    %v148.e = call i64 @orion_text_eq(ptr %v146, ptr %v147)
+    %v148 = add i64 %v148.e, 0
+    %v149.cb = icmp ne i64 %v148, 0
+    br i1 %v149.cb, label %if_149_then, label %if_149_else
+if_149_then:
+    br label %if_149_merge
+if_149_else:
+    %v153.slot = getelementptr i64, ptr %v27, i64 0
+    %v153.i = load i64, ptr %v153.slot
+    %v153 = inttoptr i64 %v153.i to ptr
+    %v154 = getelementptr i8, ptr @.str_13775, i64 16
+    %v155.e = call i64 @orion_text_eq(ptr %v153, ptr %v154)
+    %v155 = add i64 %v155.e, 0
+    br label %if_149_merge
+if_149_merge:
+    %v158 = phi i64 [ %v148, %if_149_then ], [ %v155, %if_149_else ]
+    %v159.cb = icmp ne i64 %v158, 0
+    br i1 %v159.cb, label %if_159_then, label %if_159_else
+if_159_then:
+    %v161.a0 = ptrtoint ptr %v0 to i64
+    %v161.a1 = ptrtoint ptr %v1 to i64
+    %v161.a2 = ptrtoint ptr %v27 to i64
+    %v161 = call i64 @prog__is_sure(i64 %v161.a0, i64 %v161.a1, i64 %v161.a2)
+    br label %if_159_merge
+if_159_else:
+    %v164 = add i64 0, 0
+    br label %if_159_merge
+if_159_merge:
+    %v167 = phi i64 [ %v161, %if_159_then ], [ %v164, %if_159_else ]
+    %v168.n = icmp eq i64 %v167, 0
+    %v168 = zext i1 %v168.n to i64
+    %v169.cb = icmp ne i64 %v168, 0
+    br i1 %v169.cb, label %if_169_then, label %if_169_else
+if_169_then:
+    %v171.slot = getelementptr i64, ptr %v27, i64 0
+    %v171.i = load i64, ptr %v171.slot
+    %v171 = inttoptr i64 %v171.i to ptr
+    br label %if_169_merge
+if_169_else:
+    %v174.slot = getelementptr i64, ptr %v27, i64 0
+    %v174.i = load i64, ptr %v174.slot
+    %v174 = inttoptr i64 %v174.i to ptr
+    %v175 = getelementptr i8, ptr @.str_13775, i64 16
+    %v176.e = call i64 @orion_text_eq(ptr %v174, ptr %v175)
+    %v176 = add i64 %v176.e, 0
+    %v177.cb = icmp ne i64 %v176, 0
+    br i1 %v177.cb, label %if_177_then, label %if_177_else
+if_177_then:
+    %v179 = getelementptr i8, ptr @.str_13658, i64 16
+    br label %if_177_merge
+if_177_else:
+    %v182 = getelementptr i8, ptr @.str_12839, i64 16
+    br label %if_177_merge
+if_177_merge:
+    %v185 = phi ptr [ %v179, %if_177_then ], [ %v182, %if_177_else ]
+    br label %if_169_merge
+if_169_merge:
+    %v188 = phi ptr [ %v171, %if_169_then ], [ %v185, %if_177_merge ]
+    %v189 = load ptr, ptr %v15
+    %v190.slot = getelementptr i64, ptr %v93, i64 1
+    %v190.i = load i64, ptr %v190.slot
+    %v190 = inttoptr i64 %v190.i to ptr
+    %v191.slot = getelementptr i64, ptr %v93, i64 2
+    %v191 = load i64, ptr %v191.slot
+    %v192.slot = getelementptr i64, ptr %v93, i64 3
+    %v192 = load i64, ptr %v192.slot
+    %v193.slot = getelementptr i64, ptr %v93, i64 4
+    %v193 = load i64, ptr %v193.slot
+    %v194.slot = getelementptr i64, ptr %v93, i64 6
+    %v194.i = load i64, ptr %v194.slot
+    %v194 = inttoptr i64 %v194.i to ptr
+    %v195 = call ptr @orion_new(i64 56, i64 4)
+    %v195.f0 = getelementptr i64, ptr %v195, i64 0
+    %v195.f0.i = ptrtoint ptr %v188 to i64
+    store i64 %v195.f0.i, ptr %v195.f0
+    call void @orion_keep(ptr %v195, i64 %v195.f0.i)
+    %v195.f1 = getelementptr i64, ptr %v195, i64 1
+    %v195.f1.i = ptrtoint ptr %v190 to i64
+    store i64 %v195.f1.i, ptr %v195.f1
+    call void @orion_keep(ptr %v195, i64 %v195.f1.i)
+    %v195.f2 = getelementptr i64, ptr %v195, i64 2
+    store i64 %v191, ptr %v195.f2
+    call void @orion_keep(ptr %v195, i64 %v191)
+    %v195.f3 = getelementptr i64, ptr %v195, i64 3
+    store i64 %v192, ptr %v195.f3
+    call void @orion_keep(ptr %v195, i64 %v192)
+    %v195.f4 = getelementptr i64, ptr %v195, i64 4
+    store i64 %v193, ptr %v195.f4
+    call void @orion_keep(ptr %v195, i64 %v193)
+    %v195.f5 = getelementptr i64, ptr %v195, i64 5
+    %v195.f5.i = ptrtoint ptr %v145 to i64
+    store i64 %v195.f5.i, ptr %v195.f5
+    call void @orion_keep(ptr %v195, i64 %v195.f5.i)
+    %v195.f6 = getelementptr i64, ptr %v195, i64 6
+    %v195.f6.i = ptrtoint ptr %v194 to i64
+    store i64 %v195.f6.i, ptr %v195.f6
+    call void @orion_keep(ptr %v195, i64 %v195.f6.i)
+    %v195.c = getelementptr i8, ptr %v195, i64 -8
+    store i32 1, ptr %v195.c
+    %v196.p = ptrtoint ptr %v195 to i64
+    %v196 = call ptr @orion_list_push_mut(ptr %v189, i64 %v196.p)
+    call void @orion_mark_holding(ptr %v196)
+    call void @orion_keep_in_ptr(ptr %v15, ptr %v196)
+    %v197 = add i64 0, 0
+    %v198.cb = icmp ne i64 %v158, 0
+    br i1 %v198.cb, label %if_198_then, label %if_198_else
+if_198_then:
     %v200 = load ptr, ptr %v12
-    call void @orion_list_swap(ptr %v200, i64 %v23, i64 %v199, ptr @".at.prog__fast_copy.201")
-    %v201 = getelementptr i8, ptr %v200, i64 0
-    call void @orion_keep_in_ptr(ptr %v12, ptr %v201)
-    %v202 = add i64 0, 0
+    %v201.slot = getelementptr i64, ptr %v27, i64 2
+    %v201 = load i64, ptr %v201.slot
+    %v202 = call i64 @orion_list_read(ptr %v200, i64 %v201, ptr @".at.prog__fast_copy.202")
+    %v202.h = add i64 0, %v202
+    call void @orion_hold_word(i64 %v202.h)
+    %v202.was = load i64, ptr %v202.o
+    store i64 %v202.h, ptr %v202.o
+    call void @orion_drop_word(i64 %v202.was)
+    br label %if_198_merge
+if_198_else:
+    %v205 = load ptr, ptr %v15
+    %v206 = call i64 @orion_list_len(ptr %v205)
+    %v207 = call i64 @orion_iadd(i64 %v3, i64 %v206, ptr @".at.prog__fast_copy.207")
+    %v208 = add i64 0, 1
+    %v209 = call i64 @orion_isub(i64 %v207, i64 %v208, ptr @".at.prog__fast_copy.209")
+    br label %if_198_merge
+if_198_merge:
+    %v212 = phi i64 [ %v202, %if_198_then ], [ %v209, %if_198_else ]
+    %v213 = load ptr, ptr %v12
+    call void @orion_list_swap(ptr %v213, i64 %v23, i64 %v212, ptr @".at.prog__fast_copy.214")
+    %v214 = getelementptr i8, ptr %v213, i64 0
+    call void @orion_keep_in_ptr(ptr %v12, ptr %v214)
+    %v215 = add i64 0, 0
     br label %for_17_step
 for_17_step:
-    %v205 = add i64 0, 1
-    %v206 = call i64 @orion_iadd(i64 %v23, i64 %v205, ptr @".at.prog__fast_copy.206")
-    %v207.was = load i64, ptr %v19
-    store i64 %v206, ptr %v19
-    %v207 = add i64 0, 0
-    call void @orion_drop(i64 %v207.was)
+    %v218 = add i64 0, 1
+    %v219 = call i64 @orion_iadd(i64 %v23, i64 %v218, ptr @".at.prog__fast_copy.219")
+    %v220.was = load i64, ptr %v19
+    store i64 %v219, ptr %v19
+    %v220 = add i64 0, 0
+    call void @orion_drop(i64 %v220.was)
     br label %for_17_header
 for_17_end:
-    %v210 = load ptr, ptr %v15
-    %v211.h = ptrtoint ptr %v210 to i64
-    call void @orion_hold(i64 %v211.h)
-    %v211.o7 = load i64, ptr %v7.o
-    call void @orion_drop_word(i64 %v211.o7)
-    %v211.o8 = load i64, ptr %v8.o
-    call void @orion_drop_word(i64 %v211.o8)
-    %v211.o12.p = load ptr, ptr %v12
-    %v211.o12 = ptrtoint ptr %v211.o12.p to i64
-    call void @orion_drop(i64 %v211.o12)
-    %v211.o15.p = load ptr, ptr %v15
-    %v211.o15 = ptrtoint ptr %v211.o15.p to i64
-    call void @orion_drop(i64 %v211.o15)
-    %v211.o19 = load i64, ptr %v19
-    call void @orion_drop(i64 %v211.o19)
-    %v211.o23 = load i64, ptr %v23.o
-    call void @orion_drop_word(i64 %v211.o23)
-    %v211.o80 = load i64, ptr %v80.o
-    call void @orion_drop_word(i64 %v211.o80)
-    %v211.o117 = load i64, ptr %v117.o
-    call void @orion_drop_word(i64 %v211.o117)
-    %v211.o189 = load i64, ptr %v189.o
-    call void @orion_drop_word(i64 %v211.o189)
-    %v211.rc = ptrtoint ptr %v210 to i64
-    ret i64 %v211.rc
+    %v223 = load ptr, ptr %v15
+    %v224.h = ptrtoint ptr %v223 to i64
+    call void @orion_hold(i64 %v224.h)
+    %v224.o7 = load i64, ptr %v7.o
+    call void @orion_drop_word(i64 %v224.o7)
+    %v224.o8 = load i64, ptr %v8.o
+    call void @orion_drop_word(i64 %v224.o8)
+    %v224.o12.p = load ptr, ptr %v12
+    %v224.o12 = ptrtoint ptr %v224.o12.p to i64
+    call void @orion_drop(i64 %v224.o12)
+    %v224.o15.p = load ptr, ptr %v15
+    %v224.o15 = ptrtoint ptr %v224.o15.p to i64
+    call void @orion_drop(i64 %v224.o15)
+    %v224.o19 = load i64, ptr %v19
+    call void @orion_drop(i64 %v224.o19)
+    %v224.o23 = load i64, ptr %v23.o
+    call void @orion_drop_word(i64 %v224.o23)
+    %v224.o93 = load i64, ptr %v93.o
+    call void @orion_drop_word(i64 %v224.o93)
+    %v224.o130 = load i64, ptr %v130.o
+    call void @orion_drop_word(i64 %v224.o130)
+    %v224.o202 = load i64, ptr %v202.o
+    call void @orion_drop_word(i64 %v224.o202)
+    %v224.rc = ptrtoint ptr %v223 to i64
+    ret i64 %v224.rc
 }
 @".at.prog__fast_copy.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19114:20\00"
 @".at.prog__fast_copy.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19119:26\00"
 @".at.prog__fast_copy.55" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19119:12\00"
-@".at.prog__fast_copy.189" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19132:37\00"
-@".at.prog__fast_copy.194" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19132:58\00"
-@".at.prog__fast_copy.196" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19132:72\00"
-@".at.prog__fast_copy.201" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:19132:8\00"
-@".at.prog__fast_copy.206" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:19113:0\00"
+@".at.prog__fast_copy.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19124:25\00"
+@".at.prog__fast_copy.84" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19124:39\00"
+@".at.prog__fast_copy.86" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19124:12\00"
+@".at.prog__fast_copy.202" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19135:37\00"
+@".at.prog__fast_copy.207" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19135:58\00"
+@".at.prog__fast_copy.209" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19135:72\00"
+@".at.prog__fast_copy.214" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:19135:8\00"
+@".at.prog__fast_copy.219" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:19113:0\00"
 
 define i64 @prog__is_put_back(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -256206,19 +256230,19 @@ entry:
     store i64 0, ptr %v126.o
     %v162.o = alloca i64, align 8
     store i64 0, ptr %v162.o
-    %v199 = alloca i64, align 8
-    %v208.o = alloca i64, align 8
-    store i64 0, ptr %v208.o
-    %v239.o = alloca i64, align 8
-    store i64 0, ptr %v239.o
-    %v242.o = alloca i64, align 8
-    store i64 0, ptr %v242.o
-    %v250.o = alloca i64, align 8
-    store i64 0, ptr %v250.o
-    %v253.o = alloca i64, align 8
-    store i64 0, ptr %v253.o
-    %v269.o = alloca i64, align 8
-    store i64 0, ptr %v269.o
+    %v200 = alloca i64, align 8
+    %v209.o = alloca i64, align 8
+    store i64 0, ptr %v209.o
+    %v240.o = alloca i64, align 8
+    store i64 0, ptr %v240.o
+    %v243.o = alloca i64, align 8
+    store i64 0, ptr %v243.o
+    %v251.o = alloca i64, align 8
+    store i64 0, ptr %v251.o
+    %v254.o = alloca i64, align 8
+    store i64 0, ptr %v254.o
+    %v270.o = alloca i64, align 8
+    store i64 0, ptr %v270.o
     %v0 = inttoptr i64 %p0 to ptr
     %v1 = inttoptr i64 %p1 to ptr
     %v2.slot = getelementptr i64, ptr %v0, i64 3
@@ -256531,253 +256555,254 @@ if_133_then.lanes:
     %v179.h = ptrtoint ptr %v179 to i64
     call void @orion_hold_word(i64 %v179.h)
     call void @orion_drop_word(i64 %v179.h)
+    %v180 = add i64 0, 0
     br label %if_133_merge.lanes
 if_133_else.lanes:
     br label %if_133_merge.lanes
 if_133_merge.lanes:
     br label %fin_110_step.lanes
 fin_110_step.lanes:
-    %v186 = add i64 0, 1
-    %v187 = add i64 %v158, %v186
-    store i64 %v187, ptr %v112
-    %v188 = add i64 0, 0
+    %v187 = add i64 0, 1
+    %v188 = add i64 %v158, %v187
+    store i64 %v188, ptr %v112
+    %v189 = add i64 0, 0
     br label %fin_110_header.lanes
 fin_110_end:
     br label %fin_36_step
 fin_36_step:
-    %v193 = add i64 0, 1
-    %v194 = add i64 %v43, %v193
-    store i64 %v194, ptr %v38
-    %v195 = add i64 0, 0
+    %v194 = add i64 0, 1
+    %v195 = add i64 %v43, %v194
+    store i64 %v195, ptr %v38
+    %v196 = add i64 0, 0
     br label %fin_36_header
 fin_36_end:
-    %v198 = add i64 0, 0
-    store i64 %v198, ptr %v199
-    %v200 = add i64 0, 0
+    %v199 = add i64 0, 0
+    store i64 %v199, ptr %v200
+    %v201 = add i64 0, 0
     br label %for_160_header
 for_160_header:
-    %v203 = load i64, ptr %v199
-    %v204.b = icmp slt i64 %v203, %v9
-    %v204 = zext i1 %v204.b to i64
-    %v205.cb = icmp ne i64 %v204, 0
-    br i1 %v205.cb, label %for_160_body, label %for_160_end
+    %v204 = load i64, ptr %v200
+    %v205.b = icmp slt i64 %v204, %v9
+    %v205 = zext i1 %v205.b to i64
+    %v206.cb = icmp ne i64 %v205, 0
+    br i1 %v206.cb, label %for_160_body, label %for_160_end
 for_160_body:
-    %v207 = load ptr, ptr %v6
-    %v208.i = call i64 @orion_list_read(ptr %v207, i64 %v203, ptr @".at.prog__join_numbers_in.208")
-    %v208 = inttoptr i64 %v208.i to ptr
-    %v208.h = ptrtoint ptr %v208 to i64
-    call void @orion_hold_word(i64 %v208.h)
-    %v208.was = load i64, ptr %v208.o
-    store i64 %v208.h, ptr %v208.o
-    call void @orion_drop_word(i64 %v208.was)
-    %v209.slot = getelementptr i64, ptr %v208, i64 0
-    %v209.i = load i64, ptr %v209.slot
+    %v208 = load ptr, ptr %v6
+    %v209.i = call i64 @orion_list_read(ptr %v208, i64 %v204, ptr @".at.prog__join_numbers_in.209")
     %v209 = inttoptr i64 %v209.i to ptr
-    %v210 = getelementptr i8, ptr @.str_12525, i64 16
-    %v211.e = call i64 @orion_text_eq(ptr %v209, ptr %v210)
-    %v211 = add i64 %v211.e, 0
-    %v212.cb = icmp ne i64 %v211, 0
-    br i1 %v212.cb, label %if_174_then, label %if_174_else
+    %v209.h = ptrtoint ptr %v209 to i64
+    call void @orion_hold_word(i64 %v209.h)
+    %v209.was = load i64, ptr %v209.o
+    store i64 %v209.h, ptr %v209.o
+    call void @orion_drop_word(i64 %v209.was)
+    %v210.slot = getelementptr i64, ptr %v209, i64 0
+    %v210.i = load i64, ptr %v210.slot
+    %v210 = inttoptr i64 %v210.i to ptr
+    %v211 = getelementptr i8, ptr @.str_12525, i64 16
+    %v212.e = call i64 @orion_text_eq(ptr %v210, ptr %v211)
+    %v212 = add i64 %v212.e, 0
+    %v213.cb = icmp ne i64 %v212, 0
+    br i1 %v213.cb, label %if_174_then, label %if_174_else
 if_174_then:
-    %v214 = load ptr, ptr %v6
-    %v215.slot = getelementptr i64, ptr %v208, i64 4
-    %v215 = load i64, ptr %v215.slot
-    %v216.i = call i64 @orion_list_read(ptr %v214, i64 %v215, ptr @".at.prog__join_numbers_in.216")
-    %v216 = inttoptr i64 %v216.i to ptr
-    %v216.h = ptrtoint ptr %v216 to i64
-    call void @orion_hold_word(i64 %v216.h)
-    %v217 = load ptr, ptr %v11
-    %v218.slot = getelementptr i64, ptr %v208, i64 4
-    %v218 = load i64, ptr %v218.slot
-    %v219 = call i64 @orion_list_read(ptr %v217, i64 %v218, ptr @".at.prog__join_numbers_in.219")
-    %v219.h = add i64 0, %v219
-    call void @orion_hold_word(i64 %v219.h)
-    %v220.a0 = ptrtoint ptr %v216 to i64
-    %v220 = call i64 @prog__is_lone_number(i64 %v220.a0, i64 %v219)
-    call void @orion_drop_word(i64 %v216.h)
-    call void @orion_drop_word(i64 %v219.h)
-    %v221 = load ptr, ptr %v6
-    %v222.slot = getelementptr i64, ptr %v208, i64 3
-    %v222 = load i64, ptr %v222.slot
-    %v223.i = call i64 @orion_list_read(ptr %v221, i64 %v222, ptr @".at.prog__join_numbers_in.223")
-    %v223 = inttoptr i64 %v223.i to ptr
-    %v223.h = ptrtoint ptr %v223 to i64
-    call void @orion_hold_word(i64 %v223.h)
-    %v224 = load ptr, ptr %v11
-    %v225.slot = getelementptr i64, ptr %v208, i64 3
-    %v225 = load i64, ptr %v225.slot
-    %v226 = call i64 @orion_list_read(ptr %v224, i64 %v225, ptr @".at.prog__join_numbers_in.226")
-    %v226.h = add i64 0, %v226
-    call void @orion_hold_word(i64 %v226.h)
-    %v227.a0 = ptrtoint ptr %v223 to i64
-    %v227 = call i64 @prog__is_lone_number(i64 %v227.a0, i64 %v226)
-    call void @orion_drop_word(i64 %v223.h)
-    call void @orion_drop_word(i64 %v226.h)
-    %v228.cb = icmp ne i64 %v227, 0
-    br i1 %v228.cb, label %if_190_then, label %if_190_else
+    %v215 = load ptr, ptr %v6
+    %v216.slot = getelementptr i64, ptr %v209, i64 4
+    %v216 = load i64, ptr %v216.slot
+    %v217.i = call i64 @orion_list_read(ptr %v215, i64 %v216, ptr @".at.prog__join_numbers_in.217")
+    %v217 = inttoptr i64 %v217.i to ptr
+    %v217.h = ptrtoint ptr %v217 to i64
+    call void @orion_hold_word(i64 %v217.h)
+    %v218 = load ptr, ptr %v11
+    %v219.slot = getelementptr i64, ptr %v209, i64 4
+    %v219 = load i64, ptr %v219.slot
+    %v220 = call i64 @orion_list_read(ptr %v218, i64 %v219, ptr @".at.prog__join_numbers_in.220")
+    %v220.h = add i64 0, %v220
+    call void @orion_hold_word(i64 %v220.h)
+    %v221.a0 = ptrtoint ptr %v217 to i64
+    %v221 = call i64 @prog__is_lone_number(i64 %v221.a0, i64 %v220)
+    call void @orion_drop_word(i64 %v217.h)
+    call void @orion_drop_word(i64 %v220.h)
+    %v222 = load ptr, ptr %v6
+    %v223.slot = getelementptr i64, ptr %v209, i64 3
+    %v223 = load i64, ptr %v223.slot
+    %v224.i = call i64 @orion_list_read(ptr %v222, i64 %v223, ptr @".at.prog__join_numbers_in.224")
+    %v224 = inttoptr i64 %v224.i to ptr
+    %v224.h = ptrtoint ptr %v224 to i64
+    call void @orion_hold_word(i64 %v224.h)
+    %v225 = load ptr, ptr %v11
+    %v226.slot = getelementptr i64, ptr %v209, i64 3
+    %v226 = load i64, ptr %v226.slot
+    %v227 = call i64 @orion_list_read(ptr %v225, i64 %v226, ptr @".at.prog__join_numbers_in.227")
+    %v227.h = add i64 0, %v227
+    call void @orion_hold_word(i64 %v227.h)
+    %v228.a0 = ptrtoint ptr %v224 to i64
+    %v228 = call i64 @prog__is_lone_number(i64 %v228.a0, i64 %v227)
+    call void @orion_drop_word(i64 %v224.h)
+    call void @orion_drop_word(i64 %v227.h)
+    %v229.cb = icmp ne i64 %v228, 0
+    br i1 %v229.cb, label %if_190_then, label %if_190_else
 if_190_then:
     br label %if_190_merge
 if_190_else:
     br label %if_190_merge
 if_190_merge:
-    %v234 = phi i64 [ %v227, %if_190_then ], [ %v220, %if_190_else ]
-    %v235.cb = icmp ne i64 %v234, 0
-    br i1 %v235.cb, label %if_197_then, label %if_197_else
+    %v235 = phi i64 [ %v228, %if_190_then ], [ %v221, %if_190_else ]
+    %v236.cb = icmp ne i64 %v235, 0
+    br i1 %v236.cb, label %if_197_then, label %if_197_else
 if_197_then:
-    %v237.cb = icmp ne i64 %v220, 0
-    br i1 %v237.cb, label %if_199_then, label %if_199_else
+    %v238.cb = icmp ne i64 %v221, 0
+    br i1 %v238.cb, label %if_199_then, label %if_199_else
 if_199_then:
-    %v239.slot = getelementptr i64, ptr %v208, i64 4
-    %v239 = load i64, ptr %v239.slot
-    %v239.h = add i64 0, %v239
-    call void @orion_hold_word(i64 %v239.h)
-    %v239.was = load i64, ptr %v239.o
-    store i64 %v239.h, ptr %v239.o
-    call void @orion_drop_word(i64 %v239.was)
+    %v240.slot = getelementptr i64, ptr %v209, i64 4
+    %v240 = load i64, ptr %v240.slot
+    %v240.h = add i64 0, %v240
+    call void @orion_hold_word(i64 %v240.h)
+    %v240.was = load i64, ptr %v240.o
+    store i64 %v240.h, ptr %v240.o
+    call void @orion_drop_word(i64 %v240.was)
     br label %if_199_merge
 if_199_else:
-    %v242.slot = getelementptr i64, ptr %v208, i64 3
-    %v242 = load i64, ptr %v242.slot
-    %v242.h = add i64 0, %v242
-    call void @orion_hold_word(i64 %v242.h)
-    %v242.was = load i64, ptr %v242.o
-    store i64 %v242.h, ptr %v242.o
-    call void @orion_drop_word(i64 %v242.was)
+    %v243.slot = getelementptr i64, ptr %v209, i64 3
+    %v243 = load i64, ptr %v243.slot
+    %v243.h = add i64 0, %v243
+    call void @orion_hold_word(i64 %v243.h)
+    %v243.was = load i64, ptr %v243.o
+    store i64 %v243.h, ptr %v243.o
+    call void @orion_drop_word(i64 %v243.was)
     br label %if_199_merge
 if_199_merge:
-    %v245 = phi i64 [ %v239, %if_199_then ], [ %v242, %if_199_else ]
-    %v246 = getelementptr i8, ptr @.str_12530, i64 16
-    %v247 = getelementptr i8, ptr @.str_13567, i64 16
-    %v248 = load ptr, ptr %v6
-    %v249.i = call i64 @orion_list_read(ptr %v248, i64 %v245, ptr @".at.prog__join_numbers_in.249")
-    %v249 = inttoptr i64 %v249.i to ptr
-    %v250.slot = getelementptr i64, ptr %v249, i64 2
-    %v250 = load i64, ptr %v250.slot
-    %v250.h = add i64 0, %v250
-    call void @orion_hold_word(i64 %v250.h)
-    %v250.was = load i64, ptr %v250.o
-    store i64 %v250.h, ptr %v250.o
-    call void @orion_drop_word(i64 %v250.was)
-    %v251.cb = icmp ne i64 %v220, 0
-    br i1 %v251.cb, label %if_213_then, label %if_213_else
+    %v246 = phi i64 [ %v240, %if_199_then ], [ %v243, %if_199_else ]
+    %v247 = getelementptr i8, ptr @.str_12530, i64 16
+    %v248 = getelementptr i8, ptr @.str_13567, i64 16
+    %v249 = load ptr, ptr %v6
+    %v250.i = call i64 @orion_list_read(ptr %v249, i64 %v246, ptr @".at.prog__join_numbers_in.250")
+    %v250 = inttoptr i64 %v250.i to ptr
+    %v251.slot = getelementptr i64, ptr %v250, i64 2
+    %v251 = load i64, ptr %v251.slot
+    %v251.h = add i64 0, %v251
+    call void @orion_hold_word(i64 %v251.h)
+    %v251.was = load i64, ptr %v251.o
+    store i64 %v251.h, ptr %v251.o
+    call void @orion_drop_word(i64 %v251.was)
+    %v252.cb = icmp ne i64 %v221, 0
+    br i1 %v252.cb, label %if_213_then, label %if_213_else
 if_213_then:
-    %v253.slot = getelementptr i64, ptr %v208, i64 3
-    %v253 = load i64, ptr %v253.slot
-    %v253.h = add i64 0, %v253
-    call void @orion_hold_word(i64 %v253.h)
-    %v253.was = load i64, ptr %v253.o
-    store i64 %v253.h, ptr %v253.o
-    call void @orion_drop_word(i64 %v253.was)
+    %v254.slot = getelementptr i64, ptr %v209, i64 3
+    %v254 = load i64, ptr %v254.slot
+    %v254.h = add i64 0, %v254
+    call void @orion_hold_word(i64 %v254.h)
+    %v254.was = load i64, ptr %v254.o
+    store i64 %v254.h, ptr %v254.o
+    call void @orion_drop_word(i64 %v254.was)
     br label %if_213_merge
 if_213_else:
-    %v256 = add i64 0, 0
-    %v257 = add i64 0, 1
-    %v258 = call i64 @orion_isub(i64 %v256, i64 %v257, ptr @".at.prog__join_numbers_in.258")
+    %v257 = add i64 0, 0
+    %v258 = add i64 0, 1
+    %v259 = call i64 @orion_isub(i64 %v257, i64 %v258, ptr @".at.prog__join_numbers_in.259")
     br label %if_213_merge
 if_213_merge:
-    %v261 = phi i64 [ %v253, %if_213_then ], [ %v258, %if_213_else ]
-    %v262.cb = icmp ne i64 %v220, 0
-    br i1 %v262.cb, label %if_224_then, label %if_224_else
+    %v262 = phi i64 [ %v254, %if_213_then ], [ %v259, %if_213_else ]
+    %v263.cb = icmp ne i64 %v221, 0
+    br i1 %v263.cb, label %if_224_then, label %if_224_else
 if_224_then:
-    %v264 = add i64 0, 0
-    %v265 = add i64 0, 1
-    %v266 = call i64 @orion_isub(i64 %v264, i64 %v265, ptr @".at.prog__join_numbers_in.266")
+    %v265 = add i64 0, 0
+    %v266 = add i64 0, 1
+    %v267 = call i64 @orion_isub(i64 %v265, i64 %v266, ptr @".at.prog__join_numbers_in.267")
     br label %if_224_merge
 if_224_else:
-    %v269.slot = getelementptr i64, ptr %v208, i64 4
-    %v269 = load i64, ptr %v269.slot
-    %v269.h = add i64 0, %v269
-    call void @orion_hold_word(i64 %v269.h)
-    %v269.was = load i64, ptr %v269.o
-    store i64 %v269.h, ptr %v269.o
-    call void @orion_drop_word(i64 %v269.was)
+    %v270.slot = getelementptr i64, ptr %v209, i64 4
+    %v270 = load i64, ptr %v270.slot
+    %v270.h = add i64 0, %v270
+    call void @orion_hold_word(i64 %v270.h)
+    %v270.was = load i64, ptr %v270.o
+    store i64 %v270.h, ptr %v270.o
+    call void @orion_drop_word(i64 %v270.was)
     br label %if_224_merge
 if_224_merge:
-    %v272 = phi i64 [ %v266, %if_224_then ], [ %v269, %if_224_else ]
-    %v273 = getelementptr i8, ptr @.str_15443, i64 16
-    %v274 = getelementptr i8, ptr @orion_empty_list, i64 0
-    %v274.h = ptrtoint ptr %v274 to i64
-    call void @orion_hold_word(i64 %v274.h)
-    %v275 = call ptr @orion_new(i64 56, i64 4)
-    %v275.f0 = getelementptr i64, ptr %v275, i64 0
-    %v275.f0.i = ptrtoint ptr %v246 to i64
-    store i64 %v275.f0.i, ptr %v275.f0
-    %v275.f1 = getelementptr i64, ptr %v275, i64 1
-    %v275.f1.i = ptrtoint ptr %v247 to i64
-    store i64 %v275.f1.i, ptr %v275.f1
-    %v275.f2 = getelementptr i64, ptr %v275, i64 2
-    store i64 %v250, ptr %v275.f2
-    call void @orion_keep(ptr %v275, i64 %v250)
-    %v275.f3 = getelementptr i64, ptr %v275, i64 3
-    store i64 %v261, ptr %v275.f3
-    call void @orion_keep(ptr %v275, i64 %v261)
-    %v275.f4 = getelementptr i64, ptr %v275, i64 4
-    store i64 %v272, ptr %v275.f4
-    call void @orion_keep(ptr %v275, i64 %v272)
-    %v275.f5 = getelementptr i64, ptr %v275, i64 5
-    %v275.f5.i = ptrtoint ptr %v273 to i64
-    store i64 %v275.f5.i, ptr %v275.f5
-    %v275.f6 = getelementptr i64, ptr %v275, i64 6
-    %v275.f6.i = ptrtoint ptr %v274 to i64
-    store i64 %v275.f6.i, ptr %v275.f6
-    call void @orion_keep_taken(ptr %v275, i64 %v275.f6.i)
-    %v275.c = getelementptr i8, ptr %v275, i64 -8
-    store i32 1, ptr %v275.c
-    %v276 = load ptr, ptr %v6
-    %v277.p = ptrtoint ptr %v275 to i64
-    call void @orion_list_swap(ptr %v276, i64 %v203, i64 %v277.p, ptr @".at.prog__join_numbers_in.277")
-    %v277 = getelementptr i8, ptr %v276, i64 0
-    %v277.h = ptrtoint ptr %v277 to i64
-    call void @orion_hold_word(i64 %v277.h)
-    call void @orion_drop_fresh(ptr %v275.c)
-    %v278.was = load ptr, ptr %v6
-    store ptr %v277, ptr %v6
-    %v278 = add i64 0, 0
-    %v278.old = ptrtoint ptr %v278.was to i64
-    call void @orion_drop(i64 %v278.old)
-    %v279 = getelementptr i8, ptr @.str_12154, i64 16
-    %v280 = getelementptr i8, ptr @.str_14031, i64 16
-    %v281 = add i64 0, 0
+    %v273 = phi i64 [ %v267, %if_224_then ], [ %v270, %if_224_else ]
+    %v274 = getelementptr i8, ptr @.str_15443, i64 16
+    %v275 = getelementptr i8, ptr @orion_empty_list, i64 0
+    %v275.h = ptrtoint ptr %v275 to i64
+    call void @orion_hold_word(i64 %v275.h)
+    %v276 = call ptr @orion_new(i64 56, i64 4)
+    %v276.f0 = getelementptr i64, ptr %v276, i64 0
+    %v276.f0.i = ptrtoint ptr %v247 to i64
+    store i64 %v276.f0.i, ptr %v276.f0
+    %v276.f1 = getelementptr i64, ptr %v276, i64 1
+    %v276.f1.i = ptrtoint ptr %v248 to i64
+    store i64 %v276.f1.i, ptr %v276.f1
+    %v276.f2 = getelementptr i64, ptr %v276, i64 2
+    store i64 %v251, ptr %v276.f2
+    call void @orion_keep(ptr %v276, i64 %v251)
+    %v276.f3 = getelementptr i64, ptr %v276, i64 3
+    store i64 %v262, ptr %v276.f3
+    call void @orion_keep(ptr %v276, i64 %v262)
+    %v276.f4 = getelementptr i64, ptr %v276, i64 4
+    store i64 %v273, ptr %v276.f4
+    call void @orion_keep(ptr %v276, i64 %v273)
+    %v276.f5 = getelementptr i64, ptr %v276, i64 5
+    %v276.f5.i = ptrtoint ptr %v274 to i64
+    store i64 %v276.f5.i, ptr %v276.f5
+    %v276.f6 = getelementptr i64, ptr %v276, i64 6
+    %v276.f6.i = ptrtoint ptr %v275 to i64
+    store i64 %v276.f6.i, ptr %v276.f6
+    call void @orion_keep_taken(ptr %v276, i64 %v276.f6.i)
+    %v276.c = getelementptr i8, ptr %v276, i64 -8
+    store i32 1, ptr %v276.c
+    %v277 = load ptr, ptr %v6
+    %v278.p = ptrtoint ptr %v276 to i64
+    call void @orion_list_swap(ptr %v277, i64 %v204, i64 %v278.p, ptr @".at.prog__join_numbers_in.278")
+    %v278 = getelementptr i8, ptr %v277, i64 0
+    %v278.h = ptrtoint ptr %v278 to i64
+    call void @orion_hold_word(i64 %v278.h)
+    call void @orion_drop_fresh(ptr %v276.c)
+    %v279.was = load ptr, ptr %v6
+    store ptr %v278, ptr %v6
+    %v279 = add i64 0, 0
+    %v279.old = ptrtoint ptr %v279.was to i64
+    call void @orion_drop(i64 %v279.old)
+    %v280 = getelementptr i8, ptr @.str_12154, i64 16
+    %v281 = getelementptr i8, ptr @.str_14031, i64 16
     %v282 = add i64 0, 0
     %v283 = add i64 0, 0
-    %v284 = getelementptr i8, ptr @.str_15443, i64 16
-    %v285 = getelementptr i8, ptr @orion_empty_list, i64 0
-    %v285.h = ptrtoint ptr %v285 to i64
-    call void @orion_hold_word(i64 %v285.h)
-    %v286 = call ptr @orion_new(i64 56, i64 4)
-    %v286.f0 = getelementptr i64, ptr %v286, i64 0
-    %v286.f0.i = ptrtoint ptr %v279 to i64
-    store i64 %v286.f0.i, ptr %v286.f0
-    %v286.f1 = getelementptr i64, ptr %v286, i64 1
-    %v286.f1.i = ptrtoint ptr %v280 to i64
-    store i64 %v286.f1.i, ptr %v286.f1
-    %v286.f2 = getelementptr i64, ptr %v286, i64 2
-    store i64 %v281, ptr %v286.f2
-    %v286.f3 = getelementptr i64, ptr %v286, i64 3
-    store i64 %v282, ptr %v286.f3
-    %v286.f4 = getelementptr i64, ptr %v286, i64 4
-    store i64 %v283, ptr %v286.f4
-    %v286.f5 = getelementptr i64, ptr %v286, i64 5
-    %v286.f5.i = ptrtoint ptr %v284 to i64
-    store i64 %v286.f5.i, ptr %v286.f5
-    %v286.f6 = getelementptr i64, ptr %v286, i64 6
-    %v286.f6.i = ptrtoint ptr %v285 to i64
-    store i64 %v286.f6.i, ptr %v286.f6
-    call void @orion_keep_taken(ptr %v286, i64 %v286.f6.i)
-    %v286.c = getelementptr i8, ptr %v286, i64 -8
-    store i32 1, ptr %v286.c
-    %v287 = load ptr, ptr %v6
-    %v288.p = ptrtoint ptr %v286 to i64
-    call void @orion_list_swap(ptr %v287, i64 %v245, i64 %v288.p, ptr @".at.prog__join_numbers_in.288")
-    %v288 = getelementptr i8, ptr %v287, i64 0
-    %v288.h = ptrtoint ptr %v288 to i64
-    call void @orion_hold_word(i64 %v288.h)
-    call void @orion_drop_fresh(ptr %v286.c)
-    %v289.was = load ptr, ptr %v6
-    store ptr %v288, ptr %v6
-    %v289 = add i64 0, 0
-    %v289.old = ptrtoint ptr %v289.was to i64
-    call void @orion_drop(i64 %v289.old)
+    %v284 = add i64 0, 0
+    %v285 = getelementptr i8, ptr @.str_15443, i64 16
+    %v286 = getelementptr i8, ptr @orion_empty_list, i64 0
+    %v286.h = ptrtoint ptr %v286 to i64
+    call void @orion_hold_word(i64 %v286.h)
+    %v287 = call ptr @orion_new(i64 56, i64 4)
+    %v287.f0 = getelementptr i64, ptr %v287, i64 0
+    %v287.f0.i = ptrtoint ptr %v280 to i64
+    store i64 %v287.f0.i, ptr %v287.f0
+    %v287.f1 = getelementptr i64, ptr %v287, i64 1
+    %v287.f1.i = ptrtoint ptr %v281 to i64
+    store i64 %v287.f1.i, ptr %v287.f1
+    %v287.f2 = getelementptr i64, ptr %v287, i64 2
+    store i64 %v282, ptr %v287.f2
+    %v287.f3 = getelementptr i64, ptr %v287, i64 3
+    store i64 %v283, ptr %v287.f3
+    %v287.f4 = getelementptr i64, ptr %v287, i64 4
+    store i64 %v284, ptr %v287.f4
+    %v287.f5 = getelementptr i64, ptr %v287, i64 5
+    %v287.f5.i = ptrtoint ptr %v285 to i64
+    store i64 %v287.f5.i, ptr %v287.f5
+    %v287.f6 = getelementptr i64, ptr %v287, i64 6
+    %v287.f6.i = ptrtoint ptr %v286 to i64
+    store i64 %v287.f6.i, ptr %v287.f6
+    call void @orion_keep_taken(ptr %v287, i64 %v287.f6.i)
+    %v287.c = getelementptr i8, ptr %v287, i64 -8
+    store i32 1, ptr %v287.c
+    %v288 = load ptr, ptr %v6
+    %v289.p = ptrtoint ptr %v287 to i64
+    call void @orion_list_swap(ptr %v288, i64 %v246, i64 %v289.p, ptr @".at.prog__join_numbers_in.289")
+    %v289 = getelementptr i8, ptr %v288, i64 0
+    %v289.h = ptrtoint ptr %v289 to i64
+    call void @orion_hold_word(i64 %v289.h)
+    call void @orion_drop_fresh(ptr %v287.c)
+    %v290.was = load ptr, ptr %v6
+    store ptr %v289, ptr %v6
+    %v290 = add i64 0, 0
+    %v290.old = ptrtoint ptr %v290.was to i64
+    call void @orion_drop(i64 %v290.old)
     br label %if_197_merge
 if_197_else:
     br label %if_197_merge
@@ -256788,106 +256813,106 @@ if_174_else:
 if_174_merge:
     br label %for_160_step
 for_160_step:
-    %v300 = add i64 0, 1
-    %v301 = add i64 %v203, %v300
-    store i64 %v301, ptr %v199
-    %v302 = add i64 0, 0
+    %v301 = add i64 0, 1
+    %v302 = add i64 %v204, %v301
+    store i64 %v302, ptr %v200
+    %v303 = add i64 0, 0
     br label %for_160_header
 for_160_end:
-    %v305.slot = getelementptr i64, ptr %v0, i64 0
-    %v305.i = load i64, ptr %v305.slot
-    %v305 = inttoptr i64 %v305.i to ptr
-    %v306.slot = getelementptr i64, ptr %v0, i64 1
+    %v306.slot = getelementptr i64, ptr %v0, i64 0
     %v306.i = load i64, ptr %v306.slot
     %v306 = inttoptr i64 %v306.i to ptr
-    %v307.slot = getelementptr i64, ptr %v0, i64 2
+    %v307.slot = getelementptr i64, ptr %v0, i64 1
     %v307.i = load i64, ptr %v307.slot
     %v307 = inttoptr i64 %v307.i to ptr
-    %v308 = load ptr, ptr %v6
-    %v309 = call ptr @orion_new(i64 32, i64 4)
-    %v309.f0 = getelementptr i64, ptr %v309, i64 0
-    %v309.f0.i = ptrtoint ptr %v305 to i64
-    store i64 %v309.f0.i, ptr %v309.f0
-    call void @orion_keep(ptr %v309, i64 %v309.f0.i)
-    %v309.f1 = getelementptr i64, ptr %v309, i64 1
-    %v309.f1.i = ptrtoint ptr %v306 to i64
-    store i64 %v309.f1.i, ptr %v309.f1
-    call void @orion_keep(ptr %v309, i64 %v309.f1.i)
-    %v309.f2 = getelementptr i64, ptr %v309, i64 2
-    %v309.f2.i = ptrtoint ptr %v307 to i64
-    store i64 %v309.f2.i, ptr %v309.f2
-    call void @orion_keep(ptr %v309, i64 %v309.f2.i)
-    %v309.f3 = getelementptr i64, ptr %v309, i64 3
-    %v309.f3.i = ptrtoint ptr %v308 to i64
-    store i64 %v309.f3.i, ptr %v309.f3
-    call void @orion_keep(ptr %v309, i64 %v309.f3.i)
-    %v309.c = getelementptr i8, ptr %v309, i64 -8
-    store i32 1, ptr %v309.c
-    %v310.o6.p = load ptr, ptr %v6
-    %v310.o6 = ptrtoint ptr %v310.o6.p to i64
-    call void @orion_drop(i64 %v310.o6)
-    %v310.o11.p = load ptr, ptr %v11
-    %v310.o11 = ptrtoint ptr %v310.o11.p to i64
-    call void @orion_drop(i64 %v310.o11)
-    %v310.o13 = load i64, ptr %v13.o
-    call void @orion_drop_word(i64 %v310.o13)
-    %v310.o36 = load i64, ptr %v36.o
-    call void @orion_drop_word(i64 %v310.o36)
-    %v310.o47 = load i64, ptr %v47.o
-    call void @orion_drop_word(i64 %v310.o47)
-    %v310.o50 = load i64, ptr %v50.o
-    call void @orion_drop_word(i64 %v310.o50)
-    %v310.o55 = load i64, ptr %v55.o
-    call void @orion_drop_word(i64 %v310.o55)
-    %v310.o58 = load i64, ptr %v58.o
-    call void @orion_drop_word(i64 %v310.o58)
-    %v310.o62.p = load ptr, ptr %v62
-    %v310.o62 = ptrtoint ptr %v310.o62.p to i64
-    call void @orion_drop(i64 %v310.o62)
-    %v310.o110 = load i64, ptr %v110.o
-    call void @orion_drop_word(i64 %v310.o110)
-    %v310.o115 = load i64, ptr %v115.o
-    call void @orion_drop_word(i64 %v310.o115)
-    %v310.o126 = load i64, ptr %v126.o
-    call void @orion_drop_word(i64 %v310.o126)
-    %v310.o162 = load i64, ptr %v162.o
-    call void @orion_drop_word(i64 %v310.o162)
-    %v310.o208 = load i64, ptr %v208.o
-    call void @orion_drop_word(i64 %v310.o208)
-    %v310.o239 = load i64, ptr %v239.o
-    call void @orion_drop_word(i64 %v310.o239)
-    %v310.o242 = load i64, ptr %v242.o
-    call void @orion_drop_word(i64 %v310.o242)
-    %v310.o250 = load i64, ptr %v250.o
-    call void @orion_drop_word(i64 %v310.o250)
-    %v310.o253 = load i64, ptr %v253.o
-    call void @orion_drop_word(i64 %v310.o253)
-    %v310.o269 = load i64, ptr %v269.o
-    call void @orion_drop_word(i64 %v310.o269)
-    %v310.rc = ptrtoint ptr %v309 to i64
-    ret i64 %v310.rc
+    %v308.slot = getelementptr i64, ptr %v0, i64 2
+    %v308.i = load i64, ptr %v308.slot
+    %v308 = inttoptr i64 %v308.i to ptr
+    %v309 = load ptr, ptr %v6
+    %v310 = call ptr @orion_new(i64 32, i64 4)
+    %v310.f0 = getelementptr i64, ptr %v310, i64 0
+    %v310.f0.i = ptrtoint ptr %v306 to i64
+    store i64 %v310.f0.i, ptr %v310.f0
+    call void @orion_keep(ptr %v310, i64 %v310.f0.i)
+    %v310.f1 = getelementptr i64, ptr %v310, i64 1
+    %v310.f1.i = ptrtoint ptr %v307 to i64
+    store i64 %v310.f1.i, ptr %v310.f1
+    call void @orion_keep(ptr %v310, i64 %v310.f1.i)
+    %v310.f2 = getelementptr i64, ptr %v310, i64 2
+    %v310.f2.i = ptrtoint ptr %v308 to i64
+    store i64 %v310.f2.i, ptr %v310.f2
+    call void @orion_keep(ptr %v310, i64 %v310.f2.i)
+    %v310.f3 = getelementptr i64, ptr %v310, i64 3
+    %v310.f3.i = ptrtoint ptr %v309 to i64
+    store i64 %v310.f3.i, ptr %v310.f3
+    call void @orion_keep(ptr %v310, i64 %v310.f3.i)
+    %v310.c = getelementptr i8, ptr %v310, i64 -8
+    store i32 1, ptr %v310.c
+    %v311.o6.p = load ptr, ptr %v6
+    %v311.o6 = ptrtoint ptr %v311.o6.p to i64
+    call void @orion_drop(i64 %v311.o6)
+    %v311.o11.p = load ptr, ptr %v11
+    %v311.o11 = ptrtoint ptr %v311.o11.p to i64
+    call void @orion_drop(i64 %v311.o11)
+    %v311.o13 = load i64, ptr %v13.o
+    call void @orion_drop_word(i64 %v311.o13)
+    %v311.o36 = load i64, ptr %v36.o
+    call void @orion_drop_word(i64 %v311.o36)
+    %v311.o47 = load i64, ptr %v47.o
+    call void @orion_drop_word(i64 %v311.o47)
+    %v311.o50 = load i64, ptr %v50.o
+    call void @orion_drop_word(i64 %v311.o50)
+    %v311.o55 = load i64, ptr %v55.o
+    call void @orion_drop_word(i64 %v311.o55)
+    %v311.o58 = load i64, ptr %v58.o
+    call void @orion_drop_word(i64 %v311.o58)
+    %v311.o62.p = load ptr, ptr %v62
+    %v311.o62 = ptrtoint ptr %v311.o62.p to i64
+    call void @orion_drop(i64 %v311.o62)
+    %v311.o110 = load i64, ptr %v110.o
+    call void @orion_drop_word(i64 %v311.o110)
+    %v311.o115 = load i64, ptr %v115.o
+    call void @orion_drop_word(i64 %v311.o115)
+    %v311.o126 = load i64, ptr %v126.o
+    call void @orion_drop_word(i64 %v311.o126)
+    %v311.o162 = load i64, ptr %v162.o
+    call void @orion_drop_word(i64 %v311.o162)
+    %v311.o209 = load i64, ptr %v209.o
+    call void @orion_drop_word(i64 %v311.o209)
+    %v311.o240 = load i64, ptr %v240.o
+    call void @orion_drop_word(i64 %v311.o240)
+    %v311.o243 = load i64, ptr %v243.o
+    call void @orion_drop_word(i64 %v311.o243)
+    %v311.o251 = load i64, ptr %v251.o
+    call void @orion_drop_word(i64 %v311.o251)
+    %v311.o254 = load i64, ptr %v254.o
+    call void @orion_drop_word(i64 %v311.o254)
+    %v311.o270 = load i64, ptr %v270.o
+    call void @orion_drop_word(i64 %v311.o270)
+    %v311.rc = ptrtoint ptr %v310 to i64
+    ret i64 %v311.rc
 }
-@".at.prog__join_numbers_in.65" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19229:17\00"
-@".at.prog__join_numbers_in.79" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19231:17\00"
-@".at.prog__join_numbers_in.81" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19231:22\00"
-@".at.prog__join_numbers_in.95" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19233:17\00"
-@".at.prog__join_numbers_in.97" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19233:22\00"
-@".at.prog__join_numbers_in.141" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19237:31\00"
-@".at.prog__join_numbers_in.143" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19237:36\00"
-@".at.prog__join_numbers_in.145" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19237:16\00"
-@".at.prog__join_numbers_in.176" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19237:31\00"
-@".at.prog__join_numbers_in.178" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19237:36\00"
-@".at.prog__join_numbers_in.179" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19237:16\00"
-@".at.prog__join_numbers_in.208" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19239:20\00"
-@".at.prog__join_numbers_in.216" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19241:40\00"
-@".at.prog__join_numbers_in.219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19241:56\00"
-@".at.prog__join_numbers_in.223" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19242:39\00"
-@".at.prog__join_numbers_in.226" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19242:55\00"
-@".at.prog__join_numbers_in.249" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19245:82\00"
-@".at.prog__join_numbers_in.258" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19245:129\00"
-@".at.prog__join_numbers_in.266" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19245:155\00"
-@".at.prog__join_numbers_in.277" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19245:16\00"
-@".at.prog__join_numbers_in.288" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19246:16\00"
+@".at.prog__join_numbers_in.65" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19232:17\00"
+@".at.prog__join_numbers_in.79" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19234:17\00"
+@".at.prog__join_numbers_in.81" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19234:22\00"
+@".at.prog__join_numbers_in.95" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19236:17\00"
+@".at.prog__join_numbers_in.97" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19236:22\00"
+@".at.prog__join_numbers_in.141" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19240:31\00"
+@".at.prog__join_numbers_in.143" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19240:36\00"
+@".at.prog__join_numbers_in.145" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19240:16\00"
+@".at.prog__join_numbers_in.176" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19240:31\00"
+@".at.prog__join_numbers_in.178" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19240:36\00"
+@".at.prog__join_numbers_in.179" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19240:16\00"
+@".at.prog__join_numbers_in.209" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19242:20\00"
+@".at.prog__join_numbers_in.217" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19244:40\00"
+@".at.prog__join_numbers_in.220" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19244:56\00"
+@".at.prog__join_numbers_in.224" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19245:39\00"
+@".at.prog__join_numbers_in.227" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19245:55\00"
+@".at.prog__join_numbers_in.250" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19248:82\00"
+@".at.prog__join_numbers_in.259" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19248:129\00"
+@".at.prog__join_numbers_in.267" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19248:155\00"
+@".at.prog__join_numbers_in.278" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19248:16\00"
+@".at.prog__join_numbers_in.289" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19249:16\00"
 
 define i64 @prog__is_lone_number(i64 %p0, i64 %p1) {
 entry:
@@ -257417,29 +257442,29 @@ loop_170_end:
     %v363.rc = ptrtoint ptr %v362 to i64
     ret i64 %v363.rc
 }
-@".at.prog__count_plain.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19260:20\00"
-@".at.prog__count_plain.43" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19265:43\00"
-@".at.prog__count_plain.45" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19265:51\00"
-@".at.prog__count_plain.46" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19265:32\00"
-@".at.prog__count_plain.62" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19268:50\00"
-@".at.prog__count_plain.63" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19268:37\00"
-@".at.prog__count_plain.77" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19270:25\00"
-@".at.prog__count_plain.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19270:45\00"
-@".at.prog__count_plain.98" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19272:25\00"
-@".at.prog__count_plain.103" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19272:45\00"
-@".at.prog__count_plain.119" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19274:25\00"
-@".at.prog__count_plain.191" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19286:24\00"
-@".at.prog__count_plain.199" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19289:24\00"
-@".at.prog__count_plain.204" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19289:50\00"
-@".at.prog__count_plain.217" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19290:20\00"
-@".at.prog__count_plain.228" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19292:25\00"
-@".at.prog__count_plain.248" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19294:32\00"
-@".at.prog__count_plain.254" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19295:24\00"
-@".at.prog__count_plain.284" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19298:71\00"
-@".at.prog__count_plain.289" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19298:91\00"
-@".at.prog__count_plain.307" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19299:24\00"
-@".at.prog__count_plain.323" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19301:56\00"
-@".at.prog__count_plain.335" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19302:20\00"
+@".at.prog__count_plain.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19263:20\00"
+@".at.prog__count_plain.43" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19268:43\00"
+@".at.prog__count_plain.45" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19268:51\00"
+@".at.prog__count_plain.46" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19268:32\00"
+@".at.prog__count_plain.62" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19271:50\00"
+@".at.prog__count_plain.63" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19271:37\00"
+@".at.prog__count_plain.77" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19273:25\00"
+@".at.prog__count_plain.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19273:45\00"
+@".at.prog__count_plain.98" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19275:25\00"
+@".at.prog__count_plain.103" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19275:45\00"
+@".at.prog__count_plain.119" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19277:25\00"
+@".at.prog__count_plain.191" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19289:24\00"
+@".at.prog__count_plain.199" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19292:24\00"
+@".at.prog__count_plain.204" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19292:50\00"
+@".at.prog__count_plain.217" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19293:20\00"
+@".at.prog__count_plain.228" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19295:25\00"
+@".at.prog__count_plain.248" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19297:32\00"
+@".at.prog__count_plain.254" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19298:24\00"
+@".at.prog__count_plain.284" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19301:71\00"
+@".at.prog__count_plain.289" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19301:91\00"
+@".at.prog__count_plain.307" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19302:24\00"
+@".at.prog__count_plain.323" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19304:56\00"
+@".at.prog__count_plain.335" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19305:20\00"
 
 define i64 @prog__is_plain_answer(i64 %p0) {
 entry:
@@ -258206,19 +258231,20 @@ if_354_then.lanes:
     %v410.h = ptrtoint ptr %v410 to i64
     call void @orion_hold_word(i64 %v410.h)
     call void @orion_drop_word(i64 %v410.h)
-    %v411 = add i64 0, 1
-    store i64 %v411, ptr %v252
-    %v412 = add i64 0, 0
+    %v411 = add i64 0, 0
+    %v412 = add i64 0, 1
+    store i64 %v412, ptr %v252
+    %v413 = add i64 0, 0
     br label %if_354_merge.lanes
 if_354_else.lanes:
     br label %if_354_merge.lanes
 if_354_merge.lanes:
     br label %for_326_step.lanes
 for_326_step.lanes:
-    %v419 = add i64 0, 1
-    %v420 = add i64 %v387, %v419
-    store i64 %v420, ptr %v329
-    %v421 = add i64 0, 0
+    %v420 = add i64 0, 1
+    %v421 = add i64 %v387, %v420
+    store i64 %v421, ptr %v329
+    %v422 = add i64 0, 0
     br label %for_326_header.lanes
 for_326_end:
     br label %if_324_merge
@@ -258227,57 +258253,57 @@ if_324_else:
 if_324_merge:
     br label %if_317_merge
 if_317_else:
-    %v430.slot = getelementptr i64, ptr %v302, i64 0
-    %v430.i = load i64, ptr %v430.slot
-    %v430 = inttoptr i64 %v430.i to ptr
-    %v431 = getelementptr i8, ptr @.str_13875, i64 16
-    %v432.e = call i64 @orion_text_eq(ptr %v430, ptr %v431)
-    %v432 = add i64 %v432.e, 0
-    %v433.cb = icmp ne i64 %v432, 0
-    br i1 %v433.cb, label %if_385_then, label %if_385_else
+    %v431.slot = getelementptr i64, ptr %v302, i64 0
+    %v431.i = load i64, ptr %v431.slot
+    %v431 = inttoptr i64 %v431.i to ptr
+    %v432 = getelementptr i8, ptr @.str_13875, i64 16
+    %v433.e = call i64 @orion_text_eq(ptr %v431, ptr %v432)
+    %v433 = add i64 %v433.e, 0
+    %v434.cb = icmp ne i64 %v433, 0
+    br i1 %v434.cb, label %if_385_then, label %if_385_else
 if_385_then:
-    %v435.slot = getelementptr i64, ptr %v302, i64 2
-    %v435 = load i64, ptr %v435.slot
-    %v436 = add i64 0, 0
-    %v437.b = icmp sge i64 %v435, %v436
-    %v437 = zext i1 %v437.b to i64
+    %v436.slot = getelementptr i64, ptr %v302, i64 2
+    %v436 = load i64, ptr %v436.slot
+    %v437 = add i64 0, 0
+    %v438.b = icmp sge i64 %v436, %v437
+    %v438 = zext i1 %v438.b to i64
     br label %if_385_merge
 if_385_else:
-    %v440 = add i64 0, 0
+    %v441 = add i64 0, 0
     br label %if_385_merge
 if_385_merge:
-    %v443 = phi i64 [ %v437, %if_385_then ], [ %v440, %if_385_else ]
-    %v444.cb = icmp ne i64 %v443, 0
-    br i1 %v444.cb, label %if_396_then, label %if_396_else
+    %v444 = phi i64 [ %v438, %if_385_then ], [ %v441, %if_385_else ]
+    %v445.cb = icmp ne i64 %v444, 0
+    br i1 %v445.cb, label %if_396_then, label %if_396_else
 if_396_then:
-    %v446 = load ptr, ptr %v9
-    %v447 = call i64 @orion_list_read(ptr %v446, i64 %v272, ptr @".at.prog__count_facts.447")
-    %v448.cb = icmp ne i64 %v447, 0
-    br i1 %v448.cb, label %if_400_then, label %if_400_else
+    %v447 = load ptr, ptr %v9
+    %v448 = call i64 @orion_list_read(ptr %v447, i64 %v272, ptr @".at.prog__count_facts.448")
+    %v449.cb = icmp ne i64 %v448, 0
+    br i1 %v449.cb, label %if_400_then, label %if_400_else
 if_400_then:
-    %v450.slot = getelementptr i64, ptr %v302, i64 2
-    %v450 = load i64, ptr %v450.slot
-    %v451 = call i64 @orion_list_read(ptr %v290, i64 %v450, ptr @".at.prog__count_facts.451")
-    %v452.n = icmp eq i64 %v451, 0
-    %v452 = zext i1 %v452.n to i64
+    %v451.slot = getelementptr i64, ptr %v302, i64 2
+    %v451 = load i64, ptr %v451.slot
+    %v452 = call i64 @orion_list_read(ptr %v290, i64 %v451, ptr @".at.prog__count_facts.452")
+    %v453.n = icmp eq i64 %v452, 0
+    %v453 = zext i1 %v453.n to i64
     br label %if_400_merge
 if_400_else:
-    %v455 = add i64 0, 0
+    %v456 = add i64 0, 0
     br label %if_400_merge
 if_400_merge:
-    %v458 = phi i64 [ %v452, %if_400_then ], [ %v455, %if_400_else ]
-    %v459.cb = icmp ne i64 %v458, 0
-    br i1 %v459.cb, label %if_411_then, label %if_411_else
+    %v459 = phi i64 [ %v453, %if_400_then ], [ %v456, %if_400_else ]
+    %v460.cb = icmp ne i64 %v459, 0
+    br i1 %v460.cb, label %if_411_then, label %if_411_else
 if_411_then:
-    %v461 = add i64 0, 0
-    %v462 = load ptr, ptr %v9
-    call void @orion_list_write(ptr %v462, i64 %v272, i64 %v461, ptr @".at.prog__count_facts.463")
-    %v463 = getelementptr i8, ptr %v462, i64 0
-    call void @orion_keep_in_ptr(ptr %v9, ptr %v463)
-    %v464 = add i64 0, 0
-    %v465 = add i64 0, 1
-    store i64 %v465, ptr %v252
-    %v466 = add i64 0, 0
+    %v462 = add i64 0, 0
+    %v463 = load ptr, ptr %v9
+    call void @orion_list_write(ptr %v463, i64 %v272, i64 %v462, ptr @".at.prog__count_facts.464")
+    %v464 = getelementptr i8, ptr %v463, i64 0
+    call void @orion_keep_in_ptr(ptr %v9, ptr %v464)
+    %v465 = add i64 0, 0
+    %v466 = add i64 0, 1
+    store i64 %v466, ptr %v252
+    %v467 = add i64 0, 0
     br label %if_411_merge
 if_411_else:
     br label %if_411_merge
@@ -258290,124 +258316,124 @@ if_396_merge:
 if_317_merge:
     br label %fin_291_step
 fin_291_step:
-    %v479 = add i64 0, 1
-    %v480 = add i64 %v298, %v479
-    store i64 %v480, ptr %v293
-    %v481 = add i64 0, 0
+    %v480 = add i64 0, 1
+    %v481 = add i64 %v298, %v480
+    store i64 %v481, ptr %v293
+    %v482 = add i64 0, 0
     br label %fin_291_header
 fin_291_end:
     br label %for_266_step
 for_266_step:
-    %v486 = add i64 0, 1
-    %v487 = add i64 %v272, %v486
-    store i64 %v487, ptr %v268
-    %v488 = add i64 0, 0
+    %v487 = add i64 0, 1
+    %v488 = add i64 %v272, %v487
+    store i64 %v488, ptr %v268
+    %v489 = add i64 0, 0
     br label %for_266_header
 for_266_end:
     br label %loop_254_header
 loop_254_end:
-    %v493 = load ptr, ptr %v3
-    %v494 = load ptr, ptr %v6
-    %v495 = load ptr, ptr %v9
-    %v496 = load ptr, ptr %v12
-    %v497 = load ptr, ptr %v15
-    %v498.a0 = ptrtoint ptr %v0 to i64
-    %v498 = call i64 @prog__is_steady(i64 %v498.a0)
-    %v499 = call ptr @orion_new(i64 48, i64 4)
-    %v499.f0 = getelementptr i64, ptr %v499, i64 0
-    %v499.f0.i = ptrtoint ptr %v493 to i64
-    store i64 %v499.f0.i, ptr %v499.f0
-    call void @orion_keep(ptr %v499, i64 %v499.f0.i)
-    %v499.f1 = getelementptr i64, ptr %v499, i64 1
-    %v499.f1.i = ptrtoint ptr %v494 to i64
-    store i64 %v499.f1.i, ptr %v499.f1
-    call void @orion_keep(ptr %v499, i64 %v499.f1.i)
-    %v499.f2 = getelementptr i64, ptr %v499, i64 2
-    %v499.f2.i = ptrtoint ptr %v495 to i64
-    store i64 %v499.f2.i, ptr %v499.f2
-    call void @orion_keep(ptr %v499, i64 %v499.f2.i)
-    %v499.f3 = getelementptr i64, ptr %v499, i64 3
-    %v499.f3.i = ptrtoint ptr %v496 to i64
-    store i64 %v499.f3.i, ptr %v499.f3
-    call void @orion_keep(ptr %v499, i64 %v499.f3.i)
-    %v499.f4 = getelementptr i64, ptr %v499, i64 4
-    %v499.f4.i = ptrtoint ptr %v497 to i64
-    store i64 %v499.f4.i, ptr %v499.f4
-    call void @orion_keep(ptr %v499, i64 %v499.f4.i)
-    %v499.f5 = getelementptr i64, ptr %v499, i64 5
-    store i64 %v498, ptr %v499.f5
-    %v499.c = getelementptr i8, ptr %v499, i64 -8
-    store i32 1, ptr %v499.c
-    %v500.o1 = load i64, ptr %v1.o
-    call void @orion_drop_word(i64 %v500.o1)
-    %v500.o3.p = load ptr, ptr %v3
-    %v500.o3 = ptrtoint ptr %v500.o3.p to i64
-    call void @orion_drop(i64 %v500.o3)
-    %v500.o6.p = load ptr, ptr %v6
-    %v500.o6 = ptrtoint ptr %v500.o6.p to i64
-    call void @orion_drop(i64 %v500.o6)
-    %v500.o9.p = load ptr, ptr %v9
-    %v500.o9 = ptrtoint ptr %v500.o9.p to i64
-    call void @orion_drop(i64 %v500.o9)
-    %v500.o12.p = load ptr, ptr %v12
-    %v500.o12 = ptrtoint ptr %v500.o12.p to i64
-    call void @orion_drop(i64 %v500.o12)
-    %v500.o15.p = load ptr, ptr %v15
-    %v500.o15 = ptrtoint ptr %v500.o15.p to i64
-    call void @orion_drop(i64 %v500.o15)
-    %v500.o39 = load i64, ptr %v39.o
-    call void @orion_drop_word(i64 %v500.o39)
-    %v500.o67 = load i64, ptr %v67.o
-    call void @orion_drop_word(i64 %v500.o67)
-    %v500.o144 = load i64, ptr %v144.o
-    call void @orion_drop_word(i64 %v500.o144)
-    %v500.o290 = load i64, ptr %v290.o
-    call void @orion_drop_word(i64 %v500.o290)
-    %v500.o321 = load i64, ptr %v321.o
-    call void @orion_drop_word(i64 %v500.o321)
-    %v500.o331 = load i64, ptr %v331.o
-    call void @orion_drop_word(i64 %v500.o331)
-    %v500.o332 = load i64, ptr %v332.o
-    call void @orion_drop_word(i64 %v500.o332)
-    %v500.rc = ptrtoint ptr %v499 to i64
-    ret i64 %v500.rc
+    %v494 = load ptr, ptr %v3
+    %v495 = load ptr, ptr %v6
+    %v496 = load ptr, ptr %v9
+    %v497 = load ptr, ptr %v12
+    %v498 = load ptr, ptr %v15
+    %v499.a0 = ptrtoint ptr %v0 to i64
+    %v499 = call i64 @prog__is_steady(i64 %v499.a0)
+    %v500 = call ptr @orion_new(i64 48, i64 4)
+    %v500.f0 = getelementptr i64, ptr %v500, i64 0
+    %v500.f0.i = ptrtoint ptr %v494 to i64
+    store i64 %v500.f0.i, ptr %v500.f0
+    call void @orion_keep(ptr %v500, i64 %v500.f0.i)
+    %v500.f1 = getelementptr i64, ptr %v500, i64 1
+    %v500.f1.i = ptrtoint ptr %v495 to i64
+    store i64 %v500.f1.i, ptr %v500.f1
+    call void @orion_keep(ptr %v500, i64 %v500.f1.i)
+    %v500.f2 = getelementptr i64, ptr %v500, i64 2
+    %v500.f2.i = ptrtoint ptr %v496 to i64
+    store i64 %v500.f2.i, ptr %v500.f2
+    call void @orion_keep(ptr %v500, i64 %v500.f2.i)
+    %v500.f3 = getelementptr i64, ptr %v500, i64 3
+    %v500.f3.i = ptrtoint ptr %v497 to i64
+    store i64 %v500.f3.i, ptr %v500.f3
+    call void @orion_keep(ptr %v500, i64 %v500.f3.i)
+    %v500.f4 = getelementptr i64, ptr %v500, i64 4
+    %v500.f4.i = ptrtoint ptr %v498 to i64
+    store i64 %v500.f4.i, ptr %v500.f4
+    call void @orion_keep(ptr %v500, i64 %v500.f4.i)
+    %v500.f5 = getelementptr i64, ptr %v500, i64 5
+    store i64 %v499, ptr %v500.f5
+    %v500.c = getelementptr i8, ptr %v500, i64 -8
+    store i32 1, ptr %v500.c
+    %v501.o1 = load i64, ptr %v1.o
+    call void @orion_drop_word(i64 %v501.o1)
+    %v501.o3.p = load ptr, ptr %v3
+    %v501.o3 = ptrtoint ptr %v501.o3.p to i64
+    call void @orion_drop(i64 %v501.o3)
+    %v501.o6.p = load ptr, ptr %v6
+    %v501.o6 = ptrtoint ptr %v501.o6.p to i64
+    call void @orion_drop(i64 %v501.o6)
+    %v501.o9.p = load ptr, ptr %v9
+    %v501.o9 = ptrtoint ptr %v501.o9.p to i64
+    call void @orion_drop(i64 %v501.o9)
+    %v501.o12.p = load ptr, ptr %v12
+    %v501.o12 = ptrtoint ptr %v501.o12.p to i64
+    call void @orion_drop(i64 %v501.o12)
+    %v501.o15.p = load ptr, ptr %v15
+    %v501.o15 = ptrtoint ptr %v501.o15.p to i64
+    call void @orion_drop(i64 %v501.o15)
+    %v501.o39 = load i64, ptr %v39.o
+    call void @orion_drop_word(i64 %v501.o39)
+    %v501.o67 = load i64, ptr %v67.o
+    call void @orion_drop_word(i64 %v501.o67)
+    %v501.o144 = load i64, ptr %v144.o
+    call void @orion_drop_word(i64 %v501.o144)
+    %v501.o290 = load i64, ptr %v290.o
+    call void @orion_drop_word(i64 %v501.o290)
+    %v501.o321 = load i64, ptr %v321.o
+    call void @orion_drop_word(i64 %v501.o321)
+    %v501.o331 = load i64, ptr %v331.o
+    call void @orion_drop_word(i64 %v501.o331)
+    %v501.o332 = load i64, ptr %v332.o
+    call void @orion_drop_word(i64 %v501.o332)
+    %v501.rc = ptrtoint ptr %v500 to i64
+    ret i64 %v501.rc
 }
-@".at.prog__count_facts.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19320:21\00"
-@".at.prog__count_facts.144" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19332:27\00"
-@".at.prog__count_facts.146" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19333:50\00"
-@".at.prog__count_facts.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19334:31\00"
-@".at.prog__count_facts.159" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19334:36\00"
-@".at.prog__count_facts.160" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19334:66\00"
-@".at.prog__count_facts.162" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19334:77\00"
-@".at.prog__count_facts.166" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19334:20\00"
-@".at.prog__count_facts.204" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19337:20\00"
-@".at.prog__count_facts.211" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19338:46\00"
-@".at.prog__count_facts.223" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19339:27\00"
-@".at.prog__count_facts.224" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19339:31\00"
-@".at.prog__count_facts.225" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19339:61\00"
-@".at.prog__count_facts.227" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19339:71\00"
-@".at.prog__count_facts.231" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19339:16\00"
-@".at.prog__count_facts.276" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19346:25\00"
-@".at.prog__count_facts.321" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19350:31\00"
-@".at.prog__count_facts.323" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19351:29\00"
-@".at.prog__count_facts.350" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:42\00"
-@".at.prog__count_facts.351" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:47\00"
-@".at.prog__count_facts.352" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:37\00"
-@".at.prog__count_facts.356" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:75\00"
-@".at.prog__count_facts.357" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:65\00"
-@".at.prog__count_facts.368" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:43\00"
-@".at.prog__count_facts.369" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:48\00"
-@".at.prog__count_facts.372" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:32\00"
-@".at.prog__count_facts.391" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:42\00"
-@".at.prog__count_facts.392" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:47\00"
-@".at.prog__count_facts.393" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:37\00"
-@".at.prog__count_facts.397" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:65\00"
-@".at.prog__count_facts.407" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:43\00"
-@".at.prog__count_facts.408" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:48\00"
-@".at.prog__count_facts.410" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:32\00"
-@".at.prog__count_facts.447" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:30\00"
-@".at.prog__count_facts.451" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:47\00"
-@".at.prog__count_facts.463" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19358:24\00"
+@".at.prog__count_facts.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19323:21\00"
+@".at.prog__count_facts.144" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19335:27\00"
+@".at.prog__count_facts.146" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19336:50\00"
+@".at.prog__count_facts.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19337:31\00"
+@".at.prog__count_facts.159" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19337:36\00"
+@".at.prog__count_facts.160" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19337:66\00"
+@".at.prog__count_facts.162" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19337:77\00"
+@".at.prog__count_facts.166" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19337:20\00"
+@".at.prog__count_facts.204" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19340:20\00"
+@".at.prog__count_facts.211" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19341:46\00"
+@".at.prog__count_facts.223" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19342:27\00"
+@".at.prog__count_facts.224" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19342:31\00"
+@".at.prog__count_facts.225" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19342:61\00"
+@".at.prog__count_facts.227" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19342:71\00"
+@".at.prog__count_facts.231" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19342:16\00"
+@".at.prog__count_facts.276" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19349:25\00"
+@".at.prog__count_facts.321" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19353:31\00"
+@".at.prog__count_facts.323" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19354:29\00"
+@".at.prog__count_facts.350" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:42\00"
+@".at.prog__count_facts.351" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:47\00"
+@".at.prog__count_facts.352" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:37\00"
+@".at.prog__count_facts.356" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:75\00"
+@".at.prog__count_facts.357" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:65\00"
+@".at.prog__count_facts.368" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:43\00"
+@".at.prog__count_facts.369" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:48\00"
+@".at.prog__count_facts.372" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:32\00"
+@".at.prog__count_facts.391" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:42\00"
+@".at.prog__count_facts.392" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:47\00"
+@".at.prog__count_facts.393" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:37\00"
+@".at.prog__count_facts.397" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19356:65\00"
+@".at.prog__count_facts.407" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:43\00"
+@".at.prog__count_facts.408" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:48\00"
+@".at.prog__count_facts.410" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19357:32\00"
+@".at.prog__count_facts.448" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19360:30\00"
+@".at.prog__count_facts.452" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19360:47\00"
+@".at.prog__count_facts.464" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19361:24\00"
 
 define i64 @prog__is_steady(i64 %p0) {
 entry:
@@ -258567,7 +258593,7 @@ fin_1_end:
     %v109 = add i64 0, 1
     ret i64 %v109
 }
-@".at.prog__is_steady.61" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19368:37\00"
+@".at.prog__is_steady.61" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19371:37\00"
 
 define i64 @prog__is_read_from(i64 %p0) {
 entry:
@@ -258667,8 +258693,8 @@ if_5_merge:
     %v40 = phi i64 [ %v22, %if_10_merge ], [ %v37, %if_28_merge ]
     ret i64 %v40
 }
-@".at.prog__arrives_held.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19382:66\00"
-@".at.prog__arrives_held.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19382:53\00"
+@".at.prog__arrives_held.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19385:66\00"
+@".at.prog__arrives_held.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19385:53\00"
 
 define i64 @prog__put_into(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -258896,14 +258922,14 @@ if_21_merge:
     call void @orion_drop(i64 %v156.o6)
     ret i64 %v155
 }
-@".at.prog__put_into.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19389:18\00"
-@".at.prog__put_into.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19391:15\00"
-@".at.prog__put_into.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19391:40\00"
-@".at.prog__put_into.91" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19396:19\00"
-@".at.prog__put_into.97" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19397:30\00"
-@".at.prog__put_into.116" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19396:19\00"
-@".at.prog__put_into.122" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19397:30\00"
-@".at.prog__put_into.143" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19400:21\00"
+@".at.prog__put_into.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19392:18\00"
+@".at.prog__put_into.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19394:15\00"
+@".at.prog__put_into.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19394:40\00"
+@".at.prog__put_into.91" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19399:19\00"
+@".at.prog__put_into.97" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19400:30\00"
+@".at.prog__put_into.116" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19399:19\00"
+@".at.prog__put_into.122" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19400:30\00"
+@".at.prog__put_into.143" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19403:21\00"
 
 define i64 @prog__count_values(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -258976,35 +259002,35 @@ entry:
     store i64 0, ptr %v446.o
     %v460.o = alloca i64, align 8
     store i64 0, ptr %v460.o
-    %v497 = alloca i64, align 8
-    %v500.o = alloca i64, align 8
-    store i64 0, ptr %v500.o
-    %v501.o = alloca i64, align 8
-    store i64 0, ptr %v501.o
+    %v499 = alloca i64, align 8
     %v502.o = alloca i64, align 8
     store i64 0, ptr %v502.o
     %v503.o = alloca i64, align 8
     store i64 0, ptr %v503.o
-    %v535.o = alloca i64, align 8
-    store i64 0, ptr %v535.o
-    %v583.o = alloca i64, align 8
-    store i64 0, ptr %v583.o
-    %v618 = alloca i64, align 8
-    %v623 = alloca i64, align 8
-    store i64 0, ptr %v623
-    %v626 = alloca i64, align 8
-    %v710 = alloca i64, align 8
-    %v737.o = alloca i64, align 8
-    store i64 0, ptr %v737.o
-    %v814.o = alloca i64, align 8
-    store i64 0, ptr %v814.o
-    %v865.o = alloca i64, align 8
-    store i64 0, ptr %v865.o
-    %v932.o = alloca i64, align 8
-    store i64 0, ptr %v932.o
-    %v1002.o = alloca i64, align 8
-    store i64 0, ptr %v1002.o
-    %v1079 = alloca i64, align 8
+    %v504.o = alloca i64, align 8
+    store i64 0, ptr %v504.o
+    %v505.o = alloca i64, align 8
+    store i64 0, ptr %v505.o
+    %v537.o = alloca i64, align 8
+    store i64 0, ptr %v537.o
+    %v585.o = alloca i64, align 8
+    store i64 0, ptr %v585.o
+    %v622 = alloca i64, align 8
+    %v627 = alloca i64, align 8
+    store i64 0, ptr %v627
+    %v630 = alloca i64, align 8
+    %v714 = alloca i64, align 8
+    %v741.o = alloca i64, align 8
+    store i64 0, ptr %v741.o
+    %v818.o = alloca i64, align 8
+    store i64 0, ptr %v818.o
+    %v869.o = alloca i64, align 8
+    store i64 0, ptr %v869.o
+    %v936.o = alloca i64, align 8
+    store i64 0, ptr %v936.o
+    %v1006.o = alloca i64, align 8
+    store i64 0, ptr %v1006.o
+    %v1083 = alloca i64, align 8
     %v0 = inttoptr i64 %p0 to ptr
     %v1 = add i64 0, %p1
     %v2 = inttoptr i64 %p2 to ptr
@@ -259776,27 +259802,29 @@ if_388_then.lanes:
     %v461.h = ptrtoint ptr %v461 to i64
     call void @orion_hold_word(i64 %v461.h)
     call void @orion_drop_word(i64 %v461.h)
-    %v462.cb = icmp ne i64 %v312, 0
-    br i1 %v462.cb, label %if_395_then.lanes, label %if_395_else.lanes
+    %v462 = add i64 0, 0
+    %v463.cb = icmp ne i64 %v312, 0
+    br i1 %v463.cb, label %if_395_then.lanes, label %if_395_else.lanes
 if_395_then.lanes:
     br label %if_395_merge.lanes
 if_395_else.lanes:
-    %v466 = call i64 @orion_list_read(ptr %v372, i64 %v460, ptr @".at.prog__count_values.466")
-    %v467 = call i64 @orion_list_read(ptr %v372, i64 %v62, ptr @".at.prog__count_values.467")
-    %v468.b = icmp ne i64 %v466, %v467
-    %v468 = zext i1 %v468.b to i64
+    %v467 = call i64 @orion_list_read(ptr %v372, i64 %v460, ptr @".at.prog__count_values.467")
+    %v468 = call i64 @orion_list_read(ptr %v372, i64 %v62, ptr @".at.prog__count_values.468")
+    %v469.b = icmp ne i64 %v467, %v468
+    %v469 = zext i1 %v469.b to i64
     br label %if_395_merge.lanes
 if_395_merge.lanes:
-    %v471 = phi i64 [ %v312, %if_395_then.lanes ], [ %v468, %if_395_else.lanes ]
-    %v472.cb = icmp ne i64 %v471, 0
-    br i1 %v472.cb, label %if_407_then.lanes, label %if_407_else.lanes
+    %v472 = phi i64 [ %v312, %if_395_then.lanes ], [ %v469, %if_395_else.lanes ]
+    %v473.cb = icmp ne i64 %v472, 0
+    br i1 %v473.cb, label %if_407_then.lanes, label %if_407_else.lanes
 if_407_then.lanes:
-    %v474 = add i64 0, 1
-    call void @orion_list_write(ptr %v373, i64 %v460, i64 %v474, ptr @".at.prog__count_values.475")
-    %v475 = getelementptr i8, ptr %v373, i64 0
-    %v475.h = ptrtoint ptr %v475 to i64
-    call void @orion_hold_word(i64 %v475.h)
-    call void @orion_drop_word(i64 %v475.h)
+    %v475 = add i64 0, 1
+    call void @orion_list_write(ptr %v373, i64 %v460, i64 %v475, ptr @".at.prog__count_values.476")
+    %v476 = getelementptr i8, ptr %v373, i64 0
+    %v476.h = ptrtoint ptr %v476 to i64
+    call void @orion_hold_word(i64 %v476.h)
+    call void @orion_drop_word(i64 %v476.h)
+    %v477 = add i64 0, 0
     br label %if_407_merge.lanes
 if_407_else.lanes:
     br label %if_407_merge.lanes
@@ -259807,125 +259835,125 @@ if_388_else.lanes:
 if_388_merge.lanes:
     br label %fin_365_step.lanes
 fin_365_step.lanes:
-    %v486 = add i64 0, 1
-    %v487 = add i64 %v442, %v486
-    store i64 %v487, ptr %v367
-    %v488 = add i64 0, 0
+    %v488 = add i64 0, 1
+    %v489 = add i64 %v442, %v488
+    store i64 %v489, ptr %v367
+    %v490 = add i64 0, 0
     br label %fin_365_header.lanes
 fin_365_end:
-    %v491 = add i64 0, 8
-    %v492.b = icmp sge i64 %v301, %v491
-    %v492 = zext i1 %v492.b to i64
-    %v493.cb = icmp ne i64 %v492, 0
-    br i1 %v493.cb, label %if_430_then, label %if_430_else
+    %v493 = add i64 0, 8
+    %v494.b = icmp sge i64 %v301, %v493
+    %v494 = zext i1 %v494.b to i64
+    %v495.cb = icmp ne i64 %v494, 0
+    br i1 %v495.cb, label %if_430_then, label %if_430_else
 if_430_then:
-    %v495.slot = getelementptr i64, ptr %v66, i64 6
-    %v495.i = load i64, ptr %v495.slot
-    %v495 = inttoptr i64 %v495.i to ptr
-    %v496 = call i64 @orion_list_len(ptr %v495)
-    %v498 = add i64 0, 0
-    store i64 %v498, ptr %v497
-    %v499 = add i64 0, 0
-    %v500 = load ptr, ptr %v37
-    %v500.h = ptrtoint ptr %v500 to i64
-    call void @orion_hold_word(i64 %v500.h)
-    %v500.was = load i64, ptr %v500.o
-    store i64 %v500.h, ptr %v500.o
-    call void @orion_drop_word(i64 %v500.was)
-    %v501 = load ptr, ptr %v40
-    %v501.h = ptrtoint ptr %v501 to i64
-    call void @orion_hold_word(i64 %v501.h)
-    %v501.was = load i64, ptr %v501.o
-    store i64 %v501.h, ptr %v501.o
-    call void @orion_drop_word(i64 %v501.was)
-    %v502 = load ptr, ptr %v34
+    %v497.slot = getelementptr i64, ptr %v66, i64 6
+    %v497.i = load i64, ptr %v497.slot
+    %v497 = inttoptr i64 %v497.i to ptr
+    %v498 = call i64 @orion_list_len(ptr %v497)
+    %v500 = add i64 0, 0
+    store i64 %v500, ptr %v499
+    %v501 = add i64 0, 0
+    %v502 = load ptr, ptr %v37
     %v502.h = ptrtoint ptr %v502 to i64
     call void @orion_hold_word(i64 %v502.h)
     %v502.was = load i64, ptr %v502.o
     store i64 %v502.h, ptr %v502.o
     call void @orion_drop_word(i64 %v502.was)
-    %v503 = load ptr, ptr %v43
+    %v503 = load ptr, ptr %v40
     %v503.h = ptrtoint ptr %v503 to i64
     call void @orion_hold_word(i64 %v503.h)
     %v503.was = load i64, ptr %v503.o
     store i64 %v503.h, ptr %v503.o
     call void @orion_drop_word(i64 %v503.was)
-    %v504 = load i64, ptr %v497
-    %v505 = call i64 @orion_lanes_ok(ptr %v495, i64 %v496, i64 %v504, i64 8, i64 1)
-    %v506 = call i64 @orion_lanes_ok(ptr %v500, i64 %v496, i64 %v504, i64 8, i64 0)
-    %v507.la = icmp ne i64 %v505, 0
-    %v507.lb = icmp ne i64 %v506, 0
-    %v507.lr = and i1 %v507.la, %v507.lb
-    %v507 = zext i1 %v507.lr to i64
-    %v508 = call i64 @orion_lanes_ok(ptr %v501, i64 %v496, i64 %v504, i64 8, i64 0)
+    %v504 = load ptr, ptr %v34
+    %v504.h = ptrtoint ptr %v504 to i64
+    call void @orion_hold_word(i64 %v504.h)
+    %v504.was = load i64, ptr %v504.o
+    store i64 %v504.h, ptr %v504.o
+    call void @orion_drop_word(i64 %v504.was)
+    %v505 = load ptr, ptr %v43
+    %v505.h = ptrtoint ptr %v505 to i64
+    call void @orion_hold_word(i64 %v505.h)
+    %v505.was = load i64, ptr %v505.o
+    store i64 %v505.h, ptr %v505.o
+    call void @orion_drop_word(i64 %v505.was)
+    %v506 = load i64, ptr %v499
+    %v507 = call i64 @orion_lanes_ok(ptr %v497, i64 %v498, i64 %v506, i64 8, i64 1)
+    %v508 = call i64 @orion_lanes_ok(ptr %v502, i64 %v498, i64 %v506, i64 8, i64 0)
     %v509.la = icmp ne i64 %v507, 0
     %v509.lb = icmp ne i64 %v508, 0
     %v509.lr = and i1 %v509.la, %v509.lb
     %v509 = zext i1 %v509.lr to i64
-    %v510 = call i64 @orion_lanes_ok(ptr %v502, i64 %v496, i64 %v504, i64 8, i64 0)
+    %v510 = call i64 @orion_lanes_ok(ptr %v503, i64 %v498, i64 %v506, i64 8, i64 0)
     %v511.la = icmp ne i64 %v509, 0
     %v511.lb = icmp ne i64 %v510, 0
     %v511.lr = and i1 %v511.la, %v511.lb
     %v511 = zext i1 %v511.lr to i64
-    %v512 = call i64 @orion_lanes_ok(ptr %v503, i64 %v496, i64 %v504, i64 0, i64 0)
+    %v512 = call i64 @orion_lanes_ok(ptr %v504, i64 %v498, i64 %v506, i64 8, i64 0)
     %v513.la = icmp ne i64 %v511, 0
     %v513.lb = icmp ne i64 %v512, 0
     %v513.lr = and i1 %v513.la, %v513.lb
     %v513 = zext i1 %v513.lr to i64
-    %v514.cb = icmp ne i64 %v513, 0
-    br i1 %v514.cb, label %fin_432_header.lanes, label %fin_432_header
+    %v514 = call i64 @orion_lanes_ok(ptr %v505, i64 %v498, i64 %v506, i64 0, i64 0)
+    %v515.la = icmp ne i64 %v513, 0
+    %v515.lb = icmp ne i64 %v514, 0
+    %v515.lr = and i1 %v515.la, %v515.lb
+    %v515 = zext i1 %v515.lr to i64
+    %v516.cb = icmp ne i64 %v515, 0
+    br i1 %v516.cb, label %fin_432_header.lanes, label %fin_432_header
 fin_432_header:
-    %v516 = load i64, ptr %v497
-    %v517.b = icmp slt i64 %v516, %v496
-    %v517 = zext i1 %v517.b to i64
-    %v518.cb = icmp ne i64 %v517, 0
-    br i1 %v518.cb, label %fin_432_body, label %fin_432_end
+    %v518 = load i64, ptr %v499
+    %v519.b = icmp slt i64 %v518, %v498
+    %v519 = zext i1 %v519.b to i64
+    %v520.cb = icmp ne i64 %v519, 0
+    br i1 %v520.cb, label %fin_432_body, label %fin_432_end
 fin_432_body:
-    %v520 = call i64 @orion_list_read(ptr %v495, i64 %v516, ptr null)
-    %v521 = add i64 0, 0
-    %v522.b = icmp sge i64 %v520, %v521
-    %v522 = zext i1 %v522.b to i64
-    %v523.cb = icmp ne i64 %v522, 0
-    br i1 %v523.cb, label %if_446_then, label %if_446_else
+    %v522 = call i64 @orion_list_read(ptr %v497, i64 %v518, ptr null)
+    %v523 = add i64 0, 0
+    %v524.b = icmp sge i64 %v522, %v523
+    %v524 = zext i1 %v524.b to i64
+    %v525.cb = icmp ne i64 %v524, 0
+    br i1 %v525.cb, label %if_446_then, label %if_446_else
 if_446_then:
-    %v525.b = icmp slt i64 %v520, %v62
-    %v525 = zext i1 %v525.b to i64
+    %v527.b = icmp slt i64 %v522, %v62
+    %v527 = zext i1 %v527.b to i64
     br label %if_446_merge
 if_446_else:
-    %v528 = add i64 0, 0
+    %v530 = add i64 0, 0
     br label %if_446_merge
 if_446_merge:
-    %v531 = phi i64 [ %v525, %if_446_then ], [ %v528, %if_446_else ]
-    %v532.cb = icmp ne i64 %v531, 0
-    br i1 %v532.cb, label %if_455_then, label %if_455_else
+    %v533 = phi i64 [ %v527, %if_446_then ], [ %v530, %if_446_else ]
+    %v534.cb = icmp ne i64 %v533, 0
+    br i1 %v534.cb, label %if_455_then, label %if_455_else
 if_455_then:
-    %v534 = load ptr, ptr %v37
-    %v535 = call i64 @orion_list_read(ptr %v534, i64 %v520, ptr @".at.prog__count_values.535")
-    %v535.h = add i64 0, %v535
-    call void @orion_hold_word(i64 %v535.h)
-    %v535.was = load i64, ptr %v535.o
-    store i64 %v535.h, ptr %v535.o
-    call void @orion_drop_word(i64 %v535.was)
-    %v536 = load ptr, ptr %v40
-    call void @orion_list_write(ptr %v536, i64 %v535, i64 %v62, ptr @".at.prog__count_values.537")
-    %v537 = getelementptr i8, ptr %v536, i64 0
-    call void @orion_keep_in_ptr(ptr %v40, ptr %v537)
-    %v538 = add i64 0, 0
-    %v539 = load ptr, ptr %v34
-    %v540 = call i64 @orion_list_read(ptr %v539, i64 %v535, ptr @".at.prog__count_values.540")
+    %v536 = load ptr, ptr %v37
+    %v537 = call i64 @orion_list_read(ptr %v536, i64 %v522, ptr @".at.prog__count_values.537")
+    %v537.h = add i64 0, %v537
+    call void @orion_hold_word(i64 %v537.h)
+    %v537.was = load i64, ptr %v537.o
+    store i64 %v537.h, ptr %v537.o
+    call void @orion_drop_word(i64 %v537.was)
+    %v538 = load ptr, ptr %v40
+    call void @orion_list_write(ptr %v538, i64 %v537, i64 %v62, ptr @".at.prog__count_values.539")
+    %v539 = getelementptr i8, ptr %v538, i64 0
+    call void @orion_keep_in_ptr(ptr %v40, ptr %v539)
+    %v540 = add i64 0, 0
     %v541 = load ptr, ptr %v34
-    %v542 = call i64 @orion_list_read(ptr %v541, i64 %v62, ptr @".at.prog__count_values.542")
-    %v543.b = icmp ne i64 %v540, %v542
-    %v543 = zext i1 %v543.b to i64
-    %v544.cb = icmp ne i64 %v543, 0
-    br i1 %v544.cb, label %if_467_then, label %if_467_else
+    %v542 = call i64 @orion_list_read(ptr %v541, i64 %v537, ptr @".at.prog__count_values.542")
+    %v543 = load ptr, ptr %v34
+    %v544 = call i64 @orion_list_read(ptr %v543, i64 %v62, ptr @".at.prog__count_values.544")
+    %v545.b = icmp ne i64 %v542, %v544
+    %v545 = zext i1 %v545.b to i64
+    %v546.cb = icmp ne i64 %v545, 0
+    br i1 %v546.cb, label %if_467_then, label %if_467_else
 if_467_then:
-    %v546 = add i64 0, 1
-    %v547 = load ptr, ptr %v43
-    call void @orion_list_write(ptr %v547, i64 %v535, i64 %v546, ptr @".at.prog__count_values.548")
-    %v548 = getelementptr i8, ptr %v547, i64 0
-    call void @orion_keep_in_ptr(ptr %v43, ptr %v548)
-    %v549 = add i64 0, 0
+    %v548 = add i64 0, 1
+    %v549 = load ptr, ptr %v43
+    call void @orion_list_write(ptr %v549, i64 %v537, i64 %v548, ptr @".at.prog__count_values.550")
+    %v550 = getelementptr i8, ptr %v549, i64 0
+    call void @orion_keep_in_ptr(ptr %v43, ptr %v550)
+    %v551 = add i64 0, 0
     br label %if_467_merge
 if_467_else:
     br label %if_467_merge
@@ -259936,63 +259964,65 @@ if_455_else:
 if_455_merge:
     br label %fin_432_step
 fin_432_step:
-    %v560 = add i64 0, 1
-    %v561 = add i64 %v516, %v560
-    store i64 %v561, ptr %v497
-    %v562 = add i64 0, 0
+    %v562 = add i64 0, 1
+    %v563 = add i64 %v518, %v562
+    store i64 %v563, ptr %v499
+    %v564 = add i64 0, 0
     br label %fin_432_header
 fin_432_header.lanes:
-    %v565 = load i64, ptr %v497
-    %v566.b = icmp slt i64 %v565, %v496
-    %v566 = zext i1 %v566.b to i64
-    %v567.cb = icmp ne i64 %v566, 0
-    br i1 %v567.cb, label %fin_432_body.lanes, label %fin_432_end
+    %v567 = load i64, ptr %v499
+    %v568.b = icmp slt i64 %v567, %v498
+    %v568 = zext i1 %v568.b to i64
+    %v569.cb = icmp ne i64 %v568, 0
+    br i1 %v569.cb, label %fin_432_body.lanes, label %fin_432_end
 fin_432_body.lanes:
-    %v569.off = mul nsw i64 %v565, 8
-    %v569.items = getelementptr inbounds i8, ptr %v495, i64 16
-    %v569.at = getelementptr inbounds i8, ptr %v569.items, i64 %v569.off
-    %v569 = load i64, ptr %v569.at, align 8
-    %v570 = add i64 0, 0
-    %v571.b = icmp sge i64 %v569, %v570
-    %v571 = zext i1 %v571.b to i64
-    %v572.cb = icmp ne i64 %v571, 0
-    br i1 %v572.cb, label %if_446_then.lanes, label %if_446_else.lanes
+    %v571.off = mul nsw i64 %v567, 8
+    %v571.items = getelementptr inbounds i8, ptr %v497, i64 16
+    %v571.at = getelementptr inbounds i8, ptr %v571.items, i64 %v571.off
+    %v571 = load i64, ptr %v571.at, align 8
+    %v572 = add i64 0, 0
+    %v573.b = icmp sge i64 %v571, %v572
+    %v573 = zext i1 %v573.b to i64
+    %v574.cb = icmp ne i64 %v573, 0
+    br i1 %v574.cb, label %if_446_then.lanes, label %if_446_else.lanes
 if_446_then.lanes:
-    %v574.b = icmp slt i64 %v569, %v62
-    %v574 = zext i1 %v574.b to i64
+    %v576.b = icmp slt i64 %v571, %v62
+    %v576 = zext i1 %v576.b to i64
     br label %if_446_merge.lanes
 if_446_else.lanes:
-    %v577 = add i64 0, 0
+    %v579 = add i64 0, 0
     br label %if_446_merge.lanes
 if_446_merge.lanes:
-    %v580 = phi i64 [ %v574, %if_446_then.lanes ], [ %v577, %if_446_else.lanes ]
-    %v581.cb = icmp ne i64 %v580, 0
-    br i1 %v581.cb, label %if_455_then.lanes, label %if_455_else.lanes
+    %v582 = phi i64 [ %v576, %if_446_then.lanes ], [ %v579, %if_446_else.lanes ]
+    %v583.cb = icmp ne i64 %v582, 0
+    br i1 %v583.cb, label %if_455_then.lanes, label %if_455_else.lanes
 if_455_then.lanes:
-    %v583 = call i64 @orion_list_read(ptr %v500, i64 %v569, ptr @".at.prog__count_values.583")
-    %v583.h = add i64 0, %v583
-    call void @orion_hold_word(i64 %v583.h)
-    %v583.was = load i64, ptr %v583.o
-    store i64 %v583.h, ptr %v583.o
-    call void @orion_drop_word(i64 %v583.was)
-    call void @orion_list_write(ptr %v501, i64 %v583, i64 %v62, ptr @".at.prog__count_values.584")
-    %v584 = getelementptr i8, ptr %v501, i64 0
-    %v584.h = ptrtoint ptr %v584 to i64
-    call void @orion_hold_word(i64 %v584.h)
-    call void @orion_drop_word(i64 %v584.h)
-    %v585 = call i64 @orion_list_read(ptr %v502, i64 %v583, ptr @".at.prog__count_values.585")
-    %v586 = call i64 @orion_list_read(ptr %v502, i64 %v62, ptr @".at.prog__count_values.586")
-    %v587.b = icmp ne i64 %v585, %v586
-    %v587 = zext i1 %v587.b to i64
-    %v588.cb = icmp ne i64 %v587, 0
-    br i1 %v588.cb, label %if_467_then.lanes, label %if_467_else.lanes
+    %v585 = call i64 @orion_list_read(ptr %v502, i64 %v571, ptr @".at.prog__count_values.585")
+    %v585.h = add i64 0, %v585
+    call void @orion_hold_word(i64 %v585.h)
+    %v585.was = load i64, ptr %v585.o
+    store i64 %v585.h, ptr %v585.o
+    call void @orion_drop_word(i64 %v585.was)
+    call void @orion_list_write(ptr %v503, i64 %v585, i64 %v62, ptr @".at.prog__count_values.586")
+    %v586 = getelementptr i8, ptr %v503, i64 0
+    %v586.h = ptrtoint ptr %v586 to i64
+    call void @orion_hold_word(i64 %v586.h)
+    call void @orion_drop_word(i64 %v586.h)
+    %v587 = add i64 0, 0
+    %v588 = call i64 @orion_list_read(ptr %v504, i64 %v585, ptr @".at.prog__count_values.588")
+    %v589 = call i64 @orion_list_read(ptr %v504, i64 %v62, ptr @".at.prog__count_values.589")
+    %v590.b = icmp ne i64 %v588, %v589
+    %v590 = zext i1 %v590.b to i64
+    %v591.cb = icmp ne i64 %v590, 0
+    br i1 %v591.cb, label %if_467_then.lanes, label %if_467_else.lanes
 if_467_then.lanes:
-    %v590 = add i64 0, 1
-    call void @orion_list_write(ptr %v503, i64 %v583, i64 %v590, ptr @".at.prog__count_values.591")
-    %v591 = getelementptr i8, ptr %v503, i64 0
-    %v591.h = ptrtoint ptr %v591 to i64
-    call void @orion_hold_word(i64 %v591.h)
-    call void @orion_drop_word(i64 %v591.h)
+    %v593 = add i64 0, 1
+    call void @orion_list_write(ptr %v505, i64 %v585, i64 %v593, ptr @".at.prog__count_values.594")
+    %v594 = getelementptr i8, ptr %v505, i64 0
+    %v594.h = ptrtoint ptr %v594 to i64
+    call void @orion_hold_word(i64 %v594.h)
+    call void @orion_drop_word(i64 %v594.h)
+    %v595 = add i64 0, 0
     br label %if_467_merge.lanes
 if_467_else.lanes:
     br label %if_467_merge.lanes
@@ -260003,10 +260033,10 @@ if_455_else.lanes:
 if_455_merge.lanes:
     br label %fin_432_step.lanes
 fin_432_step.lanes:
-    %v602 = add i64 0, 1
-    %v603 = add i64 %v565, %v602
-    store i64 %v603, ptr %v497
-    %v604 = add i64 0, 0
+    %v606 = add i64 0, 1
+    %v607 = add i64 %v567, %v606
+    store i64 %v607, ptr %v499
+    %v608 = add i64 0, 0
     br label %fin_432_header.lanes
 fin_432_end:
     br label %if_430_merge
@@ -260015,231 +260045,231 @@ if_430_else:
 if_430_merge:
     br label %for_57_step
 for_57_step:
-    %v613 = add i64 0, 1
-    %v614 = add i64 %v62, %v613
-    store i64 %v614, ptr %v58
-    %v615 = add i64 0, 0
+    %v617 = add i64 0, 1
+    %v618 = add i64 %v62, %v617
+    store i64 %v618, ptr %v58
+    %v619 = add i64 0, 0
     br label %for_57_header
 for_57_end:
-    store i64 %v11, ptr %v618
-    %v619 = add i64 0, 0
-    %v620 = add i64 0, 0
-    %v621 = add i64 0, 1
-    %v622 = call i64 @orion_isub(i64 %v620, i64 %v621, ptr @".at.prog__count_values.622")
-    %v624.was = load i64, ptr %v623
-    store i64 %v622, ptr %v623
+    store i64 %v11, ptr %v622
+    %v623 = add i64 0, 0
     %v624 = add i64 0, 0
-    call void @orion_drop(i64 %v624.was)
-    %v625 = add i64 0, 0
-    store i64 %v625, ptr %v626
-    %v627 = add i64 0, 0
+    %v625 = add i64 0, 1
+    %v626 = call i64 @orion_isub(i64 %v624, i64 %v625, ptr @".at.prog__count_values.626")
+    %v628.was = load i64, ptr %v627
+    store i64 %v626, ptr %v627
+    %v628 = add i64 0, 0
+    call void @orion_drop(i64 %v628.was)
+    %v629 = add i64 0, 0
+    store i64 %v629, ptr %v630
+    %v631 = add i64 0, 0
     br label %for_506_header
 for_506_header:
-    %v630 = load i64, ptr %v626
-    %v631.b = icmp slt i64 %v630, %v5
-    %v631 = zext i1 %v631.b to i64
-    %v632.cb = icmp ne i64 %v631, 0
-    br i1 %v632.cb, label %for_506_body, label %for_506_end
+    %v634 = load i64, ptr %v630
+    %v635.b = icmp slt i64 %v634, %v5
+    %v635 = zext i1 %v635.b to i64
+    %v636.cb = icmp ne i64 %v635, 0
+    br i1 %v636.cb, label %for_506_body, label %for_506_end
 for_506_body:
-    %v634 = add i64 0, 1
-    %v635 = call i64 @orion_isub(i64 %v5, i64 %v634, ptr @".at.prog__count_values.635")
-    %v636 = call i64 @orion_isub(i64 %v635, i64 %v630, ptr @".at.prog__count_values.636")
-    %v637.i = call i64 @orion_list_read(ptr %v4, i64 %v636, ptr @".at.prog__count_values.637")
-    %v637 = inttoptr i64 %v637.i to ptr
-    %v638.slot = getelementptr i64, ptr %v637, i64 0
-    %v638.i = load i64, ptr %v638.slot
-    %v638 = inttoptr i64 %v638.i to ptr
-    %v639 = load ptr, ptr %v34
-    %v640 = call i64 @orion_list_read(ptr %v639, i64 %v636, ptr @".at.prog__count_values.640")
-    %v641 = load i64, ptr %v623
-    %v642.b = icmp ne i64 %v640, %v641
-    %v642 = zext i1 %v642.b to i64
-    %v643.cb = icmp ne i64 %v642, 0
-    br i1 %v643.cb, label %if_524_then, label %if_524_else
+    %v638 = add i64 0, 1
+    %v639 = call i64 @orion_isub(i64 %v5, i64 %v638, ptr @".at.prog__count_values.639")
+    %v640 = call i64 @orion_isub(i64 %v639, i64 %v634, ptr @".at.prog__count_values.640")
+    %v641.i = call i64 @orion_list_read(ptr %v4, i64 %v640, ptr @".at.prog__count_values.641")
+    %v641 = inttoptr i64 %v641.i to ptr
+    %v642.slot = getelementptr i64, ptr %v641, i64 0
+    %v642.i = load i64, ptr %v642.slot
+    %v642 = inttoptr i64 %v642.i to ptr
+    %v643 = load ptr, ptr %v34
+    %v644 = call i64 @orion_list_read(ptr %v643, i64 %v640, ptr @".at.prog__count_values.644")
+    %v645 = load i64, ptr %v627
+    %v646.b = icmp ne i64 %v644, %v645
+    %v646 = zext i1 %v646.b to i64
+    %v647.cb = icmp ne i64 %v646, 0
+    br i1 %v647.cb, label %if_524_then, label %if_524_else
 if_524_then:
-    %v645 = load ptr, ptr %v34
-    %v646 = call i64 @orion_list_read(ptr %v645, i64 %v636, ptr @".at.prog__count_values.646")
-    call void @orion_keep_in_i64(ptr %v623, i64 %v646)
-    %v647 = add i64 0, 0
-    store i64 %v11, ptr %v618
-    %v648 = add i64 0, 0
+    %v649 = load ptr, ptr %v34
+    %v650 = call i64 @orion_list_read(ptr %v649, i64 %v640, ptr @".at.prog__count_values.650")
+    call void @orion_keep_in_i64(ptr %v627, i64 %v650)
+    %v651 = add i64 0, 0
+    store i64 %v11, ptr %v622
+    %v652 = add i64 0, 0
     br label %if_524_merge
 if_524_else:
     br label %if_524_merge
 if_524_merge:
-    %v653 = call i64 @orion_list_read(ptr %v6, i64 %v636, ptr @".at.prog__count_values.653")
-    %v654.n = icmp eq i64 %v653, 0
-    %v654 = zext i1 %v654.n to i64
-    %v655.cb = icmp ne i64 %v654, 0
-    br i1 %v655.cb, label %if_536_then, label %if_536_else
+    %v657 = call i64 @orion_list_read(ptr %v6, i64 %v640, ptr @".at.prog__count_values.657")
+    %v658.n = icmp eq i64 %v657, 0
+    %v658 = zext i1 %v658.n to i64
+    %v659.cb = icmp ne i64 %v658, 0
+    br i1 %v659.cb, label %if_536_then, label %if_536_else
 if_536_then:
-    %v657 = load ptr, ptr %v37
-    %v658 = call i64 @orion_list_read(ptr %v657, i64 %v636, ptr @".at.prog__count_values.658")
-    %v659.b = icmp eq i64 %v658, %v636
-    %v659 = zext i1 %v659.b to i64
+    %v661 = load ptr, ptr %v37
+    %v662 = call i64 @orion_list_read(ptr %v661, i64 %v640, ptr @".at.prog__count_values.662")
+    %v663.b = icmp eq i64 %v662, %v640
+    %v663 = zext i1 %v663.b to i64
     br label %if_536_merge
 if_536_else:
-    %v662 = add i64 0, 0
+    %v666 = add i64 0, 0
     br label %if_536_merge
 if_536_merge:
-    %v665 = phi i64 [ %v659, %if_536_then ], [ %v662, %if_536_else ]
-    %v666.cb = icmp ne i64 %v665, 0
-    br i1 %v666.cb, label %if_547_then, label %if_547_else
+    %v669 = phi i64 [ %v663, %if_536_then ], [ %v666, %if_536_else ]
+    %v670.cb = icmp ne i64 %v669, 0
+    br i1 %v670.cb, label %if_547_then, label %if_547_else
 if_547_then:
-    %v668 = getelementptr i8, ptr @.str_13930, i64 16
-    %v669.e = call i64 @orion_text_eq(ptr %v638, ptr %v668)
-    %v669 = xor i64 %v669.e, 1
+    %v672 = getelementptr i8, ptr @.str_13930, i64 16
+    %v673.e = call i64 @orion_text_eq(ptr %v642, ptr %v672)
+    %v673 = xor i64 %v673.e, 1
     br label %if_547_merge
 if_547_else:
-    %v672 = add i64 0, 0
+    %v676 = add i64 0, 0
     br label %if_547_merge
 if_547_merge:
-    %v675 = phi i64 [ %v669, %if_547_then ], [ %v672, %if_547_else ]
-    %v676.cb = icmp ne i64 %v675, 0
-    br i1 %v676.cb, label %if_557_then, label %if_557_else
+    %v679 = phi i64 [ %v673, %if_547_then ], [ %v676, %if_547_else ]
+    %v680.cb = icmp ne i64 %v679, 0
+    br i1 %v680.cb, label %if_557_then, label %if_557_else
 if_557_then:
-    %v678 = getelementptr i8, ptr @.str_12157, i64 16
-    %v679.e = call i64 @orion_text_eq(ptr %v638, ptr %v678)
-    %v679 = xor i64 %v679.e, 1
+    %v682 = getelementptr i8, ptr @.str_12157, i64 16
+    %v683.e = call i64 @orion_text_eq(ptr %v642, ptr %v682)
+    %v683 = xor i64 %v683.e, 1
     br label %if_557_merge
 if_557_else:
-    %v682 = add i64 0, 0
+    %v686 = add i64 0, 0
     br label %if_557_merge
 if_557_merge:
-    %v685 = phi i64 [ %v679, %if_557_then ], [ %v682, %if_557_else ]
-    %v686.cb = icmp ne i64 %v685, 0
-    br i1 %v686.cb, label %if_567_then, label %if_567_else
+    %v689 = phi i64 [ %v683, %if_557_then ], [ %v686, %if_557_else ]
+    %v690.cb = icmp ne i64 %v689, 0
+    br i1 %v690.cb, label %if_567_then, label %if_567_else
 if_567_then:
-    %v688 = getelementptr i8, ptr @.str_12303, i64 16
-    %v689.e = call i64 @orion_text_eq(ptr %v638, ptr %v688)
-    %v689 = xor i64 %v689.e, 1
+    %v692 = getelementptr i8, ptr @.str_12303, i64 16
+    %v693.e = call i64 @orion_text_eq(ptr %v642, ptr %v692)
+    %v693 = xor i64 %v693.e, 1
     br label %if_567_merge
 if_567_else:
-    %v692 = add i64 0, 0
+    %v696 = add i64 0, 0
     br label %if_567_merge
 if_567_merge:
-    %v695 = phi i64 [ %v689, %if_567_then ], [ %v692, %if_567_else ]
-    %v696.cb = icmp ne i64 %v695, 0
-    br i1 %v696.cb, label %if_577_then, label %if_577_else
+    %v699 = phi i64 [ %v693, %if_567_then ], [ %v696, %if_567_else ]
+    %v700.cb = icmp ne i64 %v699, 0
+    br i1 %v700.cb, label %if_577_then, label %if_577_else
 if_577_then:
-    %v698 = getelementptr i8, ptr @.str_12451, i64 16
-    %v699.e = call i64 @orion_text_eq(ptr %v638, ptr %v698)
-    %v699 = xor i64 %v699.e, 1
+    %v702 = getelementptr i8, ptr @.str_12451, i64 16
+    %v703.e = call i64 @orion_text_eq(ptr %v642, ptr %v702)
+    %v703 = xor i64 %v703.e, 1
     br label %if_577_merge
 if_577_else:
-    %v702 = add i64 0, 0
+    %v706 = add i64 0, 0
     br label %if_577_merge
 if_577_merge:
-    %v705 = phi i64 [ %v699, %if_577_then ], [ %v702, %if_577_else ]
-    %v706.cb = icmp ne i64 %v705, 0
-    br i1 %v706.cb, label %if_587_then, label %if_587_else
+    %v709 = phi i64 [ %v703, %if_577_then ], [ %v706, %if_577_else ]
+    %v710.cb = icmp ne i64 %v709, 0
+    br i1 %v710.cb, label %if_587_then, label %if_587_else
 if_587_then:
-    %v708 = load ptr, ptr %v49
-    %v709 = call i64 @orion_list_read(ptr %v708, i64 %v636, ptr @".at.prog__count_values.709")
-    store i64 %v709, ptr %v710
-    %v711 = add i64 0, 0
-    %v712 = load i64, ptr %v710
-    %v713.n = icmp eq i64 %v712, 0
-    %v713 = zext i1 %v713.n to i64
-    %v714.cb = icmp ne i64 %v713, 0
-    br i1 %v714.cb, label %if_595_then, label %if_595_else
+    %v712 = load ptr, ptr %v49
+    %v713 = call i64 @orion_list_read(ptr %v712, i64 %v640, ptr @".at.prog__count_values.713")
+    store i64 %v713, ptr %v714
+    %v715 = add i64 0, 0
+    %v716 = load i64, ptr %v714
+    %v717.n = icmp eq i64 %v716, 0
+    %v717 = zext i1 %v717.n to i64
+    %v718.cb = icmp ne i64 %v717, 0
+    br i1 %v718.cb, label %if_595_then, label %if_595_else
 if_595_then:
-    %v716.a0 = ptrtoint ptr %v638 to i64
-    %v716 = call i64 @prog__is_read_from(i64 %v716.a0)
+    %v720.a0 = ptrtoint ptr %v642 to i64
+    %v720 = call i64 @prog__is_read_from(i64 %v720.a0)
     br label %if_595_merge
 if_595_else:
-    %v719 = add i64 0, 0
+    %v723 = add i64 0, 0
     br label %if_595_merge
 if_595_merge:
-    %v722 = phi i64 [ %v716, %if_595_then ], [ %v719, %if_595_else ]
-    %v723.cb = icmp ne i64 %v722, 0
-    br i1 %v723.cb, label %if_604_then, label %if_604_else
+    %v726 = phi i64 [ %v720, %if_595_then ], [ %v723, %if_595_else ]
+    %v727.cb = icmp ne i64 %v726, 0
+    br i1 %v727.cb, label %if_604_then, label %if_604_else
 if_604_then:
-    %v725 = load ptr, ptr %v52
-    %v726 = call i64 @orion_list_read(ptr %v725, i64 %v636, ptr @".at.prog__count_values.726")
+    %v729 = load ptr, ptr %v52
+    %v730 = call i64 @orion_list_read(ptr %v729, i64 %v640, ptr @".at.prog__count_values.730")
     br label %if_604_merge
 if_604_else:
-    %v729 = add i64 0, 0
+    %v733 = add i64 0, 0
     br label %if_604_merge
 if_604_merge:
-    %v732 = phi i64 [ %v726, %if_604_then ], [ %v729, %if_604_else ]
-    %v733.cb = icmp ne i64 %v732, 0
-    br i1 %v733.cb, label %if_614_then, label %if_614_else
+    %v736 = phi i64 [ %v730, %if_604_then ], [ %v733, %if_604_else ]
+    %v737.cb = icmp ne i64 %v736, 0
+    br i1 %v737.cb, label %if_614_then, label %if_614_else
 if_614_then:
-    %v735 = load ptr, ptr %v37
-    %v736.slot = getelementptr i64, ptr %v637, i64 2
-    %v736 = load i64, ptr %v736.slot
-    %v737 = call i64 @orion_list_read(ptr %v735, i64 %v736, ptr @".at.prog__count_values.737")
-    %v737.h = add i64 0, %v737
-    call void @orion_hold_word(i64 %v737.h)
-    %v737.was = load i64, ptr %v737.o
-    store i64 %v737.h, ptr %v737.o
-    call void @orion_drop_word(i64 %v737.was)
-    %v738 = load ptr, ptr %v43
-    %v739 = call i64 @orion_list_read(ptr %v738, i64 %v737, ptr @".at.prog__count_values.739")
-    %v740.cb = icmp ne i64 %v739, 0
-    br i1 %v740.cb, label %if_621_then, label %if_621_else
+    %v739 = load ptr, ptr %v37
+    %v740.slot = getelementptr i64, ptr %v641, i64 2
+    %v740 = load i64, ptr %v740.slot
+    %v741 = call i64 @orion_list_read(ptr %v739, i64 %v740, ptr @".at.prog__count_values.741")
+    %v741.h = add i64 0, %v741
+    call void @orion_hold_word(i64 %v741.h)
+    %v741.was = load i64, ptr %v741.o
+    store i64 %v741.h, ptr %v741.o
+    call void @orion_drop_word(i64 %v741.was)
+    %v742 = load ptr, ptr %v43
+    %v743 = call i64 @orion_list_read(ptr %v742, i64 %v741, ptr @".at.prog__count_values.743")
+    %v744.cb = icmp ne i64 %v743, 0
+    br i1 %v744.cb, label %if_621_then, label %if_621_else
 if_621_then:
     br label %if_621_merge
 if_621_else:
-    %v744 = load ptr, ptr %v43
-    %v745 = call i64 @orion_list_read(ptr %v744, i64 %v636, ptr @".at.prog__count_values.745")
-    %v746.n = icmp eq i64 %v745, 0
-    %v746 = zext i1 %v746.n to i64
-    %v747.cb = icmp ne i64 %v746, 0
-    br i1 %v747.cb, label %if_628_then, label %if_628_else
+    %v748 = load ptr, ptr %v43
+    %v749 = call i64 @orion_list_read(ptr %v748, i64 %v640, ptr @".at.prog__count_values.749")
+    %v750.n = icmp eq i64 %v749, 0
+    %v750 = zext i1 %v750.n to i64
+    %v751.cb = icmp ne i64 %v750, 0
+    br i1 %v751.cb, label %if_628_then, label %if_628_else
 if_628_then:
-    %v749 = load ptr, ptr %v34
-    %v750 = call i64 @orion_list_read(ptr %v749, i64 %v737, ptr @".at.prog__count_values.750")
-    %v751 = load ptr, ptr %v34
-    %v752 = call i64 @orion_list_read(ptr %v751, i64 %v636, ptr @".at.prog__count_values.752")
-    %v753.b = icmp eq i64 %v750, %v752
-    %v753 = zext i1 %v753.b to i64
+    %v753 = load ptr, ptr %v34
+    %v754 = call i64 @orion_list_read(ptr %v753, i64 %v741, ptr @".at.prog__count_values.754")
+    %v755 = load ptr, ptr %v34
+    %v756 = call i64 @orion_list_read(ptr %v755, i64 %v640, ptr @".at.prog__count_values.756")
+    %v757.b = icmp eq i64 %v754, %v756
+    %v757 = zext i1 %v757.b to i64
     br label %if_628_merge
 if_628_else:
-    %v756 = add i64 0, 0
+    %v760 = add i64 0, 0
     br label %if_628_merge
 if_628_merge:
-    %v759 = phi i64 [ %v753, %if_628_then ], [ %v756, %if_628_else ]
+    %v763 = phi i64 [ %v757, %if_628_then ], [ %v760, %if_628_else ]
     br label %if_621_merge
 if_621_merge:
-    %v762 = phi i64 [ %v739, %if_621_then ], [ %v759, %if_628_merge ]
-    store i64 %v762, ptr %v710
-    %v763 = add i64 0, 0
-    %v764 = load i64, ptr %v710
-    %v765.cb = icmp ne i64 %v764, 0
-    br i1 %v765.cb, label %if_646_then, label %if_646_else
+    %v766 = phi i64 [ %v743, %if_621_then ], [ %v763, %if_628_merge ]
+    store i64 %v766, ptr %v714
+    %v767 = add i64 0, 0
+    %v768 = load i64, ptr %v714
+    %v769.cb = icmp ne i64 %v768, 0
+    br i1 %v769.cb, label %if_646_then, label %if_646_else
 if_646_then:
-    %v767 = load ptr, ptr %v40
-    %v768 = call i64 @orion_list_read(ptr %v767, i64 %v737, ptr @".at.prog__count_values.768")
-    %v769 = load ptr, ptr %v40
-    %v770 = call i64 @orion_list_read(ptr %v769, i64 %v636, ptr @".at.prog__count_values.770")
-    %v771.b = icmp slt i64 %v768, %v770
-    %v771 = zext i1 %v771.b to i64
+    %v771 = load ptr, ptr %v40
+    %v772 = call i64 @orion_list_read(ptr %v771, i64 %v741, ptr @".at.prog__count_values.772")
+    %v773 = load ptr, ptr %v40
+    %v774 = call i64 @orion_list_read(ptr %v773, i64 %v640, ptr @".at.prog__count_values.774")
+    %v775.b = icmp slt i64 %v772, %v774
+    %v775 = zext i1 %v775.b to i64
     br label %if_646_merge
 if_646_else:
-    %v774 = add i64 0, 0
+    %v778 = add i64 0, 0
     br label %if_646_merge
 if_646_merge:
-    %v777 = phi i64 [ %v771, %if_646_then ], [ %v774, %if_646_else ]
-    %v778.cb = icmp ne i64 %v777, 0
-    br i1 %v778.cb, label %if_659_then, label %if_659_else
+    %v781 = phi i64 [ %v775, %if_646_then ], [ %v778, %if_646_else ]
+    %v782.cb = icmp ne i64 %v781, 0
+    br i1 %v782.cb, label %if_659_then, label %if_659_else
 if_659_then:
-    %v780 = load ptr, ptr %v40
-    %v781 = call i64 @orion_list_read(ptr %v780, i64 %v636, ptr @".at.prog__count_values.781")
-    %v781.h = add i64 0, %v781
-    call void @orion_hold_word(i64 %v781.h)
-    %v782 = load ptr, ptr %v40
-    call void @orion_list_swap(ptr %v782, i64 %v737, i64 %v781, ptr @".at.prog__count_values.783")
-    %v783 = getelementptr i8, ptr %v782, i64 0
-    %v783.h = ptrtoint ptr %v783 to i64
-    call void @orion_hold_word(i64 %v783.h)
-    call void @orion_drop_word(i64 %v781.h)
-    %v784.was = load ptr, ptr %v40
-    store ptr %v783, ptr %v40
-    %v784 = add i64 0, 0
-    %v784.old = ptrtoint ptr %v784.was to i64
-    call void @orion_drop(i64 %v784.old)
+    %v784 = load ptr, ptr %v40
+    %v785 = call i64 @orion_list_read(ptr %v784, i64 %v640, ptr @".at.prog__count_values.785")
+    %v785.h = add i64 0, %v785
+    call void @orion_hold_word(i64 %v785.h)
+    %v786 = load ptr, ptr %v40
+    call void @orion_list_swap(ptr %v786, i64 %v741, i64 %v785, ptr @".at.prog__count_values.787")
+    %v787 = getelementptr i8, ptr %v786, i64 0
+    %v787.h = ptrtoint ptr %v787 to i64
+    call void @orion_hold_word(i64 %v787.h)
+    call void @orion_drop_word(i64 %v785.h)
+    %v788.was = load ptr, ptr %v40
+    store ptr %v787, ptr %v40
+    %v788 = add i64 0, 0
+    %v788.old = ptrtoint ptr %v788.was to i64
+    call void @orion_drop(i64 %v788.old)
     br label %if_659_merge
 if_659_else:
     br label %if_659_merge
@@ -260248,151 +260278,151 @@ if_659_merge:
 if_614_else:
     br label %if_614_merge
 if_614_merge:
-    %v793 = load i64, ptr %v710
-    %v794.n = icmp eq i64 %v793, 0
-    %v794 = zext i1 %v794.n to i64
-    %v795.cb = icmp ne i64 %v794, 0
-    br i1 %v795.cb, label %if_676_then, label %if_676_else
+    %v797 = load i64, ptr %v714
+    %v798.n = icmp eq i64 %v797, 0
+    %v798 = zext i1 %v798.n to i64
+    %v799.cb = icmp ne i64 %v798, 0
+    br i1 %v799.cb, label %if_676_then, label %if_676_else
 if_676_then:
-    %v797 = load ptr, ptr %v43
-    %v798 = call i64 @orion_list_read(ptr %v797, i64 %v636, ptr @".at.prog__count_values.798")
-    %v799.n = icmp eq i64 %v798, 0
-    %v799 = zext i1 %v799.n to i64
+    %v801 = load ptr, ptr %v43
+    %v802 = call i64 @orion_list_read(ptr %v801, i64 %v640, ptr @".at.prog__count_values.802")
+    %v803.n = icmp eq i64 %v802, 0
+    %v803 = zext i1 %v803.n to i64
     br label %if_676_merge
 if_676_else:
-    %v802 = add i64 0, 0
+    %v806 = add i64 0, 0
     br label %if_676_merge
 if_676_merge:
-    %v805 = phi i64 [ %v799, %if_676_then ], [ %v802, %if_676_else ]
-    %v806.cb = icmp ne i64 %v805, 0
-    br i1 %v806.cb, label %if_687_then, label %if_687_else
-if_687_then:
-    %v808 = getelementptr i8, ptr @.str_13537, i64 16
-    %v809.e = call i64 @orion_text_eq(ptr %v638, ptr %v808)
-    %v809 = add i64 %v809.e, 0
+    %v809 = phi i64 [ %v803, %if_676_then ], [ %v806, %if_676_else ]
     %v810.cb = icmp ne i64 %v809, 0
-    br i1 %v810.cb, label %if_691_then, label %if_691_else
+    br i1 %v810.cb, label %if_687_then, label %if_687_else
+if_687_then:
+    %v812 = getelementptr i8, ptr @.str_13537, i64 16
+    %v813.e = call i64 @orion_text_eq(ptr %v642, ptr %v812)
+    %v813 = add i64 %v813.e, 0
+    %v814.cb = icmp ne i64 %v813, 0
+    br i1 %v814.cb, label %if_691_then, label %if_691_else
 if_691_then:
-    %v812 = load ptr, ptr %v46
-    %v813.slot = getelementptr i64, ptr %v637, i64 2
-    %v813 = load i64, ptr %v813.slot
-    %v814 = call i64 @orion_list_read(ptr %v812, i64 %v813, ptr @".at.prog__count_values.814")
-    %v814.h = add i64 0, %v814
-    call void @orion_hold_word(i64 %v814.h)
-    %v814.was = load i64, ptr %v814.o
-    store i64 %v814.h, ptr %v814.o
-    call void @orion_drop_word(i64 %v814.was)
-    %v815.b = icmp eq i64 %v814, %v11
-    %v815 = zext i1 %v815.b to i64
-    %v816.cb = icmp ne i64 %v815, 0
-    br i1 %v816.cb, label %if_697_then, label %if_697_else
+    %v816 = load ptr, ptr %v46
+    %v817.slot = getelementptr i64, ptr %v641, i64 2
+    %v817 = load i64, ptr %v817.slot
+    %v818 = call i64 @orion_list_read(ptr %v816, i64 %v817, ptr @".at.prog__count_values.818")
+    %v818.h = add i64 0, %v818
+    call void @orion_hold_word(i64 %v818.h)
+    %v818.was = load i64, ptr %v818.o
+    store i64 %v818.h, ptr %v818.o
+    call void @orion_drop_word(i64 %v818.was)
+    %v819.b = icmp eq i64 %v818, %v11
+    %v819 = zext i1 %v819.b to i64
+    %v820.cb = icmp ne i64 %v819, 0
+    br i1 %v820.cb, label %if_697_then, label %if_697_else
 if_697_then:
     br label %if_697_merge
 if_697_else:
-    %v820 = load ptr, ptr %v34
-    %v821 = call i64 @orion_list_read(ptr %v820, i64 %v814, ptr @".at.prog__count_values.821")
-    %v822 = load ptr, ptr %v34
-    %v823 = call i64 @orion_list_read(ptr %v822, i64 %v636, ptr @".at.prog__count_values.823")
-    %v824.b = icmp ne i64 %v821, %v823
-    %v824 = zext i1 %v824.b to i64
+    %v824 = load ptr, ptr %v34
+    %v825 = call i64 @orion_list_read(ptr %v824, i64 %v818, ptr @".at.prog__count_values.825")
+    %v826 = load ptr, ptr %v34
+    %v827 = call i64 @orion_list_read(ptr %v826, i64 %v640, ptr @".at.prog__count_values.827")
+    %v828.b = icmp ne i64 %v825, %v827
+    %v828 = zext i1 %v828.b to i64
     br label %if_697_merge
 if_697_merge:
-    %v827 = phi i64 [ %v815, %if_697_then ], [ %v824, %if_697_else ]
-    %v828.cb = icmp ne i64 %v827, 0
-    br i1 %v828.cb, label %if_709_then, label %if_709_else
+    %v831 = phi i64 [ %v819, %if_697_then ], [ %v828, %if_697_else ]
+    %v832.cb = icmp ne i64 %v831, 0
+    br i1 %v832.cb, label %if_709_then, label %if_709_else
 if_709_then:
     br label %if_709_merge
 if_709_else:
-    %v832 = load ptr, ptr %v40
-    %v833 = call i64 @orion_list_read(ptr %v832, i64 %v636, ptr @".at.prog__count_values.833")
-    %v834.b = icmp sle i64 %v833, %v814
-    %v834 = zext i1 %v834.b to i64
+    %v836 = load ptr, ptr %v40
+    %v837 = call i64 @orion_list_read(ptr %v836, i64 %v640, ptr @".at.prog__count_values.837")
+    %v838.b = icmp sle i64 %v837, %v818
+    %v838 = zext i1 %v838.b to i64
     br label %if_709_merge
 if_709_merge:
-    %v837 = phi i64 [ %v827, %if_709_then ], [ %v834, %if_709_else ]
-    store i64 %v837, ptr %v710
-    %v838 = add i64 0, 0
+    %v841 = phi i64 [ %v831, %if_709_then ], [ %v838, %if_709_else ]
+    store i64 %v841, ptr %v714
+    %v842 = add i64 0, 0
     br label %if_691_merge
 if_691_else:
-    %v841.a0 = ptrtoint ptr %v638 to i64
-    %v841 = call i64 @prog__is_read_from(i64 %v841.a0)
-    %v842.cb = icmp ne i64 %v841, 0
-    br i1 %v842.cb, label %if_723_then, label %if_723_else
+    %v845.a0 = ptrtoint ptr %v642 to i64
+    %v845 = call i64 @prog__is_read_from(i64 %v845.a0)
+    %v846.cb = icmp ne i64 %v845, 0
+    br i1 %v846.cb, label %if_723_then, label %if_723_else
 if_723_then:
-    %v844.slot = getelementptr i64, ptr %v637, i64 1
-    %v844.i = load i64, ptr %v844.slot
-    %v844 = inttoptr i64 %v844.i to ptr
-    %v845 = getelementptr i8, ptr @.str_13569, i64 16
-    %v846.e = call i64 @orion_text_eq(ptr %v844, ptr %v845)
-    %v846 = xor i64 %v846.e, 1
+    %v848.slot = getelementptr i64, ptr %v641, i64 1
+    %v848.i = load i64, ptr %v848.slot
+    %v848 = inttoptr i64 %v848.i to ptr
+    %v849 = getelementptr i8, ptr @.str_13569, i64 16
+    %v850.e = call i64 @orion_text_eq(ptr %v848, ptr %v849)
+    %v850 = xor i64 %v850.e, 1
     br label %if_723_merge
 if_723_else:
-    %v849 = add i64 0, 0
+    %v853 = add i64 0, 0
     br label %if_723_merge
 if_723_merge:
-    %v852 = phi i64 [ %v846, %if_723_then ], [ %v849, %if_723_else ]
-    %v853.cb = icmp ne i64 %v852, 0
-    br i1 %v853.cb, label %if_734_then, label %if_734_else
+    %v856 = phi i64 [ %v850, %if_723_then ], [ %v853, %if_723_else ]
+    %v857.cb = icmp ne i64 %v856, 0
+    br i1 %v857.cb, label %if_734_then, label %if_734_else
 if_734_then:
-    %v855 = load ptr, ptr %v40
-    %v856 = call i64 @orion_list_read(ptr %v855, i64 %v636, ptr @".at.prog__count_values.856")
-    %v857 = load i64, ptr %v618
-    %v858.b = icmp slt i64 %v856, %v857
-    %v858 = zext i1 %v858.b to i64
-    store i64 %v858, ptr %v710
-    %v859 = add i64 0, 0
-    %v860 = load i64, ptr %v710
-    %v861.cb = icmp ne i64 %v860, 0
-    br i1 %v861.cb, label %if_742_then, label %if_742_else
+    %v859 = load ptr, ptr %v40
+    %v860 = call i64 @orion_list_read(ptr %v859, i64 %v640, ptr @".at.prog__count_values.860")
+    %v861 = load i64, ptr %v622
+    %v862.b = icmp slt i64 %v860, %v861
+    %v862 = zext i1 %v862.b to i64
+    store i64 %v862, ptr %v714
+    %v863 = add i64 0, 0
+    %v864 = load i64, ptr %v714
+    %v865.cb = icmp ne i64 %v864, 0
+    br i1 %v865.cb, label %if_742_then, label %if_742_else
 if_742_then:
-    %v863 = load ptr, ptr %v37
-    %v864.slot = getelementptr i64, ptr %v637, i64 2
-    %v864 = load i64, ptr %v864.slot
-    %v865 = call i64 @orion_list_read(ptr %v863, i64 %v864, ptr @".at.prog__count_values.865")
-    %v865.h = add i64 0, %v865
-    call void @orion_hold_word(i64 %v865.h)
-    %v865.was = load i64, ptr %v865.o
-    store i64 %v865.h, ptr %v865.o
-    call void @orion_drop_word(i64 %v865.was)
-    %v866 = load ptr, ptr %v34
-    %v867 = call i64 @orion_list_read(ptr %v866, i64 %v865, ptr @".at.prog__count_values.867")
-    %v868 = load ptr, ptr %v34
-    %v869 = call i64 @orion_list_read(ptr %v868, i64 %v636, ptr @".at.prog__count_values.869")
-    %v870.b = icmp eq i64 %v867, %v869
-    %v870 = zext i1 %v870.b to i64
-    %v871.cb = icmp ne i64 %v870, 0
-    br i1 %v871.cb, label %if_752_then, label %if_752_else
+    %v867 = load ptr, ptr %v37
+    %v868.slot = getelementptr i64, ptr %v641, i64 2
+    %v868 = load i64, ptr %v868.slot
+    %v869 = call i64 @orion_list_read(ptr %v867, i64 %v868, ptr @".at.prog__count_values.869")
+    %v869.h = add i64 0, %v869
+    call void @orion_hold_word(i64 %v869.h)
+    %v869.was = load i64, ptr %v869.o
+    store i64 %v869.h, ptr %v869.o
+    call void @orion_drop_word(i64 %v869.was)
+    %v870 = load ptr, ptr %v34
+    %v871 = call i64 @orion_list_read(ptr %v870, i64 %v869, ptr @".at.prog__count_values.871")
+    %v872 = load ptr, ptr %v34
+    %v873 = call i64 @orion_list_read(ptr %v872, i64 %v640, ptr @".at.prog__count_values.873")
+    %v874.b = icmp eq i64 %v871, %v873
+    %v874 = zext i1 %v874.b to i64
+    %v875.cb = icmp ne i64 %v874, 0
+    br i1 %v875.cb, label %if_752_then, label %if_752_else
 if_752_then:
-    %v873 = load ptr, ptr %v40
-    %v874 = call i64 @orion_list_read(ptr %v873, i64 %v865, ptr @".at.prog__count_values.874")
-    %v875 = load ptr, ptr %v40
-    %v876 = call i64 @orion_list_read(ptr %v875, i64 %v636, ptr @".at.prog__count_values.876")
-    %v877.b = icmp slt i64 %v874, %v876
-    %v877 = zext i1 %v877.b to i64
+    %v877 = load ptr, ptr %v40
+    %v878 = call i64 @orion_list_read(ptr %v877, i64 %v869, ptr @".at.prog__count_values.878")
+    %v879 = load ptr, ptr %v40
+    %v880 = call i64 @orion_list_read(ptr %v879, i64 %v640, ptr @".at.prog__count_values.880")
+    %v881.b = icmp slt i64 %v878, %v880
+    %v881 = zext i1 %v881.b to i64
     br label %if_752_merge
 if_752_else:
-    %v880 = add i64 0, 0
+    %v884 = add i64 0, 0
     br label %if_752_merge
 if_752_merge:
-    %v883 = phi i64 [ %v877, %if_752_then ], [ %v880, %if_752_else ]
-    %v884.cb = icmp ne i64 %v883, 0
-    br i1 %v884.cb, label %if_765_then, label %if_765_else
+    %v887 = phi i64 [ %v881, %if_752_then ], [ %v884, %if_752_else ]
+    %v888.cb = icmp ne i64 %v887, 0
+    br i1 %v888.cb, label %if_765_then, label %if_765_else
 if_765_then:
-    %v886 = load ptr, ptr %v40
-    %v887 = call i64 @orion_list_read(ptr %v886, i64 %v636, ptr @".at.prog__count_values.887")
-    %v887.h = add i64 0, %v887
-    call void @orion_hold_word(i64 %v887.h)
-    %v888 = load ptr, ptr %v40
-    call void @orion_list_swap(ptr %v888, i64 %v865, i64 %v887, ptr @".at.prog__count_values.889")
-    %v889 = getelementptr i8, ptr %v888, i64 0
-    %v889.h = ptrtoint ptr %v889 to i64
-    call void @orion_hold_word(i64 %v889.h)
-    call void @orion_drop_word(i64 %v887.h)
-    %v890.was = load ptr, ptr %v40
-    store ptr %v889, ptr %v40
-    %v890 = add i64 0, 0
-    %v890.old = ptrtoint ptr %v890.was to i64
-    call void @orion_drop(i64 %v890.old)
+    %v890 = load ptr, ptr %v40
+    %v891 = call i64 @orion_list_read(ptr %v890, i64 %v640, ptr @".at.prog__count_values.891")
+    %v891.h = add i64 0, %v891
+    call void @orion_hold_word(i64 %v891.h)
+    %v892 = load ptr, ptr %v40
+    call void @orion_list_swap(ptr %v892, i64 %v869, i64 %v891, ptr @".at.prog__count_values.893")
+    %v893 = getelementptr i8, ptr %v892, i64 0
+    %v893.h = ptrtoint ptr %v893 to i64
+    call void @orion_hold_word(i64 %v893.h)
+    call void @orion_drop_word(i64 %v891.h)
+    %v894.was = load ptr, ptr %v40
+    store ptr %v893, ptr %v40
+    %v894 = add i64 0, 0
+    %v894.old = ptrtoint ptr %v894.was to i64
+    call void @orion_drop(i64 %v894.old)
     br label %if_765_merge
 if_765_else:
     br label %if_765_merge
@@ -260411,199 +260441,199 @@ if_691_merge:
 if_687_else:
     br label %if_687_merge
 if_687_merge:
-    %v909 = load i64, ptr %v710
-    %v910.n = icmp eq i64 %v909, 0
-    %v910 = zext i1 %v910.n to i64
-    %v911.cb = icmp ne i64 %v910, 0
-    br i1 %v911.cb, label %if_792_then, label %if_792_else
+    %v913 = load i64, ptr %v714
+    %v914.n = icmp eq i64 %v913, 0
+    %v914 = zext i1 %v914.n to i64
+    %v915.cb = icmp ne i64 %v914, 0
+    br i1 %v915.cb, label %if_792_then, label %if_792_else
 if_792_then:
-    %v913.a0 = ptrtoint ptr %v637 to i64
-    %v913.a1 = ptrtoint ptr %v2 to i64
-    %v913 = call i64 @prog__arrives_held(i64 %v913.a0, i64 %v913.a1)
-    %v914 = load ptr, ptr %v16
-    call void @orion_list_write(ptr %v914, i64 %v636, i64 %v913, ptr @".at.prog__count_values.915")
-    %v915 = getelementptr i8, ptr %v914, i64 0
-    call void @orion_keep_in_ptr(ptr %v16, ptr %v915)
-    %v916 = add i64 0, 0
-    %v917 = load ptr, ptr %v43
-    %v918 = call i64 @orion_list_read(ptr %v917, i64 %v636, ptr @".at.prog__count_values.918")
-    %v919.cb = icmp ne i64 %v918, 0
-    br i1 %v919.cb, label %if_800_then, label %if_800_else
+    %v917.a0 = ptrtoint ptr %v641 to i64
+    %v917.a1 = ptrtoint ptr %v2 to i64
+    %v917 = call i64 @prog__arrives_held(i64 %v917.a0, i64 %v917.a1)
+    %v918 = load ptr, ptr %v16
+    call void @orion_list_write(ptr %v918, i64 %v640, i64 %v917, ptr @".at.prog__count_values.919")
+    %v919 = getelementptr i8, ptr %v918, i64 0
+    call void @orion_keep_in_ptr(ptr %v16, ptr %v919)
+    %v920 = add i64 0, 0
+    %v921 = load ptr, ptr %v43
+    %v922 = call i64 @orion_list_read(ptr %v921, i64 %v640, ptr @".at.prog__count_values.922")
+    %v923.cb = icmp ne i64 %v922, 0
+    br i1 %v923.cb, label %if_800_then, label %if_800_else
 if_800_then:
-    %v921 = add i64 0, 2
-    %v922 = load ptr, ptr %v13
-    call void @orion_list_write(ptr %v922, i64 %v636, i64 %v921, ptr @".at.prog__count_values.923")
-    %v923 = getelementptr i8, ptr %v922, i64 0
-    call void @orion_keep_in_ptr(ptr %v13, ptr %v923)
-    %v924 = add i64 0, 0
+    %v925 = add i64 0, 2
+    %v926 = load ptr, ptr %v13
+    call void @orion_list_write(ptr %v926, i64 %v640, i64 %v925, ptr @".at.prog__count_values.927")
+    %v927 = getelementptr i8, ptr %v926, i64 0
+    call void @orion_keep_in_ptr(ptr %v13, ptr %v927)
+    %v928 = add i64 0, 0
     br label %if_800_merge
 if_800_else:
-    %v927 = add i64 0, 1
-    %v928 = load ptr, ptr %v13
-    call void @orion_list_write(ptr %v928, i64 %v636, i64 %v927, ptr @".at.prog__count_values.929")
-    %v929 = getelementptr i8, ptr %v928, i64 0
-    call void @orion_keep_in_ptr(ptr %v13, ptr %v929)
-    %v930 = add i64 0, 0
-    %v931 = load ptr, ptr %v40
-    %v932 = call i64 @orion_list_read(ptr %v931, i64 %v636, ptr @".at.prog__count_values.932")
-    %v932.h = add i64 0, %v932
-    call void @orion_hold_word(i64 %v932.h)
-    %v932.was = load i64, ptr %v932.o
-    store i64 %v932.h, ptr %v932.o
-    call void @orion_drop_word(i64 %v932.was)
-    %v933.i = call i64 @orion_list_read(ptr %v4, i64 %v932, ptr @".at.prog__count_values.933")
-    %v933 = inttoptr i64 %v933.i to ptr
-    %v934.slot = getelementptr i64, ptr %v933, i64 0
-    %v934.i = load i64, ptr %v934.slot
-    %v934 = inttoptr i64 %v934.i to ptr
-    %v935 = getelementptr i8, ptr @.str_13835, i64 16
-    %v936.e = call i64 @orion_text_eq(ptr %v934, ptr %v935)
-    %v936 = add i64 %v936.e, 0
-    %v937.cb = icmp ne i64 %v936, 0
-    br i1 %v937.cb, label %if_818_then, label %if_818_else
+    %v931 = add i64 0, 1
+    %v932 = load ptr, ptr %v13
+    call void @orion_list_write(ptr %v932, i64 %v640, i64 %v931, ptr @".at.prog__count_values.933")
+    %v933 = getelementptr i8, ptr %v932, i64 0
+    call void @orion_keep_in_ptr(ptr %v13, ptr %v933)
+    %v934 = add i64 0, 0
+    %v935 = load ptr, ptr %v40
+    %v936 = call i64 @orion_list_read(ptr %v935, i64 %v640, ptr @".at.prog__count_values.936")
+    %v936.h = add i64 0, %v936
+    call void @orion_hold_word(i64 %v936.h)
+    %v936.was = load i64, ptr %v936.o
+    store i64 %v936.h, ptr %v936.o
+    call void @orion_drop_word(i64 %v936.was)
+    %v937.i = call i64 @orion_list_read(ptr %v4, i64 %v936, ptr @".at.prog__count_values.937")
+    %v937 = inttoptr i64 %v937.i to ptr
+    %v938.slot = getelementptr i64, ptr %v937, i64 0
+    %v938.i = load i64, ptr %v938.slot
+    %v938 = inttoptr i64 %v938.i to ptr
+    %v939 = getelementptr i8, ptr @.str_13835, i64 16
+    %v940.e = call i64 @orion_text_eq(ptr %v938, ptr %v939)
+    %v940 = add i64 %v940.e, 0
+    %v941.cb = icmp ne i64 %v940, 0
+    br i1 %v941.cb, label %if_818_then, label %if_818_else
 if_818_then:
-    %v939 = load ptr, ptr %v37
-    %v940.slot = getelementptr i64, ptr %v933, i64 3
-    %v940 = load i64, ptr %v940.slot
-    %v941 = call i64 @orion_list_read(ptr %v939, i64 %v940, ptr @".at.prog__count_values.941")
-    %v942.b = icmp eq i64 %v941, %v636
-    %v942 = zext i1 %v942.b to i64
+    %v943 = load ptr, ptr %v37
+    %v944.slot = getelementptr i64, ptr %v937, i64 3
+    %v944 = load i64, ptr %v944.slot
+    %v945 = call i64 @orion_list_read(ptr %v943, i64 %v944, ptr @".at.prog__count_values.945")
+    %v946.b = icmp eq i64 %v945, %v640
+    %v946 = zext i1 %v946.b to i64
     br label %if_818_merge
 if_818_else:
-    %v945 = add i64 0, 0
+    %v949 = add i64 0, 0
     br label %if_818_merge
 if_818_merge:
-    %v948 = phi i64 [ %v942, %if_818_then ], [ %v945, %if_818_else ]
-    %v949.cb = icmp ne i64 %v948, 0
-    br i1 %v949.cb, label %if_830_then, label %if_830_else
+    %v952 = phi i64 [ %v946, %if_818_then ], [ %v949, %if_818_else ]
+    %v953.cb = icmp ne i64 %v952, 0
+    br i1 %v953.cb, label %if_830_then, label %if_830_else
 if_830_then:
-    %v951.b = icmp ne i64 %v932, %v636
-    %v951 = zext i1 %v951.b to i64
+    %v955.b = icmp ne i64 %v936, %v640
+    %v955 = zext i1 %v955.b to i64
     br label %if_830_merge
 if_830_else:
-    %v954 = add i64 0, 0
+    %v958 = add i64 0, 0
     br label %if_830_merge
 if_830_merge:
-    %v957 = phi i64 [ %v951, %if_830_then ], [ %v954, %if_830_else ]
-    %v958.cb = icmp ne i64 %v957, 0
-    br i1 %v958.cb, label %if_839_then, label %if_839_else
+    %v961 = phi i64 [ %v955, %if_830_then ], [ %v958, %if_830_else ]
+    %v962.cb = icmp ne i64 %v961, 0
+    br i1 %v962.cb, label %if_839_then, label %if_839_else
 if_839_then:
     br label %if_839_merge
 if_839_else:
-    %v962.slot = getelementptr i64, ptr %v933, i64 0
-    %v962.i = load i64, ptr %v962.slot
-    %v962 = inttoptr i64 %v962.i to ptr
-    %v963 = getelementptr i8, ptr @.str_13875, i64 16
-    %v964.e = call i64 @orion_text_eq(ptr %v962, ptr %v963)
-    %v964 = add i64 %v964.e, 0
-    %v965.cb = icmp ne i64 %v964, 0
-    br i1 %v965.cb, label %if_846_then, label %if_846_else
+    %v966.slot = getelementptr i64, ptr %v937, i64 0
+    %v966.i = load i64, ptr %v966.slot
+    %v966 = inttoptr i64 %v966.i to ptr
+    %v967 = getelementptr i8, ptr @.str_13875, i64 16
+    %v968.e = call i64 @orion_text_eq(ptr %v966, ptr %v967)
+    %v968 = add i64 %v968.e, 0
+    %v969.cb = icmp ne i64 %v968, 0
+    br i1 %v969.cb, label %if_846_then, label %if_846_else
 if_846_then:
-    %v967 = load ptr, ptr %v37
-    %v968.slot = getelementptr i64, ptr %v933, i64 2
-    %v968 = load i64, ptr %v968.slot
-    %v969 = call i64 @orion_list_read(ptr %v967, i64 %v968, ptr @".at.prog__count_values.969")
-    %v970.b = icmp eq i64 %v969, %v636
-    %v970 = zext i1 %v970.b to i64
+    %v971 = load ptr, ptr %v37
+    %v972.slot = getelementptr i64, ptr %v937, i64 2
+    %v972 = load i64, ptr %v972.slot
+    %v973 = call i64 @orion_list_read(ptr %v971, i64 %v972, ptr @".at.prog__count_values.973")
+    %v974.b = icmp eq i64 %v973, %v640
+    %v974 = zext i1 %v974.b to i64
     br label %if_846_merge
 if_846_else:
-    %v973 = add i64 0, 0
+    %v977 = add i64 0, 0
     br label %if_846_merge
 if_846_merge:
-    %v976 = phi i64 [ %v970, %if_846_then ], [ %v973, %if_846_else ]
-    %v977.cb = icmp ne i64 %v976, 0
-    br i1 %v977.cb, label %if_858_then, label %if_858_else
+    %v980 = phi i64 [ %v974, %if_846_then ], [ %v977, %if_846_else ]
+    %v981.cb = icmp ne i64 %v980, 0
+    br i1 %v981.cb, label %if_858_then, label %if_858_else
 if_858_then:
-    %v979.b = icmp ne i64 %v932, %v636
-    %v979 = zext i1 %v979.b to i64
+    %v983.b = icmp ne i64 %v936, %v640
+    %v983 = zext i1 %v983.b to i64
     br label %if_858_merge
 if_858_else:
-    %v982 = add i64 0, 0
+    %v986 = add i64 0, 0
     br label %if_858_merge
 if_858_merge:
-    %v985 = phi i64 [ %v979, %if_858_then ], [ %v982, %if_858_else ]
+    %v989 = phi i64 [ %v983, %if_858_then ], [ %v986, %if_858_else ]
     br label %if_839_merge
 if_839_merge:
-    %v988 = phi i64 [ %v957, %if_839_then ], [ %v985, %if_858_merge ]
-    %v989.cb = icmp ne i64 %v988, 0
-    br i1 %v989.cb, label %if_870_then, label %if_870_else
+    %v992 = phi i64 [ %v961, %if_839_then ], [ %v989, %if_858_merge ]
+    %v993.cb = icmp ne i64 %v992, 0
+    br i1 %v993.cb, label %if_870_then, label %if_870_else
 if_870_then:
     br label %if_870_merge
 if_870_else:
-    %v993.b = icmp eq i64 %v932, %v636
-    %v993 = zext i1 %v993.b to i64
+    %v997.b = icmp eq i64 %v936, %v640
+    %v997 = zext i1 %v997.b to i64
     br label %if_870_merge
 if_870_merge:
-    %v996 = phi i64 [ %v988, %if_870_then ], [ %v993, %if_870_else ]
-    %v997.cb = icmp ne i64 %v996, 0
-    br i1 %v997.cb, label %if_878_then, label %if_878_else
+    %v1000 = phi i64 [ %v992, %if_870_then ], [ %v997, %if_870_else ]
+    %v1001.cb = icmp ne i64 %v1000, 0
+    br i1 %v1001.cb, label %if_878_then, label %if_878_else
 if_878_then:
     br label %if_878_merge
 if_878_else:
-    %v1001 = load ptr, ptr %v37
-    %v1002.a0 = ptrtoint ptr %v933 to i64
-    %v1002.a1 = ptrtoint ptr %v1001 to i64
-    %v1002 = call i64 @prog__put_into(i64 %v1002.a0, i64 %v1002.a1, i64 %v636)
-    %v1002.h = add i64 0, %v1002
-    %v1002.was = load i64, ptr %v1002.o
-    store i64 %v1002.h, ptr %v1002.o
-    call void @orion_drop_word(i64 %v1002.was)
+    %v1005 = load ptr, ptr %v37
+    %v1006.a0 = ptrtoint ptr %v937 to i64
+    %v1006.a1 = ptrtoint ptr %v1005 to i64
+    %v1006 = call i64 @prog__put_into(i64 %v1006.a0, i64 %v1006.a1, i64 %v640)
+    %v1006.h = add i64 0, %v1006
+    %v1006.was = load i64, ptr %v1006.o
+    store i64 %v1006.h, ptr %v1006.o
+    call void @orion_drop_word(i64 %v1006.was)
     br label %if_878_merge
 if_878_merge:
-    %v1005 = phi i64 [ %v9, %if_878_then ], [ %v1002, %if_878_else ]
-    %v1006.cb = icmp ne i64 %v988, 0
-    br i1 %v1006.cb, label %if_887_then, label %if_887_else
+    %v1009 = phi i64 [ %v9, %if_878_then ], [ %v1006, %if_878_else ]
+    %v1010.cb = icmp ne i64 %v992, 0
+    br i1 %v1010.cb, label %if_887_then, label %if_887_else
 if_887_then:
-    %v1008 = add i64 0, 1
-    %v1009 = load ptr, ptr %v22
-    call void @orion_list_write(ptr %v1009, i64 %v932, i64 %v1008, ptr @".at.prog__count_values.1010")
-    %v1010 = getelementptr i8, ptr %v1009, i64 0
-    call void @orion_keep_in_ptr(ptr %v22, ptr %v1010)
-    %v1011 = add i64 0, 0
+    %v1012 = add i64 0, 1
+    %v1013 = load ptr, ptr %v22
+    call void @orion_list_write(ptr %v1013, i64 %v936, i64 %v1012, ptr @".at.prog__count_values.1014")
+    %v1014 = getelementptr i8, ptr %v1013, i64 0
+    call void @orion_keep_in_ptr(ptr %v22, ptr %v1014)
+    %v1015 = add i64 0, 0
     br label %if_887_merge
 if_887_else:
-    %v1014 = add i64 0, 0
-    %v1015.b = icmp sge i64 %v1005, %v1014
-    %v1015 = zext i1 %v1015.b to i64
-    %v1016.cb = icmp ne i64 %v1015, 0
-    br i1 %v1016.cb, label %if_897_then, label %if_897_else
+    %v1018 = add i64 0, 0
+    %v1019.b = icmp sge i64 %v1009, %v1018
+    %v1019 = zext i1 %v1019.b to i64
+    %v1020.cb = icmp ne i64 %v1019, 0
+    br i1 %v1020.cb, label %if_897_then, label %if_897_else
 if_897_then:
-    %v1018 = load ptr, ptr %v25
-    call void @orion_list_swap(ptr %v1018, i64 %v1005, i64 %v932, ptr @".at.prog__count_values.1019")
-    %v1019 = getelementptr i8, ptr %v1018, i64 0
-    call void @orion_keep_in_ptr(ptr %v25, ptr %v1019)
-    %v1020 = add i64 0, 0
+    %v1022 = load ptr, ptr %v25
+    call void @orion_list_swap(ptr %v1022, i64 %v1009, i64 %v936, ptr @".at.prog__count_values.1023")
+    %v1023 = getelementptr i8, ptr %v1022, i64 0
+    call void @orion_keep_in_ptr(ptr %v25, ptr %v1023)
+    %v1024 = add i64 0, 0
     br label %if_897_merge
 if_897_else:
-    %v1023 = load ptr, ptr %v28
-    %v1024 = call i64 @orion_list_read(ptr %v1023, i64 %v932, ptr @".at.prog__count_values.1024")
-    %v1024.h = add i64 0, %v1024
-    call void @orion_hold_word(i64 %v1024.h)
-    %v1025 = load ptr, ptr %v31
-    call void @orion_list_swap(ptr %v1025, i64 %v636, i64 %v1024, ptr @".at.prog__count_values.1026")
-    %v1026 = getelementptr i8, ptr %v1025, i64 0
-    %v1026.h = ptrtoint ptr %v1026 to i64
-    call void @orion_hold_word(i64 %v1026.h)
-    call void @orion_drop_word(i64 %v1024.h)
-    %v1027.was = load ptr, ptr %v31
-    store ptr %v1026, ptr %v31
-    %v1027 = add i64 0, 0
-    %v1027.old = ptrtoint ptr %v1027.was to i64
-    call void @orion_drop(i64 %v1027.old)
-    %v1028 = load ptr, ptr %v28
-    call void @orion_list_write(ptr %v1028, i64 %v932, i64 %v636, ptr @".at.prog__count_values.1029")
-    %v1029 = getelementptr i8, ptr %v1028, i64 0
-    call void @orion_keep_in_ptr(ptr %v28, ptr %v1029)
-    %v1030 = add i64 0, 0
+    %v1027 = load ptr, ptr %v28
+    %v1028 = call i64 @orion_list_read(ptr %v1027, i64 %v936, ptr @".at.prog__count_values.1028")
+    %v1028.h = add i64 0, %v1028
+    call void @orion_hold_word(i64 %v1028.h)
+    %v1029 = load ptr, ptr %v31
+    call void @orion_list_swap(ptr %v1029, i64 %v640, i64 %v1028, ptr @".at.prog__count_values.1030")
+    %v1030 = getelementptr i8, ptr %v1029, i64 0
+    %v1030.h = ptrtoint ptr %v1030 to i64
+    call void @orion_hold_word(i64 %v1030.h)
+    call void @orion_drop_word(i64 %v1028.h)
+    %v1031.was = load ptr, ptr %v31
+    store ptr %v1030, ptr %v31
+    %v1031 = add i64 0, 0
+    %v1031.old = ptrtoint ptr %v1031.was to i64
+    call void @orion_drop(i64 %v1031.old)
+    %v1032 = load ptr, ptr %v28
+    call void @orion_list_write(ptr %v1032, i64 %v936, i64 %v640, ptr @".at.prog__count_values.1033")
+    %v1033 = getelementptr i8, ptr %v1032, i64 0
+    call void @orion_keep_in_ptr(ptr %v28, ptr %v1033)
+    %v1034 = add i64 0, 0
     br label %if_897_merge
 if_897_merge:
-    %v1033 = phi i64 [ %v1020, %if_897_then ], [ %v1030, %if_897_else ]
+    %v1037 = phi i64 [ %v1024, %if_897_then ], [ %v1034, %if_897_else ]
     br label %if_887_merge
 if_887_merge:
-    %v1036 = phi i64 [ %v1011, %if_887_then ], [ %v1033, %if_897_merge ]
+    %v1040 = phi i64 [ %v1015, %if_887_then ], [ %v1037, %if_897_merge ]
     br label %if_800_merge
 if_800_merge:
-    %v1039 = phi i64 [ %v924, %if_800_then ], [ %v1036, %if_887_merge ]
+    %v1043 = phi i64 [ %v928, %if_800_then ], [ %v1040, %if_887_merge ]
     br label %if_792_merge
 if_792_else:
     br label %if_792_merge
@@ -260612,430 +260642,430 @@ if_792_merge:
 if_587_else:
     br label %if_587_merge
 if_587_merge:
-    %v1048 = getelementptr i8, ptr @.str_13835, i64 16
-    %v1049.e = call i64 @orion_text_eq(ptr %v638, ptr %v1048)
-    %v1049 = add i64 %v1049.e, 0
-    %v1050.cb = icmp ne i64 %v1049, 0
-    br i1 %v1050.cb, label %if_931_then, label %if_931_else
+    %v1052 = getelementptr i8, ptr @.str_13835, i64 16
+    %v1053.e = call i64 @orion_text_eq(ptr %v642, ptr %v1052)
+    %v1053 = add i64 %v1053.e, 0
+    %v1054.cb = icmp ne i64 %v1053, 0
+    br i1 %v1054.cb, label %if_931_then, label %if_931_else
 if_931_then:
-    %v1052.slot = getelementptr i64, ptr %v637, i64 2
-    %v1052 = load i64, ptr %v1052.slot
-    %v1053 = load ptr, ptr %v46
-    call void @orion_list_write(ptr %v1053, i64 %v1052, i64 %v636, ptr @".at.prog__count_values.1054")
-    %v1054 = getelementptr i8, ptr %v1053, i64 0
-    call void @orion_keep_in_ptr(ptr %v46, ptr %v1054)
-    %v1055 = add i64 0, 0
+    %v1056.slot = getelementptr i64, ptr %v641, i64 2
+    %v1056 = load i64, ptr %v1056.slot
+    %v1057 = load ptr, ptr %v46
+    call void @orion_list_write(ptr %v1057, i64 %v1056, i64 %v640, ptr @".at.prog__count_values.1058")
+    %v1058 = getelementptr i8, ptr %v1057, i64 0
+    call void @orion_keep_in_ptr(ptr %v46, ptr %v1058)
+    %v1059 = add i64 0, 0
     br label %if_931_merge
 if_931_else:
     br label %if_931_merge
 if_931_merge:
-    %v1060.slot = getelementptr i64, ptr %v3, i64 2
-    %v1060.i = load i64, ptr %v1060.slot
-    %v1060 = inttoptr i64 %v1060.i to ptr
-    %v1061 = call i64 @orion_map_has(ptr %v1060, ptr %v638)
-    %v1062.cb = icmp ne i64 %v1061, 0
-    br i1 %v1062.cb, label %if_943_then, label %if_943_else
+    %v1064.slot = getelementptr i64, ptr %v3, i64 2
+    %v1064.i = load i64, ptr %v1064.slot
+    %v1064 = inttoptr i64 %v1064.i to ptr
+    %v1065 = call i64 @orion_map_has(ptr %v1064, ptr %v642)
+    %v1066.cb = icmp ne i64 %v1065, 0
+    br i1 %v1066.cb, label %if_943_then, label %if_943_else
 if_943_then:
-    store i64 %v636, ptr %v618
-    %v1064 = add i64 0, 0
+    store i64 %v640, ptr %v622
+    %v1068 = add i64 0, 0
     br label %if_943_merge
 if_943_else:
     br label %if_943_merge
 if_943_merge:
     br label %for_506_step
 for_506_step:
-    %v1071 = add i64 0, 1
-    %v1072 = add i64 %v630, %v1071
-    store i64 %v1072, ptr %v626
-    %v1073 = add i64 0, 0
+    %v1075 = add i64 0, 1
+    %v1076 = add i64 %v634, %v1075
+    store i64 %v1076, ptr %v630
+    %v1077 = add i64 0, 0
     br label %for_506_header
 for_506_end:
-    %v1076 = add i64 0, 0
-    %v1077 = add i64 0, 1
-    %v1078 = call i64 @orion_isub(i64 %v5, i64 %v1077, ptr @".at.prog__count_values.1078")
-    store i64 %v1076, ptr %v1079
     %v1080 = add i64 0, 0
+    %v1081 = add i64 0, 1
+    %v1082 = call i64 @orion_isub(i64 %v5, i64 %v1081, ptr @".at.prog__count_values.1082")
+    store i64 %v1080, ptr %v1083
+    %v1084 = add i64 0, 0
     br label %for_957_header
 for_957_header:
-    %v1083 = load i64, ptr %v1079
-    %v1084.b = icmp slt i64 %v1083, %v1078
-    %v1084 = zext i1 %v1084.b to i64
-    %v1085.cb = icmp ne i64 %v1084, 0
-    br i1 %v1085.cb, label %for_957_body, label %for_957_end
+    %v1087 = load i64, ptr %v1083
+    %v1088.b = icmp slt i64 %v1087, %v1082
+    %v1088 = zext i1 %v1088.b to i64
+    %v1089.cb = icmp ne i64 %v1088, 0
+    br i1 %v1089.cb, label %for_957_body, label %for_957_end
 for_957_body:
-    %v1087 = load ptr, ptr %v13
-    %v1088 = call i64 @orion_list_read(ptr %v1087, i64 %v1083, ptr @".at.prog__count_values.1088")
-    %v1089 = add i64 0, 1
-    %v1090.b = icmp eq i64 %v1088, %v1089
-    %v1090 = zext i1 %v1090.b to i64
-    %v1091.cb = icmp ne i64 %v1090, 0
-    br i1 %v1091.cb, label %if_972_then, label %if_972_else
+    %v1091 = load ptr, ptr %v13
+    %v1092 = call i64 @orion_list_read(ptr %v1091, i64 %v1087, ptr @".at.prog__count_values.1092")
+    %v1093 = add i64 0, 1
+    %v1094.b = icmp eq i64 %v1092, %v1093
+    %v1094 = zext i1 %v1094.b to i64
+    %v1095.cb = icmp ne i64 %v1094, 0
+    br i1 %v1095.cb, label %if_972_then, label %if_972_else
 if_972_then:
-    %v1093 = load ptr, ptr %v22
-    %v1094 = add i64 0, 1
-    %v1095 = call i64 @orion_iadd(i64 %v1083, i64 %v1094, ptr @".at.prog__count_values.1095")
-    %v1096 = call i64 @orion_list_read(ptr %v1093, i64 %v1095, ptr @".at.prog__count_values.1096")
+    %v1097 = load ptr, ptr %v22
+    %v1098 = add i64 0, 1
+    %v1099 = call i64 @orion_iadd(i64 %v1087, i64 %v1098, ptr @".at.prog__count_values.1099")
+    %v1100 = call i64 @orion_list_read(ptr %v1097, i64 %v1099, ptr @".at.prog__count_values.1100")
     br label %if_972_merge
 if_972_else:
-    %v1099 = add i64 0, 0
+    %v1103 = add i64 0, 0
     br label %if_972_merge
 if_972_merge:
-    %v1102 = phi i64 [ %v1096, %if_972_then ], [ %v1099, %if_972_else ]
-    %v1103.cb = icmp ne i64 %v1102, 0
-    br i1 %v1103.cb, label %if_984_then, label %if_984_else
+    %v1106 = phi i64 [ %v1100, %if_972_then ], [ %v1103, %if_972_else ]
+    %v1107.cb = icmp ne i64 %v1106, 0
+    br i1 %v1107.cb, label %if_984_then, label %if_984_else
 if_984_then:
-    %v1105 = add i64 0, 1
-    %v1106 = call i64 @orion_iadd(i64 %v1083, i64 %v1105, ptr @".at.prog__count_values.1106")
-    %v1107.i = call i64 @orion_list_read(ptr %v4, i64 %v1106, ptr @".at.prog__count_values.1107")
-    %v1107 = inttoptr i64 %v1107.i to ptr
-    %v1108.slot = getelementptr i64, ptr %v1107, i64 0
-    %v1108.i = load i64, ptr %v1108.slot
-    %v1108 = inttoptr i64 %v1108.i to ptr
-    %v1109 = getelementptr i8, ptr @.str_13835, i64 16
-    %v1110.e = call i64 @orion_text_eq(ptr %v1108, ptr %v1109)
-    %v1110 = add i64 %v1110.e, 0
+    %v1109 = add i64 0, 1
+    %v1110 = call i64 @orion_iadd(i64 %v1087, i64 %v1109, ptr @".at.prog__count_values.1110")
+    %v1111.i = call i64 @orion_list_read(ptr %v4, i64 %v1110, ptr @".at.prog__count_values.1111")
+    %v1111 = inttoptr i64 %v1111.i to ptr
+    %v1112.slot = getelementptr i64, ptr %v1111, i64 0
+    %v1112.i = load i64, ptr %v1112.slot
+    %v1112 = inttoptr i64 %v1112.i to ptr
+    %v1113 = getelementptr i8, ptr @.str_13835, i64 16
+    %v1114.e = call i64 @orion_text_eq(ptr %v1112, ptr %v1113)
+    %v1114 = add i64 %v1114.e, 0
     br label %if_984_merge
 if_984_else:
-    %v1113 = add i64 0, 0
+    %v1117 = add i64 0, 0
     br label %if_984_merge
 if_984_merge:
-    %v1116 = phi i64 [ %v1110, %if_984_then ], [ %v1113, %if_984_else ]
-    %v1117.cb = icmp ne i64 %v1116, 0
-    br i1 %v1117.cb, label %if_998_then, label %if_998_else
+    %v1120 = phi i64 [ %v1114, %if_984_then ], [ %v1117, %if_984_else ]
+    %v1121.cb = icmp ne i64 %v1120, 0
+    br i1 %v1121.cb, label %if_998_then, label %if_998_else
 if_998_then:
-    %v1119 = load ptr, ptr %v37
-    %v1120 = add i64 0, 1
-    %v1121 = call i64 @orion_iadd(i64 %v1083, i64 %v1120, ptr @".at.prog__count_values.1121")
-    %v1122.i = call i64 @orion_list_read(ptr %v4, i64 %v1121, ptr @".at.prog__count_values.1122")
-    %v1122 = inttoptr i64 %v1122.i to ptr
-    %v1123.slot = getelementptr i64, ptr %v1122, i64 3
-    %v1123 = load i64, ptr %v1123.slot
-    %v1124 = call i64 @orion_list_read(ptr %v1119, i64 %v1123, ptr @".at.prog__count_values.1124")
-    %v1125.b = icmp eq i64 %v1124, %v1083
-    %v1125 = zext i1 %v1125.b to i64
+    %v1123 = load ptr, ptr %v37
+    %v1124 = add i64 0, 1
+    %v1125 = call i64 @orion_iadd(i64 %v1087, i64 %v1124, ptr @".at.prog__count_values.1125")
+    %v1126.i = call i64 @orion_list_read(ptr %v4, i64 %v1125, ptr @".at.prog__count_values.1126")
+    %v1126 = inttoptr i64 %v1126.i to ptr
+    %v1127.slot = getelementptr i64, ptr %v1126, i64 3
+    %v1127 = load i64, ptr %v1127.slot
+    %v1128 = call i64 @orion_list_read(ptr %v1123, i64 %v1127, ptr @".at.prog__count_values.1128")
+    %v1129.b = icmp eq i64 %v1128, %v1087
+    %v1129 = zext i1 %v1129.b to i64
     br label %if_998_merge
 if_998_else:
-    %v1128 = add i64 0, 0
+    %v1132 = add i64 0, 0
     br label %if_998_merge
 if_998_merge:
-    %v1131 = phi i64 [ %v1125, %if_998_then ], [ %v1128, %if_998_else ]
-    %v1132.cb = icmp ne i64 %v1131, 0
-    br i1 %v1132.cb, label %if_1013_then, label %if_1013_else
+    %v1135 = phi i64 [ %v1129, %if_998_then ], [ %v1132, %if_998_else ]
+    %v1136.cb = icmp ne i64 %v1135, 0
+    br i1 %v1136.cb, label %if_1013_then, label %if_1013_else
 if_1013_then:
-    %v1134 = load ptr, ptr %v16
-    %v1135 = call i64 @orion_list_read(ptr %v1134, i64 %v1083, ptr @".at.prog__count_values.1135")
-    %v1136.n = icmp eq i64 %v1135, 0
-    %v1136 = zext i1 %v1136.n to i64
+    %v1138 = load ptr, ptr %v16
+    %v1139 = call i64 @orion_list_read(ptr %v1138, i64 %v1087, ptr @".at.prog__count_values.1139")
+    %v1140.n = icmp eq i64 %v1139, 0
+    %v1140 = zext i1 %v1140.n to i64
     br label %if_1013_merge
 if_1013_else:
-    %v1139 = add i64 0, 0
+    %v1143 = add i64 0, 0
     br label %if_1013_merge
 if_1013_merge:
-    %v1142 = phi i64 [ %v1136, %if_1013_then ], [ %v1139, %if_1013_else ]
-    %v1143.cb = icmp ne i64 %v1142, 0
-    br i1 %v1143.cb, label %if_1024_then, label %if_1024_else
+    %v1146 = phi i64 [ %v1140, %if_1013_then ], [ %v1143, %if_1013_else ]
+    %v1147.cb = icmp ne i64 %v1146, 0
+    br i1 %v1147.cb, label %if_1024_then, label %if_1024_else
 if_1024_then:
-    %v1145 = load ptr, ptr %v19
-    %v1146 = call i64 @orion_list_read(ptr %v1145, i64 %v1083, ptr @".at.prog__count_values.1146")
-    %v1147 = add i64 0, 0
-    %v1148.b = icmp eq i64 %v1146, %v1147
-    %v1148 = zext i1 %v1148.b to i64
+    %v1149 = load ptr, ptr %v19
+    %v1150 = call i64 @orion_list_read(ptr %v1149, i64 %v1087, ptr @".at.prog__count_values.1150")
+    %v1151 = add i64 0, 0
+    %v1152.b = icmp eq i64 %v1150, %v1151
+    %v1152 = zext i1 %v1152.b to i64
     br label %if_1024_merge
 if_1024_else:
-    %v1151 = add i64 0, 0
+    %v1155 = add i64 0, 0
     br label %if_1024_merge
 if_1024_merge:
-    %v1154 = phi i64 [ %v1148, %if_1024_then ], [ %v1151, %if_1024_else ]
-    %v1155.cb = icmp ne i64 %v1154, 0
-    br i1 %v1155.cb, label %if_1036_then, label %if_1036_else
+    %v1158 = phi i64 [ %v1152, %if_1024_then ], [ %v1155, %if_1024_else ]
+    %v1159.cb = icmp ne i64 %v1158, 0
+    br i1 %v1159.cb, label %if_1036_then, label %if_1036_else
 if_1036_then:
-    %v1157 = load ptr, ptr %v28
-    %v1158 = call i64 @orion_list_read(ptr %v1157, i64 %v1083, ptr @".at.prog__count_values.1158")
-    %v1159 = add i64 0, 0
-    %v1160.b = icmp slt i64 %v1158, %v1159
-    %v1160 = zext i1 %v1160.b to i64
+    %v1161 = load ptr, ptr %v28
+    %v1162 = call i64 @orion_list_read(ptr %v1161, i64 %v1087, ptr @".at.prog__count_values.1162")
+    %v1163 = add i64 0, 0
+    %v1164.b = icmp slt i64 %v1162, %v1163
+    %v1164 = zext i1 %v1164.b to i64
     br label %if_1036_merge
 if_1036_else:
-    %v1163 = add i64 0, 0
+    %v1167 = add i64 0, 0
     br label %if_1036_merge
 if_1036_merge:
-    %v1166 = phi i64 [ %v1160, %if_1036_then ], [ %v1163, %if_1036_else ]
-    %v1167.cb = icmp ne i64 %v1166, 0
-    br i1 %v1167.cb, label %if_1048_then, label %if_1048_else
+    %v1170 = phi i64 [ %v1164, %if_1036_then ], [ %v1167, %if_1036_else ]
+    %v1171.cb = icmp ne i64 %v1170, 0
+    br i1 %v1171.cb, label %if_1048_then, label %if_1048_else
 if_1048_then:
-    %v1169 = add i64 0, 0
-    %v1170 = load ptr, ptr %v13
-    call void @orion_list_write(ptr %v1170, i64 %v1083, i64 %v1169, ptr @".at.prog__count_values.1171")
-    %v1171 = getelementptr i8, ptr %v1170, i64 0
-    call void @orion_keep_in_ptr(ptr %v13, ptr %v1171)
-    %v1172 = add i64 0, 0
-    %v1173 = add i64 0, 1
-    %v1174 = call i64 @orion_iadd(i64 %v1083, i64 %v1173, ptr @".at.prog__count_values.1174")
-    %v1175 = add i64 0, 0
-    %v1176 = load ptr, ptr %v22
-    call void @orion_list_write(ptr %v1176, i64 %v1174, i64 %v1175, ptr @".at.prog__count_values.1177")
-    %v1177 = getelementptr i8, ptr %v1176, i64 0
-    call void @orion_keep_in_ptr(ptr %v22, ptr %v1177)
-    %v1178 = add i64 0, 0
+    %v1173 = add i64 0, 0
+    %v1174 = load ptr, ptr %v13
+    call void @orion_list_write(ptr %v1174, i64 %v1087, i64 %v1173, ptr @".at.prog__count_values.1175")
+    %v1175 = getelementptr i8, ptr %v1174, i64 0
+    call void @orion_keep_in_ptr(ptr %v13, ptr %v1175)
+    %v1176 = add i64 0, 0
+    %v1177 = add i64 0, 1
+    %v1178 = call i64 @orion_iadd(i64 %v1087, i64 %v1177, ptr @".at.prog__count_values.1178")
+    %v1179 = add i64 0, 0
+    %v1180 = load ptr, ptr %v22
+    call void @orion_list_write(ptr %v1180, i64 %v1178, i64 %v1179, ptr @".at.prog__count_values.1181")
+    %v1181 = getelementptr i8, ptr %v1180, i64 0
+    call void @orion_keep_in_ptr(ptr %v22, ptr %v1181)
+    %v1182 = add i64 0, 0
     br label %if_1048_merge
 if_1048_else:
     br label %if_1048_merge
 if_1048_merge:
     br label %for_957_step
 for_957_step:
-    %v1185 = add i64 0, 1
-    %v1186 = add i64 %v1083, %v1185
-    store i64 %v1186, ptr %v1079
-    %v1187 = add i64 0, 0
+    %v1189 = add i64 0, 1
+    %v1190 = add i64 %v1087, %v1189
+    store i64 %v1190, ptr %v1083
+    %v1191 = add i64 0, 0
     br label %for_957_header
 for_957_end:
-    %v1190 = load ptr, ptr %v13
-    %v1191 = load ptr, ptr %v16
-    %v1192 = load ptr, ptr %v19
-    %v1193 = load ptr, ptr %v22
-    %v1194 = load ptr, ptr %v25
-    %v1195 = load ptr, ptr %v28
-    %v1196 = load ptr, ptr %v31
-    %v1197 = call ptr @orion_new(i64 64, i64 4)
-    %v1197.f0 = getelementptr i64, ptr %v1197, i64 0
-    %v1197.f0.i = ptrtoint ptr %v1190 to i64
-    store i64 %v1197.f0.i, ptr %v1197.f0
-    call void @orion_keep(ptr %v1197, i64 %v1197.f0.i)
-    %v1197.f1 = getelementptr i64, ptr %v1197, i64 1
-    %v1197.f1.i = ptrtoint ptr %v1191 to i64
-    store i64 %v1197.f1.i, ptr %v1197.f1
-    call void @orion_keep(ptr %v1197, i64 %v1197.f1.i)
-    %v1197.f2 = getelementptr i64, ptr %v1197, i64 2
-    %v1197.f2.i = ptrtoint ptr %v6 to i64
-    store i64 %v1197.f2.i, ptr %v1197.f2
-    call void @orion_keep(ptr %v1197, i64 %v1197.f2.i)
-    %v1197.f3 = getelementptr i64, ptr %v1197, i64 3
-    %v1197.f3.i = ptrtoint ptr %v1192 to i64
-    store i64 %v1197.f3.i, ptr %v1197.f3
-    call void @orion_keep(ptr %v1197, i64 %v1197.f3.i)
-    %v1197.f4 = getelementptr i64, ptr %v1197, i64 4
-    %v1197.f4.i = ptrtoint ptr %v1193 to i64
-    store i64 %v1197.f4.i, ptr %v1197.f4
-    call void @orion_keep(ptr %v1197, i64 %v1197.f4.i)
-    %v1197.f5 = getelementptr i64, ptr %v1197, i64 5
-    %v1197.f5.i = ptrtoint ptr %v1194 to i64
-    store i64 %v1197.f5.i, ptr %v1197.f5
-    call void @orion_keep(ptr %v1197, i64 %v1197.f5.i)
-    %v1197.f6 = getelementptr i64, ptr %v1197, i64 6
-    %v1197.f6.i = ptrtoint ptr %v1195 to i64
-    store i64 %v1197.f6.i, ptr %v1197.f6
-    call void @orion_keep(ptr %v1197, i64 %v1197.f6.i)
-    %v1197.f7 = getelementptr i64, ptr %v1197, i64 7
-    %v1197.f7.i = ptrtoint ptr %v1196 to i64
-    store i64 %v1197.f7.i, ptr %v1197.f7
-    call void @orion_keep(ptr %v1197, i64 %v1197.f7.i)
-    %v1197.c = getelementptr i8, ptr %v1197, i64 -8
-    store i32 1, ptr %v1197.c
-    %v1198.o3 = load i64, ptr %v3.o
-    call void @orion_drop_word(i64 %v1198.o3)
-    %v1198.o6 = load i64, ptr %v6.o
-    call void @orion_drop_word(i64 %v1198.o6)
-    %v1198.o13.p = load ptr, ptr %v13
-    %v1198.o13 = ptrtoint ptr %v1198.o13.p to i64
-    call void @orion_drop(i64 %v1198.o13)
-    %v1198.o16.p = load ptr, ptr %v16
-    %v1198.o16 = ptrtoint ptr %v1198.o16.p to i64
-    call void @orion_drop(i64 %v1198.o16)
-    %v1198.o19.p = load ptr, ptr %v19
-    %v1198.o19 = ptrtoint ptr %v1198.o19.p to i64
-    call void @orion_drop(i64 %v1198.o19)
-    %v1198.o22.p = load ptr, ptr %v22
-    %v1198.o22 = ptrtoint ptr %v1198.o22.p to i64
-    call void @orion_drop(i64 %v1198.o22)
-    %v1198.o25.p = load ptr, ptr %v25
-    %v1198.o25 = ptrtoint ptr %v1198.o25.p to i64
-    call void @orion_drop(i64 %v1198.o25)
-    %v1198.o28.p = load ptr, ptr %v28
-    %v1198.o28 = ptrtoint ptr %v1198.o28.p to i64
-    call void @orion_drop(i64 %v1198.o28)
-    %v1198.o31.p = load ptr, ptr %v31
-    %v1198.o31 = ptrtoint ptr %v1198.o31.p to i64
-    call void @orion_drop(i64 %v1198.o31)
-    %v1198.o34.p = load ptr, ptr %v34
-    %v1198.o34 = ptrtoint ptr %v1198.o34.p to i64
-    call void @orion_drop(i64 %v1198.o34)
-    %v1198.o37.p = load ptr, ptr %v37
-    %v1198.o37 = ptrtoint ptr %v1198.o37.p to i64
-    call void @orion_drop(i64 %v1198.o37)
-    %v1198.o40.p = load ptr, ptr %v40
-    %v1198.o40 = ptrtoint ptr %v1198.o40.p to i64
-    call void @orion_drop(i64 %v1198.o40)
-    %v1198.o43.p = load ptr, ptr %v43
-    %v1198.o43 = ptrtoint ptr %v1198.o43.p to i64
-    call void @orion_drop(i64 %v1198.o43)
-    %v1198.o46.p = load ptr, ptr %v46
-    %v1198.o46 = ptrtoint ptr %v1198.o46.p to i64
-    call void @orion_drop(i64 %v1198.o46)
-    %v1198.o49.p = load ptr, ptr %v49
-    %v1198.o49 = ptrtoint ptr %v1198.o49.p to i64
-    call void @orion_drop(i64 %v1198.o49)
-    %v1198.o52.p = load ptr, ptr %v52
-    %v1198.o52 = ptrtoint ptr %v1198.o52.p to i64
-    call void @orion_drop(i64 %v1198.o52)
-    %v1198.o122 = load i64, ptr %v122.o
-    call void @orion_drop_word(i64 %v1198.o122)
-    %v1198.o144 = load i64, ptr %v144.o
-    call void @orion_drop_word(i64 %v1198.o144)
-    %v1198.o163 = load i64, ptr %v163.o
-    call void @orion_drop_word(i64 %v1198.o163)
-    %v1198.o170 = load i64, ptr %v170.o
-    call void @orion_drop_word(i64 %v1198.o170)
-    %v1198.o178 = load i64, ptr %v178.o
-    call void @orion_drop_word(i64 %v1198.o178)
-    %v1198.o220 = load i64, ptr %v220.o
-    call void @orion_drop_word(i64 %v1198.o220)
-    %v1198.o301 = load i64, ptr %v301.o
-    call void @orion_drop_word(i64 %v1198.o301)
-    %v1198.o314.p = load ptr, ptr %v314
-    %v1198.o314 = ptrtoint ptr %v1198.o314.p to i64
-    call void @orion_drop(i64 %v1198.o314)
-    %v1198.o365 = load i64, ptr %v365.o
-    call void @orion_drop_word(i64 %v1198.o365)
-    %v1198.o370 = load i64, ptr %v370.o
-    call void @orion_drop_word(i64 %v1198.o370)
-    %v1198.o371 = load i64, ptr %v371.o
-    call void @orion_drop_word(i64 %v1198.o371)
-    %v1198.o372 = load i64, ptr %v372.o
-    call void @orion_drop_word(i64 %v1198.o372)
-    %v1198.o373 = load i64, ptr %v373.o
-    call void @orion_drop_word(i64 %v1198.o373)
-    %v1198.o390 = load i64, ptr %v390.o
-    call void @orion_drop_word(i64 %v1198.o390)
-    %v1198.o405 = load i64, ptr %v405.o
-    call void @orion_drop_word(i64 %v1198.o405)
-    %v1198.o446 = load i64, ptr %v446.o
-    call void @orion_drop_word(i64 %v1198.o446)
-    %v1198.o460 = load i64, ptr %v460.o
-    call void @orion_drop_word(i64 %v1198.o460)
-    %v1198.o500 = load i64, ptr %v500.o
-    call void @orion_drop_word(i64 %v1198.o500)
-    %v1198.o501 = load i64, ptr %v501.o
-    call void @orion_drop_word(i64 %v1198.o501)
-    %v1198.o502 = load i64, ptr %v502.o
-    call void @orion_drop_word(i64 %v1198.o502)
-    %v1198.o503 = load i64, ptr %v503.o
-    call void @orion_drop_word(i64 %v1198.o503)
-    %v1198.o535 = load i64, ptr %v535.o
-    call void @orion_drop_word(i64 %v1198.o535)
-    %v1198.o583 = load i64, ptr %v583.o
-    call void @orion_drop_word(i64 %v1198.o583)
-    %v1198.o623 = load i64, ptr %v623
-    call void @orion_drop(i64 %v1198.o623)
-    %v1198.o737 = load i64, ptr %v737.o
-    call void @orion_drop_word(i64 %v1198.o737)
-    %v1198.o814 = load i64, ptr %v814.o
-    call void @orion_drop_word(i64 %v1198.o814)
-    %v1198.o865 = load i64, ptr %v865.o
-    call void @orion_drop_word(i64 %v1198.o865)
-    %v1198.o932 = load i64, ptr %v932.o
-    call void @orion_drop_word(i64 %v1198.o932)
-    %v1198.o1002 = load i64, ptr %v1002.o
-    call void @orion_drop_word(i64 %v1198.o1002)
-    %v1198.rc = ptrtoint ptr %v1197 to i64
-    ret i64 %v1198.rc
+    %v1194 = load ptr, ptr %v13
+    %v1195 = load ptr, ptr %v16
+    %v1196 = load ptr, ptr %v19
+    %v1197 = load ptr, ptr %v22
+    %v1198 = load ptr, ptr %v25
+    %v1199 = load ptr, ptr %v28
+    %v1200 = load ptr, ptr %v31
+    %v1201 = call ptr @orion_new(i64 64, i64 4)
+    %v1201.f0 = getelementptr i64, ptr %v1201, i64 0
+    %v1201.f0.i = ptrtoint ptr %v1194 to i64
+    store i64 %v1201.f0.i, ptr %v1201.f0
+    call void @orion_keep(ptr %v1201, i64 %v1201.f0.i)
+    %v1201.f1 = getelementptr i64, ptr %v1201, i64 1
+    %v1201.f1.i = ptrtoint ptr %v1195 to i64
+    store i64 %v1201.f1.i, ptr %v1201.f1
+    call void @orion_keep(ptr %v1201, i64 %v1201.f1.i)
+    %v1201.f2 = getelementptr i64, ptr %v1201, i64 2
+    %v1201.f2.i = ptrtoint ptr %v6 to i64
+    store i64 %v1201.f2.i, ptr %v1201.f2
+    call void @orion_keep(ptr %v1201, i64 %v1201.f2.i)
+    %v1201.f3 = getelementptr i64, ptr %v1201, i64 3
+    %v1201.f3.i = ptrtoint ptr %v1196 to i64
+    store i64 %v1201.f3.i, ptr %v1201.f3
+    call void @orion_keep(ptr %v1201, i64 %v1201.f3.i)
+    %v1201.f4 = getelementptr i64, ptr %v1201, i64 4
+    %v1201.f4.i = ptrtoint ptr %v1197 to i64
+    store i64 %v1201.f4.i, ptr %v1201.f4
+    call void @orion_keep(ptr %v1201, i64 %v1201.f4.i)
+    %v1201.f5 = getelementptr i64, ptr %v1201, i64 5
+    %v1201.f5.i = ptrtoint ptr %v1198 to i64
+    store i64 %v1201.f5.i, ptr %v1201.f5
+    call void @orion_keep(ptr %v1201, i64 %v1201.f5.i)
+    %v1201.f6 = getelementptr i64, ptr %v1201, i64 6
+    %v1201.f6.i = ptrtoint ptr %v1199 to i64
+    store i64 %v1201.f6.i, ptr %v1201.f6
+    call void @orion_keep(ptr %v1201, i64 %v1201.f6.i)
+    %v1201.f7 = getelementptr i64, ptr %v1201, i64 7
+    %v1201.f7.i = ptrtoint ptr %v1200 to i64
+    store i64 %v1201.f7.i, ptr %v1201.f7
+    call void @orion_keep(ptr %v1201, i64 %v1201.f7.i)
+    %v1201.c = getelementptr i8, ptr %v1201, i64 -8
+    store i32 1, ptr %v1201.c
+    %v1202.o3 = load i64, ptr %v3.o
+    call void @orion_drop_word(i64 %v1202.o3)
+    %v1202.o6 = load i64, ptr %v6.o
+    call void @orion_drop_word(i64 %v1202.o6)
+    %v1202.o13.p = load ptr, ptr %v13
+    %v1202.o13 = ptrtoint ptr %v1202.o13.p to i64
+    call void @orion_drop(i64 %v1202.o13)
+    %v1202.o16.p = load ptr, ptr %v16
+    %v1202.o16 = ptrtoint ptr %v1202.o16.p to i64
+    call void @orion_drop(i64 %v1202.o16)
+    %v1202.o19.p = load ptr, ptr %v19
+    %v1202.o19 = ptrtoint ptr %v1202.o19.p to i64
+    call void @orion_drop(i64 %v1202.o19)
+    %v1202.o22.p = load ptr, ptr %v22
+    %v1202.o22 = ptrtoint ptr %v1202.o22.p to i64
+    call void @orion_drop(i64 %v1202.o22)
+    %v1202.o25.p = load ptr, ptr %v25
+    %v1202.o25 = ptrtoint ptr %v1202.o25.p to i64
+    call void @orion_drop(i64 %v1202.o25)
+    %v1202.o28.p = load ptr, ptr %v28
+    %v1202.o28 = ptrtoint ptr %v1202.o28.p to i64
+    call void @orion_drop(i64 %v1202.o28)
+    %v1202.o31.p = load ptr, ptr %v31
+    %v1202.o31 = ptrtoint ptr %v1202.o31.p to i64
+    call void @orion_drop(i64 %v1202.o31)
+    %v1202.o34.p = load ptr, ptr %v34
+    %v1202.o34 = ptrtoint ptr %v1202.o34.p to i64
+    call void @orion_drop(i64 %v1202.o34)
+    %v1202.o37.p = load ptr, ptr %v37
+    %v1202.o37 = ptrtoint ptr %v1202.o37.p to i64
+    call void @orion_drop(i64 %v1202.o37)
+    %v1202.o40.p = load ptr, ptr %v40
+    %v1202.o40 = ptrtoint ptr %v1202.o40.p to i64
+    call void @orion_drop(i64 %v1202.o40)
+    %v1202.o43.p = load ptr, ptr %v43
+    %v1202.o43 = ptrtoint ptr %v1202.o43.p to i64
+    call void @orion_drop(i64 %v1202.o43)
+    %v1202.o46.p = load ptr, ptr %v46
+    %v1202.o46 = ptrtoint ptr %v1202.o46.p to i64
+    call void @orion_drop(i64 %v1202.o46)
+    %v1202.o49.p = load ptr, ptr %v49
+    %v1202.o49 = ptrtoint ptr %v1202.o49.p to i64
+    call void @orion_drop(i64 %v1202.o49)
+    %v1202.o52.p = load ptr, ptr %v52
+    %v1202.o52 = ptrtoint ptr %v1202.o52.p to i64
+    call void @orion_drop(i64 %v1202.o52)
+    %v1202.o122 = load i64, ptr %v122.o
+    call void @orion_drop_word(i64 %v1202.o122)
+    %v1202.o144 = load i64, ptr %v144.o
+    call void @orion_drop_word(i64 %v1202.o144)
+    %v1202.o163 = load i64, ptr %v163.o
+    call void @orion_drop_word(i64 %v1202.o163)
+    %v1202.o170 = load i64, ptr %v170.o
+    call void @orion_drop_word(i64 %v1202.o170)
+    %v1202.o178 = load i64, ptr %v178.o
+    call void @orion_drop_word(i64 %v1202.o178)
+    %v1202.o220 = load i64, ptr %v220.o
+    call void @orion_drop_word(i64 %v1202.o220)
+    %v1202.o301 = load i64, ptr %v301.o
+    call void @orion_drop_word(i64 %v1202.o301)
+    %v1202.o314.p = load ptr, ptr %v314
+    %v1202.o314 = ptrtoint ptr %v1202.o314.p to i64
+    call void @orion_drop(i64 %v1202.o314)
+    %v1202.o365 = load i64, ptr %v365.o
+    call void @orion_drop_word(i64 %v1202.o365)
+    %v1202.o370 = load i64, ptr %v370.o
+    call void @orion_drop_word(i64 %v1202.o370)
+    %v1202.o371 = load i64, ptr %v371.o
+    call void @orion_drop_word(i64 %v1202.o371)
+    %v1202.o372 = load i64, ptr %v372.o
+    call void @orion_drop_word(i64 %v1202.o372)
+    %v1202.o373 = load i64, ptr %v373.o
+    call void @orion_drop_word(i64 %v1202.o373)
+    %v1202.o390 = load i64, ptr %v390.o
+    call void @orion_drop_word(i64 %v1202.o390)
+    %v1202.o405 = load i64, ptr %v405.o
+    call void @orion_drop_word(i64 %v1202.o405)
+    %v1202.o446 = load i64, ptr %v446.o
+    call void @orion_drop_word(i64 %v1202.o446)
+    %v1202.o460 = load i64, ptr %v460.o
+    call void @orion_drop_word(i64 %v1202.o460)
+    %v1202.o502 = load i64, ptr %v502.o
+    call void @orion_drop_word(i64 %v1202.o502)
+    %v1202.o503 = load i64, ptr %v503.o
+    call void @orion_drop_word(i64 %v1202.o503)
+    %v1202.o504 = load i64, ptr %v504.o
+    call void @orion_drop_word(i64 %v1202.o504)
+    %v1202.o505 = load i64, ptr %v505.o
+    call void @orion_drop_word(i64 %v1202.o505)
+    %v1202.o537 = load i64, ptr %v537.o
+    call void @orion_drop_word(i64 %v1202.o537)
+    %v1202.o585 = load i64, ptr %v585.o
+    call void @orion_drop_word(i64 %v1202.o585)
+    %v1202.o627 = load i64, ptr %v627
+    call void @orion_drop(i64 %v1202.o627)
+    %v1202.o741 = load i64, ptr %v741.o
+    call void @orion_drop_word(i64 %v1202.o741)
+    %v1202.o818 = load i64, ptr %v818.o
+    call void @orion_drop_word(i64 %v1202.o818)
+    %v1202.o869 = load i64, ptr %v869.o
+    call void @orion_drop_word(i64 %v1202.o869)
+    %v1202.o936 = load i64, ptr %v936.o
+    call void @orion_drop_word(i64 %v1202.o936)
+    %v1202.o1006 = load i64, ptr %v1006.o
+    call void @orion_drop_word(i64 %v1202.o1006)
+    %v1202.rc = ptrtoint ptr %v1201 to i64
+    ret i64 %v1202.rc
 }
-@".at.prog__count_values.9" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19408:13\00"
-@".at.prog__count_values.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19409:14\00"
-@".at.prog__count_values.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19428:20\00"
-@".at.prog__count_values.74" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19431:32\00"
-@".at.prog__count_values.108" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19434:32\00"
-@".at.prog__count_values.170" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19442:59\00"
-@".at.prog__count_values.208" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19443:112\00"
-@".at.prog__count_values.271" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19444:179\00"
-@".at.prog__count_values.317" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19452:17\00"
-@".at.prog__count_values.325" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19453:12\00"
-@".at.prog__count_values.332" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19454:17\00"
-@".at.prog__count_values.334" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19454:22\00"
-@".at.prog__count_values.342" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19455:12\00"
-@".at.prog__count_values.349" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19456:17\00"
-@".at.prog__count_values.351" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19456:22\00"
-@".at.prog__count_values.359" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19457:12\00"
-@".at.prog__count_values.405" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19460:24\00"
-@".at.prog__count_values.407" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19461:16\00"
-@".at.prog__count_values.414" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19462:35\00"
-@".at.prog__count_values.416" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19462:51\00"
-@".at.prog__count_values.425" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19463:20\00"
-@".at.prog__count_values.460" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19460:24\00"
-@".at.prog__count_values.461" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19461:16\00"
-@".at.prog__count_values.466" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19462:35\00"
-@".at.prog__count_values.467" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19462:51\00"
-@".at.prog__count_values.475" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19463:20\00"
-@".at.prog__count_values.535" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19467:28\00"
-@".at.prog__count_values.537" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19468:20\00"
-@".at.prog__count_values.540" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19469:28\00"
-@".at.prog__count_values.542" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19469:44\00"
-@".at.prog__count_values.548" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19470:24\00"
-@".at.prog__count_values.583" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19467:28\00"
-@".at.prog__count_values.584" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19468:20\00"
-@".at.prog__count_values.585" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19469:28\00"
-@".at.prog__count_values.586" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19469:44\00"
-@".at.prog__count_values.591" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19470:24\00"
-@".at.prog__count_values.622" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19474:19\00"
-@".at.prog__count_values.635" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19476:14\00"
-@".at.prog__count_values.636" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19476:18\00"
-@".at.prog__count_values.637" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19477:20\00"
-@".at.prog__count_values.640" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19479:16\00"
-@".at.prog__count_values.646" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19480:25\00"
-@".at.prog__count_values.653" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19482:27\00"
-@".at.prog__count_values.658" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19482:39\00"
-@".at.prog__count_values.709" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19484:28\00"
-@".at.prog__count_values.726" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19485:53\00"
-@".at.prog__count_values.737" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19486:29\00"
-@".at.prog__count_values.739" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19487:29\00"
-@".at.prog__count_values.745" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19487:52\00"
-@".at.prog__count_values.750" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19487:65\00"
-@".at.prog__count_values.752" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19487:82\00"
-@".at.prog__count_values.768" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19488:32\00"
-@".at.prog__count_values.770" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19488:47\00"
-@".at.prog__count_values.781" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19489:39\00"
-@".at.prog__count_values.783" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19489:20\00"
-@".at.prog__count_values.798" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19490:38\00"
-@".at.prog__count_values.814" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19492:35\00"
-@".at.prog__count_values.821" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19493:52\00"
-@".at.prog__count_values.823" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19493:74\00"
-@".at.prog__count_values.833" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19493:85\00"
-@".at.prog__count_values.856" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19495:31\00"
-@".at.prog__count_values.865" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19497:37\00"
-@".at.prog__count_values.867" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19498:32\00"
-@".at.prog__count_values.869" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19498:49\00"
-@".at.prog__count_values.874" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19498:61\00"
-@".at.prog__count_values.876" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19498:76\00"
-@".at.prog__count_values.887" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19499:47\00"
-@".at.prog__count_values.889" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19499:28\00"
-@".at.prog__count_values.915" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19501:16\00"
-@".at.prog__count_values.918" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19502:25\00"
-@".at.prog__count_values.923" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19503:20\00"
-@".at.prog__count_values.929" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19505:20\00"
-@".at.prog__count_values.932" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19506:30\00"
-@".at.prog__count_values.933" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19507:32\00"
-@".at.prog__count_values.941" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19508:56\00"
-@".at.prog__count_values.969" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19508:122\00"
-@".at.prog__count_values.1010" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19511:24\00"
-@".at.prog__count_values.1019" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19513:24\00"
-@".at.prog__count_values.1024" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19515:39\00"
-@".at.prog__count_values.1026" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19515:24\00"
-@".at.prog__count_values.1029" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19516:24\00"
-@".at.prog__count_values.1054" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19518:12\00"
-@".at.prog__count_values.1078" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19523:24\00"
-@".at.prog__count_values.1088" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:15\00"
-@".at.prog__count_values.1095" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:36\00"
-@".at.prog__count_values.1096" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:33\00"
-@".at.prog__count_values.1106" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:53\00"
-@".at.prog__count_values.1107" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:50\00"
-@".at.prog__count_values.1121" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:89\00"
-@".at.prog__count_values.1122" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:86\00"
-@".at.prog__count_values.1124" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19524:80\00"
-@".at.prog__count_values.1135" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19524:117\00"
-@".at.prog__count_values.1146" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19524:130\00"
-@".at.prog__count_values.1158" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19524:148\00"
-@".at.prog__count_values.1171" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19525:12\00"
-@".at.prog__count_values.1174" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19526:20\00"
-@".at.prog__count_values.1177" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19526:12\00"
+@".at.prog__count_values.9" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19411:13\00"
+@".at.prog__count_values.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19412:14\00"
+@".at.prog__count_values.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19431:20\00"
+@".at.prog__count_values.74" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19434:32\00"
+@".at.prog__count_values.108" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19437:32\00"
+@".at.prog__count_values.170" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19445:59\00"
+@".at.prog__count_values.208" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19446:112\00"
+@".at.prog__count_values.271" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19447:179\00"
+@".at.prog__count_values.317" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19455:17\00"
+@".at.prog__count_values.325" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19456:12\00"
+@".at.prog__count_values.332" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19457:17\00"
+@".at.prog__count_values.334" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19457:22\00"
+@".at.prog__count_values.342" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19458:12\00"
+@".at.prog__count_values.349" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19459:17\00"
+@".at.prog__count_values.351" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19459:22\00"
+@".at.prog__count_values.359" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19460:12\00"
+@".at.prog__count_values.405" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19463:24\00"
+@".at.prog__count_values.407" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19464:16\00"
+@".at.prog__count_values.414" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19465:35\00"
+@".at.prog__count_values.416" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19465:51\00"
+@".at.prog__count_values.425" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19466:20\00"
+@".at.prog__count_values.460" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19463:24\00"
+@".at.prog__count_values.461" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19464:16\00"
+@".at.prog__count_values.467" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19465:35\00"
+@".at.prog__count_values.468" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19465:51\00"
+@".at.prog__count_values.476" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19466:20\00"
+@".at.prog__count_values.537" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19470:28\00"
+@".at.prog__count_values.539" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19471:20\00"
+@".at.prog__count_values.542" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19472:28\00"
+@".at.prog__count_values.544" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19472:44\00"
+@".at.prog__count_values.550" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19473:24\00"
+@".at.prog__count_values.585" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19470:28\00"
+@".at.prog__count_values.586" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19471:20\00"
+@".at.prog__count_values.588" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19472:28\00"
+@".at.prog__count_values.589" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19472:44\00"
+@".at.prog__count_values.594" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19473:24\00"
+@".at.prog__count_values.626" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19477:19\00"
+@".at.prog__count_values.639" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19479:14\00"
+@".at.prog__count_values.640" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19479:18\00"
+@".at.prog__count_values.641" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19480:20\00"
+@".at.prog__count_values.644" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19482:16\00"
+@".at.prog__count_values.650" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19483:25\00"
+@".at.prog__count_values.657" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19485:27\00"
+@".at.prog__count_values.662" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19485:39\00"
+@".at.prog__count_values.713" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19487:28\00"
+@".at.prog__count_values.730" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19488:53\00"
+@".at.prog__count_values.741" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19489:29\00"
+@".at.prog__count_values.743" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19490:29\00"
+@".at.prog__count_values.749" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19490:52\00"
+@".at.prog__count_values.754" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19490:65\00"
+@".at.prog__count_values.756" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19490:82\00"
+@".at.prog__count_values.772" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19491:32\00"
+@".at.prog__count_values.774" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19491:47\00"
+@".at.prog__count_values.785" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19492:39\00"
+@".at.prog__count_values.787" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19492:20\00"
+@".at.prog__count_values.802" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19493:38\00"
+@".at.prog__count_values.818" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19495:35\00"
+@".at.prog__count_values.825" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19496:52\00"
+@".at.prog__count_values.827" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19496:74\00"
+@".at.prog__count_values.837" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19496:85\00"
+@".at.prog__count_values.860" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19498:31\00"
+@".at.prog__count_values.869" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19500:37\00"
+@".at.prog__count_values.871" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19501:32\00"
+@".at.prog__count_values.873" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19501:49\00"
+@".at.prog__count_values.878" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19501:61\00"
+@".at.prog__count_values.880" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19501:76\00"
+@".at.prog__count_values.891" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19502:47\00"
+@".at.prog__count_values.893" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19502:28\00"
+@".at.prog__count_values.919" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19504:16\00"
+@".at.prog__count_values.922" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19505:25\00"
+@".at.prog__count_values.927" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19506:20\00"
+@".at.prog__count_values.933" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19508:20\00"
+@".at.prog__count_values.936" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19509:30\00"
+@".at.prog__count_values.937" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19510:32\00"
+@".at.prog__count_values.945" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19511:56\00"
+@".at.prog__count_values.973" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19511:122\00"
+@".at.prog__count_values.1014" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19514:24\00"
+@".at.prog__count_values.1023" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19516:24\00"
+@".at.prog__count_values.1028" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19518:39\00"
+@".at.prog__count_values.1030" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19518:24\00"
+@".at.prog__count_values.1033" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19519:24\00"
+@".at.prog__count_values.1058" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19521:12\00"
+@".at.prog__count_values.1082" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19526:24\00"
+@".at.prog__count_values.1092" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:15\00"
+@".at.prog__count_values.1099" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:36\00"
+@".at.prog__count_values.1100" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:33\00"
+@".at.prog__count_values.1110" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:53\00"
+@".at.prog__count_values.1111" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:50\00"
+@".at.prog__count_values.1125" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:89\00"
+@".at.prog__count_values.1126" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:86\00"
+@".at.prog__count_values.1128" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19527:80\00"
+@".at.prog__count_values.1139" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19527:117\00"
+@".at.prog__count_values.1150" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19527:130\00"
+@".at.prog__count_values.1162" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19527:148\00"
+@".at.prog__count_values.1175" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19528:12\00"
+@".at.prog__count_values.1178" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19529:20\00"
+@".at.prog__count_values.1181" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19529:12\00"
 
 define i64 @prog__value_ref(i64 %p0) {
 entry:
@@ -261230,8 +261260,8 @@ if_3_merge:
     %v13 = phi i64 [ %v6, %if_3_then ], [ %v10, %if_3_else ]
     ret i64 %v13
 }
-@".at.prog__hex_code.6" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19560:26\00"
-@".at.prog__hex_code.10" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19560:42\00"
+@".at.prog__hex_code.6" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19563:26\00"
+@".at.prog__hex_code.10" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19563:42\00"
 
 define i64 @prog__llvm_escape(i64 %p0) {
 entry:
@@ -261366,9 +261396,9 @@ for_6_end:
     %v80.rc = ptrtoint ptr %v79 to i64
     ret i64 %v80.rc
 }
-@".at.prog__llvm_escape.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19569:14\00"
-@".at.prog__llvm_escape.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19573:41\00"
-@".at.prog__llvm_escape.59" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19574:41\00"
+@".at.prog__llvm_escape.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19572:14\00"
+@".at.prog__llvm_escape.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19576:41\00"
+@".at.prog__llvm_escape.59" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19577:41\00"
 
 define i64 @prog__string_list_index(i64 %p0, i64 %p1) {
 entry:
@@ -261432,9 +261462,9 @@ for_8_end:
     %v46 = load i64, ptr %v6
     ret i64 %v46
 }
-@".at.prog__string_list_index.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19582:19\00"
-@".at.prog__string_list_index.17" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19584:18\00"
-@".at.prog__string_list_index.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19584:52\00"
+@".at.prog__string_list_index.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19585:19\00"
+@".at.prog__string_list_index.17" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19587:18\00"
+@".at.prog__string_list_index.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19587:52\00"
 
 define i64 @prog__is_runtime_symbol(i64 %p0) {
 entry:
@@ -261839,20 +261869,20 @@ if_319_merge:
     call void @orion_drop_own(i64 %v326.o1, i64 8)
     ret i64 %v325
 }
-@".at.prog__is_runtime_symbol.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19596:32\00"
-@".at.prog__is_runtime_symbol.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19596:49\00"
-@".at.prog__is_runtime_symbol.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19596:66\00"
-@".at.prog__is_runtime_symbol.44" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19596:83\00"
-@".at.prog__is_runtime_symbol.56" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19596:100\00"
-@".at.prog__is_runtime_symbol.68" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19596:117\00"
-@".at.prog__is_runtime_symbol.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19598:35\00"
-@".at.prog__is_runtime_symbol.94" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19598:51\00"
-@".at.prog__is_runtime_symbol.106" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19598:67\00"
-@".at.prog__is_runtime_symbol.118" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19598:84\00"
-@".at.prog__is_runtime_symbol.130" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19598:101\00"
-@".at.prog__is_runtime_symbol.142" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19598:118\00"
-@".at.prog__is_runtime_symbol.154" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19598:135\00"
-@".at.prog__is_runtime_symbol.166" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19598:152\00"
+@".at.prog__is_runtime_symbol.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19599:32\00"
+@".at.prog__is_runtime_symbol.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19599:49\00"
+@".at.prog__is_runtime_symbol.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19599:66\00"
+@".at.prog__is_runtime_symbol.44" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19599:83\00"
+@".at.prog__is_runtime_symbol.56" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19599:100\00"
+@".at.prog__is_runtime_symbol.68" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19599:117\00"
+@".at.prog__is_runtime_symbol.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19601:35\00"
+@".at.prog__is_runtime_symbol.94" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19601:51\00"
+@".at.prog__is_runtime_symbol.106" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19601:67\00"
+@".at.prog__is_runtime_symbol.118" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19601:84\00"
+@".at.prog__is_runtime_symbol.130" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19601:101\00"
+@".at.prog__is_runtime_symbol.142" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19601:118\00"
+@".at.prog__is_runtime_symbol.154" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19601:135\00"
+@".at.prog__is_runtime_symbol.166" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:19601:152\00"
 
 define i64 @prog__note_functions(i64 %p0) {
 entry:
@@ -261917,12 +261947,12 @@ for_3_step:
 for_3_end:
     ret i64 0
 }
-@".at.prog__note_functions.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19607:17\00"
-@".at.prog__note_functions.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19608:17\00"
-@".at.prog__note_functions.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19608:17\00"
-@".at.prog__note_functions.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19608:17\00"
-@".at.prog__note_functions.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19608:68\00"
-@".at.prog__note_functions.28" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19608:72\00"
+@".at.prog__note_functions.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19610:17\00"
+@".at.prog__note_functions.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19611:17\00"
+@".at.prog__note_functions.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19611:17\00"
+@".at.prog__note_functions.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19611:17\00"
+@".at.prog__note_functions.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19611:68\00"
+@".at.prog__note_functions.28" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19611:72\00"
 
 define i64 @prog__function_place(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -261983,8 +262013,8 @@ if_20_merge:
     call void @orion_drop_word(i64 %v30.o4)
     ret i64 %v29
 }
-@".at.prog__function_place.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19614:57\00"
-@".at.prog__function_place.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19614:90\00"
+@".at.prog__function_place.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19617:57\00"
+@".at.prog__function_place.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19617:90\00"
 
 define i64 @prog__is_module_defined(i64 %p0, i64 %p1) {
 entry:
@@ -262046,7 +262076,7 @@ if_6_merge:
     call void @orion_drop_word(i64 %v20.o3)
     ret i64 %v19
 }
-@".at.prog__has_orion_body.9" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19623:39\00"
+@".at.prog__has_orion_body.9" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19626:39\00"
 
 define i64 @prog__collect_extern_calls(i64 %p0) {
 entry:
@@ -262315,9 +262345,9 @@ for_9_end:
     %v136.rc = ptrtoint ptr %v135 to i64
     ret i64 %v136.rc
 }
-@".at.prog__collect_extern_calls.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19634:35\00"
-@".at.prog__collect_extern_calls.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19637:40\00"
-@".at.prog__collect_extern_calls.71" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19647:50\00"
+@".at.prog__collect_extern_calls.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19637:35\00"
+@".at.prog__collect_extern_calls.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19640:40\00"
+@".at.prog__collect_extern_calls.71" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19650:50\00"
 
 define i64 @prog__string_place(i64 %p0) {
 entry:
@@ -262503,9 +262533,9 @@ for_6_end:
     %v98.rc = ptrtoint ptr %v97 to i64
     ret i64 %v98.rc
 }
-@".at.prog__collect_strings.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19664:35\00"
-@".at.prog__collect_strings.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19667:40\00"
-@".at.prog__collect_strings.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19672:54\00"
+@".at.prog__collect_strings.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19667:35\00"
+@".at.prog__collect_strings.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19670:40\00"
+@".at.prog__collect_strings.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19675:54\00"
 
 define i64 @prog__split_pipe(i64 %p0) {
 entry:
@@ -262707,7 +262737,7 @@ if_59_merge:
     %v70.rc = ptrtoint ptr %v69 to i64
     ret i64 %v70.rc
 }
-@".at.prog__find_fn_return_type.62" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19714:36\00"
+@".at.prog__find_fn_return_type.62" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19717:36\00"
 
 define i64 @prog__ssa_value_type(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -262768,7 +262798,7 @@ if_5_merge:
     %v28.rc = ptrtoint ptr %v27 to i64
     ret i64 %v28.rc
 }
-@".at.prog__ssa_value_type.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19722:36\00"
+@".at.prog__ssa_value_type.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19725:36\00"
 
 define i64 @prog__word_type_of(i64 %p0) {
 entry:
@@ -263014,7 +263044,7 @@ for_10_end:
     %v80.rc = ptrtoint ptr %v79 to i64
     ret i64 %v80.rc
 }
-@".at.prog__emit_word_args.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19740:24\00"
+@".at.prog__emit_word_args.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19743:24\00"
 
 define i64 @prog__emit_word_call(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
@@ -280562,47 +280592,47 @@ if_5585_merge:
     %v5599.rc = ptrtoint ptr %v5598 to i64
     ret i64 %v5599.rc
 }
-@".at.prog__emit_instruction.95" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19770:43\00"
-@".at.prog__emit_instruction.242" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19796:34\00"
-@".at.prog__emit_instruction.343" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19817:18\00"
-@".at.prog__emit_instruction.391" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19823:30\00"
-@".at.prog__emit_instruction.393" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19824:25\00"
-@".at.prog__emit_instruction.707" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19881:25\00"
-@".at.prog__emit_instruction.709" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19882:25\00"
-@".at.prog__emit_instruction.742" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19890:25\00"
-@".at.prog__emit_instruction.744" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19891:25\00"
-@".at.prog__emit_instruction.747" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19893:41\00"
-@".at.prog__emit_instruction.2380" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20145:40\00"
-@".at.prog__emit_instruction.2753" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20216:23\00"
-@".at.prog__emit_instruction.2754" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20216:23\00"
-@".at.prog__emit_instruction.2760" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20216:23\00"
-@".at.prog__emit_instruction.2789" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20219:31\00"
-@".at.prog__emit_instruction.2938" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20237:17\00"
-@".at.prog__emit_instruction.2943" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20237:17\00"
-@".at.prog__emit_instruction.3243" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20277:43\00"
-@".at.prog__emit_instruction.3245" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20277:57\00"
-@".at.prog__emit_instruction.3246" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20277:62\00"
-@".at.prog__emit_instruction.3260" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20279:19\00"
-@".at.prog__emit_instruction.3261" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20279:19\00"
-@".at.prog__emit_instruction.3268" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20280:19\00"
-@".at.prog__emit_instruction.3284" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20281:44\00"
-@".at.prog__emit_instruction.3299" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20286:40\00"
-@".at.prog__emit_instruction.3615" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20334:40\00"
-@".at.prog__emit_instruction.3752" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20355:40\00"
-@".at.prog__emit_instruction.4087" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20403:26\00"
-@".at.prog__emit_instruction.4108" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20406:34\00"
-@".at.prog__emit_instruction.4109" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20406:30\00"
-@".at.prog__emit_instruction.4112" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20407:34\00"
-@".at.prog__emit_instruction.4114" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20407:38\00"
-@".at.prog__emit_instruction.4115" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20407:30\00"
-@".at.prog__emit_instruction.4117" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20408:44\00"
-@".at.prog__emit_instruction.4239" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20433:44\00"
-@".at.prog__emit_instruction.4421" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20463:44\00"
-@".at.prog__emit_instruction.4468" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20469:31\00"
-@".at.prog__emit_instruction.5219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20592:32\00"
-@".at.prog__emit_instruction.5239" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20595:30\00"
-@".at.prog__emit_instruction.5241" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20596:44\00"
-@".at.prog__emit_instruction.5481" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20641:40\00"
+@".at.prog__emit_instruction.95" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19773:43\00"
+@".at.prog__emit_instruction.242" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19799:34\00"
+@".at.prog__emit_instruction.343" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19820:18\00"
+@".at.prog__emit_instruction.391" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19826:30\00"
+@".at.prog__emit_instruction.393" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19827:25\00"
+@".at.prog__emit_instruction.707" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19884:25\00"
+@".at.prog__emit_instruction.709" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19885:25\00"
+@".at.prog__emit_instruction.742" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19893:25\00"
+@".at.prog__emit_instruction.744" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19894:25\00"
+@".at.prog__emit_instruction.747" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:19896:41\00"
+@".at.prog__emit_instruction.2380" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20148:40\00"
+@".at.prog__emit_instruction.2753" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20219:23\00"
+@".at.prog__emit_instruction.2754" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20219:23\00"
+@".at.prog__emit_instruction.2760" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20219:23\00"
+@".at.prog__emit_instruction.2789" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20222:31\00"
+@".at.prog__emit_instruction.2938" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20240:17\00"
+@".at.prog__emit_instruction.2943" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20240:17\00"
+@".at.prog__emit_instruction.3243" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20280:43\00"
+@".at.prog__emit_instruction.3245" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20280:57\00"
+@".at.prog__emit_instruction.3246" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20280:62\00"
+@".at.prog__emit_instruction.3260" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20282:19\00"
+@".at.prog__emit_instruction.3261" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20282:19\00"
+@".at.prog__emit_instruction.3268" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20283:19\00"
+@".at.prog__emit_instruction.3284" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20284:44\00"
+@".at.prog__emit_instruction.3299" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20289:40\00"
+@".at.prog__emit_instruction.3615" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20337:40\00"
+@".at.prog__emit_instruction.3752" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20358:40\00"
+@".at.prog__emit_instruction.4087" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20406:26\00"
+@".at.prog__emit_instruction.4108" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20409:34\00"
+@".at.prog__emit_instruction.4109" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20409:30\00"
+@".at.prog__emit_instruction.4112" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20410:34\00"
+@".at.prog__emit_instruction.4114" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20410:38\00"
+@".at.prog__emit_instruction.4115" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20410:30\00"
+@".at.prog__emit_instruction.4117" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20411:44\00"
+@".at.prog__emit_instruction.4239" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20436:44\00"
+@".at.prog__emit_instruction.4421" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20466:44\00"
+@".at.prog__emit_instruction.4468" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20472:31\00"
+@".at.prog__emit_instruction.5219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20595:32\00"
+@".at.prog__emit_instruction.5239" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20598:30\00"
+@".at.prog__emit_instruction.5241" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20599:44\00"
+@".at.prog__emit_instruction.5481" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20644:40\00"
 
 define i64 @prog__llvm_type_of(i64 %p0) {
 entry:
@@ -281031,22 +281061,22 @@ if_241_merge:
     %v347.rc = ptrtoint ptr %v346 to i64
     ret i64 %v347.rc
 }
-@".at.prog__llvm_type_of.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20676:13\00"
-@".at.prog__llvm_type_of.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20676:30\00"
-@".at.prog__llvm_type_of.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20676:47\00"
-@".at.prog__llvm_type_of.44" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20676:64\00"
-@".at.prog__llvm_type_of.56" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20676:81\00"
-@".at.prog__llvm_type_of.68" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20676:97\00"
-@".at.prog__llvm_type_of.80" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:20676:114\00"
-@".at.prog__llvm_type_of.107" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20680:13\00"
-@".at.prog__llvm_type_of.113" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20680:30\00"
-@".at.prog__llvm_type_of.125" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20680:47\00"
-@".at.prog__llvm_type_of.137" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20680:64\00"
-@".at.prog__llvm_type_of.149" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20680:81\00"
-@".at.prog__llvm_type_of.179" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20685:13\00"
-@".at.prog__llvm_type_of.185" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20685:30\00"
-@".at.prog__llvm_type_of.197" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20685:46\00"
-@".at.prog__llvm_type_of.209" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20685:63\00"
+@".at.prog__llvm_type_of.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20679:13\00"
+@".at.prog__llvm_type_of.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20679:30\00"
+@".at.prog__llvm_type_of.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20679:47\00"
+@".at.prog__llvm_type_of.44" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20679:64\00"
+@".at.prog__llvm_type_of.56" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20679:81\00"
+@".at.prog__llvm_type_of.68" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20679:97\00"
+@".at.prog__llvm_type_of.80" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:20679:114\00"
+@".at.prog__llvm_type_of.107" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20683:13\00"
+@".at.prog__llvm_type_of.113" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20683:30\00"
+@".at.prog__llvm_type_of.125" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20683:47\00"
+@".at.prog__llvm_type_of.137" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20683:64\00"
+@".at.prog__llvm_type_of.149" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20683:81\00"
+@".at.prog__llvm_type_of.179" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20688:13\00"
+@".at.prog__llvm_type_of.185" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20688:30\00"
+@".at.prog__llvm_type_of.197" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20688:46\00"
+@".at.prog__llvm_type_of.209" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20688:63\00"
 
 define i64 @prog__is_narrow(i64 %p0) {
 entry:
@@ -281205,7 +281235,7 @@ if_3_merge:
     %v28.rc = ptrtoint ptr %v27 to i64
     ret i64 %v28.rc
 }
-@".at.prog__narrow_llvm.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20700:84\00"
+@".at.prog__narrow_llvm.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20703:84\00"
 
 define i64 @prog__emit_narrow_load(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -281375,8 +281405,8 @@ if_21_merge:
     %v58.rc = ptrtoint ptr %v57 to i64
     ret i64 %v58.rc
 }
-@".at.prog__emit_narrow_load.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20705:13\00"
-@".at.prog__emit_narrow_load.13" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20705:45\00"
+@".at.prog__emit_narrow_load.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20708:13\00"
+@".at.prog__emit_narrow_load.13" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20708:45\00"
 
 define i64 @prog__emit_narrow_store(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
@@ -281639,7 +281669,7 @@ if_15_merge:
     %v39.rc = ptrtoint ptr %v38 to i64
     ret i64 %v39.rc
 }
-@".at.prog__emit_item_load.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20719:36\00"
+@".at.prog__emit_item_load.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20722:36\00"
 
 define i64 @prog__emit_item_stores(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %p5, i64 %p6) {
 entry:
@@ -281893,10 +281923,10 @@ fin_12_end:
     %v78.rc = ptrtoint ptr %v77 to i64
     ret i64 %v78.rc
 }
-@".at.prog__emit_item_stores.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20727:15\00"
-@".at.prog__emit_item_stores.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20728:30\00"
-@".at.prog__emit_item_stores.41" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20729:33\00"
-@".at.prog__emit_item_stores.43" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20730:50\00"
+@".at.prog__emit_item_stores.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20730:15\00"
+@".at.prog__emit_item_stores.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20731:30\00"
+@".at.prog__emit_item_stores.41" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20732:33\00"
+@".at.prog__emit_item_stores.43" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20733:50\00"
 
 define i64 @prog__emit_sure(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
@@ -282353,7 +282383,7 @@ if_73_merge:
     %v162.rc = ptrtoint ptr %v161 to i64
     ret i64 %v162.rc
 }
-@".at.prog__emit_sure.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20750:33\00"
+@".at.prog__emit_sure.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20753:33\00"
 
 define i64 @prog__emit_shaped_lists(i64 %p0) {
 entry:
@@ -282967,7 +282997,7 @@ fin_74_end:
     %v206.rc = ptrtoint ptr %v205 to i64
     ret i64 %v206.rc
 }
-@".at.prog__emit_shaped_lists.121" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:20779:155\00"
+@".at.prog__emit_shaped_lists.121" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:20782:155\00"
 
 define i64 @prog__emit_room_check(i64 %p0) {
 entry:
@@ -283329,12 +283359,12 @@ if_76_merge:
     %v109.rc = ptrtoint ptr %v108 to i64
     ret i64 %v109.rc
 }
-@".at.prog__list_elem_type.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20808:13\00"
-@".at.prog__list_elem_type.17" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20808:30\00"
-@".at.prog__list_elem_type.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20808:47\00"
-@".at.prog__list_elem_type.41" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20808:64\00"
-@".at.prog__list_elem_type.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20808:81\00"
-@".at.prog__list_elem_type.93" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20816:32\00"
+@".at.prog__list_elem_type.11" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20811:13\00"
+@".at.prog__list_elem_type.17" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20811:30\00"
+@".at.prog__list_elem_type.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20811:47\00"
+@".at.prog__list_elem_type.41" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20811:64\00"
+@".at.prog__list_elem_type.53" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20811:81\00"
+@".at.prog__list_elem_type.93" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20819:32\00"
 
 define i64 @prog__param_is_env(i64 %p0) {
 entry:
@@ -283452,8 +283482,8 @@ for_5_end:
     %v52.rc = ptrtoint ptr %v51 to i64
     ret i64 %v52.rc
 }
-@".at.prog__emit_param_list.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20828:35\00"
-@".at.prog__emit_param_list.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20828:79\00"
+@".at.prog__emit_param_list.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20831:35\00"
+@".at.prog__emit_param_list.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20831:79\00"
 
 define i64 @prog__emit_param_types(i64 %p0) {
 entry:
@@ -283537,7 +283567,7 @@ for_5_end:
     %v40.rc = ptrtoint ptr %v39 to i64
     ret i64 %v40.rc
 }
-@".at.prog__emit_param_types.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20838:32\00"
+@".at.prog__emit_param_types.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20841:32\00"
 
 define i64 @prog__emit_web_import(i64 %p0) {
 entry:
@@ -283800,7 +283830,7 @@ if_13_merge:
     %v81.rc = ptrtoint ptr %v80 to i64
     ret i64 %v81.rc
 }
-@".at.prog__emit_web_import.42" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20853:19\00"
+@".at.prog__emit_web_import.42" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20856:19\00"
 
 define i64 @prog__emit_place(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -284160,7 +284190,7 @@ fin_4_end:
     %v48.rc = ptrtoint ptr %v47 to i64
     ret i64 %v48.rc
 }
-@".at.prog__emit_places.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20872:34\00"
+@".at.prog__emit_places.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20875:34\00"
 
 define i64 @prog__emit_keep(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
@@ -284308,9 +284338,9 @@ if_6_merge:
     %v52.rc = ptrtoint ptr %v51 to i64
     ret i64 %v52.rc
 }
-@".at.prog__emit_keep.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20876:17\00"
-@".at.prog__emit_keep.12" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20878:22\00"
-@".at.prog__emit_keep.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20880:22\00"
+@".at.prog__emit_keep.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20879:17\00"
+@".at.prog__emit_keep.12" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20881:22\00"
+@".at.prog__emit_keep.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20883:22\00"
 
 define i64 @prog__emit_head(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -284382,9 +284412,9 @@ if_11_merge:
     %v28.rc = ptrtoint ptr %v27 to i64
     ret i64 %v28.rc
 }
-@".at.prog__emit_head.8" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:20887:4\00"
-@".at.prog__emit_head.15" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:20887:4\00"
-@".at.prog__emit_head.20" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:20887:4\00"
+@".at.prog__emit_head.8" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:20890:4\00"
+@".at.prog__emit_head.15" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:20890:4\00"
+@".at.prog__emit_head.20" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:20890:4\00"
 
 define i64 @prog__emit_word(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -286067,30 +286097,30 @@ if_380_merge:
     %v539.rc = ptrtoint ptr %v538 to i64
     ret i64 %v539.rc
 }
-@".at.prog__emit_counted.6" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20907:32\00"
-@".at.prog__emit_counted.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20912:44\00"
-@".at.prog__emit_counted.37" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20912:75\00"
-@".at.prog__emit_counted.49" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20912:98\00"
-@".at.prog__emit_counted.61" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20913:53\00"
-@".at.prog__emit_counted.111" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20918:61\00"
-@".at.prog__emit_counted.123" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20920:53\00"
-@".at.prog__emit_counted.127" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20921:25\00"
-@".at.prog__emit_counted.133" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20921:48\00"
-@".at.prog__emit_counted.213" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20929:16\00"
-@".at.prog__emit_counted.219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20930:29\00"
-@".at.prog__emit_counted.225" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20930:51\00"
-@".at.prog__emit_counted.252" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20931:21\00"
-@".at.prog__emit_counted.273" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20933:30\00"
-@".at.prog__emit_counted.291" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20935:20\00"
-@".at.prog__emit_counted.312" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20936:20\00"
-@".at.prog__emit_counted.330" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20939:26\00"
-@".at.prog__emit_counted.347" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20943:36\00"
-@".at.prog__emit_counted.373" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20944:24\00"
-@".at.prog__emit_counted.389" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20946:45\00"
-@".at.prog__emit_counted.400" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20946:76\00"
-@".at.prog__emit_counted.447" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20950:43\00"
-@".at.prog__emit_counted.466" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20950:57\00"
-@".at.prog__emit_counted.481" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:20950:232\00"
+@".at.prog__emit_counted.6" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20910:32\00"
+@".at.prog__emit_counted.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20915:44\00"
+@".at.prog__emit_counted.37" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20915:75\00"
+@".at.prog__emit_counted.49" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20915:98\00"
+@".at.prog__emit_counted.61" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20916:53\00"
+@".at.prog__emit_counted.111" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20921:61\00"
+@".at.prog__emit_counted.123" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20923:53\00"
+@".at.prog__emit_counted.127" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20924:25\00"
+@".at.prog__emit_counted.133" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20924:48\00"
+@".at.prog__emit_counted.213" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20932:16\00"
+@".at.prog__emit_counted.219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20933:29\00"
+@".at.prog__emit_counted.225" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20933:51\00"
+@".at.prog__emit_counted.252" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20934:21\00"
+@".at.prog__emit_counted.273" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20936:30\00"
+@".at.prog__emit_counted.291" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20938:20\00"
+@".at.prog__emit_counted.312" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20939:20\00"
+@".at.prog__emit_counted.330" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20942:26\00"
+@".at.prog__emit_counted.347" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20946:36\00"
+@".at.prog__emit_counted.373" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20947:24\00"
+@".at.prog__emit_counted.389" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20949:45\00"
+@".at.prog__emit_counted.400" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20949:76\00"
+@".at.prog__emit_counted.447" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20953:43\00"
+@".at.prog__emit_counted.466" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20953:57\00"
+@".at.prog__emit_counted.481" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:20953:232\00"
 
 define i64 @prog__emit_export_name(i64 %p0) {
 entry:
@@ -286370,13 +286400,13 @@ loop_100_end:
     %v136 = load i64, ptr %v90
     ret i64 %v136
 }
-@".at.prog__copies_within.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20977:26\00"
-@".at.prog__copies_within.96" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20982:27\00"
-@".at.prog__copies_within.97" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20982:20\00"
-@".at.prog__copies_within.123" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20986:24\00"
-@".at.prog__copies_within.127" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20987:20\00"
-@".at.prog__copies_within.131" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20988:25\00"
-@".at.prog__copies_within.132" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20988:18\00"
+@".at.prog__copies_within.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20980:26\00"
+@".at.prog__copies_within.96" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20985:27\00"
+@".at.prog__copies_within.97" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20985:20\00"
+@".at.prog__copies_within.123" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20989:24\00"
+@".at.prog__copies_within.127" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20990:20\00"
+@".at.prog__copies_within.131" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20991:25\00"
+@".at.prog__copies_within.132" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:20991:18\00"
 
 define i64 @prog__emit_fn(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
@@ -287046,14 +287076,14 @@ if_25_merge:
     %v308.rc = ptrtoint ptr %v307 to i64
     ret i64 %v308.rc
 }
-@".at.prog__emit_fn.56" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21010:47\00"
-@".at.prog__emit_fn.98" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21025:42\00"
-@".at.prog__emit_fn.113" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21029:33\00"
-@".at.prog__emit_fn.149" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21033:29\00"
-@".at.prog__emit_fn.190" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21037:40\00"
-@".at.prog__emit_fn.260" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21047:99\00"
-@".at.prog__emit_fn.274" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:21043:0\00"
-@".at.prog__emit_fn.281" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21048:42\00"
+@".at.prog__emit_fn.56" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21013:47\00"
+@".at.prog__emit_fn.98" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21028:42\00"
+@".at.prog__emit_fn.113" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21032:33\00"
+@".at.prog__emit_fn.149" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21036:29\00"
+@".at.prog__emit_fn.190" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21040:40\00"
+@".at.prog__emit_fn.260" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21050:99\00"
+@".at.prog__emit_fn.274" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:21046:0\00"
+@".at.prog__emit_fn.281" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21051:42\00"
 
 define i64 @prog__emit_string_global(i64 %p0, i64 %p1) {
 entry:
@@ -287118,7 +287148,7 @@ entry:
     %v18.rc = ptrtoint ptr %v17 to i64
     ret i64 %v18.rc
 }
-@".at.prog__emit_string_global.4" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21058:13\00"
+@".at.prog__emit_string_global.4" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21061:13\00"
 
 define i64 @prog__i64_le_escapes(i64 %p0) {
 entry:
@@ -287202,10 +287232,10 @@ for_10_end:
     %v52.rc = ptrtoint ptr %v51 to i64
     ret i64 %v52.rc
 }
-@".at.prog__i64_le_escapes.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21067:14\00"
-@".at.prog__i64_le_escapes.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21069:37\00"
-@".at.prog__i64_le_escapes.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21070:37\00"
-@".at.prog__i64_le_escapes.41" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21071:14\00"
+@".at.prog__i64_le_escapes.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21070:14\00"
+@".at.prog__i64_le_escapes.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21072:37\00"
+@".at.prog__i64_le_escapes.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21073:37\00"
+@".at.prog__i64_le_escapes.41" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:21074:14\00"
 
 define i64 @prog__emit_runtime() {
 entry:
@@ -298699,8 +298729,8 @@ for_5_end:
     %v53 = load i64, ptr %v2
     ret i64 %v53
 }
-@".at.prog__emit_uses_print_raw.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22341:19\00"
-@".at.prog__emit_uses_print_raw.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22343:20\00"
+@".at.prog__emit_uses_print_raw.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22344:19\00"
+@".at.prog__emit_uses_print_raw.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22346:20\00"
 
 define i64 @prog__find_recursive(i64 %p0) {
 entry:
@@ -299381,28 +299411,28 @@ for_346_end:
     %v394.rc = ptrtoint ptr %v393 to i64
     ret i64 %v394.rc
 }
-@".at.prog__find_recursive.49" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22360:37\00"
-@".at.prog__find_recursive.154" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22365:48\00"
-@".at.prog__find_recursive.157" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22365:20\00"
-@".at.prog__find_recursive.205" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22371:44\00"
-@".at.prog__find_recursive.211" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22372:46\00"
-@".at.prog__find_recursive.216" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22373:16\00"
-@".at.prog__find_recursive.224" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22373:34\00"
-@".at.prog__find_recursive.263" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22379:18\00"
-@".at.prog__find_recursive.266" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22380:20\00"
-@".at.prog__find_recursive.269" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22381:15\00"
-@".at.prog__find_recursive.278" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:22383:8\00"
-@".at.prog__find_recursive.281" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22384:28\00"
-@".at.prog__find_recursive.294" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22385:31\00"
-@".at.prog__find_recursive.296" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22385:38\00"
-@".at.prog__find_recursive.298" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22385:12\00"
-@".at.prog__find_recursive.301" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22386:20\00"
-@".at.prog__find_recursive.321" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22388:26\00"
-@".at.prog__find_recursive.334" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22389:31\00"
-@".at.prog__find_recursive.336" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22389:36\00"
-@".at.prog__find_recursive.338" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22389:12\00"
-@".at.prog__find_recursive.341" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22390:21\00"
-@".at.prog__find_recursive.375" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22394:19\00"
+@".at.prog__find_recursive.49" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22363:37\00"
+@".at.prog__find_recursive.154" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22368:48\00"
+@".at.prog__find_recursive.157" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22368:20\00"
+@".at.prog__find_recursive.205" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22374:44\00"
+@".at.prog__find_recursive.211" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22375:46\00"
+@".at.prog__find_recursive.216" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22376:16\00"
+@".at.prog__find_recursive.224" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22376:34\00"
+@".at.prog__find_recursive.263" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22382:18\00"
+@".at.prog__find_recursive.266" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22383:20\00"
+@".at.prog__find_recursive.269" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22384:15\00"
+@".at.prog__find_recursive.278" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:22386:8\00"
+@".at.prog__find_recursive.281" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22387:28\00"
+@".at.prog__find_recursive.294" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22388:31\00"
+@".at.prog__find_recursive.296" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22388:38\00"
+@".at.prog__find_recursive.298" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22388:12\00"
+@".at.prog__find_recursive.301" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22389:20\00"
+@".at.prog__find_recursive.321" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22391:26\00"
+@".at.prog__find_recursive.334" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22392:31\00"
+@".at.prog__find_recursive.336" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22392:36\00"
+@".at.prog__find_recursive.338" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22392:12\00"
+@".at.prog__find_recursive.341" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22393:21\00"
+@".at.prog__find_recursive.375" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22397:19\00"
 
 define i64 @prog__emit_recursive(i64 %p0) {
 entry:
@@ -299642,8 +299672,8 @@ if_66_merge:
     %v88.rc = ptrtoint ptr %v87 to i64
     ret i64 %v88.rc
 }
-@".at.prog__emit_recursive.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22405:31\00"
-@".at.prog__emit_recursive.31" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22407:16\00"
+@".at.prog__emit_recursive.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22408:31\00"
+@".at.prog__emit_recursive.31" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22410:16\00"
 
 define i64 @prog__emit_module(i64 %p0) {
 entry:
@@ -300178,9 +300208,9 @@ if_250_merge:
     %v271.rc = ptrtoint ptr %v270 to i64
     ret i64 %v271.rc
 }
-@".at.prog__emit_module.46" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22429:39\00"
-@".at.prog__emit_module.80" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22437:58\00"
-@".at.prog__emit_module.113" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22443:35\00"
+@".at.prog__emit_module.46" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22432:39\00"
+@".at.prog__emit_module.80" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22440:58\00"
+@".at.prog__emit_module.113" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22446:35\00"
 
 define i64 @prog__drv_dirname(i64 %p0) {
 entry:
@@ -300287,8 +300317,8 @@ if_46_merge:
     %v57.rc = ptrtoint ptr %v56 to i64
     ret i64 %v57.rc
 }
-@".at.prog__drv_dirname.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22497:22\00"
-@".at.prog__drv_dirname.17" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22499:14\00"
+@".at.prog__drv_dirname.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22500:22\00"
+@".at.prog__drv_dirname.17" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22502:14\00"
 
 define i64 @prog__drv_use_name(i64 %p0) {
 entry:
@@ -300596,17 +300626,17 @@ loop_127_end:
     %v198.rc = ptrtoint ptr %v197 to i64
     ret i64 %v198.rc
 }
-@".at.prog__drv_use_name.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22513:40\00"
-@".at.prog__drv_use_name.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22513:58\00"
-@".at.prog__drv_use_name.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22513:76\00"
-@".at.prog__drv_use_name.44" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22513:93\00"
-@".at.prog__drv_use_name.74" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22518:15\00"
-@".at.prog__drv_use_name.80" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22518:32\00"
-@".at.prog__drv_use_name.92" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22518:49\00"
-@".at.prog__drv_use_name.104" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22518:66\00"
-@".at.prog__drv_use_name.138" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22526:14\00"
-@".at.prog__drv_use_name.186" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22531:45\00"
-@".at.prog__drv_use_name.193" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22533:14\00"
+@".at.prog__drv_use_name.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22516:40\00"
+@".at.prog__drv_use_name.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22516:58\00"
+@".at.prog__drv_use_name.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22516:76\00"
+@".at.prog__drv_use_name.44" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22516:93\00"
+@".at.prog__drv_use_name.74" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22521:15\00"
+@".at.prog__drv_use_name.80" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22521:32\00"
+@".at.prog__drv_use_name.92" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22521:49\00"
+@".at.prog__drv_use_name.104" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22521:66\00"
+@".at.prog__drv_use_name.138" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22529:14\00"
+@".at.prog__drv_use_name.186" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22534:45\00"
+@".at.prog__drv_use_name.193" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22536:14\00"
 
 define i64 @prog__drv_uses_of(i64 %p0) {
 entry:
@@ -300784,7 +300814,7 @@ for_6_end:
     %v32 = load i64, ptr %v4
     ret i64 %v32
 }
-@".at.prog__drv_list_has.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22556:16\00"
+@".at.prog__drv_list_has.15" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22559:16\00"
 
 define i64 @prog__drv_resolve_path(i64 %p0, i64 %p1) {
 entry:
@@ -300881,7 +300911,7 @@ for_6_end:
     %v46.rc = ptrtoint ptr %v45 to i64
     ret i64 %v46.rc
 }
-@".at.prog__drv_resolve_path.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22583:24\00"
+@".at.prog__drv_resolve_path.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22586:24\00"
 
 define i64 @prog__drv_count_lines(i64 %p0) {
 entry:
@@ -300930,8 +300960,8 @@ for_4_end:
     %v34 = load i64, ptr %v2
     ret i64 %v34
 }
-@".at.prog__drv_count_lines.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22592:11\00"
-@".at.prog__drv_count_lines.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22593:26\00"
+@".at.prog__drv_count_lines.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22595:11\00"
+@".at.prog__drv_count_lines.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22596:26\00"
 
 define i64 @prog__drv_map_chunk(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -300991,7 +301021,7 @@ entry:
     %v19 = call i64 @orion_slot_store(ptr %v16, i64 %v18, i64 0)
     ret i64 %v19
 }
-@".at.prog__drv_map_chunk.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22602:32\00"
+@".at.prog__drv_map_chunk.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22605:32\00"
 
 declare i64 @host_rss_kb()
 
@@ -301174,8 +301204,8 @@ if_17_merge:
     call void @orion_drop_own(i64 %v29.o1, i64 8)
     ret i64 %v28
 }
-@".at.prog__drv_is_flag.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22641:26\00"
-@".at.prog__drv_is_flag.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22641:42\00"
+@".at.prog__drv_is_flag.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22644:26\00"
+@".at.prog__drv_is_flag.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22644:42\00"
 
 define i64 @prog__drv_total_insts(i64 %p0) {
 entry:
@@ -301224,8 +301254,8 @@ for_4_end:
     %v29 = load i64, ptr %v2
     ret i64 %v29
 }
-@".at.prog__drv_total_insts.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22646:23\00"
-@".at.prog__drv_total_insts.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22647:22\00"
+@".at.prog__drv_total_insts.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22649:23\00"
+@".at.prog__drv_total_insts.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22650:22\00"
 
 define i64 @prog__drv_sty(i64 %p0, i64 %p1) {
 entry:
@@ -301560,11 +301590,11 @@ if_5_merge:
     %v105.rc = ptrtoint ptr %v104 to i64
     ret i64 %v105.rc
 }
-@".at.prog__drv_type_name.2" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22683:11\00"
-@".at.prog__drv_type_name.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22685:30\00"
-@".at.prog__drv_type_name.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22689:19\00"
-@".at.prog__drv_type_name.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22690:43\00"
-@".at.prog__drv_type_name.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22697:26\00"
+@".at.prog__drv_type_name.2" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22686:11\00"
+@".at.prog__drv_type_name.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22688:30\00"
+@".at.prog__drv_type_name.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22692:19\00"
+@".at.prog__drv_type_name.27" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22693:43\00"
+@".at.prog__drv_type_name.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22700:26\00"
 
 define i64 @prog__drv_symbols(i64 %p0) {
 entry:
@@ -302133,26 +302163,26 @@ for_6_end:
     call void @orion_drop(i64 %v270.o195)
     ret i64 %v269
 }
-@".at.prog__drv_symbols.2" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22706:12\00"
-@".at.prog__drv_symbols.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22709:17\00"
-@".at.prog__drv_symbols.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22710:12\00"
-@".at.prog__drv_symbols.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22712:22\00"
-@".at.prog__drv_symbols.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22714:21\00"
-@".at.prog__drv_symbols.49" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22717:26\00"
-@".at.prog__drv_symbols.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22719:59\00"
-@".at.prog__drv_symbols.76" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22720:23\00"
-@".at.prog__drv_symbols.93" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22721:54\00"
-@".at.prog__drv_symbols.103" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22722:23\00"
-@".at.prog__drv_symbols.121" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22724:21\00"
-@".at.prog__drv_symbols.135" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22727:26\00"
-@".at.prog__drv_symbols.152" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22729:59\00"
-@".at.prog__drv_symbols.162" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22730:23\00"
-@".at.prog__drv_symbols.176" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22731:23\00"
-@".at.prog__drv_symbols.193" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22733:23\00"
-@".at.prog__drv_symbols.219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22737:23\00"
-@".at.prog__drv_symbols.221" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22737:23\00"
-@".at.prog__drv_symbols.234" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22738:23\00"
-@".at.prog__drv_symbols.252" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22740:23\00"
+@".at.prog__drv_symbols.2" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22709:12\00"
+@".at.prog__drv_symbols.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22712:17\00"
+@".at.prog__drv_symbols.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22713:12\00"
+@".at.prog__drv_symbols.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22715:22\00"
+@".at.prog__drv_symbols.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22717:21\00"
+@".at.prog__drv_symbols.49" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22720:26\00"
+@".at.prog__drv_symbols.66" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22722:59\00"
+@".at.prog__drv_symbols.76" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22723:23\00"
+@".at.prog__drv_symbols.93" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22724:54\00"
+@".at.prog__drv_symbols.103" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22725:23\00"
+@".at.prog__drv_symbols.121" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22727:21\00"
+@".at.prog__drv_symbols.135" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22730:26\00"
+@".at.prog__drv_symbols.152" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22732:59\00"
+@".at.prog__drv_symbols.162" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22733:23\00"
+@".at.prog__drv_symbols.176" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22734:23\00"
+@".at.prog__drv_symbols.193" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22736:23\00"
+@".at.prog__drv_symbols.219" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22740:23\00"
+@".at.prog__drv_symbols.221" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22740:23\00"
+@".at.prog__drv_symbols.234" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22741:23\00"
+@".at.prog__drv_symbols.252" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22743:23\00"
 
 define i64 @prog__drv_always_used() {
 entry:
@@ -302262,7 +302292,7 @@ for_25_end:
     call void @orion_drop_word(i64 %v55.o18)
     ret i64 0
 }
-@".at.prog__drv_build_export_index.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22806:20\00"
+@".at.prog__drv_build_export_index.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22809:20\00"
 
 define i64 @prog__drv_index_root(i64 %p0, i64 %p1) {
 entry:
@@ -302373,9 +302403,9 @@ loop_10_end:
     call void @orion_drop_own(i64 %v76.o2, i64 8)
     ret i64 0
 }
-@".at.prog__drv_index_root.28" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22822:43\00"
-@".at.prog__drv_index_root.58" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22826:22\00"
-@".at.prog__drv_index_root.72" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22829:14\00"
+@".at.prog__drv_index_root.28" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22825:43\00"
+@".at.prog__drv_index_root.58" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22829:22\00"
+@".at.prog__drv_index_root.72" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22832:14\00"
 
 define i64 @prog__drv_index_orb(i64 %p0, i64 %p1) {
 entry:
@@ -302661,13 +302691,13 @@ loop_13_end:
     %v145.rc = ptrtoint ptr %v144 to i64
     ret i64 %v145.rc
 }
-@".at.prog__drv_lines_from.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22846:16\00"
-@".at.prog__drv_lines_from.38" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22849:15\00"
-@".at.prog__drv_lines_from.76" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22856:20\00"
-@".at.prog__drv_lines_from.99" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22860:22\00"
-@".at.prog__drv_lines_from.123" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22865:15\00"
-@".at.prog__drv_lines_from.134" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22867:18\00"
-@".at.prog__drv_lines_from.140" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22868:14\00"
+@".at.prog__drv_lines_from.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22849:16\00"
+@".at.prog__drv_lines_from.38" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22852:15\00"
+@".at.prog__drv_lines_from.76" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22859:20\00"
+@".at.prog__drv_lines_from.99" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22863:22\00"
+@".at.prog__drv_lines_from.123" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22868:15\00"
+@".at.prog__drv_lines_from.134" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22870:18\00"
+@".at.prog__drv_lines_from.140" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22871:14\00"
 
 define i64 @prog__drv_note_export(i64 %p0, i64 %p1) {
 entry:
@@ -302909,9 +302939,9 @@ loop_13_end:
     call void @orion_drop_own(i64 %v79.o2, i64 8)
     ret i64 %v78
 }
-@".at.prog__drv_word_in.31" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22895:43\00"
-@".at.prog__drv_word_in.60" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22899:22\00"
-@".at.prog__drv_word_in.74" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22902:14\00"
+@".at.prog__drv_word_in.31" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22898:43\00"
+@".at.prog__drv_word_in.60" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22902:22\00"
+@".at.prog__drv_word_in.74" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22905:14\00"
 
 define i64 @prog__drv_sole_exporter(i64 %p0, i64 %p1) {
 entry:
@@ -303264,8 +303294,8 @@ if_134_merge:
     %v143.rc = ptrtoint ptr %v142 to i64
     ret i64 %v143.rc
 }
-@".at.prog__drv_public_name.57" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22946:13\00"
-@".at.prog__drv_public_name.126" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22950:14\00"
+@".at.prog__drv_public_name.57" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22949:13\00"
+@".at.prog__drv_public_name.126" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22953:14\00"
 
 define i64 @prog__drv_note_defines(i64 %p0, i64 %p1) {
 entry:
@@ -303713,8 +303743,8 @@ if_236_merge:
     %v246.rc = ptrtoint ptr %v245 to i64
     ret i64 %v246.rc
 }
-@".at.prog__drv_declared_name.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22994:13\00"
-@".at.prog__drv_declared_name.227" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22998:14\00"
+@".at.prog__drv_declared_name.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:22997:13\00"
+@".at.prog__drv_declared_name.227" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23001:14\00"
 
 define i64 @prog__drv_holes(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -303984,14 +304014,14 @@ for_6_end:
     %v175.rc = ptrtoint ptr %v174 to i64
     ret i64 %v175.rc
 }
-@".at.prog__drv_holes.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23017:20\00"
-@".at.prog__drv_holes.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23018:21\00"
-@".at.prog__drv_holes.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23018:52\00"
-@".at.prog__drv_holes.52" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23027:21\00"
-@".at.prog__drv_holes.70" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23029:26\00"
-@".at.prog__drv_holes.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23031:34\00"
-@".at.prog__drv_holes.105" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23033:34\00"
-@".at.prog__drv_holes.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23038:22\00"
+@".at.prog__drv_holes.14" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23020:20\00"
+@".at.prog__drv_holes.16" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23021:21\00"
+@".at.prog__drv_holes.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23021:52\00"
+@".at.prog__drv_holes.52" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23030:21\00"
+@".at.prog__drv_holes.70" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23032:26\00"
+@".at.prog__drv_holes.82" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23034:34\00"
+@".at.prog__drv_holes.105" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23036:34\00"
+@".at.prog__drv_holes.158" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23041:22\00"
 
 define i64 @prog__drv_auto_uses(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4) {
 entry:
@@ -304436,18 +304466,18 @@ for_10_end:
     %v256.rc = ptrtoint ptr %v255 to i64
     ret i64 %v256.rc
 }
-@".at.prog__drv_auto_uses.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23049:18\00"
-@".at.prog__drv_auto_uses.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23050:20\00"
-@".at.prog__drv_auto_uses.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23050:44\00"
-@".at.prog__drv_auto_uses.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23050:40\00"
-@".at.prog__drv_auto_uses.33" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23051:21\00"
-@".at.prog__drv_auto_uses.38" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23051:36\00"
-@".at.prog__drv_auto_uses.50" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23051:69\00"
-@".at.prog__drv_auto_uses.63" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23063:40\00"
-@".at.prog__drv_auto_uses.64" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23063:36\00"
-@".at.prog__drv_auto_uses.71" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23064:13\00"
-@".at.prog__drv_auto_uses.120" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23066:11\00"
-@".at.prog__drv_auto_uses.141" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23067:19\00"
+@".at.prog__drv_auto_uses.18" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23052:18\00"
+@".at.prog__drv_auto_uses.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23053:20\00"
+@".at.prog__drv_auto_uses.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23053:44\00"
+@".at.prog__drv_auto_uses.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23053:40\00"
+@".at.prog__drv_auto_uses.33" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23054:21\00"
+@".at.prog__drv_auto_uses.38" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23054:36\00"
+@".at.prog__drv_auto_uses.50" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23054:69\00"
+@".at.prog__drv_auto_uses.63" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23066:40\00"
+@".at.prog__drv_auto_uses.64" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23066:36\00"
+@".at.prog__drv_auto_uses.71" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23067:13\00"
+@".at.prog__drv_auto_uses.120" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23069:11\00"
+@".at.prog__drv_auto_uses.141" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23070:19\00"
 
 define i64 @prog__drv_reaches(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
@@ -304741,8 +304771,8 @@ for_42_end:
     %v66.rc = ptrtoint ptr %v65 to i64
     ret i64 %v66.rc
 }
-@".at.prog__drv_add_chunk.45" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23132:36\00"
-@".at.prog__drv_add_chunk.55" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23133:39\00"
+@".at.prog__drv_add_chunk.45" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23135:36\00"
+@".at.prog__drv_add_chunk.55" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23136:39\00"
 
 define i64 @prog__drv_collect(i64 %p0, i64 %p1, i64 %p2) {
 entry:
@@ -305378,28 +305408,28 @@ if_287_merge:
     %v326.rc = ptrtoint ptr %v325 to i64
     ret i64 %v326.rc
 }
-@".at.prog__drv_collect.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23149:53\00"
-@".at.prog__drv_collect.61" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23160:53\00"
-@".at.prog__drv_collect.124" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23185:60\00"
-@".at.prog__drv_collect.125" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23185:53\00"
-@".at.prog__drv_collect.134" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23186:93\00"
-@".at.prog__drv_collect.137" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:23186:108\00"
-@".at.prog__drv_collect.141" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:23186:124\00"
-@".at.prog__drv_collect.146" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23187:30\00"
-@".at.prog__drv_collect.185" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23193:20\00"
-@".at.prog__drv_collect.188" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23194:16\00"
-@".at.prog__drv_collect.226" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23203:22\00"
-@".at.prog__drv_collect.230" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23204:29\00"
-@".at.prog__drv_collect.233" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23205:26\00"
-@".at.prog__drv_collect.235" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23205:49\00"
-@".at.prog__drv_collect.239" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23206:30\00"
-@".at.prog__drv_collect.243" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23207:30\00"
-@".at.prog__drv_collect.270" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23220:38\00"
-@".at.prog__drv_collect.284" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23221:20\00"
-@".at.prog__drv_collect.309" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23227:36\00"
-@".at.prog__drv_collect.314" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23228:34\00"
-@".at.prog__drv_collect.323" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23230:53\00"
-@".at.prog__drv_collect.324" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23230:31\00"
+@".at.prog__drv_collect.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23152:53\00"
+@".at.prog__drv_collect.61" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23163:53\00"
+@".at.prog__drv_collect.124" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23188:60\00"
+@".at.prog__drv_collect.125" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23188:53\00"
+@".at.prog__drv_collect.134" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23189:93\00"
+@".at.prog__drv_collect.137" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:23189:108\00"
+@".at.prog__drv_collect.141" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:23189:124\00"
+@".at.prog__drv_collect.146" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23190:30\00"
+@".at.prog__drv_collect.185" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23196:20\00"
+@".at.prog__drv_collect.188" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23197:16\00"
+@".at.prog__drv_collect.226" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23206:22\00"
+@".at.prog__drv_collect.230" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23207:29\00"
+@".at.prog__drv_collect.233" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23208:26\00"
+@".at.prog__drv_collect.235" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23208:49\00"
+@".at.prog__drv_collect.239" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23209:30\00"
+@".at.prog__drv_collect.243" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23210:30\00"
+@".at.prog__drv_collect.270" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23223:38\00"
+@".at.prog__drv_collect.284" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23224:20\00"
+@".at.prog__drv_collect.309" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23230:36\00"
+@".at.prog__drv_collect.314" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23231:34\00"
+@".at.prog__drv_collect.323" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23233:53\00"
+@".at.prog__drv_collect.324" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23233:31\00"
 
 define i64 @prog__drv_ends(i64 %p0, i64 %p1) {
 entry:
@@ -305454,10 +305484,10 @@ for_12_end:
     %v40 = add i64 0, 1
     ret i64 %v40
 }
-@".at.prog__drv_ends.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23246:24\00"
-@".at.prog__drv_ends.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23246:28\00"
-@".at.prog__drv_ends.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23246:11\00"
-@".at.prog__drv_ends.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23246:40\00"
+@".at.prog__drv_ends.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23249:24\00"
+@".at.prog__drv_ends.22" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23249:28\00"
+@".at.prog__drv_ends.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23249:11\00"
+@".at.prog__drv_ends.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23249:40\00"
 
 define i64 @prog__drv_fn_at(i64 %p0, i64 %p1) {
 entry:
@@ -305470,7 +305500,7 @@ entry:
     %v3.rc = ptrtoint ptr %v2 to i64
     ret i64 %v3.rc
 }
-@".at.prog__drv_fn_at.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23251:6\00"
+@".at.prog__drv_fn_at.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23254:6\00"
 
 define i64 @prog__drv_inst_at(i64 %p0, i64 %p1) {
 entry:
@@ -305483,7 +305513,7 @@ entry:
     %v3.rc = ptrtoint ptr %v2 to i64
     ret i64 %v3.rc
 }
-@".at.prog__drv_inst_at.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23254:6\00"
+@".at.prog__drv_inst_at.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23257:6\00"
 
 define i64 @prog__drv_starts(i64 %p0, i64 %p1) {
 entry:
@@ -305511,11 +305541,11 @@ entry:
     %v10 = zext i1 %v10.b to i64
     ret i64 %v10
 }
-@".at.prog__drv_flag.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23260:7\00"
-@".at.prog__drv_flag.4" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23260:24\00"
-@".at.prog__drv_flag.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23260:18\00"
-@".at.prog__drv_flag.7" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23260:30\00"
-@".at.prog__drv_flag.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23260:13\00"
+@".at.prog__drv_flag.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23263:7\00"
+@".at.prog__drv_flag.4" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23263:24\00"
+@".at.prog__drv_flag.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23263:18\00"
+@".at.prog__drv_flag.7" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23263:30\00"
+@".at.prog__drv_flag.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23263:13\00"
 
 define i64 @prog__drv_or(i64 %p0, i64 %p1) {
 entry:
@@ -305592,8 +305622,8 @@ for_7_end:
     call void @orion_drop(i64 %v53.o2)
     ret i64 %v52
 }
-@".at.prog__drv_or.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23267:22\00"
-@".at.prog__drv_or.43" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23268:14\00"
+@".at.prog__drv_or.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23270:22\00"
+@".at.prog__drv_or.43" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23271:14\00"
 
 define i64 @prog__drv_name_idx(i64 %p0, i64 %p1) {
 entry:
@@ -305636,8 +305666,8 @@ for_3_end:
     %v29 = call i64 @orion_isub(i64 %v27, i64 %v28, ptr @".at.prog__drv_name_idx.29")
     ret i64 %v29
 }
-@".at.prog__drv_name_idx.12" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23274:16\00"
-@".at.prog__drv_name_idx.29" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23276:6\00"
+@".at.prog__drv_name_idx.12" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23277:16\00"
+@".at.prog__drv_name_idx.29" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23279:6\00"
 
 define i64 @prog__drv_int_at(i64 %p0, i64 %p1) {
 entry:
@@ -305648,7 +305678,7 @@ entry:
     call void @orion_hold(i64 %v3.h)
     ret i64 %v2
 }
-@".at.prog__drv_int_at.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23279:6\00"
+@".at.prog__drv_int_at.2" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23282:6\00"
 
 define i64 @prog__drv_call_bits(i64 %p0, i64 %p1) {
 entry:
@@ -306728,12 +306758,12 @@ loop_117_end:
     %v232.rc = ptrtoint ptr %v231 to i64
     ret i64 %v232.rc
 }
-@".at.prog__drv_reachable.39" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23378:37\00"
-@".at.prog__drv_reachable.131" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23389:32\00"
-@".at.prog__drv_reachable.135" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23390:20\00"
-@".at.prog__drv_reachable.190" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23396:49\00"
-@".at.prog__drv_reachable.196" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23397:35\00"
-@".at.prog__drv_reachable.209" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23398:27\00"
+@".at.prog__drv_reachable.39" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23381:37\00"
+@".at.prog__drv_reachable.131" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23392:32\00"
+@".at.prog__drv_reachable.135" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23393:20\00"
+@".at.prog__drv_reachable.190" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23399:49\00"
+@".at.prog__drv_reachable.196" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23400:35\00"
+@".at.prog__drv_reachable.209" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23401:27\00"
 
 define i64 @prog__drv_prune(i64 %p0) {
 entry:
@@ -307089,7 +307119,7 @@ loop_31_end:
     %v145.rc = ptrtoint ptr %v144 to i64
     ret i64 %v145.rc
 }
-@".at.prog__drv_effect_closure.131" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23439:20\00"
+@".at.prog__drv_effect_closure.131" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23442:20\00"
 
 define i64 @prog__drv_module_names(i64 %p0) {
 entry:
@@ -307335,9 +307365,9 @@ for_23_end:
     call void @orion_drop_word(i64 %v76.o22)
     ret i64 0
 }
-@".at.prog__drv_check_deterministic.33" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23466:40\00"
-@".at.prog__drv_check_deterministic.47" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23471:77\00"
-@".at.prog__drv_check_deterministic.53" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:23471:145\00"
+@".at.prog__drv_check_deterministic.33" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23469:40\00"
+@".at.prog__drv_check_deterministic.47" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23474:77\00"
+@".at.prog__drv_check_deterministic.53" = private unnamed_addr constant [37 x i8] c"dist/orion_self_bundled.or:23474:145\00"
 
 define i64 @prog__drv_deterministic_label(i64 %p0) {
 entry:
@@ -307441,12 +307471,12 @@ if_54_merge:
     %v63.rc = ptrtoint ptr %v62 to i64
     ret i64 %v63.rc
 }
-@".at.prog__drv_deterministic_label.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23477:17\00"
-@".at.prog__drv_deterministic_label.10" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23478:24\00"
-@".at.prog__drv_deterministic_label.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23479:13\00"
-@".at.prog__drv_deterministic_label.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23479:32\00"
-@".at.prog__drv_deterministic_label.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23479:29\00"
-@".at.prog__drv_deterministic_label.38" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23480:20\00"
+@".at.prog__drv_deterministic_label.5" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23480:17\00"
+@".at.prog__drv_deterministic_label.10" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23481:24\00"
+@".at.prog__drv_deterministic_label.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23482:13\00"
+@".at.prog__drv_deterministic_label.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23482:32\00"
+@".at.prog__drv_deterministic_label.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23482:29\00"
+@".at.prog__drv_deterministic_label.38" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23483:20\00"
 
 define i64 @prog__drv_flag_and(i64 %p0, i64 %p1) {
 entry:
@@ -307534,18 +307564,18 @@ for_8_end:
     %v69 = load i64, ptr %v3
     ret i64 %v69
 }
-@".at.prog__drv_flag_and.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23487:16\00"
-@".at.prog__drv_flag_and.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23487:30\00"
-@".at.prog__drv_flag_and.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23487:38\00"
-@".at.prog__drv_flag_and.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23487:44\00"
-@".at.prog__drv_flag_and.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23487:24\00"
-@".at.prog__drv_flag_and.28" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23488:16\00"
-@".at.prog__drv_flag_and.30" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23488:30\00"
-@".at.prog__drv_flag_and.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23488:38\00"
-@".at.prog__drv_flag_and.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23488:44\00"
-@".at.prog__drv_flag_and.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23488:24\00"
-@".at.prog__drv_flag_and.52" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23490:18\00"
-@".at.prog__drv_flag_and.60" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23491:18\00"
+@".at.prog__drv_flag_and.19" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23490:16\00"
+@".at.prog__drv_flag_and.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23490:30\00"
+@".at.prog__drv_flag_and.23" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23490:38\00"
+@".at.prog__drv_flag_and.25" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23490:44\00"
+@".at.prog__drv_flag_and.26" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23490:24\00"
+@".at.prog__drv_flag_and.28" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23491:16\00"
+@".at.prog__drv_flag_and.30" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23491:30\00"
+@".at.prog__drv_flag_and.32" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23491:38\00"
+@".at.prog__drv_flag_and.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23491:44\00"
+@".at.prog__drv_flag_and.35" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23491:24\00"
+@".at.prog__drv_flag_and.52" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23493:18\00"
+@".at.prog__drv_flag_and.60" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23494:18\00"
 
 define i64 @prog__drv_facts(i64 %p0) {
 entry:
@@ -307686,8 +307716,8 @@ for_8_end:
     call void @orion_drop_word(i64 %v54.o17)
     ret i64 %v53
 }
-@".at.prog__drv_facts.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23503:36\00"
-@".at.prog__drv_facts.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23506:25\00"
+@".at.prog__drv_facts.24" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23506:36\00"
+@".at.prog__drv_facts.29" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23509:25\00"
 
 define i64 @prog__drv_wants_wasm(i64 %p0) {
 entry:
@@ -307785,16 +307815,16 @@ if_56_merge:
     call void @orion_drop_own(i64 %v69.o1, i64 8)
     ret i64 %v68
 }
-@".at.prog__drv_wants_wasm.13" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23517:8\00"
-@".at.prog__drv_wants_wasm.14" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23517:5\00"
-@".at.prog__drv_wants_wasm.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:27\00"
-@".at.prog__drv_wants_wasm.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:24\00"
-@".at.prog__drv_wants_wasm.33" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:47\00"
-@".at.prog__drv_wants_wasm.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:44\00"
-@".at.prog__drv_wants_wasm.46" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:66\00"
-@".at.prog__drv_wants_wasm.47" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:63\00"
-@".at.prog__drv_wants_wasm.59" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:86\00"
-@".at.prog__drv_wants_wasm.60" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23517:83\00"
+@".at.prog__drv_wants_wasm.13" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23520:8\00"
+@".at.prog__drv_wants_wasm.14" = private unnamed_addr constant [35 x i8] c"dist/orion_self_bundled.or:23520:5\00"
+@".at.prog__drv_wants_wasm.20" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:27\00"
+@".at.prog__drv_wants_wasm.21" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:24\00"
+@".at.prog__drv_wants_wasm.33" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:47\00"
+@".at.prog__drv_wants_wasm.34" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:44\00"
+@".at.prog__drv_wants_wasm.46" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:66\00"
+@".at.prog__drv_wants_wasm.47" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:63\00"
+@".at.prog__drv_wants_wasm.59" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:86\00"
+@".at.prog__drv_wants_wasm.60" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23520:83\00"
 
 define i64 @prog__driver_main() {
 entry:
@@ -308930,17 +308960,17 @@ if_3_merge:
     call void @orion_drop_word(i64 %v458.o323)
     ret i64 %v457
 }
-@".at.prog__driver_main.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23522:10\00"
-@".at.prog__driver_main.52" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23533:21\00"
-@".at.prog__driver_main.289" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23606:19\00"
-@".at.prog__driver_main.290" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23607:21\00"
-@".at.prog__driver_main.291" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23608:18\00"
-@".at.prog__driver_main.292" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23609:20\00"
-@".at.prog__driver_main.293" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23610:21\00"
-@".at.prog__driver_main.334" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23629:53\00"
-@".at.prog__driver_main.335" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23629:60\00"
-@".at.prog__driver_main.417" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23641:14\00"
-@".at.prog__driver_main.448" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23650:18\00"
+@".at.prog__driver_main.8" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23525:10\00"
+@".at.prog__driver_main.52" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23536:21\00"
+@".at.prog__driver_main.289" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23609:19\00"
+@".at.prog__driver_main.290" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23610:21\00"
+@".at.prog__driver_main.291" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23611:18\00"
+@".at.prog__driver_main.292" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23612:20\00"
+@".at.prog__driver_main.293" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23613:21\00"
+@".at.prog__driver_main.334" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23632:53\00"
+@".at.prog__driver_main.335" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23632:60\00"
+@".at.prog__driver_main.417" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23644:14\00"
+@".at.prog__driver_main.448" = private unnamed_addr constant [36 x i8] c"dist/orion_self_bundled.or:23653:18\00"
 
 define i64 @orion_main() {
 entry:
@@ -309264,7 +309294,7 @@ entry:
 @.rec_912 = private unnamed_addr constant [57 x i8] c"`is_same_variable` at dist/orion_self_bundled.or:18967:0\00"
 @.rec_913 = private unnamed_addr constant [50 x i8] c"`puts_back` at dist/orion_self_bundled.or:18976:0\00"
 @.rec_920 = private unnamed_addr constant [52 x i8] c"`read_before` at dist/orion_self_bundled.or:19048:0\00"
-@.rec_1022 = private unnamed_addr constant [54 x i8] c"`drv_type_name` at dist/orion_self_bundled.or:22682:0\00"
+@.rec_1022 = private unnamed_addr constant [54 x i8] c"`drv_type_name` at dist/orion_self_bundled.or:22685:0\00"
 @orion_recursive = constant [315 x { ptr, ptr }] [{ ptr, ptr } { ptr @prog__settle_compare, ptr @.rec_159 }, { ptr, ptr } { ptr @prog__settle, ptr @.rec_160 }, { ptr, ptr } { ptr @prog__follow, ptr @.rec_185 }, { ptr, ptr } { ptr @prog__psr_parse_type, ptr @.rec_225 }, { ptr, ptr } { ptr @prog__psr_parse_fn_type, ptr @.rec_227 }, { ptr, ptr } { ptr @prog__psr_parse_arm_body, ptr @.rec_229 }, { ptr, ptr } { ptr @prog__psr_pattern, ptr @.rec_232 }, { ptr, ptr } { ptr @prog__psr_parse_match_node, ptr @.rec_233 }, { ptr, ptr } { ptr @prog__psr_parse_cond_match, ptr @.rec_234 }, { ptr, ptr } { ptr @prog__psr_parse_for_collect, ptr @.rec_235 }, { ptr, ptr } { ptr @prog__psr_collects, ptr @.rec_236 }, { ptr, ptr } { ptr @prog__psr_answer_collected, ptr @.rec_237 }, { ptr, ptr } { ptr @prog__psr_parse_collect, ptr @.rec_238 }, { ptr, ptr } { ptr @prog__psr_rewrite_yields, ptr @.rec_240 }, { ptr, ptr } { ptr @prog__psr_parse_par_loop, ptr @.rec_242 }, { ptr, ptr } { ptr @prog__psr_parse_primary, ptr @.rec_246 }, { ptr, ptr } { ptr @prog__psr_parse_struct_cons, ptr @.rec_247 }, { ptr, ptr } { ptr @prog__psr_stamp_at, ptr @.rec_249 }, { ptr, ptr } { ptr @prog__psr_interpolate_str, ptr @.rec_250 }, { ptr, ptr } { ptr @prog__psr_parse_map_literal, ptr @.rec_251 }, { ptr, ptr } { ptr @prog__psr_parse_list_literal, ptr @.rec_252 }, { ptr, ptr } { ptr @prog__psr_parse_if, ptr @.rec_253 }, { ptr, ptr } { ptr @prog__psr_parse_arg, ptr @.rec_255 }, { ptr, ptr } { ptr @prog__psr_parse_call, ptr @.rec_256 }, { ptr, ptr } { ptr @prog__psr_wraps, ptr @.rec_257 }, { ptr, ptr } { ptr @prog__psr_parse_postfix, ptr @.rec_261 }, { ptr, ptr } { ptr @prog__psr_parse_expr_at, ptr @.rec_262 }, { ptr, ptr } { ptr @prog__psr_parse_expr, ptr @.rec_263 }, { ptr, ptr } { ptr @prog__psr_parse_values, ptr @.rec_264 }, { ptr, ptr } { ptr @prog__psr_parse_params, ptr @.rec_265 }, { ptr, ptr } { ptr @prog__psr_with_field, ptr @.rec_270 }, { ptr, ptr } { ptr @prog__psr_parse_body_at, ptr @.rec_281 }, { ptr, ptr } { ptr @prog__psr_parse_body, ptr @.rec_282 }, { ptr, ptr } { ptr @prog__psr_parse_enum_inline, ptr @.rec_284 }, { ptr, ptr } { ptr @prog__psr_parse_data, ptr @.rec_285 }, { ptr, ptr } { ptr @prog__psr_parse_enum, ptr @.rec_286 }, { ptr, ptr } { ptr @prog__psr_parse_fn, ptr @.rec_287 }, { ptr, ptr } { ptr @prog__psr_parse_handle, ptr @.rec_289 }, { ptr, ptr } { ptr @prog__psr_parse_extern_fn, ptr @.rec_291 }, { ptr, ptr } { ptr @prog__self_parse, ptr @.rec_298 }, { ptr, ptr } { ptr @prog__otir_here, ptr @.rec_304 }, { ptr, ptr } { ptr @prog__otir_where, ptr @.rec_305 }, { ptr, ptr } { ptr @prog__otir_place, ptr @.rec_306 }, { ptr, ptr } { ptr @prog__untold, ptr @.rec_317 }, { ptr, ptr } { ptr @prog__filled, ptr @.rec_318 }, { ptr, ptr } { ptr @prog__joined, ptr @.rec_319 }, { ptr, ptr } { ptr @prog__scope_lookup_fn_ret_loc, ptr @.rec_338 }, { ptr, ptr } { ptr @prog__let_value_to_ir, ptr @.rec_352 }, { ptr, ptr } { ptr @prog__otir_kept, ptr @.rec_353 }, { ptr, ptr } { ptr @prog__ast_binary_to_ir, ptr @.rec_354 }, { ptr, ptr } { ptr @prog__unread, ptr @.rec_355 }, { ptr, ptr } { ptr @prog__marked, ptr @.rec_356 }, { ptr, ptr } { ptr @prog__marked_as, ptr @.rec_357 }, { ptr, ptr } { ptr @prog__ast_block_to_ir, ptr @.rec_358 }, { ptr, ptr } { ptr @prog__ast_loop_to_ir, ptr @.rec_359 }, { ptr, ptr } { ptr @prog__ast_for_in_to_ir, ptr @.rec_360 }, { ptr, ptr } { ptr @prog__ast_for_range_to_ir, ptr @.rec_361 }, { ptr, ptr } { ptr @prog__refuse_misfit, ptr @.rec_363 }, { ptr, ptr } { ptr @prog__ast_ident_to_ir, ptr @.rec_366 }, { ptr, ptr } { ptr @prog__answer_as_declared, ptr @.rec_367 }, { ptr, ptr } { ptr @prog__coerce_to_elem, ptr @.rec_368 }, { ptr, ptr } { ptr @prog__fit_elem, ptr @.rec_369 }, { ptr, ptr } { ptr @prog__is_known_number, ptr @.rec_370 }, { ptr, ptr } { ptr @prog__refuse_index, ptr @.rec_371 }, { ptr, ptr } { ptr @prog__demote_number_index, ptr @.rec_372 }, { ptr, ptr } { ptr @prog__ast_float_binop_to_ir, ptr @.rec_373 }, { ptr, ptr } { ptr @prog__refuse_non_truth, ptr @.rec_383 }, { ptr, ptr } { ptr @prog__refuse_comparison, ptr @.rec_385 }, { ptr, ptr } { ptr @prog__closed_part, ptr @.rec_387 }, { ptr, ptr } { ptr @prog__part_types, ptr @.rec_388 }, { ptr, ptr } { ptr @prog__parts_same_to_ir, ptr @.rec_392 }, { ptr, ptr } { ptr @prog__wants_reals, ptr @.rec_393 }, { ptr, ptr } { ptr @prog__list_as_real, ptr @.rec_394 }, { ptr, ptr } { ptr @prog__lists_joined_to_ir, ptr @.rec_395 }, { ptr, ptr } { ptr @prog__parts_text_to_ir, ptr @.rec_397 }, { ptr, ptr } { ptr @prog__made_fn, ptr @.rec_399 }, { ptr, ptr } { ptr @prog__refuse_non_number, ptr @.rec_404 }, { ptr, ptr } { ptr @prog__refuse_mixed_plus, ptr @.rec_405 }, { ptr, ptr } { ptr @prog__ast_binop_to_ir, ptr @.rec_406 }, { ptr, ptr } { ptr @prog__check_branch_shadows, ptr @.rec_411 }, { ptr, ptr } { ptr @prog__answers_differ, ptr @.rec_412 }, { ptr, ptr } { ptr @prog__ast_if_to_ir, ptr @.rec_413 }, { ptr, ptr } { ptr @prog__spoken_core_enum, ptr @.rec_420 }, { ptr, ptr } { ptr @prog__find_variant_enum, ptr @.rec_426 }, { ptr, ptr } { ptr @prog__otir_reex_reaches, ptr @.rec_437 }, { ptr, ptr } { ptr @prog__otir_sees, ptr @.rec_439 }, { ptr, ptr } { ptr @prog__otir_resolve, ptr @.rec_440 }, { ptr, ptr } { ptr @prog__refuse_builtin_name, ptr @.rec_442 }, { ptr, ptr } { ptr @prog__table_to_ir, ptr @.rec_445 }, { ptr, ptr } { ptr @prog__checked_call_to_ir, ptr @.rec_447 }, { ptr, ptr } { ptr @prog__refuse_operand, ptr @.rec_448 }, { ptr, ptr } { ptr @prog__refuse_no_table, ptr @.rec_449 }, { ptr, ptr } { ptr @prog__is_sure_list, ptr @.rec_450 }, { ptr, ptr } { ptr @prog__list_has_to_ir, ptr @.rec_452 }, { ptr, ptr } { ptr @prog__list_get_or_to_ir, ptr @.rec_453 }, { ptr, ptr } { ptr @prog__ast_call_to_ir, ptr @.rec_454 }, { ptr, ptr } { ptr @prog__ast_unary_to_ir, ptr @.rec_455 }, { ptr, ptr } { ptr @prog__ast_list_lit_to_ir, ptr @.rec_458 }, { ptr, ptr } { ptr @prog__otir_lower_nested_pat, ptr @.rec_459 }, { ptr, ptr } { ptr @prog__otir_subs_cover, ptr @.rec_463 }, { ptr, ptr } { ptr @prog__otir_covered_variants, ptr @.rec_464 }, { ptr, ptr } { ptr @prog__spoken_arms, ptr @.rec_465 }, { ptr, ptr } { ptr @prog__refuse_unknown_variants, ptr @.rec_466 }, { ptr, ptr } { ptr @prog__ast_match_to_ir, ptr @.rec_469 }, { ptr, ptr } { ptr @prog__ast_tuple_to_ir, ptr @.rec_471 }, { ptr, ptr } { ptr @prog__refuse_fraction, ptr @.rec_472 }, { ptr, ptr } { ptr @prog__ast_struct_cons_to_ir, ptr @.rec_473 }, { ptr, ptr } { ptr @prog__ast_field_to_ir, ptr @.rec_474 }, { ptr, ptr } { ptr @prog__ast_map_lit_to_ir, ptr @.rec_475 }, { ptr, ptr } { ptr @prog__ast_cast_to_text, ptr @.rec_480 }, { ptr, ptr } { ptr @prog__note_call_shape, ptr @.rec_481 }, { ptr, ptr } { ptr @prog__note_handed, ptr @.rec_482 }, { ptr, ptr } { ptr @prog__call_shape, ptr @.rec_484 }, { ptr, ptr } { ptr @prog__refuse_other_signature, ptr @.rec_486 }, { ptr, ptr } { ptr @prog__fit_argument, ptr @.rec_487 }, { ptr, ptr } { ptr @prog__ast_cast_to_ir, ptr @.rec_488 }, { ptr, ptr } { ptr @prog__ast_expr_to_ir, ptr @.rec_489 }, { ptr, ptr } { ptr @prog__call_fn_value, ptr @.rec_490 }, { ptr, ptr } { ptr @prog__otir_instance, ptr @.rec_492 }, { ptr, ptr } { ptr @prog__ast_value_to_ir, ptr @.rec_493 }, { ptr, ptr } { ptr @prog__type_src_text, ptr @.rec_496 }, { ptr, ptr } { ptr @prog__tv_unify, ptr @.rec_499 }, { ptr, ptr } { ptr @prog__tv_subst, ptr @.rec_500 }, { ptr, ptr } { ptr @prog__is_open_source, ptr @.rec_501 }, { ptr, ptr } { ptr @prog__member_type, ptr @.rec_505 }, { ptr, ptr } { ptr @prog__payload_types_in, ptr @.rec_506 }, { ptr, ptr } { ptr @prog__fn_value_type, ptr @.rec_514 }, { ptr, ptr } { ptr @prog__otir_call_binds, ptr @.rec_516 }, { ptr, ptr } { ptr @prog__refuse_untold, ptr @.rec_517 }, { ptr, ptr } { ptr @prog__otir_call_ret_generic, ptr @.rec_518 }, { ptr, ptr } { ptr @prog__list_leaf, ptr @.rec_520 }, { ptr, ptr } { ptr @prog__is_sure_number, ptr @.rec_523 }, { ptr, ptr } { ptr @prog__value_clashes, ptr @.rec_524 }, { ptr, ptr } { ptr @prog__types_clash, ptr @.rec_525 }, { ptr, ptr } { ptr @prog__elems_clash, ptr @.rec_527 }, { ptr, ptr } { ptr @prog__is_unreliable_ptr, ptr @.rec_531 }, { ptr, ptr } { ptr @prog__is_dynamic_read, ptr @.rec_532 }, { ptr, ptr } { ptr @prog__read_too_early, ptr @.rec_533 }, { ptr, ptr } { ptr @prog__met_told, ptr @.rec_534 }, { ptr, ptr } { ptr @prog__met_type, ptr @.rec_535 }, { ptr, ptr } { ptr @prog__told_type, ptr @.rec_536 }, { ptr, ptr } { ptr @prog__friendly_type, ptr @.rec_541 }, { ptr, ptr } { ptr @prog__friendly_beside, ptr @.rec_542 }, { ptr, ptr } { ptr @prog__friendly_with, ptr @.rec_543 }, { ptr, ptr } { ptr @prog__written_type, ptr @.rec_544 }, { ptr, ptr } { ptr @prog__names_tyvar, ptr @.rec_546 }, { ptr, ptr } { ptr @prog__ast_type_to_ir, ptr @.rec_547 }, { ptr, ptr } { ptr @prog__refuse_unknown_type, ptr @.rec_548 }, { ptr, ptr } { ptr @prog__ast_type_to_ir_with_scope, ptr @.rec_549 }, { ptr, ptr } { ptr @prog__defer_rewrite_stmt, ptr @.rec_554 }, { ptr, ptr } { ptr @prog__defer_tail_ifblock, ptr @.rec_558 }, { ptr, ptr } { ptr @prog__defer_rewrite_block, ptr @.rec_559 }, { ptr, ptr } { ptr @prog__dfv_need_block, ptr @.rec_568 }, { ptr, ptr } { ptr @prog__dfv_need_else, ptr @.rec_569 }, { ptr, ptr } { ptr @prog__dfv_cov_block, ptr @.rec_571 }, { ptr, ptr } { ptr @prog__dfv_cov_nested, ptr @.rec_572 }, { ptr, ptr } { ptr @prog__subst_list, ptr @.rec_582 }, { ptr, ptr } { ptr @prog__subst_pairs, ptr @.rec_583 }, { ptr, ptr } { ptr @prog__subst_arms, ptr @.rec_584 }, { ptr, ptr } { ptr @prog__subst_expr, ptr @.rec_585 }, { ptr, ptr } { ptr @prog__subst_else, ptr @.rec_586 }, { ptr, ptr } { ptr @prog__subst_stmt, ptr @.rec_587 }, { ptr, ptr } { ptr @prog__refuse_untold_answer, ptr @.rec_592 }, { ptr, ptr } { ptr @prog__edits_give, ptr @.rec_594 }, { ptr, ptr } { ptr @prog__edits_call, ptr @.rec_598 }, { ptr, ptr } { ptr @prog__edits_tail, ptr @.rec_600 }, { ptr, ptr } { ptr @prog__edits_tail_branches, ptr @.rec_601 }, { ptr, ptr } { ptr @prog__subst_block, ptr @.rec_606 }, { ptr, ptr } { ptr @prog__note_bound, ptr @.rec_607 }, { ptr, ptr } { ptr @prog__nlam_expr_caps, ptr @.rec_609 }, { ptr, ptr } { ptr @prog__nlam_block_caps, ptr @.rec_610 }, { ptr, ptr } { ptr @prog__nlam_capture_scan, ptr @.rec_611 }, { ptr, ptr } { ptr @prog__num_lambda_ret, ptr @.rec_612 }, { ptr, ptr } { ptr @prog__nlam_is_text, ptr @.rec_613 }, { ptr, ptr } { ptr @prog__nlam_works_on, ptr @.rec_614 }, { ptr, ptr } { ptr @prog__nlam_synth, ptr @.rec_615 }, { ptr, ptr } { ptr @prog__nlam_lift, ptr @.rec_616 }, { ptr, ptr } { ptr @prog__nlam_lift_stmt, ptr @.rec_617 }, { ptr, ptr } { ptr @prog__nlam_lift_block, ptr @.rec_618 }, { ptr, ptr } { ptr @prog__nlam_has, ptr @.rec_619 }, { ptr, ptr } { ptr @prog__nlam_stmt_has, ptr @.rec_620 }, { ptr, ptr } { ptr @prog__nlam_block_has, ptr @.rec_621 }, { ptr, ptr } { ptr @prog__upp_bad_list, ptr @.rec_625 }, { ptr, ptr } { ptr @prog__upp_bad_pairs, ptr @.rec_626 }, { ptr, ptr } { ptr @prog__upp_bad_arms, ptr @.rec_627 }, { ptr, ptr } { ptr @prog__upp_bad_tail, ptr @.rec_628 }, { ptr, ptr } { ptr @prog__upp_bad_expr, ptr @.rec_629 }, { ptr, ptr } { ptr @prog__upp_bad_else, ptr @.rec_630 }, { ptr, ptr } { ptr @prog__upp_bad_stmt, ptr @.rec_631 }, { ptr, ptr } { ptr @prog__upp_bad_block, ptr @.rec_632 }, { ptr, ptr } { ptr @prog__upp_mut_names, ptr @.rec_633 }, { ptr, ptr } { ptr @prog__upp_mut_names_stmt, ptr @.rec_634 }, { ptr, ptr } { ptr @prog__upp_promote_stmt, ptr @.rec_637 }, { ptr, ptr } { ptr @prog__upp_promote_block, ptr @.rec_638 }, { ptr, ptr } { ptr @prog__upp_stmt_has_self_push, ptr @.rec_639 }, { ptr, ptr } { ptr @prog__upp_block_has_self_push, ptr @.rec_640 }, { ptr, ptr } { ptr @prog__upp_safe_ordered, ptr @.rec_641 }, { ptr, ptr } { ptr @prog__upp_ordered_block, ptr @.rec_642 }, { ptr, ptr } { ptr @prog__upp_ordered_stmt, ptr @.rec_643 }, { ptr, ptr } { ptr @prog__upp_promote_fn, ptr @.rec_648 }, { ptr, ptr } { ptr @prog__own_told, ptr @.rec_656 }, { ptr, ptr } { ptr @prog__own_copies, ptr @.rec_657 }, { ptr, ptr } { ptr @prog__own_tell, ptr @.rec_658 }, { ptr, ptr } { ptr @prog__own_leaf, ptr @.rec_663 }, { ptr, ptr } { ptr @prog__own_written, ptr @.rec_664 }, { ptr, ptr } { ptr @prog__own_calls_writer, ptr @.rec_665 }, { ptr, ptr } { ptr @prog__own_note_bindings, ptr @.rec_667 }, { ptr, ptr } { ptr @prog__own_gives, ptr @.rec_668 }, { ptr, ptr } { ptr @prog__own_mentions, ptr @.rec_669 }, { ptr, ptr } { ptr @prog__own_mentions_any, ptr @.rec_670 }, { ptr, ptr } { ptr @prog__own_known, ptr @.rec_672 }, { ptr, ptr } { ptr @prog__own_binds_name, ptr @.rec_673 }, { ptr, ptr } { ptr @prog__own_keeps, ptr @.rec_674 }, { ptr, ptr } { ptr @prog__own_writes, ptr @.rec_675 }, { ptr, ptr } { ptr @prog__own_ask, ptr @.rec_676 }, { ptr, ptr } { ptr @prog__own_arg_how, ptr @.rec_677 }, { ptr, ptr } { ptr @prog__own_kept, ptr @.rec_678 }, { ptr, ptr } { ptr @prog__own_ends_fresh, ptr @.rec_679 }, { ptr, ptr } { ptr @prog__own_fresh, ptr @.rec_680 }, { ptr, ptr } { ptr @prog__own_born_fresh, ptr @.rec_681 }, { ptr, ptr } { ptr @prog__own_read, ptr @.rec_684 }, { ptr, ptr } { ptr @prog__own_args, ptr @.rec_685 }, { ptr, ptr } { ptr @prog__own_before, ptr @.rec_686 }, { ptr, ptr } { ptr @prog__own_expr, ptr @.rec_687 }, { ptr, ptr } { ptr @prog__own_lambda, ptr @.rec_688 }, { ptr, ptr } { ptr @prog__own_branches, ptr @.rec_689 }, { ptr, ptr } { ptr @prog__own_enter, ptr @.rec_690 }, { ptr, ptr } { ptr @prog__own_scope, ptr @.rec_691 }, { ptr, ptr } { ptr @prog__own_carried, ptr @.rec_692 }, { ptr, ptr } { ptr @prog__own_loop, ptr @.rec_693 }, { ptr, ptr } { ptr @prog__own_stmt, ptr @.rec_694 }, { ptr, ptr } { ptr @prog__loose_decl, ptr @.rec_696 }, { ptr, ptr } { ptr @prog__loose_answer, ptr @.rec_697 }, { ptr, ptr } { ptr @prog__loose_hands_on, ptr @.rec_698 }, { ptr, ptr } { ptr @prog__loose_refuse, ptr @.rec_700 }, { ptr, ptr } { ptr @prog__loose_drop, ptr @.rec_701 }, { ptr, ptr } { ptr @prog__loose_idle, ptr @.rec_703 }, { ptr, ptr } { ptr @prog__loose_walk, ptr @.rec_704 }, { ptr, ptr } { ptr @prog__loose_answered, ptr @.rec_705 }, { ptr, ptr } { ptr @prog__own_unkept, ptr @.rec_710 }, { ptr, ptr } { ptr @prog__own_find_unkept, ptr @.rec_711 }, { ptr, ptr } { ptr @prog__own_block, ptr @.rec_712 }, { ptr, ptr } { ptr @prog__par_refuse, ptr @.rec_714 }, { ptr, ptr } { ptr @prog__par_write, ptr @.rec_716 }, { ptr, ptr } { ptr @prog__par_leaves, ptr @.rec_717 }, { ptr, ptr } { ptr @prog__par_reads, ptr @.rec_718 }, { ptr, ptr } { ptr @prog__par_in, ptr @.rec_719 }, { ptr, ptr } { ptr @prog__par_scan, ptr @.rec_720 }, { ptr, ptr } { ptr @prog__num_scan_payload, ptr @.rec_743 }, { ptr, ptr } { ptr @prog__num_build_payload, ptr @.rec_744 }, { ptr, ptr } { ptr @prog__num_open_level, ptr @.rec_750 }, { ptr, ptr } { ptr @prog__num_holds_number, ptr @.rec_755 }, { ptr, ptr } { ptr @prog__num_register_lambda, ptr @.rec_762 }, { ptr, ptr } { ptr @prog__num_tv, ptr @.rec_766 }, { ptr, ptr } { ptr @prog__num_carry_tv, ptr @.rec_767 }, { ptr, ptr } { ptr @prog__num_bound_tv, ptr @.rec_769 }, { ptr, ptr } { ptr @prog__num_bound_real, ptr @.rec_770 }, { ptr, ptr } { ptr @prog__num_real_depths, ptr @.rec_771 }, { ptr, ptr } { ptr @prog__num_generic_real, ptr @.rec_772 }, { ptr, ptr } { ptr @prog__num_fn_sites, ptr @.rec_773 }, { ptr, ptr } { ptr @prog__num_site_real, ptr @.rec_778 }, { ptr, ptr } { ptr @prog__num_hold_fn, ptr @.rec_782 }, { ptr, ptr } { ptr @prog__num_scan_handed_call, ptr @.rec_785 }, { ptr, ptr } { ptr @prog__num_join_handed, ptr @.rec_786 }, { ptr, ptr } { ptr @prog__num_settle_lambda, ptr @.rec_789 }, { ptr, ptr } { ptr @prog__num_innermost, ptr @.rec_792 }, { ptr, ptr } { ptr @prog__num_never, ptr @.rec_795 }, { ptr, ptr } { ptr @prog__num_elem_site, ptr @.rec_797 }, { ptr, ptr } { ptr @prog__num_answers, ptr @.rec_798 }, { ptr, ptr } { ptr @prog__num_elem_real, ptr @.rec_799 }, { ptr, ptr } { ptr @prog__num_holders, ptr @.rec_800 }, { ptr, ptr } { ptr @prog__num_sites, ptr @.rec_801 }, { ptr, ptr } { ptr @prog__num_holders_real, ptr @.rec_802 }, { ptr, ptr } { ptr @prog__num_mark_elems, ptr @.rec_803 }, { ptr, ptr } { ptr @prog__num_agree, ptr @.rec_804 }, { ptr, ptr } { ptr @prog__num_expr_real, ptr @.rec_812 }, { ptr, ptr } { ptr @prog__num_block_real, ptr @.rec_813 }, { ptr, ptr } { ptr @prog__num_scan_stmt, ptr @.rec_816 }, { ptr, ptr } { ptr @prog__num_scan_block, ptr @.rec_817 }, { ptr, ptr } { ptr @prog__num_scan_expr, ptr @.rec_820 }, { ptr, ptr } { ptr @prog__num_bind_tuple, ptr @.rec_823 }, { ptr, ptr } { ptr @prog__num_tuple_answer, ptr @.rec_825 }, { ptr, ptr } { ptr @prog__num_resolve_site, ptr @.rec_828 }, { ptr, ptr } { ptr @prog__num_resolve_fntype, ptr @.rec_832 }, { ptr, ptr } { ptr @prog__num_resolve_part, ptr @.rec_833 }, { ptr, ptr } { ptr @prog__num_rewrite_stmt, ptr @.rec_834 }, { ptr, ptr } { ptr @prog__num_real_value, ptr @.rec_835 }, { ptr, ptr } { ptr @prog__num_real_tail, ptr @.rec_836 }, { ptr, ptr } { ptr @prog__num_real_item, ptr @.rec_837 }, { ptr, ptr } { ptr @prog__num_real_elems, ptr @.rec_838 }, { ptr, ptr } { ptr @prog__num_real_tuple, ptr @.rec_840 }, { ptr, ptr } { ptr @prog__num_rewrite_held, ptr @.rec_841 }, { ptr, ptr } { ptr @prog__num_rewrite_all, ptr @.rec_842 }, { ptr, ptr } { ptr @prog__num_rewrite_call, ptr @.rec_843 }, { ptr, ptr } { ptr @prog__num_rewrite_block, ptr @.rec_844 }, { ptr, ptr } { ptr @prog__same_answer, ptr @.rec_858 }, { ptr, ptr } { ptr @prog__built_type, ptr @.rec_861 }, { ptr, ptr } { ptr @prog__variant_type, ptr @.rec_862 }, { ptr, ptr } { ptr @prog__local_type, ptr @.rec_863 }, { ptr, ptr } { ptr @prog__local_births, ptr @.rec_864 }, { ptr, ptr } { ptr @prog__one_answer, ptr @.rec_865 }, { ptr, ptr } { ptr @prog__answer_type, ptr @.rec_866 }, { ptr, ptr } { ptr @prog__early_answers, ptr @.rec_867 }, { ptr, ptr } { ptr @prog__missing_capability, ptr @.rec_873 }, { ptr, ptr } { ptr @prog__shape_of, ptr @.rec_886 }, { ptr, ptr } { ptr @prog__shape_made, ptr @.rec_887 }, { ptr, ptr } { ptr @prog__shape_leaves, ptr @.rec_890 }, { ptr, ptr } { ptr @prog__loads_of, ptr @.rec_901 }, { ptr, ptr } { ptr @prog__makes_of, ptr @.rec_902 }, { ptr, ptr } { ptr @prog__is_same, ptr @.rec_911 }, { ptr, ptr } { ptr @prog__is_same_variable, ptr @.rec_912 }, { ptr, ptr } { ptr @prog__puts_back, ptr @.rec_913 }, { ptr, ptr } { ptr @prog__read_before, ptr @.rec_920 }, { ptr, ptr } { ptr @prog__drv_type_name, ptr @.rec_1022 }, { ptr, ptr } { ptr @main, ptr null }]
 define i32 @main(i32 %argc, ptr %argv) {
 entry:
