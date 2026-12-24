@@ -36,7 +36,10 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 |---|---|
 | shapes in space | `ball` `capsule` `box` `hull` |
 | shapes in the plane | `circle` `pill` `rect` `polygon` |
+| one shape of several | `piece` `made_of` |
+| ground | `land` `hills` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` |
+| joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` |
 | what is where | `meetings` `ray` `near_by` |
 
@@ -44,11 +47,57 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 plane. The space keeps the corners, so make a hull once and use it for many bodies.
 `place_of(b)` is the matrix to draw a body with.
 
+## One body of several shapes
+
+```orion
+hammer = made_of(edit g.space, [piece(box(vec3(0.05, 0.5, 0.05)), vec3(0, 0, 0)), piece(box(vec3(0.3, 0.12, 0.12)), vec3(0, 0.3, 0))])
+put(edit g.bodies, g.who, id, body(hammer, vec3(0, 2, 0)))
+```
+
+It has the middle and the weight of all its parts, and they never come apart. Make a shape
+before the call that uses it: `add(edit g, body(made_of(edit g.space, ..)))` changes `g`
+twice at once.
+
+## Ground
+
+`hills` takes rows of heights, `land` corners and three numbers for each triangle, against
+the clock seen from above. Ground is for `fixed` bodies in space, not in the plane. It is
+hollow: what comes from above stays there. Nobody trips on an edge where the ground goes on
+flat or turns up, and one of 131,000 triangles takes a second and a half to make.
+
+## Joints
+
+A joint is a part of an object of its own, in `space.joints`:
+
+```orion
+door = create(edit g.who)
+put(edit g.space.joints, g.who, door, Joint{..hinge(g.bodies, frame, panel, vec3(0, 1, 0), vec3(0, 1, 0)), from: 0, to: 1.5})
+```
+
+| | what it leaves free | `from`, `to`, `goal` |
+|---|---|---|
+| `pin` | to turn all ways: a chain, a shoulder | how far it leans |
+| `hinge` | to turn about an axis: a door, a mill | the angle, 0 as they stood |
+| `slide` | to go along an axis: a lift, a drawer | how far it has gone |
+| `wheel` | to turn about its axle and spring | how far the spring has gone |
+| `rope` `rod` `spring` | all but how far apart two places are | how far apart they are |
+| `weld` | nothing | |
+
+- **They are made as the two stand now**, with places and axes in the world.
+- **Change it whenever you like**: `drive` and `force` are a motor, a `force` with a `drive`
+  of 0 a brake, `stiff` and `calm` a spring towards `goal`. Turn a wheel's `axis_a` to steer.
+- **It breaks** when it holds with more than `breaks_at` newtons or `bends_at` newton
+  metres, and is then `broken`. What hangs in it swings when it is hung there, so a weld
+  should bear about twice what rests on it.
+- **It is gone** when its object is removed, or one of the two bodies.
+- **The two no longer meet each other**, but for `rope`, `rod` and `spring`; `meets` says so.
+  A door that hangs on the ground itself falls through it unless `meets` is true.
+
 ## What it does not do
 
-- Joints, ropes and motors.
-- Hollow shapes, ground made of triangles, and one body of several shapes.
+- Ground in the plane, and pieces that come loose from one body.
 - One pile where everything touches is worked out on one core. Many piles share all of
-  them.
+  them, and so do many chains.
 
-`examples/castle` is a castle of loose bricks to throw balls at.
+`examples/castle` is a castle of loose bricks to throw balls at, and `examples/drive` a car
+with a trailer on hills, over a hanging bridge and past a mill.
