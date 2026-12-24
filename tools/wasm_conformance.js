@@ -185,6 +185,42 @@ define main() -> number: 0
   if (Number(before) !== 0 || Number(after) !== 7) throw new Error(`answered ${before} and then ${after}`);
 }
 
+// A page asks its own program through the bridge, and only if it was built with `--live`.
+async function bridgeInPage() {
+  const source = path.join(TMP, 'bridged.or');
+  const lines = fs.readFileSync(path.join(ROOT, 'examples/bridge/harbour.or'), 'utf8');
+  fs.copyFileSync(path.join(ROOT, 'examples/bridge/harbour.scene'), path.join(TMP, 'harbour.scene'));
+  fs.writeFileSync(source, `${lines.slice(0, lines.indexOf('define main'))}
+public define start():
+    slot_set("game", new_game())
+    edit live: Bridge<Game, Parts> = open_bridge("", 0)
+    give_text(edit live, "thing gull:\\n    at = (3, 0, 4)\\n    sails = (speed: 60, far: 90)\\n")
+    slot_set("live", live)
+public define turn() -> number:
+    edit g: Game = slot_get("game")
+    edit live: Bridge<Game, Parts> = slot_get("live")
+    ask(edit live, "see gull")
+    if meet(edit live, edit g, stand, parts_now): step(edit g)
+    slot_set("game", g)
+    slot_set("live", live)
+    if contains(last_answer(live), "at = (5, 0, 4)") then 1 else 0
+define main() -> number: 0
+`);
+  const { orionHost } = require('../runtime/orion_host.js');
+  for (const [more, wanted] of [[['--live'], 1], [[], 0]]) {
+    const built = await run(ORBIT, ['web', source, ...more], 60000);
+    if (built.err) throw new Error(`not built: ${built.log.trim().slice(0, 300)}`);
+    const host = orionHost(() => {});
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'bridged.wasm')), { env: host.env });
+    const program = host.start(instance);
+    program.start();
+    program.turn();
+    program.turn();
+    const said = Number(program.turn());
+    if (said !== wanted) throw new Error(`${more.join('') || 'handed over'}: ${said}`);
+  }
+}
+
 // The browser's own stack ends too deep recursion. The page is told in Orion's
 // words, and can go on calling the same program.
 async function deep() {
@@ -240,6 +276,7 @@ async function alone() {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
+    await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));

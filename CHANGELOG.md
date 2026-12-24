@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`bridge` orb and `orbit ask`** - change a scene's file and the running game follows,
+  save what was moved in the game back to the file, and ask or change a running program from
+  a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
+  being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
+  handed over. `examples/bridge` shows it.
 - **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
   against the type and packs it to binary while the program is built; a wrong field or
   value is an error with the file and the line. `text as result T` does the same while the
