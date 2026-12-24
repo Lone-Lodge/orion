@@ -40,9 +40,11 @@ public type Chunk: ruin: u32, block: u32, count: u32, from: Vec3
 #   splits    joules for each kilo that break a block into shards; 0 never
 #   shards    no more than this many of them
 #   chunk     blocks that at most fall as one
+#   crumbs    kilos; what is lighter meets all but others like it, as nobody sees in a heap
+#   crowd     when more than this many are on the move, what falls stays in one piece
 #   lowest    what comes loose is gone below this height
-# `steps` is how many there have been, and `were_at` where all bodies were a while ago.
-public type Ruins: all: list of Ruin, chunks: Column<Chunk>, juts: f32, bears: f32, splits: f32, shards: number, chunk: number, lowest: f32, steps: number, were_at: list of Stood
+# `astir` is how many are on the move, `steps` how many there have been, and `were_at` where all bodies were a while ago.
+public type Ruins: all: list of Ruin, chunks: Column<Chunk>, juts: f32, bears: f32, splits: f32, shards: number, chunk: number, crumbs: f32, crowd: number, lowest: f32, astir: number, steps: number, were_at: list of Stood
 # Where a body was, and how it was turned.
 public type Stood: at: Vec3, turned: Quat
 
@@ -77,7 +79,7 @@ public define block_of(shape: Shape, at: Vec3, turned: Quat = quat_none(), heavy
 
 public define new_ruins() -> Ruins:
     example length(new_ruins().all) is 0
-    Ruins{all: [], chunks: new_column(), juts: 1.5, bears: 900000, splits: 90, shards: 120, chunk: 24, lowest: -50, steps: 0, were_at: []}
+    Ruins{all: [], chunks: new_column(), juts: 1.5, bears: 900000, splits: 90, shards: 120, chunk: 24, crumbs: 60, crowd: 250, lowest: -50, astir: 0, steps: 0, were_at: []}
 
 define middle_of(b: Block) -> Vec3: add(b.at, turn(b.turned, b.shape.middle))
 
@@ -302,9 +304,11 @@ public define crumble(edit ruins: Ruins, edit bodies: Column<Body>, edit space: 
 # Whoever has got nowhere in half a second is told to be still: when all are, they sleep.
 define calm_down(edit bodies: Column<Body>, edit ruins: Ruins, edit world: World):
     ruins.steps += 1
+    ruins.astir = 0
     # What hardly moves loses some of its speed; what falls is soon faster than that.
     loop slot, turn_now in ruins.chunks.turns:
         if turn_now is not 0 and turn_now is world.turns[slot] and not is_resting(bodies.items[slot]):
+            ruins.astir += 1
             b = bodies.items[slot]
             fast = magnitude(b.speed) + magnitude(b.spin) * magnitude(b.shape.wide)
             keeps = 0.6 + fast
@@ -325,14 +329,14 @@ define calm_down(edit bodies: Column<Body>, edit ruins: Ruins, edit world: World
             # Out at sea there is no ground, and what came loose would fall for ever.
             if b.at.y < ruins.lowest and has_part(ruins.chunks, world, Id{slot: slot, turn: world.turns[slot]}): _ = remove(edit world, Id{slot: slot, turn: world.turns[slot]})
     # The last few that slide a little do not keep all the others up.
-    if length(busy) * 20 < told:
+    if length(busy) * 4 < told:
         loop slot in busy:
             if magnitude(bodies.items[slot].speed) < 0.5: bodies.items[slot] = stilled(bodies.items[slot])
 
 define stilled(b: Body) -> Body: Body{..b, speed: origin, spin: origin, still: 1}
 
-calm_each = 30
-nowhere_far = 0.08
+calm_each = 15
+nowhere_far = 0.05
 long_ago = Stood{at: Vec3{x: 0, y: 1.0e9, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}}
 
 # Within nowhere_far, and turned by no more than seven degrees.
@@ -378,7 +382,7 @@ define hit_by(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, e
 
 # --- What comes loose ---
 
-type Loosened: blocks: list of u32, used: f32
+type Loosened: blocks: list of u32, used: f32, held: Id
 
 # Blocks that a hit on one of them gets loose, the nearest first, for as long as there is
 # enough of it.
@@ -410,7 +414,7 @@ define loosened_by(r: Ruin, first_block: number, at: Vec3, energy: f32) -> Loose
             other_one = r.bonds[k].block
             if r.holder[other_one] is held and not knows(edge, to_whole(other_one)):
                 edge = append(edge, Reach{far: distance(middle_of(r.blocks[other_one]), at), block: other_one})
-    Loosened{blocks: out, used: used}
+    Loosened{blocks: out, used: used, held: held}
 
 define knows(edge: list of Reach, number: number) -> truth:
     loop e in edge:
@@ -428,12 +432,18 @@ define crack(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, ed
         if i is 0 and may_split(ruins, world, whole, energy - used):
             used += ruins.splits * whole.mass / 2
             split(edit ruins, edit bodies, edit space, edit world, k, to_whole(one), at, still_pose)
-        else:
+        else if whole.mass >= ruins.crumbs:
             set_loose(edit ruins, edit bodies, edit space, edit world, k, [one], still_pose)
+    # Tiles and laths come off some at a time.
+    r = ruins.all[k]
+    edit light: list of truth = loop _b in r.blocks: collect false
+    loop one in loose_now.blocks:
+        if r.holder[one] is loose_now.held and r.blocks[one].mass < ruins.crumbs: light[one] = true
+    loop some_blocks in groups_of(r, light, ruins.chunk // 4 + 1): set_loose(edit ruins, edit bodies, edit space, edit world, k, some_blocks, still_pose)
     used
 
 define may_split(ruins: Ruins, world: World, b: Block, energy: f32) -> truth:
-    if ruins.splits <= 0 or energy < ruins.splits * b.mass or b.shape.round > 0 or b.shape.volume < 0.01: return false
+    if ruins.astir > ruins.crowd or ruins.splits <= 0 or energy < ruins.splits * b.mass or b.shape.round > 0 or b.shape.volume < 0.01: return false
     edit count = 0
     loop slot, c in ruins.chunks.items:
         if c.count is 0 and ruins.chunks.turns[slot] is world.turns[slot]: count += 1
@@ -450,21 +460,21 @@ define set_loose(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space
     edit mass: f32 = 0
     loop m in members: mass += ruins.all[k].blocks[m].mass
     if length(members) > 1:
-        shape = made_of(edit space, loop m in largest(ruins.all[k].blocks, members): collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
+        shape = made_of(edit space, loop m in largest(ruins.all[k].blocks, members, if mass < ruins.crumbs then 1 else felt_blocks): collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
         from = shape.middle
         turned = pose.turned
-    id = new_body(edit bodies, edit world, shape, mass, from, turned, pose)
+    id = new_body(edit bodies, edit world, ruins.crumbs, shape, mass, from, turned, pose)
     put(edit ruins.chunks, world, id, Chunk{ruin: k, block: members[0], count: length(members), from: from})
     held_from_now(edit ruins, edit space, k, members, id)
 
 # What a chunk meets others with: tiles on a board follow the board. More of them cost
 # much and are not seen.
-felt_blocks = 4
+felt_blocks = 2
 
-define largest(blocks: list of Block, members: list of u32) -> list of u32:
-    if length(members) <= felt_blocks: return members
+define largest(blocks: list of Block, members: list of u32, at_most: number) -> list of u32:
+    if length(members) <= at_most: return members
     edit out: list of u32 = []
-    loop _i in 0 until felt_blocks:
+    loop _i in 0 until at_most:
         edit best = -1
         loop m in members:
             if not has(out, m) and (best < 0 or blocks[m].shape.volume > blocks[best].shape.volume): best = m
@@ -477,10 +487,14 @@ define eased_off(shape: Shape) -> Shape:
     full = scale(shape.size, 2)
     box(vec3(full.x - min(0.04, full.x * 0.06), full.y - min(0.04, full.y * 0.06), full.z - min(0.04, full.z * 0.06)))
 
-define new_body(edit bodies: Column<Body>, edit world: World, shape: Shape, mass: f32, from: Vec3, turned: Quat, pose: Pose) -> Id:
+# The last bit of `group`: the others are for the one who makes the game.
+crumb_group = 2147483648
+
+define new_body(edit bodies: Column<Body>, edit world: World, crumbs: f32, shape: Shape, mass: f32, from: Vec3, turned: Quat, pose: Pose) -> Id:
     at = moved_to(pose, from)
     id = create(edit world)
-    put(edit bodies, world, id, Body{..body(shape, origin), at: at, turned: turned, mass: mass, grip: 0.7, speed: add(pose.speed, cross(pose.spin, sub(at, pose.at))), spin: pose.spin})
+    small = mass < crumbs
+    put(edit bodies, world, id, Body{..body(shape, origin), group: if small then crumb_group else 1, meets: if small then crumb_group - 1 else 4294967295, at: at, turned: turned, mass: mass, grip: 0.7, speed: add(pose.speed, cross(pose.spin, sub(at, pose.at))), spin: pose.spin})
     id
 
 define held_from_now(edit ruins: Ruins, edit space: Space, k: number, members: list of u32, id: Id):
@@ -502,7 +516,7 @@ define split(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, ed
     held_from_now(edit ruins, edit space, k, [number as u32], in_shards)
     loop p in pieces_of_it:
         from = add(b.at, turn(b.turned, p.shape.middle))
-        id = new_body(edit bodies, edit world, p.shape, b.mass * p.shape.volume / b.shape.volume, from, quat_times(pose.turned, b.turned), pose)
+        id = new_body(edit bodies, edit world, ruins.crumbs, p.shape, b.mass * p.shape.volume / b.shape.volume, from, quat_times(pose.turned, b.turned), pose)
         put(edit ruins.chunks, world, id, Chunk{ruin: k, block: number, count: 0, from: from})
 
 # What no longer has anything to stand on falls, and what is pressed too hard gives way.
@@ -512,30 +526,42 @@ define let_fall(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space,
     now = reached(r)
     pressed = pressed_by(r, now)
     edit falls: list of truth = []
-    edit crushed: list of u32 = []
+    # Of those pressed too hard the one with most of it gives way, and the others are asked
+    # again: it may be over then. In a crowd they hold until it is calmer.
+    edit most_pressed: f32 = 1
+    edit crushed = -1
     edit any = false
     loop i in 0 until length(r.blocks):
         stands_now = r.holder[i] is nobody_holds
         too_far = stands_now and now.far[i] > max(ruins.juts, r.lent[i] * 1.2 + 0.3)
         falls = append(falls, too_far)
         if too_far: any = true
-        if stands_now and not too_far and pressed[i] > max(ruins.bears, r.bore[i] * 1.6): crushed = append(crushed, i as u32)
-    loop i in crushed: set_loose(edit ruins, edit bodies, edit space, edit world, k, [i], still_pose)
+        if stands_now and not too_far:
+            too_much = pressed[i] / max(ruins.bears, r.bore[i] * 1.6)
+            if too_much > most_pressed:
+                most_pressed = too_much
+                crushed = i
+    at_most = if ruins.astir > ruins.crowd then ruins.chunk * 3 else ruins.chunk
+    if crushed >= 0 and ruins.astir <= ruins.crowd: set_loose(edit ruins, edit bodies, edit space, edit world, k, [crushed as u32], still_pose)
     if any:
-        loop some_blocks in groups_of(r, falls, ruins.chunk): set_loose(edit ruins, edit bodies, edit space, edit world, k, some_blocks, still_pose)
+        loop some_blocks in groups_of(r, falls, at_most): set_loose(edit ruins, edit bodies, edit space, edit world, k, some_blocks, still_pose)
     edit after = ruins.all[k]
-    after.shaken = if any or length(crushed) > 0 then asks_each else 0
+    after.shaken = if any or crushed >= 0 then asks_each else 0
     ruins.all[k] = after
 
-# Those that are `in_it` in groups that hang together, of at most so many.
+# Those that are `in_it` in groups that hang together, of about so many at most. What is
+# left over between them goes with one of them: else there would be more bits than groups.
 define groups_of(r: Ruin, in_it: list of truth, at_most: number) -> list of list of u32:
     edit left = in_it
     edit out: list of list of u32 = []
+    # The group of each, from 1.
+    edit whose: list of u32 = loop _b in in_it: collect 0 as u32
     loop i in 0 until length(left):
         if left[i]:
             left[i] = false
             edit group: list of u32 = [i as u32]
             edit seen_to = 0
+            edit next_to = 0
             loop:
                 if seen_to >= length(group) or length(group) >= at_most: break
                 u = to_whole(group[seen_to])
@@ -545,7 +571,14 @@ define groups_of(r: Ruin, in_it: list of truth, at_most: number) -> list of list
                     if left[v] and length(group) < at_most:
                         left[v] = false
                         group = append(group, v as u32)
-            out = append(out, group)
+                    if whose[v] is not 0: next_to = to_whole(whose[v])
+            if next_to > 0 and length(group) * 3 < at_most and length(out[next_to - 1]) < at_most * 2:
+                both = out[next_to - 1] + group
+                out[next_to - 1] = both
+            else:
+                out = append(out, group)
+                next_to = length(out)
+            loop u in group: whose[u] = next_to
     out
 
 # A block that was hit in the last step, and how hard.
@@ -553,8 +586,9 @@ type Struck_block: ruin: u32, block: u32, slot: u32, at: Vec3, energy: f32
 
 define break_what_fell(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, before: list of Pose):
     edit hits: list of Struck_block = []
-    loop t in space.touches:
-        if t.total > 0 and t.felt > 0 and t.felt < 3:
+    loop i in 0 until length(space.touches):
+        if space.touches[i].total > 0 and space.touches[i].felt > 0 and space.touches[i].felt < 3:
+            t = space.touches[i]
             at = add(bodies.items[t.a].at, t.p0.at)
             # As fast as they came at each other: what only lies there pushes too.
             energy = t.total * dot(sub(going(before[t.a], at), going(before[t.b], at)), t.normal) / 2
@@ -580,7 +614,7 @@ define break_what_fell(edit ruins: Ruins, edit bodies: Column<Body>, edit space:
                     split(edit ruins, edit bodies, edit space, edit world, k, to_whole(h.block), as_it_stood(pose, h.at), pose)
             else:
                 left = loop one in ruins.all[k].holder: collect one is held
-                most = holds_together(ruins.all[k], left, to_whole(c.count), h.energy * to_break)
+                most = if ruins.astir > ruins.crowd then to_whole(c.count) else holds_together(ruins.all[k], left, to_whole(c.count), h.energy * to_break)
                 if most < c.count:
                     pose = Pose{at: b.at, from: c.from, turned: b.turned, speed: mix(b.speed, was.speed, 0.5), spin: mix(b.spin, was.spin, 0.5)}
                     groups = groups_of(ruins.all[k], left, most)
@@ -910,6 +944,29 @@ define test_a_blast_opens_a_wall():
     go_on(edit y, 60)
     left = still_up(y.ruins.all[0])
     require left < 80 and left > 10 and count_there(y) > 80
+
+# How many bodies there are when a wall has been blown up.
+define bodies_from(crumbs: f32, crowd: number) -> number:
+    edit y = yard()
+    y.ruins.crumbs = crumbs
+    y.ruins.crowd = crowd
+    add_wall(edit y, brick_wall(12, 8))
+    blast(edit y.ruins, edit y.bodies, edit y.space, edit y.who, vec3(6, 1, 0.8), 600000, 6)
+    go_on(edit y, 60)
+    population(y.who)
+
+define test_a_crowd_stays_in_fewer_pieces():
+    require bodies_from(0, 0) < bodies_from(0, 1000)
+
+define test_crumbs_pass_each_other():
+    edit y = yard()
+    tile = loop i in 0 until 2: collect block_of(box(vec3(0.4, 0.05, 0.4)), vec3(i * 0.4, 0.025, 0))
+    add_wall(edit y, tile)
+    set_loose(edit y.ruins, edit y.bodies, edit y.space, edit y.who, 0, [0 as u32], still_pose)
+    set_loose(edit y.ruins, edit y.bodies, edit y.space, edit y.who, 0, [1 as u32], still_pose)
+    one = y.bodies.items[y.ruins.all[0].holder[0].slot]
+    two = y.bodies.items[y.ruins.all[0].holder[1].slot]
+    require (one.group & two.meets) is 0 and (one.group & body(ball(1), origin).meets) is not 0
 
 define test_a_hard_hit_makes_shards():
     edit y = yard()

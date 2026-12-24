@@ -51,6 +51,8 @@ A block has a `tough`: joules for each square metre that holds it. Stone in mort
 | `splits` | joules for each kilo that break a block into shards; 0 never |
 | `shards` | no more than this many of them |
 | `chunk` | blocks that at most fall as one |
+| `crumbs` | kilos; what is lighter comes off some at a time, and meets all but others like it |
+| `crowd` | when more than this many are on the move, what falls stays in larger pieces |
 | `lowest` | what comes loose is gone below this height |
 
 ## Shards of anything
@@ -63,5 +65,5 @@ to draw it with.
 
 - Bend, or crack without coming loose. The plane: this is for space.
 - Give back the room of what is pulled down: the space keeps its forms, as `physics` does.
-- Hurry a whole house that comes down at once: on a slow machine such a step can take
-  30 ms in a page, on its one core, where most take 5 to 10.
+- Show every stone when a whole town comes down at once: `crowd` holds it back, so that a
+  step does not take too long. Raise it where there is time.
