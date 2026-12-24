@@ -126,7 +126,8 @@ async function answers() {
 async function filesInPage() {
   const { orionHost } = require('../runtime/orion_host.js');
   const start = async (name) => {
-    await run(ORBIT, ['web', path.join(TMP, `${name}.or`)], 60000);
+    const built = await run(ORBIT, ['web', path.join(TMP, `${name}.or`)], 60000);
+    if (built.err) throw new Error(`${name}.or was not built: ${built.log.trim().slice(0, 300)}`);
     const host = orionHost(() => {});
     return host.start((await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env })).instance);
   };
