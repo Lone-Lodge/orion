@@ -157,6 +157,24 @@ char *orion_text_alloc(long long len) {
     return base + 16;
 }
 
+/* A number between two texts, either of which may be empty: "item {i}". */
+const char *orion_text_number(const char *before, long long number, const char *after) {
+    char digits[20];
+    int at = 20;
+    unsigned long long left = number < 0 ? 0ULL - (unsigned long long)number : (unsigned long long)number;
+    do {
+        digits[--at] = (char)('0' + left % 10);
+        left /= 10;
+    } while (left);
+    long long a = ((const long long *)before)[-1], b = ((const long long *)after)[-1], n = 20 - at;
+    char *text = orion_text_alloc(a + (number < 0) + n + b), *to = text + a;
+    memcpy(text, before, (size_t)a);
+    if (number < 0) *to++ = '-';
+    for (; at < 20; at++) *to++ = digits[at];
+    memcpy(to, after, (size_t)b);
+    return text;
+}
+
 /* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
  * [cap, len, items]. */
 const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
@@ -313,8 +331,6 @@ extern void *orion_slots;
 extern long long orion_map_has(void *m, const char *key);
 extern long long orion_map_get(void *m, const char *key);
 
-extern long long orion_map_idx_find(void *m, const char *key);
-
 /* The slot store is shared by every thread. */
 static thread_lock slot_lock = THREAD_LOCK_NEW;
 static void slots_enter(void) { if (THREADS_LIVE) lock_take(&slot_lock); }
@@ -350,7 +366,7 @@ static long long *slot_word(long long at) {
  * before. */
 static long long slot_write(const char *key, long long word, long long kind) {
     if (!orion_slots) orion_slots = orion_table_new(16);
-    long long was = 0, at = orion_map_idx_find(orion_slots, key);
+    long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
         was = *slot_word(at);
     } else {
@@ -381,7 +397,7 @@ typedef struct { long long at, word, kind; } slot_seen;
 
 static slot_seen slot_find(const char *key) {
     slot_seen seen = {-1, 0, SLOT_WHOLE};
-    if (orion_slots) seen.at = orion_map_idx_find(orion_slots, key);
+    if (orion_slots) seen.at = orion_table_find(orion_slots, key);
     if (seen.at >= 0) {
         seen.word = *slot_word(seen.at);
         seen.kind = slot_kinds[seen.at];

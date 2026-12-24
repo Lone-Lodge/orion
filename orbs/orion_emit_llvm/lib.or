@@ -484,6 +484,12 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     if op is "text_concat":
         result = "    {value_ref(my_id)} = call ptr @orion_text_concat(ptr {value_ref(inst.lhs)}, ptr {value_ref(inst.rhs)})"
 
+    if op is "text_number":
+        nothing = "getelementptr(i8, ptr @.str_empty_h, i64 16)"
+        before = if inst.lhs < 0 then nothing else value_ref(inst.lhs)
+        behind = if inst.rhs < 0 then nothing else value_ref(inst.rhs)
+        result = "    {value_ref(my_id)} = call ptr @orion_text_number(ptr {before}, i64 {value_ref(inst.value)}, ptr {behind})"
+
     if op is "text_join":
         result = "    {value_ref(my_id)} = call ptr @orion_text_join(ptr {value_ref(inst.value)})"
 
@@ -1163,6 +1169,11 @@ define emit_let_go(place: text, name: text, llvm_type: text) -> text:
     else:
         "    {name} = load i64, ptr {place}\n    call void @orion_drop(i64 {name})\n"
 
+# Give back what a place for one value holds, if anything. What was made by an
+# instruction that always makes something new has its count where that says.
+define emit_drop_own(word: text, fresh: number) -> text:
+    if fresh is 0 then "call void @orion_drop_word(i64 {word})" else "call void @orion_drop_own(i64 {word}, i64 {if fresh is 1 then 24 else 8})"
+
 # The instruction at `id` with the counting `plan` puts around it.
 define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPlan, vars: list of number) -> text:
     inst = fn_value.instructions[id]
@@ -1192,23 +1203,23 @@ define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPla
         if plan.fresh[id] > 0:
             after = "{after}{emit_head("%v{id}.c", id, plan)}    store i32 1, ptr %v{id}.c\n"
         else if not plan.given[id]:
-            after = "{after}    call void @orion_hold(i64 %v{id}.h)\n"
+            after = "{after}    call void @orion_hold_word(i64 %v{id}.h)\n"
         if plan.made[id] is 2:
-            after = "{after}    %v{id}.was = load i64, ptr %v{id}.o\n    store i64 %v{id}.h, ptr %v{id}.o\n    call void @orion_drop(i64 %v{id}.was)\n"
+            after = "{after}    %v{id}.was = load i64, ptr %v{id}.o\n    store i64 %v{id}.h, ptr %v{id}.o\n    {emit_drop_own("%v{id}.was", plan.fresh[id])}\n"
     # What is used here for the last time.
     edit done = ""
     edit dead = plan.first[id]
     loop:
         if dead < 0:
             break
-        done = done + (if plan.fresh[dead] > 0 then "    call void @orion_drop_fresh(ptr %v{dead}.c)\n" else "    call void @orion_drop(i64 %v{dead}.h)\n")
+        done = done + (if plan.fresh[dead] > 0 then "    call void @orion_drop_fresh(ptr %v{dead}.c)\n" else "    call void @orion_drop_word(i64 %v{dead}.h)\n")
         dead = plan.next[dead]
     if inst.op is "return":
         if inst.value >= 0 and not plan.plain[inst.value] and not plan.moved[id]:
             before = "{emit_word("%v{id}.h", inst.value, llvm_type_of(ssa_value_type(inst.value, fn_value, module)))}    call void @orion_hold(i64 %v{id}.h)\n"
         before = "{before}{done}"
         loop v in vars:
-            before = before + (if plan.made[v] is 2 then emit_let_go("%v{v}.o", "%v{id}.o{v}", "i64") else emit_let_go(value_ref(v), "%v{id}.o{v}", llvm_type_of(fn_value.instructions[v].type_text)))
+            before = before + (if plan.made[v] is 2 then "    %v{id}.o{v} = load i64, ptr %v{v}.o\n    {emit_drop_own("%v{id}.o{v}", plan.fresh[v])}\n" else emit_let_go(value_ref(v), "%v{id}.o{v}", llvm_type_of(fn_value.instructions[v].type_text)))
         "{before}{line}\n"
     else if inst.op is "br" or inst.op is "br_if":
         "{done}{line}\n"
@@ -1417,6 +1428,32 @@ define emit_runtime() -> text:
     text = "{text}  ret void\n"
     text = "{text}shared:\n"
     text = "{text}  call void @orion_drop_shared(ptr %head)\n"
+    text = "{text}  ret void\n"
+    text = "{text}\}\n\n"
+    # No value lies this low (wasm keeps its stack there), and small numbers are
+    # what most words that might be a value turn out to be.
+    loop deed in ["hold", "drop"]:
+        text = "{text}define internal void @orion_{deed}_word(i64 %word) alwaysinline \{\n"
+        text = "{text}entry:\n"
+        text = "{text}  %small = icmp ult i64 %word, 65536\n"
+        text = "{text}  br i1 %small, label %done, label %maybe\n"
+        text = "{text}maybe:\n"
+        text = "{text}  call void @orion_{deed}(i64 %word)\n"
+        text = "{text}  br label %done\n"
+        text = "{text}done:\n"
+        text = "{text}  ret void\n"
+        text = "{text}\}\n\n"
+    # A value of ours, or 0, whose count lies `%back` bytes in front of it.
+    text = "{text}define internal void @orion_drop_own(i64 %word, i64 %back) alwaysinline \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %none = icmp eq i64 %word, 0\n"
+    text = "{text}  br i1 %none, label %done, label %some\n"
+    text = "{text}some:\n"
+    text = "{text}  %at = sub i64 %word, %back\n"
+    text = "{text}  %head = inttoptr i64 %at to ptr\n"
+    text = "{text}  call void @orion_drop_fresh(ptr %head)\n"
+    text = "{text}  br label %done\n"
+    text = "{text}done:\n"
     text = "{text}  ret void\n"
     text = "{text}\}\n\n"
     # A variable gets a value. It is often the one it has, changed in place.
@@ -1965,77 +2002,9 @@ define emit_runtime() -> text:
     text = "{text}@.str_false_h = constant \{ i64, i64, [6 x i8] \} \{ i64 491283972, i64 5, [6 x i8] c\"false\\00\" \}\n\n"
     parts = append(parts, text)
     text = ""
-    # ---- Hash index over the packed [key,val] entries (O(1) text lookup) ----
-    # The map handle is [entries, cap, len, index, imask]. `index` (0 = none) is
-    # a malloc'd i64[imask+1] storing (entry_position + 1); 0 = empty slot. It is
-    # an ACCELERATOR: the packed entries array stays the source of truth (keys,
-    # values, grow, swap-remove, keys()/values() are unchanged and linear), so a
-    # stale/absent index is always safe - lookups fall back to a linear scan.
-    # Built lazily by set/set_persist once a map crosses 8 entries; the int-keyed
-    # (_ik) family and remove stay linear (remove just drops the index).
-    # idx_find(map,key) -> entry position, or -1 on miss.
-    text = "{text}define i64 @orion_map_idx_find(ptr %map, ptr %key) \{\n"
-    text = "{text}entry:\n"
-    text = "{text}  %ixs = getelementptr i64, ptr %map, i64 3\n"
-    text = "{text}  %ixv = load i64, ptr %ixs\n"
-    text = "{text}  %noix = icmp eq i64 %ixv, 0\n"
-    text = "{text}  br i1 %noix, label %lin, label %hsh\n"
-    text = "{text}lin:\n"
-    text = "{text}  %le = load ptr, ptr %map\n"
-    text = "{text}  %lls = getelementptr i64, ptr %map, i64 2\n"
-    text = "{text}  %ll = load i64, ptr %lls\n"
-    text = "{text}  br label %lh\n"
-    text = "{text}lh:\n"
-    text = "{text}  %li = phi i64 [ 0, %lin ], [ %lin2, %ls ]\n"
-    text = "{text}  %ld = icmp sge i64 %li, %ll\n"
-    text = "{text}  br i1 %ld, label %lm, label %lb\n"
-    text = "{text}lb:\n"
-    text = "{text}  %lki = mul i64 %li, 2\n"
-    text = "{text}  %lks = getelementptr i64, ptr %le, i64 %lki\n"
-    text = "{text}  %lkiv = load i64, ptr %lks\n"
-    text = "{text}  %lkp = inttoptr i64 %lkiv to ptr\n"
-    text = "{text}  %lc = call i64 @orion_text_eq(ptr %lkp, ptr %key)\n"
-    text = "{text}  %lce = icmp ne i64 %lc, 0\n"
-    text = "{text}  br i1 %lce, label %lhit, label %ls\n"
-    text = "{text}lhit:\n"
-    text = "{text}  ret i64 %li\n"
-    text = "{text}ls:\n"
-    text = "{text}  %lin2 = add i64 %li, 1\n"
-    text = "{text}  br label %lh\n"
-    text = "{text}lm:\n"
-    text = "{text}  ret i64 -1\n"
-    text = "{text}hsh:\n"
-    text = "{text}  %ix = inttoptr i64 %ixv to ptr\n"
-    text = "{text}  %mks = getelementptr i64, ptr %map, i64 4\n"
-    text = "{text}  %mk = load i64, ptr %mks\n"
-    text = "{text}  %he = load ptr, ptr %map\n"
-    text = "{text}  %h0 = call i64 @orion_text_hash(ptr %key)\n"
-    text = "{text}  %hh = and i64 %h0, %mk\n"
-    text = "{text}  br label %ph\n"
-    text = "{text}ph:\n"
-    text = "{text}  %ps = phi i64 [ %hh, %hsh ], [ %psw, %pst ]\n"
-    text = "{text}  %pisl = getelementptr i64, ptr %ix, i64 %ps\n"
-    text = "{text}  %pv = load i64, ptr %pisl\n"
-    text = "{text}  %pe = icmp eq i64 %pv, 0\n"
-    text = "{text}  br i1 %pe, label %pm, label %pc\n"
-    text = "{text}pc:\n"
-    text = "{text}  %pos = add i64 %pv, -1\n"
-    text = "{text}  %pki = mul i64 %pos, 2\n"
-    text = "{text}  %pks = getelementptr i64, ptr %he, i64 %pki\n"
-    text = "{text}  %pkiv = load i64, ptr %pks\n"
-    text = "{text}  %pkp = inttoptr i64 %pkiv to ptr\n"
-    text = "{text}  %pcx = call i64 @orion_text_eq(ptr %pkp, ptr %key)\n"
-    text = "{text}  %pce = icmp ne i64 %pcx, 0\n"
-    text = "{text}  br i1 %pce, label %phit, label %pst\n"
-    text = "{text}phit:\n"
-    text = "{text}  ret i64 %pos\n"
-    text = "{text}pst:\n"
-    text = "{text}  %ps1 = add i64 %ps, 1\n"
-    text = "{text}  %psw = and i64 %ps1, %mk\n"
-    text = "{text}  br label %ph\n"
-    text = "{text}pm:\n"
-    text = "{text}  ret i64 -1\n"
-    text = "{text}\}\n\n"
+    text = "{text}declare ptr @orion_text_number(ptr, i64, ptr)\n"
+    # The place of a text key among a table's entries, or -1 (orion_heap.c).
+    text = "{text}declare i64 @orion_table_find(ptr, ptr)\n"
     # The slot store itself lives in the C runtime, over the map above.
     text = "{text}declare i64 @orion_slot_store(ptr, i64, i64)\n"
     text = "{text}declare i64 @orion_slot_holds(ptr)\n"
@@ -2404,7 +2373,7 @@ define emit_runtime() -> text:
     text = "{text}\}\n\n"
     text = "{text}define i64 @orion_map_get(ptr %map, ptr %key) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %pos = call i64 @orion_map_idx_find(ptr %map, ptr %key)\n"
+    text = "{text}  %pos = call i64 @orion_table_find(ptr %map, ptr %key)\n"
     text = "{text}  %ok = icmp sge i64 %pos, 0\n"
     text = "{text}  br i1 %ok, label %hit, label %miss\n"
     text = "{text}hit:\n"
@@ -2466,7 +2435,7 @@ define emit_runtime() -> text:
     text = "{text}\}\n\n"
     text = "{text}define i64 @orion_map_has(ptr %map, ptr %key) \{\n"
     text = "{text}entry:\n"
-    text = "{text}  %pos = call i64 @orion_map_idx_find(ptr %map, ptr %key)\n"
+    text = "{text}  %pos = call i64 @orion_table_find(ptr %map, ptr %key)\n"
     text = "{text}  %ok = icmp sge i64 %pos, 0\n"
     text = "{text}  %r = zext i1 %ok to i64\n"
     text = "{text}  ret i64 %r\n"
@@ -2728,7 +2697,8 @@ define emit_recursive(module: IRModule) -> text:
     last = if slot_has("drv:web") then "null" else "@main"
     "{names}@orion_recursive = constant [{length(split(rows, "@.rec_"))} x \{ ptr, ptr \}] [{rows}\{ ptr, ptr \} \{ ptr {last}, ptr null \}]\n"
 
-public define emit_module(module: IRModule) -> text:
+public define emit_module(lowered: IRModule) -> text:
+    module = IRModule{functions: join_numbers(lowered.functions)}
     note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
     # the growing megabyte module text once per appended piece.
