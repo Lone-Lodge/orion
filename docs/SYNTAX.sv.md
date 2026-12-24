@@ -308,7 +308,7 @@ de nära hämtas åt dig. Gränsen behövs för att ett typnamn är en **global 
 utan den drog kompilatorns egen `Param` in ett systerprojekts `Param` och bygget länkade inte.
 
 Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
-astra gick från 26 rader till 1, folio från 6 till 2, orions egna orbar och verktyg
+folio från 6 till 2, orions egna orbar och verktyg
 från 70 till 1 - `use net` i `setup_stub`, för `local_port` finns i mer än en orb.
 
 En toppnivå-binding ÄR en konstant. `define main():` är startpunkten. Fel går via

@@ -21,5 +21,5 @@ node examples/wasm_demo/server.js
 Then open <http://localhost:8099>. The static server serves `.wasm` with the
 `application/wasm` MIME type so `WebAssembly.instantiateStreaming` works.
 
-This is the pattern for atlas web games: Orion source compiled ahead of time to
+This is the pattern for web games: Orion source compiled ahead of time to
 wasm, the browser instantiating it, JavaScript providing graphics and input.
