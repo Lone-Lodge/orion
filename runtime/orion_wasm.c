@@ -72,10 +72,11 @@ int strncmp(const char *a, const char *b, size_t n) {
     return 0;
 }
 int strcmp(const char *a, const char *b) { return strncmp(a, b, (size_t)-1); }
-static const char *strchr(const char *s, int c) {
+/* Not static: clang makes a search for a text of one letter into this. */
+char *strchr(const char *s, int c) {
     for (; *s != (char)c; s++)
         if (!*s) return NULL;
-    return s;
+    return (char *)s;
 }
 char *strstr(const char *text, const char *part) {
     size_t n = strlen(part);

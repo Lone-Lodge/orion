@@ -2,6 +2,8 @@
 # linked with orion_cli.c + orion_rt.c.
 #
 # build / run / test compile with orion.exe + clang and run the native exe.
+use file (size_of)
+
 external define orion_console_color() -> int
 external define host_self_exe() -> text
 external define host_subdirs(dir: text) -> text
@@ -122,6 +124,23 @@ define nb_rt_link_inputs(runtime: text) -> [text]:
         return objs
     [runtime + "/orion_rt.c", runtime + "/orion_cli.c", runtime + "/net_min.c"]
 
+# The door that `orbs/bridge` opens into a running program is linked in while it is being
+# worked on, and into nothing that is handed over: `orbit package` and `native` never have
+# it, and `build` and `web` only when `--live` is said.
+define is_live() -> truth: slot_has("orbit:live")
+
+define live_if_said():
+    if list_contains(args_after(2), "--live"): slot_set("orbit:live", 1)
+
+define nb_live_object(runtime: text) -> text:
+    dir = path_parent(runtime) + "/dist/rtcache"
+    o = dir + "/live.o"
+    if not file_exists(o) or modified_at(o) < nb_rt_newest(runtime):
+        mkdir_all(dir)
+        if run_command_quiet(nb_clang(), ["-c", runtime + "/live.c", "-O2", "-o", o]) is not 0:
+            return runtime + "/live.c"
+    o
+
 # What a window and the graphics card need, when the program in `ll` uses them: one file
 # of C for each on this system, made once and kept as the rest of the runtime is.
 define nb_screen_objects(runtime: text, ll: text) -> [text]:
@@ -234,8 +253,9 @@ define usage():
     eprint(c_bold("  getting started"))
     eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
-    eprint("  build [file.or]             " + c_dim("compile and link to an exe beside the source"))
-    eprint("  web [file.or]               " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it"))
+    eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
+    eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it"))
+    eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
     eprint("  new <name>                  " + c_dim("scaffold a project"))
     eprint("  test                        " + c_dim("run the project's tests"))
     eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
@@ -319,9 +339,11 @@ define cmd_add():
 # ---------- build / run / test ----------
 
 define resolve_path() -> text:
-    if first_param() is "" then "src/main.or" else first_param()
+    path = if first_param() is "--live" then second_param() else first_param()
+    if path is "" then "src/main.or" else path
 
 define cmd_build():
+    live_if_said()
     path = resolve_path()
     exe = cli_build(path)
     if exe is "":
@@ -335,6 +357,7 @@ define cmd_build():
 # `orbit web file.or` - file.wasm, and orion_host.js beside it: the imports it
 # needs from the page. The page can call `main` and the file's public functions.
 define cmd_web():
+    live_if_said()
     path = resolve_path()
     edit compiler = default_compiler()
     edit runtime = default_runtime()
@@ -362,7 +385,9 @@ define cmd_web():
     said_ll = read_file(ll)
     has_screen = contains(said_ll, "@wnd_") or contains(said_ll, "@gpu_")
     screen_args = if has_screen then ["-Wl,--export=orion_screen_turn"] else []
-    link_args = ["--target=wasm32", "-O2", "-msimd128", "-nostdlib", "-ffunction-sections", ll, nb_rt_web(runtime), "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
+    edit link_args = ["--target=wasm32", "-O2", "-msimd128", "-nostdlib", "-ffunction-sections", ll, nb_rt_web(runtime), "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
+    if is_live():
+        link_args = append(link_args, runtime + "/live.c")
     said = capture_output_in(".", web_clang(), link_args)
     _ = remove_file(ll)
     if not file_exists(wasm):
@@ -388,6 +413,16 @@ define cmd_web():
                 die("orbit: could not write " + stem + ".html")
     print_line(c_bold(wasm) + " " + c_green("ok"))
 
+# `orbit ask see house.by_door` - a question to the program that is running, if it has a
+# bridge (orbs/bridge). 0 when it was answered, 1 when it was refused.
+define cmd_ask():
+    has_port = is_number(first_param())
+    port = if has_port then to_whole(first_param() as number) else usual_port()
+    words = join(args_after(if has_port then 3 else 2), " ")
+    choose ask_bridge(port, if words is "" then "help" else words):
+        ok(said) then print_line(said)
+        error(why) then die(why)
+
 define cmd_run():
     # `orbit run [file.or] [fn] [args...]` - file defaults to src/main.or,
     # fn defaults to main. Bare `orbit run` in a project dir Just Works.
@@ -398,6 +433,7 @@ define cmd_run():
         proj = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "")
         if proj is not "":
             kill_running(proj + "_cli")
+    slot_set("orbit:live", 1)
     second = first_param()
     has_path = ends_with(second, ".or")
     path = if has_path then second else "src/main.or"
@@ -1055,6 +1091,8 @@ define build_native(variant: text) -> text:
     if length(cfiles) is 0:
         die("orbit: no GUI backend for " + target_name(target) + " yet - build on Windows, or add runtime/*_min.c backends for " + target_name(target) + " (see BUILD.md)")
     edit link_args = [ll, runtime + "/orion_rt.c", runtime + "/net_min.c"]
+    if is_live():
+        link_args = append(link_args, runtime + "/live.c")
     loop cf_index in 0 until length(cfiles):
         link_args = append(link_args, cfiles[cf_index])
     if os_kind() is not 0:
@@ -1225,6 +1263,8 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, screen_in)
     loop rt_in in nb_rt_link_inputs(runtime):
         link_args = append(link_args, rt_in)
+    if is_live():
+        link_args = append(link_args, nb_live_object(runtime))
     loop rt_flag in ["-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections"]:
         link_args = append(link_args, rt_flag)
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not
@@ -1317,6 +1357,7 @@ define __os_orbit_test(path: text) -> number:
 # whatever stale copy an older run had left behind - a green light for a
 # file nobody wrote that day.
 define __os_orbit_test_keeping(path: text, keep: truth) -> number:
+    slot_set("orbit:live", 1)
     edit targets = [path]
     orb_files = ot_orb_libs()
     loop i in 0 until length(orb_files):
@@ -1499,6 +1540,7 @@ define kill_running(name: text):
 define cmd_dev():
     if not file_exists("Orbit.toml"):
         die("orbit dev: no Orbit.toml in this directory")
+    slot_set("orbit:live", 1)
     kill_running(nb_setting(nb_lines(read_file("Orbit.toml")), "name", "game"))
     exit_with(run_command(build_native(""), args_after(2)))
 
@@ -1551,6 +1593,8 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+        else if command is "ask":
+            cmd_ask()
         else:
             if command is "build" or command is "check":
                 cmd_build()

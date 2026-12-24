@@ -1,0 +1,74 @@
+# bridge
+
+The live link between a scene's file, the running game, and whoever asks it: you or an AI.
+
+```orion
+define stand(before: Game, scene: Scene<Parts>) -> Game: ...     # puts a scene in the game
+define parts_now(g: Game, path: text) -> maybe Parts: ...        # what a thing has now
+
+edit g = stand(new_game(), embed "harbour.scene" as Scene<Parts>)
+edit live: Bridge<Game, Parts> = open_bridge("harbour.scene", usual_port())
+loop:
+    if meet(edit live, edit g, stand, parts_now): step(edit g)
+```
+
+`examples/bridge` is a whole program to try it on.
+
+- **From the file to the game.** Save the file in any editor, and what was changed in it is
+  changed in the game a tenth of a second later. The rest goes on as it was. Files it uses
+  are followed too. With a fault in the file the game keeps the scene it has, and says
+  the line.
+- **From the game to the file.** `save_thing(edit live, path, parts)` writes the values that
+  are other than the file says, and `add_thing` and `remove_thing` a whole thing. Every
+  other line stands as it was, comments too.
+- **From whoever asks.** `orbit ask` talks to the program that is running:
+
+```
+$ orbit ask see gull
+at = (7.4, 0, 4)
+sails:
+    speed = 1.5
+    far = 12
+# the file says at = (3, 0, 4)
+$ orbit ask change harbour.mole wall.height 5
+harbour.mole: wall.height = 5
+```
+
+| | |
+|---|---|
+| look | `state` `things [path]` `see <path>` `help` |
+| change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` |
+| time | `pause` `go` `step [n]` `back [n]` |
+
+- **Nothing wrong gets in.** A change is checked against the types before it is written. If
+  it does not read, the answer says why, and the file is as it was.
+- **Time goes back** since a game is a value: `back 60` is how it was 60 steps ago. The file
+  stays as it is now, so change a wall, go back, and see what would have happened.
+- **Questions of the game's own**: what the bridge does not know comes in `asked(live)`, and
+  `answer` answers it. `ask` and `last_answer` do the same from inside the program, for a
+  page or a line to type in.
+
+## Not in what you hand over
+
+The code that listens is linked in by `orbit run`, `debug`, `dev` and `test`, and by `build`
+and `web` with `--live`. Any other build has none of it: no switch, file or setting can
+open it, `meet` only answers true, and nothing is written. Only the same computer
+can ask, and web pages that try are hung up on.
+
+| | |
+|---|---|
+| in the loop | `open_bridge` `meet` `usual_port` |
+| to the file | `save_thing` `add_thing` `remove_thing` |
+| questions | `asked` `answer` `ask` `last_answer` `ask_bridge` |
+| how it is | `bridge_step` `bridge_why` |
+| no file, as in a page | `give_text` `bridge_text` |
+
+## Watch out for
+
+- **Everything that changes is in the game's value**, or `back` does not take it back.
+- **Moments take room.** The last 120 steps are kept, and one in 60 of those before. With
+  100,000 objects that is about half a millisecond a step and 350 MB; set
+  `live.most_kept` lower, or to 0 for none.
+- `none` cannot be written over a value that stands as a block in the file; take the
+  lines out by hand.
+- Two games at once need a port each: `orbit ask 4178 state`.
