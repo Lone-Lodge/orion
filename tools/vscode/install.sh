@@ -12,7 +12,7 @@ DEST="${VSCODE_EXT_DIR:-$HOME/.vscode/extensions}/$NAME"
 mkdir -p "$DEST"
 # node_modules stays in the installed copy: the client library is a dependency,
 # not source. Everything else is overwritten from the repo.
-for item in extension.js format.js format.test.js dialect.test.js lsp-smoke.test.js language-configuration.json astra-language-configuration.json package.json readme.md syntaxes snippets icons bin; do
+for item in extension.js dialect.test.js lsp-smoke.test.js language-configuration.json astra-language-configuration.json package.json readme.md syntaxes snippets icons bin; do
     # A running orion-lsp locks bin/ - skip what is in use, the reload
     # picks up everything else and the binary is refreshed next quiet run.
     [ -e "$HERE/$item" ] && { cp -r "$HERE/$item" "$DEST/" 2>/dev/null || echo "  skipped $item (in use)"; }

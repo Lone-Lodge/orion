@@ -1,7 +1,7 @@
 // The page's side of runtime/orion_wasm.c. `orionHost(write)` gives the
 // imports a compiled program needs; `write(text, isError)` gets what it
-// prints. Set `host.memory` to the instance's exported memory before calling
-// into it. A program that ends itself throws an OrionExit with its code.
+// prints. `host.start(instance)` answers what the program exports; call it
+// through that. A program that ends itself throws an OrionExit with its code.
 class OrionExit extends Error {
   constructor(code) {
     super(`exit ${code}`);
@@ -39,6 +39,24 @@ function textReal(text) {
   return parseFloat(text) || (/^\s*-/.test(text) ? -0 : 0);
 }
 
+// The function that repeats at the top of a stack that ran out, as the program
+// names it: the compiler leaves a table of those that can call themselves.
+function deepest(stack, exports) {
+  const { memory, orion_recursive: table, __indirect_function_table: functions } = exports;
+  if (!table || !functions) return '';   // built by an older orbit
+  const times = {};
+  for (const [, index] of String(stack).matchAll(/wasm-function\[(\d+)\]/g)) times[index] = (times[index] || 0) + 1;
+  const words = new Uint32Array(memory.buffer), bytes = new Uint8Array(memory.buffer);
+  let best = '', most = 1;
+  for (let at = table.value / 4; words[at + 1]; at += 2) {
+    const count = times[functions.get(words[at]).name] || 0;
+    if (count <= most) continue;
+    most = count;
+    best = new TextDecoder().decode(bytes.subarray(words[at + 1], bytes.indexOf(0, words[at + 1])));
+  }
+  return best && ` in ${best}`;
+}
+
 function orionHost(write) {
   const host = { memory: null };
   // Bytes, not text: a character can be split between two writes.
@@ -58,6 +76,27 @@ function orionHost(write) {
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
     atan2: Math.atan2, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow,
     fmod: (a, b) => a % b,
+  };
+  // Too deep recursion ends a page's program as it ends a native one. The
+  // browser's stack runs out, or the one in memory, which then lies below 0.
+  host.start = ({ exports }) => {
+    host.memory = exports.memory;
+    const place = exports.__stack_pointer || { value: 0 }, guarded = {};
+    for (const [name, it] of Object.entries(exports)) {
+      guarded[name] = typeof it !== 'function' ? it : (...args) => {
+        const before = place.value;
+        try {
+          return it(...args);
+        } catch (e) {
+          const ranOut = e instanceof RangeError || e.name === 'InternalError' || (e instanceof WebAssembly.RuntimeError && place.value < 0);
+          place.value = before;
+          if (!ranOut) throw e;
+          write(`orion: too deep recursion${deepest(e.stack, exports)} - it never ends, or needs a loop instead\n`, false);
+          throw new OrionExit(70);
+        }
+      };
+    }
+    return guarded;
   };
   return host;
 }

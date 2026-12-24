@@ -11,7 +11,11 @@ confidently underlining correct code is worse than no editor support at all.
 Diagnostics (on open, change and save), document symbols for the outline,
 go-to-definition, hover, and declaration-based completion: every `fn`, `type`,
 `effect` and `const` in the document and in the orbs it can see, plus the
-keywords.
+keywords. Formatting is `orion_fmt`, the same as `orbit fmt`.
+
+Find all references and rename are `orion_names`, over every `.or` file in the
+open folders (not `dist`, `target` or hidden ones) and the orbs. A rename that is
+not sure to be right is refused with the reason.
 
 Completion does not filter by what would type-check at the cursor, because the
 compiler does not expose scope-aware types. That limit is stated in the

@@ -1,63 +1,475 @@
-# orion_fmt - the conservative whitespace formatter, shared by `orbit fmt` and
-# the language server's textDocument/formatting.
+# orion_fmt - one layout for all Orion code, shared by `orbit fmt` and the
+# language server's textDocument/formatting.
 #
 #   fmt_normalize(source)
 #
-# Tabs to 4 spaces, no trailing whitespace, one blank line at most, one final
-# newline. It never touches expressions or indentation - a formatter that did
-# would need the parser and could change what a program means. See README.md.
+# It moves white space and nothing else: line breaks stay where they were, and
+# what comes out is checked against what went in. See README.md.
 
-define fmt_expand_tabs(line_text: text) -> text:
-    if index_of(line_text, "\t") >= 0:
-        replace(line_text, "\t", "    ")
+# One line of the answer. `note` is the comment on it, `opens` says that a block
+# or a bracket begins at its end, `first` that a declaration does at its start.
+type fmt_row: indent: number, code: text, note: text, blank: truth, opens: truth, first: truth
+
+# One token of a line as it is written, and the column it stood in.
+type fmt_piece: kind: text, raw: text, col: number, at: number
+
+# ---- one line ----
+
+# Words that are never a name, so a `(` or `[` after one is not a call.
+define fmt_is_keyword(word: text) -> truth:
+    has(["if", "then", "else", "and", "or", "not", "is", "return", "collect", "require", "ensure", "defer", "example", "loop", "choose", "edit", "try", "perform", "define", "public", "proven"], word)
+
+# Words that join two things when something stands before them, and are ordinary
+# names when nothing does.
+define fmt_may_join(word: text) -> truth:
+    has(["in", "to", "until", "where", "as", "of", "given", "requires", "uses", "than", "most", "least"], word)
+
+# Per piece: does a value or a name end here, so that what follows continues it?
+# `goes_on` says whether one did just before the line.
+define fmt_ends_value(pieces: list of fmt_piece, goes_on: truth) -> list of truth:
+    edit out: list of truth = []
+    edit after_value = goes_on
+    loop i, p in pieces:
+        ends = choose:
+            p.kind is "symbol" then has([")", "]", "\}", "?"], p.raw)
+            p.kind is not "ident" then true
+            fmt_is_keyword(p.raw) then false
+            (p.raw is "than" or p.raw is "most" or p.raw is "least") and i > 0 and has(["less", "more", "at"], pieces[i - 1].raw) then false
+            fmt_may_join(p.raw) then not after_value
+            else then true
+        out = append(out, ends)
+        after_value = ends
+    out
+
+# Does the `<` here open the types of `table<T>`? Compared values have a space
+# before theirs.
+define fmt_opens_types(pieces: list of fmt_piece, at: number) -> truth:
+    if at is 0:
+        return false
+    before = pieces[at - 1]
+    if before.kind is not "ident" or before.col + bytes_count(before.raw) is not pieces[at].col:
+        return false
+    edit depth = 0
+    loop i in at until length(pieces):
+        p = pieces[i]
+        if p.raw is "<":
+            depth += 1
+        else if p.raw is ">":
+            depth -= 1
+            if depth is 0:
+                return i + 1 >= length(pieces) or has([")", "]", ",", ":", "=", "(", "\{", "->"], pieces[i + 1].raw)
+        else if p.kind is not "ident" and not has(["[", "]", ",", "(", ")"], p.raw):
+            return false
+    false
+
+# The line with one space where one belongs.
+define fmt_line_code(pieces: list of fmt_piece, goes_on: truth) -> text:
+    ends = fmt_ends_value(pieces, goes_on)
+    first_word = pieces[0].raw
+    edit out = pieces[0].raw
+    edit in_types = 0
+    edit after_types = false
+    # A `-` with nothing before it belongs to the number after it.
+    edit glued = not goes_on and pieces[0].kind is "symbol" and has(["-", "~", "!", "@"], pieces[0].raw)
+    edit generic = first_word is "use"
+    loop i in 1 until length(pieces):
+        p = pieces[i]
+        prev = pieces[i - 1]
+        symbol = p.kind is "symbol"
+        was = if prev.kind is "symbol" then prev.raw else ""
+        opens_types = symbol and p.raw is "<" and (in_types > 0 or fmt_opens_types(pieces, i))
+        closes_types = symbol and p.raw is ">" and in_types > 0
+        stood_apart = prev.col + bytes_count(prev.raw) < p.col
+        space = choose:
+            glued then false
+            has(["(", "[", "\{"], was) then false
+            opens_types or closes_types then false
+            in_types > 0 and was is "<" then false
+            symbol and has([")", "]", "\}", ",", ":", ";", "?"], p.raw) then false
+            was is "," or was is ":" or was is ";" then true
+            has([".", "..<", "..="], was) then false
+            symbol and has([".", "..<", "..="], p.raw) then false
+            after_types and symbol and p.raw is "(" then false
+            symbol and (p.raw is "[" or p.raw is "\{" or p.raw is "(") then fmt_apart(pieces, i, ends[i - 1], generic, stood_apart)
+            else then true
+        unary = symbol and has(["-", "~", "!", "@"], p.raw) and not ends[i - 1]
+        out = out + (if space then " " else "") + p.raw
+        glued = unary
+        after_types = closes_types
+        if opens_types:
+            in_types += 1
+        if closes_types:
+            in_types -= 1
+        if i > 1 and p.kind is "ident" and p.raw is "given" and (pieces[i - 2].raw is "define" or pieces[i - 2].raw is "type"):
+            generic = true
+        if symbol and p.raw is "(":
+            generic = false
+    out
+
+# Does a bracket stand apart from what is before it? Not in `f(x)`, `xs[i]` and
+# `point\{..}`, but in `not (a)`, `use file (read)` and `given item (x: item)`.
+define fmt_apart(pieces: list of fmt_piece, at: number, after_value: truth, generic: truth, stood_apart: truth) -> truth:
+    before = pieces[at - 1]
+    if not after_value:
+        return true
+    if before.kind is not "ident":
+        return false
+    if pieces[at].raw is "(" and generic:
+        return true
+    # `maybe (A, B)` is a type and `maybe(x)` a call.
+    if before.raw is "maybe" or before.raw is "result":
+        return stood_apart
+    false
+
+# How many more `if a then b` than `else` the line has. The `if` of
+# `some(x) if x > 0 then` tests an arm and takes no `else`.
+define fmt_open_ifs(pieces: list of fmt_piece) -> number:
+    ends = fmt_ends_value(pieces, false)
+    edit open = 0
+    loop i, p in pieces:
+        if p.kind is "ident" and p.raw is "if" and (i is 0 or not ends[i - 1]):
+            open += 1
+        if p.kind is "ident" and p.raw is "else":
+            open -= 1
+    if pieces[length(pieces) - 1].raw is ":" then 0 else open
+
+# ---- the whole file ----
+
+define fmt_opens(p: fmt_piece) -> truth:
+    if p.kind is "symbol":
+        has([":", "(", "[", "\{"], p.raw)
     else:
-        line_text
+        p.kind is "ident" and (p.raw is "then" or p.raw is "else")
 
-define fmt_trim_trailing(line_text: text) -> text:
-    bytes = bytes_of(line_text)
-    byte_count = bytes_count(bytes)
-    edit end_index = byte_count
+define fmt_is_opener(p: fmt_piece) -> truth:
+    p.kind is "symbol" and (p.raw is "(" or p.raw is "[" or p.raw is "\{")
+
+define fmt_is_closer(p: fmt_piece) -> truth:
+    p.kind is "symbol" and (p.raw is ")" or p.raw is "]" or p.raw is "\}")
+
+define fmt_text(bytes: list of number, from: number, until_at: number) -> text:
+    edit a = from
+    edit b = until_at
     loop:
-        if end_index <= 0:
+        if a >= b or not (bytes[a] is 32 or bytes[a] is 9 or bytes[a] is 13):
             break
-        last_byte = byte_at(bytes, end_index - 1)
-        if last_byte is 32 or last_byte is 9:
-            end_index -= 1
-        else:
+        a += 1
+    loop:
+        if b <= a or not (bytes[b - 1] is 32 or bytes[b - 1] is 9 or bytes[b - 1] is 13):
             break
-    if end_index is byte_count:
-        line_text
-    else:
-        text_of(bytes_part(bytes, 0, end_index))
+        b -= 1
+    text_of(bytes_part(bytes, a, b))
 
-# Split on "\n" (without LF), normalize each line, then rejoin.
+# Where each line of the source begins, and one past its end.
+define fmt_line_starts(bytes: list of number) -> list of number:
+    edit out = [0]
+    loop i, b in bytes:
+        if b is 10:
+            out = append(out, i + 1)
+    append(out, length(bytes) + 1)
+
+# The levels of the blocks a line stands in: the column each began at, and the
+# column it has now.
+type fmt_level: was: number, now: number
+
+# An open bracket: how far in its own line is and what stands inside it, how many
+# levels there were, and whether a block has opened inside it, by a line how far in.
+type fmt_bracket: indent: number, inside: number, levels: number, block: truth, base: number
+
+# Where a comment on a line of its own goes: with the code after it, or with the
+# block above when it was written further in.
+define fmt_note_indent(col: number, levels: list of fmt_level, before: number, after: number) -> number:
+    if after >= before:
+        return after
+    edit best = after
+    loop level in levels:
+        if level.was <= col and level.now > best:
+            best = level.now
+    best
+
+define fmt_layout(source: text, tokens: [table]) -> list of fmt_row:
+    bytes = bytes_of(source)
+    starts = fmt_line_starts(bytes)
+    # A line whose end the parser keeps is followed by a statement; the others
+    # go on.
+    edit ends_statement: list of truth = []
+    loop _start in starts:
+        ends_statement = append(ends_statement, false)
+    loop token in psr_join_lines(tokens):
+        if get(token, "kind") is "newline":
+            ends_statement[get_int(token, "line") - 1] = true
+    edit rows: list of fmt_row = []
+    edit levels: list of fmt_level = []
+    edit brackets: list of fmt_bracket = []
+    # The lines of comments that wait for the code after them.
+    edit notes: list of fmt_row = []
+    edit blank = false
+    edit goes_on = false
+    edit statement_now = 0
+    edit last_now = 0
+    edit last_opens = false
+    edit last_word = ""
+    edit last_end = ""
+    edit last_value = false
+    edit step = 4
+    edit else_extra = 0
+    # How many `if a then b` of the last statement still have no `else`.
+    edit open_ifs = 0
+    edit next_token = 0
+    loop line in 0 until length(starts) - 1:
+        # The tokens of this line, as they are written.
+        edit pieces: list of fmt_piece = []
+        edit cursor = starts[line]
+        loop:
+            if next_token >= length(tokens) or get_int(tokens[next_token], "line") is not line + 1 or get(tokens[next_token], "kind") is "eof":
+                break
+            token = tokens[next_token]
+            if get(token, "kind") is not "newline":
+                from = starts[line] + get_int(token, "col")
+                cursor = self_token_end(bytes, from)
+                pieces = append(pieces, fmt_piece{kind: get(token, "kind"), raw: text_of(bytes_part(bytes, from, cursor)), col: get_int(token, "col"), at: next_token})
+            next_token += 1
+        note = fmt_text(bytes, cursor, starts[line + 1] - 1)
+        if length(pieces) is 0:
+            if note is "":
+                blank = true
+            else:
+                edit col = 0
+                loop:
+                    if bytes[cursor + col] is 35:
+                        break
+                    col += 1
+                notes = append(notes, fmt_row{indent: col, code: "", note: note, blank: blank, opens: false, first: false})
+                blank = false
+            continue
+        col = pieces[0].col
+        old_levels = levels
+        in_bracket = length(brackets) > 0
+        edit indent = 0
+        edit closing = 0
+        loop:
+            if closing >= length(pieces) or not fmt_is_closer(pieces[closing]) or length(brackets) is 0:
+                break
+            open = brackets[length(brackets) - 1]
+            indent = open.indent
+            levels = part(levels, 0, open.levels)
+            brackets = part(brackets, 0, length(brackets) - 1)
+            closing += 1
+        depth = length(brackets)
+        within_block = depth > 0 and brackets[length(brackets) - 1].block
+        if closing > 0:
+            else_extra = 0
+        else if goes_on or (depth > 0 and not within_block):
+            indent = if depth > 0 then brackets[length(brackets) - 1].inside else statement_now + step
+            # The value of `"key":` on the next line.
+            if last_opens and depth > 0 and last_end is ":":
+                indent += 4
+        else:
+            # A statement: as far in as the others of its block.
+            floor_at = if depth > 0 then brackets[depth - 1].levels else 0
+            outer = if depth > 0 then brackets[depth - 1].base else 0
+            edit left_block = false
+            loop:
+                if length(levels) <= floor_at or col >= levels[length(levels) - 1].was:
+                    break
+                levels = part(levels, 0, length(levels) - 1)
+                left_block = true
+            if length(levels) is floor_at:
+                levels = append(levels, fmt_level{was: col, now: if last_opens and depth > 0 then last_now + 4 else outer})
+            else if left_block and col > levels[length(levels) - 1].was:
+                # Further out than its block and further in than the one around
+                # it: only the writer knows where this belongs.
+                return []
+            else if col > levels[length(levels) - 1].was and last_opens:
+                levels = append(levels, fmt_level{was: col, now: levels[length(levels) - 1].now + 4})
+                left_block = true
+            indent = levels[length(levels) - 1].now
+            # The `else` of `x = if a then b` on a line of its own is part of it.
+            if pieces[0].raw is not "else" or left_block or open_ifs < 1:
+                else_extra = 0
+                open_ifs = 0
+            else if last_word is not "if" and last_word is not "else":
+                else_extra = 4
+            indent += else_extra
+            statement_now = indent
+            open_ifs += fmt_open_ifs(pieces)
+        # The comments above it, now that it has its place.
+        loop above in notes:
+            place = if in_bracket then (if closing > 0 then indent + 4 else indent) else fmt_note_indent(above.indent, old_levels, last_now, indent)
+            rows = append(rows, fmt_row{..above, indent: place})
+        notes = []
+        if closing is 0 and not goes_on and (depth is 0 or within_block):
+            # What goes on from a heading stands further in than its block.
+            step = if has(["define", "public", "proven", "handle", "if", "else", "loop", "choose"], pieces[0].raw) then 8 else 4
+        loop i, p in pieces:
+            if i < closing:
+                continue
+            if step is 8 and p.kind is "symbol" and p.raw is ":" and psr_opens_block(tokens, p.at):
+                step = 4
+            if fmt_is_opener(p):
+                brackets = append(brackets, fmt_bracket{indent: indent, inside: indent + (if depth is 0 then step else 4), levels: length(levels), block: false, base: 0})
+            if fmt_is_closer(p) and length(brackets) > 0:
+                levels = part(levels, 0, brackets[length(brackets) - 1].levels)
+                brackets = part(brackets, 0, length(brackets) - 1)
+        last = pieces[length(pieces) - 1]
+        if length(brackets) > 0 and last.raw is ":" and last.kind is "symbol" and psr_opens_block(tokens, last.at):
+            brackets[length(brackets) - 1] = fmt_bracket{..brackets[length(brackets) - 1], block: true, base: indent}
+        rows = append(rows, fmt_row{indent: indent, code: fmt_line_code(pieces, goes_on and last_value), note: note, blank: blank and closing is 0, opens: fmt_opens(last), first: indent is 0 and closing is 0 and not goes_on and depth is 0})
+        blank = false
+        ends = fmt_ends_value(pieces, goes_on and last_value)
+        last_value = ends[length(ends) - 1]
+        last_end = last.raw
+        goes_on = not ends_statement[line]
+        last_now = indent
+        last_opens = fmt_opens(last)
+        last_word = pieces[0].raw
+    loop above in notes:
+        rows = append(rows, fmt_row{..above, indent: fmt_note_indent(above.indent, levels, last_now, 0)})
+    rows
+
+# At most one blank line, none where a block begins, and one around every
+# declaration that takes more than a line.
+define fmt_blanks(given_rows: list of fmt_row) -> list of fmt_row:
+    edit rows = given_rows
+    edit last_first = 0 - 1
+    loop i in 0 until length(rows):
+        row = rows[i]
+        if row.blank and (i is 0 or rows[i - 1].opens):
+            rows[i] = fmt_row{..row, blank: false}
+        if row.first:
+            # The comment right above belongs to the declaration.
+            edit top = i
+            loop:
+                if top is 0 or rows[top].blank or rows[top - 1].code is not "" or rows[top - 1].indent is not 0:
+                    break
+                top -= 1
+            if last_first >= 0 and top > 0 and (row.opens or top - last_first > 1):
+                rows[top] = fmt_row{..rows[top], blank: true}
+            last_first = i
+    rows
+
+# The rows as text. Comments on lines that follow each other start in the same
+# column.
+define fmt_write(rows: list of fmt_row) -> text:
+    edit out: list of text = []
+    edit note_at = 0
+    loop i, row in rows:
+        if row.blank:
+            out = append(out, "")
+        margin = repeat(" ", row.indent)
+        if row.note is "":
+            out = append(out, margin + row.code)
+        else if row.code is "":
+            out = append(out, margin + row.note)
+        else:
+            if i is 0 or row.blank or rows[i - 1].code is "" or rows[i - 1].note is "" or rows[i - 1].indent is not row.indent:
+                note_at = 0
+                loop j in i until length(rows):
+                    r = rows[j]
+                    if r.code is "" or r.note is "" or r.indent is not row.indent or (r.blank and j > i):
+                        break
+                    note_at = max(note_at, length(r.code) + 2)
+            out = append(out, margin + row.code + repeat(" ", note_at - length(row.code)) + row.note)
+    join(out, "\n") + "\n"
+
+# ---- the check ----
+
+# The first token of each line: what the parser reads blocks from.
+define fmt_line_heads(tokens: [table]) -> list of number:
+    edit out: list of number = []
+    edit fresh = true
+    loop i, token in tokens:
+        kind = get(token, "kind")
+        if kind is "newline":
+            fresh = true
+        else if fresh and kind is not "eof":
+            out = append(out, i)
+            fresh = false
+    out
+
+define fmt_tok_col(tokens: [table], at: number) -> number:
+    get_int(tokens[at], "col")
+
+# Do both sources say the same program? The tokens must be the same in the same
+# order, and every line must stand on the same side of each line it is nested
+# under: the parser asks nothing else about where a token is.
+define fmt_same_program(old_tokens: [table], new_tokens: [table]) -> truth:
+    old = psr_join_lines(old_tokens)
+    new = psr_join_lines(new_tokens)
+    if length(old) is not length(new):
+        return false
+    loop i, token in old:
+        if get(token, "kind") is not get(new[i], "kind") or get(token, "value") is not get(new[i], "value"):
+            return false
+    heads = fmt_line_heads(old)
+    loop h, head in heads:
+        next_head = if h + 1 < length(heads) then heads[h + 1] else length(old)
+        # What a later line may be measured against: where this one starts, and
+        # where a block that begins inside it does.
+        declares = has(["define", "public", "proven", "type", "external", "handle"], get(old[head], "value"))
+        edit marks = [head]
+        loop i in head + 1 until next_head:
+            before = get(old[i - 1], "value")
+            starts_body = before is "then" or before is "else" or (before is ":" and psr_opens_block(old, i - 1)) or (before is "->" and not declares)
+            # An `else if` is one ladder, wherever its `if` stands.
+            ladder = before is "else" and has(["if", ":"], get(old[i], "value"))
+            if starts_body and not ladder and get(old[i - 1], "kind") is not "str" and get(old[i], "kind") is not "newline":
+                marks = append(marks, i)
+        last = if next_head >= 2 then get(old[next_head - 2], "value") else ""
+        # An `else` that goes on with `x = if a then b` is only measured against
+        # by the next one.
+        goes_on = get(old[head], "value") is "else" and last is not ":"
+        opens = last is ":" or last is "then" or last is "else" or last is "->"
+        loop k in h + 1 until length(heads):
+            later = heads[k]
+            loop mark in marks:
+                if goes_on and mark is head and get(old[later], "value") is not "else":
+                    continue
+                if (fmt_tok_col(old, later) < fmt_tok_col(old, mark)) is not (fmt_tok_col(new, later) < fmt_tok_col(new, mark)):
+                    return false
+            if opens and (fmt_tok_col(old, later) > fmt_tok_col(old, head)) is not (fmt_tok_col(new, later) > fmt_tok_col(new, head)):
+                return false
+            if fmt_tok_col(old, later) < fmt_tok_col(old, head) or (fmt_tok_col(old, later) is fmt_tok_col(old, head) and fmt_tok_col(new, later) is fmt_tok_col(new, head)):
+                break
+    true
+
+# No tabs, no space at the end of a line, one blank line at most: what can be
+# done to a file that cannot be read as Orion.
+define fmt_tidy(source: text) -> text:
+    edit out: list of text = []
+    edit was_blank = true
+    loop raw in split(source, "\n"):
+        spaced = replace(raw, "\t", "    ")
+        bytes = bytes_of(spaced)
+        edit stop = length(bytes)
+        loop:
+            if stop is 0 or not (bytes[stop - 1] is 32 or bytes[stop - 1] is 13):
+                break
+            stop -= 1
+        line = text_of(bytes_part(bytes, 0, stop))
+        if line is not "" or not was_blank:
+            out = append(out, line)
+        was_blank = line is ""
+    if was_blank and length(out) > 0:
+        out = part(out, 0, length(out) - 1)
+    join(out, "\n") + "\n"
+
+define fmt_readable(tokens: [table]) -> truth:
+    loop token in tokens:
+        if get(token, "kind") is "error" or (get(token, "kind") is "str" and get_int(token, "holes") > 0):
+            return false
+    psr_unclosed(tokens) < 0
+
 public define fmt_normalize(source: text) -> text:
     example fmt_normalize("a \n\n\nb\n") is "a\n\nb\n"
-    example fmt_normalize("\tx") is "    x\n"
-    raw_lines = split(source, "\n")
-    line_count = length(raw_lines)
-    edit normalized_lines = []
-    loop index in 0 until line_count:
-        raw_line = raw_lines[index]
-        without_tabs = fmt_expand_tabs(raw_line)
-        stripped = fmt_trim_trailing(without_tabs)
-        normalized_lines = append(normalized_lines, stripped)
-    # Collapse 2+ consecutive blank lines.
-    collapsed = []
-    edit output_lines = collapsed
-    edit last_was_blank = false
-    loop index in 0 until line_count:
-        current_line = normalized_lines[index]
-        is_blank = current_line is ""
-        keep = not (is_blank and last_was_blank)
-        if keep:
-            output_lines = append(output_lines, current_line)
-        last_was_blank = is_blank
-    # Drop the trailing blank line so join + "\n" produces one final LF.
-    final_count = length(output_lines)
-    if final_count > 0 and output_lines[final_count - 1] is "":
-        edit trimmed = []
-        loop index in 0 until (final_count - 1):
-            trimmed = append(trimmed, output_lines[index])
-        output_lines = trimmed
-    join(output_lines, "\n") + "\n"
+    example fmt_normalize("define f(x:number)->number:\n  x+ -1   # one\n") is "define f(x: number) -> number:\n    x + -1  # one\n"
+    tokens = self_lex(source)
+    edit out = ""
+    if fmt_readable(tokens):
+        rows = fmt_layout(source, tokens)
+        if length(rows) > 0:
+            out = fmt_write(fmt_blanks(rows))
+    if out is "" or not fmt_same_program(tokens, self_lex(out)):
+        out = fmt_tidy(source)
+    # A file keeps the line ends it has.
+    if contains(source, "\r\n") then replace(out, "\n", "\r\n") else out

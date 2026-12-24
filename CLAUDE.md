@@ -1,8 +1,7 @@
 # Orion
 
 A self-hosted language: `orbs/` holds both the libraries and the compiler
-(`orion_lex` -> `orion_parse` -> `orion_ast_to_ir` -> `orion_emit_llvm`;
-`orion_ast_to_wasm` is the old web backend), `runtime/` the C it links against.
+(`orion_lex` -> `orion_parse` -> `orion_ast_to_ir` -> `orion_emit_llvm`), `runtime/` the C it links against.
 CONTRIBUTING.md has the branch, commit and diff rules.
 
 ```sh

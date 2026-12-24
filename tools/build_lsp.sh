@@ -35,7 +35,7 @@ if [ "$RETARGET" = "1" ]; then
 fi
 
 echo "==> link -> dist/orion-lsp.exe"
-"$CLANG" "$LINK_LL" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/orion_rt.c" \
+"$CLANG" -O2 "$LINK_LL" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/orion_rt.c" \
     $STACK_LINK -o "$ROOT/dist/orion-lsp.exe"
 rm -f "$ROOT/dist/orion-lsp.ll" "$ROOT/dist/orion-lsp.host.ll"
 echo "==> dist/orion-lsp.exe ready ($(wc -c < "$ROOT/dist/orion-lsp.exe") bytes)"

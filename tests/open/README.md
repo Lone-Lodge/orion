@@ -39,5 +39,4 @@ Done.
 
 A smaller attack round, then speed (the compiler on itself, then finished
 programs against Rust), then random programs at scale and memory tooling for the
-C runtime. The old web backend (`orion_ast_to_wasm`, `orion_emit_wasm`) stays
-until its owner has decided.
+C runtime.

@@ -159,8 +159,9 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   Samma två former över en `table`.
 - `0 to n` till och med, `0 until n` fram till.
 - `collect` samlar ur en loop, `where` filtrerar.
-- `loop parallel i in 0 until n:` kör varven samtidigt, på egna trådar i Windows och i tur
-  och ordning annars, med samma svar. Ett varv skriver bara sin egen plats, `out[i] = ...`,
+- `loop parallel i in 0 until n:` kör varven på flera trådar, så många som datorn har
+  kärnor. En webbsida har en tråd och kör dem i tur och ordning, med samma svar.
+  Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
   värdena, skriv `before = out` före loopen. Allt annat som når utanför varvet vägras.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
