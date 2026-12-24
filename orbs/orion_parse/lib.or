@@ -760,18 +760,17 @@ define psr_yield_tail(block: table, target: text) -> table:
     yt_assign = {"kind": "LetOrAssign", "name": target, "value": yt_push}
     set(block, "stmts", set(yt_stmts, yt_n - 1, yt_assign))
 
-# `loop parallel VAR in RANGE:` / `loop parallel VAR in LIST:` - run each
-# iteration on a worker thread. Desugars to closure-per-iteration on top of
-# the verified `par_run` primitive: the loop builds one closure per index,
-# each CAPTURING ITS OWN index by value, then hands the list to the thread
-# pool. What an iteration may write is checked in the lowering, see `par_scan`.
+# `loop parallel VAR in RANGE:` / `loop parallel VAR in LIST:` - the turns are
+# shared out between the cores a stretch at a time. The body becomes a function
+# that walks one stretch, a plain loop marked `strip` whose ends the runtime gives
+# (`__par_range`). What a turn may write is checked in the lowering, see `par_scan`.
 define psr_parse_par_loop(tokens: [table], position: number) -> table:
     pl_var = psr_peek_value(tokens, position + 2)
     edit cursor = position + 3
     if psr_peek_kind(tokens, cursor) is "ident" and psr_peek_value(tokens, cursor) is "in":
         cursor = cursor + 1
     pl_low_r = psr_parse_expr(tokens, cursor)
-    pl_low = get_map(pl_low_r, "node")
+    edit pl_low = get_map(pl_low_r, "node")
     cursor = get_int(pl_low_r, "next")
     pl_range_op = psr_peek_value(tokens, cursor)
     pl_is_range = (psr_peek_kind(tokens, cursor) is "symbol" and (pl_range_op is "..<" or pl_range_op is "..=")) or (psr_peek_kind(tokens, cursor) is "ident" and (pl_range_op is "to" or pl_range_op is "until"))
@@ -787,33 +786,28 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
     pl_body_r = psr_parse_body_at(tokens, cursor, pl_body_col)
     edit pl_body = get_map(pl_body_r, "node")
     cursor = get_int(pl_body_r, "next")
-    # The synthesized closure is declared `-> int`, and the body's own value
-    # is discarded (par_run sums results; a parallel loop is run for its
-    # effects). Pin the value to 0 so a body ending in, say, `xs[i] = v`
-    # (whose value is the list) still types as an int-returning closure.
-    pl_zero = {"kind": "ExprStmt", "expr": {"kind": "Int", "value": "0"}}
-    if get(pl_body, "kind") is "Block":
-        pl_body = set(pl_body, "stmts", append(get_list(pl_body, "stmts"), pl_zero))
-    else:
-        pl_body = {"kind": "Block", "stmts": append(append([], {"kind": "ExprStmt", "expr": pl_body}), pl_zero)}
-    # The accumulator name is keyed on the source position, so nested or
-    # sibling parallel loops in one fn never collide.
+    if get(pl_body, "kind") is not "Block":
+        pl_body = {"kind": "Block", "stmts": append([], {"kind": "ExprStmt", "expr": pl_body})}
+    # Keyed on the source position, so nested or sibling loops never collide.
     pl_name = "__par{position}"
-    # Position of the `loop` keyword. The hoisting pass stamps every synthesized
-    # capture reference with the LAMBDA's position, so a lambda without one made
-    # `unknown identifier` inside a parallel loop print `at line 0:0`.
-    # `par`: what the body writes is written where it stands, for the caller to see.
-    # `place`: the variable that numbers the turns; two of a list can be equal.
-    pl_lambda = {"kind": "Lambda", "par": 1, "place": if pl_is_range then pl_var else "", "params": ["__pi"], "param_types": [{"kind": "Named", "name": "int"}], "body": pl_body, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
-    pl_push = {"kind": "Call", "callee": "push", "args": [{"kind": "Ident", "name": pl_name}, pl_lambda]}
-    pl_assign = {"kind": "LetOrAssign", "name": pl_name, "value": pl_push}
-    pl_inner = {"kind": "Block", "stmts": append([], pl_assign)}
-    edit pl_loop = {"kind": "ForIn", "var": pl_var, "index_var": "", "iter": pl_low, "body": pl_inner, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+    pl_line = psr_peek_line(tokens, position)
+    pl_col = psr_peek_col(tokens, position)
+    pl_zero = {"kind": "Int", "value": "0"}
+    edit pl_strip = {"kind": "ForIn", "var": pl_var, "index_var": "", "iter": {"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
     if pl_is_range:
-        pl_loop = {"kind": "ForRange", "var": pl_var, "low": pl_low, "high": pl_high, "inclusive": if pl_range_op is "..=" or pl_range_op is "to" then 1 else 0, "body": pl_inner}
-    pl_mutlet = {"kind": "MutLet", "name": pl_name, "value": {"kind": "ListLit", "items": []}}
-    pl_run = {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "par_run", "args": [{"kind": "Ident", "name": pl_name}, {"kind": "Int", "value": "0"}]}}
-    pl_stmts = append(append(append([], pl_mutlet), pl_loop), pl_run)
+        pl_strip = {"kind": "ForRange", "var": pl_var, "low": pl_zero, "high": pl_zero, "inclusive": 0, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
+    # `par`: what the body writes is written where it stands, for the caller to see.
+    # The position is what an unknown name in the body is reported at.
+    pl_block = {"kind": "Block", "stmts": append(append([], pl_strip), {"kind": "ExprStmt", "expr": pl_zero})}
+    pl_lambda = {"kind": "Lambda", "par": 1, "params": [], "param_types": [], "body": pl_block, "line": pl_line, "col": pl_col}
+    edit pl_stmts: list of table = []
+    if not pl_is_range:
+        pl_stmts = append(pl_stmts, {"kind": "LetOrAssign", "name": pl_name, "value": pl_low, "line": pl_line, "col": pl_col})
+        pl_low = pl_zero
+        pl_high = {"kind": "Call", "callee": "length", "args": [{"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}]}
+    else if pl_range_op is "..=" or pl_range_op is "to":
+        pl_high = {"kind": "Binary", "op": "+", "left": pl_high, "right": {"kind": "Int", "value": "1"}, "line": pl_line, "col": pl_col}
+    pl_stmts = append(pl_stmts, {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "__par_range", "args": [pl_low, pl_high, pl_lambda], "line": pl_line, "col": pl_col}})
     {"node": {"kind": "Block", "stmts": pl_stmts}, "next": cursor}
 
 # --- expression parser ---

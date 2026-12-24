@@ -905,8 +905,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if get(get(stmt, "value"), "kind") is "MakeClosure":
                         # The closure carries the synth fn's name UNMANGLED;
                         # the signature scope has it stamped with its orb.
-                        cl_raw = get(get(stmt, "value"), "fn")
-                        edit cl_ret = scope_lookup_fn_ret(current_scope, cl_raw)
+                        cl_raw = within_instance(get(get(stmt, "value"), "fn"), current_fn.name, current_scope)
+                        edit cl_ret = if slot_has(otir_k1("instret", cl_raw)) then slot_get(otir_k1("instret", cl_raw)) else scope_lookup_fn_ret(current_scope, cl_raw)
                         if cl_ret is "":
                             cl_ret = scope_lookup_fn_ret(current_scope, otir_resolve(cl_raw))
                         if cl_ret is not "":
@@ -1080,12 +1080,13 @@ define ast_for_in_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult
         fin_fn = pr_keys.function
         list_id = pr_keys.id
 
-    pr_len = ir_fn_push(fin_fn, ir_list_len(list_id))
+    is_strip = has(node, "strip")
+    pr_len = if is_strip then PushResult{function: fin_fn, id: scope_lookup(iter_r.scope, "__end")} else ir_fn_push(fin_fn, ir_list_len(list_id))
     len_id = pr_len.id
 
     pr_alloca = ir_fn_push(pr_len.function, ir_alloca("i64"))
     counter_ptr_id = pr_alloca.id
-    pr_zero = ir_fn_push(pr_alloca.function, ir_iconst(0))
+    pr_zero = if is_strip then PushResult{function: pr_alloca.function, id: scope_lookup(iter_r.scope, "__from")} else ir_fn_push(pr_alloca.function, ir_iconst(0))
     pr_init_store = ir_fn_push(pr_zero.function, ir_store(counter_ptr_id, pr_zero.id))
     pr_br_to_header = ir_fn_push(pr_init_store.function, ir_br(header_lbl))
 
@@ -1150,8 +1151,9 @@ define ast_for_in_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult
 # `for var in low until high:` - emit alloca + classic header/body/end blocks.
 define ast_for_range_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     var_name = get(node, "var")
-    low_node = get(node, "low")
-    high_node = get(node, "high")
+    is_strip = has(node, "strip")
+    low_node: table = if is_strip then {"kind": "Ident", "name": "__from"} else get(node, "low")
+    high_node: table = if is_strip then {"kind": "Ident", "name": "__end"} else get(node, "high")
     body_node = get(node, "body")
 
     n = length(fn_value.instructions)
@@ -1918,16 +1920,10 @@ define current_block(fn_value: IRFn) -> text:
                 found = inst.name
                 done = 1
             else:
-                # A `closure_call` is one IR instruction but expands at emit time
-                # into clam/cpln/cmrg{id} blocks with NO `label` instruction to
-                # record them (see emit_llvm). Code after it therefore lives in
-                # `cmrg{id}`, and `id` is the instruction's index (emit numbers
-                # instructions by position). Without this, a phi built from a
-                # branch whose tail is a closure_call named the branch's ENTRY
-                # label as the predecessor, and the value did not dominate it -
-                # exactly the `if a and o.method(x) then ...` crash.
+                # A `closure_call` becomes several blocks when it is emitted, and the
+                # code after it stands in the last, which has the name it was given.
                 if inst.op is "closure_call":
-                    found = "cmrg{from_end}"
+                    found = inst.name
                     done = 1
     found
 
@@ -2466,7 +2462,7 @@ define otir_resolve(name: text) -> text:
 define is_builtin_name(n: text) -> truth:
     a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "__own_given" or n is "__move" or n is "__back" or n is "map_keys" or n is "map_values" or n is "map_remove"
     b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join" or n is "wrapped"
-    c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
+    c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "__par_range" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
     a or b or c
 
 # A call by a builtin's name goes to the builtin, so no function may hide there.
@@ -2867,6 +2863,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     is_vec_madd = callee is "vec_madd"
     is_par_madd = callee is "par_madd"
     is_par_run = callee is "par_run"
+    is_par_range = callee is "__par_range"
     is_breakpoint = callee is "breakpoint"
     is_vec_sub = callee is "vec_sub"
     is_vec_mul = callee is "vec_mul"
@@ -3171,6 +3168,13 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         prun_b = ast_expr_to_ir(prun_a.function, prun_a.scope, args[1])
         pr = ir_fn_push(prun_b.function, ir_call("orion_par_run", [prun_a.id, prun_b.id], "i64"))
         result = ConvResult{function: pr.function, scope: prun_b.scope, id: pr.id}
+    if is_par_range:
+        # A parallel loop: the closure walks a stretch of the turns, from and until.
+        prange_low = demote_number_index(ast_expr_to_ir(fn_value, scope, args[0]), node)
+        prange_high = demote_number_index(ast_expr_to_ir(prange_low.function, prange_low.scope, args[1]), node)
+        prange_fn = ast_expr_to_ir(prange_high.function, prange_high.scope, args[2])
+        pr = ir_fn_push(prange_fn.function, ir_call("orion_par_range", [prange_fn.id, prange_low.id, prange_high.id], "i64"))
+        result = ConvResult{function: pr.function, scope: prange_fn.scope, id: pr.id}
     if is_breakpoint:
         # `breakpoint()` - stop here, on purpose (orion_rt.c). The argument is
         # the enclosing function's name: a Call node carries no position, and
@@ -3415,7 +3419,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         gl_elem = if is_get_text_list then "list:text" else (if is_get_int_list then "list:i64" else (if is_list_type(gl_declared) then gl_declared else "list:dyn"))
         pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, gl_elem), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
-    is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_struct_field_int is false) and (is_struct_field_text is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false) and (is_own is false)
+    is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_struct_field_int is false) and (is_struct_field_text is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_par_range is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false) and (is_own is false)
     if is_resume:
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `resume` gives a handler's answer: write `resume(value)` on a line of its own inside a `handle` block")
     if is_call_ptr:
@@ -4813,7 +4817,7 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - argument {i + 1} to `{spoken}` may have a fraction, and nothing says the function takes one; write its type, `function(number) -> number`")
     kept = fn_answer(held_type)
     answer = if signed and sig[length(sig) - 1] is 114 then "f64" else if is_real_ir(ret) then "i64" else if ret is "i64" and kept is not "" then kept else ret
-    pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer))
+    pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer, "called{length(out.instructions)}"))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
 # Does a body have to know this type to compare, print or hand on a value of it?
@@ -4884,6 +4888,40 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         else:
             slot_set("otir:paramtype:" + inst + ":{i}", ast_type_to_ir_with_scope(get_map(params[i], "type"), scope))
         slot_set("otir:pknown:" + inst + ":{i}", slot_int_or_zero("otir:pknown:" + callee + ":{i}"))
+    slot_set(otir_k1("instret", inst), ast_type_to_ir_with_scope(get_map(decl, "ret"), scope))
+    slot_set("otir:tvgen", here)
+    inst
+
+# The lambda `name` as it is inside `within`: one that stands in a function made
+# for some types is made for them too.
+define within_instance(name: text, within: text, scope: Scope) -> text:
+    from = if slot_has(otir_k1("instcallee", within)) then slot_get(otir_k1("instcallee", within)) else within
+    base = if slot_has(otir_k1("decl", name)) then name else otir_resolve(name)
+    if from is within or not slot_has(otir_k1("decl", base)):
+        return name
+    known = otir_k2("instof", base, " in " + within)
+    if slot_has(known):
+        return slot_get(known)
+    n = slot_int_or_zero(otir_k1("inst", "count"))
+    slot_set(otir_k1("inst", "count"), n + 1)
+    inst = base + "$" + "{n}"
+    slot_set(known, inst)
+    slot_set(otir_k1("inst", "{n}"), inst)
+    slot_set(otir_k1("instcallee", inst), base)
+    loop kind in ["instat", "instgiven"]:
+        slot_set(otir_k1(kind, inst), slot_get(otir_k1(kind, within)))
+    decl: table = slot_get(otir_k1("decl", base))
+    gens: [text] = if has(decl, "generics") then get_list(decl, "generics") else []
+    loop g in gens:
+        if slot_has(otir_k2("insttype", within, g)):
+            slot_set(otir_k2("insttype", inst, g), slot_get(otir_k2("insttype", within, g)))
+    here = slot_int_or_zero("otir:tvgen")
+    _ = otir_bind_tyvars(decl, inst)
+    params = get_list(decl, "params")
+    slot_set("otir:arity:" + inst, length(params))
+    loop i in 0 until length(params):
+        slot_set("otir:paramtype:" + inst + ":{i}", ast_type_to_ir_with_scope(get_map(params[i], "type"), scope))
+        slot_set("otir:pknown:" + inst + ":{i}", slot_int_or_zero("otir:pknown:" + base + ":{i}"))
     slot_set(otir_k1("instret", inst), ast_type_to_ir_with_scope(get_map(decl, "ret"), scope))
     slot_set("otir:tvgen", here)
     inst
@@ -4970,7 +5008,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # A lifted lambda is an ordinary fn decl, so it is emitted under its
         # orb's scope like any other; the closure must take the same name or it
         # points at a symbol that does not exist.
-        mc_fn_name = otir_resolve(get(node, "fn"))
+        mc_fn_name = within_instance(otir_resolve(get(node, "fn")), fn_value.name, scope)
         edit mc_fn = fn_value
         edit mc_scope = scope
         edit mc_cap_ids = part([0], 0, 0)
@@ -4978,15 +5016,12 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             mc_cap_r = ast_value_to_ir(mc_fn, mc_scope, mc_caps[mci])
             mc_fn = mc_cap_r.function
             mc_scope = mc_cap_r.scope
-            cap_type = get_value_type(mc_fn, mc_cap_r.id)
-            # The lambda's body is lowered once, for the types it was first made with.
-            cap_key = otir_k2("capty", mc_fn_name, "{mci}")
-            if slot_has(cap_key) and contains(mc_fn.name, "$") and slot_get(cap_key) is not cap_type:
-                was = slot_get(cap_key)
-                if is_real_ir(cap_type) or is_real_ir(was) or is_signed_fn(cap_type) or is_signed_fn(was):
-                    compile_error("orion: ERROR at {otir_where(dfv_line(mc_caps[mci]), dfv_col(mc_caps[mci]))} - `{get_or(mc_caps[mci], "name", "")}` may have a fraction here, and a function written inside a generic one cannot keep it; pass it as an argument instead")
-            else:
-                slot_set(cap_key, cap_type)
+            held_type = get_value_type(mc_fn, mc_cap_r.id)
+            # A function that is a parameter answers with what its type says.
+            cap_name = get_or(mc_caps[mci], "name", "")
+            answers = if held_type is "fn" and slot_int_or_zero("otir:fnparam_gen:" + cap_name) is slot_int_or_zero("otir:tvgen") then slot_get("otir:fnparam_ret:" + cap_name) else ""
+            cap_type = if storage_is_ptr(answers) or answers is "truth" then "fn=" + answers else held_type
+            slot_set(otir_k2("capty", mc_fn_name, "{mci}"), cap_type)
             if is_real_ir(cap_type):
                 mc_bits = ir_fn_push(mc_fn, ir_bits_of_real(mc_cap_r.id))
                 mc_fn = mc_bits.function
@@ -4997,7 +5032,8 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             untold = get_text_list(node, "untold")
             loop ui in 0 until length(untold):
                 slot_set(otir_k2("untold", mc_fn_name, "{ui}"), untold[ui])
-        mc_type = fn_value_type(mc_fn_name, 1, scope_lookup_fn_ret(scope, mc_fn_name), node)
+        mc_ret = if slot_has(otir_k1("instret", mc_fn_name)) then slot_get(otir_k1("instret", mc_fn_name)) else scope_lookup_fn_ret(scope, mc_fn_name)
+        mc_type = fn_value_type(mc_fn_name, 1, mc_ret, node)
         pr_mc = ir_fn_push(mc_fn, ir_make_closure(mc_fn_name, mc_cap_ids, 1, mc_type))
         result = ConvResult{function: pr_mc.function, scope: mc_scope, id: pr_mc.id}
     if is_block:
@@ -6710,7 +6746,6 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(set(node, "params", own), "body", body)
         if has(node, "par"):
             slot_set(otir_k1("anypar", ""), 1)
-            out = set(out, "place", subst_name(get(node, "place"), names, exprs))
     if kind is "Block":
         out = subst_block(node, names, exprs)
     if kind is "Binary":
@@ -7407,12 +7442,17 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         is_untold = get_or(p_ty, "name", "") is "int" and not has(p_ty, "said_int") and nlam_works_on(lam_body, lam_params[pi])
         untold = append(untold, if is_untold then lam_params[pi] else "")
         typed_params = append(typed_params, {"name": lam_params[pi], "type": p_ty})
+    is_par = has(lam, "par")
+    if is_par:
+        loop end in ["__from", "__end"]:
+            typed_params = append(typed_params, {"name": end, "type": {"kind": "Named", "name": "int"}})
+    written: [text] = if is_par then own_written(lam_body, []) else []
     edit synth_stmts = part([lam_body], 0, 0)
     loop ci in 0 until n_caps:
         # Slots 0/1 are the fn-ptr and the is_lambda flag.
         cap_slot = 2 + ci
         at_call = {"kind": "Call", "callee": "at", "args": [{"kind": "Ident", "name": "__env"}, {"kind": "Int", "value": "{cap_slot}"}]}
-        synth_stmts = append(synth_stmts, {"kind": "LetOrAssign", "name": caps[ci], "value": at_call})
+        synth_stmts = append(synth_stmts, {"kind": if upp_contains_name(written, caps[ci]) then "MutLet" else "LetOrAssign", "name": caps[ci], "value": at_call})
     # A lambda inside this one is lifted out of it, and reads what it needs from
     # what this one captured.
     within = nlam_lift(lam_body)
@@ -7433,6 +7473,11 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         cap_nodes = append(cap_nodes, if copied then own_wrap(cap_node) else cap_node)
     closure = {"kind": "MakeClosure", "fn": synth_name, "caps": cap_nodes, "is_lambda": 1, "untold": untold}
     {"closure": closure, "decl": synth_decl, "inner": get_list(within, "synths")}
+
+# A lambda lifted out of `outer` is of the same orb, and knows its type variables.
+define lifted_from(outer: table, lam: table, orb: text) -> table:
+    of_orb = set(lam, "orb", orb)
+    if has(outer, "generics") then set(of_orb, "generics", get_list(outer, "generics")) else of_orb
 
 # Lift lambdas inside an expression; return {node: rewritten, synths: [Fn]}.
 define nlam_lift(node: table) -> table:
@@ -8651,7 +8696,7 @@ define own_binds_name(fn_name: text, name: text) -> truth:
 # that only hands the argument on to itself adds nothing.
 define own_keeps(callee: text, i: number, fn_name: text) -> truth:
     if not own_known(callee, fn_name):
-        if not is_builtin_name(callee) or own_binds_name(fn_name, callee) or callee is "resume" or callee is "call_ptr" or callee is "par_run":
+        if not is_builtin_name(callee) or own_binds_name(fn_name, callee) or callee is "resume" or callee is "call_ptr" or callee is "par_run" or callee is "__par_range":
             return true
         return i > 0 and (num_is_store(callee) or callee is "slot_set" or callee is "get_or")
     decl: table = slot_get(num_k_note("ownfn", callee, ""))
@@ -9261,15 +9306,17 @@ define par_write(s: table, near: [text], place: text) -> truth:
     par_refuse(s, "the turns of a parallel loop run at the same time, and `{name}` is shared by them: {advice}")
     false
 
-define par_leaves(node: table):
+define par_leaves(node: table, in_loop: truth):
     kind = get(node, "kind")
+    if kind is "Break" and not in_loop:
+        par_refuse(node, "`break` cannot stop a parallel loop, whose turns run at the same time: skip a turn with `continue`, or use a plain `loop`")
     if kind is "Return" or kind is "Question":
         word = if kind is "Return" then "return" else "?"
         at = if kind is "Return" then node else get_map(node, "inner")
         par_refuse(at, "`{word}` cannot leave a parallel loop, whose turns run at the same time: keep what each turn found in a list, and answer after the loop")
     if kind is not "Lambda":
         loop kid in own_kids(node, "read", "read"):
-            par_leaves(kid.n)
+            par_leaves(kid.n, in_loop or kind is "Loop" or kind is "ForRange" or kind is "ForIn")
 
 define par_reads(node: table, name: text, place: text):
     kind = get(node, "kind")
@@ -9302,13 +9349,15 @@ define par_in(node: table) -> truth:
 define par_scan(node: table, far: [text], near: [text], mine: [text], place: text) -> [text]:
     kind = get(node, "kind")
     if kind is "Lambda":
-        body = get_map(node, "body")
         if not has(node, "par"):
-            return par_scan(body, [], [], own_join(own_join(far, near), own_join(mine, get_text_list(node, "params"))), "")
-        par_leaves(body)
-        var = get(node, "place")
-        own_place = if own_gives(body, var) then "" else var
-        loop name in par_scan(body, own_join(far, near), mine, [], own_place):
+            return par_scan(get_map(node, "body"), [], [], own_join(own_join(far, near), own_join(mine, get_text_list(node, "params"))), "")
+        walk = get_list(get_map(node, "body"), "stmts")[0]
+        body = get_map(walk, "body")
+        par_leaves(body, false)
+        var = get(walk, "var")
+        # The values of a list do not number the turns: two of them can be equal.
+        own_place = if get(walk, "kind") is "ForIn" or own_gives(body, var) then "" else var
+        loop name in par_scan(body, own_join(far, near), own_join(mine, [var]), [], own_place):
             par_reads(body, name, own_place)
         return []
     edit out: [text] = []
@@ -11110,9 +11159,10 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         if_e = get(out, "else")
         t_real = num_expr_real(if_t, fn_name)
         e_real = num_expr_real(if_e, fn_name)
-        if t_real and not e_real:
+        # What is of a type variable is as real as its instance makes it.
+        if t_real and not e_real and num_tv(if_e, fn_name, 0) is "":
             out = set(out, "else", {"kind": "Call", "callee": "to_real", "args": [if_e]})
-        if e_real and not t_real:
+        if e_real and not t_real and num_tv(if_t, fn_name, 0) is "":
             out = set(out, "then", {"kind": "Call", "callee": "to_real", "args": [if_t]})
     out
 
@@ -11987,9 +12037,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
                             lam = if is_let_lambda then get(stmt, "value") else get(stmt, "expr")
                             lifted = nlam_synth(lam, "__lambda_{lambda_counter}")
                             lambda_counter = lambda_counter + 1
-                            synth_decls = append(synth_decls, set(get_map(lifted, "decl"), "orb", orb_lam))
+                            synth_decls = append(synth_decls, lifted_from(decl, get_map(lifted, "decl"), orb_lam))
                             loop inner in get_list(lifted, "inner"):
-                                synth_decls = append(synth_decls, set(inner, "orb", orb_lam))
+                                synth_decls = append(synth_decls, lifted_from(decl, inner, orb_lam))
                             if is_let_lambda:
                                 new_stmts = append(new_stmts, set(stmt, "value", get(lifted, "closure")))
                             if is_expr_lambda:
@@ -12004,7 +12054,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                             new_stmts = append(new_stmts, get(nl, "stmt"))
                             nl_synths = get_list(nl, "synths")
                             loop nsi in 0 until length(nl_synths):
-                                synth_decls = append(synth_decls, set(nl_synths[nsi], "orb", orb_lam))
+                                synth_decls = append(synth_decls, lifted_from(decl, nl_synths[nsi], orb_lam))
                     new_body = {"kind": "Block", "stmts": new_stmts}
                     # SET the changed fields on the ORIGINAL decl. Rebuilding it
                     # from a literal listed six fields and silently dropped every
