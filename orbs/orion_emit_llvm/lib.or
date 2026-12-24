@@ -203,19 +203,21 @@ define word_type_of(orion_type: text) -> text:
 
 type WordArgs: casts: text, args: text
 
-# The arguments of call `my_id` as words, with the casts that must come first.
-define emit_word_args(my_id: number, arg_ids: [number], fn_value: IRFn, module: IRModule) -> WordArgs:
+# The arguments of call `my_id` as words, with the casts that must come first. A lambda
+# called by name takes its closure first, `with_env`, and that one stays a pointer.
+define emit_word_args(my_id: number, arg_ids: [number], fn_value: IRFn, module: IRModule, with_env: truth) -> WordArgs:
     edit casts = ""
     edit args = ""
     loop ai in 0 until length(arg_ids):
         arg_id = arg_ids[ai]
         arg_type = ssa_value_type(arg_id, fn_value, module)
         edit arg_ref = value_ref(arg_id)
-        if llvm_type_of(arg_type) is "ptr":
+        stays = with_env and ai is 0
+        if llvm_type_of(arg_type) is "ptr" and not stays:
             casts = "{casts}    %v{my_id}.a{ai} = ptrtoint ptr {arg_ref} to i64\n"
             arg_ref = "%v{my_id}.a{ai}"
         sep = if ai is 0 then "" else ", "
-        args = "{args}{sep}{word_type_of(arg_type)} {arg_ref}"
+        args = "{args}{sep}{if stays then "ptr" else word_type_of(arg_type)} {arg_ref}"
     WordArgs{casts: casts, args: args}
 
 # Call an Orion function and read its word back as `ret_type`.
@@ -260,7 +262,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     if op is "call":
         ret_type = find_fn_return_type(module, inst.name)
         if has_orion_body(module, inst.name):
-            result = emit_word_call(my_id, "@{inst.name}", emit_word_args(my_id, inst.args, fn_value, module), ret_type)
+            result = emit_word_call(my_id, "@{inst.name}", emit_word_args(my_id, inst.args, fn_value, module, takes_env(module, inst.name)), ret_type)
         else:
             edit arg_text = ""
             loop ai in 0 until length(inst.args):
@@ -277,7 +279,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
 
     if op is "indirect_call":
         # The callee SSA value is in inst.value.
-        result = emit_word_call(my_id, value_ref(inst.value), emit_word_args(my_id, inst.args, fn_value, module), inst.type_text)
+        result = emit_word_call(my_id, value_ref(inst.value), emit_word_args(my_id, inst.args, fn_value, module, false), inst.type_text)
 
     if op is "int_to_ptr":
         result = "    {value_ref(my_id)} = inttoptr i64 {value_ref(inst.value)} to ptr"
@@ -316,7 +318,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             clos_pre = "    %v{my_id}.clp = inttoptr i64 {clos_raw} to ptr\n"
             clos = "%v{my_id}.clp"
         cc_ret = word_type_of(inst.type_text)
-        cc_words = emit_word_args(my_id, inst.args, fn_value, module)
+        cc_words = emit_word_args(my_id, inst.args, fn_value, module, false)
         cc_args = cc_words.args
         lam_args = if length(inst.args) is 0 then "ptr {clos}" else "ptr {clos}, {cc_args}"
         edit cc = "{clos_pre}{cc_words.casts}    %v{my_id}.fpi = call i64 @orion_list_at(ptr {clos}, i64 0)"
@@ -1308,6 +1310,12 @@ define list_elem_type(list_type: text) -> text:
 
 # A lambda's closure list stays a pointer: C hands it over as one.
 define param_is_env(param: Param) -> truth: param.name is "__env"
+
+define takes_env(module: IRModule, name: text) -> truth:
+    at = function_place(module, "emit:last:", name)
+    if at < 0 or length(module.functions[at].params) is 0:
+        return false
+    param_is_env(module.functions[at].params[0])
 
 define emit_param_list(params: [Param]) -> text:
     n = length(params)
