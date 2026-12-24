@@ -126,6 +126,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`collect` is as fast as `append`** where the loop stands for a value,
+  `xs = loop i in 0 until n: collect i`. The list was copied for every item: 32,000 records
+  took a second, and take under a millisecond.
 - **A field is its type's own.** Whether a field holds fractions went by its name over the
   whole program, so `gpu` and `world`, which both have a `slot`, could not be used together.
 - **A `u8` no longer cuts a wider number**: `70000 + b` was 56 and is 70200. A number written
