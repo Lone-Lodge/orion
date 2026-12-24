@@ -3,7 +3,7 @@
 #   Bridge  open_bridge  meet  usual_port
 #   save_thing  add_thing  remove_thing  bridge_step  bridge_why
 #   Question  asked  answer  ask  last_answer  ask_bridge
-#   give_text  bridge_text
+#   picture_asked  give_picture  give_text  bridge_text
 #
 #   edit live: Bridge<Game, Parts> = open_bridge("island.scene", usual_port())
 #   loop:
@@ -14,6 +14,7 @@
 
 use log (channel, warn)
 use net (connect_within, send_raw, recv, close, set_timeout)
+use png
 
 external define live_on() -> int
 external define live_open(port: int) -> int
@@ -21,6 +22,7 @@ external define live_next() -> int
 external define live_question(who: int) -> text
 external define live_answer(who: int, said: text) -> int
 external define file_stamp(path: text) -> int
+external define mkdir_all(path: text) -> int
 
 type BridgeMoment given game: at_step: number, was: game
 
@@ -31,7 +33,7 @@ public type Question: asker: number, text: text
 # them. `stamps` tell when they were written, and `new_stamps` that they are being written.
 # `owed` are the steps to take before standing still, and `owed_to` who waits for them.
 # `most_kept` is how many moments there are to go back to, and a game may set it.
-public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, own: list of text, heard: text
+public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text
 
 # Who asks: a caller by number, the program itself, or nobody.
 own_program = -1
@@ -41,11 +43,14 @@ nobody_asks = -2
 # one step in `keep_one_in`.
 keep_one_in = 60
 
+# So long has the game to draw a picture that is asked for.
+picture_ms = 5000
+
 # A file is read when it has stood still for this long: an editor may be writing it.
 settle_ms = 60
 retry_ms = 500
 
-commands = "help                         this list\nstate                        the step, the file, and what is wrong with it\nthings [path]                every thing, or those under one\nsee <path>                   what a thing has in the game now, and where the file says otherwise\nchange <path> <field> <value>   writes one value in the file, as in `change house.lamp light.reach 9`\nadd <path or .> <lines>      writes a new thing in the file, under a thing or furthest out\nremove <path>                takes a thing out of the file\nsave <path>                  writes what a thing has in the game now into the file\npause, go                    time stands still, and goes on\nstep [n]                     n steps, and then time stands still\nback [n]                     back to how it was n steps ago"
+commands = "help                         this list\nstate                        the step, the file, and what is wrong with it\nthings [path]                every thing, or those under one\nsee <path>                   what a thing has in the game now, and where the file says otherwise\nchange <path> <field> <value>   writes one value in the file, as in `change house.lamp light.reach 9`\nadd <path or .> <lines>      writes a new thing in the file, under a thing or furthest out\nremove <path>                takes a thing out of the file\nsave <path>                  writes what a thing has in the game now into the file\npause, go                    time stands still, and goes on\nstep [n]                     n steps, and then time stands still\nback [n]                     back to how it was n steps ago\npicture [name]               what the game shows now, as build/pictures/<name>.png"
 
 public define usual_port() -> number:
     example usual_port() is 4177
@@ -60,7 +65,7 @@ public define open_bridge given game, parts (path: text, port: number) -> Bridge
     if is_on and port > 0:
         if live_open(port) < 0: door = "port {port} is taken, so nobody can ask this program anything; is it already running?"
         if door is not "": warn(channel("bridge"), door, "")
-    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], own: [], heard: ""}
+    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: ""}
 
 # Once a turn of the game's loop: the file, the questions, and time. `stand` puts a scene
 # in the game, and `now` tells what the thing with a path has. True when the game should
@@ -77,6 +82,8 @@ public define meet given game, parts (edit live: Bridge<game, parts>, edit g: ga
         words = split_first(q.text)
         tell(edit live, q.asker, error("nobody knows what `{words[0]}` is; ask `help`"))
     live.waiting = []
+    if length(live.pictures) > 0 and to_whole(monotonic_ms()) - live.asked_ms > picture_ms:
+        tell_pictures(edit live, error("this game has given no picture; it does with `if picture_asked(live): give_picture(..)` after it has drawn"))
     mine = live.own
     live.own = []
     loop line in mine: take_question(edit live, edit g, Question{asker: own_program, text: line}, now)
@@ -418,6 +425,13 @@ define take_question given game, parts (edit live: Bridge<game, parts>, edit g: 
                 live.owed_to = q.asker
             error(why) then tell(edit live, q.asker, error(why))
         return
+    if word is "picture":
+        if is_file_word(line[1]):
+            if length(live.pictures) is 0: live.asked_ms = to_whole(monotonic_ms())
+            live.pictures = append(live.pictures, Question{asker: q.asker, text: line[1]})
+        else:
+            tell(edit live, q.asker, error("`{line[1]}` cannot be the name of a picture: letters, digits, `-` and `_`"))
+        return
     if has(["help", "state", "things", "see", "change", "add", "remove", "save", "pause", "go", "back"], word):
         tell(edit live, q.asker, done(edit live, edit g, word, line[1], now))
     else:
@@ -518,6 +532,41 @@ define go_back given game, parts (edit live: Bridge<game, parts>, edit g: game, 
     live.is_new = length(live.scene.things) > 0 or live.is_new
     ok(where_we_are(live))
 
+# --- Pictures ---
+
+# True when somebody wants to see what the game shows. When it has drawn it, it says so
+# with `give_picture`.
+# no example: needs a caller - proven by test_a_picture_is_given
+public define picture_asked given game, parts (live: Bridge<game, parts>) -> truth: length(live.pictures) > 0
+
+# The picture that was asked for: its pixels row by row from the top, each as 0xAABBGGRR,
+# as `screen_pixels()` gives them. It is written in build/pictures.
+# no example: changes what it is given - proven by test_a_picture_is_given
+public define give_picture given game, parts (edit live: Bridge<game, parts>, width: number, height: number, pixels: list of u32):
+    if length(live.pictures) is 0: return
+    # A window's size comes as numbers that may have fractions.
+    wide = to_whole(width)
+    high = to_whole(height)
+    file = png_of(wide, high, pixels)
+    mkdir_all("build/pictures")
+    wanted = live.pictures
+    live.pictures = []
+    loop q in wanted:
+        path = "build/pictures/{if q.text is "" then "now" else q.text}.png"
+        is_written = file_write(path, file) is 1
+        tell(edit live, q.asker, if is_written then ok("{path}, {wide} x {high}, {where_we_are(live)}") else error("`{path}` cannot be written"))
+
+define tell_pictures given game, parts (edit live: Bridge<game, parts>, said: result text):
+    wanted = live.pictures
+    live.pictures = []
+    loop q in wanted: tell(edit live, q.asker, said)
+
+# Only a name, so that nobody who asks can point at another folder.
+define is_file_word(name: text) -> truth:
+    loop i in 0 until bytes_count(name):
+        if not contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", text_of([byte_at(name, i)])): return false
+    bytes_count(name) <= 60
+
 # --- A text that is no file ---
 
 # The scene as text, for a program that has it from somewhere else: a page.
@@ -597,6 +646,19 @@ define test_a_value_without_names_is_written_whole():
     _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
     require save_thing(edit live, "a", BridgeTestHas{at: none, name: none, light: some(BridgeTestLight{reach: 7, warm: true})}) is ok("light = (reach: 7, warm: true)\n")
     require bridge_text(live) is "thing a:\n    light = (reach: 7, warm: true)\n"
+
+define test_a_picture_is_given():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    require contains(told_when_asked(edit live, edit g, "picture ../a"), "cannot be the name of a picture")
+    require not picture_asked(live) and is_file_word("before_2") and not is_file_word("a.b")
+    _ = told_when_asked(edit live, edit g, "picture bridge_test")
+    # A game may take many steps before it draws.
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require picture_asked(live)
+    give_picture(edit live, 2, 1, [255, 65280])
+    require last_answer(live) is "build/pictures/bridge_test.png, 2 x 1, step 3, going" and not picture_asked(live)
+    require file_write("build/pictures/bridge_test.png", "") is 1
 
 define test_time_goes_back():
     edit g = bridge_test_game()
