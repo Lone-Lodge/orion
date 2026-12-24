@@ -88,7 +88,7 @@ function screenCard(device, adapter, canvas) {
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
   let context = null, encoder = null, pass = null, passTarget = 0, target = 0, clear = null, screen = null;
-  let lent = [], ring = null, used = 0, done = [];
+  let lent = [], ring = null, used = 0, done = [], behind = 0;
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -192,7 +192,12 @@ function screenCard(device, adapter, canvas) {
       send();
       lent = [];
       used = 0;
+      behind++;
+      device.queue.onSubmittedWorkDone().then(() => { behind--; });
     },
+    // The browser takes picture after picture whether or not the card keeps up. A new one
+    // waits until at most one is left, so that the time between them is what they take.
+    late: () => behind > 1,
     lend,
     buffer(items) {
       const it = { kind: 1, buffer: bufferOf(items.length), bytes: items.length || 256 };
@@ -393,6 +398,7 @@ async function orionScreen(canvas, wasm, write) {
   };
   const turn = async () => {
     if (!open || failed) return page.close();
+    if (card && card.late()) return requestAnimationFrame(turn);
     page.fit();
     try {
       await call('orion_screen_turn');
