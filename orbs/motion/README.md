@@ -14,7 +14,7 @@ put(edit g.crowd.figures, g.who, id, Figure{..figure(person(1.75), vec3(0, 0, 0)
 
 lead(edit g.crowd, edit g.bodies, g.who, ground, 1 / 60)
 simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
-follow(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
+catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 ```
 
 `ground` answers how high the ground is at a place: `(p: Vec3) -> f32: 0`. Those three
@@ -37,8 +37,8 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | | |
 |---|---|
 | how somebody is built | `person` `dog` `leg_length` `top_speed` |
-| everybody | `new_crowd` `figure` `stand` |
-| a step of time | `lead` `follow`, or `walk` without physics |
+| everybody | `new_crowd` `figure` `feet_of` |
+| a step of time | `lead` `catch_up`, or `walk` without physics |
 | throw somebody | `fall` |
 | to draw | `skeletons` `bones` `bone_count` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
