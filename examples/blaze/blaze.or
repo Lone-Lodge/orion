@@ -1,0 +1,484 @@
+# A village at dusk to set on fire, put out and blow up. The houses come out of lines with
+# `rules`, stand and fall with `fracture`, and are drawn with `render`; the fire, the smoke,
+# the dust and the water are `vfx`.
+#
+#   orbit run blaze.or           in a window: 1 fire, 2 water, 3 bomb, 4 look, R from the
+#                                start, and the arrows turn the hour
+#   orbit run blaze.or -- count  how long a step of it takes
+#   orbit web blaze.or           for the page, where index.html has the buttons
+#
+# Which fires burn, what they spread to and what falls is the game's own and the same every
+# time. What `vfx` makes of it on the graphics card never comes back here.
+
+use fracture
+use gpu
+use physics
+use render
+use rules
+use vfx
+use window
+
+# A fire on block `block` of ruin `ruin`, or on the ground, -1. `from` is how far from the
+# middle of the block it burns.
+type Blaze: ruin: number, block: number, from: Vec3, age: number, wet: number
+
+type Village: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, built: list of Built, which: list of number, woods: list of list of truth, fires: list of Blaze, burnt: list of number, chance: number, steps: number
+
+# What is to be seen of a step: where something hit, and how hard.
+type Thud: at: Vec3, wide: f32
+
+tick = 0.016666667
+half_land = 30
+land_across = 76
+land_step = 0.8
+most_fires = 36
+
+# --- The ground ---
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    (net(i, k) * (1 - u) + net(i + 1, k) * u) * (1 - v) + (net(i, k + 1) * (1 - u) + net(i + 1, k + 1) * u) * v
+
+define net(i: f32, k: f32) -> f32:
+    dice(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), to_whole(i) * 131 + to_whole(k) + 5000)
+
+# Flat where the village is, soft hills around it, and flat again far away.
+define height(p: Vec3) -> f32:
+    out = magnitude(vec3(p.x, 0, p.z))
+    hills_there = softly(11, 19, out) * (1 - softly(23, 29, out))
+    0.02 + hills_there * bump(p.x * 0.13 + 7, p.z * 0.13) * 2.6
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define land_heights() -> list of f32:
+    half = (land_across - 1) * land_step / 2
+    edit out: list of f32 = []
+    loop i in 0 until land_across * land_across: out = append(out, height(vec3(i % land_across * land_step - half, 0, i // land_across * land_step - half)))
+    out
+
+# --- What stands on it ---
+
+define is_wood(kind: text) -> truth:
+    has(["post", "beam", "frame", "shutter", "door", "plank", "boards", "ridge", "flower box", "sill", "flower", "tile", "roof", "roof tile"], kind)
+
+define form_in(edit space: Space, form: Form, size: Vec3) -> Shape:
+    if form is Form.block or form is Form.stone: return box(size)
+    edit points = [vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0), vec3(0.5, 0.5, 0)]
+    if form is not Form.wedge:
+        points = if form is Form.cone then [vec3(0, 0.5, 0)] else []
+        loop i in 0 until 10:
+            spot = round_at(i / 10)
+            points = append(points, vec3(spot.x * 0.5, -0.5, spot.y * 0.5))
+            if form is Form.pillar: points = append(points, vec3(spot.x * 0.5, 0.5, spot.y * 0.5))
+    choose hull(edit space, loop p in points: collect times(p, size)):
+        some(shape) then shape
+        none then box(size)
+
+define new_village() -> Village:
+    lines = [
+        drawn(1, "road", [vec3(2, 0, 17), vec3(1, 0, 6), vec3(-1, 0, -3), vec3(-2, 0, -15)]),
+        drawn(2, "house", [vec3(-9, 0, 4), vec3(-4, 0, 5)]),
+        drawn(3, "house", [vec3(4.5, 0, 2), vec3(10, 0, 1)]),
+        drawn(4, "house", [vec3(-8.5, 0, -6), vec3(-4.5, 0, -7)]),
+        Line{..drawn(5, "wall", [vec3(-10, 0, -11.5), vec3(-2, 0, -12.5), vec3(8, 0, -9.5)]), high: 2.6}
+    ]
+    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins(), built: build(lines, height, town_rules), which: [], woods: [], fires: [], burnt: [], chance: 7, steps: 0}
+    # What breaks is dust, so nothing has to be made for its shards.
+    g.ruins.splits = 0
+    ground = hills(edit g.space, land_heights(), land_across, land_step)
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, fixed(ground, vec3(0, 0, 0)))
+    loop b in g.built:
+        edit number = -1
+        if b.line.kind is not "road":
+            edit blocks: list of Block = []
+            edit wood: list of truth = []
+            loop i, p in b.all.parts:
+                if not b.all.done[i]:
+                    burns = is_wood(p.kind) or p.form is Form.wedge or p.form is Form.cone
+                    heavy = if p.form is Form.cone then 60 else if burns then 700 else 2000
+                    blocks = append(blocks, block_of(form_in(edit g.space, p.form, p.size), p.at, p.turned, heavy, if burns then 6000 else 3000))
+                    wood = append(wood, burns)
+            number = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, height)
+            loop:
+                if length(g.woods) > number: break
+                g.woods = append(g.woods, [])
+            g.woods[number] = wood
+        g.which = append(g.which, number)
+    g
+
+# --- Fire, as the game knows it ---
+
+define roll(edit g: Village) -> number:
+    g.chance = (g.chance * 48271) % 2147483647
+    g.chance / 2147483647
+
+define burns_at(g: Village, b: Blaze) -> Vec3:
+    if b.ruin < 0: return b.from
+    w = where_is(g.ruins, g.bodies, g.who, b.ruin, b.block)
+    add(w.at, turn(w.turned, b.from))
+
+define how_wide(b: Blaze) -> f32:
+    0.35 + 0.75 * softly(0, 7, b.age) * (1 - 0.8 * softly(if b.ruin < 0 then 14 else 20, if b.ruin < 0 then 18 else 26, b.age))
+
+define kindle(edit g: Village, ruin: number, block: number, from: Vec3):
+    if length(g.fires) >= most_fires: return
+    key = ruin * 100000 + block
+    if ruin >= 0:
+        if has(g.burnt, key): return
+        g.burnt = append(g.burnt, key)
+    g.fires = append(g.fires, Blaze{ruin: ruin, block: block, from: from, age: 0, wet: 0})
+
+# The wooden block that is nearest, within `far` metres, and has not burnt.
+define set_alight(edit g: Village, at: Vec3, far: f32) -> truth:
+    edit best = far
+    edit ruin = -1
+    edit block = -1
+    loop k, r in g.ruins.all:
+        if at.x > r.low.x - 3 and at.x < r.high.x + 3 and at.z > r.low.z - 3 and at.z < r.high.z + 3:
+            loop i, b in r.blocks:
+                if g.woods[k][i] and distance(b.at, at) < best + 2:
+                    w = where_is(g.ruins, g.bodies, g.who, k, i)
+                    if w.there and distance(w.at, at) < best and not has(g.burnt, k * 100000 + i):
+                        best = distance(w.at, at)
+                        ruin = k
+                        block = i
+    if ruin < 0: return false
+    w = where_is(g.ruins, g.bodies, g.who, ruin, block)
+    # Where it was lit, as far out as the block goes.
+    from = turn(quat_back(w.turned), sub(at, w.at))
+    kindle(edit g, ruin, block, scale(from, min(1, 0.5 / max(magnitude(from), 0.01))))
+    true
+
+define burn_on(edit g: Village):
+    edit left: list of Blaze = []
+    fires = g.fires
+    g.fires = []
+    edit falls: list of Vec3 = []
+    edit lit: list of Vec3 = []
+    loop f in fires:
+        edit b = f
+        was = b.age
+        b.age += tick
+        b.wet = max(0, b.wet - tick * 0.25)
+        there = b.ruin < 0 or where_is(g.ruins, g.bodies, g.who, b.ruin, b.block).there
+        if b.wet < 1 and there and b.age < (if b.ruin < 0 then 18 else 26):
+            left = append(left, b)
+            at = burns_at(g, b)
+            # Every other second it reaches for something more to burn, mostly upwards.
+            if floor(was / 2.2) < floor(b.age / 2.2) and b.age > 3:
+                lit = append(lit, add(at, vec3(roll(edit g) * 2.4 - 1.2, roll(edit g) * 1.6 - 0.1, roll(edit g) * 2.4 - 1.2)))
+            # What has burnt long enough no longer carries.
+            if was < 15 and b.age >= 15 and b.ruin >= 0: falls = append(falls, at)
+    g.fires = left
+    loop at in lit: _ = set_alight(edit g, at, 1.3)
+    loop at in falls: blow_up(edit g, at, 26000, 1.5)
+
+define blow_up(edit g: Village, at: Vec3, energy: f32, wide: f32):
+    blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, at, energy, wide)
+
+# Water on what burns near its way.
+define wet_down(edit g: Village, at: Vec3, way: Vec3):
+    loop i, f in g.fires:
+        if spray_reaches(at, way, burns_at(g, f)) < 1.3: g.fires[i] = Blaze{..f, wet: f.wet + tick * 2.2}
+
+# A step of time. It answers where something heavy landed.
+define step_on(edit g: Village) -> list of Thud:
+    edit before: list of Vec3 = []
+    loop b in g.bodies.items: before = append(before, b.speed)
+    burn_on(edit g)
+    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
+    g.steps += 1
+    edit thuds: list of Thud = []
+    loop slot, b in g.bodies.items:
+        if slot < length(before) and b.mass > 60 and length(thuds) < 5:
+            # What fell and did not go on as it fell has hit something.
+            lost = magnitude(sub(before[slot], b.speed))
+            if lost > 2.2: thuds = append(thuds, Thud{at: b.at, wide: clamp(pow(b.mass * lost, 0.3333) * 0.045, 0.3, 1.8)})
+    thuds
+
+# --- What the page and the window say ---
+
+# `tool` is what the finger does: 0 fire, 1 water, 2 bomb, 3 look.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, wind: f32, tool: number, again: truth
+
+define seat() -> Seat:
+    slot_get("seat")
+
+public define take_tool(tool: number):
+    slot_set("seat", Seat{..seat(), tool: tool})
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+public define set_wind(wind: f32):
+    slot_set("seat", Seat{..seat(), wind: wind})
+
+public define from_the_start():
+    slot_set("seat", Seat{..seat(), again: true})
+
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.08, 1.4), far: clamp(it.far / closer, 7, 60)})
+
+public define how_many_fires() -> number:
+    slot_get_number("fires")
+
+# --- How it is drawn ---
+
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+form_names = ["box", "box", "wedge", "round", "cone"]
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
+
+# `still` and `loose` are the pieces of each form that stand and that have moved.
+type Shown_all: village: Village, render: Render, fx: Vfx, models: list of Model, still: list of Given, loose: list of Given, panes: Given, land: Copies, scars: list of Vec4, moved: number, late: number, turned: number
+
+define land_mesh() -> Mesh:
+    count = 120
+    step = half_land * 2 / count
+    edit m = new_mesh()
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step - half_land
+            z = k * step - half_land
+            up = vec3(height(vec3(x - 0.3, 0, z)) - height(vec3(x + 0.3, 0, z)), 0.6, height(vec3(x, 0, z - 0.3)) - height(vec3(x, 0, z + 0.3)))
+            m.corners = append(m.corners, Corner{at: vec3(x, height(vec3(x, 0, z)), z), facing: norm(up), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(m.faces, Face{a: a, b: b, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: b, c: b + 1})
+    # The meadow goes on as far as one sees.
+    loop side in 0 until 4:
+        first = length(m.corners)
+        loop k in 0 until 4:
+            along = if k % 2 is 0 then -1 else 1
+            out = if k < 2 then half_land else 900
+            corner = rot_y(vec3(along * out, 0, out), side * 1.5707963)
+            m.corners = append(m.corners, Corner{at: vec3(corner.x, height(vec3(half_land, 0, half_land)), corner.z), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        m.faces = append(m.faces, Face{a: first, b: first + 2, c: first + 1})
+        m.faces = append(m.faces, Face{a: first + 1, b: first + 2, c: first + 3})
+    m
+
+define begin(_s: Screen) -> Shown_all:
+    slot_set("seat", Seat{turned: 0.42, tilt: 0.24, far: 25, hour: 18.4, wind: 1.2, tool: 0, again: false})
+    slot_set("fires", 0)
+    nothing: list of Shown = []
+    still_there = Shown{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
+    edit fx = new_vfx(0.7, 64, 28)
+    on_ground(edit fx, land_heights(), land_across, land_step)
+    edit d = Shown_all{village: new_village(), render: new_render(), fx: fx, models: loop f in forms: collect model(form_mesh(f)),
+        still: loop _f in forms: collect keep_data(nothing), loose: loop _f in forms: collect keep_data(nothing), panes: keep_data(nothing),
+        land: Copies{..copies(model(land_mesh()), keep_data([still_there]), masonry), look: some(own_look(shader_of(paint_land)))}, scars: [], moved: 1, late: 0, turned: 0}
+    start_fires(edit d.village)
+    d
+
+# There is something to see from the start: a fire on the square, and one in a roof.
+define start_fires(edit g: Village):
+    kindle(edit g, -1, 0, vec3(0.6, height(vec3(0.6, 0, 1)), 1))
+    _ = set_alight(edit g, vec3(7, 4.2, 1.5), 4)
+
+# Every piece where it is now, those that have moved by themselves.
+define renew(edit d: Shown_all, all_of_it: truth):
+    g = d.village
+    edit still: list of list of Shown = [[], [], [], [], []]
+    edit loose: list of list of Shown = [[], [], [], [], []]
+    edit panes: list of Shown = []
+    loop k, b in g.built:
+        which = g.which[k]
+        edit number = 0
+        loop i, p in b.all.parts:
+            if not b.all.done[i]:
+                form = choose p.form:
+                    block then 0
+                    stone then 1
+                    wedge then 2
+                    pillar then 3
+                    cone then 4
+                edit it = Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint}
+                if which >= 0 and g.ruins.all[which].holder[number].turn is not 0:
+                    w = where_is(g.ruins, g.bodies, g.who, which, number)
+                    if w.there: loose[form] = append(loose[form], Shown{..it, at: w.at, turned: w.turned})
+                else if all_of_it:
+                    if p.paint.x > 0.99:
+                        panes = append(panes, it)
+                    else:
+                        still[form] = append(still[form], it)
+                number += 1
+    loop i, items in loose: d.loose[i] = replace_data(d.loose[i], items)
+    if all_of_it:
+        loop i, items in still: d.still[i] = replace_data(d.still[i], items)
+        d.panes = replace_data(d.panes, panes)
+
+define ground_seen(eye: Vec3, way: Vec3) -> Vec3:
+    edit near: f32 = 0
+    edit far: f32 = 0
+    loop _i in 0 until 200:
+        near = far
+        far += 0.5
+        p = add(eye, scale(way, far))
+        if p.y < height(p): break
+    loop _i in 0 until 8:
+        middle = (near + far) * 0.5
+        p = add(eye, scale(way, middle))
+        if p.y < height(p):
+            far = middle
+        else:
+            near = middle
+    add(eye, scale(way, far))
+
+define pointed_at(g: Village, eye: Vec3, way: Vec3) -> Vec3:
+    choose ray(g.bodies, g.space, g.who, eye, way, 90):
+        some(hit) then add(hit.at, scale(hit.normal, 0.15))
+        none then ground_seen(eye, way)
+
+define scar(edit d: Shown_all, at: Vec3, wide: f32):
+    if at.y - height(at) > wide: return
+    loop i, s in d.scars:
+        if distance(vec3(s.x, 0, s.z), vec3(at.x, 0, at.z)) < 0.7:
+            d.scars[i] = vec4(s.x, s.y, s.z, max(s.w, wide))
+            return
+    if length(d.scars) < 24: d.scars = append(d.scars, vec4(at.x, at.y, at.z, wide))
+
+# The jet comes from beside whoever looks, and falls on what is pointed at.
+define jet(eye: Vec3, turned: f32, at: Vec3) -> list of Vec3:
+    side = vec3(cos(turned), 0, 0 - sin(turned))
+    from = add(at, add(scale(norm(vec3(eye.x - at.x, 0, eye.z - at.z)), 7), scale(side, 3.5)))
+    start = vec3(from.x, max(height(from) + 1.2, at.y - 1.5), from.z)
+    long = 0.75
+    to = sub(at, start)
+    [start, vec3(to.x / long, to.y / long + 4.905 * long, to.z / long)]
+
+define use_hands(edit d: Shown_all, s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "r"): from_the_start()
+    if held(s, "left") or held(s, "right"): set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or it.tool is 3 and held(s, "mouse_left"):
+        look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+    if it.tool is 3 or not held(s, "mouse_left"): return
+    at = pointed_at(d.village, v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
+    if it.tool is 0:
+        # Dragged along, it leaves a fire every so often.
+        far = distance(at, slot_get("lit", vec3(0, -99, 0)))
+        if pressed(s, "mouse_left") or far > 1.4:
+            slot_set("lit", at)
+            if not set_alight(edit d.village, at, 1.1): kindle(edit d.village, -1, 0, vec3(at.x, max(at.y - 0.1, height(at)), at.z))
+    else if it.tool is 1:
+        water = jet(v.eye.from, it.turned, at)
+        spray(edit d.fx, water[0], water[1])
+        loop _i in 0 until to_whole(round(min(s.step, 0.05) / tick)): wet_down(edit d.village, water[0], water[1])
+    else if pressed(s, "mouse_left"):
+        blow_up(edit d.village, at, 300000, 5)
+        burst(edit d.fx, at, 4.5)
+        scar(edit d, at, 2.6)
+        d.moved = 2
+
+# Fires, chimneys and what fell, as something to see.
+define let_fly(edit d: Shown_all, thuds: list of Thud):
+    loop f in d.village.fires:
+        at = burns_at(d.village, f)
+        wide = how_wide(f)
+        if f.wet < 0.35: fire(edit d.fx, at, wide)
+        # Where water meets fire there is steam.
+        if f.wet > 0.02: smoke(edit d.fx, add(at, vec3(0, 0.3, 0)), 0.7, vec3(0.75, 0.77, 0.8))
+        scar(edit d, at, wide * 1.1)
+    loop t in thuds: dust(edit d.fx, t.at, t.wide)
+
+define frame(before: Shown_all, s: Screen) -> Shown_all:
+    edit d = before
+    if seat().again:
+        slot_set("seat", Seat{..seat(), again: false})
+        d.village = new_village()
+        d.scars = []
+        d.moved = 2
+        clear_air(edit d.fx)
+        start_fires(edit d.village)
+    it = seat()
+    # A tall window needs to stand further away to get the village in.
+    away = it.far * max(1, 1.1 / sqrt(s.width / max(s.height, 1)))
+    eye = eye_round(vec3(0, 2.6, 0), it.turned, it.tilt, away)
+    light = day(it.hour)
+    d.fx.wind = vec3(it.wind, 0, it.wind * 0.35)
+    use_hands(edit d, s, view(s, eye, light), it)
+    # Time goes in steps of its own, and is let go when the machine cannot keep up.
+    d.late = min(d.late + s.step, tick * 3)
+    edit thuds: list of Thud = []
+    busy = length(d.village.fires) > 0 or not is_calm(d.village.ruins, d.village.bodies, d.village.who)
+    loop:
+        if d.late < tick: break
+        d.late -= tick
+        if busy or d.moved > 0: thuds = thuds + step_on(edit d.village)
+    let_fly(edit d, thuds)
+    slot_set("fires", length(d.village.fires))
+    stirs = not is_calm(d.village.ruins, d.village.bodies, d.village.who)
+    if stirs: d.moved = 2
+    if d.moved > 0:
+        d.turned += 1
+        # What stands changes only when something comes loose, and that is seen by asking now and then.
+        whole = d.moved is 1 or d.turned % 6 is 0 or length(thuds) > 0 or pressed(s, "mouse_left")
+        renew(edit d, whole)
+        if whole:
+            edit blocks: list of Stands = []
+            loop i, name in form_names:
+                blocks = append(blocks, stands(d.still[i], name))
+                blocks = append(blocks, stands(d.loose[i], name))
+            around(edit d.fx, blocks)
+        if not stirs: d.moved -= 1
+    v = view(s, eye, light, lights(d.fx))
+    glow = Material{rough: 0.2, metal: 0, glow: 0.2 + light.stars * 0.8, grain: 0.1, fine: 3}
+    edit all = [Copies{..d.land, more: {"scars": data(d.scars)}}, copies(d.models[0], d.panes, glow)]
+    loop i, m in d.models:
+        all = append(all, copies(m, d.still[i], masonry))
+        all = append(all, copies(m, d.loose[i], masonry))
+    draw_scene(edit d.render, v, all + stir(edit d.fx, v))
+    d
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, scars: list of Vec4) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    wide = noise(scale(p, 0.35))
+    patch = noise(scale(p, 2.2))
+    grain = noise(scale(p, 13))
+    grass = scale(mix(vec3(0.06, 0.105, 0.02), vec3(0.17, 0.16, 0.04), wide * 0.7 + patch * 0.3), 0.65 + 0.7 * grain)
+    edit black: f32 = 0
+    loop i in 0 until length(scars):
+        c = scars[i]
+        if c.w > 0: black = max(black, softly(1.2, 0.35, distance(vec3(p.x, 0, p.z), vec3(c.x, 0, c.z)) / c.w + (patch - 0.5) * 0.5))
+    k = Skin{colour: mix(grass, vec3(0.012, 0.011, 0.01), black * 0.9), facing: facing, rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Without a window ---
+
+# Three bombs and a fire that spreads, without anything drawn.
+public define do_all() -> number:
+    edit g = new_village()
+    start_fires(edit g)
+    loop i in 0 until 1500:
+        if i % 400 is 300: blow_up(edit g, vec3(-6, 1.5, i / 100 - 8), 300000, 5)
+        if i > 900: wet_down(edit g, vec3(7, 3, 8), vec3(0, 3, -9))
+        _ = step_on(edit g)
+    edit sum = length(g.fires)
+    loop i, b in g.bodies.items: sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + i) % 1000000007
+    sum
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Set fire to a village", 1280, 800, begin, frame)
+
+define count_up():
+    t = monotonic_ms()
+    sum = do_all()
+    print_line("1500 steps in {monotonic_ms() - t} ms, sum {sum}")

@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
+  air that goes round what stands there. Effects of your own are functions in Orion.
+  `examples/blaze` is a village to light, put out and blow up.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
@@ -132,6 +135,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A field is its type's own.** Whether a field holds fractions went by its name over the
+  whole program, so `gpu` and `world`, which both have a `slot`, could not be used together.
+- **A `u8` no longer cuts a wider number**: `70000 + b` was 56 and is 70200. A number written
+  out still takes the type it stands beside, `b + 100`, and a name that only began as a `u8`
+  refuses a wider number instead of cutting it.
 - **`gpu` and `world` can be used in one program.** The place of a shader's input was read as a
   number with a fraction, and every field called `slot` became one with it.
 - **A change is no longer lost on the line that saves the answer**: after `c.last = grow(edit c)`

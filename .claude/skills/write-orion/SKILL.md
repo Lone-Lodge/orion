@@ -53,6 +53,9 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 - What is sure to stop when it runs is refused when it is built: an item or key that
   is not there, a call that breaks a `require`. A test of the stop itself hands the
   value over as an argument.
+- `u8`, `u32` … beside a `number` gives a `number`; beside a number written out it goes
+  round at its own width. `edit d = b` for a `u8` `b` takes only what a `u8` holds: write
+  `edit d: number = b`.
 - `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix.
 - `is`, `"{x}"` and `has(xs, v)` work on lists, tables and your own types, by what is
   inside. A generic function is made anew for each type it is given.
