@@ -44,13 +44,39 @@ public type Body: at: Vec3, turned: Quat, speed: Vec3, spin: Vec3, shape: Shape,
 # touch in the step before.
 public type Meeting: a: Id, b: Id, at: Vec3, normal: Vec3, push: f32, began: truth
 
+# Holds two bodies together in some way: `pin`, `hinge`, `slide`, `weld`, `wheel`, `rope`,
+# `rod` and `spring` make them. It is a part of an object of its own, in `space.joints`,
+# and is gone when that object, `a` or `b` is. Change any of it whenever you like.
+#
+# All but a weld have one way left to go: an angle in radians for a pin and a hinge, and
+# metres for the others. That is what these are about:
+#   from, to    no less and no more than this
+#   drive       it is driven this fast, a wheel about its axle, with at most `force`
+#   force       newtons, or newton metres when it turns; with a drive of 0 it is a brake
+#   stiff       a spring towards `goal`: newtons for each metre or radian from there
+#   calm        what takes the swing out of it: newtons for each metre a second
+#
+#   at_a, at_b       where it sits, from the middle of each and as that one sees it
+#   axis_a, axis_b   the axis it turns about or slides along; turn a wheel's `axis_a` to steer
+#   breaks_at        newtons, and `bends_at` newton metres, that make it `broken`; 0 never
+#   meets            whether the two still meet each other
+public type Joint: kind: u8, a: Id, b: Id, at_a: Vec3, at_b: Vec3, axis_a: Vec3, axis_b: Vec3, up_a: Vec3, rest: Quat, from: f32, to: f32, drive: f32, force: f32, stiff: f32, calm: f32, goal: f32, breaks_at: f32, bends_at: f32, meets: truth, broken: truth
+
 # What a ray came to, and how far away.
 public type Struck: id: Id, at: Vec3, normal: Vec3, far: f32
 
-# What `simulate` knows from one step to the next. Only `gravity` is yours to change.
+# What `simulate` knows from one step to the next. Only `gravity` and `joints` are yours to change.
 # `leaves` are the parts of all bodies, one after the other, `firsts` where each body's
 # start, and `covers` the room each part has before the tree is to be made again.
-public type Space: gravity: Vec3, felt: Vec3, forms: Forms, seen: list of Seen, leaves: list of Leaf, firsts: list of u32, covers: list of Cover, tree: Tree, touches: list of Touch
+public type Space: gravity: Vec3, joints: Column<Joint>, known: list of Known, ties: list of Tie, felt: Vec3, forms: Forms, seen: list of Seen, leaves: list of Leaf, firsts: list of u32, covers: list of Cover, tree: Tree, touches: list of Touch
+# A joint as the last step left it, and what it pulled with.
+public type Known: turn: u32, acts: truth, joint: Joint, pulled: Pull
+# What a joint pushes `b` with, and `a` the other way: at its place, in turning, and along
+# the way it can go: its spring, its drive and its two ends. `hard` and `twisted` are what
+# all of it comes to, in newtons and newton metres.
+public type Pull: line: Vec3, turning: Vec3, spring: f32, driven: f32, low_end: f32, high_end: f32, hard: f32, twisted: f32
+# A joint that holds two bodies now, by their slots.
+public type Tie: joint: u32, a: u32, b: u32
 public type Leaf: slot: u32, part: u32
 
 # All hulls, one after the other. Number 0 is the cube that every box is.
@@ -644,11 +670,151 @@ define holds(a: Cover, b: Cover) -> truth:
 define joined(a: Cover, b: Cover) -> Cover:
     Cover{low: least(a.low, b.low), high: most(a.high, b.high)}
 
+# --- Joints ---
+
+# Nothing goes as far as this: an end that is not there.
+endless = 1.0e9
+pin_kind = 1
+hinge_kind = 2
+slide_kind = 3
+weld_kind = 4
+wheel_kind = 5
+rope_kind = 6
+
+# Two bodies as they stand now, held at a place in the world.
+define joint_at(bodies: Column<Body>, kind: number, a: Id, b: Id, at: Vec3, axis: Vec3) -> Joint:
+    require bodies.turns[a.slot] is a.turn and bodies.turns[b.slot] is b.turn and a is not b
+    one = bodies.items[a.slot]
+    two = bodies.items[b.slot]
+    way = norm(axis)
+    Joint{
+        kind: kind, a: a, b: b, at_a: turn(quat_back(one.turned), sub(at, one.at)), at_b: turn(quat_back(two.turned), sub(at, two.at)),
+        axis_a: turn(quat_back(one.turned), way), axis_b: turn(quat_back(two.turned), way), up_a: up, rest: quat_times(quat_back(one.turned), two.turned),
+        from: 0 - endless, to: endless, drive: 0, force: 0, stiff: 0, calm: 0, goal: 0, breaks_at: 0, bends_at: 0, meets: false, broken: false
+    }
+
+# Held at a place and free to turn all ways there: a chain, a shoulder. `axis` is the way
+# it points at rest, and `to` how far from there it may lean.
+# no example: needs a world - proven by test_a_chain_hangs_and_swings
+public define pin(bodies: Column<Body>, a: Id, b: Id, at: Vec3, axis: Vec3 = vec3(0, -1, 0)) -> Joint:
+    joint_at(bodies, pin_kind, a, b, at, axis)
+
+# Turns about one axis only: a door, a knee, a mill. The angle is 0 as they stand now, and
+# grows against the clock for who looks from the end of the axis.
+# no example: needs a world - proven by test_a_door_stops_where_it_should_and_a_motor_turns
+public define hinge(bodies: Column<Body>, a: Id, b: Id, at: Vec3, axis: Vec3) -> Joint:
+    joint_at(bodies, hinge_kind, a, b, at, axis)
+
+# Goes back and forth along an axis and never turns: a drawer, a lift, a piston.
+# no example: needs a world - proven by test_a_lift_on_a_rail_goes_to_its_end
+public define slide(bodies: Column<Body>, a: Id, b: Id, axis: Vec3) -> Joint:
+    joint_at(bodies, slide_kind, a, b, bodies.items[b.slot].at, axis)
+
+# As one body, until it breaks. What never breaks is cheaper as one: see `made_of`.
+# no example: needs a world - proven by test_a_weld_holds_until_it_breaks
+public define weld(bodies: Column<Body>, a: Id, b: Id, at: Vec3) -> Joint:
+    joint_at(bodies, weld_kind, a, b, at, up)
+
+# A wheel under a car: it turns about `axle` and springs along the car's `rise`, a hand's
+# width each way, as fits a car on four of them. `drive` and `force` are for the turning.
+# no example: needs a world - proven by test_a_car_drives_and_steers
+public define wheel(bodies: Column<Body>, car: Id, wheel_id: Id, axle: Vec3, rise: Vec3 = vec3(0, 1, 0)) -> Joint:
+    body_of = bodies.items[car.slot]
+    j = joint_at(bodies, wheel_kind, car, wheel_id, bodies.items[wheel_id.slot].at, axle)
+    share = body_of.mass / 4
+    # A swing and a half in a second, and most of it gone in the first.
+    omega = 2 * pi_32 * 1.5
+    # So that it stands as it was made when it carries its share.
+    sag = 9.8 / (omega * omega)
+    Joint{..j, up_a: turn(quat_back(body_of.turned), norm(rise)), from: -0.15, to: 0.15, stiff: share * omega * omega, calm: share * omega * 1.2, goal: 0 - sag}
+
+# No longer than it is now, and slack when it is shorter.
+# no example: needs a world - proven by test_a_rope_goes_slack_and_a_rod_does_not
+public define rope(bodies: Column<Body>, a: Id, b: Id, at_a: Vec3, at_b: Vec3) -> Joint:
+    one = bodies.items[a.slot]
+    two = bodies.items[b.slot]
+    j = joint_at(bodies, rope_kind, a, b, at_a, up)
+    Joint{..j, at_a: turn(quat_back(one.turned), sub(at_a, one.at)), at_b: turn(quat_back(two.turned), sub(at_b, two.at)), from: 0, to: distance(at_a, at_b), meets: true}
+
+# As far apart as now, always.
+# no example: needs a world - proven by test_a_rope_goes_slack_and_a_rod_does_not
+public define rod(bodies: Column<Body>, a: Id, b: Id, at_a: Vec3, at_b: Vec3) -> Joint:
+    j = rope(bodies, a, b, at_a, at_b)
+    Joint{..j, from: j.to}
+
+# Pulls and pushes back to as far apart as now: `stiff` newtons for each metre.
+# no example: needs a world - proven by test_a_spring_swings_as_fast_as_it_should
+public define spring(bodies: Column<Body>, a: Id, b: Id, at_a: Vec3, at_b: Vec3, stiff: f32, calm: f32 = 0) -> Joint:
+    j = rope(bodies, a, b, at_a, at_b)
+    Joint{..j, to: endless, goal: j.to, stiff: stiff, calm: calm}
+
+no_pull = Pull{line: Vec3{x: 0, y: 0, z: 0}, turning: Vec3{x: 0, y: 0, z: 0}, spring: 0, driven: 0, low_end: 0, high_end: 0, hard: 0, twisted: 0}
+
+# Which joints hold somebody now? Those they are about wake when one comes, goes or is
+# changed. Answers whether who may meet whom is another than before.
+define joints_now(edit bodies: list of Body, edit space: Space, turns: list of u32, world: World) -> truth:
+    n = length(space.joints.items)
+    if n is 0: return false
+    edit again = false
+    loop slot in length(space.known) until n: space.known = append(space.known, Known{turn: 0, acts: false, joint: space.joints.items[slot], pulled: no_pull})
+    space.ties = []
+    loop slot in 0 until n:
+        turn_now = space.joints.turns[slot]
+        k = space.known[slot]
+        j = space.joints.items[slot]
+        acts = turn_now is not 0 and turn_now is world.turns[slot] and not j.broken and is_body(bodies, turns, j.a) and is_body(bodies, turns, j.b) and (bodies[j.a.slot].mass > 0 or bodies[j.b.slot].mass > 0)
+        if acts or k.acts:
+            same = acts and k.acts and turn_now is k.turn and j.a is k.joint.a and j.b is k.joint.b and j.kind is k.joint.kind
+            if not same or j is not k.joint:
+                if k.acts:
+                    wake(edit bodies, turns, k.joint.a.slot, k.joint.a.turn)
+                    wake(edit bodies, turns, k.joint.b.slot, k.joint.b.turn)
+                if acts:
+                    wake(edit bodies, turns, j.a.slot, j.a.turn)
+                    wake(edit bodies, turns, j.b.slot, j.b.turn)
+                if not same or j.meets is not k.joint.meets: again = true
+                space.known[slot] = Known{turn: turn_now, acts: acts, joint: j, pulled: if same then still_there(k.pulled, j) else no_pull}
+        if acts: space.ties = append(space.ties, Tie{joint: slot, a: j.a.slot, b: j.b.slot})
+    again
+
+# A joint that was changed may have lost a spring, a drive or an end.
+define still_there(p: Pull, j: Joint) -> Pull:
+    Pull{..p, spring: if j.stiff > 0 then p.spring else 0, driven: if j.force > 0 then p.driven else 0, low_end: if j.from > 0 - endless then p.low_end else 0, high_end: if j.to < endless then p.high_end else 0}
+
+define is_body(bodies: list of Body, turns: list of u32, id: Id) -> truth: id.slot < length(bodies) and id.turn > 0 and turns[id.slot] is id.turn
+
+define are_tied(space: Space, a: number, b: number) -> truth:
+    loop t in space.ties:
+        if ((t.a is a and t.b is b) or (t.a is b and t.b is a)) and not space.known[t.joint].joint.meets: return true
+    false
+
+# The pairs without those that a joint holds together.
+define not_tied(pairs: list of Pair, space: Space, n: number) -> list of Pair:
+    if length(space.ties) is 0: return pairs
+    # The joints of each body in a chain, by the one of the two that comes first.
+    edit heads: list of u32 = []
+    loop _slot in 0 until n: heads = append(heads, 0 as u32)
+    edit next: list of u32 = []
+    loop i, t in space.ties:
+        low_one = first_of(t.a, t.b)
+        next = append(next, heads[low_one])
+        heads[low_one] = i + 1
+    edit out: list of Pair = []
+    loop p in pairs:
+        edit at = to_whole(heads[p.a])
+        loop:
+            if at is 0: break
+            t = space.ties[at - 1]
+            if t.a + t.b is p.a + p.b and not space.known[t.joint].joint.meets: break
+            at = next[at - 1]
+        if at is 0: out = append(out, p)
+    out
+
 # --- Who is near whom ---
 
 # no example: needs a world - proven by test_a_ball_falls_and_comes_to_rest
 public define new_space(gravity: Vec3) -> Space:
-    edit space = Space{gravity: gravity, felt: gravity, forms: Forms{hulls: [], corners: [], sides: [], rings: [], edges: [], groups: [], pieces: [], threes: [], trees: []}, seen: [], leaves: [], firsts: [], covers: [], tree: Tree{boxes: [], starts: [], slots: []}, touches: []}
+    edit space = Space{gravity: gravity, joints: new_column(), known: [], ties: [], felt: gravity, forms: Forms{hulls: [], corners: [], sides: [], rings: [], edges: [], groups: [], pieces: [], threes: [], trees: []}, seen: [], leaves: [], firsts: [], covers: [], tree: Tree{boxes: [], starts: [], slots: []}, touches: []}
     edit cube: list of Vec3 = []
     loop i in 0 until 8: cube = append(cube, vec3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1))
     _ = hull_in(edit space.forms, cube, false)
@@ -1517,11 +1683,12 @@ public define simulate(edit bodies: Column<Body>, edit space: Space, world: Worl
     n = length(bodies.items)
     turns = turns_of(bodies, world)
     edit stirred: list of truth = []
-    if notice(edit bodies.items, edit space, turns, edit stirred, dt):
+    news = joints_now(edit bodies.items, edit space, turns, world)
+    if notice(edit bodies.items, edit space, turns, edit stirred, dt) or news:
         gather(edit bodies.items, edit space, turns, dt)
     meet_all(edit space.touches, bodies.items, space.forms, space.leaves, space.firsts, stirred, dt)
     if dt <= 0: return
-    groups = who_is_awake(edit bodies.items, space.touches, turns, stirred)
+    groups = who_is_awake(edit bodies.items, space.touches, space.ties, turns, stirred)
     move_all(edit bodies.items, edit space, turns, groups, dt)
     loop slot in 0 until n:
         if turns[slot] is not 0: space.seen[slot] = seen_of(bodies.items[slot], turns[slot])
@@ -1597,7 +1764,7 @@ define gather(edit bodies: list of Body, edit space: Space, turns: list of u32, 
                 space.covers = append(space.covers, Cover{low: sub(c.low, room), high: add(c.high, room)})
     space.firsts = append(space.firsts, length(space.leaves) as u32)
     space.tree = tree_of(space.covers, in_order(space.covers, slots))
-    pairs = side_by_side(pairs_of(space.tree, space.leaves, bodies), length(space.forms.groups) > 0)
+    pairs = side_by_side(not_tied(pairs_of(space.tree, space.leaves, bodies), space, length(bodies)), length(space.forms.groups) > 0)
     space.touches = carried(edit bodies, turns, space.touches, with_land(pairs, bodies, space, space.firsts))
 
 no_solid = Solid{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0, y: 0, z: 0}, round: 0, hull: 0, three: 0, flat: false, wide: Vec3{x: 0, y: 0, z: 0}, inner: 0}
@@ -1670,7 +1837,7 @@ type Groups: awake: list of truth, first: list of u32
 
 # Those that touch sleep and wake together: a tower does not hang in the air when what is
 # under it goes. Answers who is awake, and only somebody with a mass can be.
-define who_is_awake(edit bodies: list of Body, touches: list of Touch, turns: list of u32, stirred: list of truth) -> Groups:
+define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: list of Tie, turns: list of u32, stirred: list of truth) -> Groups:
     edit above: list of u32 = []
     loop slot in 0 until length(bodies): above = append(above, slot as u32)
     loop i in 0 until length(touches):
@@ -1684,6 +1851,12 @@ define who_is_awake(edit bodies: list of Body, touches: list of Touch, turns: li
                 if a_heavy and (gone or (not b_heavy and (stirred[b] or is_moving(bodies[b])))): bodies[a] = Body{..bodies[a], still: 0}
                 if b_heavy and (gone or (not a_heavy and (stirred[a] or is_moving(bodies[a])))): bodies[b] = Body{..bodies[b], still: 0}
                 if a_heavy and b_heavy and not gone: join_two(edit above, a, b)
+    loop t in ties:
+        a_heavy = bodies[t.a].mass > 0
+        b_heavy = bodies[t.b].mass > 0
+        if a_heavy and b_heavy: join_two(edit above, t.a, t.b)
+        if not b_heavy and (stirred[t.b] or is_moving(bodies[t.b])): bodies[t.a] = Body{..bodies[t.a], still: 0}
+        if not a_heavy and (stirred[t.a] or is_moving(bodies[t.a])): bodies[t.b] = Body{..bodies[t.b], still: 0}
     edit moving: list of truth = []
     loop _slot in 0 until length(bodies): moving = append(moving, false)
     loop slot in 0 until length(bodies):
@@ -1762,15 +1935,16 @@ define heavy(way: Vec3, ra: Vec3, rb: Vec3, ea: Ease, eb: Ease) -> f32:
 # them. Many small groups go together, and all jobs run at the same time. The slots of
 # job `j` are those from `slot_starts[j]` until the next one's, and its touches likewise.
 # `number_of` is a body's place in its job, and `hold_of` a touch's, from 1: 0 is in none.
-type Jobs: slots: list of u32, slot_starts: list of u32, touches: list of u32, touch_starts: list of u32, job_of: list of u32, number_of: list of u32, hold_of: list of u32
+# Joints have the same: `ties`, `tie_starts` and `tie_of`.
+type Jobs: slots: list of u32, slot_starts: list of u32, touches: list of u32, touch_starts: list of u32, job_of: list of u32, number_of: list of u32, hold_of: list of u32, ties: list of u32, tie_starts: list of u32, tie_of: list of u32
 
 # What came out of a job, in the order of its slots and of its touches.
-type Done: paces: list of Pace, pushes: list of Pushes
+type Done: paces: list of Pace, pushes: list of Pushes, pulls: list of Pull
 
 # So many bodies make a job, or more when they all touch.
 enough = 64
 
-define jobs_of(bodies: list of Body, touches: list of Touch, groups: Groups) -> Jobs:
+define jobs_of(bodies: list of Body, touches: list of Touch, ties: list of Tie, groups: Groups) -> Jobs:
     n = length(bodies)
     edit job_of: list of u32 = []
     edit jobs = 0
@@ -1799,7 +1973,10 @@ define jobs_of(bodies: list of Body, touches: list of Touch, groups: Groups) -> 
         felt = touches[i].count > 0 and (groups.awake[a] or groups.awake[b]) and not bodies[a].ghost and not bodies[b].ghost
         whose_touch = append(whose_touch, if not felt then 0 else if groups.awake[a] then job_of[a] + 1 else job_of[b] + 1)
     touch_starts = starts_of(whose_touch, jobs)
-    Jobs{slots: sorted_by_job(whose, slot_starts), slot_starts: slot_starts, touches: sorted_by_job(whose_touch, touch_starts), touch_starts: touch_starts, job_of: job_of, number_of: number_of, hold_of: numbers_of(whose_touch, jobs)}
+    edit whose_tie: list of u32 = []
+    loop t in ties: whose_tie = append(whose_tie, if groups.awake[t.a] then job_of[t.a] + 1 else if groups.awake[t.b] then job_of[t.b] + 1 else 0)
+    tie_starts = starts_of(whose_tie, jobs)
+    Jobs{slots: sorted_by_job(whose, slot_starts), slot_starts: slot_starts, touches: sorted_by_job(whose_touch, touch_starts), touch_starts: touch_starts, job_of: job_of, number_of: number_of, hold_of: numbers_of(whose_touch, jobs), ties: sorted_by_job(whose_tie, tie_starts), tie_starts: tie_starts, tie_of: numbers_of(whose_tie, jobs)}
 
 # Where each job's part of a list starts, and last where they all end. `whose` has the
 # job from 1, and 0 for what is in none.
@@ -1832,12 +2009,15 @@ define sorted_by_job(whose: list of u32, starts: list of u32) -> list of u32:
     out
 
 define move_all(edit bodies: list of Body, edit space: Space, turns: list of u32, groups: Groups, dt: f32):
-    all = jobs_of(bodies, space.touches, groups)
+    all = jobs_of(bodies, space.touches, space.ties, groups)
     edit done: list of Done = []
-    loop _j in 1 until length(all.slot_starts): done = append(done, Done{paces: [], pushes: []})
+    loop _j in 1 until length(all.slot_starts): done = append(done, Done{paces: [], pushes: [], pulls: []})
     touches = space.touches
     gravity = space.gravity
-    loop parallel j in 0 until length(done): done[j] = worked(all, j, bodies, touches, gravity, dt)
+    ties = space.ties
+    known = space.known
+    loop parallel j in 0 until length(done): done[j] = worked(all, j, bodies, touches, ties, known, gravity, dt)
+    keep_pulls(edit space, all, done, groups.awake)
     keep_pushes(edit space.touches, all, done, groups.awake)
     awake = groups.awake
     loop parallel slot in 0 until length(bodies):
@@ -1855,7 +2035,7 @@ define move_all(edit bodies: list of Body, edit space: Space, turns: list of u32
 
 # A job from the start of the step to its end. A step is taken in parts, with one look at
 # each touch in every part: better than many looks at the whole.
-define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch, gravity: Vec3, dt: f32) -> Done:
+define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch, ties: list of Tie, known: list of Known, gravity: Vec3, dt: f32) -> Done:
     first = all.slot_starts[j]
     n = all.slot_starts[j + 1] - first
     edit paces: list of Pace = []
@@ -1873,6 +2053,18 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
             other = if a_fixed then touches[i].a else touches[i].b
             paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
             eases = append(eases, Ease{move: 0, turn: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}})
+    edit bonds: list of Bond = []
+    edit pulls: list of Pull = []
+    loop place in all.tie_starts[j] until all.tie_starts[j + 1]:
+        t = ties[all.ties[place]]
+        a_fixed = bodies[t.a].mass <= 0
+        b_fixed = bodies[t.b].mass <= 0
+        if a_fixed or b_fixed:
+            other = if a_fixed then to_whole(t.a) else to_whole(t.b)
+            paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
+            eases = append(eases, Ease{move: 0, turn: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}})
+        bonds = append(bonds, Bond{a: if a_fixed then length(paces) - 1 else all.number_of[t.a] - 1, b: if b_fixed then length(paces) - 1 else all.number_of[t.b] - 1, off: sub(bodies[t.b].at, bodies[t.a].at), qa: bodies[t.a].turned, qb: bodies[t.b].turned, j: known[t.joint].joint})
+        pulls = append(pulls, known[t.joint].pulled)
     edit holds: list of Hold = []
     edit pushes: list of Pushes = []
     edit bounces = false
@@ -1900,14 +2092,17 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
             slot = all.slots[first + k]
             slower = 1 / (1 + h * bodies[slot].drag)
             paces[k] = Pace{..paces[k], v: scale(add(paces[k].v, scale(gravity, h * bodies[slot].pull)), slower), w: scale(paces[k].w, slower)}
+        pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, true)
         as_before(edit paces, pushes, holds, eases)
+        pull_all(edit pulls, edit paces, bonds, eases, h, stiff_soft, false)
         press(edit pushes, edit paces, holds, eases, 1 / h, loose_soft, stiff_soft)
         loop k in 0 until length(paces):
             paces[k] = Pace{..paces[k], moved: add(paces[k].moved, scale(paces[k].v, h)), swung: add(paces[k].swung, scale(paces[k].w, h))}
         # Once more, without the speed that only was there to open a gap.
+        pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, false)
         press(edit pushes, edit paces, holds, eases, 1 / h, no_soft, no_soft)
     if bounces: throw_back(edit pushes, edit paces, holds, eases)
-    Done{paces: paces, pushes: pushes}
+    Done{paces: paces, pushes: pushes, pulls: pulls}
 
 define lever_of(ra: Vec3, rb: Vec3, gap: f32, mass: f32, normal: Vec3, a: Body, b: Body) -> Lever:
     Lever{ra: ra, rb: rb, gap: gap, mass: mass, came: dot(normal, sub(velocity(b.speed, b.spin, rb), velocity(a.speed, a.spin, ra)))}
@@ -2060,16 +2255,214 @@ define with_pushes(t: Touch, p: Pushes) -> Touch:
     side = add(scale(u, p.su), scale(cross(t.normal, u), p.st))
     Touch{..t, p0: Contact{..t.p0, push: p.n0}, p1: Contact{..t.p1, push: p.n1}, p2: Contact{..t.p2, push: p.n2}, p3: Contact{..t.p3, push: p.n3}, side: side, twist: p.twist, total: p.total}
 
+# Half the way it swung makes the turn, a little more when it was far: no sin or cos.
+define swung_by(q: Quat, s: Vec3) -> Quat:
+    half = 0.5 + dot(s, s) / 24
+    quat_norm(quat_times(Quat{x: s.x * half, y: s.y * half, z: s.z * half, w: 1}, q))
+
 # The bodies where they came to.
 define settled(b: Body, p: Pace, awake: truth, dt: f32) -> Body:
-    # Half the way it swung makes the turn, a little more when it was far: no sin or cos.
-    s = p.swung
-    half = 0.5 + dot(s, s) / 24
     wide = most_of(b.shape.wide.x, most_of(b.shape.wide.y, if b.shape.flat then 0 else b.shape.wide.z))
     slow = dot(p.v, p.v) < still_speed * still_speed and dot(p.w, p.w) * wide * wide < still_speed * still_speed
     still = if awake and slow then b.still + dt else 0.0
     goes = if still >= rest_after then 0.0 else 1.0
-    Body{..b, at: add(b.at, p.moved), turned: quat_norm(quat_times(Quat{x: s.x * half, y: s.y * half, z: s.z * half, w: 1}, b.turned)), speed: scale(p.v, goes), spin: scale(p.w, goes), still: still}
+    Body{..b, at: add(b.at, p.moved), turned: swung_by(b.turned, p.swung), speed: scale(p.v, goes), spin: scale(p.w, goes), still: still}
+
+# --- What joints pull with ---
+
+# A joint made ready: the two in their job, and how they stood when the step began.
+type Bond: a: u32, b: u32, off: Vec3, qa: Quat, qb: Quat, j: Joint
+
+define flow_turned(f: Flow, by: Vec3, ea: Ease, eb: Ease) -> Flow:
+    Flow{va: f.va, wa: sub(f.wa, spread_times(ea.turn, by)), vb: f.vb, wb: add(f.wb, spread_times(eb.turn, by))}
+
+# The angle whose sin and cos these are, or as much of both. The machine's own atan is not
+# the same everywhere.
+define angle_of(sine: f32, cosine: f32) -> f32:
+    x = size_of(cosine)
+    y = size_of(sine)
+    if x + y is 0: return 0
+    part = least_of(x, y) / most_of(x, y)
+    q = part * part
+    small = part * (0.99997726 + q * (-0.33262347 + q * (0.19354346 + q * (-0.11643287 + q * (0.05265332 - q * 0.01172120)))))
+    steep = if y > x then pi_32 / 2 - small else small
+    whole = if cosine < 0 then pi_32 - steep else steep
+    if sine < 0 then 0 - whole else whole
+
+# How two are eased to turn together, turned about: how hard that is.
+define hard_to_turn(ea: Ease, eb: Ease) -> Spread:
+    whole_again(Spread{xx: ea.turn.xx + eb.turn.xx, yy: ea.turn.yy + eb.turn.yy, zz: ea.turn.zz + eb.turn.zz, xy: ea.turn.xy + eb.turn.xy, xz: ea.turn.xz + eb.turn.xz, yz: ea.turn.yz + eb.turn.yz})
+
+# In the plane nobody turns but one way, and the other two are then left out.
+define whole_again(s: Spread) -> Spread:
+    spread_back(Spread{..s, xx: if s.xx > 0 then s.xx else 1, yy: if s.yy > 0 then s.yy else 1, zz: if s.zz > 0 then s.zz else 1})
+
+# How a push at a place moves that place.
+define gives(e: Ease, r: Vec3, push: Vec3) -> Vec3: add(scale(push, e.move), cross(spread_times(e.turn, cross(r, push)), r))
+
+define hard_to_move(ea: Ease, eb: Ease, ra: Vec3, rb: Vec3) -> Spread:
+    x = add(gives(ea, ra, Vec3{x: 1, y: 0, z: 0}), gives(eb, rb, Vec3{x: 1, y: 0, z: 0}))
+    y = add(gives(ea, ra, Vec3{x: 0, y: 1, z: 0}), gives(eb, rb, Vec3{x: 0, y: 1, z: 0}))
+    z = add(gives(ea, ra, Vec3{x: 0, y: 0, z: 1}), gives(eb, rb, Vec3{x: 0, y: 0, z: 1}))
+    whole_again(Spread{xx: x.x, yy: y.y, zz: z.z, xy: x.y, xz: x.z, yz: y.z})
+
+# What an end is to push with, given what it was: never less than nothing. `room` is how
+# far off it is, and `speed` how fast that grows.
+define end_push(had: f32, room: f32, speed: f32, mass: f32, h: f32, soft: Soft) -> f32:
+    if room > 0: return most_of(had - mass * (speed + room / h), 0)
+    most_of(had - mass * soft.mass * (speed + soft.rate * room) - soft.had * had, 0)
+
+# One look at every joint, from where the two are by now. The first in a part of a step is
+# `again`: they start with what they had to pull with the last time.
+define pull_all(edit pulls: list of Pull, edit paces: list of Pace, bonds: list of Bond, eases: list of Ease, h: f32, soft: Soft, again: truth):
+    loop k in 0 until length(bonds):
+        na = bonds[k].a
+        nb = bonds[k].b
+        j = bonds[k].j
+        ea = eases[na]
+        eb = eases[nb]
+        p = pulls[k]
+        qa = swung_by(bonds[k].qa, paces[na].swung)
+        qb = swung_by(bonds[k].qb, paces[nb].swung)
+        ra = turn(qa, j.at_a)
+        rb = turn(qb, j.at_b)
+        # From where it sits in `a` to where it sits in `b`.
+        d = add(add(bonds[k].off, sub(paces[nb].moved, paces[na].moved)), sub(rb, ra))
+        axis = turn(qa, j.axis_a)
+        other_axis = turn(qb, j.axis_b)
+        turns = j.kind is pin_kind or j.kind is hinge_kind
+        slides = j.kind is slide_kind or j.kind is wheel_kind
+        # The way it can go, how far it has gone, and from where it is pushed.
+        edit n = axis
+        edit gone: f32 = 0
+        edit la = ra
+        if j.kind is pin_kind:
+            aside = cross(axis, other_axis)
+            size = magnitude(aside)
+            n = if size > 0.0001 then scale(aside, 1 / size) else across(axis)
+            gone = angle_of(size, dot(axis, other_axis))
+        if j.kind is hinge_kind:
+            gone = angle_about(axis, quat_times(qb, quat_back(quat_times(qa, j.rest))))
+        if slides:
+            if j.kind is wheel_kind: n = turn(qa, j.up_a)
+            gone = dot(d, n)
+            la = add(ra, d)
+        if j.kind is rope_kind:
+            gone = magnitude(d)
+            n = if gone > 0.0001 then scale(d, 1 / gone) else up
+        edit f = Flow{va: paces[na].v, wa: paces[na].w, vb: paces[nb].v, wb: paces[nb].w}
+        # What it holds with goes across the way it is free, also when that has turned.
+        free_turn = j.kind is hinge_kind or j.kind is wheel_kind
+        edit line = if slides then sub(p.line, scale(n, dot(p.line, n))) else p.line
+        edit turning = if free_turn then sub(p.turning, scale(axis, dot(p.turning, axis))) else p.turning
+        pushed_by = p.spring + p.low_end - p.high_end + (if j.kind is wheel_kind then 0 else p.driven)
+        if again:
+            f = flow_after(f, line, la, rb, ea, eb)
+            f = flow_turned(f, turning, ea, eb)
+            f = if turns then flow_turned(f, scale(n, pushed_by), ea, eb) else flow_after(f, scale(n, pushed_by), la, rb, ea, eb)
+            if j.kind is wheel_kind: f = flow_turned(f, scale(axis, p.driven), ea, eb)
+            pulls[k] = Pull{..p, line: line, turning: turning}
+        else:
+            # What it no longer has does not go on pushing.
+            edit spring_push: f32 = 0
+            edit driven: f32 = 0
+            edit low_end: f32 = 0
+            edit high_end: f32 = 0
+            turn_mass = turned_mass(ea, eb, axis)
+            if j.kind is not weld_kind:
+                # Who turns about a place is pushed there as well, by so much that the place
+                # stays: a door stops at its end at once, and does not swing back from it.
+                off_it = if turns then add(cross(spread_times(ea.turn, n), ra), cross(spread_times(eb.turn, n), rb)) else zero
+                aid = if turns then scale(spread_times(hard_to_move(ea, eb, ra, rb), off_it), -1) else zero
+                eased_by = if turns then dot(n, spread_times(ea.turn, n)) + dot(n, spread_times(eb.turn, n)) + dot(off_it, aid) else 0.0
+                mass = if not turns then heavy(n, la, rb, ea, eb) else if eased_by > 0 then 1 / eased_by else 0.0
+                if j.stiff > 0 and mass > 0:
+                    was = p.spring
+                    speed = along_speed(f, n, la, rb, turns)
+                    # A spring for the whole of the part of the step, so that none is too stiff.
+                    firm = j.calm + h * j.stiff
+                    gamma = 1 / (h * firm)
+                    spring_push = was - (speed + j.stiff / firm * (gone - j.goal) + gamma * was) / (1 / mass + gamma)
+                    f = if turns then flow_after(flow_turned(f, scale(n, spring_push - was), ea, eb), scale(aid, spring_push - was), ra, rb, ea, eb) else flow_after(f, scale(n, spring_push - was), la, rb, ea, eb)
+                    if turns: line = add(line, scale(aid, spring_push - was))
+                if j.force > 0:
+                    was = p.driven
+                    most_push = j.force * h
+                    if j.kind is wheel_kind:
+                        driven = kept_in(was - turn_mass * (dot(axis, sub(f.wb, f.wa)) - j.drive), 0 - most_push, most_push)
+                        f = flow_turned(f, scale(axis, driven - was), ea, eb)
+                    else:
+                        driven = kept_in(was - mass * (along_speed(f, n, la, rb, turns) - j.drive), 0 - most_push, most_push)
+                        f = if turns then flow_after(flow_turned(f, scale(n, driven - was), ea, eb), scale(aid, driven - was), ra, rb, ea, eb) else flow_after(f, scale(n, driven - was), la, rb, ea, eb)
+                        if turns: line = add(line, scale(aid, driven - was))
+                if j.from > 0 - endless:
+                    was = p.low_end
+                    low_end = end_push(was, gone - j.from, along_speed(f, n, la, rb, turns), mass, h, soft)
+                    f = if turns then flow_after(flow_turned(f, scale(n, low_end - was), ea, eb), scale(aid, low_end - was), ra, rb, ea, eb) else flow_after(f, scale(n, low_end - was), la, rb, ea, eb)
+                    if turns: line = add(line, scale(aid, low_end - was))
+                if j.to < endless:
+                    was = p.high_end
+                    high_end = end_push(was, j.to - gone, 0 - along_speed(f, n, la, rb, turns), mass, h, soft)
+                    f = if turns then flow_after(flow_turned(f, scale(n, was - high_end), ea, eb), scale(aid, was - high_end), ra, rb, ea, eb) else flow_after(f, scale(n, was - high_end), la, rb, ea, eb)
+                    if turns: line = add(line, scale(aid, was - high_end))
+            if free_turn:
+                off = cross(axis, other_axis)
+                u = across(axis)
+                v = cross(axis, u)
+                add_u = 0 - turned_mass(ea, eb, u) * soft.mass * (dot(u, sub(f.wb, f.wa)) + soft.rate * dot(off, u)) - soft.had * dot(turning, u)
+                f = flow_turned(f, scale(u, add_u), ea, eb)
+                add_v = 0 - turned_mass(ea, eb, v) * soft.mass * (dot(v, sub(f.wb, f.wa)) + soft.rate * dot(off, v)) - soft.had * dot(turning, v)
+                f = flow_turned(f, scale(v, add_v), ea, eb)
+                turning = add(turning, add(scale(u, add_u), scale(v, add_v)))
+            if j.kind is slide_kind or j.kind is weld_kind:
+                q = quat_times(qb, quat_back(quat_times(qa, j.rest)))
+                by = if q.w < 0 then 0 - 2.0 else 2.0
+                off = Vec3{x: q.x * by, y: q.y * by, z: q.z * by}
+                more = sub(scale(spread_times(hard_to_turn(ea, eb), add(sub(f.wb, f.wa), scale(off, soft.rate))), 0 - soft.mass), scale(turning, soft.had))
+                f = flow_turned(f, more, ea, eb)
+                turning = add(turning, more)
+            if slides:
+                u = across(n)
+                v = cross(n, u)
+                add_u = 0 - heavy(u, la, rb, ea, eb) * soft.mass * (along_speed(f, u, la, rb, false) + soft.rate * dot(d, u)) - soft.had * dot(line, u)
+                f = flow_after(f, scale(u, add_u), la, rb, ea, eb)
+                add_v = 0 - heavy(v, la, rb, ea, eb) * soft.mass * (along_speed(f, v, la, rb, false) + soft.rate * dot(d, v)) - soft.had * dot(line, v)
+                f = flow_after(f, scale(v, add_v), la, rb, ea, eb)
+                line = add(line, add(scale(u, add_u), scale(v, add_v)))
+            else if j.kind is not rope_kind:
+                speed_off = sub(velocity(f.vb, f.wb, rb), velocity(f.va, f.wa, ra))
+                more = sub(scale(spread_times(hard_to_move(ea, eb, ra, rb), add(speed_off, scale(d, soft.rate))), 0 - soft.mass), scale(line, soft.had))
+                f = flow_after(f, more, ra, rb, ea, eb)
+                line = add(line, more)
+            free_push = scale(n, spring_push + low_end - high_end + (if j.kind is wheel_kind then 0 else driven))
+            pulls[k] = Pull{
+                line: line, turning: turning, spring: spring_push, driven: driven, low_end: low_end, high_end: high_end,
+                hard: magnitude(if turns then line else add(line, free_push)) / h, twisted: magnitude(if turns then add(turning, free_push) else turning) / h
+            }
+        paces[na] = Pace{..paces[na], v: f.va, w: f.wa}
+        paces[nb] = Pace{..paces[nb], v: f.vb, w: f.wb}
+
+define turned_mass(ea: Ease, eb: Ease, way: Vec3) -> f32:
+    k = dot(way, spread_times(ea.turn, way)) + dot(way, spread_times(eb.turn, way))
+    if k > 0 then 1 / k else 0.0
+
+define along_speed(f: Flow, n: Vec3, ra: Vec3, rb: Vec3, turns: truth) -> f32:
+    if turns then dot(n, sub(f.wb, f.wa)) else dot(n, sub(velocity(f.vb, f.wb, rb), velocity(f.va, f.wa, ra)))
+
+# How much of a turn is about an axis, from half a turn back to half a turn on.
+define angle_about(axis: Vec3, q: Quat) -> f32:
+    by = if q.w < 0 then 0 - 1.0 else 1.0
+    2 * angle_of(by * dot(axis, Vec3{x: q.x, y: q.y, z: q.z}), by * q.w)
+
+define keep_pulls(edit space: Space, all: Jobs, done: list of Done, awake: list of truth):
+    loop i, t in space.ties:
+        if all.tie_of[i] > 0:
+            pull = done[all.job_of[if awake[t.a] then t.a else t.b]].pulls[all.tie_of[i] - 1]
+            k = space.known[t.joint]
+            space.known[t.joint] = Known{..k, pulled: pull}
+            j = k.joint
+            if (j.breaks_at > 0 and pull.hard > j.breaks_at) or (j.bends_at > 0 and pull.twisted > j.bends_at):
+                space.joints.items[t.joint] = Joint{..j, broken: true}
 
 # --- What is that way ---
 
@@ -2103,7 +2496,7 @@ define first_that_way(bodies: list of Body, space: Space, turns: list of u32, fr
         loop place in found:
             leaf = space.leaves[space.tree.slots[place]]
             slot = to_whole(leaf.slot)
-            if slot is not self and slot < length(turns) and turns[slot] is not 0 and turns[slot] is space.seen[slot].turn and not bodies[slot].ghost and (self < 0 or may_meet(bodies[self], bodies[slot])):
+            if slot is not self and slot < length(turns) and turns[slot] is not 0 and turns[slot] is space.seen[slot].turn and not bodies[slot].ghost and (self < 0 or (may_meet(bodies[self], bodies[slot]) and not are_tied(space, self, slot))):
                 solid = solid_of(bodies, slot, leaf.part, space.forms)
                 edit hit = Way{far: 0 - 1, x: 0, y: 0, z: 0}
                 if is_land(bodies[slot].shape.parts, space.forms):
@@ -2478,6 +2871,220 @@ define test_all_come_to_rest_in_a_valley():
     require resting is 27
     down = struck_or_none(ray(s.bodies, s.space, s.who, vec3(9.5, 20, 0.2), vec3(0, -1, 0), 100))
     require down.id is valley and close_to(down.at.y, 5.45, 0.05) and down.normal.x < -0.5
+
+define tied(edit s: Scene, j: Joint) -> Id:
+    id = create(edit s.who)
+    put(edit s.space.joints, s.who, id, j)
+    id
+
+define energy_of(b: Body) -> f32: b.mass * (0.5 * dot(b.speed, b.speed) + 9.8 * b.at.y)
+
+define test_a_chain_hangs_and_swings():
+    edit s = bare(vec3(0, -9.8, 0))
+    top = added(edit s, fixed(box(vec3(0.2, 0.2, 0.2)), vec3(0, 10, 0)))
+    # Straight out to the side, with something ten times as heavy at the end.
+    edit all: list of Id = [top]
+    loop i in 0 until 10:
+        last = i is 9
+        b = body(if last then ball(0.3) else capsule(0.05, 0.4), vec3(0.25 + i * 0.5, 10, 0))
+        id = added(edit s, Body{..b, turned: quat_about(vec3(0, 0, 1), 1.5707963), mass: if last then 50 else 5})
+        _ = tied(edit s, pin(s.bodies, all[i], id, vec3(i * 0.5, 10, 0)))
+        all = append(all, id)
+    # Out from its middle and in to the end that hangs in the one before.
+    edit far_off: f32 = 0
+    edit lowest: f32 = 10
+    loop _t in 0 until 120:
+        run_for(edit s, 1)
+        loop i in 1 until 10:
+            ends = mat_point(place_of(now_is(s, all[i])), vec3(0, -0.25, 0))
+            starts = mat_point(place_of(now_is(s, all[i + 1])), vec3(0, 0.25, 0))
+            far_off = most_of(far_off, distance(ends, starts))
+        lowest = least_of(lowest, now_is(s, all[10]).at.y)
+    require far_off < 0.02 and close_to(lowest, 5.25, 0.15)
+    # It swings on without gaining anything.
+    require energy_of(now_is(s, all[10])) < 50 * 98.5
+    _ = remove(edit s.who, all[5])
+    run_for(edit s, 180)
+    require now_is(s, all[10]).at.y < -5 and now_is(s, all[4]).at.y > 7
+
+define test_a_pin_leans_no_further_than_it_may():
+    edit s = bare(vec3(0, -9.8, 0))
+    post = added(edit s, fixed(box(vec3(0.2, 0.2, 0.2)), vec3(0, 3, 0)))
+    arm = added(edit s, body(capsule(0.1, 1), vec3(0, 3.7, 0)))
+    # It points up at rest, and falls over as far as 0.6 radians.
+    _ = tied(edit s, Joint{..pin(s.bodies, post, arm, vec3(0, 3, 0), vec3(0, 1, 0)), to: 0.6})
+    s.bodies.items[arm.slot] = Body{..now_is(s, arm), spin: vec3(0.5, 0, 0.3)}
+    run_for(edit s, 300)
+    way = turn(now_is(s, arm).turned, vec3(0, 1, 0))
+    # cos 0.6
+    require close_to(way.y, 0.8253, 0.01) and is_resting(now_is(s, arm))
+
+define test_a_door_stops_where_it_should_and_a_motor_turns():
+    edit s = bare(vec3(0, 0, 0))
+    frame = added(edit s, fixed(box(vec3(0.1, 2, 0.1)), vec3(0, 1, 0)))
+    panel = added(edit s, Body{..body(box(vec3(1, 2, 0.05)), vec3(0.55, 1, 0)), spin: vec3(0, 6, 0), drag: 0})
+    door = tied(edit s, Joint{..hinge(s.bodies, frame, panel, vec3(0.05, 1, 0), vec3(0, 1, 0)), from: -0.5, to: 1.5})
+    run_for(edit s, 120)
+    q = now_is(s, panel).turned
+    # Half of 1.5 radians: sin 0.75. It has stopped there, and hangs straight.
+    require close_to(q.y, 0.6816, 0.003) and close_to(q.x, 0, 0.001)
+    # A motor that is strong enough goes as fast as it is told, the other way and to the end.
+    s.space.joints.items[door.slot] = Joint{..s.space.joints.items[door.slot], drive: -1, force: 5000}
+    run_for(edit s, 30)
+    require close_to(now_is(s, panel).spin.y, -1, 0.01)
+    run_for(edit s, 180)
+    require close_to(now_is(s, panel).turned.y, -0.2474, 0.005) and is_resting(now_is(s, panel))
+    # Without its ends it goes round and round, and a brake stops it.
+    s.space.joints.items[door.slot] = Joint{..hinge(s.bodies, frame, panel, vec3(0.05, 1, 0), vec3(0, 1, 0)), drive: 12, force: 5000}
+    run_for(edit s, 120)
+    require close_to(now_is(s, panel).spin.y, 12, 0.15) and close_to(distance(now_is(s, panel).at, vec3(0.05, 1, 0)), 0.5, 0.01)
+    s.space.joints.items[door.slot] = Joint{..s.space.joints.items[door.slot], drive: 0}
+    run_for(edit s, 60)
+    require magnitude(now_is(s, panel).spin) < 0.01
+
+define test_a_lift_on_a_rail_goes_to_its_end():
+    edit s = scene()
+    ground = Id{slot: 0, turn: 1}
+    lift = added(edit s, body(box(vec3(2, 0.2, 2)), vec3(0, 1, 0)))
+    load = added(edit s, body(box(vec3(0.5, 0.5, 0.5)), vec3(0.7, 1.35, 0.6)))
+    _ = tied(edit s, Joint{..slide(s.bodies, ground, lift, vec3(0, 1, 0)), from: 0, to: 2, drive: 1, force: 20000})
+    run_for(edit s, 60)
+    require close_to(now_is(s, lift).at.y, 2, 0.05)
+    run_for(edit s, 180)
+    # Aslant it does not go, though what it carries stands by its corner.
+    require close_to(now_is(s, lift).at.y, 3, 0.01) and size_of(now_is(s, lift).turned.x) + size_of(now_is(s, lift).turned.z) < 0.002
+    require close_to(now_is(s, load).at.y, 3.35, 0.02) and is_resting(now_is(s, load))
+
+define test_a_weld_holds_until_it_breaks():
+    edit s = scene()
+    wall_id = added(edit s, fixed(box(vec3(1, 1, 1)), vec3(0, 5, 0)))
+    edit beam: list of Id = [wall_id]
+    edit welds: list of Id = []
+    loop i in 0 until 3:
+        beam = append(beam, added(edit s, Body{..body(box(vec3(1, 0.4, 0.4)), vec3(1 + i, 5, 0)), mass: 10}))
+        # The innermost bears 10 kilos at one, two and three metres less a half.
+        welds = append(welds, tied(edit s, Joint{..weld(s.bodies, beam[i], beam[i + 1], vec3(0.5 + i, 5, 0)), bends_at: 1000}))
+    run_for(edit s, 120)
+    require close_to(now_is(s, beam[3]).at.y, 5, 0.02) and is_resting(now_is(s, beam[3]))
+    # Fifty kilos more at the end is too much for it.
+    heavy_one = added(edit s, Body{..body(box(vec3(0.5, 0.5, 0.5)), vec3(3, 5.5, 0)), mass: 50})
+    run_for(edit s, 25)
+    require s.space.joints.items[welds[0].slot].broken and not s.space.joints.items[welds[2].slot].broken
+    # The two that still hold fall as one.
+    require close_to(distance(now_is(s, beam[2]).at, now_is(s, beam[3]).at), 1, 0.02) and now_is(s, beam[1]).at.y < 4.9
+    run_for(edit s, 95)
+    require now_is(s, beam[1]).at.y < 1 and now_is(s, heavy_one).at.y < 1.5
+
+define test_a_rope_goes_slack_and_a_rod_does_not():
+    edit s = bare(vec3(0, -9.8, 0))
+    top = added(edit s, fixed(ball(0.1), vec3(0, 10, 0)))
+    on_rope = added(edit s, body(ball(0.1), vec3(2, 10, 0)))
+    on_rod = added(edit s, body(ball(0.1), vec3(-2, 10, 0)))
+    r = tied(edit s, rope(s.bodies, top, on_rope, vec3(0, 10, 0), vec3(2, 10, 0)))
+    s.bodies.items[on_rope.slot] = Body{..now_is(s, on_rope), at: vec3(1, 10, 0), drag: 0}
+    _ = tied(edit s, rod(s.bodies, top, on_rod, vec3(0, 10, 0), vec3(-2, 10, 0)))
+    run_for(edit s, 20)
+    # One falls freely, the other already swings.
+    require close_to(now_is(s, on_rope).at.x, 1, 0.001) and close_to(now_is(s, on_rope).at.y, 10 - 0.57, 0.02)
+    edit most_off: f32 = 0
+    edit longest: f32 = 0
+    loop _i in 0 until 120:
+        run_for(edit s, 1)
+        most_off = most_of(most_off, size_of(distance(now_is(s, on_rod).at, vec3(0, 10, 0)) - 2))
+        longest = most_of(longest, distance(now_is(s, on_rope).at, vec3(0, 10, 0)))
+    require most_off < 0.01 and longest > 1.98 and longest < 2.03 and exists(s.who, r)
+
+define test_a_spring_swings_as_fast_as_it_should():
+    edit s = bare(vec3(0, 0, 0))
+    top = added(edit s, fixed(ball(0.1), vec3(0, 10, 0)))
+    hung = added(edit s, Body{..body(ball(0.1), vec3(0, 8, 0)), mass: 1, drag: 0})
+    # A kilo that swings once a second: the square of 2 pi.
+    _ = tied(edit s, spring(s.bodies, top, hung, vec3(0, 10, 0), vec3(0, 8, 0), 39.478))
+    s.bodies.items[hung.slot] = Body{..now_is(s, hung), at: vec3(0, 7.5, 0)}
+    run_for(edit s, 30)
+    require now_is(s, hung).at.y > 8.4
+    run_for(edit s, 30)
+    require now_is(s, hung).at.y < 7.65
+
+# A car on four wheels, its middle at `at`, along x.
+define car(edit s: Scene, at: Vec3) -> list of Id:
+    hull_id = added(edit s, Body{..body(box(vec3(3, 0.6, 1.4)), at), mass: 1200})
+    edit out: list of Id = [hull_id]
+    loop i in 0 until 4:
+        place_at = add(at, vec3(if i < 2 then 1.1 else -1.1, -0.4, if i % 2 is 0 then 0.8 else -0.8))
+        round_one = added(edit s, Body{..body(ball(0.4), place_at), mass: 25, grip: 1})
+        out = append(out, round_one)
+        out = append(out, tied(edit s, wheel(s.bodies, hull_id, round_one, vec3(0, 0, 1))))
+    out
+
+define test_a_car_drives_and_steers():
+    edit s = scene()
+    all = car(edit s, vec3(0, 0.8, 0))
+    run_for(edit s, 120)
+    # It stands as it was made, and rests.
+    require close_to(now_is(s, all[0]).at.y, 0.8, 0.03) and is_resting(now_is(s, all[0]))
+    loop i in 0 until 4:
+        slot = all[2 + i * 2].slot
+        # Against the clock about z is backwards.
+        s.space.joints.items[slot] = Joint{..s.space.joints.items[slot], drive: -25, force: 500}
+    run_for(edit s, 240)
+    # Ten metres a second, straight on and level.
+    require close_to(now_is(s, all[0]).speed.x, 10, 0.5) and size_of(now_is(s, all[0]).at.z) < 0.1 and close_to(turn(now_is(s, all[0]).turned, vec3(0, 1, 0)).y, 1, 0.01)
+    loop i in 0 until 2:
+        slot = all[2 + i * 2].slot
+        s.space.joints.items[slot] = Joint{..s.space.joints.items[slot], axis_a: turn(quat_about(vec3(0, 1, 0), 0.15), vec3(0, 0, 1))}
+    run_for(edit s, 60)
+    # To the left, against the clock seen from above, and on its wheels.
+    require now_is(s, all[0]).speed.z < -2 and turn(now_is(s, all[0]).turned, vec3(0, 1, 0)).y > 0.95
+
+define test_joints_hold_in_the_plane():
+    edit s = bare(vec3(0, -9.8, 0))
+    edit before_it = added(edit s, fixed(rect(1, 1), vec3(-0.5, 0, 0)))
+    edit all: list of Id = []
+    loop i in 0 until 8:
+        id = added(edit s, body(if i is 7 then made_of(edit s.space, [piece(circle(0.4), vec3(0, 0, 0)), piece(rect(1, 0.2), vec3(0, 0, 0))]) else rect(1, 0.2), vec3(0.5 + i, 0, 0)))
+        _ = tied(edit s, if i % 2 is 0 then hinge(s.bodies, before_it, id, vec3(i, 0, 0), vec3(0, 0, 1)) else if i is 3 then weld(s.bodies, before_it, id, vec3(i, 0, 0)) else pin(s.bodies, before_it, id, vec3(i, 0, 0)))
+        all = append(all, id)
+        before_it = id
+    far_end = added(edit s, fixed(rect(1, 1), vec3(8.5, 0, 0)))
+    _ = tied(edit s, spring(s.bodies, before_it, far_end, vec3(8, 0, 0), vec3(8, 0, 0), 20000, 2000))
+    dropped = added(edit s, body(circle(0.3), vec3(4, 2, 0)))
+    run_for(edit s, 300)
+    loop id in all:
+        b = now_is(s, id)
+        require b.at.z is 0 and b.turned.x is 0 and b.turned.y is 0 and b.at.y < 0.1 and b.at.y > -4
+    # What fell on the bridge lies in the middle of it.
+    require close_to(now_is(s, dropped).at.x, 4, 1.5) and now_is(s, dropped).at.y > now_is(s, all[3]).at.y
+
+define test_two_joined_do_not_meet_unless_asked():
+    edit s = bare(vec3(0, 0, 0))
+    a = added(edit s, body(ball(0.5), vec3(0, 0, 0)))
+    b = added(edit s, body(ball(0.5), vec3(0.6, 0, 0)))
+    j = tied(edit s, rope(s.bodies, a, b, vec3(0, 0, 0), vec3(0.6, 0, 0)))
+    s.space.joints.items[j.slot] = Joint{..s.space.joints.items[j.slot], meets: false}
+    run_for(edit s, 60)
+    require close_to(distance(now_is(s, a).at, now_is(s, b).at), 0.6, 0.001) and is_resting(now_is(s, a))
+    # Without the rope they do not lie in each other.
+    _ = remove(edit s.who, j)
+    run_for(edit s, 120)
+    require distance(now_is(s, a).at, now_is(s, b).at) > 0.97
+
+define test_joints_can_be_turned_back_too():
+    edit s = bare(vec3(0, -9.8, 0))
+    _ = added(edit s, fixed(field(edit s, 3), vec3(0, 0, 0)))
+    all = car(edit s, vec3(-2, 2, 1))
+    s.space.joints.items[all[2].slot] = Joint{..s.space.joints.items[all[2].slot], drive: -20, force: 400, breaks_at: 60000}
+    edit before_it = all[0]
+    loop i in 0 until 6:
+        id = added(edit s, body(box(vec3(0.3, 0.2, 0.2)), vec3(-3.7 - i * 0.4, 2.5, 1)))
+        _ = tied(edit s, pin(s.bodies, before_it, id, vec3(-3.5 - i * 0.4, 2.5, 1)))
+        before_it = id
+    run_for(edit s, 50)
+    kept_one = s
+    run_for(edit s, 60)
+    edit again = kept_one
+    run_for(edit again, 60)
+    require again.bodies is s.bodies and again.space is s.space and s.bodies is not kept_one.bodies
 
 define test_time_can_be_turned_back_and_gives_the_same():
     edit s = scene()
