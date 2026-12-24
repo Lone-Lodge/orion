@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.

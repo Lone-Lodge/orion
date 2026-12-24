@@ -414,9 +414,10 @@ async function orionScreen(canvas, wasm, write) {
   };
   const turn = async () => {
     if (!open || failed) return page.close();
+    // Also when no picture is made this time, so that a short press is not missed.
+    page.pads();
     if (card && card.late()) return requestAnimationFrame(turn);
     page.fit();
-    page.pads();
     try {
       await call('orion_screen_turn');
     } catch (e) {
