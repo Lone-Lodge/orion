@@ -16,6 +16,9 @@ const KEYS = [null,
   'ShiftRight', 'ControlRight', 'AltRight', 'CapsLock',
   ...'0123456789'.split('').map((c) => `Numpad${c}`),
   'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadEnter', 'NumpadDecimal', 'IntlBackslash'];
+// After the keys come the sixteen buttons of a pad, in the order the browser has them, and
+// the left stick up, down, left and right.
+const PAD = KEYS.length;
 
 // The canvas: how large it is, and what is done in it.
 function screenWindow(canvas) {
@@ -36,6 +39,19 @@ function screenWindow(canvas) {
     canvas.width = width;
     canvas.height = height;
     add(EVENT.resize, 0, width, height);
+  };
+  let padsBefore = 0;
+  const pads = () => {
+    let down = 0;
+    const all = document.hasFocus() && navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of all) {
+      if (!pad || pad.mapping !== 'standard') continue;
+      for (let i = 0; i < 16; i++) if (pad.buttons[i]?.pressed) down |= 1 << i;
+      const [x, y] = pad.axes;
+      down |= (y < -0.5) << 16 | (y > 0.5) << 17 | (x < -0.5) << 18 | (x > 0.5) << 19;
+    }
+    for (let i = 0; i < 20; i++) if ((down ^ padsBefore) >> i & 1) add(down >> i & 1 ? EVENT.keyDown : EVENT.keyUp, PAD + i);
+    padsBefore = down;
   };
   const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
   const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
@@ -73,7 +89,7 @@ function screenWindow(canvas) {
     on(canvas, 'blur', () => add(EVENT.blur));
   };
   return {
-    open, fit, scale,
+    open, fit, pads, scale,
     close: () => stops.abort(),
     next: () => { now = events.shift() || { kind: 0 }; return now.kind; },
     get now() { return now; },
@@ -400,6 +416,7 @@ async function orionScreen(canvas, wasm, write) {
     if (!open || failed) return page.close();
     if (card && card.late()) return requestAnimationFrame(turn);
     page.fit();
+    page.pads();
     try {
       await call('orion_screen_turn');
     } catch (e) {
