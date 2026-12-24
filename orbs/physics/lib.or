@@ -41,7 +41,9 @@ public type Shape: size: Vec3, round: f32, hull: u32, parts: u32, flat: truth, w
 #   turns    false never turns, as a character does not
 #   ghost    true is met but not felt: a place that notices who comes
 #   still    for how long it has been still
-public type Body: at: Vec3, turned: Quat, speed: Vec3, spin: Vec3, shape: Shape, mass: f32, bounce: f32, grip: f32, drag: f32, pull: f32, group: u32, meets: u32, turns: truth, ghost: truth, still: f32
+#   wakes_at when it rests, whoever touches it slower than this does not wake it, but lies
+#            against it as against a wall; 0 rests and wakes with all it touches
+public type Body: at: Vec3, turned: Quat, speed: Vec3, spin: Vec3, shape: Shape, mass: f32, bounce: f32, grip: f32, drag: f32, pull: f32, group: u32, meets: u32, turns: truth, ghost: truth, still: f32, wakes_at: f32
 
 # Two bodies that touch. `normal` points from `a` to `b`, `push` is how hard they were
 # pushed apart in the last step (kilos times metres a second), `began` that they did not
@@ -682,7 +684,7 @@ define kept(edit forms: Forms, ps: list of Vec3, sides: list of Side, rings: lis
 # As heavy as water. Say otherwise with `Body{..body(shape, at), mass: 5}`.
 public define body(shape: Shape, at: Vec3) -> Body:
     example body(box(vec3(1, 1, 1)), vec3(0, 5, 0)).mass is 1000
-    Body{at: add(at, shape.middle), turned: quat_none(), speed: zero, spin: zero, shape: shape, mass: shape.volume * 1000, bounce: 0, grip: 0.6, drag: 0.05, pull: 1, group: 1, meets: 4294967295, turns: true, ghost: false, still: 0}
+    Body{at: add(at, shape.middle), turned: quat_none(), speed: zero, spin: zero, shape: shape, mass: shape.volume * 1000, bounce: 0, grip: 0.6, drag: 0.05, pull: 1, group: 1, meets: 4294967295, turns: true, ghost: false, still: 0, wakes_at: 0}
 
 # Moved by nothing: ground and walls. With a `speed` it is a lift.
 public define fixed(shape: Shape, at: Vec3) -> Body:
@@ -1819,8 +1821,11 @@ public define simulate(edit bodies: Column<Body>, edit space: Space, world: Worl
     news = joints_now(edit bodies.items, edit space, turns, world)
     if notice(edit bodies.items, edit space, turns, edit stirred, dt) or news:
         gather(edit bodies.items, edit space, turns, stirred, news, dt)
-    meet_all(edit space.touches, bodies.items, space.forms, space.leaves, space.firsts, stirred, turns, dt)
+    busy = meet_all(edit space.touches, bodies.items, space.forms, space.leaves, space.firsts, stirred, turns, dt)
     if dt <= 0: return
+    if not busy:
+        note_felt(edit space.touches)
+        return
     groups = who_is_awake(edit bodies.items, space.touches, space.ties, turns, stirred)
     move_all(edit bodies.items, edit space, turns, groups, dt)
     loop slot in 0 until n:
@@ -1932,12 +1937,14 @@ define is_taken(forms: Forms, bodies: list of Body, slot: number, part: number) 
 
 no_solid = Solid{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0, y: 0, z: 0}, round: 0, hull: 0, three: 0, flat: false, wide: Vec3{x: 0, y: 0, z: 0}, inner: 0}
 
-# Only what somebody who moves has to do with is looked at.
-define meet_all(edit touches: list of Touch, bodies: list of Body, forms: Forms, leaves: list of Leaf, firsts: list of u32, stirred: list of truth, turns: list of u32, dt: f32):
+# Only what somebody who moves has to do with is looked at. Answers whether there is anything to do.
+define meet_all(edit touches: list of Touch, bodies: list of Body, forms: Forms, leaves: list of Leaf, firsts: list of u32, stirred: list of truth, turns: list of u32, dt: f32) -> truth:
+    edit any_moves = false
     edit moves: list of truth = []
     edit wanted: list of truth = []
     loop slot in 0 until length(bodies):
         moves = append(moves, turns[slot] is not 0 and (stirred[slot] or is_moving(bodies[slot])))
+        if moves[slot]: any_moves = true
         wanted = append(wanted, false)
     edit busy: list of u32 = []
     loop i in 0 until length(touches):
@@ -1945,7 +1952,7 @@ define meet_all(edit touches: list of Touch, bodies: list of Body, forms: Forms,
             busy = append(busy, i as u32)
             wanted[touches[i].a] = true
             wanted[touches[i].b] = true
-    if length(busy) is 0: return
+    if length(busy) is 0: return any_moves
     edit found: list of Found = []
     edit looked: list of truth = []
     loop _i in busy:
@@ -1987,6 +1994,7 @@ define meet_all(edit touches: list of Touch, bodies: list of Body, forms: Forms,
             loop k in i until to:
                 if any and touches[k].state is 3: touches[k] = Touch{..touches[k], state: 0}
         after = to
+    true
 
 # Is what is near these three corners of ground, or this piece, so near that they may meet?
 define over_three(touches: list of Touch, i: number, bodies: list of Body, firsts: list of u32, tight: list of Cover, forms: Forms) -> truth:
@@ -2035,8 +2043,11 @@ type Groups: awake: list of truth, first: list of u32
 define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: list of Tie, turns: list of u32, stirred: list of truth) -> Groups:
     edit above: list of u32 = []
     loop slot in 0 until length(bodies): above = append(above, slot as u32)
+    # Most only are near each other.
+    edit met_now: list of u32 = []
     loop i in 0 until length(touches):
         if touches[i].count > 0 or touches[i].state is 3:
+            if touches[i].count > 0 and bodies[touches[i].a].mass > 0 and bodies[touches[i].b].mass > 0 and not bodies[touches[i].a].ghost and not bodies[touches[i].b].ghost: met_now = append(met_now, i as u32)
             a = touches[i].a
             b = touches[i].b
             a_heavy = bodies[a].mass > 0
@@ -2048,7 +2059,24 @@ define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: lis
                 gone = parted and (stirred[a] or stirred[b] or goes(bodies[a]) or goes(bodies[b]))
                 if a_heavy and (gone or (not b_heavy and (stirred[b] or is_moving(bodies[b])))): bodies[a] = Body{..bodies[a], still: 0}
                 if b_heavy and (gone or (not a_heavy and (stirred[a] or is_moving(bodies[a])))): bodies[b] = Body{..bodies[b], still: 0}
-                if a_heavy and b_heavy and not parted: join_two(edit above, a, b)
+    # Whoever is `by_itself` rests although it touches somebody who moves, until that one is
+    # fast enough. Those that a joint holds together do as each other.
+    edit by_itself: list of truth = []
+    loop slot in 0 until length(bodies): by_itself = append(by_itself, bodies[slot].wakes_at > 0 and bodies[slot].mass > 0)
+    loop t in ties:
+        by_itself[t.a] = false
+        by_itself[t.b] = false
+    edit roused: list of u32 = []
+    loop i in met_now:
+        a = to_whole(touches[i].a)
+        b = to_whole(touches[i].b)
+        if by_itself[a] and is_resting(bodies[a]) and stir_of(bodies[b]) > bodies[a].wakes_at: roused = append(roused, a as u32)
+        if by_itself[b] and is_resting(bodies[b]) and stir_of(bodies[a]) > bodies[b].wakes_at: roused = append(roused, b as u32)
+    loop slot in roused: bodies[slot] = Body{..bodies[slot], still: 0}
+    loop i in met_now:
+        a = to_whole(touches[i].a)
+        b = to_whole(touches[i].b)
+        if not (by_itself[a] and is_resting(bodies[a])) and not (by_itself[b] and is_resting(bodies[b])): join_two(edit above, a, b)
     loop t in ties:
         a_heavy = bodies[t.a].mass > 0
         b_heavy = bodies[t.b].mass > 0
@@ -2068,8 +2096,11 @@ define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: lis
     loop slot in 0 until length(bodies):
         if awake[slot]: shortest[above[slot]] = least_of(shortest[above[slot]], bodies[slot].still)
     loop slot in 0 until length(bodies):
-        if awake[slot]: bodies[slot] = Body{..bodies[slot], still: shortest[above[slot]]}
+        if awake[slot] and not by_itself[slot]: bodies[slot] = Body{..bodies[slot], still: shortest[above[slot]]}
     Groups{awake: awake, first: above}
+
+# As fast as any part of it goes, about.
+define stir_of(b: Body) -> f32: if is_resting(b) then 0 else magnitude(b.speed) + magnitude(b.spin) * magnitude(b.shape.wide)
 
 define top_of(above: list of u32, slot: number) -> number:
     edit at = slot
@@ -2259,11 +2290,11 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
         paces = append(paces, Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
         # As `ease_of`, which is too long to be put here by itself.
         eases = append(eases, eased(spread_turned(spread_back(bodies[slot].shape.spread), frame_of(bodies[slot].turned)), bodies[slot].mass, bodies[slot].shape.spread.zz, bodies[slot].turns, bodies[slot].shape.flat))
-    # Those without a mass come last, once for each touch: many jobs stand on one floor.
+    # Those without a mass, or that rest by themselves, come last, once for each touch: many jobs stand on one floor.
     loop place in all.touch_starts[j] until all.touch_starts[j + 1]:
         i = all.touches[place]
-        a_fixed = bodies[touches[i].a].mass <= 0
-        if a_fixed or bodies[touches[i].b].mass <= 0:
+        a_fixed = all.number_of[touches[i].a] is 0
+        if a_fixed or all.number_of[touches[i].b] is 0:
             other = if a_fixed then touches[i].a else touches[i].b
             paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
             eases = append(eases, Ease{move: 0, turn: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}})
@@ -2287,8 +2318,8 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
         i = all.touches[place]
         a = touches[i].a
         b = touches[i].b
-        a_fixed = bodies[a].mass <= 0
-        b_fixed = bodies[b].mass <= 0
+        a_fixed = all.number_of[a] is 0
+        b_fixed = all.number_of[b] is 0
         na = if a_fixed then guest else all.number_of[a] - 1
         nb = if b_fixed then guest else all.number_of[b] - 1
         if a_fixed or b_fixed: guest += 1
@@ -2457,6 +2488,10 @@ define keep_pushes(edit touches: list of Touch, all: Jobs, done: list of Done, a
     loop n, i in all.felt_now:
         j = all.job_of[if awake[touches[i].a] then touches[i].a else touches[i].b]
         touches[i] = with_pushes(touches[i], done[j].pushes[all.hold_of[n] - 1])
+    note_felt(edit touches)
+
+# Who is felt from now on, still is, or no longer.
+define note_felt(edit touches: list of Touch):
     loop i in 0 until length(touches):
         was = touches[i].felt
         # What only is near is most of them.
@@ -2861,6 +2896,30 @@ define test_a_tower_stands_until_its_foot_goes():
     _ = remove(edit s.who, all[0])
     run_for(edit s, 60)
     require now_is(s, all[1]).at.y < 0.6 and now_is(s, all[9]).at.y < 8.9
+
+define test_a_heap_may_rest_one_by_one():
+    edit s = scene()
+    edit ids: list of Id = []
+    loop i in 0 until 4: ids = append(ids, added(edit s, Body{..body(box(vec3(1, 1, 1)), vec3(i * 1.01, 0.5, 0)), wakes_at: 0.5}))
+    run_for(edit s, 60)
+    loop id in ids: require is_resting(now_is(s, id))
+    # One who comes gently lies down on them and wakes nobody.
+    on_top = added(edit s, Body{..body(box(vec3(1, 1, 1)), vec3(1.5, 1.51, 0)), wakes_at: 0.5})
+    run_for(edit s, 10)
+    loop id in ids: require is_resting(now_is(s, id))
+    run_for(edit s, 60)
+    require is_resting(now_is(s, on_top)) and close_to(now_is(s, on_top).at.y, 1.5, 0.02)
+    # And falls when what it lies on is gone.
+    _ = remove(edit s.who, ids[1])
+    _ = remove(edit s.who, ids[2])
+    run_for(edit s, 10)
+    require not is_resting(now_is(s, on_top))
+    run_for(edit s, 90)
+    require close_to(now_is(s, on_top).at.y, 0.5, 0.02)
+    # A hard one wakes who it hits.
+    _ = added(edit s, Body{..body(ball(0.4), vec3(6, 0.5, 0)), speed: vec3(-12, 0, 0)})
+    run_for(edit s, 20)
+    require now_is(s, ids[3]).at.x < 3
 
 define test_a_hit_hands_the_speed_over():
     edit s = scene()

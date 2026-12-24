@@ -28,6 +28,9 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
   who is not as it left them. A body of mass 0 is moved only by its own speed, as a lift.
 - **What is still costs next to nothing.** A pile that has been still for half a second
   rests, and wakes when something touches it or what it stood on goes away.
+  Those that touch rest and wake together. In a large heap somebody always rocks a little:
+  give each `wakes_at: 0.5` and they rest one by one, and only wake for what comes at them
+  faster than that, in metres a second. `fracture` does so with rubble.
 - **What is fast does not go through walls**: a bullet stops at the first one.
 - **A ghost is met but not felt**: a door that opens, a coin to pick up. Bits in `group`
   and `meets` say who can meet whom at all.
