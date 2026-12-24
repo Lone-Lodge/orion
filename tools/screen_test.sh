@@ -12,6 +12,11 @@ fail=0
 x=""
 trap '[ -z "$x" ] || kill "$x" 2>/dev/null' EXIT
 
+# limit seconds command...: a program that hangs is ended. A Mac has no `timeout`.
+limit() {
+    if command -v timeout > /dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi
+}
+
 # judge name file: every line said, and nothing wrong or missing in it.
 judge() {
     sed "s/^/  $1: /" "$2" | cut -c1-400
@@ -28,7 +33,7 @@ done
 layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 [ -n "$layers" ] && export ORION_GPU_CHECK=1
 
-timeout 100 "$work/card" > "$work/card.txt" 2>&1
+limit 100 "$work/card" > "$work/card.txt" 2>&1
 judge card "$work/card.txt" "can grow"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
@@ -40,7 +45,7 @@ fi
 if grep -q SKIP "$work/card.txt"; then echo "  window: SKIP no graphics card here"
 elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SKIP no screen here"
 else
-    timeout 60 "$work/window" > "$work/window.txt" 2>&1
+    limit 60 "$work/window" > "$work/window.txt" 2>&1
     judge window "$work/window.txt" "seen:"
 fi
 
@@ -49,7 +54,7 @@ else
     for name in card window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        timeout 60 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        limit 60 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel"
