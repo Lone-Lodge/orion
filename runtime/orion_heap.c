@@ -973,9 +973,6 @@ void *orion_list_wider_shaped(const void *from, long long shape) {
     return old[1] ? orion_list_wider(from) : list_copy(old, 16, shape, 0);
 }
 
-/* What the compiler in tools/seed calls it. */
-void *orion_list_wider_truth(const void *from) { return orion_list_wider_shaped(from, SHAPE_TRUTH); }
-
 /* A list that is written in place, with room for one more item in this shape. A
  * large one grows where it lies: it is made with addresses to spare, which cost
  * nothing. */
