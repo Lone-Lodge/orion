@@ -112,6 +112,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`min`, `max`, `abs` and `clamp` answer with the kind of number they are given**, call
+  by call, as does a function of one's own that only reckons with what it is given. One
+  fraction given to `max` used to make every other call of it answer with one.
+- **`each` over whole numbers** gave wrong numbers when `each` met a fraction elsewhere.
 - **The same value spread before a branch and in it**, `P{..p, x: 1}`, was refused.
 - **`round` of an `f32` works in a page.**
 - **A `0` or `false` in JSON reads as 0.** `json_whole` answered an address.
