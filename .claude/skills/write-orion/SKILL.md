@@ -54,7 +54,9 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 - `proven define` is refused until the compiler sees that nothing in it can stop. The
   error names the fact that is missing: ask it with `if`, or `require` it first in the
   function and the caller must see to it.
-- `ensure` is checked when its block is left, not where it stands.
+- `ensure` is checked when its block is left, not where it stands. One the
+  compiler can prove costs nothing when the program runs; one that is surely broken on a
+  way out is refused.
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
   type you use it as is the type it gets.
 - For a web page: `orbit web file.or`. A whole number reaches JavaScript as a BigInt.

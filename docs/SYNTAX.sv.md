@@ -219,6 +219,8 @@ minne som tar slut, för djup rekursion eller en loop utan slut.
 
 - `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
   varje väg ut: `ensure r > 0` högst upp gäller värdet `r` har när funktionen svarar.
+  Kan kompilatorn bevisa löftet prövas det inte när programmet kör, och kostar inget. Bryts
+  det säkert på någon väg ut byggs programmet inte. Går det inte att avgöra prövas det som förut.
 - `defer expr` - kör vid utträde (LIFO). Namnen betyder det de betyder där `defer` står;
   värdet läses när uttrycket körs.
 - `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer:

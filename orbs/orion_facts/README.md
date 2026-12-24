@@ -24,4 +24,8 @@ numbers are (`i` is less than `length(xs)`), guesses what holds round a loop and
 tries the guess, and follows the functions that are called, by what they `require`
 first and what they answer.
 
+`settled_promises` is the same proof for every `ensure` in the program: one that always
+holds is not checked when the program runs, and one that is broken on a way out is
+refused. The rest are checked as before. It does nothing in a program without `ensure`.
+
 A call is held against the `require` lines that open the function it calls.
