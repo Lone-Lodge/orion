@@ -88,6 +88,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`each` over whole numbers** gave wrong numbers when `each` met a fraction elsewhere.
 - **A `0` or `false` in JSON reads as 0.** `json_whole` answered an address.
 - **`capture` answers with all a command says.** It was cut off at 64 KB.
 - **A local binding shadows a same-named const.** Const inlining used to
