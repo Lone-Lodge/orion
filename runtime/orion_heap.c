@@ -559,6 +559,11 @@ static void plain_free(long long word) {
     if (word) cell_free((heap_head *)(uintptr_t)word - 1);
 }
 
+/* How much to take apart when `size` bytes are asked for: twice as many words, so
+ * what waits cannot grow faster than it goes. A list that was copied for every
+ * item added to it left gigabytes waiting. */
+#define TIDY_FOR(size) (64 + (long long)(size) / 4)
+
 /* Take waiting values apart, at most about `words` words of them. */
 static inline void heap_tidy(heap_head **waiting, long long words) {
     while (*waiting && words > 0) {
@@ -666,7 +671,7 @@ static inline heap_head *small_take(int class) {
 }
 
 __attribute__((noinline)) static heap_head *own_take(size_t size, size_t room) {
-    if (own_waiting) heap_tidy(&own_waiting, 64);
+    if (own_waiting) heap_tidy(&own_waiting, TIDY_FOR(size));
     if (size > HEAP_SMALL) {
         heap_enter();
         heap_head *cell = large_take(size, room);
@@ -685,7 +690,7 @@ __attribute__((noinline)) static heap_head *own_take(size_t size, size_t room) {
 static heap_head *heap_take(size_t size, size_t room) {
     if (THREADS_LIVE) return own_take(size, room);
     if (!heap_base) heap_open();
-    if (heap_waiting) heap_tidy(&heap_waiting, 64);
+    if (heap_waiting) heap_tidy(&heap_waiting, TIDY_FOR(size));
     return size > HEAP_SMALL ? large_take(size, room) : small_take(class_of[(size + 15) / 16]);
 }
 

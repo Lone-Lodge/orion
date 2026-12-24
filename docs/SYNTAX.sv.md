@@ -353,8 +353,11 @@ annars hade `log.error` tagit `error(m)` ifrån varje program som skriver det.
 Funktioner OCH typer hämtas. Sökvägen har två halvor: **nära** är det projektet deklarerat
 plus verktygskedjan och katalogerna runt entryn, **fjärran** är `orbit`s svep över hela
 arbetsytan som får `namn = "*"` att lösa sig var det än ligger. Båda går att `use`:a; bara
-de nära hämtas åt dig. Gränsen behövs för att ett typnamn är en **global layout-nyckel**:
-utan den drog kompilatorns egen `Param` in ett systerprojekts `Param` och bygget länkade inte.
+de nära hämtas åt dig.
+
+**Namnen är orbens egna.** Två orbar får ha var sin funktion, typ, variant eller konstant med
+samma namn, och en orb ser aldrig programmets. Menar du en av två utifrån säger du vilken:
+`use scene (Scene)`.
 
 Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
 folio från 6 till 2, orions egna orbar och verktyg
