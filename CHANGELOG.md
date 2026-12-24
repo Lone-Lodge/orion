@@ -126,6 +126,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A fraction that is only handed over in a `require`, an `ensure` or a `defer`** was refused:
+  the lines were never asked what numbers they hold.
 - **`slot_get(key, d)` answers `d` when the slot is empty.** The second value was dropped, and
   a list came out as "out of memory". A builtin given more than it takes is now refused.
 - **A parameter that is called goes before a choice of the same name**, `start(screen)`,
