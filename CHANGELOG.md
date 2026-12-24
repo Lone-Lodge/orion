@@ -126,6 +126,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`define half(x): x / 2` keeps the fraction of what it is given.** A parameter without a type
+  took 0.25 as 0.
 - **A fraction that is only handed over in a `require`, an `ensure` or a `defer`** was refused:
   the lines were never asked what numbers they hold.
 - **`slot_get(key, d)` answers `d` when the slot is empty.** The second value was dropped, and

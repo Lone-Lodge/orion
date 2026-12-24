@@ -12212,7 +12212,8 @@ define num_rewrite_fn(d: table) -> table:
                     ptel = append(ptel, num_resolve_part(ptels[pti], num_k_tvar(fname, get(p, "name"), pti)))
                 p2 = set(p, "type", set(get(p, "type"), "elems", ptel))
             else:
-                p2 = set(p, "type", num_resolve_site(get(p, "type"), num_k_var(fname, get(p, "name")), num_k_elem(fname, get(p, "name"))))
+                untyped = has(get_map(p, "type"), "untyped") and not slot_has(num_k_var(fname, get(p, "name")))
+                p2 = set(p, "type", if untyped then {"kind": "Unknown"} else num_resolve_site(get(p, "type"), num_k_var(fname, get(p, "name")), num_k_elem(fname, get(p, "name"))))
             if default_held:
                 p2 = set(p2, "default", num_real_elems(get_map(p, "default"), fname, num_k_elem(fname, get(p, "name"))))
         ps = append(ps, p2)
@@ -13052,6 +13053,46 @@ define follow_numbers(decls: [table]) -> [table]:
         done = append(done, if get(d, "kind") is "Fn" and length(found) > 0 then handed_on(d, found) else d)
     done
 
+# ---- A parameter without a type ----
+# `define half(x): x / 2` takes a number, so whether it has a fraction is asked as for
+# any other. One that turns out whole goes back to having no type: what is no number is
+# let through there. One that is called, or handed to where a function goes, is a function.
+define ask_untyped(decls: [table]) -> [table]:
+    edit any = false
+    edit takes: table of table = {}
+    loop d in decls:
+        if get(d, "kind") is "Fn":
+            takes[get(d, "name")] = d
+            loop p in get_list(d, "params"): any = any or is_untyped(p)
+    if not any or num_none(): return decls
+    edit out: [table] = []
+    loop d in decls: out = append(out, if get(d, "kind") is "Fn" then asked_untyped(d, takes) else d)
+    out
+
+define is_untyped(p: table) -> truth:
+    has(p, "type") and get(get_map(p, "type"), "kind") is "Unknown"
+
+define asked_untyped(d: table, takes: table of table) -> table:
+    edit params: [table] = []
+    loop p in get_list(d, "params"):
+        asks = is_untyped(p) and not is_used_as_function(get_map(d, "body"), get(p, "name"), takes)
+        params = append(params, if asks then set(p, "type", set(plain_type("number"), "untyped", 1)) else p)
+    set(d, "params", params)
+
+define is_used_as_function(given: table, name: text, takes: table of table) -> truth:
+    node = num_as_call(given)
+    if get(node, "kind") is "Call":
+        callee = get(node, "callee")
+        if callee is name: return true
+        params = if has(takes, callee) then get_list(takes[callee], "params") else []
+        loop i, arg in get_list(node, "args"):
+            if i < length(params) and get(arg, "kind") is "Ident" and get(arg, "name") is name and has(params[i], "type"):
+                kind = get(get_map(params[i], "type"), "kind")
+                if kind is "FnType" or get_or(get_map(params[i], "type"), "name", "") is "fn": return true
+    loop kid in own_kids(node, "read", "read"):
+        if is_used_as_function(kid.n, name, takes): return true
+    false
+
 # The pass. Register, then run rounds until one changes nothing, then rewrite.
 # A program with no `number` in it does one register walk and stops.
 define num_pass(program: table) -> table:
@@ -13061,7 +13102,7 @@ define num_pass(program: table) -> table:
     edit decls = []
     loop d in edits_pass(get_list(program, "decls")):
         decls = append(decls, num_own_names(d))
-    decls = follow_numbers(decls)
+    decls = follow_numbers(ask_untyped(decls))
     num_register(decls)
     decls = owner_pass(tell_answers(decls))
     edit rounds = 0
