@@ -1,0 +1,243 @@
+# world - many objects at once: who exists, and a column for each kind of data.
+#
+#   new_world  create  remove  exists  population  ids
+#   new_column  put  take_out  has_part  part_or
+#   update  update_with  update_with_two  ids_where  count_down
+#
+#   type Game: who: World, at: Column<Vec3>, speed: Column<Vec3>
+#
+#   id = create(edit game.who)
+#   put(edit game.at, game.who, id, vec3(0, 10, 0))
+#   update_with(edit game.at, game.speed, game.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, speed))
+#
+# See README.md.
+
+# One object. The same place is used again when it is gone, with another `turn`, so
+# an old id never means the new object.
+public type Id: slot: u32, turn: u32
+
+# Who exists. A place has an odd turn while an object is in it. The first `left` of
+# `free` are places that were left.
+public type World: turns: list of u32, free: list of u32, left: number, alive: number
+
+# One kind of data, a place for every object. `turns` says whose each item is, 0
+# where there has been none; what a removed object had is nobody's.
+public type Column given item: turns: list of u32, items: list of item
+
+last_turn = 4294967295
+
+public define new_world() -> World:
+    example population(new_world()) is 0
+    World{turns: [], free: [], left: 0, alive: 0}
+
+public define population(world: World) -> number:
+    example population(new_world()) is 0
+    world.alive
+
+# A new object, in the place that was left last, or a new one.
+# no example: changes what it is given - proven by test_an_old_id_never_means_a_new_object
+public define create(edit world: World) -> Id:
+    world.alive += 1
+    if world.left is 0:
+        world.turns = append(world.turns, 1 as u32)
+        return Id{slot: length(world.turns) - 1, turn: 1}
+    world.left -= 1
+    slot = world.free[world.left]
+    world.turns[slot] = world.turns[slot] + 1
+    Id{slot: slot, turn: world.turns[slot]}
+
+# The object is gone, and so is all it had. `false` if it already was.
+# no example: changes what it is given - proven by test_an_old_id_never_means_a_new_object
+public define remove(edit world: World, id: Id) -> truth:
+    if not exists(world, id):
+        return false
+    world.alive -= 1
+    if id.turn is last_turn:
+        # Its turns are used up, and nobody gets the place again.
+        world.turns[id.slot] = 2
+    else:
+        world.turns[id.slot] = id.turn + 1
+        if world.left < length(world.free):
+            world.free[world.left] = id.slot
+        else:
+            world.free = append(world.free, id.slot)
+        world.left += 1
+    true
+
+public define exists(world: World, id: Id) -> truth:
+    example not exists(new_world(), Id{slot: 0, turn: 1})
+    id.slot < length(world.turns) and world.turns[id.slot] is id.turn
+
+# Everyone there is, in the order of their places.
+public define ids(world: World) -> list of Id:
+    example length(ids(new_world())) is 0
+    edit out: list of Id = []
+    loop slot, turn in world.turns:
+        if turn % 2 is 1:
+            out = append(out, Id{slot: slot, turn: turn})
+    out
+
+# --- One kind of data ---
+
+# no example: says its type where it is made - proven by test_a_part_is_there_until_it_is_taken
+public define new_column given item () -> Column<item>:
+    Column{turns: [], items: []}
+
+# Gives the object this part, or another one. The object has to exist.
+# no example: changes what it is given - proven by test_a_part_is_there_until_it_is_taken
+public define put given item (edit column: Column<item>, world: World, id: Id, value: item):
+    require exists(world, id)
+    loop _gap in length(column.turns) to id.slot:
+        # Nobody's, and so never read.
+        column.turns = append(column.turns, 0 as u32)
+        column.items = append(column.items, value)
+    column.turns[id.slot] = id.turn
+    column.items[id.slot] = value
+
+# The object goes on without this part.
+# no example: changes what it is given - proven by test_a_part_is_there_until_it_is_taken
+public define take_out given item (edit column: Column<item>, id: Id):
+    if id.slot < length(column.turns) and column.turns[id.slot] is id.turn:
+        column.turns[id.slot] = 0
+
+# no example: needs a column of a type - proven by test_a_part_is_there_until_it_is_taken
+public define has_part given item (column: Column<item>, world: World, id: Id) -> truth:
+    exists(world, id) and id.slot < length(column.turns) and column.turns[id.slot] is id.turn
+
+# The object's part, or `other` if it has none or is gone.
+# no example: needs a column of a type - proven by test_a_part_is_there_until_it_is_taken
+public define part_or given item (column: Column<item>, world: World, id: Id, other: item) -> item:
+    if has_part(column, world, id) then column.items[id.slot] else other
+
+# The objects whose part passes the test, in the order of their places.
+#
+# To make and remove objects while a system runs, gather first and do it after: the
+# order is then the same every time.
+# no example: needs a column of a type - proven by test_who_is_gathered_comes_in_order
+public define ids_where given item (column: Column<item>, world: World, test: function(item) -> truth) -> list of Id:
+    edit out: list of Id = []
+    loop slot in 0 until length(column.items):
+        turn = column.turns[slot]
+        if turn is world.turns[slot] and test(column.items[slot]):
+            out = append(out, Id{slot: slot, turn: turn})
+    out
+
+# Time goes by: `by` off what every object has left. Answers those that have nothing
+# left, in the order of their places, and takes the part from them.
+# no example: changes what it is given - proven by test_time_runs_out_once
+public define count_down(edit column: Column<f32>, world: World, by: f32) -> list of Id:
+    done = ids_where(column, world, (left: f32) -> truth: left <= by)
+    loop id in done:
+        take_out(edit column, id)
+    update(edit column, world, (left: f32) -> f32: left - by)
+    done
+
+# --- Systems ---
+#
+# Every object that has the parts gets a new first one. The objects are taken on all
+# cores at once, each from what was there before, so the answer is always the same.
+
+# no example: changes what it is given - proven by test_systems_go_over_who_has_the_parts
+public define update given item (edit column: Column<item>, world: World, change: function(item) -> item):
+    change_each(edit column.items, column.turns, world.turns, change)
+
+define change_each given item (edit items: list of item, turns: list of u32, now: list of u32, change: function(item) -> item):
+    loop parallel i in 0 until length(items):
+        if turns[i] is now[i]: items[i] = change(items[i])
+
+# no example: changes what it is given - proven by test_systems_go_over_who_has_the_parts
+public define update_with given item, second (edit column: Column<item>, with: Column<second>, world: World, change: function(item, second) -> item):
+    n = min(length(column.items), length(with.items))
+    change_two(edit column.items, column.turns, with.items, with.turns, world.turns, n, change)
+
+define change_two given item, second (edit items: list of item, turns: list of u32, seconds: list of second, second_turns: list of u32, now: list of u32, n: number, change: function(item, second) -> item):
+    loop parallel i in 0 until n:
+        if turns[i] is now[i] and second_turns[i] is now[i]: items[i] = change(items[i], seconds[i])
+
+# no example: changes what it is given - proven by test_systems_go_over_who_has_the_parts
+public define update_with_two given item, second, third (edit column: Column<item>, with: Column<second>, also: Column<third>, world: World, change: function(item, second, third) -> item):
+    n = min(length(column.items), min(length(with.items), length(also.items)))
+    change_three(edit column.items, column.turns, with, also, world.turns, n, change)
+
+define change_three given item, second, third (edit items: list of item, turns: list of u32, with: Column<second>, also: Column<third>, now: list of u32, n: number, change: function(item, second, third) -> item):
+    seconds = with.items
+    second_turns = with.turns
+    thirds = also.items
+    third_turns = also.turns
+    loop parallel i in 0 until n:
+        if turns[i] is now[i] and second_turns[i] is now[i] and third_turns[i] is now[i]: items[i] = change(items[i], seconds[i], thirds[i])
+
+# --- Tests ---
+
+define test_an_old_id_never_means_a_new_object():
+    edit w = new_world()
+    first = create(edit w)
+    second = create(edit w)
+    require remove(edit w, first)
+    require not remove(edit w, first)
+    third = create(edit w)
+    require third.slot is first.slot and not exists(w, first) and exists(w, third)
+    require population(w) is 2 and ids(w) is [third, second]
+    # A place whose turns are used up is never given out again.
+    w.turns[third.slot] = last_turn
+    last = Id{slot: third.slot, turn: last_turn}
+    require exists(w, last) and remove(edit w, last) and not exists(w, last)
+    require create(edit w).slot is 2
+
+define test_a_part_is_there_until_it_is_taken():
+    edit w = new_world()
+    edit names: Column<text> = new_column()
+    a = create(edit w)
+    b = create(edit w)
+    put(edit names, w, b, "b")
+    require not has_part(names, w, a) and part_or(names, w, a, "none") is "none" and part_or(names, w, b, "none") is "b"
+    put(edit names, w, b, "B")
+    require part_or(names, w, b, "none") is "B"
+    take_out(edit names, b)
+    require not has_part(names, w, b)
+    # The next one in the place has nothing of what was there.
+    put(edit names, w, b, "again")
+    _ = remove(edit w, b)
+    c = create(edit w)
+    require c.slot is b.slot and not has_part(names, w, c) and not has_part(names, w, b)
+
+define test_systems_go_over_who_has_the_parts():
+    edit w = new_world()
+    edit at: Column<f32> = new_column()
+    edit speed: Column<f32> = new_column()
+    edit pull: Column<f32> = new_column()
+    loop i in 0 until 100:
+        id = create(edit w)
+        put(edit at, w, id, i)
+        if i % 2 is 0: put(edit speed, w, id, 0.5)
+        if i % 4 is 0: put(edit pull, w, id, 2)
+    _ = remove(edit w, ids(w)[8])
+    update(edit at, w, (a: f32) -> f32: a + 1)
+    update_with(edit at, speed, w, (a: f32, v: f32) -> f32: a + v)
+    update_with_two(edit at, speed, pull, w, (a: f32, v: f32, p: f32) -> f32: a + v * p)
+    loop id in ids(w):
+        i = id.slot
+        want = i + 1 + (if i % 2 is 0 then 0.5 else 0) + (if i % 4 is 0 then 1 else 0)
+        require part_or(at, w, id, 0) is want
+
+define test_who_is_gathered_comes_in_order():
+    edit w = new_world()
+    edit life: Column<number> = new_column()
+    loop i in 0 until 6:
+        id = create(edit w)
+        put(edit life, w, id, i % 3)
+    _ = remove(edit w, ids(w)[0])
+    dead = ids_where(life, w, (left: number) -> truth: left is 0)
+    require length(dead) is 1 and dead[0].slot is 3
+
+define test_time_runs_out_once():
+    edit w = new_world()
+    edit fuse: Column<f32> = new_column()
+    a = create(edit w)
+    b = create(edit w)
+    put(edit fuse, w, a, 0.5)
+    put(edit fuse, w, b, 1)
+    require count_down(edit fuse, w, 0.25) is []
+    require count_down(edit fuse, w, 0.25) is [a]
+    require count_down(edit fuse, w, 0.25) is [] and part_or(fuse, w, b, 0) is 0.25
+    require count_down(edit fuse, w, 0.25) is [b] and count_down(edit fuse, w, 9) is []
