@@ -356,6 +356,12 @@ const char *wire_next(long long sock, long long most) { (void)sock; (void)most; 
 const char *wire_sender(void) { return orion_text_empty(); }
 long long wire_port(long long sock) { (void)sock; return -1; }
 
+/* ---- speakers, for orbs/sound ---- */
+int IMPORT(host_speakers_want)(void);
+void IMPORT(host_speakers_play)(const void *samples, int frames);
+i64 spk_wanted(void) { return host_speakers_want(); }
+i64 spk_give(const void *list) { host_speakers_play(list_items(list), (int)(list_length(list) / 2)); return 0; }
+
 /* What a public function answers the page with is held until the page's next
  * call, so a text can be read out of memory and nothing has to be given back. */
 void orion_page_answer(long long word) {
