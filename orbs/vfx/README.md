@@ -36,7 +36,7 @@ define frame(it: State, s: Screen) -> State:
 
 | | |
 |---|---|
-| for a program | `new_vfx` `stir` `lights` `clear` |
+| for a program | `new_vfx` `stir` `lights` `clear_air` |
 | for every picture | `fire` `smoke` `spray` `gust` |
 | once | `burst` `dust` `sparks` |
 | the world around it | `around` `stands` `on_ground` |
