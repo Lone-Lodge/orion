@@ -627,57 +627,6 @@ __attribute__((weak)) const char *orion_embedded_data(const char *path,
 }
 #endif
 
-/* Counter rack for probe builds: temporary orb instrumentation taps
- * orion_ctr_add, gates read totals. Sixteen anonymous slots - the
- * probe defines what they mean, nothing here persists meaning. */
-static long long octr[16];
-void octr_add(long long i, long long n) {
-    if (i >= 0 && i < 16) octr[i] += n;
-}
-long long octr_get(long long i) { return (i >= 0 && i < 16) ? octr[i] : 0; }
-
-/* ---- Regions, which are gone ----
- * Before values counted their holders a program could only give memory back by
- * marking off a region and emptying it. Programs written then still say so;
- * there is nothing left for it to do. */
-#define REGION_CALL(name, ...) long long name(__VA_ARGS__) { return 1; }
-#define REGION_SIZE(name, ...) long long name(__VA_ARGS__) { return 0; }
-REGION_CALL(orion_arena_init, long long bytes)
-REGION_CALL(orion_arena_on, void)
-REGION_CALL(orion_arena_off, void)
-REGION_CALL(orion_arena_reset, void)
-REGION_CALL(orion_arena_rewind, long long mark)
-REGION_SIZE(orion_arena_active, void)
-REGION_SIZE(orion_arena_used, void)
-REGION_SIZE(orion_arena_high, void)
-REGION_SIZE(orion_arena_cap, void)
-REGION_CALL(orion_frame_init, long long bytes)
-REGION_CALL(orion_frame_on, void)
-REGION_CALL(orion_frame_off, void)
-REGION_CALL(orion_frame_reset, void)
-REGION_SIZE(orion_frame_used, void)
-REGION_SIZE(orion_frame_high, void)
-REGION_SIZE(orion_frame_cap, void)
-REGION_CALL(orion_persist_on, void)
-REGION_CALL(orion_persist_off, void)
-REGION_SIZE(orion_pool_alloc, void)
-REGION_CALL(orion_pool_on, long long pool)
-REGION_CALL(orion_pool_off, void)
-REGION_CALL(orion_pool_reset, long long pool)
-REGION_SIZE(orion_pool_used, long long pool)
-REGION_SIZE(orion_pool_pressure, long long pool)
-REGION_SIZE(orion_pool_high, long long pool)
-REGION_SIZE(orion_pool_cap, long long pool)
-REGION_SIZE(orion_slot_gc, void)
-REGION_SIZE(orion_alloc_total, void)
-REGION_SIZE(orion_alloc_malloc_total, void)
-REGION_SIZE(orion_ledger_tag, const char *name)
-REGION_CALL(orion_ledger_off, void)
-REGION_SIZE(orion_ledger_dump, void)
-REGION_SIZE(atlas_pool_holds, long long pool, long long word)
-REGION_SIZE(atlas_any_pool_text, long long word)
-REGION_SIZE(atlas_unrelocatable_pool_ptr, long long word)
-
 /* Float-literal support for the compiler: parse a decimal literal with
  * strtod and return its IEEE-754 bit pattern as a 16-digit hex string
  * ("0x3FE0000000000000"). String-in/string-out so the COMPILER's own
