@@ -99,6 +99,22 @@ async function swarm() {
   if (host.memory.buffer.byteLength > before + 4000000) throw new Error('grows for each that is used up');
 }
 
+// A castle that is shot at falls the same way on all cores and on the page's only one.
+async function castle() {
+  const source = path.join(TMP, 'castle.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/castle/castle.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = (await run(ORBIT, ['run', source], 60000)).out;
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'castle.wasm')), { env: host.env });
+  const program = host.start(instance);
+  program.start();
+  program.do_all();
+  const sum = String(program.sum());
+  if (!native.includes(`sum ${sum}\n`) || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
+}
+
 // A page may ask for a text as often as it likes: each answer is given back at
 // the next call.
 async function answers() {
@@ -172,6 +188,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
+    await castle().catch((e) => wrong.push(`examples/castle  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
