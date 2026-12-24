@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`bridge` orb and `orbit ask`** - change a scene's file and the running game follows,
+  save what was moved in the game back to the file, and ask or change a running program from
+  a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
+  being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
+  handed over. `examples/bridge` shows it.
 - **Shaders in Orion.** `shader_of(f)` turns an ordinary function into a shader for the
   graphics card, and refuses what a card cannot do when the program is built.
 - **`gpu` and `shader` orbs** - drawing and counting on the graphics card with those
@@ -21,6 +26,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
   `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
   `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
+- **`fracture` orb** - walls, houses and anything of many blocks that break where they are
+  hit and fall when they have lost what carried them, the same way every time. What stands
+  costs next to nothing. `examples/ruins` is a town to tear down, with time to turn back.
+- **`standing`, `pull_out` and `beside` in `physics`**: one body of thousands of pieces that
+  can be taken out of it. A `ray` says which piece it found.
 - **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
   against the type and packs it to binary while the program is built; a wrong field or
   value is an error with the file and the line. `text as result T` does the same while the
