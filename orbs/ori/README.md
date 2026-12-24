@@ -13,8 +13,7 @@ them is.
 ## Why one orb and not three
 
 They were three, which cost three manifests and a dependency between them for a
-vocabulary of 211 lines - and made `math` depend on the 3D SEAM just to name a
-`V3`.
+vocabulary of 211 lines. The vectors are `math`'s (`Vec3`).
 
 On the NATIVE path the split bought nothing: the emitter prunes to what is
 reached, so an orb costs what you use of it, not what it contains.

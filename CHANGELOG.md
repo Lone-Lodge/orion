@@ -6,6 +6,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`world` orb** - many objects at once (ECS): ids that never mean another object,
+  a packed column for each kind of data, and systems that run on all cores with the
+  same answer every time. An object can be under another, as a wall under its house: it
+  goes where the house goes, and is removed with it. The orb takes the place of `store` and `timer`, which are gone.
+- **`math` has vectors, turns and matrices**: `Vec2`, `Vec3`, `Vec4`, `Quat` and `Mat4`
+  in `f32`. `ori` uses them; its own `V3` is gone.
+- **`examples/swarm`** - 100,000 moving objects, on its own and in a page, with the same
+  answer in both.
+- **`p.xs[i] = v` and `f(edit p.xs)`** change a list in a field where it stands, and
+  `edit` parameters no longer copy the list they are given.
+- **Small functions over records of numbers cost nothing**: they are put where they
+  are called, and no record in between is made (`orbs/orion_inline`).
+- **`continue` in a parallel loop.** The turns are handed out in stretches, so a turn
+  can be as small as one addition. `break` is refused.
 - **`f32` is 32 bits**, reckoned, compared and written as such. `number` is as it was.
 - **Lists of records of numbers lie packed**, laid out as in C, so they can be handed to
   a graphics card as they are (`orbs/orion_pack`).

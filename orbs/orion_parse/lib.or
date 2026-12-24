@@ -760,18 +760,17 @@ define psr_yield_tail(block: table, target: text) -> table:
     yt_assign = {"kind": "LetOrAssign", "name": target, "value": yt_push}
     set(block, "stmts", set(yt_stmts, yt_n - 1, yt_assign))
 
-# `loop parallel VAR in RANGE:` / `loop parallel VAR in LIST:` - run each
-# iteration on a worker thread. Desugars to closure-per-iteration on top of
-# the verified `par_run` primitive: the loop builds one closure per index,
-# each CAPTURING ITS OWN index by value, then hands the list to the thread
-# pool. What an iteration may write is checked in the lowering, see `par_scan`.
+# `loop parallel VAR in RANGE:` / `loop parallel VAR in LIST:` - the turns are
+# shared out between the cores a stretch at a time. The body becomes a function
+# that walks one stretch, a plain loop marked `strip` whose ends the runtime gives
+# (`__par_range`). What a turn may write is checked in the lowering, see `par_scan`.
 define psr_parse_par_loop(tokens: [table], position: number) -> table:
     pl_var = psr_peek_value(tokens, position + 2)
     edit cursor = position + 3
     if psr_peek_kind(tokens, cursor) is "ident" and psr_peek_value(tokens, cursor) is "in":
         cursor = cursor + 1
     pl_low_r = psr_parse_expr(tokens, cursor)
-    pl_low = get_map(pl_low_r, "node")
+    edit pl_low = get_map(pl_low_r, "node")
     cursor = get_int(pl_low_r, "next")
     pl_range_op = psr_peek_value(tokens, cursor)
     pl_is_range = (psr_peek_kind(tokens, cursor) is "symbol" and (pl_range_op is "..<" or pl_range_op is "..=")) or (psr_peek_kind(tokens, cursor) is "ident" and (pl_range_op is "to" or pl_range_op is "until"))
@@ -787,33 +786,28 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
     pl_body_r = psr_parse_body_at(tokens, cursor, pl_body_col)
     edit pl_body = get_map(pl_body_r, "node")
     cursor = get_int(pl_body_r, "next")
-    # The synthesized closure is declared `-> int`, and the body's own value
-    # is discarded (par_run sums results; a parallel loop is run for its
-    # effects). Pin the value to 0 so a body ending in, say, `xs[i] = v`
-    # (whose value is the list) still types as an int-returning closure.
-    pl_zero = {"kind": "ExprStmt", "expr": {"kind": "Int", "value": "0"}}
-    if get(pl_body, "kind") is "Block":
-        pl_body = set(pl_body, "stmts", append(get_list(pl_body, "stmts"), pl_zero))
-    else:
-        pl_body = {"kind": "Block", "stmts": append(append([], {"kind": "ExprStmt", "expr": pl_body}), pl_zero)}
-    # The accumulator name is keyed on the source position, so nested or
-    # sibling parallel loops in one fn never collide.
+    if get(pl_body, "kind") is not "Block":
+        pl_body = {"kind": "Block", "stmts": append([], {"kind": "ExprStmt", "expr": pl_body})}
+    # Keyed on the source position, so nested or sibling loops never collide.
     pl_name = "__par{position}"
-    # Position of the `loop` keyword. The hoisting pass stamps every synthesized
-    # capture reference with the LAMBDA's position, so a lambda without one made
-    # `unknown identifier` inside a parallel loop print `at line 0:0`.
-    # `par`: what the body writes is written where it stands, for the caller to see.
-    # `place`: the variable that numbers the turns; two of a list can be equal.
-    pl_lambda = {"kind": "Lambda", "par": 1, "place": if pl_is_range then pl_var else "", "params": ["__pi"], "param_types": [{"kind": "Named", "name": "int"}], "body": pl_body, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
-    pl_push = {"kind": "Call", "callee": "push", "args": [{"kind": "Ident", "name": pl_name}, pl_lambda]}
-    pl_assign = {"kind": "LetOrAssign", "name": pl_name, "value": pl_push}
-    pl_inner = {"kind": "Block", "stmts": append([], pl_assign)}
-    edit pl_loop = {"kind": "ForIn", "var": pl_var, "index_var": "", "iter": pl_low, "body": pl_inner, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+    pl_line = psr_peek_line(tokens, position)
+    pl_col = psr_peek_col(tokens, position)
+    pl_zero = {"kind": "Int", "value": "0"}
+    edit pl_strip = {"kind": "ForIn", "var": pl_var, "index_var": "", "iter": {"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
     if pl_is_range:
-        pl_loop = {"kind": "ForRange", "var": pl_var, "low": pl_low, "high": pl_high, "inclusive": if pl_range_op is "..=" or pl_range_op is "to" then 1 else 0, "body": pl_inner}
-    pl_mutlet = {"kind": "MutLet", "name": pl_name, "value": {"kind": "ListLit", "items": []}}
-    pl_run = {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "par_run", "args": [{"kind": "Ident", "name": pl_name}, {"kind": "Int", "value": "0"}]}}
-    pl_stmts = append(append(append([], pl_mutlet), pl_loop), pl_run)
+        pl_strip = {"kind": "ForRange", "var": pl_var, "low": pl_zero, "high": pl_zero, "inclusive": 0, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
+    # `par`: what the body writes is written where it stands, for the caller to see.
+    # The position is what an unknown name in the body is reported at.
+    pl_block = {"kind": "Block", "stmts": append(append([], pl_strip), {"kind": "ExprStmt", "expr": pl_zero})}
+    pl_lambda = {"kind": "Lambda", "par": 1, "params": [], "param_types": [], "body": pl_block, "line": pl_line, "col": pl_col}
+    edit pl_stmts: list of table = []
+    if not pl_is_range:
+        pl_stmts = append(pl_stmts, {"kind": "LetOrAssign", "name": pl_name, "value": pl_low, "line": pl_line, "col": pl_col})
+        pl_low = pl_zero
+        pl_high = {"kind": "Call", "callee": "length", "args": [{"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}]}
+    else if pl_range_op is "..=" or pl_range_op is "to":
+        pl_high = {"kind": "Binary", "op": "+", "left": pl_high, "right": {"kind": "Int", "value": "1"}, "line": pl_line, "col": pl_col}
+    pl_stmts = append(pl_stmts, {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "__par_range", "args": [pl_low, pl_high, pl_lambda], "line": pl_line, "col": pl_col}})
     {"node": {"kind": "Block", "stmts": pl_stmts}, "next": cursor}
 
 # --- expression parser ---
@@ -1580,12 +1574,22 @@ define psr_parse_arg(tokens: [table], position: number) -> table:
     after = psr_peek_value(tokens, position + 1)
     if psr_peek_value(tokens, position) is not "edit" or psr_peek_kind(tokens, position) is not "ident" or after is "," or after is ")":
         return psr_parse_expr(tokens, position)
-    over = psr_peek_value(tokens, position + 2)
+    places = psr_path(tokens, position + 1)
+    ends = places[length(places) - 1] + 1
+    over = psr_peek_value(tokens, ends)
     if psr_peek_kind(tokens, position + 1) is not "ident" or not (over is "," or over is ")"):
         given = psr_parse_expr(tokens, position + 1)
-        return set(given, "node", {"kind": "Error", "why": "`edit` in a call goes before a name, the one that may change", "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)})
+        return set(given, "node", {"kind": "Error", "why": "`edit` in a call goes before a name or its field, the one that may change", "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)})
     slot_set("psr:edits", 1)
-    {"node": {"kind": "Edit", "name": psr_peek_value(tokens, position + 1), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": position + 2}
+    edit node = {"kind": "Edit", "name": psr_peek_value(tokens, position + 1), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+    if length(places) > 1:
+        taken = "__part_{position}"
+        name = {"kind": "Ident", "name": taken, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+        node = set(node, "part", psr_path_node(tokens, places))
+        node = set(node, "taken", name)
+        node = set(node, "field", psr_peek_value(tokens, places[1]))
+        node = set(node, "back", psr_with_field(tokens, psr_path_node(tokens, [places[0]]), places[1], ends, name))
+    {"node": node, "next": ends}
 
 define psr_parse_call(tokens: [table], position: number, callee_name: text) -> table:
     # We're at the ident; `position+1` is `(`. Capture ident's line/col.
@@ -2018,9 +2022,67 @@ define psr_with_field(tokens: [table], owner: table, position: number, op_at: nu
     edit new_value = value
     if position + 1 < op_at:
         new_value = psr_with_field(tokens, held, position + 2, op_at, value)
-    else if op is not "=":
+    else if op is "+=" or op is "-=" or op is "*=" or op is "/=":
         new_value = {"kind": "Binary", "op": part(op, 0, 1), "left": held, "right": value, "line": line, "col": col}
     {"kind": "StructCons", "name": "", "fields": [{"name": field, "value": new_value, "line": line, "col": col}], "spread": owner, "line": line, "col": col}
+
+# The places of the names in `p.at.xs` that begins at `position`.
+define psr_path(tokens: [table], position: number) -> list of number:
+    edit places = [position]
+    edit at = position
+    loop:
+        if not psr_is_symbol(tokens, at + 1, ".") or psr_peek_kind(tokens, at + 2) is not "ident":
+            break
+        at = at + 2
+        places = append(places, at)
+    places
+
+# The value the names at `places` lead to.
+define psr_path_node(tokens: [table], places: list of number) -> table:
+    edit node = {"kind": "Ident", "name": psr_peek_value(tokens, places[0]), "line": psr_peek_line(tokens, places[0]), "col": psr_peek_col(tokens, places[0])}
+    loop i in 1 until length(places):
+        node = {"kind": "Field", "object": node, "field": psr_peek_value(tokens, places[i]), "line": psr_peek_line(tokens, places[i] - 1), "col": psr_peek_col(tokens, places[i] - 1)}
+    node
+
+# Is this what the first `depth` of those names lead to?
+define psr_is_path(tokens: [table], node: table, places: list of number, depth: number) -> truth:
+    kind = get(node, "kind")
+    if depth is 1:
+        return kind is "Ident" and get(node, "name") is psr_peek_value(tokens, places[0])
+    kind is "Field" and get(node, "field") is psr_peek_value(tokens, places[depth - 1]) and psr_is_path(tokens, get_map(node, "object"), places, depth - 1)
+
+# Is `name` among these tokens, or in a text with holes?
+define psr_names(tokens: [table], from: number, end: number, name: text) -> truth:
+    loop i in from until end:
+        kind = psr_peek_kind(tokens, i)
+        if (kind is "ident" and psr_peek_value(tokens, i) is name) or (kind is not "ident" and kind is not "symbol" and contains(psr_peek_value(tokens, i), name)):
+            return true
+    false
+
+# `p.xs[i] = v` and `p.xs = append(p.xs, v)`: the field is taken out under a name of
+# its own, changed there and put back, so that nothing is copied. `call` is what
+# changes it. What the other arguments read of `p` they read before that.
+define psr_change_field(tokens: [table], places: list of number, call: table, ends: list of number) -> [table]:
+    slot_set("psr:edits", 1)
+    line = psr_peek_line(tokens, places[0])
+    col = psr_peek_col(tokens, places[0])
+    taken = "__part_{places[0]}"
+    edit args = get_list(call, "args")
+    edit out: [table] = []
+    loop i in 1 until length(args):
+        # Two ends stand round all of them.
+        apart = length(ends) > 2
+        if psr_names(tokens, if apart then ends[i - 1] else ends[0], if apart then ends[i] else ends[1], psr_peek_value(tokens, places[0])):
+            out = append(out, {"kind": "LetOrAssign", "name": "{taken}_a{i}", "value": args[i], "line": line, "col": col})
+            args = set(args, i, {"kind": "Ident", "name": "{taken}_a{i}", "line": line, "col": col})
+    name = {"kind": "Ident", "name": taken, "line": line, "col": col}
+    args = set(args, 0, name)
+    callee = if get(call, "callee") is "append" then "__push_inplace" else get(call, "callee")
+    out = append(out, {"kind": "MutLet", "name": taken, "value": psr_path_node(tokens, places), "moved": 1, "part": taken, "changes": get(call, "callee"), "line": line, "col": col})
+    out = append(out, {"kind": "LetOrAssign", "name": taken, "value": set(set(call, "args", args), "callee", callee), "ia": 1, "line": line, "col": col})
+    owner = psr_path_node(tokens, [places[0]])
+    back = psr_with_field(tokens, owner, places[1], places[length(places) - 1] + 1, name)
+    append(out, {"kind": "LetOrAssign", "name": psr_peek_value(tokens, places[0]), "value": back, "back": 1, "part": taken, "line": line, "col": col})
 
 # Is there more on the line the last statement ended on?
 define psr_line_goes_on(tokens: [table], position: number) -> truth:
@@ -2038,7 +2100,7 @@ define psr_skip_line(tokens: [table], position: number) -> number:
 define psr_leftover_error(tokens: [table], position: number) -> table:
     found = psr_peek_value(tokens, position)
     writes = found is "=" or found is "+=" or found is "-=" or found is "*=" or found is "/="
-    why = if psr_peek_kind(tokens, position) is "error" then found else if writes then "only a name, its fields (`p.x`) or an element of a named list or table (`xs[i]`) can be written to; take the value out first, change it and put it back" else "`{found}` is left over: the statement before it is already complete"
+    why = if psr_peek_kind(tokens, position) is "error" then found else if writes then "only a name, its fields (`p.x`) or an element of a list or table that has a name (`xs[i]`, `p.xs[i]`) can be written to; take the value out first, change it and put it back" else "`{found}` is left over: the statement before it is already complete"
     {"kind": "Error", "why": why, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
 
 # The node of one item inside brackets, or what is wrong with the token after it.
@@ -2244,6 +2306,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         # `p.x = v`, `p.at.x += v` - the value again, with that field changed.
         field_op_at = if is_compound_assign or is_let_or_assign or is_typed_let then 0 - 1 else psr_field_assign_at(tokens, cursor)
         is_field_assign = field_op_at >= 0
+        # `p.xs[i] = v`
+        part_places = if kind_here is "ident" and not is_field_assign and psr_is_symbol(tokens, cursor + 1, ".") then psr_path(tokens, cursor) else [cursor]
+        part_open = part_places[length(part_places) - 1] + 1
+        part_close = if length(part_places) > 1 and psr_is_symbol(tokens, part_open, "[") then psr_match_bracket(tokens, part_open) else 0 - 1
+        is_part_assign = part_close >= 0 and psr_is_symbol(tokens, part_close + 1, "=")
         # `break` - single-token statement, only meaningful inside a loop.
         is_break = kind_here is "ident" and value_here is "break"
         is_continue = kind_here is "ident" and value_here is "continue"
@@ -2374,9 +2441,30 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         if is_field_assign:
             fa_rhs = psr_parse_expr(tokens, field_op_at + 1)
             fa_name = {"kind": "Ident", "name": value_here, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
+            fa_node = get_map(fa_rhs, "node")
+            fa_places = psr_path(tokens, cursor)
+            fa_callee = if get(fa_node, "kind") is "Call" then get(fa_node, "callee") else ""
+            if psr_peek_value(tokens, field_op_at) is "=" and (fa_callee is "append" or fa_callee is "set" or fa_callee is "map_remove"):
+                fa_args = get_list(fa_node, "args")
+                if length(fa_args) > 1 and psr_is_path(tokens, fa_args[0], fa_places, length(fa_places)):
+                    # Past the call's name, its `(` and its first argument.
+                    fa_rest = field_op_at + 3 + length(fa_places) * 2
+                    fa_end = get_int(fa_rhs, "next")
+                    loop fa_one in psr_change_field(tokens, fa_places, fa_node, [fa_rest, fa_end]):
+                        statements = append(statements, fa_one)
+                    cursor = fa_end
+                    continue
             fa_value = psr_with_field(tokens, fa_name, cursor + 2, field_op_at, get_map(fa_rhs, "node"))
             statements = append(statements, {"kind": "LetOrAssign", "name": value_here, "value": fa_value, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(fa_rhs, "next")
+        if is_part_assign:
+            pa_index = psr_parse_expr(tokens, part_open + 1)
+            pa_value = psr_parse_expr(tokens, part_close + 2)
+            pa_end = get_int(pa_value, "next")
+            pa_call = {"kind": "Call", "callee": "set", "args": [{}, get_map(pa_index, "node"), get_map(pa_value, "node")], "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
+            loop pa_one in psr_change_field(tokens, part_places, pa_call, [part_open, part_close, pa_end]):
+                statements = append(statements, pa_one)
+            cursor = pa_end
         if is_compound_assign:
             compound_name = value_here
             compound_op_text = psr_peek_value(tokens, cursor + 1)
@@ -2690,7 +2778,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                     ci = ci - 1
                 statements = append(statements, {"kind": "IfBlock", "cond": get_map(cond_probe, "node"), "then": get_map(then_body_result, "node"), "else": else_node, "line": psr_peek_line(tokens, cursor), "col": if_col})
                 cursor = if_cursor
-        is_plain_expr = not (is_example or is_compound_assign or is_field_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
+        is_plain_expr = not (is_example or is_compound_assign or is_field_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_part_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
         if is_plain_expr:
             expr_result = psr_parse_expr(tokens, cursor)
             expr_next = get_int(expr_result, "next")

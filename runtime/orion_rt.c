@@ -1804,7 +1804,7 @@ long long host_os(void) { return 1; }
 #include "png_min.c"
 
 /* --- Several threads for one loop ---
- * par_turns() runs `turn(what, i)` for every i under `count` and answers with
+ * par_turns() runs `turn(what, from, end)` until all under `count` are taken and answers with
  * the sum of what the turns answered. The thread that asks takes turns like the
  * helpers do, so a short loop is over before anybody has to wake up. Which turn
  * runs where and when is not promised; at least two run at the same time where
@@ -1812,14 +1812,14 @@ long long host_os(void) { return 1; }
  *
  * There is ONE loop at a time: a loop inside a turn runs in place. So does all
  * of it in a --trace build, where the debugger follows one thread. */
-typedef long long (*par_turn)(void *what, long long i);
+typedef long long (*par_turn)(void *what, long long from, long long end);
 static ORION_TLS int par_inside = 0;
 
 static long long turns_in_place(par_turn turn, void *what, long long count) {
     long long sum = 0;
     int was = par_inside;
     par_inside = 1;
-    for (long long i = 0; i < count; i++) sum += turn(what, i);
+    if (count > 0) sum = turn(what, 0, count);
     par_inside = was;
     return sum;
 }
@@ -1909,7 +1909,7 @@ static long long turns_take(void) {
         long long i = __atomic_fetch_add(&par_loop.next, par_loop.step, __ATOMIC_RELAXED);
         if (i >= par_loop.count) break;
         long long end = par_loop.count - i < par_loop.step ? par_loop.count : i + par_loop.step;
-        for (; i < end; i++) sum += par_loop.turn(par_loop.what, i);
+        sum += par_loop.turn(par_loop.what, i, end);
     }
     heap_thread_done();
     return sum;
@@ -1978,9 +1978,9 @@ static long long par_turns(par_turn turn, void *what, long long count) {
  * [i64 cap, i64 len, data...]. */
 #define MADD_STRETCH 8192
 typedef struct { long long *dst, *src, k, count; } madd_work;
-static long long madd_turn(void *what, long long at) {
+static long long madd_turn(void *what, long long from, long long to) {
     const madd_work *work = (const madd_work *)what;
-    long long i = at * MADD_STRETCH, end = i + MADD_STRETCH;
+    long long i = from * MADD_STRETCH, end = to * MADD_STRETCH;
     if (end > work->count) end = work->count;
     for (; i < end; i++) work->dst[i] += work->src[i] * work->k;
     return 0;
@@ -2004,13 +2004,26 @@ static long long orion_call_one(void *clos, long long arg) {
     return ((long long (*)(long long))(void *)real)(arg);
 }
 typedef struct { void *closures; long long arg; } run_work;
-static long long run_turn(void *what, long long i) {
+static long long run_turn(void *what, long long i, long long end) {
     const run_work *work = (const run_work *)what;
-    return value_let_go(orion_call_one((void *)orion_rt_slot(work->closures, i), work->arg));
+    long long sum = 0;
+    for (; i < end; i++) sum += value_let_go(orion_call_one((void *)orion_rt_slot(work->closures, i), work->arg));
+    return sum;
 }
 long long orion_par_run(void *closures, long long arg) {
     run_work work = {closures, arg};
     return par_turns(run_turn, &work, ((long long *)closures)[1]);
+}
+/* `loop parallel`: the closure walks the turns from one number until another. */
+typedef struct { void *closure; long long low; } range_work;
+static long long range_turn(void *what, long long from, long long end) {
+    const range_work *work = (const range_work *)what;
+    long long real = orion_rt_slot(work->closure, 0);
+    return ((long long (*)(void *, long long, long long))(void *)real)(work->closure, work->low + from, work->low + end);
+}
+long long orion_par_range(void *closure, long long low, long long high) {
+    range_work work = {closure, low};
+    return par_turns(range_turn, &work, high > low ? high - low : 0);
 }
 
 /* ---- Blocking stdio: what a language server needs -------------------

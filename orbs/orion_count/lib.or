@@ -12,7 +12,7 @@
 #   given:  the value arrives held once, so it is not held again
 #   plain:  never a counted value: a number, a truth, a constant
 #   fresh:  just made, so the address is sure: 1 a text, 2 anything else, else 0
-#   moved:  this `store` or `return` takes over the hold its value has
+#   moved:  this `store`, `return` or `own_held` takes over the hold its value has
 #   taken:  the instruction that puts the value in a list or a record, and takes
 #           over its hold, or -1
 #   first, next: the values given back after instruction i, as a chain of ids
@@ -35,7 +35,7 @@ define count_plain_ops() -> table of number:
 # What may give a value back while it runs.
 define count_effects() -> table of number:
     edit effects: table of number = {}
-    loop op in ["store", "call", "closure_call", "indirect_call", "list_set_val", "map_set_val", "map_remove", "slot_set", "item_set"]:
+    loop op in ["store", "call", "closure_call", "indirect_call", "list_set_val", "map_set_val", "map_remove", "slot_set", "item_set", "var_lend", "own_held", "field_move", "field_back"]:
         effects[op] = 1
     effects
 
@@ -128,7 +128,7 @@ define count_plain(f: IRFn, place: number, facts: CountFacts, ops: CountOps) -> 
                 p = plain[inst.lhs] and plain[inst.rhs]
             else if op is "int_to_ptr":
                 p = plain[inst.value]
-            else if op is "load" or op is "alloca":
+            else if op is "load" or op is "var_lend" or op is "alloca":
                 # Until a store says otherwise.
                 p = true
         plain = append(plain, p)
@@ -146,7 +146,7 @@ define count_plain(f: IRFn, place: number, facts: CountFacts, ops: CountOps) -> 
                     plain[inst.value] = false
                     again = true
             else if plain[i]:
-                if op is "load" and not is_plain_type(inst.type_text):
+                if (op is "load" or op is "var_lend") and not is_plain_type(inst.type_text):
                     if not plain[inst.value]:
                         plain[i] = false
                         again = true
@@ -237,7 +237,7 @@ define arrives_held(inst: Inst, facts: CountFacts) -> truth:
     if inst.op is "call":
         has(facts.places, inst.name) and facts.bodies[facts.places[inst.name]]
     else:
-        inst.op is "closure_call" or inst.op is "slot_get"
+        inst.op is "closure_call" or inst.op is "slot_get" or inst.op is "field_move" or inst.op is "own_held"
 
 # If `user` puts value `id` in a new home, and does nothing else with it, the
 # name it goes by there. -1 if not.
@@ -335,7 +335,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
         if block[i] is not below:
             below = block[i]
             effect = never
-        counted = not plain[i] and root[i] is i and op is not "alloca" and op is not "param" and op is not "phi" and op is not "select"
+        counted = not plain[i] and root[i] is i and op is not "alloca" and op is not "param" and op is not "var_lend" and op is not "phi" and op is not "select"
         if counted:
             edit free = lent[i]
             if not free and is_read_from(op) and firm[i]:
@@ -361,7 +361,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                     made[i] = 1
                     end = last[i]
                     user = insts[end]
-                    takes = (user.op is "store" and root[user.lhs] is i and end is not i) or (user.op is "return" and root[user.value] is i and end is not i)
+                    takes = (user.op is "store" and root[user.lhs] is i and end is not i) or ((user.op is "return" or user.op is "own_held") and root[user.value] is i and end is not i)
                     into = if takes or end is i then none else put_into(user, root, i)
                     if takes:
                         moved[end] = true
@@ -370,8 +370,11 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                     else:
                         next[i] = first[end]
                         first[end] = i
-        if op is "store":
+        if op is "store" or op is "var_lend":
             wiped[inst.value] = i
+        # The record in the variable may lose a field here.
+        if op is "field_move" and insts[inst.value].op is "load":
+            wiped[insts[inst.value].value] = i
         if has(ops.effects, op):
             effect = i
     # Stored at once, with nothing given back in between: most likely what the

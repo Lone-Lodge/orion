@@ -72,6 +72,7 @@ type button: label: text, press: function(number) -> text   # en funktion som f�
 - `player{..p, hp: 60}` är en ny `player` med alla fält ur `p` utom de som skrivs ut.
 - `p.hp = 60` och `p.at.x += 1` ändrar ett fält i det `edit`-namn du håller: `p` blir ett nytt
   värde med det fältet ändrat, och en kopia du tog innan är som den var.
+- `p.xs[i] = v` och `p.xs = append(p.xs, v)` ändrar listan i fältet på plats, utan att kopiera den.
 - En variant byggs som `command.add("x", 2)`, eller `add("x", 2)`, och läses i `choose`:
   `add(name, n) then ...`. Ett bart namn betyder din egen variant före en funktion med samma
   namn. I en orb gäller orbens egna namn: den ser aldrig programmets varianter.
@@ -146,8 +147,8 @@ edit hits = [0, 7]
 bump(edit hits)                         # hits är nu [1, 7]
 ```
 
-- Efter `edit` i ett anrop står ett namn som självt är `edit`.
-- Värdet går tillbaka när funktionen svarar. Andra namn som hade samma lista behåller sin.
+- Efter `edit` i ett anrop står ett namn som självt är `edit`, eller ett fält i ett: `f(edit p.xs)`.
+- Listan ändras där den ligger. Har någon annan samma lista kopieras den en gång, och den andra behåller sin.
 - Svarar funktionen också med något skrivs det ut: `define pop(edit xs: list of text) -> text:`.
 - Utan `edit` går det inte att skriva i en parameter. Ändra en kopia: `edit mine = xs`.
 - En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
@@ -167,6 +168,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
   värdena, skriv `before = out` före loopen. Allt annat som når utanför varvet vägras.
+  `continue` hoppar över ett varv, och `break` går inte.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
 - `u, v = v, u` byter plats: hela högersidan läses först.
 - En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
@@ -281,13 +283,23 @@ define work() -> text:
 
 ## Data som databas, inte objektgraf
 
-Program-state är platta stores av värden med id:n. Värde-semantiken gör pekargrafer omöjliga.
-`store`-orben: `insert` / `remove` / `get`, och `loop e in enemies where e.hp < 10:` ÄR queryn.
-Spel kallar det ECS, affärssystem kallar det relationer.
+Program-state är platta rader av värden med id:n. Värde-semantiken gör pekargrafer omöjliga.
+Spel kallar det ECS, affärssystem kallar det relationer. `world`-orben håller ordning på det:
+
+```python
+type Game: who: World, at: Column<Vec3>, speed: Column<Vec3>
+
+id = create(edit g.who)                 # ett id betyder aldrig någon annan, inte ens när platsen återanvänds
+put(edit g.at, g.who, id, vec3(0, 10, 0))
+update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, scale(speed, dt)))
+```
+
+Ett system går över alla som har delarna, på alla kärnor, och svaret är detsamma varje gång.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv
 som bara räknar, `loop i in 0 until length(xs):` med `xs[i]`, tar flera poster åt gången.
+Små funktioner över sådana poster kostar inget: `add(at, scale(speed, dt))` tar inget eget minne.
 
 `int` finns kvar på ett ställe där det är **rätt**: `external define` mot C. Där beskriver
 ordet en främmande ABI, och den tar en int oavsett vad Orion tycker.

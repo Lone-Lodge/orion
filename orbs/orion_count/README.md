@@ -14,6 +14,10 @@ orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
   that is used in another block is given back when the function returns, or when
   the instruction that made it runs again.
 - An **argument** is held by the caller, a **result** is handed over to it.
+- What goes with `edit` is let go of by the variable it lies in (`var_lend`), and
+  taken over by the function's own. So its count says whether anyone else has it,
+  and it is copied only then (`own_given`). A field that is written in leaves its
+  record for as long as that takes (`field_move`, `field_back`).
 - A value read from a variable, list, table or record needs no count of its own
   while nothing between the read and its last use can give anything back.
 - A **plain** value, a number most of all, is never counted. `count_facts` finds

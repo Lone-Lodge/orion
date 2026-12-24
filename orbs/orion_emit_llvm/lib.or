@@ -203,19 +203,21 @@ define word_type_of(orion_type: text) -> text:
 
 type WordArgs: casts: text, args: text
 
-# The arguments of call `my_id` as words, with the casts that must come first.
-define emit_word_args(my_id: number, arg_ids: [number], fn_value: IRFn, module: IRModule) -> WordArgs:
+# The arguments of call `my_id` as words, with the casts that must come first. A lambda
+# called by name takes its closure first, `with_env`, and that one stays a pointer.
+define emit_word_args(my_id: number, arg_ids: [number], fn_value: IRFn, module: IRModule, with_env: truth) -> WordArgs:
     edit casts = ""
     edit args = ""
     loop ai in 0 until length(arg_ids):
         arg_id = arg_ids[ai]
         arg_type = ssa_value_type(arg_id, fn_value, module)
         edit arg_ref = value_ref(arg_id)
-        if llvm_type_of(arg_type) is "ptr":
+        stays = with_env and ai is 0
+        if llvm_type_of(arg_type) is "ptr" and not stays:
             casts = "{casts}    %v{my_id}.a{ai} = ptrtoint ptr {arg_ref} to i64\n"
             arg_ref = "%v{my_id}.a{ai}"
         sep = if ai is 0 then "" else ", "
-        args = "{args}{sep}{word_type_of(arg_type)} {arg_ref}"
+        args = "{args}{sep}{if stays then "ptr" else word_type_of(arg_type)} {arg_ref}"
     WordArgs{casts: casts, args: args}
 
 # Call an Orion function and read its word back as `ret_type`.
@@ -260,7 +262,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     if op is "call":
         ret_type = find_fn_return_type(module, inst.name)
         if has_orion_body(module, inst.name):
-            result = emit_word_call(my_id, "@{inst.name}", emit_word_args(my_id, inst.args, fn_value, module), ret_type)
+            result = emit_word_call(my_id, "@{inst.name}", emit_word_args(my_id, inst.args, fn_value, module, takes_env(module, inst.name)), ret_type)
         else:
             edit arg_text = ""
             loop ai in 0 until length(inst.args):
@@ -277,7 +279,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
 
     if op is "indirect_call":
         # The callee SSA value is in inst.value.
-        result = emit_word_call(my_id, value_ref(inst.value), emit_word_args(my_id, inst.args, fn_value, module), inst.type_text)
+        result = emit_word_call(my_id, value_ref(inst.value), emit_word_args(my_id, inst.args, fn_value, module, false), inst.type_text)
 
     if op is "int_to_ptr":
         result = "    {value_ref(my_id)} = inttoptr i64 {value_ref(inst.value)} to ptr"
@@ -316,7 +318,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             clos_pre = "    %v{my_id}.clp = inttoptr i64 {clos_raw} to ptr\n"
             clos = "%v{my_id}.clp"
         cc_ret = word_type_of(inst.type_text)
-        cc_words = emit_word_args(my_id, inst.args, fn_value, module)
+        cc_words = emit_word_args(my_id, inst.args, fn_value, module, false)
         cc_args = cc_words.args
         lam_args = if length(inst.args) is 0 then "ptr {clos}" else "ptr {clos}, {cc_args}"
         edit cc = "{clos_pre}{cc_words.casts}    %v{my_id}.fpi = call i64 @orion_list_at(ptr {clos}, i64 0)"
@@ -326,11 +328,11 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         cc = "{cc}\n    br i1 %v{my_id}.isl, label %clam{my_id}, label %cpln{my_id}"
         cc = "{cc}\nclam{my_id}:"
         cc = "{cc}\n    %v{my_id}.r1 = call {cc_ret} %v{my_id}.p({lam_args})"
-        cc = "{cc}\n    br label %cmrg{my_id}"
+        cc = "{cc}\n    br label %{inst.name}"
         cc = "{cc}\ncpln{my_id}:"
         cc = "{cc}\n    %v{my_id}.r2 = call {cc_ret} %v{my_id}.p({cc_args})"
-        cc = "{cc}\n    br label %cmrg{my_id}"
-        cc = "{cc}\ncmrg{my_id}:"
+        cc = "{cc}\n    br label %{inst.name}"
+        cc = "{cc}\n{inst.name}:"
         is_ptr = llvm_type_of(inst.type_text) is "ptr"
         cc_ref = if is_ptr then "%v{my_id}.w" else value_ref(my_id)
         cc = "{cc}\n    {cc_ref} = phi {cc_ret} [ %v{my_id}.r1, %clam{my_id} ], [ %v{my_id}.r2, %cpln{my_id} ]"
@@ -1107,6 +1109,24 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         ty = llvm_type_of(inst.type_text)
         result = "    {value_ref(my_id)} = load {ty}, ptr {value_ref(inst.value)}"
 
+    if op is "var_lend":
+        result = "    {value_ref(my_id)} = load ptr, ptr {value_ref(inst.value)}"
+        if not plan.plain[inst.value]:
+            result = "{result}\n    store ptr null, ptr {value_ref(inst.value)}\n{emit_word("%v{my_id}.w", my_id, "ptr")}    call void @orion_lend(i64 %v{my_id}.w)"
+
+    if op is "own_given" or op is "own_held" or op is "field_move" or op is "field_back":
+        # C takes and answers with words.
+        word = emit_word("%v{my_id}.w", inst.value, llvm_type_of(ssa_value_type(inst.value, fn_value, module)))
+        edit call = "@orion_{op}(i64 %v{my_id}.w)"
+        if op is "own_held" and not plan.moved[my_id]:
+            call = "@orion_own_other(i64 %v{my_id}.w)"
+        if op is "field_move":
+            call = "@orion_field_move(i64 %v{my_id}.w, i64 {inst.lhs})"
+        if op is "field_back":
+            call = "@orion_field_back(i64 %v{my_id}.w, i64 {inst.rhs}, i64 %v{my_id}.n, i64 {inst.name})"
+        given = if op is "field_back" then emit_word("%v{my_id}.n", inst.lhs, llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))) else ""
+        result = "{word}{given}    %v{my_id}.i = call i64 {call}\n    {value_ref(my_id)} = inttoptr i64 %v{my_id}.i to ptr"
+
     if op is "store":
         # Stored value's type comes from its defining inst.
         val_inst = fn_value.instructions[inst.lhs]
@@ -1290,6 +1310,12 @@ define list_elem_type(list_type: text) -> text:
 
 # A lambda's closure list stays a pointer: C hands it over as one.
 define param_is_env(param: Param) -> truth: param.name is "__env"
+
+define takes_env(module: IRModule, name: text) -> truth:
+    at = function_place(module, "emit:last:", name)
+    if at < 0 or length(module.functions[at].params) is 0:
+        return false
+    param_is_env(module.functions[at].params[0])
 
 define emit_param_list(params: [Param]) -> text:
     n = length(params)
@@ -1567,6 +1593,7 @@ define emit_runtime() -> text:
     # Parallel closure runner (orion_rt.c): run each closure(arg) on a worker,
     # sum the results. orion_ prefix skips the auto-extern path, so declare here.
     text = "{text}declare i64 @orion_par_run(ptr, i64)\n"
+    text = "{text}declare i64 @orion_par_range(ptr, i64, i64)\n"
     # Debugger v1 (orion_ prefix skips the auto-extern path, so declare here):
     # --trace fn-entry hook, the trap-time trail dump, and breakpoint().
     text = "{text}declare i64 @orion_trace_enter(ptr)\n"
@@ -1587,6 +1614,12 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_breakpoint(ptr)\n"
     # Values and their counts (runtime/orion_heap.c).
     text = "{text}declare void @orion_hold(i64)\n"
+    text = "{text}declare void @orion_lend(i64)\n"
+    text = "{text}declare i64 @orion_own_given(i64)\n"
+    text = "{text}declare i64 @orion_own_held(i64)\n"
+    text = "{text}declare i64 @orion_own_other(i64)\n"
+    text = "{text}declare i64 @orion_field_move(i64, i64)\n"
+    text = "{text}declare i64 @orion_field_back(i64, i64, i64, i64)\n"
     text = "{text}declare void @orion_drop(i64)\n"
     text = "{text}declare void @orion_keep(ptr, i64)\n"
     text = "{text}declare void @orion_keep_items(ptr, ptr)\n"
@@ -2881,7 +2914,8 @@ define emit_recursive(module: IRModule) -> text:
     "{names}@orion_recursive = constant [{length(split(rows, "@.rec_"))} x \{ ptr, ptr \}] [{rows}\{ ptr, ptr \} \{ ptr {last}, ptr null \}]\n"
 
 public define emit_module(lowered: IRModule) -> text:
-    module = IRModule{functions: join_numbers(lane_loops(pack_records(lowered.functions)))}
+    begin_shapes()
+    module = IRModule{functions: join_numbers(lane_loops(pack_records(inline_records(lowered.functions))))}
     note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
     # the growing megabyte module text once per appended piece.
