@@ -126,6 +126,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **An `external define` may have the name of an orb's function.** A page with its own
+  `external define clear()` did not build once any orb had a `clear`.
 - **`collect` is as fast as `append`** where the loop stands for a value,
   `xs = loop i in 0 until n: collect i`. The list was copied for every item: 32,000 records
   took a second, and take under a millisecond.
