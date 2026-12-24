@@ -25,7 +25,7 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   goes back to it. What stands is shared between the moments, so keeping many is cheap.
 - **No joints to set up.** Blocks that touch hold on to each other, by as many square metres
   as they share. However it is built it stands: only what it loses can bring it down.
-- **The rest is ordinary bodies.** What comes loose rolls, lands on others and goes to
+- **What is large is ordinary bodies.** It rolls, lands on others and goes to
   sleep, and anything heavy and fast enough breaks what it meets.
 
 | | |
@@ -33,7 +33,7 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | build and take away | `block_of` `new_ruins` `put_up` `pull_down` |
 | a step of time | `crumble` |
 | a push from a place | `blast` |
-| where each block is | `where_is` `still_up` |
+| where each block is | `where_is` `still_up` `is_calm` |
 | a form in shards | `shatter` `shape_sides` |
 
 `where_is(g.ruins, g.bodies, g.who, number, i)` says where block `i` is, and how it is
@@ -51,7 +51,12 @@ A block has a `tough`: joules for each square metre that holds it. Stone in mort
 | `splits` | joules for each kilo that break a block into shards; 0 never |
 | `shards` | no more than this many of them |
 | `chunk` | blocks that at most fall as one |
+| `crumbs` | kilos; what is lighter flies and bounces, but pushes nobody and costs next to nothing; 0 makes all of it real |
+| `crowd` | when more than this many are on the move, what falls stays in larger pieces |
 | `lowest` | what comes loose is gone below this height |
+
+Small shards lie in `ruins.bits`, those with a `count` of 0: draw them with `shape_sides`. The
+larger ones are bodies, in `ruins.chunks`.
 
 ## Shards of anything
 
@@ -63,5 +68,6 @@ to draw it with.
 
 - Bend, or crack without coming loose. The plane: this is for space.
 - Give back the room of what is pulled down: the space keeps its forms, as `physics` does.
-- Hurry a whole house that comes down at once: on a slow machine such a step can take
-  30 ms in a page, on its one core, where most take 5 to 10.
+- Let small pieces lie in a heap on each other, or be pushed: `crumbs` is what that costs.
+- Show every stone when a whole town comes down at once: `crowd` holds it back, so that a
+  step does not take too long. Raise it where there is time.
