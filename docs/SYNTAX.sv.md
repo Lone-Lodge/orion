@@ -305,7 +305,8 @@ update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, 
 ```
 
 Ett system går över alla som har delarna, på alla kärnor, och svaret är detsamma varje gång.
-Kroppar som faller, krockar och staplas ligger i en likadan kolumn: `physics`-orben.
+Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna mellan dem
+i en till: `physics`-orben.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv

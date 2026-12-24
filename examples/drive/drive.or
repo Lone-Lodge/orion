@@ -1,0 +1,393 @@
+# A car with a trailer on hills, over a hanging bridge, past a mill and through whatever
+# stands in the way. The same source runs on its own and in a web page (index.html), and
+# says the same.
+#
+#   orbit run drive.or          how long a step takes, and where everybody ended up
+#   orbit web drive.or          for the page
+
+type Land: who: World, bodies: Column<Body>, space: Space, looks: list of Look, car: Id, last: number, wheels: list of Id
+
+# One thing to draw on a body: `form` is 0 for a box, 1 a ball and 2 a wheel, and `tone`
+# its colour in the page.
+type Look: slot: number, form: number, tone: number, at: Vec3, turned: Quat, size: Vec3
+
+# What the driver did in a step. The same land and the same moves give the same again.
+type Move: gas: f32, steer: f32, brake: truth, lift: truth
+
+type Play: now: Land, step: number, moves: list of Move, kept: list of Land, first: number
+
+tick = 0.016666667
+between = 60
+most_kept = 90
+no_move = Move{gas: 0, steer: 0, brake: false, lift: false}
+straight = Quat{x: 0, y: 0, z: 0, w: 1}
+here = Vec3{x: 0, y: 0, z: 0}
+quarter_y = Quat{x: 0, y: 0.70710677, z: 0, w: 0.70710677}
+
+# --- The ground ---
+
+across = 121
+cell = 1.5
+
+# From 0 to 1, the same for the same two numbers.
+define dice(x: number, z: number) -> f32:
+    a = (x * 374761393 + z * 668265263 + 974634777) & 4294967295
+    b = ((a ^ (a >> 13)) * 1274126177) & 4294967295
+    ((b ^ (b >> 16)) & 4095) / 4095
+
+define eased(t: f32) -> f32: t * t * (3 - 2 * t)
+
+define blend(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+
+# Waves of about this width, from 0 to 1.
+define waves(x: f32, z: f32, wide: f32) -> f32:
+    u = x / wide + 100
+    v = z / wide + 100
+    i = to_whole(u)
+    j = to_whole(v)
+    s = eased(u - i)
+    t = eased(v - j)
+    blend(blend(dice(i, j), dice(i + 1, j), s), blend(dice(i, j + 1), dice(i + 1, j + 1), s), t)
+
+# 0 up to `from`, 1 after `to`.
+define rises(x: f32, from: f32, to: f32) -> f32: if x <= from then 0.0 else if x >= to then 1.0 else eased((x - from) / (to - from))
+
+define away(x: f32) -> f32: if x < 0 then 0 - x else x
+
+river = -38
+
+define height_at(x: f32, z: f32) -> f32:
+    hills_there = waves(x, z, 26) * 9 + waves(x + 7, z, 11) * 2.6 - 4.5
+    far = sqrt(x * x + z * z)
+    # The yard is flat, and so is the road to the bridge and on from it.
+    yard = rises(far, 17, 40)
+    road = rises(away(x), 5, 14)
+    on_road = if z < 0 and z > -72 then road else 1.0
+    here_hill = hills_there * (if yard < on_road then yard else on_road)
+    cut = rises(away(z - river + (waves(x, 3, 30) - 0.5) * 10 * road), 4, 9)
+    # Around it all it is too steep to leave.
+    blend(-5, here_hill, cut) + rises(far, 76, 92) * 16
+
+define heights() -> list of f32:
+    edit out: list of f32 = []
+    middle = (across - 1) / 2
+    loop i in 0 until across * across: out = append(out, height_at((i % across - middle) * cell, (i // across - middle) * cell))
+    out
+
+# --- What stands there ---
+
+define add_one(edit c: Land, b: Body) -> Id:
+    id = create(edit c.who)
+    put(edit c.bodies, c.who, id, b)
+    id
+
+define join(edit c: Land, j: Joint):
+    id = create(edit c.who)
+    put(edit c.space.joints, c.who, id, j)
+
+# A box to be a part of something, and to be drawn.
+type Part: at: Vec3, size: Vec3, tone: number
+
+# One body of many boxes, `at` where they were counted from.
+define build(edit c: Land, parts: list of Part, at: Vec3, turned: Quat) -> Id:
+    shape = made_of(edit c.space, loop p in parts: collect piece(box(p.size), p.at))
+    b = body(shape, here)
+    id = add_one(edit c, Body{..b, at: add(at, turn(turned, shape.middle)), turned: turned, mass: shape.volume * 300, grip: 0.7})
+    loop p in parts: c.looks = append(c.looks, Look{slot: id.slot, form: 0, tone: p.tone, at: sub(p.at, shape.middle), turned: straight, size: p.size})
+    id
+
+define change(edit c: Land, id: Id, mass: f32):
+    c.bodies.items[id.slot] = Body{..c.bodies.items[id.slot], mass: mass}
+
+define crate(edit c: Land, at: Vec3, size: Vec3, tone: number):
+    _ = build(edit c, [Part{at: here, size: size, tone: tone}], at, straight)
+
+define chair(edit c: Land, at: Vec3, turned: Quat):
+    edit parts: list of Part = [Part{at: vec3(0, 0.5, 0), size: vec3(0.6, 0.08, 0.6), tone: 3}, Part{at: vec3(-0.27, 0.87, 0), size: vec3(0.07, 0.66, 0.6), tone: 3}]
+    loop i in 0 until 4: parts = append(parts, Part{at: vec3((i % 2) * 0.5 - 0.25, 0.23, (i // 2) * 0.5 - 0.25), size: vec3(0.08, 0.46, 0.08), tone: 4})
+    _ = build(edit c, parts, at, turned)
+
+define table_and_chairs(edit c: Land, at: Vec3):
+    edit parts: list of Part = [Part{at: vec3(0, 0.85, 0), size: vec3(1.8, 0.1, 1.2), tone: 5}]
+    loop i in 0 until 4: parts = append(parts, Part{at: vec3((i % 2) * 1.5 - 0.75, 0.4, (i // 2) * 0.9 - 0.45), size: vec3(0.1, 0.8, 0.1), tone: 4})
+    _ = build(edit c, parts, at, straight)
+    chair(edit c, add(at, vec3(-1.3, 0, 0)), straight)
+    chair(edit c, add(at, vec3(1.3, 0, 0)), Quat{x: 0, y: 1, z: 0, w: 0})
+    crate(edit c, add(at, vec3(0.3, 1.05, 0.2)), vec3(0.3, 0.3, 0.3), 6)
+
+# A wheel that `holder` rolls on, about z.
+define roller(edit c: Land, holder: Id, at: Vec3, mass: f32) -> Id:
+    id = add_one(edit c, Body{..body(ball(0.45), at), mass: mass, grip: 1.3, drag: 0.02})
+    c.looks = append(c.looks, Look{slot: id.slot, form: 2, tone: 8, at: here, turned: straight, size: vec3(0.9, 0.9, 0.36)})
+    joint = create(edit c.who)
+    put(edit c.space.joints, c.who, joint, wheel(c.bodies, holder, id, vec3(0, 0, 1)))
+    joint
+
+# Made along x, and then the whole of it is turned to where the road goes, along -z.
+define car(edit c: Land, at: Vec3):
+    # The heavy part lies low.
+    parts = [
+        Part{at: vec3(0, 0, 0), size: vec3(3.5, 0.45, 1.5), tone: 1}, Part{at: vec3(-0.25, 0.45, 0), size: vec3(1.7, 0.5, 1.3), tone: 2},
+        Part{at: vec3(1.85, -0.05, 0), size: vec3(0.2, 0.25, 1.6), tone: 7}, Part{at: vec3(-1.85, -0.05, 0), size: vec3(0.2, 0.25, 1.6), tone: 7}
+    ]
+    self_id = build(edit c, parts, at, straight)
+    c.car = self_id
+    change(edit c, self_id, 1100)
+    loop i in 0 until 4:
+        joint = roller(edit c, self_id, add(at, vec3(if i < 2 then 1.2 else -1.15, -0.32, if i % 2 is 0 then 0.85 else -0.85)), 35)
+        c.wheels = append(c.wheels, joint)
+    # The trailer: a floor with sides, two wheels and a bar to the car.
+    behind = add(at, vec3(-4.4, 0, 0))
+    trailer = build(edit c, [
+        Part{at: vec3(0, 0, 0), size: vec3(2.6, 0.15, 1.6), tone: 9}, Part{at: vec3(0, 0.3, 0.75), size: vec3(2.6, 0.45, 0.1), tone: 9}, Part{at: vec3(0, 0.3, -0.75), size: vec3(2.6, 0.45, 0.1), tone: 9},
+        Part{at: vec3(1.25, 0.3, 0), size: vec3(0.1, 0.45, 1.4), tone: 9}, Part{at: vec3(-1.25, 0.3, 0), size: vec3(0.1, 0.45, 1.4), tone: 9}, Part{at: vec3(1.75, -0.05, 0), size: vec3(1.0, 0.1, 0.12), tone: 7}
+    ], behind, straight)
+    change(edit c, trailer, 260)
+    loop i in 0 until 2: _ = roller(edit c, trailer, add(behind, vec3(-0.15, -0.32, if i is 0 then 1.05 else -1.05)), 25)
+    # It bends as far as a half turn less the corners.
+    join(edit c, Joint{..pin(c.bodies, c.car, trailer, add(at, vec3(-2.12, -0.05, 0)), vec3(-1, 0, 0)), to: 1.2, meets: true})
+    loop i in 0 until 6:
+        id = add_one(edit c, Body{..body(ball(0.33), add(behind, vec3((i % 3) * 0.7 - 0.7, 0.45, (i // 3) * 0.7 - 0.35))), mass: 9, bounce: 0.4})
+        c.looks = append(c.looks, Look{slot: id.slot, form: 1, tone: 10 + i % 3, at: here, turned: straight, size: vec3(0.66, 0.66, 0.66)})
+        c.last = id.slot
+    swing(edit c, quarter_y, here)
+
+# The car, and all that hangs on it or lies on it from the start, turned about its middle.
+define swing(edit c: Land, about: Quat, by: Vec3):
+    middle = c.bodies.items[c.car.slot].at
+    loop slot in c.car.slot to c.last:
+        if c.bodies.turns[slot] > 0:
+            o = c.bodies.items[slot]
+            c.bodies.items[slot] = Body{..o, at: add(add(middle, turn(about, sub(o.at, middle))), by), turned: quat_times(about, o.turned), speed: here, spin: here, still: 0}
+
+planks = 14
+
+# Planks that hang in each other from bank to bank along z.
+define bridge(edit c: Land):
+    near_bank = river + 9.4
+    long = 1.4
+    # A curve that is lowest in the middle; each plank leans as the curve does there.
+    edit from = vec3(0, -0.1, near_bank)
+    edit before = add_one(edit c, fixed(box(vec3(4.4, 0.2, 0.4)), vec3(0, -0.12, near_bank + 0.2)))
+    c.looks = append(c.looks, Look{slot: before.slot, form: 0, tone: 4, at: here, turned: straight, size: vec3(4.4, 0.2, 0.4)})
+    loop i in 0 to planks:
+        if i is planks:
+            last = add_one(edit c, fixed(box(vec3(4.4, 0.2, 0.4)), add(from, vec3(0, -0.02, -0.2))))
+            c.looks = append(c.looks, Look{slot: last.slot, form: 0, tone: 4, at: here, turned: straight, size: vec3(4.4, 0.2, 0.4)})
+            join(edit c, hinge(c.bodies, before, last, from, vec3(1, 0, 0)))
+        else:
+            steep = (i + 0.5 - planks / 2) * 0.035
+            way = norm(vec3(0, steep, -1))
+            # Half of the turn from -z to there, without sin or cos.
+            turned = quat_norm(Quat{x: way.y, y: 0, z: 0, w: 1 - way.z})
+            edit parts: list of Part = [Part{at: here, size: vec3(4, 0.14, long - 0.08), tone: 5}]
+            parts = append(parts, Part{at: vec3(1.95, 0.2, 0), size: vec3(0.1, 0.3, long - 0.2), tone: 4})
+            parts = append(parts, Part{at: vec3(-1.95, 0.2, 0), size: vec3(0.1, 0.3, long - 0.2), tone: 4})
+            id = build(edit c, parts, add(from, scale(way, long / 2)), turned)
+            change(edit c, id, 220)
+            join(edit c, hinge(c.bodies, before, id, from, vec3(1, 0, 0)))
+            from = add(from, scale(way, long))
+            before = id
+
+# Sails that a motor turns, low enough to be in the way.
+define mill(edit c: Land, x: f32, z: f32):
+    at = vec3(x, height_at(x, z), z)
+    post = add_one(edit c, fixed(box(vec3(2, 9, 2)), add(at, vec3(0, 3.5, 0))))
+    c.looks = append(c.looks, Look{slot: post.slot, form: 0, tone: 13, at: here, turned: straight, size: vec3(2, 9, 2)})
+    c.looks = append(c.looks, Look{slot: post.slot, form: 0, tone: 1, at: vec3(0, 4.9, 0), turned: straight, size: vec3(2.6, 0.8, 2.6)})
+    hub = add(at, vec3(0, 6.6, 1.6))
+    sails = build(edit c, [
+        Part{at: here, size: vec3(0.7, 0.7, 0.5), tone: 4}, Part{at: vec3(0, 3, 0), size: vec3(1.1, 5.4, 0.12), tone: 14}, Part{at: vec3(0, -3, 0), size: vec3(1.1, 5.4, 0.12), tone: 14},
+        Part{at: vec3(3, 0, 0), size: vec3(5.4, 1.1, 0.12), tone: 14}, Part{at: vec3(-3, 0, 0), size: vec3(5.4, 1.1, 0.12), tone: 14}
+    ], hub, straight)
+    change(edit c, sails, 300)
+    join(edit c, Joint{..hinge(c.bodies, post, sails, hub, vec3(0, 0, 1)), drive: 0.9, force: 9000})
+
+# A heavy ball on a chain in a gate over the road.
+define swinging_ball(edit c: Land, z: f32):
+    shape = made_of(edit c.space, [piece(box(vec3(0.5, 8, 0.5)), vec3(-6, 3.5, 0)), piece(box(vec3(0.5, 8, 0.5)), vec3(6, 3.5, 0)), piece(box(vec3(13, 0.5, 0.6)), vec3(0, 7.6, 0))])
+    gate = add_one(edit c, fixed(shape, vec3(0, 0, z)))
+    middle = c.bodies.items[gate.slot].shape.middle
+    loop p in [Part{at: vec3(-6, 3.5, 0), size: vec3(0.5, 8, 0.5), tone: 4}, Part{at: vec3(6, 3.5, 0), size: vec3(0.5, 8, 0.5), tone: 4}, Part{at: vec3(0, 7.6, 0), size: vec3(13, 0.5, 0.6), tone: 4}]:
+        c.looks = append(c.looks, Look{slot: gate.slot, form: 0, tone: p.tone, at: sub(p.at, middle), turned: straight, size: p.size})
+    # Drawn aside to begin with: three to the side for four down.
+    way = vec3(0.6, -0.8, 0)
+    turned = quat_norm(Quat{x: 0, y: 0, z: way.x, w: 1 - way.y})
+    edit before = gate
+    top = vec3(0, 7.35, z)
+    loop i in 0 until 8:
+        id = add_one(edit c, Body{..body(capsule(0.07, 0.5), add(top, scale(way, i * 0.6 + 0.3))), turned: turned, mass: 25, drag: 0})
+        c.looks = append(c.looks, Look{slot: id.slot, form: 0, tone: 7, at: here, turned: straight, size: vec3(if i % 2 is 0 then 0.1 else 0.22, 0.6, if i % 2 is 0 then 0.22 else 0.1)})
+        join(edit c, pin(c.bodies, before, id, add(top, scale(way, i * 0.6))))
+        before = id
+    heavy = add_one(edit c, Body{..body(ball(0.8), add(top, scale(way, 5.55))), mass: 700, drag: 0.01})
+    c.looks = append(c.looks, Look{slot: heavy.slot, form: 1, tone: 8, at: here, turned: straight, size: vec3(1.6, 1.6, 1.6)})
+    join(edit c, pin(c.bodies, before, heavy, add(top, scale(way, 4.8))))
+
+# Posts and rails that are welded together, and break when somebody drives into them.
+define fence(edit c: Land, x: f32, z: f32, many: number):
+    ground = Id{slot: 0, turn: 1}
+    edit before = ground
+    loop i in 0 until many:
+        at = vec3(x + i * 2, height_at(x + i * 2, z), z)
+        id = build(edit c, [Part{at: vec3(0, 0.6, 0), size: vec3(0.14, 1.2, 0.14), tone: 14}, Part{at: vec3(1, 0.95, 0), size: vec3(1.84, 0.14, 0.06), tone: 14}, Part{at: vec3(1, 0.5, 0), size: vec3(1.84, 0.14, 0.06), tone: 14}], at, straight)
+        join(edit c, Joint{..weld(c.bodies, ground, id, at), bends_at: 1500, breaks_at: 9000, meets: false})
+        if i > 0: join(edit c, Joint{..weld(c.bodies, before, id, add(at, vec3(0, 0.7, 0))), bends_at: 700, breaks_at: 5000})
+        before = id
+
+define new_land() -> Land:
+    edit c = Land{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.8, 0)), looks: [], car: Id{slot: 0, turn: 0}, last: 0, wheels: []}
+    shape = hills(edit c.space, heights(), across, cell)
+    ground = add_one(edit c, Body{..fixed(shape, here), grip: 0.9})
+    require ground.slot is 0
+    car(edit c, vec3(0, 0.8, 8))
+    bridge(edit c)
+    mill(edit c, 21, -12)
+    swinging_ball(edit c, -17)
+    fence(edit c, 6, 0, 5)
+    fence(edit c, -16, -6, 5)
+    # A pile of crates, and dinner in the way.
+    loop row in 0 until 5:
+        loop i in 0 until 5 - row:
+            loop j in 0 until 2: crate(edit c, vec3(15 + j * 1.02, 0.5 + row, 5 + (i + row * 0.5) * 1.05), vec3(1, 1, 1), 3 + (i + row + j) % 3)
+    loop i in 0 until 4: table_and_chairs(edit c, vec3(-12 + (i % 2) * 4.6, 0.02, 3 + (i // 2) * 4))
+    c
+
+# --- A step ---
+
+define stepped(edit c: Land, move: Move):
+    b = c.bodies.items[c.car.slot]
+    ahead = turn(b.turned, vec3(1, 0, 0))
+    fast = dot(b.speed, ahead)
+    # It turns less the faster it goes.
+    angle = move.steer * 0.55 / (1 + away(fast) * 0.07)
+    # Half the angle is near enough to its sin.
+    way = turn(quat_norm(Quat{x: 0, y: angle * 0.5, z: 0, w: 1}), vec3(0, 0, 1))
+    loop i, id in c.wheels:
+        j = c.space.joints.items[id.slot]
+        # Against the clock about z is backwards.
+        turned = Joint{..j, drive: if move.brake then 0 else move.gas * -55, force: if move.brake then 1500 else if move.gas is 0 then 30 else 800}
+        c.space.joints.items[id.slot] = if i < 2 then Joint{..turned, axis_a: way} else turned
+    if move.lift:
+        # Up on its wheels again, the way it was going.
+        flat = norm(vec3(ahead.x, 0, ahead.z))
+        upright = quat_norm(Quat{x: 0, y: 0 - flat.z, z: 0, w: 1 + flat.x})
+        swing(edit c, quat_times(upright, quat_back(b.turned)), vec3(0, 1.6, 0))
+    simulate(edit c.bodies, edit c.space, c.who, tick)
+
+define new_play() -> Play: Play{now: new_land(), step: 0, moves: [], kept: [], first: 0}
+
+define played(edit p: Play, move: Move):
+    if p.step % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            # The oldest second is forgotten.
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move)
+    p.step += 1
+
+# Time goes back to a step: from the second before it, with the same moves again.
+define back_to(edit p: Play, step: number):
+    kept = (step - p.first) // between
+    p.now = p.kept[kept]
+    loop i in kept * between until step - p.first: stepped(edit p.now, p.moves[i])
+    p.step = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(c: Land) -> number:
+    edit sum = 0
+    loop i, b in c.bodies.items:
+        sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + to_whole(b.turned.x * 65536) * 17 + i) % 1000000007
+    sum
+
+# --- For the page: it keeps nothing itself ---
+
+public define start():
+    slot_set("play", new_play())
+    slot_set("move", no_move)
+
+public define wheel_and_gas(gas: f32, steer: f32, brake: truth):
+    move: Move = slot_get("move")
+    slot_set("move", Move{..move, gas: gas, steer: steer, brake: brake})
+
+public define lift():
+    move: Move = slot_get("move")
+    slot_set("move", Move{..move, lift: true})
+
+public define step():
+    move: Move = slot_get("move")
+    edit p: Play = slot_get("play")
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("play", 0)
+    played(edit p, move)
+    slot_set("play", p)
+    slot_set("move", Move{..move, lift: false})
+
+public define turn_back(step: number):
+    edit p: Play = slot_get("play")
+    slot_set("play", 0)
+    back_to(edit p, clamp(step, p.first, p.step))
+    slot_set("play", p)
+    slot_set("move", no_move)
+
+public define now_at() -> number:
+    p: Play = slot_get("play")
+    p.step
+
+public define first_step() -> number:
+    p: Play = slot_get("play")
+    p.first
+
+public define how_many() -> number:
+    p: Play = slot_get("play")
+    length(p.now.looks)
+
+type Seen_as: x: f32, y: f32, z: f32, form: f32, turned: Quat, size: Vec3, tone: f32
+
+# Read by the page straight out of memory: twelve numbers for each, the car's first.
+public define places() -> list of Seen_as:
+    p: Play = slot_get("play")
+    edit out: list of Seen_as = []
+    loop l in p.now.looks:
+        b = p.now.bodies.items[l.slot]
+        at = add(b.at, turn(b.turned, l.at))
+        out = append(out, Seen_as{x: at.x, y: at.y, z: at.z, form: l.form, turned: quat_times(b.turned, l.turned), size: l.size, tone: l.tone})
+    slot_set("shown", out)
+    out
+
+# The ground's heights, row by row, for the page to draw.
+public define ground() -> list of f32:
+    out = heights()
+    slot_set("ground", out)
+    out
+
+public define ground_across() -> number: across
+
+public define sum() -> number:
+    p: Play = slot_get("play")
+    sum_of(p.now)
+
+# Over the bridge and into the hills behind it.
+public define do_all():
+    loop i in 0 until 420:
+        wheel_and_gas(if i < 30 then 0 else 0.6, 0, i > 400)
+        step()
+
+define main():
+    start()
+    t = monotonic_ms()
+    do_all()
+    p_now: Play = slot_get("play")
+    b = p_now.now.bodies.items[p_now.now.car.slot]
+    print_line("{length(p_now.now.bodies.items)} places, {(monotonic_ms() - t) / 420} ms a step, sum {sum()}, the car at {b.at}")
+    edit p: Play = slot_get("play")
+    was = sum_of(p.now)
+    moves = p.moves
+    back_to(edit p, 190)
+    loop i in 190 until 420: played(edit p, moves[i])
+    print_line(if sum_of(p.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")

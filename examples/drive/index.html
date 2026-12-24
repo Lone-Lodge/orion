@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orion: drive over the hills</title>
+<meta name="claude:search" content="A small red car with a trailer full of balls on green hills in the sun. Drive with the arrow keys or a thumb stick, over a hanging plank bridge, past a windmill, under a wrecking ball, through fences, crates and dinner tables, and pull the time line to go back and try again. A physics toy and driving game.">
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #a9cfe6; color: #12303c; font: 16px/1.4 system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; cursor: grab; }
+  #hint { position: fixed; left: 0; right: 0; top: 18px; width: fit-content; max-width: calc(100vw - 24px); margin: 0 auto; padding: 8px 16px; border-radius: 14px; background: #fffbe9e6; text-align: center; pointer-events: none; transition: opacity .8s; }
+  form { position: fixed; left: 50%; bottom: 20px; width: min(680px, calc(100vw - 24px)); transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 16px; background: #fffbe9e6; }
+  button { flex: none; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: #12303c; color: #fffbe9; font: inherit; cursor: pointer; }
+  label { flex: 1; min-width: 0; display: flex; align-items: center; }
+  input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: #d8432b; cursor: pointer; }
+  output { flex: none; min-width: 4.2em; text-align: right; font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid #d8432b; outline-offset: 2px; }
+  #pace { position: fixed; right: 14px; bottom: 92px; margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #stick { position: fixed; right: 18px; bottom: 96px; width: 132px; height: 132px; border-radius: 50%; background: #fffbe966; border: 2px solid #fffbe9; touch-action: none; display: none; }
+  #stick i { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: #d8432b; }
+  @media (pointer: coarse) { #stick { display: block; } }
+  @media (max-width: 600px) { form { bottom: 10px; gap: 7px; } button { padding: 0 10px; font-size: 14px; } output { min-width: 3.4em; font-size: 14px; } #stick { bottom: 84px; } #pace { bottom: auto; top: 76px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<p id="hint">Loading…</p>
+<p id="pace"></p>
+<div id="stick"><i></i></div>
+<form>
+  <button type="button" id="again"></button>
+  <button type="button" id="lift"></button>
+  <label><input id="time" type="range" min="0" max="0" value="0"></label>
+  <output id="clock">0.0 s</output>
+</form>
+<script src="orion_host.js"></script>
+<script>
+{
+const touch = matchMedia('(pointer: coarse)').matches;
+const WORDS = navigator.language.startsWith('sv')
+  ? { hint: touch ? 'Kör med den röda knappen. Dra i bilden för att se dig om.' : 'Kör med piltangenterna, bromsa med mellanslag. Dra i bilden för att se dig om.', again: 'Börja om', lift: 'Res bilen', time: 'Tiden', back: 'Släpp för att köra vidare härifrån', pace: (n, ms) => `${n} delar, ${ms} ms per steg`, failed: 'Det gick inte att starta' }
+  : { hint: touch ? 'Drive with the red knob. Drag the picture to look around.' : 'Drive with the arrow keys, brake with space. Drag the picture to look around.', again: 'Start over', lift: 'Upright', time: 'Time', back: 'Let go to drive on from here', pace: (n, ms) => `${n} parts, ${ms} ms a step`, failed: 'It did not start' };
+const $ = (id) => document.getElementById(id);
+$('again').textContent = WORDS.again;
+$('lift').textContent = WORDS.lift;
+$('time').setAttribute('aria-label', WORDS.time);
+
+// --- Small sums ---
+const sub = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+const along = (a, d, t) => a.map((v, i) => v + d[i] * t);
+function times(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return out;
+}
+function view(eye, at) {
+  const z = norm(sub(eye, at)), x = norm(cross([0, 1, 0], z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+}
+const perspective = (f, wide, near, far) => new Float32Array([f / wide, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
+const flat = (r, near, far) => new Float32Array([1 / r, 0, 0, 0, 0, 1 / r, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1]);
+
+// --- The picture ---
+const canvas = $('view'), gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
+const SUN = norm([-0.55, 0.62, 0.42]);
+const PLACE = `#version 300 es
+layout(location=0) in vec3 point; layout(location=1) in vec3 facing;
+layout(location=2) in vec4 at; layout(location=3) in vec4 turned; layout(location=4) in vec4 size;
+vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }`;
+const DEEP = `${PLACE}
+uniform mat4 light;
+void main() { gl_Position = light * vec4(at.xyz + turn(turned, point * size.xyz), 1.0); }`;
+const SHAPE = `${PLACE}
+uniform mat4 camera, light;
+out vec3 world, normal, own, big; out vec4 shade; flat out float form, tone;
+void main() {
+  own = point * size.xyz; big = size.xyz; form = at.w; tone = size.w;
+  world = at.xyz + turn(turned, own); normal = turn(turned, facing);
+  shade = light * vec4(world + normal * 0.05, 1.0);
+  gl_Position = camera * vec4(world, 1.0);
+}`;
+const PAINT = `#version 300 es
+precision highp float; precision highp sampler2DShadow;
+in vec3 world, normal, own, big; in vec4 shade; flat in float form, tone;
+uniform sampler2DShadow shadows; uniform vec3 eye, sun; uniform vec3 tones[16]; uniform float clock;
+out vec4 colour;
+float dice(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float cloud(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(dice(i), dice(i + vec2(1, 0)), f.x), mix(dice(i + vec2(0, 1)), dice(i + vec2(1, 1)), f.x), f.y); }
+float rough(vec2 p) { return cloud(p) * 0.5 + cloud(p * 2.1) * 0.3 + cloud(p * 4.3) * 0.2; }
+float lit() {
+  vec3 p = shade.xyz * 0.5 + 0.5; float sum = 0.0;
+  if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 1.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) sum += texture(shadows, vec3(p.xy + vec2(x, y) * 0.0006, p.z - 0.0012));
+  return sum / 9.0;
+}
+void main() {
+  vec3 n = normalize(normal), to = normalize(eye - world); vec3 base; float shine = 0.05, sharp = 14.0;
+  if (form > 3.5) {
+    // Water: small waves, and more of the sky the flatter one looks.
+    vec2 p = world.xz * 0.9 + vec2(clock * 0.35, clock * 0.15);
+    n = normalize(vec3((cloud(p) - cloud(p + vec2(0.35, 0.0))) * 0.5, 1.0, (cloud(p) - cloud(p + vec2(0.0, 0.35))) * 0.5));
+    base = mix(vec3(0.05, 0.22, 0.24), vec3(0.34, 0.56, 0.66), pow(1.0 - max(dot(n, to), 0.0), 3.0)); shine = 1.2; sharp = 160.0;
+  } else if (form > 2.5) {
+    float r = rough(world.xz * 0.12), fine = rough(world.xz * 2.4), blade = rough(world.xz * 9.0);
+    base = mix(vec3(0.15, 0.30, 0.05), vec3(0.36, 0.42, 0.09), r) * (0.7 + 0.35 * fine + 0.25 * blade);
+    // A worn track where one drives, sand by the water, and stone where it is steep.
+    float yard = smoothstep(15.0, 9.0, length(world.xz) + fine * 5.0), road = smoothstep(2.9, 1.7, abs(world.x) + fine * 1.2) * step(-74.0, world.z) * step(world.z, 0.0);
+    base = mix(base, vec3(0.46, 0.34, 0.20) * (0.7 + 0.5 * blade), max(yard, road) * 0.85);
+    base = mix(base, vec3(0.62, 0.52, 0.34) * (0.8 + 0.3 * blade), smoothstep(-1.4, -2.6, world.y + fine));
+    base = mix(base, vec3(0.36, 0.34, 0.32) * (0.6 + 0.7 * fine), smoothstep(0.80, 0.68, n.y + (r - 0.5) * 0.12));
+    shine = 0.0;
+  } else {
+    base = tones[int(tone)];
+    vec2 side = abs(own.x) > big.x * 0.499 ? own.zy : abs(own.y) > big.y * 0.499 ? own.xz : own.xy;
+    if (form < 0.5) {
+      if (tone > 2.5 && tone < 5.5 || tone > 8.5 && tone < 9.5) base *= 0.75 + 0.45 * rough(vec2(side.x * 2.0 + tone, side.y * 16.0));
+      if (tone > 0.5 && tone < 2.5) { shine = 0.5; sharp = 50.0; }
+    } else if (form < 1.5) {
+      shine = 0.4; sharp = 50.0;
+      if (tone > 9.5) base = mix(base, vec3(0.95, 0.93, 0.86), step(0.0, sin(atan(own.z, own.x) * 3.0)));
+    } else {
+      // A tyre, and spokes on its side, so that one sees it turn.
+      float r = length(own.xy) / (big.x * 0.5), a = atan(own.y, own.x);
+      if (abs(own.z) > big.z * 0.49 && r < 0.68) base = mix(vec3(0.72, 0.72, 0.70), vec3(0.16), step(0.35, r) * step(0.35, abs(sin(a * 2.5))));
+    }
+  }
+  float day = max(dot(n, sun), 0.0) * lit();
+  vec3 sky = mix(vec3(0.30, 0.30, 0.20), vec3(0.50, 0.66, 0.88), n.y * 0.5 + 0.5);
+  vec3 light = base * (vec3(2.9, 2.55, 2.0) * day + sky * 0.95);
+  light += vec3(2.9, 2.5, 2.0) * day * shine * pow(max(dot(n, normalize(to + sun)), 0.0), sharp);
+  float far = 1.0 - exp(-max(length(eye - world) - 30.0, 0.0) * 0.009);
+  light = mix(light, mix(vec3(0.62, 0.80, 0.93), vec3(1.25, 1.08, 0.82), pow(max(dot(-to, sun), 0.0), 5.0)), far);
+  light *= 0.62;
+  light = light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14);
+  colour = vec4(pow(clamp(light, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}`;
+const SKY = `#version 300 es
+out vec2 at; void main() { at = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(at, 0.9999, 1.0); }`;
+const AIR = `#version 300 es
+precision highp float; in vec2 at; uniform vec3 right, up, ahead, sun; uniform vec2 wide; out vec4 colour;
+float dice(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float cloud(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(dice(i), dice(i + vec2(1, 0)), f.x), mix(dice(i + vec2(0, 1)), dice(i + vec2(1, 1)), f.x), f.y); }
+void main() {
+  vec3 d = normalize(ahead + right * at.x * wide.x + up * at.y * wide.y); float h = max(d.y, 0.0), near = max(dot(d, sun), 0.0);
+  vec3 c = mix(vec3(0.62, 0.80, 0.93), vec3(0.13, 0.36, 0.72), pow(h, 0.6));
+  vec2 p = d.xz / (h + 0.12) * 1.3; float puff = cloud(p) * 0.55 + cloud(p * 2.3) * 0.28 + cloud(p * 5.1) * 0.17;
+  c = mix(c, vec3(1.25, 1.22, 1.18), smoothstep(0.52, 0.80, puff) * smoothstep(0.02, 0.22, h) * 0.85);
+  c = mix(c, vec3(1.25, 1.08, 0.82), pow(near, 5.0) * 0.6) + vec3(5.0, 4.2, 3.0) * smoothstep(0.9990, 0.9995, near);
+  c *= 0.75;
+  c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+  colour = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}`;
+// Orion says which of these a thing has.
+const TONES = [[.5, .5, .5], [.70, .07, .03], [.10, .13, .16], [.62, .40, .18], [.24, .13, .07], [.45, .27, .13], [.12, .38, .45], [.10, .10, .11], [.045, .045, .05], [.16, .30, .22], [.80, .12, .05], [.05, .32, .60], [.90, .55, .05], [.72, .66, .55], [.82, .78, .68], [1, 1, 1]].flat();
+function program(a, b) {
+  const p = gl.createProgram();
+  for (const [kind, source] of [[gl.VERTEX_SHADER, a], [gl.FRAGMENT_SHADER, b]]) {
+    const s = gl.createShader(kind);
+    gl.shaderSource(s, source); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  const at = new Map();
+  return { use: () => gl.useProgram(p), at: (name) => { if (!at.has(name)) at.set(name, gl.getUniformLocation(p, name)); return at.get(name); } };
+}
+const deep = program(DEEP, '#version 300 es\nprecision lowp float; void main() {}'), paint = program(SHAPE, PAINT), air = program(SKY, AIR);
+
+// Corners and facings of a cube, a ball and a wheel about z, all as big as one.
+function cube() {
+  const out = [];
+  for (let axis = 0; axis < 3; axis++) for (const s of [-1, 1]) {
+    const n = [0, 0, 0], u = [0, 0, 0], v = [0, 0, 0];
+    n[axis] = s; u[(axis + 1) % 3] = s; v[(axis + 2) % 3] = 1;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) out.push(...n.map((c, i) => (c + u[i] * a + v[i] * b) / 2), ...n);
+  }
+  return out;
+}
+function globe() {
+  const out = [], N = 24, on = (i, j) => { const a = i / N * Math.PI, b = j / N * 2 * Math.PI; return [Math.sin(a) * Math.sin(b), Math.cos(a), Math.sin(a) * Math.cos(b)]; };
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (const p of [on(i, j), on(i + 1, j), on(i + 1, j + 1), on(i, j), on(i + 1, j + 1), on(i, j + 1)]) out.push(...p.map((v) => v / 2), ...p);
+  return out;
+}
+function drum() {
+  const out = [], N = 28, on = (i) => [Math.cos(i / N * 2 * Math.PI), Math.sin(i / N * 2 * Math.PI)];
+  for (let i = 0; i < N; i++) {
+    const [a, b] = on(i), [c, d] = on(i + 1);
+    for (const [x, y, z] of [[a, b, -1], [c, d, -1], [c, d, 1], [a, b, -1], [c, d, 1], [a, b, 1]]) out.push(x / 2, y / 2, z / 2, x, y, 0);
+    out.push(0, 0, .5, 0, 0, 1, a / 2, b / 2, .5, 0, 0, 1, c / 2, d / 2, .5, 0, 0, 1);
+    out.push(0, 0, -.5, 0, 0, -1, c / 2, d / 2, -.5, 0, 0, -1, a / 2, b / 2, -.5, 0, 0, -1);
+  }
+  return out;
+}
+// The ground as Orion has it: each square cut the same way. It looks round where it
+// bends little.
+const CELL = 1.5;
+function hills(heights, across) {
+  const out = [], middle = (across - 1) / 2;
+  const h = (i, j) => heights[Math.min(Math.max(j, 0), across - 1) * across + Math.min(Math.max(i, 0), across - 1)];
+  const push = (i, j) => { const n = norm([h(i - 1, j) - h(i + 1, j), 2 * CELL, h(i, j - 1) - h(i, j + 1)]); out.push((i - middle) * CELL, h(i, j), (j - middle) * CELL, ...n); };
+  for (let j = 0; j < across - 1; j++) for (let i = 0; i < across - 1; i++) for (const [a, b] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) push(i + a, j + b);
+  return out;
+}
+function mesh(numbers) {
+  const all = gl.createVertexArray(), each = gl.createBuffer();
+  gl.bindVertexArray(all);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(numbers), gl.STATIC_DRAW);
+  for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
+  gl.bindBuffer(gl.ARRAY_BUFFER, each);
+  // As Orion lays them out: place and kind, turn, size and rest.
+  for (const i of [0, 1, 2]) { gl.enableVertexAttribArray(2 + i); gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, 48, i * 16); gl.vertexAttribDivisor(2 + i, 1); }
+  return { all, each, count: numbers.length / 6, start: 0, many: 0 };
+}
+function alone(m, form) {
+  m.many = 1;
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.each);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, form, 0, 0, 0, 1, 1, 1, 1, 0]), gl.STATIC_DRAW);
+  return m;
+}
+const meshes = [mesh(cube()), mesh(globe()), mesh(drum())];
+let land;
+const water = alone(mesh([[-95, -95], [-95, 95], [95, 95], [-95, -95], [95, 95], [95, -95]].flatMap(([x, z]) => [x, -3, z, 0, 1, 0])), 4);
+const SHADOWS = 2048, picture = gl.createTexture(), dark = gl.createFramebuffer();
+gl.bindTexture(gl.TEXTURE_2D, picture);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOWS, SHADOWS);
+for (const [k, v] of [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, picture, 0);
+gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.CULL_FACE);
+
+// --- Where we look from: behind the car, and to the side when one drags ---
+const look = { turn: 0, high: 0.33, far: innerWidth < 600 ? 15 : 12, side: 0, at: null };
+const FOCUS = 1.5;
+let eye, ahead, right, over;
+function follow(car, seconds) {
+  const q = car.subarray(4, 8), front = [1 - 2 * (q[1] ** 2 + q[2] ** 2), 0, 2 * (q[0] * q[2] - q[3] * q[1])];
+  const to = Math.atan2(-front[0], -front[2]), soft = 1 - Math.exp(-seconds * 3);
+  if (!look.at) { look.at = [...car.subarray(0, 3)]; look.turn = to; }
+  if (Math.hypot(...front) > 0.5) look.turn += Math.atan2(Math.sin(to - look.turn), Math.cos(to - look.turn)) * soft;
+  look.at = look.at.map((v, i) => v + (car[i] - v) * (1 - Math.exp(-seconds * 9)));
+}
+function aim() {
+  const c = Math.cos(look.high), t = look.turn + look.side, at = [look.at[0], look.at[1] + 1.3, look.at[2]];
+  eye = along(at, [Math.sin(t) * c, Math.sin(look.high), Math.cos(t) * c], look.far);
+  eye[1] = Math.max(eye[1], high(eye[0], eye[2]) + 0.8);
+  ahead = norm(sub(at, eye)); right = norm(cross(ahead, [0, 1, 0])); over = cross(right, ahead);
+}
+let high = () => 0;
+
+let sorted = new Float32Array(0);
+function show(places) {
+  const n = places.length / 12;
+  if (sorted.length !== places.length) sorted = new Float32Array(places.length);
+  let k = 0;
+  meshes.forEach((m, form) => {
+    m.start = k;
+    for (let i = 0; i < n; i++) if (places[i * 12 + 3] === form) sorted.set(places.subarray(i * 12, i * 12 + 12), k++ * 12);
+    m.many = k - m.start;
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.each);
+    gl.bufferData(gl.ARRAY_BUFFER, sorted.subarray(m.start * 12, k * 12), gl.DYNAMIC_DRAW);
+  });
+}
+function draw(now) {
+  const sharp = Math.min(devicePixelRatio, 2), w = Math.round(innerWidth * sharp), h = Math.round(innerHeight * sharp);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  aim();
+  // The shadows go along with the car, a whole step at a time so that they do not creep.
+  const near = look.at.map((v) => Math.round(v / 4) * 4), light = times(flat(42, 1, 170), view(along(near, SUN, 85), near));
+  gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
+  gl.viewport(0, 0, SHADOWS, SHADOWS);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  deep.use();
+  gl.uniformMatrix4fv(deep.at('light'), false, light);
+  for (const m of [...meshes, land]) { gl.bindVertexArray(m.all); gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, m.many); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  paint.use();
+  gl.uniformMatrix4fv(paint.at('camera'), false, times(perspective(FOCUS, w / h, 0.3, 320), view(eye, along(eye, ahead, 1))));
+  gl.uniformMatrix4fv(paint.at('light'), false, light);
+  gl.uniform3fv(paint.at('eye'), eye);
+  gl.uniform3fv(paint.at('sun'), SUN);
+  gl.uniform3fv(paint.at('tones'), TONES);
+  gl.uniform1f(paint.at('clock'), now / 1000 % 1000);
+  for (const m of [...meshes, land, water]) { gl.bindVertexArray(m.all); gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, m.many); }
+  air.use();
+  gl.uniform3fv(air.at('right'), right); gl.uniform3fv(air.at('up'), over); gl.uniform3fv(air.at('ahead'), ahead); gl.uniform3fv(air.at('sun'), SUN);
+  gl.uniform2f(air.at('wide'), w / h / FOCUS, 1 / FOCUS);
+  gl.depthFunc(gl.LEQUAL);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.depthFunc(gl.LESS);
+}
+
+// --- The drive ---
+async function run() {
+  const host = orionHost((text) => console.log(text));
+  const file = self.DRIVE ?? await (await fetch('drive.wasm')).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(file, { env: host.env });
+  const drive = host.start(instance);
+  // Asked for first: the memory is another one when it has grown.
+  const numbers = (at, n) => new Float32Array(host.memory.buffer, Number(at) + 16, n);
+  const across = Number(drive.ground_across());
+  const heights = numbers(drive.ground(), across * across).slice();
+  land = alone(mesh(hills(heights, across)), 3);
+  high = (x, z) => { const i = (v) => Math.min(Math.max(Math.round(v / CELL + (across - 1) / 2), 0), across - 1); return heights[i(z) * across + i(x)]; };
+
+  // A picture of every other step, for the time line. Orion keeps what it takes to go on
+  // from any of them.
+  let past = [], base = 0, behind = false, owed = 0, before = performance.now(), spent = 0, steps = 0, car;
+  const places = () => numbers(drive.places(), Number(drive.how_many()) * 12);
+  const time = $('time');
+  const see = (seen) => { car = seen.slice(0, 12); show(seen); };
+  const tell = (step) => { $('clock').textContent = `${(step / 60).toFixed(1)} s`; };
+  function start() {
+    drive.start();
+    past = []; base = 0; behind = false; look.at = null; look.side = 0;
+    see(places());
+    time.min = 0; time.max = 0; time.value = 0;
+    tell(0);
+  }
+  function keep(step, now) {
+    if (step % 2 === 0) past[step / 2 - base] = now.slice();
+    const first = Number(drive.first_step()) / 2;
+    if (first > base) { past.splice(0, first - base); base = first; }
+    time.min = base * 2; time.max = step; time.value = step;
+    tell(step);
+  }
+  start();
+  $('hint').textContent = WORDS.hint;
+
+  $('again').onclick = (e) => { start(); e.currentTarget.blur(); };
+  $('lift').onclick = (e) => { drive.lift(); e.currentTarget.blur(); };
+  // While the time line is held we only look at the past; let go, and it goes on from there.
+  time.oninput = () => {
+    behind = true;
+    const seen = past[Math.floor(time.value / 2) - base];
+    if (seen) see(seen);
+    tell(+time.value);
+    $('hint').textContent = WORDS.back;
+    $('hint').style.opacity = 1;
+  };
+  time.onchange = () => {
+    if (!behind) return;
+    drive.turn_back(BigInt(time.value));
+    past.length = Math.max(Math.floor(time.value / 2) - base + 1, 0);
+    behind = false;
+    before = performance.now();
+    time.max = time.value;
+    $('hint').style.opacity = 0;
+    time.blur();
+  };
+
+  // Keys, and the knob for a thumb: up is gas, down is back, to the sides is the wheel.
+  const down = new Set(), knob = { x: 0, y: 0 };
+  let steer = 0;
+  onkeydown = (e) => { if (e.target === time && e.code !== 'Space') return; down.add(e.code); if (/Arrow|Space/.test(e.code)) e.preventDefault(); if (e.code === 'KeyR') drive.lift(); };
+  onkeyup = (e) => down.delete(e.code);
+  onblur = () => down.clear();
+  const stick = $('stick');
+  stick.onpointerdown = (e) => { stick.setPointerCapture(e.pointerId); stick.onpointermove(e); };
+  stick.onpointermove = (e) => {
+    if (!stick.hasPointerCapture(e.pointerId)) return;
+    const box = stick.getBoundingClientRect(), x = (e.clientX - box.left) / 66 - 1, y = 1 - (e.clientY - box.top) / 66, long = Math.max(Math.hypot(x, y), 1);
+    knob.x = x / long; knob.y = y / long;
+    stick.firstElementChild.style.transform = `translate(${knob.x * 44}px, ${-knob.y * 44}px)`;
+  };
+  stick.onpointerup = stick.onpointercancel = () => { knob.x = knob.y = 0; stick.firstElementChild.style.transform = ''; };
+  function hand() {
+    const key = (...names) => names.some((n) => down.has(n)) ? 1 : 0;
+    const gas = key('ArrowUp', 'KeyW') - key('ArrowDown', 'KeyS') || (Math.abs(knob.y) > 0.15 ? knob.y : 0);
+    const want = key('ArrowLeft', 'KeyA') - key('ArrowRight', 'KeyD') || (Math.abs(knob.x) > 0.12 ? -knob.x : 0);
+    steer += Math.max(Math.min(want - steer, 0.07), -0.07);
+    if (gas) $('hint').style.opacity = 0;
+    drive.wheel_and_gas(gas, steer, key('Space') === 1);
+  }
+
+  const fingers = new Map();
+  let apart = 0;
+  canvas.onpointerdown = (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, e); apart = 0; };
+  canvas.onpointermove = (e) => {
+    const was = fingers.get(e.pointerId);
+    if (!was) return;
+    fingers.set(e.pointerId, e);
+    if (fingers.size > 1) {
+      const [a, b] = [...fingers.values()], now = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (apart) look.far = Math.min(Math.max(look.far * apart / now, 6), 50);
+      apart = now;
+    } else {
+      look.side -= (e.clientX - was.clientX) * 0.006;
+      look.high = Math.min(Math.max(look.high + (e.clientY - was.clientY) * 0.005, 0.05), 1.4);
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = (e) => fingers.delete(e.pointerId);
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); look.far = Math.min(Math.max(look.far * Math.exp(e.deltaY * 0.001), 6), 50); }, { passive: false });
+
+  self.shot = (n) => { for (let i = 0; i < n; i++) { hand(); drive.step(); keep(Number(drive.now_at()), places()); follow(places(), 1 / 60); } see(places()); draw(performance.now()); };
+  (function frame(now) {
+    if (self.stopped) return;
+    // The same steps however fast the screen is. A machine that cannot keep up shows it
+    // slower, and never otherwise.
+    const passed = now - before;
+    owed = Math.min(owed + passed, 50);
+    before = now;
+    if (behind) owed = 0;
+    let news = false;
+    for (; owed >= 1000 / 60; owed -= 1000 / 60) {
+      const t = performance.now();
+      hand();
+      drive.step();
+      spent += performance.now() - t;
+      steps++;
+      news = true;
+      const step = Number(drive.now_at());
+      if (step % 2 === 0) keep(step, places());
+    }
+    if (news) see(places());
+    if (steps >= 30) { $('pace').textContent = WORDS.pace(drive.how_many(), (spent / steps).toFixed(1)); spent = steps = 0; }
+    follow(car, Math.min(passed, 100) / 1000);
+    draw(now);
+    requestAnimationFrame(frame);
+  })(before);
+}
+run().catch((e) => { $('hint').textContent = `${WORDS.failed}: ${e.message}`; });
+}
+</script>
+</body>
+</html>
