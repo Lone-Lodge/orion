@@ -177,12 +177,12 @@ const char *orion_text_number(const char *before, long long number, const char *
 
 /* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
  * [cap, len, items]. */
-const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
+const char *orion_bytes_piece(long long *list, long long lo, long long hi) {
     if (lo < 0) lo = 0;
     if (hi > list[1]) hi = list[1];
     if (hi < lo) hi = lo;
     char *out = orion_text_alloc(hi - lo);
-    for (long long i = lo; i < hi; i++) out[i - lo] = (char)list[2 + i];
+    for (long long i = lo; i < hi; i++) out[i - lo] = (char)(list[0] < 0 ? orion_list_item(list, i) : list[2 + i]);
     return out;
 }
 
@@ -1987,6 +1987,7 @@ static long long madd_turn(void *what, long long at) {
 }
 void *orion_par_madd(void *dstp, void *srcp, long long k) {
     long long *dst = (long long *)dstp, *src = (long long *)srcp;
+    if (dst[0] < 0 || src[0] < 0) return orion_items_madd(dstp, srcp, k);
     madd_work work = {dst + 2, src + 2, k, dst[1] < src[1] ? dst[1] : src[1]};
     par_turns(madd_turn, &work, (work.count + MADD_STRETCH - 1) / MADD_STRETCH);
     return dstp;

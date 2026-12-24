@@ -1,0 +1,354 @@
+# orion_pack - how records of numbers lie in a list, and when one needs no memory
+# of its own.
+#
+#   orion_ast_to_ir -> orion_pack -> orion_count -> orion_emit_llvm
+#
+# A list of a type that holds nothing but numbers keeps the records themselves,
+# one after the other. This pass turns what is done with such a list into reads and
+# writes of the fields in place. See README.md.
+
+use orion_ir
+
+# What an item that is less than a word is kept as, by the numbers that
+# runtime/orion_heap.c knows it by. "" is no such thing.
+public define scalar_shape(type_text: text) -> number:
+    if type_text is "truth" then 0
+    else if type_text is "f32" then 1
+    else if type_text is "i8" then 2
+    else if type_text is "u8" then 3
+    else if type_text is "i16" then 4
+    else if type_text is "u16" then 5
+    else if type_text is "i32" or starts_text(type_text, "enum:") then 6
+    else if type_text is "u32" then 7
+    else if type_text is "i64" or type_text is "f64" then 8
+    else 0 - 1
+
+public define scalar_bytes(shape: number) -> number:
+    [1, 4, 1, 1, 2, 2, 4, 4, 8][shape]
+
+# The number of the first record.
+define record_shapes() -> number: 16
+
+# A record as it lies in a list: its fields' types and shapes and where each lies,
+# as C would place them, and the numbers inside it one by one, with those of the
+# records in it. `size` is 0 when it holds something that is no number.
+type Shape: number: number, size: number, align: number, types: list of text, shapes: list of number, places: list of number, leaves: list of text, leaf_places: list of number
+
+define no_shape() -> Shape:
+    Shape{number: 0, size: 0, align: 1, types: [], shapes: [], places: [], leaves: [], leaf_places: []}
+
+define round_up(size: number, to_whole: number) -> number:
+    (size + to_whole - 1) // to_whole * to_whole
+
+# --- Which types ---
+
+define shape_key(type_text: text) -> text:
+    "pack:{slot_get_number("pack:round")}:{type_text}"
+
+# How `type_text` lies in a list. The lowering leaves a type's fields in a slot.
+define shape_of(type_text: text) -> Shape:
+    if not starts_text(type_text, "struct:"):
+        return no_shape()
+    key = shape_key(type_text)
+    if slot_has(key):
+        known: Shape = slot_get(key)
+        return known
+    # A type that holds itself finds this.
+    slot_set(key, no_shape())
+    spec_key = "pack:fields:" + text_after(type_text, 7)
+    made = if slot_has(spec_key) then shape_made(slot_get(spec_key)) else no_shape()
+    if made.size is 0 or made.size > 256:
+        return no_shape()
+    count = slot_get_number("pack:count")
+    slot_set("pack:count", count + 1)
+    shape = Shape{..made, number: record_shapes() + count}
+    slot_set(key, shape)
+    slot_set("pack:shape:{count}", shape)
+    shape
+
+define shape_made(spec: text) -> Shape:
+    edit out = no_shape()
+    edit size = 0
+    edit align = 1
+    edit types: list of text = []
+    edit shapes: list of number = []
+    edit places: list of number = []
+    edit leaves: list of text = []
+    edit leaf_places: list of number = []
+    loop field in split_bytes(spec, 124):
+        if field is "":
+            continue
+        type_text = text_after(field, bytes_count(split_bytes(field, 58)[0]) + 1)
+        scalar = scalar_shape(type_text)
+        inner = if scalar < 0 then shape_of(type_text) else no_shape()
+        if scalar < 0 and inner.size is 0:
+            return no_shape()
+        bytes = if scalar < 0 then inner.size else scalar_bytes(scalar)
+        needs = if scalar < 0 then inner.align else bytes
+        at = round_up(size, needs)
+        types = append(types, type_text)
+        shapes = append(shapes, if scalar < 0 then inner.number else scalar)
+        places = append(places, at)
+        if scalar < 0:
+            loop i in 0 until length(inner.leaves):
+                leaves = append(leaves, inner.leaves[i])
+                leaf_places = append(leaf_places, at + inner.leaf_places[i])
+        else:
+            leaves = append(leaves, type_text)
+            leaf_places = append(leaf_places, at)
+        size = at + bytes
+        align = if needs > align then needs else align
+    if length(types) > 0:
+        out = Shape{number: 0, size: round_up(size, align), align: align, types: types, shapes: shapes, places: places, leaves: leaves, leaf_places: leaf_places}
+    out
+
+public define shape_number(type_text: text) -> number:
+    shape_of(type_text).number
+
+public define shape_size(type_text: text) -> number:
+    shape_of(type_text).size
+
+public define shape_leaves(type_text: text) -> list of text:
+    shape_of(type_text).leaves
+
+public define shape_places(type_text: text) -> list of number:
+    shape_of(type_text).leaf_places
+
+# What the running program is told of the shapes it uses: `orion_shapes` in
+# runtime/orion_heap.c.
+public define emit_shapes() -> text:
+    count = slot_get_number("pack:count")
+    edit out = ""
+    edit rows = "ptr null"
+    loop i in 0 until count:
+        shape: Shape = slot_get("pack:shape:{i}")
+        n = length(shape.types)
+        edit words = "i64 {shape.size}, i64 {n}"
+        loop k in 0 until n:
+            words = "{words}, i64 {shape.shapes[k]}, i64 {shape.places[k]}"
+        out = "{out}@.shape.{i} = private constant [{2 + n * 2} x i64] [{words}]\n"
+        rows = if i is 0 then "ptr @.shape.0" else "{rows}, ptr @.shape.{i}"
+    "{out}@orion_shape_rows = internal constant [{if count is 0 then 1 else count} x ptr] [{rows}]\n"
+
+# --- One function ---
+
+define list_item_type(type_text: text) -> text:
+    if starts_text(type_text, "list:") then text_after(type_text, 5) else ""
+
+# The record this instruction reads from a list, writes in one or makes, or "".
+define record_of(insts: list of Inst, inst: Inst) -> text:
+    op = inst.op
+    type_text = if op is "list_at" or op is "struct_cons" or op is "field_load" then inst.type_text
+        else if op is "list_push" or op is "list_push_mut" then insts[inst.lhs].type_text
+        else if op is "list_set_val" then insts[inst.rhs].type_text
+        else if op is "list_lit" and length(inst.args) > 0 then list_item_type(inst.type_text)
+        else ""
+    if not starts_text(type_text, "struct:") or shape_of(type_text).size is 0:
+        return ""
+    # A word that is only believed to be a number is left to who made it so.
+    if op is "struct_cons":
+        loop k, inner in shape_of(type_text).types:
+            if number_kind(insts[inst.args[k]].type_text) is not number_kind(inner):
+                return ""
+    type_text
+
+# Two of one kind go by the same type in the finished program.
+define number_kind(type_text: text) -> text:
+    if starts_text(type_text, "struct:") then type_text
+    else if type_text is "f64" or type_text is "f32" then "real"
+    else if scalar_shape(type_text) >= 0 then "whole"
+    else ""
+
+public define pack_records(functions: list of IRFn) -> list of IRFn:
+    round = if slot_has("pack:round") then slot_get_number("pack:round") + 1 else 1
+    slot_set("pack:round", round)
+    slot_set("pack:count", 0)
+    reads = ir_reads()
+    edit out: list of IRFn = []
+    loop f in functions:
+        out = append(out, if uses_records(f) then pack_function(f, reads) else f)
+    out
+
+define uses_records(f: IRFn) -> truth:
+    loop inst in f.instructions:
+        if record_of(f.instructions, inst) is not "":
+            return true
+    false
+
+# Which of the values need memory of their own: those that something else than a
+# read of a field, or a list that takes the numbers, has a use for.
+define find_kept(insts: list of Inst, records: list of text, reads: table of number) -> list of truth:
+    n = length(insts)
+    edit kept: list of truth = []
+    loop inst in insts:
+        kept = append(kept, false)
+    loop back in 0 until n:
+        i = n - 1 - back
+        inst = insts[i]
+        op = inst.op
+        kinds = get_or(reads, op, 15)
+        in_list = records[i] is not "" and op is not "list_at"
+        if kinds >= 8 and not (in_list and op is "list_lit"):
+            # A record that is only taken apart does not hold what is in it either.
+            loop arg in inst.args:
+                kept[arg] = kept[arg] or not (in_list and op is "struct_cons") or kept[i]
+        if kinds % 2 is 1 and op is not "field_load" and inst.value >= 0:
+            kept[inst.value] = true
+        if kinds // 2 % 2 is 1 and inst.lhs >= 0 and not (in_list and (op is "list_push" or op is "list_push_mut")):
+            kept[inst.lhs] = true
+        if kinds // 4 % 2 is 1 and inst.rhs >= 0 and not (in_list and op is "list_set_val"):
+            kept[inst.rhs] = true
+    kept
+
+# `ids` is where a value went. A record that is apart has its numbers in `parts`,
+# from where `first` says.
+define pack_function(f: IRFn, reads: table of number) -> IRFn:
+    insts = f.instructions
+    edit records: list of text = []
+    loop inst in insts:
+        records = append(records, record_of(insts, inst))
+    kept = find_kept(insts, records, reads)
+    none = 0 - 1
+    edit out: list of Inst = []
+    edit ids: list of number = []
+    edit first: list of number = []
+    edit parts: list of number = []
+    loop i, inst in insts:
+        op = inst.op
+        record = records[i]
+        edit part_at = none
+        if record is "" or (op is "field_load" and first[inst.value] < 0):
+            # Nothing to do with records in lists, or a field of one that lies elsewhere.
+            if op is "field_load" and first[inst.value] >= 0:
+                owner = insts[inst.value].type_text
+                ids = append(ids, parts[first[inst.value] + leaves_before(owner, inst.lhs)])
+            else:
+                out = append(out, moved_inst(inst, ids, reads))
+                ids = append(ids, length(out) - 1)
+            first = append(first, none)
+            continue
+        leaves = shape_leaves(record)
+        places = shape_places(record)
+        if op is "field_load":
+            # A record in a record that is already apart.
+            part_at = length(parts)
+            from = first[inst.value] + leaves_before(insts[inst.value].type_text, inst.lhs)
+            loop k in 0 until length(leaves):
+                parts = append(parts, parts[from + k])
+        else if op is "list_at":
+            out = append(out, Inst{op: "item_at", type_text: record, value: ids[inst.value], lhs: ids[inst.lhs], rhs: 0, name: inst.name, args: []})
+            item = length(out) - 1
+            part_at = length(parts)
+            loop k in 0 until length(leaves):
+                # The list is named too: it must be there until the last is read.
+                out = append(out, Inst{op: "item_load", type_text: leaves[k], value: item, lhs: ids[inst.value], rhs: places[k], name: "", args: []})
+                parts = append(parts, length(out) - 1)
+        else if op is "struct_cons":
+            part_at = length(parts)
+            edit found: list of number = []
+            loop k, arg in inst.args:
+                inner = shape_of(record).types[k]
+                if starts_text(inner, "struct:"):
+                    if first[arg] >= 0:
+                        loop j in 0 until length(shape_leaves(inner)):
+                            found = append(found, parts[first[arg] + j])
+                    else:
+                        loop load in loads_of(inner, ids[arg], length(out)):
+                            out = append(out, load)
+                            if load.rhs is 1: found = append(found, length(out) - 1)
+                else:
+                    found = append(found, ids[arg])
+            loop id in found:
+                parts = append(parts, id)
+        if part_at >= 0:
+            first = append(first, part_at)
+            if not kept[i]:
+                ids = append(ids, none)
+            else if op is "struct_cons":
+                out = append(out, moved_inst(inst, ids, reads))
+                ids = append(ids, length(out) - 1)
+            else:
+                edit mine: list of number = []
+                loop k in 0 until length(leaves):
+                    mine = append(mine, parts[part_at + k])
+                loop made in makes_of(record, mine, length(out)):
+                    out = append(out, made)
+                ids = append(ids, length(out) - 1)
+            continue
+        # Into a list.
+        items = if op is "list_lit" then inst.args else [if op is "list_set_val" then inst.rhs else inst.lhs]
+        edit numbers: list of number = []
+        loop item in items:
+            if first[item] >= 0:
+                loop k in 0 until length(leaves):
+                    numbers = append(numbers, parts[first[item] + k])
+            else:
+                loop load in loads_of(record, ids[item], length(out)):
+                    out = append(out, load)
+                    if load.rhs is 1: numbers = append(numbers, length(out) - 1)
+        name = if op is "list_lit" then "item_lit" else if op is "list_set_val" then "item_set" else if op is "list_push" then "item_push" else "item_push_mut"
+        into = if op is "list_lit" then length(items) else ids[inst.value]
+        at = if op is "list_set_val" then ids[inst.lhs] else 0
+        out = append(out, Inst{op: name, type_text: "list:" + record, value: into, lhs: at, rhs: 0, name: if op is "list_set_val" then inst.name else "", args: numbers})
+        ids = append(ids, length(out) - 1)
+        first = append(first, none)
+    IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: out}
+
+# How many numbers lie before field `index`.
+define leaves_before(record: text, index: number) -> number:
+    types = shape_of(record).types
+    edit count = 0
+    loop i in 0 until index:
+        count = count + (if starts_text(types[i], "struct:") then length(shape_leaves(types[i])) else 1)
+    count
+
+# The instructions that read every number of the record `id`, the first of them to
+# be number `at`. `rhs` is 1 on those that answer one.
+define loads_of(record: text, id: number, at: number) -> list of Inst:
+    edit out: list of Inst = []
+    loop k, inner in shape_of(record).types:
+        nested = starts_text(inner, "struct:")
+        load = ir_field_load(id, k, inner)
+        out = append(out, Inst{..load, rhs: if nested then 0 else 1})
+        if nested:
+            loop deeper in loads_of(inner, at + length(out) - 1, at + length(out)):
+                out = append(out, deeper)
+    out
+
+# The instructions that make a record of its numbers, the record itself last.
+define makes_of(record: text, numbers: list of number, at: number) -> list of Inst:
+    edit out: list of Inst = []
+    edit args: list of number = []
+    edit used = 0
+    types = shape_of(record).types
+    loop inner in types:
+        if starts_text(inner, "struct:"):
+            count = length(shape_leaves(inner))
+            edit mine: list of number = []
+            loop k in 0 until count:
+                mine = append(mine, numbers[used + k])
+            loop made in makes_of(inner, mine, at + length(out)):
+                out = append(out, made)
+            args = append(args, at + length(out) - 1)
+            used = used + count
+        else:
+            args = append(args, numbers[used])
+            used = used + 1
+    cons = ir_struct_cons(text_after(record, 7), length(types), args)
+    append(out, cons)
+
+# The instruction with its values where they are now. Which of `value`, `lhs` and
+# `rhs` are values and which are plain numbers goes by the operation.
+define moved_inst(inst: Inst, ids: list of number, reads: table of number) -> Inst:
+    kinds = get_or(reads, inst.op, 15)
+    edit args = inst.args
+    if kinds >= 8:
+        loop i in 0 until length(args):
+            args[i] = moved_id(args[i], ids)
+    value = if kinds % 2 is 1 then moved_id(inst.value, ids) else inst.value
+    lhs = if kinds // 2 % 2 is 1 then moved_id(inst.lhs, ids) else inst.lhs
+    rhs = if kinds // 4 % 2 is 1 then moved_id(inst.rhs, ids) else inst.rhs
+    Inst{op: inst.op, type_text: inst.type_text, value: value, lhs: lhs, rhs: rhs, name: inst.name, args: args}
+
+define moved_id(id: number, ids: list of number) -> number:
+    if id >= 0 and id < length(ids) then ids[id] else id

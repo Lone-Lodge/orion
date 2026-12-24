@@ -148,7 +148,9 @@ long long sw_og_present(void) {
  * top-down row-major) straight into the framebuffer. An Orion list is
  * [cap, len, data...] in i64 words; 0xRRGGBB in a little-endian BGRX
  * dword is byte-identical, so each pixel is one truncating store. This
- * is the seam a software render block presents through. */
+ * is the seam a software render block presents through. A list with a shape of
+ * its own (its first word below zero, see orion_heap.c) is asked for each. */
+extern long long orion_list_item(void *list, long long at);
 long long sw_og_blit(long long list_ptr, long long w, long long h) {
     if (!g_fb || !list_ptr) return 0;
     long long *list = (long long *)(uintptr_t)list_ptr;
@@ -159,7 +161,7 @@ long long sw_og_blit(long long list_ptr, long long w, long long h) {
     for (int y = 0; y < ch; y++) {
         uint32_t *row = g_fb + (size_t)y * g_width;
         long long *src = data + (long long)y * w;
-        for (int x = 0; x < cw; x++) row[x] = (uint32_t)src[x];
+        for (int x = 0; x < cw; x++) row[x] = (uint32_t)(list[0] < 0 ? orion_list_item(list, (long long)y * w + x) : src[x]);
     }
     return 1;
 }
