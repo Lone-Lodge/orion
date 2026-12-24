@@ -1,0 +1,958 @@
+# sound - sounds written as Orion code, and the speakers that play them.
+#
+#   Sound   tone  tone_by  saw  saw_by  square  square_by  noise  steady  dial
+#           drift  drops  swell  beat
+#           low_pass  low_pass_by  high_pass  high_pass_by  band_pass  band_pass_by
+#           blend  shaped  louder  within  driven  ring  echo  later  lasts
+#   Material  stone  wood  metal  glass  earth  struck  rubble  dragged
+#   Speakers  new_speakers  play  play_at  set_dial  move_sound  hush  is_playing
+#             listen_from  set_room  speak
+#   heard  samples_of  write_sound
+#
+# A Sound is a value: a list of small steps that says how it is made, with nothing in it
+# that is recorded. Speakers are a value too. The same sounds and the same calls give the
+# same samples on every machine and in a page, so sound can be tested without hearing it.
+# See README.md.
+
+external define spk_wanted() -> int
+external define spk_give(samples: list of f32)
+
+# Samples a second, and how many are made at a time. What a dial or a place is changed to
+# is heard from the next block on.
+rate_of_sound = 48000
+block_length = 128
+# How far a sound goes in a sample, in metres: 343 a second.
+metres_a_sample = 0.0071458334
+
+# What a step does. `one` and `two` are earlier steps it takes in, `by_x` to `by_z` its
+# own numbers.
+type Does: is_steady, is_dial, is_tone, is_saw, is_square, is_noise, is_drift, is_drops, is_swell, is_beat, is_low, is_high, is_band, is_sum, is_product, is_within, is_driven, is_ring, is_echo, is_later
+type Making: does: Does, one: number, two: number, by_x: f32, by_y: f32, by_z: f32
+
+# The last step is what is heard. `dials` are the names that `set_dial` knows.
+public type Sound: makings: list of Making, dials: list of text
+
+# --- Putting steps together ---
+
+define alone(does: Does, x: f32, y: f32, z: f32) -> Sound:
+    Sound{makings: [Making{does: does, one: 0, two: 0, by_x: x, by_y: y, by_z: z}], dials: []}
+
+define last_of(s: Sound) -> number:
+    length(s.makings) - 1
+
+define same_making(a: Making, b: Making) -> truth:
+    a.does is b.does and a.one is b.one and a.two is b.two and a.by_x is b.by_x and a.by_y is b.by_y and a.by_z is b.by_z
+
+define place_in(names: list of text, name: text) -> number:
+    loop i, n in names:
+        if n is name: return i
+    -1
+
+# Takes all of `more` into `s` and answers where its last step ended up. A step that is
+# there already is used again: a noise that goes two ways is made once.
+define taken_in(edit s: Sound, more: Sound) -> number:
+    edit went: list of number = []
+    loop m in more.makings:
+        edit mine = Making{..m, one: get_or(went, m.one, 0), two: get_or(went, m.two, 0)}
+        if m.does is is_dial:
+            name = more.dials[m.one]
+            edit at = place_in(s.dials, name)
+            if at < 0:
+                at = length(s.dials)
+                s.dials = append(s.dials, name)
+            mine = Making{..m, one: at}
+        edit found = -1
+        loop i, there in s.makings:
+            if found < 0 and same_making(there, mine): found = i
+        if found < 0:
+            found = length(s.makings)
+            s.makings = append(s.makings, mine)
+        went = append(went, found)
+    went[length(went) - 1]
+
+# A step more, on one sound or on two.
+define after_one(s: Sound, does: Does, x: f32, y: f32, z: f32) -> Sound:
+    edit out = s
+    out.makings = append(out.makings, Making{does: does, one: last_of(s), two: last_of(s), by_x: x, by_y: y, by_z: z})
+    out
+
+define after_two(a: Sound, b: Sound, does: Does, x: f32, y: f32) -> Sound:
+    edit out = a
+    two = taken_in(edit out, b)
+    out.makings = append(out.makings, Making{does: does, one: last_of(a), two: two, by_x: x, by_y: y, by_z: 0})
+    out
+
+# --- Where sound comes from ---
+
+# The same number all the time. What takes a sound to be moved by takes this too.
+public define steady(value: f32) -> Sound:
+    example samples_of(steady(0.5), 0.001)[7] is 0.5
+    alone(is_steady, value, 0, 0)
+
+# A number the game changes while the sound is played: the speed of an engine, how hard
+# it blows. It glides to what `set_dial` says.
+public define dial(name: text, start: f32) -> Sound:
+    example samples_of(dial("force", 0.25), 0.001)[7] is 0.25
+    Sound{makings: [Making{does: is_dial, one: 0, two: 0, by_x: start, by_y: 0, by_z: 0}], dials: [name]}
+
+# A pure tone, `pitch` swings a second.
+public define tone(pitch: f32) -> Sound:
+    example samples_of(tone(12000), 0.001)[1] is 1
+    tone_by(steady(pitch))
+
+# A tone whose pitch moves with another sound: `tone_by(within(drift(1, 2), 300, 500))`.
+public define tone_by(pitch: Sound) -> Sound:
+    example lasts(tone_by(steady(440))) is -1
+    after_one(pitch, is_tone, 0, 0, 0)
+
+# Sharp and full, as a bow on a string or an engine.
+public define saw(pitch: f32) -> Sound:
+    example lasts(saw(110)) is -1
+    saw_by(steady(pitch))
+
+public define saw_by(pitch: Sound) -> Sound:
+    example lasts(saw_by(steady(110))) is -1
+    after_one(pitch, is_saw, 0, 0, 0)
+
+# Hollow, as a clarinet or an old game.
+public define square(pitch: f32) -> Sound:
+    example lasts(square(220)) is -1
+    square_by(steady(pitch))
+
+public define square_by(pitch: Sound) -> Sound:
+    example lasts(square_by(steady(220))) is -1
+    after_one(pitch, is_square, 0, 0, 0)
+
+# All pitches at once: wind, sea, breath. Another seed is another noise.
+public define noise(seed: number) -> Sound:
+    example samples_of(noise(1), 0.01) is samples_of(noise(1), 0.01)
+    alone(is_noise, seed % 65536, 0, 0)
+
+# Wanders between 0 and 1, to a new place `a_second` times a second: gusts, a hand that
+# is not quite still.
+public define drift(seed: number, a_second: f32) -> Sound:
+    example lasts(drift(1, 0.5)) is -1
+    alone(is_drift, seed % 65536, a_second / rate_of_sound, 0)
+
+# Single clicks at chance, about `a_second` of them, each as strong as it happens to be:
+# rain, a fire, gravel. Let them through a filter or a `ring`.
+public define drops(seed: number, a_second: f32) -> Sound:
+    example lasts(drops(1, 20)) is -1
+    alone(is_drops, seed % 65536, a_second / rate_of_sound, 0)
+
+# Up to 1 in `rise` seconds and away again in `fall`, once. Shape a sound with it.
+public define swell(rise: f32, fall: f32) -> Sound:
+    example lasts(swell(0.25, 0.5)) is 0.75
+    alone(is_swell, rise, fall, 0)
+
+# A swell again and again, every `seconds`.
+public define beat(seconds: f32, rise: f32, fall: f32) -> Sound:
+    example lasts(beat(0.5, 0.01, 0.2)) is -1
+    alone(is_beat, rise, fall, seconds)
+
+# --- What can be done to it ---
+
+# Keeps what lies under `pitch`: a sound behind a wall.
+public define low_pass(s: Sound, pitch: f32) -> Sound:
+    example lasts(low_pass(swell(0.25, 0.25), 800)) is 0.5
+    low_pass_by(s, steady(pitch))
+
+public define low_pass_by(s: Sound, pitch: Sound) -> Sound:
+    example lasts(low_pass_by(swell(0.25, 0.25), steady(800))) is 0.5
+    after_two(s, pitch, is_low, 0.7, 0)
+
+# Keeps what lies over `pitch`: thin, as a small radio.
+public define high_pass(s: Sound, pitch: f32) -> Sound:
+    example lasts(high_pass(swell(0.25, 0.25), 800)) is 0.5
+    high_pass_by(s, steady(pitch))
+
+public define high_pass_by(s: Sound, pitch: Sound) -> Sound:
+    example lasts(high_pass_by(swell(0.25, 0.25), steady(800))) is 0.5
+    after_two(s, pitch, is_high, 0.7, 0)
+
+# Keeps what lies about `pitch`. `narrow` is 1 for a wide band and 20 for a whistle.
+public define band_pass(s: Sound, pitch: f32, narrow: f32) -> Sound:
+    example lasts(band_pass(swell(0.25, 0.25), 800, 5)) is 0.5
+    band_pass_by(s, steady(pitch), narrow)
+
+public define band_pass_by(s: Sound, pitch: Sound, narrow: f32) -> Sound:
+    example lasts(band_pass_by(swell(0.25, 0.25), steady(800), 5)) is 0.5
+    after_two(s, pitch, is_band, narrow, 0)
+
+# All of them at once.
+public define blend(sounds: list of Sound) -> Sound:
+    example samples_of(blend([steady(0.5), steady(0.25)]), 0.001)[0] is 0.75
+    if length(sounds) is 0: return steady(0)
+    edit out = sounds[0]
+    loop i in 1 until length(sounds):
+        out = after_two(out, sounds[i], is_sum, 1, 1)
+    out
+
+# One times the other: `shaped(noise(1), swell(0.01, 0.3))`.
+public define shaped(s: Sound, by: Sound) -> Sound:
+    example samples_of(shaped(steady(0.5), steady(0.5)), 0.001)[0] is 0.25
+    after_two(s, by, is_product, 0, 0)
+
+public define louder(s: Sound, times: f32) -> Sound:
+    example samples_of(louder(steady(0.5), 3), 0.001)[0] is 1.5
+    after_one(s, is_within, 0, times, 0)
+
+# What went from 0 to 1 goes from `low` to `high`: a drift made into a pitch.
+public define within(s: Sound, low: f32, high: f32) -> Sound:
+    example samples_of(within(steady(0.5), 200, 400), 0.001)[0] is 300
+    after_one(s, is_within, low, high - low, 0)
+
+# Pushed `much` too hard, so that it goes rough but never over 1.
+public define driven(s: Sound, much: f32) -> Sound:
+    example samples_of(driven(steady(1), 3), 0.001)[0] is 0.75
+    after_one(s, is_driven, much, 0, 0)
+
+# Something that rings at `pitch` when `s` touches it, and is quiet after `seconds`.
+public define ring(s: Sound, pitch: f32, seconds: f32) -> Sound:
+    example lasts(ring(swell(0.25, 0.25), 440, 1.5)) is 2
+    after_one(s, is_ring, pitch, seconds, 0)
+
+# Comes back after `seconds`, each time `keeps` as loud: 0.5 is half.
+public define echo(s: Sound, seconds: f32, keeps: f32) -> Sound:
+    example samples_of(echo(shaped(steady(1), swell(0, 0)), 0.01, 0.5), 0.02)[480] is 0.5
+    after_one(s, is_echo, seconds, clamp(keeps, 0, 0.98), 0)
+
+# The same, a while later.
+public define later(s: Sound, seconds: f32) -> Sound:
+    example lasts(later(swell(0.25, 0.25), 1)) is 1.5
+    after_one(s, is_later, seconds, 0, 0)
+
+# How many seconds it goes on, or -1 when it never ends by itself.
+public define lasts(s: Sound) -> f32:
+    example lasts(shaped(noise(1), swell(0.5, 0.5))) is 1
+    example lasts(noise(1)) is -1
+    ends = ends_of(s.makings)
+    ends[length(ends) - 1]
+
+define ends_of(makings: list of Making) -> list of f32:
+    edit ends: list of f32 = []
+    loop m in makings:
+        one = get_or(ends, m.one, -1.0)
+        two = get_or(ends, m.two, -1.0)
+        end: f32 = choose m.does:
+            is_swell then m.by_x + m.by_y
+            is_low then one
+            is_high then one
+            is_band then one
+            # What is over adds nothing, and what is made of it with low + 0 neither.
+            is_sum then if one < 0 or two < 0 then -1.0 else max(one, two)
+            is_product then if one < 0 then two else if two < 0 then one else min(one, two)
+            is_within then if m.by_x is 0 then one else -1.0
+            is_driven then one
+            is_ring then if one < 0 then one else one + m.by_y
+            is_echo then if one < 0 then one else one + m.by_x * echoes(m.by_y)
+            is_later then if one < 0 then one else one + m.by_x
+            _ then -1.0
+        ends = append(ends, end)
+    ends
+
+# How many times something comes back before it is a thousandth.
+define echoes(keeps: f32) -> number:
+    edit left = 1.0
+    edit times = 0
+    loop:
+        if left < 0.001 or times >= 400: break
+        left = left * keeps
+        times += 1
+    times
+
+# --- Sums that come out the same on every machine ---
+
+# sin and cos are not the same everywhere, so these are only made of + and *. `turns` is
+# how many times round.
+define wave(turns: f32) -> f32:
+    left = turns - floor(turns + 0.5)
+    x = if left > 0.25 then 0.5 - left else if left < -0.25 then -0.5 - left else left
+    y = x * x
+    x * (6.2831853 + y * (-41.341702 + y * (81.605249 + y * (-76.705859 + y * 42.058693 - y * y * 15.094643))))
+
+# e to a number under 0.
+define fallen(x: f32) -> f32:
+    if x < -80: return 0
+    small = x / 1024
+    edit out: f32 = 1 + small * (1 + small * (0.5 + small / 6))
+    loop _i in 0 until 10: out = out * out
+    out
+
+# What is left a sample later of something that is a thousandth after `seconds`.
+define left_a_sample(seconds: f32) -> f32:
+    fallen(-6.9077553 / (max(seconds, 0.0005) * rate_of_sound))
+
+# A number at chance from 0 to 16777215, the same for the same two.
+define chance(seed: number, turn: number) -> number:
+    a = wrapped((turn + seed * 7919) * 6364136223846793005 + 1442695040888963407)
+    b = wrapped((a ^ (a >> 29)) * 5495850120321)
+    (b >> 33) & 16777215
+
+# --- One sound as it is played ---
+
+# `kept` is four numbers a step that it remembers, `lines` what the echoes hold, with
+# `line_at` telling where each one's begins.
+type Voice: number_of: number, makings: list of Making, dials: list of text, now_at: list of f32, goal_at: list of f32, kept: list of f32, lines: list of f32, line_at: list of number, clock: number, ending: number, waits: number, placed: truth, place: Vec3, loud: f32, ear_left: f32, ear_right: f32, begun: truth, dulled: f32, hushed: f32, hush_by: f32, heard_last: f32
+
+define line_length(m: Making) -> number:
+    if m.does is is_echo or m.does is is_later then max(1, to_whole(round(m.by_x * rate_of_sound))) else 0
+
+define new_voice(s: Sound, number_of: number, loud: f32) -> Voice:
+    edit kept: list of f32 = []
+    edit line_at: list of number = []
+    edit now_at: list of f32 = []
+    edit lines: list of f32 = []
+    edit filled = 0
+    loop _d in s.dials: now_at = append(now_at, 0)
+    loop m in s.makings:
+        loop _i in 0 until 4: kept = append(kept, 0)
+        line_at = append(line_at, filled)
+        filled += line_length(m)
+        if m.does is is_dial: now_at[m.one] = m.by_x
+    loop _i in 0 until filled: lines = append(lines, 0)
+    end = lasts(s)
+    Voice{number_of: number_of, makings: s.makings, dials: s.dials, now_at: now_at, goal_at: now_at, kept: kept, lines: lines, line_at: line_at, clock: 0, ending: if end < 0 then -1 else to_whole(ceil(end * rate_of_sound)) + 1, waits: 0, placed: false, place: vec3(0, 0, 0), loud: loud, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 1, hush_by: 0, heard_last: loud}
+
+# The next block of a voice. Every step writes its own `block_length` places in `work`,
+# and the last step's are the sound.
+define make_block(edit v: Voice, edit work: list of f32):
+    loop s, m in v.makings:
+        to = s * block_length
+        a = m.one * block_length
+        b = m.two * block_length
+        choose m.does:
+            is_steady then:
+                loop i in 0 until block_length: work[to + i] = m.by_x
+            is_dial then:
+                from = v.now_at[m.one]
+                goal = from + (v.goal_at[m.one] - from) * 0.1
+                loop i in 0 until block_length: work[to + i] = from + (goal - from) * (i / 128)
+                v.now_at[m.one] = goal
+            is_tone then:
+                edit at = v.kept[s * 4]
+                loop i in 0 until block_length:
+                    work[to + i] = wave(at)
+                    at = at + work[a + i] / 48000
+                    at = at - floor(at)
+                v.kept[s * 4] = at
+            is_saw then:
+                edit at = v.kept[s * 4]
+                loop i in 0 until block_length:
+                    by: f32 = work[a + i] / 48000
+                    work[to + i] = at * 2 - 1 - corner(at, by)
+                    at = at + by
+                    at = at - floor(at)
+                v.kept[s * 4] = at
+            is_square then:
+                edit at = v.kept[s * 4]
+                loop i in 0 until block_length:
+                    by: f32 = work[a + i] / 48000
+                    half: f32 = if at < 0.5 then at + 0.5 else at - 0.5
+                    work[to + i] = (if at < 0.5 then 1 else -1) + corner(at, by) - corner(half, by)
+                    at = at + by
+                    at = at - floor(at)
+                v.kept[s * 4] = at
+            is_noise then:
+                seed = to_whole(m.by_x)
+                loop i in 0 until block_length:
+                    work[to + i] = (chance(seed, v.clock + i) - 8388608) / 8388608
+            is_drift then drifted(edit work, to, m, v.clock)
+            is_drops then:
+                seed = to_whole(m.by_x)
+                often = to_whole(m.by_y * 16777216)
+                loop i in 0 until block_length:
+                    die = chance(seed, v.clock + i)
+                    work[to + i] = if die < often then (chance(seed + 1, v.clock + i) - 8388608) / 8388608 else 0
+            is_swell then:
+                loop i in 0 until block_length: work[to + i] = swelled(v.clock + i, m.by_x, m.by_y)
+            is_beat then:
+                every = max(1, to_whole(round(m.by_z * rate_of_sound)))
+                loop i in 0 until block_length: work[to + i] = swelled((v.clock + i) % every, m.by_x, m.by_y)
+            is_low then filtered(edit work, edit v.kept, s, m)
+            is_high then filtered(edit work, edit v.kept, s, m)
+            is_band then filtered(edit work, edit v.kept, s, m)
+            is_sum then:
+                loop i in 0 until block_length: work[to + i] = work[a + i] + work[b + i]
+            is_product then:
+                loop i in 0 until block_length: work[to + i] = work[a + i] * work[b + i]
+            is_within then:
+                loop i in 0 until block_length: work[to + i] = m.by_x + work[a + i] * m.by_y
+            is_driven then:
+                loop i in 0 until block_length:
+                    x = work[a + i] * m.by_x
+                    work[to + i] = x / (1 + (if x < 0 then 0 - x else x))
+            is_ring then:
+                keeps = left_a_sample(m.by_y)
+                across = wave(m.by_x / 48000 + 0.25) * keeps
+                along = wave(m.by_x / 48000) * keeps
+                edit x = v.kept[s * 4]
+                edit y = v.kept[s * 4 + 1]
+                loop i in 0 until block_length:
+                    x += work[a + i]
+                    was = x
+                    x = x * across - y * along
+                    y = was * along + y * across
+                    work[to + i] = y
+                v.kept[s * 4] = still(x)
+                v.kept[s * 4 + 1] = still(y)
+            is_echo then:
+                from = v.line_at[s]
+                long = line_length(m)
+                loop i in 0 until block_length:
+                    at = from + (v.clock + i) % long
+                    v.lines[at] = still(work[a + i] + v.lines[at] * m.by_y)
+                    work[to + i] = v.lines[at]
+            is_later then:
+                from = v.line_at[s]
+                long = line_length(m)
+                loop i in 0 until block_length:
+                    at = from + (v.clock + i) % long
+                    was = v.lines[at]
+                    v.lines[at] = work[a + i]
+                    work[to + i] = was
+    v.clock += block_length
+
+# So small that nobody hears it is nothing: the smallest numbers of all are slow to
+# reckon with.
+define still(x: f32) -> f32:
+    if x < 1.0e-15 and x > -1.0e-15 then 0 else x
+
+# A jump in a wave holds pitches that do not fit and come out as others. This rounds it
+# off by as much as does not fit.
+define corner(at: f32, by: f32) -> f32:
+    if by <= 0: return 0
+    if at < by:
+        x = at / by
+        return x + x - x * x - 1
+    if at > 1 - by:
+        x = (at - 1) / by
+        return x * x + x + x + 1
+    0
+
+define swelled(at: number, rise: f32, fall: f32) -> f32:
+    seconds: f32 = at / 48000
+    if seconds < rise: return seconds / rise
+    if fall <= 0: return if at is to_whole(ceil(rise * 48000)) then 1 else 0
+    left: f32 = 1 - (seconds - rise) / fall
+    if left <= 0 then 0 else left * left * left
+
+define drifted(edit work: list of f32, to: number, m: Making, clock: number):
+    seed = to_whole(m.by_x)
+    # Which stretch each sample lies in, reckoned from the start so that it never slides.
+    long = max(1, to_whole(round(1 / max(m.by_y, 0.0000001))))
+    edit stretch = -1
+    edit from: f32 = 0
+    edit goal: f32 = 0
+    loop i in 0 until block_length:
+        turn = (clock + i) // long
+        if turn is not stretch:
+            stretch = turn
+            from = chance(seed, turn) / 16777216
+            goal = chance(seed, turn + 1) / 16777216
+        part: f32 = ((clock + i) % long) / long
+        work[to + i] = from + (goal - from) * part * part * (3 - 2 * part)
+
+# One filter that gives all three, and may be moved as fast as one likes. The pitch is
+# read every sixteenth sample.
+define filtered(edit work: list of f32, edit kept: list of f32, s: number, m: Making):
+    to = s * block_length
+    a = m.one * block_length
+    b = m.two * block_length
+    calm: f32 = 1 / max(m.by_x, 0.05)
+    edit one = kept[s * 4]
+    edit two = kept[s * 4 + 1]
+    edit g: f32 = 0
+    edit d: f32 = 0
+    loop i in 0 until block_length:
+        if i % 16 is 0:
+            half = clamp(work[b + i], 5, 22000) / 96000
+            g = wave(half) / wave(half + 0.25)
+            d = 1 / (1 + g * (g + calm))
+        x = work[a + i]
+        high = x - two
+        band = d * one + g * d * high
+        low = two + g * band
+        one = band + band - one
+        two = low + low - two
+        work[to + i] = choose m.does:
+            is_low then low
+            is_band then band * calm
+            _ then x - calm * band - low
+    kept[s * 4] = still(one)
+    kept[s * 4 + 1] = still(two)
+
+# --- The speakers, and everything that is heard in them ---
+
+# `ear` is where one listens from and `ear_side` which way its right is. `strength` is
+# how far everything is turned down so as not to be more than the speakers can do.
+public type Speakers: voices: list of Voice, next_number: number, ear: Vec3, ear_side: Vec3, room_wet: f32, room_seconds: f32, room_lines: list of f32, room_low: list of f32, room_clock: number, strength: f32, fits: f32, held: list of f32
+
+# More at once than anybody can tell apart. When they are all taken the faintest one that
+# would end by itself gives way.
+most_voices = 64
+
+# How far the walls of the room are, in samples; no two have a common measure.
+room_ways = [1009, 1181, 1381, 1553, 1777, 1999, 2269, 2593]
+room_all = 13762
+
+# Speakers that are silent, in the open air.
+public define new_speakers() -> Speakers:
+    example length(new_speakers().voices) is 0
+    edit silence: list of f32 = []
+    loop _i in 0 until block_length * 2: silence = append(silence, 0)
+    Speakers{voices: [], next_number: 1, ear: vec3(0, 0, 0), ear_side: vec3(1, 0, 0), room_wet: 0, room_seconds: 1, room_lines: [], room_low: [], room_clock: 0, strength: 1, fits: 1, held: silence}
+
+define add_voice(edit s: Speakers, v: Voice) -> number:
+    if length(s.voices) >= most_voices:
+        edit faint = -1
+        loop i, there in s.voices:
+            if there.ending >= 0 and (faint < 0 or there.heard_last < s.voices[faint].heard_last): faint = i
+        # All of them go on for ever: what was asked for last is not heard.
+        if faint < 0: return 0
+        s.voices = part(s.voices, 0, faint) + part(s.voices, faint + 1, length(s.voices))
+    s.voices = append(s.voices, v)
+    s.next_number += 1
+    v.number_of
+
+# Plays it straight into both ears: music, a click in a menu. The answer is a number to
+# change it by while it is heard.
+public define play(edit s: Speakers, sound: Sound, loud: f32 = 1) -> number:
+    add_voice(edit s, new_voice(sound, s.next_number, loud))
+
+# Plays it where something is. It is as loud as it was made one metre away, fainter and
+# duller farther off, comes from its side, and arrives when sound would.
+public define play_at(edit s: Speakers, sound: Sound, at: Vec3, loud: f32 = 1) -> number:
+    far = distance(s.ear, at)
+    wait = to_whole(far / metres_a_sample) // block_length * block_length
+    add_voice(edit s, Voice{..new_voice(sound, s.next_number, loud), placed: true, place: at, waits: min(wait, rate_of_sound), heard_last: loud / max(far, 1)})
+
+define find_voice(s: Speakers, which: number) -> number:
+    loop i, v in s.voices:
+        if v.number_of is which: return i
+    -1
+
+public define is_playing(s: Speakers, which: number) -> truth:
+    example is_playing(new_speakers(), 1) is false
+    find_voice(s, which) >= 0
+
+# Turns a dial of one that is heard. One that has ended, or has no such dial, is left be.
+public define set_dial(edit s: Speakers, which: number, name: text, value: f32):
+    i = find_voice(s, which)
+    if i >= 0:
+        at = place_in(s.voices[i].dials, name)
+        if at >= 0:
+            edit v = s.voices[i]
+            v.goal_at[at] = value
+            s.voices[i] = v
+
+public define move_sound(edit s: Speakers, which: number, at: Vec3):
+    i = find_voice(s, which)
+    if i >= 0:
+        edit v = s.voices[i]
+        v.place = at
+        s.voices[i] = v
+
+# Lets it die away in `seconds`.
+public define hush(edit s: Speakers, which: number, seconds: f32 = 0.05):
+    i = find_voice(s, which)
+    if i >= 0:
+        edit v = s.voices[i]
+        v.hush_by = block_length / rate_of_sound / max(seconds, 0.003)
+        s.voices[i] = v
+
+# Where one hears from. `right` is the way the right ear points.
+public define listen_from(edit s: Speakers, at: Vec3, right: Vec3):
+    s.ear = at
+    s.ear_side = norm(right)
+
+# The room everything is heard in: how many seconds it rings, and how much of it is
+# heard. 0.3 and 0.1 is a kitchen, 4 and 0.4 a church, and 0 the open air.
+public define set_room(edit s: Speakers, seconds: f32, wet: f32):
+    s.room_seconds = max(seconds, 0.05)
+    s.room_wet = wet
+    if length(s.room_lines) is 0:
+        edit lines: list of f32 = []
+        loop _i in 0 until room_all: lines = append(lines, 0)
+        s.room_lines = lines
+        s.room_low = [0, 0, 0, 0, 0, 0, 0, 0]
+
+# The next `frames` samples for the left ear and the right, in turn. Made in whole blocks
+# of 128, so there may be a few more. `speak` does this for the real speakers.
+public define heard(edit s: Speakers, frames: number) -> list of f32:
+    blocks = (frames + block_length - 1) // block_length
+    edit most = 1
+    loop v in s.voices: most = max(most, length(v.makings))
+    edit out: list of f32 = []
+    loop _i in 0 until blocks * block_length * 2: out = append(out, 0)
+    edit work: list of f32 = []
+    loop _i in 0 until most * block_length: work = append(work, 0)
+    edit sent: list of f32 = []
+    loop _i in 0 until block_length: sent = append(sent, 0)
+    loop block in 0 until blocks:
+        at = block * block_length * 2
+        loop i in 0 until block_length: sent[i] = 0
+        edit over = false
+        loop i in 0 until length(s.voices):
+            # Taken out while it is changed, so that nobody else holds it.
+            edit v = s.voices[i]
+            s.voices[i] = nobody_heard()
+            hear_voice(edit v, edit work, edit out, edit sent, at, s.ear, s.ear_side)
+            if (v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0: over = true
+            s.voices[i] = v
+        if over: s.voices = keep(s.voices, (v: Voice) -> truth: not ((v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0))
+        if s.room_wet > 0: roomed(edit s, sent, edit out, at)
+        held_back(edit s, edit out, at)
+    out
+
+define nobody_heard() -> Voice:
+    Voice{number_of: 0, makings: [], dials: [], now_at: [], goal_at: [], kept: [], lines: [], line_at: [], clock: 0, ending: 0, waits: 0, placed: false, place: vec3(0, 0, 0), loud: 0, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 0, hush_by: 0, heard_last: 0}
+
+# One block of one voice, into both ears and out in the room.
+define hear_voice(edit v: Voice, edit work: list of f32, edit out: list of f32, edit sent: list of f32, at: number, ear: Vec3, ear_side: Vec3):
+    if v.waits > 0:
+        v.waits -= block_length
+    else:
+        make_block(edit v, edit work)
+        far = if v.placed then distance(ear, v.place) else 0
+        near = max(far, 1)
+        side = if v.placed and far > 0.001 then dot(sub(v.place, ear), ear_side) / near * 0.85 else 0
+        hushed = max(v.hushed - v.hush_by, 0)
+        loud = v.loud / near * hushed
+        left = loud * sqrt(1 - side)
+        right = loud * sqrt(1 + side)
+        if not v.begun:
+            v.begun = true
+            v.ear_left = left
+            v.ear_right = right
+        left_step = (left - v.ear_left) / 128
+        right_step = (right - v.ear_right) / 128
+        clear = 1 / (1 + far / 30)
+        # The room is as full of a sound far off as of a near one.
+        fill = v.loud * hushed / sqrt(near)
+        from = (length(v.makings) - 1) * block_length
+        edit dulled = v.dulled
+        edit most: f32 = 0
+        loop i in 0 until block_length:
+            dulled += (work[from + i] - dulled) * clear
+            out[at + i * 2] = out[at + i * 2] + dulled * (v.ear_left + left_step * i)
+            out[at + i * 2 + 1] = out[at + i * 2 + 1] + dulled * (v.ear_right + right_step * i)
+            sent[i] = sent[i] + dulled * fill
+            most = max(most, dulled * dulled)
+        v.dulled = still(dulled)
+        v.ear_left = left
+        v.ear_right = right
+        v.hushed = hushed
+        v.heard_last = sqrt(most) * loud
+
+# Eight ways between the walls of a room. What comes back from all of them goes out again
+# in each, duller and fainter every time.
+define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: number):
+    edit starts = 0
+    edit base: list of number = []
+    edit keeps: list of f32 = []
+    loop way in room_ways:
+        base = append(base, starts)
+        starts += way
+        keeps = append(keeps, fallen(-6.9077553 * way / (s.room_seconds * rate_of_sound)))
+    # Taken in short stretches: no way is shorter than a block, so what a block writes is
+    # read in a later one.
+    edit all: list of f32 = []
+    edit back: list of f32 = []
+    loop _i in 0 until block_length:
+        all = append(all, 0)
+    loop _i in 0 until block_length * 8: back = append(back, 0)
+    loop w, way in room_ways:
+        edit low = s.room_low[w]
+        # The next one after the last that was written is the oldest.
+        edit place = s.room_clock % way
+        sign: f32 = if w % 4 < 2 then 1 else -1
+        loop i in 0 until block_length:
+            low += (s.room_lines[base[w] + place] - low) * 0.55
+            place = if place + 1 is way then 0 else place + 1
+            back[w * block_length + i] = low
+            all[i] = all[i] + low * 0.25
+            out[at + i * 2 + w % 2] = out[at + i * 2 + w % 2] + low * sign * s.room_wet
+        s.room_low[w] = still(low)
+    loop w, way in room_ways:
+        edit place = s.room_clock % way
+        loop i in 0 until block_length:
+            s.room_lines[base[w] + place] = still((back[w * block_length + i] - all[i]) * keeps[w] + sent[i] * 0.35)
+            place = if place + 1 is way then 0 else place + 1
+    s.room_clock += block_length
+
+# Turns everything down before it gets too loud, and slowly up again. To know what is
+# coming it holds a block back, so what is heard is 128 samples late.
+define held_back(edit s: Speakers, edit out: list of f32, at: number):
+    edit most: f32 = 0
+    loop i in 0 until block_length * 2:
+        x = out[at + i]
+        most = max(most, if x < 0 then 0 - x else x)
+    fits = if most > 0.95 then 0.95 / most else 1
+    from = s.strength
+    goal = min(min(fits, s.fits), from + (1 - from) * 0.004)
+    loop i in 0 until block_length * 2:
+        coming = out[at + i]
+        out[at + i] = s.held[i] * (from + (goal - from) * (i / 256))
+        s.held[i] = coming
+    s.fits = fits
+    s.strength = goal
+
+# Call this once a turn of the game: it makes as much sound as will be heard before the
+# next one and hands it to the real speakers. Without any the time goes by in silence, and
+# everything ends when it would have.
+# no example: needs speakers - proven by tools/sound_test.sh
+public define speak(edit s: Speakers):
+    wanted = spk_wanted()
+    if wanted > 0: spk_give(heard(edit s, wanted))
+
+# --- A sound on its own ---
+
+# The first `seconds` of a sound, for one ear.
+public define samples_of(sound: Sound, seconds: f32) -> list of f32:
+    example length(samples_of(tone(440), 0.01)) is 480
+    count = to_whole(round(seconds * rate_of_sound))
+    edit v = new_voice(sound, 0, 1)
+    edit work: list of f32 = []
+    loop _i in 0 until length(sound.makings) * block_length: work = append(work, 0)
+    from = (length(sound.makings) - 1) * block_length
+    edit out: list of f32 = []
+    loop:
+        if length(out) >= count: break
+        make_block(edit v, edit work)
+        loop i in 0 until min(block_length, count - length(out)): out = append(out, work[from + i])
+    out
+
+# --- What things sound like ---
+
+# What something is made of, as far as the ear is concerned: how fast sound runs in it
+# (metres a second), how much of each swing it swallows, how long it rings at most
+# (seconds), how long it stays against what hits it (seconds, for something a metre
+# large) and how much its surface crackles.
+public type Material: runs: f32, swallows: f32, rings: f32, soft: f32, rough: f32
+
+public define stone() -> Material:
+    example stone().runs is 3500
+    Material{runs: 3500, swallows: 0.018, rings: 0.35, soft: 0.0004, rough: 0.35}
+
+public define wood() -> Material:
+    example wood().runs is 3800
+    Material{runs: 3800, swallows: 0.022, rings: 0.4, soft: 0.0011, rough: 0.12}
+
+public define metal() -> Material:
+    example metal().runs is 5200
+    Material{runs: 5200, swallows: 0.0004, rings: 5, soft: 0.0003, rough: 0.03}
+
+public define glass() -> Material:
+    example glass().runs is 5400
+    Material{runs: 5400, swallows: 0.0012, rings: 1.6, soft: 0.0002, rough: 0.05}
+
+public define earth() -> Material:
+    example earth().runs is 300
+    Material{runs: 300, swallows: 0.35, rings: 0.12, soft: 0.006, rough: 1}
+
+# How it can swing. Its own pitches come from its form: a long plank is deeper than a
+# short one, a thick one higher than a thin.
+type Swing: pitch: f32, seconds: f32, strong: f32
+
+define swings_of(what: Material, size: Vec3, place: f32) -> list of Swing:
+    long = max(max(size.x, max(size.y, size.z)), 0.01)
+    thin = max(min(size.x, min(size.y, size.z)), 0.002)
+    middle = max(size.x + size.y + size.z - long - thin, thin)
+    # A blow wakes the swings that move where it falls, and not those that stand still there.
+    across_middle: f32 = 0.1 + place * 0.3
+    edit out: list of Swing = []
+    loop n in 0 until 3:
+        loop m in 0 until 5:
+            if m + n > 0:
+                # A free edge swings half a wave more than one that is held.
+                along: f32 = if m is 0 then 0 else m + 0.5
+                over: f32 = if n is 0 then 0 else n + 0.5
+                bends = along * along / (long * long) + over * over / (middle * middle)
+                pitch = 0.453 * what.runs * thin * bends / sqrt(1 + 2.3 * thin * thin * bends)
+                if pitch > 25 and pitch < 17000:
+                    here = wave(along * place * 0.5 + 0.25) * wave(over * across_middle * 0.5 + 0.25)
+                    # A small thing cannot push the air of a deep tone about.
+                    reach = pitch * long / 170
+                    seconds = 1 / (1 / what.rings + pitch * what.swallows / 2.2)
+                    out = append(out, Swing{pitch: pitch, seconds: seconds, strong: here * reach * reach / (1 + reach * reach)})
+    out
+
+# What is heard when something of this material and size, in metres, is hit at `speed`
+# metres a second. `place` is where along it the blow falls: 0 at the end, 0.5 in the middle.
+public define struck(what: Material, size: Vec3, speed: f32, place: f32 = 0.1) -> Sound:
+    example lasts(struck(wood(), vec3(2, 0.2, 0.04), 3)) < 1 is true
+    swings = swings_of(what, size, place)
+    large: f32 = (size.x + size.y + size.z) / 3
+    hard: f32 = max(speed, 0)
+    # A harder blow is a shorter one, and wakes the high pitches too.
+    touch = max(what.soft * (0.15 + large) / (0.5 + 0.5 * sqrt(hard)), 0.00006)
+    force = hard * sqrt(large) * 0.3
+    blow = louder(swell(touch, touch * 2), 1 / (touch * rate_of_sound))
+    edit parts: list of Sound = []
+    loop s in swings:
+        parts = append(parts, louder(ring(blow, s.pitch, s.seconds), s.strong * force))
+    crackle = shaped(low_pass(noise(to_whole(place * 1000)), clamp(0.35 / touch, 60, 12000)), swell(touch, 0.012 + large * 0.05))
+    # Nobody hears what lies under 30, but it takes up room in the speakers.
+    high_pass(blend(append(parts, louder(crackle, what.rough * force))), 30)
+
+# Many pieces of that size that come down one on another for `seconds`, `many` of them.
+public define rubble(what: Material, size: Vec3, many: number, seconds: f32, seed = 1) -> Sound:
+    example lasts(rubble(stone(), vec3(0.3, 0.2, 0.2), 40, 2)) > 2 is true
+    fades = swell(0.04, seconds)
+    a_second = many / max(seconds, 0.05)
+    large: f32 = (size.x + size.y + size.z) / 3
+    edit parts: list of Sound = []
+    # Three sizes that fall each by their own.
+    loop i in 0 until 3:
+        one = scale(size, [1, 0.62, 0.4][i])
+        falls = shaped(drops(seed + i * 3, a_second / 3), fades)
+        loop k, s in swings_of(what, one, 0.07 + i * 0.11):
+            if k % 3 is i: parts = append(parts, louder(ring(falls, s.pitch, s.seconds), s.strong * 0.5))
+        parts = append(parts, louder(low_pass(ring(falls, 4, 0.02), 1500 * (i + 1)), what.rough))
+    rumble = shaped(low_pass(noise(seed + 9), clamp(40 / large, 50, 900)), fades)
+    high_pass(blend(append(parts, louder(rumble, min(sqrt(large * many) * 0.25, 1.5)))), 30)
+
+# Something of that size that is dragged or rolls, until it is hushed. Its dial "speed" is
+# metres a second, and at 0 it is silent.
+public define dragged(what: Material, size: Vec3, seed = 1) -> Sound:
+    example lasts(dragged(stone(), vec3(1, 1, 1))) is -1
+    speed = dial("speed", 0)
+    scrape = shaped(band_pass_by(noise(seed), within(speed, 150, 500), 0.7), speed)
+    edit parts = [louder(scrape, what.rough * 0.2)]
+    loop k, s in swings_of(what, size, 0.1):
+        # What is rubbed all the time builds up, the more the longer it rings.
+        if k < 6: parts = append(parts, louder(ring(scrape, s.pitch, min(s.seconds, 0.4)), s.strong * 0.012))
+    blend(parts)
+
+# --- A file to hear it in ---
+
+# A list from `heard` (`ears` is 2) or `samples_of` (`ears` is 1) as a .wav file. False when
+# it could not be written.
+# no example: writes a file - proven by test_a_sound_is_written
+public define write_sound(path: text, samples: list of f32, ears: number) -> truth uses files:
+    size = length(samples) * 2
+    form = small_first(16, 4) + small_first(1, 2) + small_first(ears, 2) + small_first(rate_of_sound, 4) + small_first(rate_of_sound * ears * 2, 4) + small_first(ears * 2, 2) + small_first(16, 2)
+    head = "RIFF" + text_of(small_first(size + 36, 4)) + "WAVEfmt " + text_of(form) + "data" + text_of(small_first(size, 4))
+    edit bytes: list of number = []
+    loop x in samples:
+        whole = to_whole(round(clamp(x, -1, 1) * 32767)) & 65535
+        bytes = append(bytes, whole & 255)
+        bytes = append(bytes, whole >> 8)
+    write_file(path, head + text_of(bytes)) is not 0
+
+define small_first(n: number, count: number) -> list of number:
+    loop i in 0 until count: collect (n >> (i * 8)) & 255
+
+# ----- Tests (`orbit test` runs these) -----
+
+define loudest(samples: list of f32) -> f32:
+    edit most: f32 = 0
+    loop x in samples: most = max(most, abs(x))
+    most
+
+# How often it goes from under 0 to over: the pitch of a clean tone.
+define swings_a_second(samples: list of f32) -> f32:
+    edit count = 0
+    loop i in 1 until length(samples):
+        if samples[i - 1] < 0 and samples[i] >= 0: count += 1
+    count * rate_of_sound / length(samples)
+
+define near_to(a: f32, b: f32, off: f32) -> truth:
+    abs(a - b) <= off
+
+define test_a_tone_has_its_pitch():
+    require near_to(swings_a_second(samples_of(tone(1000), 1)), 1000, 2)
+    require near_to(swings_a_second(samples_of(saw(440), 1)), 440, 2)
+    require near_to(swings_a_second(samples_of(square(440), 1)), 440, 2)
+
+define test_a_filter_takes_away_what_it_should():
+    require loudest(samples_of(low_pass(tone(8000), 500), 0.2)) < 0.1
+    require loudest(samples_of(low_pass(tone(100), 2000), 0.2)) > 0.9
+    require loudest(samples_of(shaped(high_pass(tone(60), 2000), steady(1)), 0.2)) < 0.1
+    require loudest(samples_of(band_pass(tone(1000), 1000, 5), 0.2)) > 0.9
+    require loudest(samples_of(band_pass(tone(4000), 1000, 5), 0.2)) < 0.15
+
+# A step that is there already is used again.
+define test_the_same_noise_is_made_once():
+    both = blend([low_pass(noise(3), 300), high_pass(noise(3), 3000)])
+    edit noises = 0
+    loop m in both.makings:
+        if m.does is is_noise: noises += 1
+    require noises is 1
+
+# The form is what is heard: a long plank is deeper than a short one, and metal goes on
+# when wood has long been quiet.
+define test_a_thing_sounds_like_what_it_is():
+    long = swings_of(wood(), vec3(3, 0.2, 0.05), 0.1)
+    short = swings_of(wood(), vec3(1, 0.2, 0.05), 0.1)
+    thick = swings_of(wood(), vec3(3, 0.2, 0.1), 0.1)
+    require long[1].pitch < short[1].pitch and long[1].pitch < thick[1].pitch
+    size = vec3(1, 0.1, 0.03)
+    require lasts(struck(metal(), size, 3)) > 5 * lasts(struck(wood(), size, 3))
+    require loudest(samples_of(struck(stone(), size, 6), 0.1)) > loudest(samples_of(struck(stone(), size, 2), 0.1))
+    require loudest(samples_of(struck(stone(), size, 0), 0.1)) is 0
+
+define test_where_it_is_is_heard():
+    edit s = new_speakers()
+    _ = play_at(edit s, tone(500), vec3(10, 0, 0))
+    out = heard(edit s, 4800)
+    # It takes sound 29 ms to go ten metres.
+    require out[2 * 1000 + 1] is 0
+    edit left: f32 = 0
+    edit right: f32 = 0
+    loop i in 0 until length(out) // 2:
+        left = max(left, out[i * 2])
+        right = max(right, out[i * 2 + 1])
+    require right > 0.08 and right < 0.15 and left < right / 2
+
+define test_what_is_over_is_gone():
+    edit s = new_speakers()
+    short = play(edit s, shaped(tone(500), swell(0.01, 0.05)))
+    long = play(edit s, tone(700))
+    _ = heard(edit s, 4800)
+    require not is_playing(s, short) and is_playing(s, long)
+    hush(edit s, long, 0.02)
+    _ = heard(edit s, 4800)
+    require not is_playing(s, long)
+
+define test_a_dial_glides():
+    edit s = new_speakers()
+    id = play(edit s, dial("force", 0))
+    set_dial(edit s, id, "force", 0.5)
+    set_dial(edit s, id, "no such", 1)
+    out = heard(edit s, 9600)
+    require out[2] < 0.01 and near_to(out[length(out) - 1], 0.5, 0.01)
+
+define test_it_is_never_too_loud():
+    edit s = new_speakers()
+    set_room(edit s, 2, 0.4)
+    loop i in 0 until 100: _ = play(edit s, saw(100 + i * 7))
+    out = heard(edit s, 9600)
+    require loudest(out) <= 0.9501 and loudest(out) > 0.5 and length(s.voices) is most_voices
+
+# The room rings on when what was played is over, and then it too is still.
+define test_a_room_rings():
+    edit s = new_speakers()
+    set_room(edit s, 0.5, 0.5)
+    _ = play(edit s, shaped(noise(1), swell(0.001, 0.02)))
+    out = heard(edit s, 48000)
+    after = loudest(part(out, 9600, 14400))
+    require after > 0.005 and loudest(part(out, 86400, 96000)) < after / 50
+
+# A moment can be kept and played again, whatever was asked for at a time.
+define test_the_same_again():
+    edit s = new_speakers()
+    set_room(edit s, 1, 0.3)
+    _ = play_at(edit s, rubble(stone(), vec3(0.4, 0.3, 0.3), 30, 0.3), vec3(2, 0, 3))
+    edit again = s
+    whole = heard(edit s, 1280)
+    first = heard(edit again, 512)
+    rest = heard(edit again, 768)
+    require first + rest is whole
+
+define test_a_sound_is_written():
+    path = "sound_test.wav"
+    require write_sound(path, samples_of(tone(440), 0.01), 1)
+    require size_of(path) is 44 + 480 * 2
+    remove_file(path)
