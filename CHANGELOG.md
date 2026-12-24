@@ -121,6 +121,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A change is no longer lost on the line that saves the answer**: after `c.last = grow(edit c)`
+  what `grow` changed in `c` is still there. So too in `xs = append(xs, f(edit xs))`,
+  `n += f(edit n)` and `g(edit n, f(edit n))`. `n = f(edit n)`, where the answer takes the
+  place of the change, is refused, as is `n, m = f(edit n)`, and so is `g(n, f(edit n))`, where either `n` could be meant.
+- **Two orbs may each have a value of the same name**: with `limit = 3` in one and `limit = 7`
+  in the other, both read the same one before.
 - **`min`, `max`, `abs` and `clamp` answer with the kind of number they are given**, call
   by call, as does a function of one's own that only reckons with what it is given. One
   fraction given to `max` used to make every other call of it answer with one.
