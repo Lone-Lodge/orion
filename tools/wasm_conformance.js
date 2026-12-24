@@ -146,6 +146,37 @@ async function town() {
   if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
 }
 
+// The same number and the same lines become the same country on the page, tree for tree,
+// and going back and forth in time leaves nothing behind.
+async function wilds() {
+  const source = path.join(TMP, 'wilds.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/wilds/wilds.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = (await run(ORBIT, ['run', source], 60000)).out;
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'wilds.wasm')), { env: host.env });
+  const program = host.start(instance);
+  program.start(7n);
+  program.follow_eye(0, 30, 0, 1000n);
+  program.do_all();
+  const sum = String(program.sum());
+  if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
+  const last = program.moments() - 1n;
+  const there_and_back = () => {
+    for (const moment of [0n, 2n, last]) {
+      program.go_to(moment);
+      for (let i = 0; i < 2; i++) program.follow_eye(0, 30, 0, 1000n);
+      for (let kind = 0n; kind < program.kind_count(); kind++) program.pieces_of(kind);
+    }
+  };
+  there_and_back();
+  there_and_back();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 8; i++) there_and_back();
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
+}
+
 // A page may ask for a text as often as it likes: each answer is given back at
 // the next call.
 async function answers() {
@@ -296,6 +327,7 @@ async function alone() {
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
+    await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
