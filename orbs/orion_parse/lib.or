@@ -576,8 +576,13 @@ define psr_parse_cond_match(tokens: [table], position: number) -> table:
 # Reuses MutLet/ForIn/push - no ast_to_ir changes. (Filtering is `if: collect`;
 # the old `where` clause is gone.)
 define psr_parse_for_collect(tokens: [table], position: number) -> table:
-    fc_var = psr_peek_value(tokens, position + 1)
+    edit fc_var = psr_peek_value(tokens, position + 1)
+    edit fc_index_var = ""
     edit cursor = position + 2
+    if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
+        fc_index_var = fc_var
+        fc_var = psr_peek_value(tokens, cursor + 1)
+        cursor = cursor + 2
     if psr_peek_kind(tokens, cursor) is "ident" and psr_peek_value(tokens, cursor) is "in":
         cursor = cursor + 1
     fc_iter_r = psr_parse_expr(tokens, cursor)
@@ -638,13 +643,61 @@ define psr_parse_for_collect(tokens: [table], position: number) -> table:
     if fc_has_where:
         fc_body_block = {"kind": "Block", "stmts": append([], {"kind": "IfBlock", "cond": fc_where_cond, "then": fc_body_block, "else": {"kind": "Block", "stmts": []}})}
     # A range source becomes a ForRange (counting), anything else a ForIn.
-    edit fc_forin = {"kind": "ForIn", "var": fc_var, "index_var": "", "iter": fc_iter, "body": fc_body_block, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+    edit fc_forin = {"kind": "ForIn", "var": fc_var, "index_var": fc_index_var, "iter": fc_iter, "body": fc_body_block, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
     if fc_is_range:
         fc_forin = {"kind": "ForRange", "var": fc_var, "low": get_map(fc_iter, "low"), "high": get_map(fc_iter, "high"), "inclusive": get_int(fc_iter, "inclusive"), "body": fc_body_block}
     fc_mutlet = {"kind": "MutLet", "name": fc_acc, "value": {"kind": "ListLit", "items": []}}
     fc_ret = {"kind": "ExprStmt", "expr": {"kind": "Ident", "name": fc_acc}}
     fc_stmts = append(append(append([], fc_mutlet), fc_forin), fc_ret)
     {"node": {"kind": "Block", "stmts": fc_stmts}, "next": cursor}
+
+# Is there a `collect` in this statement that belongs to no loop yet?
+define psr_collects(node: table) -> truth:
+    kind = get(node, "kind")
+    if kind is "Yield":
+        return true
+    if kind is "Block":
+        loop one in get_list(node, "stmts"):
+            if psr_collects(one):
+                return true
+    if kind is "IfBlock" or kind is "If":
+        return psr_collects(get_map(node, "then")) or psr_collects(get_map(node, "else"))
+    if kind is "ForIn" or kind is "ForRange" or kind is "Loop":
+        return psr_collects(get_map(node, "body"))
+    if kind is "Match":
+        loop arm in get_list(node, "arms"):
+            if psr_collects(get_map(arm, "body")):
+                return true
+    false
+
+# A function that ends with a collecting loop answers with its list, as
+# `x = loop v in seq:` keeps it. So does one that ends with an `if` or a
+# `choose` whose branches do.
+define psr_answer_collected(node: table, target: text) -> table:
+    kind = get(node, "kind")
+    if kind is "Block":
+        stmts = get_list(node, "stmts")
+        n = length(stmts)
+        if n is 0:
+            return node
+        last = stmts[n - 1]
+        if (get(last, "kind") is not "ForIn" and get(last, "kind") is not "ForRange") or not psr_collects(last):
+            return set(node, "stmts", set(stmts, n - 1, psr_answer_collected(last, target)))
+        body = psr_yield_tail(psr_rewrite_yields(get_map(last, "body"), target), target)
+        edit all = part(stmts, 0, n - 1)
+        all = append(all, {"kind": "MutLet", "name": target, "value": {"kind": "ListLit", "items": []}})
+        all = append(all, set(last, "body", body))
+        all = append(all, {"kind": "ExprStmt", "expr": {"kind": "Ident", "name": target}})
+        return set(node, "stmts", all)
+    if kind is "IfBlock" or kind is "If":
+        then_side = psr_answer_collected(get_map(node, "then"), target)
+        return set(set(node, "then", then_side), "else", psr_answer_collected(get_map(node, "else"), target))
+    if kind is "Match":
+        edit arms = []
+        loop arm in get_list(node, "arms"):
+            arms = append(arms, set(arm, "body", psr_answer_collected(get_map(arm, "body"), target)))
+        return set(node, "arms", arms)
+    node
 
 # `collect expr` as a block of its own. The enclosing collecting loop rewrites
 # the Yield to a push onto its accumulator (see psr_rewrite_yields); one that
@@ -2949,7 +3002,7 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
         slot_set("psr:edits", 0)
         body_result = psr_parse_body(tokens, cursor)
         cursor = get_int(body_result, "next")
-        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "uses": uses_csv, "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": fn_line, "col": fn_col}, "next": cursor}
+        {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": psr_answer_collected(get_map(body_result, "node"), "__yield_answer"), "uses": uses_csv, "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": fn_line, "col": fn_col}, "next": cursor}
 
 # `resume(v)` is how a handler returns: on a line of its own it is `return v`.
 # Any other `resume` stays a call, which ast_to_ir refuses.
