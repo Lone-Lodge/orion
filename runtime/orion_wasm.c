@@ -301,6 +301,7 @@ long long __orion_monotonic_ms(void) { return (long long)host_monotonic_ms(); }
 long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 64; }
 
 #include "orion_rt.c"
+#include "screen_web.c"
 
 /* What a public function answers the page with is held until the page's next
  * call, so a text can be read out of memory and nothing has to be given back. */

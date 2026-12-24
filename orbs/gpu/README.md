@@ -1,0 +1,64 @@
+# gpu
+
+Drawing and counting on the graphics card, with shaders written in Orion: Vulkan on Windows
+and Linux, Metal on Mac, WebGPU in a page. The same program runs on all of them.
+
+```orion
+use gpu
+use math
+use shader
+use window
+
+type State: dots: list of Dot, dots_look: Look
+
+define begin(_s: Screen) -> State:
+    State{dots: some_dots(), dots_look: look(shader_of(place), shader_of(paint))}
+
+define frame(it: State, s: Screen) -> State:
+    background(vec4(0.05, 0.05, 0.1, 1))
+    draw(it.dots_look, 6, length(it.dots), [data(it.dots)])
+    if pressed(s, "space"): State{..it, dots: some_dots()} else it
+
+define main():
+    show("Dots", 1280, 800, begin, frame)
+```
+
+`orbit run dots.or` opens a window, `orbit web dots.or` makes `dots.html`. How `place` and
+`paint` are written is in [`shader`](../shader/README.md).
+
+- **`show(title, width, height, begin, frame)`** is the whole program: `begin` makes the
+  first state, `frame` draws one picture and answers with the state for the next.
+- **`look(corners, pixels)`** is how something is drawn. `deep: true` lets what is near hide
+  what is far, `light: true` adds its colours to what is behind. Make it once.
+- **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
+  corners are a square, `square_corner` says where they are.
+- **`work(f)`** and **`compute(work, given)`** let the card count: once for every item of
+  the list it writes.
+
+**What shaders read** is given in the order they ask, first those of the corners:
+
+| | |
+|---|---|
+| `data(xs)` | a list for this picture only |
+| `one(x)` | one record for this picture only |
+| `keep_data(xs)` | a list that stays on the card; `replace_data` changes it |
+| `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_screen()` goes back |
+
+What is kept is given back with `forget`. `read_data`, `read_pixels` and `screen_pixels`
+fetch from the card and wait for it, so they are for tests and tools.
+
+**Hard to do wrong.** Every draw checks that it was given as many things as the shaders ask
+for, of the right shape and size, and says which one is wrong by name. There is no layout to
+write: a shader reads the records as Orion keeps them. x goes to the right, y up, both from
+-1 to 1, and z from 0 (near) to 1 (far), whatever the card says.
+
+Good to know: an empty list is one item of zeros in a shader. A list of plain numbers has to
+say what it holds, `xs: list of f32 = []`, or its numbers take 64 bits and the draw says so.
+
+`card_start(width, height)` in place of `show` draws without a window. `ORION_GPU_CHECK=1`
+lets the driver check every call, where Vulkan's validation layer is installed.
+In a page `read_data` and the other two need a browser that can wait (Chrome and Edge can).
+
+The C is `runtime/gpu_vulkan.c`, `gpu_metal.m`, and `orion_screen.js` for pages.
+`tools/screen_test.sh` compares the card with the processor, and `examples/lights` is
+200,000 lights that the card moves.
