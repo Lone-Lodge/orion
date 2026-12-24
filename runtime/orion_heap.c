@@ -703,6 +703,8 @@ static void heap_loop_begins(void) {
     heap_loop = heap_loops = heap_loops + 1 < HEAP_LAPSED ? heap_loops + 1 : 1;
 }
 
+static void loop_records_done(void);
+
 /* Every thread is done, and there is only one again. */
 static void heap_loop_ended(void) {
     heap_loop = 0;
@@ -711,6 +713,7 @@ static void heap_loop_ended(void) {
         if (heap_lapsed[i]->count == 0) value_done(heap_lapsed[i], &heap_waiting);
     }
     lapsed_count = 0;
+    loop_records_done();
 }
 
 static void *value_new(long long size, long long room, long long kind) {
@@ -742,96 +745,310 @@ void *realloc(void *p, size_t n) {
 #endif
 
 /* ---- Lists: [room, length, items] ----
- * An item is a word. In a list that began as truths it is a byte, and the room
- * is written as a negative number. Whoever reads an item looks at that sign, so
- * nobody has to know beforehand which kind a list is. */
-static inline int list_narrow(const long long *list) { return list[0] < 0; }
-static inline long long list_room(const long long *list) { return list_narrow(list) ? -list[0] : list[0]; }
+ * An item is a word, or it has a shape and takes only what that needs: a list
+ * that began as truths has a byte for each, one of `f32` four, and one of a
+ * record of numbers the record itself. The items lie one after the other as C
+ * lays out an array, which is also what a graphics card reads.
+ *
+ * The room of a shaped list is written as a negative number with the shape above
+ * it. Whoever reads an item looks at that, so nobody has to know beforehand how a
+ * list is kept. A record is a value of its own everywhere else: who reads one
+ * without knowing its shape makes the list one of words first. */
+#define SHAPE_SHIFT 40
+enum { SHAPE_TRUTH, SHAPE_F32, SHAPE_I8, SHAPE_U8, SHAPE_I16, SHAPE_U16, SHAPE_I32, SHAPE_U32, SHAPE_WORD, SHAPE_RECORD = 16 };
+/* What the compiler says about the records, from SHAPE_RECORD on: how many bytes,
+ * how many fields, and for each its shape and where it lies. */
+const long long *const *orion_shapes = NULL;
 
-static long long list_item(const long long *list, long long at) {
-    return list_narrow(list) ? ((const unsigned char *)(list + 2))[at] : list[at + 2];
+static inline long long list_shape(const long long *list) { return list[0] < 0 ? -list[0] >> SHAPE_SHIFT : SHAPE_WORD; }
+static inline long long list_room(const long long *list) {
+    return list[0] < 0 ? -list[0] & ((1LL << SHAPE_SHIFT) - 1) : list[0];
+}
+static inline long long room_word(long long room, long long shape) {
+    return shape == SHAPE_WORD ? room : -(shape << SHAPE_SHIFT | room);
+}
+static const long long *record_shape(long long shape) { return orion_shapes[shape - SHAPE_RECORD]; }
+
+static long long shape_bytes(long long shape) {
+    static const unsigned char bytes[] = {1, 4, 1, 1, 2, 2, 4, 4, 8};
+    return shape < SHAPE_RECORD ? bytes[shape] : record_shape(shape)[0];
+}
+
+static long long shape_read(long long shape, const char *at);
+
+/* A new value with the fields of the record that lies at `at`. */
+static long long record_out(long long shape, const char *at) {
+    const long long *fields = record_shape(shape) + 2;
+    long long n = fields[-1], *record = (long long *)orion_new(n * 8, KIND_RECORD);
+    memset(record, 0, (size_t)n * 8);
+    for (long long i = 0; i < n; i++) {
+        record[i] = shape_read(fields[i * 2], at + fields[i * 2 + 1]);
+        if (fields[i * 2] >= SHAPE_RECORD) orion_keep(record, record[i]);
+    }
+    return (long long)(uintptr_t)record;
+}
+
+#define READ_AS(type) { type v; memcpy(&v, at, sizeof v); return (long long)v; }
+#define WRITE_AS(type) { type v = (type)word; memcpy(at, &v, sizeof v); return; }
+static long long shape_read(long long shape, const char *at) {
+    float real;
+    double wide;
+    long long word;
+    switch (shape) {
+    case SHAPE_F32:
+        memcpy(&real, at, 4);
+        wide = real;
+        memcpy(&word, &wide, 8);
+        return word;
+    case SHAPE_TRUTH: case SHAPE_U8: READ_AS(unsigned char)
+    case SHAPE_I8: READ_AS(signed char)
+    case SHAPE_I16: READ_AS(short)
+    case SHAPE_U16: READ_AS(unsigned short)
+    case SHAPE_I32: READ_AS(int)
+    case SHAPE_U32: READ_AS(unsigned int)
+    case SHAPE_WORD: READ_AS(long long)
+    default: return record_out(shape, at);
+    }
+}
+
+static void shape_write(long long shape, char *at, long long word) {
+    double wide;
+    switch (shape) {
+    case SHAPE_F32: {
+        memcpy(&wide, &word, 8);
+        float real = (float)wide;
+        memcpy(at, &real, 4);
+        return;
+    }
+    case SHAPE_TRUTH: case SHAPE_I8: case SHAPE_U8: WRITE_AS(unsigned char)
+    case SHAPE_I16: case SHAPE_U16: WRITE_AS(unsigned short)
+    case SHAPE_I32: case SHAPE_U32: WRITE_AS(unsigned int)
+    case SHAPE_WORD: WRITE_AS(long long)
+    }
+    const long long *fields = record_shape(shape) + 2, *record = (const long long *)(uintptr_t)word;
+    if (!record) {
+        memset(at, 0, (size_t)fields[-2]);
+        return;
+    }
+    for (long long i = 0; i < fields[-1]; i++) shape_write(fields[i * 2], at + fields[i * 2 + 1], record[i]);
+}
+
+/* A record a list can hold is no larger, and there is no telling how much of
+ * what lies here is read. */
+#define RECORD_MOST 256
+static ORION_TLS long long record_draft[RECORD_MOST / 8];
+
+static inline char *list_place(const long long *list, long long at) {
+    return (char *)(list + 2) + at * shape_bytes(list_shape(list));
+}
+
+/* A list of records has room for a word for each, however small they are. */
+static size_t list_size(long long room, long long shape) {
+    long long bytes = shape_bytes(shape);
+    if (shape >= SHAPE_RECORD && bytes < 8) bytes = 8;
+    return (size_t)(16 + ((room * bytes + 7) & ~7LL));
+}
+
+/* While several threads run, another may be reading the list as it is. What is
+ * read then is kept until they are done. */
+static long long *loop_records = NULL;
+static size_t loop_records_count = 0, loop_records_room = 0;
+static long long record_for_loop(long long word) {
+    orion_hold(word);
+    heap_enter();
+    if (loop_records_count == loop_records_room) {
+        loop_records_room = loop_records_room ? loop_records_room * 2 : 64;
+        loop_records = (long long *)realloc(loop_records, loop_records_room * sizeof *loop_records);
+        if (!loop_records) heap_out_of_memory();
+    }
+    loop_records[loop_records_count++] = word;
+    heap_leave();
+    return word;
+}
+static void loop_records_done(void) {
+    while (loop_records_count) orion_drop(loop_records[--loop_records_count]);
+}
+
+/* The list with a word for each item, where it lies. */
+static void list_to_words(long long *list) {
+    long long shape = list_shape(list), n = list[1], bytes = shape_bytes(shape), room = list_room(list);
+    int down = bytes < 8; /* the words reach past what is not read yet */
+    for (long long k = 0; k < n; k++) {
+        long long i = down ? n - 1 - k : k;
+        long long word = record_out(shape, (char *)(list + 2) + i * bytes);
+        list[i + 2] = word;
+        orion_keep(list, word);
+    }
+    list[0] = room;
+}
+
+static long long list_item(long long *list, long long at) {
+    long long shape = list_shape(list);
+    if (shape >= SHAPE_RECORD) {
+        if (THREADS_LIVE) return record_for_loop(record_out(shape, list_place(list, at)));
+        list_to_words(list);
+        return list[at + 2];
+    }
+    return shape == SHAPE_WORD ? list[at + 2] : shape_read(shape, list_place(list, at));
 }
 
 static void list_write(long long *list, long long at, long long word) {
-    if (list_narrow(list)) ((unsigned char *)(list + 2))[at] = (unsigned char)word;
-    else list[at + 2] = word;
+    long long shape = list_shape(list);
+    if (shape == SHAPE_WORD) list[at + 2] = word;
+    else shape_write(shape, list_place(list, at), word);
 }
 
-static size_t list_size(long long room, int narrow) {
-    return (size_t)(16 + (narrow ? (room + 7) & ~7LL : room * 8));
+/* An item of a shaped list as a word, for who does not know the shape. */
+long long orion_list_item(void *list, long long at) { return list_item((long long *)list, at); }
+void orion_list_item_set(void *list, long long at, long long word) { list_write((long long *)list, at, word); }
+
+/* dst[i] += src[i] * k where either is no list of words. */
+void *orion_items_madd(void *dst, void *src, long long k) {
+    long long *to = (long long *)dst, *from = (long long *)src;
+    for (long long i = 0; i < to[1]; i++) list_write(to, i, list_item(to, i) + list_item(from, i) * k);
+    return dst;
 }
 
 void *orion_list_make(long long n) {
-    long long *list = (long long *)orion_new((long long)list_size(n, 0), KIND_LIST);
+    long long *list = (long long *)orion_new((long long)list_size(n, SHAPE_WORD), KIND_LIST);
     list[0] = list[1] = n;
+    return list;
+}
+
+/* The same for items of a shape, which are written next. */
+void *orion_list_make_shaped(long long n, long long shape) {
+    long long *list = (long long *)orion_new((long long)list_size(n, shape), KIND_LIST);
+    list[0] = room_word(n, shape);
+    list[1] = n;
     return list;
 }
 
 /* The items just copied into `list` lie in both lists now. */
 void orion_keep_items(void *list, const void *from) {
     const long long *at = (const long long *)list;
-    if (list_narrow(at)) return;
+    if (at[0] < 0) return;
     if (from && value_at((long long)(uintptr_t)from) && !((const heap_head *)from)[-1].holds) return;
     for (long long i = 0; i < at[1]; i++) orion_keep(list, at[i + 2]);
 }
 
-/* A copy of `from` with this much room, and maybe addresses to spare. */
-static long long *list_copy(const long long *from, long long room, int narrow, int spare) {
-    size_t size = list_size(room, narrow);
+/* A copy of `from` in this shape, with this much room and maybe addresses to
+ * spare. The shape is that of `from`, or a word, or `from` is empty. */
+static long long *list_copy(const long long *from, long long room, long long shape, int spare) {
+    size_t size = list_size(room, shape);
     long long *list = (long long *)value_new((long long)size, (long long)(spare && size > HEAP_SMALL && !HEAP_PAGE ? size * 4 : size), KIND_LIST);
-    list[0] = narrow ? -room : room;
+    list[0] = room_word(room, shape);
     list[1] = from[1];
-    if (narrow == list_narrow(from)) {
-        memcpy(list + 2, from + 2, narrow ? (size_t)from[1] : (size_t)from[1] * 8);
+    if (shape == list_shape(from)) {
+        memcpy(list + 2, from + 2, (size_t)(from[1] * shape_bytes(shape)));
         orion_keep_items(list, from);
     } else {
-        for (long long i = 0; i < from[1]; i++) list_write(list, i, list_item(from, i));
+        for (long long i = 0; i < from[1]; i++) list_write(list, i, shape_read(list_shape(from), list_place(from, i)));
     }
+    return list;
+}
+
+/* Items `lo` up to `hi`, or as many of them as there are. */
+void *orion_list_slice(const void *from, long long lo, long long hi) {
+    const long long *old = (const long long *)from;
+    if (hi < 0) hi = 0;
+    if (hi > old[1]) hi = old[1];
+    if (lo < 0) lo = 0;
+    if (lo > hi) lo = hi;
+    long long shape = list_shape(old);
+    long long *list = (long long *)orion_list_make_shaped(hi - lo, shape);
+    memcpy(list + 2, list_place(old, lo), (size_t)((hi - lo) * shape_bytes(shape)));
+    orion_keep_items(list, from);
     return list;
 }
 
 /* A copy with room to grow. */
 void *orion_list_wider(const void *from) {
     const long long *old = (const long long *)from;
-    return list_copy(old, old[1] < 1 ? 4 : (old[1] + 1) * 2, list_narrow(old), 0);
+    return list_copy(old, old[1] < 1 ? 4 : (old[1] + 1) * 2, list_shape(old), 0);
 }
 
-/* The same where a truth comes next: what is empty becomes a list of bytes. */
-void *orion_list_wider_truth(const void *from) {
+/* The same where an item of `shape` comes next: what is empty takes it on. */
+void *orion_list_wider_shaped(const void *from, long long shape) {
     const long long *old = (const long long *)from;
-    return old[1] ? orion_list_wider(from) : list_copy(old, 16, 1, 0);
+    return old[1] ? orion_list_wider(from) : list_copy(old, 16, shape, 0);
 }
 
-/* A full list that is written in place gets `word` too. A large one grows where
- * it lies: it is made with addresses to spare, which cost nothing. A list of
- * bytes comes here for every word that was not known to be a truth. */
-void *orion_list_more(long long *list, long long word) {
-    long long n = list[1], room = list_room(list);
-    int narrow = list_narrow(list), fits = !narrow || (word & ~1LL) == 0;
-    if (n >= room || !fits) {
-        if (n >= room) room = n < 2 ? 4 : n * 2;
-        size_t size = list_size(room, narrow);
-        int widened = 0;
-        if (fits && list[0] && size > HEAP_SMALL) {
-            heap_enter();
-            widened = large_widen((heap_head *)list - 1, size + sizeof(heap_head));
-            heap_leave();
-        }
-        if (widened)
-            list[0] = narrow ? -room : room;
-        else
-            list = list_copy(list, room, narrow && fits, 1);
+/* A list that is written in place, with room for one more item in this shape. A
+ * large one grows where it lies: it is made with addresses to spare, which cost
+ * nothing. */
+static long long *list_stretch(long long *list, long long shape) {
+    long long n = list[1], room = list_room(list), was = list_shape(list);
+    if (n < room && shape == was) return list;
+    if (n >= room) room = n < 2 ? 4 : n * 2;
+    size_t size = list_size(room, shape);
+    int widened = 0;
+    if (shape == was && list[0] && size > HEAP_SMALL) {
+        heap_enter();
+        widened = large_widen((heap_head *)list - 1, size + sizeof(heap_head));
+        heap_leave();
     }
-    list_write(list, n, word);
+    if (!widened) return list_copy(list, room, shape, 1);
+    list[0] = room_word(room, shape);
+    return list;
+}
+
+/* `word` too, whatever the list was made for. */
+void *orion_list_more(long long *list, long long word) {
+    long long shape = list_shape(list), back;
+    if (shape >= SHAPE_RECORD) {
+        list_to_words(list);
+        shape = SHAPE_WORD;
+    }
+    if (shape != SHAPE_WORD) {
+        char bytes[8];
+        shape_write(shape, bytes, word);
+        back = shape_read(shape, bytes);
+        if (back != word || (shape == SHAPE_TRUTH && word & ~1LL)) shape = SHAPE_WORD;
+    }
+    list = list_stretch(list, shape);
+    list_write(list, list[1]++, word);
+    return list;
+}
+
+/* The same for what is known to be of `shape`. */
+void *orion_list_more_scalar(long long *list, long long word, long long shape) {
+    if (list[1] == 0 && list_shape(list) != shape) list = list_copy(list, 16, shape, 0);
+    return orion_list_more(list, word);
+}
+
+/* One item more in a list that is written in place: the caller writes it, by
+ * orion_item_set where the list turned out to be of words. */
+void *orion_list_more_shaped(long long *list, long long shape) {
+    long long n = list[1], was = list_shape(list);
+    if (was != shape && n == 0) list = list_copy(list, 16, shape, 0);
+    else list = list_stretch(list, was);
+    if (list_shape(list) != shape) list_write(list, n, 0);
     list[1] = n + 1;
     return list;
 }
 
-void orion_list_put(void *list, long long at, long long word) {
-    long long was = list_item((long long *)list, at);
+void orion_list_put(void *at_list, long long at, long long word) {
+    long long *list = (long long *)at_list, was = list_item(list, at);
+    if (list[0] < 0) {
+        list_write(list, at, word);
+        return;
+    }
     orion_keep(list, word);
-    list_write((long long *)list, at, word);
+    list_write(list, at, word);
     orion_drop(was);
+}
+
+/* Where a record can be read, when the list is not one of its shape: a draft of
+ * what `at` holds, good until the next one. */
+void *orion_item_out(const void *at_list, long long at, long long shape) {
+    shape_write(shape, (char *)record_draft, ((const long long *)at_list)[at + 2]);
+    return record_draft;
+}
+void *orion_item_draft(void) { return record_draft; }
+
+/* The draft goes into such a list as a value of its own. */
+void orion_item_put(void *list, long long at, long long shape) {
+    orion_list_put(list, at, record_out(shape, (const char *)record_draft));
 }
 
 /* ---- Tables: [entries, room, length, index, mask, note, found] ----

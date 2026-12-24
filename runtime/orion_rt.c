@@ -177,12 +177,12 @@ const char *orion_text_number(const char *before, long long number, const char *
 
 /* text_of(bytes_part(list, lo, hi)) without the list in between. A list is
  * [cap, len, items]. */
-const char *orion_bytes_piece(const long long *list, long long lo, long long hi) {
+const char *orion_bytes_piece(long long *list, long long lo, long long hi) {
     if (lo < 0) lo = 0;
     if (hi > list[1]) hi = list[1];
     if (hi < lo) hi = lo;
     char *out = orion_text_alloc(hi - lo);
-    for (long long i = lo; i < hi; i++) out[i - lo] = (char)list[2 + i];
+    for (long long i = lo; i < hi; i++) out[i - lo] = (char)(list[0] < 0 ? orion_list_item(list, i) : list[2 + i]);
     return out;
 }
 
@@ -206,18 +206,23 @@ long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
  * precision - so ten printed as `1e+01`, which round-trips and is not what
  * anybody writes. Every precision that round-trips is tried and the shortest
  * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. */
-void orion_f64_text_into(char *out, double v) {
+static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
     out[0] = 0;
-    for (int prec = 1; prec <= 17; prec++) {
+    for (int prec = 1; prec <= most; prec++) {
         snprintf(buf, sizeof buf, "%.*g", prec, v);
-        if (strtod(buf, NULL) != v) continue;
+        double back = strtod(buf, NULL);
+        if (narrow ? (float)back != (float)v : back != v) continue;
         if (out[0] == 0 || strlen(buf) < strlen(out)) {
             memcpy(out, buf, strlen(buf) + 1);
         }
     }
-    if (out[0] == 0) snprintf(out, 40, "%.17g", v);
+    if (out[0] == 0) snprintf(out, 40, "%.*g", most, v);
 }
+void orion_f64_text_into(char *out, double v) { shortest_text(out, v, 17, 0); }
+
+/* The same for an `f32`, where 0.1 is the nearest number 32 bits hold. */
+void orion_f32_text_into(char *out, double v) { shortest_text(out, v, 9, 1); }
 
 /* Fix the header length after a C formatter wrote into the buffer
  * (snprintf paths do not know their length up front). */
@@ -1982,6 +1987,7 @@ static long long madd_turn(void *what, long long at) {
 }
 void *orion_par_madd(void *dstp, void *srcp, long long k) {
     long long *dst = (long long *)dstp, *src = (long long *)srcp;
+    if (dst[0] < 0 || src[0] < 0) return orion_items_madd(dstp, srcp, k);
     madd_work work = {dst + 2, src + 2, k, dst[1] < src[1] ? dst[1] : src[1]};
     par_turns(madd_turn, &work, (work.count + MADD_STRETCH - 1) / MADD_STRETCH);
     return dstp;
