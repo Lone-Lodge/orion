@@ -3,7 +3,7 @@
 #   block_of  new_ruins  put_up  pull_down      blocks that hold together and stand
 #   crumble                                 a step of time in which they break
 #   blast                                   a push from the middle of a place
-#   where_is  still_up                      where each block is now
+#   where_is  still_up  is_calm                      where each block is now
 #   shatter  shape_sides                    a form in shards, and what to draw one with
 #
 #   type Game: who: World, bodies: Column<Body>, space: Space, ruins: Ruins
@@ -34,17 +34,24 @@ public type Ruin: id: Id, shape: Shape, low: Vec3, high: Vec3, blocks: list of B
 # `block`, or a shard of that one when `count` is 0. `from` is where its middle was when it stood.
 public type Chunk: ruin: u32, block: u32, count: u32, from: Vec3
 
+# Something small that came loose, as a `Chunk` but no body: it flies, bounces off what is
+# in its way and lies there, and pushes nobody. `thin` is the way it is thinnest, as it
+# stood, and `thick` half of how thick it is that way. `shape` is what a shard looks like.
+#   lies          it is still, and `gone` that it is taken away
+#   met, facing   what it is to meet next, if `meets`; asked for again after `waits` steps
+public type Crumb: ruin: u32, block: u32, count: u32, from: Vec3, at: Vec3, turned: Quat, speed: Vec3, spin: Vec3, thin: Vec3, thick: f32, shape: Shape, lies: truth, gone: truth, meets_some: truth, met: Vec3, facing: Vec3, waits: u32
+
 # All that is built, and what has come loose from it. Change the numbers as you like:
 #   juts      metres that blocks may go on without anything under them
 #   bears     pascals that a block takes before it is crushed
 #   splits    joules for each kilo that break a block into shards; 0 never
 #   shards    no more than this many of them
 #   chunk     blocks that at most fall as one
-#   crumbs    kilos; what is lighter meets all but others like it, as nobody sees in a heap
+#   crumbs    kilos; what is lighter is a `Crumb` and costs next to nothing; 0 makes none
 #   crowd     when more than this many are on the move, what falls stays in one piece
 #   lowest    what comes loose is gone below this height
 # `astir` is how many are on the move, `steps` how many there have been, and `were_at` where all bodies were a while ago.
-public type Ruins: all: list of Ruin, chunks: Column<Chunk>, juts: f32, bears: f32, splits: f32, shards: number, chunk: number, crumbs: f32, crowd: number, lowest: f32, astir: number, steps: number, were_at: list of Stood
+public type Ruins: all: list of Ruin, chunks: Column<Chunk>, bits: list of Crumb, juts: f32, bears: f32, splits: f32, shards: number, chunk: number, crumbs: f32, crowd: number, lowest: f32, astir: number, steps: number, were_at: list of Stood
 # Where a body was, and how it was turned.
 public type Stood: at: Vec3, turned: Quat
 
@@ -55,6 +62,8 @@ public type Whereabouts: at: Vec3, turned: Quat, stands: truth, there: truth
 nobody_holds = Id{slot: 0, turn: 0}
 # Never the turn of anybody: an id has an odd one while it is there.
 in_shards = Id{slot: 0, turn: 4294967294}
+# The turn of a block that is in crumb number `slot`.
+in_crumb = 4294967292
 origin = Vec3{x: 0, y: 0, z: 0}
 falls_by = 9.81
 # Steps between two times that what stands is asked. What is above falls after what was under.
@@ -79,7 +88,7 @@ public define block_of(shape: Shape, at: Vec3, turned: Quat = quat_none(), heavy
 
 public define new_ruins() -> Ruins:
     example length(new_ruins().all) is 0
-    Ruins{all: [], chunks: new_column(), juts: 1.5, bears: 900000, splits: 90, shards: 120, chunk: 24, crumbs: 60, crowd: 250, lowest: -50, astir: 0, steps: 0, were_at: []}
+    Ruins{all: [], chunks: new_column(), bits: [], juts: 1.5, bears: 900000, splits: 90, shards: 120, chunk: 24, crumbs: 120, crowd: 250, lowest: -50, astir: 0, steps: 0, were_at: []}
 
 define middle_of(b: Block) -> Vec3: add(b.at, turn(b.turned, b.shape.middle))
 
@@ -148,6 +157,8 @@ public define pull_down(edit ruins: Ruins, edit world: World, number: number):
     _ = remove(edit world, r.id)
     loop slot, c in ruins.chunks.items:
         if c.ruin is number and ruins.chunks.turns[slot] is world.turns[slot]: _ = remove(edit world, Id{slot: slot, turn: world.turns[slot]})
+    loop i, bit in ruins.bits:
+        if bit.ruin is number: ruins.bits[i] = Crumb{..bit, gone: true}
     ruins.all[number] = Ruin{..r, blocks: [], firsts: [], bonds: [], foot: [], lent: [], bore: [], holder: [], shaken: 0}
 
 # --- What stands ---
@@ -298,6 +309,7 @@ public define crumble(edit ruins: Ruins, edit bodies: Column<Body>, edit space: 
     edit speeds: list of Pose = []
     loop b in bodies.items: speeds = append(speeds, Pose{at: b.at, from: origin, turned: b.turned, speed: b.speed, spin: b.spin})
     simulate(edit bodies, edit space, world, dt)
+    move_crumbs(edit ruins, bodies, space, world, dt)
     break_what_fell(edit ruins, edit bodies, edit space, edit world, speeds)
 
 # In a heap of rubble there is always somebody who rocks a little, and keeps all of it awake.
@@ -447,6 +459,8 @@ define may_split(ruins: Ruins, world: World, b: Block, energy: f32) -> truth:
     edit count = 0
     loop slot, c in ruins.chunks.items:
         if c.count is 0 and ruins.chunks.turns[slot] is world.turns[slot]: count += 1
+    loop bit in ruins.bits:
+        if bit.count is 0 and not bit.gone: count += 1
     count + shards_each <= ruins.shards
 
 shards_each = 6
@@ -459,17 +473,24 @@ define set_loose(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space
     edit turned = quat_times(pose.turned, first_one.turned)
     edit mass: f32 = 0
     loop m in members: mass += ruins.all[k].blocks[m].mass
+    if mass < ruins.crumbs:
+        one = to_whole(largest(ruins.all[k].blocks, members, 1)[0])
+        b = ruins.all[k].blocks[one]
+        id = Id{slot: length(ruins.bits), turn: in_crumb}
+        ruins.bits = append(ruins.bits, new_crumb(k, one, length(members), b.shape, b.turned, middle_of(b), pose))
+        held_from_now(edit ruins, edit space, k, members, id)
+        return
     if length(members) > 1:
-        shape = made_of(edit space, loop m in largest(ruins.all[k].blocks, members, if mass < ruins.crumbs then 1 else felt_blocks): collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
+        shape = made_of(edit space, loop m in largest(ruins.all[k].blocks, members, felt_blocks): collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
         from = shape.middle
         turned = pose.turned
-    id = new_body(edit bodies, edit world, ruins.crumbs, shape, mass, from, turned, pose)
+    id = new_body(edit bodies, edit world, shape, mass, from, turned, pose)
     put(edit ruins.chunks, world, id, Chunk{ruin: k, block: members[0], count: length(members), from: from})
     held_from_now(edit ruins, edit space, k, members, id)
 
 # What a chunk meets others with: tiles on a board follow the board. More of them cost
 # much and are not seen.
-felt_blocks = 2
+felt_blocks = 4
 
 define largest(blocks: list of Block, members: list of u32, at_most: number) -> list of u32:
     if length(members) <= at_most: return members
@@ -487,14 +508,10 @@ define eased_off(shape: Shape) -> Shape:
     full = scale(shape.size, 2)
     box(vec3(full.x - min(0.04, full.x * 0.06), full.y - min(0.04, full.y * 0.06), full.z - min(0.04, full.z * 0.06)))
 
-# The last bit of `group`: the others are for the one who makes the game.
-crumb_group = 2147483648
-
-define new_body(edit bodies: Column<Body>, edit world: World, crumbs: f32, shape: Shape, mass: f32, from: Vec3, turned: Quat, pose: Pose) -> Id:
+define new_body(edit bodies: Column<Body>, edit world: World, shape: Shape, mass: f32, from: Vec3, turned: Quat, pose: Pose) -> Id:
     at = moved_to(pose, from)
     id = create(edit world)
-    small = mass < crumbs
-    put(edit bodies, world, id, Body{..body(shape, origin), group: if small then crumb_group else 1, meets: if small then crumb_group - 1 else 4294967295, at: at, turned: turned, mass: mass, grip: 0.7, speed: add(pose.speed, cross(pose.spin, sub(at, pose.at))), spin: pose.spin})
+    put(edit bodies, world, id, Body{..body(shape, origin), at: at, turned: turned, mass: mass, grip: 0.7, speed: add(pose.speed, cross(pose.spin, sub(at, pose.at))), spin: pose.spin})
     id
 
 define held_from_now(edit ruins: Ruins, edit space: Space, k: number, members: list of u32, id: Id):
@@ -516,8 +533,90 @@ define split(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, ed
     held_from_now(edit ruins, edit space, k, [number as u32], in_shards)
     loop p in pieces_of_it:
         from = add(b.at, turn(b.turned, p.shape.middle))
-        id = new_body(edit bodies, edit world, ruins.crumbs, p.shape, b.mass * p.shape.volume / b.shape.volume, from, quat_times(pose.turned, b.turned), pose)
-        put(edit ruins.chunks, world, id, Chunk{ruin: k, block: number, count: 0, from: from})
+        mass = b.mass * p.shape.volume / b.shape.volume
+        if mass < ruins.crumbs:
+            ruins.bits = append(ruins.bits, new_crumb(k, number, 0, p.shape, b.turned, from, pose))
+        else:
+            id = new_body(edit bodies, edit world, p.shape, mass, from, quat_times(pose.turned, b.turned), pose)
+            put(edit ruins.chunks, world, id, Chunk{ruin: k, block: number, count: 0, from: from})
+
+# --- Crumbs ---
+
+define new_crumb(k: number, block: number, count: number, shape: Shape, turned: Quat, from: Vec3, pose: Pose) -> Crumb:
+    at = moved_to(pose, from)
+    wide = shape.wide
+    least_wide = min(wide.x, min(wide.y, wide.z))
+    axis = if wide.y <= least_wide then vec3(0, 1, 0) else if wide.x <= least_wide then vec3(1, 0, 0) else vec3(0, 0, 1)
+    Crumb{ruin: k, block: block, count: count, from: from, at: at, turned: pose.turned, speed: add(pose.speed, cross(pose.spin, sub(at, pose.at))), spin: tumbles(pose.spin, block), thin: turn(turned, axis), thick: least_wide, shape: shape, lies: false, gone: false, meets_some: false, met: origin, facing: origin, waits: 0}
+
+# Nothing small falls without turning: a little to each, and not the same.
+define tumbles(spin: Vec3, block: number) -> Vec3: add(spin, vec3(block * 7 % 11 - 5, block * 5 % 7 - 3, block * 3 % 13 - 6))
+
+# They ask what is in their way only now and then, as far as they get until they ask again.
+looks_each = 6
+lies_each = 64
+
+define move_crumbs(edit ruins: Ruins, bodies: Column<Body>, space: Space, world: World, dt: f32):
+    pulled = scale(space.gravity, dt)
+    # What it falls on is as far down as the ground is, which way that may be.
+    down = if magnitude(space.gravity) > 0 then norm(space.gravity) else vec3(0, -1, 0)
+    # Taken out while they are changed, or all would be copied for each.
+    edit bits = ruins.bits
+    ruins.bits = []
+    loop i in 0 until length(bits):
+        if bits[i].lies:
+            # It falls again when what it lay on went away.
+            if not bits[i].gone and (ruins.steps + i) % lies_each is 0:
+                if not is_some(ray(bodies, space, world, bits[i].at, down, bits[i].thick + 0.2)): bits[i] = Crumb{..bits[i], lies: false, waits: 0}
+        else if not bits[i].gone:
+            edit c = bits[i]
+            if c.waits is 0:
+                ahead = add(scale(c.speed, dt * looks_each), scale(space.gravity, dt * dt * looks_each * looks_each))
+                far = magnitude(ahead)
+                c.waits = looks_each
+                c.meets_some = false
+                if far > 0:
+                    choose ray(bodies, space, world, c.at, scale(ahead, 1 / far), far + c.thick + 0.1):
+                        some(hit) then:
+                            c.meets_some = true
+                            c.met = hit.at
+                            c.facing = hit.normal
+                        none then nothing()
+            c.waits -= 1
+            c.speed = scale(add(c.speed, pulled), 0.998)
+            c.at = add(c.at, scale(c.speed, dt))
+            c.turned = turned_on(c.turned, scale(c.spin, dt))
+            into_it = dot(c.speed, c.facing)
+            room = dot(sub(c.at, c.met), c.facing) - c.thick
+            if c.meets_some and room < 0 and into_it < 0:
+                along = sub(c.speed, scale(c.facing, into_it))
+                c.at = sub(c.at, scale(c.facing, room))
+                c.speed = sub(scale(along, 0.6), scale(c.facing, into_it * 0.25))
+                c.spin = scale(c.spin, 0.5)
+                c.waits = 0
+                still_now = magnitude(c.speed) < 0.5 and dot(c.facing, down) < -0.5
+                # It ends up on its flat side.
+                c.turned = laid(c.turned, c.thin, c.facing, if still_now then 1 else 0.4)
+                c.lies = still_now
+            if c.at.y < ruins.lowest: c.gone = true
+            bits[i] = c
+    ruins.bits = bits
+
+define is_some(hit: maybe Struck) -> truth:
+    choose hit:
+        some(_h) then true
+        none then false
+
+define turned_on(q: Quat, by: Vec3) -> Quat: quat_norm(quat_times(Quat{x: by.x * 0.5, y: by.y * 0.5, z: by.z * 0.5, w: 1}, q))
+
+# Turned so much of the way to where `thin` points along `facing`, or right against it.
+define laid(q: Quat, thin: Vec3, facing: Vec3, part_way: f32) -> Quat:
+    now = turn(q, thin)
+    lean = dot(now, facing)
+    to = if lean < 0 then scale(facing, -1) else facing
+    axis = cross(now, to)
+    whole = quat_norm(Quat{x: axis.x, y: axis.y, z: axis.z, w: 1 + abs(lean)})
+    quat_times(quat_mix(quat_none(), whole, part_way), q)
 
 # What no longer has anything to stand on falls, and what is pressed too hard gives way.
 # One round of it: what falls leaves others with more to carry.
@@ -675,6 +774,16 @@ public define blast(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Sp
             if got > 0.01 * b.mass:
                 away = if far > 0.01 then scale(sub(b.at, at), 1 / far) else vec3(0, 1, 0)
                 bodies.items[slot] = Body{..b, speed: add(b.speed, scale(away, min(30, sqrt(2 * got / b.mass)))), still: 0}
+    loop i in 0 until length(ruins.bits):
+        far = distance(ruins.bits[i].at, at)
+        if not ruins.bits[i].gone and far < wide:
+            edit c = ruins.bits[i]
+            fades = 1 - far / wide
+            c.speed = add(c.speed, scale(if far > 0.01 then scale(sub(c.at, at), 1 / far) else vec3(0, 1, 0), 18 * fades * fades))
+            c.spin = tumbles(c.spin, to_whole(c.block))
+            c.lies = false
+            c.waits = 0
+            ruins.bits[i] = c
 
 # As much of a blast as goes through somebody so far away.
 define share_of(energy: f32, far: f32, wide: f32, shape: Shape) -> f32:
@@ -701,11 +810,25 @@ public define where_is(ruins: Ruins, bodies: Column<Body>, world: World, which: 
     b = ruins.all[which].blocks[number]
     held = ruins.all[which].holder[number]
     if held is nobody_holds: return Whereabouts{at: b.at, turned: b.turned, stands: true, there: true}
+    if held.turn is in_crumb:
+        bit = ruins.bits[held.slot]
+        return Whereabouts{at: add(bit.at, turn(bit.turned, sub(b.at, bit.from))), turned: quat_times(bit.turned, b.turned), stands: false, there: not bit.gone}
     if held is in_shards or not exists(world, held): return Whereabouts{at: b.at, turned: b.turned, stands: false, there: false}
     c = ruins.chunks.items[held.slot]
     on = bodies.items[held.slot]
     if c.count is 1: return Whereabouts{at: sub(on.at, turn(on.turned, b.shape.middle)), turned: on.turned, stands: false, there: true}
     Whereabouts{at: add(on.at, turn(on.turned, sub(b.at, c.from))), turned: quat_times(on.turned, b.turned), stands: false, there: true}
+
+# Whether nothing that came loose is on its way: a step more would change nothing.
+# no example: needs a world - proven by test_crumbs_fly_and_lie_down
+public define is_calm(ruins: Ruins, bodies: Column<Body>, world: World) -> truth:
+    loop r in ruins.all:
+        if r.shaken > 0: return false
+    loop slot, turn_now in ruins.chunks.turns:
+        if turn_now is not 0 and turn_now is world.turns[slot] and not is_resting(bodies.items[slot]): return false
+    loop bit in ruins.bits:
+        if not bit.lies and not bit.gone: return false
+    true
 
 # How many of its blocks still stand.
 # no example: needs a world - proven by test_a_wall_stands_and_a_ball_makes_a_hole
@@ -958,18 +1081,24 @@ define bodies_from(crumbs: f32, crowd: number) -> number:
 define test_a_crowd_stays_in_fewer_pieces():
     require bodies_from(0, 0) < bodies_from(0, 1000)
 
-define test_crumbs_pass_each_other():
+define test_crumbs_fly_and_lie_down():
     edit y = yard()
-    tile = loop i in 0 until 2: collect block_of(box(vec3(0.4, 0.05, 0.4)), vec3(i * 0.4, 0.025, 0))
-    add_wall(edit y, tile)
-    set_loose(edit y.ruins, edit y.bodies, edit y.space, edit y.who, 0, [0 as u32], still_pose)
-    set_loose(edit y.ruins, edit y.bodies, edit y.space, edit y.who, 0, [1 as u32], still_pose)
-    one = y.bodies.items[y.ruins.all[0].holder[0].slot]
-    two = y.bodies.items[y.ruins.all[0].holder[1].slot]
-    require (one.group & two.meets) is 0 and (one.group & body(ball(1), origin).meets) is not 0
+    add_wall(edit y, loop i in 0 until 6: collect block_of(box(vec3(0.4, 0.05, 0.4)), vec3(i * 0.5, 2, 0)))
+    all_there = population(y.who)
+    loop i in 0 until 6: set_loose(edit y.ruins, edit y.bodies, edit y.space, edit y.who, 0, [i as u32], still_pose)
+    blast(edit y.ruins, edit y.bodies, edit y.space, edit y.who, vec3(1.2, 1.5, 0.3), 1000, 5)
+    require not is_calm(y.ruins, y.bodies, y.who)
+    go_on(edit y, 240)
+    require is_calm(y.ruins, y.bodies, y.who) and population(y.who) is all_there
+    # Flat on the ground, and not all in one place.
+    loop i in 0 until 6:
+        w = where_is(y.ruins, y.bodies, y.who, 0, i)
+        require w.there and not w.stands and abs(w.at.y - 0.025) < 0.01 and abs(turn(w.turned, vec3(0, 1, 0)).y) > 0.99
+    require distance(where_is(y.ruins, y.bodies, y.who, 0, 0).at, where_is(y.ruins, y.bodies, y.who, 0, 5).at) > 3
 
 define test_a_hard_hit_makes_shards():
     edit y = yard()
+    y.ruins.crumbs = 0
     add_wall(edit y, [block_of(box(vec3(1, 1, 1)), vec3(0, 0.5, 0))])
     _ = throw_in(edit y, Body{..body(ball(0.4), vec3(0, 0.6, 4)), mass: 2000, speed: vec3(0, 0, -30)})
     go_on(edit y, 30)
