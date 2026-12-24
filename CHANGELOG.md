@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`window` works everywhere**: Windows, Linux, Mac and pages, with keys, mouse and text.
   The old one, for Windows and its pixel buffer, is gone.
 - **`examples/lights`** - 200,000 lights that the card moves and that follow the mouse.
+- **`physics` orb** - balls, capsules, boxes and hulls that fall, meet, stack and come to
+  rest, in 2D and 3D: pushes, lifts, ghosts, rays, and fast bodies that stop at walls. The
+  same steps give the same answer on one core, on all of them and on the web, so a game
+  can be taken back in time. `examples/castle` is a castle of loose bricks to try it on.
 - **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
   against the type and packs it to binary while the program is built; a wrong field or
   value is an error with the file and the line. `text as result T` does the same while the
