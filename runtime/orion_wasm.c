@@ -304,6 +304,58 @@ long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 
 #include "orion_rt.c"
 #include "screen_web.c"
 
+/* Bytes nobody can guess, as orion_cli.c has them. */
+void IMPORT(host_entropy)(void *to, int n);
+long long *entropy_bytes(long long n) {
+    if (n < 0) n = 0;
+    long long *out = (long long *)orion_list_make(n);
+    unsigned char byte;
+    for (long long i = 0; i < n; i++) {
+        host_entropy(&byte, 1);
+        out[2 + i] = byte;
+    }
+    return out;
+}
+
+/* ---- a line to a host (orbs/wire) ----
+ * A page has no sockets, only a WebSocket, or a way of its own to carry letters: that is
+ * for the page. The sockets of a program answer that they could not. */
+int IMPORT(host_wire_open)(const char *address, size_t n);
+int IMPORT(host_wire_state)(int line);
+void IMPORT(host_wire_send)(int line, double place, const char *bytes, size_t n);
+double IMPORT(host_wire_from)(int line);
+int IMPORT(host_wire_size)(int line);
+void IMPORT(host_wire_take)(int line, char *to);
+long long page_wire_open(const char *address) { return host_wire_open(address, (size_t)orion_tlen_c(address)); }
+long long page_wire_state(long long line) { return host_wire_state((int)line); }
+long long page_wire_send(long long line, long long place, const char *data) {
+    long long n = orion_tlen_c(data);
+    host_wire_send((int)line, (double)place, data, (size_t)n);
+    return n;
+}
+/* Where the next letter is from, if there is one. */
+long long page_wire_from(long long line) { return (long long)host_wire_from((int)line); }
+const char *page_wire_next(long long line) {
+    int n = host_wire_size((int)line);
+    if (n <= 0) return orion_text_empty();
+    char *out = orion_text_alloc(n);
+    host_wire_take((int)line, out);
+    out[n] = 0;
+    return out;
+}
+long long wire_door(long long port) { (void)port; return -1; }
+long long wire_accept(long long door) { (void)door; return -1; }
+long long wire_say(long long sock, const char *data) { (void)sock; (void)data; return -1; }
+const char *wire_hear(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
+long long wire_close(long long sock) { (void)sock; return 0; }
+long long wire_patience(long long sock, long long ms) { (void)sock; (void)ms; return -1; }
+long long wire_ready(long long sock, long long ms, long long to_send) { (void)sock; (void)ms; (void)to_send; return 0; }
+long long wire_open(long long port) { (void)port; return -1; }
+long long wire_post(long long sock, const char *host, long long port, const char *data) { (void)sock; (void)host; (void)port; (void)data; return -1; }
+const char *wire_next(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
+const char *wire_sender(void) { return orion_text_empty(); }
+long long wire_port(long long sock) { (void)sock; return -1; }
+
 /* What a public function answers the page with is held until the page's next
  * call, so a text can be read out of memory and nothing has to be given back. */
 void orion_page_answer(long long word) {

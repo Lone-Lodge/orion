@@ -1,7 +1,7 @@
 // The page's side of runtime/screen_web.c: the window is a canvas and the graphics card
 // is WebGPU. `orionScreen(canvas, wasm, write)` runs a compiled program in the canvas:
 // `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
-// orion_host.js. The answer can be waited for: it is there when the program has ended
+// orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for: it is there when the program has ended
 // `main`, and a program with a window goes on after that.
 
 // The numbers of runtime/screen.h.
@@ -303,8 +303,8 @@ function screenCard(device, adapter, canvas) {
   };
 }
 
-async function orionScreen(canvas, wasm, write) {
-  const module = await WebAssembly.compile(wasm), host = orionHost(write), page = screenWindow(canvas);
+async function orionScreen(canvas, wasm, write, carrier) {
+  const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier), page = screenWindow(canvas);
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
   let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, open = false, failed = null;
 
