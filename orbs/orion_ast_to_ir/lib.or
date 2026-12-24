@@ -2464,7 +2464,7 @@ define otir_resolve(name: text) -> text:
 # define. MUST stay in sync with the dispatch flags; a name listed here but
 # not dispatched only over-rejects loudly, the reverse crashes silently.
 define is_builtin_name(n: text) -> truth:
-    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "map_keys" or n is "map_values" or n is "map_remove"
+    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "__own_given" or n is "__move" or n is "__back" or n is "map_keys" or n is "map_values" or n is "map_remove"
     b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join" or n is "wrapped"
     c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
     a or b or c
@@ -2843,6 +2843,21 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     is_map_remove = callee is "map_remove"
     is_set_call = callee is "set" or callee is "__set_inplace"
     is_own = callee is "__own"
+    if callee is "__own_given":
+        given = ast_expr_to_ir(fn_value, scope, args[0])
+        given_type = get_value_type(given.function, given.id)
+        if not is_list_type(given_type) and not is_map_type(given_type):
+            return given
+        pr = ir_fn_push(given.function, ir_own("own_given", given.id, given_type))
+        return ConvResult{function: pr.function, scope: given.scope, id: pr.id}
+    if callee is "__move":
+        moved = part_move_to_ir(fn_value, scope, args[0])
+        moved_type = get_value_type(moved.function, moved.id)
+        if has(node, "changes") and moved.id >= 0 and not is_list_type(moved_type) and not is_map_type(moved_type):
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{get(node, "changes")}` needs a list or a table here, and `{get(args[0], "field")}` is a `{friendly_type(moved_type)}`")
+        return moved
+    if callee is "__back":
+        return part_back_to_ir(fn_value, scope, node)
     is_map_keys = callee is "map_keys"
     is_map_values = callee is "map_values"
     is_get_or = callee is "get_or"
@@ -3107,7 +3122,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         own_type = if has(node, "told") and not is_list_type(seen_type) and not is_map_type(seen_type) then get(node, "told") else seen_type
         if not is_list_type(own_type) and not is_map_type(own_type) and is_unreliable_ptr(result.function, result.id):
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this value is written to later, and nothing here says if it is a list or a table; say so where it gets its name: `edit x: list of number = ...`")
-        if is_list_type(own_type):
+        # An answer nobody else has is no copy's worth.
+        if (is_list_type(own_type) or is_map_type(own_type)) and is_answer(result.function, result.id):
+            pr = ir_fn_push(result.function, ir_own("own_held", result.id, own_type))
+            result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
+        else if is_list_type(own_type):
             own_lo = ir_fn_push(result.function, ir_iconst(0))
             own_hi = ir_fn_push(own_lo.function, ir_list_len(result.id))
             pr = ir_fn_push(own_hi.function, ir_list_slice(result.id, own_lo.id, own_hi.id, own_type))
@@ -3542,6 +3561,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # rejects the module ("defined with type i64 but expected ptr").
             retype_needed = erased_ret_type is "i64" and is_ptr_ir_type(call_ret_type)
             call_emit_type = if retype_needed then "i64" else call_ret_type
+            loop lend_i in 0 until length(args):
+                if has(args[lend_i], "lend"):
+                    lent = lend_to_ir(current_fn, arg_ids[lend_i])
+                    current_fn = lent.function
+                    arg_ids = set(arg_ids, lend_i, lent.id)
             pr = ir_fn_push(current_fn, ir_call_at(target, arg_ids, call_emit_type, dfv_line(node), dfv_col(node)))
             if retype_needed:
                 pr_rt = ir_fn_push(pr.function, ir_int_to_ptr(pr.id, call_ret_type))
@@ -4359,6 +4383,52 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     cons = ir_struct_cons(struct_name, n_fields_decl, value_ids)
     pr = ir_fn_push(current_fn, Inst{op: cons.op, type_text: made_of(struct_name, binds), value: cons.value, lhs: cons.lhs, rhs: cons.rhs, name: cons.name, args: cons.args})
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
+
+# Is this what a call just answered with, or a field just taken out?
+define is_answer(fn_value: IRFn, id: number) -> truth:
+    inst = fn_value.instructions[id]
+    if inst.op is "int_to_ptr" then is_answer(fn_value, inst.value) else inst.op is "call" or inst.op is "closure_call" or inst.op is "field_move"
+
+# Is this value just read from a variable, and one that is counted?
+define is_from_variable(fn_value: IRFn, id: number) -> truth:
+    inst = fn_value.instructions[id]
+    inst.op is "load" and is_ptr_ir_type(inst.type_text) and fn_value.instructions[inst.value].op is "alloca"
+
+# What was just read from a variable, with the variable's hold let go of.
+define lend_to_ir(fn_value: IRFn, id: number) -> PushResult:
+    if not is_from_variable(fn_value, id):
+        return PushResult{function: fn_value, id: id}
+    inst = fn_value.instructions[id]
+    ir_fn_push(fn_value, ir_var_lend(inst.value, inst.type_text))
+
+# `__move(p.xs)`: the field, taken out of the record when only `p` has it.
+define part_move_to_ir(fn_value: IRFn, scope: Scope, field: table) -> ConvResult:
+    read = ast_expr_to_ir(fn_value, scope, field)
+    inst = read.function.instructions[read.id]
+    if inst.op is not "field_load" or not is_ptr_ir_type(inst.type_text) or inst.type_text is "text" or not is_from_variable(read.function, inst.value):
+        return if is_list_type(inst.type_text) or is_map_type(inst.type_text) then ast_expr_to_ir(fn_value, scope, own_wrap(field)) else read
+    moved = ir_fn_push(read.function, ir_field_move(inst.value, inst.lhs, inst.type_text))
+    if not is_list_type(inst.type_text) and not is_map_type(inst.type_text):
+        return ConvResult{function: moved.function, scope: read.scope, id: moved.id}
+    owned = ir_fn_push(moved.function, ir_own("own_held", moved.id, inst.type_text))
+    ConvResult{function: owned.function, scope: read.scope, id: owned.id}
+
+# `__back(p, xs)`: `p` with that name's value in the field it is for.
+define part_back_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    args = get_list(node, "args")
+    field = get(node, "field")
+    owner = ast_expr_to_ir(fn_value, scope, args[0])
+    owner_type = get_value_type(owner.function, owner.id)
+    parts = parse_data_spec(scope_lookup_data_spec(scope, strip_struct_prefix(owner_type)))
+    at = find_field_index(parts, field)
+    value = ast_expr_to_ir(owner.function, owner.scope, args[1])
+    fits = at >= 0 and is_from_variable(value.function, owner.id) and is_from_variable(value.function, value.id) and get_value_type(value.function, value.id) is member_type(strip_struct_prefix(owner_type), at, field_type_at(parts, at), owner_type)
+    if not fits:
+        made = {"kind": "StructCons", "name": "", "fields": [{"name": field, "value": args[1], "line": dfv_line(node), "col": dfv_col(node)}], "spread": args[0], "line": dfv_line(node), "col": dfv_col(node)}
+        return ast_struct_cons_to_ir(fn_value, scope, made)
+    lent = lend_to_ir(value.function, value.id)
+    back = ir_fn_push(lent.function, ir_field_back(owner.id, at, lent.id, length(parts), owner_type))
+    ConvResult{function: back.function, scope: value.scope, id: back.id}
 
 define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     obj_node = get(node, "object")
@@ -6559,6 +6629,8 @@ define subst_inner_name(name: text) -> text:
 
 # The name as the person wrote it, `s` for `s.1`.
 define subst_spoken_name(name: text) -> text:
+    if starts_with(name, "__part_"):
+        return "edit"
     b = bytes_of(name)
     loop i in 0 until length(b):
         if b[i] is 46:
@@ -6836,6 +6908,33 @@ define edits_record(value: table, own: [text], answers: number, type_name: text)
         fields = append(fields, {"name": edits_field(type_name, name), "value": {"kind": "Ident", "name": name}})
     {"kind": "StructCons", "name": type_name, "fields": fields}
 
+# The arguments that read a name with a part taken out of it, `f(edit p.xs, p.n)`,
+# are read before that. `edits_apart` gives those reads, `edits_kept` what stands in
+# their place.
+define edits_apart(args: [table]) -> [table]:
+    edit roots: [text] = []
+    edit taken = ""
+    loop arg in args:
+        value = if get(arg, "kind") is "NamedArg" then get_map(arg, "value") else arg
+        if get(value, "kind") is "Edit" and has(value, "part"):
+            roots = append(roots, get(value, "name"))
+            taken = get(get_map(value, "taken"), "name")
+    edit out: [table] = []
+    loop i, arg in args:
+        named = get(arg, "kind") is "NamedArg"
+        value = if named then get_map(arg, "value") else arg
+        if get(value, "kind") is not "Edit" and length(roots) > 0 and own_mentions_any(value, roots):
+            out = append(out, {"kind": "LetOrAssign", "name": "{taken}_a{i}", "value": value, "at": i, "line": dfv_line(value), "col": dfv_col(value)})
+    out
+
+define edits_kept(args: [table]) -> [table]:
+    edit out = part(args, 0, length(args))
+    loop early in edits_apart(args):
+        i = get_int(early, "at")
+        read = {"kind": "Ident", "name": get(early, "name"), "line": dfv_line(early), "col": dfv_col(early)}
+        out = set(out, i, if get(args[i], "kind") is "NamedArg" then set(args[i], "value", read) else read)
+    out
+
 # `f(edit a, b)`: call, put the new value back, and answer.
 define edits_call(node: table, orb: text) -> table:
     name = get(node, "callee")
@@ -6845,20 +6944,31 @@ define edits_call(node: table, orb: text) -> table:
     edit args: [table] = []
     edit given: [text] = []
     edit targets: [table] = []
-    loop i, arg in get_list(node, "args"):
+    # `edit p.xs` goes by a name of its own meanwhile.
+    edit before: [table] = []
+    edit after: [table] = []
+    loop i, arg in edits_apart(get_list(node, "args")):
+        if get(arg, "kind") is "LetOrAssign":
+            before = append(before, arg)
+    loop i, arg in edits_kept(get_list(node, "args")):
         named = get(arg, "kind") is "NamedArg"
         value = if named then get_map(arg, "value") else arg
         if get(value, "kind") is not "Edit":
             args = append(args, arg)
         else:
             slot_set("edits:calls", slot_get_number("edits:calls") + 1)
-            target = get(value, "name")
             loop other in targets:
-                if get(other, "name") is target:
-                    compile_error("orion: ERROR at {where} - `{target}` is edited twice in one call")
+                if get(other, "name") is get(value, "name") and get_or(other, "field", "") is get_or(value, "field", ""):
+                    compile_error("orion: ERROR at {where} - `{get(value, "name")}` is edited twice in one call")
+                else if get(other, "name") is get(value, "name") and not (has(other, "field") and has(value, "field")):
+                    compile_error("orion: ERROR at {where} - `{get(value, "name")}` is edited twice in one call")
             given = append(given, if named then get(arg, "name") else if i < length(params) then get(params[i], "name") else "")
             targets = append(targets, value)
-            read = set(value, "kind", "Ident")
+            edit read = {"kind": "Ident", "name": get(value, "name"), "lend": 1, "line": dfv_line(value), "col": dfv_col(value)}
+            if has(value, "part"):
+                read = set(get_map(value, "taken"), "lend", 1)
+                before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": get_map(value, "part"), "moved": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)})
+                after = append(after, {"kind": "LetOrAssign", "name": get(value, "name"), "value": get_map(value, "back"), "back": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)})
             args = append(args, if named then set(arg, "value", read) else read)
     if length(targets) is 0:
         return node
@@ -6873,13 +6983,15 @@ define edits_call(node: table, orb: text) -> table:
     answers = edits_answers(callee)
     n = slot_get_number("edits:calls")
     temp = "__ed_{n}"
-    edit stmts: [table] = []
+    edit stmts = before
     single = answers is 0 and length(wanted) is 1
     if not single:
         stmts = append(stmts, {"kind": "MutLet", "name": temp, "value": call, "line": dfv_line(node), "col": dfv_col(node)})
     loop i, target in targets:
         back = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), given[i])}
-        stmts = append(stmts, {"kind": "LetOrAssign", "name": get(target, "name"), "value": if single then call else back, "line": dfv_line(target), "col": dfv_col(target)})
+        name_back = if has(target, "part") then get(get_map(target, "taken"), "name") else get(target, "name")
+        stmts = append(stmts, {"kind": "LetOrAssign", "name": name_back, "value": if single then call else back, "line": dfv_line(target), "col": dfv_col(target)})
+    stmts = defer_concat(stmts, after)
     if answers is 1:
         stmts = append(stmts, {"kind": "ExprStmt", "expr": {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), "")}})
     {"kind": "Block", "stmts": stmts, "edits": 1}
@@ -7677,7 +7789,7 @@ define upp_is_reader(callee: text) -> truth:
     # slice belongs here: it reads its list and allocates a NEW one (value
     # semantics, no views) - the way to hand ONE cell of a promoted
     # accumulator to another function without losing the promotion.
-    callee is "length" or callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "contains" or callee is "byte_at" or callee is "bytes_count" or callee is "part" or callee is "__own"
+    callee is "length" or callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "contains" or callee is "byte_at" or callee is "bytes_count" or callee is "part" or callee is "__own" or callee is "__own_given"
 
 define upp_fresh(val: table, name: text) -> truth:
     k = get(val, "kind")
@@ -7685,7 +7797,7 @@ define upp_fresh(val: table, name: text) -> truth:
         true
     else if k is "Call":
         callee = get(val, "callee")
-        if callee is "push" or callee is "append" or callee is "__own":
+        if callee is "push" or callee is "append" or callee is "__own" or callee is "__own_given" or callee is "__move":
             true
         else if callee is "part":
             # `part(xs, a, b)` always allocates a NEW list (value semantics,
@@ -8132,6 +8244,122 @@ define upp_promote_fn(body: table, fn_name: text) -> table:
 #
 # The walk goes backwards, since "written again afterwards" is known from below.
 
+# Before that: what is changed inside a record is taken out of it first, and what
+# comes with `edit` is the function's own, or a copy where somebody else has it.
+#
+#     edit part = p.at.xs        part_0 = __move(p.at); part = __move(part_0.xs)
+#     p.at.xs = part             part_0 = __back(part_0, part); p = __back(p, part_0)
+define part_pass(program: table) -> table:
+    edit out: [table] = []
+    loop d in get_list(program, "decls"):
+        if get(d, "kind") is "Fn" and (has(d, "edit_fn") or (has(d, "edits") and get_int(d, "edits") is 1)):
+            edit body = part_in(get_map(d, "body"))
+            if has(d, "edit_fn"):
+                edit stmts = get_list(body, "stmts")
+                loop i in 0 until length(edits_of(d)):
+                    stmts = set(stmts, i, set(stmts[i], "value", part_call("__own_given", [get_map(stmts[i], "value")], stmts[i])))
+                body = set(body, "stmts", stmts)
+            out = append(out, set(d, "body", body))
+        else:
+            out = append(out, d)
+    set(program, "decls", out)
+
+define part_call(callee: text, args: [table], at: table) -> table:
+    {"kind": "Call", "callee": callee, "args": args, "line": dfv_line(at), "col": dfv_col(at)}
+
+# `node` with those statements in every block in it.
+define part_in(node: table) -> table:
+    if own_is_leaf(node):
+        return node
+    kind = get(node, "kind")
+    edit out = node
+    loop key in own_reads(node):
+        out = set(out, key, part_in(get_map(node, key)))
+    if kind is "Block":
+        edit stmts: [table] = []
+        loop s in get_list(node, "stmts"):
+            loop one in part_stmt(part_in(s)):
+                stmts = append(stmts, one)
+        return set(out, "stmts", stmts)
+    if kind is "Cast" or kind is "Return" or kind is "ExprStmt":
+        return set(out, "expr", part_in(get_map(node, "expr")))
+    if kind is "Question":
+        return set(out, "inner", part_in(get_map(node, "inner")))
+    if kind is "MutLet" or kind is "LetOrAssign" or kind is "NamedArg":
+        return set(out, "value", part_in(get_map(node, "value")))
+    if kind is "If" or kind is "IfBlock":
+        return set(set(out, "then", part_in(get_map(node, "then"))), "else", part_in(get_map(node, "else")))
+    if kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Lambda":
+        return set(out, "body", part_in(get_map(node, "body")))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop a in get_list(node, "arms"):
+            arms = append(arms, set(a, "body", part_in(get_map(a, "body"))))
+        return set(set(out, "arms", arms), "scrutinee", part_in(get_map(node, "scrutinee")))
+    if kind is "MapLit" or kind is "StructCons":
+        key = if kind is "MapLit" then "pairs" else "fields"
+        edit pairs: [table] = []
+        loop p in get_list(node, key):
+            pairs = append(pairs, set(p, "value", part_in(get_map(p, "value"))))
+        return set(out, key, pairs)
+    if kind is "MethodCall":
+        out = set(out, "receiver", part_in(get_map(node, "receiver")))
+    key = if kind is "ListLit" or kind is "Tuple" then "items" else if kind is "Call" or kind is "Perform" or kind is "MethodCall" then "args" else ""
+    if key is "":
+        return out
+    edit items: [table] = []
+    loop item in get_list(node, key):
+        items = append(items, part_in(item))
+    set(out, key, items)
+
+define part_stmt(s: table) -> [table]:
+    kind = get(s, "kind")
+    if kind is not "MutLet" and kind is not "LetOrAssign":
+        return [s]
+    name = get(s, "name")
+    value = get_map(s, "value")
+    edit out: [table] = []
+    if has(s, "moved"):
+        # From `p` inwards.
+        edit steps = [value]
+        loop:
+            inner = get_map(steps[length(steps) - 1], "object")
+            if get(inner, "kind") is not "Field":
+                break
+            steps = append(steps, inner)
+        edit owner = get_map(steps[length(steps) - 1], "object")
+        loop back in 0 until length(steps):
+            step = steps[length(steps) - 1 - back]
+            to = if back is length(steps) - 1 then name else "{get(s, "part")}_{back}"
+            edit call = part_call("__move", [set(step, "object", owner)], step)
+            if back is length(steps) - 1 and has(s, "changes"):
+                call = set(call, "changes", get(s, "changes"))
+            out = append(out, set(set(s, "name", to), "value", call))
+            owner = {"kind": "Ident", "name": to, "line": dfv_line(s), "col": dfv_col(s)}
+        return out
+    if has(s, "back"):
+        # And outwards again.
+        edit owners = [get_map(value, "spread")]
+        edit fields = [get_list(value, "fields")[0]]
+        loop:
+            inner = get_map(fields[length(fields) - 1], "value")
+            if get(inner, "kind") is not "StructCons":
+                break
+            owners = append(owners, {"kind": "Ident", "name": "{get(s, "part")}_{length(owners) - 1}", "line": dfv_line(s), "col": dfv_col(s)})
+            fields = append(fields, get_list(inner, "fields")[0])
+        edit held = get_map(fields[length(fields) - 1], "value")
+        loop back in 0 until length(fields):
+            i = length(fields) - 1 - back
+            call = part_call("__back", [owners[i], held], fields[i])
+            out = append(out, set(set(s, "name", get(owners[i], "name")), "value", set(call, "field", get(fields[i], "name"))))
+            held = owners[i]
+        return out
+    if kind is "LetOrAssign" and get(value, "kind") is "Field":
+        from = get_map(value, "object")
+        if get(from, "kind") is "Ident" and starts_with(get(from, "name"), "__ed_"):
+            return [set(s, "value", part_call("__move", [value], value))]
+    [s]
+
 define own_is_writer(callee: text) -> truth:
     callee is "set" or callee is "map_remove" or callee is "vec_addi" or callee is "vec_madd" or callee is "par_madd"
 
@@ -8512,14 +8740,14 @@ define own_fresh(e: table, self: text, ends: truth, fn_name: text) -> truth:
             return false
         decl: table = slot_get(num_k_note("ownfn", fn_name, ""))
         body = get_map(decl, "body")
-        return (not upp_contains_name(own_param_names(decl), name)) and own_binds_name(fn_name, name) and own_born_fresh(body, name, fn_name) and not own_kept(body, name, "read", "read", fn_name)
+        return (not upp_contains_name(own_param_names(decl), name) or upp_contains_name(edits_of(decl), name)) and own_binds_name(fn_name, name) and own_born_fresh(body, name, fn_name) and not own_kept(body, name, "read", "read", fn_name)
     if kind is "Call":
         callee = get(e, "callee")
         args = get_list(e, "args")
         if own_is_inplace(callee):
             return own_fresh(args[0], self, ends, fn_name)
         if not own_known(callee, fn_name):
-            return own_is_writer(callee) or callee is "append" or callee is "push" or callee is "part" or callee is "map_keys" or callee is "map_values" or callee is "bytes_of" or callee is "bytes_part" or callee is "bytes_concat" or callee is "bytes_zeros" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "__own"
+            return own_is_writer(callee) or callee is "append" or callee is "push" or callee is "part" or callee is "map_keys" or callee is "map_values" or callee is "bytes_of" or callee is "bytes_part" or callee is "bytes_concat" or callee is "bytes_zeros" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "__own" or callee is "__own_given" or callee is "__move"
         decl: table = slot_get(num_k_note("ownfn", callee, ""))
         return get(decl, "kind") is "Fn" and not own_ask(num_k_note("ownshares", callee, ""), decl, "")
     if kind is "If" or kind is "Match" or kind is "Block" or kind is "ExprStmt":
@@ -8582,6 +8810,9 @@ define own_expr(e: table, how: text, self: text) -> table:
     kind = get(e, "kind")
     if kind is "Ident":
         name = get(e, "name")
+        # Its variable has nothing left to share.
+        if has(e, "lend"):
+            return e
         if (how is "own" and name is not self) or (how is "keep" and own_written_later(name)):
             return own_wrap(e)
         return e
@@ -9118,7 +9349,12 @@ define own_pass(program: table) -> table:
                 own_unkept(get_map(d, "body"))
         if get(d, "kind") is "Fn" and own_calls_writer(get_map(d, "body")):
             slot_set("own:in", get_or(d, "name", ""))
-            out = append(out, set(d, "body", own_scope(get_map(d, "body"), own_param_names(d))))
+            # An `edit` parameter is a name of the function's own from its first line.
+            edit names: [text] = []
+            loop name in own_param_names(d):
+                if not upp_contains_name(edits_of(d), name):
+                    names = append(names, name)
+            out = append(out, set(d, "body", own_scope(get_map(d, "body"), names)))
         else:
             out = append(out, d)
     set(program, "decls", out)
@@ -11624,7 +11860,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # lives on as `subst_*`.)
 
     # Before the lambda lift, which must see the spliced calls.
-    program_const = own_pass(defer_pass(program_const))
+    program_const = own_pass(part_pass(defer_pass(program_const)))
 
     # Pass -0.5: unique-accumulator promotion. Rewrite `x = append(x, v)` to the
     # in-place push_mut wherever x is a mut local proven uniquely owned, killing

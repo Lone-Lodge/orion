@@ -1104,6 +1104,74 @@ void *orion_table_copy(const void *from) {
     return table;
 }
 
+/* ---- A value that is changed where it lies ----
+ * `f(edit xs)` and `p.xs[i] = v` write in what a name holds. The name lets go of
+ * it for as long as that takes, so the count tells whether anyone else has it:
+ * if so, the one who writes gets a copy. */
+static int has_holders(const heap_head *cell, unsigned int count) {
+    return cell && !from_before(cell) && __atomic_load_n(&cell->count, __ATOMIC_ACQUIRE) == count;
+}
+
+static long long value_copy(long long word) {
+    void *value = (void *)(uintptr_t)word;
+    heap_head *cell = value_at(word);
+    if (cell && cell->kind == KIND_TABLE) return (long long)(uintptr_t)orion_table_copy(value);
+    return (long long)(uintptr_t)orion_list_slice(value, 0, ((long long *)value)[1]);
+}
+
+/* A name lets go of `word`, which the function called next takes over. */
+void orion_lend(long long word) {
+    heap_head *cell = value_at(word);
+    if (cell) count_down(cell);
+}
+
+/* What came with `edit`, for the function alone. */
+long long orion_own_given(long long word) { return has_holders(value_at(word), 0) ? word : value_copy(word); }
+
+/* The same for a value held once by who asks, who then holds the answer. */
+long long orion_own_held(long long word) {
+    if (has_holders(value_at(word), 1)) return word;
+    long long copy = value_copy(word);
+    orion_hold(copy);
+    orion_drop(word);
+    return copy;
+}
+
+/* The same where the asker keeps `word` as well. */
+long long orion_own_other(long long word) {
+    long long copy = value_copy(word);
+    orion_hold(copy);
+    return copy;
+}
+
+/* Field `at` of the record a name holds, held for who asks. It leaves the record
+ * if only that name has it, and the name is given another value before it is read. */
+long long orion_field_move(long long record, long long at) {
+    long long *fields = (long long *)(uintptr_t)record, word = fields[at];
+    if (has_holders(value_at(record), 1)) fields[at] = 0;
+    else orion_hold(word);
+    return word;
+}
+
+/* The record of `count` fields with `word` in field `at`: itself, if only the name
+ * that is given the answer has it. */
+long long orion_field_back(long long record, long long at, long long word, long long count) {
+    long long *fields = (long long *)(uintptr_t)record;
+    if (has_holders(value_at(record), 1)) {
+        long long was = fields[at];
+        orion_keep(fields, word);
+        fields[at] = word;
+        orion_drop(was);
+        return record;
+    }
+    long long *made = (long long *)orion_new(count * 8, KIND_RECORD);
+    for (long long i = 0; i < count; i++) {
+        made[i] = i == at ? word : fields[i];
+        orion_keep(made, made[i]);
+    }
+    return (long long)(uintptr_t)made;
+}
+
 /* Texts of the same hash, which are all but always the same text. */
 static inline int same_text(const char *a, const char *b) {
     long long n = ((const long long *)a)[-1];
