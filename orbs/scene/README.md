@@ -24,7 +24,7 @@ stand(edit g, embed "island.scene" as Scene<Parts>)
   are removed. Only what was changed in the scene is written, so a door the game has
   opened stays open, and a wall it has torn down stays down.
 - **From the game to the file:** `path_of` tells which thing an object is, and
-  `change_config(text, path, "at", write_config(at))` writes it.
+  `change_config(text, path, "at", write_value(at))` writes it.
 
 | | |
 |---|---|
