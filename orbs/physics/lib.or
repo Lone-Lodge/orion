@@ -946,29 +946,37 @@ define no_nodes() -> list of number:
     loop _i in 0 until 96: todo = append(todo, 0)
     todo
 
-# The places in `slots` whose cover meets this one, from place `from` on.
+# Adds the places in `slots` whose cover meets this one, from place `from` on, to `found`.
 define found_in(tree: Tree, cover: Cover, from: number, edit found: list of u32, edit todo: list of number):
-    if length(tree.slots) is 0: return
-    # A level and a place in it, in one number.
-    edit left = 1
-    todo[0] = (length(tree.starts) - 1) << 32
+    boxes = tree.boxes
+    starts = tree.starts
+    top = length(starts) - 1
+    # A level and a place in it, in one number. What lies here is known to meet the cover.
+    edit left = 0
+    if length(boxes) > 0:
+        if overlap(boxes[starts[top]], cover):
+            todo[0] = top << 32
+            left = 1
     loop:
         if left is 0: break
         left -= 1
         level = todo[left] >> 32
-        i = todo[left] & 4294967295
-        if overlap(tree.boxes[tree.starts[level] + i], cover):
-            if level is 0:
-                found = append(found, i as u32)
-            else:
-                count = tree.starts[level] - tree.starts[level - 1]
-                span = 1 << (3 * (level - 1))
-                loop step in 1 to branch:
-                    # The last first, so that they are taken in order.
-                    child = i * branch + branch - step
-                    if child < count and (child + 1) * span > from:
-                        todo[left] = ((level - 1) << 32) + child
-                        left += 1
+        # The lowest one has nothing under it: that is a tree of one.
+        under = if level > 0 then level - 1 else 0
+        first = if level > 0 then (todo[left] & 4294967295) * branch else 0
+        start = to_whole(starts[under])
+        last = if level > 0 then first_of(first + branch, starts[under + 1] - start) else 1
+        if under is 0:
+            loop child in (if from > first then from else first) until last:
+                if overlap(boxes[child], cover): found = append(found, child as u32)
+        else:
+            span = 1 << (3 * under)
+            # The last first, so that they are taken in order.
+            loop step in 1 to last - first:
+                child = last - step
+                if (child + 1) * span > from and overlap(boxes[start + child], cover):
+                    todo[left] = (under << 32) + child
+                    left += 1
 
 # Ten bits spread out, two empty after each.
 define spread_bits(n: number) -> number:
@@ -1039,10 +1047,12 @@ define pairs_from(tree: Tree, leaves: list of Leaf, bodies: list of Body, from: 
     edit found: list of u32 = []
     edit todo = no_nodes()
     loop i in from until to:
-        found = []
+        # One list for all of them: a new one each time costs more than the search.
+        was = length(found)
         found_in(tree, tree.boxes[i], i + 1, edit found, edit todo)
         mine = leaves[tree.slots[i]]
-        loop place in found:
+        loop k in was until length(found):
+            place = found[k]
             other = leaves[tree.slots[place]]
             if place > i and mine.slot is not other.slot and may_meet(bodies[mine.slot], bodies[other.slot]):
                 out = append(out, if mine.slot < other.slot then Pair{a: mine.slot, b: other.slot, part_a: mine.part, part_b: other.part, land: 0} else Pair{a: other.slot, b: mine.slot, part_a: other.part, part_b: mine.part, land: 0})
@@ -1079,6 +1089,7 @@ define with_land(pairs: list of Pair, bodies: list of Body, space: Space, firsts
     if length(space.forms.trees) is 0: return pairs
     edit out: list of Pair = []
     edit found: list of u32 = []
+    edit places: list of u32 = []
     edit todo = no_nodes()
     loop p in pairs:
         a_land = is_land(bodies[p.a].shape.parts, space.forms)
@@ -1088,25 +1099,27 @@ define with_land(pairs: list of Pair, bodies: list of Body, space: Space, firsts
         else:
             ground = if a_land then p.a else p.b
             c = space.covers[if a_land then firsts[p.b] + p.part_b else firsts[p.a] + p.part_a]
-            found = []
-            threes_near(space.forms, bodies, ground, c, edit found, edit todo)
+            was = length(found)
+            threes_near(space.forms, bodies, ground, c, edit found, edit places, edit todo)
             more = if stands(bodies[ground].shape.parts, space.forms) then 2 else 0
-            loop t in found:
+            loop k in was until length(found):
+                t = found[k]
                 out = append(out, if a_land then Pair{..p, part_a: t, land: 1 + more} else Pair{..p, part_b: t, land: 2 + more})
     out
 
 # The three corners of ground, or the pieces of what stands, that are near somebody's
 # cover, counted from the first of them.
-define threes_near(forms: Forms, bodies: list of Body, ground: number, c: Cover, edit found: list of u32, edit todo: list of number):
+define threes_near(forms: Forms, bodies: list of Body, ground: number, c: Cover, edit found: list of u32, edit places: list of u32, edit todo: list of number):
     f = frame_of(bodies[ground].turned)
     middle = into(f, sub(scale(add(c.low, c.high), 0.5), bodies[ground].at))
     half = scale(sub(c.high, c.low), 0.5)
     room = add(vec3(near, near, near), Vec3{x: dot(sizes(f.x), half), y: dot(sizes(f.y), half), z: dot(sizes(f.z), half)})
     group = forms.groups[bodies[ground].shape.parts - 1]
     tree = forms.trees[group.tree - 1]
-    edit places: list of u32 = []
+    was = length(places)
     found_in(tree, Cover{low: sub(middle, room), high: add(middle, room)}, 0, edit places, edit todo)
-    loop at in places:
+    loop k in was until length(places):
+        at = places[k]
         if not group.stands or forms.taken[group.first + tree.slots[at]] is 0: found = append(found, tree.slots[at])
 
 no_spot = Contact{at: Vec3{x: 0, y: 0, z: 0}, gap: 0, push: 0}
@@ -2165,11 +2178,24 @@ define move_all(edit bodies: list of Body, edit space: Space, turns: list of u32
             bodies[slot] = settled(bodies[slot], done[j].paces[k], true, dt)
         else if turns[slot] is not 0 and bodies[slot].mass <= 0 and is_moving(bodies[slot]):
             bodies[slot] = settled(bodies[slot], Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: scale(bodies[slot].speed, dt), swung: scale(bodies[slot].spin, dt)}, false, dt)
+    # Who has nobody near is not stopped by anybody, if it did not leave the room it had.
+    edit beside_some: list of truth = []
+    loop _slot in 0 until length(bodies): beside_some = append(beside_some, false)
+    loop i in 0 until length(space.touches):
+        beside_some[space.touches[i].a] = true
+        beside_some[space.touches[i].b] = true
     loop slot in 0 until length(bodies):
-        if awake[slot] and not bodies[slot].ghost:
+        if awake[slot] and not bodies[slot].ghost and (beside_some[slot] or not is_in_room(space, bodies[slot].at, slot)):
             moved = done[all.job_of[slot]].paces[all.number_of[slot] - 1].moved
             if dot(moved, moved) > 0.25 * bodies[slot].shape.inner * bodies[slot].shape.inner:
                 bodies[slot] = stopped_in_time(bodies, space, turns, slot, sub(bodies[slot].at, moved))
+
+# Is it, all in one piece, still in the room it was given when its neighbours were looked for?
+define is_in_room(space: Space, at: Vec3, slot: number) -> truth:
+    first = space.firsts[slot]
+    if space.firsts[slot + 1] is not first + 1: return false
+    c = space.covers[first]
+    at.x > c.low.x and at.y > c.low.y and at.z > c.low.z and at.x < c.high.x and at.y < c.high.y and at.z < c.high.z
 
 # A job from the start of the step to its end. A step is taken in parts, with one look at
 # each touch in every part: better than many looks at the whole.
@@ -2642,7 +2668,8 @@ define first_that_way(bodies: list of Body, space: Space, turns: list of u32, fr
                 edit part_hit = 0
                 if is_land(bodies[slot].shape.parts, space.forms):
                     edit threes: list of u32 = []
-                    threes_near(space.forms, bodies, slot, Cover{low: sub(least(a, b), room), high: add(most(a, b), room)}, edit threes, edit todo)
+                    edit places: list of u32 = []
+                    threes_near(space.forms, bodies, slot, Cover{low: sub(least(a, b), room), high: add(most(a, b), room)}, edit threes, edit places, edit todo)
                     of_pieces = stands(bodies[slot].shape.parts, space.forms)
                     loop t in threes:
                         target = if of_pieces then stone_of(bodies, slot, to_whole(t), space.forms) else Solid{..solid, three: space.forms.groups[bodies[slot].shape.parts - 1].first + t + 1}
@@ -2707,7 +2734,8 @@ define is_there(forms: Forms, bodies: list of Body, slot: number, low: Vec3, hig
     if not is_land(bodies[slot].shape.parts, forms): return true
     edit found: list of u32 = []
     edit todo = no_nodes()
-    threes_near(forms, bodies, slot, Cover{low: low, high: high}, edit found, edit todo)
+    edit places: list of u32 = []
+    threes_near(forms, bodies, slot, Cover{low: low, high: high}, edit found, edit places, edit todo)
     length(found) > 0
 
 # Who touches whom after the last step, always in the same order.
