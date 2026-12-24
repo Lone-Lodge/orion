@@ -99,6 +99,33 @@ async function swarm() {
   if (host.memory.buffer.byteLength > before + 4000000) throw new Error('grows for each that is used up');
 }
 
+// The same lines become the same stones on the page, and going back and forth in time
+// leaves nothing behind.
+async function town() {
+  const source = path.join(TMP, 'town.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/town/town.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'town.wasm')), { env: host.env });
+  const program = host.start(instance);
+  program.start();
+  const last = program.moments() - 1n;
+  const there_and_back = () => {
+    for (const moment of [0n, 3n, last]) {
+      program.go_to(moment);
+      program.follow();
+      for (let form = 0n; form < program.form_count(); form++) program.pieces_of(form);
+    }
+  };
+  there_and_back();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 20; i++) there_and_back();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
+}
+
 // A page may ask for a text as often as it likes: each answer is given back at
 // the next call.
 async function answers() {
@@ -172,6 +199,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
+    await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));

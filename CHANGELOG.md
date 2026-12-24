@@ -13,6 +13,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`window` works everywhere**: Windows, Linux, Mac and pages, with keys, mouse and text.
   The old one, for Windows and its pixel buffer, is gone.
 - **`examples/lights`** - 200,000 lights that the card moves and that follow the mouse.
+- **`rules` orb** - draw a line and rules build the rest: walls with towers and gates,
+  houses with wings, windows and roofs, roads. Only what is near a change is built again,
+  so it can follow a finger, and a rule of your own is a function from a part to parts.
+- **`shape` orb** - splines, outlines and meshes: tidy a drawn line, walk along it, fill,
+  raise or sweep.
+- **`examples/town`** - an island to draw a village on, in a page, with time to turn back.
 - **`world` orb** - many objects at once (ECS): ids that never mean another object,
   a packed column for each kind of data, and systems that run on all cores with the
   same answer every time. An object can be under another, as a wall under its house: it
@@ -95,6 +101,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **The same value spread before a branch and in it**, `P{..p, x: 1}`, was refused.
+- **`round` of an `f32` works in a page.**
 - **A `0` or `false` in JSON reads as 0.** `json_whole` answered an address.
 - **`capture` answers with all a command says.** It was cut off at 64 KB.
 - **A local binding shadows a same-named const.** Const inlining used to
