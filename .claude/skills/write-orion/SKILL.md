@@ -42,6 +42,8 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 
 ## Gotchas
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
+- `c.last = grow(edit c)` keeps what `grow` changed in `c`. `n = f(edit n)` and
+  `g(n, f(edit n))` are refused: take the answer in a name first.
 - Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
   a name or parameter never read (call it `_name`), a line that is only a value.
 - `p.x = v` works on an `edit` name and changes only that name's value; `xs[i].x = v` is
