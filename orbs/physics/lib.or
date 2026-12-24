@@ -4,6 +4,7 @@
 #   land  hills                         ground of triangles
 #   circle  pill  rect  polygon         shapes in the plane z = 0
 #   piece  made_of                      one shape of several
+#   standing  pull_out  beside          one that stands still and can lose its pieces
 #   body  fixed  place_of  pushed  is_resting
 #   pin  hinge  slide  weld  wheel  rope  rod  spring      joints between two bodies
 #   new_space  simulate                 a step of time for all of them
@@ -65,13 +66,14 @@ public type Meeting: a: Id, b: Id, at: Vec3, normal: Vec3, push: f32, began: tru
 #   meets            whether the two still meet each other
 public type Joint: kind: u8, a: Id, b: Id, at_a: Vec3, at_b: Vec3, axis_a: Vec3, axis_b: Vec3, up_a: Vec3, rest: Quat, from: f32, to: f32, drive: f32, force: f32, stiff: f32, calm: f32, goal: f32, breaks_at: f32, bends_at: f32, meets: truth, broken: truth
 
-# What a ray came to, and how far away.
-public type Struck: id: Id, at: Vec3, normal: Vec3, far: f32
+# What a ray came to, and how far away. `part` is which of its pieces, if it is `standing`.
+public type Struck: id: Id, at: Vec3, normal: Vec3, far: f32, part: u32
 
 # What `simulate` knows from one step to the next. Only `gravity` and `joints` are yours to change.
 # `leaves` are the parts of all bodies, one after the other, `firsts` where each body's
-# start, and `covers` the room each part has before the tree is to be made again.
-public type Space: gravity: Vec3, joints: Column<Joint>, known: list of Known, ties: list of Tie, felt: Vec3, forms: Forms, seen: list of Seen, leaves: list of Leaf, firsts: list of u32, covers: list of Cover, tree: Tree, touches: list of Touch
+# start, and `covers` the room each part has before the tree is to be made again. `fewer`
+# says that something was taken out since the last step.
+public type Space: gravity: Vec3, joints: Column<Joint>, known: list of Known, ties: list of Tie, felt: Vec3, forms: Forms, seen: list of Seen, leaves: list of Leaf, firsts: list of u32, covers: list of Cover, tree: Tree, touches: list of Touch, fewer: truth
 # A joint as the last step left it, and what it pulled with.
 public type Known: turn: u32, acts: truth, joint: Joint, pulled: Pull
 # What a joint pushes `b` with, and `a` the other way: at its place, in turning, and along
@@ -83,7 +85,7 @@ public type Tie: joint: u32, a: u32, b: u32
 public type Leaf: slot: u32, part: u32
 
 # All hulls, one after the other. Number 0 is the cube that every box is.
-public type Forms: hulls: list of Hull, corners: list of Vec3, sides: list of Side, rings: list of u32, edges: list of Edge, groups: list of Group, pieces: list of Piece, threes: list of Three, trees: list of Tree
+public type Forms: hulls: list of Hull, corners: list of Vec3, sides: list of Side, rings: list of u32, edges: list of Edge, groups: list of Group, pieces: list of Piece, threes: list of Three, trees: list of Tree, stones: list of Piece, taken: list of u32
 public type Hull: corner: u32, corners: u32, side: u32, sides: u32, edge: u32, edges: u32
 # A side's corners are `count` numbers in `rings`, against the clock seen from outside.
 public type Side: normal: Vec3, offset: f32, first: u32, count: u32
@@ -93,8 +95,11 @@ public type Edge: a: u32, b: u32, left: u32, right: u32
 # One form of several in a body: where its middle is from the body's, and how it is turned.
 public type Piece: shape: Shape, at: Vec3, turned: Quat
 # The parts of a body are `count` of the `pieces`. Ground has instead a `tree` with so
-# many of the `threes`.
-public type Group: first: u32, count: u32, tree: u32
+# many of the `threes`, or if it `stands`, of the `stones`; 1 in `taken` says that one is out.
+public type Group: first: u32, count: u32, tree: u32, stands: truth
+# Two pieces of one shape that touch: where, how much of them does, in square metres, and
+# the way from `a` to `b`.
+public type Beside: a: u32, b: u32, at: Vec3, normal: Vec3, area: f32
 # Three corners of ground, against the clock seen from above. What is on it may be pushed
 # out over an edge as far as `lean`: 0 where the ground goes on flat or turns up, so that
 # nobody trips on an edge that cannot be felt.
@@ -116,7 +121,8 @@ public type Tree: boxes: list of Cover, starts: list of number, slots: list of u
 public type Contact: at: Vec3, gap: f32, push: f32
 
 # A part of a body near a part of another. `state` is 0 apart, 1 just met, 2 still there, 3 just
-# parted. `land` is 1 when `part_a` is three corners of ground, 2 when `part_b` is. `side` and `twist` are the grip between them, and `felt` is for `meetings`: 0 when
+# parted. `land` is 1 when `part_a` is three corners of ground, 2 when `part_b` is, and 3 and
+# 4 when it is a piece of something `standing`. `side` and `twist` are the grip between them, and `felt` is for `meetings`: 0 when
 # they are only near, 1 in the first step they touch, 2 after that, and 3 in the first they
 # no longer do.
 public type Touch: a: u32, b: u32, part_a: u32, part_b: u32, land: u8, turn_a: u32, turn_b: u32, state: u8, count: u8, normal: Vec3, p0: Contact, p1: Contact, p2: Contact, p3: Contact, side: Vec3, twist: f32, total: f32, felt: u8
@@ -131,7 +137,7 @@ near = 0.02
 # And this near they touch.
 touching = 0.002
 # How far somebody moves before the tree is made again.
-loose = 0.1
+loose = 0.05
 # Still for this long, and it sleeps until something happens to it.
 rest_after = 0.5
 still_speed = 0.05
@@ -311,8 +317,81 @@ public define made_of(edit space: Space, pieces: list of Piece) -> Shape:
         room = cover_of(solid, zero)
         wide = most(wide, most(sizes(room.low), sizes(room.high)))
         space.forms.pieces = append(space.forms.pieces, Piece{shape: p.shape, at: at, turned: p.turned})
-    space.forms.groups = append(space.forms.groups, Group{first: first, count: length(all), tree: 0})
+    space.forms.groups = append(space.forms.groups, Group{first: first, count: length(all), tree: 0, stands: false})
     Shape{size: vec3(1, 1, 1), round: 0, hull: 0, parts: length(space.forms.groups), flat: flat, wide: wide, inner: inner, volume: volume, spread: if flat then spread_even(0, 0, spread.zz) else spread, middle: middle}
+
+# One shape of very many that is moved by nothing, for `fixed`: a wall, a house. It costs a
+# step no more than one body does, however many there are, until something is near them,
+# and any of them can be taken out. No other shape of several can be one of them.
+# no example: changes what it is given - proven by test_a_wall_carries_until_a_stone_is_out
+public define standing(edit space: Space, pieces: list of Piece) -> Shape:
+    require length(pieces) > 0
+    edit covers: list of Cover = []
+    edit slots: list of u32 = []
+    loop p in pieces:
+        require p.shape.parts is 0 and not p.shape.flat
+        slots = append(slots, length(covers) as u32)
+        covers = append(covers, cover_of(solid_piece(p), zero))
+    edit all = covers[0]
+    loop c in covers: all = joined(all, c)
+    middle = scale(add(all.low, all.high), 0.5)
+    first = length(space.forms.stones)
+    # Out of the space while they grow, or each new one would copy them all.
+    edit stones = space.forms.stones
+    edit taken = space.forms.taken
+    space.forms.stones = []
+    space.forms.taken = []
+    loop i, p in pieces:
+        stones = append(stones, Piece{..p, at: sub(add(p.at, turn(p.turned, p.shape.middle)), middle)})
+        taken = append(taken, 0 as u32)
+        covers[i] = cover_of(solid_piece(stones[first + i]), zero)
+    space.forms.stones = stones
+    space.forms.taken = taken
+    space.forms.trees = append(space.forms.trees, tree_of(covers, in_order(covers, slots)))
+    space.forms.groups = append(space.forms.groups, Group{first: first, count: length(pieces), tree: length(space.forms.trees), stands: true})
+    Shape{size: vec3(1, 1, 1), round: 0, hull: 0, parts: length(space.forms.groups), flat: false, wide: scale(sub(all.high, all.low), 0.5), inner: 3.0e30, volume: 0, spread: no_spread, middle: middle}
+
+# Piece number `part` is no longer there, and what stood on it wakes.
+# no example: changes what it is given - proven by test_a_wall_carries_until_a_stone_is_out
+public define pull_out(edit space: Space, shape: Shape, part: number):
+    require shape.parts > 0 and space.forms.groups[shape.parts - 1].stands
+    space.forms.taken[space.forms.groups[shape.parts - 1].first + part] = 1
+    space.fewer = true
+
+# The pieces of something `standing` that are within so many metres of each other, each two once.
+# no example: needs a space - proven by test_a_wall_carries_until_a_stone_is_out
+public define beside(space: Space, shape: Shape, within: f32) -> list of Beside:
+    require shape.parts > 0 and space.forms.groups[shape.parts - 1].stands
+    group = space.forms.groups[shape.parts - 1]
+    tree = space.forms.trees[group.tree - 1]
+    edit out: list of Beside = []
+    edit found: list of u32 = []
+    edit todo = no_nodes()
+    room = vec3(within, within, within)
+    loop i in 0 until to_whole(group.count):
+        two = [solid_piece(space.forms.stones[group.first + i]), no_solid]
+        c = cover_of(two[0], zero)
+        found = []
+        found_in(tree, Cover{low: sub(c.low, room), high: add(c.high, room)}, 0, edit found, edit todo)
+        loop k in found:
+            j = to_whole(tree.slots[k])
+            if j > i:
+                pair = [two[0], solid_piece(space.forms.stones[group.first + j])]
+                edit spots: list of Mark = [no_mark, no_mark, no_mark, no_mark]
+                normal = pair_meets(edit spots, pair, 0, 1, space.forms, within)
+                edit count = 0
+                edit at = zero
+                loop s in spots:
+                    if s.there > 0:
+                        count += 1
+                        at = add(at, place(s))
+                if count > 0:
+                    # The spots are those that reach furthest, going round.
+                    a = sub(place(spots[2]), place(spots[0]))
+                    b = sub(place(spots[3]), place(spots[1]))
+                    area = if count is 4 then magnitude(cross(a, b)) / 2 else 0.0
+                    out = append(out, Beside{a: i, b: j, at: add(add(scale(at, 1 / count), pair[0].at), shape.middle), normal: normal, area: area})
+    out
 
 # Ground from corners and three numbers for every triangle, against the clock seen from
 # above. It is hollow and moved by nothing: for `fixed`, and not for the plane.
@@ -351,7 +430,7 @@ public define land(edit space: Space, points: list of Vec3, threes: list of numb
     loop t in made: forms.threes = append(forms.threes, Three{..t, a: t.a + base, b: t.b + base, c: t.c + base})
     space.forms = forms
     space.forms.trees = append(space.forms.trees, tree_of(covers, in_order(covers, slots)))
-    space.forms.groups = append(space.forms.groups, Group{first: first, count: length(covers), tree: length(space.forms.trees)})
+    space.forms.groups = append(space.forms.groups, Group{first: first, count: length(covers), tree: length(space.forms.trees), stands: false})
     Shape{size: vec3(1, 1, 1), round: 0, hull: 0, parts: length(space.forms.groups), flat: false, wide: scale(sub(high, low), 0.5), inner: 3.0e30, volume: 0, spread: no_spread, middle: middle}
 
 # Ground from heights: rows of `across` numbers, each `step` from the next, the rows along
@@ -651,6 +730,18 @@ define solid_in(bodies: list of Body, slot: number, place: number, forms: Forms)
     s = piece.shape
     Solid{at: add(bodies[slot].at, turn(bodies[slot].turned, piece.at)), turned: quat_times(bodies[slot].turned, piece.turned), size: s.size, round: s.round, hull: s.hull, three: 0, flat: s.flat, wide: s.wide, inner: s.inner}
 
+define solid_piece(p: Piece) -> Solid:
+    s = p.shape
+    Solid{at: p.at, turned: p.turned, size: s.size, round: s.round, hull: s.hull, three: 0, flat: s.flat, wide: s.wide, inner: s.inner}
+
+# Piece `part` of something standing, where it is in the world.
+define stone_of(bodies: list of Body, slot: number, part: number, forms: Forms) -> Solid:
+    s = solid_piece(forms.stones[forms.groups[bodies[slot].shape.parts - 1].first + part])
+    Solid{..s, at: add(bodies[slot].at, turn(bodies[slot].turned, s.at)), turned: quat_times(bodies[slot].turned, s.turned)}
+
+define stands(parts: number, forms: Forms) -> truth: parts > 0 and forms.groups[parts - 1].stands
+
+# Ground of any kind: one leaf, and a tree of its own for all that is in it.
 define is_land(parts: number, forms: Forms) -> truth: parts > 0 and forms.groups[parts - 1].tree > 0
 
 define parts_in(s: Shape, forms: Forms) -> number: if s.parts is 0 or is_land(s.parts, forms) then 1 else to_whole(forms.groups[s.parts - 1].count)
@@ -822,7 +913,7 @@ define not_tied(pairs: list of Pair, space: Space, n: number) -> list of Pair:
 
 # no example: needs a world - proven by test_a_ball_falls_and_comes_to_rest
 public define new_space(gravity: Vec3) -> Space:
-    edit space = Space{gravity: gravity, joints: new_column(), known: [], ties: [], felt: gravity, forms: Forms{hulls: [], corners: [], sides: [], rings: [], edges: [], groups: [], pieces: [], threes: [], trees: []}, seen: [], leaves: [], firsts: [], covers: [], tree: Tree{boxes: [], starts: [], slots: []}, touches: []}
+    edit space = Space{gravity: gravity, joints: new_column(), known: [], ties: [], felt: gravity, forms: Forms{hulls: [], corners: [], sides: [], rings: [], edges: [], groups: [], pieces: [], threes: [], trees: [], stones: [], taken: []}, seen: [], leaves: [], firsts: [], covers: [], tree: Tree{boxes: [], starts: [], slots: []}, touches: [], fewer: false}
     edit cube: list of Vec3 = []
     loop i in 0 until 8: cube = append(cube, vec3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1))
     _ = hull_in(edit space.forms, cube, false)
@@ -999,21 +1090,24 @@ define with_land(pairs: list of Pair, bodies: list of Body, space: Space, firsts
             c = space.covers[if a_land then firsts[p.b] + p.part_b else firsts[p.a] + p.part_a]
             found = []
             threes_near(space.forms, bodies, ground, c, edit found, edit todo)
+            more = if stands(bodies[ground].shape.parts, space.forms) then 2 else 0
             loop t in found:
-                out = append(out, if a_land then Pair{..p, part_a: t, land: 1} else Pair{..p, part_b: t, land: 2})
+                out = append(out, if a_land then Pair{..p, part_a: t, land: 1 + more} else Pair{..p, part_b: t, land: 2 + more})
     out
 
-# The three corners of ground that are near somebody's cover, counted from the first of
-# that ground.
+# The three corners of ground, or the pieces of what stands, that are near somebody's
+# cover, counted from the first of them.
 define threes_near(forms: Forms, bodies: list of Body, ground: number, c: Cover, edit found: list of u32, edit todo: list of number):
     f = frame_of(bodies[ground].turned)
     middle = into(f, sub(scale(add(c.low, c.high), 0.5), bodies[ground].at))
     half = scale(sub(c.high, c.low), 0.5)
     room = add(vec3(near, near, near), Vec3{x: dot(sizes(f.x), half), y: dot(sizes(f.y), half), z: dot(sizes(f.z), half)})
-    tree = forms.trees[forms.groups[bodies[ground].shape.parts - 1].tree - 1]
+    group = forms.groups[bodies[ground].shape.parts - 1]
+    tree = forms.trees[group.tree - 1]
     edit places: list of u32 = []
     found_in(tree, Cover{low: sub(middle, room), high: add(middle, room)}, 0, edit places, edit todo)
-    loop at in places: found = append(found, tree.slots[at])
+    loop at in places:
+        if not group.stands or forms.taken[group.first + tree.slots[at]] is 0: found = append(found, tree.slots[at])
 
 no_spot = Contact{at: Vec3{x: 0, y: 0, z: 0}, gap: 0, push: 0}
 
@@ -1186,15 +1280,28 @@ define met(touches: list of Touch, i: number, bodies: list of Body, firsts: list
     one = touches[i].a
     two = touches[i].b
     land = touches[i].land
-    a = leaf_of(firsts, one, touches[i].part_a, land is 1)
-    b = leaf_of(firsts, two, touches[i].part_b, land is 2)
+    a = leaf_of(firsts, one, touches[i].part_a, on_a(land))
+    b = leaf_of(firsts, two, touches[i].part_b, on_b(land))
+    if land is 3: return met_as(touches, i, bodies, [stone_of(bodies, one, to_whole(touches[i].part_a), forms), solids[b]], 0, 1, forms, dt)
+    if land is 4: return met_as(touches, i, bodies, [solids[a], stone_of(bodies, two, to_whole(touches[i].part_b), forms)], 0, 1, forms, dt)
+    met_as(touches, i, bodies, solids, a, b, forms, dt)
+
+# Is it ground, or a piece of what stands, that the first of the two is, or the other?
+define on_a(land: number) -> truth: land is 1 or land is 3
+define on_b(land: number) -> truth: land is 2 or land is 4
+
+# The same with where the two are in `solids`.
+define met_as(touches: list of Touch, i: number, bodies: list of Body, solids: list of Solid, a: number, b: number, forms: Forms, dt: f32) -> Found:
+    one = touches[i].a
+    two = touches[i].b
+    land = touches[i].land
     # A fast one is reckoned with from further away, but no further than it is thick:
     # it would else be stopped by what it only passes.
     thick = least_of(solids[a].inner, solids[b].inner)
     reach = near + least_of(magnitude(sub(speed_at(bodies[two].speed, bodies[two].spin, bodies[two].at, solids[b].at), speed_at(bodies[one].speed, bodies[one].spin, bodies[one].at, solids[a].at))) * dt, 0.5 * thick)
     edit spots: list of Mark = [no_mark, no_mark, no_mark, no_mark]
     edit normal = up
-    if land > 0:
+    if land is 1 or land is 2:
         ground = if land is 1 then a else b
         other = if land is 1 then b else a
         t = forms.groups[bodies[if land is 1 then one else two].shape.parts - 1].first + (if land is 1 then touches[i].part_a else touches[i].part_b)
@@ -1203,13 +1310,8 @@ define met(touches: list of Touch, i: number, bodies: list of Body, firsts: list
             shift(edit spots, sub(solids[b].at, solids[a].at))
         else:
             normal = minus(normal)
-    else if solids[a].round > 0:
-        normal = minus(round_meets(edit spots, solids, a, b, forms, reach))
-    else if solids[b].round > 0:
-        normal = round_meets(edit spots, solids, b, a, forms, reach)
-        shift(edit spots, sub(solids[b].at, solids[a].at))
     else:
-        normal = solids_meet(edit spots, solids, a, b, forms, reach)
+        normal = pair_meets(edit spots, solids, a, b, forms, reach)
     if bodies[one].shape.parts > 0 and land is not 1: shift(edit spots, sub(solids[a].at, bodies[one].at))
     no_twins(edit spots, solids[a].flat or solids[b].flat)
     edit count = 0
@@ -1226,6 +1328,15 @@ define met(touches: list of Touch, i: number, bodies: list of Body, firsts: list
         x2: spots[2].x, y2: spots[2].y, z2: spots[2].z, gap2: spots[2].gap, push2: spots[2].there,
         x3: spots[3].x, y3: spots[3].y, z3: spots[3].z, gap3: spots[3].gap, push3: spots[3].there
     }
+
+# Where two forms that are not ground meet, from the middle of `a`, and the way from it.
+define pair_meets(edit spots: list of Mark, solids: list of Solid, a: number, b: number, forms: Forms, reach: f32) -> Vec3:
+    if solids[a].round > 0: return minus(round_meets(edit spots, solids, a, b, forms, reach))
+    if solids[b].round > 0:
+        normal = round_meets(edit spots, solids, b, a, forms, reach)
+        shift(edit spots, sub(solids[b].at, solids[a].at))
+        return normal
+    solids_meet(edit spots, solids, a, b, forms, reach)
 
 # Ground is one leaf, however many corners it has.
 define leaf_of(firsts: list of u32, slot: number, part: number, ground: truth) -> number: if ground then to_whole(firsts[slot]) else firsts[slot] + part
@@ -1714,7 +1825,8 @@ define seen_of(b: Body, turn: number) -> Seen:
 # somebody is new, gone, or no longer under its cover, so that the tree is to be made
 # again.
 define notice(edit bodies: list of Body, edit space: Space, turns: list of u32, edit stirred: list of truth, dt: f32) -> truth:
-    edit again = false
+    edit again = space.fewer
+    space.fewer = false
     nobody = Seen{turn: 0, at: zero, turned: quat_none(), size: zero, round: 0, hull: 0, parts: 0, mass: 0, group: 0, meets: 0}
     loop _new in length(space.seen) until length(bodies):
         space.seen = append(space.seen, nobody)
@@ -1796,7 +1908,7 @@ define meet_all(edit touches: list of Touch, bodies: list of Body, forms: Forms,
         a = touches[i].a
         b = touches[i].b
         # Most that are near each other do not touch, and never did.
-        if touches[i].count > 0 or overlap(tight[leaf_of(firsts, a, touches[i].part_a, touches[i].land is 1)], tight[leaf_of(firsts, b, touches[i].part_b, touches[i].land is 2)]):
+        if touches[i].count > 0 or overlap(tight[leaf_of(firsts, a, touches[i].part_a, on_a(touches[i].land))], tight[leaf_of(firsts, b, touches[i].part_b, on_b(touches[i].land))]):
             looked[i] = (is_moving(bodies[a]) or is_moving(bodies[b]) or stirred[a] or stirred[b]) and (touches[i].land is 0 or touches[i].count > 0 or touches[i].state is 3 or over_three(touches, i, bodies, firsts, tight, forms))
         else if touches[i].state is 3:
             looked[i] = true
@@ -1816,12 +1928,13 @@ define meet_all(edit touches: list of Touch, bodies: list of Body, forms: Forms,
                 if any and touches[k].state is 3: touches[k] = Touch{..touches[k], state: 0}
         i = to
 
-# Is what is near these three corners of ground so near that they may meet?
+# Is what is near these three corners of ground, or this piece, so near that they may meet?
 define over_three(touches: list of Touch, i: number, bodies: list of Body, firsts: list of u32, tight: list of Cover, forms: Forms) -> truth:
-    on_a = touches[i].land is 1
-    ground = if on_a then to_whole(touches[i].a) else to_whole(touches[i].b)
-    other = if on_a then firsts[touches[i].b] + touches[i].part_b else firsts[touches[i].a] + touches[i].part_a
-    t = forms.threes[forms.groups[bodies[ground].shape.parts - 1].first + (if on_a then touches[i].part_a else touches[i].part_b)]
+    first_is = on_a(touches[i].land)
+    ground = if first_is then to_whole(touches[i].a) else to_whole(touches[i].b)
+    other = if first_is then firsts[touches[i].b] + touches[i].part_b else firsts[touches[i].a] + touches[i].part_a
+    if touches[i].land > 2: return overlap(tight[other], cover_of(stone_of(bodies, ground, to_whole(if first_is then touches[i].part_a else touches[i].part_b), forms), zero))
+    t = forms.threes[forms.groups[bodies[ground].shape.parts - 1].first + (if first_is then touches[i].part_a else touches[i].part_b)]
     f = frame_of(bodies[ground].turned)
     a = add(bodies[ground].at, out_of(f, forms.corners[t.a]))
     b = add(bodies[ground].at, out_of(f, forms.corners[t.b]))
@@ -1852,6 +1965,8 @@ define with_found(t: Touch, f: Found) -> Touch:
 define is_moving(b: Body) -> truth:
     (b.mass > 0 and b.still < rest_after) or (b.mass <= 0 and dot(b.speed, b.speed) + dot(b.spin, b.spin) > 0)
 
+define goes(b: Body) -> truth: dot(b.speed, b.speed) >= still_speed * still_speed
+
 # Who is awake, and the first of those that each one touches or is touched through.
 type Groups: awake: list of truth, first: list of u32
 
@@ -1867,10 +1982,13 @@ define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: lis
             a_heavy = bodies[a].mass > 0
             b_heavy = bodies[b].mass > 0
             if not bodies[a].ghost and not bodies[b].ghost:
-                gone = touches[i].state is 3
+                # In a heap somebody always just touches somebody and then does not. That is
+                # nothing to wake for, unless one of them went away.
+                parted = touches[i].state is 3
+                gone = parted and (stirred[a] or stirred[b] or goes(bodies[a]) or goes(bodies[b]))
                 if a_heavy and (gone or (not b_heavy and (stirred[b] or is_moving(bodies[b])))): bodies[a] = Body{..bodies[a], still: 0}
                 if b_heavy and (gone or (not a_heavy and (stirred[a] or is_moving(bodies[a])))): bodies[b] = Body{..bodies[b], still: 0}
-                if a_heavy and b_heavy and not gone: join_two(edit above, a, b)
+                if a_heavy and b_heavy and not parted: join_two(edit above, a, b)
     loop t in ties:
         a_heavy = bodies[t.a].mass > 0
         b_heavy = bodies[t.b].mass > 0
@@ -2500,14 +2618,14 @@ define stopped_in_time(bodies: list of Body, space: Space, turns: list of u32, s
     # far when it only grazes them.
     Body{..b, at: add(add(from, scale(way, hit.far / far)), scale(hit.normal, 0.3 * b.shape.inner))}
 
-type Hit: slot: number, far: f32, normal: Vec3
+type Hit: slot: number, far: f32, normal: Vec3, part: number
 
 define first_that_way(bodies: list of Body, space: Space, turns: list of u32, from: Vec3, way: Vec3, far: f32, wide: f32, self: number) -> Hit:
     to = add(from, scale(way, far))
     room = vec3(wide, wide, wide)
     edit found: list of u32 = []
     edit todo = no_nodes()
-    edit best = Hit{slot: 0 - 1, far: far, normal: zero}
+    edit best = Hit{slot: 0 - 1, far: far, normal: zero, part: 0}
     # A long way is taken in pieces, so that not all in the box around it are asked.
     pieces = 1 + first_of(to_whole(far / 8), 63)
     loop piece in 0 until pieces:
@@ -2521,15 +2639,20 @@ define first_that_way(bodies: list of Body, space: Space, turns: list of u32, fr
             if slot is not self and slot < length(turns) and turns[slot] is not 0 and turns[slot] is space.seen[slot].turn and not bodies[slot].ghost and (self < 0 or (may_meet(bodies[self], bodies[slot]) and not are_tied(space, self, slot))):
                 solid = solid_of(bodies, slot, leaf.part, space.forms)
                 edit hit = Way{far: 0 - 1, x: 0, y: 0, z: 0}
+                edit part_hit = 0
                 if is_land(bodies[slot].shape.parts, space.forms):
                     edit threes: list of u32 = []
                     threes_near(space.forms, bodies, slot, Cover{low: sub(least(a, b), room), high: add(most(a, b), room)}, edit threes, edit todo)
+                    of_pieces = stands(bodies[slot].shape.parts, space.forms)
                     loop t in threes:
-                        one = way_into([Solid{..solid, three: space.forms.groups[bodies[slot].shape.parts - 1].first + t + 1}], space.forms, from, way, best.far, wide)
-                        if one.far >= 0 and (hit.far < 0 or one.far < hit.far): hit = one
+                        target = if of_pieces then stone_of(bodies, slot, to_whole(t), space.forms) else Solid{..solid, three: space.forms.groups[bodies[slot].shape.parts - 1].first + t + 1}
+                        one = way_into([target], space.forms, from, way, best.far, wide)
+                        if one.far >= 0 and (hit.far < 0 or one.far < hit.far):
+                            hit = one
+                            if of_pieces: part_hit = to_whole(t)
                 else:
                     hit = way_into([solid], space.forms, from, way, best.far, wide)
-                if hit.far >= 0 and (hit.far < best.far or (hit.far is best.far and (best.slot < 0 or slot < best.slot))): best = Hit{slot: slot, far: hit.far, normal: out(hit)}
+                if hit.far >= 0 and (hit.far < best.far or (hit.far is best.far and (best.slot < 0 or slot < best.slot))): best = Hit{slot: slot, far: hit.far, normal: out(hit), part: part_hit}
         if best.slot >= 0 and best.far <= far * (piece + 1) / pieces: break
     best
 
@@ -2562,7 +2685,7 @@ define way_into(solid: list of Solid, forms: Forms, from: Vec3, way: Vec3, far: 
 public define ray(bodies: Column<Body>, space: Space, world: World, from: Vec3, way: Vec3, far: f32, wide: f32 = 0) -> maybe Struck:
     line = norm(way)
     hit = first_that_way(bodies.items, space, turns_of(bodies, world), from, line, far, wide, 0 - 1)
-    if hit.slot < 0 then none else some(Struck{id: Id{slot: hit.slot, turn: world.turns[hit.slot]}, at: sub(add(from, scale(line, hit.far)), scale(hit.normal, wide)), normal: hit.normal, far: hit.far})
+    if hit.slot < 0 then none else some(Struck{id: Id{slot: hit.slot, turn: world.turns[hit.slot]}, at: sub(add(from, scale(line, hit.far)), scale(hit.normal, wide)), normal: hit.normal, far: hit.far, part: hit.part})
 
 # Those that have something in the room between two corners, or nearly.
 # no example: needs a world - proven by test_a_ray_finds_the_first
@@ -2818,7 +2941,7 @@ define test_a_ray_finds_the_first():
 define struck_or_none(s: maybe Struck) -> Struck:
     choose s:
         some(struck) then struck
-        none then Struck{id: Id{slot: 0, turn: 0}, at: zero, normal: zero, far: 0 - 1}
+        none then Struck{id: Id{slot: 0, turn: 0}, at: zero, normal: zero, far: 0 - 1, part: 0}
 
 # A square of ground with hills in it, or none.
 define field(edit s: Scene, high: f32) -> Shape:
@@ -2885,7 +3008,8 @@ define test_all_come_to_rest_in_a_valley():
     loop i in 0 until 27:
         shape = if i % 3 is 0 then ball(0.4) else if i % 3 is 1 then capsule(0.3, 0.6) else box(vec3(0.8, 0.6, 0.7))
         all = append(all, added(edit s, body(shape, vec3(i % 3 * 1.5 - 1.5, 3 + i // 9 * 1.2, i // 3 % 3 * 1.5 - 1.5))))
-    run_for(edit s, 600)
+    # One that rolls to and fro between two others takes its time.
+    run_for(edit s, 900)
     loop id in all: require now_is(s, id).at.y > 0.2 and now_is(s, id).at.y < 4
     edit resting = 0
     loop id in all:
@@ -3120,3 +3244,38 @@ define test_time_can_be_turned_back_and_gives_the_same():
     edit again = kept_one
     run_for(edit again, 60)
     require again.bodies is s.bodies and again.space is s.space
+
+# A wall of 5 times 4 blocks of a metre, on the ground.
+define wall_of(edit s: Scene) -> Shape:
+    edit pieces: list of Piece = []
+    loop i in 0 until 20: pieces = append(pieces, piece(box(vec3(1, 1, 1)), vec3(i % 5, 0.5 + i // 5, 0)))
+    standing(edit s.space, pieces)
+
+define test_a_wall_carries_until_a_stone_is_out():
+    edit s = scene()
+    wall = wall_of(edit s)
+    _ = added(edit s, fixed(wall, vec3(0, 0, 0)))
+    a = added(edit s, body(box(vec3(0.8, 0.8, 0.8)), vec3(2, 5, 0)))
+    # Through the middle, and to land on the lowest row where two are out.
+    b = added(edit s, Body{..body(ball(0.3), vec3(4, 2.5, 6)), speed: vec3(0, 0, -60)})
+    run_for(edit s, 120)
+    require close_to(now_is(s, a).at.y, 4.4, 0.02) and is_resting(now_is(s, a)) and now_is(s, b).at.z > 0.7
+    seen = struck_or_none(ray(s.bodies, s.space, s.who, vec3(3, 1.4, 5), vec3(0, 0, -1), 50))
+    require seen.part is 8 and close_to(seen.at.z, 0.5, 0.001)
+    # Each touches those next to it and over it, and no more than an edge of the slanting ones.
+    edit faces = 0
+    loop t in beside(s.space, wall, 0.01):
+        if t.area > 0.5:
+            faces += 1
+            require close_to(t.area, 1, 0.01) and (t.b - t.a is 1 or t.b - t.a is 5)
+            if t.a is 0 and t.b is 5: require close_to(t.at.y, 1, 0.01) and close_to(t.normal.y, 1, 0.01)
+    require faces is 4 * 4 + 5 * 3
+    kept_now = s
+    pull_out(edit s.space, wall, 17)
+    pull_out(edit s.space, wall, 12)
+    run_for(edit s, 120)
+    require close_to(now_is(s, a).at.y, 2.4, 0.02)
+    # What was kept has them still.
+    s = kept_now
+    run_for(edit s, 60)
+    require close_to(now_is(s, a).at.y, 4.4, 0.02)

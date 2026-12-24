@@ -1,0 +1,428 @@
+# The island of examples/town, where everything that is drawn can be torn down, and time
+# turned back on it. index.html draws it and hands over where the finger is.
+#
+#   orbit run ruins.or          how much there is, how long a step takes, and the sum of it all
+#   orbit web ruins.or          for the page
+
+# `built` is what the rules made of the lines, and `which` the ruin each of them is, -1 for a road.
+type Island: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, looks: Column<f32>, lines: list of Line, built: list of Built, which: list of number, next: number
+
+# What the player did in a step: a ball that is thrown, a bomb that goes off, or a line
+# that is drawn. The same island and the same moves give the same again.
+type Move: ball: truth, bomb: truth, from: Vec3, way: Vec3, line: list of Line
+
+# The island now, what was done in every step since `first`, and how it all stood each half
+# second. `seen` is what is shown: the island at step `seen_at`, which may have been long ago.
+type Play: now: Island, step: number, moves: list of Move, kept: list of Island, first: number, seen: Island, seen_at: number
+
+tick = 0.016666667
+between = 30
+most_kept = 180
+no_move = Move{ball: false, bomb: false, from: Vec3{x: 0, y: 0, z: 0}, way: Vec3{x: 0, y: 0, z: 0}, line: []}
+wide_land = 44
+
+# --- The ground, as in examples/town ---
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    near_side = net(i, k) * (1 - u) + net(i + 1, k) * u
+    far_side = net(i, k + 1) * (1 - u) + net(i + 1, k + 1) * u
+    near_side * (1 - v) + far_side * v
+
+define net(i: f32, k: f32) -> f32:
+    dice(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), to_whole(i) * 131 + to_whole(k) + 5000)
+
+define height(p: Vec3) -> f32:
+    out = magnitude(vec3(p.x, 0, p.z * 1.15)) / (wide_land * 0.72) + (bump(p.x * 0.11, p.z * 0.11) - 0.5) * 0.35
+    shore = max(-1, min(1, (1 - out) * 3.2))
+    hill = max(0, 1 - magnitude(vec3(p.x + 9, 0, p.z + 11)) / 19)
+    shore * 1.5 + hill * hill * (3 - 2 * hill) * 4.2 + max(0, shore) * (bump(p.x * 0.09 + 40, p.z * 0.09) - 0.5) * 1.6
+
+land_across = 111
+land_step = 0.8
+
+define land_heights() -> list of f32:
+    half = (land_across - 1) * land_step / 2
+    loop i in 0 until land_across * land_across: collect height(vec3(i % land_across * land_step - half, 0, i // land_across * land_step - half))
+
+# --- What stands on it ---
+
+define is_wood(kind: text) -> truth:
+    has(["post", "beam", "frame", "shutter", "door", "plank", "boards", "ridge", "flower box", "sill", "glass", "flower"], kind)
+
+define blocks_of(edit g: Island, built: Built) -> list of Block:
+    edit out: list of Block = []
+    loop i, p in built.all.parts:
+        if not built.all.done[i]:
+            is_box = p.form is Form.block or p.form is Form.stone
+            shape = if is_box then box(p.size) else shape_of(edit g.space, p.form, p.size)
+            wood = is_wood(p.kind)
+            # A cone is the frame of a roof, and mostly air.
+            heavy = if p.form is Form.cone then 60 else if wood then 700 else 2000
+            out = append(out, block_of(shape, p.at, p.turned, heavy, if wood then 6000 else 3000))
+    out
+
+# The form as it is seen, but ten sides are enough for something round.
+define shape_of(edit space: Space, form: Form, size: Vec3) -> Shape:
+    edit points = [vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0), vec3(0.5, 0.5, 0)]
+    if form is not Form.wedge:
+        points = if form is Form.cone then [vec3(0, 0.5, 0)] else []
+        loop i in 0 until 10:
+            spot = round_at(i / 10)
+            points = append(points, vec3(spot.x * 0.5, -0.5, spot.y * 0.5))
+            if form is Form.pillar: points = append(points, vec3(spot.x * 0.5, 0.5, spot.y * 0.5))
+    choose hull(edit space, loop p in points: collect times(p, size)):
+        some(shape) then shape
+        none then box(size)
+
+define add_one(edit g: Island, b: Body, wide: f32):
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, b)
+    put(edit g.looks, g.who, id, wide)
+
+# Lines that were not there, and those near them, are built again.
+define build_up(edit g: Island):
+    was = g.built
+    _ = rebuild(edit g.built, g.lines, height, town_rules)
+    edit which: list of number = []
+    loop i, b in g.built:
+        same = i < length(was) and length(was[i].near) is length(b.near) and length(was[i].all.parts) is length(b.all.parts)
+        if same:
+            which = append(which, g.which[i])
+        else:
+            if i < length(was) and g.which[i] >= 0: pull_down(edit g.ruins, edit g.who, g.which[i])
+            if b.line.kind is "road":
+                which = append(which, -1)
+            else:
+                blocks = blocks_of(edit g, b)
+                number = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, height)
+                which = append(which, number)
+    g.which = which
+
+define new_island() -> Island:
+    lines = [
+        drawn(1, "road", [vec3(3, 0, 30), vec3(2, 0, 17), vec3(-3, 0, 7), vec3(-1, 0, -3), vec3(-9, 0, -10)]),
+        drawn(2, "wall", [vec3(-21, 0, 9), vec3(-10, 0, 14), vec3(2, 0, 15), vec3(15, 0, 11), vec3(20, 0, 1), vec3(18, 0, -10)]),
+        drawn(3, "house", [vec3(4, 0, 6), vec3(11, 0, 4.5)]),
+        drawn(4, "house", [vec3(-14, 0, 6), vec3(-8, 0, 7)]),
+        drawn(5, "house", [vec3(5, 0, -3), vec3(12, 0, -4), vec3(13, 0, -11)]),
+        Line{..drawn(6, "wall", [vec3(-15, 0, -12), vec3(-13, 0, -18), vec3(-5, 0, -18), vec3(-3, 0, -12), vec3(-9, 0, -7), vec3(-15, 0, -12)]), high: 2.2}
+    ]
+    edit g = Island{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins(), looks: new_column(), lines: lines, built: [], which: [], next: 7}
+    ground = hills(edit g.space, land_heights(), land_across, land_step)
+    add_one(edit g, fixed(ground, vec3(0, 0, 0)), 0)
+    build_up(edit g)
+    g
+
+# --- Time ---
+
+define stepped(edit g: Island, move: Move):
+    if length(move.line) > 0:
+        g.lines = append(g.lines, Line{..move.line[0], id: g.next})
+        g.next += 1
+        build_up(edit g)
+    if move.ball:
+        add_one(edit g, Body{..body(ball(0.5), move.from), mass: 1800, speed: move.way, drag: 0.1}, 0.5)
+    if move.bomb: blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, move.from, 400000, 7)
+    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
+
+define new_play() -> Play:
+    island = new_island()
+    Play{now: island, step: 0, moves: [], kept: [], first: 0, seen: island, seen_at: 0}
+
+define played(edit p: Play, move: Move):
+    if p.step % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move)
+    p.step += 1
+
+# How it was at a step there has been: from the last time before it that was kept, with the
+# same moves again, or on from what was looked at last if that is nearer.
+define look_back(edit p: Play, step: number):
+    last = (step - p.first) // between
+    if p.seen_at > step or p.seen_at < p.first + last * between:
+        p.seen = p.kept[last]
+        p.seen_at = p.first + last * between
+    loop i in p.seen_at - p.first until step - p.first: stepped(edit p.seen, p.moves[i])
+    p.seen_at = step
+
+# Time goes on from there, and what was done after it never was.
+define back_to(edit p: Play, step: number):
+    look_back(edit p, step)
+    p.now = p.seen
+    p.step = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+define all_rest(g: Island) -> truth:
+    loop slot, b in g.bodies.items:
+        if b.mass > 0 and g.bodies.turns[slot] is g.who.turns[slot] and not is_resting(b): return false
+    loop r in g.ruins.all:
+        if r.shaken > 0: return false
+    true
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(g: Island) -> number:
+    edit sum = 0
+    loop i, b in g.bodies.items:
+        if g.bodies.turns[i] is g.who.turns[i]:
+            sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + to_whole(b.turned.x * 65536) * 17 + i) % 1000000007
+    loop r in g.ruins.all: sum = (sum * 31 + still_up(r)) % 1000000007
+    sum
+
+# --- For the page: it keeps nothing itself ---
+
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+
+public define start():
+    slot_set("island", new_play())
+    slot_set("move", no_move)
+    slot_set("land", land_mesh())
+
+define ground_seen(eye: Vec3, way: Vec3) -> Vec3:
+    edit near_by_now: f32 = 0
+    edit far_off: f32 = 0
+    loop _i in 0 until 400:
+        near_by_now = far_off
+        far_off += 0.5
+        p = add(eye, scale(way, far_off))
+        if p.y < max(0, height(p)): break
+    loop _i in 0 until 8:
+        half = (near_by_now + far_off) * 0.5
+        p = add(eye, scale(way, half))
+        if p.y < max(0, height(p)):
+            far_off = half
+        else:
+            near_by_now = half
+    add(eye, scale(way, far_off))
+
+public define throw(x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32):
+    way = norm(vec3(to_x, to_y, to_z))
+    move: Move = slot_get("move")
+    slot_set("move", Move{..move, ball: true, from: vec3(x, y, z), way: add(scale(way, 36), vec3(0, 2, 0))})
+
+# A bomb where one looks: at what stands there, or on the ground.
+public define set_off(x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32):
+    p: Play = slot_get("island")
+    way = norm(vec3(to_x, to_y, to_z))
+    at = choose ray(p.now.bodies, p.now.space, p.now.who, vec3(x, y, z), way, 200):
+        some(hit) then add(hit.at, scale(hit.normal, 0.4))
+        none then ground_seen(vec3(x, y, z), way)
+    move: Move = slot_get("move")
+    slot_set("move", Move{..move, bomb: true, from: at})
+
+# Where on the ground one looks, one number at a time: 0 is x, 1 is y and 2 is z.
+public define look_at(x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32):
+    slot_set("ground", ground_seen(vec3(x, y, z), norm(vec3(to_x, to_y, to_z))))
+
+public define looked_at(axis: number) -> f32:
+    p: Vec3 = slot_get("ground")
+    if axis is 0 then p.x else if axis is 1 then p.y else p.z
+
+# A line is drawn a point at a time, and stands there when it is done.
+public define draw_to(x: f32, z: f32):
+    line: list of Vec3 = if slot_has("line") then slot_get("line") else []
+    slot_set("line", append(line, vec3(x, 0, z)))
+
+public define draw_done(tool: number):
+    line: list of Vec3 = if slot_has("line") then slot_get("line") else []
+    slot_set("line", part(line, 0, 0))
+    if length(line) < 1: return
+    move: Move = slot_get("move")
+    slot_set("move", Move{..move, line: [tidy_draw(drawn(0, ["wall", "house", "road"][tool], line))]})
+
+# One step on. Answers false, and does nothing, when all is still and nobody does anything.
+public define step() -> truth:
+    move: Move = slot_get("move")
+    edit p: Play = slot_get("island")
+    if p.step > 0 and not move.ball and not move.bomb and length(move.line) is 0 and all_rest(p.now): return false
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("island", 0)
+    p.seen = no_island
+    p.seen_at = -1
+    played(edit p, move)
+    slot_set("island", p)
+    slot_set("move", no_move)
+    true
+
+no_island = Island{who: new_world(), bodies: new_column(), space: new_space(vec3(0, 0, 0)), ruins: new_ruins(), looks: new_column(), lines: [], built: [], which: [], next: 0}
+
+public define look_back_to(step: number):
+    edit p: Play = slot_get("island")
+    slot_set("island", 0)
+    look_back(edit p, clamp(step, p.first, p.step - 1))
+    slot_set("island", p)
+
+public define go_back_to(step: number):
+    edit p: Play = slot_get("island")
+    slot_set("island", 0)
+    back_to(edit p, clamp(step, p.first, p.step - 1))
+    slot_set("island", p)
+    slot_set("move", no_move)
+
+public define now_at() -> number:
+    p: Play = slot_get("island")
+    p.step
+
+public define first_step() -> number:
+    p: Play = slot_get("island")
+    p.first
+
+public define how_many() -> number:
+    p: Play = slot_get("island")
+    edit count = 0
+    loop c in p.now.ruins.all: count += length(c.blocks)
+    count
+
+public define sum() -> number:
+    p: Play = slot_get("island")
+    sum_of(p.now)
+
+# Three balls and a bomb: at the wall, at the tower and at a house.
+public define do_all():
+    loop i in 0 until 300:
+        if i is 20: slot_set("move", Move{..no_move, ball: true, from: vec3(8, 9, 20), way: vec3(0, 0, -28)})
+        if i is 60: slot_set("move", Move{..no_move, ball: true, from: vec3(-11, 4, 22), way: vec3(0, 1, -28)})
+        if i is 100: slot_set("move", Move{..no_move, ball: true, from: vec3(20, 5, 20), way: vec3(-3, 1, -28)})
+        if i is 220: slot_set("move", Move{..no_move, bomb: true, from: vec3(8, 2.5, 4.5)})
+        _ = step()
+
+type Dot: at: Vec3, facing: Vec3, paint: Vec3
+
+# What there is to draw: a list for each form, one more for the balls, and the shards.
+type Picture: pieces: list of list of Shown, shards: list of Dot
+
+define picture_of(g: Island) -> Picture:
+    edit blocks: list of Shown = []
+    edit stones: list of Shown = []
+    edit wedges: list of Shown = []
+    edit pillars: list of Shown = []
+    edit cones: list of Shown = []
+    edit balls: list of Shown = []
+    loop k, b in g.built:
+        which = g.which[k]
+        edit number = 0
+        loop i, p in b.all.parts:
+            if not b.all.done[i]:
+                edit it = Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint}
+                edit there = true
+                if which >= 0:
+                    if g.ruins.all[which].holder[number].turn is not 0:
+                        w = where_is(g.ruins, g.bodies, g.who, which, number)
+                        there = w.there
+                        it = Shown{..it, at: w.at, turned: w.turned}
+                    number += 1
+                if there:
+                    if p.form is Form.stone:
+                        stones = append(stones, it)
+                    else if p.form is Form.block:
+                        blocks = append(blocks, it)
+                    else if p.form is Form.wedge:
+                        wedges = append(wedges, it)
+                    else if p.form is Form.pillar:
+                        pillars = append(pillars, it)
+                    else:
+                        cones = append(cones, it)
+    edit shards: list of Dot = []
+    loop slot, wide in g.looks.items:
+        if wide > 0 and g.looks.turns[slot] is g.who.turns[slot]:
+            balls = append(balls, Shown{at: g.bodies.items[slot].at, turned: g.bodies.items[slot].turned, size: vec3(wide * 2, wide * 2, wide * 2), paint: vec3(0.3, 0.3, 0.34)})
+    loop slot, c in g.ruins.chunks.items:
+        if c.count is 0 and g.ruins.chunks.turns[slot] is g.who.turns[slot] and g.who.turns[slot] is not 0:
+            body_now = g.bodies.items[slot]
+            paint = paint_of(g, to_whole(c.ruin), to_whole(c.block))
+            corners = shape_sides(g.space, body_now.shape)
+            loop i in 0 until length(corners) // 3:
+                facing_now = turn(body_now.turned, norm(cross(sub(corners[i * 3 + 1], corners[i * 3]), sub(corners[i * 3 + 2], corners[i * 3]))))
+                loop j in i * 3 until i * 3 + 3: shards = append(shards, Dot{at: add(body_now.at, turn(body_now.turned, corners[j])), facing: facing_now, paint: paint})
+    Picture{pieces: [blocks, stones, wedges, pillars, cones, balls], shards: shards}
+
+define paint_of(g: Island, ruin: number, block: number) -> Vec3:
+    loop k, which in g.which:
+        if which is ruin:
+            edit number = 0
+            loop i, p in g.built[k].all.parts:
+                if not g.built[k].all.done[i]:
+                    if number is block: return p.paint
+                    number += 1
+    vec3(0.6, 0.6, 0.6)
+
+public define see_now():
+    p: Play = slot_get("island")
+    slot_set("picture", picture_of(p.now))
+
+public define see_then():
+    p: Play = slot_get("island")
+    slot_set("picture", picture_of(p.seen))
+
+# Lists are read by the page straight out of memory.
+public define form_count() -> number:
+    length(forms) + 1
+
+public define pieces_of(form: number) -> list of Shown:
+    p: Picture = slot_get("picture")
+    p.pieces[form]
+
+public define shards_now() -> list of Dot:
+    p: Picture = slot_get("picture")
+    p.shards
+
+define mesh_of(form: number) -> Mesh:
+    if form < length(forms): return form_mesh(forms[form])
+    lathe(loop i in 0 to 12: collect vec2(round_at(i / 24).y * 0.5, round_at(i / 24).x * -0.5), 20)
+
+public define corners_in(form: number) -> list of Corner:
+    mesh_of(form).corners
+
+public define faces_in(form: number) -> list of Face:
+    mesh_of(form).faces
+
+define land_mesh() -> Mesh:
+    count = 140
+    step_wide = wide_land * 2 / count
+    edit m = new_mesh()
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step_wide - wide_land
+            z = k * step_wide - wide_land
+            up_there = vec3(height(vec3(x - 0.3, 0, z)) - height(vec3(x + 0.3, 0, z)), 0.6, height(vec3(x, 0, z - 0.3)) - height(vec3(x, 0, z + 0.3)))
+            m.corners = append(m.corners, Corner{at: vec3(x, height(vec3(x, 0, z)), z), facing: norm(up_there), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(m.faces, Face{a: a, b: b, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: b, c: b + 1})
+    m
+
+public define land_corners() -> list of Corner:
+    m: Mesh = slot_get("land")
+    m.corners
+
+public define land_faces() -> list of Face:
+    m: Mesh = slot_get("land")
+    m.faces
+
+define main():
+    edit t = monotonic_ms()
+    start()
+    print_line("{how_many()} blocks stand after {monotonic_ms() - t} ms")
+    t = monotonic_ms()
+    do_all()
+    edit p: Play = slot_get("island")
+    print_line("{population(p.now.who)} bodies, {(monotonic_ms() - t) / 300} ms a step, sum {sum()}")
+    was = sum_of(p.now)
+    moves = p.moves
+    back_to(edit p, 70)
+    loop i in 70 until length(moves): played(edit p, moves[i])
+    print_line(if sum_of(p.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")

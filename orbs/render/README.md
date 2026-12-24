@@ -26,7 +26,7 @@ define main():
 
 - **A model once, copies by the thousand.** `model(mesh)` puts a mesh from `shape` on the
   card, and `copies(model, items, material)` draws it wherever the items say. An item is a
-  `Copy`: place, turn, size and colour. A `Piece` from `rules` lies the same and can be
+  `Copy`: place, turn, size and colour. A `Shown` from `rules` lies the same and can be
   handed over as it is.
 - **`keep_data` for what stands still, `data` for what moves**, as in [`gpu`](../gpu/README.md).
 - **`day(hour)`** is the light at a time of day, from 0 to 24: sun, dusk, moon and stars.

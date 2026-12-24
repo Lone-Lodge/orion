@@ -151,6 +151,10 @@ bump(edit hits)                         # hits är nu [1, 7]
 - Listan ändras där den ligger. Har någon annan samma lista kopieras den en gång, och den andra behåller sin.
 - Svarar funktionen också med något skrivs det ut: `define pop(edit xs: list of text) -> text:`.
 - Utan `edit` går det inte att skriva i en parameter. Ändra en kopia: `edit mine = xs`.
+- Högersidan räknas ut före platsen den sparas i: efter `p.last = grow(edit p)` finns det `grow`
+  ändrade kvar i `p`. Så också `xs = append(xs, f(edit xs))`, `xs[0] = f(edit xs)` och `n += f(edit n)`.
+- `n = f(edit n)` går inte, för svaret skriver över ändringen, och inte `g(n, f(edit n))`, där
+  det inte syns vilket `n` som menas. Ta svaret i ett eget namn först.
 - En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
 
 Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
@@ -302,7 +306,7 @@ update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, 
 
 Ett system går över alla som har delarna, på alla kärnor, och svaret är detsamma varje gång.
 Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna mellan dem
-i en till: `physics`-orben.
+i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv

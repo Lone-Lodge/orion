@@ -24,6 +24,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
   `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
   `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
+- **`fracture` orb** - walls, houses and anything of many blocks that break where they are
+  hit and fall when they have lost what carried them, the same way every time. What stands
+  costs next to nothing. `examples/ruins` is a town to tear down, with time to turn back.
+- **`standing`, `pull_out` and `beside` in `physics`**: one body of thousands of pieces that
+  can be taken out of it. A `ray` says which piece it found.
 - **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
   against the type and packs it to binary while the program is built; a wrong field or
   value is an error with the file and the line. `text as result T` does the same while the
@@ -119,6 +124,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A change is no longer lost on the line that saves the answer**: after `c.last = grow(edit c)`
+  what `grow` changed in `c` is still there. So too in `xs = append(xs, f(edit xs))`,
+  `n += f(edit n)` and `g(edit n, f(edit n))`. `n = f(edit n)`, where the answer takes the
+  place of the change, is refused, as is `n, m = f(edit n)`, and so is `g(n, f(edit n))`, where either `n` could be meant.
+- **Two orbs may each have a value of the same name**: with `limit = 3` in one and `limit = 7`
+  in the other, both read the same one before.
 - **`min`, `max`, `abs` and `clamp` answer with the kind of number they are given**, call
   by call, as does a function of one's own that only reckons with what it is given. One
   fraction given to `max` used to make every other call of it answer with one.
