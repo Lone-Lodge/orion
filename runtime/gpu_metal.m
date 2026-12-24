@@ -231,10 +231,10 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
 }
 
 /* The pixels of a picture, or of the screen for 0, as `list of u32`. */
-void *gpu_pixels(i64 id) {
+void *gpu_pixels(i64 which) {
     @autoreleasepool {
         if (clear_wanted) pass_begin();
-        id<MTLTexture> from = (id ? thing_at(id) : screen).picture;
+        id<MTLTexture> from = (which ? thing_at(which) : screen).picture;
         NSUInteger w = from.width, h = from.height;
         void *list = orion_list_make_shaped((i64)(w * h), SHAPE_U32);
         OrionGift *g = lend(w * h * 4);
