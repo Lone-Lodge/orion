@@ -1,0 +1,67 @@
+# fracture
+
+What is built can be torn down. Walls, houses and anything else of many blocks stand until
+somebody hits them, and then break as they are built: a hole where the ball went in, a
+gable that falls when what carried it is gone, rubble that lies there afterwards. On top of
+[`physics`](../physics) and [`world`](../world).
+
+```orion
+type Game: who: World, bodies: Column<Body>, space: Space, ruins: Ruins
+
+edit g = Game{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins()}
+
+wall = loop i in 0 until 20: collect block_of(box(vec3(1, 1, 1)), vec3(i % 5, 0.5 + i // 5, 0))
+number = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, wall, (_p: Vec3) -> f32: 0)
+
+crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
+```
+
+`crumble` is a step of time, instead of `simulate`. `examples/ruins` is a town to try it on.
+
+- **What stands costs next to nothing.** It is one body that never moves. A town of 7,000
+  blocks takes no time until somebody hits it.
+- **It breaks the same way every time**, on one core, on all of them and on the web, as
+  long as `dt` is the same. All of it is values: `kept = g` keeps the moment and `g = kept`
+  goes back to it. What stands is shared between the moments, so keeping many is cheap.
+- **No joints to set up.** Blocks that touch hold on to each other, by as many square metres
+  as they share. However it is built it stands: only what it loses can bring it down.
+- **The rest is ordinary bodies.** What comes loose rolls, lands on others and goes to
+  sleep, and anything heavy and fast enough breaks what it meets.
+
+| | |
+|---|---|
+| build and take away | `block_of` `new_ruins` `put_up` `pull_down` |
+| a step of time | `crumble` |
+| a push from a place | `blast` |
+| where each block is | `where_is` `still_up` |
+| a form in shards | `shatter` `shape_sides` |
+
+`where_is(g.ruins, g.bodies, g.who, number, i)` says where block `i` is, and how it is
+turned, whether it stands or has fallen: draw it there, as it was drawn before.
+
+## What decides how it breaks
+
+A block has a `tough`: joules for each square metre that holds it. Stone in mortar is
+3,000, and timber about 6,000 at 600 kilos a cubic metre.
+
+| in `Ruins` | |
+|---|---|
+| `juts` | metres that blocks may go on without anything under them |
+| `bears` | pascals a block takes before it is crushed |
+| `splits` | joules for each kilo that break a block into shards; 0 never |
+| `shards` | no more than this many of them |
+| `chunk` | blocks that at most fall as one |
+| `lowest` | what comes loose is gone below this height |
+
+## Shards of anything
+
+`shatter(edit space, shape, count, seed)` cuts a form into pieces that fill it, for a vase or
+a pane of glass. Each is a shape for a body of its own, and `shape_sides` gives the corners
+to draw it with.
+
+## What it does not do
+
+- Bend, or crack without coming loose. The plane: this is for space.
+- Give back the room of what is pulled down: the space keeps its forms, as `physics` does.
+- Hurry a whole house that comes down at once: on a slow machine such a step can take
+  30 ms in a page, on its one core, where most take 5 to 10.
