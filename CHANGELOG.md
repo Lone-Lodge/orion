@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
+  against the type and packs it to binary while the program is built; a wrong field or
+  value is an error with the file and the line. `text as result T` does the same while the
+  program runs, and says what is wrong instead of stopping. A file holds only data (`config` orb).
+- **`scene` orb** - things made of parts and from templates, put in a `world`, and changed
+  there while the program runs. `examples/scene` shows it.
+- **`assets` orb** - files read in the background, in a page too.
 - **`world` orb** - many objects at once (ECS): ids that never mean another object,
   a packed column for each kind of data, and systems that run on all cores with the
   same answer every time. An object can be under another, as a wall under its house: it
