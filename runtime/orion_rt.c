@@ -227,15 +227,6 @@ char *orion_text_seal(char *p) {
     return p;
 }
 
-/* A copy of its own. */
-const char *atlas_text_copy(const char *s) {
-    if (!s || !s[0]) return otx_empty.z;
-    long long n = orion_tlen_c(s);
-    char *p = orion_text_alloc(n);
-    memcpy(p, s, (size_t)n);
-    return p;
-}
-
 /* Wrap a foreign C string (argv, env) into a headered text. */
 const char *orion_text_from_c(const char *s) {
     if (!s || !s[0]) return otx_empty.z;
@@ -244,68 +235,6 @@ const char *orion_text_from_c(const char *s) {
     memcpy(p, s, n);
     return p;
 }
-
-#if !defined(__wasm__)
-#include <time.h>
-/* Wall-clock strings for the OrionOS lock screen. Formatted in C (zero-pad;
- * Swedish ASCII day/month names - the glyph pipeline is byte-based) and boxed
- * as Orion Text so a bundle can surface them as ctx bindings. localtime() is
- * the platform's local zone. Named atlas_* so a plain `extern fn` gets its
- * LLVM declare (orion_* names skip that path). */
-/* Only makes a new text when the string changes (minute / day). */
-static const char *box_stable(const char *now, char *last, size_t cap,
-                              const char **cached) {
-    if (THREADS_LIVE) return orion_text_from_c(now); /* another may let go of the shared one */
-    if (!*cached || strncmp(now, last, cap) != 0) {
-        size_t i = 0;
-        for (; now[i] && i + 1 < cap; i++) last[i] = now[i];
-        last[i] = 0;
-        if (*cached) orion_drop((long long)(uintptr_t)*cached);
-        *cached = orion_text_from_c(now);
-        orion_hold((long long)(uintptr_t)*cached);
-    }
-    return *cached;
-}
-const char *atlas_clock_text(void) {
-    static char last[8]; static const char *cached = 0;
-    time_t t = time(NULL);
-    struct tm lt = *localtime(&t);
-    char buf[8];
-    snprintf(buf, sizeof buf, "%02d:%02d", lt.tm_hour, lt.tm_min);
-    return box_stable(buf, last, sizeof last, &cached);
-}
-const char *atlas_date_text(void) {
-    static const char *wd[7] = {"son", "man", "tis", "ons", "tor", "fre", "lor"};
-    static const char *mo[12] = {"januari", "februari", "mars", "april", "maj",
-                                 "juni", "juli", "augusti", "september",
-                                 "oktober", "november", "december"};
-    static char last[40]; static const char *cached = 0;
-    time_t t = time(NULL);
-    struct tm lt = *localtime(&t);
-    char buf[40];
-    snprintf(buf, sizeof buf, "%s %d %s",
-             wd[lt.tm_wday % 7], lt.tm_mday, mo[lt.tm_mon % 12]);
-    return box_stable(buf, last, sizeof last, &cached);
-}
-
-/* Wall-clock as plain INTS - surfaced as ctx bindings (like mouse_x/y) and
- * copied into state by an every-1s rule, then rendered digit-by-digit
- * ("{h}:{mt}{mo}") so the minute zero-pads. Ints flow through a queued
- * astra:set BY VALUE, so unlike the text form (box_stable above) they never
- * dangle - this is the safe path for a live clock. */
-long long atlas_clock_hour(void) {
-    time_t t = time(NULL);
-    return (long long)localtime(&t)->tm_hour;
-}
-long long atlas_clock_min_tens(void) {
-    time_t t = time(NULL);
-    return (long long)(localtime(&t)->tm_min / 10);
-}
-long long atlas_clock_min_ones(void) {
-    time_t t = time(NULL);
-    return (long long)(localtime(&t)->tm_min % 10);
-}
-#endif
 
 
 long long orion_text_hash(const char *p) {
@@ -1801,29 +1730,8 @@ long long __orion_monotonic_ms(void) {
     QueryPerformanceCounter(&c);
     return (long long)(c.QuadPart * 1000 / freq.QuadPart);
 }
-/* Same QPC source in microseconds: sub-millisecond frame costs round to
- * 0 in the ms clock, so any per-frame capability metric needs this.
- * Named atlas_* (not orion_*) on purpose: orion_* symbols are treated as
- * compiler builtins and skip the auto-extern-declare path, so a plain
- * `extern fn` on an orion_-named symbol never gets its LLVM `declare`. */
-long long atlas_monotonic_us(void) {
-    static LARGE_INTEGER freq;
-    LARGE_INTEGER c;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&c);
-    return (long long)(c.QuadPart * 1000000 / freq.QuadPart);
-}
-/* Best-effort mkdir (single dir) - games route saves under saves/. Named
- * atlas_* so the compiler auto-declares it for a plain `extern fn`. */
-long long atlas_mkdir(const char *path) {
-    CreateDirectoryA(path, NULL);
-    return 1;
-}
-/* Resident memory in KB - the number Task Manager shows. The engine's
- * flat-memory gate asserts it stops growing over thousands of frames:
- * a leak class that shipped once is a red gate forever after. Uses the
- * same hand-declared K32 call as orion_os_private_kb above. */
-long long atlas_rss_kb(void) {
+/* Resident memory in KB - the number Task Manager shows. */
+long long host_rss_kb(void) {
     orion_pmc pmc;
     pmc.cb = sizeof(pmc);
     if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
@@ -1858,24 +1766,14 @@ long long __orion_monotonic_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
-long long atlas_monotonic_us(void) {
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-/* POSIX twin of atlas_rss_kb - 0 on macOS, which has no /proc. */
-long long atlas_rss_kb(void) {
+/* POSIX twin of host_rss_kb - 0 on macOS, which has no /proc. */
+long long host_rss_kb(void) {
     long long total = 0, resident = 0;
     FILE *f = fopen("/proc/self/statm", "r");
     if (!f) return 0;
     if (fscanf(f, "%lld %lld", &total, &resident) != 2) resident = 0;
     fclose(f);
     return resident * (sysconf(_SC_PAGESIZE) / 1024);
-}
-/* Best-effort mkdir (single dir) - games route saves under saves/. Named
- * atlas_* so the compiler auto-declares it for a plain `extern fn`. */
-long long atlas_mkdir(const char *path) {
-    mkdir(path, 0755);
-    return 1;
 }
 void __orion_sleep_ms(long long ms) {
     if (ms > 0) {
@@ -2253,38 +2151,6 @@ void *orion_par_madd(void *dstp, void *srcp, long long k) {
     madd_work work = {dst + 2, src + 2, k, dst[1] < src[1] ? dst[1] : src[1]};
     par_turns(madd_turn, &work, (work.count + MADD_STRETCH - 1) / MADD_STRETCH);
     return dstp;
-}
-
-/* --- Parallel SYSTEM runner: a set of Orion system closures, one a turn. A
- * system is fn(World, dt)->int; World is a boxed struct, i.e. a single pointer
- * (data values are heap records - see struct_cons), so the ABI is just
- * (ptr world, i64 dt). SAFE only for a footprint BATCH: the scheduler
- * guarantees the systems write DISJOINT columns and only READ shared world
- * state, so there are no data races and the result is bit-identical to running
- * the batch serially. Structural effects (spawn/despawn via apply_effect, which
- * mutate shared world state) are NOT permitted inside a parallel system - those
- * run on the main thread in their own batch.
- *
- * A closure is a list [fn_ptr, flag]; flag 1 = lambda taking its env first. */
-static long long orion_call_system(void *clos, void *world, long long dt) {
-    long long real = orion_rt_slot(clos, 0);
-    long long lam = orion_rt_slot(clos, 1);
-    if (lam == 1)
-        return value_let_go(((long long (*)(void *, void *, long long))(void *)real)(clos, world, dt));
-    return value_let_go(((long long (*)(void *, long long))(void *)real)(world, dt));
-}
-typedef struct { void *systems, *world; long long dt; } systems_work;
-static long long system_turn(void *what, long long i) {
-    const systems_work *work = (const systems_work *)what;
-    orion_call_system((void *)orion_rt_slot(work->systems, i), work->world, work->dt);
-    return 0;
-}
-/* Answers how many ran. */
-long long atlas_par_systems(void *systems, void *world, long long dt) {
-    systems_work work = {systems, world, dt};
-    long long count = ((long long *)systems)[1];
-    par_turns(system_turn, &work, count);
-    return count;
 }
 
 /* --- General parallel run, and what `loop parallel` becomes: call each
