@@ -126,6 +126,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`choose` with whole patterns works on a number with a fraction**, which failed in clang.
 - **A function without `->` answers with what its body ends in** also when that is a text with
   one value in it, a collecting loop, a table or what a builtin or a generic function answers.
   It gave an address before. Where the type cannot be told and the answer is used, the
