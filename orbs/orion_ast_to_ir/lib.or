@@ -2622,6 +2622,23 @@ define otir_sees(orb: text, target: text) -> truth:
             hit = true
     hit
 
+# The `NAME = value` that `orb` reads. A name only one orb has is seen from
+# everywhere; of several, its own comes first, then those of the orbs it uses.
+define consts_seen_by(orb: text, all: [table]) -> [table]:
+    edit out: [table] = []
+    loop one in all:
+        name = get(one, "name")
+        owners: [text] = slot_get(otir_k1("constin", name))
+        if length(owners) is 1 or get(one, "orb") is orb:
+            out = append(out, one)
+        else if not has(owners, orb) and otir_sees(orb, get(one, "orb")):
+            edit value = get_map(one, "value")
+            loop other in owners:
+                if other is not get(one, "orb") and otir_sees(orb, other):
+                    value = {"kind": "Error", "why": "`{name}` is a value in both `{get(one, "orb")}` and `{other}`; let one of them give it by a function, or name your own, `{name} = ...`"}
+            out = append(out, set(one, "value", value))
+    out
+
 # The name a call binds to, resolved AS THE CALLING ORB SEES IT:
 #   1. its own declarations (private or pub) - always win, so a local helper
 #      can shadow an imported name without anyone else noticing;
@@ -3691,6 +3708,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             current_fn = arg_r.function
             current_scope = arg_r.scope
             arg_ids = append(arg_ids, arg_r.id)
+        loop lent_i in 0 until total_args:
+            if has(args[lent_i], "lend"):
+                again = lent_again(current_fn, arg_ids[lent_i])
+                current_fn = again.function
+                arg_ids[lent_i] = again.id
         if is_local_callee:
             # If the callee is a `function(...)`-typed param of THIS fn (matched by
             # name + generation stamp), its declared arity is known - so a call
@@ -3708,11 +3730,6 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if slot_has(cp_key):
                         cp_want = slot_get(cp_key)
                         cp_got = get_value_type(current_fn, arg_ids[cp_i])
-        loop lent_i in 0 until total_args:
-            if has(args[lent_i], "lend"):
-                again = lent_again(current_fn, arg_ids[lent_i])
-                current_fn = again.function
-                arg_ids[lent_i] = again.id
                         if is_real_ir(cp_want) and is_whole_ir(cp_got):
                             cp_real = ir_fn_push(current_fn, ir_sitofp(arg_ids[cp_i]))
                             current_fn = cp_real.function
@@ -4644,6 +4661,14 @@ define is_from_variable(fn_value: IRFn, id: number) -> truth:
     inst = fn_value.instructions[id]
     inst.op is "load" and is_ptr_ir_type(inst.type_text) and fn_value.instructions[inst.value].op is "alloca"
 
+# `f(edit n, g(edit n))` hands `f` the `n` that `g` leaves. A list or a record is
+# read again where it is lent out; a number is here.
+define lent_again(fn_value: IRFn, id: number) -> PushResult:
+    inst = fn_value.instructions[id]
+    if inst.op is not "load" or is_ptr_ir_type(inst.type_text) or id + 1 is length(fn_value.instructions):
+        return PushResult{function: fn_value, id: id}
+    ir_fn_push(fn_value, inst)
+
 # What was just read from a variable, with the variable's hold let go of.
 define lend_to_ir(fn_value: IRFn, id: number) -> PushResult:
     if not is_from_variable(fn_value, id):
@@ -4661,14 +4686,6 @@ define part_move_to_ir(fn_value: IRFn, scope: Scope, field: table) -> ConvResult
     if not is_list_type(inst.type_text) and not is_map_type(inst.type_text):
         return ConvResult{function: moved.function, scope: read.scope, id: moved.id}
     owned = ir_fn_push(moved.function, ir_own("own_held", moved.id, inst.type_text))
-# `f(edit n, g(edit n))` hands `f` the `n` that `g` leaves. A list or a record is
-# read again where it is lent out; a number is here.
-define lent_again(fn_value: IRFn, id: number) -> PushResult:
-    inst = fn_value.instructions[id]
-    if inst.op is not "load" or is_ptr_ir_type(inst.type_text) or id + 1 is length(fn_value.instructions):
-        return PushResult{function: fn_value, id: id}
-    ir_fn_push(fn_value, inst)
-
     ConvResult{function: owned.function, scope: read.scope, id: owned.id}
 
 # `__back(p, xs)`: `p` with that name's value in the field it is for.
@@ -7060,6 +7077,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         idx = subst_find(names, get(node, "name"))
         if idx >= 0:
             out = if get(exprs[idx], "kind") is "Own" then set(node, "name", get(exprs[idx], "name")) else exprs[idx]
+            if get(out, "kind") is "Error":
+                out = set(set(out, "line", dfv_line(node)), "col", dfv_col(node))
     if kind is "Lambda" and edits_walked(names):
         # What a lambda returns is its own; only its calls are rewritten.
         return set(node, "body", subst_expr(get(node, "body"), [EDITS], [set(exprs[0], "names", [])]))
@@ -7075,9 +7094,12 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
             slot_set(otir_k1("anypar", ""), 1)
     if kind is "Block":
         out = subst_block(node, names, exprs)
+    calls = if edits_walked(names) then slot_get_number("edits:calls") else 0
     if kind is "Binary":
         out = set(out, "left", subst_expr(get(node, "left"), names, exprs))
         out = set(out, "right", subst_expr(get(node, "right"), names, exprs))
+        if has(node, "late") and edits_walked(names) and slot_get_number("edits:calls") > calls:
+            out = edits_late_sum(node, out)
     if kind is "Unary":
         out = set(out, "operand", subst_expr(get(node, "operand"), names, exprs))
     # `pi as int` - the Cast node was missing here, so a const read under a
@@ -7097,12 +7119,9 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "MethodCall":
         out = set(out, "receiver", subst_expr(get(node, "receiver"), names, exprs))
-    calls = if edits_walked(names) then slot_get_number("edits:calls") else 0
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "Field":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
-        if has(node, "late") and edits_walked(names) and slot_get_number("edits:calls") > calls:
-            out = edits_late_sum(node, out)
     if kind is "Index":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
         out = set(out, "index", subst_expr(get(node, "index"), names, exprs))
@@ -7131,6 +7150,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "fields", subst_pairs(get_list(node, "fields"), names, exprs))
         if has(node, "spread"):
             out = set(out, "spread", subst_expr(get(node, "spread"), names, exprs))
+            if edits_walked(names) and slot_get_number("edits:calls") > calls:
+                out = edits_late_fields(node, out)
     if kind is "Match":
         out = set(out, "scrutinee", subst_expr(get(node, "scrutinee"), names, exprs))
         out = set(out, "arms", subst_arms(get_list(node, "arms"), names, exprs))
@@ -7150,8 +7171,6 @@ define subst_else(node: table, names: [text], exprs: [table]) -> table:
 define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
     kind = get(s, "kind")
     edit out = s
-            if edits_walked(names) and slot_get_number("edits:calls") > calls:
-                out = edits_late_fields(node, out)
     if has(s, "ia"):
         at = subst_find(names, get(s, "name"))
         if at >= 0 and has(exprs[at], "fixed"):
@@ -7555,6 +7574,12 @@ define refuse_lost_edit(value: table, name: text):
 # Such a call as a statement of its own is its statements. So is what an
 # assignment works out before it reads the name it writes to.
 define edits_spliced(s: table) -> [table]:
+    if get(s, "kind") is "LetOrAssign":
+        e = get_map(s, "value")
+        if get(e, "kind") is "Block" and has(e, "late"):
+            stmts = get_list(e, "stmts")
+            last = length(stmts) - 1
+            return append(part(stmts, 0, last), set(s, "value", get_map(stmts[last], "expr")))
     if get(s, "kind") is "ExprStmt":
         e = get_map(s, "expr")
         if get(e, "kind") is "Block" and has(e, "edits"):
@@ -7574,12 +7599,6 @@ define edits_tail(block: table, own: [text], type_name: text) -> table:
         last = set(s, "expr", edits_record(get_map(s, "expr"), own, 1, type_name))
     if kind is "Match" or kind is "If":
         last = {"kind": "ExprStmt", "expr": edits_record(s, own, 1, type_name), "line": dfv_line(s), "col": dfv_col(s)}
-    if get(s, "kind") is "LetOrAssign":
-        e = get_map(s, "value")
-        if get(e, "kind") is "Block" and has(e, "late"):
-            stmts = get_list(e, "stmts")
-            last = length(stmts) - 1
-            return append(part(stmts, 0, last), set(s, "value", get_map(stmts[last], "expr")))
     if kind is "IfBlock":
         last = edits_tail_branches(s, own, type_name)
     set(block, "stmts", append(part(stmts, 0, n - 1), last))
@@ -12518,21 +12537,28 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # programs are untouched.
     cn_src = get_list(program, "decls")
     cn_total = length(cn_src)
-    const_names = part([""], 0, 0)
-    edit const_name_list = const_names
-    const_exprs = part([{"kind": "Int", "value": "0"}], 0, 0)
-    edit const_expr_list = const_exprs
+    edit all_consts: [table] = []
+    edit cn_orb = ""
     loop cni in 0 until cn_total:
         cnd = cn_src[cni]
+        if get(cnd, "kind") is "OrbMark":
+            cn_orb = get(cnd, "name")
         if get(cnd, "kind") is "Const":
-            const_name_list = append(const_name_list, get(cnd, "name"))
-            const_expr_list = append(const_expr_list, get_map(cnd, "value"))
+            all_consts = append(all_consts, {"name": get(cnd, "name"), "value": get_map(cnd, "value"), "orb": cn_orb})
+            cn_key = otir_k1("constin", get(cnd, "name"))
+            edit owners: [text] = if slot_has(cn_key) then slot_get(cn_key) else []
+            if not has(owners, cn_orb):
+                owners = append(owners, cn_orb)
+                slot_set(cn_key, owners)
     edit program_const = program
     if length(all_consts) > 0:
         edit cn_out = part(cn_src, 0, 0)
+        edit cn_seen = consts_seen_by("", all_consts)
         loop cnj in 0 until cn_total:
             edit cnd2 = cn_src[cnj]
             cnk = get(cnd2, "kind")
+            if cnk is "OrbMark":
+                cn_seen = consts_seen_by(get(cnd2, "name"), all_consts)
             if cnk is not "Const":
                 # (`or cnk is "System"` used to be here. The parser emits no
                 # System decl - the keyword is gone - so the test could only
@@ -12545,12 +12571,12 @@ public define ast_program_to_ir(program: table) -> IRModule:
                     loop cpi in 0 until length(cn_params):
                         slot_set(otir_k2("constbound", "{cnj}", get_or(cn_params[cpi], "name", "")), 1)
                     note_bound(get_map(cnd2, "body"), "constbound", "{cnj}")
-                    edit cn_keep_names = part(const_name_list, 0, 0)
-                    edit cn_keep_exprs = part(const_expr_list, 0, 0)
-                    loop cn_ni in 0 until length(const_name_list):
-                        if not slot_has(otir_k2("constbound", "{cnj}", const_name_list[cn_ni])):
-                            cn_keep_names = append(cn_keep_names, const_name_list[cn_ni])
-                            cn_keep_exprs = append(cn_keep_exprs, const_expr_list[cn_ni])
+                    edit cn_keep_names: [text] = []
+                    edit cn_keep_exprs: [table] = []
+                    loop one in cn_seen:
+                        if not slot_has(otir_k2("constbound", "{cnj}", get(one, "name"))):
+                            cn_keep_names = append(cn_keep_names, get(one, "name"))
+                            cn_keep_exprs = append(cn_keep_exprs, get_map(one, "value"))
                     if length(cn_keep_names) > 0:
                         cnd2 = set(cnd2, "body", subst_block(get(cnd2, "body"), cn_keep_names, cn_keep_exprs))
                 cn_out = append(cn_out, cnd2)
