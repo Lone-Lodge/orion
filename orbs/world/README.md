@@ -26,6 +26,8 @@ loop id in count_down(edit g.fuse, g.who, dt):
   where a speed belongs. Types of only numbers lie packed, one after the other.
 - **The answer is the same every time**, on one core, on all of them and on the web.
   A system gives an object its new part from what that object had, and nothing else.
+- **Time can be turned back.** A world and its columns are values: `kept = g` keeps the
+  moment, `g = kept` goes back to it, and the same steps from there give the same again.
 - **Make and remove after a system, not in it**: `ids_where` and `count_down` answer
   who it is about, in the order of their places.
 
