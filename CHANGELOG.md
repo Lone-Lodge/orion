@@ -26,6 +26,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
   `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
   `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
+- **`fracture` orb** - walls, houses and anything of many blocks that break where they are
+  hit and fall when they have lost what carried them, the same way every time. What stands
+  costs next to nothing. `examples/ruins` is a town to tear down, with time to turn back.
+- **`standing`, `pull_out` and `beside` in `physics`**: one body of thousands of pieces that
+  can be taken out of it. A `ray` says which piece it found.
 - **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
   against the type and packs it to binary while the program is built; a wrong field or
   value is an error with the file and the line. `text as result T` does the same while the

@@ -66,7 +66,7 @@ town = build([draw(3, "fence", line)], ground, my_rules)
   on every machine and in a page. Keep the lists of lines there have been, and time can
   be turned back.
 - **`rebuild` builds what has changed and what is near it**, and leaves the rest.
-- **A `Piece` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form
+- **A `Shown` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form
   once with all its pieces. It is also the box that something heavy would hit.
 - **Ask why something is there**: `why(town[0], i)` says
   `stone < tower ring < tower < wall < line 1`.
