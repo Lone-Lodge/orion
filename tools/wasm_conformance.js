@@ -104,6 +104,7 @@ async function swarm() {
 
 // A castle that is shot at falls the same way on all cores and on the page's only one.
 // So does a car with a trailer over hills and a hanging bridge, and a town that is torn down.
+// Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
   fs.copyFileSync(path.join(ROOT, `examples/${name}/${name}.or`), source);
@@ -119,16 +120,16 @@ async function same_fall(name) {
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
 
-// The same lines become the same stones on the page, and going back and forth in time
+// The same lines become the same stones on the page, with nothing drawn, and going back and forth in time
 // leaves nothing behind.
 async function town() {
   const source = path.join(TMP, 'town.or');
   fs.copyFileSync(path.join(ROOT, 'examples/town/town.or'), source);
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'town.wasm')), { env: host.env });
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'town.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
   const program = host.start(instance);
   program.start();
   const last = program.moments() - 1n;
@@ -323,7 +324,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'chimes']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));

@@ -304,6 +304,12 @@ long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 
 #include "orion_rt.c"
 #include "screen_web.c"
 
+/* ---- speakers, for orbs/sound ---- */
+int IMPORT(host_speakers_want)(void);
+void IMPORT(host_speakers_play)(const void *samples, int frames);
+i64 spk_wanted(void) { return host_speakers_want(); }
+i64 spk_give(const void *list) { host_speakers_play(list_items(list), (int)(list_length(list) / 2)); return 0; }
+
 /* What a public function answers the page with is held until the page's next
  * call, so a text can be read out of memory and nothing has to be given back. */
 void orion_page_answer(long long word) {
