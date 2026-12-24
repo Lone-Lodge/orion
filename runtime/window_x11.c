@@ -1,0 +1,164 @@
+/* window_x11.c - the window on Linux, through X11 (or a Wayland desktop's own X).
+ *
+ * libX11 is loaded when a window is opened, so a program links without it and
+ * building needs no headers: what is used of them is written out here.
+ */
+#include "screen.h"
+#include <dlfcn.h>
+
+typedef struct _XDisplay Display;
+typedef unsigned long XID;
+typedef struct { int type; unsigned long serial; int send_event; Display *display; XID window; } XAnyEvent;
+typedef struct { XAnyEvent any; XID root, sub; unsigned long time; int x, y, x_root, y_root; unsigned state, code; int same; } XInputEvent;
+typedef struct { XAnyEvent any; XID window; int x, y, width, height; } XConfigureEvent;
+typedef struct { XAnyEvent any; XID type; int format; long data[5]; } XClientEvent;
+typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; long room[24]; } XEvent;
+enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, ClientMessage = 33 };
+
+#define X_FUNCTIONS(X) \
+    X(Display *, XOpenDisplay, (const char *)) \
+    X(int, XCloseDisplay, (Display *)) \
+    X(XID, XDefaultRootWindow, (Display *)) \
+    X(XID, XCreateSimpleWindow, (Display *, XID, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long)) \
+    X(int, XStoreName, (Display *, XID, const char *)) \
+    X(int, XChangeProperty, (Display *, XID, XID, XID, int, int, const unsigned char *, int)) \
+    X(int, XSelectInput, (Display *, XID, long)) \
+    X(XID, XInternAtom, (Display *, const char *, int)) \
+    X(int, XSetWMProtocols, (Display *, XID, XID *, int)) \
+    X(int, XMapWindow, (Display *, XID)) \
+    X(int, XDestroyWindow, (Display *, XID)) \
+    X(int, XFlush, (Display *)) \
+    X(int, XPending, (Display *)) \
+    X(int, XNextEvent, (Display *, XEvent *)) \
+    X(int, XPeekEvent, (Display *, XEvent *)) \
+    X(char *, XGetDefault, (Display *, const char *, const char *)) \
+    X(int, XLookupString, (XInputEvent *, char *, int, XID *, void *))
+#define DECLARE(answer, name, params) static answer (*p##name) params;
+X_FUNCTIONS(DECLARE)
+
+static Display *display;
+static XID window, delete_message;
+static int width, height, still_open;
+static double scale = 1;
+static const char *says = "";
+#include "screen_events.h"
+
+/* X counts keys from 8, and the ones a PC got later have numbers of their own. */
+static int key_of_scan_x(unsigned code) {
+    static const unsigned char later[] = {KEY_PAD_ENTER, KEY_RIGHT_CONTROL, KEY_PAD_DIVIDE, 0, KEY_RIGHT_ALT, 0, KEY_HOME, KEY_UP, KEY_PAGE_UP,
+                                          KEY_LEFT, KEY_RIGHT, KEY_END, KEY_DOWN, KEY_PAGE_DOWN, KEY_INSERT, KEY_DELETE};
+    int scan = (int)code - 8;
+    if (scan >= 96 && scan < 96 + (int)sizeof later) return later[scan - 96];
+    return scan == 125 || scan == 126 ? KEY_SUPER : key_of_scan(scan);
+}
+
+const char *wnd_says(void) { return orion_text_from_c(says); }
+void *wnd_handle(int which) { return which ? (void *)window : (void *)display; }
+i64 wnd_width(void) { return width; }
+i64 wnd_height(void) { return height; }
+double wnd_scale(void) { return scale; }
+
+i64 wnd_open(const char *title, i64 wide, i64 high) {
+    void *lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_GLOBAL);
+    if (!lib) return says = "this computer has no libX11, which a window needs", 0;
+#define FETCH(answer, name, params) \
+    if (!(p##name = (answer (*) params)dlsym(lib, #name))) return says = "libX11 lacks " #name, 0;
+    X_FUNCTIONS(FETCH)
+    display = pXOpenDisplay(NULL);
+    if (!display) return says = "there is no screen to open a window on (DISPLAY is not set, or nobody answers there)", 0;
+    const char *dpi = pXGetDefault(display, "Xft", "dpi");
+    if (dpi && atof(dpi) > 0) scale = atof(dpi) / 96;
+    width = (int)((double)wide * scale);
+    height = (int)((double)high * scale);
+    window = pXCreateSimpleWindow(display, pXDefaultRootWindow(display), 0, 0, (unsigned)width, (unsigned)height, 0, 0, 0);
+    /* keys, buttons, moves, size, focus */
+    pXSelectInput(display, window, 1 | 2 | 4 | 8 | 64 | (1 << 17) | (1 << 21));
+    delete_message = pXInternAtom(display, "WM_DELETE_WINDOW", 0);
+    pXSetWMProtocols(display, window, &delete_message, 1);
+    wnd_title(title);
+    pXMapWindow(display, window);
+    pXFlush(display);
+    still_open = 1;
+    return 1;
+}
+
+i64 wnd_title(const char *title) {
+    if (!display) return 0;
+    pXStoreName(display, window, title);
+    pXChangeProperty(display, window, pXInternAtom(display, "_NET_WM_NAME", 0), pXInternAtom(display, "UTF8_STRING", 0), 8, 0,
+                     (const unsigned char *)title, (int)strlen(title));
+    return 0;
+}
+
+static void read_event(XEvent *e) {
+    XInputEvent *in = &e->input;
+    switch (e->type) {
+    case KeyPress: {
+        event_add(EV_KEY_DOWN, key_of_scan_x(in->code), in->x, in->y);
+        char latin[16];
+        int n = pXLookupString(in, latin, sizeof latin, NULL, NULL);
+        for (int i = 0; i < n; i++)
+            if ((unsigned char)latin[i] >= 32 && latin[i] != 127) event_text((unsigned char)latin[i]);
+        break;
+    }
+    case KeyRelease:
+        /* A key held down says release and press again at the same moment. */
+        if (pXPending(display)) {
+            XEvent next;
+            pXPeekEvent(display, &next);
+            if (next.type == KeyPress && next.input.time == in->time && next.input.code == in->code) {
+                pXNextEvent(display, &next);
+                char latin[16];
+                int n = pXLookupString(&next.input, latin, sizeof latin, NULL, NULL);
+                for (int i = 0; i < n; i++)
+                    if ((unsigned char)latin[i] >= 32 && latin[i] != 127) event_text((unsigned char)latin[i]);
+                break;
+            }
+        }
+        event_add(EV_KEY_UP, key_of_scan_x(in->code), in->x, in->y);
+        break;
+    case ButtonPress:
+        if (in->code >= 4 && in->code <= 7)
+            event_add(EV_WHEEL, 0, in->code == 6 ? -120 : in->code == 7 ? 120 : 0, in->code == 4 ? 120 : in->code == 5 ? -120 : 0);
+        else event_add(EV_MOUSE_DOWN, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
+        break;
+    case ButtonRelease:
+        if (in->code < 4 || in->code > 7) event_add(EV_MOUSE_UP, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
+        break;
+    case MotionNotify: event_add(EV_MOUSE_MOVE, 0, in->x, in->y); break;
+    case FocusIn: event_add(EV_FOCUS, 0, 0, 0); break;
+    case FocusOut: event_add(EV_BLUR, 0, 0, 0); break;
+    case ConfigureNotify:
+        if (e->configure.width != width || e->configure.height != height) {
+            width = e->configure.width;
+            height = e->configure.height;
+            event_add(EV_RESIZE, 0, width, height);
+        }
+        break;
+    case ClientMessage:
+        if ((XID)e->client.data[0] == delete_message) {
+            event_add(EV_CLOSE, 0, 0, 0);
+            still_open = 0;
+        }
+        break;
+    }
+}
+
+i64 wnd_pump(void) {
+    if (!display) return 0;
+    while (pXPending(display)) {
+        XEvent e;
+        pXNextEvent(display, &e);
+        read_event(&e);
+    }
+    return still_open;
+}
+
+i64 wnd_close(void) {
+    still_open = 0;
+    if (!display) return 0;
+    pXDestroyWindow(display, window);
+    pXCloseDisplay(display);
+    display = NULL;
+    return 0;
+}

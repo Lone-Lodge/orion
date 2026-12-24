@@ -1,0 +1,82 @@
+# lights - two hundred thousand lights that the graphics card moves and draws, and that
+# follow the mouse. Hold a button to push them away.
+#
+# `place`, `paint`, `move`, `sky_corner` and `sky` are ordinary Orion functions: the card
+# runs them because `shader_of` hands them to it, and nothing here says which card it is.
+
+use gpu
+use math
+use rand
+use shader
+use window
+
+type Light: at: Vec2, speed: Vec2, hue: f32, size: f32
+type Air: shape: Vec2, pull: Vec2, strength: f32, step: f32, time: f32
+type Glow: at: Vec4, uv: Vec2, tint: Vec4
+type Show: lights: Given, move: Work, glow: Look, sky: Look
+
+define main() uses clock, random:
+    show("Lights", 1280, 800, begin, frame)
+
+define begin(_s: Screen) -> Show uses random:
+    srand(7)
+    edit lights: list of Light = []
+    loop _i in 0 until 200000:
+        turn = rand_float() * 6.2832
+        far = sqrt(rand_float()) * 1.4
+        # A few are large, most are dust.
+        size = 0.0016 + 0.007 * pow(rand_float(), 12)
+        lights = append(lights, Light{at: vec2(cos(turn) * far, sin(turn) * far), speed: vec2(0, 0), hue: rand_float(), size: size})
+    Show{lights: keep_data(lights), move: work(shader_of(move)), glow: look(shader_of(place), shader_of(paint), light: true), sky: look(shader_of(sky_corner), shader_of(sky))}
+
+define frame(it: Show, s: Screen) -> Show:
+    wide = s.width / max(s.height, 1)
+    # Until the mouse has been here the lights follow a point that wanders by itself.
+    alone = s.mouse_x is 0 and s.mouse_y is 0
+    pull = if alone then vec2(cos(s.time * 0.7) * 0.6, sin(s.time * 1.1) * 0.4)
+        else vec2((s.mouse_x / s.width * 2 - 1) * wide, 1 - s.mouse_y / s.height * 2)
+    air = one(Air{shape: vec2(1 / wide, 1), pull: pull, strength: if held(s, "mouse_left") then 0 - 3 else 1, step: min(s.step, 0.03), time: s.time})
+    compute(it.move, [it.lights, air])
+    draw(it.sky, 3, 1, [air])
+    draw(it.glow, 6, it.lights.count, [it.lights, air])
+    it
+
+# --- On the card ---
+
+define move(i: number, edit lights: list of Light, air: Air):
+    l = lights[i]
+    way = sub2(air.pull, l.at)
+    near = magnitude2(way) + 0.05
+    # Towards the point, and round it, each light a little in its own way.
+    pulled = scale2(way, air.strength * (0.7 + l.hue * 0.5) / near)
+    round_it = scale2(vec2(0 - way.y, way.x), (0.5 + l.hue * 0.6) / near)
+    # And along a wind that turns this way and that from place to place.
+    wind = vec2(sin(l.at.y * 5 + air.time * 0.6) + sin(l.at.y * 11 - air.time), cos(l.at.x * 6 - air.time * 0.5) + sin(l.at.x * 13 + air.time * 0.8))
+    push = add2(add2(pulled, round_it), scale2(wind, 0.35))
+    speed = scale2(add2(l.speed, scale2(push, air.step)), 1 - air.step * (0.8 + l.hue))
+    lights[i] = Light{..l, at: add2(l.at, scale2(speed, air.step)), speed: speed}
+
+define place(corner: number, item: number, lights: list of Light, air: Air) -> Glow:
+    l = lights[item]
+    c = square_corner(corner)
+    fast = min(magnitude2(l.speed) * 0.9, 1)
+    at = add2(l.at, scale2(c, l.size * (1 + fast)))
+    cold = vec4(0.15 + l.hue * 0.4, 0.35, 1, 0.22)
+    warm = vec4(1, 0.35 + l.hue * 0.3, 0.2, 0.3)
+    Glow{at: vec4(at.x * air.shape.x, at.y * air.shape.y, 0, 1), uv: c, tint: add4(scale4(cold, 1 - fast), scale4(warm, fast))}
+
+define paint(g: Glow) -> Vec4:
+    soft = max(1 - magnitude2(g.uv), 0)
+    vec4(g.tint.x, g.tint.y, g.tint.z, g.tint.w * soft)
+
+# One triangle that is larger than the window covers all of it.
+define sky_corner(corner: number, _item: number) -> Glow:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Glow{at: vec4(x, y, 0, 1), uv: vec2(x, y), tint: vec4(0, 0, 0, 1)}
+
+define sky(g: Glow, air: Air) -> Vec4:
+    at = vec2(g.uv.x / air.shape.x, g.uv.y)
+    near = 0.05 / (distance2(at, air.pull) + 0.15)
+    wave = 0.5 + 0.5 * sin(at.x * 2 + air.time * 0.3 + sin(at.y * 3 - air.time * 0.2))
+    vec4(0.015 + near * 0.25, 0.015 + wave * 0.02 + near * 0.1, 0.05 + wave * 0.05 + near * 0.3, 1)
