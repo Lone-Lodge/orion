@@ -1,0 +1,54 @@
+/* screen_events.h - the events a window has seen and nobody has asked for yet, and
+ * the loop. Included once, by the file that opens the window on this system. */
+i64 wnd_title(const char *title);
+i64 wnd_pump(void);
+i64 wnd_close(void);
+
+#define EVENT_ROOM 512
+static screen_event event_ring[EVENT_ROOM], event_now;
+static unsigned event_first, event_last;
+
+static screen_event *event_add(int kind, int key, int x, int y) {
+    /* Many small moves are one move. */
+    screen_event *last = event_last != event_first ? &event_ring[(event_last - 1) % EVENT_ROOM] : NULL;
+    if (last && kind == EV_MOUSE_MOVE && last->kind == kind) {
+        last->x = x;
+        last->y = y;
+        return last;
+    }
+    if (event_last - event_first == EVENT_ROOM) event_first++;
+    screen_event *e = &event_ring[event_last++ % EVENT_ROOM];
+    memset(e, 0, sizeof *e);
+    e->kind = kind;
+    e->key = key;
+    e->x = x;
+    e->y = y;
+    return e;
+}
+
+static __attribute__((unused)) void event_text(unsigned c) {
+    unsigned char *t = (unsigned char *)event_add(EV_TEXT, 0, 0, 0)->text;
+    if (c < 0x80) t[0] = (unsigned char)c;
+    else if (c < 0x800) t[0] = (unsigned char)(0xC0 | c >> 6), t[1] = (unsigned char)(0x80 | (c & 63));
+    else if (c < 0x10000) t[0] = (unsigned char)(0xE0 | c >> 12), t[1] = (unsigned char)(0x80 | (c >> 6 & 63)), t[2] = (unsigned char)(0x80 | (c & 63));
+    else t[0] = (unsigned char)(0xF0 | c >> 18), t[1] = (unsigned char)(0x80 | (c >> 12 & 63)), t[2] = (unsigned char)(0x80 | (c >> 6 & 63)), t[3] = (unsigned char)(0x80 | (c & 63));
+}
+
+/* The next event's kind, 0 when there is none; the rest is asked for after it. */
+i64 wnd_next(void) {
+    if (event_first == event_last) return 0;
+    event_now = event_ring[event_first++ % EVENT_ROOM];
+    return event_now.kind;
+}
+i64 wnd_event_key(void) { return event_now.key; }
+i64 wnd_event_x(void) { return event_now.x; }
+i64 wnd_event_y(void) { return event_now.y; }
+const char *wnd_event_text(void) { return orion_text_from_c(event_now.text); }
+
+/* `turn` again and again until the window is closed. In a page the browser does the
+ * asking, and this comes back at once. */
+i64 wnd_run(void *turn) {
+    while (wnd_pump()) orion_call_turn(turn, 0);
+    wnd_close();
+    return 0;
+}

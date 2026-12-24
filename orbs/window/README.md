@@ -1,18 +1,40 @@
 # window
 
-The app-first window block: a Win32 window plus the runtime's software
-framebuffer. Open, show a pixel frame, read input, pace, resize, close.
+One window: the same on Windows, Linux (X11), Mac and in a page, where it is a canvas.
+`orbit` links in what it needs by itself, so there is nothing to write in `Orbit.toml`.
 
-The project's `Orbit.toml` links the two C halves:
+Most programs draw with the orb [`gpu`](../gpu/README.md), whose `show` opens the window
+and hands each turn a `Screen`. This is what one can ask it:
 
+```orion
+if held(s, "w"): forward()
+if pressed(s, "space") or pressed(s, "mouse_left"): jump()
+loop e in s.events:
+    if e.what is "wheel": zoom(e.y)
+    if e.what is "text": name = name + e.key
 ```
-link = "../orion/runtime/win32_min.c ../orion/runtime/gdi_min.c -luser32 -lgdi32"
-```
 
-This is the GAME window path - it owns its framebuffer. Orion's `app` orb owns
-the other one: OS webview windows for web-UI apps (folio).
+- `s.width` and `s.height` are pixels, `s.mouse_x` and `s.mouse_y` count from the upper
+  left corner, and `s.scale` says how many pixels one of the designer's is.
+- `s.time` is seconds since the start and `s.step` since the last turn.
+- Nothing is held when another window takes the keys over.
 
-## Status
+**Events**: `key_down` `key_up` `text` `mouse_down` `mouse_up` `mouse_move` `wheel`
+`resize` `focus` `blur` `close`.
 
-It lives here under the extraction rule: it moves toward a shared orb when a
-second consumer exists.
+**Keys** are named after where they sit on an American keyboard, so W, A, S and D are under
+the same fingers everywhere. What a key writes comes as `text`.
+
+`a`-`z` `0`-`9` `f1`-`f12` `space` `enter` `escape` `tab` `backspace` `delete` `insert`
+`left` `right` `up` `down` `home` `end` `page_up` `page_down` `shift` `control` `alt` `super`
+`right_shift` `right_control` `right_alt` `caps_lock` `minus` `equals` `bracket_left`
+`bracket_right` `backslash` `semicolon` `quote` `backquote` `comma` `period` `slash` `less`
+`pad_0`-`pad_9` `pad_plus` `pad_minus` `pad_times` `pad_divide` `pad_enter` `pad_period`
+
+The mouse has `mouse_left` `mouse_right` `mouse_middle` `mouse_back` `mouse_forward`.
+
+Without `gpu`: `window_open`, `window_loop(turn)`, `screen_now`, `window_title` and
+`window_close`. Pads and touch are in the orb `input`.
+
+The C is `runtime/window_win.c`, `window_x11.c`, `window_mac.m`, and `orion_screen.js` for
+pages. Proven by `tools/screen_test.sh`.

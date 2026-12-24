@@ -273,6 +273,10 @@ define work() -> text:
   bitar, så `x is 0.1` stämmer om `x: f32 = 0.1`.
 - `round` går till närmaste heltal, och en halva bort från noll: `round(2.5)` är 3,
   `round(-2.5)` är -3.
+- `shader_of(f)` gör en vanlig funktion till en shader för grafikkortet, och svarar med den
+  som en `text` som orben `gpu` tar emot: `look(shader_of(place), shader_of(paint))`. Det
+  kortet inte kan (texter, tabeller, nya listor, utskrift, rekursion) vägras när programmet
+  byggs. Hur de skrivs står i `orbs/shader/README.md`.
 - Konvertering. **Ett `as` byter TYP, en funktion väljer REPRESENTATION:**
   `x as text`, `"7" as number`, `x as u8`. `to_whole(x)` / `to_real(x)` när du måste
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn

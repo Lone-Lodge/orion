@@ -1,0 +1,882 @@
+/* gpu_vulkan.c - the graphics card on Windows and Linux.
+ *
+ * The driver's Vulkan is loaded when the card is opened, so a program links without
+ * it. What orbs/gpu asks for is written down in one list of commands, which goes to
+ * the card when the picture is done. Everything is drawn in a picture of our own and
+ * copied to the window last, so what a program draws never depends on the window.
+ *
+ * ORION_GPU_CHECK=1 turns on Vulkan's own checks, where they are installed.
+ */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define VK_USE_PLATFORM_WIN32_KHR
+#else
+#include <dlfcn.h>
+typedef struct _XDisplay Display;
+typedef unsigned long Window, VisualID;
+#define VK_USE_PLATFORM_XLIB_KHR
+#endif
+#include "../vendor/vulkan_min.h"
+#include "screen.h"
+
+#define VK_GLOBAL(X) X(vkCreateInstance)
+#define VK_INSTANCE(X) \
+    X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
+    X(vkCreateDevice) X(vkGetDeviceProcAddr) X(vkDestroyInstance) X(vkEnumerateDeviceExtensionProperties)
+#define VK_SURFACE(X) \
+    X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) \
+    X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkDestroySurfaceKHR)
+#define VK_DEVICE(X) \
+    X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkDestroyDevice) X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) \
+    X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) X(vkResetFences) \
+    X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) \
+    X(vkAllocateMemory) X(vkFreeMemory) X(vkMapMemory) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkBindImageMemory) \
+    X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateShaderModule) X(vkDestroyShaderModule) \
+    X(vkCreateRenderPass) X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCreateDescriptorSetLayout) \
+    X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
+    X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
+    X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDispatch) X(vkCmdCopyBuffer) \
+    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage)
+#define VK_SWAP(X) \
+    X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
+#define VK_POINTER(name) static PFN_##name p##name;
+VK_GLOBAL(VK_POINTER) VK_INSTANCE(VK_POINTER) VK_SURFACE(VK_POINTER) VK_DEVICE(VK_POINTER) VK_SWAP(VK_POINTER)
+
+/* What the program keeps on the card, by the number it was given. A number is never
+ * used again, so one that was given back finds nothing. */
+typedef enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK } thing_kind;
+typedef struct {
+    thing_kind kind;
+    VkDeviceMemory memory;
+    VkBuffer buffer;
+    VkDeviceSize bytes, room;
+    VkImage image, depth;
+    VkImageView view, depth_view;
+    VkDeviceMemory depth_memory;
+    VkFramebuffer frame;
+    uint32_t width, height;
+    VkPipeline pipeline;
+    VkPipelineLayout layout;
+    VkDescriptorSetLayout set;
+    int slots;
+    char shapes[32]; /* 'b' for a list, 'p' for a picture */
+} thing;
+
+/* What a list of commands needs until the card is done with it. */
+#define RING_BYTES (4u << 20)
+typedef struct { VkBuffer buffer; VkDeviceMemory memory; unsigned char *at; VkDeviceSize used, room; } ring;
+typedef struct {
+    VkCommandPool pool;
+    VkCommandBuffer commands;
+    VkFence fence;
+    VkSemaphore ready;
+    ring *rings;
+    int ring_count, ring_now, waiting;
+    VkDescriptorPool *sets;
+    int set_count, set_now;
+    thing *dead;
+    int dead_count;
+} moment;
+
+/* What a slot of the next draw gets: a stretch of a buffer, or a picture. */
+typedef struct { VkBuffer buffer; VkDeviceSize from, bytes; VkImageView view; } gift;
+
+static VkInstance instance;
+static VkPhysicalDevice physical;
+static VkDevice device;
+static VkQueue queue;
+static uint32_t family;
+static VkPhysicalDeviceProperties card;
+static VkPhysicalDeviceMemoryProperties memories;
+static VkSurfaceKHR surface;
+static VkSwapchainKHR swapchain;
+static VkImage swap_images[16];
+static VkSemaphore swap_done[16];
+static uint32_t swap_count, swap_width, swap_height;
+static VkRenderPass pass_new, pass_on;
+static VkSampler smooth;
+
+#define MOMENTS 2
+static moment moments[MOMENTS];
+static int moment_now, recording, passing;
+static thing *things;
+static i64 thing_count;
+static gift gifts[32];
+static i64 screen_picture, target;   /* what is drawn on: the screen's picture, or another */
+static i64 pass_target;
+static float clear_colour[4] = {0, 0, 0, 1};
+static int clear_wanted;
+static char says[256];
+
+const char *gpu_says(void) { return orion_text_from_c(says); }
+const char *gpu_name(void) { return orion_text_from_c(card.deviceName); }
+i64 gpu_language(void) { return 1; }
+
+static int fail(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    vsnprintf(says, sizeof says, format, args);
+    va_end(args);
+    return 0;
+}
+
+/* The card is gone, or its memory is. There is nothing to go on with. */
+static void must(VkResult r, const char *what) {
+    if (r >= 0) return;
+    fprintf(stderr, "orion: the graphics card would not %s (%s)\n", what,
+            r == VK_ERROR_OUT_OF_DEVICE_MEMORY ? "its memory is used up" : r == VK_ERROR_OUT_OF_HOST_MEMORY ? "the computer's memory is used up"
+            : r == VK_ERROR_DEVICE_LOST ? "the driver stopped answering" : "Vulkan said no");
+    fflush(NULL);
+    exit(1);
+}
+
+static thing *thing_at(i64 id) { return &things[id]; }
+static i64 thing_new(thing_kind kind) {
+    static i64 room;
+    if (thing_count + 1 >= room) {
+        room = room ? room * 2 : 64;
+        things = realloc(things, (size_t)room * sizeof *things);
+        if (!things) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    }
+    if (!thing_count) memset(&things[thing_count++], 0, sizeof *things);
+    memset(&things[thing_count], 0, sizeof *things);
+    things[thing_count].kind = kind;
+    return thing_count++;
+}
+
+/* ---- Memory ---- */
+static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
+    for (int turn = 0; turn < 2; turn++) {
+        VkMemoryPropertyFlags flags = turn ? want : want | would_like;
+        for (uint32_t i = 0; i < memories.memoryTypeCount; i++) {
+            if (!(need.memoryTypeBits >> i & 1) || (memories.memoryTypes[i].propertyFlags & flags) != flags) continue;
+            VkMemoryAllocateInfo info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, need.size, i};
+            VkDeviceMemory memory;
+            VkResult r = pvkAllocateMemory(device, &info, NULL, &memory);
+            if (r == VK_SUCCESS) return memory;
+            if (turn) must(r, "give more memory");
+        }
+    }
+    must(VK_ERROR_OUT_OF_DEVICE_MEMORY, "give more memory");
+    return VK_NULL_HANDLE;
+}
+
+static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize bytes, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
+    VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = bytes;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    must(pvkCreateBuffer(device, &info, NULL, buffer), "keep a list");
+    VkMemoryRequirements need;
+    pvkGetBufferMemoryRequirements(device, *buffer, &need);
+    *memory = memory_for(need, want, would_like);
+    must(pvkBindBufferMemory(device, *buffer, *memory, 0), "keep a list");
+}
+
+/* ---- The list of commands ---- */
+static void thing_end(thing *t) {
+    if (t->frame) pvkDestroyFramebuffer(device, t->frame, NULL);
+    if (t->view) pvkDestroyImageView(device, t->view, NULL);
+    if (t->depth_view) pvkDestroyImageView(device, t->depth_view, NULL);
+    if (t->image) pvkDestroyImage(device, t->image, NULL);
+    if (t->depth) pvkDestroyImage(device, t->depth, NULL);
+    if (t->buffer) pvkDestroyBuffer(device, t->buffer, NULL);
+    if (t->memory) pvkFreeMemory(device, t->memory, NULL);
+    if (t->depth_memory) pvkFreeMemory(device, t->depth_memory, NULL);
+    if (t->pipeline) pvkDestroyPipeline(device, t->pipeline, NULL);
+    if (t->layout) pvkDestroyPipelineLayout(device, t->layout, NULL);
+    if (t->set) pvkDestroyDescriptorSetLayout(device, t->set, NULL);
+    memset(t, 0, sizeof *t);
+}
+
+/* The commands may still read it, so it goes when they are done. */
+static void thing_later(thing *t) {
+    moment *m = &moments[moment_now];
+    m->dead = realloc(m->dead, (size_t)(m->dead_count + 1) * sizeof *m->dead);
+    if (!m->dead) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    m->dead[m->dead_count++] = *t;
+    memset(t, 0, sizeof *t);
+}
+
+static VkCommandBuffer commands(void) {
+    moment *m = &moments[moment_now];
+    if (recording) return m->commands;
+    if (m->waiting) {
+        must(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX), "finish");
+        must(pvkResetFences(device, 1, &m->fence), "go on");
+        m->waiting = 0;
+    }
+    for (int i = 0; i < m->dead_count; i++) thing_end(&m->dead[i]);
+    m->dead_count = 0;
+    for (int i = 0; i < m->ring_count; i++) m->rings[i].used = 0;
+    m->ring_now = 0;
+    for (int i = 0; i < m->set_count; i++) pvkResetDescriptorPool(device, m->sets[i], 0);
+    m->set_now = 0;
+    VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
+    recording = 1;
+    return m->commands;
+}
+
+/* Whatever was written before is there for whatever comes after. */
+static void in_order(void) {
+    VkMemoryBarrier all = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    pvkCmdPipelineBarrier(commands(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &all, 0, NULL, 0, NULL);
+}
+
+static void image_to(VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                              from, to, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {aspect, 0, 1, 0, 1}};
+    pvkCmdPipelineBarrier(commands(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+}
+
+static void pass_end(void) {
+    if (!passing) return;
+    pvkCmdEndRenderPass(commands());
+    passing = 0;
+    in_order();
+}
+
+/* Sends what is written down; `wait` until the card has done it. */
+static void send(VkSemaphore first, VkSemaphore then, int wait) {
+    pass_end();
+    moment *m = &moments[moment_now];
+    must(pvkEndCommandBuffer(commands()), "take commands");
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, first ? 1 : 0, &first, &stage, 1, &m->commands, then ? 1 : 0, &then};
+    must(pvkQueueSubmit(queue, 1, &info, m->fence), "do its work");
+    m->waiting = 1;
+    recording = 0;
+    if (wait) must(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX), "finish");
+    moment_now = (moment_now + 1) % MOMENTS;
+}
+
+/* Room for `bytes` that both sides see, until these commands are done. */
+static unsigned char *lend(VkDeviceSize bytes, gift *where) {
+    commands();
+    moment *m = &moments[moment_now];
+    VkDeviceSize even = card.limits.minStorageBufferOffsetAlignment < 16 ? 16 : card.limits.minStorageBufferOffsetAlignment;
+    while (m->ring_now < m->ring_count && m->rings[m->ring_now].used + bytes > m->rings[m->ring_now].room) m->ring_now++;
+    if (m->ring_now == m->ring_count) {
+        m->rings = realloc(m->rings, (size_t)(m->ring_count + 1) * sizeof *m->rings);
+        if (!m->rings) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+        ring *r = &m->rings[m->ring_count++];
+        r->used = 0;
+        r->room = bytes > RING_BYTES ? bytes : RING_BYTES;
+        buffer_make(&r->buffer, &r->memory, r->room, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+        must(pvkMapMemory(device, r->memory, 0, VK_WHOLE_SIZE, 0, (void **)&r->at), "share memory");
+    }
+    ring *r = &m->rings[m->ring_now];
+    where->buffer = r->buffer;
+    where->from = r->used;
+    where->bytes = bytes;
+    where->view = VK_NULL_HANDLE;
+    r->used = (r->used + bytes + even - 1) / even * even;
+    return r->at + where->from;
+}
+
+/* ---- Lists ---- */
+
+/* An empty list still has to be something: one item of nothing. */
+static VkDeviceSize list_bytes(const void *list) {
+    VkDeviceSize bytes = (VkDeviceSize)(list_length(list) * list_item_bytes(list));
+    return bytes ? bytes : 256;
+}
+static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes) {
+    size_t there = (size_t)(list_length(list) * list_item_bytes(list));
+    memcpy(to, list_items(list), there);
+    if (bytes > there) memset(to + there, 0, (size_t)bytes - there);
+}
+
+/* The list as a gift for the next draws: a number below 0. */
+#define LENT_ROOM 4096
+static gift lent[LENT_ROOM];
+static unsigned lent_count;
+i64 gpu_lend(const void *list) {
+    gift g;
+    VkDeviceSize bytes = list_bytes(list);
+    list_copy_to(lend(bytes, &g), list, bytes);
+    lent[lent_count % LENT_ROOM] = g;
+    return -(i64)(lent_count++ % LENT_ROOM) - 1;
+}
+
+static void buffer_fill(thing *t, const void *list) {
+    gift g;
+    VkDeviceSize bytes = list_bytes(list);
+    list_copy_to(lend(bytes, &g), list, bytes);
+    pass_end();
+    in_order();
+    VkBufferCopy part = {g.from, 0, bytes};
+    pvkCmdCopyBuffer(commands(), g.buffer, t->buffer, 1, &part);
+    in_order();
+    t->bytes = bytes;
+}
+
+i64 gpu_buffer(const void *list) {
+    i64 id = thing_new(THING_BUFFER);
+    thing *t = thing_at(id);
+    t->room = list_bytes(list);
+    buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    buffer_fill(t, list);
+    return id;
+}
+
+i64 gpu_buffer_set(i64 id, const void *list) {
+    thing *t = thing_at(id);
+    VkDeviceSize bytes = list_bytes(list);
+    if (bytes > t->room) {
+        thing old = *t;
+        commands();
+        thing_later(&old);
+        t->room = bytes + bytes / 2;
+        buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    }
+    buffer_fill(t, list);
+    return 0;
+}
+
+/* What lies in the card's memory now, written over the items of `list`, which nobody
+ * else has. */
+i64 gpu_buffer_get(i64 id, void *list) {
+    thing *t = thing_at(id);
+    VkDeviceSize bytes = (VkDeviceSize)(list_length(list) * list_item_bytes(list));
+    if (bytes > t->bytes) bytes = t->bytes;
+    if (!bytes) return 0;
+    gift g;
+    unsigned char *at = lend(bytes, &g);
+    pass_end();
+    in_order();
+    VkBufferCopy part = {0, g.from, bytes};
+    pvkCmdCopyBuffer(commands(), t->buffer, g.buffer, 1, &part);
+    in_order();
+    send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+    memcpy((void *)list_items(list), at, (size_t)bytes);
+    return 0;
+}
+
+/* ---- Pictures ---- */
+#define COLOUR_FORMAT VK_FORMAT_R8G8B8A8_UNORM
+#define DEPTH_FORMAT VK_FORMAT_D32_SFLOAT
+
+static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+    VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = format;
+    info.extent = (VkExtent3D){w, h, 1};
+    info.mipLevels = info.arrayLayers = 1;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.usage = usage;
+    must(pvkCreateImage(device, &info, NULL, image), "keep a picture");
+    VkMemoryRequirements need;
+    pvkGetImageMemoryRequirements(device, *image, &need);
+    *memory = memory_for(need, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    must(pvkBindImageMemory(device, *image, *memory, 0), "keep a picture");
+    VkImageViewCreateInfo seen = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    seen.image = *image;
+    seen.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    seen.format = format;
+    seen.subresourceRange = (VkImageSubresourceRange){aspect, 0, 1, 0, 1};
+    must(pvkCreateImageView(device, &seen, NULL, view), "keep a picture");
+}
+
+static void picture_make(thing *t, uint32_t w, uint32_t h) {
+    pass_end();
+    t->width = w;
+    t->height = h;
+    image_make(&t->image, &t->view, &t->memory, w, h, COLOUR_FORMAT,
+               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    /* One layout for all uses: which one it is in is then never a question. */
+    image_to(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+}
+
+/* What a picture needs to be drawn on, made the first time it is. */
+static void picture_as_target(thing *t) {
+    if (t->frame) return;
+    image_make(&t->depth, &t->depth_view, &t->depth_memory, t->width, t->height, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    /* Nothing is near yet, also when the picture is drawn on without a background. */
+    VkClearDepthStencilValue farthest = {1, 0};
+    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    image_to(t->depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    pvkCmdClearDepthStencilImage(commands(), t->depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &farthest, 1, &all);
+    image_to(t->depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    VkImageView views[] = {t->view, t->depth_view};
+    VkFramebufferCreateInfo info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, pass_new, 2, views, t->width, t->height, 1};
+    must(pvkCreateFramebuffer(device, &info, NULL, &t->frame), "draw on a picture");
+}
+
+i64 gpu_picture(i64 w, i64 h, const void *pixels) {
+    if (w > card.limits.maxImageDimension2D || h > card.limits.maxImageDimension2D)
+        return fail("this card takes pictures up to %u pixels wide and high", card.limits.maxImageDimension2D);
+    i64 id = thing_new(THING_PICTURE);
+    thing *t = thing_at(id);
+    picture_make(t, (uint32_t)w, (uint32_t)h);
+    if (list_length(pixels)) {
+        gift g;
+        memcpy(lend((VkDeviceSize)(w * h * 4), &g), list_items(pixels), (size_t)(w * h * 4));
+        VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
+        pvkCmdCopyBufferToImage(commands(), g.buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
+    } else {
+        VkClearColorValue nothing = {{0, 0, 0, 0}};
+        VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
+    }
+    in_order();
+    return id;
+}
+
+/* The pixels of a picture, or of the screen for 0, as `list of u32`. */
+void *gpu_pixels(i64 id) {
+    thing *t = thing_at(id ? id : screen_picture);
+    i64 count = (i64)t->width * t->height;
+    void *list = orion_list_make_shaped(count, SHAPE_U32);
+    gift g;
+    unsigned char *at = lend((VkDeviceSize)(count * 4), &g);
+    pass_end();
+    in_order();
+    VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
+    pvkCmdCopyImageToBuffer(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, g.buffer, 1, &part);
+    in_order();
+    send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+    memcpy((void *)list_items(list), at, (size_t)(count * 4));
+    return list;
+}
+
+/* ---- Looks and works ---- */
+static VkShaderModule module_of(const void *words) {
+    VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)list_length(words) * 4, list_items(words)};
+    VkShaderModule module;
+    must(pvkCreateShaderModule(device, &info, NULL, &module), "take a shader");
+    return module;
+}
+
+/* `shapes` has a letter for each slot: 'b' for a list, 'p' for a picture. */
+static void layout_make(thing *t, const char *shapes) {
+    VkDescriptorSetLayoutBinding slots[32];
+    t->slots = (int)strlen(shapes);
+    memcpy(t->shapes, shapes, (size_t)t->slots);
+    for (int i = 0; i < t->slots; i++)
+        slots[i] = (VkDescriptorSetLayoutBinding){(uint32_t)i, shapes[i] == 'p' ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                                                  t->kind == THING_WORK ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+    VkDescriptorSetLayoutCreateInfo set = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, (uint32_t)t->slots, slots};
+    must(pvkCreateDescriptorSetLayout(device, &set, NULL, &t->set), "take a shader");
+    VkPipelineLayoutCreateInfo info = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &t->set, 0, NULL};
+    must(pvkCreatePipelineLayout(device, &info, NULL, &t->layout), "take a shader");
+}
+
+i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corners, const void *pixels, const char *shapes, i64 how) {
+    (void)corners_text, (void)pixels_text;
+    i64 id = thing_new(THING_LOOK);
+    thing *t = thing_at(id);
+    layout_make(t, shapes);
+    VkShaderModule vertex = module_of(corners), pixel = module_of(pixels);
+    VkPipelineShaderStageCreateInfo stages[] = {
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vertex, "main", NULL},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, pixel, "main", NULL}};
+    VkPipelineVertexInputStateCreateInfo nothing_in = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo threes = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_FALSE};
+    VkPipelineViewportStateCreateInfo view = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+    VkPipelineRasterizationStateCreateInfo raster = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    raster.lineWidth = 1;
+    VkPipelineMultisampleStateCreateInfo once = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    once.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    depth.depthTestEnable = depth.depthWriteEnable = how & LOOK_DEEP ? VK_TRUE : VK_FALSE;
+    depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    /* What lies under shines through as much as the colour's fourth number is below 1. */
+    VkBlendFactor behind = how & LOOK_LIGHT ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    VkPipelineColorBlendAttachmentState over = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, behind, VK_BLEND_OP_ADD,
+                                                VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 15};
+    VkPipelineColorBlendStateCreateInfo blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, VK_FALSE, 0, 1, &over, {0}};
+    VkDynamicState loose[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
+    VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
+                                         &blend, &dynamic, t->layout, pass_new, 0, VK_NULL_HANDLE, 0};
+    must(pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &t->pipeline), "take a shader");
+    pvkDestroyShaderModule(device, vertex, NULL);
+    pvkDestroyShaderModule(device, pixel, NULL);
+    return id;
+}
+
+i64 gpu_work(const char *text, const void *words, const char *shapes) {
+    (void)text;
+    i64 id = thing_new(THING_WORK);
+    thing *t = thing_at(id);
+    layout_make(t, shapes);
+    VkShaderModule module = module_of(words);
+    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
+    must(pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &t->pipeline), "take a shader");
+    pvkDestroyShaderModule(device, module, NULL);
+    return id;
+}
+
+/* ---- Drawing ---- */
+i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) {
+    if (id < 0) gifts[slot] = lent[-id - 1];
+    else gifts[slot] = (gift){thing_at(id)->buffer, 0, 0, thing_at(id)->view};
+    gifts[slot].bytes = (VkDeviceSize)(count * bytes);
+    return 0;
+}
+
+static VkDescriptorSet gifts_set(thing *t) {
+    moment *m = &moments[moment_now];
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    for (;;) {
+        if (m->set_now == m->set_count) {
+            m->sets = realloc(m->sets, (size_t)(m->set_count + 1) * sizeof *m->sets);
+            if (!m->sets) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+            VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024}};
+            VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, 1024, 2, sizes};
+            must(pvkCreateDescriptorPool(device, &info, NULL, &m->sets[m->set_count++]), "draw more");
+        }
+        VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, m->sets[m->set_now], 1, &t->set};
+        if (pvkAllocateDescriptorSets(device, &info, &set) == VK_SUCCESS) break;
+        m->set_now++;
+    }
+    VkWriteDescriptorSet writes[32];
+    VkDescriptorBufferInfo buffers[32];
+    VkDescriptorImageInfo images[32];
+    for (int i = 0; i < t->slots; i++) {
+        int picture = t->shapes[i] == 'p';
+        buffers[i] = (VkDescriptorBufferInfo){gifts[i].buffer, gifts[i].from, gifts[i].bytes};
+        images[i] = (VkDescriptorImageInfo){smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
+        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, (uint32_t)i, 0, 1,
+                                           picture ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, picture ? &images[i] : NULL,
+                                           picture ? NULL : &buffers[i], NULL};
+    }
+    pvkUpdateDescriptorSets(device, (uint32_t)t->slots, writes, 0, NULL);
+    return set;
+}
+
+/* Draws go to the target from here on, on a clean one when that was asked for. */
+static void pass_begin(void) {
+    if (passing && pass_target == target && !clear_wanted) return;
+    pass_end();
+    commands();
+    thing *t = thing_at(target);
+    picture_as_target(t);
+    in_order();
+    VkClearValue clears[2];
+    memcpy(clears[0].color.float32, clear_colour, sizeof clear_colour);
+    clears[1].depthStencil = (VkClearDepthStencilValue){1, 0};
+    VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, clear_wanted ? pass_new : pass_on, t->frame, {{0, 0}, {t->width, t->height}}, 2, clears};
+    pvkCmdBeginRenderPass(commands(), &info, VK_SUBPASS_CONTENTS_INLINE);
+    /* Up is up: Vulkan alone counts down the picture. */
+    VkViewport view = {0, (float)t->height, (float)t->width, -(float)t->height, 0, 1};
+    VkRect2D all = {{0, 0}, {t->width, t->height}};
+    pvkCmdSetViewport(commands(), 0, 1, &view);
+    pvkCmdSetScissor(commands(), 0, 1, &all);
+    clear_wanted = 0;
+    passing = 1;
+    pass_target = target;
+}
+
+i64 gpu_clear(double r, double g, double b, double a) {
+    clear_colour[0] = (float)r, clear_colour[1] = (float)g, clear_colour[2] = (float)b, clear_colour[3] = (float)a;
+    clear_wanted = 1;
+    pass_begin();
+    return 0;
+}
+
+i64 gpu_target(i64 id) {
+    /* The background that was asked for is for the one before. */
+    if (clear_wanted) pass_begin();
+    target = id ? id : screen_picture;
+    return 0;
+}
+
+i64 gpu_draw(i64 look, i64 corners, i64 items) {
+    thing *t = thing_at(look);
+    pass_begin();
+    VkDescriptorSet set = gifts_set(t);
+    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->pipeline);
+    pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
+    pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0);
+    return 0;
+}
+
+i64 gpu_run(i64 work, i64 turns) {
+    thing *t = thing_at(work);
+    pass_end();
+    in_order();
+    VkDescriptorSet set = gifts_set(t);
+    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->pipeline);
+    pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
+    i64 groups = (turns + 63) / 64;
+    pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1);
+    in_order();
+    return 0;
+}
+
+i64 gpu_forget(i64 id) {
+    thing *t = thing_at(id);
+    if (t->kind == THING_NONE) return 0;
+    if (passing && pass_target == id) pass_end();
+    commands();
+    thing_later(t);
+    return 0;
+}
+
+/* 0 when it was given back, and otherwise what it is. */
+i64 gpu_there(i64 id) { return id > 0 && id < thing_count ? (i64)things[id].kind : 0; }
+
+/* ---- The window ---- */
+static int swapchain_make(void) {
+    VkSurfaceCapabilitiesKHR can;
+    must(pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can), "look at the window");
+    uint32_t w = can.currentExtent.width == UINT32_MAX ? (uint32_t)wnd_width() : can.currentExtent.width;
+    uint32_t h = can.currentExtent.height == UINT32_MAX ? (uint32_t)wnd_height() : can.currentExtent.height;
+    if (!w || !h) return 0;
+    pvkDeviceWaitIdle(device);
+    VkSurfaceFormatKHR formats[64];
+    uint32_t n = 64;
+    pvkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &n, formats);
+    VkSurfaceFormatKHR format = formats[0];
+    for (uint32_t i = 0; i < n; i++)
+        if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM || formats[i].format == VK_FORMAT_R8G8B8A8_UNORM) {
+            format = formats[i];
+            break;
+        }
+    VkSwapchainKHR old = swapchain;
+    VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    info.surface = surface;
+    info.minImageCount = can.minImageCount + 1;
+    if (can.maxImageCount && info.minImageCount > can.maxImageCount) info.minImageCount = can.maxImageCount;
+    info.imageFormat = format.format;
+    info.imageColorSpace = format.colorSpace;
+    info.imageExtent = (VkExtent2D){w, h};
+    info.imageArrayLayers = 1;
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.preTransform = can.currentTransform;
+    info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    info.presentMode = VK_PRESENT_MODE_FIFO_KHR; /* in step with the screen; every card has it */
+    info.clipped = VK_TRUE;
+    info.oldSwapchain = old;
+    must(pvkCreateSwapchainKHR(device, &info, NULL, &swapchain), "show pictures in the window");
+    if (old) pvkDestroySwapchainKHR(device, old, NULL);
+    swap_count = 16;
+    must(pvkGetSwapchainImagesKHR(device, swapchain, &swap_count, swap_images), "show pictures in the window");
+    VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
+    for (uint32_t i = 0; i < swap_count; i++)
+        if (!swap_done[i]) must(pvkCreateSemaphore(device, &sign, NULL, &swap_done[i]), "show pictures in the window");
+    swap_width = w;
+    swap_height = h;
+    return 1;
+}
+
+/* A new picture begins, as large as the window. */
+i64 gpu_begin(i64 w, i64 h) {
+    thing *t = thing_at(screen_picture);
+    if (w > 0 && h > 0 && (t->width != w || t->height != h)) {
+        pass_end();
+        commands();
+        thing_later(t);
+        t->kind = THING_PICTURE;
+        picture_make(t, (uint32_t)w, (uint32_t)h);
+    }
+    target = screen_picture;
+    clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
+    clear_wanted = 1;
+    return 0;
+}
+
+/* The picture is done: onto the window with it. */
+i64 gpu_show(void) {
+    target = screen_picture;
+    if (clear_wanted) pass_begin();
+    pass_end();
+    if (!surface) {
+        send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
+        return 0;
+    }
+    /* The picture may have another size than the window has by now: it is stretched. */
+    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height()) && !swapchain_make()) {
+        send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+        return 0;
+    }
+    commands();
+    moment *m = &moments[moment_now];
+    uint32_t which;
+    VkResult r = pvkAcquireNextImageKHR(device, swapchain, UINT64_MAX, m->ready, VK_NULL_HANDLE, &which);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+        send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+        swap_width = 0;
+        return 0;
+    }
+    must(r, "show pictures in the window");
+    thing *t = thing_at(screen_picture);
+    in_order();
+    image_to(swap_images[which], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit part = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)t->width, (int32_t)t->height, 1}},
+                        {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)swap_width, (int32_t)swap_height, 1}}};
+    pvkCmdBlitImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, swap_images[which], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &part, VK_FILTER_LINEAR);
+    image_to(swap_images[which], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    send(m->ready, swap_done[which], 0);
+    VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_done[which], 1, &swapchain, &which, NULL};
+    r = pvkQueuePresentKHR(queue, &show);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swap_width = 0;
+    else must(r, "show pictures in the window");
+    return 0;
+}
+
+/* ---- Beginning and end ---- */
+static PFN_vkGetInstanceProcAddr driver(void) {
+#ifdef _WIN32
+    HMODULE lib = LoadLibraryA("vulkan-1.dll");
+    return lib ? (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(lib, "vkGetInstanceProcAddr") : NULL;
+#else
+    void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
+    return lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
+#endif
+}
+
+static VkRenderPass pass_make(VkAttachmentLoadOp load) {
+    VkAttachmentDescription both[] = {
+        {0, COLOUR_FORMAT, VK_SAMPLE_COUNT_1_BIT, load, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL},
+        {0, DEPTH_FORMAT, VK_SAMPLE_COUNT_1_BIT, load, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}};
+    VkAttachmentReference colour = {0, VK_IMAGE_LAYOUT_GENERAL}, depth = {1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription only = {0};
+    only.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    only.colorAttachmentCount = 1;
+    only.pColorAttachments = &colour;
+    only.pDepthStencilAttachment = &depth;
+    VkRenderPassCreateInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, NULL, 0, 2, both, 1, &only, 0, NULL};
+    VkRenderPass pass;
+    must(pvkCreateRenderPass(device, &info, NULL, &pass), "draw");
+    return pass;
+}
+
+/* The best card there is that can draw, count and reach the window. */
+static int card_choose(void) {
+    VkPhysicalDevice all[16];
+    uint32_t n = 16;
+    int best = -1;
+    pvkEnumeratePhysicalDevices(instance, &n, all);
+    for (uint32_t i = 0; i < n; i++) {
+        VkPhysicalDeviceProperties p;
+        VkQueueFamilyProperties families[32];
+        uint32_t m = 32;
+        pvkGetPhysicalDeviceProperties(all[i], &p);
+        if (p.apiVersion < VK_API_VERSION_1_1) continue;
+        int worth = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
+        pvkGetPhysicalDeviceQueueFamilyProperties(all[i], &m, families);
+        for (uint32_t k = 0; k < m && worth > best; k++) {
+            VkBool32 shows = VK_TRUE;
+            if (surface) pvkGetPhysicalDeviceSurfaceSupportKHR(all[i], k, surface, &shows);
+            if (!shows || (families[k].queueFlags & 3) != 3) continue;
+            best = worth;
+            physical = all[i];
+            family = k;
+            card = p;
+        }
+    }
+    return best >= 0;
+}
+
+/* Opens the card, for the window or for pictures alone. 0 and `gpu_says` when there
+ * is none to use. */
+i64 gpu_open(i64 with_window, i64 w, i64 h) {
+    if (device) return 1;
+    PFN_vkGetInstanceProcAddr find = driver();
+    if (!find) return fail("this computer has no Vulkan; install the graphics card's own driver");
+    pvkCreateInstance = (PFN_vkCreateInstance)find(NULL, "vkCreateInstance");
+    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, VK_API_VERSION_1_1};
+#ifdef _WIN32
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+#endif
+    const char *checks[] = {"VK_LAYER_KHRONOS_validation"};
+    const char *check = getenv("ORION_GPU_CHECK");
+    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 2 : 0, reach};
+    if (pvkCreateInstance(&info, NULL, &instance) != VK_SUCCESS) return fail("the graphics driver would not start%s", with_window ? " for a window" : "");
+#define VK_FIND(name) \
+    if (!(p##name = (PFN_##name)find(instance, #name))) return fail("the graphics driver is too old: it lacks %s", #name);
+    VK_INSTANCE(VK_FIND)
+    if (with_window) {
+        VK_SURFACE(VK_FIND)
+#ifdef _WIN32
+        PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)find(instance, "vkCreateWin32SurfaceKHR");
+        VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)wnd_handle(1)};
+#else
+        PFN_vkCreateXlibSurfaceKHR open = (PFN_vkCreateXlibSurfaceKHR)find(instance, "vkCreateXlibSurfaceKHR");
+        VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)wnd_handle(1)};
+#endif
+        if (!open || open(instance, &where, NULL, &surface) != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
+    }
+    if (!card_choose()) return fail("no graphics card here has Vulkan 1.1; a newer driver may help");
+    pvkGetPhysicalDeviceMemoryProperties(physical, &memories);
+    float first = 1;
+    VkDeviceQueueCreateInfo line = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, family, 1, &first};
+    /* What is read outside a list is nothing, and what is written there goes nowhere. */
+    VkPhysicalDeviceFeatures features = {0};
+    features.robustBufferAccess = VK_TRUE;
+    const char *swap[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, with_window ? 1 : 0, swap, &features};
+    if (pvkCreateDevice(physical, &want, NULL, &device) != VK_SUCCESS) return fail("%s would not start", card.deviceName);
+#define VK_FIND_ON(name) \
+    if (!(p##name = (PFN_##name)pvkGetDeviceProcAddr(device, #name))) return fail("the graphics driver is too old: it lacks %s", #name);
+    VK_DEVICE(VK_FIND_ON)
+    if (with_window) { VK_SWAP(VK_FIND_ON) }
+    pvkGetDeviceQueue(device, family, 0, &queue);
+    for (int i = 0; i < MOMENTS; i++) {
+        VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
+        must(pvkCreateCommandPool(device, &pool, NULL, &moments[i].pool), "start");
+        VkCommandBufferAllocateInfo one = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, moments[i].pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        must(pvkAllocateCommandBuffers(device, &one, &moments[i].commands), "start");
+        VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0};
+        must(pvkCreateFence(device, &fence, NULL, &moments[i].fence), "start");
+        VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
+        must(pvkCreateSemaphore(device, &sign, NULL, &moments[i].ready), "start");
+    }
+    VkSamplerCreateInfo sampler = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    must(pvkCreateSampler(device, &sampler, NULL, &smooth), "start");
+    pass_new = pass_make(VK_ATTACHMENT_LOAD_OP_CLEAR);
+    pass_on = pass_make(VK_ATTACHMENT_LOAD_OP_LOAD);
+    screen_picture = thing_new(THING_PICTURE);
+    picture_make(thing_at(screen_picture), (uint32_t)(w > 0 ? w : 1), (uint32_t)(h > 0 ? h : 1));
+    gpu_begin(w, h);
+    return 1;
+}
+
+i64 gpu_close(void) {
+    if (!device) return 0;
+    pvkDeviceWaitIdle(device);
+    for (i64 i = 1; i < thing_count; i++) thing_end(&things[i]);
+    for (int i = 0; i < MOMENTS; i++) {
+        moment *m = &moments[i];
+        for (int k = 0; k < m->dead_count; k++) thing_end(&m->dead[k]);
+        for (int k = 0; k < m->ring_count; k++) {
+            pvkDestroyBuffer(device, m->rings[k].buffer, NULL);
+            pvkFreeMemory(device, m->rings[k].memory, NULL);
+        }
+        for (int k = 0; k < m->set_count; k++) pvkDestroyDescriptorPool(device, m->sets[k], NULL);
+        pvkDestroyFence(device, m->fence, NULL);
+        pvkDestroySemaphore(device, m->ready, NULL);
+        pvkDestroyCommandPool(device, m->pool, NULL);
+        free(m->dead);
+        free(m->rings);
+        free(m->sets);
+        memset(m, 0, sizeof *m);
+    }
+    for (int i = 0; i < 16; i++)
+        if (swap_done[i]) pvkDestroySemaphore(device, swap_done[i], NULL);
+    if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
+    pvkDestroySampler(device, smooth, NULL);
+    pvkDestroyRenderPass(device, pass_new, NULL);
+    pvkDestroyRenderPass(device, pass_on, NULL);
+    pvkDestroyDevice(device, NULL);
+    if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
+    pvkDestroyInstance(instance, NULL);
+    free(things);
+    things = NULL;
+    thing_count = 0;
+    device = VK_NULL_HANDLE;
+    return 0;
+}

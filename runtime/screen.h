@@ -1,0 +1,73 @@
+/* screen.h - what the window and graphics backends share.
+ *
+ * One window and one graphics card a program. A backend is a file of its own for
+ * each system: window_win.c, window_x11.c and window_mac.m open the window,
+ * gpu_vulkan.c and gpu_metal.m draw in it, and in a page screen_web.c hands all of
+ * it to orion_screen.js. The functions are those that orbs/window and orbs/gpu
+ * declare. `orbit` links the files in when a program uses them.
+ */
+#ifndef ORION_SCREEN_H
+#define ORION_SCREEN_H
+#include <stdint.h>
+#ifndef __wasm__
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#endif
+
+typedef long long i64;
+
+/* orion_rt.c and orion_heap.c */
+extern const char *orion_text_from_c(const char *s);
+extern i64 list_item_bytes(const void *list);
+extern void *orion_list_make_shaped(i64 n, i64 shape);
+extern i64 orion_call_turn(void *closure, i64 arg);
+extern void orion_hold(i64 word);
+#define SHAPE_U32 7
+
+static inline i64 list_length(const void *list) { return ((const i64 *)list)[1]; }
+static inline const void *list_items(const void *list) { return (const i64 *)list + 2; }
+
+/* What a window tells. The numbers are those of `event_names` in orbs/window. */
+enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR };
+
+/* A key is named after where it sits, as on an American keyboard, so that WASD is
+ * under the same fingers everywhere. What it writes comes as EV_TEXT. The numbers are
+ * those of `key_names` in orbs/window. */
+enum {
+    KEY_NONE, KEY_A, KEY_0 = 27, KEY_F1 = 37, KEY_SPACE = 49, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_BACKSPACE, KEY_DELETE,
+    KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_SHIFT, KEY_CONTROL, KEY_ALT, KEY_SUPER, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
+    KEY_INSERT, KEY_MINUS, KEY_EQUALS, KEY_BRACKET_LEFT, KEY_BRACKET_RIGHT, KEY_BACKSLASH, KEY_SEMICOLON, KEY_QUOTE, KEY_BACKQUOTE,
+    KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_RIGHT_SHIFT, KEY_RIGHT_CONTROL, KEY_RIGHT_ALT, KEY_CAPS_LOCK, KEY_PAD_0,
+    KEY_PAD_PLUS = KEY_PAD_0 + 10, KEY_PAD_MINUS, KEY_PAD_TIMES, KEY_PAD_DIVIDE, KEY_PAD_ENTER, KEY_PAD_PERIOD, KEY_LESS, KEY_COUNT
+};
+#define LETTER(c) (KEY_A + (c) - 'a')
+
+/* The keys of a PC by the number they send; Windows and Linux agree on these. */
+static inline int key_of_scan(int scan) {
+    static const unsigned char keys[] = {
+        0, KEY_ESCAPE, KEY_0 + 1, KEY_0 + 2, KEY_0 + 3, KEY_0 + 4, KEY_0 + 5, KEY_0 + 6, KEY_0 + 7, KEY_0 + 8, KEY_0 + 9, KEY_0,
+        KEY_MINUS, KEY_EQUALS, KEY_BACKSPACE, KEY_TAB, LETTER('q'), LETTER('w'), LETTER('e'), LETTER('r'), LETTER('t'), LETTER('y'),
+        LETTER('u'), LETTER('i'), LETTER('o'), LETTER('p'), KEY_BRACKET_LEFT, KEY_BRACKET_RIGHT, KEY_ENTER, KEY_CONTROL,
+        LETTER('a'), LETTER('s'), LETTER('d'), LETTER('f'), LETTER('g'), LETTER('h'), LETTER('j'), LETTER('k'), LETTER('l'),
+        KEY_SEMICOLON, KEY_QUOTE, KEY_BACKQUOTE, KEY_SHIFT, KEY_BACKSLASH, LETTER('z'), LETTER('x'), LETTER('c'), LETTER('v'),
+        LETTER('b'), LETTER('n'), LETTER('m'), KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_RIGHT_SHIFT, KEY_PAD_TIMES, KEY_ALT, KEY_SPACE,
+        KEY_CAPS_LOCK, KEY_F1, KEY_F1 + 1, KEY_F1 + 2, KEY_F1 + 3, KEY_F1 + 4, KEY_F1 + 5, KEY_F1 + 6, KEY_F1 + 7, KEY_F1 + 8, KEY_F1 + 9,
+        0, 0, KEY_PAD_0 + 7, KEY_PAD_0 + 8, KEY_PAD_0 + 9, KEY_PAD_MINUS, KEY_PAD_0 + 4, KEY_PAD_0 + 5, KEY_PAD_0 + 6, KEY_PAD_PLUS,
+        KEY_PAD_0 + 1, KEY_PAD_0 + 2, KEY_PAD_0 + 3, KEY_PAD_0, KEY_PAD_PERIOD, 0, 0, KEY_LESS, KEY_F1 + 10, KEY_F1 + 11,
+    };
+    return scan >= 0 && scan < (int)sizeof keys ? keys[scan] : 0;
+}
+
+/* The events nobody has asked for yet. When they are too many the oldest go. */
+typedef struct { int kind, key, x, y; char text[8]; } screen_event;
+
+/* What orbs/gpu asks of a look: that nearer hides farther, that it adds light. */
+enum { LOOK_DEEP = 1, LOOK_LIGHT = 2 };
+
+/* The window's own handles, for the card: the window, and what it belongs to. */
+extern void *wnd_handle(int which);
+extern i64 wnd_width(void), wnd_height(void);
+
+#endif

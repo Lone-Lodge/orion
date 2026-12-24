@@ -282,6 +282,7 @@ double round(double v) {
     double whole = __builtin_elementwise_trunc(v), rest = v - whole;
     return rest >= 0.5 ? whole + 1 : rest <= -0.5 ? whole - 1 : whole;
 }
+/* clang calls this one when both what goes in and what comes out is an f32. */
 float roundf(float v) { return (float)round(v); }
 
 /* What clang calls for a product of 128 bits. */
@@ -301,6 +302,7 @@ long long __orion_monotonic_ms(void) { return (long long)host_monotonic_ms(); }
 long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 64; }
 
 #include "orion_rt.c"
+#include "screen_web.c"
 
 /* What a public function answers the page with is held until the page's next
  * call, so a text can be read out of memory and nothing has to be given back. */

@@ -2187,6 +2187,8 @@ static long long orion_call_one(void *clos, long long arg) {
         return ((long long (*)(void *, long long))(void *)real)(clos, arg);
     return ((long long (*)(long long))(void *)real)(arg);
 }
+/* One turn of a window's loop: `turn` is a closure that the window has kept. */
+long long orion_call_turn(void *turn, long long arg) { return value_let_go(orion_call_one(turn, arg)); }
 typedef struct { void *closures; long long arg; } run_work;
 static long long run_turn(void *what, long long i, long long end) {
     const run_work *work = (const run_work *)what;
