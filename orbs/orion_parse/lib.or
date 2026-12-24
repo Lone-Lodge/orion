@@ -1993,6 +1993,35 @@ define psr_match_bracket(tokens: [table], open_idx: number) -> number:
         i = i + 1
     result
 
+# The place of the `=` or `+=` that writes to the fields named at `position`, as
+# in `p.at.x = 4`, or -1.
+define psr_field_assign_at(tokens: [table], position: number) -> number:
+    edit at = position
+    loop:
+        if psr_peek_kind(tokens, at) is not "ident" or not psr_is_symbol(tokens, at + 1, "."):
+            break
+        at = at + 2
+    if at is position or psr_peek_kind(tokens, at) is not "ident" or psr_peek_kind(tokens, at + 1) is not "symbol":
+        return 0 - 1
+    op = psr_peek_value(tokens, at + 1)
+    if op is "=" or op is "+=" or op is "-=" or op is "*=" or op is "/=" then at + 1 else 0 - 1
+
+# `owner` with the field named at `position` changed, or a field of that one: the
+# names go on until the sign at `op_at`. The type has no name here, it is `owner`'s.
+define psr_with_field(tokens: [table], owner: table, position: number, op_at: number, value: table) -> table:
+    field = psr_peek_value(tokens, position)
+    # Its place is that of the `.`, as where a field is read.
+    line = psr_peek_line(tokens, position - 1)
+    col = psr_peek_col(tokens, position - 1)
+    held = {"kind": "Field", "object": owner, "field": field, "line": line, "col": col}
+    op = psr_peek_value(tokens, op_at)
+    edit new_value = value
+    if position + 1 < op_at:
+        new_value = psr_with_field(tokens, held, position + 2, op_at, value)
+    else if op is not "=":
+        new_value = {"kind": "Binary", "op": part(op, 0, 1), "left": held, "right": value, "line": line, "col": col}
+    {"kind": "StructCons", "name": "", "fields": [{"name": field, "value": new_value, "line": line, "col": col}], "spread": owner, "line": line, "col": col}
+
 # Is there more on the line the last statement ended on?
 define psr_line_goes_on(tokens: [table], position: number) -> truth:
     kind = psr_peek_kind(tokens, position)
@@ -2009,7 +2038,7 @@ define psr_skip_line(tokens: [table], position: number) -> number:
 define psr_leftover_error(tokens: [table], position: number) -> table:
     found = psr_peek_value(tokens, position)
     writes = found is "=" or found is "+=" or found is "-=" or found is "*=" or found is "/="
-    why = if psr_peek_kind(tokens, position) is "error" then found else if writes then "only a name or an element of a named list or table can be written to; to change a field, build the value again: `p = P\{..p, x: 4}`" else "`{found}` is left over: the statement before it is already complete"
+    why = if psr_peek_kind(tokens, position) is "error" then found else if writes then "only a name, its fields (`p.x`) or an element of a named list or table (`xs[i]`) can be written to; take the value out first, change it and put it back" else "`{found}` is left over: the statement before it is already complete"
     {"kind": "Error", "why": why, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
 
 # The node of one item inside brackets, or what is wrong with the token after it.
@@ -2212,6 +2241,9 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         # to `name = name OP expr`.
         compound_op_value = psr_peek_value(tokens, cursor + 1)
         is_compound_assign = (not is_mut_decl) and (not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and (compound_op_value is "+=" or compound_op_value is "-=" or compound_op_value is "*=" or compound_op_value is "/=")
+        # `p.x = v`, `p.at.x += v` - the value again, with that field changed.
+        field_op_at = if is_compound_assign or is_let_or_assign or is_typed_let then 0 - 1 else psr_field_assign_at(tokens, cursor)
+        is_field_assign = field_op_at >= 0
         # `break` - single-token statement, only meaningful inside a loop.
         is_break = kind_here is "ident" and value_here is "break"
         is_continue = kind_here is "ident" and value_here is "continue"
@@ -2339,6 +2371,12 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             # and writing your own slot is the sanctioned par_run pattern).
             statements = append(statements, {"kind": "LetOrAssign", "name": ia_name, "value": ia_set, "ia": 1, "line": ia_line, "col": ia_col})
             cursor = get_int(ia_val_result, "next")
+        if is_field_assign:
+            fa_rhs = psr_parse_expr(tokens, field_op_at + 1)
+            fa_name = {"kind": "Ident", "name": value_here, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
+            fa_value = psr_with_field(tokens, fa_name, cursor + 2, field_op_at, get_map(fa_rhs, "node"))
+            statements = append(statements, {"kind": "LetOrAssign", "name": value_here, "value": fa_value, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
+            cursor = get_int(fa_rhs, "next")
         if is_compound_assign:
             compound_name = value_here
             compound_op_text = psr_peek_value(tokens, cursor + 1)
@@ -2652,7 +2690,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                     ci = ci - 1
                 statements = append(statements, {"kind": "IfBlock", "cond": get_map(cond_probe, "node"), "then": get_map(then_body_result, "node"), "else": else_node, "line": psr_peek_line(tokens, cursor), "col": if_col})
                 cursor = if_cursor
-        is_plain_expr = not (is_example or is_compound_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
+        is_plain_expr = not (is_example or is_compound_assign or is_field_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
         if is_plain_expr:
             expr_result = psr_parse_expr(tokens, cursor)
             expr_next = get_int(expr_result, "next")

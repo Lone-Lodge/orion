@@ -70,6 +70,8 @@ type button: label: text, press: function(number) -> text   # en funktion som f�
 ```
 
 - `player{..p, hp: 60}` är en ny `player` med alla fält ur `p` utom de som skrivs ut.
+- `p.hp = 60` och `p.at.x += 1` ändrar ett fält i det `edit`-namn du håller: `p` blir ett nytt
+  värde med det fältet ändrat, och en kopia du tog innan är som den var.
 - En variant byggs som `command.add("x", 2)`, eller `add("x", 2)`, och läses i `choose`:
   `add(name, n) then ...`. Ett bart namn betyder din egen variant före en funktion med samma
   namn. I en orb gäller orbens egna namn: den ser aldrig programmets varianter.
@@ -158,7 +160,8 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 - `loop:` (oändlig, `break`), `loop x in xs:`, `loop i, x in xs:` (plats, värde).
   Samma två former över en `table`.
 - `0 to n` till och med, `0 until n` fram till.
-- `collect` samlar ur en loop, `where` filtrerar.
+- `collect` samlar ur en loop, `where` filtrerar. `ys = loop x in xs:` håller listan, och en
+  funktion som slutar med en samlande loop svarar med den.
 - `loop parallel i in 0 until n:` kör varven på flera trådar, så många som datorn har
   kärnor. En webbsida har en tråd och kör dem i tur och ordning, med samma svar.
   Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
