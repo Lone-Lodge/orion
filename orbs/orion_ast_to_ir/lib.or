@@ -2915,11 +2915,15 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # list is i64, so a capture is stored as its word - read it as i64, then
         # give it back the type recorded at make_closure.
         edit cap_type = ""
+        edit cap_fn = ""
         if get(list_node, "kind") is "Ident" and get(list_node, "name") is "__env" and get(idx_node, "kind") is "Int":
             slot_j = parse_int(get(idx_node, "value")) - 2
             cap_key = otir_k2("capty", fn_value.name, "{slot_j}")
             if slot_has(cap_key):
                 cap_type = slot_get(cap_key)
+            cap_known = otir_k2("capfn", fn_value.name, "{slot_j}")
+            if slot_has(cap_known):
+                cap_fn = slot_get(cap_known)
         if is_real_ir(cap_type) or storage_is_ptr(cap_type):
             pr_at = ir_fn_push(idx_r.function, ir_placed(ir_list_at(list_r.id, idx_r.id), otir_place(node)))
             pr_rt = ir_fn_push(pr_at.function, if is_real_ir(cap_type) then Inst{..ir_real_of_bits(pr_at.id), type_text: cap_type} else ir_int_to_ptr(pr_at.id, cap_type))
@@ -2933,6 +2937,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             at_inst_typed = Inst{op: at_inst.op, type_text: elem_type, value: at_inst.value, lhs: at_inst.lhs, rhs: at_inst.rhs, name: at_inst.name, args: at_inst.args}
             pr = ir_fn_push(idx_r.function, at_inst_typed)
             result = ConvResult{function: pr.function, scope: idx_r.scope, id: pr.id}
+        if cap_fn is not "":
+            slot_set(otir_k2("knownfn", fn_value.name, "{result.id}"), cap_fn)
     if is_len:
         arg_node = args[0]
         arg_r = ast_expr_to_ir(fn_value, scope, arg_node)
@@ -4641,13 +4647,18 @@ define note_handed(fn_value: IRFn, value_id: number, callee_g: text, spoken: tex
 
 # What the answer of a function that came in as a parameter is read as.
 define note_answer_read(fn_value: IRFn, value_id: number, as_type: text):
-    if value_id >= 0 and fn_value.instructions[value_id].op is "closure_call":
-        held = fn_value.instructions[fn_value.instructions[value_id].value]
+    straight = otir_k2("straight", fn_value.name, "{value_id}")
+    if value_id >= 0 and (fn_value.instructions[value_id].op is "closure_call" or slot_has(straight)):
+        held = fn_value.instructions[if slot_has(straight) then slot_get_number(straight) else fn_value.instructions[value_id].value]
         if held.op is "param":
             slot_set(otir_k2("answered", fn_value.name, "{held.value}"), as_type)
 
 # What parameter `index` of `callee` is called with; no "types" when unknown.
 define call_shape(callee: text, index: number, scope: Scope, depth: number) -> table:
+    # One made for the functions it is handed says what the one it was made from says.
+    from = if slot_has(otir_k1("instcallee", callee)) then slot_get(otir_k1("instcallee", callee)) else callee
+    if from is not callee and not slot_has(otir_k1("gen", from)):
+        return call_shape(from, index, scope, depth)
     if slot_has(otir_k1("decl", callee)):
         decl: table = slot_get(otir_k1("decl", callee))
         t = get_map(get_list(decl, "params")[index], "type")
@@ -4817,8 +4828,42 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - argument {i + 1} to `{spoken}` may have a fraction, and nothing says the function takes one; write its type, `function(number) -> number`")
     kept = fn_answer(held_type)
     answer = if signed and sig[length(sig) - 1] is 114 then "f64" else if is_real_ir(ret) then "i64" else if ret is "i64" and kept is not "" then kept else ret
+    known = known_fn(out, held_id)
+    if known is not "":
+        straight = straight_call(out, known, held_id, ids, scope)
+        if register_kind(straight.type_text) is register_kind(answer):
+            pr = ir_fn_push(out, Inst{..straight, type_text: answer})
+            slot_set(otir_k2("straight", out.name, "{pr.id}"), held_id)
+            return ConvResult{function: pr.function, scope: scope, id: pr.id}
     pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer, "called{length(out.instructions)}"))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
+
+# The function that value `id` is, when that is known: its name after a `1` for a
+# lambda, which is given its closure first, or a `0`. "" when it can be any.
+define known_fn(fn_value: IRFn, id: number) -> text:
+    inst = fn_value.instructions[id]
+    if inst.op is "make_closure":
+        return "{inst.lhs}{inst.name}"
+    key = otir_k2("knownfn", fn_value.name, "{id}")
+    if slot_has(key) then slot_get(key) else ""
+
+# The call by name of a known function, its type what it answers with, or "void"
+# when it takes something else than it is given.
+define straight_call(fn_value: IRFn, known: text, held_id: number, ids: [number], scope: Scope) -> Inst:
+    name = text_after(known, 1)
+    edit args = part([0], 0, 0)
+    if starts_text(known, "1"):
+        args = append(args, held_id)
+    args = args + ids
+    ret = if slot_has(otir_k1("instret", name)) then slot_get(otir_k1("instret", name)) else scope_lookup_fn_ret(scope, name)
+    edit fits = ret is not "" and slot_int_or_zero("otir:arity:" + name) is length(args)
+    loop i in 0 until (if fits then length(args) else 0):
+        fits = fits and register_kind(slot_get("otir:paramtype:" + name + ":{i}")) is register_kind(get_value_type(fn_value, args[i]))
+    ir_call(name, args, if fits then ret else "void")
+
+# What a value of the type travels in.
+define register_kind(t: text) -> text:
+    if t is "void" then "none" else if is_real_ir(t) then "real" else if storage_is_ptr(t) then "place" else "whole"
 
 # Does a body have to know this type to compare, print or hand on a value of it?
 # Whole numbers are what the shared body is written for.
@@ -4841,6 +4886,10 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     loop g in gens:
         binds = append(binds, "")
     edit key = ""
+    # A body made for the very function it is handed calls it by name. One that hands
+    # a new function on to itself would have no end of them.
+    edit known_fns = ""
+    depth = slot_int_or_zero(otir_k1("fndepth", fn_value.name))
     loop i in 0 until length(arg_ids):
         got = get_value_type(fn_value, arg_ids[i])
         want = slot_get("otir:paramtype:" + callee + ":{i}")
@@ -4848,6 +4897,9 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
             handed = handed_fn_type(got)
             if handed is not handed_fn_type(want):
                 key = key + " {i}=" + handed
+            its_fn = known_fn(fn_value, arg_ids[i])
+            if its_fn is not "" and depth < 4:
+                known_fns = known_fns + " {i}@" + its_fn
         else:
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), if is_dynamic_read(fn_value, arg_ids[i], true) then "_" else got, gens, binds)
     edit given = if key is "" then "" else "numbers with fractions"
@@ -4855,9 +4907,9 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         if needs_instance(binds[gi]):
             given = if is_real_ir(binds[gi]) then "numbers with fractions" else "`{friendly_type(binds[gi])}` for `{gens[gi]}`"
             key = key + " {gens[gi]}={binds[gi]}"
-    if key is "":
+    if key is "" and known_fns is "":
         return callee
-    known = otir_k2("instof", callee, key)
+    known = otir_k2("instof", callee, key + known_fns)
     if slot_has(known):
         return slot_get(known)
     if length(key) > 400:
@@ -4885,6 +4937,9 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
             handed = if given is handed_fn_type(want) then want else given
             slot_set(otir_k2("instfn", inst, "{i}"), handed)
             slot_set("otir:paramtype:" + inst + ":{i}", handed)
+            if known_fns is not "":
+                slot_set(otir_k1("fndepth", inst), depth + 1)
+                slot_set(otir_k2("handedfn", inst, "{i}"), known_fn(fn_value, arg_ids[i]))
         else:
             slot_set("otir:paramtype:" + inst + ":{i}", ast_type_to_ir_with_scope(get_map(params[i], "type"), scope))
         slot_set("otir:pknown:" + inst + ":{i}", slot_int_or_zero("otir:pknown:" + callee + ":{i}"))
@@ -4910,6 +4965,7 @@ define within_instance(name: text, within: text, scope: Scope) -> text:
     slot_set(otir_k1("instcallee", inst), base)
     loop kind in ["instat", "instgiven"]:
         slot_set(otir_k1(kind, inst), slot_get(otir_k1(kind, within)))
+    slot_set(otir_k1("fndepth", inst), slot_int_or_zero(otir_k1("fndepth", within)))
     decl: table = slot_get(otir_k1("decl", base))
     gens: [text] = if has(decl, "generics") then get_list(decl, "generics") else []
     loop g in gens:
@@ -5022,6 +5078,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             answers = if held_type is "fn" and slot_int_or_zero("otir:fnparam_gen:" + cap_name) is slot_int_or_zero("otir:tvgen") then slot_get("otir:fnparam_ret:" + cap_name) else ""
             cap_type = if storage_is_ptr(answers) or answers is "truth" then "fn=" + answers else held_type
             slot_set(otir_k2("capty", mc_fn_name, "{mci}"), cap_type)
+            its_fn = known_fn(mc_fn, mc_cap_r.id)
+            if its_fn is not "":
+                slot_set(otir_k2("capfn", mc_fn_name, "{mci}"), its_fn)
             if is_real_ir(cap_type):
                 mc_bits = ir_fn_push(mc_fn, ir_bits_of_real(mc_cap_r.id))
                 mc_fn = mc_bits.function
@@ -6187,6 +6246,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         if param_type is "f32":
             pr = ir_fn_push(pr.function, ir_round32(pr.id))
         fn_value = pr.function
+        if slot_has(otir_k2("handedfn", name, "{index}")):
+            slot_set(otir_k2("knownfn", name, "{pr.id}"), slot_get(otir_k2("handedfn", name, "{index}")))
         scope = scope_bind(scope, param_name, pr.id)
         # A `f: function(A, B) -> R` param carries a real signature the checker can
         # hold on to. The IR type erases to "fn", so record the arity here,

@@ -1,0 +1,161 @@
+# orion_inline - small functions over records of numbers are put where they are called.
+#
+#   orion_ast_to_ir -> orion_inline -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
+#
+# `at = add(at, scale(speed, dt))` hands a record from function to function, and each
+# would need memory of its own. In one function orion_pack sees that they are only
+# read from, and makes none of them. See README.md.
+
+use orion_ir
+use orion_pack
+
+# More instructions than this in one function, and it is called as it is.
+define most_put_in() -> number: 300
+define most_in_all() -> number: 6000
+
+# What a function that is put elsewhere may hold: nothing that has to be done once
+# for each call, like a variable of its own.
+define inline_ops() -> table of truth:
+    edit ops: table of truth = {}
+    loop op in ["param", "iconst", "fconst", "const_str", "iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "inot", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "sitofp", "fptosi", "round32", "widen64", "select", "fmath1", "fmath2", "label", "br", "br_if", "phi", "list_at", "list_len", "field_load", "struct_cons", "int_to_ptr", "real_of_bits", "bits_of_real", "call", "return"]:
+        ops[op] = true
+    ops
+
+public define inline_records(functions: list of IRFn) -> list of IRFn:
+    edit places: table of number = {}
+    loop i, f in functions:
+        places[f.name] = i
+    ops = inline_ops()
+    reads = ir_reads()
+    edit out = functions
+    edit state: list of number = []
+    loop f in functions:
+        state = append(state, 0)
+    loop i in 0 until length(functions):
+        inline_into(edit out, edit state, i, places, ops, reads)
+    out
+
+# `state`: 0 not looked at, 1 being looked at, 2 done and stays where it is, 3 done
+# and goes where it is called. The functions it calls are done before it is.
+define inline_into(edit functions: list of IRFn, edit state: list of number, at: number, places: table of number, ops: table of truth, reads: table of number):
+    if state[at] is not 0:
+        return
+    state[at] = 1
+    f = functions[at]
+    edit found = false
+    loop inst in f.instructions:
+        if inst.op is "call" and has(places, inst.name) and takes_or_gives(functions[places[inst.name]]):
+            inline_into(edit functions, edit state, places[inst.name], places, ops, reads)
+            found = found or state[places[inst.name]] is 3
+    if found:
+        functions[at] = with_calls(f, functions, state, places, reads)
+    state[at] = if takes_or_gives(f) and can_move(functions[at], ops) then 3 else 2
+
+# Is there a record of numbers in what the function is given or answers, and nothing
+# but such, numbers and functions in what it is given? A list or a text that the
+# caller goes on to change would be held by two for as long as the caller runs, and
+# copied.
+define takes_or_gives(f: IRFn) -> truth:
+    edit found = shape_size(f.return_type) > 0
+    loop param in f.params:
+        if shape_size(param.type_text) > 0:
+            found = true
+        else if register_of(param.type_text) is "place" and param.name is not "__env" and param.type_text is not "fn" and not starts_text(param.type_text, "fn:") and not starts_text(param.type_text, "fn="):
+            return false
+    found
+
+define can_move(f: IRFn, ops: table of truth) -> truth:
+    n = length(f.instructions)
+    if n is 0 or n > most_put_in():
+        return false
+    loop i, inst in f.instructions:
+        if not has(ops, inst.op):
+            return false
+        # One way out, at the end, with an answer.
+        if inst.op is "return" and (i < n - 1 or inst.value < 0):
+            return false
+        if inst.op is "call" and inst.name is f.name:
+            return false
+    last = f.instructions[n - 1]
+    last.op is "return" and register_of(f.instructions[last.value].type_text) is register_of(f.return_type)
+
+# What a value of the type travels in.
+define register_of(type_text: text) -> text:
+    if type_text is "f64" or type_text is "f32" then "real"
+    else if scalar_shape(type_text) >= 0 then "whole"
+    else "place"
+
+define fits(f: IRFn, call: Inst, insts: list of Inst) -> truth:
+    edit count = 0
+    loop inst in f.instructions:
+        if inst.op is "param":
+            count += 1
+            if inst.value >= length(call.args) or register_of(inst.type_text) is not register_of(insts[call.args[inst.value]].type_text):
+                return false
+    count <= length(call.args) and register_of(call.type_text) is register_of(f.return_type)
+
+define with_calls(f: IRFn, functions: list of IRFn, state: list of number, places: table of number, reads: table of number) -> IRFn:
+    insts = f.instructions
+    edit out: list of Inst = []
+    edit ids: list of number = []
+    # The block being written, and where the ones that have grown end.
+    edit block = "entry"
+    edit ends: table of text = {}
+    edit count = 0
+    loop inst in insts:
+        its = if inst.op is "call" and has(places, inst.name) then places[inst.name] else 0 - 1
+        if its >= 0 and state[its] is 3 and length(out) < most_in_all() and fits(functions[its], inst, insts):
+            count += 1
+            edit mine: list of number = []
+            edit args: list of number = []
+            loop arg in inst.args:
+                args = append(args, ids[arg])
+            edit now = block
+            body = functions[its].instructions
+            loop one in body:
+                if one.op is "param":
+                    mine = append(mine, args[one.value])
+                else if one.op is "return":
+                    ids = append(ids, mine[one.value])
+                else:
+                    if one.op is "label": now = "{one.name}.in{count}"
+                    moved = moved_inst(one, mine, reads)
+                    out = append(out, Inst{..moved, name: if names_blocks(one.op) then blocks_in(one.name, block, count) else one.name})
+                    mine = append(mine, length(out) - 1)
+            ends[block_name(ends, block)] = now
+            block = now
+        else:
+            moved = moved_inst(inst, ids, reads)
+            out = append(out, Inst{..moved, name: if inst.op is "phi" then blocks_now(inst.name, ends) else inst.name})
+            ids = append(ids, length(out) - 1)
+            if inst.op is "label" or inst.op is "closure_call": block = inst.name
+    IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: out}
+
+# The name the block had before something was put in it.
+define block_name(ends: table of text, block: text) -> text:
+    loop name, end in ends:
+        if end is block:
+            return name
+    block
+
+define names_blocks(op: text) -> truth:
+    op is "label" or op is "br" or op is "br_if" or op is "phi"
+
+# The names of a function's blocks where it is put: it begins in the block that called.
+define blocks_in(names: text, caller: text, count: number) -> text:
+    edit out: list of text = []
+    loop name in split_bytes(names, 124):
+        out = append(out, if name is "entry" then caller else "{name}.in{count}")
+    joined_names(out)
+
+define blocks_now(names: text, ends: table of text) -> text:
+    edit out: list of text = []
+    loop name in split_bytes(names, 124):
+        out = append(out, if has(ends, name) then ends[name] else name)
+    joined_names(out)
+
+define joined_names(names: list of text) -> text:
+    edit out = names[0]
+    loop i in 1 until length(names):
+        out = "{out}|{names[i]}"
+    out
