@@ -40,7 +40,11 @@ public type Chunk: ruin: u32, block: u32, count: u32, from: Vec3
 #   splits    joules for each kilo that break a block into shards; 0 never
 #   shards    no more than this many of them
 #   chunk     blocks that at most fall as one
-public type Ruins: all: list of Ruin, chunks: Column<Chunk>, juts: f32, bears: f32, splits: f32, shards: number, chunk: number
+#   lowest    what comes loose is gone below this height
+# `steps` is how many there have been, and `were_at` where all bodies were a while ago.
+public type Ruins: all: list of Ruin, chunks: Column<Chunk>, juts: f32, bears: f32, splits: f32, shards: number, chunk: number, lowest: f32, steps: number, were_at: list of Stood
+# Where a body was, and how it was turned.
+public type Stood: at: Vec3, turned: Quat
 
 # Where a block is, and whether it still stands. `there` is false when it is in shards or
 # was taken away.
@@ -60,7 +64,7 @@ least_hit = 150
 # As much of a hit goes to getting blocks loose, and the rest to throwing them.
 to_break = 0.4
 # Kilos that a chunk does not break into less than.
-lightest = 15
+lightest = 60
 
 # --- Building ---
 
@@ -71,7 +75,7 @@ public define block_of(shape: Shape, at: Vec3, turned: Quat = quat_none(), heavy
 
 public define new_ruins() -> Ruins:
     example length(new_ruins().all) is 0
-    Ruins{all: [], chunks: new_column(), juts: 1.5, bears: 900000, splits: 90, shards: 400, chunk: 24}
+    Ruins{all: [], chunks: new_column(), juts: 1.5, bears: 900000, splits: 90, shards: 400, chunk: 24, lowest: -50, steps: 0, were_at: []}
 
 define middle_of(b: Block) -> Vec3: add(b.at, turn(b.turned, b.shape.middle))
 
@@ -286,10 +290,52 @@ public define crumble(edit ruins: Ruins, edit bodies: Column<Body>, edit space: 
             r.shaken -= 1
             ruins.all[k] = r
     # What breaks in the step goes on with half the speed it had before.
+    calm_down(edit bodies, edit ruins, edit world)
     edit speeds: list of Pose = []
     loop b in bodies.items: speeds = append(speeds, Pose{at: b.at, from: origin, turned: b.turned, speed: b.speed, spin: b.spin})
     simulate(edit bodies, edit space, world, dt)
     break_what_fell(edit ruins, edit bodies, edit space, edit world, speeds)
+
+# In a heap of rubble there is always somebody who rocks a little, and keeps all of it awake.
+# Whoever has got nowhere in half a second is told to be still: when all are, they sleep.
+define calm_down(edit bodies: Column<Body>, edit ruins: Ruins, edit world: World):
+    ruins.steps += 1
+    # What hardly moves loses some of its speed; what falls is soon faster than that.
+    loop slot, turn_now in ruins.chunks.turns:
+        if turn_now is not 0 and turn_now is world.turns[slot] and not is_resting(bodies.items[slot]):
+            b = bodies.items[slot]
+            fast = magnitude(b.speed) + magnitude(b.spin) * magnitude(b.shape.wide)
+            keeps = 0.6 + fast
+            if keeps < 1: bodies.items[slot] = Body{..b, speed: scale(b.speed, keeps), spin: scale(b.spin, keeps)}
+    if ruins.steps % calm_each is not 0: return
+    edit busy: list of u32 = []
+    edit told = 0
+    loop slot in 0 until length(bodies.items):
+        b = bodies.items[slot]
+        if slot >= length(ruins.were_at): ruins.were_at = append(ruins.were_at, long_ago)
+        if b.mass > 0 and bodies.turns[slot] is world.turns[slot] and not is_resting(b):
+            if is_as_it_was(ruins.were_at[slot], b):
+                bodies.items[slot] = stilled(b)
+                told += 1
+            else:
+                busy = append(busy, slot as u32)
+            ruins.were_at[slot] = Stood{at: b.at, turned: b.turned}
+            # Out at sea there is no ground, and what came loose would fall for ever.
+            if b.at.y < ruins.lowest and has_part(ruins.chunks, world, Id{slot: slot, turn: world.turns[slot]}): _ = remove(edit world, Id{slot: slot, turn: world.turns[slot]})
+    # The last few that slide a little do not keep all the others up.
+    if length(busy) * 20 < told:
+        loop slot in busy:
+            if magnitude(bodies.items[slot].speed) < 0.5: bodies.items[slot] = stilled(bodies.items[slot])
+
+define stilled(b: Body) -> Body: Body{..b, speed: origin, spin: origin, still: 1}
+
+calm_each = 30
+nowhere_far = 0.08
+long_ago = Stood{at: Vec3{x: 0, y: 1.0e9, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}}
+
+# Within nowhere_far, and turned by no more than seven degrees.
+define is_as_it_was(was: Stood, b: Body) -> truth:
+    distance(was.at, b.at) < nowhere_far and abs(was.turned.x * b.turned.x + was.turned.y * b.turned.y + was.turned.z * b.turned.z + was.turned.w * b.turned.w) > 0.998
 
 # Who is just about to hit something that stands? What it gets loose is loose before the
 # two meet, so that it is pushed away and does not stop the one that comes like a rock.
@@ -402,12 +448,26 @@ define set_loose(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space
     edit mass: f32 = 0
     loop m in members: mass += ruins.all[k].blocks[m].mass
     if length(members) > 1:
-        shape = made_of(edit space, loop m in members: collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
+        shape = made_of(edit space, loop m in largest(ruins.all[k].blocks, members): collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
         from = shape.middle
         turned = pose.turned
     id = new_body(edit bodies, edit world, shape, mass, from, turned, pose)
     put(edit ruins.chunks, world, id, Chunk{ruin: k, block: members[0], count: length(members), from: from})
     held_from_now(edit ruins, edit space, k, members, id)
+
+# What a chunk meets others with: tiles on a board follow the board. More of them cost
+# much and are not seen.
+felt_blocks = 4
+
+define largest(blocks: list of Block, members: list of u32) -> list of u32:
+    if length(members) <= felt_blocks: return members
+    edit out: list of u32 = []
+    loop _i in 0 until felt_blocks:
+        edit best = -1
+        loop m in members:
+            if not has(out, m) and (best < 0 or blocks[m].shape.volume > blocks[best].shape.volume): best = m
+        out = append(out, best as u32)
+    out
 
 # A box a little smaller, so that it does not stick between those it stood between.
 define eased_off(shape: Shape) -> Shape:
@@ -554,17 +614,9 @@ define note_hit(edit hits: list of Struck_block, ruins: Ruins, bodies: Column<Bo
             if ruins.all[k].id.slot is slot and exists(world, ruins.all[k].id): hits = append(hits, Struck_block{ruin: k, block: part, slot: slot, at: at, energy: energy})
         return
     if slot >= length(ruins.chunks.items) or ruins.chunks.turns[slot] is not world.turns[slot] or ruins.chunks.items[slot].count is 0 or bodies.items[slot].mass <= 0: return
+    # In a chunk it is all one which of them it was.
     c = ruins.chunks.items[slot]
-    edit number = to_whole(c.block)
-    if c.count > 1:
-        edit left = part
-        loop i, held in ruins.all[c.ruin].holder:
-            if held.slot is slot and held.turn is world.turns[slot]:
-                if left is 0:
-                    number = i
-                    break
-                left -= 1
-    hits = append(hits, Struck_block{ruin: c.ruin, block: number, slot: slot, at: at, energy: energy})
+    hits = append(hits, Struck_block{ruin: c.ruin, block: c.block, slot: slot, at: at, energy: energy})
 
 # A push out from a place, of so many joules in all, that nobody feels `wide` metres away:
 # near it blocks come loose, and what is loose flies away.
