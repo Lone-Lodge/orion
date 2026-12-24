@@ -758,7 +758,13 @@ void *realloc(void *p, size_t n) {
 enum { SHAPE_TRUTH, SHAPE_F32, SHAPE_I8, SHAPE_U8, SHAPE_I16, SHAPE_U16, SHAPE_I32, SHAPE_U32, SHAPE_WORD, SHAPE_RECORD = 16 };
 /* What the compiler says about the records, from SHAPE_RECORD on: how many bytes,
  * how many fields, and for each its shape and where it lies. */
+#if defined(__wasm__)
+/* A page can call what the program exports without ever running its `main`. */
+extern const long long *const orion_shape_rows[];
+const long long *const *orion_shapes = orion_shape_rows;
+#else
 const long long *const *orion_shapes = NULL;
+#endif
 
 static inline long long list_shape(const long long *list) { return list[0] < 0 ? -list[0] >> SHAPE_SHIFT : SHAPE_WORD; }
 static inline long long list_room(const long long *list) {
