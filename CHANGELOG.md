@@ -101,6 +101,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
+  lookups among 16,000 keys take 5 ms, and took 4 seconds. Taking a key out no longer makes the
+  whole index again.
 - **`orbit fmt` gives code one layout**: indents, spaces, comments and blank
   lines. It checks that the result is the same program, never moves a line break,
   and goes into subfolders. The VS Code extension formats with it too.
