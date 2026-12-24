@@ -66,6 +66,7 @@ The ones worth knowing by name:
 | `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
+| `tools/health_ci.py` | the same from a CI run, for Windows and macOS |
 | `tools/compare.py` | the same small programs in Orion, C, Rust, Go, Java, JavaScript and Python |
 | `tools/runtime_bench.sh` | how fast the code it emits runs |
 
@@ -88,18 +89,17 @@ lines ask for from its own JavaScript, calls `main` and the `public` functions o
 file, and hands over the rest with `orionHost` from `orion_host.js`;
 `examples/wasm_demo` shows the first half and `docs/playground.js` the second. An
 Orion `int` or whole `number` crosses as a BigInt, a real as a number.
+Called through `host.start(instance)`, a function that calls itself too deep stops
+with the same message as natively.
 
 What a page does not have (sockets, processes, tasks that wait) is refused by name
 when it is built. `node tools/playground.js` serves the Field Guide with its samples
 runnable in the browser.
 
-`orion prog.or prog.wasm orbs` still reaches an older backend that writes wasm
-directly. No page here uses it any more, and only `negative_test.sh` runs it.
-
 ## Layout
 
 ```
-orbs/       the libraries, and the compiler itself (lex, parse, ir, emit, wasm)
+orbs/       the libraries, and the compiler itself (lex, parse, ir, emit)
 runtime/    the C runtime the emitted code links against
 vendor/     third-party C an orb links against: sqlite, whisper.cpp
 tools/      bootstrap, test harnesses, benches, the LSP, orbit, the playground

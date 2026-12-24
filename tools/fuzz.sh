@@ -49,7 +49,7 @@ mutate() {  # $1 = source, $2 = destination
     size=$(wc -c < "$src")
     lines=$(wc -l < "$src")
     [ "$size" -lt 8 ] && { cp "$src" "$dst"; return; }
-    op=$((RANDOM % 6))
+    op=$((RANDOM % 7))
     pos=$((RANDOM % (size - 1)))
     case "$op" in
         0)  # drop one byte
@@ -64,6 +64,16 @@ mutate() {  # $1 = source, $2 = destination
         4)  # delete a line
             if [ "$lines" -lt 2 ]; then cp "$src" "$dst"; else
                 n=$((RANDOM % lines + 1)); sed "${n}d" "$src" > "$dst"; fi ;;
+        6)  # put another of its own words in a word's place: it parses, and means nonsense
+            awk -v a="$RANDOM" -v b="$RANDOM" '
+                { line[NR] = $0; if ($0 ~ /^ *#/) next
+                  rest = $0; off = 0
+                  while (match(rest, /"[^"]*"|[A-Za-z_][A-Za-z_0-9]*|[0-9]+/)) {
+                      n++; at[n] = NR; from[n] = off + RSTART; len[n] = RLENGTH; word[n] = substr(rest, RSTART, RLENGTH)
+                      off += RSTART + RLENGTH - 1; rest = substr(rest, RSTART + RLENGTH) } }
+                END { a = a % n + 1; b = b % n + 1; r = at[a]
+                      line[r] = substr(line[r], 1, from[a] - 1) word[b] substr(line[r], from[a] + len[a])
+                      for (i = 1; i <= NR; i++) print line[i] }' "$src" > "$dst" ;;
         5)  # repeat a line
             if [ "$lines" -lt 2 ]; then cp "$src" "$dst"; else
                 n=$((RANDOM % lines + 1)); awk -v n="$n" '{print; if (NR == n) print}' "$src" > "$dst"; fi ;;
@@ -95,45 +105,35 @@ for i in $(seq "$ITERS"); do
     case "$out" in
         *"ACCESS VIOLATION"*|*"Segmentation fault"*)
             crashes=$((crashes + 1)); report CRASH "$case_file" "$(basename "$seed_file")"; continue ;;
-        *"list index"*|*"out of range"*|*"division by zero"*|*"no key"*)
-            # The compiler tripping its OWN runtime guard is an internal error:
-            # a malformed program deserves a diagnostic, not a trap. But
-            # `ERROR at file:line:col - division by zero` IS the diagnostic -
-            # the compiler rejecting a literal `/ 0` in the input. Only the
-            # unlocated form is a trap.
-            if echo "$out" | grep -qE "ERROR at .+:[0-9]+:[0-9]+"; then
-                ok=$((ok + 1))
-            else
-                internals=$((internals + 1))
-                report INTERNAL "$case_file" "$(echo "$out" | grep -m1 -oE '(list index|out of range|division by zero|no key)[^\"]*' | cut -c1-60)"
-            fi
-            continue ;;
     esac
+    # The compiler tripping its OWN runtime guard is an internal error: a malformed
+    # program deserves a diagnostic, not a trap, and it may come after some.
+    trap="$(echo "$out" | grep -v "ERROR" | grep -m1 -oE "^orion: (list index|no key|too deep|division|.*does not fit|.*out of range).*")"
+    if [ -n "$trap" ]; then
+        internals=$((internals + 1)); report INTERNAL "$case_file" "$(echo "$trap" | cut -c1-90)"; continue
+    fi
     if [ "$code" = "0" ]; then
         ok=$((ok + 1)); continue
     fi
-    # Rejected: it must say WHERE. `ERROR at <path>:<line>:<col>` is the healthy
-    # shape; `at line 0:0` means the node carried no position.
-    if echo "$out" | grep -qE "ERROR at .+:[0-9]+:[0-9]+"; then
+    # Rejected: EVERY error must say where. `ERROR at <path>:<line>:<col>` is the
+    # healthy shape; `line 0:0` means the node carried no position.
+    lost="$(echo "$out" | grep "ERROR" | grep -vE "ERROR at .+\.or:[1-9][0-9]*:[0-9]+")"
+    if [ -n "$lost" ]; then
+        unlocated=$((unlocated + 1)); report UNLOCATED "$case_file" "$(echo "$lost" | head -1 | cut -c1-70)"
+    elif [ -n "$(echo "$out" | grep "orion:")" ]; then
         ok=$((ok + 1))
-    elif echo "$out" | grep -qE "ERROR at line 0:0|ERROR -|ERROR -"; then
-        unlocated=$((unlocated + 1)); report UNLOCATED "$case_file" "$(echo "$out" | grep -m1 "ERROR" | cut -c1-70)"
-    elif [ -n "$out" ]; then
-        ok=$((ok + 1))   # some other loud refusal (missing file, bad args)
     else
         internals=$((internals + 1)); report SILENT "$case_file" "exit $code, no message"
     fi
 done
 
-findings=$((hangs + crashes + internals))
+findings=$((hangs + crashes + internals + unlocated))
 echo
 echo "  $ok healthy · $hangs hang · $crashes crash · $internals internal · $unlocated unlocated"
-if [ "$findings" = "0" ] && [ "$unlocated" = "0" ]; then
+if [ "$findings" = "0" ]; then
     rm -rf "$WORK" "$FIND"
     echo "  fuzz: nothing found"
 else
     echo "  inputs kept in dist/.fuzz-findings/"
 fi
-# Unlocated errors are a quality complaint, not a crash: they do not fail the
-# run, they get counted and printed.
 exit "$findings"

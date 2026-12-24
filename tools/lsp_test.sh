@@ -57,9 +57,57 @@ msg() {  # $1 = json body
     printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
 }
 
+# Two files that use each other's names, for "find uses" and "rename".
+mkdir -p "$TMP/folder/orbs/shapes" "$TMP/folder/dist"
+USES="$TMP/folder/orbs/shapes/lib.or"
+cat > "$USES" <<'ORION'
+type box: size: number, name: text
+type ring: size: number
+
+define rim(r: ring) -> number:
+    r.size * 6
+
+public define area(of_box: number, by = 1) -> number:
+    of_box * by
+
+define shown(b: box) -> text:
+    a = area(b.size, by: 2)
+    "😀 {a} {b.size} {area(of_box: a)} a"
+
+define main():
+    print_line("{shown(box{size: 2, name: "a"})} {rim(ring{size: 1})}")
+
+define both(b: box, r: ring) -> text:
+    "{r.size} {b.size} {r.size}"
+ORION
+# Another program with a type of the same name: none of its fields are meant.
+cat > "$TMP/folder/other.or" <<'ORION'
+type box: size: number
+
+define main() -> number:
+    b = box{size: 3}
+    b.size
+ORION
+cat > "$TMP/folder/user.or" <<'ORION'
+define main() -> number:
+    area(3, by: 2) + area(of_box: 1)
+ORION
+# What a build left behind is not the program.
+cp "$TMP/folder/user.or" "$TMP/folder/dist/old.or"
+folder_uri() { case "$1" in /*) echo "file://$1" ;; ?:/*) echo "file:///$(printf '%s' "$1" | sed 's|^\(.\):|\1%3A|')" ;; esac; }
+WFOLDER="$(cygpath -m "$TMP/folder" 2>/dev/null || echo "$TMP/folder")"
+FOLDER_URI="$(folder_uri "$WFOLDER")"
+USES_URI="$FOLDER_URI/orbs/shapes/lib.or"
+use_doc() { # file uri
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$2\",\"text\":\"$(sed 's/\\/\\\\/g; s/"/\\"/g' "$1" | awk '{printf "%s\\n", $0}')\"}}}"
+}
+at() { # id method line character more
+    msg "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"textDocument/$2\",\"params\":{\"textDocument\":{\"uri\":\"$USES_URI\"},\"position\":{\"line\":$3,\"character\":$4}${5:-}}}"
+}
+
 REQ_FILE="$TMP/requests"
 {
-    msg "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"initializationOptions\":{\"compiler\":\"$ORION\",\"orbs\":\"$WORBS\"}}}"
+    msg "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"$FOLDER_URI\",\"initializationOptions\":{\"compiler\":\"$ORION\",\"orbs\":\"$WORBS\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$URI\",\"text\":\"$DOC_TEXT\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/documentSymbol\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"},\"position\":{\"line\":9,\"character\":5}}}"
@@ -80,6 +128,18 @@ REQ_FILE="$TMP/requests"
     # Neither may stop the server: text that is not JSON, and an id that is a text.
     msg "{\"jsonrpc\":"
     msg "{\"jsonrpc\":\"2.0\",\"id\":\"ten\",\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
+    # Uses and new names, in two files of an open folder. `size` belongs to two
+    # types, and only the compiler knows which one `b.size` is read from.
+    use_doc "$USES" "$USES_URI"
+    at 20 references 6 14 ',"context":{"includeDeclaration":true}'  # area
+    at 21 references 6 14 ',"context":{"includeDeclaration":false}'
+    at 22 rename 6 20 ',"newName":"side"'       # of_box, a parameter: its name in a call too
+    at 23 rename 0 10 ',"newName":"wide"'       # size of box, not of ring
+    at 24 rename 11 9 ',"newName":"left"'       # a name inside a text, after an emoji
+    at 25 rename 6 14 ',"newName":"loop"'
+    at 26 rename 11 9 ',"newName":"shown"'
+    at 27 prepareRename 14 6                    # print_line
+    at 28 prepareRename 11 9
     msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":{}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":{}}"
 } > "$REQ_FILE"
@@ -123,6 +183,24 @@ check "a text id comes back as one"     '"id":"ten","result":[]'
 check "formatting no-ops the clean doc" '"id":9,"result":[]'
 
 check "formatting keeps å, ä and ö"     'räksmörgås 😀'
+# The places in one answer: `file line:character`, in order.
+places() { # id
+    grep -aoE "\"id\":$1,\"result\":.*" "$OUT" | head -1 | grep -aoE '[a-z]+\.or"|"start":\{"line":[0-9]+,"character":[0-9]+' \
+        | sed -E 's/"start":\{"line":([0-9]+),"character":([0-9]+)/\1:\2/; s/\.or"//' | tr '\n' ' ' | sed 's/ $//'
+}
+same() { # label, what it is, what it should be
+    if [ "$2" = "$3" ]; then printf "  %-34s ok\n" "$1"; pass=$((pass + 1))
+    else printf "  %-34s FAILED\n      got  %s\n      want %s\n" "$1" "$2" "$3"; fail=$((fail + 1)); fi
+}
+same "uses in both files"         "$(places 20)" "lib 6:14 lib 10:8 lib 11:22 user 1:4 user 1:21"
+same "uses without the declaration" "$(places 21)" "lib 10:8 lib 11:22 user 1:4 user 1:21"
+same "rename a parameter"         "$(places 22)" "lib 6:19 7:4 11:27 user 1:26"
+same "rename a field of one type" "$(places 23)" "lib 0:10 10:15 11:15 14:27 17:17"
+same "rename inside a text"       "$(places 24)" "lib 10:4 11:9 11:35"
+check "a new name is one the language lacks" '"id":25,"error":{"code":-32803,"message":"`loop` is a word of the language"}'
+check "or that means something already" '`shown` already stands for something at shapes/lib.or:10'
+check "a built-in keeps its name"    '`print_line` is not declared in the files here'
+check "the editor may ask for a name" '"id":28,"result":{"range":{"start":{"line":11,"character":9},"end":{"line":11,"character":10}},"placeholder":"a"}'
 # Every length must land where the next message begins, as an editor reads it.
 framed() {
     local LC_ALL=C rest n nl=$'\r\n\r\n'

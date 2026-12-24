@@ -37,8 +37,10 @@ echo "==> run tests"
 # The outcome is READ. It used to be discarded, and the line below then
 # announced green whatever happened - which is how a suite that passed
 # nothing at all still ended with "tests green".
-if ! bash "$ROOT/tools/test.sh"; then
-    echo "==> bootstrap FAILED: orion.exe self-hosts, but the suite is not green" >&2
+suite=0
+bash "$ROOT/tools/test.sh" || suite=$?
+if [ "$suite" -ne 0 ]; then
+    echo "==> bootstrap FAILED: orion.exe self-hosts, but the suite is not green (it ended with $suite)" >&2
     exit 1
 fi
 

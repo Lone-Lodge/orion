@@ -10,8 +10,7 @@ broken one can take away the binary you need to fix it.
 1. Write the failing test first (`write-orion` skill): a smoke test for new
    behaviour, a negative test for a new error.
 2. Edit. Native and web (`orbit web`) share the lowering and `runtime/orion_rt.c`;
-   `runtime/orion_wasm.c` is what a page lacks of the C library. `orion_ast_to_wasm`
-   is the old web backend: leave it.
+   `runtime/orion_wasm.c` is what a page lacks of the C library.
 3. Rebuild: `bash tools/self_bootstrap.sh && bash tools/build_orbit.sh`. It must
    end in "fixpoint reached", or "converged after codegen change" when the output
    of the compiler itself changed.
@@ -32,8 +31,6 @@ fresh clone. So the compiler's own source may only use syntax the seed knows.
 - The bootstrap bundle ignores `public`, the smoke suite does not: calling another
   orb's private function reaches a fixpoint and then fails in `tools/test.sh`.
 - Columns in error messages count from 0.
-- `tools/negative_test.sh` runs each case through both backends: a new refusal must
-  hold in wasm too.
 - `wasm_conformance` wants every smoke test right in a web page, but for the ones
   listed in `NATIVE_ONLY`. A pointer is 4 bytes there: pass it as an i64 word.
 - `docs/samples.json` holds compiled wasm, so rebake

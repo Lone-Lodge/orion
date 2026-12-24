@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Find all references and rename** in the language server, across files and in
+  the holes of a text. A rename that is not sure to be right is refused with the
+  reason.
 - **`whisper` orb** - speech to text over the vendored whisper.cpp 1.9.2, four
   calls, wav in. Takes exactly what `mic_take_wav` writes.
 - **`mic` orb** - capture on its own thread into a 30-second ring, downmixed and
@@ -30,9 +33,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Traits as explicit dictionaries.** `o.method(args)` calls the fn-typed field
   `method` on the struct value. No implicit resolution: you can see which
   dictionary is passed.
-- **A WebAssembly backend** - `orion prog.or prog.wasm orbs` emits a
-  self-contained module. The host supplies capabilities through imports; Orion
-  owns its memory. The async scheduler stays native.
+- **WebAssembly** - `orbit web prog.or` builds a module for a web page. The host
+  supplies capabilities through imports; Orion owns its memory. The async
+  scheduler stays native.
 - **A WebAssembly conformance gate** - every smoke test run through wasm in node
   and compared to the native answer. Wired into CI as a regression ratchet.
 - **The Field Guide playground** - a Run button on every sample, compiled to
@@ -41,6 +44,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`orbit fmt` gives code one layout**: indents, spaces, comments and blank
+  lines. It checks that the result is the same program, never moves a line break,
+  and goes into subfolders. The VS Code extension formats with it too.
 - **No made-up values.** `t[k]`, `get`, `get_int`, `get_map` and `get_list` stop
   the program when the key is not there (they read 0, "" or crashed); `get_or` and `has` are the way to ask.
   A text that is not a number all the way stops `as number`, `parse` and
@@ -63,6 +69,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A `0` or `false` in JSON reads as 0.** `json_whole` answered an address.
+- **`capture` answers with all a command says.** It was cut off at 64 KB.
 - **A local binding shadows a same-named const.** Const inlining used to
   substitute `num`'s `e` into any body with its own `e`.
 - **A closure call inside a short-circuit `and`/`or`** generated invalid LLVM.
@@ -72,6 +80,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   separator narrowed.
 
 ### Removed
+- The first WebAssembly backend (`orion prog.or prog.wasm orbs`). `orbit web
+  prog.or` builds for a page, with the same compiler and runtime as everything else.
 - The `scheduler` orb and the async orb's timer-queue block. All of it was the
   pre-task workaround; nothing used it once real tasks landed.
 
