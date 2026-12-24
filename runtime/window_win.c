@@ -1,0 +1,155 @@
+/* window_win.c - the window on Windows. */
+#define UNICODE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <windowsx.h>
+#include "screen.h"
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
+static HWND window;
+static int width, height, still_open;
+static double scale = 1;
+static const char *says = "";
+#include "screen_events.h"
+
+const char *wnd_says(void) { return orion_text_from_c(says); }
+void *wnd_handle(int which) { return which ? (void *)window : (void *)GetModuleHandleW(NULL); }
+i64 wnd_width(void) { return width; }
+i64 wnd_height(void) { return height; }
+double wnd_scale(void) { return scale; }
+
+static int key_of(LPARAM l) {
+    int scan = (int)(l >> 16) & 0xFF;
+    if (!(l & (1 << 24))) return key_of_scan(scan);
+    switch (scan) {
+    case 0x1C: return KEY_PAD_ENTER;
+    case 0x1D: return KEY_RIGHT_CONTROL;
+    case 0x35: return KEY_PAD_DIVIDE;
+    case 0x38: return KEY_RIGHT_ALT;
+    case 0x47: return KEY_HOME;
+    case 0x48: return KEY_UP;
+    case 0x49: return KEY_PAGE_UP;
+    case 0x4B: return KEY_LEFT;
+    case 0x4D: return KEY_RIGHT;
+    case 0x4F: return KEY_END;
+    case 0x50: return KEY_DOWN;
+    case 0x51: return KEY_PAGE_DOWN;
+    case 0x52: return KEY_INSERT;
+    case 0x53: return KEY_DELETE;
+    case 0x5B: case 0x5C: return KEY_SUPER;
+    }
+    return 0;
+}
+
+static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
+    int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
+    static int buttons;
+    static unsigned high;
+    switch (message) {
+    case WM_CLOSE:
+        event_add(EV_CLOSE, 0, 0, 0);
+        still_open = 0;
+        return 0;
+    case WM_SIZE:
+        /* Put away in the taskbar it has no size, and the old one stays. */
+        if (LOWORD(l) && HIWORD(l) && (LOWORD(l) != width || HIWORD(l) != height)) {
+            width = LOWORD(l);
+            height = HIWORD(l);
+            event_add(EV_RESIZE, 0, width, height);
+        }
+        return 0;
+    case WM_DPICHANGED: {
+        RECT *to = (RECT *)l;
+        scale = LOWORD(wp) / 96.0;
+        SetWindowPos(w, NULL, to->left, to->top, to->right - to->left, to->bottom - to->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if (!(l & (1 << 30))) event_add(EV_KEY_DOWN, key_of(l), 0, 0);
+        /* Alt+F4 and the like are for the system. */
+        if (message == WM_SYSKEYDOWN) break;
+        return 0;
+    case WM_KEYUP: case WM_SYSKEYUP:
+        event_add(EV_KEY_UP, key_of(l), 0, 0);
+        return 0;
+    case WM_CHAR:
+        if (wp >= 0xD800 && wp < 0xDC00) high = (unsigned)wp;
+        else if (wp >= 0xDC00 && wp < 0xE000) event_text(0x10000 + ((high - 0xD800) << 10) + ((unsigned)wp - 0xDC00));
+        else if (wp >= 32 && wp != 127) event_text((unsigned)wp);
+        return 0;
+    case WM_MOUSEMOVE: event_add(EV_MOUSE_MOVE, 0, x, y); return 0;
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+        if (!buttons++) SetCapture(w);
+        event_add(EV_MOUSE_DOWN, message == WM_LBUTTONDOWN ? 1 : message == WM_RBUTTONDOWN ? 2 : 3, x, y);
+        return 0;
+    case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
+        if (buttons > 0 && !--buttons) ReleaseCapture();
+        event_add(EV_MOUSE_UP, message == WM_LBUTTONUP ? 1 : message == WM_RBUTTONUP ? 2 : 3, x, y);
+        return 0;
+    case WM_MOUSEWHEEL: event_add(EV_WHEEL, 0, 0, GET_WHEEL_DELTA_WPARAM(wp)); return 0;
+    case WM_MOUSEHWHEEL: event_add(EV_WHEEL, 0, GET_WHEEL_DELTA_WPARAM(wp), 0); return 0;
+    case WM_SETFOCUS: event_add(EV_FOCUS, 0, 0, 0); return 0;
+    case WM_KILLFOCUS:
+        buttons = 0;
+        event_add(EV_BLUR, 0, 0, 0);
+        return 0;
+    case WM_ERASEBKGND: return 1;
+    }
+    return DefWindowProcW(w, message, wp, l);
+}
+
+static wchar_t *wide_text(const char *t) {
+    static wchar_t out[512];
+    if (!MultiByteToWideChar(CP_UTF8, 0, t, -1, out, 512)) out[0] = 0;
+    return out;
+}
+
+i64 wnd_title(const char *title) {
+    if (window) SetWindowTextW(window, wide_text(title));
+    return 0;
+}
+
+i64 wnd_open(const char *title, i64 wide, i64 high) {
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    /* Every pixel its own: each screen's scale is asked for, not faked. */
+    BOOL (WINAPI *aware)(HANDLE) = (BOOL (WINAPI *)(HANDLE))(void *)GetProcAddress(user, "SetProcessDpiAwarenessContext");
+    UINT (WINAPI *dpi_of)(HWND) = (UINT (WINAPI *)(HWND))(void *)GetProcAddress(user, "GetDpiForWindow");
+    if (aware) aware((HANDLE)-4);
+    WNDCLASSW kind = {0};
+    kind.lpfnWndProc = on_message;
+    kind.hInstance = GetModuleHandleW(NULL);
+    kind.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    kind.hIcon = LoadIconW(kind.hInstance, MAKEINTRESOURCEW(1));
+    kind.lpszClassName = L"OrionWindow";
+    RegisterClassW(&kind);
+    window = CreateWindowExW(0, kind.lpszClassName, wide_text(title), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, (int)wide, (int)high, NULL, NULL, kind.hInstance, NULL);
+    if (!window) return says = "Windows would not open a window", 0;
+    if (dpi_of && dpi_of(window)) scale = dpi_of(window) / 96.0;
+    /* The size asked for is that of the inside. */
+    RECT inside = {0, 0, (LONG)((double)wide * scale), (LONG)((double)high * scale)}, outside = inside;
+    AdjustWindowRect(&outside, WS_OVERLAPPEDWINDOW, FALSE);
+    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER);
+    ShowWindow(window, SW_SHOW);
+    GetClientRect(window, &inside);
+    width = inside.right;
+    height = inside.bottom;
+    still_open = 1;
+    return 1;
+}
+
+i64 wnd_pump(void) {
+    MSG m;
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    return still_open;
+}
+
+i64 wnd_close(void) {
+    still_open = 0;
+    if (window) DestroyWindow(window);
+    window = NULL;
+    return 0;
+}

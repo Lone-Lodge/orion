@@ -87,6 +87,15 @@ function orionHost(write) {
   };
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.
+  // Answers what to throw.
+  host.ended = (e, exports, before) => {
+    const place = exports.__stack_pointer || { value: 0 };
+    const ranOut = e instanceof RangeError || e.name === 'InternalError' || (e instanceof WebAssembly.RuntimeError && place.value < 0);
+    place.value = before;
+    if (!ranOut) return e;
+    write(`orion: too deep recursion${deepest(e.stack, exports)} - it never ends, or needs a loop instead\n`, false);
+    return new OrionExit(70);
+  };
   host.start = ({ exports }) => {
     host.memory = exports.memory;
     host.functions = exports.__indirect_function_table;
@@ -97,11 +106,7 @@ function orionHost(write) {
         try {
           return it(...args);
         } catch (e) {
-          const ranOut = e instanceof RangeError || e.name === 'InternalError' || (e instanceof WebAssembly.RuntimeError && place.value < 0);
-          place.value = before;
-          if (!ranOut) throw e;
-          write(`orion: too deep recursion${deepest(e.stack, exports)} - it never ends, or needs a loop instead\n`, false);
-          throw new OrionExit(70);
+          throw host.ended(e, exports, before);
         }
       };
     }

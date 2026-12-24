@@ -908,6 +908,9 @@ static void list_write(long long *list, long long at, long long word) {
 long long orion_list_item(void *list, long long at) { return list_item((long long *)list, at); }
 void orion_list_item_set(void *list, long long at, long long word) { list_write((long long *)list, at, word); }
 
+/* How many bytes each item takes as it lies in the list. */
+long long list_item_bytes(const void *list) { return (long long)shape_bytes(list_shape((const long long *)list)); }
+
 /* dst[i] += src[i] * k where either is no list of words. */
 void *orion_items_madd(void *dst, void *src, long long k) {
     long long *to = (long long *)dst, *from = (long long *)src;

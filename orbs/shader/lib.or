@@ -1,0 +1,1039 @@
+# shader - Orion functions on the graphics card.
+#
+#   Picture  colour_at  pixel_at  square_corner
+#   read_shader  shader_inputs  shader_wgsl  shader_metal  shader_spirv
+#
+# `shader_of(paint)` is a word of the compiler: it answers what the function `paint`
+# does as a small text, and refuses what a graphics card cannot do. This orb turns that
+# text into the language each card's driver takes. A game hands the text to `gpu` and
+# needs only the first line here. See README.md.
+
+use math
+
+# --- What a shader reads that is no list ---
+
+# A picture as a function on the card sees it. The same function works on the
+# processor, where the picture is made from its pixels, row by row from the top.
+public type Picture: width: number, height: number, pixels: list of Vec4
+
+# The pixel in column `x` and row `y`. Outside the picture it is the nearest one inside.
+public define pixel_at(p: Picture, x: number, y: number) -> Vec4:
+    example pixel_at(Picture{width: 2, height: 1, pixels: [vec4(0, 0, 0, 1), vec4(1, 0, 0, 1)]}, 1, 0).x is 1
+    column = clamp(x, 0, p.width - 1)
+    p.pixels[clamp(y, 0, p.height - 1) * p.width + column]
+
+# The colour at a place that goes from 0 to 1 over the picture, mixed from the four
+# pixels around it.
+public define colour_at(p: Picture, u: f32, v: f32) -> Vec4:
+    example colour_at(Picture{width: 2, height: 1, pixels: [vec4(0, 0, 0, 1), vec4(1, 0, 0, 1)]}, 0.5, 0.5).x is 0.5
+    x = u * p.width - 0.5
+    y = v * p.height - 0.5
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    right = x - column
+    down = y - row
+    top = add4(scale4(pixel_at(p, column, row), 1 - right), scale4(pixel_at(p, column + 1, row), right))
+    bottom = add4(scale4(pixel_at(p, column, row + 1), 1 - right), scale4(pixel_at(p, column + 1, row + 1), right))
+    add4(scale4(top, 1 - down), scale4(bottom, down))
+
+# The corners of a square as two triangles, for `corner` 0 to 5: from -1 to 1 each way.
+public define square_corner(corner: number) -> Vec2:
+    example square_corner(0) is vec2(-1, -1)
+    example square_corner(5) is vec2(1, 1)
+    vec2(if corner is 1 or corner is 3 or corner is 5 then 1 else 0 - 1, if corner is 2 or corner > 3 then 1 else 0 - 1)
+
+# --- What `shader_of` wrote ---
+
+# Something a shader reads from the card's memory, by the name of its parameter.
+# `shape` is `list`, `one` or `picture`, `bytes` what an item takes, `slot` its place
+# among all that a draw is given.
+public type ShaderInput: name: text, shape: text, kind: text, bytes: number, writes: truth, slot: number
+
+# `layout` says what an item is made of, so that two shaders cannot read one list in two ways.
+public type Shader: stage: text, name: text, entry: number, records: list of text, inputs: list of ShaderInput, layouts: list of text, code: list of text
+
+public define read_shader(t: text) -> Shader:
+    example read_shader("orion shader 1\nstage pixel 0 paint").stage is "pixel"
+    lines = split(t, "\n")
+    require length(lines) > 1 and lines[0] is "orion shader 1"
+    said = split(lines[1], " ")
+    edit s = Shader{stage: said[1], entry: said[2] as number, name: said[3], records: [], inputs: [], layouts: [], code: []}
+    loop i in 2 until length(lines):
+        words = split(lines[i], " ")
+        if words[0] is "type":
+            s.records = append(s.records, join(part(words, 2, length(words)), " "))
+        else if words[0] is "input":
+            s.inputs = append(s.inputs, ShaderInput{name: words[4], shape: words[3], kind: words[5], bytes: words[6] as number, writes: words[2] is "write", slot: words[1] as number})
+            s.layouts = append(s.layouts, join(leaves_of(s, words[5]), " "))
+        else:
+            s.code = append(s.code, lines[i])
+    s
+
+define fields_in(s: Shader, kind: text) -> list of text:
+    split(s.records[part(kind, 1, length(kind)) as number], " ")
+
+define is_record(kind: text) -> truth:
+    starts_with(kind, "T")
+
+# The numbers in a value of this kind, one by one.
+define leaves_of(s: Shader, kind: text) -> list of text:
+    if not is_record(kind):
+        return [kind]
+    edit out: list of text = []
+    loop field in fields_in(s, kind):
+        out = out + leaves_of(s, split(field, ":")[1])
+    out
+
+# All that the shaders of one draw read, each with its slot. A name in two of them is
+# the same thing. The error says what does not fit.
+public define shader_inputs(shaders: list of Shader) -> result list of ShaderInput:
+    edit out: list of ShaderInput = []
+    edit layouts: table of text = {}
+    loop s in shaders:
+        loop k, input in s.inputs:
+            if not has(layouts, input.name):
+                out = append(out, ShaderInput{..input, slot: length(out)})
+                layouts[input.name] = "{input.shape} {s.layouts[k]}"
+            else if layouts[input.name] is not "{input.shape} {s.layouts[k]}":
+                return error("`{input.name}` is one thing in `{shaders[0].name}` and another in `{s.name}`; two parameters with one name are given the same data")
+    ok(out)
+
+define slot_of(all: list of ShaderInput, name: text) -> number:
+    edit slot = 0
+    loop one in all:
+        if one.name is name: slot = one.slot
+    slot
+
+# --- What goes from the corners to the pixels ---
+
+# The numbers after the place of the corner, those with fractions first, four together.
+type Passed: paths: list of text, reals: number, wholes: number
+
+define passed_of(s: Shader, kind: text) -> Passed:
+    fields = fields_in(s, kind)
+    edit reals: list of text = []
+    edit wholes: list of text = []
+    loop i in 1 until length(fields):
+        loop path in paths_of(s, split(fields[i], ":")[1], "{i}"):
+            words = split(path, " ")
+            if words[1] is "real": reals = append(reals, path)
+            else: wholes = append(wholes, path)
+    Passed{paths: reals + wholes, reals: length(reals), wholes: length(wholes)}
+
+# Each number in a record as "way kind", the way as the numbers of the fields to it.
+define paths_of(s: Shader, kind: text, way: text) -> list of text:
+    if not is_record(kind):
+        return ["{way} {kind}"]
+    edit out: list of text = []
+    loop i, field in fields_in(s, kind):
+        out = out + paths_of(s, split(field, ":")[1], "{way}.{i}")
+    out
+
+define fours(n: number) -> number: (n + 3) // 4
+
+define spot_kind(s: Shader) -> text:
+    # A corner answers it, and a pixel is given it.
+    edit kind = ""
+    loop said in s.code:
+        words = split(said, " ")
+        if words[0] is "function" and words[1] as number is s.entry:
+            kind = if s.stage is "vertex" then words[2] else words[3]
+    kind
+
+# --- WGSL for pages and Metal for Macs, which differ in little but the words ---
+
+letters = ["x", "y", "z", "w"]
+
+define type_word(kind: text, metal: truth) -> text:
+    if kind is "real" then (if metal then "float" else "f32")
+    else if kind is "whole" then (if metal then "int" else "i32")
+    else if kind is "truth" then "bool"
+    else if kind is "void" then "void"
+    else kind
+
+define way_text(way: text) -> text:
+    edit out = ""
+    loop step in split(way, "."): out = "{out}.f{step}"
+    out
+
+define helpers(metal: truth) -> text:
+    metal_ones = [
+        "static int o_idiv(int a, int b0) \{ int b = b0 == 0 ? 1 : b0; if (b == -1) return as_type<int>(0u - as_type<uint>(a)); int q = a / b; return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q; \}",
+        "static int o_imod(int a, int b0) \{ int b = (b0 == 0 || b0 == -1) ? 1 : b0; int r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? r + b : r; \}",
+        "static uint o_unz(int b) \{ return b == 0 ? 1u : as_type<uint>(b); \}",
+        "static float o_frem(float a, float b) \{ float r = fmod(a, b); return (r != 0.0f && ((r < 0.0f) != (b < 0.0f))) ? r + b : r; \}",
+        "static float o_pow(float a, float b) \{ float p = pow(fabs(a), b); return (a < 0.0f && fmod(fabs(b), 2.0f) == 1.0f) ? -p : p; \}"
+    ]
+    page_ones = [
+        "fn o_idiv(a: i32, b0: i32) -> i32 \{ let b = select(b0, 1, b0 == 0); if (b == -1) \{ return 0 - a; \} let q = a / b; return select(q, q - 1, a % b != 0 && ((a < 0) != (b < 0))); \}",
+        "fn o_imod(a: i32, b0: i32) -> i32 \{ let b = select(b0, 1, b0 == 0 || b0 == -1); let r = a % b; return select(r, r + b, r != 0 && ((r < 0) != (b < 0))); \}",
+        "fn o_unz(b: i32) -> u32 \{ return select(bitcast<u32>(b), 1u, b == 0); \}",
+        "fn o_frem(a: f32, b: f32) -> f32 \{ let r = a % b; return select(r, r + b, r != 0.0 && ((r < 0.0) != (b < 0.0))); \}",
+        "fn o_pow(a: f32, b: f32) -> f32 \{ let p = pow(abs(a), b); return select(p, -p, a < 0.0 && abs(b) % 2.0 == 1.0); \}",
+        "fn o_round(a: f32) -> f32 \{ return select(ceil(a - 0.5), floor(a + 0.5), a >= 0.0); \}"
+    ]
+    join(if metal then metal_ones else page_ones, "\n") + "\n"
+
+define sign_of(op: text) -> text:
+    # The compared kind comes first: `iless`, `uless`, `fless`, `tis`.
+    choose part(op, 1, length(op)):
+        "is" then "=="
+        "isnt" then "!="
+        "less" then "<"
+        "most" then "<="
+        "more" then ">"
+        "least" then ">="
+        _ then ""
+
+# What a line makes, as an expression. `words` begins with what is done.
+define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: text, metal: truth) -> text:
+    op = words[0]
+    a = if length(words) > 1 then "v{words[1]}" else ""
+    b = if length(words) > 2 then "v{words[2]}" else ""
+    unsigned_a = if metal then "as_type<uint>({a})" else "bitcast<u32>({a})"
+    unsigned_b = if metal then "as_type<uint>({b})" else "bitcast<u32>({b})"
+    back = if metal then "as_type<int>" else "bitcast<i32>"
+    kind_word = type_word(kind, metal)
+    choose op:
+        "given" then "g{words[1]}"
+        "number" then "{kind_word}({words[1]})"
+        "int" then (if words[1] is "-2147483648" then "(-2147483647 - 1)" else "{kind_word}({words[1]})")
+        "yes" then "true"
+        "no" then "false"
+        "nothing" then "{kind_word}{if metal then "\{\}" else "()"}"
+        "same" then a
+        "real_of" then "{kind_word}({a})"
+        "real_of_unsigned" then "{kind_word}({unsigned_a})"
+        "whole_of" then "{kind_word}({a})"
+        "truth_of" then "({a} != 0)"
+        "one_of" then (if metal then "int({a})" else "select(0, 1, {a})")
+        "fadd" then "{a} + {b}"
+        "fsub" then "{a} - {b}"
+        "fmul" then "{a} * {b}"
+        "fdiv" then "{a} / {b}"
+        "frem" then "o_frem({a}, {b})"
+        "pow" then "o_pow({a}, {b})"
+        "atan2" then "atan2({a}, {b})"
+        "round" then (if metal then "round({a})" else "o_round({a})")
+        "iadd" then "{back}({unsigned_a} + {unsigned_b})"
+        "isub" then "{back}({unsigned_a} - {unsigned_b})"
+        "imul" then "{back}({unsigned_a} * {unsigned_b})"
+        "idiv" then "o_idiv({a}, {b})"
+        "imod" then "o_imod({a}, {b})"
+        "udiv" then "{back}({unsigned_a} / o_unz({b}))"
+        "umod" then "{back}({unsigned_a} % o_unz({b}))"
+        "bit_and" then "{a} & {b}"
+        "bit_or" then "{a} | {b}"
+        "bit_xor" then "{a} ^ {b}"
+        "shl" then "{back}({unsigned_a} << ({unsigned_b} & 31u))"
+        "shr" then "{a} >> ({unsigned_b} & 31u)"
+        "ushr" then "{back}({unsigned_a} >> ({unsigned_b} & 31u))"
+        "and" then "{a} && {b}"
+        "or" then "{a} || {b}"
+        "not" then "!{a}"
+        "make" then "{kind_word}{if metal then "\{" else "("}{named(part(words, 1, length(words)))}{if metal then "\}" else ")"}"
+        "field" then "{a}.f{words[2]}"
+        "with" then made_with(s, words, kind, metal)
+        "call" then "o{words[1]}({if metal then (if length(words) > 2 then "in, " else "in") else ""}{named(part(words, 2, length(words)))})"
+        "count" then count_text(slot_of(all, s.inputs[words[1] as number].name), metal)
+        "item" then item_text(slot_of(all, s.inputs[words[1] as number].name), b, metal)
+        "width" then size_text(slot_of(all, s.inputs[words[1] as number].name), "x", metal)
+        "height" then size_text(slot_of(all, s.inputs[words[1] as number].name), "y", metal)
+        "colour" then four_text(kind, colour_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal))
+        "pixel" then four_text(kind, pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal))
+        _ then (if length(words) is 2 then "{op}({a})" else compared(op, a, b, unsigned_a, unsigned_b))
+
+define compared(op: text, a: text, b: text, unsigned_a: text, unsigned_b: text) -> text:
+    if starts_with(op, "u") then "{unsigned_a} {sign_of(op)} {unsigned_b}" else "{a} {sign_of(op)} {b}"
+
+define named(ids: list of text) -> text:
+    if length(ids) is 0 then "" else "v{join(ids, ", v")}"
+
+define made_with(s: Shader, words: list of text, kind: text, metal: truth) -> text:
+    fields = fields_in(s, kind)
+    edit parts: list of text = []
+    loop i in 0 until length(fields):
+        parts = append(parts, if i is words[2] as number then "v{words[3]}" else "v{words[1]}.f{i}")
+    "{kind}{if metal then "\{" else "("}{join(parts, ", ")}{if metal then "\}" else ")"}"
+
+define count_text(slot: number, metal: truth) -> text:
+    if metal then "int(in.sizes[{slot}])" else "i32(arrayLength(&b{slot}))"
+
+define item_text(slot: number, at: text, metal: truth) -> text:
+    # A page keeps inside the list by itself.
+    if metal then "in.b{slot}[min(uint({at}), in.sizes[{slot}] - 1u)]" else "b{slot}[{at}]"
+
+define size_text(slot: number, side: text, metal: truth) -> text:
+    if metal then "int(in.b{slot}.get_{if side is "x" then "width" else "height"}())" else "i32(textureDimensions(b{slot}).{side})"
+
+define colour_text(slot: number, u: text, v: text, metal: truth) -> text:
+    if metal then "in.b{slot}.sample(o_smooth, float2({u}, {v}), level(0))" else "textureSampleLevel(b{slot}, smooth_, vec2f({u}, {v}), 0.0)"
+
+define pixel_text(slot: number, x: text, y: text, metal: truth) -> text:
+    if metal then "in.b{slot}.read(uint2(clamp(int2({x}, {y}), int2(0), int2(in.b{slot}.get_width(), in.b{slot}.get_height()) - 1)))" else "textureLoad(b{slot}, clamp(vec2i({x}, {y}), vec2i(0), vec2i(textureDimensions(b{slot})) - 1), 0)"
+
+define four_text(kind: text, colour: text) -> text:
+    "o_four_{kind}({colour})"
+
+define records_text(s: Shader, metal: truth) -> text:
+    edit out = ""
+    loop i, record in s.records:
+        edit fields = ""
+        loop k, field in split(record, " "):
+            word = type_word(split(field, ":")[1], metal)
+            fields = if metal then "{fields} {word} f{k};" else "{fields} f{k}: {word},"
+        out = "{out}struct T{i} \{{fields} \}{if metal then ";" else ""}\n"
+    out
+
+# The records of four numbers that a picture answers with.
+define fours_text(s: Shader, metal: truth) -> text:
+    edit out = ""
+    loop i, record in s.records:
+        fields = split(record, " ")
+        if length(fields) is 4 and leaves_of(s, "T{i}") is ["real", "real", "real", "real"]:
+            out = if metal then "{out}static T{i} o_four_T{i}(float4 v) \{ return T{i}\{v.x, v.y, v.z, v.w\}; \}\n" else "{out}fn o_four_T{i}(v: vec4f) -> T{i} \{ return T{i}(v.x, v.y, v.z, v.w); \}\n"
+    out
+
+# What a function takes: `words` are "function", its number, its answer, and then these.
+define params_text(words: list of text, metal: truth) -> text:
+    edit params: list of text = if metal then ["thread const In& in"] else []
+    loop i in 3 until length(words):
+        word = type_word(words[i], metal)
+        params = append(params, if metal then "{word} g{i - 3}" else "g{i - 3}: {word}")
+    join(params, ", ")
+
+define functions_text(s: Shader, all: list of ShaderInput, metal: truth) -> text:
+    edit out: list of text = []
+    loop said in s.code:
+        words = split(said, " ")
+        choose words[0]:
+            "function" then:
+                params = params_text(words, metal)
+                answer = type_word(words[2], metal)
+                out = append(out, if metal then "static {answer} o{words[1]}({params}) \{" else "fn o{words[1]}({params}){if words[2] is "void" then "" else " -> {answer}"} \{")
+            "var" then:
+                out = append(out, if metal then "{type_word(words[2], true)} v{words[1]} = \{\};" else "var v{words[1]}: {type_word(words[2], false)};")
+            "let" then:
+                right = worth(s, all, part(words, 3, length(words)), words[2], metal)
+                out = append(out, if metal then "{type_word(words[2], true)} v{words[1]} = {right};" else "let v{words[1]}: {type_word(words[2], false)} = {right};")
+            "to" then out = append(out, "v{words[1]} = {worth(s, all, part(words, 3, length(words)), words[2], metal)};")
+            "set" then out = append(out, "v{words[1]} = v{words[2]};")
+            "put" then out = append(out, "{item_text(slot_of(all, s.inputs[words[1] as number].name), "v{words[2]}", metal)} = v{words[3]};")
+            "if" then out = append(out, "if (v{words[1]}) \{")
+            "else" then out = append(out, "\} else \{")
+            "loop" then out = append(out, if metal then "for (;;) \{" else "loop \{")
+            "end" then out = append(out, "\}")
+            "break" then out = append(out, "break;")
+            "again" then out = append(out, "continue;")
+            "return" then out = append(out, if length(words) > 1 then "return v{words[1]};" else "return;")
+            _ then out = append(out, "\}")
+    join(out, "\n")
+
+# The struct that goes between the two steps, and how a number is found in it.
+define spot_text(p: Passed, metal: truth) -> text:
+    edit out = if metal then "struct Spot \{ float4 at [[position]];" else "struct Spot \{ @builtin(position) at: vec4f,"
+    loop i in 0 until fours(p.reals):
+        out = "{out}{if metal then " float4 r{i} [[user(r{i})]];" else " @location({i}) r{i}: vec4f,"}"
+    loop i in 0 until fours(p.wholes):
+        out = "{out}{if metal then " int4 n{i} [[user(n{i}), flat]];" else " @location({fours(p.reals) + i}) @interpolate(flat, either) n{i}: vec4i,"}"
+    "{out} \}{if metal then ";" else ""}\n"
+
+define passed_place(p: Passed, i: number) -> text:
+    if i < p.reals then "r{i // 4}.{letters[i % 4]}" else "n{(i - p.reals) // 4}.{letters[(i - p.reals) % 4]}"
+
+# From the record to the struct, in the step of the corners.
+define send_text(p: Passed, metal: truth) -> text:
+    edit out = "s.at = {if metal then "float4" else "vec4f"}(o.f0.f0, o.f0.f1, o.f0.f2, o.f0.f3);\n"
+    loop i, path in p.paths:
+        words = split(path, " ")
+        value = "o{way_text(words[0])}"
+        out = "{out}s.{passed_place(p, i)} = {if words[1] is "truth" then (if metal then "int({value})" else "select(0, 1, {value})") else value};\n"
+    out
+
+# And back, in the step of the pixels.
+define receive_text(p: Passed) -> text:
+    edit out = ""
+    loop i in 0 until 4: out = "{out}o.f0.f{i} = s.at.{letters[i]};\n"
+    loop i, path in p.paths:
+        words = split(path, " ")
+        out = "{out}o{way_text(words[0])} = s.{passed_place(p, i)}{if words[1] is "truth" then " != 0" else ""};\n"
+    out
+
+# Which list says how many turns there are: the first that is written.
+define turns_input(s: Shader) -> number:
+    edit found = 0 - 1
+    loop i, input in s.inputs:
+        if found < 0 and input.writes: found = i
+    found
+
+# How many turns lie beside each other before a new row begins: a card takes no more
+# than 65,535 groups of 64 in one direction.
+public define turns_in_a_row() -> number: 65535 * 64
+
+# The number given first, or both.
+define counted(s: Shader, corner: text, item: text) -> text:
+    edit n = 0
+    loop said in s.code:
+        words = split(said, " ")
+        if words[0] is "function" and words[1] as number is s.entry: n = length(words) - 3
+    if n is 0 then "" else if n is 1 then corner else "{corner}, {item}"
+
+# The shader for a page. `all` is what `shader_inputs` answered for the whole draw.
+# no example: a whole program - proven by tools/shader_test.sh
+public define shader_wgsl(s: Shader, all: list of ShaderInput) -> text:
+    edit out = "{records_text(s, false)}{fours_text(s, false)}"
+    edit pictures = false
+    loop input in s.inputs:
+        slot = slot_of(all, input.name)
+        if input.shape is "picture":
+            pictures = true
+            out = "{out}@group(0) @binding({slot}) var b{slot}: texture_2d<f32>;\n"
+        else:
+            out = "{out}@group(0) @binding({slot}) var<storage, {if input.writes then "read_write" else "read"}> b{slot}: array<{type_word(input.kind, false)}>;\n"
+    if pictures: out = "{out}@group(0) @binding({length(all)}) var smooth_: sampler;\n"
+    out = "{out}{helpers(false)}{functions_text(s, all, false)}\n"
+    if s.stage is "compute":
+        limit = count_text(slot_of(all, s.inputs[turns_input(s)].name), false)
+        return "{out}@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) \{\nlet i = i32(id.x + id.y * {turns_in_a_row()}u);\nif (i < {limit}) \{ o{s.entry}({counted(s, "i", "")}); \}\n\}\n"
+    p = passed_of(s, spot_kind(s))
+    out = "{out}{spot_text(p, false)}"
+    if s.stage is "vertex":
+        return "{out}@vertex fn main(@builtin(vertex_index) corner: u32, @builtin(instance_index) item: u32) -> Spot \{\nlet o = o{s.entry}({counted(s, "i32(corner)", "i32(item)")});\nvar s: Spot;\n{send_text(p, false)}return s;\n\}\n"
+    "{out}@fragment fn main(s: Spot) -> @location(0) vec4f \{\nvar o: {spot_kind(s)};\n{receive_text(p)}let c = o{s.entry}(o);\nreturn vec4f(c.f0, c.f1, c.f2, c.f3);\n\}\n"
+
+# The shader for a Mac. The function is called `corners`, `pixels` or `turns`.
+# no example: a whole program - proven by tools/shader_test.sh
+public define shader_metal(s: Shader, all: list of ShaderInput) -> text:
+    edit out = "#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler o_smooth(filter::linear, address::clamp_to_edge);\n{records_text(s, true)}{fours_text(s, true)}"
+    edit holds = "struct In \{ constant uint* sizes;"
+    edit params = "constant uint* sizes [[buffer(30)]]"
+    edit gives = "In in; in.sizes = sizes;"
+    loop input in s.inputs:
+        slot = slot_of(all, input.name)
+        word = if input.shape is "picture" then "texture2d<float>" else "device {if input.writes then "" else "const "}{type_word(input.kind, true)}*"
+        holds = "{holds} {word} b{slot};"
+        params = "{params}, {word} b{slot} [[{if input.shape is "picture" then "texture" else "buffer"}({slot})]]"
+        gives = "{gives} in.b{slot} = b{slot};"
+    out = "{out}{holds} \};\n{helpers(true)}{functions_text(s, all, true)}\n"
+    if s.stage is "compute":
+        limit = count_text(slot_of(all, s.inputs[turns_input(s)].name), true)
+        return "{out}kernel void turns({params}, uint id [[thread_position_in_grid]]) \{\n{gives}\nint i = int(id);\nif (i < {limit}) o{s.entry}(in{if counted(s, "i", "") is "" then "" else ", i"});\n\}\n"
+    p = passed_of(s, spot_kind(s))
+    out = "{out}{spot_text(p, true)}"
+    if s.stage is "vertex":
+        given = counted(s, "int(corner)", "int(item)")
+        return "{out}vertex Spot corners({params}, uint corner [[vertex_id]], uint item [[instance_id]]) \{\n{gives}\nauto o = o{s.entry}(in{if given is "" then "" else ", {given}"});\nSpot s;\n{send_text(p, true)}return s;\n\}\n"
+    "{out}fragment float4 pixels(Spot s [[stage_in]], {params}) \{\n{gives}\n{spot_kind(s)} o;\n{receive_text(p)}auto c = o{s.entry}(in, o);\nreturn float4(c.f0, c.f1, c.f2, c.f3);\n\}\n"
+
+# --- SPIR-V for Vulkan ---
+
+# The numbers of a shader on their way: what names and places things, the types and
+# constants, and the functions. `known` says which number a type, a constant or an
+# input got, `kinds` what a value of the function being written is.
+type Spirv: next: u32, known: table of u32, places: list of u32, globals: list of u32, code: list of u32, ids: table of u32, kinds: table of text, vars: table of u32, ended: truth, blocks: list of u32, loops: list of u32
+
+define fresh(edit z: Spirv) -> u32:
+    z.next += 1
+    z.next - 1
+
+define op_word(op: u32, count: u32) -> u32: count * 65536 + op
+
+define place_op(edit z: Spirv, op: u32, args: list of u32):
+    z.places = append(z.places, op_word(op, length(args) + 1))
+    loop a in args: z.places = append(z.places, a)
+
+define global_op(edit z: Spirv, op: u32, args: list of u32):
+    z.globals = append(z.globals, op_word(op, length(args) + 1))
+    loop a in args: z.globals = append(z.globals, a)
+
+define code_op(edit z: Spirv, op: u32, args: list of u32):
+    z.code = append(z.code, op_word(op, length(args) + 1))
+    loop a in args: z.code = append(z.code, a)
+
+# A new value of `kind`: the operation, its type, its number, what it takes.
+define value_op(edit z: Spirv, s: Shader, op: u32, kind: text, args: list of u32) -> u32:
+    t = type_id(edit z, s, kind)
+    id = fresh(edit z)
+    code_op(edit z, op, [t, id] + args)
+    id
+
+# One of the operations every card has for sines and the like.
+define math_op(edit z: Spirv, s: Shader, number: u32, args: list of u32) -> u32:
+    value_op(edit z, s, 12, "real", [1, number] + args)
+
+define remember(edit z: Spirv, key: text, op: u32, args: list of u32) -> u32:
+    if has(z.known, key): return z.known[key]
+    id = fresh(edit z)
+    z.known[key] = id
+    global_op(edit z, op, [id] + args)
+    id
+
+# The number of a type: the kinds, and `real4`, `whole4`, `real2`, `whole2` beside them.
+define type_id(edit z: Spirv, s: Shader, kind: text) -> u32:
+    if has(z.known, kind): return z.known[kind]
+    if kind is "void": return remember(edit z, kind, 19, [])
+    if kind is "truth": return remember(edit z, kind, 20, [])
+    if kind is "real": return remember(edit z, kind, 22, [32])
+    if kind is "whole": return remember(edit z, kind, 21, [32, 1])
+    if kind is "real4" or kind is "whole4":
+        one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
+        return remember(edit z, kind, 23, [one, 4])
+    if kind is "real2" or kind is "whole2":
+        one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
+        return remember(edit z, kind, 23, [one, 2])
+    if kind is "image":
+        real = type_id(edit z, s, "real")
+        return remember(edit z, kind, 25, [real, 1, 0, 0, 0, 1, 0])
+    if kind is "sampled":
+        image = type_id(edit z, s, "image")
+        return remember(edit z, kind, 27, [image])
+    edit members: list of u32 = []
+    loop field in fields_in(s, kind): members = append(members, type_id(edit z, s, split(field, ":")[1]))
+    id = remember(edit z, kind, 30, members)
+    # Where each field lies in memory. A record with a truth in it never lies there.
+    if not has(leaves_of(s, kind), "truth"):
+        edit at = 0
+        loop i, field in fields_in(s, kind):
+            place_op(edit z, 72, [id, i, 35, at])
+            at += length(leaves_of(s, split(field, ":")[1])) * 4
+    id
+
+define pointer_id(edit z: Spirv, s: Shader, storage: u32, kind: text) -> u32:
+    t = type_id(edit z, s, kind)
+    remember(edit z, "pointer {storage} {kind}", 32, [storage, t])
+
+define whole_id(edit z: Spirv, s: Shader, value: number) -> u32:
+    key = "int {value}"
+    if has(z.known, key): return z.known[key]
+    t = type_id(edit z, s, "whole")
+    id = fresh(edit z)
+    z.known[key] = id
+    bits: u32 = to_whole(value) as u32
+    global_op(edit z, 43, [t, id, bits])
+    id
+
+define real_id(edit z: Spirv, s: Shader, value: f32) -> u32:
+    bits = real_bits(value)
+    key = "real {bits}"
+    if has(z.known, key): return z.known[key]
+    t = type_id(edit z, s, "real")
+    id = fresh(edit z)
+    z.known[key] = id
+    global_op(edit z, 43, [t, id, bits])
+    id
+
+# The 32 bits of a real number, as a whole one.
+define real_bits(value: f32) -> number:
+    size: number = if value < 0 then 0 - value else value
+    sign = if value < 0 then 2147483648 else 0
+    if size is 0: return sign
+    edit power = 0
+    edit part = size
+    loop:
+        if part < 2 or power > 127: break
+        part = part / 2
+        power += 1
+    loop:
+        if part >= 1 or power <= -126: break
+        part = part * 2
+        power -= 1
+    if part < 1: return sign + to_whole(part * 8388608)
+    sign + (power + 127) * 8388608 + to_whole((part - 1) * 8388608)
+
+define branch_to(edit z: Spirv, label: u32):
+    if not z.ended: code_op(edit z, 249, [label])
+    z.ended = true
+
+define begin_block(edit z: Spirv, label: u32):
+    code_op(edit z, 248, [label])
+    z.ended = false
+
+# The value a word names: a variable is read where it is asked for.
+define said_value(edit z: Spirv, s: Shader, word: text) -> u32:
+    if has(z.vars, word): value_op(edit z, s, 61, z.kinds[word], [z.vars[word]])
+    else: z.ids[word]
+
+# What a line makes. The operations are those of worth, above.
+define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: list of text, kind: text) -> u32:
+    op = words[0]
+    if op is "given": return z.ids["given {words[1]}"]
+    if op is "number": return real_id(edit z, s, words[1] as number)
+    if op is "int": return whole_id(edit z, s, words[1] as number)
+    if op is "yes" or op is "no":
+        t = type_id(edit z, s, "truth")
+        return remember_value(edit z, op, if op is "yes" then 41 else 42, t)
+    if op is "nothing":
+        t = type_id(edit z, s, kind)
+        return remember_value(edit z, "nothing {kind}", 46, t)
+    if op is "make":
+        edit parts: list of u32 = []
+        loop i in 1 until length(words): parts = append(parts, said_value(edit z, s, words[i]))
+        return value_op(edit z, s, 80, kind, parts)
+    if op is "field":
+        from = said_value(edit z, s, words[1])
+        return value_op(edit z, s, 81, kind, [from, words[2] as u32])
+    if op is "with":
+        record = said_value(edit z, s, words[1])
+        value = said_value(edit z, s, words[3])
+        return value_op(edit z, s, 82, kind, [value, record, words[2] as u32])
+    if op is "call":
+        edit args = [z.known["function {words[1]}"]]
+        loop i in 2 until length(words): args = append(args, said_value(edit z, s, words[i]))
+        return value_op(edit z, s, 57, kind, args)
+    if op is "count":
+        return length_of(edit z, s, input_slot(s, all, words[1]))
+    if op is "item":
+        at = said_value(edit z, s, words[2])
+        spot = item_place(edit z, s, all, words[1], at)
+        return value_op(edit z, s, 61, kind, [spot])
+    if op is "width" or op is "height":
+        image = image_of(edit z, s, all, words[1])
+        size = value_op(edit z, s, 103, "whole2", [image, whole_id(edit z, s, 0)])
+        return value_op(edit z, s, 81, "whole", [size, if op is "width" then 0 else 1])
+    if op is "colour":
+        sampled = value_op(edit z, s, 61, "sampled", [z.known["input {input_slot(s, all, words[1])}"]])
+        u = said_value(edit z, s, words[2])
+        v = said_value(edit z, s, words[3])
+        place = value_op(edit z, s, 80, "real2", [u, v])
+        # 2: at a level of its own, the full picture.
+        found = value_op(edit z, s, 88, "real4", [sampled, place, 2, real_id(edit z, s, 0)])
+        return four_id(edit z, s, kind, found)
+    if op is "pixel":
+        image = image_of(edit z, s, all, words[1])
+        zero = whole_id(edit z, s, 0)
+        size = value_op(edit z, s, 103, "whole2", [image, zero])
+        edit sides: list of u32 = []
+        loop k in 0 until 2:
+            at = said_value(edit z, s, words[2 + k])
+            side = value_op(edit z, s, 81, "whole", [size, k])
+            last = value_op(edit z, s, 130, "whole", [side, whole_id(edit z, s, 1)])
+            low = value_op(edit z, s, 12, "whole", [1, 42, at, zero])
+            sides = append(sides, value_op(edit z, s, 12, "whole", [1, 39, low, last]))
+        place = value_op(edit z, s, 80, "whole2", sides)
+        found = value_op(edit z, s, 95, "real4", [image, place, 2, zero])
+        return four_id(edit z, s, kind, found)
+    a = said_value(edit z, s, words[1])
+    if op is "same": return a
+    if op is "real_of": return value_op(edit z, s, 111, "real", [a])
+    if op is "real_of_unsigned": return value_op(edit z, s, 112, "real", [a])
+    if op is "whole_of": return value_op(edit z, s, 110, "whole", [a])
+    if op is "truth_of": return value_op(edit z, s, 171, "truth", [a, whole_id(edit z, s, 0)])
+    if op is "one_of": return value_op(edit z, s, 169, "whole", [a, whole_id(edit z, s, 1), whole_id(edit z, s, 0)])
+    if op is "not": return value_op(edit z, s, 168, "truth", [a])
+    if op is "round":
+        half = real_id(edit z, s, 0.5)
+        up = math_op(edit z, s, 8, [value_op(edit z, s, 129, "real", [a, half])])
+        down = math_op(edit z, s, 9, [value_op(edit z, s, 131, "real", [a, half])])
+        over = value_op(edit z, s, 190, "truth", [a, real_id(edit z, s, 0)])
+        return value_op(edit z, s, 169, "real", [over, up, down])
+    if length(words) is 2:
+        choose op:
+            "floor" then return math_op(edit z, s, 8, [a])
+            "ceil" then return math_op(edit z, s, 9, [a])
+            "sin" then return math_op(edit z, s, 13, [a])
+            "cos" then return math_op(edit z, s, 14, [a])
+            "tan" then return math_op(edit z, s, 15, [a])
+            "exp" then return math_op(edit z, s, 27, [a])
+            "log" then return math_op(edit z, s, 28, [a])
+            "log2" then return math_op(edit z, s, 30, [a])
+            _ then return math_op(edit z, s, 31, [a])
+    b = said_value(edit z, s, words[2])
+    choose op:
+        "atan2" then return math_op(edit z, s, 25, [a, b])
+        "pow" then return power_of(edit z, s, a, b)
+        "frem" then return floored(edit z, s, "real", a, b, true)
+        "idiv" then return floored(edit z, s, "whole", a, b, false)
+        "imod" then return floored(edit z, s, "whole", a, b, true)
+        "udiv" then return value_op(edit z, s, 134, "whole", [a, or_one(edit z, s, b)])
+        "umod" then return value_op(edit z, s, 137, "whole", [a, or_one(edit z, s, b)])
+        "shl" then return value_op(edit z, s, 196, "whole", [a, low_bits(edit z, s, b)])
+        "shr" then return value_op(edit z, s, 195, "whole", [a, low_bits(edit z, s, b)])
+        "ushr" then return value_op(edit z, s, 194, "whole", [a, low_bits(edit z, s, b)])
+        _ then value_op(edit z, s, plain_op(op), kind, [a, b])
+
+define plain_op(op: text) -> u32:
+    choose op:
+        "fadd" then 129
+        "fsub" then 131
+        "fmul" then 133
+        "fdiv" then 136
+        "iadd" then 128
+        "isub" then 130
+        "imul" then 132
+        "bit_and" then 199
+        "bit_or" then 197
+        "bit_xor" then 198
+        "and" then 167
+        "or" then 166
+        "tis" then 164
+        "tisnt" then 165
+        "iis" then 170
+        "uis" then 170
+        "iisnt" then 171
+        "uisnt" then 171
+        "umore" then 172
+        "imore" then 173
+        "uleast" then 174
+        "ileast" then 175
+        "uless" then 176
+        "iless" then 177
+        "umost" then 178
+        "imost" then 179
+        "fis" then 180
+        "fisnt" then 183
+        "fless" then 184
+        "fmore" then 186
+        "fmost" then 188
+        _ then 190
+
+define remember_value(edit z: Spirv, key: text, op: u32, t: u32) -> u32:
+    if has(z.known, key): return z.known[key]
+    id = fresh(edit z)
+    z.known[key] = id
+    global_op(edit z, op, [t, id])
+    id
+
+define low_bits(edit z: Spirv, s: Shader, b: u32) -> u32:
+    value_op(edit z, s, 199, "whole", [b, whole_id(edit z, s, 31)])
+
+# Dividing by nothing gives what dividing by one does: a card cannot stop.
+define or_one(edit z: Spirv, s: Shader, b: u32) -> u32:
+    none = value_op(edit z, s, 170, "truth", [b, whole_id(edit z, s, 0)])
+    value_op(edit z, s, 169, "whole", [none, whole_id(edit z, s, 1), b])
+
+# `//` floors and `%` takes the sign of what it divides by, as everywhere in Orion.
+define floored(edit z: Spirv, s: Shader, kind: text, a: u32, b0: u32, rest: truth) -> u32:
+    real = kind is "real"
+    b = if real then b0 else or_one(edit z, s, b0)
+    r = value_op(edit z, s, if real then 140 else 138, kind, [a, b])
+    zero = if real then real_id(edit z, s, 0) else whole_id(edit z, s, 0)
+    left = value_op(edit z, s, if real then 183 else 171, "truth", [r, zero])
+    r_low = value_op(edit z, s, if real then 184 else 177, "truth", [r, zero])
+    b_low = value_op(edit z, s, if real then 184 else 177, "truth", [b, zero])
+    apart = value_op(edit z, s, 165, "truth", [r_low, b_low])
+    off = value_op(edit z, s, 167, "truth", [left, apart])
+    if rest:
+        moved = value_op(edit z, s, if real then 129 else 128, kind, [r, b])
+        return value_op(edit z, s, 169, kind, [off, moved, r])
+    q = value_op(edit z, s, 135, kind, [a, b])
+    less = value_op(edit z, s, 130, kind, [q, whole_id(edit z, s, 1)])
+    value_op(edit z, s, 169, kind, [off, less, q])
+
+# A card's own power knows nothing of numbers below zero.
+define power_of(edit z: Spirv, s: Shader, a: u32, b: u32) -> u32:
+    p = math_op(edit z, s, 26, [math_op(edit z, s, 4, [a]), b])
+    zero = real_id(edit z, s, 0)
+    two = value_op(edit z, s, 140, "real", [math_op(edit z, s, 4, [b]), real_id(edit z, s, 2)])
+    odd = value_op(edit z, s, 180, "truth", [two, real_id(edit z, s, 1)])
+    low = value_op(edit z, s, 184, "truth", [a, zero])
+    turned = value_op(edit z, s, 127, "real", [p])
+    value_op(edit z, s, 169, "real", [value_op(edit z, s, 167, "truth", [odd, low]), turned, p])
+
+define input_slot(s: Shader, all: list of ShaderInput, word: text) -> u32:
+    slot_of(all, s.inputs[word as number].name)
+
+define image_of(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text) -> u32:
+    sampled = value_op(edit z, s, 61, "sampled", [z.known["input {input_slot(s, all, word)}"]])
+    value_op(edit z, s, 100, "image", [sampled])
+
+define item_place(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text, at: u32) -> u32:
+    pointer = pointer_id(edit z, s, 12, s.inputs[word as number].kind)
+    id = fresh(edit z)
+    code_op(edit z, 65, [pointer, id, z.known["input {input_slot(s, all, word)}"], whole_id(edit z, s, 0), at])
+    id
+
+define length_of(edit z: Spirv, s: Shader, slot: number) -> u32:
+    unsigned = remember(edit z, "unsigned", 21, [32, 0])
+    many = fresh(edit z)
+    code_op(edit z, 68, [unsigned, many, z.known["input {slot}"], 0])
+    value_op(edit z, s, 124, "whole", [many])
+
+# The four numbers of a colour as the record the function answers with.
+define four_id(edit z: Spirv, s: Shader, kind: text, four: u32) -> u32:
+    edit parts: list of u32 = []
+    loop i in 0 until 4: parts = append(parts, value_op(edit z, s, 81, "real", [four, i]))
+    value_op(edit z, s, 80, kind, parts)
+
+define function_type(edit z: Spirv, s: Shader, words: list of text) -> u32:
+    edit types: list of u32 = []
+    loop i in 2 until length(words): types = append(types, type_id(edit z, s, words[i]))
+    remember(edit z, "type {join(part(words, 2, length(words)), " ")}", 33, types)
+
+define spirv_function(edit z: Spirv, s: Shader, all: list of ShaderInput, lines: list of text):
+    head = split(lines[0], " ")
+    made = function_type(edit z, s, head)
+    id = fresh(edit z)
+    z.known["function {head[1]}"] = id
+    z.ids = {}
+    z.kinds = {}
+    z.vars = {}
+    code_op(edit z, 54, [type_id(edit z, s, head[2]), id, 0, made])
+    loop i in 3 until length(head):
+        param = fresh(edit z)
+        code_op(edit z, 55, [type_id(edit z, s, head[i]), param])
+        z.ids["given {i - 3}"] = param
+    begin_block(edit z, fresh(edit z))
+    loop k in 1 until length(lines):
+        words = split(lines[k], " ")
+        # What stands after a `break` or a `return` is never come to.
+        if z.ended and words[0] is not "else" and words[0] is not "end" and words[0] is not "done": continue
+        choose words[0]:
+            "var" then:
+                pointer = pointer_id(edit z, s, 7, words[2])
+                place = fresh(edit z)
+                code_op(edit z, 59, [pointer, place, 7])
+                z.vars[words[1]] = place
+                z.kinds[words[1]] = words[2]
+            "let" then:
+                z.ids[words[1]] = spirv_worth(edit z, s, all, part(words, 3, length(words)), words[2])
+            "to" then:
+                value = spirv_worth(edit z, s, all, part(words, 3, length(words)), words[2])
+                code_op(edit z, 62, [z.vars[words[1]], value])
+            "set" then:
+                value = said_value(edit z, s, words[2])
+                code_op(edit z, 62, [z.vars[words[1]], value])
+            "put" then:
+                at = said_value(edit z, s, words[2])
+                value = said_value(edit z, s, words[3])
+                spot = item_place(edit z, s, all, words[1], at)
+                code_op(edit z, 62, [spot, value])
+            "if" then:
+                ask = said_value(edit z, s, words[1])
+                yes = fresh(edit z)
+                no = fresh(edit z)
+                after = fresh(edit z)
+                code_op(edit z, 247, [after, 0])
+                code_op(edit z, 250, [ask, yes, no])
+                begin_block(edit z, yes)
+                # 1: an `if` whose other way is not written yet.
+                z.blocks = z.blocks + [no, after, 1]
+            "else" then:
+                n = length(z.blocks)
+                branch_to(edit z, z.blocks[n - 2])
+                begin_block(edit z, z.blocks[n - 3])
+                z.blocks[n - 1] = 2
+            "loop" then:
+                again = fresh(edit z)
+                step = fresh(edit z)
+                after = fresh(edit z)
+                body = fresh(edit z)
+                branch_to(edit z, again)
+                begin_block(edit z, again)
+                code_op(edit z, 246, [after, step, 0])
+                branch_to(edit z, body)
+                begin_block(edit z, body)
+                z.blocks = z.blocks + [again, after, 3]
+                z.loops = z.loops + [step, after]
+            "end" then:
+                n = length(z.blocks)
+                shape = z.blocks[n - 1]
+                after = z.blocks[n - 2]
+                if shape is 3:
+                    m = length(z.loops)
+                    step = z.loops[m - 2]
+                    branch_to(edit z, step)
+                    begin_block(edit z, step)
+                    branch_to(edit z, z.blocks[n - 3])
+                    z.loops = part(z.loops, 0, m - 2)
+                else:
+                    branch_to(edit z, after)
+                    if shape is 1:
+                        begin_block(edit z, z.blocks[n - 3])
+                        branch_to(edit z, after)
+                begin_block(edit z, after)
+                z.blocks = part(z.blocks, 0, n - 3)
+            "break" then branch_to(edit z, z.loops[length(z.loops) - 1])
+            "again" then branch_to(edit z, z.loops[length(z.loops) - 2])
+            "return" then:
+                if length(words) > 1: code_op(edit z, 254, [said_value(edit z, s, words[1])])
+                else: code_op(edit z, 253, [])
+                z.ended = true
+            _ then:
+                if not z.ended: code_op(edit z, 255, [])
+    code_op(edit z, 56, [])
+
+# A place outside the functions: what comes in, what goes out, what lies in memory.
+define global_place(edit z: Spirv, s: Shader, storage: u32, kind: text) -> u32:
+    pointer = pointer_id(edit z, s, storage, kind)
+    id = fresh(edit z)
+    global_op(edit z, 59, [pointer, id, storage])
+    id
+
+# The number at `way`, `2.0`, in the record `value`.
+define leaf_of(edit z: Spirv, s: Shader, value: u32, way: text, kind: text) -> u32:
+    edit args: list of u32 = [value]
+    loop step in split(way, "."): args = append(args, step as u32)
+    value_op(edit z, s, 81, kind, args)
+
+# A record made from its numbers, which `leaves` holds by their ways.
+define built(edit z: Spirv, s: Shader, kind: text, way: text, leaves: table of u32) -> u32:
+    if not is_record(kind): return leaves[way]
+    edit parts: list of u32 = []
+    loop i, field in fields_in(s, kind):
+        parts = append(parts, built(edit z, s, split(field, ":")[1], if way is "" then "{i}" else "{way}.{i}", leaves))
+    value_op(edit z, s, 80, kind, parts)
+
+# The shader for Vulkan, in the words of SPIR-V 1.3. The function is called `main`.
+# no example: a whole program - proven by tools/shader_test.sh
+public define shader_spirv(s: Shader, all: list of ShaderInput) -> list of u32:
+    # 1 is the maths every card has.
+    edit z = Spirv{next: 2, known: {}, places: [], globals: [], code: [], ids: {}, kinds: {}, vars: {}, ended: false, blocks: [], loops: []}
+    loop input in s.inputs:
+        slot = slot_of(all, input.name)
+        edit id = 0
+        if input.shape is "picture":
+            id = global_place(edit z, s, 0, "sampled")
+        else:
+            item = type_id(edit z, s, input.kind)
+            row = remember(edit z, "row {input.kind}", 29, [item])
+            place_op(edit z, 71, [row, 6, input.bytes as u32])
+            holder = fresh(edit z)
+            global_op(edit z, 30, [holder, row])
+            place_op(edit z, 71, [holder, 2])
+            place_op(edit z, 72, [holder, 0, 35, 0])
+            if not input.writes: place_op(edit z, 72, [holder, 0, 24])
+            pointer = fresh(edit z)
+            global_op(edit z, 32, [pointer, 12, holder])
+            id = fresh(edit z)
+            global_op(edit z, 59, [pointer, id, 12])
+        z.known["input {slot}"] = id
+        place_op(edit z, 71, [id, 34, 0])
+        place_op(edit z, 71, [id, 33, slot as u32])
+    edit from = 0
+    loop at, said in s.code:
+        if said is "done":
+            spirv_function(edit z, s, all, part(s.code, from, at + 1))
+            from = at + 1
+    edit faces: list of u32 = []
+    edit main = 0
+    if s.stage is "compute":
+        whole3 = remember(edit z, "whole3", 23, [type_id(edit z, s, "whole"), 3])
+        pointer = remember(edit z, "pointer 1 whole3", 32, [1, whole3])
+        id_place = fresh(edit z)
+        global_op(edit z, 59, [pointer, id_place, 1])
+        place_op(edit z, 71, [id_place, 11, 28])
+        faces = [id_place]
+        main = spirv_main(edit z, s)
+        three = fresh(edit z)
+        code_op(edit z, 61, [whole3, three, id_place])
+        x = value_op(edit z, s, 81, "whole", [three, 0])
+        y = value_op(edit z, s, 81, "whole", [three, 1])
+        row = value_op(edit z, s, 132, "whole", [y, whole_id(edit z, s, turns_in_a_row())])
+        i = value_op(edit z, s, 128, "whole", [x, row])
+        limit = length_of(edit z, s, slot_of(all, s.inputs[turns_input(s)].name))
+        inside = value_op(edit z, s, 177, "truth", [i, limit])
+        go = fresh(edit z)
+        after = fresh(edit z)
+        code_op(edit z, 247, [after, 0])
+        code_op(edit z, 250, [inside, go, after])
+        begin_block(edit z, go)
+        entry = z.known["function {s.entry}"]
+        _ = value_op(edit z, s, 57, "void", if counted(s, "i", "") is "" then [entry] else [entry, i])
+        branch_to(edit z, after)
+        begin_block(edit z, after)
+    else:
+        kind = spot_kind(s)
+        p = passed_of(s, kind)
+        corners = s.stage is "vertex"
+        storage = if corners then 3 else 1
+        at = global_place(edit z, s, storage, "real4")
+        place_op(edit z, 71, [at, 11, if corners then 0 else 15])
+        faces = [at]
+        edit passed: list of u32 = []
+        loop i in 0 until fours(p.reals) + fours(p.wholes):
+            whole = i >= fours(p.reals)
+            four = global_place(edit z, s, storage, if whole then "whole4" else "real4")
+            place_op(edit z, 71, [four, 30, i])
+            if whole and not corners: place_op(edit z, 71, [four, 14])
+            passed = append(passed, four)
+            faces = append(faces, four)
+        if corners:
+            edit numbers: list of u32 = []
+            loop k in 0 until 2:
+                number = global_place(edit z, s, 1, "whole")
+                place_op(edit z, 71, [number, 11, 42 + k])
+                numbers = append(numbers, number)
+            faces = faces + numbers
+            main = spirv_main(edit z, s)
+            edit args = [z.known["function {s.entry}"]]
+            given = counted(s, "a", "b")
+            loop k in 0 until (if given is "" then 0 else if given is "a" then 1 else 2):
+                args = append(args, value_op(edit z, s, 61, "whole", [numbers[k]]))
+            answer = value_op(edit z, s, 57, kind, args)
+            place = value_op(edit z, s, 80, "real4", [leaf_of(edit z, s, answer, "0.0", "real"), leaf_of(edit z, s, answer, "0.1", "real"), leaf_of(edit z, s, answer, "0.2", "real"), leaf_of(edit z, s, answer, "0.3", "real")])
+            code_op(edit z, 62, [at, place])
+            loop i in 0 until length(passed):
+                whole = i >= fours(p.reals)
+                packed = value_op(edit z, s, 80, if whole then "whole4" else "real4", four_passed(edit z, s, p, answer, i))
+                code_op(edit z, 62, [passed[i], packed])
+        else:
+            out = global_place(edit z, s, 3, "real4")
+            place_op(edit z, 71, [out, 30, 0])
+            faces = append(faces, out)
+            main = spirv_main(edit z, s)
+            edit leaves: table of u32 = {}
+            spot = value_op(edit z, s, 61, "real4", [at])
+            loop k in 0 until 4: leaves["0.{k}"] = value_op(edit z, s, 81, "real", [spot, k])
+            loop i in 0 until length(passed):
+                whole = i >= fours(p.reals)
+                four = value_op(edit z, s, 61, if whole then "whole4" else "real4", [passed[i]])
+                loop k in 0 until 4:
+                    n = if whole then p.reals + (i - fours(p.reals)) * 4 + k else i * 4 + k
+                    if n < (if whole then p.reals + p.wholes else p.reals):
+                        words = split(p.paths[n], " ")
+                        value = value_op(edit z, s, 81, if whole then "whole" else "real", [four, k])
+                        leaves[words[0]] = if words[1] is "truth" then value_op(edit z, s, 171, "truth", [value, whole_id(edit z, s, 0)]) else value
+            given = built(edit z, s, kind, "", leaves)
+            colour = spot_answer(s)
+            answer = value_op(edit z, s, 57, colour, [z.known["function {s.entry}"], given])
+            four = [value_op(edit z, s, 81, "real", [answer, 0]), value_op(edit z, s, 81, "real", [answer, 1]), value_op(edit z, s, 81, "real", [answer, 2]), value_op(edit z, s, 81, "real", [answer, 3])]
+            code_op(edit z, 62, [out, value_op(edit z, s, 80, "real4", four)])
+    code_op(edit z, 253, [])
+    code_op(edit z, 56, [])
+    stage = if s.stage is "vertex" then 0 else if s.stage is "pixel" then 4 else 5
+    # The version, no maker, how many numbers; shaders, and sizes of pictures.
+    edit words = [119734787, 66304, 0, z.next, 0, op_word(17, 2), 1, op_word(17, 2), 50]
+    words = words + [op_word(11, 6), 1, 1280527431, 1685353262, 808793134, 0]
+    words = words + [op_word(14, 3), 0, 1]
+    words = words + [op_word(15, 5 + length(faces)), stage, main, 1852399981, 0] + faces
+    if s.stage is "pixel": words = words + [op_word(16, 3), main, 7]
+    if s.stage is "compute": words = words + [op_word(16, 6), main, 17, 64, 1, 1]
+    edit out: list of u32 = []
+    loop w in words: out = append(out, w)
+    out + z.places + z.globals + z.code
+
+# The four numbers that travel at place `i` out of `answer`; 0 where there are no more.
+define four_passed(edit z: Spirv, s: Shader, p: Passed, answer: u32, i: number) -> list of u32:
+    whole = i >= fours(p.reals)
+    edit parts: list of u32 = []
+    loop k in 0 until 4:
+        n = if whole then p.reals + (i - fours(p.reals)) * 4 + k else i * 4 + k
+        there = n < (if whole then p.reals + p.wholes else p.reals)
+        if not there: parts = append(parts, if whole then whole_id(edit z, s, 0) else real_id(edit z, s, 0))
+        else:
+            words = split(p.paths[n], " ")
+            value = leaf_of(edit z, s, answer, words[0], words[1])
+            parts = append(parts, if words[1] is "truth" then value_op(edit z, s, 169, "whole", [value, whole_id(edit z, s, 1), whole_id(edit z, s, 0)]) else value)
+    parts
+
+define spirv_main(edit z: Spirv, s: Shader) -> u32:
+    nothing = type_id(edit z, s, "void")
+    made = remember(edit z, "type void", 33, [nothing])
+    main = fresh(edit z)
+    code_op(edit z, 54, [nothing, main, 0, made])
+    begin_block(edit z, fresh(edit z))
+    main
+
+define spot_answer(s: Shader) -> text:
+    edit kind = ""
+    loop said in s.code:
+        words = split(said, " ")
+        if words[0] is "function" and words[1] as number is s.entry: kind = words[2]
+    kind
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_reals_as_a_card_stores_them():
+    require real_bits(1.0) is 1065353216
+    require real_bits(-0.5) is 3204448256
+    require real_bits(0.0) is 0

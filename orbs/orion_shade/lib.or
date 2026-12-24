@@ -1,0 +1,731 @@
+# orion_shade - Orion functions as shaders: what `shader_of(f)` becomes.
+#
+#   orion_ast_to_ir -> orion_shade -> orion_pack -> ... -> orion_emit_llvm
+#
+# The finished IR of `f`, and of every function it calls, is written as a small text
+# that orbs/shader turns into what a graphics card's driver takes. What a card cannot
+# do is refused here, when the program is built. See README.md.
+
+use orion_ir
+
+# All of one shader. An input is what lies in the card's memory: a list, one record
+# or a picture. `made` says which number a function with its inputs got.
+type Work: functions: list of IRFn, place: table of number, types: table of number, type_lines: list of text, inputs: list of text, input_names: list of text, input_types: list of text, written: list of truth, made: table of number, making: table of number, bodies: list of text, count: number, name: text, wrong: text
+
+# One function on its way. By instruction: `kinds` is what its value is, `same` the
+# value it is only another name for, `input` the input it stands for plus one, `home`
+# the block it is made in, `wide` whether somebody outside that block reads it.
+type Sight: at: table of number, kinds: list of text, same: list of number, input: list of number, home: list of number, wide: list of truth, unsigned: list of truth, open: table of number, scopes: number, scope: number, block: text, lines: list of text, makes: list of number, stage: text, own: number, entry: truth
+
+define new_work(functions: list of IRFn, place: table of number, name: text) -> Work:
+    Work{functions: functions, place: place, types: {}, type_lines: [], inputs: [], input_names: [], input_types: [], written: [], made: {}, making: {}, bodies: [], count: 0, name: name, wrong: ""}
+
+define wrong(edit w: Work, why: text):
+    if w.wrong is "": w.wrong = why
+
+define plain_name(name: text) -> text:
+    parts = split_bytes(name, 95)
+    edit out = name
+    loop i in 0 until length(parts) - 1:
+        if parts[i] is "" and i > 0:
+            out = text_after(name, bytes_count(join_with(part(parts, 0, i), "_")) + 2)
+            break
+    out
+
+define join_with(parts: list of text, between: text) -> text:
+    edit out = ""
+    loop i, p in parts:
+        out = if i is 0 then p else "{out}{between}{p}"
+    out
+
+define ends_text(t: text, tail: text) -> truth:
+    n = bytes_count(t) - bytes_count(tail)
+    if n < 0:
+        return false
+    loop i in 0 until bytes_count(tail):
+        if byte_at(t, n + i) is not byte_at(tail, i):
+            return false
+    true
+
+# --- Types ---
+
+define record_key(name: text) -> text:
+    "otir:packed:{slot_get_number("otir:ep")}:{name}"
+
+# The fields of a record as `name:type`, or none when it is no record.
+define fields_of(type_text: text) -> list of text:
+    edit out: list of text = []
+    if starts_text(type_text, "struct:"):
+        key = record_key(text_after(type_text, 7))
+        if slot_has(key):
+            loop field in split_bytes(slot_get(key), 124):
+                if field is not "": out = append(out, field)
+    out
+
+define field_type(field: text) -> text:
+    text_after(field, bytes_count(split_bytes(field, 58)[0]) + 1)
+
+define is_whole(type_text: text) -> truth:
+    type_text is "i64" or type_text is "i32" or type_text is "u32" or type_text is "u16" or type_text is "i16" or type_text is "u8" or type_text is "i8" or starts_text(type_text, "enum:")
+
+define is_unsigned(type_text: text) -> truth:
+    type_text is "u32" or type_text is "u16" or type_text is "u8"
+
+define is_picture(type_text: text) -> truth:
+    type_text is "struct:Picture"
+
+# What a value of this type is in a shader: `real`, `whole`, `truth`, `T3` for a
+# record, "" when a card has no such thing.
+define kind_of(edit w: Work, type_text: text) -> text:
+    if type_text is "f64" or type_text is "f32": return "real"
+    if type_text is "truth" or type_text is "bool": return "truth"
+    if is_whole(type_text): return "whole"
+    if is_picture(type_text): return ""
+    fields = fields_of(type_text)
+    if length(fields) is 0: return ""
+    if has(w.types, type_text): return "T{w.types[type_text]}"
+    edit kinds = ""
+    loop field in fields:
+        kind = kind_of(edit w, field_type(field))
+        if kind is "": return ""
+        kinds = "{kinds} {split_bytes(field, 58)[0]}:{kind}"
+    number = length(w.type_lines)
+    w.types[type_text] = number
+    w.type_lines = append(w.type_lines, "type {number}{kinds}")
+    "T{number}"
+
+define kind_or_wrong(edit w: Work, type_text: text, what: text) -> text:
+    kind = kind_of(edit w, type_text)
+    if kind is "":
+        wrong(edit w, "{what} is {spoken(type_text)}, and a graphics card has numbers, truths and records of them")
+    kind
+
+define spoken(type_text: text) -> text:
+    if type_text is "text": return "a text"
+    if starts_text(type_text, "list"): return "a list"
+    if starts_text(type_text, "map"): return "a table"
+    if starts_text(type_text, "fn"): return "a function"
+    if is_picture(type_text): return "a picture"
+    if starts_text(type_text, "struct:"): return "`{text_after(type_text, 7)}`"
+    "`{type_text}`"
+
+# How many bytes an item takes in a list, where all of it has to be what a card
+# reads from memory. 0 and a reason when something in it is not.
+define item_bytes(edit w: Work, type_text: text, what: text) -> number:
+    if type_text is "f32" or type_text is "i32" or type_text is "u32" or starts_text(type_text, "enum:"): return 4
+    if type_text is "f64" or type_text is "i64":
+        wrong(edit w, "{what} is a `number`, which takes 64 bits in memory; a graphics card reads 32: make it `f32`, `i32` or `u32`")
+        return 0
+    if type_text is "truth" or is_whole(type_text):
+        wrong(edit w, "{what} takes less than 32 bits in memory, and a graphics card reads 32 at a time: make it `u32`")
+        return 0
+    fields = fields_of(type_text)
+    if length(fields) is 0:
+        wrong(edit w, "{what} is {spoken(type_text)}, and a graphics card has numbers, truths and records of them")
+        return 0
+    edit sum = 0
+    loop field in fields:
+        sum = sum + item_bytes(edit w, field_type(field), "`{split_bytes(field, 58)[0]}` in {spoken(type_text)}")
+    sum
+
+# --- One function ---
+
+define value_kind(s: Sight, id: number) -> text:
+    s.kinds[base(s, id)]
+
+define base(s: Sight, id: number) -> number:
+    edit at = id
+    loop:
+        if s.same[at] is at: break
+        at = s.same[at]
+    at
+
+# The value as it is read here, noted when it was made in a block that is closed.
+define read(edit s: Sight, id: number) -> text:
+    at = base(s, id)
+    if get_or(s.open, "{s.home[at]}", 0) is 0: s.wide[at] = true
+    "{at}"
+
+define line(edit s: Sight, body: text):
+    s.lines = append(s.lines, body)
+    s.makes = append(s.makes, 0 - 1)
+
+# The line that makes value `id`.
+define make(edit s: Sight, id: number, kind: text, body: text):
+    s.kinds[id] = kind
+    s.home[id] = s.scope
+    s.lines = append(s.lines, body)
+    s.makes = append(s.makes, id)
+
+# A value the IR has no number for.
+define make_extra(edit s: Sight, kind: text, body: text) -> number:
+    id = length(s.kinds)
+    s.kinds = append(s.kinds, kind)
+    s.same = append(s.same, id)
+    s.input = append(s.input, 0)
+    s.home = append(s.home, s.scope)
+    s.wide = append(s.wide, false)
+    s.unsigned = append(s.unsigned, false)
+    s.lines = append(s.lines, body)
+    s.makes = append(s.makes, id)
+    id
+
+# The value as a `kind`: the lowering keeps truths and enums as whole numbers.
+define read_as(edit w: Work, edit s: Sight, id: number, kind: text) -> text:
+    have = value_kind(s, id)
+    ref = read(edit s, id)
+    if have is kind: return ref
+    if kind is "real" and have is "whole":
+        return "{make_extra(edit s, kind, "real_of {ref}")}"
+    if kind is "whole" and have is "real":
+        return "{make_extra(edit s, kind, "whole_of {ref}")}"
+    if kind is "truth" and have is "whole":
+        return "{make_extra(edit s, kind, "truth_of {ref}")}"
+    if kind is "whole" and have is "truth":
+        return "{make_extra(edit s, kind, "one_of {ref}")}"
+    # A branch that is never taken leaves a zero.
+    if have is "whole" and starts_text(kind, "T"):
+        return "{make_extra(edit s, kind, "nothing")}"
+    wrong(edit w, "it uses {if have is "" then "something a graphics card does not have" else "a value in two ways"}")
+    ref
+
+define open_scope(edit s: Sight) -> number:
+    before = s.scope
+    s.scopes = s.scopes + 1
+    s.scope = s.scopes
+    s.open["{s.scope}"] = 1
+    before
+
+define close_scope(edit s: Sight, before: number):
+    s.open["{s.scope}"] = 0
+    s.scope = before
+
+# Which instructions a block may go on to: the names after its last instruction.
+define ways_on(insts: list of Inst, from: number) -> list of text:
+    edit out: list of text = []
+    loop i in from until length(insts):
+        inst = insts[i]
+        if inst.op is "br": return [inst.name]
+        if inst.op is "br_if": return split_bytes(inst.name, 124)
+        if inst.op is "return": return out
+    out
+
+# The blocks that can be reached from `from` without leaving through `ends`, which
+# are reached but not gone on from.
+define reached(insts: list of Inst, at: table of number, from: text, ends: list of text) -> table of number:
+    edit seen: table of number = {}
+    edit next = [from]
+    edit i = 0
+    loop:
+        if i >= length(next): break
+        name = next[i]
+        i = i + 1
+        if has(seen, name): continue
+        seen[name] = 1
+        if name is ends[0]: continue
+        loop way in ways_on(insts, at[name] + 1):
+            if way is not ends[1] and way is not ends[2]: next = append(next, way)
+    seen
+
+# The branch from the block being written to `to`: what the values that depend on the
+# way there become.
+define set_ways(edit w: Work, edit s: Sight, insts: list of Inst, to: text):
+    edit i = s.at[to] + 1
+    loop:
+        if i >= length(insts) or insts[i].op is not "phi": break
+        inst = insts[i]
+        ways = split_bytes(inst.name, 124)
+        kind = kind_or_wrong(edit w, inst.type_text, "a value")
+        s.kinds[i] = kind
+        s.home[i] = 0
+        s.wide[i] = true
+        if w.wrong is not "": return
+        if ways[0] is s.block: line(edit s, "set {i} {read_as(edit w, edit s, inst.lhs, kind)}")
+        if ways[1] is s.block: line(edit s, "set {i} {read_as(edit w, edit s, inst.rhs, kind)}")
+        i = i + 1
+
+define index_of_op(insts: list of Inst, id: number, op: text) -> truth:
+    id >= 0 and id < length(insts) and insts[id].op is op
+
+# Writes the block at `start` and what follows, until `stop` comes. `head` and `tail`
+# are where the loop around begins and where one gets by leaving it.
+define walk(edit w: Work, edit s: Sight, f: IRFn, start: number, stop: text, head: text, tail: text):
+    insts = f.instructions
+    edit i = start
+    loop:
+        if i >= length(insts) or w.wrong is not "": break
+        inst = insts[i]
+        op = inst.op
+        if op is "label":
+            s.block = inst.name
+            i = i + 1
+            continue
+        if op is "return":
+            give_back(edit w, edit s, f, inst)
+            break
+        if op is "br":
+            to = inst.name
+            set_ways(edit w, edit s, insts, to)
+            if to is stop: break
+            if to is tail:
+                line(edit s, "break")
+                break
+            if to is head:
+                line(edit s, "again")
+                break
+            if ends_text(to, "_header") and s.at[to] > i:
+                after = "{part(to, 0, length(to) - 7)}_end"
+                line(edit s, "loop")
+                before = open_scope(edit s)
+                walk(edit w, edit s, f, s.at[to], "", to, after)
+                close_scope(edit s, before)
+                line(edit s, "end")
+                if not has(reached(insts, s.at, to, ["", to, ""]), after): break
+                i = s.at[after]
+                continue
+            i = s.at[to]
+            continue
+        if op is "br_if":
+            ways = split_bytes(inst.name, 124)
+            yes = reached(insts, s.at, ways[0], [stop, head, tail])
+            no = reached(insts, s.at, ways[1], [stop, head, tail])
+            # Where both come together again: the first block that both reach.
+            edit join = ""
+            loop name, _seen in yes:
+                if name is not head and name is not tail and has(no, name) and (join is "" or s.at[name] < s.at[join]): join = name
+            ask = read_as(edit w, edit s, inst.value, "truth")
+            if join is not "":
+                line(edit s, "if {ask}")
+                from = s.block
+                branch(edit w, edit s, f, ways[0], join, head, tail)
+                line(edit s, "else")
+                s.block = from
+                branch(edit w, edit s, f, ways[1], join, head, tail)
+                line(edit s, "end")
+                if join is stop: break
+                i = s.at[join]
+                continue
+            # One of the ways never comes back here, so the other just goes on.
+            yes_leaves = stop is "" or not has(yes, stop)
+            line(edit s, if yes_leaves then "if {ask}" else "if {make_extra(edit s, "truth", "not {ask}")}")
+            from = s.block
+            branch(edit w, edit s, f, if yes_leaves then ways[0] else ways[1], stop, head, tail)
+            line(edit s, "end")
+            s.block = from
+            go_on = if yes_leaves then ways[1] else ways[0]
+            if go_on is tail:
+                line(edit s, "break")
+                break
+            if go_on is head:
+                line(edit s, "again")
+                break
+            i = s.at[go_on]
+            continue
+        translate(edit w, edit s, f, inst, i)
+        i = i + 1
+
+define branch(edit w: Work, edit s: Sight, f: IRFn, to: text, stop: text, head: text, tail: text):
+    before = open_scope(edit s)
+    if to is tail: line(edit s, "break")
+    else if to is head: line(edit s, "again")
+    else if to is not stop: walk(edit w, edit s, f, s.at[to], stop, head, tail)
+    close_scope(edit s, before)
+
+define give_back(edit w: Work, edit s: Sight, f: IRFn, inst: Inst):
+    if s.stage is "compute" or inst.value < 0:
+        line(edit s, "return")
+        return
+    kind = kind_or_wrong(edit w, f.return_type, "what `{plain_name(f.name)}` answers")
+    if w.wrong is "": line(edit s, "return {read_as(edit w, edit s, inst.value, kind)}")
+
+# Do both read as numbers without a sign, and one of them must?
+define both_unsigned(s: Sight, insts: list of Inst, a: number, b: number) -> truth:
+    (s.unsigned[a] or s.unsigned[b]) and (s.unsigned[a] or is_plain_constant(insts, a)) and (s.unsigned[b] or is_plain_constant(insts, b))
+
+define is_plain_constant(insts: list of Inst, id: number) -> truth:
+    index_of_op(insts, id, "iconst") and insts[id].value >= 0
+
+# How far to move bits. The lowering keeps a small number in shape by moving it to the
+# top of 64 bits and back; here there are 32.
+define shift(edit w: Work, edit s: Sight, insts: list of Inst, id: number) -> text:
+    if index_of_op(insts, id, "iconst") and insts[id].value >= 32:
+        return "{make_extra(edit s, "whole", "int {insts[id].value - 32}")}"
+    read_as(edit w, edit s, id, "whole")
+
+define math_ops() -> list of text:
+    ["sqrt", "sin", "cos", "tan", "exp", "log", "log2", "floor", "ceil", "round"]
+
+define compare_of(name: text) -> text:
+    if name is "oeq" then "is" else if name is "one" or name is "une" then "isnt" else if name is "olt" then "less" else if name is "ole" then "most" else if name is "ogt" then "more" else "least"
+
+define translate(edit w: Work, edit s: Sight, f: IRFn, inst: Inst, i: number):
+    insts = f.instructions
+    op = inst.op
+    if op is "phi" or op is "const_str" or op is "param": return
+    if op is "iconst":
+        if inst.type_text is "truth":
+            make(edit s, i, "truth", if inst.value is 0 then "no" else "yes")
+            return
+        if inst.value > 4294967295 or inst.value < 0 - 2147483648:
+            wrong(edit w, "the number {inst.value} does not fit in the 32 bits a graphics card counts in")
+        make(edit s, i, "whole", "int {if inst.value > 2147483647 then inst.value - 4294967296 else inst.value}")
+        return
+    if op is "fconst":
+        make(edit s, i, "real", "number {inst.name}")
+        return
+    if op is "round32" or op is "widen64":
+        s.same[i] = base(s, inst.value)
+        return
+    if op is "sitofp":
+        whole = read_as(edit w, edit s, inst.value, "whole")
+        make(edit s, i, "real", if s.unsigned[base(s, inst.value)] then "real_of_unsigned {whole}" else "real_of {whole}")
+        return
+    if op is "fptosi":
+        make(edit s, i, "whole", "whole_of {read_as(edit w, edit s, inst.value, "real")}")
+        return
+    if op is "fadd" or op is "fsub" or op is "fmul" or op is "fdiv" or op is "frem":
+        a = read_as(edit w, edit s, inst.lhs, "real")
+        make(edit s, i, "real", "{op} {a} {read_as(edit w, edit s, inst.rhs, "real")}")
+        return
+    if op is "fcmp":
+        a = read_as(edit w, edit s, inst.lhs, "real")
+        make(edit s, i, "truth", "f{compare_of(inst.name)} {a} {read_as(edit w, edit s, inst.rhs, "real")}")
+        return
+    if op is "fmath1":
+        if not has(math_ops(), inst.name): wrong(edit w, "it uses `{inst.name}`")
+        make(edit s, i, "real", "{inst.name} {read_as(edit w, edit s, inst.value, "real")}")
+        return
+    if op is "fmath2":
+        a = read_as(edit w, edit s, inst.value, "real")
+        make(edit s, i, "real", "{inst.name} {a} {read_as(edit w, edit s, inst.lhs, "real")}")
+        return
+    if op is "iadd" or op is "isub" or op is "imul" or op is "idiv" or op is "imod" or op is "bit_and" or op is "bit_or" or op is "bit_xor":
+        plain = both_unsigned(s, insts, base(s, inst.lhs), base(s, inst.rhs))
+        a = read_as(edit w, edit s, inst.lhs, "whole")
+        b = read_as(edit w, edit s, inst.rhs, "whole")
+        word = if plain and op is "idiv" then "udiv" else if plain and op is "imod" then "umod" else op
+        make(edit s, i, "whole", "{word} {a} {b}")
+        s.unsigned[i] = is_unsigned(inst.type_text) or (plain and op is not "isub")
+        return
+    if op is "shl" or op is "shr":
+        a = read_as(edit w, edit s, inst.lhs, "whole")
+        plain = s.unsigned[base(s, inst.lhs)]
+        make(edit s, i, "whole", "{if plain and op is "shr" then "ushr" else op} {a} {shift(edit w, edit s, insts, inst.rhs)}")
+        s.unsigned[i] = is_unsigned(inst.type_text) or plain
+        return
+    if starts_text(op, "icmp_"):
+        word = compare_of("o" + text_after(op, 5))
+        a_kind = value_kind(s, inst.lhs)
+        if a_kind is "truth" and value_kind(s, inst.rhs) is "truth":
+            a = read(edit s, inst.lhs)
+            make(edit s, i, "truth", "t{word} {a} {read(edit s, inst.rhs)}")
+            return
+        plain = both_unsigned(s, insts, base(s, inst.lhs), base(s, inst.rhs))
+        a = read_as(edit w, edit s, inst.lhs, "whole")
+        make(edit s, i, "truth", "{if plain then "u" else "i"}{word} {a} {read_as(edit w, edit s, inst.rhs, "whole")}")
+        return
+    if op is "iand" or op is "ior":
+        a = read_as(edit w, edit s, inst.lhs, "truth")
+        make(edit s, i, "truth", "{if op is "iand" then "and" else "or"} {a} {read_as(edit w, edit s, inst.rhs, "truth")}")
+        return
+    if op is "inot":
+        make(edit s, i, "truth", "not {read_as(edit w, edit s, inst.value, "truth")}")
+        return
+    if op is "alloca":
+        if not starts_text(inst.type_text, "list"):
+            s.kinds[i] = kind_or_wrong(edit w, inst.type_text, "a name in `{plain_name(f.name)}`")
+            s.home[i] = 0
+            s.wide[i] = true
+            s.unsigned[i] = is_unsigned(inst.type_text)
+        return
+    if op is "store":
+        if s.input[base(s, inst.lhs)] > 0:
+            if s.input[inst.value] > 0 and s.input[inst.value] is not s.input[inst.lhs]:
+                wrong(edit w, "one name in `{plain_name(f.name)}` stands for two lists")
+            s.input[inst.value] = s.input[inst.lhs]
+            return
+        kind = s.kinds[inst.value]
+        if kind is not "": line(edit s, "set {inst.value} {read_as(edit w, edit s, inst.lhs, kind)}")
+        else: wrong(edit w, "`{plain_name(f.name)}` makes a list")
+        return
+    if op is "load" or op is "var_lend":
+        if s.input[inst.value] > 0:
+            s.input[i] = s.input[inst.value]
+            return
+        if s.kinds[inst.value] is "": wrong(edit w, "`{plain_name(f.name)}` makes a list")
+        make(edit s, i, s.kinds[inst.value], "same {inst.value}")
+        s.unsigned[i] = s.unsigned[inst.value]
+        return
+    if op is "struct_cons":
+        if s.stage is "compute" and s.entry and length(inst.args) > 0 and s.input[inst.args[0]] > 0: return
+        kind = kind_or_wrong(edit w, inst.type_text, "a value")
+        if w.wrong is not "": return
+        fields = fields_of(inst.type_text)
+        edit args = ""
+        loop k, field in fields:
+            args = "{args} {read_as(edit w, edit s, inst.args[k], kind_of(edit w, field_type(field)))}"
+        make(edit s, i, kind, "make{args}")
+        return
+    if op is "field_load":
+        from = s.input[inst.value]
+        if from > 0:
+            if w.input_types[from - 1] is not "struct:Picture" or inst.lhs > 1:
+                wrong(edit w, "`{plain_name(f.name)}` reads inside a picture; ask with `colour_at` or `pixel_at`")
+            make(edit s, i, "whole", "{if inst.lhs is 0 then "width" else "height"} {from - 1}")
+            return
+        kind = kind_or_wrong(edit w, inst.type_text, "a field")
+        make(edit s, i, kind, "field {read(edit s, inst.value)} {inst.lhs}")
+        s.unsigned[i] = is_unsigned(inst.type_text)
+        return
+    if op is "list_len":
+        if s.input[inst.value] is 0: wrong(edit w, "`{plain_name(f.name)}` makes a list")
+        make(edit s, i, "whole", "count {s.input[inst.value] - 1}")
+        return
+    if op is "own_given" or op is "own_held":
+        # `edit xs` begins as a copy where somebody else has the list. Here it is the
+        # one in the card's memory.
+        s.input[i] = s.input[inst.value]
+        if s.input[i] is 0: s.same[i] = base(s, inst.value)
+        return
+    if op is "field_move":
+        kind = kind_or_wrong(edit w, inst.type_text, "a field")
+        make(edit s, i, kind, "field {read(edit s, inst.value)} {inst.lhs}")
+        return
+    if op is "field_back":
+        kind = kind_or_wrong(edit w, inst.type_text, "a value")
+        if w.wrong is not "": return
+        record = read(edit s, inst.value)
+        field = field_type(fields_of(inst.type_text)[inst.rhs])
+        make(edit s, i, kind, "with {record} {inst.rhs} {read_as(edit w, edit s, inst.lhs, kind_of(edit w, field))}")
+        return
+    if op is "list_at":
+        from = s.input[inst.value]
+        if from is 0:
+            wrong(edit w, "`{plain_name(f.name)}` makes a list")
+            return
+        kind = kind_or_wrong(edit w, inst.type_text, "an item")
+        make(edit s, i, kind, "item {from - 1} {read_as(edit w, edit s, inst.lhs, "whole")}")
+        s.unsigned[i] = is_unsigned(inst.type_text)
+        return
+    if op is "list_set_val":
+        from = s.input[inst.value]
+        if from is 0 or s.stage is not "compute" or not s.entry:
+            wrong(edit w, "`{plain_name(f.name)}` writes in a list; only a function that counts, `define f(i: number, edit xs: ...)`, does that")
+            return
+        if base(s, inst.lhs) is not s.own:
+            wrong(edit w, "`{plain_name(f.name)}` writes in another place than its own, {inst_place(inst)}: all places are done at the same time, so write only `{w.input_names[from - 1]}[{f.params[0].name}]`")
+        kind = kind_or_wrong(edit w, text_after(w.input_types[from - 1], 5), "an item")
+        w.written[from - 1] = true
+        line(edit s, "put {from - 1} {read_as(edit w, edit s, inst.lhs, "whole")} {read_as(edit w, edit s, inst.rhs, kind)}")
+        s.input[i] = from
+        return
+    if op is "call":
+        call_to(edit w, edit s, f, inst, i)
+        return
+    wrong(edit w, "`{plain_name(f.name)}` {if starts_text(op, "print") then "prints" else if starts_text(op, "text") or op is "int_to_text" or op is "f64_to_text" or op is "f32_to_text" then "works with a text" else if starts_text(op, "list") then "makes a list" else if starts_text(op, "map") then "works with a table" else if op is "closure_call" or op is "make_closure" or op is "fn_ref" then "uses a function as a value" else "does what a graphics card cannot ({op})"}")
+
+define inst_place(inst: Inst) -> text:
+    if inst.name is "" then "somewhere" else "at {inst.name}"
+
+define call_to(edit w: Work, edit s: Sight, f: IRFn, inst: Inst, i: number):
+    name = inst.name
+    # A card has nobody to tell, so what a `require` asks is not asked there.
+    if name is "orion_require_at": return
+    if name is "shader__colour_at" or name is "shader__pixel_at":
+        from = s.input[inst.args[0]]
+        kind = kind_or_wrong(edit w, inst.type_text, "a colour")
+        exact = name is "shader__pixel_at"
+        want = if exact then "whole" else "real"
+        a = read_as(edit w, edit s, inst.args[1], want)
+        b = read_as(edit w, edit s, inst.args[2], want)
+        make(edit s, i, kind, "{if exact then "pixel" else "colour"} {from - 1} {a} {b}")
+        return
+    if not has(w.place, name) or length(w.functions[w.place[name]].instructions) is 0:
+        wrong(edit w, "`{plain_name(f.name)}` calls `{plain_name(name)}`, which only a processor has")
+        return
+    callee = w.functions[w.place[name]]
+    edit inputs: list of number = []
+    edit args = ""
+    loop k, param in callee.params:
+        from = s.input[base(s, inst.args[k])]
+        inputs = append(inputs, from)
+        if from is 0:
+            kind = kind_or_wrong(edit w, param.type_text, "`{param.name}` in `{plain_name(name)}`")
+            if w.wrong is not "": return
+            args = "{args} {read_as(edit w, edit s, inst.args[k], kind)}"
+    number = function_made(edit w, callee, inputs, "", 0 - 1)
+    if w.wrong is not "": return
+    make(edit s, i, kind_of(edit w, callee.return_type), "call {number}{args}")
+    s.unsigned[i] = is_unsigned(callee.return_type)
+
+# The number of `f` with these inputs, written when it is asked for first.
+define function_made(edit w: Work, f: IRFn, inputs: list of number, stage: text, own: number) -> number:
+    key = "{f.name} {inputs}"
+    if has(w.made, key): return w.made[key]
+    if has(w.making, key):
+        wrong(edit w, "`{plain_name(f.name)}` calls itself, and a graphics card cannot go deeper and deeper: use a loop")
+        return 0
+    w.making[key] = 1
+    n = length(f.instructions)
+    edit at: table of number = {}
+    edit kinds: list of text = []
+    edit same: list of number = []
+    edit input: list of number = []
+    edit home: list of number = []
+    edit wide: list of truth = []
+    loop i, inst in f.instructions:
+        if inst.op is "label": at[inst.name] = i
+        kinds = append(kinds, "")
+        same = append(same, i)
+        input = append(input, 0)
+        home = append(home, 0)
+        wide = append(wide, false)
+    edit s = Sight{at: at, kinds: kinds, same: same, input: input, home: home, wide: wide, unsigned: wide, open: {"0": 1}, scopes: 0, scope: 0, block: "", lines: [], makes: [], stage: stage, own: own, entry: stage is not ""}
+    edit head = ""
+    edit given = 0
+    loop i in 0 until n:
+        inst = f.instructions[i]
+        if inst.op is "param":
+            from = inputs[inst.value]
+            if from > 0 and (starts_text(inst.type_text, "list") or is_picture(inst.type_text)):
+                s.input[i] = from
+            else if from > 0:
+                kind = kind_or_wrong(edit w, inst.type_text, "`{f.params[inst.value].name}`")
+                zero = make_extra(edit s, "whole", "int 0")
+                make(edit s, i, kind, "item {from - 1} {zero}")
+            else:
+                kind = kind_or_wrong(edit w, inst.type_text, "`{f.params[inst.value].name}` in `{plain_name(f.name)}`")
+                # The first ones of an entry are counted by the card, in whole numbers.
+                if stage is not "" and kind is "real":
+                    whole = make_extra(edit s, "whole", "given {given}")
+                    make(edit s, i, kind, "real_of {whole}")
+                    head = "{head} whole"
+                    s.same[i] = i
+                else:
+                    make(edit s, i, kind, "given {given}")
+                    head = "{head} {kind}"
+                    s.unsigned[i] = is_unsigned(inst.type_text)
+                given = given + 1
+    walk(edit w, edit s, f, 0, "", "", "")
+    if w.wrong is not "": return 0
+    number = w.count
+    w.count = w.count + 1
+    w.made[key] = number
+    answers = if stage is "compute" then "void" else kind_of(edit w, f.return_type)
+    edit out = ["function {number} {answers}{head}"]
+    loop i in 0 until length(s.kinds):
+        if s.wide[i] and s.kinds[i] is not "": out = append(out, "var {i} {s.kinds[i]}")
+    loop k, body in s.lines:
+        id = s.makes[k]
+        out = append(out, if id < 0 then body else if s.wide[id] then "to {id} {s.kinds[id]} {body}" else "let {id} {s.kinds[id]} {body}")
+    out = append(out, "done")
+    w.bodies = append(w.bodies, join_with(out, "\n"))
+    number
+
+# --- The whole shader ---
+
+# Which of the card's three steps a function is, by what it takes and answers.
+define stage_of(f: IRFn) -> text:
+    if length(f.params) is 0: return ""
+    first = f.params[0].type_text
+    counts = first is "i64" or first is "f64"
+    if counts and (starts_text(f.return_type, "list") or f.return_type is "i64" or f.return_type is "void" or edits_lists(f)): return "compute"
+    if counts and starts_text(f.return_type, "struct:"): return "vertex"
+    if starts_text(first, "struct:") and starts_text(f.return_type, "struct:"): return "pixel"
+    ""
+
+# A function with several `edit` lists answers with a record of them.
+define edits_lists(f: IRFn) -> truth:
+    fields = fields_of(f.return_type)
+    if length(fields) is 0:
+        return false
+    loop field in fields:
+        if not starts_text(field_type(field), "list"): return false
+    true
+
+define is_four_reals(edit w: Work, type_text: text) -> truth:
+    fields = fields_of(type_text)
+    if length(fields) is not 4: return false
+    loop field in fields:
+        if kind_of(edit w, field_type(field)) is not "real": return false
+    true
+
+define shader_text(functions: list of IRFn, place: table of number, name: text, edit why: text) -> text:
+    edit w = new_work(functions, place, name)
+    f = functions[place[name]]
+    stage = stage_of(f)
+    called = plain_name(name)
+    if stage is "":
+        why = "`{called}` is no step a graphics card has. A corner: `define place(corner: number, item: number, ...) -> Spot`. A pixel: `define paint(s: Spot, ...) -> Vec4`. Counting: `define move(i: number, edit xs: list of T, ...)`"
+        return ""
+    edit inputs: list of number = []
+    edit counted = 0
+    loop k, param in f.params:
+        t = param.type_text
+        if (stage is "pixel" and k is 0) or (stage is not "pixel" and k is counted and k < (if stage is "vertex" then 2 else 1) and (t is "i64" or t is "f64")):
+            if stage is not "pixel": counted = counted + 1
+            inputs = append(inputs, 0)
+        else:
+            what = "`{param.name}`"
+            holds = if starts_text(t, "list:") then text_after(t, 5) else t
+            size = if is_picture(t) then 0 else item_bytes(edit w, holds, if holds is t then what else "an item of {what}")
+            shape = if is_picture(t) then "picture" else if holds is t then "one" else "list"
+            kind = if is_picture(t) or w.wrong is not "" then "real" else kind_of(edit w, holds)
+            w.inputs = append(w.inputs, "{shape} {param.name} {kind} {size}")
+            w.input_names = append(w.input_names, param.name)
+            w.input_types = append(w.input_types, t)
+            w.written = append(w.written, false)
+            inputs = append(inputs, length(w.inputs))
+    if stage is not "compute" and w.wrong is "":
+        if stage is "vertex" and (length(fields_of(f.return_type)) is 0 or not is_four_reals(edit w, field_type(fields_of(f.return_type)[0]))):
+            wrong(edit w, "`{called}` has to answer a record that begins with where the corner is, in four numbers: `type Spot: at: Vec4, ...`")
+        if stage is "pixel" and not is_four_reals(edit w, f.return_type):
+            wrong(edit w, "`{called}` has to answer a colour in four numbers, `Vec4`")
+    edit number = 0
+    if w.wrong is "":
+        number = function_made(edit w, f, inputs, stage, 0)
+    if w.wrong is "" and stage is "compute":
+        if not has(w.written, true): wrong(edit w, "`{called}` changes nothing: give it a list to write in, `edit xs: list of T`")
+        else: refuse_far_reads(edit w, number)
+    if w.wrong is not "":
+        why = "`{called}` cannot run on a graphics card: {w.wrong}"
+        return ""
+    edit out = ["orion shader 1", "stage {stage} {number} {called}"]
+    out = out + w.type_lines
+    loop k, input in w.inputs:
+        out = append(out, "input {k} {if w.written[k] then "write" else "read"} {input}")
+    join_with(out + w.bodies, "\n")
+
+# A list that is written may only be read in the own place: the others are being
+# changed at the same time.
+define refuse_far_reads(edit w: Work, number: number):
+    loop body in w.bodies:
+        # The first thing the entry is given is the number of its turn.
+        edit own = ""
+        entry = starts_text(body, "function {number} ")
+        loop said in split_bytes(body, 10):
+            words = split_bytes(said, 32)
+            if entry and length(words) > 4 and words[0] is "let" and words[3] is "given" and words[4] is "0": own = words[1]
+            if length(words) > 5 and words[3] is "item" and w.written[words[4] as number] and words[5] is not own:
+                name = w.input_names[words[4] as number]
+                wrong(edit w, "it reads `{name}` in another place than its own, while the others write there: give it the old values as a list of its own, `before: ...`")
+
+# Every `shader_of(f)` in the program as the text it is.
+public define shaders_written(module: IRModule) -> IRModule:
+    edit functions = module.functions
+    edit place: table of number = {}
+    edit known: table of text = {}
+    loop k, f in module.functions:
+        loop i, inst in f.instructions:
+            if inst.op is "const_str" and inst.value is 1:
+                if length(place) is 0:
+                    loop j, g in module.functions:
+                        if not has(place, g.name): place[g.name] = j
+                parts = split_bytes(inst.name, 124)
+                name = parts[1]
+                if not has(known, name):
+                    edit why = ""
+                    known[name] = shader_text(module.functions, place, name, edit why)
+                    if why is not "": compile_error("orion: ERROR at {parts[0]} - {why}")
+                functions[k] = ir_fn_set_inst(functions[k], i, ir_const_str(known[name]))
+    IRModule{..module, functions: functions}

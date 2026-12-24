@@ -1,0 +1,414 @@
+// The page's side of runtime/screen_web.c: the window is a canvas and the graphics card
+// is WebGPU. `orionScreen(canvas, wasm, write)` runs a compiled program in the canvas:
+// `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
+// orion_host.js. The answer can be waited for: it is there when the program has ended
+// `main`, and a program with a window goes on after that.
+
+// The numbers of runtime/screen.h.
+const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11 };
+const KEYS = [null,
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `Key${c}`),
+  ...'0123456789'.split('').map((c) => `Digit${c}`),
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+  'Space', 'Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+  'ShiftLeft', 'ControlLeft', 'AltLeft', 'MetaLeft', 'Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Minus', 'Equal',
+  'BracketLeft', 'BracketRight', 'Backslash', 'Semicolon', 'Quote', 'Backquote', 'Comma', 'Period', 'Slash',
+  'ShiftRight', 'ControlRight', 'AltRight', 'CapsLock',
+  ...'0123456789'.split('').map((c) => `Numpad${c}`),
+  'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadEnter', 'NumpadDecimal', 'IntlBackslash'];
+
+// The canvas: how large it is, and what is done in it.
+function screenWindow(canvas) {
+  const events = [], stops = new AbortController();
+  let now = {};
+  const scale = () => devicePixelRatio || 1;
+  const add = (kind, key = 0, x = 0, y = 0, text = '') => {
+    const last = events[events.length - 1];
+    if (kind === EVENT.move && last && last.kind === kind) events.pop();
+    if (events.length >= 512) events.shift();
+    events.push({ kind, key, x: Math.round(x), y: Math.round(y), text });
+  };
+  const on = (what, name, then) => what.addEventListener(name, then, { signal: stops.signal, passive: false });
+  // The canvas has as many pixels as it covers of the screen.
+  const fit = () => {
+    const width = Math.max(1, Math.round(canvas.clientWidth * scale())), height = Math.max(1, Math.round(canvas.clientHeight * scale()));
+    if (canvas.width === width && canvas.height === height) return;
+    canvas.width = width;
+    canvas.height = height;
+    add(EVENT.resize, 0, width, height);
+  };
+  const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
+  const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
+  const open = () => {
+    fit();
+    events.length = 0;
+    canvas.style.touchAction = 'none';
+    if (canvas.tabIndex < 0) canvas.tabIndex = 0;
+    canvas.style.outline = 'none';
+    canvas.focus();
+    on(canvas, 'pointermove', (e) => add(EVENT.move, 0, ...at(e)));
+    on(canvas, 'pointerdown', (e) => {
+      canvas.focus();
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* one that a test made */ }
+      add(EVENT.move, 0, ...at(e));
+      add(EVENT.down, button(e), ...at(e));
+      e.preventDefault();
+    });
+    on(canvas, 'pointerup', (e) => add(EVENT.up, button(e), ...at(e)));
+    on(canvas, 'pointercancel', (e) => add(EVENT.up, button(e), ...at(e)));
+    on(canvas, 'contextmenu', (e) => e.preventDefault());
+    on(canvas, 'wheel', (e) => {
+      const notch = e.deltaMode ? 3 : 100;
+      add(EVENT.wheel, 0, e.deltaX / notch * 120, -e.deltaY / notch * 120);
+      e.preventDefault();
+    });
+    on(canvas, 'keydown', (e) => {
+      const key = KEYS.indexOf(e.code), ours = !e.ctrlKey && !e.metaKey;
+      if (key > 0 && !e.repeat) add(EVENT.keyDown, key);
+      if (e.key.length <= 2 && [...e.key].length === 1 && ours) add(EVENT.text, 0, 0, 0, e.key);
+      if (ours) e.preventDefault();   // what the page would do with it: scroll, move on
+    });
+    on(canvas, 'keyup', (e) => { if (KEYS.indexOf(e.code) > 0) add(EVENT.keyUp, KEYS.indexOf(e.code)); });
+    on(canvas, 'focus', () => add(EVENT.focus));
+    on(canvas, 'blur', () => add(EVENT.blur));
+  };
+  return {
+    open, fit, scale,
+    close: () => stops.abort(),
+    next: () => { now = events.shift() || { kind: 0 }; return now.kind; },
+    get now() { return now; },
+  };
+}
+
+// The card. Everything is written down in the order it is asked for, and sent when the
+// picture is shown or something has to be there at once.
+function screenCard(device, adapter, canvas) {
+  const things = [null], FORMAT = 'rgba8unorm', DEPTH = 'depth32float';
+  const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
+  const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const gifts = [];
+  let context = null, encoder = null, pass = null, passTarget = 0, target = 0, clear = null, screen = null;
+  let lent = [], ring = null, used = 0, done = [];
+
+  const thing = (id) => (id ? things[id] : screen);
+  const keep = (it) => { things.push(it); return things.length - 1; };
+  const commands = () => (encoder ||= device.createCommandEncoder());
+  const passEnd = () => { if (pass) pass.end(); pass = null; };
+  const send = () => {
+    passEnd();
+    if (encoder) device.queue.submit([encoder.finish()]);
+    encoder = null;
+    for (const it of done) it.destroy();
+    done = [];
+  };
+
+  // An empty list still has to be something: 256 bytes of nothing.
+  const put = (buffer, from, items) => {
+    if (items.length) device.queue.writeBuffer(buffer, from, items);
+  };
+  const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+  const lend = (items) => {
+    const bytes = items.length || 256;
+    // A buffer for all that is lent for one picture; the next picture writes it anew.
+    if (!ring || used + bytes > ring.size) {
+      if (ring) done.push(ring);
+      ring = device.createBuffer({ size: Math.max(1 << 20, bytes * 2, ring ? ring.size * 2 : 0), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      used = 0;
+    }
+    put(ring, used, items.length ? items : new Uint8Array(256));
+    lent.push({ buffer: ring, offset: used });
+    used = Math.ceil((used + bytes) / 256) * 256;
+    return -lent.length;
+  };
+
+  const pictureOf = (width, height) => {
+    const texture = device.createTexture({ size: [width, height], format: FORMAT, usage: all });
+    return { kind: 2, width, height, texture, view: texture.createView() };
+  };
+  const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
+  const passBegin = () => {
+    if (pass && passTarget === target && !clear) return;
+    passEnd();
+    const it = thing(target), first = !it.depth;
+    if (first) {
+      it.depth = device.createTexture({ size: [it.width, it.height], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      it.depthView = it.depth.createView();
+    }
+    pass = commands().beginRenderPass({
+      colorAttachments: [{ view: it.view, loadOp: clear ? 'clear' : 'load', clearValue: clear || undefined, storeOp: 'store' }],
+      depthStencilAttachment: { view: it.depthView, depthLoadOp: clear || first ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' },
+    });
+    passTarget = target;
+    clear = null;
+  };
+
+  // The shaders say themselves which slots they read, and which they write.
+  const layoutOf = (texts, visibility) => {
+    const entries = {};
+    for (const text of texts) {
+      for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>)? /g)) {
+        const binding = Number(slot), sampler = new RegExp(`@binding\\(${slot}\\) var smooth_`).test(text);
+        entries[binding] = { binding, visibility };
+        if (what) entries[binding].buffer = { type: what.includes('write') ? 'storage' : 'read-only-storage' };
+        else if (sampler) entries[binding].sampler = {};
+        else entries[binding].texture = {};
+      }
+    }
+    const list = Object.values(entries), group = device.createBindGroupLayout({ entries: list });
+    return { entries: list, group, layout: device.createPipelineLayout({ bindGroupLayouts: [group] }) };
+  };
+  const giftsSet = (it) => device.createBindGroup({
+    layout: it.group,
+    entries: it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? smooth : gifts[e.binding] })),
+  });
+
+  screen = pictureOf(1, 1);
+  return {
+    open(withWindow, width, height) {
+      screen = pictureOf(width, height);
+      clear = [0, 0, 0, 1];
+      if (withWindow) {
+        context = canvas.getContext('webgpu');
+        context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
+      }
+    },
+    begin(width, height) {
+      if (screen.width !== width || screen.height !== height) {
+        pictureEnd(screen);
+        screen = pictureOf(width, height);
+      }
+      target = 0;
+      clear = [0, 0, 0, 1];
+    },
+    show() {
+      target = 0;
+      if (clear) passBegin();
+      passEnd();
+      if (context) {
+        const to = context.getCurrentTexture();
+        const size = [Math.min(to.width, screen.width), Math.min(to.height, screen.height)];
+        commands().copyTextureToTexture({ texture: screen.texture }, { texture: to }, size);
+      }
+      send();
+      lent = [];
+      used = 0;
+    },
+    lend,
+    buffer(items) {
+      const it = { kind: 1, buffer: bufferOf(items.length), bytes: items.length || 256 };
+      put(it.buffer, 0, items);
+      return keep(it);
+    },
+    bufferSet(id, items) {
+      const it = things[id], bytes = items.length || 256;
+      send();   // what is written down already reads the old ones
+      if (bytes > it.buffer.size) {
+        it.buffer.destroy();
+        it.buffer = bufferOf(Math.ceil(bytes * 1.5 / 4) * 4);
+      }
+      put(it.buffer, 0, items.length ? items : new Uint8Array(256));
+      it.bytes = bytes;
+    },
+    picture(width, height, pixels) {
+      const most = device.limits.maxTextureDimension2D;
+      if (width > most || height > most) return `this card takes pictures up to ${most} pixels wide and high`;
+      const it = pictureOf(width, height);
+      if (pixels) device.queue.writeTexture({ texture: it.texture }, pixels, { bytesPerRow: width * 4 }, [width, height]);
+      return keep(it);
+    },
+    pictureSize(id) { const it = thing(id); return it.width * it.height; },
+    async read(id, bytes) {
+      const it = thing(id), row = Math.ceil(it.width * 4 / 256) * 256;
+      target = passTarget;
+      if (clear && !id) passBegin();
+      passEnd();
+      const picture = it.kind === 2, size = picture ? row * it.height : Math.min(bytes, it.bytes);
+      const copy = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      if (picture) commands().copyTextureToBuffer({ texture: it.texture }, { buffer: copy, bytesPerRow: row }, [it.width, it.height]);
+      else commands().copyBufferToBuffer(it.buffer, 0, copy, 0, size);
+      send();
+      await copy.mapAsync(GPUMapMode.READ);
+      const from = new Uint8Array(copy.getMappedRange());
+      const out = picture ? new Uint8Array(bytes) : from.slice();
+      if (picture) for (let y = 0; y < it.height; y++) out.set(from.subarray(y * row, y * row + it.width * 4), y * it.width * 4);
+      copy.destroy();
+      return out;
+    },
+    // `how` is LOOK_DEEP and LOOK_LIGHT of runtime/screen.h.
+    look(corners, pixels, how) {
+      const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
+      const it = { kind: 3, ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
+      const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
+      it.pipeline = device.createRenderPipeline({
+        layout: it.layout,
+        vertex: { module: device.createShaderModule({ code: corners }) },
+        fragment: {
+          module: device.createShaderModule({ code: pixels }),
+          targets: [{ format: FORMAT, blend: { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over } }],
+        },
+        primitive: { topology: 'triangle-list' },
+        depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
+      });
+      return keep(it);
+    },
+    work(turns) {
+      const it = { kind: 4, ...layoutOf([turns], GPUShaderStage.COMPUTE) };
+      it.pipeline = device.createComputePipeline({ layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } });
+      return keep(it);
+    },
+    give(slot, id, bytes) {
+      const it = id < 0 ? lent[-id - 1] : things[id];
+      gifts[slot] = it.kind === 2 ? it.view : { buffer: it.buffer, offset: it.offset || 0, size: bytes };
+    },
+    clear(r, g, b, a) {
+      clear = [r, g, b, a];
+      passBegin();
+    },
+    target(id) {
+      if (clear) passBegin();   // the background that was asked for is for the one before
+      target = id;
+    },
+    draw(look, corners, items) {
+      const it = things[look];
+      passBegin();
+      pass.setPipeline(it.pipeline);
+      pass.setBindGroup(0, giftsSet(it));
+      pass.draw(corners, items);
+    },
+    run(work, turns) {
+      const it = things[work], groups = Math.ceil(turns / 64);
+      passEnd();
+      const counting = commands().beginComputePass();
+      counting.setPipeline(it.pipeline);
+      counting.setBindGroup(0, giftsSet(it));
+      counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
+      counting.end();
+    },
+    forget(id) {
+      const it = things[id];
+      if (!it) return;
+      if (passTarget === id) passEnd();
+      if (it.kind === 1) done.push(it.buffer);
+      if (it.kind === 2) pictureEnd(it);
+      things[id] = null;
+    },
+    there: (id) => (things[id] ? things[id].kind : 0),
+    name: () => [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' ') || 'WebGPU',
+    close: () => device.destroy(),
+  };
+}
+
+async function orionScreen(canvas, wasm, write) {
+  const module = await WebAssembly.compile(wasm), host = orionHost(write), page = screenWindow(canvas);
+  const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
+  let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, open = false, failed = null;
+
+  // The card can only be waited for before the program begins.
+  if (asked.has('card_open') && navigator.gpu) {
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) says = 'the browser found no graphics card to use';
+    else {
+      const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
+      const device = await adapter.requestDevice({ requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
+      card = screenCard(device, adapter, canvas);
+      device.onuncapturederror = (e) => {
+        if (!failed) write(`orion: the graphics card said no: ${e.error.message}\n`, true);
+        failed = new OrionExit(1);
+      };
+      device.lost.then(({ reason, message }) => {
+        if (reason === 'destroyed') return;
+        write(`orion: the graphics card was lost: ${message}\n`, true);
+        failed = new OrionExit(1);
+      });
+    }
+  }
+
+  const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+  const text = (at, n) => new TextDecoder().decode(bytes(at, n));
+  const answer = (said, at, room) => {
+    const whole = new TextEncoder().encode(said).subarray(0, room);
+    bytes(at, whole.length).set(whole);
+    return whole.length;
+  };
+  // A page may not stand still, so what waits for the card stops the program and goes on
+  // with it later. Not every browser can yet.
+  const waits = asked.has('card_read'), canWait = 'Suspending' in WebAssembly;
+  const read = async (id, at, n) => {
+    const items = await card.read(id, n);
+    bytes(at, items.length).set(items);
+  };
+
+  const screen = {
+    window_open: (at, n) => { open = true; document.title = text(at, n); page.open(); return 1; },
+    window_title: (at, n) => { document.title = text(at, n); },
+    window_width: () => canvas.width,
+    window_height: () => canvas.height,
+    window_scale: page.scale,
+    window_run: () => { requestAnimationFrame(turn); },
+    window_close: () => { open = false; page.close(); },
+    event_next: () => page.next(),
+    event_key: () => page.now.key,
+    event_x: () => page.now.x,
+    event_y: () => page.now.y,
+    event_text: (at, room) => answer(page.now.text, at, room),
+    card_open: (withWindow, width, height) => { if (card) card.open(withWindow, width, height); return card ? 1 : 0; },
+    card_says: (at, room) => answer(says, at, room),
+    card_name: (at, room) => answer(card.name(), at, room),
+    card_close: () => card.close(),
+    card_begin: (width, height) => card.begin(width, height),
+    card_show: () => card.show(),
+    card_lend: (at, n) => card.lend(bytes(at, n)),
+    card_buffer: (at, n) => card.buffer(bytes(at, n)),
+    card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
+    card_read: canWait ? new WebAssembly.Suspending(read) : () => {
+      write('orion: this browser cannot wait for the graphics card, so nothing can be read back from it here\n', true);
+      throw new OrionExit(1);
+    },
+    card_picture: (width, height, at) => {
+      const id = card.picture(width, height, at ? bytes(at, width * height * 4) : null);
+      if (typeof id !== 'string') return id;
+      says = id;
+      return 0;
+    },
+    card_picture_size: (id) => card.pictureSize(id),
+    card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
+    card_work: (a, n) => card.work(text(a, n)),
+    card_give: (slot, id, n) => card.give(slot, id, n),
+    card_clear: (r, g, b, a) => card.clear(r, g, b, a),
+    card_target: (id) => card.target(id),
+    card_draw: (look, corners, items) => card.draw(look, corners, items),
+    card_run: (work, turns) => card.run(work, turns),
+    card_forget: (id) => card.forget(id),
+    card_there: (id) => card.there(id),
+  };
+
+  const call = async (name) => {
+    if (!waits || !canWait) return guarded[name]();
+    const before = exports.__stack_pointer.value;
+    try {
+      return await WebAssembly.promising(exports[name])();
+    } catch (e) {
+      throw host.ended(e, exports, before);
+    }
+  };
+  const turn = async () => {
+    if (!open || failed) return page.close();
+    page.fit();
+    try {
+      await call('orion_screen_turn');
+    } catch (e) {
+      page.close();
+      if (!(e instanceof OrionExit)) throw e;
+      return;
+    }
+    if (open) requestAnimationFrame(turn);
+  };
+
+  const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
+  exports = instance.exports;
+  const guarded = host.start(instance);
+  const code = await call('main');
+  return { exports: guarded, code };
+}
+
+if (typeof module !== 'undefined') module.exports = { orionScreen };

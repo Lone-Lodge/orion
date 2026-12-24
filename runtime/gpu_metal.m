@@ -1,0 +1,494 @@
+/* gpu_metal.m - the graphics card on a Mac. The functions are those of gpu_vulkan.c;
+ * what they do is told in orbs/gpu.
+ *
+ * Everything is drawn in a picture of the program's own, and that is put in the window
+ * when it is shown. What is asked for is written down in one command buffer and sent when
+ * the picture is done, or when something has to be read back.
+ */
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#include "screen.h"
+
+enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK };
+#define COLOUR MTLPixelFormatRGBA8Unorm
+#define DEPTH MTLPixelFormatDepth32Float
+#define SLOTS 30
+
+@interface OrionThing : NSObject
+@property int kind;
+@property NSUInteger bytes;
+@property(strong) id<MTLBuffer> buffer;
+@property(strong) id<MTLTexture> picture, depth;
+@property(strong) id<MTLRenderPipelineState> look;
+@property(strong) id<MTLDepthStencilState> order;
+@property(strong) id<MTLComputePipelineState> work;
+@end
+@implementation OrionThing
+@end
+
+/* What a slot is given: a list from this place in its buffer, or a picture. */
+@interface OrionGift : NSObject
+@property(strong) id<MTLBuffer> buffer;
+@property(strong) id<MTLTexture> picture;
+@property NSUInteger from, bytes;
+@property uint32_t count;
+@end
+@implementation OrionGift
+@end
+
+static id<MTLDevice> device;
+static id<MTLCommandQueue> queue;
+static id<MTLCommandBuffer> commands;
+static id<MTLRenderCommandEncoder> pass;
+static id<MTLRenderPipelineState> shown;
+static CAMetalLayer *layer;
+static NSMutableArray<OrionThing *> *things;
+static NSMutableArray<OrionGift *> *lent;
+static OrionGift *gifts[SLOTS];
+static OrionThing *screen, *target, *pass_target;
+static MTLClearColor clear_colour;
+static int clear_wanted;
+static char says[1024];
+
+const char *gpu_says(void) { return orion_text_from_c(says); }
+const char *gpu_name(void) { return orion_text_from_c(device ? device.name.UTF8String : ""); }
+i64 gpu_language(void) { return 2; }
+
+static i64 fail(NSString *why) {
+    snprintf(says, sizeof says, "%s", why.UTF8String);
+    return 0;
+}
+
+/* Two pictures may be on their way at once. Each has its own room for what is lent. */
+#define MOMENTS 2
+static dispatch_semaphore_t moments_free;
+static id<MTLBuffer> rings[MOMENTS];
+static NSUInteger ring_used;
+static int moment_now;
+
+static id<MTLCommandBuffer> written(void) {
+    if (!commands) {
+        commands = [queue commandBuffer];
+        if (getenv("ORION_GPU_CHECK"))
+            [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+              if (done.error) fprintf(stderr, "orion: the graphics card said no: %s\n", done.error.localizedDescription.UTF8String);
+            }];
+    }
+    return commands;
+}
+
+static void pass_end(void) {
+    [pass endEncoding];
+    pass = nil;
+    pass_target = nil;
+}
+
+static void send(int wait) {
+    pass_end();
+    id<MTLCommandBuffer> sent = written();
+    commands = nil;
+    [sent commit];
+    if (wait) [sent waitUntilCompleted];
+}
+
+/* ---- Lists ---- */
+
+/* An empty list still has to be something: 256 bytes of nothing. */
+static NSUInteger list_bytes(const void *list) { return (NSUInteger)(list_length(list) * list_item_bytes(list)); }
+
+static OrionGift *lend(NSUInteger bytes) {
+    if (!rings[moment_now] || ring_used + bytes > rings[moment_now].length) {
+        /* The commands hold on to the old one for as long as they need it. */
+        NSUInteger room = MAX((NSUInteger)1 << 20, MAX(bytes * 2, rings[moment_now].length * 2));
+        rings[moment_now] = [device newBufferWithLength:room options:MTLResourceStorageModeShared];
+        ring_used = 0;
+    }
+    OrionGift *g = [OrionGift new];
+    g.buffer = rings[moment_now];
+    g.from = ring_used;
+    g.bytes = bytes;
+    ring_used = (ring_used + bytes + 255) / 256 * 256;
+    return g;
+}
+
+static OrionGift *lend_list(const void *list) {
+    NSUInteger there = list_bytes(list);
+    OrionGift *g = lend(there ? there : 256);
+    char *to = (char *)g.buffer.contents + g.from;
+    if (there) memcpy(to, list_items(list), there);
+    else memset(to, 0, 256);
+    return g;
+}
+
+i64 gpu_lend(const void *list) {
+    @autoreleasepool {
+        [lent addObject:lend_list(list)];
+        return -(i64)lent.count;
+    }
+}
+
+static i64 keep(OrionThing *t) {
+    [things addObject:t];
+    return (i64)things.count - 1;
+}
+static OrionThing *thing_at(i64 id) { return things[(NSUInteger)id]; }
+
+static void buffer_fill(OrionThing *t, const void *list) {
+    OrionGift *g = lend_list(list);
+    pass_end();
+    id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+    [copy copyFromBuffer:g.buffer sourceOffset:g.from toBuffer:t.buffer destinationOffset:0 size:(g.bytes + 3) / 4 * 4];
+    [copy endEncoding];
+    t.bytes = g.bytes;
+}
+
+i64 gpu_buffer(const void *list) {
+    @autoreleasepool {
+        OrionThing *t = [OrionThing new];
+        t.kind = THING_BUFFER;
+        t.buffer = [device newBufferWithLength:MAX(list_bytes(list) + 4, 256) options:MTLResourceStorageModeShared];
+        buffer_fill(t, list);
+        return keep(t);
+    }
+}
+
+i64 gpu_buffer_set(i64 id, const void *list) {
+    @autoreleasepool {
+        OrionThing *t = thing_at(id);
+        NSUInteger bytes = list_bytes(list) + 4;
+        if (bytes > t.buffer.length) t.buffer = [device newBufferWithLength:bytes + bytes / 2 options:MTLResourceStorageModeShared];
+        buffer_fill(t, list);
+        return 0;
+    }
+}
+
+i64 gpu_buffer_get(i64 id, void *list) {
+    @autoreleasepool {
+        OrionThing *t = thing_at(id);
+        send(1);
+        memcpy((void *)list_items(list), t.buffer.contents, MIN(list_bytes(list), t.bytes));
+        return 0;
+    }
+}
+
+/* ---- Pictures ---- */
+static OrionThing *picture_make(NSUInteger w, NSUInteger h) {
+    OrionThing *t = [OrionThing new];
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:COLOUR width:w height:h mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    d.storageMode = MTLStorageModePrivate;
+    t.kind = THING_PICTURE;
+    t.picture = [device newTextureWithDescriptor:d];
+    return t;
+}
+
+/* Draws go to the target from here on, on a clean one when that was asked for. */
+static void pass_begin(void) {
+    if (pass && pass_target == target && !clear_wanted) return;
+    pass_end();
+    int first = !target.depth;
+    if (first) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:DEPTH width:target.picture.width height:target.picture.height mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget;
+        d.storageMode = MTLStorageModePrivate;
+        target.depth = [device newTextureWithDescriptor:d];
+    }
+    MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
+    how.colorAttachments[0].texture = target.picture;
+    how.colorAttachments[0].loadAction = clear_wanted ? MTLLoadActionClear : MTLLoadActionLoad;
+    how.colorAttachments[0].storeAction = MTLStoreActionStore;
+    how.colorAttachments[0].clearColor = clear_colour;
+    how.depthAttachment.texture = target.depth;
+    how.depthAttachment.loadAction = clear_wanted || first ? MTLLoadActionClear : MTLLoadActionLoad;
+    how.depthAttachment.storeAction = MTLStoreActionStore;
+    how.depthAttachment.clearDepth = 1;
+    pass = [written() renderCommandEncoderWithDescriptor:how];
+    pass_target = target;
+    clear_wanted = 0;
+}
+
+i64 gpu_picture(i64 w, i64 h, const void *pixels) {
+    @autoreleasepool {
+        if (w > 16384 || h > 16384) return fail(@"this card takes pictures up to 16384 pixels wide and high");
+        OrionThing *t = picture_make((NSUInteger)w, (NSUInteger)h);
+        pass_end();
+        if (list_length(pixels)) {
+            OrionGift *g = lend_list(pixels);
+            id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+            [copy copyFromBuffer:g.buffer sourceOffset:g.from sourceBytesPerRow:(NSUInteger)w * 4 sourceBytesPerImage:g.bytes sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                       toTexture:t.picture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [copy endEncoding];
+        } else {
+            MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
+            how.colorAttachments[0].texture = t.picture;
+            how.colorAttachments[0].loadAction = MTLLoadActionClear;
+            how.colorAttachments[0].storeAction = MTLStoreActionStore;
+            how.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+            [[written() renderCommandEncoderWithDescriptor:how] endEncoding];
+        }
+        return keep(t);
+    }
+}
+
+/* The pixels of a picture, or of the screen for 0, as `list of u32`. */
+void *gpu_pixels(i64 which) {
+    @autoreleasepool {
+        if (clear_wanted) pass_begin();
+        id<MTLTexture> from = (which ? thing_at(which) : screen).picture;
+        NSUInteger w = from.width, h = from.height;
+        void *list = orion_list_make_shaped((i64)(w * h), SHAPE_U32);
+        OrionGift *g = lend(w * h * 4);
+        pass_end();
+        id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+        [copy copyFromTexture:from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                     toBuffer:g.buffer destinationOffset:g.from destinationBytesPerRow:w * 4 destinationBytesPerImage:w * h * 4];
+        [copy endEncoding];
+        send(1);
+        memcpy((void *)list_items(list), (char *)g.buffer.contents + g.from, w * h * 4);
+        return list;
+    }
+}
+
+/* ---- Looks and works ---- */
+static id<MTLFunction> shader_made(const char *source, NSString *name) {
+    NSError *wrong = nil;
+    id<MTLLibrary> made = [device newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&wrong];
+    if (!made) fail([NSString stringWithFormat:@"the graphics card would not take a shader: %@", wrong.localizedDescription]);
+    return [made newFunctionWithName:name];
+}
+
+i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, const void *pixel_words, const char *shapes, i64 how) {
+    (void)corner_words, (void)pixel_words, (void)shapes;
+    @autoreleasepool {
+        OrionThing *t = [OrionThing new];
+        t.kind = THING_LOOK;
+        MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+        d.vertexFunction = shader_made(corners, @"corners");
+        d.fragmentFunction = shader_made(pixels, @"pixels");
+        if (!d.vertexFunction || !d.fragmentFunction) return 0;
+        MTLRenderPipelineColorAttachmentDescriptor *over = d.colorAttachments[0];
+        over.pixelFormat = COLOUR;
+        over.blendingEnabled = YES;
+        over.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+        over.destinationRGBBlendFactor = how & LOOK_LIGHT ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
+        over.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        over.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        d.depthAttachmentPixelFormat = DEPTH;
+        NSError *wrong = nil;
+        t.look = [device newRenderPipelineStateWithDescriptor:d error:&wrong];
+        if (!t.look) return fail(wrong.localizedDescription);
+        MTLDepthStencilDescriptor *order = [MTLDepthStencilDescriptor new];
+        order.depthCompareFunction = how & LOOK_DEEP ? MTLCompareFunctionLessEqual : MTLCompareFunctionAlways;
+        order.depthWriteEnabled = how & LOOK_DEEP ? YES : NO;
+        t.order = [device newDepthStencilStateWithDescriptor:order];
+        return keep(t);
+    }
+}
+
+i64 gpu_work(const char *turns, const void *words, const char *shapes) {
+    (void)words, (void)shapes;
+    @autoreleasepool {
+        OrionThing *t = [OrionThing new];
+        t.kind = THING_WORK;
+        id<MTLFunction> f = shader_made(turns, @"turns");
+        if (!f) return 0;
+        NSError *wrong = nil;
+        t.work = [device newComputePipelineStateWithFunction:f error:&wrong];
+        return t.work ? keep(t) : fail(wrong.localizedDescription);
+    }
+}
+
+i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) {
+    (void)bytes;
+    @autoreleasepool {
+        OrionGift *g = id < 0 ? lent[(NSUInteger)(-id - 1)] : [OrionGift new];
+        if (id >= 0) {
+            OrionThing *t = thing_at(id);
+            g.buffer = t.buffer;
+            g.picture = t.picture;
+        }
+        g.count = (uint32_t)count;
+        gifts[slot] = g;
+        return 0;
+    }
+}
+
+/* How many items each list has; the shaders find it in place 30. */
+static void sizes_read(uint32_t *sizes) {
+    for (int i = 0; i < SLOTS; i++) sizes[i] = gifts[i] ? gifts[i].count : 1;
+}
+/* The slots are filled anew for every draw, and what is not asked for is let go. */
+static void gifts_done(void) {
+    for (int i = 0; i < SLOTS; i++) gifts[i] = nil;
+}
+
+i64 gpu_clear(double r, double g, double b, double a) {
+    @autoreleasepool {
+        clear_colour = MTLClearColorMake(r, g, b, a);
+        clear_wanted = 1;
+        pass_begin();
+        return 0;
+    }
+}
+
+i64 gpu_target(i64 id) {
+    @autoreleasepool {
+        /* The background that was asked for is for the one before. */
+        if (clear_wanted) pass_begin();
+        target = id ? thing_at(id) : screen;
+        return 0;
+    }
+}
+
+i64 gpu_draw(i64 look, i64 corners, i64 items) {
+    @autoreleasepool {
+        OrionThing *t = thing_at(look);
+        uint32_t sizes[SLOTS];
+        pass_begin();
+        [pass setRenderPipelineState:t.look];
+        [pass setDepthStencilState:t.order];
+        sizes_read(sizes);
+        [pass setVertexBytes:sizes length:sizeof sizes atIndex:30];
+        [pass setFragmentBytes:sizes length:sizeof sizes atIndex:30];
+        for (NSUInteger i = 0; i < SLOTS; i++) {
+            if (gifts[i].picture) {
+                [pass setVertexTexture:gifts[i].picture atIndex:i];
+                [pass setFragmentTexture:gifts[i].picture atIndex:i];
+            } else if (gifts[i]) {
+                [pass setVertexBuffer:gifts[i].buffer offset:gifts[i].from atIndex:i];
+                [pass setFragmentBuffer:gifts[i].buffer offset:gifts[i].from atIndex:i];
+            }
+        }
+        [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(NSUInteger)corners instanceCount:(NSUInteger)items];
+        gifts_done();
+        return 0;
+    }
+}
+
+i64 gpu_run(i64 work, i64 turns) {
+    @autoreleasepool {
+        OrionThing *t = thing_at(work);
+        uint32_t sizes[SLOTS];
+        pass_end();
+        id<MTLComputeCommandEncoder> counting = [written() computeCommandEncoder];
+        [counting setComputePipelineState:t.work];
+        sizes_read(sizes);
+        [counting setBytes:sizes length:sizeof sizes atIndex:30];
+        for (NSUInteger i = 0; i < SLOTS; i++) {
+            if (gifts[i].picture) [counting setTexture:gifts[i].picture atIndex:i];
+            else if (gifts[i]) [counting setBuffer:gifts[i].buffer offset:gifts[i].from atIndex:i];
+        }
+        [counting dispatchThreadgroups:MTLSizeMake((NSUInteger)(turns + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [counting endEncoding];
+        gifts_done();
+        return 0;
+    }
+}
+
+/* The commands hold on to what they use, so it can be let go at once. */
+i64 gpu_forget(i64 id) {
+    @autoreleasepool {
+        if (pass_target == thing_at(id)) pass_end();
+        things[(NSUInteger)id] = [OrionThing new];
+        return 0;
+    }
+}
+i64 gpu_there(i64 id) { return id > 0 && (NSUInteger)id < things.count ? thing_at(id).kind : 0; }
+
+/* ---- Beginning and end ---- */
+i64 gpu_begin(i64 w, i64 h) {
+    @autoreleasepool {
+        if (w > 0 && h > 0 && (screen.picture.width != (NSUInteger)w || screen.picture.height != (NSUInteger)h)) {
+            pass_end();
+            screen = picture_make((NSUInteger)w, (NSUInteger)h);
+        }
+        target = screen;
+        clear_colour = MTLClearColorMake(0, 0, 0, 1);
+        clear_wanted = 1;
+        return 0;
+    }
+}
+
+i64 gpu_show(void) {
+    @autoreleasepool {
+        target = screen;
+        if (clear_wanted) pass_begin();
+        pass_end();
+        id<CAMetalDrawable> to = layer ? [layer nextDrawable] : nil;
+        if (to) {
+            MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
+            how.colorAttachments[0].texture = to.texture;
+            how.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            how.colorAttachments[0].storeAction = MTLStoreActionStore;
+            id<MTLRenderCommandEncoder> last = [written() renderCommandEncoderWithDescriptor:how];
+            [last setRenderPipelineState:shown];
+            [last setFragmentTexture:screen.picture atIndex:0];
+            [last drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [last endEncoding];
+            [written() presentDrawable:to];
+        }
+        dispatch_semaphore_t free_again = moments_free;
+        [written() addCompletedHandler:^(id<MTLCommandBuffer> done) {
+          (void)done;
+          dispatch_semaphore_signal(free_again);
+        }];
+        send(0);
+        dispatch_semaphore_wait(moments_free, DISPATCH_TIME_FOREVER);
+        moment_now = (moment_now + 1) % MOMENTS;
+        ring_used = 0;
+        [lent removeAllObjects];
+        return 0;
+    }
+}
+
+/* The picture over all of the window, whatever size that has by now. */
+static const char *show_source =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct Spot { float4 at [[position]]; float2 uv; };\n"
+    "vertex Spot corners(uint i [[vertex_id]]) { float2 c = float2(i == 1 ? 3 : -1, i == 2 ? 3 : -1); return {float4(c, 0, 1), float2(c.x + 1, 1 - c.y) / 2}; }\n"
+    "fragment float4 pixels(Spot s [[stage_in]], texture2d<float> from [[texture(0)]]) { return float4(from.sample(sampler(filter::linear), s.uv).rgb, 1); }\n";
+
+i64 gpu_open(i64 with_window, i64 w, i64 h) {
+    @autoreleasepool {
+        if (device) return 1;
+        device = MTLCreateSystemDefaultDevice();
+        if (!device) return fail(@"this Mac has no graphics card that Metal can use");
+        queue = [device newCommandQueue];
+        things = [NSMutableArray arrayWithObject:[OrionThing new]];
+        lent = [NSMutableArray array];
+        moments_free = dispatch_semaphore_create(MOMENTS - 1);
+        if (with_window) {
+            layer = (__bridge CAMetalLayer *)wnd_handle(0);
+            layer.device = device;
+            layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+            d.vertexFunction = shader_made(show_source, @"corners");
+            d.fragmentFunction = shader_made(show_source, @"pixels");
+            d.colorAttachments[0].pixelFormat = layer.pixelFormat;
+            NSError *wrong = nil;
+            shown = [device newRenderPipelineStateWithDescriptor:d error:&wrong];
+            if (!shown) return fail(wrong.localizedDescription);
+        }
+        return gpu_begin(MAX(w, 1), MAX(h, 1)), 1;
+    }
+}
+
+i64 gpu_close(void) {
+    @autoreleasepool {
+        if (!device) return 0;
+        send(1);
+        gifts_done();
+        for (int i = 0; i < MOMENTS; i++) rings[i] = nil;
+        things = nil;
+        lent = nil;
+        screen = target = nil;
+        shown = nil;
+        layer = nil;
+        queue = nil;
+        device = nil;
+        ring_used = 0;
+        moment_now = 0;
+        return 0;
+    }
+}
