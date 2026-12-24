@@ -1010,13 +1010,16 @@ void orion_table_remove_number(void *map, long long key) {
     table_remove_at((long long *)map, table_find_number((const long long *)map, key));
 }
 
-/* The keys (`which` 0) or the values (1) as a list. */
+/* The keys (`which` 0) or the values (1) as a list. With 2 the values are texts,
+ * and a 0 among them is the empty one. */
 void *orion_table_list(const void *map, long long which) {
+    static const long long no_text[3] = {5381, 0, 0};
     const long long *table = (const long long *)map;
     long long n = table[2];
     long long *list = (long long *)orion_list_make(n);
     for (long long i = 0; i < n; i++) {
-        list[i + 2] = table_entries(table)[i * 2 + which];
+        list[i + 2] = table_entries(table)[i * 2 + (which > 0)];
+        if (which == 2 && !list[i + 2]) list[i + 2] = (long long)(uintptr_t)(no_text + 2);
         orion_keep(list, list[i + 2]);
     }
     return list;

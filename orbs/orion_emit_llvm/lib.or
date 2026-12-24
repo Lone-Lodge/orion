@@ -11,6 +11,19 @@
 define value_ref(value_id: number) -> text:
     "%v{value_id}"
 
+# What a stored 0 is when it is read as a text or a list: empty. No other text has
+# this address, so it is still known as a 0.
+define zero_as(wanted: text) -> text:
+    if wanted is "text" then "getelementptr(i8, ptr @.str_empty_h, i64 16)" else "@orion_empty_list"
+
+# `name` is value `id`, a pointer, as the word a table holds. A 0 that was read as a
+# text goes back as the 0 it was, or `get_int` in the copy would answer an address.
+define table_word(name: text, id: number, value: Inst) -> text:
+    word = "    {name} = ptrtoint ptr {value_ref(id)} to i64"
+    if value.type_text is not "text" or value.op is "const_str":
+        return word
+    "    {name}.zero = icmp eq ptr {value_ref(id)}, {zero_as("text")}\n    {name}.word = ptrtoint ptr {value_ref(id)} to i64\n    {name} = select i1 {name}.zero, i64 0, i64 {name}.word"
+
 # Escape a string for use in LLVM IR `c"..."` constant.
 # Printable ASCII passes through; quote/backslash/non-printable use \NN hex.
 # ASCII code of hex digit `value` (0-15): '0'-'9' then 'A'-'F'.
@@ -801,7 +814,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             # wanted an i64, and the error was clang's, about a line nobody wrote.
             if val_ty is "ptr":
                 tmp = "%v{my_id}.p{pi}"
-                text = "{text}\n    {tmp} = ptrtoint ptr {value_ref(val_id)} to i64"
+                text = "{text}\n{table_word(tmp, val_id, val_inst)}"
                 text = "{text}\n    call void @orion_table_set(ptr {value_ref(my_id)}, ptr {value_ref(key_id)}, i64 {tmp})"
             else if val_ty is "double":
                 dtmp = "%v{my_id}.d{pi}"
@@ -822,7 +835,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         msv_val_ty = llvm_type_of(msv_val_inst.type_text)
         if msv_val_ty is "ptr":
             tmp = "%v{my_id}.p"
-            l1 = "    {tmp} = ptrtoint ptr {value_ref(inst.rhs)} to i64"
+            l1 = table_word(tmp, inst.rhs, msv_val_inst)
             l2 = "    call void @{msv_fam}(ptr {value_ref(inst.value)}, {msv_kty} {value_ref(inst.lhs)}, i64 {tmp})"
             l3 = "    {value_ref(my_id)} = getelementptr i8, ptr {value_ref(inst.value)}, i64 0"
             result = "{l1}\n{l2}\n{l3}"
@@ -892,7 +905,9 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             mvp = "%v{my_id}.m"
             result = "    {mvp} = inttoptr i64 {value_ref(inst.value)} to ptr\n    {value_ref(my_id)} = call ptr @orion_table_list(ptr {mvp}, i64 1)"
         else:
-            result = "    {value_ref(my_id)} = call ptr @orion_table_list(ptr {value_ref(inst.value)}, i64 1)"
+            # 2: texts are wanted, also where a 0 is stored.
+            which = if ssa_value_type(inst.value, fn_value, module) is "map:text" then 2 else 1
+            result = "    {value_ref(my_id)} = call ptr @orion_table_list(ptr {value_ref(inst.value)}, i64 {which})"
 
     if op is "map_get_or":
         # Key's LLVM shape picks the runtime family: i64 keys → _ik
@@ -907,8 +922,15 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             rtmp = "%v{my_id}.r"
             l1 = "    {dtmp} = ptrtoint ptr {value_ref(inst.rhs)} to i64"
             l2 = "    {rtmp} = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {dtmp})"
-            l3 = "    {value_ref(my_id)} = inttoptr i64 {rtmp} to ptr"
-            result = "{l1}\n{l2}\n{l3}"
+            # A stored 0 is no pointer, as for `map_get` below.
+            if inst.type_text is "map" or starts_with(inst.type_text, "map:"):
+                l3 = "    {value_ref(my_id)} = call ptr @orion_map_table_of(i64 {rtmp})"
+                result = "{l1}\n{l2}\n{l3}"
+            else:
+                raw = "%v{my_id}.raw"
+                l3 = "    {raw} = inttoptr i64 {rtmp} to ptr\n    {raw}.none = icmp eq i64 {rtmp}, 0"
+                l4 = "    {value_ref(my_id)} = select i1 {raw}.none, ptr {zero_as(inst.type_text)}, ptr {raw}"
+                result = "{l1}\n{l2}\n{l3}\n{l4}"
         else:
             result = "    {value_ref(my_id)} = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
 
@@ -936,11 +958,10 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             int_name = "%v{my_id}.i"
             null_name = "%v{my_id}.isnull"
             raw_name = "%v{my_id}.raw"
-            mg_empty = if inst.type_text is "text" then "getelementptr(i8, ptr @.str_empty_h, i64 16)" else "@orion_empty_list"
             l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
             l2 = "    {raw_name} = inttoptr i64 {int_name} to ptr"
             l3 = "    {null_name} = icmp eq i64 {int_name}, 0"
-            l4 = "    {value_ref(my_id)} = select i1 {null_name}, ptr {mg_empty}, ptr {raw_name}"
+            l4 = "    {value_ref(my_id)} = select i1 {null_name}, ptr {zero_as(inst.type_text)}, ptr {raw_name}"
             result = "{l1}\n{l2}\n{l3}\n{l4}"
         else if ty is "double":
             mgd = "%v{my_id}.di"
