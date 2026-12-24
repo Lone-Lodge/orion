@@ -2,16 +2,16 @@
 #
 #   person  dog  Build  leg_length  top_speed
 #   new_crowd  Crowd  figure  Figure
-#   walk  or, with physics:  lead  follow  fall
+#   walk  or, with physics:  lead  catch_up  fall
 #   skeletons  bones  bone_count  Bone
-#   pose_of  mix_pose  rest_pose  Pose  Limb  joints_of  bone_at  stand
+#   pose_of  mix_pose  rest_pose  Pose  Limb  joints_of  bone_at  feet_of
 #
 #   id = create(edit g.who)
 #   put(edit g.crowd.figures, g.who, id, Figure{..figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), wish: vec3(0, 0, 1.4)})
 #
 #   lead(edit g.crowd, edit g.bodies, g.who, ground, dt)
 #   simulate(edit g.bodies, edit g.space, g.who, dt)
-#   follow(edit g.crowd, edit g.bodies, edit g.space, edit g.who, dt)
+#   catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, dt)
 #
 # Three things follow on each other, and each can be swapped for another:
 #   where the body goes and which foot is where (`walk`, all of it in `Figure`)
@@ -128,8 +128,8 @@ public define figure(build: Build, at: Vec3, ahead: Vec3, paint: Vec3 = vec3(0.8
     Figure{build: build, wish: origin, face: origin, paint: paint, at: at, ahead: way, look: way, speed: origin, beat: 0, goes: false, age: 0, rise: at.y, slope: 0, lean: origin, swings: origin, up: 1}
 
 # Where the feet are of somebody who just stands there.
-public define stand(f: Figure) -> Feet:
-    example stand(figure(person(1.8), vec3(3, 0, 2), vec3(0, 0, 1))).foot_left.at.z is 2
+public define feet_of(f: Figure) -> Feet:
+    example feet_of(figure(person(1.8), vec3(3, 0, 2), vec3(0, 0, 1))).foot_left.at.z is 2
     Feet{foot_left: standing_at(f, home_of(f, 0, 1)), foot_right: standing_at(f, home_of(f, 1, 1)), hand_left: standing_at(f, home_of(f, 2, 1)), hand_right: standing_at(f, home_of(f, 3, 1))}
 
 define standing_at(f: Figure, at: Vec3) -> Foot: Foot{at: at, left: at, ahead: f.ahead, up: above, gone: 1}
@@ -228,7 +228,7 @@ public define walk(edit crowd: Crowd, world: World, ground: function(Vec3) -> f3
                 high = ground(f.at)
                 g = Figure{..f, age: 0.001, rise: high, at: Vec3{x: f.at.x, y: high, z: f.at.z}}
                 crowd.figures.items[slot] = g
-                put(edit crowd.feet, world, id, settled(stand(g), ground))
+                put(edit crowd.feet, world, id, settled(feet_of(g), ground))
     bodies_on(edit crowd.figures.items, crowd.feet.items, crowd.figures.turns, world.turns, dt)
     feet_on(edit crowd.feet.items, crowd.figures.items, crowd.figures.turns, world.turns, ground, dt)
 
@@ -277,7 +277,8 @@ define body_on(f: Figure, o: Feet, dt: f32) -> Figure:
     gait = gait_of(b, moves)
     goes = moves > 0.04 * pace or want > 0.01
     # The foot that is furthest behind goes first.
-    left_back = dot(sub(o.foot_left.at, o.foot_right.at), if want > 0.01 then aim else f.speed) <= 0
+    apart = sub(o.foot_left.at, o.foot_right.at)
+    left_back = (if want > 0.01 then dot(apart, aim) else dot(apart, f.speed)) <= 0
     starts = if left_back then gait.down else gait.down + 0.5
     beat = if goes and not f.goes then starts else f.beat
 
@@ -361,7 +362,7 @@ define foot_on(o: Foot, s: Stride, home: Vec3, late: f32, free: truth, ground: f
 # The skeleton for how a figure goes now. It remembers nothing, so ask only for those who
 # are seen. For who has fallen, or is getting up, see `skeletons`.
 public define pose_of(f: Figure, o: Feet) -> Pose:
-    example pose_of(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)), stand(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)))).at.x is 3
+    example pose_of(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)), feet_of(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)))).at.y > 0.9
     b = f.build
     long = leg_length(b)
     fast = magnitude(f.speed) / sqrt(gravity * long)
@@ -601,7 +602,7 @@ fallen_bit = 2
 
 # The first half of a step: everybody decides where to go, and their bodies are sent there.
 # Who has none yet gets one, in its own place in `bodies`.
-# `simulate` or another step of the physics comes next, and then `follow`.
+# `simulate` or another step of the physics comes next, and then `catch_up`.
 # no example: changes what it is given - proven by test_a_hit_throws_somebody_who_gets_up
 public define lead(edit crowd: Crowd, edit bodies: Column<Body>, world: World, ground: function(Vec3) -> f32, dt: f32):
     walk(edit crowd, world, ground, dt)
@@ -620,7 +621,7 @@ public define lead(edit crowd: Crowd, edit bodies: Column<Body>, world: World, g
 # The second half: who was stopped is where it was stopped, who was pushed staggers, who
 # was hit hard falls, and who has lain long enough gets up.
 # no example: changes what it is given - proven by test_a_hit_throws_somebody_who_gets_up
-public define follow(edit crowd: Crowd, edit bodies: Column<Body>, edit space: Space, edit world: World, dt: f32):
+public define catch_up(edit crowd: Crowd, edit bodies: Column<Body>, edit space: Space, edit world: World, dt: f32):
     n = length(crowd.figures.items)
     edit falls: list of Id = []
     loop slot in 0 until n:
@@ -651,7 +652,7 @@ least_felt = 0.5
 # The parts of a body as physics sees them.
 type Lump: at: Vec3, shape: Shape, turned: Quat, mass: f32
 
-# Somebody loses hold of its body and falls, with the speed it has: from `follow`, or when
+# Somebody loses hold of its body and falls, with the speed it has: from `catch_up`, or when
 # you say so.
 # no example: changes what it is given - proven by test_a_hit_throws_somebody_who_gets_up
 public define fall(edit crowd: Crowd, edit bodies: Column<Body>, edit space: Space, edit world: World, id: Id):
@@ -918,7 +919,7 @@ define goes_on(edit y: Yard, steps: number):
     loop _i in 0 until steps:
         lead(edit y.crowd, edit y.bodies, y.who, plain, 1 / 60)
         simulate(edit y.bodies, edit y.space, y.who, 1 / 60)
-        follow(edit y.crowd, edit y.bodies, edit y.space, edit y.who, 1 / 60)
+        catch_up(edit y.crowd, edit y.bodies, edit y.space, edit y.who, 1 / 60)
 
 define throws(edit y: Yard, mass: f32, speed: f32):
     f = y.crowd.figures.items[1]
