@@ -68,6 +68,10 @@ platform is one file that opens a window and, unless it has Vulkan, one that dra
 `tools/screen_test.sh` says when they are right. X11 and Vulkan are found when the program
 runs, so nothing has to be installed to build one.
 
+**The orb `sound`** makes its samples in Orion, so a platform only hands them on:
+`runtime/speakers.c` holds WASAPI, ALSA and AudioQueue, a page has `orionSpeakers` in
+`orion_host.js`, and `tools/sound_test.sh` says when they are right.
+
 The older blocks are for programs that bring their own backend. They link platform backends instead of orion_cli.c: `runtime/*_min.c`,
 selected per host by `platform_c_files()` in `tools/orbit.or`. The contract
 is a baseplate: a backend consumes a DisplayList and produces pixels; audio

@@ -1,0 +1,372 @@
+# Planks of stone, wood, metal and glass that marbles fall on, and that sound as they do
+# because of what they are and how long. The same source runs on its own and in a web page
+# (index.html), and says the same.
+#
+#   orbit run chimes.or          plays it, and says the sum of all it made
+#   orbit web chimes.or          for the page
+
+# A plank from end to end, in metres. It hangs still until everything is torn down.
+type Plank: id: Id, from: Vec2, to: Vec2, what: number
+type Marble: id: Id, born: number
+# A tap that lets go of a marble every `every` beats.
+type Tap: along: f32, every: number
+# Something was hit since the page last asked: which plank, where along it, how hard, and
+# how long it rings.
+type Blow: which: f32, where_on: f32, hard: f32, seconds: f32
+
+type Chimes: who: World, bodies: Column<Body>, space: Space, planks: list of Plank, marbles: list of Marble, taps: list of Tap, ears: Speakers, blows: list of Blow, wind: number, blowing: f32, step_now: number, beat_steps: number, beats: number, next_beat: number, tuned: truth, fallen_down: truth, undone: list of list of Plank
+
+tick = 0.0083333333
+thick = 0.024
+deep = 0.07
+marble_size = 0.036
+floor_at = -1.7
+high_up = 1.75
+
+define material(what: number) -> Material:
+    choose what:
+        0 then stone()
+        1 then wood()
+        2 then metal()
+        _ then glass()
+
+define heavy(what: number) -> number: [2600, 700, 7800, 2500][what]
+
+# Five notes that sound well together whichever of them are heard, over three octaves.
+define notes() -> list of f32:
+    edit out: list of f32 = []
+    edit octave = 110.0
+    loop _i in 0 until 5:
+        loop up in [1, 1.125, 1.25, 1.5, 1.6666667]: out = append(out, octave * up)
+        octave = octave * 2
+    out
+
+# The deepest pitch of a plank this long, as the orb `sound` has it, and the other way.
+define pitch_of(what: number, long: f32) -> f32:
+    1.02 * material(what).runs * thick / (long * long)
+
+define length_for(what: number, pitch: f32) -> f32:
+    sqrt(1.02 * material(what).runs * thick / pitch)
+
+# As long as the nearest note is: the end that is held in the hand moves a little.
+define in_tune(p: Plank) -> Plank:
+    long = distance2(p.from, p.to)
+    edit best = 1.0
+    edit off = 1000.0
+    loop note in notes():
+        there = length_for(p.what, note)
+        if abs(there - long) < off:
+            off = abs(there - long)
+            best = there
+    Plank{..p, to: add2(p.from, scale2(sub2(p.to, p.from), best / max(long, 0.01)))}
+
+define new_chimes() -> Chimes:
+    edit c = Chimes{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), planks: [], marbles: [], taps: [Tap{along: -0.62, every: 4}, Tap{along: 0.55, every: 6}], ears: new_speakers(), blows: [], wind: 0, blowing: 0, step_now: 0, beat_steps: 30, beats: 0, next_beat: 30, tuned: true, fallen_down: false, undone: []}
+    floor = create(edit c.who)
+    put(edit c.bodies, c.who, floor, Body{..fixed(rect(40, 1), vec3(0, floor_at - 0.5, 0)), bounce: 0.35})
+    set_room(edit c.ears, 1.6, 0.16)
+    listen_from(edit c.ears, vec3(0, 0, 1.4), vec3(1, 0, 0))
+    air = low_pass_by(noise(5), within(shaped(dial("wind", 0), within(drift(6, 0.7), 0.5, 1)), 120, 1100))
+    # The howl round a corner, that comes when it blows hard.
+    howl = band_pass_by(noise(8), within(shaped(dial("wind", 0), drift(9, 0.5)), 300, 900), 18)
+    breath = shaped(blend([air, louder(howl, 0.5)]), dial("wind", 0))
+    c.wind = play(edit c.ears, breath, 1.1)
+    c
+
+# Where a plank stands: in the middle between its ends, and turned as they are.
+define hung(p: Plank) -> Body:
+    way = sub2(p.to, p.from)
+    long = max(magnitude2(way), 0.05)
+    # The half angle, by roots alone: sin and cos are not the same on every machine.
+    across = way.x / long
+    half = Quat{x: 0, y: 0, z: (if way.y < 0 then -1 else 1) * sqrt(max((1 - across) / 2, 0)), w: sqrt(max((1 + across) / 2, 0))}
+    Body{..fixed(rect(long, thick), vec3((p.from.x + p.to.x) / 2, (p.from.y + p.to.y) / 2, 0)), turned: half, bounce: 0.72, grip: 0.2}
+
+define hang(edit c: Chimes, from: Vec2, to: Vec2, what: number):
+    edit p = Plank{id: create(edit c.who), from: from, to: to, what: what}
+    if c.tuned: p = in_tune(p)
+    put(edit c.bodies, c.who, p.id, hung(p))
+    c.planks = append(c.planks, p)
+
+define take_down(edit c: Chimes):
+    loop p in c.planks: _ = remove(edit c.who, p.id)
+    c.planks = []
+
+define hang_all(edit c: Chimes, planks: list of Plank):
+    take_down(edit c)
+    c.fallen_down = false
+    loop p in planks:
+        again = Plank{..p, id: create(edit c.who)}
+        put(edit c.bodies, c.who, again.id, hung(again))
+        c.planks = append(c.planks, again)
+
+# Before something is changed, so that it can be undone.
+define remember(edit c: Chimes):
+    if not c.fallen_down:
+        c.undone = append(c.undone, c.planks)
+        if length(c.undone) > 60: c.undone = part(c.undone, 1, length(c.undone))
+
+define first_song(edit c: Chimes):
+    hang(edit c, vec2(-0.84, 0.72), vec2(-0.32, 0.56), 1)
+    hang(edit c, vec2(0.86, 0.5), vec2(0.3, 0.3), 2)
+    hang(edit c, vec2(-0.5, 0.0), vec2(0.02, -0.16), 2)
+    hang(edit c, vec2(0.66, -0.3), vec2(0.26, -0.46), 3)
+    hang(edit c, vec2(-0.12, -0.74), vec2(-0.56, -0.86), 1)
+    hang(edit c, vec2(-0.86, -1.1), vec2(-0.5, -1.24), 3)
+    hang(edit c, vec2(0.02, -1.2), vec2(0.62, -1.32), 0)
+
+# How long is it now, and what is heard when it is hit there.
+define hit(edit c: Chimes, which: number, where_on: f32, hard: f32):
+    p = c.planks[which]
+    b = c.bodies.items[p.id.slot]
+    long = b.shape.size.x * 2
+    heard_of = struck(material(p.what), vec3(long, thick, deep), min(hard, 9), where_on)
+    _ = play_at(edit c.ears, heard_of, b.at, 0.6)
+    c.blows = append(c.blows, Blow{which: which, where_on: where_on, hard: hard, seconds: lasts(heard_of)})
+
+define plank_at(c: Chimes, id: Id) -> number:
+    loop i, p in c.planks:
+        if p.id is id: return i
+    -1
+
+# Whatever began to touch in this step and came fast enough to be heard.
+define listen_to(edit c: Chimes, before: list of Body):
+    edit most = 6
+    loop m in meetings(c.space):
+        if m.began and most > 0:
+            a = before[m.a.slot]
+            b = before[m.b.slot]
+            hard = abs(dot(sub(a.speed, b.speed), m.normal))
+            if hard > 0.12:
+                loop id in [m.a, m.b]:
+                    which = plank_at(c, id)
+                    if which >= 0:
+                        own = c.bodies.items[id.slot]
+                        # Along the plank from its middle, as the plank sees it.
+                        off = turn(quat_back(own.turned), sub(m.at, own.at)).x
+                        hit(edit c, which, clamp(off / (own.shape.size.x * 2) + 0.5, 0, 1), hard)
+                        most -= 1
+
+define drip(edit c: Chimes):
+    loop t in c.taps:
+        if c.beats % t.every is 0 and length(c.marbles) < 60:
+            id = create(edit c.who)
+            # A hair to the side each time, or they would all go the same way.
+            aside = ((c.beats * 7919) % 11 - 5) * 0.0006
+            put(edit c.bodies, c.who, id, Body{..body(circle(marble_size), vec3(t.along + aside, high_up, 0)), mass: 0.3, bounce: 0.72, grip: 0.2, drag: 0.02})
+            c.marbles = append(c.marbles, Marble{id: id, born: c.step_now})
+
+define stepped(edit c: Chimes):
+    if c.step_now is c.next_beat:
+        drip(edit c)
+        c.beats += 1
+        c.next_beat = c.step_now + c.beat_steps
+    edit gone = false
+    loop m in c.marbles:
+        b = c.bodies.items[m.id.slot]
+        if c.blowing > 0:
+            c.bodies.items[m.id.slot] = Body{..b, speed: vec3(b.speed.x + c.blowing * c.blowing * 5 * tick, b.speed.y, 0)}
+        if abs(b.at.x) > 3 or c.step_now - m.born > 1100: gone = true
+    if gone:
+        edit left: list of Marble = []
+        loop m in c.marbles:
+            if abs(c.bodies.items[m.id.slot].at.x) > 3 or c.step_now - m.born > 1100: _ = remove(edit c.who, m.id)
+            else: left = append(left, m)
+        c.marbles = left
+    before = c.bodies.items
+    simulate(edit c.bodies, edit c.space, c.who, tick)
+    listen_to(edit c, before)
+    c.step_now += 1
+
+# Every plank comes loose, and falls as heavy as it is.
+define torn_down(edit c: Chimes):
+    remember(edit c)
+    c.fallen_down = true
+    loop i, p in c.planks:
+        b = c.bodies.items[p.id.slot]
+        # Not flat, so that one end lands before the other.
+        spin = if i % 2 is 0 then 0.9 else -0.7
+        c.bodies.items[p.id.slot] = Body{..b, mass: b.shape.volume * deep * heavy(p.what), bounce: 0.3, grip: 0.5, spin: vec3(0, 0, spin), still: 0}
+
+# --- For the page: it keeps nothing itself ---
+
+public define start():
+    edit c = new_chimes()
+    first_song(edit c)
+    slot_set("chimes", c)
+    slot_set("made", [])
+
+define taken() -> Chimes:
+    c: Chimes = slot_get("chimes")
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("chimes", 0)
+    c
+
+# So many steps of time, and the sound until the next turn.
+public define one_turn(steps: number):
+    edit c = taken()
+    loop _i in 0 until steps: stepped(edit c)
+    speak(edit c.ears)
+    slot_set("chimes", c)
+
+# A new plank, or the old number `which` moved. Answers its number.
+public define pull(which: number, ax: f32, ay: f32, bx: f32, by: f32, what: number) -> number:
+    edit c = taken()
+    edit at = which
+    if which < 0:
+        remember(edit c)
+        hang(edit c, vec2(ax, ay), vec2(bx, by), what)
+        at = length(c.planks) - 1
+    else:
+        edit p = Plank{..c.planks[which], from: vec2(ax, ay), to: vec2(bx, by), what: what}
+        if c.tuned: p = in_tune(p)
+        c.planks[which] = p
+        c.bodies.items[p.id.slot] = hung(p)
+    slot_set("chimes", c)
+    at
+
+# Called before a plank that is there is moved.
+public define keep_this():
+    edit c = taken()
+    remember(edit c)
+    slot_set("chimes", c)
+
+public define take_away(which: number):
+    edit c = taken()
+    _ = remove(edit c.who, c.planks[which].id)
+    c.planks = part(c.planks, 0, which) + part(c.planks, which + 1, length(c.planks))
+    slot_set("chimes", c)
+
+public define knock(which: number, where_on: f32, hard: f32):
+    edit c = taken()
+    hit(edit c, which, where_on, hard)
+    slot_set("chimes", c)
+
+public define undo():
+    edit c = taken()
+    if length(c.undone) > 0:
+        was = c.undone[length(c.undone) - 1]
+        c.undone = part(c.undone, 0, length(c.undone) - 1)
+        hang_all(edit c, was)
+    slot_set("chimes", c)
+
+public define can_undo() -> truth:
+    c: Chimes = slot_get("chimes")
+    length(c.undone) > 0
+
+public define tear_down():
+    edit c = taken()
+    torn_down(edit c)
+    slot_set("chimes", c)
+
+public define is_down() -> truth:
+    c: Chimes = slot_get("chimes")
+    c.fallen_down
+
+public define empty_it():
+    edit c = taken()
+    remember(edit c)
+    take_down(edit c)
+    c.fallen_down = false
+    slot_set("chimes", c)
+
+public define set_wind(force: f32):
+    edit c = taken()
+    c.blowing = force
+    set_dial(edit c.ears, c.wind, "wind", force)
+    slot_set("chimes", c)
+
+public define set_pace(beats_a_minute: number):
+    edit c = taken()
+    c.beat_steps = max(1, to_whole(round(7200 / beats_a_minute)))
+    c.next_beat = min(c.next_beat, c.step_now + c.beat_steps)
+    slot_set("chimes", c)
+
+public define set_tuned(tuned: truth):
+    edit c = taken()
+    c.tuned = tuned
+    slot_set("chimes", c)
+
+public define move_tap(which: number, along: f32):
+    edit c = taken()
+    c.taps[which] = Tap{..c.taps[which], along: along}
+    slot_set("chimes", c)
+
+type Seen_plank: x: f32, y: f32, long: f32, turned_z: f32, turned_w: f32, kind_of: f32, pitch: f32
+type Seen_marble: x: f32, y: f32
+
+public define how_many_planks() -> number:
+    c: Chimes = slot_get("chimes")
+    length(c.planks)
+
+# Read by the page straight out of memory: seven numbers for each.
+public define seen_planks() -> list of Seen_plank:
+    c: Chimes = slot_get("chimes")
+    edit out: list of Seen_plank = []
+    loop p in c.planks:
+        b = c.bodies.items[p.id.slot]
+        long = b.shape.size.x * 2
+        out = append(out, Seen_plank{x: b.at.x, y: b.at.y, long: long, turned_z: b.turned.z, turned_w: b.turned.w, kind_of: p.what, pitch: pitch_of(p.what, long)})
+    slot_set("seen planks", out)
+    out
+
+public define how_many_marbles() -> number:
+    c: Chimes = slot_get("chimes")
+    length(c.marbles)
+
+public define seen_marbles() -> list of Seen_marble:
+    c: Chimes = slot_get("chimes")
+    edit out: list of Seen_marble = []
+    loop m in c.marbles:
+        b = c.bodies.items[m.id.slot]
+        out = append(out, Seen_marble{x: b.at.x, y: b.at.y})
+    slot_set("seen marbles", out)
+    out
+
+public define how_many_blows() -> number:
+    c: Chimes = slot_get("chimes")
+    length(c.blows)
+
+# The blows since this was asked last.
+public define seen_blows() -> list of Blow:
+    edit c = taken()
+    out = c.blows
+    c.blows = []
+    slot_set("seen blows", out)
+    slot_set("chimes", c)
+    out
+
+define all_of(edit c: Chimes, steps: number) -> number:
+    edit sum = 0
+    loop i in 0 until steps:
+        if i is 900: torn_down(edit c)
+        stepped(edit c)
+        if i % 8 is 7:
+            loop x in heard(edit c.ears, 3200): sum = (sum * 31 + to_whole(x * 1048576)) % 1000000007
+    sum
+
+# Ten seconds of it, torn down after seven and a half.
+public define do_all():
+    edit c = new_chimes()
+    first_song(edit c)
+    set_dial(edit c.ears, c.wind, "wind", 0.4)
+    sum = all_of(edit c, 1200)
+    slot_set("sum", sum)
+
+public define sum() -> number: slot_get_number("sum")
+
+define main():
+    t = monotonic_ms()
+    do_all()
+    print_line("ten seconds of falling marbles made in {monotonic_ms() - t} ms, sum {sum()}")
+    was = sum()
+    do_all()
+    print_line(if sum() is was then "once more: the same" else "once more: NOT the same")
+    if length(arguments) > 1:
+        start()
+        loop _i in 0 until 600:
+            one_turn(2)
+            _ = seen_blows()
+            ready = monotonic_ms() + 16
+            loop:
+                if monotonic_ms() >= ready: break

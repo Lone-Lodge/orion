@@ -57,8 +57,50 @@ function deepest(stack, exports) {
   return best && ` in ${best}`;
 }
 
+// The page's speakers, for orbs/sound: each piece of sound begins where the one before it
+// ends. A browser keeps them silent until somebody has touched the page; until then, and
+// where there are none, the clock takes the samples.
+function orionSpeakers() {
+  const RATE = 48000, touches = ['pointerup', 'touchend', 'keydown'];
+  let audio = null, end = 0, lead = 0.05, last = performance.now(), begun = false;
+  const wake = () => {
+    if (audio.state === 'running') touches.forEach((name) => removeEventListener(name, wake, true));
+    else audio.resume().catch(() => {});
+  };
+  return {
+    want: () => {
+      if (!begun) {
+        begun = true;
+        if (typeof AudioContext !== 'undefined') {
+          audio = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
+          touches.forEach((name) => addEventListener(name, wake, true));
+        }
+      }
+      const gone = performance.now() - last;
+      last += gone;
+      if (!audio || audio.state !== 'running') return Math.round(Math.min(gone, 100) * RATE / 1000);
+      // A page with uneven turns is kept farther ahead, so that it need not crackle.
+      if (end && end < audio.currentTime) lead = Math.min(lead + 0.01, 0.2);
+      return Math.max(0, Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE));
+    },
+    play: (samples) => {
+      if (!audio || audio.state !== 'running') return;
+      const frames = samples.length / 2, piece = audio.createBuffer(2, frames, RATE), source = audio.createBufferSource();
+      for (let ear = 0; ear < 2; ear++) {
+        const own = piece.getChannelData(ear);
+        for (let i = 0; i < frames; i++) own[i] = samples[i * 2 + ear];
+      }
+      source.buffer = piece;
+      source.connect(audio.destination);
+      end = Math.max(end, audio.currentTime + 0.005);
+      source.start(end);
+      end += frames / RATE;
+    },
+  };
+}
+
 function orionHost(write) {
-  const host = { memory: null };
+  const host = { memory: null }, speakers = orionSpeakers();
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
@@ -75,6 +117,8 @@ function orionHost(write) {
         if (file && place) bytes(place, file.byteLength).set(new Uint8Array(file));
       });
     },
+    host_speakers_want: () => speakers.want(),
+    host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
     host_real_text: (at, precision, v) => {
       const text = realText(v, precision);
       for (let i = 0; i < text.length; i++) bytes(at, text.length)[i] = text.charCodeAt(i);
