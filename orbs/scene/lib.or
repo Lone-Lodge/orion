@@ -1,0 +1,135 @@
+# scene - things with parts, read from a file and put in a `world`.
+#
+#   Scene  Thing  Placed  new_placed
+#   place  fill  thing_at  path_of
+#
+#   type Parts: at: maybe Vec3, wall: maybe Wall
+#
+#   island = embed "island.scene" as Scene<Parts>
+#   place(edit game.who, edit game.placed, island)
+#   fill(edit game.at, game.who, game.placed, (has: Parts) -> maybe Vec3: has.at)
+#
+# How the file is written: orbs/config. See README.md.
+
+# A thing in a scene: its path, as `hall.by_door`, the place in the scene of the one it is
+# under or -1, and what it has. Those above come before those under them.
+public type Thing given parts: path: text, under: number, has: parts
+public type Scene given parts: things: list of Thing<parts>
+
+# A scene as it stands in a world: who each thing is, and which it was in the scene that
+# stood there before, or -1.
+public type Placed given parts: scene: Scene<parts>, ids: list of Id, before: Scene<parts>, was: list of number
+
+# Nothing placed yet.
+# no example: says its type where it is made - proven by test_a_scene_is_placed_and_changed
+public define new_placed given parts () -> Placed<parts>:
+    Placed{scene: Scene{things: []}, ids: [], before: Scene{things: []}, was: []}
+
+# Puts the scene in the world, each thing under the one it is under in the scene. If one
+# stood there already it is changed into the new one: a thing with the same path is the
+# same object, those that are gone from the scene are removed, and what the game has
+# removed itself does not come back.
+# no example: changes what it is given - proven by test_a_scene_is_placed_and_changed
+public define place given parts (edit world: World, edit placed: Placed<parts>, scene: Scene<parts>):
+    edit old: table of number = {}
+    loop i, thing in placed.scene.things:
+        old = set(old, thing.path, i)
+    edit ids: list of Id = []
+    edit was: list of number = []
+    edit stays: list of truth = []
+    loop _old in placed.ids:
+        stays = append(stays, false)
+    loop thing in scene.things:
+        slot = get_or(old, thing.path, -1)
+        was = append(was, slot)
+        if slot >= 0:
+            stays[slot] = true
+            ids = append(ids, placed.ids[slot])
+        else if thing.under >= 0 and not exists(world, ids[thing.under]):
+            # What it would stand under is gone, so it is gone as well.
+            ids = append(ids, ids[thing.under])
+        else:
+            id = create(edit world)
+            if thing.under >= 0: put_under(edit world, id, ids[thing.under])
+            ids = append(ids, id)
+    loop i, id in placed.ids:
+        if not stays[i]: _ = remove(edit world, id)
+    placed = Placed{scene: scene, ids: ids, before: placed.scene, was: was}
+
+# Gives the things of the scene one kind of data. Only what is new or was changed in the
+# scene since last time is written, so what the game has done to the rest stands.
+# no example: changes what it is given - proven by test_a_scene_is_placed_and_changed
+public define fill given parts, item (edit column: Column<item>, world: World, placed: Placed<parts>, of: function(parts) -> maybe item):
+    loop i, thing in placed.scene.things:
+        if exists(world, placed.ids[i]):
+            slot = placed.was[i]
+            choose of(thing.has):
+                some(value) then
+                    if slot < 0 or of(placed.before.things[slot].has) is not some(value):
+                        put(edit column, world, placed.ids[i], value)
+                none then
+                    if slot >= 0 and of(placed.before.things[slot].has) is not none:
+                        take_out(edit column, placed.ids[i])
+
+# The object that a path stands for, or `other` if there is none.
+# no example: needs a placed scene - proven by test_a_scene_is_placed_and_changed
+public define thing_at given parts (world: World, placed: Placed<parts>, path: text, other: Id) -> Id:
+    loop i, thing in placed.scene.things:
+        if thing.path is path and exists(world, placed.ids[i]): return placed.ids[i]
+    other
+
+# The path of an object, as `change_config` takes it, or "" if the scene did not make it.
+# no example: needs a placed scene - proven by test_a_scene_is_placed_and_changed
+public define path_of given parts (placed: Placed<parts>, id: Id) -> text:
+    loop i, other in placed.ids:
+        if other is id: return placed.scene.things[i].path
+    ""
+
+# --- Tests ---
+
+type SceneTestSpot: x: f32, y: f32
+type SceneTestHas: at: maybe SceneTestSpot, name: maybe text
+
+define has_at(has: SceneTestHas) -> maybe SceneTestSpot: has.at
+define has_name(has: SceneTestHas) -> maybe text: has.name
+
+define read_scene(lines: text) -> Scene<SceneTestHas>:
+    choose lines as result Scene<SceneTestHas>:
+        ok(scene) then scene
+        error(why) then
+            require why is ""
+            Scene{things: []}
+
+define test_a_scene_is_placed_and_changed():
+    edit who = new_world()
+    edit at: Column<SceneTestSpot> = new_column()
+    edit name: Column<text> = new_column()
+    edit placed: Placed<SceneTestHas> = new_placed()
+    lost = Id{slot: 99, turn: 1}
+    nowhere = SceneTestSpot{x: -1, y: -1}
+    text = "template lamp:\n    at = (1, 1)\n    thing bulb:\n        name = \"bulb\"\nthing hall:\n    lamp a\n    lamp b\nthing yard:\n    at = (5, 5)\n"
+    place(edit who, edit placed, read_scene(text))
+    fill(edit at, who, placed, has_at)
+    fill(edit name, who, placed, has_name)
+    hall = thing_at(who, placed, "hall", lost)
+    a = thing_at(who, placed, "hall.a", lost)
+    b = thing_at(who, placed, "hall.b", lost)
+    yard = thing_at(who, placed, "yard", lost)
+    bulb = thing_at(who, placed, "hall.a.bulb", lost)
+    require population(who) is 6 and parent_or(who, bulb, lost) is a and parent_or(who, a, lost) is hall
+    require part_or(name, who, bulb, "") is "bulb" and path_of(placed, bulb) is "hall.a.bulb"
+    # The game moves two things and removes one, and then the file is changed.
+    put(edit at, who, a, SceneTestSpot{x: 7, y: 7})
+    put(edit at, who, yard, SceneTestSpot{x: 8, y: 8})
+    _ = remove(edit who, b)
+    place(edit who, edit placed, read_scene(replace(text, "(5, 5)", "(6, 6)") + "lamp c\n"))
+    fill(edit at, who, placed, has_at)
+    fill(edit name, who, placed, has_name)
+    require thing_at(who, placed, "hall.a", lost) is a and part_or(at, who, a, nowhere) is SceneTestSpot{x: 7, y: 7}
+    require part_or(at, who, yard, nowhere) is SceneTestSpot{x: 6, y: 6}
+    require thing_at(who, placed, "hall.b", lost) is lost and population(who) is 6
+    c = thing_at(who, placed, "c", lost)
+    require part_or(at, who, c, nowhere) is SceneTestSpot{x: 1, y: 1}
+    place(edit who, edit placed, read_scene("thing yard"))
+    fill(edit at, who, placed, has_at)
+    require population(who) is 1 and not has_part(at, who, yard)
