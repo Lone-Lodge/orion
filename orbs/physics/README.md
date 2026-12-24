@@ -37,6 +37,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | shapes in space | `ball` `capsule` `box` `hull` |
 | shapes in the plane | `circle` `pill` `rect` `polygon` |
 | one shape of several | `piece` `made_of` |
+| one that stands and loses pieces | `standing` `pull_out` `beside` |
 | ground | `land` `hills` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
@@ -57,6 +58,14 @@ put(edit g.bodies, g.who, id, body(hammer, vec3(0, 2, 0)))
 It has the middle and the weight of all its parts, and they never come apart. Make a shape
 before the call that uses it: `add(edit g, body(made_of(edit g.space, ..)))` changes `g`
 twice at once.
+
+## What stands and loses pieces
+
+`standing` is one shape of thousands of pieces, for a `fixed` body: a wall or a whole house.
+It costs a step no more than one body until something comes near. `pull_out(edit g.space, wall, 7)`
+takes a piece away, and what lay on it wakes; `beside` says which pieces lie against each
+other, and `ray` answers in `part` which of them it found. The orb [`fracture`](../fracture)
+lets such walls break.
 
 ## Ground
 
@@ -95,7 +104,7 @@ put(edit g.space.joints, g.who, door, Joint{..hinge(g.bodies, frame, panel, vec3
 
 ## What it does not do
 
-- Ground in the plane, and pieces that come loose from one body.
+- Ground in the plane. What breaks is in [`fracture`](../fracture).
 - One pile where everything touches is worked out on one core. Many piles share all of
   them, and so do many chains.
 
