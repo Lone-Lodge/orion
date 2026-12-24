@@ -1,0 +1,190 @@
+# The island of examples/town, where everything that is drawn can be torn down, and time
+# turned back on it. index.html draws it and hands over where the finger is.
+#
+#   orbit run ruins.or          how much there is, how long a step takes, and the sum of it all
+#   orbit web ruins.or          for the page
+
+# `built` is what the rules made of the lines, and `which` the ruin each of them is, -1 for a road.
+type Island: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, looks: Column<f32>, lines: list of Line, built: list of Built, which: list of number, next: number
+
+# What the player did in a step: a ball that is thrown, a bomb that goes off, or a line
+# that is drawn. The same island and the same moves give the same again.
+type Move: ball: truth, bomb: truth, from: Vec3, way: Vec3, line: list of Line
+
+# The island now, what was done in every step since `first`, and how it all stood each second.
+type Play: now: Island, step: number, moves: list of Move, kept: list of Island, first: number
+
+tick = 0.016666667
+between = 60
+most_kept = 120
+no_move = Move{ball: false, bomb: false, from: Vec3{x: 0, y: 0, z: 0}, way: Vec3{x: 0, y: 0, z: 0}, line: []}
+wide_land = 44
+
+# --- The ground, as in examples/town ---
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    near_side = net(i, k) * (1 - u) + net(i + 1, k) * u
+    far_side = net(i, k + 1) * (1 - u) + net(i + 1, k + 1) * u
+    near_side * (1 - v) + far_side * v
+
+define net(i: f32, k: f32) -> f32:
+    dice(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), to_whole(i) * 131 + to_whole(k) + 5000)
+
+define height(p: Vec3) -> f32:
+    out = magnitude(vec3(p.x, 0, p.z * 1.15)) / (wide_land * 0.72) + (bump(p.x * 0.11, p.z * 0.11) - 0.5) * 0.35
+    shore = max(-1, min(1, (1 - out) * 3.2))
+    hill = max(0, 1 - magnitude(vec3(p.x + 9, 0, p.z + 11)) / 19)
+    shore * 1.5 + hill * hill * (3 - 2 * hill) * 4.2 + max(0, shore) * (bump(p.x * 0.09 + 40, p.z * 0.09) - 0.5) * 1.6
+
+land_across = 111
+land_step = 0.8
+
+define land_heights() -> list of f32:
+    half = (land_across - 1) * land_step / 2
+    loop i in 0 until land_across * land_across: collect height(vec3(i % land_across * land_step - half, 0, i // land_across * land_step - half))
+
+# --- What stands on it ---
+
+define is_wood(kind: text) -> truth:
+    has(["post", "beam", "frame", "shutter", "door", "plank", "boards", "ridge", "flower box", "sill", "glass", "flower"], kind)
+
+define blocks_of(edit g: Island, built: Built) -> list of Block:
+    edit out: list of Block = []
+    loop i, p in built.all.parts:
+        if not built.all.done[i]:
+            shape = if p.form is Form.wedge then gable_of(edit g.space, p.size) else box(p.size)
+            wood = is_wood(p.kind)
+            out = append(out, block_of(shape, p.at, p.turned, if wood then 700 else 2000, if wood then 6000 else 3000))
+    out
+
+define gable_of(edit space: Space, size: Vec3) -> Shape:
+    x = size.x / 2
+    y = size.y / 2
+    z = size.z / 2
+    choose hull(edit space, [vec3(-x, -y, -z), vec3(x, -y, -z), vec3(-x, -y, z), vec3(x, -y, z), vec3(-x, y, 0), vec3(x, y, 0)]):
+        some(shape) then shape
+        none then box(size)
+
+define add_one(edit g: Island, b: Body, wide: f32):
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, b)
+    put(edit g.looks, g.who, id, wide)
+
+# Lines that were not there, and those near them, are built again.
+define build_up(edit g: Island):
+    was = g.built
+    _ = rebuild(edit g.built, g.lines, height, town_rules)
+    edit which: list of number = []
+    loop i, b in g.built:
+        same = i < length(was) and length(was[i].near) is length(b.near) and length(was[i].all.parts) is length(b.all.parts)
+        if same:
+            which = append(which, g.which[i])
+        else:
+            if i < length(was) and g.which[i] >= 0: pull_down(edit g.ruins, edit g.who, g.which[i])
+            if b.line.kind is "road":
+                which = append(which, -1)
+            else:
+                blocks = blocks_of(edit g, b)
+                number = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, height)
+                which = append(which, number)
+    g.which = which
+
+define new_island() -> Island:
+    lines = [
+        draw(1, "road", [vec3(3, 0, 30), vec3(2, 0, 17), vec3(-3, 0, 7), vec3(-1, 0, -3), vec3(-9, 0, -10)]),
+        draw(2, "wall", [vec3(-21, 0, 9), vec3(-10, 0, 14), vec3(2, 0, 15), vec3(15, 0, 11), vec3(20, 0, 1), vec3(18, 0, -10)]),
+        draw(3, "house", [vec3(4, 0, 6), vec3(11, 0, 4.5)]),
+        draw(4, "house", [vec3(-14, 0, 6), vec3(-8, 0, 7)]),
+        draw(5, "house", [vec3(5, 0, -3), vec3(12, 0, -4), vec3(13, 0, -11)]),
+        Line{..draw(6, "wall", [vec3(-15, 0, -12), vec3(-13, 0, -18), vec3(-5, 0, -18), vec3(-3, 0, -12), vec3(-9, 0, -7), vec3(-15, 0, -12)]), high: 2.2}
+    ]
+    edit g = Island{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins(), looks: new_column(), lines: lines, built: [], which: [], next: 7}
+    ground = hills(edit g.space, land_heights(), land_across, land_step)
+    add_one(edit g, fixed(ground, vec3(0, 0, 0)), 0)
+    build_up(edit g)
+    g
+
+# --- Time ---
+
+define stepped(edit g: Island, move: Move):
+    if length(move.line) > 0:
+        g.lines = append(g.lines, Line{..move.line[0], id: g.next})
+        g.next += 1
+        build_up(edit g)
+    if move.ball:
+        add_one(edit g, Body{..body(ball(0.5), move.from), mass: 1800, speed: move.way, drag: 0.1}, 0.5)
+    if move.bomb: blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, move.from, 400000, 7)
+    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
+
+define new_play() -> Play:
+    Play{now: new_island(), step: 0, moves: [], kept: [], first: 0}
+
+define played(edit p: Play, move: Move):
+    if p.step % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move)
+    p.step += 1
+
+# Time goes to a step there has been. What was done after it is kept until something else is done.
+define back_to(edit p: Play, step: number):
+    last = (step - p.first) // between
+    p.now = p.kept[last]
+    loop i in last * between until step - p.first: stepped(edit p.now, p.moves[i])
+    p.step = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+define all_rest(g: Island) -> truth:
+    loop slot, b in g.bodies.items:
+        if b.mass > 0 and g.bodies.turns[slot] is g.who.turns[slot] and not is_resting(b): return false
+    loop r in g.ruins.all:
+        if r.shaken > 0: return false
+    true
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(g: Island) -> number:
+    edit sum = 0
+    loop i, b in g.bodies.items:
+        if g.bodies.turns[i] is g.who.turns[i]:
+            sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + to_whole(b.turned.x * 65536) * 17 + i) % 1000000007
+    loop r in g.ruins.all: sum = (sum * 31 + still_up(r)) % 1000000007
+    sum
+
+define main():
+    t0 = monotonic_ms()
+    edit p = new_play()
+    t1 = monotonic_ms()
+    edit blocks = 0
+    loop r in p.now.ruins.all: blocks += length(r.blocks)
+    print_line("{blocks} blocks stand after {t1 - t0} ms")
+    edit slowest = 0
+    edit all_of_it = 0
+    loop i in 0 until 300:
+        edit move = no_move
+        if i is 20: move = Move{..no_move, ball: true, from: vec3(8, 5, 25), way: vec3(0, 1, -28)}
+        if i is 60: move = Move{..no_move, ball: true, from: vec3(-11, 4, 22), way: vec3(0, 1, -28)}
+        if i is 100: move = Move{..no_move, ball: true, from: vec3(20, 5, 20), way: vec3(-3, 1, -28)}
+        if i is 160: move = Move{..no_move, bomb: true, from: vec3(8, 2.5, 4.5)}
+        a = monotonic_ms()
+        played(edit p, move)
+        took = monotonic_ms() - a
+        slowest = max(slowest, took)
+        all_of_it += took
+        if i % 20 is 0: print_line("  {i}: {took} ms, {population(p.now.who)} bodies, {loop r in p.now.ruins.all: collect still_up(r)}")
+    print_line("{all_of_it / 300} ms a step, {slowest} at most, sum {sum_of(p.now)}")
+    was = sum_of(p.now)
+    moves = p.moves
+    back_to(edit p, 70)
+    loop i in 70 until 300: played(edit p, moves[i])
+    print_line(if sum_of(p.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")

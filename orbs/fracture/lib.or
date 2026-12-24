@@ -1,0 +1,894 @@
+# fracture - what is built can be torn down: walls, houses and anything of many blocks.
+#
+#   block_of  new_ruins  put_up  pull_down      blocks that hold together and stand
+#   crumble                                 a step of time in which they break
+#   blast                                   a push from the middle of a place
+#   where_is  is_whole  still_up            where each block is now
+#   shatter  shape_sides                    a form in shards, and what to draw one with
+#
+#   type Game: who: World, bodies: Column<Body>, space: Space, ruins: Ruins
+#
+#   wall = loop i in 0 until 20: collect block_of(box(vec3(1, 1, 1)), vec3(i % 5, 0.5 + i // 5, 0))
+#   _ = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, wall, (_p: Vec3) -> f32: 0)
+#   crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
+#
+# What stands is one body that never moves, and a list that says who holds each block. So
+# a town costs next to nothing until somebody hits it, and nothing to keep. See README.md.
+
+# One piece of something built, `at` where its shape was made from. `tough` is how much
+# it takes to get it loose, in joules for each square metre it is held by.
+public type Block: shape: Shape, at: Vec3, turned: Quat, mass: f32, tough: f32
+
+# What holds a block: another one, over how many square metres and where. `rise` is 1 when
+# the other lies on top of it, 0 when it is beside it, and -1 when it is under it.
+public type Mortar: block: u32, area: f32, at: Vec3, rise: f32
+
+# Something built. Block `i` has the bonds `firsts[i] until firsts[i + 1]`, and stands on
+# the ground if it has a `foot`. `lent` is how far out from what carries it it was when it
+# was put up, and `bore` how hard it was pressed: that much it always takes.
+#   holder   who has each block: `nobody_holds` while it stands, else a body
+#   shaken   in how many steps it is to be asked what no longer stands; 0 never
+public type Ruin: id: Id, shape: Shape, low: Vec3, high: Vec3, blocks: list of Block, firsts: list of u32, bonds: list of Mortar, foot: list of truth, lent: list of f32, bore: list of f32, holder: list of Id, shaken: number
+
+# A body that came loose from ruin number `ruin`: `count` blocks, the first of them
+# `block`, or a shard of that one when `count` is 0. `from` is where its middle was when it stood.
+public type Chunk: ruin: u32, block: u32, count: u32, from: Vec3
+
+# All that is built, and what has come loose from it. Change the numbers as you like:
+#   juts      metres that blocks may go on without anything under them
+#   bears     pascals that a block takes before it is crushed
+#   splits    joules for each kilo that break a block into shards; 0 never
+#   shards    no more than this many of them
+#   chunk     blocks that at most fall as one
+public type Ruins: all: list of Ruin, chunks: Column<Chunk>, juts: f32, bears: f32, splits: f32, shards: number, chunk: number
+
+# Where a block is, and whether it still stands. `there` is false when it is in shards or
+# was taken away.
+public type Whereabouts: at: Vec3, turned: Quat, stands: truth, there: truth
+
+nobody_holds = Id{slot: 0, turn: 0}
+# Never the turn of anybody: an id has an odd one while it is there.
+in_shards = Id{slot: 0, turn: 4294967294}
+origin = Vec3{x: 0, y: 0, z: 0}
+falls_by = 9.81
+# Steps between two times that what stands is asked. What is above falls after what was under.
+asks_each = 4
+# More than this never comes loose from one hit.
+most_loose = 96
+# A hit with less than this many joules is nothing.
+least_hit = 150
+# As much of a hit goes to getting blocks loose, and the rest to throwing them.
+to_break = 0.4
+# Kilos that a chunk does not break into less than.
+lightest = 15
+
+# --- Building ---
+
+# `heavy` is kilos a cubic metre. Stone in mortar as it is; timber about 600 and 6000.
+public define block_of(shape: Shape, at: Vec3, turned: Quat = quat_none(), heavy: f32 = 2000, tough: f32 = 3000) -> Block:
+    example block_of(box(vec3(1, 1, 2)), vec3(0, 0.5, 0)).mass is 4000
+    Block{shape: shape, at: at, turned: turned, mass: shape.volume * heavy, tough: tough}
+
+public define new_ruins() -> Ruins:
+    example length(new_ruins().all) is 0
+    Ruins{all: [], chunks: new_column(), juts: 1.5, bears: 900000, splits: 90, shards: 400, chunk: 24}
+
+define middle_of(b: Block) -> Vec3: add(b.at, turn(b.turned, b.shape.middle))
+
+# How far it goes along x, y and z from its middle.
+define goes_out(b: Block) -> Vec3:
+    x = turn(b.turned, vec3(b.shape.wide.x, 0, 0))
+    y = turn(b.turned, vec3(0, b.shape.wide.y, 0))
+    z = turn(b.turned, vec3(0, 0, b.shape.wide.z))
+    vec3(abs(x.x) + abs(y.x) + abs(z.x), abs(x.y) + abs(y.y) + abs(z.y), abs(x.z) + abs(y.z) + abs(z.z))
+
+# Builds something of blocks that hold on to those they touch, and answers its number in
+# `ruins.all`. `ground` answers how high the ground is: who reaches down to it carries the
+# others. However it is built it stands, until somebody hits it.
+# no example: changes what it is given - proven by test_a_wall_stands_and_a_ball_makes_a_hole
+public define put_up(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, blocks: list of Block, ground: function(Vec3) -> f32) -> number:
+    require length(blocks) > 0
+    shape = standing(edit space, loop b in blocks: collect piece(b.shape, b.at, b.turned))
+    id = create(edit world)
+    put(edit bodies, world, id, fixed(shape, origin))
+    edit foot: list of truth = []
+    edit holder: list of Id = []
+    loop b in blocks:
+        middle = middle_of(b)
+        foot = append(foot, middle.y - goes_out(b).y - 0.05 <= ground(middle))
+        holder = append(holder, nobody_holds)
+    touching_now = beside(space, shape, 0.03)
+    edit r = Ruin{id: id, shape: shape, low: sub(shape.middle, shape.wide), high: add(shape.middle, shape.wide), blocks: blocks, firsts: [], bonds: [], foot: foot, lent: [], bore: [], holder: holder, shaken: 0}
+    r = tied(r, touching_now)
+    # What hangs in the air holds on to what is nearest, and what is near nothing by itself.
+    if has(reached(r).far, unreached):
+        r = tied(r, beside(space, shape, 0.25))
+        far = reached(r).far
+        loop i in 0 until length(blocks):
+            if far[i] is unreached: r.foot[i] = true
+    now = reached(r)
+    r.lent = now.far
+    r.bore = pressed_by(r, now)
+    ruins.all = append(ruins.all, r)
+    length(ruins.all) - 1
+
+# The ruin with these bonds, those of each block after each other.
+define tied(ruin: Ruin, pairs: list of Beside) -> Ruin:
+    n = length(ruin.blocks)
+    edit counts: list of u32 = []
+    loop _i in 0 to n: counts = append(counts, 0 as u32)
+    loop p in pairs:
+        counts[p.a + 1] = counts[p.a + 1] + 1
+        counts[p.b + 1] = counts[p.b + 1] + 1
+    loop i in 1 to n: counts[i] = counts[i] + counts[i - 1]
+    edit next = counts
+    edit bonds: list of Mortar = []
+    loop _i in 0 until 2 * length(pairs): bonds = append(bonds, Mortar{block: 0, area: 0, at: origin, rise: 0})
+    loop p in pairs:
+        # Two that only meet at an edge hold a little.
+        area = max(p.area, 0.004)
+        bonds[next[p.a]] = Mortar{block: p.b, area: area, at: p.at, rise: p.normal.y}
+        bonds[next[p.b]] = Mortar{block: p.a, area: area, at: p.at, rise: -p.normal.y}
+        next[p.a] = next[p.a] + 1
+        next[p.b] = next[p.b] + 1
+    Ruin{..ruin, firsts: counts, bonds: bonds}
+
+# Takes something built away, with all that came loose from it. The others keep their numbers.
+# no example: changes what it is given - proven by test_pulled_down_it_is_gone
+public define pull_down(edit ruins: Ruins, edit world: World, number: number):
+    r = ruins.all[number]
+    _ = remove(edit world, r.id)
+    loop slot, c in ruins.chunks.items:
+        if c.ruin is number and ruins.chunks.turns[slot] is world.turns[slot]: _ = remove(edit world, Id{slot: slot, turn: world.turns[slot]})
+    ruins.all[number] = Ruin{..r, blocks: [], firsts: [], bonds: [], foot: [], lent: [], bore: [], holder: [], shaken: 0}
+
+# --- What stands ---
+
+unreached = 1.0e9
+# How flat a joint is that carries what is on it.
+carries = 0.5
+
+# How far each block that stands is from what carries it, and in which order they were
+# reached: who carries somebody comes before it.
+type Reached: far: list of f32, order: list of u32, place: list of number
+
+# A block that is to be looked at, and how far it is.
+type Reach: far: f32, block: u32
+
+define reached(r: Ruin) -> Reached:
+    n = length(r.blocks)
+    edit far: list of f32 = []
+    edit place: list of number = []
+    edit heap: list of Reach = []
+    edit size = 0
+    loop i in 0 until n:
+        starts = r.foot[i] and r.holder[i] is nobody_holds
+        far = append(far, if starts then 0 else unreached)
+        place = append(place, n)
+        if starts: put_in(edit heap, edit size, Reach{far: 0, block: i})
+    edit order: list of u32 = []
+    loop:
+        if size is 0: break
+        next = heap[0]
+        first_out(edit heap, edit size)
+        u = to_whole(next.block)
+        if place[u] is n:
+            place[u] = length(order)
+            order = append(order, next.block)
+            here = middle_of(r.blocks[u])
+            loop k in r.firsts[u] until r.firsts[u + 1]:
+                bond = r.bonds[k]
+                v = to_whole(bond.block)
+                if place[v] is n and r.holder[v] is nobody_holds:
+                    there = middle_of(r.blocks[v])
+                    # A block on another is as far out as that one, beside it further, and under it hangs.
+                    step = if bond.rise > carries then 0.01 * abs(there.y - here.y) else if bond.rise > -carries then magnitude(vec3(there.x - here.x, 0, there.z - here.z)) + 0.01 else 1.5 * distance(here, there)
+                    if next.far + step < far[v]:
+                        far[v] = next.far + step
+                        put_in(edit heap, edit size, Reach{far: next.far + step, block: v})
+    Reached{far: far, order: order, place: place}
+
+# The nearest first; two as near by their numbers.
+define comes_before(a: Reach, b: Reach) -> truth: a.far < b.far or (a.far is b.far and a.block < b.block)
+
+define put_in(edit heap: list of Reach, edit size: number, item: Reach):
+    if size < length(heap):
+        heap[size] = item
+    else:
+        heap = append(heap, item)
+    edit i = size
+    size += 1
+    loop:
+        if i is 0: break
+        above = (i - 1) // 2
+        if not comes_before(heap[i], heap[above]): break
+        lower = heap[i]
+        heap[i] = heap[above]
+        heap[above] = lower
+        i = above
+
+define first_out(edit heap: list of Reach, edit size: number):
+    size -= 1
+    heap[0] = heap[size]
+    edit i = 0
+    loop:
+        edit least = i
+        loop under in 2 * i + 1 to 2 * i + 2:
+            if under < size and comes_before(heap[under], heap[least]): least = under
+        if least is i: break
+        lower = heap[i]
+        heap[i] = heap[least]
+        heap[least] = lower
+        i = least
+
+# How hard each block that stands is pressed, in pascals: with all that it carries, and
+# more when that is not straight over what carries it in its turn.
+define pressed_by(r: Ruin, now: Reached) -> list of f32:
+    edit out: list of f32 = []
+    # The kilos on each, and kilos times where they are.
+    edit mass: list of f32 = []
+    edit over: list of Vec2 = []
+    loop b in r.blocks:
+        middle = middle_of(b)
+        out = append(out, 0)
+        mass = append(mass, b.mass)
+        over = append(over, vec2(b.mass * middle.x, b.mass * middle.z))
+    loop back in 1 to length(now.order):
+        i = to_whole(now.order[length(now.order) - back])
+        edit area: f32 = 0
+        edit at = vec2(0, 0)
+        if r.foot[i]:
+            half = goes_out(r.blocks[i])
+            middle = middle_of(r.blocks[i])
+            area = 4 * half.x * half.z
+            at = vec2(middle.x * area, middle.z * area)
+        else:
+            loop k in r.firsts[i] until r.firsts[i + 1]:
+                if now.place[r.bonds[k].block] < now.place[i]:
+                    hold = holds_by(r.bonds[k])
+                    area += hold
+                    at = add2(at, vec2(r.bonds[k].at.x * hold, r.bonds[k].at.z * hold))
+        # How far it is from where the weight is to the middle of what carries it.
+        off = sub2(scale2(over[i], 1 / mass[i]), scale2(at, 1 / area))
+        out[i] = mass[i] * falls_by / area * (1 + 3 * magnitude2(off) / sqrt(area))
+        if not r.foot[i]:
+            loop k in r.firsts[i] until r.firsts[i + 1]:
+                bond = r.bonds[k]
+                if now.place[bond.block] < now.place[i]:
+                    part = mass[i] * holds_by(bond) / area
+                    mass[bond.block] = mass[bond.block] + part
+                    over[bond.block] = add2(over[bond.block], scale2(add2(vec2(bond.at.x, bond.at.z), off), part))
+    out
+
+# Stone carries what lies on it, and holds what is beside it only by the mortar.
+define holds_by(bond: Mortar) -> f32: if bond.rise < -carries then bond.area else 0.2 * bond.area
+
+# --- A step of time ---
+
+# How a body moves, and which place in it its middle has.
+type Pose: at: Vec3, from: Vec3, turned: Quat, speed: Vec3, spin: Vec3
+
+still_pose = Pose{at: Vec3{x: 0, y: 0, z: 0}, from: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, speed: Vec3{x: 0, y: 0, z: 0}, spin: Vec3{x: 0, y: 0, z: 0}}
+
+# Where a place in what stood is, on a body that has come loose from it.
+define moved_to(p: Pose, at: Vec3) -> Vec3: add(p.at, turn(p.turned, sub(at, p.from)))
+
+# `simulate`, and what is hit hard enough comes loose, what has lost what carried it falls,
+# and what falls breaks. Use the same `dt` every time.
+# no example: changes what it is given - proven by test_a_wall_stands_and_a_ball_makes_a_hole
+public define crumble(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, dt: f32):
+    hit_ahead(edit ruins, edit bodies, edit space, edit world, dt)
+    loop k in 0 until length(ruins.all):
+        if ruins.all[k].shaken is 1:
+            let_fall(edit ruins, edit bodies, edit space, edit world, k)
+        else if ruins.all[k].shaken > 1:
+            edit r = ruins.all[k]
+            r.shaken -= 1
+            ruins.all[k] = r
+    # What breaks in the step goes on with half the speed it had before.
+    edit speeds: list of Pose = []
+    loop b in bodies.items: speeds = append(speeds, Pose{at: b.at, from: origin, turned: b.turned, speed: b.speed, spin: b.spin})
+    simulate(edit bodies, edit space, world, dt)
+    break_what_fell(edit ruins, edit bodies, edit space, edit world, speeds)
+
+# Who is just about to hit something that stands? What it gets loose is loose before the
+# two meet, so that it is pushed away and does not stop the one that comes like a rock.
+define hit_ahead(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, dt: f32):
+    loop slot in 0 until length(bodies.items):
+        b = bodies.items[slot]
+        fast = magnitude(b.speed)
+        if bodies.turns[slot] is world.turns[slot] and b.mass > 0 and not b.ghost and not is_resting(b) and b.mass * fast * fast > 2 * least_hit:
+            far = fast * dt + 0.1
+            room = vec3(b.shape.inner + far, b.shape.inner + far, b.shape.inner + far)
+            edit is_near = false
+            loop r in ruins.all:
+                if length(r.blocks) > 0 and is_between(b.at, sub(r.low, room), add(r.high, room)): is_near = true
+            if is_near:
+                choose ray(bodies, space, world, b.at, b.speed, far, b.shape.inner):
+                    some(hit) then:
+                        after = hit_by(edit ruins, edit bodies, edit space, edit world, b, hit)
+                        bodies.items[slot] = after
+                    none then nothing()
+
+define nothing(): _ = 0
+
+define is_between(p: Vec3, low: Vec3, high: Vec3) -> truth:
+    p.x >= low.x and p.y >= low.y and p.z >= low.z and p.x <= high.x and p.y <= high.y and p.z <= high.z
+
+# The body after it has hit block `hit.part` of something that stands, if that is what it hit.
+define hit_by(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, b: Body, hit: Struck) -> Body:
+    into_it = max(0, -dot(b.speed, hit.normal))
+    energy = b.mass * into_it * into_it / 2
+    if energy < least_hit: return b
+    loop k in 0 until length(ruins.all):
+        if ruins.all[k].id is hit.id:
+            used = crack(edit ruins, edit bodies, edit space, edit world, k, to_whole(hit.part), hit.at, energy)
+            # Half of what it cost is no longer in its speed.
+            lost = into_it * (1 - sqrt(max(0, 1 - used / energy / 2)))
+            return Body{..b, speed: add(b.speed, scale(hit.normal, lost))}
+    b
+
+# --- What comes loose ---
+
+type Loosened: blocks: list of u32, used: f32
+
+# Blocks that a hit on one of them gets loose, the nearest first, for as long as there is
+# enough of it.
+define loosened_by(r: Ruin, first_block: number, at: Vec3, energy: f32) -> Loosened:
+    held = r.holder[first_block]
+    edit out: list of u32 = []
+    edit used: f32 = 0
+    # Those next to what is loose, with how far from the hit they are. -1 is taken.
+    edit edge: list of Reach = [Reach{far: 0, block: first_block}]
+    loop:
+        edit best = -1
+        loop i, e in edge:
+            if e.far >= 0 and (best < 0 or comes_before(e, edge[best])): best = i
+        if best < 0 or length(out) >= most_loose: break
+        block_now = to_whole(edge[best].block)
+        away = edge[best].far
+        edge[best] = Reach{far: -1, block: edge[best].block}
+        edit cost: f32 = 0
+        loop k in r.firsts[block_now] until r.firsts[block_now + 1]:
+            bond = r.bonds[k]
+            if r.holder[bond.block] is held and not has(out, bond.block): cost += bond.area * min(r.blocks[block_now].tough, r.blocks[bond.block].tough)
+        # Further away the hit is spread over more.
+        cost *= 1 + 2 * away * away
+        # The one that is hit holds, or a crack ends where there is no more to make it.
+        if used + cost > energy * to_break: break
+        used += cost
+        out = append(out, block_now as u32)
+        loop k in r.firsts[block_now] until r.firsts[block_now + 1]:
+            other_one = r.bonds[k].block
+            if r.holder[other_one] is held and not knows(edge, to_whole(other_one)):
+                edge = append(edge, Reach{far: distance(middle_of(r.blocks[other_one]), at), block: other_one})
+    Loosened{blocks: out, used: used}
+
+define knows(edge: list of Reach, number: number) -> truth:
+    loop e in edge:
+        if e.block is number: return true
+    false
+
+# What a hit does to something that stands: some blocks come loose, each by itself, and
+# the first may go in shards. Answers how much of the hit it took.
+define crack(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, k: number, first_block: number, at: Vec3, energy: f32) -> f32:
+    loose_now = loosened_by(ruins.all[k], first_block, at, energy)
+    if length(loose_now.blocks) is 0: return 0
+    edit used = loose_now.used
+    loop i, one in loose_now.blocks:
+        whole = ruins.all[k].blocks[one]
+        if i is 0 and may_split(ruins, world, whole, energy - used):
+            used += ruins.splits * whole.mass / 2
+            split(edit ruins, edit bodies, edit space, edit world, k, to_whole(one), at, still_pose)
+        else:
+            set_loose(edit ruins, edit bodies, edit space, edit world, k, [one], still_pose)
+    used
+
+define may_split(ruins: Ruins, world: World, b: Block, energy: f32) -> truth:
+    if ruins.splits <= 0 or energy < ruins.splits * b.mass or b.shape.round > 0 or b.shape.volume < 0.01: return false
+    edit count = 0
+    loop slot, c in ruins.chunks.items:
+        if c.count is 0 and ruins.chunks.turns[slot] is world.turns[slot]: count += 1
+    count + shards_each <= ruins.shards
+
+shards_each = 6
+
+# These blocks are one body from now on.
+define set_loose(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, k: number, members: list of u32, pose: Pose):
+    first_one = ruins.all[k].blocks[members[0]]
+    edit shape = eased_off(first_one.shape)
+    edit from = middle_of(first_one)
+    edit turned = quat_times(pose.turned, first_one.turned)
+    edit mass: f32 = 0
+    loop m in members: mass += ruins.all[k].blocks[m].mass
+    if length(members) > 1:
+        shape = made_of(edit space, loop m in members: collect piece(eased_off(ruins.all[k].blocks[m].shape), ruins.all[k].blocks[m].at, ruins.all[k].blocks[m].turned))
+        from = shape.middle
+        turned = pose.turned
+    id = new_body(edit bodies, edit world, shape, mass, from, turned, pose)
+    put(edit ruins.chunks, world, id, Chunk{ruin: k, block: members[0], count: length(members), from: from})
+    held_from_now(edit ruins, edit space, k, members, id)
+
+# A box a little smaller, so that it does not stick between those it stood between.
+define eased_off(shape: Shape) -> Shape:
+    if shape.hull > 0 or shape.round > 0: return shape
+    full = scale(shape.size, 2)
+    box(vec3(full.x - min(0.04, full.x * 0.06), full.y - min(0.04, full.y * 0.06), full.z - min(0.04, full.z * 0.06)))
+
+define new_body(edit bodies: Column<Body>, edit world: World, shape: Shape, mass: f32, from: Vec3, turned: Quat, pose: Pose) -> Id:
+    at = moved_to(pose, from)
+    id = create(edit world)
+    put(edit bodies, world, id, Body{..body(shape, origin), at: at, turned: turned, mass: mass, grip: 0.7, speed: add(pose.speed, cross(pose.spin, sub(at, pose.at))), spin: pose.spin})
+    id
+
+define held_from_now(edit ruins: Ruins, edit space: Space, k: number, members: list of u32, id: Id):
+    edit r = ruins.all[k]
+    # Nobody else has its lists while they are changed, or they would be copied.
+    ruins.all[k] = Ruin{..r, holder: [], blocks: []}
+    loop m in members:
+        if r.holder[m] is nobody_holds:
+            pull_out(edit space, r.shape, to_whole(m))
+            if r.shaken is 0: r.shaken = asks_each
+        r.holder[m] = id
+    ruins.all[k] = r
+
+# The block is gone, and shards of it are there.
+define split(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, k: number, number: number, at: Vec3, pose: Pose):
+    b = ruins.all[k].blocks[number]
+    as_made = turn(quat_back(b.turned), sub(at, b.at))
+    pieces_of_it = shatter(edit space, b.shape, shards_each, number + 1, as_made)
+    held_from_now(edit ruins, edit space, k, [number as u32], in_shards)
+    loop p in pieces_of_it:
+        from = add(b.at, turn(b.turned, p.shape.middle))
+        id = new_body(edit bodies, edit world, p.shape, b.mass * p.shape.volume / b.shape.volume, from, quat_times(pose.turned, b.turned), pose)
+        put(edit ruins.chunks, world, id, Chunk{ruin: k, block: number, count: 0, from: from})
+
+# What no longer has anything to stand on falls, and what is pressed too hard gives way.
+# One round of it: what falls leaves others with more to carry.
+define let_fall(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, k: number):
+    r = ruins.all[k]
+    now = reached(r)
+    pressed = pressed_by(r, now)
+    edit falls: list of truth = []
+    edit crushed: list of u32 = []
+    edit any = false
+    loop i in 0 until length(r.blocks):
+        stands_now = r.holder[i] is nobody_holds
+        too_far = stands_now and now.far[i] > max(ruins.juts, r.lent[i] * 1.2 + 0.3)
+        falls = append(falls, too_far)
+        if too_far: any = true
+        if stands_now and not too_far and pressed[i] > max(ruins.bears, r.bore[i] * 1.6): crushed = append(crushed, i as u32)
+    loop i in crushed: set_loose(edit ruins, edit bodies, edit space, edit world, k, [i], still_pose)
+    if any:
+        loop some_blocks in groups_of(r, falls, ruins.chunk): set_loose(edit ruins, edit bodies, edit space, edit world, k, some_blocks, still_pose)
+    edit after = ruins.all[k]
+    after.shaken = if any or length(crushed) > 0 then asks_each else 0
+    ruins.all[k] = after
+
+# Those that are `in_it` in groups that hang together, of at most so many.
+define groups_of(r: Ruin, in_it: list of truth, at_most: number) -> list of list of u32:
+    edit left = in_it
+    edit out: list of list of u32 = []
+    loop i in 0 until length(left):
+        if left[i]:
+            left[i] = false
+            edit group: list of u32 = [i as u32]
+            edit seen_to = 0
+            loop:
+                if seen_to >= length(group) or length(group) >= at_most: break
+                u = to_whole(group[seen_to])
+                seen_to += 1
+                loop k in r.firsts[u] until r.firsts[u + 1]:
+                    v = to_whole(r.bonds[k].block)
+                    if left[v] and length(group) < at_most:
+                        left[v] = false
+                        group = append(group, v as u32)
+            out = append(out, group)
+    out
+
+# A block that was hit in the last step, and how hard.
+type Struck_block: ruin: u32, block: u32, slot: u32, at: Vec3, energy: f32
+
+define break_what_fell(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, before: list of Pose):
+    edit hits: list of Struck_block = []
+    loop t in space.touches:
+        if t.total > 0 and t.felt > 0 and t.felt < 3:
+            at = add(bodies.items[t.a].at, t.p0.at)
+            # As fast as they came at each other: what only lies there pushes too.
+            energy = t.total * dot(sub(going(before[t.a], at), going(before[t.b], at)), t.normal) / 2
+            if energy >= least_hit:
+                note_hit(edit hits, ruins, bodies, world, to_whole(t.a), to_whole(t.part_a), t.land is 3, at, energy)
+                note_hit(edit hits, ruins, bodies, world, to_whole(t.b), to_whole(t.part_b), t.land is 4, at, energy)
+    loop h in hits:
+        k = to_whole(h.ruin)
+        held = ruins.all[k].holder[h.block]
+        if held is nobody_holds:
+            _ = crack(edit ruins, edit bodies, edit space, edit world, k, to_whole(h.block), h.at, h.energy)
+        else if held.slot is h.slot and exists(world, held):
+            c = ruins.chunks.items[h.slot]
+            b = bodies.items[h.slot]
+            was = before[h.slot]
+            if c.count is 1:
+                whole = ruins.all[k].blocks[h.block]
+                if may_split(ruins, world, whole, h.energy):
+                    # As the block stood: a body of one is turned as that one is.
+                    turned = quat_times(b.turned, quat_back(whole.turned))
+                    pose = Pose{at: b.at, from: c.from, turned: turned, speed: mix(b.speed, was.speed, 0.5), spin: mix(b.spin, was.spin, 0.5)}
+                    _ = remove(edit world, held)
+                    split(edit ruins, edit bodies, edit space, edit world, k, to_whole(h.block), as_it_stood(pose, h.at), pose)
+            else:
+                left = loop one in ruins.all[k].holder: collect one is held
+                most = holds_together(ruins.all[k], left, to_whole(c.count), h.energy * to_break)
+                if most < c.count:
+                    pose = Pose{at: b.at, from: c.from, turned: b.turned, speed: mix(b.speed, was.speed, 0.5), spin: mix(b.spin, was.spin, 0.5)}
+                    groups = groups_of(ruins.all[k], left, most)
+                    _ = remove(edit world, held)
+                    loop some_blocks in groups: set_loose(edit ruins, edit bodies, edit space, edit world, k, some_blocks, pose)
+
+# How many blocks in a chunk that is hit still hang together: half of them if that is what
+# the hit is enough for, and down to one each when it could break it all.
+define holds_together(r: Ruin, in_it: list of truth, count: number, energy: f32) -> number:
+    edit all_of_it: f32 = 0
+    edit mass: f32 = 0
+    loop i, is_in in in_it:
+        if is_in:
+            mass += r.blocks[i].mass
+            loop k in r.firsts[i] until r.firsts[i + 1]:
+                bond = r.bonds[k]
+                if bond.block > i and in_it[bond.block]: all_of_it += bond.area * min(r.blocks[i].tough, r.blocks[bond.block].tough)
+    if energy < 0.15 * all_of_it: return count
+    # Nothing goes into dust: tiles fall some at a time.
+    fewest = ceil(lightest * count / mass)
+    max(max(1, fewest), ceil(count * (1 - min(1, energy / max(all_of_it, 1))) / 2))
+
+# How a place on a body moves.
+define going(p: Pose, at: Vec3) -> Vec3: add(p.speed, cross(p.spin, sub(at, p.at)))
+
+# A place in the world now, back to where it was on what stood.
+define as_it_stood(p: Pose, at: Vec3) -> Vec3: add(p.from, turn(quat_back(p.turned), sub(at, p.at)))
+
+# Which block it is that was hit, if it is one.
+define note_hit(edit hits: list of Struck_block, ruins: Ruins, bodies: Column<Body>, world: World, slot: number, part: number, of_standing: truth, at: Vec3, energy: f32):
+    if of_standing:
+        loop k in 0 until length(ruins.all):
+            if ruins.all[k].id.slot is slot and exists(world, ruins.all[k].id): hits = append(hits, Struck_block{ruin: k, block: part, slot: slot, at: at, energy: energy})
+        return
+    if slot >= length(ruins.chunks.items) or ruins.chunks.turns[slot] is not world.turns[slot] or ruins.chunks.items[slot].count is 0 or bodies.items[slot].mass <= 0: return
+    c = ruins.chunks.items[slot]
+    edit number = to_whole(c.block)
+    if c.count > 1:
+        edit left = part
+        loop i, held in ruins.all[c.ruin].holder:
+            if held.slot is slot and held.turn is world.turns[slot]:
+                if left is 0:
+                    number = i
+                    break
+                left -= 1
+    hits = append(hits, Struck_block{ruin: c.ruin, block: number, slot: slot, at: at, energy: energy})
+
+# A push out from a place, of so many joules in all, that nobody feels `wide` metres away:
+# near it blocks come loose, and what is loose flies away.
+# no example: changes what it is given - proven by test_a_blast_opens_a_wall
+public define blast(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, at: Vec3, energy: f32, wide: f32):
+    loop k in 0 until length(ruins.all):
+        r = ruins.all[k]
+        edit torn: list of truth = []
+        edit any = false
+        loop i, b in r.blocks:
+            is_torn = r.holder[i] is nobody_holds and share_of(energy, distance(middle_of(b), at), wide, b.shape) > cost_of(r, i) + thrown * b.mass
+            torn = append(torn, is_torn)
+            if is_torn: any = true
+        if any:
+            loop some_blocks in groups_of(r, torn, ruins.chunk // 4 + 1): set_loose(edit ruins, edit bodies, edit space, edit world, k, some_blocks, still_pose)
+    loop slot, b in bodies.items:
+        if bodies.turns[slot] is world.turns[slot] and b.mass > 0:
+            far = distance(b.at, at)
+            got = share_of(energy, far, wide, b.shape)
+            if got > 0.01 * b.mass:
+                away = if far > 0.01 then scale(sub(b.at, at), 1 / far) else vec3(0, 1, 0)
+                bodies.items[slot] = Body{..b, speed: add(b.speed, scale(away, min(30, sqrt(2 * got / b.mass)))), still: 0}
+
+# As much of a blast as goes through somebody so far away.
+define share_of(energy: f32, far: f32, wide: f32, shape: Shape) -> f32:
+    if far >= wide: return 0
+    size = magnitude(shape.wide)
+    fades = 1 - far / wide
+    energy * fades * fades * min(0.5, size * size / (4 * (far * far + 0.1)))
+
+# Joules for each kilo that a blast has to have over to tear something out.
+thrown = 4
+
+define cost_of(r: Ruin, number: number) -> f32:
+    edit cost: f32 = 0
+    loop k in r.firsts[number] until r.firsts[number + 1]:
+        bond = r.bonds[k]
+        if r.holder[bond.block] is nobody_holds: cost += bond.area * min(r.blocks[number].tough, r.blocks[bond.block].tough)
+    cost
+
+# --- Where it all is ---
+
+# Where block `number` of ruin `which` is now: to draw it, or to ask whether it stands.
+# no example: needs a world - proven by test_a_wall_stands_and_a_ball_makes_a_hole
+public define where_is(ruins: Ruins, bodies: Column<Body>, world: World, which: number, number: number) -> Whereabouts:
+    b = ruins.all[which].blocks[number]
+    held = ruins.all[which].holder[number]
+    if held is nobody_holds: return Whereabouts{at: b.at, turned: b.turned, stands: true, there: true}
+    if held is in_shards or not exists(world, held): return Whereabouts{at: b.at, turned: b.turned, stands: false, there: false}
+    c = ruins.chunks.items[held.slot]
+    on = bodies.items[held.slot]
+    if c.count is 1: return Whereabouts{at: sub(on.at, turn(on.turned, b.shape.middle)), turned: on.turned, stands: false, there: true}
+    Whereabouts{at: add(on.at, turn(on.turned, sub(b.at, c.from))), turned: quat_times(on.turned, b.turned), stands: false, there: true}
+
+# How many of its blocks still stand.
+# no example: needs a world - proven by test_a_wall_stands_and_a_ball_makes_a_hole
+public define still_up(ruin: Ruin) -> number:
+    edit count = 0
+    loop held in ruin.holder:
+        if held is nobody_holds: count += 1
+    count
+
+# --- Shards ---
+
+# A side of what is being cut, its corners against the clock seen from outside.
+type Facet: corners: list of Vec3
+
+# A form in about `count` shards that fill it, finer near `at`, which is counted as the
+# form was made. The same `seed` gives the same ones. Each is a shape for a body of its own
+# or a piece of one, and all are where they were in the whole. A ball is cut as a form
+# with flat sides, and a shape of several piece by piece.
+# no example: changes what it is given - proven by test_shards_fill_what_they_were
+public define shatter(edit space: Space, shape: Shape, count: number, seed: number, at: Vec3 = vec3(0, 0, 0)) -> list of Piece:
+    require count > 0 and not shape.flat
+    if shape.parts > 0:
+        group = space.forms.groups[shape.parts - 1]
+        require group.tree is 0
+        edit all: list of Piece = []
+        loop i in to_whole(group.first) until to_whole(group.first + group.count):
+            p = space.forms.pieces[i]
+            back_at = turn(quat_back(p.turned), sub(sub(at, shape.middle), p.at))
+            loop cut_one in shatter(edit space, p.shape, count, seed + i, add(back_at, p.shape.middle)):
+                # Where it was in the whole: turned as the piece, and out to it.
+                all = append(all, piece(cut_one.shape, sub(add(shape.middle, p.at), turn(p.turned, p.shape.middle)), p.turned))
+        return all
+    whole = facets_of(edit space, shape)
+    edit seeds: list of Vec3 = []
+    loop i in 0 until count:
+        wild = vec3((luck(seed, i * 3) * 2 - 1) * shape.wide.x, (luck(seed, i * 3 + 1) * 2 - 1) * shape.wide.y, (luck(seed, i * 3 + 2) * 2 - 1) * shape.wide.z)
+        seeds = append(seeds, mix(add(shape.middle, wild), at, 0.4 * luck(seed, i + 1000)))
+    edit out: list of Piece = []
+    loop i, mine in seeds:
+        edit cell = whole
+        loop j, theirs in seeds:
+            if j is not i and distance(mine, theirs) > 0.0001:
+                away = norm(sub(theirs, mine))
+                cell = cut_off(cell, away, dot(away, mix(mine, theirs, 0.5)))
+        edit points: list of Vec3 = []
+        loop f in cell:
+            loop c in f.corners:
+                if not is_among(points, c): points = append(points, c)
+        if length(points) > 3:
+            choose hull(edit space, points):
+                some(shard) then:
+                    out = append(out, piece(shard, origin))
+                none then nothing()
+    out
+
+define is_among(points: list of Vec3, p: Vec3) -> truth:
+    loop q in points:
+        if distance(p, q) < 0.001: return true
+    false
+
+# Chance that is the same every time, from 0 to 1.
+define luck(seed: number, number: number) -> f32:
+    edit h = wrapped(seed * 7919 + number * 104729 + 12345) & 4294967295
+    loop _i in 0 until 3: h = wrapped((h ^ (h >> 15)) * 2246822519) & 4294967295
+    (h >> 8) / 16777216
+
+# The sides of a form, counted as it was made.
+define facets_of(edit space: Space, shape: Shape) -> list of Facet:
+    edit solid = shape
+    edit middle = shape.middle
+    if shape.round > 0:
+        # Six ways and eight between them, at both ends of a capsule.
+        edit points: list of Vec3 = []
+        loop i in 0 until 27:
+            way = vec3(i % 3 - 1, i // 3 % 3 - 1, i // 9 - 1)
+            straight = abs(way.x) + abs(way.y) + abs(way.z)
+            if straight is 1 or straight is 3:
+                out = scale(norm(way), shape.round)
+                points = append(points, add(out, shape.size))
+                if shape.size.y > 0: points = append(points, sub(out, shape.size))
+        choose hull(edit space, points):
+            some(like_it) then:
+                solid = like_it
+            none then nothing()
+        middle = add(shape.middle, solid.middle)
+    form = space.forms.hulls[solid.hull]
+    loop s in form.side until form.side + form.sides:
+        side = space.forms.sides[s]
+        collect Facet{corners: loop c in side.first until side.first + side.count: collect add(middle, times(space.forms.corners[form.corner + space.forms.rings[c]], solid.size))}
+
+# What is left behind a plane, with a side where it was cut.
+define cut_off(cell: list of Facet, normal: Vec3, offset: f32) -> list of Facet:
+    edit out: list of Facet = []
+    # Each side that is cut gives an edge of the new one, the other way round.
+    edit from: list of Vec3 = []
+    edit to: list of Vec3 = []
+    loop f in cell:
+        n = length(f.corners)
+        edit corners: list of Vec3 = []
+        loop i in 0 until n:
+            a = f.corners[i]
+            b = f.corners[(i + 1) % n]
+            da = dot(normal, a) - offset
+            db = dot(normal, b) - offset
+            if da <= 0: corners = append(corners, a)
+            if (da <= 0) is not (db <= 0):
+                on = mix(a, b, da / (da - db))
+                corners = append(corners, on)
+                if da <= 0:
+                    to = append(to, on)
+                else:
+                    from = append(from, on)
+        if length(corners) > 2: out = append(out, Facet{corners: corners})
+    if length(from) < 3 or length(from) is not length(to): return out
+    # From edge to edge, always to the one that starts where the last ended.
+    edit ring: list of Vec3 = [from[0]]
+    edit here = to[0]
+    edit used: list of truth = []
+    loop i in 0 until length(from): used = append(used, i is 0)
+    loop _i in 1 until length(from):
+        edit best = -1
+        loop j in 0 until length(from):
+            if not used[j] and (best < 0 or distance(from[j], here) < distance(from[best], here)): best = j
+        used[best] = true
+        ring = append(ring, from[best])
+        here = to[best]
+    append(out, Facet{corners: ring})
+
+# The corners of a form in threes, against the clock seen from outside and counted from
+# its middle of mass: turn them as the body and put them where it is, to draw it.
+# no example: needs a space - proven by test_shards_fill_what_they_were
+public define shape_sides(space: Space, shape: Shape) -> list of Vec3:
+    require shape.parts is 0 and shape.round is 0
+    form = space.forms.hulls[shape.hull]
+    edit out: list of Vec3 = []
+    loop s in form.side until form.side + form.sides:
+        side = space.forms.sides[s]
+        loop c in 1 until side.count - 1:
+            loop i in [0, c, c + 1]: out = append(out, times(space.forms.corners[form.corner + space.forms.rings[side.first + i]], shape.size))
+    out
+
+# --- Tests ---
+
+type Yard: who: World, bodies: Column<Body>, space: Space, ruins: Ruins
+
+define no_hills(_p: Vec3) -> f32: 0
+
+define yard() -> Yard:
+    edit y = Yard{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins()}
+    _ = throw_in(edit y, fixed(box(vec3(200, 1, 200)), vec3(0, -0.5, 0)))
+    y
+
+define throw_in(edit y: Yard, b: Body) -> Id:
+    id = create(edit y.who)
+    put(edit y.bodies, y.who, id, b)
+    id
+
+define go_on(edit y: Yard, steps: number):
+    loop _i in 0 until steps: crumble(edit y.ruins, edit y.bodies, edit y.space, edit y.who, 0.016666667)
+
+# So many bricks in a bond, each half over two others.
+define brick_wall(across: number, rows: number) -> list of Block:
+    loop i in 0 until across * rows: collect block_of(box(vec3(1, 0.5, 0.5)), vec3(i % across + i // across % 2 * 0.5, 0.25 + i // across * 0.5, 0))
+
+define add_wall(edit y: Yard, blocks: list of Block):
+    _ = put_up(edit y.ruins, edit y.bodies, edit y.space, edit y.who, blocks, no_hills)
+
+define count_there(y: Yard) -> number:
+    edit count = 0
+    loop i in 0 until length(y.ruins.all[0].blocks):
+        if where_is(y.ruins, y.bodies, y.who, 0, i).there: count += 1
+    count
+
+define test_a_wall_stands_and_a_ball_makes_a_hole():
+    edit y = yard()
+    add_wall(edit y, brick_wall(12, 8))
+    go_on(edit y, 60)
+    require still_up(y.ruins.all[0]) is 96 and population(y.who) is 2
+    # Too light to do anything, and then not.
+    _ = throw_in(edit y, Body{..body(ball(0.1), vec3(3, 2, 5)), mass: 3, speed: vec3(0, 0, -15)})
+    go_on(edit y, 40)
+    require still_up(y.ruins.all[0]) is 96
+    b = throw_in(edit y, Body{..body(ball(0.4), vec3(6, 2, 6)), mass: 3000, speed: vec3(0, 2, -20)})
+    go_on(edit y, 40)
+    left = still_up(y.ruins.all[0])
+    require left < 94 and left > 60
+    # It went through, and did not turn at the wall.
+    require y.bodies.items[b.slot].at.z < -1
+    # The foot of the wall by its ends stands as it did.
+    require where_is(y.ruins, y.bodies, y.who, 0, 0) is Whereabouts{at: vec3(0, 0.25, 0), turned: quat_none(), stands: true, there: true}
+
+define test_what_has_lost_its_foot_falls():
+    edit y = yard()
+    # A pillar with a long beam on it.
+    edit blocks: list of Block = []
+    loop i in 0 until 6: blocks = append(blocks, block_of(box(vec3(0.5, 0.5, 0.5)), vec3(0, 0.25 + i * 0.5, 0)))
+    loop i in 0 until 3: blocks = append(blocks, block_of(box(vec3(1, 0.5, 0.5)), vec3(i, 3.25, 0)))
+    add_wall(edit y, blocks)
+    go_on(edit y, 60)
+    # However far it sticks out, it stood when it was put up.
+    require still_up(y.ruins.all[0]) is 9
+    _ = throw_in(edit y, Body{..body(ball(0.3), vec3(0, 0.8, 4)), mass: 500, speed: vec3(0, 0, -14)})
+    go_on(edit y, 180)
+    require still_up(y.ruins.all[0]) < 3
+    loop i in 0 until 9:
+        w = where_is(y.ruins, y.bodies, y.who, 0, i)
+        require not w.there or w.at.y < 2.2
+
+define test_it_falls_the_same_every_time():
+    edit y = yard()
+    add_wall(edit y, brick_wall(10, 8))
+    _ = throw_in(edit y, Body{..body(ball(0.5), vec3(5, 1, 6)), mass: 1200, speed: vec3(1, 1, -22)})
+    go_on(edit y, 10)
+    kept_now = y
+    go_on(edit y, 90)
+    edit again = kept_now
+    require still_up(again.ruins.all[0]) is 80
+    go_on(edit again, 90)
+    require again.bodies.items is y.bodies.items and again.ruins.all[0].holder is y.ruins.all[0].holder
+    require still_up(y.ruins.all[0]) < 75
+
+define test_pulled_down_it_is_gone():
+    edit y = yard()
+    add_wall(edit y, brick_wall(6, 6))
+    _ = throw_in(edit y, Body{..body(ball(0.5), vec3(3, 1, 4)), mass: 1200, speed: vec3(0, 0, -22)})
+    go_on(edit y, 40)
+    require population(y.who) > 4
+    pull_down(edit y.ruins, edit y.who, 0)
+    go_on(edit y, 10)
+    require population(y.who) is 2
+
+define test_a_blast_opens_a_wall():
+    edit y = yard()
+    add_wall(edit y, brick_wall(12, 8))
+    blast(edit y.ruins, edit y.bodies, edit y.space, edit y.who, vec3(6, 1, 0.8), 200000, 5)
+    go_on(edit y, 60)
+    left = still_up(y.ruins.all[0])
+    require left < 90 and left > 40 and count_there(y) > 80
+
+define test_a_hard_hit_makes_shards():
+    edit y = yard()
+    add_wall(edit y, [block_of(box(vec3(1, 1, 1)), vec3(0, 0.5, 0))])
+    _ = throw_in(edit y, Body{..body(ball(0.4), vec3(0, 0.6, 4)), mass: 2000, speed: vec3(0, 0, -30)})
+    go_on(edit y, 30)
+    require count_there(y) is 0
+    edit mass: f32 = 0
+    edit shards = 0
+    loop slot, c in y.ruins.chunks.items:
+        if c.count is 0 and y.ruins.chunks.turns[slot] is y.who.turns[slot] and y.who.turns[slot] is not 0 and slot > 2:
+            shards += 1
+            mass += y.bodies.items[slot].mass
+    require shards > 3 and abs(mass - 2000) < 20
+
+define test_shards_fill_what_they_were():
+    edit space = new_space(vec3(0, 0, 0))
+    edit forms = [box(vec3(1, 2, 3)), box(vec3(4, 0.2, 1))]
+    choose hull(edit space, [vec3(0, 0, 0), vec3(2, 0, 0), vec3(0, 0, 2), vec3(0, 3, 0), vec3(2, 3, 2)]):
+        some(odd) then:
+            forms = append(forms, odd)
+        none then nothing()
+    require length(forms) is 3
+    forms = append(forms, made_of(edit space, [piece(box(vec3(1, 1, 1)), vec3(3, 0, 0)), piece(box(vec3(1, 2, 1)), vec3(0, 5, 0), quat_about(vec3(0, 0, 1), 0.7))]))
+    loop i, whole in forms:
+        shards = shatter(edit space, whole, 9, i + 1, vec3(0.2, 0.1, 0))
+        require length(shards) > 5
+        edit volume: f32 = 0
+        edit middle = origin
+        loop p in shards:
+            volume += p.shape.volume
+            middle = add(middle, scale(add(p.at, turn(p.turned, p.shape.middle)), p.shape.volume / whole.volume))
+            sides = shape_sides(space, p.shape)
+            require length(sides) > 11 and length(sides) % 3 is 0
+        require abs(volume / whole.volume - 1) < 0.01 and distance(middle, whole.middle) < 0.02
+    require length(shatter(edit space, ball(1), 6, 3)) is 6 and length(shatter(edit space, capsule(0.5, 2), 6, 3)) is 6
