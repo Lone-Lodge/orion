@@ -259,6 +259,8 @@ define work() -> text:
 - Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
+  Svaret följer anropet: `min(3, 5)` är ett heltal även om någon annan skriver `min(0.5, 1)`.
+  Detsamma gäller en egen funktion som bara räknar med det den får, utan `/`, namn eller loop.
 - `+` lägger ihop två tal, två texter eller två listor. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
 - Ett helt tal går från -9223372036854775808 till 9223372036854775807. Blir en summa, skillnad
   eller produkt större stoppar programmet och säger var. Ska räkningen gå runt, som i en hash,
