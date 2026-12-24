@@ -1,0 +1,671 @@
+# A village where everybody finds the way to the flag. Tear down a wall and they come through
+# the hole, build one and they go round it, and all of it can be turned back in time.
+#
+#   orbit run seekers.or           in a window: 1 to 4 choose a tool, Z goes a second back,
+#                                  up and down make more of them or fewer
+#   orbit run seekers.or -- count  how long a step takes, and where everybody ended up
+#   orbit web seekers.or           for the page, where index.html has the buttons
+
+use fracture
+use gpu
+use motion
+use path
+use physics
+use render
+use rules
+use shape
+use window
+
+# `built` is what the rules made of the lines, and `which` the ruin each of them is, -1 for a road.
+type Village: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, crowd: Crowd, paths: Paths, lines: list of Line, built: list of Built, which: list of number, next: number, made: number, flag: Vec3
+
+# What the player did in a step: a bomb, a new wall, another place for the flag. The same
+# village and the same moves give the same again.
+type Move: many: number, flags: truth, flag: Vec3, bombs: truth, bomb: Vec3, line: list of Line
+
+# The village now, what was done in every step since `first`, and how it stood each second.
+type Play: now: Village, step: number, moves: list of Move, kept: list of Village, first: number
+
+tick = 0.016666667
+between = 60
+most_kept = 60
+wide_land = 44
+sea_steps = 140
+
+# --- The ground, as in examples/town ---
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    near_side = net(i, k) * (1 - u) + net(i + 1, k) * u
+    far_side = net(i, k + 1) * (1 - u) + net(i + 1, k + 1) * u
+    near_side * (1 - v) + far_side * v
+
+define net(i: f32, k: f32) -> f32:
+    dice(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), to_whole(i) * 131 + to_whole(k) + 5000)
+
+define height(p: Vec3) -> f32:
+    out = magnitude(vec3(p.x, 0, p.z * 1.15)) / (wide_land * 0.72) + (bump(p.x * 0.11, p.z * 0.11) - 0.5) * 0.35
+    shore = max(-1, min(1, (1 - out) * 3.2))
+    hill = max(0, 1 - magnitude(vec3(p.x + 9, 0, p.z + 11)) / 19)
+    shore * 1.5 + hill * hill * (3 - 2 * hill) * 4.2 + max(0, shore) * (bump(p.x * 0.09 + 40, p.z * 0.09) - 0.5) * 1.6
+
+land_across = 111
+land_step = 0.8
+
+define land_heights() -> list of f32:
+    half = (land_across - 1) * land_step / 2
+    loop i in 0 until land_across * land_across: collect height(vec3(i % land_across * land_step - half, 0, i // land_across * land_step - half))
+
+# --- What stands on it ---
+
+define is_wood(kind: text) -> truth:
+    has(["post", "beam", "frame", "shutter", "door", "plank", "boards", "ridge", "flower box", "sill", "glass", "flower"], kind)
+
+define blocks_of(edit g: Village, built: Built) -> list of Block:
+    edit out: list of Block = []
+    loop i, p in built.all.parts:
+        if not built.all.done[i]:
+            is_box = p.form is Form.block or p.form is Form.stone
+            shape = if is_box then box(p.size) else shape_of(edit g.space, p.form, p.size)
+            wood = is_wood(p.kind)
+            # A cone is the frame of a roof, and mostly air.
+            heavy = if p.form is Form.cone then 60 else if wood then 700 else 2000
+            out = append(out, block_of(shape, p.at, p.turned, heavy, if wood then 6000 else 3000))
+    out
+
+# The form as it is seen, but ten sides are enough for something round.
+define shape_of(edit space: Space, form: Form, size: Vec3) -> Shape:
+    edit points = [vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0), vec3(0.5, 0.5, 0)]
+    if form is not Form.wedge:
+        points = if form is Form.cone then [vec3(0, 0.5, 0)] else []
+        loop i in 0 until 10:
+            spot = round_at(i / 10)
+            points = append(points, vec3(spot.x * 0.5, -0.5, spot.y * 0.5))
+            if form is Form.pillar: points = append(points, vec3(spot.x * 0.5, 0.5, spot.y * 0.5))
+    choose hull(edit space, loop p in points: collect times(p, size)):
+        some(shape) then shape
+        none then box(size)
+
+# Lines that were not there, and those near them, are built again.
+define build_up(edit g: Village):
+    was = g.built
+    _ = rebuild(edit g.built, g.lines, height, town_rules)
+    edit which: list of number = []
+    loop i, b in g.built:
+        same = i < length(was) and length(was[i].near) is length(b.near) and length(was[i].all.parts) is length(b.all.parts)
+        if same:
+            which = append(which, g.which[i])
+        else:
+            if i < length(was) and g.which[i] >= 0: pull_down(edit g.ruins, edit g.who, g.which[i])
+            if b.line.kind is "road":
+                which = append(which, -1)
+            else:
+                blocks = blocks_of(edit g, b)
+                number = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, height)
+                which = append(which, number)
+    g.which = which
+
+# --- Those who live there ---
+
+# Everything but those who lie down is in the way.
+all_but_fallen = 4294967293
+
+define new_village(many: number) -> Village:
+    lines = [
+        drawn(1, "road", [vec3(3, 0, 30), vec3(2, 0, 17), vec3(-3, 0, 7), vec3(-2, 0, -1)]),
+        drawn(2, "wall", [vec3(-21, 0, 9), vec3(-10, 0, 14), vec3(2, 0, 15), vec3(15, 0, 11), vec3(20, 0, 1), vec3(18, 0, -10)]),
+        drawn(3, "house", [vec3(4, 0, 6), vec3(11, 0, 4.5)]),
+        drawn(4, "house", [vec3(-14, 0, 6), vec3(-8, 0, 7)]),
+        drawn(5, "house", [vec3(7, 0, -4), vec3(13, 0, -5)]),
+        Line{..drawn(6, "wall", [vec3(-16, 0, -10), vec3(-15, 0, -20), vec3(-4, 0, -21), vec3(0, 0, -12), vec3(-7, 0, -6), vec3(-16, 0, -10)]), high: 2.2}
+    ]
+    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins(), crowd: new_crowd(), paths: new_paths(vec3(-34, 0, -30), vec3(34, 0, 34)), lines: lines, built: [], which: [], next: 7, made: 0, flag: vec3(-8, 0, -14)}
+    # Stone by stone, and light enough to fly: a hole is a hole, and not a heap to climb.
+    g.ruins.splits = 0
+    g.ruins.crumbs = 900
+    g.ruins.chunk = 3
+    g.paths.lowest = -0.3
+    g.paths.climb = 0.5
+    g.paths.minds = all_but_fallen
+    ground_now = hills(edit g.space, land_heights(), land_across, land_step)
+    ground_id = create(edit g.who)
+    put(edit g.bodies, g.who, ground_id, fixed(ground_now, vec3(0, 0, 0)))
+    build_up(edit g)
+    # They come from all of the village.
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    survey(edit g.paths, g.bodies, g.space, g.who)
+    loop _i in 0 until many: add_figure(edit g)
+    send_all(edit g)
+    g
+
+woods = [vec3(0.78, 0.24, 0.16), vec3(0.14, 0.36, 0.5), vec3(0.86, 0.6, 0.18), vec3(0.24, 0.42, 0.26), vec3(0.55, 0.28, 0.42), vec3(0.88, 0.82, 0.7)]
+
+# Chance that is the same on every machine, from 0 to 1.
+define lot(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+define add_figure(edit g: Village):
+    n = g.made
+    g.made += 1
+    # Somewhere from where one can walk through the village.
+    edit at = vec3(2, height(vec3(2, 0, 10)), 10)
+    loop i in 0 until 40:
+        x = lot(n * 80 + i * 2) * 44 - 22
+        z = lot(n * 80 + i * 2 + 1) * 44 - 18
+        p = vec3(x, height(vec3(x, 0, z)), z)
+        if p.y > 0.4 and can_reach(g.paths, p, vec3(2, height(vec3(2, 0, 10)), 10)) and flat_away(g.paths, p):
+            at = p
+            break
+    id = create(edit g.who)
+    dogs = n % 9 is 4
+    build = if dogs then dog(0.5 + lot(n) * 0.2) else person(if n % 7 is 3 then 1.2 else 1.55 + lot(n) * 0.3, 0.8 + lot(n + 9) * 0.4)
+    look = round_at(lot(n + 31))
+    put(edit g.crowd.figures, g.who, id, figure(build, at, vec3(look.x, 0, look.y), woods[to_whole(floor(lot(n + 5) * 5.99))]))
+    put(edit g.paths.walkers, g.who, id, walker(at, at, build.high * (0.9 + lot(n + 400) * 0.9)))
+
+define flat_away(paths: Paths, p: Vec3) -> truth: abs(height_at(paths, p, -9) - p.y) < 0.15
+
+# Each gets a place of its own around the flag.
+define send_all(edit g: Village):
+    living = ids_living(g)
+    places = spots(g.paths, vec3(g.flag.x, height(g.flag), g.flag.z), length(living), 0.95)
+    if length(places) is 0: return
+    loop i, id in living:
+        w = g.paths.walkers.items[id.slot]
+        g.paths.walkers.items[id.slot] = Walker{..w, goal: places[i % length(places)]}
+
+define ids_living(g: Village) -> list of Id:
+    edit out: list of Id = []
+    loop slot, turn in g.crowd.figures.turns:
+        if turn > 0 and turn is g.who.turns[slot]: out = append(out, Id{slot: slot, turn: turn})
+    out
+
+define stepped(edit g: Village, move: Move):
+    if length(move.line) > 0:
+        g.lines = append(g.lines, Line{..move.line[0], id: g.next})
+        g.next += 1
+        build_up(edit g)
+    living = length(ids_living(g))
+    if living < move.many: loop _i in 0 until min(4, move.many - living): add_figure(edit g)
+    if living > move.many: _ = remove(edit g.who, ids_living(g)[living - 1])
+    if move.flags: g.flag = move.flag
+    if move.flags or living is not move.many: send_all(edit g)
+    if move.bombs: blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, move.bomb, 800000, 6.5)
+    # The map first, then where to, and then the step itself.
+    survey(edit g.paths, g.bodies, g.space, g.who)
+    update_with(edit g.paths.walkers, g.crowd.figures, g.who, (w: Walker, f: Figure) -> Walker: Walker{..w, at: f.at, speed: f.speed})
+    guide(edit g.paths, g.who)
+    update_with(edit g.crowd.figures, g.paths.walkers, g.who, (f: Figure, w: Walker) -> Figure: Figure{..f, wish: w.wish})
+    paths = g.paths
+    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, height(p)), tick)
+    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
+    follow(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+
+# How many have come to the flag.
+define arrived(g: Village) -> number:
+    edit out = 0
+    loop id in ids_living(g):
+        if g.paths.walkers.items[id.slot].there and g.paths.walkers.items[id.slot].reaches: out += 1
+    out
+
+# --- Time ---
+
+define new_play(many: number) -> Play: Play{now: new_village(many), step: 0, moves: [], kept: [], first: 0}
+
+define played(edit p: Play, move: Move):
+    if p.step % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            # The oldest second is forgotten.
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move)
+    p.step += 1
+
+# Time goes back to a step: from the second before it, with the same moves again.
+define back_to(edit p: Play, step: number):
+    if step >= p.step or length(p.kept) is 0: return
+    kept = (step - p.first) // between
+    p.now = p.kept[kept]
+    loop i in kept * between until step - p.first: stepped(edit p.now, p.moves[i])
+    p.step = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(g: Village) -> number:
+    edit sum = 0
+    loop slot, b in g.bodies.items:
+        if g.bodies.turns[slot] is g.who.turns[slot]: sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + slot) % 1000000007
+    loop r in g.ruins.all: sum = (sum * 31 + still_up(r)) % 1000000007
+    loop id in ids_living(g):
+        f = g.crowd.figures.items[id.slot]
+        sum = (sum * 31 + to_whole(f.at.x * 65536) + to_whole(f.at.z * 65536) * 7) % 1000000007
+    sum
+
+# --- What the page and the window do with it ---
+
+# Where one looks from, and what the finger does: 0 moves the flag, 1 sets off a bomb, 2
+# draws a wall, 3 looks around. `boom` is how long ago it last went off, in seconds.
+type Seat: turned: f32, tilt: f32, far: f32, tool: number, hand: Move, runs: truth, late: f32, wall: list of Vec3, boom: f32, boom_at: Vec3
+
+still = Move{many: 60, flags: false, flag: Vec3{x: 0, y: 0, z: 0}, bombs: false, bomb: Vec3{x: 0, y: 0, z: 0}, line: []}
+
+define play() -> Play: slot_get("play")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define start():
+    slot_set("play", new_play(still.many))
+    sit(Seat{turned: -0.25, tilt: 0.6, far: 36, tool: 0, hand: still, runs: true, late: 0, wall: [], boom: 9, boom_at: vec3(0, 0, 0)})
+
+define hand_does(m: Move): sit(Seat{..seat(), hand: m})
+
+define put_flag(at: Vec3): hand_does(Move{..seat().hand, flags: true, flag: vec3(at.x, 0, at.z)})
+
+define set_off(at: Vec3): sit(Seat{..seat(), hand: Move{..seat().hand, bombs: true, bomb: at}, boom: 0, boom_at: at})
+
+# The wall stands there when the finger is lifted.
+define wall_done():
+    it = seat()
+    line = if length(it.wall) > 1 then [Line{..tidy_draw(drawn(0, "wall", it.wall)), high: 2.2}] else it.hand.line
+    sit(Seat{..it, wall: [], hand: Move{..it.hand, line: line}})
+
+public define let_go_of(): sit(Seat{..seat(), wall: []})
+
+public define set_many(many: number): hand_does(Move{..seat().hand, many: clamp(many, 1, 200)})
+
+public define step():
+    edit p = play()
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("play", 0)
+    hand = seat().hand
+    played(edit p, hand)
+    slot_set("play", p)
+    hand_does(Move{..still, many: hand.many})
+
+public define turn_back(step: number):
+    edit p = play()
+    slot_set("play", 0)
+    back_to(edit p, clamp(step, p.first, p.step))
+    slot_set("play", p)
+    hand_does(Move{..still, many: seat().hand.many})
+
+public define run_on(runs: truth): sit(Seat{..seat(), runs: runs, late: 0})
+
+public define now_at() -> number: play().step
+
+public define first_step() -> number: play().first
+
+public define sum() -> number: sum_of(play().now)
+
+public define how_many_there() -> number: arrived(play().now)
+
+# Those who know that there is no way, as things stand.
+public define how_many_stuck() -> number:
+    g = play().now
+    edit out = 0
+    loop id in ids_living(g):
+        if not g.paths.walkers.items[id.slot].reaches: out += 1
+    out
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool, wall: []})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.1, 1.45), far: clamp(it.far / closer, 8, 90)})
+
+# --- Forms ---
+
+# Turned about the up axis like `lathe`, but round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `high` say how full it is at each end: 0.5 is an egg,
+# less is squarer, and `foot` how wide it is there against the other end.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = pow_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+# By the square root of it as many times as it takes: the same on every machine.
+define pow_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand, tail.
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+define land_mesh() -> Mesh:
+    count = sea_steps
+    step = wide_land * 2 / count
+    edit m = new_mesh()
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step - wide_land
+            z = k * step - wide_land
+            up = vec3(height(vec3(x - 0.3, 0, z)) - height(vec3(x + 0.3, 0, z)), 0.6, height(vec3(x, 0, z - 0.3)) - height(vec3(x, 0, z + 0.3)))
+            m.corners = append(m.corners, Corner{at: vec3(x, height(vec3(x, 0, z)), z), facing: norm(up), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(m.faces, Face{a: a, b: b, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# Where a look from `eye` along `way` meets the ground, or the water.
+define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
+    edit near: f32 = 0
+    edit far: f32 = 0
+    loop _i in 0 until 400:
+        near = far
+        far += 0.5
+        p = add(eye, scale(way, far))
+        if p.y < max(0, height(p)): break
+    loop _i in 0 until 8:
+        middle = (near + far) * 0.5
+        p = add(eye, scale(way, middle))
+        if p.y < max(0, height(p)):
+            far = middle
+        else:
+            near = middle
+    p = add(eye, scale(way, far))
+    vec3(p.x, 0, p.z)
+
+# --- How it is drawn ---
+
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+
+# `stones` are those that stand, and are only put on the card again when it is others: `stand` is how many.
+type Drawn: render: Render, land: Copies, water: Copies, models: list of Model, stones: list of Given, stand: number, built: number, people: list of Model, ball: Model
+
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
+wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+shining = Material{rough: 0.5, metal: 0, glow: 1.1, grain: 0, fine: 1}
+
+define begin(_s: Screen) -> Drawn:
+    start()
+    nothing: list of Shown = []
+    ground = land_mesh()
+    heights: list of f32 = loop c in ground.corners: collect c.at.y
+    once = Shown{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
+    corners = loop k in 0 until 4: collect Corner{at: vec3(if k % 2 is 0 then -800 else 800, 0, if k < 2 then -800 else 800), facing: vec3(0, 1, 0), on: vec2(0, 0)}
+    sea = Mesh{corners: corners, faces: [Face{a: 0, b: 2, c: 1}, Face{a: 1, b: 2, c: 3}]}
+    Drawn{
+        render: new_render(), models: loop f in forms: collect model(form_mesh(f)), stones: loop _f in forms: collect keep_data(nothing), stand: -1, built: -1,
+        land: Copies{..copies(model(ground), keep_data([once]), masonry), look: some(own_look(shader_of(paint_land)))},
+        water: Copies{..copies(model(sea), keep_data([once]), masonry), look: some(own_look(shader_of(paint_water))), more: {"heights": keep_data(heights)}, shade: false},
+        people: loop m in figure_forms(): collect model(m), ball: model(egg(1, 1, 1))}
+
+# All blocks of one form, those that stand or those that have come loose.
+define stones_of(g: Village, form: Form, standing_ones: truth) -> list of Shown:
+    edit out: list of Shown = []
+    loop k, b in g.built:
+        which = g.which[k]
+        edit number = 0
+        loop i, p in b.all.parts:
+            if not b.all.done[i]:
+                stands_still = which < 0 or g.ruins.all[which].holder[number].turn is 0
+                if p.form is form and stands_still is standing_ones:
+                    if stands_still: out = append(out, Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint})
+                    else:
+                        w = where_is(g.ruins, g.bodies, g.who, which, number)
+                        if w.there: out = append(out, Shown{at: w.at, turned: w.turned, size: p.size, paint: p.paint})
+                number += 1
+    out
+
+define all_that_stand(g: Village) -> number:
+    edit out = 0
+    loop r in g.ruins.all: out += still_up(r)
+    out
+
+# The way that is left for everybody, as dots on the ground.
+define trail(g: Village) -> list of Copy:
+    edit out: list of Copy = []
+    loop id in ids_living(g):
+        w = g.paths.walkers.items[id.slot]
+        if not w.there and g.crowd.figures.items[id.slot].up >= 0:
+            points = g.paths.ways.items[id.slot].points
+            edit from = w.at
+            edit left: f32 = 0.7
+            loop i in to_whole(w.next) until length(points):
+                far = distance(from, points[i])
+                loop:
+                    if left >= far: break
+                    p = mix(from, points[i], left / far)
+                    y = height_at(g.paths, p, height(p))
+                    out = append(out, copy(vec3(p.x, y + 0.08, p.z), vec3(0.15, 0.07, 0.15), scale(g.crowd.figures.items[id.slot].paint, 1.1)))
+                    left += 0.7
+                left -= far
+                from = points[i]
+    out
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    # A tall window needs to stand further away to get the village in.
+    away = it.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
+    eye = eye_round(vec3(-4, 2, -6), it.turned, it.tilt, away)
+    v = view(s, eye, Daylight{..day(16.4), reach: 60})
+    use_hands(s, v, it)
+    if seat().runs:
+        now = seat()
+        edit late = min(now.late + s.step, 0.05)
+        loop _i in 0 until 3:
+            if late >= tick:
+                late -= tick
+                step()
+        sit(Seat{..seat(), late: late})
+    g = play().now
+    stand = all_that_stand(g)
+    if stand is not d.stand or length(g.built) is not d.built:
+        d.stand = stand
+        d.built = length(g.built)
+        loop i, form in forms: d.stones[i] = replace_data(d.stones[i], stones_of(g, form, true))
+    edit scene = [d.land]
+    loop i, form in forms:
+        scene = append(scene, copies(d.models[i], d.stones[i], masonry))
+        loose = stones_of(g, form, false)
+        if length(loose) > 0: scene = append(scene, copies(d.models[i], data(loose), masonry))
+    scene = scene + people_now(d, g)
+    scene = scene + marks(d, g)
+    draw_scene(edit d.render, v, append(scene, d.water))
+    d
+
+define people_now(d: Drawn, g: Village) -> list of Copies:
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit out: list of Copies = []
+    edit eyes: list of Copy = []
+    loop k in 0 until bone_count:
+        found = bones(g.crowd, g.who, all, k)
+        if k is 4:
+            loop b in found:
+                loop half in 0 until 2:
+                    at = add(b.at, turn(b.turned, times(b.size, vec3(half * 0.44 - 0.22, 0.06, 0.41))))
+                    eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), min(b.size.y, 0.3)), paint: vec3(0.05, 0.04, 0.04)})
+        if length(found) > 0: out = append(out, copies(d.people[form_of(k)], data(dressed(found, k)), wood))
+    if length(eyes) > 0: out = append(out, copies(d.ball, data(eyes), Material{..wood, rough: 0.2, grain: 0}))
+    out
+
+# The flag, the ways to it, a wall that is being drawn, and a bomb that goes off.
+define marks(d: Drawn, g: Village) -> list of Copies:
+    edit out: list of Copies = []
+    foot = vec3(g.flag.x, height(g.flag), g.flag.z)
+    pole = [copy(add(foot, vec3(0, 2.2, 0)), vec3(0.12, 4.4, 0.12), vec3(0.9, 0.86, 0.76))]
+    cloth = [copy(add(foot, vec3(0.75, 3.85, 0)), vec3(1.4, 0.95, 0.06), vec3(0.8, 0.09, 0.05))]
+    out = append(out, copies(d.models[3], data(pole), wood))
+    out = append(out, copies(d.models[0], data(cloth), Material{..wood, glow: 0.25, rough: 0.9}))
+    dots = trail(g)
+    if length(dots) > 0: out = append(out, Copies{..copies(d.ball, data(dots), shining), shade: false})
+    it = seat()
+    posts: list of Copy = loop p in it.wall: collect copy(vec3(p.x, height(p) + 0.9, p.z), vec3(0.3, 1.8, 0.3), vec3(0.95, 0.85, 0.65))
+    if length(posts) > 0: out = append(out, copies(d.models[3], data(posts), wood))
+    if it.boom < 0.35:
+        wide = 1 + it.boom * 16
+        fire = [copy(it.boom_at, vec3(wide, wide, wide), vec3(1, 0.55, 0.2))]
+        out = append(out, Copies{..copies(d.ball, data(fire), Material{..shining, glow: 5 - it.boom * 13}), shade: false})
+    out
+
+# Bare wood but for hips, waist and chest, which have the colour of whoever it is.
+define dressed(found: list of Bone, k: number) -> list of Bone:
+    if k < 3: return found
+    edit out: list of Bone = []
+    loop b in found: out = append(out, Bone{..b, paint: mix(vec3(0.86, 0.66, 0.44), b.paint, 0.12)})
+    out
+
+define use_hands(s: Screen, v: View, it: Seat):
+    sit(Seat{..seat(), boom: it.boom + s.step})
+    loop i, key in ["1", "2", "3", "4"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "z"): turn_back(now_at() - 60)
+    if pressed(s, "up"): set_many(it.hand.many + 20)
+    if pressed(s, "down"): set_many(it.hand.many - 20)
+    way_now = way_to(v, s.mouse_x, s.mouse_y)
+    presses = pressed(s, "mouse_left")
+    if it.tool is 0 and presses:
+        at = seen_ground(v.eye.from, way_now)
+        if height(at) > 0: put_flag(at)
+    if it.tool is 1 and presses:
+        g = play().now
+        at = choose ray(g.bodies, g.space, g.who, v.eye.from, way_now, 200):
+            some(hit) then add(hit.at, scale(hit.normal, 0.4))
+            none then seen_ground(v.eye.from, way_now)
+        # Down by the foot of what was hit, or there is only a hole that nobody can reach.
+        set_off(vec3(at.x, clamp(at.y, height(at) + 0.2, height(at) + 0.4), at.z))
+    if it.tool is 2 and (presses or held(s, "mouse_left")):
+        at = seen_ground(v.eye.from, way_now)
+        n = length(it.wall)
+        if presses: sit(Seat{..seat(), wall: [at]})
+        else if n > 0:
+            if distance(it.wall[n - 1], at) > 0.8: sit(Seat{..seat(), wall: append(it.wall, at)})
+    if it.tool is 2 and released(s, "mouse_left"): wall_done()
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or it.tool is 3 and held(s, "mouse_left") and not presses:
+        look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    wide = noise(scale(p, 0.35))
+    patch = noise(scale(p, 2.2))
+    grain = noise(scale(p, 13))
+    grass = scale(mix(vec3(0.075, 0.13, 0.022), vec3(0.2, 0.2, 0.045), wide * 0.7 + patch * 0.3), 0.7 + 0.6 * grain)
+    sand = scale(vec3(0.5, 0.36, 0.2), 0.85 + 0.3 * grain)
+    rock = scale(vec3(0.17, 0.145, 0.12), 0.7 + 0.6 * patch)
+    dry = mix(sand, grass, softly(0.35, 0.8, p.y + (patch - 0.5) * 0.5))
+    bare = mix(dry, rock, softly(0.3, 0.45, 1 - facing.y + (patch - 0.5) * 0.15))
+    wet = mix(vec3(0.45, 0.55, 0.52), vec3(1, 1, 1), softly(-0.2, 0.14, p.y))
+    k = Skin{colour: times(bare, wet), facing: facing, rough: 0.95 - 0.6 * (1 - softly(-0.1, 0.16, p.y)), metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# How far down it is to the bottom, out of the heights that the land was made of.
+define depth_at(p: Vec3, heights: list of f32) -> f32:
+    x = (p.x + wide_land) / (wide_land * 2) * sea_steps
+    z = (p.z + wide_land) / (wide_land * 2) * sea_steps
+    if x < 0 or z < 0 or x >= sea_steps or z >= sea_steps: return 1.6
+    i = to_whole(floor(x))
+    k = to_whole(floor(z))
+    a = heights[k * (sea_steps + 1) + i]
+    b = heights[k * (sea_steps + 1) + i + 1]
+    c = heights[(k + 1) * (sea_steps + 1) + i]
+    e = heights[(k + 1) * (sea_steps + 1) + i + 1]
+    u = x - i
+    w = z - k
+    0 - ((a + (b - a) * u) * (1 - w) + (c + (e - c) * u) * w)
+
+define paint_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, heights: list of f32) -> Vec4:
+    p = s.place
+    deep = depth_at(p, heights)
+    t = air.time * 0.35
+    a = vec3(p.x * 0.8, p.z * 0.8, t)
+    b = scale(a, 3.1)
+    # Waves too small to see far away only flicker there.
+    away = distance(p, air.eye)
+    calm = 1 / (1 + away * 0.012)
+    x = noise(a) - noise(add(a, vec3(0.4, 0, 0))) + 0.5 * (noise(b) - noise(add(b, vec3(0.4, 0, 0))))
+    z = noise(a) - noise(add(a, vec3(0, 0.4, 0))) + 0.5 * (noise(b) - noise(add(b, vec3(0, 0.4, 0))))
+    facing = norm(vec3(x * 0.35 * calm, 1, z * 0.35 * calm))
+    way = scale(sub(p, air.eye), 1 / away)
+    mirror = 0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    body = times(mix(vec3(0.035, 0.2, 0.19), vec3(0.006, 0.045, 0.08), softly(0, 1.5, deep)), light)
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    seen = sky(norm(vec3(back.x, abs(back.y), back.z)), air)
+    glitter = scale(air.sunlight, 3 * sun * pow(max(dot(back, air.sun), 0), 260))
+    edge = deep + (noise(vec3(p.x * 1.6, p.z * 1.6, t)) - 0.5) * 0.16
+    second = 1 - softly(0, 0.05, abs(edge - 0.2 - 0.07 * sin(air.time * 0.8)))
+    foam = clamp(1 - softly(0.02, 0.1, edge) + 0.5 * second, 0, 1)
+    c = mix(add(mix(body, seen, mirror), glitter), scale(light, 0.8), foam * 0.75)
+    out = finished(c, p, air)
+    vec4(out.x, out.y, out.z, clamp(0.5 + deep * 0.9 + foam, 0, 1))
+
+# --- Is it the same everywhere? ---
+
+# The wall around the flag is blown open, everybody goes in, and is then sent to the harbour
+# and has a wall built in the way.
+public define do_all():
+    loop i in 0 until 700:
+        if i is 160: set_off(vec3(-3.5, height(vec3(-3.5, 0, -9)) + 0.4, -9))
+        if i is 420: put_flag(vec3(8, 0, 22))
+        if i is 480: hand_does(Move{..seat().hand, line: [drawn(0, "wall", [vec3(-8, 0, 1), vec3(4, 0, 0)])]})
+        step()
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Find the way", 1280, 800, begin, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    p = play()
+    print_line("{length(ids_living(p.now))} figures, {how_many_there()} of them there and {how_many_stuck()} without a way, {(after - t) / 700} ms a step, sum {sum()}")
+    was = sum()
+    moves = p.moves
+    edit again = p
+    back_to(edit again, 130)
+    loop i in 130 until 700: played(edit again, moves[i])
+    print_line(if sum_of(again.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")
