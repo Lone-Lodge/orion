@@ -281,6 +281,7 @@ double round(double v) {
     double whole = __builtin_elementwise_trunc(v), rest = v - whole;
     return rest >= 0.5 ? whole + 1 : rest <= -0.5 ? whole - 1 : whole;
 }
+float roundf(float v) { return (float)round(v); }
 
 /* What clang calls for a product of 128 bits. */
 __int128 __multi3(__int128 a, __int128 b) {
