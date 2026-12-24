@@ -44,6 +44,9 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
 - Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
   a name or parameter never read (call it `_name`), a line that is only a value.
+- `p.x = v` works on an `edit` name and changes only that name's value; `xs[i].x = v` is
+  refused: take it out, change it, put it back.
+- A lambda's parameter without a type is a number: `keep(words, (w: text): w is not "")`.
 - A sum past 64 bits stops the program. Hashes say `wrapped(h * 31 + c)`.
 - What is sure to stop when it runs is refused when it is built: an item or key that
   is not there, a call that breaks a `require`. A test of the stop itself hands the
@@ -54,7 +57,9 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 - `proven define` is refused until the compiler sees that nothing in it can stop. The
   error names the fact that is missing: ask it with `if`, or `require` it first in the
   function and the caller must see to it.
-- `ensure` is checked when its block is left, not where it stands.
+- `ensure` is checked when its block is left, not where it stands. One the
+  compiler can prove costs nothing when the program runs; one that is surely broken on a
+  way out is refused.
 - What comes out of `slot_get` or an untyped `table` is believed, not checked: the
   type you use it as is the type it gets.
 - For a web page: `orbit web file.or`. A whole number reaches JavaScript as a BigInt.

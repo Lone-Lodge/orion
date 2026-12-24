@@ -18,7 +18,7 @@
  * This file OVERRIDES the weak no-op stubs in orion_rt.c: link it
  * (orbit native does) and games get sound; leave it out (headless
  * gates) and the same calls count silently. The game-facing seam is
- * atlas_audio - swapping this backend for an FMOD/Wwise adapter
+ * the orion_audio_* calls - swapping this backend for an FMOD/Wwise adapter
  * later never touches game code.
  */
 #ifdef _WIN32

@@ -70,6 +70,8 @@ type button: label: text, press: function(number) -> text   # en funktion som f�
 ```
 
 - `player{..p, hp: 60}` är en ny `player` med alla fält ur `p` utom de som skrivs ut.
+- `p.hp = 60` och `p.at.x += 1` ändrar ett fält i det `edit`-namn du håller: `p` blir ett nytt
+  värde med det fältet ändrat, och en kopia du tog innan är som den var.
 - En variant byggs som `command.add("x", 2)`, eller `add("x", 2)`, och läses i `choose`:
   `add(name, n) then ...`. Ett bart namn betyder din egen variant före en funktion med samma
   namn. I en orb gäller orbens egna namn: den ser aldrig programmets varianter.
@@ -158,7 +160,8 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 - `loop:` (oändlig, `break`), `loop x in xs:`, `loop i, x in xs:` (plats, värde).
   Samma två former över en `table`.
 - `0 to n` till och med, `0 until n` fram till.
-- `collect` samlar ur en loop, `where` filtrerar.
+- `collect` samlar ur en loop, `where` filtrerar. `ys = loop x in xs:` håller listan, och en
+  funktion som slutar med en samlande loop svarar med den.
 - `loop parallel i in 0 until n:` kör varven på flera trådar, så många som datorn har
   kärnor. En webbsida har en tråd och kör dem i tur och ordning, med samma svar.
   Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
@@ -219,6 +222,8 @@ minne som tar slut, för djup rekursion eller en loop utan slut.
 
 - `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
   varje väg ut: `ensure r > 0` högst upp gäller värdet `r` har när funktionen svarar.
+  Kan kompilatorn bevisa löftet prövas det inte när programmet kör, och kostar inget. Bryts
+  det säkert på någon väg ut byggs programmet inte. Går det inte att avgöra prövas det som förut.
 - `defer expr` - kör vid utträde (LIFO). Namnen betyder det de betyder där `defer` står;
   värdet läses när uttrycket körs.
 - `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer:
@@ -303,7 +308,7 @@ de nära hämtas åt dig. Gränsen behövs för att ett typnamn är en **global 
 utan den drog kompilatorns egen `Param` in ett systerprojekts `Param` och bygget länkade inte.
 
 Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
-astra gick från 26 rader till 1, folio från 6 till 2, orions egna orbar och verktyg
+folio från 6 till 2, orions egna orbar och verktyg
 från 70 till 1 - `use net` i `setup_stub`, för `local_port` finns i mer än en orb.
 
 En toppnivå-binding ÄR en konstant. `define main():` är startpunkten. Fel går via

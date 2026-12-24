@@ -280,7 +280,6 @@ long long win_minimize(long long hwnd) { (void)hwnd; return 0; }        /* TODO:
 long long win_maximize_toggle(long long hwnd) { (void)hwnd; return 0; } /* TODO: _NET_WM_STATE */
 long long win_request_close(long long hwnd) { (void)hwnd; evq_push(6, 0, 0, 0); return 0; }
 long long win_round_corners(long long hwnd, long long pref) { (void)hwnd; (void)pref; return 0; }
-long long win_live_resize(long long on, long long bg) { (void)on; (void)bg; return 0; }
 
 /* Clipboard: X11 selections need an event round-trip; stub for now so links
  * resolve. TODO: XSetSelectionOwner / XConvertSelection over PRIMARY+CLIPBOARD. */

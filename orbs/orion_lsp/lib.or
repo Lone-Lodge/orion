@@ -260,13 +260,6 @@ define lsp_publish(uri: text, diags: text):
     _ = lsp_notify("textDocument/publishDiagnostics", "\{\"uri\":\"{json_escape(uri)}\",\"diagnostics\":[{diags}]\}")
 
 public define lsp_diagnose(uri: text):
-    # A sketch is checked by the astra compiler, not this one - handing
-    # it to orion would paint a screen of errors about a language the
-    # file is not written in. Until the sketch checker is wired in here,
-    # a sketch simply gets no diagnostics (the build still refuses).
-    if is_astra(uri):
-        lsp_publish(uri, "")
-        return
     path = uri_to_path(uri)
     body = doc_get(uri)
     dir = dirname_of(path)
@@ -338,78 +331,12 @@ define sym_of_line(row: text) -> table:
         name = text_of(bytes_part(rb, 0, i))
         {"name": name, "kind": kind}
 
-# ---- astra ----
-#
-# A sketch declares things too, in its own words, and the words a
-# designer reaches for are exactly the ones worth jumping to: a stat, a
-# companion, an entity. Without this, `hunger` in `bar hunger` is just a
-# word and you have to scroll to find out what it means.
-#
-# A sketch is ONE file, so there is nothing to search but the document.
-
-public define is_astra(uri: text) -> truth:
-    ends_with(uri, ".astra")
-
-define first_word_after(row: text, skip: number) -> text:
-    rest = slice_from(trim(row), skip)
-    b = bytes_of(rest)
-    edit i = 0
-    loop:
-        if i >= length(b):
-            break
-        c = b[i]
-        if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c is 95:
-            i = i + 1
-        else:
-            break
-    text_of(bytes_part(b, 0, i))
-
-define astra_sym_of_line(row: text) -> table:
-    t = trim(row)
-    if starts_with(t, "stat "):
-        # `stat hunger 3 of 10` - LSP Field.
-        {"name": first_word_after(t, 5), "kind": 8}
-    else if starts_with(t, "companion "):
-        {"name": first_word_after(t, 10), "kind": 23}
-    else if starts_with(t, "game "):
-        {"name": first_word_after(t, 5), "kind": 2}
-    else if t is "view:":
-        # A section header, not a name.
-        {"name": "", "kind": 0}
-    else if ends_with(t, ":") and not contains(t, " ") and not starts_with(t, "#"):
-        # `room:` - an entity block. `paddle left:` names the instance.
-        {"name": first_word_after(t, 0), "kind": 23}
-    else if ends_with(t, ":") and starts_with(t, "action ") is false and starts_with(t, "rule ") is false and count_spaces(t) is 1:
-        {"name": first_word_after(t, len_of_first_word(t) + 1), "kind": 23}
-    else:
-        {"name": "", "kind": 0}
-
-define count_spaces(t: text) -> number:
-    b = bytes_of(t)
-    edit n = 0
-    loop i in 0 until length(b):
-        if b[i] is 32:
-            n = n + 1
-    n
-
-define len_of_first_word(t: text) -> number:
-    b = bytes_of(t)
-    edit i = 0
-    loop:
-        if i >= length(b) or b[i] is 32:
-            break
-        i = i + 1
-    i
-
-define sym_of_row(row: text, astra: truth) -> table:
-    if astra then astra_sym_of_line(row) else sym_of_line(row)
-
 public define lsp_symbols_json(uri: text) -> text:
     rows = lines(doc_get(uri))
     edit out = ""
     edit count = 0
     loop ri in 0 until length(rows):
-        s = sym_of_row(rows[ri], is_astra(uri))
+        s = sym_of_line(rows[ri])
         nm = get(s, "name")
         if nm is not "":
             k = get_int(s, "kind")
@@ -454,25 +381,22 @@ public define word_at(uri: text, line_no: number, character: number) -> text:
             text_of(bytes_part(b, lo, hi))
 
 # Line index of `NAME`'s declaration in `body`, or -1.
-define decl_line_in(body: text, name: text, astra: truth) -> number:
+define decl_line_in(body: text, name: text) -> number:
     rows = lines(body)
     edit found = 0 - 1
     loop ri in 0 until length(rows):
         if found < 0:
-            s = sym_of_row(rows[ri], astra)
+            s = sym_of_line(rows[ri])
             if get(s, "name") is name:
                 found = ri
     found
 
 # Search the open document, then every other open document, then each orb's
-# lib.or under the configured orbs root. A sketch is one file: there is
-# nowhere else for its own words to live.
+# lib.or under the configured orbs root.
 define find_decl(uri: text, name: text) -> table:
-    here = decl_line_in(doc_get(uri), name, is_astra(uri))
+    here = decl_line_in(doc_get(uri), name)
     if here >= 0:
         {"uri": uri, "line": here}
-    else if is_astra(uri):
-        {"uri": "", "line": 0 - 1}
     else:
         edit r_uri = ""
         edit r_line = 0 - 1
@@ -483,7 +407,7 @@ define find_decl(uri: text, name: text) -> table:
                     cand = "{root}/{orb}/lib.or"
                     src = file_read(cand)
                     if src is not "":
-                        ln = decl_line_in(src, name, false)
+                        ln = decl_line_in(src, name)
                         if ln >= 0:
                             r_line = ln
                             r_uri = path_to_uri(cand)
@@ -515,8 +439,7 @@ public define lsp_hover_json(uri: text, line_no: number, character: number) -> t
             src = if get(d, "uri") is uri then doc_get(uri) else file_read(uri_to_path(get(d, "uri")))
             rows = lines(src)
             decl = if dl < length(rows) then trim(rows[dl]) else name
-            fence = if is_astra(uri) then "astra" else "orion"
-            "\{\"contents\":\{\"kind\":\"markdown\",\"value\":\"```{fence}\\n{json_escape(decl)}\\n```\"\}\}"
+            "\{\"contents\":\{\"kind\":\"markdown\",\"value\":\"```orion\\n{json_escape(decl)}\\n```\"\}\}"
 
 # ---- formatting ----
 #
@@ -703,7 +626,7 @@ define compl_from_source(src: text, origin: text, seen: text, out: text) -> tabl
     edit acc = out
     edit mark = seen
     loop ri in 0 until length(rows):
-        s = sym_of_row(rows[ri], origin is "this sketch")
+        s = sym_of_line(rows[ri])
         nm = get(s, "name")
         if nm is not "":
             key = "|{nm}|"
@@ -834,17 +757,6 @@ define members_of(rows: [text], type_name: text) -> text:
     acc
 
 public define lsp_completion_json(uri: text, line_no: number, character: number) -> text:
-    # A sketch is not orion: its own declared names plus the words the
-    # astra compiler actually holds. Offering `define` and `handle` here
-    # would describe a language the file is not written in.
-    if is_astra(uri):
-        ra = compl_from_source(doc_get(uri), "this sketch", "", "")
-        edit sacc = get(ra, "out")
-        awords = ["game", "field", "view", "companion", "starts", "unlocked", "stat", "of", "rule", "every", "seconds", "ticks", "action", "click", "position", "size", "center", "input", "speed", "velocity", "clamp", "free", "mirror", "along", "hits", "leaves", "bounce", "destroy", "reset", "score", "background", "draw", "asset", "color", "bar", "label", "at", "when", "is", "less", "more", "than", "up", "down"]
-        loop ai in 0 until length(awords):
-            sep3 = if sacc is "" then "" else ","
-            sacc = sacc + sep3 + compl_item(awords[ai], 14, "astra")
-        return "\{\"isIncomplete\":false,\"items\":[{sacc}]\}"
     # After `x.` the answer is exact, so give THAT and nothing else: the fields
     # of x's type plus the functions that take it first. Returning the whole
     # program's names here would bury the four that apply.
