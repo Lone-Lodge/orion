@@ -1,0 +1,220 @@
+# A castle of loose bricks to throw balls at, pull bricks out of, and turn time back on.
+# The same source runs on its own and in a web page (index.html), and says the same.
+#
+#   orbit run castle.or          how long a step takes, and where everybody ended up
+#   orbit web castle.or          for the page
+
+type Castle: who: World, bodies: Column<Body>, space: Space, looks: Column<Look>
+
+# How the page draws a body: its size, and what it is: 0 ground, 1 brick, 2 roof, 3 ball.
+type Look: size: Vec3, kind: f32
+
+# What the player did in a step. The same castle and the same moves give the same again.
+type Move: throws: truth, from: Vec3, way: Vec3, holds: truth, held: Id, to: Vec3
+
+# The castle now, what was done in every step since `first`, and how it stood each second.
+type Play: now: Castle, step: number, moves: list of Move, kept: list of Castle, first: number
+
+tick = 0.016666667
+between = 60
+most_kept = 90
+nobody = Id{slot: 0, turn: 0}
+no_move = Move{throws: false, from: Vec3{x: 0, y: 0, z: 0}, way: Vec3{x: 0, y: 0, z: 0}, holds: false, held: Id{slot: 0, turn: 0}, to: Vec3{x: 0, y: 0, z: 0}}
+
+define add_one(edit c: Castle, b: Body, look: Look):
+    id = create(edit c.who)
+    put(edit c.bodies, c.who, id, b)
+    put(edit c.looks, c.who, id, look)
+
+define brick(edit c: Castle, size: Vec3, at: Vec3, turned: Quat):
+    add_one(edit c, Body{..body(box(size), at), turned: turned, grip: 0.7}, Look{size: size, kind: 1})
+
+# A ninth of a turn and an eighteenth, written out: sin and cos are not the same on every
+# machine, and the castle has to be.
+ninth = Quat{x: 0, y: 0.34202015, z: 0, w: 0.9396926}
+eighteenth = Quat{x: 0, y: 0.17364818, z: 0, w: 0.9848077}
+
+rows = 9
+
+# Rings of nine bricks, every other row half a brick on, with a roof on top.
+define tower(edit c: Castle, middle: Vec3, roof: Shape):
+    loop row in 0 until rows:
+        edit way = if row % 2 is 0 then quat_none() else eighteenth
+        loop _i in 0 until 9:
+            brick(edit c, vec3(1.06, 0.5, 0.6), add(middle, add(turn(way, vec3(0, 0, 1.7)), vec3(0, 0.25 + row * 0.5, 0))), way)
+            way = quat_times(ninth, way)
+    add_one(edit c, Body{..body(roof, add(middle, vec3(0, rows * 0.5, 0))), mass: 1500}, Look{size: vec3(2.3, 2.6, 2.3), kind: 2})
+
+# Bricks from tower to tower, with teeth along the top.
+define wall(edit c: Castle, middle: Vec3, along: Vec3, turned: Quat):
+    loop row in 0 until 6:
+        loop i in 0 until (if row is 5 then 3 else 6 - row % 2):
+            x = if row is 5 then i * 2 - 2 else i - 2.5 + row % 2 * 0.5
+            brick(edit c, vec3(0.98, 0.5, 0.6), add(middle, add(scale(along, x), vec3(0, 0.25 + row * 0.5, 0))), turned)
+
+define new_castle() -> Castle:
+    edit c = Castle{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.8, 0)), looks: new_column()}
+    add_one(edit c, fixed(box(vec3(160, 2, 160)), vec3(0, -1, 0)), Look{size: vec3(160, 2, 160), kind: 0})
+    # Eight corners and a top.
+    edit points: list of Vec3 = [vec3(0, 2.6, 0)]
+    edit way = quat_none()
+    loop _i in 0 until 8:
+        points = append(points, turn(way, vec3(0, 0, 2.3)))
+        way = quat_times(Quat{x: 0, y: 0.38268343, z: 0, w: 0.9238795}, way)
+    roof = choose hull(edit c.space, points):
+        some(shape) then shape
+        none then ball(1)
+    loop i in 0 until 4:
+        x = if i is 0 or i is 3 then -5.0 else 5.0
+        z = if i < 2 then -5.0 else 5.0
+        tower(edit c, vec3(x, 0, z), roof)
+    quarter = Quat{x: 0, y: 0.70710677, z: 0, w: 0.70710677}
+    wall(edit c, vec3(0, 0, -5), vec3(1, 0, 0), quat_none())
+    wall(edit c, vec3(0, 0, 5), vec3(1, 0, 0), quat_none())
+    wall(edit c, vec3(-5, 0, 0), vec3(0, 0, 1), quarter)
+    wall(edit c, vec3(5, 0, 0), vec3(0, 0, 1), quarter)
+    c
+
+define stepped(edit c: Castle, move: Move):
+    if move.throws:
+        add_one(edit c, Body{..body(ball(0.55), move.from), mass: 1400, speed: move.way, bounce: 0.1}, Look{size: vec3(1.1, 1.1, 1.1), kind: 3})
+    if move.holds and exists(c.who, move.held):
+        b = c.bodies.items[move.held.slot]
+        # The hand pulls harder the further away it is, but it is not a giant's.
+        pull = scale(sub(move.to, b.at), 10)
+        fast = magnitude(pull)
+        c.bodies.items[move.held.slot] = Body{..b, speed: scale(pull, if fast > 14 then 14 / fast else 1), spin: scale(b.spin, 0.9), still: 0}
+    simulate(edit c.bodies, edit c.space, c.who, tick)
+
+define new_play() -> Play:
+    edit c = new_castle()
+    Play{now: c, step: 0, moves: [], kept: [], first: 0}
+
+define played(edit p: Play, move: Move):
+    if p.step % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            # The oldest second is forgotten.
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move)
+    p.step += 1
+
+# Time goes back to a step: from the second before it, with the same moves again.
+define back_to(edit p: Play, step: number):
+    kept = (step - p.first) // between
+    p.now = p.kept[kept]
+    loop i in kept * between until step - p.first: stepped(edit p.now, p.moves[i])
+    p.step = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(c: Castle) -> number:
+    edit sum = 0
+    loop i, b in c.bodies.items:
+        sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + to_whole(b.turned.x * 65536) * 17 + i) % 1000000007
+    sum
+
+# --- For the page: it keeps nothing itself ---
+
+public define start():
+    slot_set("castle", new_play())
+    slot_set("hand", no_move)
+
+public define throw(x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32):
+    hand: Move = slot_get("hand")
+    slot_set("hand", Move{..hand, throws: true, from: vec3(x, y, z), way: vec3(dx, dy, dz)})
+
+# Which body is that way, or -1. The ground is 0.
+public define pointed_at(x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32) -> number:
+    p: Play = slot_get("castle")
+    choose ray(p.now.bodies, p.now.space, p.now.who, vec3(x, y, z), vec3(dx, dy, dz), 200):
+        some(hit) then to_whole(hit.id.slot)
+        none then -1
+
+public define hold(slot: number, x: f32, y: f32, z: f32):
+    p: Play = slot_get("castle")
+    hand: Move = slot_get("hand")
+    slot_set("hand", Move{..hand, holds: true, held: Id{slot: slot, turn: p.now.who.turns[slot]}, to: vec3(x, y, z)})
+
+public define let_loose():
+    hand: Move = slot_get("hand")
+    slot_set("hand", Move{..hand, holds: false})
+
+# One step on. Answers false, and does nothing, when all is still and nobody does
+# anything: time then stands.
+public define step() -> truth:
+    hand: Move = slot_get("hand")
+    edit p: Play = slot_get("castle")
+    if p.step > 0 and not hand.throws and not hand.holds and all_rest(p.now.bodies.items):
+        return false
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("castle", 0)
+    played(edit p, hand)
+    slot_set("castle", p)
+    slot_set("hand", Move{..hand, throws: false})
+    true
+
+define all_rest(bodies: list of Body) -> truth:
+    loop b in bodies:
+        if b.mass > 0 and not is_resting(b): return false
+    true
+
+public define turn_back(step: number):
+    edit p: Play = slot_get("castle")
+    slot_set("castle", 0)
+    back_to(edit p, clamp(step, p.first, p.step))
+    slot_set("castle", p)
+    slot_set("hand", no_move)
+
+public define now_at() -> number:
+    p: Play = slot_get("castle")
+    p.step
+
+public define first_step() -> number:
+    p: Play = slot_get("castle")
+    p.first
+
+public define how_many() -> number:
+    p: Play = slot_get("castle")
+    length(p.now.bodies.items)
+
+type Seen_as: x: f32, y: f32, z: f32, kind: f32, turned: Quat, size: Vec3, resting: f32
+
+# Read by the page straight out of memory: twelve numbers for each.
+public define places() -> list of Seen_as:
+    p: Play = slot_get("castle")
+    edit out: list of Seen_as = []
+    loop i, b in p.now.bodies.items:
+        look = p.now.looks.items[i]
+        at = sub(b.at, turn(b.turned, b.shape.middle))
+        out = append(out, Seen_as{x: at.x, y: at.y, z: at.z, kind: look.kind, turned: b.turned, size: look.size, resting: if is_resting(b) then 1 else 0})
+    slot_set("shown", out)
+    out
+
+public define sum() -> number:
+    p: Play = slot_get("castle")
+    sum_of(p.now)
+
+# Three balls, a brick pulled out, and then all of it once more from the first second.
+public define do_all():
+    loop i in 0 until 240:
+        if i % 60 is 30: throw(0, 4, 22, (i // 60 - 1.5) * 4, 3, -26)
+        if i > 100 and i < 140: hold(5, 0, 8, 12)
+        if i is 140: let_loose()
+        _ = step()
+
+define main():
+    start()
+    t = monotonic_ms()
+    do_all()
+    print_line("{how_many()} bodies, {(monotonic_ms() - t) / 240} ms a step, sum {sum()}")
+    edit p: Play = slot_get("castle")
+    was = sum_of(p.now)
+    moves = p.moves
+    back_to(edit p, 70)
+    loop i in 70 until 240: played(edit p, moves[i])
+    print_line(if sum_of(p.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")
