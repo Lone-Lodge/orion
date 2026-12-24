@@ -1,0 +1,217 @@
+# calc - a calculator that remembers names: `pris = 249`, then `pris * 0,25`.
+#
+#   dist/orbit.exe run examples/small/calc.or
+#   dist/orbit.exe web examples/small/calc.or
+#
+# Text becomes tokens, tokens become a tree, the tree becomes a number. What the
+# user writes wrong is a `result`, never a stop.
+
+type token: num(number), name(text), sign(text), end
+type tree: value(number), known(text), negative(tree), pair(text, tree, tree), call(text, tree)
+type reader: tokens: list of token, at: number
+
+DIGITS = "0123456789"
+
+define is_letter(c: text) -> truth:
+    c is "_" or lower(c) is not upper(c)
+
+define tokenize(t: text) -> result list of token:
+    edit out: list of token = []
+    edit i = 0
+    loop:
+        if i >= length(t):
+            break
+        c = part(t, i, i + 1)
+        edit stop = i + 1
+        if c is " ":
+            i = stop
+            continue
+        if contains(DIGITS, c):
+            loop:
+                if stop >= length(t) or not contains(DIGITS + ".,", part(t, stop, stop + 1)):
+                    break
+                stop = stop + 1
+            written = replace(part(t, i, stop), ",", ".")
+            if not is_number(written):
+                return error("{part(t, i, stop)} är inget tal")
+            out = append(out, num(to_real(written as number)))
+        else if is_letter(c):
+            loop:
+                if stop >= length(t) or not is_letter(part(t, stop, stop + 1)):
+                    break
+                stop = stop + 1
+            out = append(out, name(part(t, i, stop)))
+        else if contains("+-*/^()=", c):
+            out = append(out, sign(c))
+        else:
+            return error("jag förstår inte tecknet {c}")
+        i = stop
+    ok(append(out, end))
+
+# ---- tokens to tree ----
+
+define peek(r: reader) -> token:
+    r.tokens[r.at]
+
+define take_sign(edit r: reader, wanted: text) -> truth:
+    if peek(r) is not sign(wanted):
+        return false
+    r = reader{..r, at: r.at + 1}
+    true
+
+define read_sum(edit r: reader) -> result tree:
+    edit left = try read_product(edit r)
+    loop:
+        if take_sign(edit r, "+"):
+            left = pair("+", left, try read_product(edit r))
+        else if take_sign(edit r, "-"):
+            left = pair("-", left, try read_product(edit r))
+        else:
+            break
+    ok(left)
+
+define read_product(edit r: reader) -> result tree:
+    edit left = try read_negative(edit r)
+    loop:
+        if take_sign(edit r, "*"):
+            left = pair("*", left, try read_negative(edit r))
+        else if take_sign(edit r, "/"):
+            left = pair("/", left, try read_negative(edit r))
+        else:
+            break
+    ok(left)
+
+define read_negative(edit r: reader) -> result tree:
+    if take_sign(edit r, "-"):
+        return ok(negative(try read_negative(edit r)))
+    base = try read_atom(edit r)
+    # 2^3^2 is 2^(3^2), and 2^-1 is a half
+    if take_sign(edit r, "^"):
+        return ok(pair("^", base, try read_negative(edit r)))
+    ok(base)
+
+define read_atom(edit r: reader) -> result tree:
+    now = peek(r)
+    if now is not end:
+        r = reader{..r, at: r.at + 1}
+    choose now:
+        num(n) then ok(value(n))
+        name(word) then:
+            if not take_sign(edit r, "("):
+                return ok(known(word))
+            inside = try read_sum(edit r)
+            if not take_sign(edit r, ")"):
+                return error("en parentes saknar sitt slut")
+            ok(call(word, inside))
+        sign(s) then:
+            if s is not "(":
+                return error("det saknas ett tal före {s}")
+            inside = try read_sum(edit r)
+            if not take_sign(edit r, ")"):
+                return error("en parentes saknar sitt slut")
+            ok(inside)
+        end then error("det saknas ett tal på slutet")
+
+# ---- tree to number ----
+
+define evaluate(t: tree, names: table of number) -> result number:
+    choose t:
+        value(n) then ok(n)
+        known(word) then:
+            if not has(names, word):
+                return error("{word} har inget värde än")
+            ok(names[word])
+        negative(inside) then ok(-(try evaluate(inside, names)))
+        call(word, inside) then apply(word, try evaluate(inside, names))
+        pair(what, left, right) then combine_two(what, try evaluate(left, names), try evaluate(right, names))
+
+define apply(word: text, x: number) -> result number:
+    choose word:
+        "roten" then if x < 0.0 then error("roten ur ett negativt tal finns inte") else ok(sqrt(x))
+        "sin" then ok(sin(x))
+        "cos" then ok(cos(x))
+        "avrunda" then ok(to_real(round(x)))
+        _ then error("jag kan ingen funktion som heter {word}")
+
+define combine_two(what: text, a: number, b: number) -> result number:
+    choose what:
+        "+" then ok(a + b)
+        "-" then ok(a - b)
+        "*" then ok(a * b)
+        "/" then if b is 0.0 then error("det går inte att dela med noll") else ok(a / b)
+        _ then ok(pow(a, b))
+
+# The tree drawn out, so that one sees what is counted first.
+define shown(t: tree) -> text:
+    choose t:
+        value(n) then "{n}"
+        known(word) then word
+        negative(inside) then "-{shown(inside)}"
+        call(word, inside) then "{word}({shown(inside)})"
+        pair(what, left, right) then "({shown(left)} {what} {shown(right)})"
+
+# ---- one line at a time ----
+
+type answer: name: text, value: number, order: text
+
+define answer_line(line: text, names: table of number) -> result answer:
+    tokens = try tokenize(line)
+    edit r = reader{tokens: tokens, at: 0}
+    edit target = "svar"
+    choose tokens[0]:
+        name(word) then:
+            if tokens[1] is sign("="):
+                target = word
+                r = reader{..r, at: 2}
+        _ then:
+            target = "svar"
+    whole = try read_sum(edit r)
+    choose peek(r):
+        end then:
+            sum = try evaluate(whole, names)
+            # Too large for a real, or no number at all: neither less itself is 0.
+            if not (sum - sum is 0.0):
+                return error("svaret är för stort, eller inget tal")
+            ok(answer{name: target, value: sum, order: shown(whole)})
+        num(n) then error("det saknas ett räknesätt före {n}")
+        name(word) then error("det saknas ett räknesätt före {word}")
+        sign(s) then error("{s} står på fel plats")
+
+define known_names() -> table of number:
+    if not slot_has("names"):
+        first: table of number = {"pi": 3.141592653589793}
+        slot_set("names", first)
+    names: table of number = slot_get("names")
+    names
+
+define run_line(line: text) uses console:
+    choose answer_line(line, known_names()):
+        ok(a) then:
+            edit names = known_names()
+            names[a.name] = a.value
+            slot_set("names", names)
+            print_line("{a.name} = {a.value}")
+            print_line("räknat som {a.order}")
+        error(why) then print_line("fel: {why}")
+
+# ---- what a page calls: the line comes byte by byte, the answer is printed ----
+
+define typed() -> list of number:
+    if not slot_has("typed"):
+        return []
+    bytes: list of number = slot_get("typed")
+    bytes
+
+public define type_byte(b: number):
+    slot_set("typed", append(typed(), b))
+
+public define enter() uses console:
+    line = text_of(typed())
+    empty: list of number = []
+    slot_set("typed", empty)
+    run_line(line)
+
+define main():
+    loop line in ["3 + 4 * 2", "pris = 249", "pris * 0,25", "-2^2", "2^3^2", "roten(3^2 + 4^2)", "höjd = 1,8", "pi * höjd^2", "höjd / 0", "(1 + 2", "3 4", "1,2,3"]:
+        print_line("> {line}")
+        run_line(line)
