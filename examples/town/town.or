@@ -1,8 +1,15 @@
 # A small island to draw on: walls, houses and roads come out of the lines, and all of it
-# can be turned back in time. index.html draws it and hands over where the finger is.
+# can be turned back in time, the day with it.
 #
-#   orbit run town.or          what is built, and how long it takes
-#   orbit web town.or          for the page
+#   orbit run town.or           in a window: 1 to 6 choose a tool, Z takes back, and the
+#                               arrows turn the hour. The right button looks around.
+#   orbit run town.or -- count  what is built, and how long it takes
+#   orbit web town.or           for the page, where index.html has the buttons
+
+use gpu
+use render
+use rules
+use window
 
 # `kept` is every moment there has been, and the one that is shown is number `now`.
 # Lists of lines are all there is to keep: the stones come out of them, the same again.
@@ -14,6 +21,7 @@ type Hold: id: number, was: list of Line, from: Vec3
 
 free = Hold{id: -1, was: [], from: vec3(0, 0, 0)}
 wide_land = 44
+land_steps = 140
 
 # --- The island ---
 
@@ -40,7 +48,7 @@ define land(p: Vec3) -> f32:
     shore * 1.5 + hill * hill * (3 - 2 * hill) * 4.2 + max(0, shore) * (bump(p.x * 0.09 + 40, p.z * 0.09) - 0.5) * 1.6
 
 define land_mesh() -> Mesh:
-    count = 140
+    count = land_steps
     step = wide_land * 2 / count
     edit m = new_mesh()
     loop k in 0 to count:
@@ -80,12 +88,12 @@ define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
 
 define first_town() -> Town:
     lines = [
-        draw(1, "road", [vec3(3, 0, 30), vec3(2, 0, 17), vec3(-3, 0, 7), vec3(-1, 0, -3), vec3(-9, 0, -10)]),
-        draw(2, "wall", [vec3(-21, 0, 9), vec3(-10, 0, 14), vec3(2, 0, 15), vec3(15, 0, 11), vec3(20, 0, 1), vec3(18, 0, -10)]),
-        draw(3, "house", [vec3(4, 0, 6), vec3(11, 0, 4.5)]),
-        draw(4, "house", [vec3(-14, 0, 6), vec3(-8, 0, 7)]),
-        draw(5, "house", [vec3(5, 0, -3), vec3(12, 0, -4), vec3(13, 0, -11)]),
-        Line{..draw(6, "wall", [vec3(-15, 0, -12), vec3(-13, 0, -18), vec3(-5, 0, -18), vec3(-3, 0, -12), vec3(-9, 0, -7), vec3(-15, 0, -12)]), high: 2.2}
+        drawn(1, "road", [vec3(3, 0, 30), vec3(2, 0, 17), vec3(-3, 0, 7), vec3(-1, 0, -3), vec3(-9, 0, -10)]),
+        drawn(2, "wall", [vec3(-21, 0, 9), vec3(-10, 0, 14), vec3(2, 0, 15), vec3(15, 0, 11), vec3(20, 0, 1), vec3(18, 0, -10)]),
+        drawn(3, "house", [vec3(4, 0, 6), vec3(11, 0, 4.5)]),
+        drawn(4, "house", [vec3(-14, 0, 6), vec3(-8, 0, 7)]),
+        drawn(5, "house", [vec3(5, 0, -3), vec3(12, 0, -4), vec3(13, 0, -11)]),
+        Line{..drawn(6, "wall", [vec3(-15, 0, -12), vec3(-13, 0, -18), vec3(-5, 0, -18), vec3(-3, 0, -12), vec3(-9, 0, -7), vec3(-15, 0, -12)]), high: 2.2}
     ]
     moments = loop i in 0 to length(lines): collect part(lines, 0, i)
     Town{lines: lines, built: build(lines, land, town_rules), kept: moments, now: length(lines), next: 7, hold: free}
@@ -108,12 +116,12 @@ define remember(edit t: Town):
     t.kept = append(part(t.kept, 0, t.now + 1), t.lines)
     t.now += 1
 
-define pressed(edit t: Town, tool: number, p: Vec3):
+define take_hold(edit t: Town, tool: number, p: Vec3):
     kinds = ["wall", "house", "road"]
     if tool < 3:
         t.hold = Hold{id: t.next, was: [], from: p}
         t.next += 1
-        changed(edit t, draw(t.hold.id, kinds[tool], [p]))
+        changed(edit t, drawn(t.hold.id, kinds[tool], [p]))
         return
     id = line_near(t.lines, p, 1.5)
     if id < 0: return
@@ -123,7 +131,7 @@ define pressed(edit t: Town, tool: number, p: Vec3):
         t.lines = loop l in t.lines where l.id is not id: collect l
         remember(edit t)
 
-define dragged(edit t: Town, p: Vec3):
+define pull_along(edit t: Town, p: Vec3):
     if t.hold.id < 0: return
     if length(t.hold.was) > 0:
         changed(edit t, pull(t.hold.was[0], t.hold.from, p, 9))
@@ -132,37 +140,50 @@ define dragged(edit t: Town, p: Vec3):
         if l.id is t.hold.id and distance(l.points[length(l.points) - 1], p) > 0.4:
             changed(edit t, Line{..l, points: append(l.points, p)})
 
-define released(edit t: Town):
+define let_be(edit t: Town):
     loop l in t.lines:
         if l.id is t.hold.id and length(t.hold.was) is 0: changed(edit t, tidy_draw(l))
     t.hold = free
     remember(edit t)
 
-# --- For the page ---
+# --- What the page and the window do with it ---
 
 forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+looks_only = 5
+
+# Where one looks from: `hour` is the time of day and `tool` what the finger does, in the
+# order wall, house, road, move, remove, look.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, tool: number
 
 define town() -> Town:
     slot_get("town")
 
+define seat() -> Seat:
+    slot_get("seat")
+
 public define start():
     slot_set("town", first_town())
-    slot_set("land", land_mesh())
+    slot_set("seat", Seat{turned: 0.45, tilt: 0.5, far: 50, hour: 16.4, tool: 0})
+    slot_set("fresh", 1)
 
-public define press(tool: number, x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32):
-    edit t = town()
-    pressed(edit t, tool, seen_ground(vec3(x, y, z), norm(vec3(to_x, to_y, to_z))))
+define keep_town(t: Town):
     slot_set("town", t)
+    slot_set("fresh", 1)
 
-public define drag(x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32):
+define press(at: Vec3):
     edit t = town()
-    dragged(edit t, seen_ground(vec3(x, y, z), norm(vec3(to_x, to_y, to_z))))
-    slot_set("town", t)
+    take_hold(edit t, seat().tool, at)
+    keep_town(t)
+
+define drag(at: Vec3):
+    edit t = town()
+    pull_along(edit t, at)
+    keep_town(t)
 
 public define release():
     edit t = town()
-    released(edit t)
-    slot_set("town", t)
+    let_be(edit t)
+    keep_town(t)
 
 # How many lines were built again to follow the finger.
 public define follow() -> number:
@@ -182,28 +203,164 @@ public define go_to(moment: number):
     t.now = max(0, min(length(t.kept) - 1, moment))
     t.lines = t.kept[t.now]
     t.hold = free
-    slot_set("town", t)
+    keep_town(t)
 
-# Lists are read by the page straight out of memory, with their lengths by `_count`.
+public define take_tool(tool: number):
+    slot_set("seat", Seat{..seat(), tool: tool})
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.1, 1.45), far: clamp(it.far / closer, 10, 95)})
+
+# --- How it is drawn ---
+
+# Each form with all its pieces on the card, those that are windows by themselves.
+type Drawn: render: Render, models: list of Model, stones: list of Given, panes: list of Given, lamps: list of Lamp, land: Copies, water: Copies
+
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
+
+define begin(_s: Screen) -> Drawn:
+    start()
+    nothing: list of Piece = []
+    ground = land_mesh()
+    heights: list of f32 = loop c in ground.corners: collect c.at.y
+    still = Piece{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
+    corners = loop k in 0 until 4: collect Corner{at: vec3(if k % 2 is 0 then -800 else 800, 0, if k < 2 then -800 else 800), facing: vec3(0, 1, 0), on: vec2(0, 0)}
+    sea = Mesh{corners: corners, faces: [Face{a: 0, b: 2, c: 1}, Face{a: 1, b: 2, c: 3}]}
+    Drawn{
+        render: new_render(), models: loop f in forms: collect model(form_mesh(f)),
+        stones: loop _f in forms: collect keep_data(nothing), panes: loop _f in forms: collect keep_data(nothing), lamps: [],
+        land: Copies{..copies(model(ground), keep_data([still]), masonry), look: some(own_look(shader_of(paint_land)))},
+        water: Copies{..copies(model(sea), keep_data([still]), masonry), look: some(own_look(shader_of(paint_water))), more: {"heights": keep_data(heights)}, shade: false}}
+
+# A pane is painted the lightest red there is; at night there is a lamp behind it.
+define is_pane(p: Piece) -> truth:
+    p.paint.x > 0.99
+
+define renew(edit d: Drawn):
+    _ = follow()
+    built = town().built
+    d.lamps = []
+    loop i, form in forms:
+        all = pieces(built, form)
+        d.stones[i] = replace_data(d.stones[i], loop p in all where not is_pane(p): collect p)
+        lit_up = loop p in all where is_pane(p): collect p
+        d.panes[i] = replace_data(d.panes[i], lit_up)
+        loop p in lit_up:
+            if length(d.lamps) < 48: d.lamps = append(d.lamps, Lamp{at: add(p.at, turn(p.turned, vec3(0, 0, 0.7))), reach: 4.5, colour: vec3(1.5, 0.75, 0.25)})
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    # A tall window needs to stand further away to get the island in.
+    away = it.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
+    eye = eye_round(vec3(0, 1.5, 2), it.turned, it.tilt, away)
+    light = day(it.hour)
+    v = view(s, eye, light, if light.stars > 0.25 then d.lamps else [])
+    use_hands(s, v, it)
+    if slot_get_number("fresh") is 1:
+        slot_set("fresh", 0)
+        renew(edit d)
+    glow = Material{rough: 0.2, metal: 0, glow: 0.3 + light.stars * 2.4, grain: 0.1, fine: 3}
+    edit all = [d.land]
+    loop i, m in d.models:
+        all = append(all, copies(m, d.stones[i], masonry))
+        all = append(all, copies(m, d.panes[i], glow))
+    draw_scene(edit d.render, v, append(all, d.water))
+    d
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4", "5", "6"]:
+        if pressed(s, key): take_tool(i)
+    if held(s, "left") or held(s, "right"):
+        set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
+    if pressed(s, "z"): go_to(moment() - 1)
+    at = seen_ground(v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
+    draws = it.tool < looks_only
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if draws and pressed(s, "mouse_left"): press(at)
+    else if draws and held(s, "mouse_left") and distance2(last, vec2(s.mouse_x, s.mouse_y)) > 0: drag(at)
+    if draws and released(s, "mouse_left"): release()
+    if held(s, "mouse_right") or not draws and held(s, "mouse_left"):
+        look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    wide = noise(scale(p, 0.35))
+    patch = noise(scale(p, 2.2))
+    grain = noise(scale(p, 13))
+    grass = scale(mix(vec3(0.075, 0.13, 0.022), vec3(0.2, 0.2, 0.045), wide * 0.7 + patch * 0.3), 0.7 + 0.6 * grain)
+    sand = scale(vec3(0.5, 0.36, 0.2), 0.85 + 0.3 * grain)
+    rock = scale(vec3(0.17, 0.145, 0.12), 0.7 + 0.6 * patch)
+    dry = mix(sand, grass, softly(0.35, 0.8, p.y + (patch - 0.5) * 0.5))
+    bare = mix(dry, rock, softly(0.3, 0.45, 1 - facing.y + (patch - 0.5) * 0.15))
+    wet = mix(vec3(0.45, 0.55, 0.52), vec3(1, 1, 1), softly(-0.2, 0.14, p.y))
+    k = Skin{colour: times(bare, wet), facing: facing, rough: 0.95 - 0.6 * (1 - softly(-0.1, 0.16, p.y)), metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# How far down it is to the bottom, out of the heights that the land was made of.
+define depth_at(p: Vec3, heights: list of f32) -> f32:
+    x = (p.x + wide_land) / (wide_land * 2) * land_steps
+    z = (p.z + wide_land) / (wide_land * 2) * land_steps
+    if x < 0 or z < 0 or x >= land_steps or z >= land_steps: return 1.6
+    i = to_whole(floor(x))
+    k = to_whole(floor(z))
+    a = heights[k * (land_steps + 1) + i]
+    b = heights[k * (land_steps + 1) + i + 1]
+    c = heights[(k + 1) * (land_steps + 1) + i]
+    e = heights[(k + 1) * (land_steps + 1) + i + 1]
+    u = x - i
+    w = z - k
+    0 - ((a + (b - a) * u) * (1 - w) + (c + (e - c) * u) * w)
+
+define paint_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, heights: list of f32) -> Vec4:
+    p = s.place
+    deep = depth_at(p, heights)
+    t = air.time * 0.35
+    a = vec3(p.x * 0.8, p.z * 0.8, t)
+    b = scale(a, 3.1)
+    # Waves too small to see far away only flicker there.
+    away = distance(p, air.eye)
+    calm = 1 / (1 + away * 0.012)
+    x = noise(a) - noise(add(a, vec3(0.4, 0, 0))) + 0.5 * (noise(b) - noise(add(b, vec3(0.4, 0, 0))))
+    z = noise(a) - noise(add(a, vec3(0, 0.4, 0))) + 0.5 * (noise(b) - noise(add(b, vec3(0, 0.4, 0))))
+    facing = norm(vec3(x * 0.35 * calm, 1, z * 0.35 * calm))
+    way = scale(sub(p, air.eye), 1 / away)
+    mirror = 0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    body = times(mix(vec3(0.035, 0.2, 0.19), vec3(0.006, 0.045, 0.08), softly(0, 1.5, deep)), light)
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    seen = sky(norm(vec3(back.x, abs(back.y), back.z)), air)
+    glitter = scale(air.sunlight, 3 * sun * pow(max(dot(back, air.sun), 0), 260))
+    edge = deep + (noise(vec3(p.x * 1.6, p.z * 1.6, t)) - 0.5) * 0.16
+    second = 1 - softly(0, 0.05, abs(edge - 0.2 - 0.07 * sin(air.time * 0.8)))
+    foam = clamp(1 - softly(0.02, 0.1, edge) + 0.5 * second, 0, 1)
+    c = mix(add(mix(body, seen, mirror), glitter), scale(light, 0.8), foam * 0.75)
+    out = finished(c, p, air)
+    vec4(out.x, out.y, out.z, clamp(0.5 + deep * 0.9 + foam, 0, 1))
+
+# --- Is it the same everywhere? ---
+
 public define form_count() -> number:
     length(forms)
 
 public define pieces_of(form: number) -> list of Piece:
     pieces(town().built, forms[form])
-
-public define corners_in(form: number) -> list of Corner:
-    form_mesh(forms[form]).corners
-
-public define faces_in(form: number) -> list of Face:
-    form_mesh(forms[form]).faces
-
-public define land_corners() -> list of Corner:
-    m: Mesh = slot_get("land")
-    m.corners
-
-public define land_faces() -> list of Face:
-    m: Mesh = slot_get("land")
-    m.faces
 
 # Everything there is in one number: one stone a hair off, and it is another.
 define sum_of(t: Town) -> number:
@@ -217,6 +374,10 @@ public define sum() -> number:
     sum_of(town())
 
 define main():
+    if has(arguments, "count"): count_up()
+    else: show("Draw a village", 1280, 800, begin, frame)
+
+define count_up():
     edit t = first_town()
     edit parts = 0
     loop form in forms: parts += length(pieces(t.built, form))
@@ -226,9 +387,9 @@ define main():
     loop _i in 0 until 10: t.built = build(t.lines, land, town_rules)
     middle = monotonic_ms()
     # A finger draws a wall right across the village.
-    pressed(edit t, 0, vec3(-20, 0, -2))
+    take_hold(edit t, 0, vec3(-20, 0, -2))
     loop i in 1 to 60:
-        dragged(edit t, vec3(i * 0.7 - 20, 0, -2))
+        pull_along(edit t, vec3(i * 0.7 - 20, 0, -2))
         _ = followed(edit t)
     after = monotonic_ms()
     print_line("all of it is built in {(middle - before) / 10} ms, and what a finger changes in {round((after - middle) / 6) / 10} ms")
