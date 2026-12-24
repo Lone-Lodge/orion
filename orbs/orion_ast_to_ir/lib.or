@@ -1783,6 +1783,218 @@ define text_source(scope: Scope, t: text) -> text:
         arms = "{arms}        {pattern} then {said}\n"
     arms
 
+# --- A value from data ---
+# `text as result T` and `embed "file" as T` read a value that is written as data, and
+# `pack` writes one as bytes. The orb `config` reads the text and checks it against the
+# shape of the type; what is made here is the way between the bytes and the value.
+
+# What `config` is told about a type: see "Shapes" in orbs/config.
+define shape_text(scope: Scope, t: text) -> text:
+    edit todo = [t]
+    edit out = t
+    edit i = 0
+    loop:
+        if i >= length(todo): break
+        one = todo[i]
+        i = i + 1
+        edit within = part([""], 0, 0)
+        if is_list_type(one):
+            within = [extract_list_elem(one)]
+        else if is_map_type(one):
+            within = [extract_map_val(one)]
+        else if has_parts(one) or is_enum_type(one):
+            name = if is_enum_type(one) then text_after(one, 5) else strip_struct_prefix(one)
+            out = "{out}\n={one}"
+            variants = split_csv(enum_variant_csv(scope, name))
+            if enum_variant_csv(scope, name) is "":
+                within = part_types(scope, one)
+                loop at, field in field_names(scope, one):
+                    out = "{out}\n.{field} {within[at]}"
+            loop variant in variants:
+                out = "{out}\n-{variant}"
+                held = if is_enum_type(one) then part([""], 0, 0) else payload_types_in(scope, name, variant, one)
+                loop h in held:
+                    out = "{out}\n {h}"
+                    within = append(within, h)
+        loop w in within:
+            if not has(todo, w):
+                todo = append(todo, w)
+    out
+
+# How many bytes a number of the type is packed in, or 0; below zero for one that
+# can be below zero itself.
+define packed_width(t: text) -> number:
+    if t is "truth" or t is "u8": return 1
+    if t is "i8": return 0 - 1
+    if t is "u16": return 2
+    if t is "i16": return 0 - 2
+    if t is "u32" or t is "f32": return 4
+    if t is "i32": return 0 - 4
+    if t is "i64" or t is "u64" or t is "f64" then 8 else 0
+
+define packed_source(scope: Scope, t: text) -> text:
+    head = "define put(a) -> number:\n"
+    if is_list_type(t):
+        return "{head}    _ = __call(\"config_put\", length(a), 4)\n    loop one in a:\n        _ = __put(one)\n    0\n"
+    if is_map_type(t):
+        return "{head}    _ = __call(\"config_put\", length(a), 4)\n    loop k in map_keys(a):\n        _ = __put(k)\n        _ = __put(a[k])\n    0\n"
+    name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
+    if enum_variant_csv(scope, name) is "":
+        edit out = head
+        loop field in field_names(scope, t):
+            out = "{out}    _ = __put(a.{field})\n"
+        return "{out}    0\n"
+    edit arms = "{head}    choose a:\n"
+    loop v, variant in split_csv(enum_variant_csv(scope, name)):
+        edit held = ""
+        loop i in 0 until length(split_csv(scope_lookup_variant_payloads(scope, name, variant))):
+            held = "{held}                _ = __put(a{i})\n"
+        arms = "{arms}        {variant_pattern(scope, t, variant, "a")} then\n                _ = __call(\"config_put\", {v}, 4)\n{held}                0\n"
+    arms
+
+# `config_take_choice` answers a choice there is, and has `config_done` refuse bytes that
+# say another.
+define taken_source(scope: Scope, t: text) -> text:
+    head = "define taken(_n: number) -> number:\n"
+    if is_list_type(t):
+        return "{head}    edit out = __none(\"{t}\")\n    loop _i in 0 until __call(\"config_take_count\"):\n        out = __push_inplace(out, __take(\"{extract_list_elem(t)}\"))\n    out\n"
+    if is_map_type(t):
+        return "{head}    edit out = __none(\"{t}\")\n    loop _i in 0 until __call(\"config_take_count\"):\n        k = __take(\"text\")\n        out = set(out, k, __take(\"{extract_map_val(t)}\"))\n    out\n"
+    name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
+    if enum_variant_csv(scope, name) is "":
+        types = part_types(scope, t)
+        edit lines = head
+        edit given = ""
+        loop i, field in field_names(scope, t):
+            lines = "{lines}    f{i} = __take(\"{types[i]}\")\n"
+            given = given + (if i is 0 then "" else ", ") + (if length(tuple_types(t)) > 0 then "" else "{field}: ") + "f{i}"
+        made = if length(tuple_types(t)) > 0 then "({given})" else "{name}\{{given}\}"
+        return "{lines}    {made}\n"
+    variants = split_csv(enum_variant_csv(scope, name))
+    edit body = "{head}    tag = __call(\"config_take_choice\", {length(variants)})\n"
+    loop v, variant in variants:
+        edit given = ""
+        edit lines = ""
+        pad = if v is length(variants) - 1 then "    " else "        "
+        types = if is_enum_type(t) then part([""], 0, 0) else payload_types_in(scope, name, variant, t)
+        loop i, held in types:
+            lines = "{lines}{pad}v{v}_{i} = __take(\"{held}\")\n"
+            given = given + (if i is 0 then "" else ", ") + "v{v}_{i}"
+        made = if given is "" then "{name}.{variant}" else "{name}.{variant}({given})"
+        body = if v is length(variants) - 1 then "{body}{lines}    {made}\n" else "{body}    if tag is {v}:\n{lines}        return {made}\n"
+    body
+
+# The next value of the type `t` out of what is being unpacked.
+define taken_to_ir(fn_value: IRFn, scope: Scope, t: text, node: table) -> ConvResult:
+    here = ConvResult{function: fn_value, scope: scope, id: 0}
+    if t is "text":
+        return call_made(here, "config_take_text", part([0], 0, 0), "text")
+    width = packed_width(t)
+    if width is not 0:
+        w = ir_fn_push(fn_value, ir_iconst(width))
+        if is_real_ir(t):
+            read = ir_fn_push(w.function, ir_call("config_take_real", [w.id], "f64"))
+            made = if t is "f32" then as_real(read.function, read.id, "f32") else read
+            return ConvResult{function: made.function, scope: scope, id: made.id}
+        read = ir_fn_push(w.function, ir_call("config_take", [w.id], if t is "truth" then "truth" else "i64"))
+        if sized_width(t) is 0:
+            return ConvResult{function: read.function, scope: scope, id: read.id}
+        cut = otir_mask_to(read.function, read.id, t)
+        return ConvResult{function: cut.function, scope: scope, id: cut.id}
+    zero = ir_fn_push(fn_value, ir_iconst(0))
+    name = made_fn("taken", [t], taken_source(scope, t), node)
+    slot_set(otir_k1("maderet", name), t)
+    call_made(ConvResult{function: zero.function, scope: scope, id: zero.id}, name, [zero.id], t)
+
+define put_to_ir(held: ConvResult, node: table) -> ConvResult:
+    t = filled(told_type(held.function, held.id))
+    if t is "text":
+        return call_made(held, "config_put_text", [held.id], "i64")
+    width = packed_width(t)
+    if width is not 0:
+        w = ir_fn_push(held.function, ir_iconst(if width < 0 then 0 - width else width))
+        edit wide = PushResult{function: w.function, id: held.id}
+        if t is "f32":
+            wide = as_real(w.function, held.id, "f64")
+        return call_made(ConvResult{function: wide.function, scope: held.scope, id: wide.id}, if is_real_ir(t) then "config_put_real" else "config_put", [wide.id, w.id], "i64")
+    call_made(held, made_fn("put", [t], packed_source(held.scope, t), node), [held.id], "i64")
+
+# Says why a value of this type cannot be written as data.
+define refuse_no_data(scope: Scope, t: text, node: table) -> truth:
+    closed = closed_part(scope, t, "")
+    if closed is not "":
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(t)}` cannot be kept as data{closed_why(t, closed)}")
+    closed is not ""
+
+# The words that stand only in what is made above, and in `config`.
+define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table], node: table) -> ConvResult:
+    if callee is "__take":
+        return taken_to_ir(fn_value, scope, get(args[0], "value"), node)
+    if callee is "__none":
+        t = get(args[0], "value")
+        made = if is_list_type(t) then ir_fn_push(fn_value, ir_list_lit(part([0], 0, 0), extract_list_elem(t))) else ir_fn_push(fn_value, ir_map_lit(part([0], 0, 0), extract_map_val(t)))
+        return ConvResult{function: made.function, scope: scope, id: made.id}
+    if callee is "__call":
+        edit held = ConvResult{function: fn_value, scope: scope, id: 0}
+        edit ids = part([0], 0, 0)
+        loop i in 1 until length(args):
+            held = ast_expr_to_ir(held.function, held.scope, args[i])
+            ids = append(ids, held.id)
+        callee_name = get(args[0], "value")
+        checked = callee_name is "config_packed"
+        return call_made(held, if checked then otir_mangle("config", callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" then "text" else "i64")
+    held = ast_expr_to_ir(fn_value, scope, args[0])
+    if callee is "__put":
+        return put_to_ir(held, node)
+    t = filled(told_type(held.function, held.id))
+    if refuse_no_data(held.scope, t, node):
+        return held
+    shape = ir_fn_push(held.function, ir_const_str(shape_text(held.scope, t)))
+    if callee is "__shape":
+        return ConvResult{function: shape.function, scope: held.scope, id: shape.id}
+    source = "define packed(a, shape: text) -> text:\n    _ = __call(\"config_begin\", shape)\n    _ = __put(a)\n    __call(\"config_end\")\n"
+    call_made(ConvResult{function: shape.function, scope: held.scope, id: held.id}, made_fn("packed", [t, "text"], source, node), [held.id, shape.id], "text")
+
+# `number` may have a fraction where it is read from a text, as in `"1.5" as number`.
+define real_type(type_node: table) -> table:
+    if get(type_node, "kind") is "List":
+        return set(type_node, "elem", real_type(get_map(type_node, "elem")))
+    if get(type_node, "kind") is not "Named":
+        return type_node
+    if has(type_node, "args"):
+        edit args: [table] = []
+        loop arg in get_list(type_node, "args"):
+            args = append(args, real_type(arg))
+        return set(type_node, "args", args)
+    if get(type_node, "name") is "number" then set(type_node, "name", "f64") else type_node
+
+# `embed "file" as T`: read, checked and packed now, so the program only unpacks it.
+define embed_as_to_ir(fn_value: IRFn, scope: Scope, path: text, t: text, node: table) -> ConvResult:
+    edit packed = ""
+    if not refuse_no_data(scope, t, node):
+        choose config_packed(config_from(path), shape_text(scope, t)):
+            ok(p) then packed = p
+            error(why) then compile_error("orion: ERROR at {why}")
+    bytes = ir_fn_push(fn_value, ir_const_str(packed))
+    shape = ir_fn_push(bytes.function, ir_const_str(shape_text(scope, t)))
+    source = "define embedded(p: text, shape: text, _like: number) -> number:\n    _ = __call(\"config_open\", p, shape)\n    value = __take(\"{t}\")\n    _ = __call(\"config_done\")\n    value\n"
+    name = made_fn("embedded", ["text", "text", t], source, node)
+    slot_set(otir_k1("maderet", name), t)
+    zero = ir_fn_push(shape.function, ir_iconst(0))
+    call_made(ConvResult{function: zero.function, scope: scope, id: zero.id}, name, [bytes.id, shape.id, zero.id], t)
+
+# `text as result T`: what is wrong with the text is the program's to answer for.
+define read_as_to_ir(inner: ConvResult, t: text, node: table) -> ConvResult:
+    if refuse_no_data(inner.scope, t, node):
+        return inner
+    shape = ir_fn_push(inner.function, ir_const_str(shape_text(inner.scope, t)))
+    source = "define read(a: text, shape: text, _like: number) -> number:\n    choose __call(\"config_packed\", a, shape):\n        ok(p) then\n            _ = __call(\"config_open\", p, shape)\n            value = __take(\"{t}\")\n            if __call(\"config_done\") is 1: ok(value)\n            else: error(\"this was packed, and does not hold what it should\")\n        error(why) then error(why)\n"
+    name = made_fn("read", ["text", "text", t], source, node)
+    answer = made_of("Result", [t])
+    slot_set(otir_k1("maderet", name), answer)
+    zero = ir_fn_push(shape.function, ir_iconst(0))
+    call_made(ConvResult{function: zero.function, scope: inner.scope, id: inner.id}, name, [inner.id, shape.id, zero.id], answer)
+
 # A text inside something else stands in quotes, so that `["a, b"]` is one item.
 define quoted_source() -> text:
     "define quoted(a) -> text:\n    edit out = [34]\n    loop b in bytes_of(a):\n        if b is 34 or b is 92 or b is 123: out = __push_inplace(out, 92)\n        if b is 10: out = __push_inplace(out, 92)\n        out = __push_inplace(out, if b is 10 then 110 else b)\n    out = __push_inplace(out, 34)\n    text_of(out)\n"
@@ -2757,6 +2969,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if get_value_type(shown.function, shown.id) is "text":
             return call_made(shown, made_fn("text", ["text"], quoted_source(), node), [shown.id], "text")
         return ast_cast_to_text(shown, node)
+    if callee is "__take" or callee is "__none" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
+        return data_word_to_ir(fn_value, scope, callee, args, node)
     if callee is "__joined":
         pieces = ast_expr_to_ir(fn_value, scope, args[0])
         whole = ir_fn_push(pieces.function, ir_text_join(pieces.id))
@@ -4782,8 +4996,18 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
     PushResult{function: fn_value, id: value_id}
 
 define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
-    inner = ast_expr_to_ir(fn_value, scope, get_map(node, "expr"))
     tn = get_map(node, "type")
+    from = get_map(node, "expr")
+    wants_data = get(tn, "kind") is not "Named" or has(tn, "args")
+    if has(from, "embed") and (wants_data or has_parts(ast_type_to_ir_with_scope(tn, scope))):
+        return embed_as_to_ir(fn_value, scope, get(from, "embed"), ast_type_to_ir_with_scope(real_type(tn), scope), node)
+    inner = ast_expr_to_ir(fn_value, scope, from)
+    if get_value_type(inner.function, inner.id) is "text" and get(tn, "kind") is "Named":
+        if get(tn, "name") is "Result" and has(tn, "args"):
+            return read_as_to_ir(inner, ast_type_to_ir_with_scope(real_type(get_list(tn, "args")[0]), scope), node)
+        if has_parts(ast_type_to_ir_with_scope(tn, scope)):
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - the text may not hold a `{get(tn, "name")}`; write `as result {get(tn, "name")}`, and `choose` what to do with an error")
+            return inner
     tname = if get(tn, "kind") is "Named" then get(tn, "name") else "i64"
     # `number` is real here because `num_expr_real` already answers so.
     to_float = tname is "f64" or tname is "float" or tname is "f32" or tname is "number"
@@ -10960,7 +11184,7 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
                 wv = get(out, "value")
                 wk = get(wv, "kind")
                 if (not num_expr_real(wv, fn_name)) and (wk is "Ident" or wk is "Field" or wk is "Index" or wk is "Call" or wk is "Unary" or wk is "Binary"):
-                    out = set(out, "value", {"kind": "Call", "callee": "to_real", "args": [wv]})
+                    out = set(out, "value", {"kind": "Call", "callee": "to_real", "args": [wv], "widen": 1})
             # `x = slot_get_number(k)` where x came out real: the word in the
             # slot is a double's bits, so read it as one. The user writes ONE
             # name; which read it becomes is the same question `number` always

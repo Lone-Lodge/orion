@@ -13,6 +13,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`window` works everywhere**: Windows, Linux, Mac and pages, with keys, mouse and text.
   The old one, for Windows and its pixel buffer, is gone.
 - **`examples/lights`** - 200,000 lights that the card moves and that follow the mouse.
+- **Data as Orion text**: `embed "island.scene" as Scene<Parts>` reads a file, checks it
+  against the type and packs it to binary while the program is built; a wrong field or
+  value is an error with the file and the line. `text as result T` does the same while the
+  program runs, and says what is wrong instead of stopping. A file holds only data (`config` orb).
+- **`scene` orb** - things made of parts and from templates, put in a `world`, and changed
+  there while the program runs. `examples/scene` shows it.
+- **`assets` orb** - files read in the background, in a page too.
 - **`rules` orb** - draw a line and rules build the rest: walls with towers and gates,
   houses with wings, windows and roofs, roads. Only what is near a change is built again,
   so it can follow a finger, and a rule of your own is a function from a part to parts.

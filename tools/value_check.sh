@@ -122,6 +122,8 @@ check_one() {
     fi
 
     # ---- transformation 1: a defer that must not change the answer ----
+    # A file it embeds has its name, and is looked for beside it.
+    cp "${src%.or}".[!o]* "$dir" 2>/dev/null
     if inject_defer "$src" "$dir/deferred.or"; then
         if build "$dir/deferred.or" "-O2" "$dir/t1.exe"; then
             "$dir/t1.exe" >"$dir/t1.out" 2>&1; got=$?

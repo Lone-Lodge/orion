@@ -1972,6 +1972,182 @@ static long long par_turns(par_turn turn, void *what, long long count) {
 }
 #endif
 
+/* --- Files read in the background (orbs/assets) ---
+ * A load is a number until it is taken: 0 on its way, 1 here, 2 no such file. Two
+ * threads read, in the order that was asked; a page fetches. Nothing here is a value
+ * of the program's until `load_take` makes the text, on the thread that asks. */
+typedef struct { char *path, *bytes; long long size; int state, used; } file_load;
+static file_load *loads;
+static long long load_room_for;
+
+static long long load_slot(const char *path) {
+    long long at = 0;
+    while (at < load_room_for && loads[at].used) at++;
+    if (at == load_room_for) {
+        long long room = load_room_for * 2 + 16;
+        loads = (file_load *)realloc(loads, (size_t)room * sizeof *loads);
+        if (!loads) { fprintf(stderr, "orion: out of memory\n"); exit(1); }
+        memset(loads + at, 0, (size_t)(room - at) * sizeof *loads);
+        load_room_for = room;
+    }
+    size_t n = strlen(path) + 1;
+    char *own = (char *)malloc(n);
+    memcpy(own, path, n);
+    loads[at] = (file_load){own, NULL, 0, 0, 1};
+    return at;
+}
+
+/* The bytes of a file in memory of C's own, or NULL when there is none. */
+static char *load_read(const char *path, long long *size) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    size_t used = 0, room = 0;
+    char *bytes = NULL;
+    if (fseek(file, 0, SEEK_END) == 0) {
+        long long all = (long long)ftell(file);
+        fseek(file, 0, SEEK_SET);
+        room = all > 0 && all < (1LL << 40) ? (size_t)all : 0;
+        bytes = (char *)malloc(room + 1);
+        if (bytes) used = fread(bytes, 1, room, file);
+    }
+    fclose(file);
+    *size = (long long)used;
+    return bytes;
+}
+
+static void load_here(long long at, char *bytes, long long size) {
+    loads[at].bytes = bytes;
+    loads[at].size = size;
+    loads[at].state = bytes ? 1 : 2;
+}
+
+#if defined(__wasm__)
+__attribute__((import_module("env"), import_name("host_fetch"))) void host_fetch(int at, const char *path, int size, char *(*room)(int, int));
+/* The page has the file: room for its bytes, or for none when `size` is below zero.
+ * Handed to the page with the question, so a page that asks for no file has none of this. */
+static char *load_room(int at, int size) {
+    if (at < 0 || at >= load_room_for || !loads[at].used) return NULL;
+    load_here(at, size < 0 ? NULL : (char *)malloc((size_t)size + 1), size < 0 ? 0 : size);
+    return loads[at].bytes;
+}
+long long load_begin(const char *path) {
+    long long at = load_slot(path), size = 0;
+    char *bytes = load_read(path, &size);
+    if (bytes) load_here(at, bytes, size); else host_fetch((int)at, path, (int)strlen(path), load_room);
+    return at;
+}
+long long load_state(long long at) { return loads[at].state; }
+#else
+#define LOAD_THREADS 2
+typedef struct load_order { struct load_order *next; long long at; } load_order;
+static load_order *load_first, *load_last;
+static thread_lock load_lock = THREAD_LOCK_NEW;
+static thread_signal load_asked = THREAD_SIGNAL_NEW;
+static int load_threads = -1;
+
+/* Reads the first of those that wait. Has the lock, and lets go of it to read. */
+static void load_next(void) {
+    load_order *order = load_first;
+    load_first = order->next;
+    if (!load_first) load_last = NULL;
+    long long at = order->at, size = 0;
+    char *path = loads[at].path;
+    lock_give(&load_lock);
+    char *bytes = load_read(path, &size);
+    free(order);
+    lock_take(&load_lock);
+    load_here(at, bytes, size);
+}
+static void load_main(void) {
+    lock_take(&load_lock);
+    for (;;) {
+        while (!load_first) signal_wait(&load_asked, &load_lock);
+        load_next();
+    }
+}
+#if defined(_WIN32)
+static DWORD WINAPI load_entry(LPVOID none) { (void)none; load_main(); return 0; }
+static int load_start(void) {
+    HANDLE thread = CreateThread(NULL, 0, load_entry, NULL, 0, NULL);
+    if (thread) CloseHandle(thread);
+    return thread != NULL;
+}
+#else
+static void *load_entry(void *none) { load_main(); return none; }
+static int load_start(void) {
+    pthread_t thread;
+    pthread_attr_t how;
+    if (NO_THREADS || pthread_attr_init(&how) != 0) return 0;
+    pthread_attr_setdetachstate(&how, PTHREAD_CREATE_DETACHED);
+    int ok = pthread_create(&thread, &how, load_entry, NULL) == 0;
+    pthread_attr_destroy(&how);
+    return ok;
+}
+#endif
+long long load_begin(const char *path) {
+    load_order *order = (load_order *)malloc(sizeof *order);
+    lock_take(&load_lock);
+    long long at = load_slot(path);
+    *order = (load_order){NULL, at};
+    if (load_last) load_last->next = order; else load_first = order;
+    load_last = order;
+    if (load_threads < 0) {
+        load_threads = 0;
+        while (load_threads < LOAD_THREADS && load_start()) load_threads++;
+    }
+    signal_send(&load_asked);
+    lock_give(&load_lock);
+    return at;
+}
+long long load_state(long long at) {
+    lock_take(&load_lock);
+    /* Without threads a file is read when somebody looks for it. */
+    if (load_threads == 0 && load_first) load_next();
+    int state = loads[at].state;
+    lock_give(&load_lock);
+    return state;
+}
+#endif
+
+/* The bytes of a load that is here, "" for one that is not; its number is free again. */
+const char *load_take(long long at) {
+#if !defined(__wasm__)
+    lock_take(&load_lock);
+#endif
+    file_load load = loads[at];
+    loads[at] = (file_load){0};
+#if !defined(__wasm__)
+    lock_give(&load_lock);
+#endif
+    char *out = orion_text_alloc(load.size);
+    if (load.size) memcpy(out, load.bytes, (size_t)load.size);
+    out[load.size] = 0;
+    free(load.bytes);
+    free(load.path);
+    return out;
+}
+
+/* A number that is another when the file has been written, 0 when there is none. */
+long long file_stamp(const char *path) {
+#if defined(__wasm__)
+    (void)path;
+    return 0;
+#elif defined(_WIN32)
+    WIN32_FILE_ATTRIBUTE_DATA is;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &is)) return 0;
+    return ((long long)is.ftLastWriteTime.dwHighDateTime << 32 | is.ftLastWriteTime.dwLowDateTime) ^ (long long)is.nFileSizeLow << 40;
+#else
+    struct stat is;
+    if (stat(path, &is) != 0) return 0;
+#if defined(__APPLE__)
+    long long part = (long long)is.st_mtimespec.tv_nsec;
+#else
+    long long part = (long long)is.st_mtim.tv_nsec;
+#endif
+    return ((long long)is.st_mtime * 1000000000LL + part) ^ (long long)is.st_size << 40;
+#endif
+}
+
 /* --- Parallel multiply-add: dst[i] += src[i]*k, a stretch of the list a turn.
  * The multicore ECS system loop. The stretches are DISJOINT, so there are no
  * data races and the result is bit-identical to the serial one. List layout is
@@ -3540,6 +3716,139 @@ long long sock_local_port(long long sock) {
 }
 
 #endif
+
+/* ---- Values as bytes (orbs/config) ------------------------------------------
+ * A packed value is a text of bytes: the mark, a hash of the shape of its type, a
+ * hash of what follows, and then the fields one after the other, least byte first
+ * and with nothing between. The compiler writes a function for each type that puts
+ * and takes the fields in order. A reader that comes to the end stops giving, so
+ * bytes from anywhere can be read: `config_done` says whether all was as it should. */
+#define PACK_MARK "\2OrionP1"
+#define PACK_HEAD 24
+static ORION_TLS struct { char *bytes; size_t used, room; } packing;
+static ORION_TLS struct { const unsigned char *at, *end; int broken; long long held; } unpacking;
+
+static unsigned long long pack_hash(const char *bytes, size_t n) {
+    unsigned long long hash = 14695981039346656037ULL, word;
+    for (; n >= 8; bytes += 8, n -= 8) {
+        memcpy(&word, bytes, 8);
+        hash = (hash ^ word) * 1099511628211ULL;
+        hash ^= hash >> 29;
+    }
+    for (; n > 0; bytes++, n--) hash = (hash ^ (unsigned char)*bytes) * 1099511628211ULL;
+    return hash ^ hash >> 32;
+}
+
+static void pack_bytes(const void *from, size_t n) {
+    if (packing.room - packing.used < n) {
+        size_t room = (packing.room + n) * 2 + 256;
+        char *wider = (char *)realloc(packing.bytes, room);
+        if (!wider) { fprintf(stderr, "orion: out of memory\n"); exit(1); }
+        packing.bytes = wider;
+        packing.room = room;
+    }
+    memcpy(packing.bytes + packing.used, from, n);
+    packing.used += n;
+}
+
+long long config_begin(const char *shape) {
+    unsigned long long head[2] = {pack_hash(shape, (size_t)orion_tlen_c(shape)), 0};
+    packing.used = 0;
+    pack_bytes(PACK_MARK, 8);
+    pack_bytes(head, 16);
+    return 0;
+}
+long long config_put(long long word, long long width) { pack_bytes(&word, (size_t)width); return 0; }
+long long config_put_real(double value, long long width) {
+    float narrow = (float)value;
+    if (width == 4) pack_bytes(&narrow, 4); else pack_bytes(&value, 8);
+    return 0;
+}
+long long config_put_text(const char *text) {
+    long long n = orion_tlen_c(text);
+    pack_bytes(&n, 4);
+    pack_bytes(text, (size_t)n);
+    return 0;
+}
+const char *config_end(void) {
+    unsigned long long hash = pack_hash(packing.bytes + PACK_HEAD, packing.used - PACK_HEAD);
+    memcpy(packing.bytes + 16, &hash, 8);
+    char *out = orion_text_alloc((long long)packing.used);
+    memcpy(out, packing.bytes, packing.used);
+    out[packing.used] = 0;
+    free(packing.bytes);
+    memset(&packing, 0, sizeof packing);
+    return out;
+}
+
+static void pack_let_go(void) {
+    long long held = unpacking.held;
+    unpacking.held = 0;
+    if (held) orion_drop(held);
+}
+
+/* The text is held until `config_done`, for the program may be through with it.
+ * 0 when the bytes were packed for the shape, 1 when they are no packed value, 2
+ * when they were packed for another type and 3 when they have been changed. */
+long long config_open(const char *packed, const char *shape) {
+    size_t n = (size_t)orion_tlen_c(packed);
+    unsigned long long head[2];
+    if (n < PACK_HEAD || memcmp(packed, PACK_MARK, 8) != 0) return 1;
+    memcpy(head, packed + 8, 16);
+    if (head[0] != pack_hash(shape, (size_t)orion_tlen_c(shape))) return 2;
+    if (head[1] != pack_hash(packed + PACK_HEAD, n - PACK_HEAD)) return 3;
+    pack_let_go();
+    unpacking.held = (long long)(uintptr_t)packed;
+    orion_hold(unpacking.held);
+    unpacking.at = (const unsigned char *)packed + PACK_HEAD;
+    unpacking.end = (const unsigned char *)packed + n;
+    unpacking.broken = 0;
+    return 0;
+}
+static int pack_take(void *to, long long n) {
+    if (n > unpacking.end - unpacking.at) { unpacking.broken = 1; unpacking.at = unpacking.end; return 0; }
+    memcpy(to, unpacking.at, (size_t)n);
+    unpacking.at += n;
+    return 1;
+}
+/* A width below zero is one of a number that can be below zero too. */
+long long config_take(long long width) {
+    long long word = 0, bytes = width < 0 ? -width : width;
+    if (!pack_take(&word, bytes)) return 0;
+    if (width < 0 && bytes < 8 && word >> (bytes * 8 - 1)) word -= 1LL << (bytes * 8);
+    return word;
+}
+/* Which of `count` choices, 0 and broken when the bytes say one there is not. */
+long long config_take_choice(long long count) {
+    long long at = config_take(4);
+    if (at < count) return at;
+    unpacking.broken = 1;
+    return 0;
+}
+double config_take_real(long long width) {
+    float narrow = 0;
+    double value = 0;
+    if (width == 4) { pack_take(&narrow, 4); return narrow; }
+    pack_take(&value, 8);
+    return value;
+}
+/* How many follow. Each takes a byte at least, so no count can ask for more than is there. */
+long long config_take_count(void) {
+    long long n = config_take(4);
+    if (n > unpacking.end - unpacking.at) { unpacking.broken = 1; return 0; }
+    return n;
+}
+const char *config_take_text(void) {
+    long long n = config_take_count();
+    char *out = orion_text_alloc(n);
+    pack_take(out, n);
+    out[n] = 0;
+    return out;
+}
+long long config_done(void) {
+    pack_let_go();
+    return !unpacking.broken && unpacking.at == unpacking.end;
+}
 
 /* ---- Streaming file IO -----------------------------------------------------
  * Whole-file read/write cannot process anything larger than memory, and a

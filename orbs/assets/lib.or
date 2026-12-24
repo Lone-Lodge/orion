@@ -1,0 +1,124 @@
+# assets - files a game needs, read in the background while it goes on.
+#
+#   new_assets  want  arrivals  asset_or  is_missing  is_waiting  forget  refresh
+#
+#   edit files = new_assets()
+#   want(edit files, "cave.pack")
+#   loop path in arrivals(edit files): ...          # once a frame
+#
+# See README.md.
+
+external define load_begin(path: text) -> int
+external define load_state(at: int) -> int
+external define load_take(at: int) -> text
+external define file_stamp(path: text) -> int
+
+type AssetComing: path: text, at: number
+
+# The files that are here, those on their way in the order they were asked for, and
+# those there are none of. `stamps` tell when each was written.
+public type Assets: here: table of text, coming: list of AssetComing, missing: list of text, stamps: table of number
+
+public define new_assets() -> Assets:
+    example is_waiting(new_assets(), "a") is false
+    Assets{here: {}, coming: [], missing: [], stamps: {}}
+
+# Asks for a file. It is read on another thread, or fetched if the program is a page, and
+# comes with `arrivals`. One that is here or on its way is not read again.
+# no example: reads a file - proven by test_a_file_arrives
+public define want(edit assets: Assets, path: text) uses files:
+    if has(assets.here, path) or is_waiting(assets, path) or is_missing(assets, path): return
+    begin(edit assets, path)
+
+define begin(edit assets: Assets, path: text):
+    assets.stamps = set(assets.stamps, path, file_stamp(path))
+    assets.coming = append(assets.coming, AssetComing{path: path, at: load_begin(path)})
+
+# The files that have come since the last call. When a file comes is up to the disk, so
+# what has to be the same every time should wait until all it needs is here.
+# no example: reads a file - proven by test_a_file_arrives
+public define arrivals(edit assets: Assets) -> list of text uses files:
+    edit out: list of text = []
+    edit left: list of AssetComing = []
+    loop one in assets.coming:
+        state = load_state(one.at)
+        if state is 0:
+            left = append(left, one)
+        else:
+            content = load_take(one.at)
+            if state is 1:
+                assets.here = set(assets.here, one.path, content)
+                out = append(out, one.path)
+            else:
+                assets.missing = append(assets.missing, one.path)
+    assets.coming = left
+    out
+
+# The bytes of a file, or `other` if it is not here. A file of data is read with
+# `asset_or(files, "cave.pack", "") as result Cave`.
+public define asset_or(assets: Assets, path: text, other: text) -> text:
+    example asset_or(new_assets(), "a", "no") is "no"
+    get_or(assets.here, path, other)
+
+public define is_waiting(assets: Assets, path: text) -> truth:
+    example not is_waiting(new_assets(), "a")
+    loop one in assets.coming:
+        if one.path is path: return true
+    false
+
+# Was the file asked for, and is there none?
+public define is_missing(assets: Assets, path: text) -> truth:
+    example not is_missing(new_assets(), "a")
+    has(assets.missing, path)
+
+# Lets go of a file, or of having found none.
+# no example: changes what it is given - proven by test_a_file_arrives
+public define forget(edit assets: Assets, path: text):
+    if has(assets.here, path): assets.here = map_remove(assets.here, path)
+    edit missing: list of text = []
+    loop other in assets.missing:
+        if other is not path: missing = append(missing, other)
+    assets.missing = missing
+
+# Asks again for the files that have been written since they were read, or that were not
+# there. What is here stays until the new one comes. A page has no files to look at.
+# no example: reads a file - proven by test_a_file_arrives
+public define refresh(edit assets: Assets) uses files:
+    edit again: list of text = []
+    loop path in assets.here:
+        if file_stamp(path) is not assets.stamps[path] and not is_waiting(assets, path): again = append(again, path)
+    loop path in assets.missing:
+        if file_stamp(path) is not assets.stamps[path]: again = append(again, path)
+    loop path in again:
+        if is_missing(assets, path): forget(edit assets, path)
+        begin(edit assets, path)
+
+# --- Tests ---
+
+define all_arrivals(edit assets: Assets) -> list of text:
+    edit out: list of text = []
+    loop _i in 0 until 5000:
+        out = out + arrivals(edit assets)
+        if length(assets.coming) is 0: break
+        sleep_ms(1)
+    out
+
+define test_a_file_arrives():
+    path = "assets_test.tmp"
+    bytes = text_of([1, 0, 255, 7])
+    require file_write(path, bytes) is 1
+    edit files = new_assets()
+    want(edit files, path)
+    want(edit files, path)
+    want(edit files, "assets_test.none")
+    require is_waiting(files, path) and asset_or(files, path, "no") is "no"
+    require all_arrivals(edit files) is [path]
+    require bytes_of(asset_or(files, path, "")) is [1, 0, 255, 7] and is_missing(files, "assets_test.none")
+    refresh(edit files)
+    require length(files.coming) is 0
+    require file_write(path, "longer than before") is 1
+    refresh(edit files)
+    require all_arrivals(edit files) is [path] and asset_or(files, path, "") is "longer than before"
+    forget(edit files, path)
+    require asset_or(files, path, "gone") is "gone"
+    require file_write(path, "") is 1
