@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
+  through the day, soft shadows, lamps, materials, and looks of your own in Orion.
+  `examples/town` is drawn with it, in a window and in a page, and has day and night.
 - **Shaders in Orion.** `shader_of(f)` turns an ordinary function into a shader for the
   graphics card, and refuses what a card cannot do when the program is built.
 - **`gpu` and `shader` orbs** - drawing and counting on the graphics card with those
