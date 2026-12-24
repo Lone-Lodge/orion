@@ -2148,6 +2148,14 @@ long long file_stamp(const char *path) {
 #endif
 }
 
+/* --- The door into a running program, for orbs/bridge ---
+ * Shut here. live.c opens it, and is linked only while a program is being worked on. */
+__attribute__((weak)) long long live_on(void) { return 0; }
+__attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
+__attribute__((weak)) long long live_next(void) { return -1; }
+__attribute__((weak)) const char *live_question(long long who) { (void)who; return orion_text_from_c(""); }
+__attribute__((weak)) long long live_answer(long long who, const char *said) { (void)who; (void)said; return -1; }
+
 /* --- Parallel multiply-add: dst[i] += src[i]*k, a stretch of the list a turn.
  * The multicore ECS system loop. The stretches are DISJOINT, so there are no
  * data races and the result is bit-identical to the serial one. List layout is
@@ -3639,6 +3647,12 @@ const char *tcp_recv(long long conn, long long maxlen) {
     out[r] = 0;
     free(buf);
     return out;
+}
+
+/* What has come, straight into `to`: how much, or 0 at the end and at a fault. */
+long long tcp_recv_into(long long conn, char *to, long long most) {
+    int r = recv((orion_sock_t)conn, to, (int)most, 0);
+    return r > 0 ? r : 0;
 }
 
 long long tcp_close(long long h) {
