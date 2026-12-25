@@ -18,6 +18,11 @@ and writes hold what they should, and are they long enough for the whole loop? I
 the copy runs, which asks nothing and which clang makes run four `f32` at a time. If
 not, the loop runs as written and stops where it should. The answers are the same.
 
+`short_loops` does another thing: a `loop parallel` whose turns only reckon and write their
+own is called as `orion_par_short`. The runtime sees how long its turns take, and when all of
+them are over in less than it takes to wake the other threads, they run where they are. A turn
+that may wait for another, by reading a file, a slot or the net, always has threads.
+
 A loop gets a copy when
 
 - it goes over whole numbers, up to an end that is known when it starts, and has no

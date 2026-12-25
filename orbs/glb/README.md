@@ -8,7 +8,7 @@ rules.
 type State: render: Render, fox: Glb, foxes: GlbModel
 
 define begin(_s: Screen) -> State:
-    fox = model_from(embed "fox.glb")
+    fox = model_in(embed "fox.glb")
     State{render: new_render(), fox: fox, foxes: on_card(fox)}
 
 define frame(it: State, s: Screen) -> State:
@@ -16,21 +16,17 @@ define frame(it: State, s: Screen) -> State:
     runs = actor(vec3(0, 0, 0), stance(it.fox, "Run", s.time))
     draw_scene(edit now.render, view(s, eye_round(vec3(0, 1, 0), 0.6, 0.3, 6), day(10)), actors_of(edit now.foxes, [runs]))
     now
-
-define model_from(bytes: text) -> Glb:
-    choose read_glb(bytes):
-        ok(it) then it
-        error(why) then ...
 ```
 
 `embed` puts the file in the program when it is built. To read it while the game goes on, take
-the bytes from [`assets`](../assets/README.md): `read_glb(asset_or(files, "fox.glb", ""))`.
+the bytes from [`assets`](../assets/README.md): `model_in(asset_or(files, "fox.glb", ""))`.
 
 - **In Blender:** File, Export, glTF 2.0, and the format glTF Binary (.glb). Leave
   compression off. Every action becomes a movement with its name. Up is y here and ahead
   is z, and Blender's exporter turns it that way by itself.
 - **What stands still**, thousands of times: `copies_of(tree, items)`, where `items` are as in
   `copies`. Their colour is laid over the model's own, so white leaves it as it is.
+  That goes for light of its own too: a lantern painted black is put out.
 - **What moves** is an `Actor`: a place, a turn, a size and a `Stance`. All in the list are
   drawn at once and the card bends their corners, so a crowd is cheap.
 - **A `Stance` is a value.** `mix_stance(walk, run, 0.3)` is a third of the way from one to
@@ -40,11 +36,12 @@ the bytes from [`assets`](../assets/README.md): `read_glb(asset_or(files, "fox.g
   movements on the figures there.
 - **As a shape:** `whole_mesh(house, at_rest(house))` is a `Mesh` for `physics` or `shape`,
   and `box_of` tells how large it is.
-- **A file that is wrong is refused**, with what is wrong with it, and never stops a program.
+- **A file that is wrong never stops a program.** `model_in` says in the log what is wrong and
+  gives a model with nothing in it. `read_glb` hands you the reason instead.
 
 | | |
 |---|---|
-| read | `read_glb` |
+| read | `model_in` `read_glb` |
 | hold | `at_rest` `stance` `mix_stance` `held_at` `movement_names` `movement_length` `add_movement` |
 | draw | `on_card` `copies_of` `actor` `actors_of` |
 | as a shape | `whole_mesh` `box_of` |
