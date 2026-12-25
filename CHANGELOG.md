@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`weather`, `scenery` and `thunder` orbs** - weather that changes the world. Rain, snow, wind,
+  thunder and mist follow from the air by themselves; the ground gets wet, snow settles and
+  keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
+  it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
+  what one hears. `examples/skies` is a farm to try it on.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
@@ -101,6 +106,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `.wav` is dropped in the page, or given to the program when it is run.
 - **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
   models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
+  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`glb` orb** - models from Blender and other programs, with their pictures, bones and
   movements: thousands that stand still, or each in a stance of its own, bent by the card.
 - **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
@@ -229,6 +236,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   or an `edit` parameter, and also as `append(append(xs, a), b)` and `xs += [a, b]`. Whether somebody
   else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
   `orbit slowfacts`, which listed those that copied, is gone.
+- **A step of `physics` costs a half to a quarter**, with the same answers: a bridge of 13
+  planks with ten who stand on it goes from 0.49 to 0.14 ms a step, six balls that roll among
+  700 resting boxes from 0.94 to 0.33 ms, 700 boxes that all move from 3.6 to 2.0 ms. Most of
+  it is the compiler's, so other programs gain as well: a variable of a record of numbers is
+  kept as its numbers, long functions get small ones put in place, a list that is read before
+  an `if` or written in a loop is not counted for it, and a `loop parallel` with little to do
+  takes its turns on one thread.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
@@ -276,6 +290,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
   of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
   Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
+- A picture that draws a great many kinds of things (more than 4,096 lists lent for one
+  picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
   is made for what that function answers, and not for a number.
 - A key that is down when a window opens is down in its first `Screen` too.

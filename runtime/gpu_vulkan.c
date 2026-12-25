@@ -67,6 +67,8 @@ typedef struct {
     char shapes[32]; /* 'b' for a list, 'p' for a picture */
 } thing;
 
+static i64 lent_now; /* how many lists these commands have been lent */
+
 /* What a list of commands needs until the card is done with it. */
 #define RING_BYTES (4u << 20)
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; unsigned char *at; VkDeviceSize used, room; } ring;
@@ -217,6 +219,7 @@ static VkCommandBuffer commands(void) {
     m->dead_count = 0;
     for (int i = 0; i < m->ring_count; i++) m->rings[i].used = 0;
     m->ring_now = 0;
+    lent_now = 0;
     for (int i = 0; i < m->set_count; i++) pvkResetDescriptorPool(device, m->sets[i], 0);
     m->set_now = 0;
     VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -296,16 +299,23 @@ static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes
     if (bytes > there) memset(to + there, 0, (size_t)bytes - there);
 }
 
-/* The list as a gift for the next draws: a number below 0. */
-#define LENT_ROOM 4096
-static gift lent[LENT_ROOM];
-static unsigned lent_count;
+/* The list as a gift for the next draws: a number below 0. The numbers go round, but never
+ * back to one that these commands were given: then there is made more room. */
+static gift *lent;
+static i64 lent_room, lent_next;
 i64 gpu_lend(const void *list) {
     gift g;
     VkDeviceSize bytes = list_bytes(list);
     list_copy_to(lend(bytes, &g), list, bytes);
-    lent[lent_count % LENT_ROOM] = g;
-    return -(i64)(lent_count++ % LENT_ROOM) - 1;
+    if (lent_now == lent_room) {
+        lent_next = lent_room;
+        lent_room = lent_room ? lent_room * 2 : 1024;
+        lent = realloc(lent, (size_t)lent_room * sizeof *lent);
+        if (!lent) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    } else if (lent_next == lent_room) lent_next = 0;
+    lent[lent_next++] = g;
+    lent_now++;
+    return -lent_next;
 }
 
 static void buffer_fill(thing *t, const void *list) {
@@ -920,6 +930,9 @@ i64 gpu_close(void) {
     pvkDestroyDevice(device, NULL);
     if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
     pvkDestroyInstance(instance, NULL);
+    free(lent);
+    lent = NULL;
+    lent_room = lent_next = lent_now = 0;
     free(things);
     things = NULL;
     thing_count = 0;
