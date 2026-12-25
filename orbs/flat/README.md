@@ -1,0 +1,76 @@
+# flat
+
+Games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps
+of tiles, layers behind one another, mist, an eye that follows, and light with soft shadows on
+all of it.
+
+```orion
+type Game: flat: Flat, eye: Scope, fox: number, at: Vec2
+
+define begin(_s: Screen) -> Game:
+    edit sheet = new_sheet(sharp: true)
+    fox = add_moves(edit sheet, "fox", [pixel_drawing([".rr.", "rrrr"], {"r": 4280303808 as u32}), ...], 12)
+    Game{flat: new_flat(sheet), eye: scope(vec2(0, 0), 12), fox: fox, at: vec2(0, 0)}
+
+define frame(it: Game, s: Screen) -> Game:
+    edit g = it
+    glide(edit g.eye, g.at, s.step)
+    fox = Sprite{..sprite(g.fox, g.at, vec2(2, 1)), solid: 3}
+    lamp = Sprite{..sprite(g.fox, vec2(4, 3), vec2(0.3, 0.3)), glow: 60, tint: vec4(1, 0.7, 0.3, 1)}
+    draw_flat(edit g.flat, g.eye, s, s.time, [backdrop(), haze(0.2), sprites(data([fox, lamp]))])
+    g
+```
+
+- **A picture is a list of layers**, from the back to the front, and each is one draw, whatever
+  it holds. `sprites` is a list of `Sprite`, `tile_map` a map, `haze` air that beams stand in, `backdrop`
+  the sky with its sun.
+- **Every layer can lie behind the plane.** `Layer{..sprites(trees), far: 0.6}` goes by slower the farther away
+  it is, 1 not at all.
+- **Light belongs to things, not to a list of lamps.** `glow` says how much light a metre of a
+  sprite gives off, `solid` how much it stops. All of them light, shade and bounce, at no
+  cost for each: see [`shine`](../shine).
+- **The card does the moving.** Which drawing is next, grass in the wind and mist are worked out on the
+  card. A list that is kept there, `sprites(kept)`, can be moved by a `work` of your own, and
+  then a hundred thousand fireflies cost the program nothing.
+- **It keeps up.** When pictures come late it draws fewer pixels, and says nothing about it. `fine` sets
+  it by hand.
+
+## Pictures
+
+| | |
+|---|---|
+| `drawing_of(image)` | from a file, by way of `read_png` or `read_jpg` |
+| `pixel_drawing(rows, colours)` | written as text, a sign for each pixel, so that a person or an AI can read it |
+| `painted(width, height, paint)` | worked out, pixel by pixel |
+
+They go on a `Sheet` with `add_drawing`, or `add_moves` for several that follow one another, and all are one
+picture on the card. `round` in a `Drawing` makes it bulge, so that light falls on it as on a cushion, with
+no other picture to paint. `glow` says which of its pixels glow: the glass of a lamp, not its iron.
+
+## Maps
+
+`tile_map(cells, grid, kinds)` draws a kept list with a number for each tile, all of the map in one
+draw, so a map of a million tiles costs no more than what is seen of it. A kind has **sixteen
+drawings for its edges**, which lie *between* the tiles: each looks at the four tiles whose corners
+it covers, and that is enough for every edge, corner and slope there is. `tile_shape` says where the
+ground is in each of them. A `fill` that is seen through them can be many tiles wide, so nobody sees
+that the ground repeats. Kinds with a higher number lie over those with a lower.
+
+[`tiles`](../tiles) has the map itself, the ground of it for `physics`, and somebody who runs and jumps.
+
+## The eye
+
+`scope(at, high)` sees `high` metres from top to bottom. `glide` follows softly and as fast at any number of
+pictures a second, `kept_within` stops at the end of the world, `jolt` shakes. `under` is where in the world
+the mouse points, and `on_screen` the other way.
+
+## Good to know
+
+- Sprites are drawn in the order they lie in their list. Sort them yourself, by `at.y` in a game
+  seen from above.
+- What is drawn much smaller than it was painted flickers a little: nothing smaller is kept of it.
+- `draw_flat(..., on: some(p))` draws on a picture instead of the screen.
+- `ui` goes on top: call `draw_ui` after.
+
+`examples/lantern` is a wood with a cave under it, with all of this at once. `tools/screen_test.sh`
+looks at what it draws, natively and in a page.

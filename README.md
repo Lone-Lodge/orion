@@ -101,6 +101,7 @@ runnable in the browser.
 
 ```
 orbs/       the libraries, and the compiler itself (lex, parse, ir, emit)
+kits/       things a game may choose: `use` finds them as it finds an orb
 runtime/    the C runtime the emitted code links against
 vendor/     third-party C an orb links against: sqlite, whisper.cpp
 tools/      bootstrap, test harnesses, benches, the LSP, orbit, the playground
