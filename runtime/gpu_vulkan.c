@@ -920,7 +920,8 @@ i64 gpu_show(void) {
     part[2] = 0, part[0] = part[1] = 0;
     if (clear_wanted) pass_begin();
     pass_end();
-    if (!surface) {
+    /* A program may close its window in the middle of a picture. */
+    if (!surface || !wnd_handle(1)) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
         return 0;
     }
