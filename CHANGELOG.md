@@ -11,6 +11,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   whole figures of `motion`, and the others are drawn by the card from recordings of the same.
   `examples/market` is a square full of them, in a window and in a page.
 - **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
+- **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
+  air that goes round what stands there. Effects of your own are functions in Orion.
+  `examples/blaze` is a village to light, put out and blow up.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
@@ -150,6 +156,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A whole number is no longer taken for the address of a value.** The heap let go of a word
+  that looked like one when it was let go, also when it had been a number all along. In a web page,
+  where addresses are small, that freed what was still in use and ended in "memory access out of
+  bounds". Now all that holds a value writes down that it does, and lets go of only that.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.
