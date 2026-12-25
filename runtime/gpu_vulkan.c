@@ -13,6 +13,8 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #else
 #include <dlfcn.h>
+#include <pthread.h>
+#include <unistd.h>
 typedef struct _XDisplay Display;
 typedef unsigned long Window, VisualID;
 #define VK_USE_PLATFORM_XLIB_KHR
@@ -47,6 +49,7 @@ VK_GLOBAL(VK_POINTER) VK_INSTANCE(VK_POINTER) VK_SURFACE(VK_POINTER) VK_DEVICE(V
 /* What the program keeps on the card, by the number it was given. A number is never
  * used again, so one that was given back finds nothing. */
 typedef enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK } thing_kind;
+typedef struct making making;
 typedef struct {
     thing_kind kind;
     VkDeviceMemory memory;
@@ -57,8 +60,7 @@ typedef struct {
     VkDeviceMemory depth_memory;
     VkFramebuffer frame;
     uint32_t width, height;
-    VkPipeline pipeline;
-    VkPipeline bright_pipeline; /* the same look on a picture of light, made when it is needed */
+    making *pipelines[2]; /* on colours, and the same look on light */
     VkShaderModule vertex, pixel;
     int how, bright;            /* LOOK_..., and whether a picture holds light */
     VkPipelineLayout layout;
@@ -180,6 +182,7 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
 }
 
 /* ---- The list of commands ---- */
+static void pipeline_end(making *it);
 static void thing_end(thing *t) {
     if (t->frame) pvkDestroyFramebuffer(device, t->frame, NULL);
     if (t->view) pvkDestroyImageView(device, t->view, NULL);
@@ -189,8 +192,7 @@ static void thing_end(thing *t) {
     if (t->buffer) pvkDestroyBuffer(device, t->buffer, NULL);
     if (t->memory) pvkFreeMemory(device, t->memory, NULL);
     if (t->depth_memory) pvkFreeMemory(device, t->depth_memory, NULL);
-    if (t->pipeline) pvkDestroyPipeline(device, t->pipeline, NULL);
-    if (t->bright_pipeline) pvkDestroyPipeline(device, t->bright_pipeline, NULL);
+    for (int i = 0; i < 2; i++) pipeline_end(t->pipelines[i]);
     if (t->vertex) pvkDestroyShaderModule(device, t->vertex, NULL);
     if (t->pixel) pvkDestroyShaderModule(device, t->pixel, NULL);
     if (t->layout) pvkDestroyPipelineLayout(device, t->layout, NULL);
@@ -513,8 +515,7 @@ static void layout_make(thing *t, const char *shapes) {
 }
 
 /* A pipeline is for one kind of picture. */
-static VkPipeline pipeline_make(thing *t, int bright) {
-    VkPipeline made;
+static VkResult look_made(const thing *t, int bright, VkPipeline *made) {
     VkPipelineShaderStageCreateInfo stages[] = {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, t->vertex, "main", NULL},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, t->pixel, "main", NULL}};
@@ -537,8 +538,148 @@ static VkPipeline pipeline_make(thing *t, int bright) {
     VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
     VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
                                          &blend, &dynamic, t->layout, pass_new[bright], 0, VK_NULL_HANDLE, 0};
-    must(pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &made), "take a shader");
-    return made;
+    return pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+}
+
+static VkResult work_made(const thing *t, VkPipeline *made) {
+    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
+    return pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+}
+
+/* The driver takes up to a second for a shader it has not seen, and a game has a hundred.
+ * They are made on threads of their own while the program goes on, and waited for when they
+ * are used. One that nobody has begun by then is made by the one who waits. */
+struct making { thing of; int bright, begun, done; VkResult said; VkPipeline made; making *next; };
+#define MAKERS 8
+static making *making_first, *making_last;
+static int makers, making_ends;
+#ifdef _WIN32
+static HANDLE maker[MAKERS];
+static SRWLOCK making_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE making_news = CONDITION_VARIABLE_INIT;
+#define MAKING_LOCK() AcquireSRWLockExclusive(&making_lock)
+#define MAKING_GIVE() ReleaseSRWLockExclusive(&making_lock)
+#define MAKING_WAIT() SleepConditionVariableSRW(&making_news, &making_lock, INFINITE, 0)
+#define MAKING_TELL() WakeAllConditionVariable(&making_news)
+#else
+static pthread_t maker[MAKERS];
+static pthread_mutex_t making_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t making_news = PTHREAD_COND_INITIALIZER;
+#define MAKING_LOCK() pthread_mutex_lock(&making_lock)
+#define MAKING_GIVE() pthread_mutex_unlock(&making_lock)
+#define MAKING_WAIT() pthread_cond_wait(&making_news, &making_lock)
+#define MAKING_TELL() pthread_cond_broadcast(&making_news)
+#endif
+
+/* With the lock, which is given back meanwhile. */
+static void pipeline_make(making *it) {
+    it->begun = 1;
+    MAKING_GIVE();
+    VkResult said = it->of.kind == THING_WORK ? work_made(&it->of, &it->made) : look_made(&it->of, it->bright, &it->made);
+    MAKING_LOCK();
+    it->said = said;
+    it->done = 1;
+    MAKING_TELL();
+}
+
+#ifdef _WIN32
+static DWORD WINAPI maker_works(void *unused) {
+#else
+static void *maker_works(void *unused) {
+#endif
+    (void)unused;
+    MAKING_LOCK();
+    while (!making_ends) {
+        making *it = making_first;
+        if (!it) {
+            MAKING_WAIT();
+            continue;
+        }
+        making_first = it->next;
+        if (!it->begun) pipeline_make(it);
+    }
+    MAKING_GIVE();
+    return 0;
+}
+
+static void makers_end(void);
+static void makers_begin(void) {
+    static int told;
+    /* The driver may not be in the middle of one when the program ends. */
+    if (!told++) atexit(makers_end);
+#ifdef _WIN32
+    SYSTEM_INFO has;
+    GetSystemInfo(&has);
+    int cores = (int)has.dwNumberOfProcessors;
+#else
+    int cores = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    making_ends = 0;
+    for (makers = 0; makers < MAKERS && makers < cores - 1; makers++) {
+#ifdef _WIN32
+        if (!(maker[makers] = CreateThread(NULL, 0, maker_works, NULL, 0, NULL))) break;
+#else
+        if (pthread_create(&maker[makers], NULL, maker_works, NULL)) break;
+#endif
+    }
+}
+
+static void makers_end(void) {
+    MAKING_LOCK();
+    making_ends = 1;
+    making_first = NULL;
+    MAKING_TELL();
+    MAKING_GIVE();
+    for (int i = 0; i < makers; i++) {
+#ifdef _WIN32
+        WaitForSingleObject(maker[i], INFINITE);
+        CloseHandle(maker[i]);
+#else
+        pthread_join(maker[i], NULL);
+#endif
+    }
+    makers = 0;
+}
+
+static making *pipeline_begin(const thing *t, int bright) {
+    making *it = calloc(1, sizeof *it);
+    if (!it) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    it->of = *t;
+    it->bright = bright;
+    if (!makers) makers_begin();
+    MAKING_LOCK();
+    if (making_first) making_last->next = it;
+    else making_first = it;
+    making_last = it;
+    MAKING_TELL();
+    MAKING_GIVE();
+    return it;
+}
+
+static VkPipeline pipeline_of(making *it) {
+    MAKING_LOCK();
+    if (!it->begun) pipeline_make(it);
+    while (!it->done) MAKING_WAIT();
+    MAKING_GIVE();
+    must(it->said, "take a shader");
+    return it->made;
+}
+
+static void pipeline_end(making *it) {
+    if (!it) return;
+    MAKING_LOCK();
+    /* Nobody has to make it any longer. */
+    making **at = &making_first, *before = NULL;
+    while (*at && *at != it) before = *at, at = &before->next;
+    if (*at) {
+        *at = it->next;
+        if (making_last == it) making_last = before;
+    }
+    while (it->begun && !it->done) MAKING_WAIT();
+    MAKING_GIVE();
+    if (it->made) pvkDestroyPipeline(device, it->made, NULL);
+    free(it);
 }
 
 i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corners, const void *pixels, const char *shapes, i64 how) {
@@ -549,7 +690,7 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     t->vertex = module_of(corners);
     t->pixel = module_of(pixels);
     t->how = (int)how;
-    t->pipeline = pipeline_make(t, 0);
+    for (int i = 0; i < 2; i++) t->pipelines[i] = pipeline_begin(t, i);
     return id;
 }
 
@@ -558,11 +699,8 @@ i64 gpu_work(const char *text, const void *words, const char *shapes) {
     i64 id = thing_new(THING_WORK);
     thing *t = thing_at(id);
     layout_make(t, shapes);
-    VkShaderModule module = module_of(words);
-    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
-    must(pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &t->pipeline), "take a shader");
-    pvkDestroyShaderModule(device, module, NULL);
+    t->vertex = module_of(words);
+    t->pipelines[0] = pipeline_begin(t, 0);
     return id;
 }
 
@@ -646,8 +784,7 @@ static void draw_ready(i64 look) {
     pass_begin();
     VkDescriptorSet set = gifts_set(t);
     int bright = thing_at(target)->bright;
-    if (bright && !t->bright_pipeline) t->bright_pipeline = pipeline_make(t, 1);
-    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, bright ? t->bright_pipeline : t->pipeline);
+    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_of(t->pipelines[bright]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
 }
 
@@ -668,7 +805,7 @@ static void run_ready(i64 work) {
     pass_end();
     in_order();
     VkDescriptorSet set = gifts_set(t);
-    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->pipeline);
+    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_of(t->pipelines[0]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
 }
 
@@ -926,6 +1063,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
 
 i64 gpu_close(void) {
     if (!device) return 0;
+    makers_end();
     pvkDeviceWaitIdle(device);
     for (i64 i = 1; i < thing_count; i++) thing_end(&things[i]);
     for (int i = 0; i < MOMENTS; i++) {

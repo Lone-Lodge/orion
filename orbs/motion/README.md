@@ -1,7 +1,8 @@
 # motion
 
-People and animals that move. They have a skeleton, and rules in place of recordings: say
-where somebody wants to go, and it walks, runs, turns and stops as its legs allow. On top
+People and animals that move. Say where somebody wants to go, and it walks, runs, turns and
+stops as its legs allow. Rules put the feet where they stand, and how people hold the rest of
+their body was drawn by hand. On top
 of [`world`](../world) and [`physics`](../physics).
 
 ```orion
@@ -44,6 +45,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | throw somebody | `fall` |
 | to draw | `skeletons` `bones` `bone_count` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
+| the moves drawn by hand | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_fall` `move_land` `move_over` |
 | moved by somebody else | `held` in `Crowd`, `walk_alone` `limb_to` |
 
 ## To draw them
@@ -56,6 +58,20 @@ loop k in 0 until bone_count:
 
 `bones` lie as `Copy` does in [`render`](../render): one mesh for each of the 18 bones,
 one metre wide, high and deep, and everybody's in one list. `bone_at` says which is which.
+
+## Moves drawn by hand
+
+How people stand, walk, run, jump and land is from Universal Animation Library 1 and 2 by
+[Quaternius](https://quaternius.com), who gave them to everybody (CC0). They are 33 KB in
+`person.moves`, which [`tools/moves`](../../tools/moves) makes. `pose_of` uses them for everybody
+on two legs, so nothing needs to be asked for. To hold a figure in one of them yourself:
+
+```orion
+p = on_its_feet(placed(move_at(move_land, 0.4), f), f, feet)
+```
+
+`placed` makes it as large as the figure, turned and leaning as it is, and `on_its_feet` bends the
+legs to where the feet stand. Animals are held by rules alone.
 
 ## Recorded movement
 
@@ -75,7 +91,7 @@ many times a second, and holds the feet still that stand.
 
 ## How long it takes
 
-A thousand people on four cores of a cloud machine: 2 ms for a step, 5 ms for all their
+A thousand people on four cores of a cloud machine: 3 ms for a step, 7 ms for all their
 skeletons and bones, and what `physics` takes for a thousand bodies that move, about 10 ms.
 Skeletons are only for those who are drawn. One who has fallen is eleven bodies.
 
