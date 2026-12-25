@@ -1,0 +1,726 @@
+# camera - where one looks from in a game or a film.
+#
+#   Camera  new_camera
+#   Actor
+#   to play     through_eyes  from_behind  from_above  way_on_ground
+#   to tell     Shot  shot_still  shot_from  shot_rail  shot_close  shot_over  shot_two
+#               shot_round  filmed  choose_shot  Cut  cut_to  play_film  film_length
+#   for all     glide  quake
+#   by phone    hold_phone  phone_again  Take  new_take  record  hand_at
+#
+#   edit c = new_camera()
+#   eye = from_behind(edit c, actor, look, clear, s.step)
+#   draw_scene(edit r, view(s, eye, day(9)), scene)
+#
+# A camera is a value and only sums: it draws nothing and reads no keys. See README.md.
+
+use math
+use render
+
+# Who is looked at, or through. `at` is where the feet are, `face` the way it faces, `high`
+# how high its eyes sit and `speed` metres a second.
+public type Actor: at: Vec3, face: Vec3, high: f32, speed: Vec3
+
+# What a camera remembers from one picture to the next. `eye` is what it saw last, `turned`
+# and `tilt` the way of the player's look, `far` how far off it stays, and `wide` how much
+# wider than high the picture is. The rest is its own.
+public type Camera: eye: Eye, turned: f32, tilt: f32, far: f32, wide: f32, middle: Vec3, goal: Vec3, goal_far: f32, room: f32, paces: f32, quaking: f32, time: f32, new: truth, was: Eye, glides: f32, left: f32, ahead: Vec3, steers: Vec3, cuts: truth, shot: Shot, number: number, shown: f32, face: Vec3, hand: Vec3, phone: Vec3, phone_from: Vec3, phone_new: truth
+
+half_turn = 3.14159265
+
+public define new_camera() -> Camera:
+    example new_camera().far is 4
+    nowhere_yet = vec3(0, 0, 0)
+    ahead = vec3(0, 0, -1)
+    seen = eye_at(nowhere_yet, ahead)
+    Camera{
+        eye: seen, turned: 0, tilt: 0.25, far: 4, wide: 1.78, middle: nowhere_yet, goal: nowhere_yet, goal_far: 4, room: 1, paces: 0, quaking: 0, time: 0, new: true,
+        was: seen, glides: 0, left: 0, ahead: ahead, steers: ahead, cuts: false, shot: shot_still(nowhere_yet, nowhere_yet), number: 0 - 1, shown: 0, face: ahead,
+        hand: nowhere_yet, phone: nowhere_yet, phone_from: nowhere_yet, phone_new: true}
+
+# --- Sums ---
+
+# How much of what is left to go in `dt` seconds. The same after a second in 30 steps or 240.
+define part_in(dt: f32, haste: f32) -> f32:
+    1 - exp(0 - max(dt, 0) * haste)
+
+define softly(x: f32) -> f32:
+    t = clamp(x, 0, 1)
+    t * t * (3 - 2 * t)
+
+# The way one looks: turned about the up axis, and `tilt` from above.
+define way_of(turned: f32, tilt: f32) -> Vec3:
+    vec3(0 - sin(turned) * cos(tilt), 0 - sin(tilt), 0 - cos(turned) * cos(tilt))
+
+# On the ground, one metre long. `other` when there is none, as for one who looks straight down.
+define flat_way(v: Vec3, other: Vec3) -> Vec3:
+    long = sqrt(v.x * v.x + v.z * v.z)
+    if long < 0.0001 then other else vec3(v.x / long, 0, v.z / long)
+
+# To the right of one who looks `ahead`.
+define beside_of(ahead: Vec3) -> Vec3:
+    level = flat_way(ahead, vec3(0, 0, -1))
+    vec3(0 - level.z, 0, level.x)
+
+# Along the ground to the right, and up.
+define turned_look(ahead: Vec3, right: f32, up: f32) -> Vec3:
+    turned = atan2(0 - ahead.x, 0 - ahead.z) - right
+    tilt = atan2(0 - ahead.y, sqrt(ahead.x * ahead.x + ahead.z * ahead.z)) - up
+    way_of(turned, clamp(tilt, -1.55, 1.55))
+
+# Something that wanders about 0, never the same and never jerky.
+define sway(t: f32, seed: f32) -> f32:
+    (sin(t + seed) + sin(t * 1.73 + seed * 2.1) * 0.6 + sin(t * 3.1 + seed * 0.7) * 0.3) / 1.9
+
+define head_of(a: Actor) -> Vec3:
+    vec3(a.at.x, a.at.y + a.high, a.at.z)
+
+define mix_eye(a: Eye, b: Eye, part: f32) -> Eye:
+    from = mix(a.from, b.from, part)
+    one = sub(a.at, a.from)
+    two = sub(b.at, b.from)
+    # The looks are mixed as ways, so that it neither dives nor swings on the way over.
+    ahead = norm(mix(norm(one), norm(two), part))
+    ways = if magnitude(ahead) < 0.5 then norm(two) else ahead
+    long = magnitude(one) + (magnitude(two) - magnitude(one)) * part
+    Eye{
+        from: from, at: add(from, scale(ways, long)), fov: a.fov + (b.fov - a.fov) * part, lean: a.lean + (b.lean - a.lean) * part,
+        sharp_at: if a.sharp_at > 0 and b.sharp_at > 0 then a.sharp_at + (b.sharp_at - a.sharp_at) * part else max(a.sharp_at, b.sharp_at),
+        blur: a.blur + (b.blur - a.blur) * part}
+
+# What every camera ends with: gliding over from what was seen before, and quakes.
+define seen_as(edit c: Camera, goal: Eye, dt: f32) -> Eye:
+    c.time += dt
+    edit eye = goal
+    if c.left > 0:
+        eye = mix_eye(c.was, goal, softly(1 - c.left / c.glides))
+        c.left = max(c.left - dt, 0)
+    c.eye = eye
+    ahead = sub(eye.at, eye.from)
+    c.ahead = flat_way(ahead, c.ahead)
+    c.new = false
+    if c.quaking <= 0: return eye
+    much = c.quaking * c.quaking * 0.05
+    c.quaking = max(c.quaking - dt * 1.3, 0)
+    way = scale(turned_look(norm(ahead), sway(c.time * 27, 1) * much, sway(c.time * 31, 5) * much), magnitude(ahead))
+    Eye{..eye, at: add(eye.from, way), lean: eye.lean + sway(c.time * 23, 9) * much}
+
+# --- For all cameras ---
+
+# What is seen from now on comes softly, in `seconds`, from what is seen now: say it where
+# one camera takes over from another.
+public define glide(edit c: Camera, seconds: f32):
+    c.was = c.eye
+    c.glides = max(seconds, 0.001)
+    c.left = if c.new then 0 else c.glides
+
+# The ground shakes. 0.3 is a heavy step, 1 a house that falls close by. More of them add up.
+public define quake(edit c: Camera, strength: f32):
+    c.quaking = clamp(c.quaking + strength, 0, 1.5)
+
+# Where a stick or four keys want to go, as a way on the ground and up to one metre long:
+# x is to the right in the picture and y into it. While the stick is held through a cut in
+# a film it goes on the way it went, and nobody turns back into the door they came from.
+public define way_on_ground(edit c: Camera, x: f32, y: f32) -> Vec3:
+    long = sqrt(x * x + y * y)
+    if long < 0.1:
+        c.cuts = false
+        c.steers = c.ahead
+        return vec3(0, 0, 0)
+    if not c.cuts: c.steers = c.ahead
+    k = 1 / max(long, 1)
+    right = beside_of(c.steers)
+    add(scale(right, x * k), scale(c.steers, y * k))
+
+# --- To play ---
+
+# Through the eyes of `who`. `right` and `up` are how far the player has turned the look
+# since the last picture, in radians. `bobs` is how much one feels the steps, 0 for not at all.
+public define through_eyes(edit c: Camera, who: Actor, right: f32, up: f32, dt: f32, bobs: f32 = 0.5, fov: f32 = 1.05) -> Eye:
+    c.turned -= right
+    c.tilt = clamp(c.tilt - up, -1.5, 1.5)
+    head = head_of(who)
+    # A stair is felt as a slope.
+    c.middle = vec3(head.x, if c.new or abs(c.middle.y - head.y) > 1.5 then head.y else c.middle.y + (head.y - c.middle.y) * part_in(dt, 14), head.z)
+    fast = sqrt(who.speed.x * who.speed.x + who.speed.z * who.speed.z)
+    # Two steps take about as long as the body is high.
+    c.paces += fast * dt / max(who.high, 0.2)
+    felt = bobs * min(fast / 3, 1)
+    turned = c.turned + c.hand.x
+    tilt = clamp(c.tilt + c.hand.y, -1.5, 1.5)
+    ahead = way_of(turned, tilt)
+    step = c.paces * half_turn * 2
+    side = scale(beside_of(ahead), sin(step * 0.5) * 0.025 * felt)
+    from = add(vec3(c.middle.x, c.middle.y + sin(step) * 0.022 * felt, c.middle.z), side)
+    seen_as(edit c, Eye{..eye_at(from, add(from, scale(ahead, 10)), fov), lean: c.hand.z + sin(step * 0.5) * 0.004 * felt}, dt)
+
+# How one looks from behind. `side` is how far to the right of the head and `over` above it,
+# and `follows` how fast it swings in behind one who runs, 0 for never.
+public type Behind: side: f32, over: f32, fov: f32, follows: f32
+
+public define on_foot() -> Behind:
+    example on_foot().side is 0
+    Behind{side: 0, over: 0.15, fov: 0.95, follows: 0.8}
+
+# For one who aims: beside the head, and it only turns when the player turns it.
+public define over_shoulder() -> Behind:
+    example over_shoulder().follows is 0
+    Behind{side: 0.55, over: 0.05, fov: 0.85, follows: 0}
+
+# From behind and above, `c.far` metres away. `clear` says how far one gets from a place
+# along a way of one metre, `far` at the most, before something is in the way: from there
+# the camera comes nearer, at once, and it goes back slowly.
+public define from_behind(edit c: Camera, who: Actor, right: f32, up: f32, clear: function(Vec3, Vec3, f32) -> f32, dt: f32, how: Behind = on_foot()) -> Eye:
+    c.turned -= right
+    c.tilt = clamp(c.tilt - up, -1.2, 1.4)
+    head = head_of(who)
+    # One who is moved far away at once takes the camera along.
+    if c.new or distance(c.middle, head) > 6:
+        c.middle = head
+        c.room = 1
+    aside = part_in(dt, 14)
+    c.middle = vec3(c.middle.x + (head.x - c.middle.x) * aside, c.middle.y + (head.y - c.middle.y) * part_in(dt, 7), c.middle.z + (head.z - c.middle.z) * aside)
+    if how.follows > 0 and right is 0 and up is 0:
+        # Only for one who goes sideways: straight on there is nothing to turn, and one who
+        # comes towards the camera should not make it spin.
+        level = way_of(c.turned, 0)
+        c.turned -= dot(who.speed, beside_of(level)) * how.follows * 0.35 * dt
+    turned = c.turned + c.hand.x
+    tilt = clamp(c.tilt + c.hand.y, -1.2, 1.4)
+    ahead = way_of(turned, tilt)
+    over = vec3(c.middle.x, c.middle.y + how.over, c.middle.z)
+    beside = beside_of(ahead)
+    sideways = if how.side < 0 then scale(beside, -1) else beside
+    out = if how.side is 0 then 0 else clamp(clear(over, sideways, abs(how.side)), 0, abs(how.side))
+    pivot = add(over, scale(sideways, out))
+    gets = clamp(clear(pivot, scale(ahead, -1), c.far) / max(c.far, 0.01), 0.05, 1)
+    c.room = if gets < c.room then gets else c.room + (gets - c.room) * part_in(dt, 3)
+    from = sub(pivot, scale(ahead, c.far * c.room))
+    seen_as(edit c, Eye{..eye_at(from, pivot, how.fov), lean: c.hand.z}, dt)
+
+# How one looks from above, in a game of many. Close by it looks more ahead, and far off
+# more down. `reach` is how far from the middle of the world it goes.
+public type Above: near: f32, far: f32, low: f32, high: f32, fov: f32, reach: f32
+
+public define over_the_land() -> Above:
+    example over_the_land().near is 8
+    Above{near: 8, far: 90, low: 0.5, high: 1.15, fov: 0.7, reach: 200}
+
+# From above, over a place on the ground. `x` and `y` move it to the right and into the
+# picture, -1 to 1 for a stick or the edges of the window, `turns` turns it about that place,
+# in radians, and `closer` is how much nearer, 1 for not at all. `ground` is how high the
+# ground is at a place.
+public define from_above(edit c: Camera, x: f32, y: f32, turns: f32, closer: f32, ground: function(Vec3) -> f32, dt: f32, how: Above = over_the_land()) -> Eye:
+    if c.new:
+        c.goal = c.middle
+        c.goal_far = c.far
+    c.turned -= turns
+    c.goal_far = clamp(c.goal_far / max(closer, 0.01), how.near, how.far)
+    level = way_of(c.turned, 0)
+    # As fast over the picture from high up as from close by.
+    fast = c.goal_far * 1.1 * dt
+    moved = add(c.goal, add(scale(beside_of(level), x * fast), scale(level, y * fast)))
+    out = sqrt(moved.x * moved.x + moved.z * moved.z)
+    kept = scale(vec3(moved.x, 0, moved.z), min(1, how.reach / max(out, 0.001)))
+    c.goal = vec3(kept.x, ground(kept), kept.z)
+    soft = if c.new then 1 else part_in(dt, 9)
+    c.middle = mix(c.middle, c.goal, soft)
+    c.far += (c.goal_far - c.far) * soft
+    # By how many times nearer it is, not by how many metres: the wheel does it evenly.
+    share = clamp((sqrt(c.far) - sqrt(how.near)) / max(sqrt(how.far) - sqrt(how.near), 0.001), 0, 1)
+    c.tilt = how.low + (how.high - how.low) * share
+    from = sub(c.middle, scale(way_of(c.turned, c.tilt), c.far))
+    # Never under a hill.
+    safe = vec3(from.x, max(from.y, ground(from) + 1.5), from.z)
+    seen_as(edit c, eye_at(safe, c.middle, how.fov), dt)
+
+# Puts a camera over a place, for `from_above`, or moves it there softly.
+public define look_over(edit c: Camera, place: Vec3, far: f32):
+    example _taken().goal_far is 30
+    if c.new:
+        c.middle = place
+        c.far = far
+    c.goal = place
+    c.goal_far = far
+
+define _taken() -> Camera:
+    edit c = new_camera()
+    look_over(edit c, vec3(0, 0, 0), 30)
+    c
+
+# --- To tell ---
+
+# How one part of a film is seen. `kind` is what the maker of it below says, `who` and
+# `other` are numbers in the list of actors. `at` and `points` are places in the world.
+# `far` is metres, `side` how far round the one who is seen, in radians, from the front,
+# and `high` metres above the eyes. `frame` is where in the picture the eyes are, -1 to 1
+# to the right and up, and `leads` how much room there is before the face. `slack` is how
+# far the one may go before the camera turns after, in radians, and `haste` how fast it
+# does. `by_hand` is how much it lives, 0 for a tripod, and `push` how many metres it goes
+# closer in a second. `blur` makes all but the one who is seen soft.
+public type Shot: kind: text, at: Vec3, points: list of Vec3, who: number, other: number, far: f32, side: f32, high: f32, fov: f32, lean: f32, frame: Vec2, leads: f32, slack: f32, haste: f32, by_hand: f32, push: f32, blur: f32
+
+define plain_shot(kind: text, who: number) -> Shot:
+    Shot{
+        kind: kind, at: vec3(0, 0, 0), points: [], who: who, other: who, far: 2, side: 0.5, high: 0, fov: 0.7, lean: 0, frame: vec2(0, 0.2), leads: 0.25,
+        slack: 0.03, haste: 3, by_hand: 0.35, push: 0, blur: 0.4}
+
+# From a place at a place, whoever comes and goes.
+public define shot_still(from: Vec3, at: Vec3) -> Shot:
+    example shot_still(vec3(0, 1, 5), vec3(0, 1, 0)).by_hand is 0
+    Shot{..plain_shot("still", 0 - 1), at: from, points: [at], by_hand: 0, blur: 0}
+
+# From a corner of the room, turning after somebody.
+public define shot_from(from: Vec3, who: number) -> Shot:
+    example shot_from(vec3(0, 3, 5), 0).who is 0
+    Shot{..plain_shot("from", who), at: from, fov: 0.8, slack: 0.09, haste: 2, blur: 0.15}
+
+# Along a line in the world, as far along it as somebody has come.
+public define shot_rail(points: list of Vec3, who: number) -> Shot:
+    example length(shot_rail([vec3(0, 2, 0), vec3(9, 2, 0)], 0).points) is 2
+    Shot{..plain_shot("rail", who), points: points, fov: 0.75, slack: 0.05, blur: 0.2}
+
+# The face, from `side` radians beside straight before it.
+public define shot_close(who: number, side: f32 = 0.5) -> Shot:
+    example shot_close(1).far is 1.1
+    Shot{..plain_shot("close", who), far: 1.1, side: side, fov: 0.5, blur: 0.9, frame: vec2(0, 0.12)}
+
+# Over the shoulder of `other`, at `who`.
+public define shot_over(who: number, other: number) -> Shot:
+    example shot_over(0, 1).other is 1
+    Shot{..plain_shot("over", who), other: other, far: 0.85, side: 0.42, high: 0.12, fov: 0.55, blur: 0.8, leads: 0.1}
+
+# Both of them from the side, as near as they both fit in.
+public define shot_two(who: number, other: number) -> Shot:
+    example shot_two(0, 1).other is 1
+    Shot{..plain_shot("two", who), other: other, fov: 0.6, blur: 0.5, leads: 0}
+
+# Slowly round somebody, `far` metres off, at a radian in five seconds.
+public define shot_round(who: number, far: f32) -> Shot:
+    example shot_round(0, 5).far is 5
+    Shot{..plain_shot("round", who), far: far, high: 0.6, leads: 0, slack: 0, haste: 8, blur: 0.3}
+
+# The place on a line that is closest to `p`.
+define along_line(points: list of Vec3, p: Vec3) -> Vec3:
+    if length(points) is 0: return p
+    edit best = points[0]
+    edit least = distance(best, p)
+    loop i in 1 until length(points):
+        a = points[i - 1]
+        line = sub(points[i], a)
+        long = dot(line, line)
+        part = if long < 0.000001 then 0 else clamp(dot(sub(p, a), line) / long, 0, 1)
+        q = add(a, scale(line, part))
+        far = distance(q, p)
+        if far < least:
+            least = far
+            best = q
+    best
+
+define one_of(all: list of Actor, who: number) -> Actor:
+    get_or(all, who, Actor{at: vec3(0, 0, 0), face: vec3(0, 0, 1), high: 0, speed: vec3(0, 0, 0)})
+
+# Where a shot is seen from and what it looks at, as if there were nothing in the way.
+type Set: from: Vec3, at: Vec3
+
+# `face` is how the one who is seen faces, and `shown` how long the shot has been there.
+define set_up(s: Shot, all: list of Actor, face: Vec3, shown: f32, wide: f32) -> Set:
+    if s.kind is "still": return Set{from: s.at, at: get_or(s.points, 0, add(s.at, vec3(0, 0, -1)))}
+    seen = head_of(one_of(all, s.who))
+    if s.kind is "from": return Set{from: s.at, at: seen}
+    if s.kind is "rail": return Set{from: along_line(s.points, seen), at: seen}
+    if s.kind is "round":
+        way = way_of(s.side + shown * 0.2, 0)
+        return Set{from: add(seen, add(scale(way, s.far), vec3(0, s.high, 0))), at: seen}
+    beside = head_of(one_of(all, s.other))
+    if s.kind is "over":
+        line = flat_way(sub(seen, beside), face)
+        back = add(scale(line, 0 - s.far), scale(beside_of(line), s.side))
+        return Set{from: add(beside, vec3(back.x, s.high, back.z)), at: seen}
+    if s.kind is "two":
+        line = flat_way(sub(beside, seen), beside_of(face))
+        middle = mix(seen, beside, 0.5)
+        apart = distance(seen, beside) * 0.5 + 0.7
+        lens = sin(s.fov * 0.5) / cos(s.fov * 0.5)
+        far = max(apart / (lens * wide), 1.2 / lens * 0.6)
+        return Set{from: add(middle, add(scale(beside_of(line), 0 - far), vec3(0, s.high, 0))), at: middle}
+    front = flat_way(face, vec3(0, 0, 1))
+    way = add(scale(front, cos(s.side)), scale(beside_of(front), sin(s.side)))
+    Set{from: add(seen, add(scale(way, s.far), vec3(0, s.high, 0))), at: seen}
+
+# The way to look so that what is along `to` comes at `frame` in the picture.
+define framed(to: Vec3, frame: Vec2, fov: f32, wide: f32) -> Vec3:
+    lens = sin(fov * 0.5) / cos(fov * 0.5)
+    turned_look(to, 0 - atan2(frame.x * lens * wide, 1), 0 - atan2(frame.y * lens, 1))
+
+# Is it still the same shot, though its lens, its frame or its lean are changed?
+define same_shot(a: Shot, b: Shot) -> truth:
+    a.kind is b.kind and a.who is b.who and a.other is b.other and a.side is b.side and a.far is b.far and a.at is b.at and a.points is b.points
+
+# What a shot shows of the actors now. A new one cuts to it, or glides if `glide` was said
+# just before. `clear` is as for `from_behind`, and keeps the camera out of the walls.
+public define filmed(edit c: Camera, s: Shot, all: list of Actor, clear: function(Vec3, Vec3, f32) -> f32, dt: f32) -> Eye:
+    cuts = c.new or not same_shot(c.shot, s)
+    if cuts:
+        c.shown = 0
+        if c.left < c.glides or c.glides is 0: c.cuts = true
+    c.shot = s
+    c.shown += dt
+    who = one_of(all, s.who)
+    face = flat_way(who.face, c.face)
+    # Nobody walks round a head as fast as it turns.
+    c.face = if cuts then face else flat_way(mix(c.face, face, part_in(dt, 1.4)), face)
+    set = set_up(s, all, c.face, c.shown, c.wide)
+    edit from = set.from
+    out = sub(from, set.at)
+    long = magnitude(out)
+    way = norm(out)
+    keeps_out = s.kind is not "still" and s.kind is not "from" and s.kind is not "rail"
+    if keeps_out and long > 0.01: from = add(set.at, scale(way, max(clear(set.at, way, long), 0.25)))
+    if s.push is not 0:
+        closer = clamp(s.push * c.shown, -30, distance(from, set.at) * 0.6)
+        from = add(from, scale(norm(sub(set.at, from)), closer))
+    c.middle = if cuts or not keeps_out and s.kind is not "rail" then from else mix(c.middle, from, part_in(dt, 5))
+    to = norm(sub(set.at, c.middle))
+    frame = vec2(s.frame.x - dot(c.face, beside_of(to)) * s.leads, s.frame.y)
+    goal = if s.kind is "still" then to else framed(to, frame, s.fov, c.wide)
+    # As one who holds it does: nothing for a little, and then softly after.
+    off = distance(goal, c.goal)
+    if cuts:
+        c.goal = goal
+    else if off > s.slack:
+        c.goal = norm(mix(c.goal, goal, part_in(dt, s.haste) * (off - s.slack) / off))
+    t = c.time
+    lives = s.by_hand * 0.012
+    look = turned_look(c.goal, sway(t * 0.9, 2) * lives - c.hand.x, sway(t * 1.1, 7) * lives - c.hand.y)
+    breath = vec3(sway(t * 0.7, 4) * s.by_hand * 0.012, sway(t * 0.8, 6) * s.by_hand * 0.012, 0)
+    stands = add(c.middle, breath)
+    sharp = distance(set.at, stands)
+    seen_as(edit c, Eye{
+        from: stands, at: add(stands, scale(look, max(sharp, 0.5))), fov: s.fov, lean: s.lean + sway(t * 0.6, 3) * lives * 0.6 + c.hand.z,
+        sharp_at: if s.blur > 0 then max(sharp, 0.2) else 0, blur: s.blur}, dt)
+
+# --- Which one to show ---
+
+# How well a shot shows the one it is of: 1 is as good as it gets, less than 0 is bad.
+define worth(c: Camera, s: Shot, all: list of Actor, clear: function(Vec3, Vec3, f32) -> f32) -> f32:
+    who = one_of(all, s.who)
+    set = set_up(s, all, flat_way(who.face, c.face), 0, c.wide)
+    seen = head_of(who)
+    out = sub(set.from, seen)
+    far = magnitude(out)
+    if far < 0.3: return -3
+    way = scale(out, 1 / far)
+    if clear(seen, way, far) < far * 0.97: return -2
+    lens = sin(s.fov * 0.5) / cos(s.fov * 0.5)
+    # Head to foot in half of the picture is about right to steer somebody by.
+    size = who.high / (far * lens * 2) / 0.45
+    right_size = if size > 1 then 1 / size else size
+    edit sum = right_size * 0.8 + dot(flat_way(who.face, way), way) * 0.2
+    if s.kind is "still":
+        to = norm(sub(set.at, set.from))
+        if dot(to, scale(way, -1)) < cos(s.fov * 0.5): return -1
+    # One who walked to the right should not walk to the left after the cut.
+    fast = magnitude(who.speed)
+    if fast > 0.3 and not c.new:
+        before = dot(who.speed, beside_of(c.ahead)) / fast
+        after = dot(who.speed, beside_of(scale(way, -1))) / fast
+        if before * after < -0.1: sum -= 0.3
+    sum
+
+# The number of the shot that shows its actor best, for a game that is played as a film:
+# put cameras in the rooms and let it choose. It keeps one for `least` seconds, and longer
+# as long as none is much better, but goes at once when its actor is out of sight.
+public define choose_shot(edit c: Camera, shots: list of Shot, all: list of Actor, clear: function(Vec3, Vec3, f32) -> f32, least: f32 = 2.5) -> number:
+    if length(shots) is 0: return 0
+    now = clamp(c.number, 0, length(shots) - 1)
+    first = c.number < 0
+    edit best = now
+    shown_now = worth(c, shots[now], all, clear)
+    edit most = shown_now
+    loop i, s in shots:
+        if i is not now:
+            it = worth(c, s, all, clear)
+            if it > most:
+                most = it
+                best = i
+    waits = not first and (if shown_now < 0 then c.shown < 0.35 else c.shown < least or most < shown_now + 0.18)
+    if waits: return now
+    c.number = best
+    best
+
+# --- One after the other ---
+
+# A shot for some seconds. `glides` is how long it takes to come to it from the one before,
+# 0 for a cut.
+public type Cut: shot: Shot, seconds: f32, glides: f32
+
+public define cut_to(shot: Shot, seconds: f32, glides: f32 = 0) -> Cut:
+    example cut_to(shot_close(0), 3).glides is 0
+    Cut{shot: shot, seconds: seconds, glides: glides}
+
+public define film_length(film: list of Cut) -> f32:
+    example film_length([cut_to(shot_close(0), 3), cut_to(shot_close(1), 2)]) is 5
+    edit sum: f32 = 0
+    loop x in film: sum += x.seconds
+    sum
+
+# What a film shows `at` seconds into it. The time is the game's own, so it can stand
+# still, go slowly or go back. After the end the last shot stays.
+public define play_film(edit c: Camera, film: list of Cut, at: f32, all: list of Actor, clear: function(Vec3, Vec3, f32) -> f32, dt: f32) -> Eye:
+    require length(film) > 0
+    edit now = 0
+    edit ends: f32 = 0
+    loop i, x in film:
+        now = i
+        ends += x.seconds
+        if at < ends: break
+    if c.number is not now and not c.new and film[now].glides > 0: glide(edit c, film[now].glides)
+    c.number = now
+    filmed(edit c, film[now].shot, all, clear, dt)
+
+# --- A phone as the camera ---
+
+# The way a phone is held becomes the way the camera looks, on top of whichever camera it
+# is. The numbers are those of a page's `deviceorientation`, in degrees, and `screen` how
+# the picture is turned in the phone, 0, 90, 180 or 270. How it was held first is straight
+# ahead, and `phone_again` makes that how it is held now.
+public define hold_phone(edit c: Camera, alpha: f32, beta: f32, gamma: f32, screen: f32, dt: f32):
+    held = phone_held(alpha, beta, gamma, screen)
+    if c.phone_new:
+        c.phone_from = held
+        c.phone_new = false
+    goal = vec3(short_way(held.x - c.phone_from.x), held.y - c.phone_from.y, held.z)
+    # A hand trembles, so small moves come softly and large ones at once.
+    turned = short_way(goal.x - c.phone.x)
+    off = abs(turned) + abs(goal.y - c.phone.y) + abs(goal.z - c.phone.z)
+    soft = part_in(dt, 6 + min(off * 60, 30))
+    c.phone = vec3(c.phone.x + turned * soft, c.phone.y + (goal.y - c.phone.y) * soft, c.phone.z + (goal.z - c.phone.z) * soft)
+    c.hand = c.phone
+
+public define phone_again(edit c: Camera):
+    c.phone_new = true
+
+# No longer more than half way round.
+define short_way(a: f32) -> f32:
+    a - floor(a / (2 * half_turn) + 0.5) * 2 * half_turn
+
+# Turned, tilted and leaning, as in a camera, for one who looks out of the back of a phone.
+define phone_held(alpha: f32, beta: f32, gamma: f32, screen: f32) -> Vec3:
+    k = half_turn / 180
+    lies = quat_times(quat_times(quat_about(vec3(0, 1, 0), alpha * k), quat_about(vec3(1, 0, 0), beta * k)), quat_about(vec3(0, 0, 1), 0 - gamma * k))
+    stands = quat_times(quat_times(lies, quat_about(vec3(1, 0, 0), 0 - half_turn / 2)), quat_about(vec3(0, 0, 1), 0 - screen * k))
+    ahead = turn(stands, vec3(0, 0, -1))
+    up = turn(stands, vec3(0, 1, 0))
+    side = beside_of(ahead)
+    level = sqrt(ahead.x * ahead.x + ahead.z * ahead.z)
+    # Straight up or down there is no telling how it leans.
+    sure = softly(level * 4)
+    vec3(atan2(0 - ahead.x, 0 - ahead.z), atan2(0 - ahead.y, level), atan2(dot(up, side), dot(up, cross(side, ahead))) * sure)
+
+# How somebody held the camera, to have it again: a value, that can be written in a file as
+# it is. `every` is the seconds between, and an item is turned, tilt and lean.
+public type Take: every: f32, held: list of Vec3
+
+public define new_take(every: f32 = 0.05) -> Take:
+    example length(new_take().held) is 0
+    Take{every: every, held: []}
+
+# Writes down how the camera is held `at` seconds into the take. Say it for every picture.
+public define record(edit t: Take, c: Camera, at: f32):
+    loop _i in 0 until 100000:
+        if length(t.held) * t.every > at: break
+        t.held = append(t.held, c.hand)
+
+# How it was held then, for the camera's `hand`.
+public define hand_at(t: Take, at: f32) -> Vec3:
+    example hand_at(Take{every: 1, held: [vec3(0, 0, 0), vec3(1, 0, 0)]}, 0.5).x is 0.5
+    count = length(t.held)
+    if count is 0: return vec3(0, 0, 0)
+    place = clamp(at / t.every, 0, count - 1)
+    i = min(to_whole(floor(place)), count - 1)
+    mix(t.held[i], t.held[min(i + 1, count - 1)], place - i)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define nothing_there(_from: Vec3, _way: Vec3, far: f32) -> f32:
+    far
+
+# A wall two metres behind the back of one who stands in the middle and looks north.
+define wall_behind(from: Vec3, way: Vec3, far: f32) -> f32:
+    if way.z <= 0.001 then far else clamp((2 - from.z) / way.z, 0, far)
+
+define somebody(x: f32, z: f32, face: Vec3) -> Actor:
+    Actor{at: vec3(x, 0, z), face: face, high: 1.6, speed: vec3(0, 0, 0)}
+
+# Where in the picture a place is, -1 to 1.
+define in_picture(e: Eye, p: Vec3, wide: f32) -> Vec2:
+    at = mat_vec4(mat_times(mat_perspective(e.fov, wide, 0.1, 900), mat_view(e.from, e.at, vec3(0, 1, 0))), vec4(p.x, p.y, p.z, 1))
+    if at.w < 0 then vec2(9, 9) else vec2(at.x / at.w, at.y / at.w)
+
+define ahead_of(e: Eye) -> Vec3:
+    norm(sub(e.at, e.from))
+
+define test_eyes_look_where_they_are_turned():
+    edit c = new_camera()
+    c.tilt = 0
+    who = somebody(0, 0, vec3(0, 0, -1))
+    one = through_eyes(edit c, who, 0, 0, 0.016)
+    require distance(one.from, vec3(0, 1.6, 0)) < 0.001 and distance(ahead_of(one), vec3(0, 0, -1)) < 0.001
+    two = through_eyes(edit c, who, half_turn / 2, 0, 0.016)
+    require distance(ahead_of(two), vec3(1, 0, 0)) < 0.001
+    three = through_eyes(edit c, who, 0, 0.5, 0.016)
+    require ahead_of(three).y > 0.4
+
+define test_a_stick_goes_where_one_looks():
+    edit c = new_camera()
+    _ = through_eyes(edit c, somebody(0, 0, vec3(0, 0, -1)), half_turn / 2, 0, 0.016)
+    require distance(way_on_ground(edit c, 0, 1), vec3(1, 0, 0)) < 0.001
+    require distance(way_on_ground(edit c, 1, 0), vec3(0, 0, 1)) < 0.001
+    require abs(magnitude(way_on_ground(edit c, 1, 1)) - 1) < 0.001
+
+define test_from_behind_stays_out_of_the_wall():
+    edit c = new_camera()
+    c.tilt = 0
+    who = somebody(0, 0, vec3(0, 0, -1))
+    free = from_behind(edit c, who, 0, 0, nothing_there, 0.016)
+    require abs(free.from.z - 4) < 0.001 and abs(free.from.x) < 0.001
+    near = from_behind(edit c, who, 0, 0, wall_behind, 0.016)
+    require abs(near.from.z - 2) < 0.001
+    # And it goes back out softly.
+    back = from_behind(edit c, who, 0, 0, nothing_there, 0.016)
+    require back.from.z > 2 and back.from.z < 2.3
+
+define test_it_comes_as_far_with_many_pictures_as_with_few():
+    edit a = new_camera()
+    edit b = new_camera()
+    _ = from_behind(edit a, somebody(0, 0, vec3(0, 0, -1)), 0, 0, nothing_there, 0.016)
+    _ = from_behind(edit b, somebody(0, 0, vec3(0, 0, -1)), 0, 0, nothing_there, 0.016)
+    there = somebody(2, 0, vec3(0, 0, -1))
+    loop _i in 0 until 3: _ = from_behind(edit a, there, 0, 0, nothing_there, 0.04)
+    loop _i in 0 until 12: _ = from_behind(edit b, there, 0, 0, nothing_there, 0.01)
+    require distance(a.eye.from, b.eye.from) < 0.001
+
+define test_from_above_stays_over_the_ground():
+    edit c = new_camera()
+    look_over(edit c, vec3(0, 0, 0), 30)
+    edit e = from_above(edit c, 0, 0, 0, 1, (_p: Vec3) -> f32: 0, 0.016)
+    require e.from.y > 10
+    loop _i in 0 until 200: e = from_above(edit c, 1, 0, 0, 1.05, (_p: Vec3) -> f32: 7, 0.016)
+    require c.middle.x > 10 and abs(c.far - over_the_land().near) < 0.1 and e.from.y > 8.5
+
+define test_gliding_begins_where_one_was():
+    edit c = new_camera()
+    who = somebody(0, 0, vec3(0, 0, -1))
+    one = from_behind(edit c, who, 0, 0, nothing_there, 0.016)
+    glide(edit c, 1)
+    two = filmed(edit c, shot_close(0), [who], nothing_there, 0.016)
+    require distance(one.from, two.from) < 0.02
+    edit last = two
+    loop _i in 0 until 90: last = filmed(edit c, shot_close(0), [who], nothing_there, 0.016)
+    require distance(last.from, vec3(0, 1.6, 0)) < 1.2
+
+define test_faces_are_where_the_frame_says():
+    who = [somebody(3, 2, vec3(1, 0, 0)), somebody(5, 2, vec3(-1, 0, 0))]
+    loop s in [shot_close(0), shot_from(vec3(0, 4, 9), 0), shot_over(0, 1), shot_round(0, 4), shot_rail([vec3(0, 2, 8), vec3(9, 2, 8)], 0)]:
+        edit c = new_camera()
+        e = filmed(edit c, Shot{..s, by_hand: 0, leads: 0}, who, nothing_there, 0.016)
+        at = in_picture(e, vec3(3, 1.6, 2), c.wide)
+        require abs(at.x - s.frame.x) < 0.03 and abs(at.y - s.frame.y) < 0.03
+    edit c = new_camera()
+    both = filmed(edit c, Shot{..shot_two(0, 1), by_hand: 0}, who, nothing_there, 0.016)
+    one = in_picture(both, vec3(3, 1.6, 2), c.wide)
+    two = in_picture(both, vec3(5, 1.6, 2), c.wide)
+    require abs(one.x) < 0.9 and abs(two.x) < 0.9 and one.x * two.x < 0
+
+define test_there_is_room_before_a_face():
+    edit c = new_camera()
+    # The one looks to the right in the picture, so stands left of the middle.
+    e = filmed(edit c, Shot{..shot_from(vec3(0, 1.6, 6), 0), by_hand: 0}, [somebody(0, 0, vec3(1, 0, 0))], nothing_there, 0.016)
+    require in_picture(e, vec3(0, 1.6, 0), c.wide).x < -0.15
+
+define test_small_steps_do_not_move_a_camera_on_a_stand():
+    edit c = new_camera()
+    s = Shot{..shot_from(vec3(0, 1.6, 6), 0), by_hand: 0}
+    one = filmed(edit c, s, [somebody(0, 0, vec3(0, 0, 1))], nothing_there, 0.016)
+    two = filmed(edit c, s, [somebody(0.3, 0, vec3(0, 0, 1))], nothing_there, 0.016)
+    require distance(ahead_of(one), ahead_of(two)) < 0.0001
+    edit three = two
+    loop _i in 0 until 200: three = filmed(edit c, s, [somebody(4, 0, vec3(0, 0, 1))], nothing_there, 0.016)
+    require ahead_of(three).x > 0.4
+
+# A wall along x = 0, so that nobody on one side is seen from the other.
+define between_rooms(from: Vec3, way: Vec3, far: f32) -> f32:
+    if from.x * (from.x + way.x * far) >= 0 then far else min(far, abs(from.x / way.x))
+
+define test_the_shot_that_sees_the_actor_is_chosen():
+    edit c = new_camera()
+    shots = [shot_from(vec3(-4, 2.5, 4), 0), shot_from(vec3(4, 2.5, 4), 0)]
+    left = [somebody(-3, 0, vec3(0, 0, 1))]
+    right = [somebody(3, 0, vec3(0, 0, 1))]
+    require choose_shot(edit c, shots, left, between_rooms) is 0
+    _ = filmed(edit c, shots[0], left, between_rooms, 0.016)
+    # Not in the very moment when somebody goes through the door, but soon.
+    require choose_shot(edit c, shots, right, between_rooms) is 0
+    loop _i in 0 until 30: _ = filmed(edit c, shots[0], right, between_rooms, 0.016)
+    require choose_shot(edit c, shots, right, between_rooms) is 1
+
+define test_a_held_stick_goes_on_through_a_cut():
+    edit c = new_camera()
+    who = [somebody(0, 0, vec3(0, 0, -1))]
+    south = shot_from(vec3(0, 2, 6), 0)
+    north = shot_from(vec3(0, 2, -6), 0)
+    _ = filmed(edit c, south, who, nothing_there, 0.016)
+    _ = way_on_ground(edit c, 0, 0)
+    before = way_on_ground(edit c, 0, 1)
+    _ = filmed(edit c, north, who, nothing_there, 0.016)
+    require distance(way_on_ground(edit c, 0, 1), before) < 0.01
+    _ = way_on_ground(edit c, 0, 0)
+    require distance(way_on_ground(edit c, 0, 1), scale(before, -1)) < 0.1
+
+define test_a_film_goes_from_shot_to_shot():
+    edit c = new_camera()
+    who = [somebody(0, 0, vec3(0, 0, 1))]
+    film = [cut_to(shot_still(vec3(0, 1, 9), vec3(0, 1, 0)), 2), cut_to(shot_still(vec3(9, 1, 0), vec3(0, 1, 0)), 2), cut_to(shot_still(vec3(0, 9, 1), vec3(0, 1, 0)), 1, glides: 1)]
+    require play_film(edit c, film, 1, who, nothing_there, 0.016).from is vec3(0, 1, 9)
+    require play_film(edit c, film, 2.5, who, nothing_there, 0.016).from is vec3(9, 1, 0)
+    require distance(play_film(edit c, film, 4, who, nothing_there, 0.016).from, vec3(9, 1, 0)) < 0.05
+    require film_length(film) is 5
+
+define test_a_phone_is_a_camera():
+    # Upright with its back to the north, and then a quarter to the right.
+    north = phone_held(0, 90, 0, 0)
+    require abs(north.x) < 0.001 and abs(north.y) < 0.001 and abs(north.z) < 0.001
+    require abs(phone_held(270, 90, 0, 0).x + half_turn / 2) < 0.001 or abs(phone_held(270, 90, 0, 0).x - half_turn * 1.5) < 0.001
+    # Its top away from one who holds it, and it looks down.
+    require phone_held(0, 60, 0, 0).y > 0.5
+    # On its side, held as a camera.
+    lying = phone_held(90, 0, -90, 90)
+    require abs(lying.y) < 0.001 and abs(lying.z) < 0.001
+    edit c = new_camera()
+    c.tilt = 0
+    who = somebody(0, 0, vec3(0, 0, -1))
+    hold_phone(edit c, 40, 80, 0, 0, 0.016)
+    require c.hand.x is 0 and c.hand.y is 0
+    loop _i in 0 until 100: hold_phone(edit c, 10, 80, 0, 0, 0.016)
+    require ahead_of(through_eyes(edit c, who, 0, 0, 0.016)).x > 0.45
+
+define test_a_take_is_the_same_again():
+    edit c = new_camera()
+    edit t = new_take()
+    loop i in 0 until 60:
+        c.hand = vec3(i * 0.01, 0, 0)
+        record(edit t, c, i / 60)
+    require length(t.held) is 20
+    require abs(hand_at(t, 0.5).x - 0.3) < 0.02 and hand_at(t, 99).x > 0.55
+
+define test_a_quake_ends():
+    edit c = new_camera()
+    who = somebody(0, 0, vec3(0, 0, -1))
+    calm = through_eyes(edit c, who, 0, 0, 0.016)
+    quake(edit c, 1)
+    edit most: f32 = 0
+    loop _i in 0 until 10: most = max(most, distance(ahead_of(calm), ahead_of(through_eyes(edit c, who, 0, 0, 0.016))))
+    require most > 0.005
+    loop _i in 0 until 80: _ = through_eyes(edit c, who, 0, 0, 0.016)
+    require distance(ahead_of(through_eyes(edit c, who, 0, 0, 0.016)), ahead_of(calm)) < 0.0001
