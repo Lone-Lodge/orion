@@ -1,0 +1,415 @@
+# actor - a person made by hand, for film: skin, wet eyes and every hair of a beard.
+#
+#   a = einar()                       once, after the card has started
+#   look = actor_look()
+#   draw_scene(edit r, v, drawn_actor(a, stand_at(vec3(0, 0, 0)), v, look))
+#
+# Einar is by Blender Studio (CC-BY): say so where he is seen, "Einar (CC-BY) Blender Foundation | studio.blender.org".
+# How he was brought here is in make/, and what he may be used for in LICENSE-einar.
+
+use gpu
+use math
+use png
+use render
+
+# --- What there is in his files ---
+
+head_file = embed "einar.head"
+hair_file = embed "einar.hair"
+head_colour_file = embed "head_colour.png"
+head_shape_file = embed "head_shape.png"
+head_shelter_file = embed "head_shelter.png"
+eyes_file = embed "eyes.png"
+hat_colour_file = embed "hat_colour.png"
+hat_shape_file = embed "hat_shape.png"
+sweater_colour_file = embed "sweater_colour.png"
+sweater_shape_file = embed "sweater_shape.png"
+collar1_colour_file = embed "collar1_colour.png"
+collar1_shape_file = embed "collar1_shape.png"
+collar2_colour_file = embed "collar2_colour.png"
+collar2_shape_file = embed "collar2_shape.png"
+
+define u32_at(t: text, i: number) -> number: byte_at(t, i) + byte_at(t, i + 1) * 256 + byte_at(t, i + 2) * 65536 + byte_at(t, i + 3) * 16777216
+
+define i16_at(t: text, first: number, i: number) -> f32:
+    n = byte_at(t, first + i * 2) + byte_at(t, first + i * 2 + 1) * 256
+    (if n > 32767 then n - 65536 else n) as f32
+
+define way_at(t: text, first: number, i: number) -> Vec3:
+    vec3(i16_at(t, first, i * 3) / 32000, i16_at(t, first, i * 3 + 1) / 32000, i16_at(t, first, i * 3 + 2) / 32000)
+
+# The middle of what is in the files, and how many of their steps there are to a metre.
+middle = Vec3{x: 0, y: 1.6, z: 0.04}
+steps = 100000
+
+define place_at(t: text, first: number, i: number) -> Vec3:
+    vec3(i16_at(t, first, i * 3) / steps + middle.x, i16_at(t, first, i * 3 + 1) / steps + middle.y, i16_at(t, first, i * 3 + 2) / steps + middle.z)
+
+# How much light finds its way to a place from all around, in `w`, and the way most of it comes.
+type Part: model: Model, open: Given
+
+define parts_of(t: text) -> list of Part:
+    edit out: list of Part = []
+    edit at = 4
+    loop _p in 0 until u32_at(t, 0):
+        many = u32_at(t, at)
+        faces = u32_at(t, at + 4)
+        places = at + 8
+        facings = places + many * 6
+        ons = facings + many * 6
+        opens = ons + many * 4
+        ids = opens + many * 8
+        corners = loop i in 0 until many: collect Corner{at: place_at(t, places, i), facing: way_at(t, facings, i), on: vec2(i16_at(t, ons, i * 2) / 32000, i16_at(t, ons, i * 2 + 1) / 32000)}
+        open = loop i in 0 until many: collect vec4(i16_at(t, opens, i * 4) / 32000, i16_at(t, opens, i * 4 + 1) / 32000, i16_at(t, opens, i * 4 + 2) / 32000, i16_at(t, opens, i * 4 + 3) / 32000)
+        three = loop i in 0 until faces: collect Face{a: u32_at(t, ids + i * 12), b: u32_at(t, ids + i * 12 + 4), c: u32_at(t, ids + i * 12 + 8)}
+        out = append(out, Part{model: Model{..model(Mesh{corners: corners, faces: three}), reach: 0}, open: keep_data(open)})
+        at = ids + faces * 12
+    out
+
+define picture_of(file: text) -> Given:
+    choose read_png(file):
+        ok(i) then return picture(i.width, i.height, i.pixels)
+        error(e) then _ = stop_with(e)
+    picture(1, 1, [0 as u32])
+
+# One hair: how fair it is, how dirty its end, and what it is: 0 hair, 1 a lash, 2 a brow, 3 beard.
+# `low` and `high` say how much light gets to its root and its end, and from where.
+type Strand: fair: f32, dirt: f32, kind: f32, chance: f32, low: Vec4, high: Vec4
+
+type Beard: points: Given, strands: Given, many: number, always: number
+
+define strands_of(t: text) -> Beard:
+    many = u32_at(t, 0)
+    each = u32_at(t, 4)
+    marks = 12 + many * each * 6
+    opens = marks + many * 3
+    b = (i: number) -> f32: byte_at(t, i) / 255
+    o = (i: number) -> Vec4: vec4(b(i) * 2 - 1, b(i + 1) * 2 - 1, b(i + 2) * 2 - 1, b(i + 3))
+    points = loop i in 0 until many * each:
+        p = place_at(t, 12, i)
+        collect vec4(p.x, p.y, p.z, 0)
+    strands = loop i in 0 until many: collect Strand{fair: b(marks + i * 3), dirt: b(marks + i * 3 + 1), kind: b(marks + i * 3 + 2) * 3, chance: (i * 618 % 1000) / 1000, low: o(opens + i * 8), high: o(opens + i * 8 + 4)}
+    Beard{points: keep_data(points), strands: keep_data(strands), many: many, always: u32_at(t, 8)}
+
+# --- Him ---
+
+type Cloth: part: Part, colour: Given, shape: Given, rough: f32
+
+public type Actor: head: Part, eyes: list of Part, colour: Given, shape: Given, shelter: Given, iris: Given, clothes: list of Cloth, beard: Beard, ribbon: Model
+
+# Einar, as he stands in the film: a hat, a beard, and eyes that have seen something.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define einar() -> Actor:
+    p = parts_of(head_file)
+    c = (i: number, colour: text, shape: text) -> Cloth: Cloth{part: p[i], colour: picture_of(colour), shape: picture_of(shape), rough: 0.95}
+    clothes: list of Cloth = if length(p) < 7 then [] else [c(3, hat_colour_file, hat_shape_file), c(4, sweater_colour_file, sweater_shape_file), Cloth{..c(5, collar1_colour_file, collar1_shape_file), rough: 0.7}, Cloth{..c(6, collar2_colour_file, collar2_shape_file), rough: 0.7}]
+    ribbon = Mesh{corners: [Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}], faces: ribbon_faces(points_of_one)}
+    Actor{head: p[0], eyes: [p[1], p[2]], colour: picture_of(head_colour_file), shape: picture_of(head_shape_file), shelter: picture_of(head_shelter_file), iris: picture_of(eyes_file), clothes: clothes, beard: strands_of(hair_file), ribbon: Model{..model(ribbon), reach: 0}}
+
+points_of_one = 10
+
+define ribbon_faces(points: number) -> list of Face:
+    edit out: list of Face = []
+    loop k in 0 until points - 1:
+        a = k * 2
+        out = append(out, Face{a: a, b: a + 1, c: a + 3})
+        out = append(out, Face{a: a, b: a + 3, c: a + 2})
+    out
+
+# --- To draw him ---
+
+# How each part of him is drawn. Make it once.
+public type ActorLook: skin: Look, eye: Look, cloth: Look, strand: Look, thin: Look, whole: Look, strand_deep: Look
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define actor_look() -> ActorLook:
+    ActorLook{skin: own_form(shader_of(stand_part), shader_of(paint_actor)), eye: own_form(shader_of(stand_part), shader_of(paint_wet)), cloth: own_form(shader_of(stand_part), shader_of(paint_cloth)), strand: own_form(shader_of(stand_one), shader_of(paint_one)), thin: own_form(shader_of(stand_one), shader_of(paint_thin)), whole: own_depth(shader_of(stand_part)), strand_deep: own_depth(shader_of(stand_one))}
+
+# What the card is told of him for one picture. `least` is how wide a pixel is a metre away.
+type Stands: at: Vec3, big: f32, turned: Quat, eye: Vec3, least: f32, wide: f32
+
+# Him, standing with his feet at `at.at`, for `draw_scene`. `share` below 1 draws fewer hairs, each as much wider.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_actor(a: Actor, at: Copy, v: View, look: ActorLook, share: f32 = 1) -> list of Copies:
+    here = data([at])
+    least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height, 1)
+    away = distance(add(at.at, middle), v.eye.from)
+    # Hairs thinner than a pixel are drawn as wide as one, and then fewer cover as much.
+    thin = hair_wide / max(least * away, 0.000001)
+    some_of = clamp(share * clamp(thin * 4, 0.12, 1), 0.02, 1)
+    shown = (part: f32) -> number: a.beard.always + to_whole((a.beard.many - a.beard.always) * part)
+    stands = one(Stands{at: at.at, big: at.size.x, turned: at.turned, eye: v.eye.from, least: least, wide: hair_wide / some_of})
+    skin = Material{rough: 0.4, metal: 0, glow: 0, grain: 0, fine: 1}
+    drawn = (p: Part, l: Look, m: Material, more: table of Given) -> Copies: Copies{..copies(p.model, here, m), look: some(l), depth: some(look.whole), more: more}
+    edit out = [drawn(a.head, look.skin, skin, {"opens": a.head.open, "stands": stands, "colours": a.colour, "shapes": a.shape, "shelter": a.shelter})]
+    loop i, e in a.eyes: out = append(out, Copies{..drawn(e, look.eye, Material{..skin, grain: i as f32}, {"opens": e.open, "stands": stands, "iris": a.iris}), shade: false})
+    loop c in a.clothes: out = append(out, drawn(c.part, look.cloth, Material{..skin, rough: c.rough}, {"opens": c.part.open, "stands": stands, "colours": c.colour, "shapes": c.shape}))
+    # Some of the hairs hide what is behind them and throw the shadows. All of them lie over those, and one sees through them.
+    hairs = (many: number, l: Look) -> Copies: Copies{..copies(a.ribbon, Given{..a.beard.strands, count: many}, skin), look: some(l), depth: some(look.strand_deep), more: {"points": a.beard.points, "stands": stands}}
+    out = append(out, hairs(shown(some_of * 0.25), look.strand))
+    append(out, Copies{..hairs(shown(some_of), look.thin), shade: false})
+
+# How wide a hair is.
+hair_wide = 0.0001
+
+# --- On the card ---
+
+# `own` is where the light comes from, as his own ways go, and `paint.x` how much of it.
+define stand_part(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, opens: list of Vec4, stands: Stands) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    i = to_whole(if which is 0 then face.a else if which is 1 then face.b else face.c)
+    c = corners[i]
+    o = opens[i]
+    place = add(items[item].at, turn(stands.turned, scale(c.at, stands.big)))
+    seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: turn(stands.turned, c.facing), paint: vec3(o.w, 0, 0), on: c.on, own: vec3(o.x, o.y, o.z), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: stands.turned}
+
+# From 0 at `a` to 1 at `b`, soft at both.
+define eased(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+define as_light(c: Vec4) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2))
+
+# How much of a light from `way` gets to a place that is open towards `most`, `free` of all there is around it.
+define let_by(way: Vec3, most: Vec3, free: f32) -> f32:
+    edge = sqrt(max(1 - free, 0))
+    eased(edge - 0.6, edge + 0.25, dot(way, most))
+
+define fifth(x: f32) -> f32:
+    part = clamp(x, 0, 1)
+    part * part * part * part * part
+
+# The shine of one light on what is `rough`, `much` of it when seen straight on.
+define shine_of(facing: Vec3, way: Vec3, back: Vec3, rough: f32, much: f32) -> f32:
+    straight = dot(facing, way)
+    if straight <= 0: return 0
+    seen = max(dot(facing, back), 0.02)
+    half = norm(add(way, back))
+    a = max(rough * rough, 0.002)
+    a2 = a * a
+    h = max(dot(facing, half), 0)
+    spread = h * h * (a2 - 1) + 1
+    shape = a2 / (3.14159 * spread * spread)
+    hidden = 0.5 / max(mix_of(2 * straight * seen, straight + seen, a), 0.001)
+    (much + (1 - much) * fifth(1 - dot(way, half))) * shape * hidden * straight * 3.14159
+
+define mix_of(a: f32, b: f32, part: f32) -> f32: a + (b - a) * part
+
+# Light that goes `far` round the edge of what is lit.
+define round_edge(straight: f32, far: f32) -> f32: max((straight + far) / ((1 + far) * (1 + far)), 0)
+
+# What one light does to skin. Red goes farthest in, so it is the softest: it sees less of the pores and gets round the edge.
+define in_skin(colour: Vec3, soft: Vec3, fine: Vec3, way: Vec3) -> Vec3:
+    red = round_edge(dot(norm(mix(fine, soft, 0.75)), way), 0.3)
+    green = round_edge(dot(norm(mix(fine, soft, 0.4)), way), 0.12)
+    blue = round_edge(dot(norm(mix(fine, soft, 0.2)), way), 0.06)
+    vec3(colour.x * red, colour.y * green, colour.z * blue)
+
+define paint_actor(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, colours: Picture, shapes: Picture, shelter: Picture) -> Vec4:
+    tint = colour_at(colours, s.on.x, s.on.y)
+    shape = colour_at(shapes, s.on.x, s.on.y)
+    open = colour_at(shelter, s.on.x, s.on.y)
+    # Light that has gone round in the skin comes out paler than the picture of it.
+    raw = as_light(tint)
+    even = raw.x * 0.3 + raw.y * 0.6 + raw.z * 0.1
+    colour = mix(raw, vec3(even * 1.25, even * 1.1, even), 0.3)
+    soft = norm(s.facing)
+    fine = norm(turn(stands.turned, vec3(shape.x * 2 - 1, shape.y * 2 - 1, shape.z * 2 - 1)))
+    most = norm(turn(stands.turned, vec3(open.x * 2 - 1, open.y * 2 - 1, open.z * 2 - 1)))
+    back = norm(sub(air.eye, s.place))
+    rough = clamp(tint.w, 0.12, 1)
+    much = 0.04 * shape.w
+    free = open.w
+    # The sun, and what comes through where he is thin.
+    got = sun_into(s.place, air, vec3(0.0075, 0.0026, 0.0014), near_shade, far_shade)
+    edit light = times(times(in_skin(colour, soft, fine, air.sun), got), air.sunlight)
+    edit wet = scale(air.sunlight, two_shines(fine, air.sun, back, rough, much) * got.z)
+    # What is around him. Light that has been in a fold is redder when it comes out.
+    folds = vec3(pow(free, 0.7), pow(free, 0.95), pow(free, 1.05))
+    around = mix(air.below, mix(air.horizon, air.above, 0.55), most.y * 0.5 + 0.5)
+    light = add(light, times(times(colour, around), folds))
+    wet = add(wet, scale(around, (much + (1 - rough) * fifth(1 - dot(fine, back))) * free))
+    loop i in 0 until air.lamp_count:
+        to = sub(lamps[i].at, s.place)
+        away = magnitude(to)
+        if away < lamps[i].reach:
+            way = scale(to, 1 / max(away, 0.001))
+            fade = 1 - pow(away / lamps[i].reach, 4)
+            power = fade * fade / (away * away + 0.25) * let_by(way, most, free)
+            light = add(light, scale(times(in_skin(colour, soft, fine, way), lamps[i].colour), power))
+            wet = add(wet, scale(lamps[i].colour, two_shines(fine, way, back, rough, much) * power))
+    finished(add(light, wet), s.place, air)
+
+# Skin is oily on top of what is rough.
+define two_shines(facing: Vec3, way: Vec3, back: Vec3, rough: f32, much: f32) -> f32:
+    shine_of(facing, way, back, min(rough * 1.25, 1), much) * 0.7 + shine_of(facing, way, back, max(rough * 0.7, 0.22), much) * 0.3
+
+define paint_cloth(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, colours: Picture, shapes: Picture) -> Vec4:
+    colour = as_light(colour_at(colours, s.on.x, s.on.y))
+    shape = colour_at(shapes, s.on.x, s.on.y)
+    # Threads smaller than a pixel would only flicker.
+    near = eased(0.0011, 0.0003, distance(s.place, air.eye) * stands.least)
+    fine = norm(mix(norm(s.facing), norm(turn(stands.turned, vec3(shape.x * 2 - 1, shape.y * 2 - 1, shape.z * 2 - 1))), 0.25 + 0.65 * near))
+    most = norm(turn(stands.turned, s.own))
+    free = clamp(s.paint.x, 0, 1)
+    back = norm(sub(air.eye, s.place))
+    # Fluff at the edge catches light from behind.
+    fluff = fifth(1 - abs(dot(norm(s.facing), back))) * material.rough * 0.5
+    got = sun_into(s.place, air, vec3(0.002, 0.002, 0.002), near_shade, far_shade)
+    edit light = scale(times(colour, air.sunlight), (max(dot(fine, air.sun), 0) + fluff * 0.5) * got.x)
+    light = add(light, scale(air.sunlight, shine_of(fine, air.sun, back, material.rough, 0.012) * got.x))
+    around = mix(air.below, mix(air.horizon, air.above, 0.55), most.y * 0.5 + 0.5)
+    light = add(light, scale(times(colour, around), free))
+    loop i in 0 until air.lamp_count:
+        to = sub(lamps[i].at, s.place)
+        away = magnitude(to)
+        if away < lamps[i].reach:
+            way = scale(to, 1 / max(away, 0.001))
+            fade = 1 - pow(away / lamps[i].reach, 4)
+            power = fade * fade / (away * away + 0.25) * let_by(way, most, free)
+            straight = max(dot(fine, way), 0) + fluff * max(dot(norm(s.facing), way) + 0.5, 0) * 0.5
+            light = add(light, scale(times(colour, lamps[i].colour), power * straight))
+            light = add(light, scale(lamps[i].colour, power * shine_of(fine, way, back, material.rough, 0.012)))
+    finished(light, s.place, air)
+
+# The eyes: the middle, how wide, and how they are turned to the side.
+define eye_middle(side: f32) -> Vec3: if side < 0.5 then vec3(0.028967, 1.67646, 0.110207) else vec3(0 - 0.029815, 1.677056, 0.112484)
+define eye_aside(side: f32) -> f32: if side < 0.5 then 0.0838 else 0 - 0.02356
+
+define gathers(beside: Vec3, way: Vec3) -> f32: 1 + clamp(0 - dot(beside, way), 0 - 0.4, 1.4)
+
+# What is seen is the clear skin before the eye. Light is bent in it, and meets the iris some way behind.
+define paint_wet(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, iris: Picture) -> Vec4:
+    side = material.grain
+    aside = eye_aside(side)
+    ahead = vec3(aside, 0, sqrt(1 - aside * aside))
+    across = vec3(ahead.z, 0, 0 - ahead.x)
+    round = norm(s.facing)
+    back = norm(sub(air.eye, s.place))
+    from = scale(turn(quat_back(stands.turned), sub(s.place, stands.at)), 1 / stands.big)
+    rel = sub(from, eye_middle(side))
+    looks = turn(quat_back(stands.turned), back)
+    n = turn(quat_back(stands.turned), round)
+    # In through the clear skin.
+    c = max(dot(looks, n), 0)
+    into = norm(add(scale(looks, 0 - 0.735), scale(n, 0.735 * c - sqrt(max(1 - 0.54 * (1 - c * c), 0)))))
+    # To the iris, which is close to flat, or to the white, which lies right under.
+    high = dot(rel, ahead)
+    far_out = sqrt(max(dot(rel, rel) - high * high, 0))
+    over = max(high - (if far_out < 0.0075 then 0.0109 else 0), 0) * eased(0.0085, 0.006, far_out)
+    hit = add(rel, scale(into, min(over / max(0 - dot(into, ahead), 0.2), 0.006)))
+    x = dot(hit, across)
+    y = hit.y
+    u = clamp(x / 0.026 + 0.5, 0.01, 0.99)
+    inner = colour_at(iris, (u + side) * 0.5, clamp(0.5 - y / 0.026, 0.01, 0.99))
+    colour = as_light(inner)
+    in_iris = eased(0.0048, 0.0036, sqrt(x * x + y * y))
+    most = norm(turn(stands.turned, s.own))
+    free = clamp(s.paint.x, 0, 1)
+    under = 0.12 + 0.88 * pow(free, 0.8)
+    got = sun_into(s.place, air, vec3(0.004, 0.0025, 0.002), near_shade, far_shade)
+    flat = norm(mix(round, turn(stands.turned, ahead), in_iris * 0.7))
+    # Light through the clear skin gathers on the far side of the iris.
+    beside = turn(stands.turned, scale(sub(hit, scale(ahead, dot(hit, ahead))), in_iris * 420))
+    edit light = scale(times(times(colour, got), air.sunlight), round_edge(dot(flat, air.sun), 0.25) * gathers(beside, air.sun))
+    edit wet = scale(air.sunlight, shine_of(round, air.sun, back, 0.12, 0.03) * got.x)
+    around = mix(air.below, mix(air.horizon, air.above, 0.55), most.y * 0.5 + 0.5)
+    light = add(light, scale(times(colour, around), under))
+    thrown_to = sub(scale(round, 2 * dot(round, back)), back)
+    edge = fifth(1 - dot(round, back))
+    wet = add(wet, scale(sky(thrown_to, Air{..air, sunlight: vec3(0, 0, 0)}), (0.03 + 0.6 * edge) * free))
+    loop i in 0 until air.lamp_count:
+        to = sub(lamps[i].at, s.place)
+        away = magnitude(to)
+        if away < lamps[i].reach:
+            way = scale(to, 1 / max(away, 0.001))
+            fade = 1 - pow(away / lamps[i].reach, 4)
+            power = fade * fade / (away * away + 0.25)
+            by = let_by(way, most, free)
+            light = add(light, scale(times(colour, lamps[i].colour), power * by * round_edge(dot(flat, way), 0.25) * gathers(beside, way)))
+            wet = add(wet, scale(lamps[i].colour, power * eased(0.02, 0.35, by) * shine_of(round, way, back, 0.13, 0.03)))
+    finished(add(light, wet), s.place, air)
+
+# --- Hair on the card ---
+
+define stand_one(corner: number, item: number, faces: list of Face, items: list of Strand, air: Air, points: list of Vec4, stands: Stands) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    id = to_whole(if which is 0 then face.a else if which is 1 then face.b else face.c)
+    k = id // 2
+    it = items[item]
+    p = points[item * 10 + k]
+    a = points[item * 10 + max(k - 1, 0)]
+    b = points[item * 10 + min(k + 1, 9)]
+    t: f32 = k / 9
+    place = add(stands.at, turn(stands.turned, scale(vec3(p.x, p.y, p.z), stands.big)))
+    way = turn(stands.turned, norm(vec3(b.x - a.x, b.y - a.y, b.z - a.z)))
+    to = sub(stands.eye, place)
+    away = magnitude(to)
+    # To a point at the end.
+    is_wide = stands.wide * stands.big * (1 - t * t * t * 0.85)
+    half = max(is_wide, stands.least * away * 1.15) * 0.5
+    covers = clamp(is_wide / (half * 2), 0, 1) * eased(0, 0.13, t)
+    side = if id % 2 is 0 then 0 - 1.0 else 1.0
+    toward = if air.far < 500 then air.sun else scale(to, 1 / max(away, 0.001))
+    at = add(place, scale(norm(cross(way, toward)), side * half))
+    open = vec4(mix_of(it.low.x, it.high.x, t), mix_of(it.low.y, it.high.y, t), mix_of(it.low.z, it.high.z, t), mix_of(it.low.w, it.high.w, t))
+    seen = mat_vec4(air.seen, vec4(at.x, at.y, at.z, 1))
+    colour = if it.kind > 0.5 and it.kind < 1.5 then mix(vec3(0.028, 0.015, 0.007), vec3(0.177, 0.109, 0.068), it.fair) else hair_colour(it, t)
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: at, facing: turn(stands.turned, vec3(open.x, open.y, open.z)), paint: colour, on: vec2(it.chance, open.w), own: way, deep: dot(sub(at, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: Quat{x: side, y: covers, z: 0, w: 1}}
+
+# Dark at the root, and fair to white farther out: the ends of a beard are dirty.
+define hair_colour(it: Strand, t: f32) -> Vec3:
+    x = clamp(it.fair + eased(0.5, 1, t) * 0.2, 0, 1) * clamp(t / 0.42, 0, 1)
+    a = mix(vec3(0.088, 0.039, 0.009), vec3(0.871, 0.615, 0.257), clamp((x - 0.067) / 0.071, 0, 1))
+    b = mix(a, vec3(0.936, 0.664, 0.306), clamp((x - 0.138) / 0.099, 0, 1))
+    c = mix(b, vec3(0.97, 0.833, 0.729), clamp((x - 0.237) / 0.149, 0, 1))
+    d = mix(c, vec3(1, 1, 1), clamp((x - 0.386) / 0.507, 0, 1))
+    much = clamp((pow(t, 0.7) * (0.5 + 0.5 * it.dirt) - 0.25) / 0.75, 0, 1) * 0.8
+    c1 = mix(scale(d, 0.75), vec3(0.074, 0.042, 0.026), much)
+    # In a thick beard light goes from hair to hair, and what is left is greyer.
+    even = c1.x * 0.35 + c1.y * 0.5 + c1.z * 0.15
+    mix(c1, vec3(even, even, even), 0.3)
+
+# What a hair does with one light: soft along it, a white shine nearer the root and one in its own colour nearer the end,
+# and what comes through from behind.
+define off_one(along: Vec3, way: Vec3, back: Vec3, colour: Vec3, chance: f32) -> Vec3:
+    sl = dot(along, way)
+    sv = dot(along, back)
+    cl = sqrt(max(1 - sl * sl, 0))
+    lean = sl + sv + (chance - 0.5) * 0.12
+    first = exp(0 - pow((lean - 0.09) / 0.13, 2))
+    second = exp(0 - pow((lean + 0.12) / 0.24, 2))
+    # Seen against the light it glows.
+    flat_way = norm(sub(way, scale(along, sl)))
+    flat_back = norm(sub(back, scale(along, sv)))
+    behind = clamp(0 - dot(flat_way, flat_back), 0, 1)
+    through = exp(0 - pow(lean / 0.3, 2)) * behind * behind * behind
+    whole = scale(colour, cl * 0.5)
+    add(whole, scale(add(scale(vec3(1, 1, 1), first * 0.12), add(scale(colour, second * 0.25), scale(colour, through * 0.9))), cl))
+
+define paint_one(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture) -> Vec4:
+    along = norm(s.own)
+    back = norm(sub(air.eye, s.place))
+    most = norm(s.facing)
+    free = clamp(s.on.y, 0, 1)
+    colour = s.paint
+    got = sun_into(s.place, air, vec3(0.006, 0.005, 0.0042), near_shade, far_shade)
+    edit light = times(times(off_one(along, air.sun, back, colour, s.on.x), got), air.sunlight)
+    around = mix(air.below, mix(air.horizon, air.above, 0.55), most.y * 0.5 + 0.5)
+    light = add(light, scale(times(colour, around), free * 0.8))
+    loop i in 0 until air.lamp_count:
+        to = sub(lamps[i].at, s.place)
+        away = magnitude(to)
+        if away < lamps[i].reach:
+            way = scale(to, 1 / max(away, 0.001))
+            fade = 1 - pow(away / lamps[i].reach, 4)
+            by = let_by(way, most, free * 0.75)
+            light = add(light, scale(times(off_one(along, way, back, colour, s.on.x), lamps[i].colour), by * fade * fade / (away * away + 0.25)))
+    finished(light, s.place, air)
+
+define paint_thin(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture) -> Vec4:
+    c = paint_one(s, air, lamps, near_shade, far_shade)
+    vec4(c.x, c.y, c.z, clamp(s.turned.y * (1.3 - s.turned.x * s.turned.x), 0, 1))
