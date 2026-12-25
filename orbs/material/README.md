@@ -53,7 +53,7 @@ a layered one may get one more: moss on rock, and snow on that. A **`Cover`** sa
 how much is seen through it (`clear`, 1 is water). `recover` changes it at any time and costs nothing, so snow falls and
 puddles dry. `remake` cooks one again after `write_data` has changed its lists: rust that spreads.
 
-A `coat` is clear lacquer over the bumps, and `sheen` the light in the down of cloth.
+A `coat` is clear lacquer over the bumps, `sheen` the light in the down of cloth and `glow` light of its own.
 
 ## On things
 
