@@ -1,0 +1,233 @@
+# patchwork - many meshes that are not alike, drawn as one. For what comes and goes in pieces:
+# the squares of the ground, the sea between them, the walls of a cave.
+#
+#   Patchwork  new_patchwork  sew  rip  sewn  patches_in    what a game does
+#   patch_look  stand_patch                                how it is drawn
+#
+#   edit ground = new_patchwork(100, 1300, 2304)
+#   n = sew(edit ground, mesh, paints)
+#   draw_scene(edit r, v, [sewn(ground, patch_look(shader_of(paint_ground)))])
+#   rip(edit ground, n)
+#
+# A mesh of its own costs a dozen calls to the graphics card in every picture. Here all of
+# them are one, cut in pieces of 128 triangles, and the card finds out which of those are
+# seen by the eye and by the sun. See README.md.
+
+use detail
+use gpu
+use math
+use render
+use shader
+use shape
+
+# Room for a number of patches, each with as many corners and pieces as the largest. `free`
+# are the places nothing is sewn in.
+public type Patchwork: model: Model, paints: Given, there: Given, corners: number, pieces: number, free: list of number, room: number
+
+nothing_seen = Piece{at: Vec3{x: 0, y: -10000000, z: 0}, reach: 0, made_at: Vec3{x: 0, y: 0, z: 0}, made_reach: 0, left_at: Vec3{x: 0, y: 0, z: 0}, left_reach: 0, made_off: 0, left_off: 0, count: 0, level: 0}
+# Farther than anybody is from the middle.
+all_over = 1000000
+
+# Room for `patches` meshes with at most so many corners and faces each. It gets larger by
+# itself when there are more of them, but none may be larger than that.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_patchwork(patches: number, corners: number, faces: number) -> Patchwork:
+    require patches > 0 and corners > 0 and faces > 0
+    pieces = pieces_in(faces)
+    Patchwork{model: room_for(patches, corners, pieces), paints: keep_room([vec4(0, 0, 0, 0)], patches * corners), there: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), corners: corners, pieces: pieces, free: loop i in 0 until patches: collect patches - 1 - i, room: patches}
+
+define pieces_in(faces: number) -> number: (faces + in_a_piece - 1) // in_a_piece
+
+define room_for(patches: number, corners: number, pieces: number) -> Model:
+    empty = loop _i in 0 until patches * pieces: collect nothing_seen
+    Model{
+        corners: keep_room([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}], patches * corners),
+        faces: keep_room([Face{a: 0, b: 0, c: 0}], patches * pieces * in_a_piece), count: in_a_piece * 3, reach: all_over,
+        cut: some(CutUp{pieces: keep_data(empty), count: patches * pieces})}
+
+# Sews a mesh in, with a colour or what else its look wants for every corner. The answer is
+# the number to give to `rip`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define sew(edit w: Patchwork, m: Mesh, paints: list of Vec4) -> number:
+    require length(m.corners) <= w.corners and length(paints) is length(m.corners) and pieces_in(length(m.faces)) <= w.pieces
+    if length(w.free) is 0: make_larger(edit w)
+    n = w.free[length(w.free) - 1]
+    w.free = part(w.free, 0, length(w.free) - 1)
+    laid = together(m)
+    write_data(w.model.corners, n * w.corners, m.corners)
+    write_data(w.paints, n * w.corners, paints)
+    write_data(w.model.faces, n * w.pieces * in_a_piece, from_corner(laid, n * w.corners))
+    edit pieces = balls_of(m.corners, laid)
+    loop _i in length(pieces) until w.pieces: pieces = append(pieces, nothing_seen)
+    put_pieces(w, n, pieces)
+    n
+
+# Takes one out again.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define rip(edit w: Patchwork, n: number):
+    require n >= 0 and n < w.room and not has(w.free, n)
+    put_pieces(w, n, loop _i in 0 until w.pieces: collect nothing_seen)
+    w.free = append(w.free, n)
+
+define put_pieces(w: Patchwork, n: number, pieces: list of Piece):
+    choose w.model.cut:
+        some(cut) then write_data(cut.pieces, n * w.pieces, pieces)
+        none then return
+
+# How many are sewn in.
+# no example: takes a patchwork - proven by tools/screen_test.sh
+public define patches_in(w: Patchwork) -> number: w.room - length(w.free)
+
+# All of it, for `draw_scene`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define sewn(w: Patchwork, l: Look, shade: truth = true) -> Copies:
+    Copies{..copies(w.model, w.there, matte), look: some(l), more: {"paints": w.paints}, shade: shade}
+
+# A look for a patchwork: `pixels` as for `own_look`, where `paint` and `on.x` of the surface
+# are what `sew` was given for the corners.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define patch_look(pixels: text) -> Look: own_form(shader_of(stand_patch), pixels)
+
+# Where the corners stand, for a corner function of your own to begin with. It takes three
+# lists beside `parts` and `air`, for a page has room for eight in one look.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define stand_patch(corner: number, item: number, corners: list of Corner, faces: list of Face, paints: list of Vec4, parts: list of Cutout, air: Air) -> Surface:
+    face = faces[to_whole(parts[item].piece) * in_a_piece + corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    c = corners[n]
+    p = paints[n]
+    at = mat_vec4(air.seen, vec4(c.at.x, c.at.y, c.at.z, 1))
+    Surface{at: at, place: c.at, facing: c.facing, paint: vec3(p.x, p.y, p.z), on: vec2(p.w, 0), own: c.at, deep: dot(sub(c.at, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+# --- How a mesh is cut ---
+
+# The faces in the order they lie on the ground, eight squares by eight of what the mesh
+# covers, so that those that come after each other lie close together.
+define together(m: Mesh) -> list of Face:
+    if length(m.faces) <= in_a_piece: return m.faces
+    edit low = m.corners[0].at
+    edit high = low
+    loop c in m.corners:
+        low = vec3(min(low.x, c.at.x), 0, min(low.z, c.at.z))
+        high = vec3(max(high.x, c.at.x), 0, max(high.z, c.at.z))
+    wide = max(high.x - low.x, 0.001) * 1.0001
+    deep = max(high.z - low.z, 0.001) * 1.0001
+    # So many squares that each holds about a piece.
+    across = clamp(to_whole(floor(sqrt(length(m.faces) / in_a_piece))), 1, 32)
+    # Counted first, then laid where they belong.
+    edit begins = loop _i in 0 to across * across: collect 0
+    edit where: list of i32 = []
+    loop f in m.faces:
+        a = m.corners[f.a].at
+        b = m.corners[f.b].at
+        c = m.corners[f.c].at
+        i = to_whole(floor(((a.x + b.x + c.x) / 3 - low.x) / wide * across))
+        k = to_whole(floor(((a.z + b.z + c.z) / 3 - low.z) / deep * across))
+        square = k * across + i
+        where = append(where, square as i32)
+        begins[square + 1] = begins[square + 1] + 1
+    loop n in 1 to across * across: begins[n] = begins[n] + begins[n - 1]
+    edit out = m.faces
+    loop i, f in m.faces:
+        square: number = where[i]
+        out[begins[square]] = f
+        begins[square] = begins[square] + 1
+    out
+
+# Counted from corner number `first`, and filled up to whole pieces with faces that are only
+# a point.
+define from_corner(faces: list of Face, first: number) -> list of Face:
+    edit out: list of Face = []
+    loop f in faces: out = append(out, Face{a: (f.a + first) as u32, b: (f.b + first) as u32, c: (f.c + first) as u32})
+    loop _i in length(faces) until pieces_in(length(faces)) * in_a_piece: out = append(out, Face{a: first as u32, b: first as u32, c: first as u32})
+    out
+
+# A ball round every 128 faces. Nothing coarser ever comes instead.
+define balls_of(corners: list of Corner, faces: list of Face) -> list of Piece:
+    loop n in 0 until pieces_in(length(faces)):
+        from = n * in_a_piece
+        until_face = min(from + in_a_piece, length(faces))
+        edit low = corners[faces[from].a].at
+        edit high = low
+        loop f in from until until_face:
+            loop id in [faces[f].a, faces[f].b, faces[f].c]:
+                p = corners[id].at
+                low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+                high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+        middle = scale(add(low, high), 0.5)
+        reach = distance(middle, high)
+        collect Piece{at: middle, reach: reach, made_at: middle, made_reach: reach, left_at: middle, left_reach: reach, made_off: 0, left_off: 1000000000, count: (until_face - from) as u32, level: 0}
+
+# --- When there are more ---
+
+# Twice as many, with what is there where it was. The card moves it over by itself.
+define make_larger(edit w: Patchwork):
+    old = w.model
+    old_paints = w.paints
+    room = w.room * 2
+    w.model = room_for(room, w.corners, w.pieces)
+    w.paints = keep_room([vec4(0, 0, 0, 0)], room * w.corners)
+    compute(work(shader_of(move_corners)), [Given{..w.model.corners, count: old.corners.count}, old.corners])
+    compute(work(shader_of(move_faces)), [Given{..w.model.faces, count: old.faces.count}, old.faces])
+    compute(work(shader_of(move_paints)), [Given{..w.paints, count: old_paints.count}, old_paints])
+    choose w.model.cut:
+        some(cut) then:
+            choose old.cut:
+                some(before) then:
+                    compute(work(shader_of(move_pieces)), [Given{..cut.pieces, count: before.count}, before.pieces])
+                    forget(before.pieces)
+                none then return
+        none then return
+    loop g in [old.corners, old.faces, old_paints]: forget(g)
+    w.free = loop i in 0 until w.room: collect room - 1 - i
+    w.room = room
+
+define move_corners(i: number, edit new: list of Corner, old: list of Corner):
+    new[i] = old[i]
+
+define move_faces(i: number, edit new: list of Face, old: list of Face):
+    new[i] = old[i]
+
+define move_paints(i: number, edit new: list of Vec4, old: list of Vec4):
+    new[i] = old[i]
+
+define move_pieces(i: number, edit new: list of Piece, old: list of Piece):
+    new[i] = old[i]
+
+# --- Proofs ---
+
+define net(across: number) -> Mesh:
+    corners = loop n in 0 until (across + 1) * (across + 1): collect Corner{at: vec3(n % (across + 1), 0, n // (across + 1)), facing: vec3(0, 1, 0), on: vec2(0, 0)}
+    edit faces: list of Face = []
+    loop k in 0 until across:
+        loop i in 0 until across:
+            a = k * (across + 1) + i
+            faces = append(faces, Face{a: a, b: a + across + 1, c: a + 1})
+            faces = append(faces, Face{a: a + 1, b: a + across + 1, c: a + across + 2})
+    Mesh{corners: corners, faces: faces}
+
+define test_a_piece_is_a_square_of_the_ground():
+    m = net(32)
+    laid = together(m)
+    require length(laid) is 2048
+    pieces = balls_of(m.corners, laid)
+    require length(pieces) is 16
+    # Eight metres by eight: no ball is larger than what that takes.
+    loop p in pieces: require p.reach < 5.7
+
+define test_no_face_is_lost():
+    m = net(9)
+    laid = together(m)
+    require length(laid) is length(m.faces)
+    loop f in m.faces: require has(laid, f)
+    whole = from_corner(laid, 1000)
+    require length(whole) is 256
+    require whole[0].a is laid[0].a + 1000
+    require whole[255].a is 1000 and whole[255].b is 1000
+
+define test_a_ball_holds_its_faces():
+    m = net(20)
+    laid = together(m)
+    loop n, p in balls_of(m.corners, laid):
+        loop f in n * in_a_piece until min((n + 1) * in_a_piece, length(laid)): require distance(m.corners[laid[f].b].at, p.at) <= p.reach + 0.001

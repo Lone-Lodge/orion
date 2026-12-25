@@ -561,11 +561,98 @@ define new_voice(s: Sound, number_of: number, loud: f32) -> Voice:
     end = lasts(s)
     Voice{number_of: number_of, makings: s.makings, dials: s.dials, takes: s.takes, scores: s.scores, left_from: last_of(s), right_from: last_of(s), now_at: now_at, goal_at: now_at, kept: kept, lines: lines, line_at: line_at, clock: 0, ending: if end < 0 then -1 else to_whole(ceil(end * rate_of_sound)) + 1, waits: 0, placed: false, place: vec3(0, 0, 0), loud: loud, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 1, hush_by: 0, heard_last: loud}
 
+# What does not move during a block: a number, a dial nobody turns, and what is made of
+# those. `moves` where that is not so. Most of a piece of music that waits is of this kind.
+type Levels: moves: list of truth, at: list of f32
+
+define levels_of(edit v: Voice) -> Levels:
+    edit moves: list of truth = []
+    edit at: list of f32 = []
+    loop s, m in v.makings:
+        edit moving = true
+        edit level: f32 = 0
+        one: f32 = if m.one < s then at[m.one] else 0
+        two: f32 = if m.two < s then at[m.two] else 0
+        one_moves = m.one >= s or moves[m.one]
+        two_moves = m.two >= s or moves[m.two]
+        choose m.does:
+            is_steady then:
+                moving = false
+                level = m.by_x
+            is_dial then:
+                if abs(v.goal_at[m.one] - v.now_at[m.one]) < 0.00001:
+                    v.now_at[m.one] = v.goal_at[m.one]
+                    moving = false
+                    level = v.goal_at[m.one]
+            is_sum then:
+                moving = one_moves or two_moves
+                level = one + two
+            is_product then:
+                # Nothing times anything is nothing.
+                moving = not (not one_moves and one is 0) and not (not two_moves and two is 0) and (one_moves or two_moves)
+                level = if moving or one_moves or two_moves then 0 else one * two
+            is_within then:
+                moving = one_moves and m.by_y is not 0
+                level = m.by_x + one * m.by_y
+            is_fade then:
+                moving = one_moves
+                level = clamp((one - m.by_x) * m.by_y, 0, 1)
+            is_each then:
+                moving = one_moves or v.kept[s * 4 + 1] is not 1 or v.kept[s * 4] is not one
+                level = one
+            is_smooth then:
+                moving = one_moves or (v.clock > 0 and abs(v.kept[s * 4] - one) > 0.00001)
+                level = one
+                if not moving: v.kept[s * 4] = one
+            _ then:
+                moving = true
+        moves = append(moves, moving)
+        at = append(at, if moving then 0 else level)
+    Levels{moves: moves, at: at}
+
+# Which steps somebody hears of, now. What remembers what it has heard, as an echo, is made
+# also when nobody listens; a tone or a noise begins again where it is.
+define heard_of(v: Voice, l: Levels) -> list of truth:
+    edit out: list of truth = loop _m in v.makings: collect false
+    out[v.left_from] = true
+    out[v.right_from] = true
+    loop back in 0 until length(v.makings):
+        s = length(v.makings) - 1 - back
+        m = v.makings[s]
+        if l.moves[s] and (out[s] or remembers(m.does)):
+            out[s] = true
+            if m.one < s and m.one >= 0: out[m.one] = true
+            if m.two < s and m.two >= 0: out[m.two] = true
+    out
+
+define remembers(does: Does) -> truth:
+    choose does:
+        is_ring then true
+        is_echo then true
+        is_later then true
+        is_take then true
+        is_count then true
+        is_pitch then true
+        is_pluck then true
+        is_hold then true
+        is_each then true
+        is_string then true
+        is_bell then true
+        is_smooth then true
+        _ then false
+
 # The next block of a voice. Every step writes its own `block_length` places in `work`,
 # and the last step's are the sound.
 define make_block(edit v: Voice, edit work: list of f32):
+    levels = levels_of(edit v)
+    wanted = heard_of(v, levels)
     loop s, m in v.makings:
+        if not wanted[s]: continue
         to = s * block_length
+        if not levels.moves[s]:
+            level = levels.at[s]
+            loop i in 0 until block_length: work[to + i] = level
+            continue
         a = m.one * block_length
         b = m.two * block_length
         choose m.does:
@@ -643,21 +730,8 @@ define make_block(edit v: Voice, edit work: list of f32):
                     work[to + i] = y
                 v.kept[s * 4] = still(x)
                 v.kept[s * 4 + 1] = still(y)
-            is_echo then:
-                from = v.line_at[s]
-                long = line_length(m)
-                loop i in 0 until block_length:
-                    at = from + (v.clock + i) % long
-                    v.lines[at] = still(work[a + i] + v.lines[at] * m.by_y)
-                    work[to + i] = v.lines[at]
-            is_later then:
-                from = v.line_at[s]
-                long = line_length(m)
-                loop i in 0 until block_length:
-                    at = from + (v.clock + i) % long
-                    was = v.lines[at]
-                    v.lines[at] = work[a + i]
-                    work[to + i] = was
+            is_echo then echo_on(edit work, edit v.lines, to, a, v.line_at[s], v.clock % line_length(m), line_length(m), m.by_y)
+            is_later then later_on(edit work, edit v.lines, to, a, v.line_at[s], v.clock % line_length(m), line_length(m))
             is_take then take_on(edit work, edit v.kept, s, m, v.takes[m.one])
             is_count then count_on(edit work, edit v.kept, s, m)
             is_pitch then note_on(edit work, edit v.kept, s, m, v.scores[m.one])
@@ -834,6 +908,23 @@ define bell_on(edit work: list of f32, edit kept: list of f32, s: number, m: Mak
 
 # What went along the string comes back a swing later, a little duller and fainter. The
 # line is a ring of 2048 samples, and `now` where in it this block begins.
+# The list is lent out whole: to write in a field of `v` for every sample takes five times as long.
+define echo_on(edit work: list of f32, edit lines: list of f32, to: number, a: number, from: number, begins: number, long: number, keeps: f32):
+    edit at = begins
+    loop i in 0 until block_length:
+        x = still(work[a + i] + lines[from + at] * keeps)
+        lines[from + at] = x
+        work[to + i] = x
+        at = if at + 1 is long then 0 else at + 1
+
+define later_on(edit work: list of f32, edit lines: list of f32, to: number, a: number, from: number, begins: number, long: number):
+    edit at = begins
+    loop i in 0 until block_length:
+        was = lines[from + at]
+        lines[from + at] = work[a + i]
+        work[to + i] = was
+        at = if at + 1 is long then 0 else at + 1
+
 define string_on(edit work: list of f32, edit lines: list of f32, edit kept: list of f32, s: number, m: Making, now: number, start: number):
     to = s * block_length
     a = m.one * block_length
@@ -1248,6 +1339,8 @@ define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: nu
         base = append(base, starts)
         starts += way
         keeps = append(keeps, fallen(-6.9077553 * way / (s.room_seconds * rate_of_sound)))
+    edit lines = s.room_lines
+    s.room_lines = []
     # Taken in short stretches: no way is shorter than a block, so what a block writes is
     # read in a later one.
     edit all: list of f32 = []
@@ -1257,21 +1350,26 @@ define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: nu
     loop _i in 0 until block_length * 8: back = append(back, 0)
     loop w, way in room_ways:
         edit low = s.room_low[w]
+        begins = base[w]
+        wet = s.room_wet
         # The next one after the last that was written is the oldest.
         edit place = s.room_clock % way
         sign: f32 = if w % 4 < 2 then 1 else -1
         loop i in 0 until block_length:
-            low += (s.room_lines[base[w] + place] - low) * 0.55
+            low += (lines[begins + place] - low) * 0.55
             place = if place + 1 is way then 0 else place + 1
             back[w * block_length + i] = low
             all[i] = all[i] + low * 0.25
-            out[at + i * 2 + w % 2] = out[at + i * 2 + w % 2] + low * sign * s.room_wet
+            out[at + i * 2 + w % 2] = out[at + i * 2 + w % 2] + low * sign * wet
         s.room_low[w] = still(low)
     loop w, way in room_ways:
         edit place = s.room_clock % way
+        begins = base[w]
+        kept = keeps[w]
         loop i in 0 until block_length:
-            s.room_lines[base[w] + place] = still((back[w * block_length + i] - all[i]) * keeps[w] + sent[i] * 0.35)
+            lines[begins + place] = still((back[w * block_length + i] - all[i]) * kept + sent[i] * 0.35)
             place = if place + 1 is way then 0 else place + 1
+    s.room_lines = lines
     s.room_clock += block_length
 
 # Turns everything down before it gets too loud, and slowly up again. To know what is
@@ -1283,11 +1381,14 @@ define held_back(edit s: Speakers, edit out: list of f32, at: number):
         most = max(most, if x < 0 then 0 - x else x)
     fits = if most > 0.95 then 0.95 / most else 1
     from = s.strength
+    edit held = s.held
+    s.held = []
     goal = min(min(fits, s.fits), from + (1 - from) * 0.004)
     loop i in 0 until block_length * 2:
         coming = out[at + i]
-        out[at + i] = s.held[i] * (from + (goal - from) * (i / 256))
-        s.held[i] = coming
+        out[at + i] = held[i] * (from + (goal - from) * (i / 256))
+        held[i] = coming
+    s.held = held
     s.fits = fits
     s.strength = goal
 

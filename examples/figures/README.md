@@ -1,6 +1,6 @@
-# Wooden figures
+# Figures in a glade
 
-A glade full of wooden figures and some dogs. They walk about by themselves, go where you
+A glade full of mannequins and some wooden dogs. They walk about by themselves, go where you
 point, climb the stairs, and fall and get up again when a ball hits them. A slider turns
 time back. `motion` moves them, `physics` knows who was hit, `render` draws them, and
 `figures.or` says who goes where; the page only adds the buttons.

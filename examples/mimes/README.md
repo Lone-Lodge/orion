@@ -1,6 +1,6 @@
 # Figures that move as people did
 
-A practice hall where a wooden figure moves by motion matching ([`mimic`](../../orbs/mimic)). Press
+A practice hall where a [mannequin](../../orbs/mannequin) moves by motion matching ([`mimic`](../../orbs/mimic)). Press
 the floor and lead it: near by it walks, far away it runs, over the hill too. The strip
 shows all the recordings, where it is in them now, and every jump between them. Press the strip
 and it does that recording to its end.

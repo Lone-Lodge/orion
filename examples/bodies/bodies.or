@@ -1,0 +1,437 @@
+# Ask, Embla and Björn, the three bodies of the orb `mannequin`, in a yard to try them in: one of
+# them is yours to run, jump, climb, carry and fall with, and the rest are out for a walk.
+#
+#   orbit run bodies.or             in a window: W A S D, shift, space, E, F and C, or a pad
+#   orbit run bodies.or -- count    how long a step takes, and where everybody ended up
+#   orbit web bodies.or             for the page
+#
+# On the ground they move as people were recorded, by `mimic`; on a wall, in the air and in a
+# fall by the rules of `hero`, `motion` and `physics`. It is one and the same body all the time.
+
+use adventure
+use camera
+use face
+use folk
+use glb
+use hero
+use mannequin (Manne, Mannes, Stand, ask_body, bjorn_body, crowd_stands, drawn_mannes, embla_body, mannes_on_card)
+use math
+use mimic
+use motion
+use physics
+use render
+use shape (box_mesh, stone_mesh)
+use steer
+use ui
+use window
+use world
+
+tick = 0.016666667
+
+# --- The yard ---
+
+type Block: at: Vec3, size: Vec3, paint: Vec3
+
+sand = Vec3{x: 0.7, y: 0.64, z: 0.55}
+clay = Vec3{x: 0.66, y: 0.36, z: 0.25}
+teal = Vec3{x: 0.2, y: 0.42, z: 0.44}
+lime = Vec3{x: 0.8, y: 0.77, z: 0.7}
+
+define blocks() -> list of Block:
+    edit out: list of Block = []
+    # A stair up to a terrace, a wall to climb, and stones to jump between.
+    loop i in 0 until 8: out = append(out, Block{at: vec3(-5.5, 0.1 * (i + 1), 4 + i * 0.42), size: vec3(3, 0.2 * (i + 1), 0.42), paint: lime})
+    out = append(out, Block{at: vec3(-3.5, 0.8, 9.4), size: vec3(7, 1.6, 4), paint: clay})
+    out = append(out, Block{at: vec3(3.5, 1.9, 9.4), size: vec3(7, 3.8, 4), paint: teal})
+    loop i in 0 until 3: out = append(out, Block{at: vec3(6.6, 0.25 + i * 0.25, 1 + i * 2), size: vec3(1.3, 0.5 + i * 0.5, 1.3), paint: clay})
+    out = append(out, Block{at: vec3(-7.6, 0.45, -1.5), size: vec3(0.6, 0.9, 5), paint: teal})
+    out
+
+# The wall around it all, with a gate here and there, drawn and stood against as it is turned.
+define ring() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 40:
+        a = i / 40 * 6.2831853
+        turned = quat_about(vec3(0, 1, 0), a)
+        out = append(out, Copy{at: vec3(sin(a) * 19.2, 1.7, cos(a) * 19.2), turned: turned, size: vec3(0.7, 3.4, 1), paint: lime})
+        b = a + 0.0785398
+        next = quat_about(vec3(0, 1, 0), b)
+        gate = i % 10 is 4
+        if not gate: out = append(out, Copy{at: vec3(sin(b) * 19.3, 1.15, cos(b) * 19.3), turned: next, size: vec3(2.45, 2.3, 0.45), paint: if i % 10 is 3 or i % 10 is 5 then teal else clay})
+        out = append(out, Copy{at: vec3(sin(b) * 19.2, 3.52, cos(b) * 19.2), turned: next, size: vec3(3.16, 0.26, 0.95), paint: lime})
+    out
+
+crates = [vec3(2.2, 0.25, 3.2), vec3(2.8, 0.25, 3.4), vec3(2.5, 0.75, 3.3), vec3(-2.4, 0.25, 3), vec3(4.6, 0.25, -2)]
+
+define ground_at(_p: Vec3) -> f32: 0
+
+# --- Who is there ---
+
+# The colours of a body: its shell, the suit under it and the band at the wrists.
+type Dress: paint: Vec3, suit: Vec3, band: Vec3
+
+dresses = [
+    Dress{paint: Vec3{x: 0.74, y: 0.725, z: 0.69}, suit: Vec3{x: 0.23, y: 0.24, z: 0.265}, band: Vec3{x: 0.85, y: 0.36, z: 0.12}},
+    Dress{paint: Vec3{x: 0.24, y: 0.27, z: 0.32}, suit: Vec3{x: 0.13, y: 0.135, z: 0.15}, band: Vec3{x: 0.3, y: 0.78, z: 0.74}},
+    Dress{paint: Vec3{x: 0.7, y: 0.27, z: 0.17}, suit: Vec3{x: 0.24, y: 0.2, z: 0.19}, band: Vec3{x: 0.92, y: 0.84, z: 0.66}},
+    Dress{paint: Vec3{x: 0.2, y: 0.42, z: 0.5}, suit: Vec3{x: 0.15, y: 0.18, z: 0.22}, band: Vec3{x: 0.95, y: 0.66, z: 0.2}},
+    Dress{paint: Vec3{x: 0.84, y: 0.6, z: 0.22}, suit: Vec3{x: 0.24, y: 0.22, z: 0.2}, band: Vec3{x: 0.2, y: 0.4, z: 0.44}}
+]
+
+# Whose faces they have: nobody's, but one each.
+define likenesses() -> list of Likeness: [made_up(9), made_up(4), Likeness{..made_up(8), beard: 0.7}]
+
+highs = [1.8, 1.66, 1.92]
+
+# Somebody out for a walk: which body it has, how it is dressed, and how fast it goes.
+type Walker: id: Id, kind: number, dress: number, far: f32, fast: f32
+
+# All that a step changes. `held` is how much of the pose is the recordings' now, 0 to 1.
+type Yard: a: Adventure, kind: number, dress: number, crates: list of Id, walkers: list of Walker, friends: list of Walker, mimes: Mimes, held: f32
+
+type Wish: pick_body, pick_dress, pick_company, pick_head, look_near, tip_over, open_menu, begin, language
+
+type Seat: yard: Yard, habits: Habits, builds: list of Build, render: Render, ui: Ui, bodies: list of Mannes, blocks: Copies, floor: Copies, box: Model, near: truth, turned: f32, tilt: f32, company: truth, faces: truth, heads: list of FolkHead, living: list of LivingFace, looks: FaceLook, menu: truth, english: truth, light: truth, swaps: truth, still: f32
+
+# Around the yard they go, each in its own ring.
+define add_walkers(edit y: Yard, builds: list of Build, many: number):
+    loop i in 0 until many:
+        # All in a ring go the same way and as fast, or they run into each other and fall.
+        ring = i % 5
+        far = 11.3 + ring * 1.25
+        a = i * 2.39996
+        kind = (i * 7 + i // 3) % 3
+        high = highs[kind] * (0.96 + (i * 5 % 7) * 0.012)
+        id = create(edit y.a.who)
+        back: f32 = if ring % 2 is 0 then 1 else -1
+        put(edit y.a.crowd.figures, y.a.who, id, figure(scaled(builds[kind], high), vec3(sin(a) * far, 0, cos(a) * far), vec3(cos(a) * back, 0, 0 - sin(a) * back)))
+        y.walkers = append(y.walkers, Walker{id: id, kind: kind, dress: i % length(dresses), far: far, fast: back * (if ring is 4 then 3.1 else 1.15 + ring * 0.13)})
+
+define scaled(b: Build, high: f32) -> Build:
+    by = high / b.high
+    Build{
+        ..person(high), hip: scale(b.hip, by), waist: scale(b.waist, by), back: scale(b.back, by), shoulder: scale(b.shoulder, by), neck: scale(b.neck, by),
+        thigh: b.thigh * by, shin: b.shin * by, sole: b.sole * by, foot: b.foot * by, arm: b.arm * by, forearm: b.forearm * by, hand: b.hand * by, head: b.head * by
+    }
+
+define new_yard(builds: list of Build, many: number) -> Yard:
+    things = [fixed(box(vec3(80, 2, 80)), vec3(0, -1, 0))] + (loop b in blocks(): collect fixed(box(b.size), b.at)) + (loop c in ring(): collect Body{..fixed(box(c.size), c.at), turned: c.turned})
+    edit y = Yard{a: new_adventure(things, vec3(1, 0, -2)), kind: 0, dress: 0, crates: [], walkers: [], friends: [], mimes: new_mimes(), held: 1}
+    loop c in crates: y.crates = append(y.crates, add_body(edit y.a, Body{..body(box(vec3(0.5, 0.5, 0.5)), c), mass: 12}))
+    # The whole figure in sight, and not only what is above its belt.
+    y.a.how = Behind{..on_foot(), over: -0.5, fov: 1}
+    be(edit y, builds, 0)
+    loop at in [vec3(-2.1, 0, 0.7), vec3(-1.1, 0, 2.6)]:
+        id = create(edit y.a.who)
+        put(edit y.a.crowd.figures, y.a.who, id, figure(scaled(builds[0], highs[0]), at, norm(sub(vec3(1, 0, -2), at))))
+        y.friends = append(y.friends, Walker{id: id, kind: 0, dress: 0, far: 0, fast: 0})
+    meet(edit y, builds)
+    add_walkers(edit y, builds, many)
+    y
+
+# The one that is steered gets another body, where it stands.
+define be(edit y: Yard, builds: list of Build, kind: number):
+    y.kind = kind
+    slot = y.a.id.slot
+    y.a.crowd.figures.items[slot] = Figure{..y.a.crowd.figures.items[slot], build: scaled(builds[kind], highs[kind])}
+
+# The other two stand in the yard and look on.
+define meet(edit y: Yard, builds: list of Build):
+    loop i in 0 until length(y.friends):
+        kind = (y.kind + 1 + i) % 3
+        w = y.friends[i]
+        y.friends[i] = Walker{..w, kind: kind, dress: (y.dress + 1 + i) % length(dresses)}
+        y.a.crowd.figures.items[w.id.slot] = Figure{..y.a.crowd.figures.items[w.id.slot], build: scaled(builds[kind], highs[kind])}
+
+define take_away_walkers(edit y: Yard):
+    loop w in y.walkers: _ = remove(edit y.a.who, w.id)
+    y.walkers = []
+
+# Where everybody wants to go, before the step.
+define lead_walkers(edit y: Yard):
+    loop w in y.walkers:
+        if has_part(y.a.crowd.figures, y.a.who, w.id):
+            f = y.a.crowd.figures.items[w.id.slot]
+            out = norm(vec3(f.at.x, 0, f.at.z))
+            off = w.far - magnitude(vec3(f.at.x, 0, f.at.z))
+            along = scale(vec3(out.z, 0, 0 - out.x), w.fast)
+            y.a.crowd.figures.items[w.id.slot] = Figure{..f, wish: add(along, scale(out, clamp(off, -1, 1)))}
+
+define stepped(edit y: Yard, m: Habits, s: Screen) -> Steer:
+    lead_walkers(edit y)
+    st = go_on(edit y.a, s, ground_at)
+    mime(edit y.mimes, m, y.a.crowd, y.a.who, ground_at, s.step)
+    h = y.a.heroes.items[y.a.id.slot]
+    f = y.a.crowd.figures.items[y.a.id.slot]
+    # Recordings know of flat ground only: on a stair, on a wall and with a crate it is led by rules.
+    free = h.doing is on_ground and is_none(carried_by(h)) and h.since > 0.25 and abs(f.at.y - 0) < 0.05 and f.up >= 1
+    y.held = clamp(y.held + (if free then s.step * 5 else 0 - s.step * 12), 0, 1)
+    st
+
+# --- To draw it ---
+
+# Everybody as they are held now, the ones with body `kind`.
+define stands_of(y: Yard, all: Skeletons, kind: number) -> list of Stand:
+    edit out: list of Stand = []
+    loop w in crowd_stands(y.a.crowd, y.a.who, all, if y.a.inside then some(y.a.id) else none):
+        if w.place is y.a.id.slot:
+            if kind is y.kind: out = append(out, in_dress(w, dresses[y.dress]))
+        else:
+            loop o in y.walkers + y.friends:
+                if o.id.slot is w.place and o.kind is kind: out = append(out, in_dress(w, dresses[o.dress]))
+    out
+
+define in_dress(s: Stand, d: Dress) -> Stand: Stand{..s, paint: d.paint, suit: d.suit, band: d.band}
+
+define held_now(y: Yard) -> Skeletons:
+    edit all = skeletons(y.a.crowd, y.a.bodies, y.a.who)
+    ruled = all.poses[y.a.id.slot]
+    mimed(edit all, y.mimes, y.a.crowd, y.a.who)
+    slot = y.a.id.slot
+    all.poses[slot] = if y.held <= 0 then ruled else if y.held >= 1 then all.poses[slot] else mix_pose(ruled, all.poses[slot], y.held * y.held * (3 - 2 * y.held))
+    all.joints[slot] = joints_of(y.a.crowd.figures.items[slot].build, all.poses[slot])
+    all
+
+plaster = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.14, fine: 3}
+plank = Material{rough: 0.7, metal: 0, glow: 0, grain: 0.35, fine: 7}
+
+define morning(reach: f32) -> Daylight:
+    Daylight{..day(8.4), clouds: 0.25, reach: reach, fog: 120}
+
+define is_wide(s: Screen) -> truth: s.width > s.height * 1.15
+
+# The same look, from a place further to the right and up.
+define beside(eye: Eye, right: f32, up: f32) -> Eye:
+    ahead = norm(sub(eye.at, eye.from))
+    by = add(scale(norm(vec3(0 - ahead.z, 0, ahead.x)), right), vec3(0, up, 0))
+    Eye{..eye, from: add(eye.from, by), at: add(eye.at, by)}
+
+define draw_yard(edit it: Seat, s: Screen):
+    all = held_now(it.yard)
+    j = all.joints[it.yard.a.id.slot]
+    high = it.yard.a.crowd.figures.items[it.yard.a.id.slot].build.high
+    # Close by one goes round it. Beside the menu, or above it on a narrow screen, one sees all of it.
+    eye = if it.menu then (if is_wide(s) then beside(eye_round(add(j.waist, vec3(0, -0.08, 0)), it.turned, it.tilt, high * 2.1), 0 - high * 0.42, 0) else beside(eye_round(j.waist, it.turned, it.tilt, high * 2.9), 0, 0 - high * 0.72))
+        else if it.near then eye_round(mix(j.waist, j.head, if it.faces then 0.9 else 0.62), it.turned, it.tilt, (if it.faces then 1.05 else 1.75) * max(1, 0.8 / sqrt(s.width / max(s.height, 1))))
+        else it.yard.a.eye
+    edit scene = [it.floor, it.blocks, copies(it.box, data(loop c in it.yard.crates: collect copy_of_body(it.yard.a, c, scale(vec3(0.62, 0.42, 0.24), 1))), plank)]
+    v = view(s, eye, morning(if it.near then (if it.faces then 1.1 else 2) else if it.menu then 4 else 16))
+    fine = if it.render.height > 0 then it.render.height / max(s.height, 1) else 1
+    loop k, b in it.bodies:
+        edit wear: list of Stand = []
+        loop w in stands_of(it.yard, all, k):
+            if not it.faces or not w.head or not has_face(it, w.place): wear = append(wear, w)
+            else:
+                wear = append(wear, collared(w))
+                edit f = it.living[k]
+                go_with(edit f, it.yard, all, w, s.step)
+                it.living[k] = f
+                # Fewer strands where they are smaller than a pixel.
+                share = clamp(1.6 / distance(w.pose.at, eye.from), 0.12, if it.light then 0.5 else 1)
+                scene = scene + drawn_head(it.heads[k], f, w, v, it.looks, share, fine)
+        scene = scene + drawn_mannes(b, wear)
+    draw_scene(edit it.render, v, scene)
+
+# The one that is steered, and the two that stand and look on where there is room for that.
+define has_face(it: Seat, place: number) -> truth:
+    place is it.yard.a.id.slot or not it.light and any(it.yard.friends, (w: Walker) -> truth: w.id.slot is place)
+
+# Friends look at the one that runs about, and are afraid for it when it falls. It looks at them
+# when they are ahead of it.
+define go_with(edit f: LivingFace, y: Yard, all: Skeletons, s: Stand, dt: f32):
+    mine = y.a.id.slot
+    me = y.a.crowd.figures.items[mine]
+    falls = me.up < 1
+    here = head_place(s)
+    ahead = turn(here.turned, vec3(0, 0, 1))
+    if s.place is mine:
+        fast = clamp(magnitude(me.speed) / 5, 0, 1)
+        feel(edit f, if falls then Feelings{..calm, afraid: 0.6, amazed: 0.5} else Feelings{..calm, glad: 0.25, angry: fast * 0.25}, 0.3)
+        edit best: f32 = 0.6
+        look_away(edit f)
+        loop w in y.friends:
+            to = sub(all.joints[w.id.slot].head, here.at)
+            if magnitude(to) < 6 and dot(norm(to), ahead) > best:
+                best = dot(norm(to), ahead)
+                look_to(edit f, all.joints[w.id.slot].head)
+    else:
+        feel(edit f, if falls then Feelings{..calm, amazed: 0.8, afraid: 0.3} else Feelings{..calm, glad: 0.35}, 0.4)
+        to = add(all.joints[mine].head, vec3(0, 0.05, 0))
+        if dot(norm(sub(to, here.at)), ahead) > -0.1: look_to(edit f, to)
+        else: look_away(edit f)
+    live_on(edit f, s, min(dt, 0.05))
+
+# --- What one sees and does ---
+
+define say(it: Seat, swedish: text, english: text) -> text: if it.english then english else swedish
+
+define actions(it: Seat) -> list of Action:
+    h = it.yard.a.heroes.items[it.yard.a.id.slot]
+    holds = is_some(carried_by(h))
+    grab = if holds or is_climbing(h) then say(it, "Släpp", "Let go") else say(it, "Ta", "Take")
+    figure_actions(say(it, "Hopp", "Jump"), grab, if holds then say(it, "Kast", "Throw") else "") + [action("eyes", ["c", "north"]), action("menu", ["escape", "start"])]
+
+define screen_of(it: Seat, s: Screen) -> Part<Wish>:
+    y = it.yard
+    names = ["Ask", "Embla", "Björn"]
+    if it.menu:
+        keys = words(say(it, "W A S D går, skift springer, mellanslag hoppar. Hoppa mot den höga väggen och fortsätt framåt, så klättrar den. E tar och släpper en låda, F kastar, C ser med dess ögon. Dra med musen för att titta.", "W A S D walk, shift runs, space jumps. Jump at the high wall and go on forward to climb it. E takes and lets go of a crate, F throws, C sees through its eyes. Drag the mouse to look."))
+        fingers = words(say(it, "Vänster tumme går, längst ut springer den. Höger tumme tittar, och knapparna gör resten. Hoppa mot den höga väggen och fortsätt framåt, så klättrar den.", "The left thumb walks, and runs at the rim. The right one looks, and the buttons do the rest. Jump at the high wall and go on forward to climb it."))
+        inside = [
+            choice(say(it, "Kropp", "Body"), names, y.kind, pick_body),
+            choice(say(it, "Färg", "Colour"), if it.english then ["Bone", "Night", "Brick", "Sea", "Ochre"] else ["Ben", "Natt", "Tegel", "Hav", "Ockra"], y.dress, pick_dress),
+            choice(say(it, "Huvud", "Head"), if it.english then ["Face", "Mask"] else ["Ansikte", "Mask"], if it.faces then 0 else 1, pick_head),
+            toggle(say(it, "Sällskap på gården", "Company in the yard"), it.company, pick_company),
+            button(say(it, "Spela", "Play"), begin, main: true)
+        ]
+        if not is_wide(s): return screen([pinned(bottom, panel(inside + [fingers], 360))])
+        return screen([pinned(left, panel([title(names[y.kind])] + inside + [if it.light then fingers else keys, choice("", ["Svenska", "English"], if it.english then 1 else 0, language)], 340), 36)])
+    edit buttons = [button(names[y.kind], open_menu), button(if it.near then say(it, "Tillbaka", "Back") else say(it, "Närbild", "Close up"), look_near)]
+    if not it.near: buttons = append(buttons, button(say(it, "Fall", "Fall"), tip_over))
+    top = pinned(top_left, row(buttons))
+    if it.near then screen([top]) else screen([top] + thumb_parts(y.a.steering, s))
+
+define heed(edit it: Seat, did: Did<Wish>):
+    choose did.what:
+        pick_body then:
+            be(edit it.yard, it.builds, did.pick)
+            meet(edit it.yard, it.builds)
+        pick_dress then:
+            it.yard.dress = did.pick
+            meet(edit it.yard, it.builds)
+        pick_head then:
+            it.faces = did.pick is 0
+        pick_company then:
+            it.company = did.on
+            take_away_walkers(edit it.yard)
+            if did.on: add_walkers(edit it.yard, it.builds, if it.light then 8 else 22)
+        look_near then:
+            it.near = not it.near
+            it.still = 0
+            f = it.yard.a.crowd.figures.items[it.yard.a.id.slot]
+            it.turned = atan2(f.ahead.x, f.ahead.z) + 0.5
+            it.tilt = 0.08
+        tip_over then tumble(edit it.yard)
+        open_menu then:
+            it.menu = true
+        begin then:
+            it.menu = false
+        language then:
+            it.english = did.pick is 1
+
+define tumble(edit y: Yard):
+    f = y.a.crowd.figures.items[y.a.id.slot]
+    if f.up >= 1:
+        y.a.crowd.figures.items[y.a.id.slot] = Figure{..f, speed: add(f.speed, scale(f.ahead, 1.4))}
+        let_go(edit y.a)
+
+define let_go(edit a: Adventure): fall(edit a.crowd, edit a.bodies, edit a.space, edit a.who, a.id)
+
+define begin_seat(_s: Screen) -> Seat:
+    mannes = [ask_body(), embla_body(), bjorn_body()]
+    builds = loop m in mannes: collect m.build
+    stones = loop b in blocks(): collect copy(b.at, b.size, b.paint)
+    Seat{
+        yard: new_yard(builds, 22), habits: habits_of(embed "../mimes/person.glb"), builds: builds, render: new_render(), ui: new_ui(), bodies: loop m in mannes: collect mannes_on_card(m),
+        blocks: copies(model(box_mesh(vec3(1, 1, 1))), keep_data(stones + ring()), plaster), floor: copies(model(box_mesh(vec3(1, 1, 1))), keep_data([copy(vec3(0, -1, 0), vec3(80, 2, 80), sand)]), Material{..plaster, fine: 1.2}),
+        box: model(stone_mesh(vec3(1, 1, 1), 0.03)), near: false, turned: 0.55, tilt: 0.08, company: true, faces: true, heads: [], living: loop i in 0 until 3: collect new_face(i + 3), looks: face_look(), menu: true, english: false, light: false, swaps: false, still: 0
+    }
+
+define habits_of(bytes: text) -> Habits:
+    edit m = new_habits(person(1.75))
+    choose read_glb(bytes):
+        ok(g) then:
+            why = learn(edit m, g)
+            if why is not "": print_line(why)
+        error(why) then print_line(why)
+    m
+
+define frame(before: Seat, s: Screen) -> Seat:
+    edit it = before
+    if slot_get_number("light") is 1 and not it.light:
+        it.light = true
+        it.render.bounce = 1
+        take_away_walkers(edit it.yard)
+        add_walkers(edit it.yard, it.builds, 8)
+    # Made when the first picture is, for by then a page has said if it is on a phone.
+    if it.faces and length(it.heads) is 0:
+        cuts = [short_cut, long_cut, back_cut]
+        it.heads = loop i, l in likenesses(): collect folk_head(l, cuts[i], it.light)
+    loop did in ask(edit it.ui, s, screen_of(it, s)): heed(edit it, did)
+    it.yard.a.steering.actions = actions(it)
+    left = rest_of(it.ui, s)
+    calm = Screen{..left, events: [], down: []}
+    if it.near or it.menu:
+        # One looks, and it stands where it is.
+        st = steered(edit it.yard.a.steering, left)
+        it.turned = it.turned - st.look.x
+        it.tilt = clamp(it.tilt - st.look.y, -0.5, 1.2)
+        it.still = if magnitude2(st.look) > 0.0001 then 0 else it.still + s.step
+        if it.still > 1.5: it.turned += s.step * 0.22
+        if it.near and wants(st, "menu"): it.near = false
+        _ = stepped(edit it.yard, it.habits, calm)
+    else:
+        st = stepped(edit it.yard, it.habits, left)
+        if wants(st, "eyes") and not it.swaps: it.yard.a.inside = not it.yard.a.inside
+        it.swaps = wants(st, "eyes")
+        if wants(st, "menu"): it.menu = true
+    draw_yard(edit it, s)
+    draw_ui(edit it.ui, s)
+    it
+
+# --- For the page ---
+
+# For a phone: fewer out for a walk, and simpler light.
+public define go_light(): slot_set("light", 1)
+
+# --- Is it the same everywhere? ---
+
+# A run, a fall, up on its feet again, a jump and the wall.
+define keys_at(step: number) -> list of text:
+    if step < 60 then ["w", "shift"]
+    else if step < 420 then []
+    else if step < 500 then ["a", "shift"]
+    else if step % 40 < 12 then ["w", "space"]
+    else ["w"]
+
+public define start():
+    slot_set("yard", new_yard([ask_body().build, embla_body().build, bjorn_body().build], 22))
+    slot_set("habits", habits_of(embed "../mimes/person.glb"))
+
+public define do_all():
+    edit y: Yard = slot_get("yard")
+    slot_set("yard", 0)
+    m: Habits = slot_get("habits")
+    edit before: list of text = []
+    loop i in 0 until 900:
+        keys = keys_at(i)
+        s = Screen{width: 800, height: 600, scale: 1, time: 0, step: tick, events: loop k in keys where not has(before, k): collect Event{what: "key_down", key: k, x: 0, y: 0}, down: keys, mouse_x: 0, mouse_y: 0}
+        before = keys
+        if i is 60: tumble(edit y)
+        _ = stepped(edit y, m, s)
+    slot_set("yard", y)
+
+# Every bone of everybody in one number: one of them a hair off, and it is another.
+public define sum() -> number:
+    y: Yard = slot_get("yard")
+    edit sum = 0
+    loop j in held_now(y).joints:
+        loop p in [j.waist, j.head, j.wrist_left, j.wrist_right, j.ankle_left, j.ankle_right]:
+            sum = (sum * 31 + to_whole(p.x * 65536) + to_whole(p.y * 65536) * 7 + to_whole(p.z * 65536) * 13) % 1000000007
+    sum
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Ask, Embla and Björn", 1280, 800, begin_seat, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    now: Yard = slot_get("yard")
+    print_line("at {now.a.crowd.figures.items[now.a.id.slot].at}, {(after - t) / 900} ms a step, sum {sum()}")
+    was = sum()
+    start()
+    do_all()
+    print_line(if sum() is was then "once more from the beginning: the same" else "once more from the beginning: NOT the same")
