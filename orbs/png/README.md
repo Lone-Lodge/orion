@@ -11,3 +11,6 @@ file_write("boat.png", png_of(width, height, pixels))
 
 It is made for pictures of a running game, so it is quick rather than small: 1280 x 800
 takes about 80 ms. It only writes.
+
+`zlib_of` and `crc_of` are what it is made with, for other files that are too: `ship` makes
+`.zip` with them.
