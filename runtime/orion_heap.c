@@ -1065,13 +1065,13 @@ void orion_item_put(void *list, long long at, long long shape) {
     orion_list_put(list, at, record_out(shape, (const char *)record_draft));
 }
 
-/* ---- Tables: [entries, room, length, index, mask, note, found] ----
- * `entries` are key and value in turn. `index` finds a text key's entry by its
- * hash; without one the entries are searched in order. A word in it is the hash
+/* ---- Tables: [entries, room, length, index, mask, note, found, counts] ----
+ * `entries` are key and value in turn, and `counts` is 1 when the keys are whole
+ * numbers. `index` finds a key's entry by its hash; without one the entries are searched in order. A word in it is the hash
  * above and the entry's place, from 1, below, so that a key is looked at only
  * when its hash is right. `found` is such a word too: the last one looked up,
  * since asking for a key, reading it and writing it come in a row. */
-#define TABLE_WORDS 7
+#define TABLE_WORDS 8
 long long orion_text_hash(const char *p);
 
 static long long *table_entries(const long long *table) { return (long long *)(uintptr_t)table[0]; }
@@ -1082,13 +1082,18 @@ void *orion_table_new(long long room) {
     void *entries = orion_new(room * 16, KIND_PLAIN);
     table[0] = (long long)(uintptr_t)entries;
     table[1] = room;
-    table[2] = table[3] = table[4] = table[5] = table[6] = 0;
+    table[2] = table[3] = table[4] = table[5] = table[6] = table[7] = 0;
     return table;
 }
 
-static void table_index_place(long long *table, const char *key, long long place) {
+/* 31 bits, as a text's hash is: keys in a row must not land in a row of runs. */
+static long long number_hash(long long key) {
+    return (long long)((unsigned long long)key * 0x9E3779B97F4A7C15ULL >> 33);
+}
+
+static void table_index_place(long long *table, long long key, long long place) {
     long long *index = (long long *)(uintptr_t)table[3];
-    long long hash = orion_text_hash(key), at = hash & table[4];
+    long long hash = table[7] ? number_hash(key) : orion_text_hash((const char *)(uintptr_t)key), at = hash & table[4];
     while (index[at]) at = (at + 1) & table[4];
     index[at] = hash << 32 | place;
 }
@@ -1102,7 +1107,21 @@ static void table_index(long long *table) {
     table[3] = (long long)(uintptr_t)index;
     table[4] = size - 1;
     for (long long i = 0; i < table[2]; i++)
-        table_index_place(table, (const char *)(uintptr_t)table_entries(table)[i * 2], i + 1);
+        table_index_place(table, table_entries(table)[i * 2], i + 1);
+}
+
+/* Entry `place` leaves the index, and those after it move up to where they are
+ * looked for, so that no gap cuts a run short. */
+static void table_index_cut(long long *table, long long place) {
+    long long *index = (long long *)(uintptr_t)table[3], mask = table[4], key = table_entries(table)[(place - 1) * 2];
+    long long gap = (table[7] ? number_hash(key) : orion_text_hash((const char *)(uintptr_t)key)) & mask;
+    while ((index[gap] & 0xffffffff) != place) gap = (gap + 1) & mask;
+    for (long long at = (gap + 1) & mask; index[at]; at = (at + 1) & mask) {
+        if (((at - (index[at] >> 32)) & mask) < ((at - gap) & mask)) continue;
+        index[gap] = index[at];
+        gap = at;
+    }
+    index[gap] = 0;
 }
 
 void *orion_table_copy(const void *from) {
@@ -1111,6 +1130,7 @@ void *orion_table_copy(const void *from) {
     memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
     table[2] = old[2];
     table[5] = old[5];
+    table[7] = old[7];
     orion_hold(table[5]);
     if (((const heap_head *)from)[-1].holds)
         for (long long i = 0; i < old[2] * 2; i++) orion_keep(table, table_entries(table)[i]);
@@ -1256,9 +1276,17 @@ static void table_add(long long *table, long long key, long long word) {
     table[2] = n + 1;
 }
 
+/* The last entry goes into the index, if there is one. */
+static void table_index_added(long long *table) {
+    if (!table[3]) return;
+    if (table[2] * 2 > table[4] + 1) table_index(table);
+    else table_index_place(table, table_entries(table)[(table[2] - 1) * 2], table[2]);
+}
+
 void orion_table_set(void *map, const char *key, long long word) {
     long long *table = (long long *)map;
     table_forget(table);
+    if (!table[2]) table[7] = 0;
     if (table[2] >= 8 && !table[3]) table_index(table);
     long long at = orion_table_find(table, key);
     if (at >= 0) {
@@ -1266,35 +1294,54 @@ void orion_table_set(void *map, const char *key, long long word) {
         return;
     }
     table_add(table, (long long)(uintptr_t)key, word);
-    if (!table[3]) return;
-    if (table[2] * 2 > table[4] + 1) table_index(table);
-    else table_index_place(table, key, table[2]);
+    table_index_added(table);
 }
 
-/* The same with whole numbers for keys, which are searched in order. */
-static long long table_find_number(const long long *table, long long key) {
-    for (long long i = 0; i < table[2]; i++)
-        if (table_entries(table)[i * 2] == key) return i;
+/* The same with whole numbers for keys. */
+long long orion_table_find_number(const void *map, long long key) {
+    const long long *table = (const long long *)map, *entries = table_entries(table);
+    const long long *index = (const long long *)(uintptr_t)table[3];
+    if (!index) {
+        for (long long i = 0; i < table[2]; i++)
+            if (entries[i * 2] == key) return i;
+        return -1;
+    }
+    long long hash = number_hash(key), found;
+    for (long long at = hash & table[4]; (found = index[at]); at = (at + 1) & table[4])
+        if (found >> 32 == hash && entries[((found & 0xffffffff) - 1) * 2] == key) return (found & 0xffffffff) - 1;
     return -1;
 }
 
 void orion_table_set_number(void *map, long long key, long long word) {
     long long *table = (long long *)map;
     table_forget(table);
-    long long at = table_find_number(table, key);
-    if (at >= 0) table_replace(table, at, word);
-    else table_add(table, key, word);
+    if (!table[2]) table[7] = 1;
+    if (table[2] >= 8 && !table[3]) table_index(table);
+    long long at = orion_table_find_number(table, key);
+    if (at >= 0) {
+        table_replace(table, at, word);
+        return;
+    }
+    table_add(table, key, word);
+    table_index_added(table);
 }
 
 /* The last entry takes the place of the one removed. */
 static void table_remove_at(long long *table, long long at) {
     if (at < 0) return;
-    long long *entries = table_entries(table), last = --table[2];
+    long long *entries = table_entries(table), last = table[2] - 1;
+    if (table[3]) {
+        table_index_cut(table, at + 1);
+        if (at < last) {
+            table_index_cut(table, last + 1);
+            table_index_place(table, entries[last * 2], at + 1);
+        }
+    }
+    table[2] = last;
     long long key = entries[at * 2], word = entries[at * 2 + 1];
     entries[at * 2] = entries[last * 2];
     entries[at * 2 + 1] = entries[last * 2 + 1];
-    plain_free(table[3]);
-    table[3] = table[6] = 0;
+    table[6] = 0;
     orion_drop(key);
     orion_drop(word);
 }
@@ -1306,7 +1353,7 @@ void orion_table_remove(void *map, const char *key) {
 
 void orion_table_remove_number(void *map, long long key) {
     table_forget((long long *)map);
-    table_remove_at((long long *)map, table_find_number((const long long *)map, key));
+    table_remove_at((long long *)map, orion_table_find_number(map, key));
 }
 
 /* The keys (`which` 0) or the values (1) as a list. With 2 the values are texts,
