@@ -44,6 +44,11 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 A river keeps its way when somebody draws a ridge across it: it cuts through.
 `spring_line` finds the way water would take from a place to the nearest other water.
 
+## Shaped by hand
+
+`with_relief(land, r)` takes what a hand has drawn with [`relief`](../relief) instead of the land it
+had of its own, and fills in all that is too small to draw. Rivers find their way over it again.
+
 ## Walls, houses and bridges
 
 ```orion
@@ -85,10 +90,10 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 
 | | |
 |---|---|
-| ground | `new_terrain` `usual_nature` `with_lines` `ground_at` `high_at` `water_at` `seen_ground` `ground_of` `paint_of` |
+| ground | `new_terrain` `usual_nature` `with_lines` `with_relief` `terrain_in` `ground_at` `high_at` `water_at` `seen_ground` `ground_of` `paint_of` |
 | lines | `draw_land` `spring_line` |
 | biomes | `usual_biomes` `biome_at` |
-| near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `sprouts` `sprout_mesh` |
+| near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` |
 | building | `lines_to_build` `land_rules` `plain_land_rules` |
 
 ## What it does not do
