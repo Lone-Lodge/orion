@@ -1,0 +1,85 @@
+# Balls that everybody pushes about in one heap. tools/wire_test.sh plays it with a host,
+# somebody who comes over UDP and a web page, and lays what they came to side by side.
+#
+#   meet host <port> <folder> <seconds>     meet join <address> <seconds>
+
+use physics (Body, Space, body, ball, box, fixed, new_space, simulate)
+use players
+use wire (Wire, open_wire, wire_to, wire_wait)
+use world (World, Column, Id, new_world, new_column, create, put)
+
+type Heap: who: World, bodies: Column<Body>, space: Space
+type Way: x: f32, z: f32
+type Meet: game: Together<Heap, Way>, wire: Wire, turns: number
+
+still = Way{x: 0, z: 0}
+
+define heap() -> Heap:
+    edit h = Heap{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.8, 0))}
+    loop i in 0 until 40:
+        id = create(edit h.who)
+        put(edit h.bodies, h.who, id, if i is 0 then fixed(box(vec3(60, 1, 60)), vec3(0, -0.5, 0)) else body(ball(0.5), vec3(i % 3 * 0.9, i * 0.8, i % 5 * 0.4)))
+    h
+
+define stepped(before: Heap, moves: list of Move<Way>) -> Heap:
+    edit h = before
+    loop m in moves:
+        slot = 1 + m.seat * 3
+        b = h.bodies.items[slot]
+        h.bodies.items[slot] = Body{..b, speed: add(b.speed, vec3(m.hand.x, if m.came then 6 else 0, m.hand.z)), still: 0}
+    simulate(edit h.bodies, edit h.space, h.who, 1 / 60)
+    h
+
+define turned(edit m: Meet, seconds: number):
+    m.turns += 1
+    t = m.turns // 30
+    carry(edit m.wire, edit m.game)
+    play_on(edit m.game, seconds, Way{x: (t % 5 - 2) * 0.2, z: (t % 3 - 1) * 0.3}, stepped)
+
+define told(m: Meet) -> text:
+    edit out = "{m.wire.why}{m.game.why}"
+    loop k in m.game.marks: out = "{out}{k.marked_step}:{k.mark} "
+    "{out}seat {m.game.seat}, {length(who_plays(m.game))} play, strayed {m.game.strayed}"
+
+# --- For a page, which has turns of its own ---
+
+public define join_from(address: text):
+    slot_set("meet", Meet{game: join_game("heap 1", heap(), still), wire: wire_to(address), turns: 0})
+
+public define join_page(): join_from("")
+
+public define turn(ms: number):
+    edit m: Meet = slot_get("meet")
+    slot_set("meet", 0)
+    turned(edit m, ms / 1000)
+    slot_set("meet", m)
+
+public define said() -> text:
+    m: Meet = slot_get("meet")
+    told(m)
+
+define main():
+    if length(arguments) < 3: return
+    # What stands before the words is not the same for all ways to start a program.
+    edit words: list of text = []
+    loop w in arguments:
+        if w is "host" or w is "join": words = []
+        words = append(words, w)
+    hosts = words[0] is "host"
+    wire = if hosts then open_wire(words[1] as number, words[2]) else wire_to(words[1])
+    if wire.why is not "":
+        print_line(wire.why)
+        return
+    game = if hosts then host_game("heap 1", heap(), still) else join_game("heap 1", heap(), still)
+    edit m = Meet{game: game, wire: wire, turns: 0}
+    if hosts: print_line("open")
+    begun = monotonic_ms()
+    seconds = words[length(words) - 1] as number
+    edit last = begun
+    loop:
+        at = monotonic_ms()
+        if at - begun > seconds * 1000: break
+        turned(edit m, (at - last) / 1000)
+        last = at
+        wire_wait(m.wire, 5)
+    print_line(told(m))

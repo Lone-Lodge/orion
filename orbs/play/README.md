@@ -1,0 +1,54 @@
+# play
+
+A whole game in one call: a window, a scene from a file, sixty steps a second, and pictures.
+While you work on it, it never has to be started again.
+
+```orion
+define main():
+    play(Play{title: "The bay", scene: embed "bay.scene" as Scene<Parts>, file: "bay.scene", fresh: new_game, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: picture_of})
+```
+
+| field | |
+|---|---|
+| `title` | what the window is called |
+| `scene`, `file` | the scene as it was when the game was built, and the file it came from |
+| `fresh() -> Game` | a game with nothing in it |
+| `stand(game, scene) -> Game` | puts the scene in the game: at the start, and each time the file changes |
+| `has_now(game, path) -> maybe Parts` | what the thing with that path has now, for `orbit ask` |
+| `step(game, screen) -> Game` | a sixtieth of a second; keys and mouse are in `screen` |
+| `prepare(screen) -> Art` | puts models and pictures on the graphics card, once |
+| `draw(game, art, screen) -> Art` | one picture |
+
+`examples/play` is a whole game in 150 lines.
+
+## While it runs
+
+```sh
+orbit run bay.or             # in a window
+orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
+```
+
+- **Change the code and save.** The game goes on from where it was, with the new code, in a
+  second or two. With a fault in the code it goes on as it was, and the fault is told in the
+  terminal, over the page, and by `orbit ask state`.
+- **Change the scene and save.** It is in the game a tenth of a second later.
+- **Ask it, from another terminal:** `orbit ask see red`, `orbit ask change red speed 12`,
+  `orbit ask save red`, `orbit ask pause`, `orbit ask back 120`, `orbit ask picture`. What is
+  changed is written in the scene's file. [`bridge`](../bridge/README.md) has all of it.
+
+None of this is in a game that is built to be handed over.
+
+## Watch out for
+
+- **All that changes is in `Game`, and only data.** It is kept for going back in time, and
+  handed to the next version of the code, so it cannot hold a function, and nothing from the
+  graphics card: models and pictures belong in `Art`.
+- **A changed type begins the game again**, since the old one no longer fits.
+- Every step is just as long, so the same keys give the same game. When the computer
+  cannot take more than five steps for a picture, the game slows down instead.
+- A function of your own called `draw` hides the one in `gpu`, so call it something else.
+
+| | |
+|---|---|
+| the game | `Play` `play` |
+| for a loop of your own | `pace_of` |

@@ -12,6 +12,8 @@ orbit web examples/town/town.or
 python3 -m http.server -d examples/town 8099   # http://localhost:8099
 ```
 
+`orbit package examples/town/town.or` makes it into a program and a page to give away.
+
 In the window 1 to 6 choose wall, house, road, move, remove and look, Z takes back, and
 the arrows left and right turn the hour. The right button turns the island and the wheel
 goes nearer.

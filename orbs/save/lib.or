@@ -1,0 +1,707 @@
+# save - a whole game kept under a name, and opened again, by a newer version too.
+#
+#   save_game  load_game  saved_games  has_saved_game  remove_saved_game  saves_folder
+#   saved_bytes  from_saved  carried_over
+#
+#   choose save_game("Island/evening", game): ...
+#   choose load_game("Island/evening", new_game(), ["Monster.hunger = 0.5"]): ...
+#
+# See README.md.
+
+external define save_put(name: text, bytes: text) -> int
+external define save_get(name: text) -> text
+external define save_has(name: text) -> int
+external define save_names(game: text) -> text
+external define save_drop(name: text) -> int
+external define save_folder() -> text
+external define save_whole(from: text, at: int, width: int) -> int
+external define save_real(from: text, at: int, width: int) -> float
+external define save_copy(from: text, at: int, count: int) -> int
+external define save_begin(shape: text) -> int
+external define save_number_put(word: int, width: int) -> int
+external define save_real_put(value: float, width: int) -> int
+external define save_end() -> text
+external define save_check(packed: text, shape: text) -> int
+
+# --- Files ---
+
+# Keeps the game under a name, `game/save`: "Island/evening". What was there is replaced
+# when all of the new is written, so a save is whole or not made.
+# no example: writes a file - proven by test_a_game_is_kept
+public define save_game given item (name: text, game: item) -> result truth uses files:
+    place = try save_place(name)
+    if save_put(place, saved_bytes(game)) is 1: return ok(true)
+    folder = save_folder()
+    if folder is "": error("`{name}` was not saved: the browser has no room left, or keeps nothing for this page")
+    else: error("`{name}` was not saved: the disk is full, or nothing may be written in {folder}")
+
+# The game that was kept. `fresh` is a new game: it says what a field has that the saved
+# game is too old to know of. `changes` says the same for what there are many of, and what
+# has another name now: "Monster.hunger = 0.5", "Monster.health was hp".
+# no example: reads a file - proven by test_a_game_is_kept
+public define load_game given item (name: text, fresh: item, changes: list of text) -> result item uses files:
+    place = try save_place(name)
+    if save_has(place) is 0: return error("there is no saved game `{name}`")
+    choose from_saved(save_get(place), fresh, changes):
+        ok(game) then ok(game)
+        error(why) then error("`{name}`: {why}")
+
+public define has_saved_game(name: text) -> truth uses files:
+    example has_saved_game("Orion example/none") is false
+    choose save_place(name):
+        ok(place) then save_has(place) is 1
+        error(_why) then false
+
+# The names that are kept for a game, ready for `load_game`, in the order of the alphabet.
+public define saved_games(game: text) -> list of text uses files:
+    example length(saved_games("Orion example")) is 0
+    edit out: list of text = []
+    if game is "" or contains(game, "/"): return out
+    loop file in split(save_names(plain_name(game)), "\n"):
+        size = bytes_count(file) - 5
+        if size > 0 and save_piece(file, size, size + 5) is ".save":
+            out = append(out, "{game}/{spoken_name(save_piece(file, 0, size))}")
+    sorted(out, order_of{less: (a: text, b: text) -> truth: a < b})
+
+# no example: removes a file - proven by test_a_game_is_kept
+public define remove_saved_game(name: text) uses files:
+    choose save_place(name):
+        ok(place) then
+            _ = save_drop(place)
+        error(_why) then
+            return
+
+# Where the saved games are, "" in a page. The one who plays can say another place with
+# ORION_SAVES.
+# no example: another on every machine - proven by test_a_game_is_kept
+public define saves_folder() -> text uses files = save_folder()
+
+define save_place(name: text) -> result text:
+    parts = split(name, "/")
+    if length(parts) is not 2 or parts[0] is "" or parts[1] is "":
+        return error("`{name}` is no name for a saved game: write the game and the save, \"Island/evening\"")
+    ok("{plain_name(parts[0])}/{plain_name(parts[1])}")
+
+# What a file may be called everywhere: letters, digits, `-`, `_` and spaces inside. All
+# else is `%` and two signs, and so is the last letter of a name that Windows has taken.
+define plain_name(name: text) -> text:
+    signs = "0123456789abcdef"
+    last = bytes_count(name) - 1
+    taken = length(name) < 5 and has(["con", "prn", "aux", "nul", "com", "lpt"], lower(part(name, 0, min(3, length(name)))))
+    edit out: list of number = []
+    loop i in 0 to last:
+        b = byte_at(name, i)
+        letter = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b is 45 or b is 95 or (b is 32 and i > 0 and i < last)
+        if letter and not (taken and i is last): out = append(out, b)
+        else: out = out + [37, byte_at(signs, b // 16), byte_at(signs, b % 16)]
+    text_of(out)
+
+define spoken_name(plain: text) -> text:
+    edit out: list of number = []
+    edit i = 0
+    loop:
+        if i >= bytes_count(plain): break
+        b = byte_at(plain, i)
+        if b is 37 and i + 2 < bytes_count(plain):
+            out = append(out, sign_worth(byte_at(plain, i + 1)) * 16 + sign_worth(byte_at(plain, i + 2)))
+            i += 3
+        else:
+            out = append(out, b)
+            i += 1
+    text_of(out)
+
+define sign_worth(b: number) -> number: if b >= 97 and b <= 102 then b - 87 else if b >= 48 and b <= 57 then b - 48 else 0
+
+# --- Bytes ---
+
+save_mark = "orion save 1\n"
+
+# The game as bytes that a later version can read, for `from_saved` and `carried_over`.
+# They hold what the types looked like, and after that what `pack` gives.
+# no example: bytes - proven by test_a_newer_game_opens_an_older
+public define saved_bytes given item (game: item) -> text:
+    shape = __shape(game)
+    "{save_mark}{bytes_count(shape)}\n{shape}{pack(game)}"
+
+# The game in the bytes, for a program whose types may have changed since. See `load_game`.
+# no example: bytes - proven by test_a_newer_game_opens_an_older
+public define from_saved given item (bytes: text, fresh: item, changes: list of text) -> result item:
+    packed = try moved(bytes, __shape(fresh), pack(fresh), changes, false)
+    packed as result item
+
+# The same for a game that goes on in a new build of itself: it always has an answer for
+# what is new or has become something else, and that is `fresh`, or 0, "", none and empty.
+# no example: bytes - proven by test_a_running_game_is_carried_over
+public define carried_over given item (bytes: text, fresh: item) -> result item:
+    packed = try moved(bytes, __shape(fresh), pack(fresh), [], true)
+    packed as result item
+
+# --- What the types look like ---
+
+type SaveKind: save_unknown, save_number, save_fraction, save_truth, save_text, save_list, save_table, save_record, save_choice
+
+# One type. `width` is that of a number, below zero for one that can be below zero. `names`
+# are the fields, or the choices. `parts` are the types of the fields, or of all that the
+# choices hold: those of choice i begin at `starts[i]`. A list and a table have one.
+# `size` is how many bytes every value of it has, or -1 if that differs.
+type SaveType: kind: SaveKind, name: text, plain: text, width: number, names: list of text, parts: list of number, starts: list of number, size: number
+
+type SaveShape: types: list of SaveType, known: table of number, why: text
+
+# Bytes on their way through. `lost` when they do not hold what the shape says.
+type SaveReader: bytes: text, at: number, shape: SaveShape, lost: truth
+
+# `same[i]` is the type in the new game that type i of the old is, unchanged, or -1.
+# `given` is the bytes that the changes say for a field, by the number of its type and its
+# name, and `once` the names it may have had.
+type SaveMove: old: SaveReader, fresh: SaveReader, same: list of number, given: table of text, once: table of list of text, always: truth, why: text
+
+most_save_types = 2000
+# A value deeper than this is refused; a page has a megabyte of stack.
+deepest_save = 200
+packed_head = 24
+
+define save_piece(whole: text, from: number, upto: number) -> text: text_of(bytes_part(whole, from, upto))
+
+# `struct:Column<f32>` is a `Column`, and `Scene__in_scene` a `Scene` that two orbs have.
+define plain_type(name: text) -> text:
+    edit from = 0
+    loop i in 0 until bytes_count(name):
+        if byte_at(name, i) is 60: return split(save_piece(name, from, i), "__in_")[0]
+        if byte_at(name, i) is 58 and from is 0: from = i + 1
+    split(save_piece(name, from, bytes_count(name)), "__in_")[0]
+
+define kind_of_save(name: text) -> SaveKind:
+    if starts_with(name, "list:"): return save_list
+    if starts_with(name, "map:"): return save_table
+    if name is "text": return save_text
+    if name is "truth": return save_truth
+    if name is "f64" or name is "f32": return save_fraction
+    if save_width(name) is 0 then save_unknown else save_number
+
+define save_width(name: text) -> number:
+    if name is "u8": return 1
+    if name is "i8": return -1
+    if name is "u16": return 2
+    if name is "i16": return -2
+    if name is "u32" or name is "f32": return 4
+    if name is "i32": return -4
+    if name is "i64" or name is "u64": return -8
+    if name is "f64" then 8 else 0
+
+define type_at(edit shape: SaveShape, name: text) -> number:
+    if has(shape.known, name): return shape.known[name]
+    at = length(shape.types)
+    kind = kind_of_save(name)
+    size = if kind is save_truth then 1 else if kind is save_number or kind is save_fraction then abs(save_width(name)) else -1
+    shape.known = set(shape.known, name, at)
+    shape.types = append(shape.types, SaveType{kind: kind, name: name, plain: plain_type(name), width: save_width(name), names: [], parts: [], starts: [], size: size})
+    if kind is save_list or kind is save_table:
+        held = type_at(edit shape, save_piece(name, index_of(name, ":") + 1, bytes_count(name)))
+        put_type(edit shape, at, SaveType{..shape.types[at], parts: [held]})
+    at
+
+define put_type(edit shape: SaveShape, at: number, new: SaveType):
+    shape.types[at] = new
+
+# The shape the compiler writes: the type of the whole, and then `=type` with a line `.field
+# type` for each field, or `-choice` with a line ` type` for each value it holds. It may come
+# from a file that somebody made, so nothing is taken for granted.
+define save_shape(source: text) -> SaveShape:
+    edit shape = SaveShape{types: [], known: {}, why: ""}
+    edit at = -1
+    edit now = SaveType{kind: save_unknown, name: "", plain: "", width: 0, names: [], parts: [], starts: [], size: -1}
+    loop i, line in split(source, "\n"):
+        if length(shape.types) > most_save_types:
+            shape.why = "has too many types"
+            return shape
+        sign = if line is "" then 0 else byte_at(line, 0)
+        rest = if line is "" then "" else save_piece(line, 1, bytes_count(line))
+        if i is 0:
+            _ = type_at(edit shape, line)
+        else if sign is 61:
+            if at >= 0: put_type(edit shape, at, now)
+            at = type_at(edit shape, rest)
+            now = shape.types[at]
+            if now.kind is not save_unknown: shape.why = "says `{rest}` twice"
+            now.kind = save_record
+        else if at >= 0 and sign is 46 and now.kind is save_record and contains(rest, " "):
+            gap = index_of_byte(rest, 32)
+            now.names = append(now.names, save_piece(rest, 0, gap))
+            now.parts = append(now.parts, type_at(edit shape, save_piece(rest, gap + 1, bytes_count(rest))))
+        else if at >= 0 and sign is 45 and (now.kind is save_choice or length(now.names) is 0):
+            now.kind = save_choice
+            now.names = append(now.names, rest)
+            now.starts = append(now.starts, length(now.parts))
+        else if at >= 0 and sign is 32 and now.kind is save_choice:
+            now.parts = append(now.parts, type_at(edit shape, rest))
+        else:
+            shape.why = "has a line `{line}`"
+        if shape.why is not "": return shape
+    if at >= 0: put_type(edit shape, at, now)
+    loop one in shape.types:
+        if one.kind is save_unknown: shape.why = "does not say what `{one.name}` is"
+    if shape.why is "": measure(edit shape)
+    shape
+
+define index_of_byte(whole: text, b: number) -> number:
+    loop i in 0 until bytes_count(whole):
+        if byte_at(whole, i) is b: return i
+    -1
+
+# A type has a size when all it holds has one, so it goes on until nobody gets one.
+define measure(edit shape: SaveShape):
+    loop:
+        edit more = false
+        loop i in 0 until length(shape.types):
+            edit one = shape.types[i]
+            if one.size < 0 and (one.kind is save_record or (one.kind is save_choice and length(one.parts) is 0)):
+                edit size = if one.kind is save_choice then 4 else 0
+                loop p in one.parts:
+                    size = if size < 0 or shape.types[p].size < 0 then -1 else min(size + shape.types[p].size, 1000000000000)
+                if size >= 0:
+                    one.size = size
+                    put_type(edit shape, i, one)
+                    more = true
+        if not more: break
+
+# Which of the old types are in the new game as they were, with all they hold.
+define unchanged(old: SaveShape, new: SaveShape) -> list of number:
+    edit same = loop one in old.types:
+        collect get_or(new.known, one.name, -1)
+    loop i, one in old.types:
+        if same[i] >= 0 and (new.types[same[i]].names is not one.names or new.types[same[i]].starts is not one.starts or length(new.types[same[i]].parts) is not length(one.parts)):
+            same[i] = -1
+    loop:
+        edit more = false
+        loop i, one in old.types:
+            if same[i] >= 0:
+                loop k, p in one.parts:
+                    if same[i] >= 0 and same[p] is not new.types[same[i]].parts[k]:
+                        same[i] = -1
+                        more = true
+        if not more: break
+    same
+
+# --- Going through bytes ---
+
+define save_reader(bytes: text, at: number, shape: SaveShape) -> SaveReader:
+    SaveReader{bytes: bytes, at: at, shape: shape, lost: false}
+
+# Are there `count` bytes more? If not, the reader is lost, and stays so.
+define there_is(edit r: SaveReader, count: number) -> truth:
+    if count > bytes_count(r.bytes) - r.at: r.lost = true
+    not r.lost
+
+define next_count(edit r: SaveReader) -> number:
+    if not there_is(edit r, 4): return 0
+    n = save_whole(r.bytes, r.at, 4)
+    r.at += 4
+    n
+
+# How many follow. What takes no bytes cannot be told from nonsense, so each counts as one.
+define next_length(edit r: SaveReader) -> number:
+    n = next_count(edit r)
+    if there_is(edit r, n) then n else 0
+
+define next_choice(edit r: SaveReader, t: SaveType) -> number:
+    n = next_count(edit r)
+    if n < length(t.names): return n
+    r.lost = true
+    0
+
+define parts_end(t: SaveType, choice: number) -> number:
+    if choice + 1 < length(t.starts) then t.starts[choice + 1] else length(t.parts)
+
+# Past one value.
+define pass_by(edit r: SaveReader, id: number, deep: number):
+    if deep > deepest_save: r.lost = true
+    if r.lost: return
+    t = r.shape.types[id]
+    if t.size >= 0:
+        if there_is(edit r, t.size): r.at += t.size
+        return
+    if t.kind is save_text:
+        n = next_length(edit r)
+        r.at += n
+    else if t.kind is save_record:
+        loop p in t.parts:
+            pass_by(edit r, p, deep + 1)
+    else if t.kind is save_choice:
+        choice = next_choice(edit r, t)
+        if r.lost: return
+        loop k in t.starts[choice] until parts_end(t, choice):
+            pass_by(edit r, t.parts[k], deep + 1)
+    else:
+        n = next_length(edit r)
+        item = t.parts[0]
+        size = r.shape.types[item].size
+        if t.kind is save_list and size >= 0:
+            if there_is(edit r, n * size): r.at += n * size
+            return
+        loop _i in 0 until n:
+            if r.lost: return
+            if t.kind is save_table:
+                key = next_length(edit r)
+                r.at += key
+            pass_by(edit r, item, deep + 1)
+
+# --- From the old shape to the new ---
+
+# The bytes of a saved game packed as the program has its types now.
+define moved(bytes: text, shape_text: text, fresh: text, changes: list of text, always: truth) -> result text:
+    head = bytes_count(save_mark)
+    if bytes_count(bytes) < head or save_piece(bytes, 0, head) is not save_mark: return error("this is no saved game")
+    edit from = head
+    edit size = 0
+    loop:
+        if from >= bytes_count(bytes) or from > head + 9 or byte_at(bytes, from) < 48 or byte_at(bytes, from) > 57: break
+        size = size * 10 + byte_at(bytes, from) - 48
+        from += 1
+    from += 1
+    hurt = "this saved game has been cut or changed"
+    if from + size > bytes_count(bytes): return error(hurt)
+    old_text = save_piece(bytes, from, from + size)
+    packed = save_piece(bytes, from + size, bytes_count(bytes))
+    if save_check(packed, old_text) is 0: return error(hurt)
+    new = save_shape(shape_text)
+    if new.why is not "": return error("the type of the game {new.why}")
+    edit m = SaveMove{old: save_reader(packed, packed_head, SaveShape{types: [], known: {}, why: ""}), fresh: save_reader(fresh, packed_head, new), same: [], given: {}, once: {}, always: always, why: ""}
+    loop change in changes:
+        why = take_change(edit m, change, shape_text)
+        if why is not "": return error("in `{change}`: {why}")
+    if old_text is shape_text: return ok(packed)
+    old = save_shape(old_text)
+    if old.why is not "": return error(hurt)
+    m.old.shape = old
+    m.same = unchanged(old, new)
+    _ = save_begin(shape_text)
+    move(edit m, 0, 0, packed_head, "the game", 0)
+    out = save_end()
+    if m.old.lost: return error(hurt)
+    if m.why is "" then ok(out) else error(m.why)
+
+# `Monster.hunger = 0.5` or `Monster.health was hp`; answers what is wrong with it.
+define take_change(edit m: SaveMove, change: text, shape_text: text) -> text:
+    is_value = contains(change, " = ")
+    mark = if is_value then " = " else " was "
+    at = bytes_before(change, mark)
+    if at < 0: return "write `Type.field = value` or `Type.field was old_name`"
+    names = split(trim(save_piece(change, 0, at)), ".")
+    said = trim(save_piece(change, at + bytes_count(mark), bytes_count(change)))
+    if length(names) is not 2: return "write the type and the field, `Type.field`"
+    edit found = false
+    loop i, t in m.fresh.shape.types:
+        if t.plain is names[0] and (t.kind is save_record or t.kind is save_choice):
+            place = place_among(t.names, names[1])
+            if place < 0: return "a `{t.plain}` has no `{names[1]}` (there is {spoken_among(t.names)})"
+            found = true
+            key = "{i}.{names[1]}"
+            if not is_value:
+                m.once = set(m.once, key, append(get_or(m.once, key, []), said))
+            else if t.kind is save_choice: return "`{names[1]}` is a choice and has no value; write `was` and what it was called"
+            else:
+                rest = save_piece(shape_text, index_of_byte(shape_text, 10) + 1, bytes_count(shape_text))
+                choose config_packed("value = {said}", "struct:SaveSaid\n=struct:SaveSaid\n.value {m.fresh.shape.types[t.parts[place]].name}\n{rest}"):
+                    ok(packed) then
+                        m.given = set(m.given, key, packed)
+                    error(why) then return why
+    if found then "" else "the game has no type `{names[0]}`"
+
+define bytes_before(whole: text, mark: text) -> number:
+    parts = split(whole, mark)
+    if length(parts) < 2 then -1 else bytes_count(parts[0])
+
+define place_among(names: list of text, name: text) -> number:
+    loop i, other in names:
+        if other is name: return i
+    -1
+
+define spoken_among(names: list of text) -> text:
+    join(loop name in names: collect "`{name}`", ", ")
+
+# Moves the next old value, of type `o`, to one of type `n`. `base` is where the new game has
+# its value for the same place, or -1. `what` is the field, for whoever has to be told.
+define move(edit m: SaveMove, o: number, n: number, base: number, what: text, deep: number):
+    if deep > deepest_save: m.old.lost = true
+    if m.why is not "" or m.old.lost: return
+    from = m.old.at
+    if m.same[o] is n:
+        pass_by(edit m.old, o, deep)
+        if not m.old.lost: _ = save_copy(m.old.bytes, from, m.old.at - from)
+        return
+    a = m.old.shape.types[o]
+    b = m.fresh.shape.types[n]
+    if b.plain is "Option" and a.plain is not "Option":
+        some_at = place_among(b.names, "Some")
+        _ = save_number_put(some_at, 4)
+        move(edit m, o, b.parts[0], -1, what, deep + 1)
+    else if a.plain is "Option" and b.plain is not "Option":
+        choice = next_choice(edit m.old, a)
+        if m.old.lost: return
+        if parts_end(a, choice) > a.starts[choice]: move(edit m, a.parts[a.starts[choice]], n, base, what, deep + 1)
+        else: put_new(edit m, n, base, "", what, "can no longer be `none`")
+    else if a.kind is save_record and b.kind is save_record: move_record(edit m, a, n, base, deep)
+    else if a.kind is save_choice and b.kind is save_choice: move_choice(edit m, a, n, base, what, deep)
+    else if a.kind is b.kind and (a.kind is save_list or a.kind is save_table):
+        count = next_length(edit m.old)
+        _ = save_number_put(count, 4)
+        loop _i in 0 until count:
+            if m.why is not "" or m.old.lost: return
+            if a.kind is save_table:
+                start = m.old.at
+                key = next_length(edit m.old)
+                m.old.at += key
+                if not m.old.lost: _ = save_copy(m.old.bytes, start, m.old.at - start)
+            move(edit m, a.parts[0], b.parts[0], -1, what, deep + 1)
+    else if (a.kind is save_number or a.kind is save_fraction) and (b.kind is save_number or b.kind is save_fraction):
+        if there_is(edit m.old, a.size): move_number(edit m, a, n, base, what)
+    else:
+        pass_by(edit m.old, o, deep)
+        put_new(edit m, n, base, "", what, "was {spoken_save(a)} and is {spoken_save(b)} now, so give it another name")
+
+define spoken_save(t: SaveType) -> text:
+    if t.kind is save_number: return "a whole number"
+    if t.kind is save_fraction: return "a number"
+    if t.kind is save_truth: return "`true` or `false`"
+    if t.kind is save_text: return "a text"
+    if t.kind is save_list: return "a list"
+    if t.kind is save_table then "a table" else "a `{t.plain}`"
+
+define move_number(edit m: SaveMove, a: SaveType, n: number, base: number, what: text):
+    b = m.fresh.shape.types[n]
+    at = m.old.at
+    m.old.at += a.size
+    if b.kind is save_fraction:
+        value = if a.kind is save_fraction then save_real(m.old.bytes, at, a.width) else to_real(save_whole(m.old.bytes, at, a.width))
+        _ = save_real_put(value, b.width)
+        return
+    edit whole = 0
+    edit fits = true
+    if a.kind is save_fraction:
+        value = round(save_real(m.old.bytes, at, a.width))
+        # Not so for what is no number either.
+        fits = value > -9000000000000000000.0 and value < 9000000000000000000.0
+        if fits: whole = to_whole(value)
+    else: whole = save_whole(m.old.bytes, at, a.width)
+    if b.size < 8:
+        room = if b.size is 1 then 256 else if b.size is 2 then 65536 else 4294967296
+        least = if b.width < 0 then 0 - room // 2 else 0
+        fits = fits and whole >= least and whole < least + room
+    if fits: _ = save_number_put(whole, b.size)
+    else: put_new(edit m, n, base, "", what, "is too large for `{b.name}`")
+
+define move_record(edit m: SaveMove, a: SaveType, n: number, base: number, deep: number):
+    b = m.fresh.shape.types[n]
+    edit starts: list of number = []
+    loop p in a.parts:
+        starts = append(starts, m.old.at)
+        pass_by(edit m.old, p, deep + 1)
+    if m.old.lost: return
+    end = m.old.at
+    m.fresh.at = base
+    loop i, name in b.names:
+        edit own = -1
+        if base >= 0:
+            own = m.fresh.at
+            pass_by(edit m.fresh, b.parts[i], 0)
+        behind = m.fresh.at
+        key = "{n}.{name}"
+        edit was = place_among(a.names, name)
+        if was < 0 and has(m.once, key):
+            loop other in m.once[key]:
+                if was < 0: was = place_among(a.names, other)
+        what = "{b.plain}.{name}"
+        if was < 0: put_new(edit m, b.parts[i], own, key, what, "is new")
+        else:
+            m.old.at = starts[was]
+            move(edit m, a.parts[was], b.parts[i], own, what, deep + 1)
+        m.fresh.at = behind
+    m.old.at = end
+
+define move_choice(edit m: SaveMove, a: SaveType, n: number, base: number, what: text, deep: number):
+    b = m.fresh.shape.types[n]
+    choice = next_choice(edit m.old, a)
+    if m.old.lost: return
+    name = a.names[choice]
+    edit now = place_among(b.names, name)
+    loop i, other in b.names:
+        key = "{n}.{other}"
+        if now < 0 and has(m.once, key) and has(m.once[key], name): now = i
+    if now < 0:
+        loop k in a.starts[choice] until parts_end(a, choice): pass_by(edit m.old, a.parts[k], deep + 1)
+        put_new(edit m, n, base, "", what, "is `{name}`, which a `{b.plain}` no longer can be; say what it is called now, as in \"{b.plain}.{b.names[0]} was {name}\"")
+        return
+    _ = save_number_put(now, 4)
+    held = parts_end(a, choice) - a.starts[choice]
+    wanted = parts_end(b, now) - b.starts[now]
+    loop k in 0 until max(held, wanted):
+        if k >= held: put_new(edit m, b.parts[b.starts[now] + k], -1, "", "{b.plain}.{b.names[now]}", "holds more than it did")
+        else if k >= wanted: pass_by(edit m.old, a.parts[a.starts[choice] + k], deep + 1)
+        else: move(edit m, a.parts[a.starts[choice] + k], b.parts[b.starts[now] + k], -1, "{b.plain}.{b.names[now]}", deep + 1)
+
+# A value that the saved game does not have: what the changes say, or else what the new
+# game has there, or else nothing, for what can be nothing.
+define put_new(edit m: SaveMove, n: number, base: number, key: text, what: text, why: text):
+    if m.why is not "": return
+    t = m.fresh.shape.types[n]
+    if key is not "" and has(m.given, key):
+        _ = save_copy(m.given[key], packed_head, bytes_count(m.given[key]) - packed_head)
+    else if base >= 0:
+        m.fresh.at = base
+        pass_by(edit m.fresh, n, 0)
+        _ = save_copy(m.fresh.bytes, base, m.fresh.at - base)
+    else if m.always or t.plain is "Option" or t.kind is save_list or t.kind is save_table: put_nothing(edit m, n, 0)
+    else if why is "is new": m.why = "`{what}` is new, and this saved game is from before it; say what it was then, as in \"{what} = {save_sample(t)}\""
+    else: m.why = "`{what}` {why}"
+
+define save_sample(t: SaveType) -> text:
+    if t.kind is save_text then "\"\"" else if t.kind is save_truth then "false" else if t.kind is save_choice then t.names[0] else if t.kind is save_record then "(...)" else "0"
+
+# 0, "", false, none, an empty list, and the first choice that holds nothing.
+define put_nothing(edit m: SaveMove, n: number, deep: number):
+    t = m.fresh.shape.types[n]
+    if deep > deepest_save:
+        m.why = "a `{t.plain}` always holds another, so there is no empty one"
+        return
+    if t.kind is save_record:
+        loop p in t.parts:
+            put_nothing(edit m, p, deep + 1)
+    else if t.kind is save_choice:
+        edit choice = 0
+        loop i in 0 until length(t.names):
+            last = length(t.names) - 1 - i
+            if t.starts[last] is parts_end(t, last): choice = last
+        _ = save_number_put(choice, 4)
+        loop k in t.starts[choice] until parts_end(t, choice):
+            put_nothing(edit m, t.parts[k], deep + 1)
+    else: _ = save_number_put(0, if t.size > 0 then t.size else 4)
+
+# --- Tests ---
+# The same game in three versions. A program has only one of them.
+
+type SaveTestSpot: x: f32, y: f32
+type SaveTestTile: save_test_grass, save_test_lava(number), save_test_door(text)
+type SaveTestBeast: name: text, hp: u8, at: SaveTestSpot
+type SaveTestGame: day: number, beasts: list of SaveTestBeast, tiles: table of SaveTestTile, hero: SaveTestBeast, spots: list of SaveTestSpot, old: text
+
+type SaveTestTile2: save_test_sea, save_test_fire(number, text), save_test_grass2, save_test_door2(maybe text)
+type SaveTestBeast2: at: SaveTestSpot, health: f32, hunger: f32, name: text, tags: list of text
+type SaveTestGame2: beasts: list of SaveTestBeast2, tiles: table of SaveTestTile2, hero: SaveTestBeast2, spots: list of SaveTestSpot, day: maybe number, sound: f32
+
+define save_test_game() -> SaveTestGame:
+    beast = SaveTestBeast{name: "ulv", hp: 200, at: SaveTestSpot{x: 1.5, y: -2}}
+    SaveTestGame{day: 3, beasts: [beast, SaveTestBeast{..beast, name: "", hp: 7}], tiles: {"a": save_test_lava(9), "ö": save_test_door("key"), "c": save_test_grass}, hero: beast, spots: [beast.at, beast.at], old: "gone"}
+
+define save_test_new() -> SaveTestGame2:
+    SaveTestGame2{beasts: [], tiles: {}, hero: SaveTestBeast2{at: SaveTestSpot{x: 0, y: 0}, health: 1, hunger: 0.25, name: "?", tags: ["new"]}, spots: [], day: none, sound: 0.5}
+
+save_test_changes = ["SaveTestBeast2.health was hp", "SaveTestTile2.save_test_fire was save_test_lava", "SaveTestTile2.save_test_grass2 was save_test_grass", "SaveTestTile2.save_test_door2 was save_test_door"]
+
+define save_test_why(answer: result SaveTestGame2) -> text:
+    choose answer:
+        ok(_g) then ""
+        error(why) then why
+
+define test_a_newer_game_opens_an_older():
+    old = saved_bytes(save_test_game())
+    choose from_saved(old, save_test_game(), []):
+        ok(g) then
+            require g is save_test_game()
+        error(why) then
+            require why is ""
+    # What there are many of has no new game to ask.
+    require save_test_why(from_saved(old, save_test_new(), save_test_changes)) is "`SaveTestBeast2.hunger` is new, and this saved game is from before it; say what it was then, as in \"SaveTestBeast2.hunger = 0\""
+    require contains(save_test_why(from_saved(old, save_test_new(), ["SaveTestBeast2.hunger = 1"])), "`SaveTestBeast2.health` is new")
+    changes = append(save_test_changes, "SaveTestBeast2.hunger = 0.75")
+    choose from_saved(old, save_test_new(), [changes[0], changes[4]]):
+        ok(_g) then
+            require false
+        error(why) then
+            require contains(why, "is `save_test_lava`, which a `SaveTestTile2` no longer can be")
+    # A fire holds a text that lava did not, and nothing says which.
+    require contains(save_test_why(from_saved(old, save_test_new(), changes)), "holds more than it did")
+    calm = SaveTestGame{..save_test_game(), tiles: {"ö": save_test_door("key"), "c": save_test_grass}}
+    choose from_saved(saved_bytes(calm), save_test_new(), changes):
+        ok(g) then
+            require g.day is some(3) and g.sound is 0.5 and g.spots is calm.spots
+            require g.hero is SaveTestBeast2{at: calm.hero.at, health: 200, hunger: 0.75, name: "ulv", tags: ["new"]}
+            require length(g.beasts) is 2 and g.beasts[1] is SaveTestBeast2{at: calm.hero.at, health: 7, hunger: 0.75, name: "", tags: []}
+            require g.tiles is {"ö": save_test_door2(some("key")), "c": save_test_grass2}
+        error(why) then
+            require why is ""
+    # And back: a number that no longer fits is not cut.
+    big = saved_bytes(SaveTestGame2{..save_test_new(), beasts: [SaveTestBeast2{..save_test_new().hero, health: 300}]})
+    choose from_saved(big, save_test_game(), ["SaveTestBeast.hp was health"]):
+        ok(_g) then
+            require false
+        error(why) then
+            require why is "`SaveTestBeast.hp` is too large for `u8`"
+
+define test_a_running_game_is_carried_over():
+    choose carried_over(saved_bytes(save_test_game()), save_test_new()):
+        ok(g) then
+            require g.day is some(3) and g.hero.health is 1 and g.hero.name is "ulv"
+            require length(g.beasts) is 2 and g.beasts[0].hunger is 0 and g.beasts[0].at.x is 1.5
+            require g.tiles["a"] is save_test_sea
+        error(why) then
+            require why is ""
+
+define test_a_wrong_change_is_told():
+    define_why = (change: text) -> text: save_test_why(from_saved(saved_bytes(save_test_new()), save_test_new(), [change]))
+    require define_why("SaveTestBeast2.hunger = 1") is ""
+    require contains(define_why("SaveTestBeast2.hungr = 1"), "has no `hungr` (there is `at`, `health`, `hunger`")
+    require contains(define_why("Wolf.hunger = 1"), "no type `Wolf`")
+    require contains(define_why("SaveTestBeast2.hunger = \"a\""), "is a number, and this is the text")
+    require contains(define_why("hunger"), "write `Type.field = value`")
+
+# Whatever a file holds, it is told and stops nothing.
+define test_a_hurt_file_is_refused():
+    old = saved_bytes(save_test_game())
+    require save_test_why(from_saved("", save_test_new(), [])) is "this is no saved game"
+    loop cut in 0 until bytes_count(old):
+        require save_test_why(from_saved(save_piece(old, 0, cut), save_test_new(), [])) is not ""
+    loop at in 0 until bytes_count(old):
+        edit bytes = bytes_of(old)
+        bytes[at] = (bytes[at] + 1) % 256
+        require save_test_why(from_saved(text_of(bytes), save_test_new(), [])) is not ""
+    # A file that is whole, with types that hold themselves or are not said.
+    loop shape in ["struct:A\n=struct:A\n.a struct:A", "struct:A", "struct:A\n=struct:A\n.a struct:B", "list:list:list:text", "\n\n", "struct:A\n.a i64", "struct:A\n=struct:A\n.a", "struct:A\n=struct:A\n i64", "struct:A\n=struct:A\n-a\n.b i64", "text\n=text\n.a i64", "struct:A\n=struct:A\n=struct:A", "list:struct:A\n=struct:A"]:
+        _ = save_begin(shape)
+        _ = save_number_put(4294967295, 4)
+        made = "{save_mark}{bytes_count(shape)}\n{shape}{save_end()}"
+        require save_test_why(from_saved(made, save_test_new(), [])) is not ""
+
+define test_a_game_is_kept():
+    name = "Orion test/Åsa \"1\" con"
+    remove_saved_game(name)
+    require not has_saved_game(name)
+    loop day in 1 to 2:
+        choose save_game(name, SaveTestGame{..save_test_game(), day: day}):
+            ok(_done) then
+                _ = 0
+            error(why) then
+                require why is ""
+    require has_saved_game(name) and saved_games("Orion test") is [name]
+    choose load_game(name, save_test_game(), []):
+        ok(g) then
+            require g.day is 2 and g.hero is save_test_game().hero
+        error(why) then
+            require why is ""
+    remove_saved_game(name)
+    require saved_games("Orion test") is []
+    choose load_game(name, save_test_game(), []):
+        ok(_g) then
+            require false
+        error(why) then
+            require why is "there is no saved game `{name}`"
+    choose save_game("evening", 1):
+        ok(_done) then
+            require false
+        error(why) then
+            require contains(why, "is no name for a saved game")
+
+define test_every_name_is_a_file():
+    require plain_name("con") is "co%6e" and plain_name("../a") is "%2e%2e%2fa" and plain_name(" a b ") is "%20a b%20"
+    loop name in ["con", "../a", "räka", "a%b", "com1"]:
+        require spoken_name(plain_name(name)) is name

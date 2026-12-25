@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marbles, one world on two screens</title>
+<meta name="claude:search" content="Two players roll glass marbles on a round table in the air, push wooden blocks about and each other over the edge, on two screens that share one world. Sliders make the net between them late and lossy, a button cuts the cable, and the worlds stay the same. Multiplayer netcode demo with rollback, playable by two at one keyboard or with a friend.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light; --ink: #2b2118; --paper: #fff4e2; --line: #2b211826; --red: #c22a18; --blue: #1f4fc4; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+  body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 16px/1.35 "Avenir Next", "Segoe UI", system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  main { flex: 1; min-height: 0; display: flex; gap: 4px; }
+  section { flex: 1; min-width: 0; min-height: 0; position: relative; background: #d9b48c; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .points { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; pointer-events: none; }
+  .points li { display: flex; align-items: center; gap: 7px; padding: 3px 12px 3px 6px; border-radius: 99px; background: #fff4e2e8; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .points i { width: 18px; height: 18px; border-radius: 50%; background: var(--c); }
+  .points .me { outline: 2px solid var(--c); }
+  .how { position: absolute; left: 10px; right: 10px; bottom: 10px; margin: 0; text-align: center; pointer-events: none; }
+  .how span { display: inline-block; padding: 4px 12px; border-radius: 99px; background: #fff4e2e8; font-size: 14px; }
+  footer { display: grid; grid-template-columns: minmax(200px, 1.2fr) repeat(2, minmax(150px, 1fr)) auto; gap: 6px 24px; align-items: center; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  h1 { margin: 0; font-size: 19px; line-height: 1.15; }
+  #state { margin: 2px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+  label { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+  input { display: block; width: 100%; height: 30px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+  .buttons { display: flex; gap: 8px; }
+  button { min-height: 44px; padding: 0 16px; border: 1.5px solid var(--ink); border-radius: 12px; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  canvas:focus-visible { outline: none; }
+  body.one footer { grid-template-columns: 1fr auto; }
+  @media (orientation: portrait) { main { flex-direction: column; } }
+  @media (max-width: 820px) {
+    footer { grid-template-columns: 1fr 1fr; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+    footer > div:first-child, .buttons { grid-column: 1 / -1; }
+    .buttons button { flex: 1; }
+    h1 { font-size: 17px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section id="a"><canvas></canvas><ul class="points"></ul><p class="how"><span></span></p></section>
+  <section id="b"><canvas></canvas><ul class="points"></ul><p class="how"><span></span></p></section>
+</main>
+<footer>
+  <div><h1 id="title"></h1><p id="state" role="status"></p></div>
+  <label class="net"><span id="late-said"></span><input id="late" type="range" min="0" max="500" step="20" value="120"></label>
+  <label class="net"><span id="lost-said"></span><input id="lost" type="range" min="0" max="50" step="5" value="10"></label>
+  <div class="buttons"><button id="cut" class="net" aria-pressed="false"></button><button id="friend" hidden></button></div>
+</footer>
+<script src="orion_host.js"></script>
+<script src="orion_screen.js"></script>
+<script>
+{
+const swedish = navigator.language.startsWith('sv');
+document.documentElement.lang = swedish ? 'sv' : 'en';
+const words = swedish ? {
+  title: 'Två skärmar, en värld', wait: 'Hämtar världen …', late: (n) => `Svarstid ${n} ms`, lost: (n) => `Tappar ${n} %`,
+  cut: 'Klipp kabeln', mend: 'Laga kabeln', same: 'Samma värld på båda', other: 'Världarna skiljer sig', stands: 'Väntar på den andra',
+  again: (n) => `${n} steg omspelade`, invite: 'Bjud in hit', join: 'Gå med i spelet', leave: 'Tillbaka till två skärmar',
+  first: 'W A S D rullar, mellanslag hoppar', second: 'Pilarna rullar, Enter hoppar', both: 'Pilarna rullar, mellanslag hoppar', touch: 'Dra för att rulla, tryck för att hoppa',
+  with: (n, ms) => n < 2 ? 'Ingen annan är med än' : `${n} spelar${ms ? `, svarstid ${ms} ms` : ''}`, open: 'Den som öppnar sidan kan nu gå med', finding: 'Letar efter spelet …', fault: 'Det gick inte att starta: ',
+} : {
+  title: 'Two screens, one world', wait: 'Fetching the world …', late: (n) => `Round trip ${n} ms`, lost: (n) => `Loses ${n}%`,
+  cut: 'Cut the cable', mend: 'Mend the cable', same: 'The same world on both', other: 'The worlds differ', stands: 'Waiting for the other',
+  again: (n) => `${n} steps replayed`, invite: 'Invite here', join: 'Join the game', leave: 'Back to two screens',
+  first: 'W A S D roll, space hops', second: 'Arrows roll, Enter hops', both: 'Arrows roll, space hops', touch: 'Drag to roll, tap to hop',
+  with: (n, ms) => n < 2 ? 'Nobody else is here yet' : `${n} play${ms ? `, round trip ${ms} ms` : ''}`, open: 'Whoever opens the page can join now', finding: 'Looking for the game …', fault: 'It did not start: ',
+};
+const PAINT = ['#c22a18', '#1f4fc4', '#d08a00', '#157a3c', '#7a2a9c', '#8c8c8c'];
+const $ = (id) => document.getElementById(id);
+const say = (text) => { if ($('state').textContent !== text) $('state').textContent = text; };
+$('title').textContent = words.title;
+document.title = words.title;
+say(words.wait);
+
+// --- The two screens. Each one is a program of its own, with a world of its own ---
+const ALONE = 0n, HOST = 1n, GUEST = 2n, FROM_HERE = 3n;
+const SEAT = 0n, IS_IN = 1n, WAITS = 2n, ROUND = 3n, AGAIN = 4n, STEP = 6n, PLAYERS = 7n, MARKED = 8n;
+let one = false, fault = '';
+function screenIn(id) {
+  const box = $(id), it = { box, canvas: box.querySelector('canvas'), came: [], send() {}, down: new Set(), finger: null, hop: 0, program: null };
+  // One finger is a stick wherever it is put down, and a short press is a hop.
+  it.canvas.addEventListener('pointerdown', (e) => { it.finger = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), dx: 0, dy: 0 }; });
+  it.canvas.addEventListener('pointermove', (e) => {
+    if (it.finger?.id !== e.pointerId) return;
+    it.finger.dx = (e.clientX - it.finger.x) / 60;
+    it.finger.dy = (e.clientY - it.finger.y) / 60;
+  });
+  const up = (e) => {
+    if (it.finger?.id !== e.pointerId) return;
+    if (performance.now() - it.finger.at < 220 && Math.hypot(it.finger.dx, it.finger.dy) < 0.25) it.hop = performance.now() + 120;
+    it.finger = null;
+  };
+  it.canvas.addEventListener('pointerup', up);
+  it.canvas.addEventListener('pointercancel', up);
+  it.begin = async (wasm) => {
+    const { exports } = await orionScreen(it.canvas, wasm, (text, wrong) => { if (wrong) { fault += text; say(words.fault + fault); } }, { came: it.came, send: (place, letter) => it.send(place, letter) });
+    it.program = exports;
+  };
+  it.ask = (what) => Number(it.program.told(what));
+  return it;
+}
+const a = screenIn('a'), b = screenIn('b');
+
+// --- Hands ---
+const LEFT = { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'hop' };
+const RIGHT = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'hop' };
+const key = (e, isDown) => {
+  if (e.target.closest?.('input, button') && (e.code === 'Space' || e.code === 'Enter' || e.target.matches('input'))) return;
+  const left = LEFT[e.code], right = RIGHT[e.code];
+  if (!left && !right || e.ctrlKey || e.metaKey) return;
+  const what = left || right, who = one || left ? a : b;
+  if (isDown) who.down.add(what); else who.down.delete(what);
+  e.preventDefault();
+  e.stopPropagation();
+};
+addEventListener('keydown', (e) => key(e, true), { capture: true });
+addEventListener('keyup', (e) => key(e, false), { capture: true });
+addEventListener('blur', () => { a.down.clear(); b.down.clear(); });
+function hands(it) {
+  const on = (what) => (it.down.has(what) ? 1 : 0);
+  let x = on('right') - on('left'), z = on('down') - on('up');
+  if (it.finger) { x = it.finger.dx; z = it.finger.dy; }
+  const long = Math.max(1, Math.hypot(x, z)), round = (v) => Math.round(v / long * 50) / 50;
+  it.program.finger(round(x), round(z), on('hop') || performance.now() < it.hop ? 1n : 0n);
+}
+
+// --- The net between them: late, uneven, and it loses things ---
+let isCut = false;
+const net = (to, from) => (_, letter) => {
+  if (isCut || Math.random() * 100 < $('lost').value) return;
+  const way = $('late').value / 2;
+  setTimeout(() => { if (!isCut) to.came.push({ place: from, letter }); }, way * (0.9 + Math.random() * 0.3));
+};
+function tellNet() {
+  $('late-said').textContent = words.late($('late').value);
+  $('lost-said').textContent = words.lost($('lost').value);
+  $('cut').textContent = isCut ? words.mend : words.cut;
+  $('cut').setAttribute('aria-pressed', isCut);
+}
+$('late').addEventListener('input', tellNet);
+$('lost').addEventListener('input', tellNet);
+$('cut').addEventListener('click', () => { isCut = !isCut; tellNet(); });
+tellNet();
+
+function twoScreens() {
+  one = false;
+  document.body.classList.remove('one');
+  $('b').hidden = false;
+  for (const it of document.querySelectorAll('.net')) it.hidden = false;
+  a.came.length = b.came.length = 0;
+  a.send = net(b, 1);
+  b.send = net(a, 0);
+  a.program.send_seldom(0n, 0n);
+  a.program.take_part(HOST);
+  b.program.take_part(GUEST);
+}
+function oneScreen(how) {
+  one = true;
+  document.body.classList.add('one');
+  $('b').hidden = true;
+  for (const it of document.querySelectorAll('.net')) it.hidden = true;
+  if (b.program) b.program.take_part(ALONE);
+  a.came.length = 0;
+  a.program.take_part(how);
+}
+
+// --- With others who have the page open, where the page is shown in a place that can ---
+let room = null, hosting = false, guest = false;
+async function findRoom() {
+  room = await globalThis.claude?.use?.('room');
+  if (!room) return;
+  room.on('mail', ({ sameTab, peer, data }) => {
+    if (sameTab || !hosting && !guest || data?.to !== me() || typeof data.b !== 'string' || data.b.length > 4096) return;
+    if (guest && peer !== guest) return;
+    let letter;
+    try { letter = Uint8Array.from(atob(data.b), (c) => c.charCodeAt(0)); } catch { return; }
+    a.came.push({ place: hosting ? numberOf(peer) : 0, letter });
+  }, () => { room = null; showFriend(); });
+  room.onPeers(showFriend);
+  showFriend();
+}
+const me = () => room.peers().find((p) => p.sameTab)?.peer, numbers = [];
+const numberOf = (peer) => { if (!numbers.includes(peer)) numbers.push(peer); return numbers.indexOf(peer) + 1; };
+const hostHere = () => room.peers().find((p) => !p.sameTab && p.presence.hosts === true)?.peer;
+const mail = (place, letter) => {
+  const to = guest || numbers[place - 1];
+  if (room && to) room.emit('mail', { to, b: btoa(String.fromCharCode(...letter)) }).catch(() => {});
+};
+function showFriend() {
+  $('friend').hidden = !room;
+  if (!room) return;
+  $('friend').textContent = hosting || guest ? words.leave : hostHere() ? words.join : words.invite;
+}
+$('friend').addEventListener('click', () => {
+  if (!a.program) return;
+  if (hosting || guest) {
+    if (hosting) room.presence({ hosts: null });
+    hosting = guest = false;
+    twoScreens();
+  } else {
+    guest = hostHere() || false;
+    hosting = !guest;
+    if (hosting) room.presence({ hosts: true });
+    a.send = mail;
+    // The room takes about forty letters a second from each page, and small ones.
+    a.program.send_seldom(hosting ? 4n : 3n, 2000n);
+    oneScreen(hosting ? HOST : GUEST);
+  }
+  showFriend();
+});
+
+// --- What is told ---
+const touches = matchMedia('(pointer: coarse)').matches;
+function tellScreen(it, how) {
+  it.box.querySelector('.how span').textContent = touches ? words.touch : how;
+  const seat = it.ask(SEAT), list = it.box.querySelector('.points');
+  const all = [0, 1, 2, 3, 4, 5].filter((i) => it.ask(IS_IN) && it.program.plays(BigInt(i)));
+  const text = all.map((i) => `${i}:${it.program.points_of(BigInt(i))}`).join() + seat;
+  if (list.dataset.is === text) return;
+  list.dataset.is = text;
+  list.replaceChildren(...all.map((i) => {
+    const li = document.createElement('li'), dot = document.createElement('i');
+    li.style.setProperty('--c', PAINT[i]);
+    if (i === seat) li.className = 'me';
+    li.append(dot, String(it.program.points_of(BigInt(i))));
+    return li;
+  }));
+}
+function tellAll() {
+  if (fault) return;
+  tellScreen(a, one ? words.both : words.first);
+  if (one) {
+    const waits = a.ask(WAITS), n = a.ask(PLAYERS);
+    say(waits ? words.finding : hosting && n < 2 ? words.open : words.with(n, guest || !hosting ? a.ask(ROUND) : 0));
+    return;
+  }
+  tellScreen(b, words.second);
+  // Every other second each world is made into a number, and here they are laid side by side.
+  const step = BigInt(Math.min(a.ask(MARKED), b.ask(MARKED)));
+  const x = a.program.mark_at(step), y = b.program.mark_at(step);
+  const alike = b.ask(WAITS) ? words.stands : x && y && x !== y ? words.other : words.same;
+  say(`${alike}. ${words.again(b.ask(AGAIN))}`);
+}
+
+// Is there a game to join where the page came from? A program that hosts one gives the page too.
+const servedByGame = () => new Promise((done) => {
+  if (location.protocol !== 'http:') return done(false);
+  const line = new WebSocket(`ws://${location.host}`);
+  line.onopen = () => { line.close(); done(true); };
+  line.onerror = () => done(false);
+});
+
+async function run() {
+  const file = await (await fetch('marbles.wasm')).arrayBuffer();
+  const joins = await servedByGame();
+  if (joins) { $('b').hidden = true; await a.begin(file); oneScreen(FROM_HERE); }
+  else {
+    await a.begin(file);
+    await b.begin(file);
+    twoScreens();
+    findRoom().catch(() => {});
+  }
+  if (fault) return;
+  const turn = () => { if (fault) return; hands(a); if (!one) hands(b); requestAnimationFrame(turn); };
+  turn();
+  // The programs take up what they were told at their next picture.
+  setTimeout(() => { tellAll(); setInterval(tellAll, 250); }, 300);
+  globalThis.marbles = { a, b };
+}
+run().catch((e) => { if (!(e instanceof OrionExit)) say(words.fault + e.message); });
+}
+</script>
+</body>
+</html>

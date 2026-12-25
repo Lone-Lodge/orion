@@ -18,13 +18,21 @@ use png
 
 external define live_on() -> int
 external define live_open(port: int) -> int
+external define live_shut() -> int
+external define live_follow() -> text
 external define live_next() -> int
 external define live_question(who: int) -> text
 external define live_answer(who: int, said: text) -> int
 external define file_stamp(path: text) -> int
 external define mkdir_all(path: text) -> int
+external define live_hand(path: text, bytes: text) -> int
+external define live_wait() -> int
+external define live_leave() -> int
 
 type BridgeMoment given game: at_step: number, was: game
+
+# What a version of the game leaves to the next one.
+type BridgeLeft given game: left_step: number, stands_still: truth, now: game, moments: list of BridgeMoment<game>
 
 # Something the game is asked that the bridge has no answer to.
 public type Question: asker: number, text: text
@@ -32,8 +40,10 @@ public type Question: asker: number, text: text
 # `source` is the scene's own file and `others` those it uses, as `config_from` gives
 # them. `stamps` tell when they were written, and `new_stamps` that they are being written.
 # `owed` are the steps to take before standing still, and `owed_to` who waits for them.
+# `follow` is the folder where versions of the game meet, or "", and `version` which of them
+# this is: the next one is to take over from the one before.
 # `most_kept` is how many moments there are to go back to, and a game may set it.
-public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text
+public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text, port: number, follow: text, version: number, is_next: truth
 
 # Who asks: a caller by number, the program itself, or nobody.
 own_program = -1
@@ -48,6 +58,12 @@ picture_ms = 5000
 
 # A file is read when it has stood still for this long: an editor may be writing it.
 settle_ms = 60
+
+# A version waits so long for the other: for its state, and for its first picture.
+leave_ms = 4000
+
+# More than this is not carried over of what there is to go back to.
+most_left = 200000000
 retry_ms = 500
 
 commands = "help                         this list\nstate                        the step, the file, and what is wrong with it\nthings [path]                every thing, or those under one\nsee <path>                   what a thing has in the game now, and where the file says otherwise\nchange <path> <field> <value>   writes one value in the file, as in `change house.lamp light.reach 9`\nadd <path or .> <lines>      writes a new thing in the file, under a thing or furthest out\nremove <path>                takes a thing out of the file\nsave <path>                  writes what a thing has in the game now into the file\npause, go                    time stands still, and goes on\nstep [n]                     n steps, and then time stands still\nback [n]                     back to how it was n steps ago\npicture [name]               what the game shows now, as build/pictures/<name>.png"
@@ -61,11 +77,17 @@ public define usual_port() -> number:
 # no example: says its types where it is made - proven by test_a_file_is_followed
 public define open_bridge given game, parts (path: text, port: number) -> Bridge<game, parts>:
     is_on = live_on() is 1
-    edit door = ""
-    if is_on and port > 0:
-        if live_open(port) < 0: door = "port {port} is taken, so nobody can ask this program anything; is it already running?"
-        if door is not "": warn(channel("bridge"), door, "")
-    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: ""}
+    said = split(if is_on then live_follow() else "", "|")
+    version = if length(said) is 2 and is_number(said[1]) then to_whole(said[1] as number) else 0
+    is_next = version > 1
+    door = if is_on and port > 0 and not is_next then opened(port) else ""
+    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: "", port: port, follow: if version > 0 then said[0] else "", version: version, is_next: is_next}
+
+define opened(port: number) -> text:
+    if live_open(port) >= 0: return ""
+    door = "port {port} is taken, so nobody can ask this program anything; is it already running?"
+    warn(channel("bridge"), door, "")
+    door
 
 # Once a turn of the game's loop: the file, the questions, and time. `stand` puts a scene
 # in the game, and `now` tells what the thing with a path has. True when the game should
@@ -73,6 +95,8 @@ public define open_bridge given game, parts (path: text, port: number) -> Bridge
 # no example: changes what it is given - proven by test_a_file_is_followed
 public define meet given game, parts (edit live: Bridge<game, parts>, edit g: game, stand: function(game, Scene<parts>) -> game, now: function(game, text) -> maybe parts) -> truth:
     if not live.is_on: return true
+    if live.is_next: take_over(edit live, edit g)
+    if live.follow is not "": leave_if_asked(edit live, g)
     if live.path is not "": look_at_file(edit live)
     stand_new(edit live, edit g, stand)
     if live.owed is 0 and live.owed_to is not nobody_asks:
@@ -448,7 +472,9 @@ define done given game, parts (edit live: Bridge<game, parts>, edit g: game, wor
     if word is "state":
         file = if live.path is "" then "no file" else live.path
         wrong = if live.why is "" then "" else "\nwrong in the file, so the scene from before it stands: {live.why}"
-        return ok("{where_we_are(live)}\n{file}, {length(live.scene.things)} things{wrong}")
+        code = if live.follow is not "" and is_written("{live.follow}/wrong") then file_read("{live.follow}/wrong") else ""
+        ill = if code is "" then "" else "\nwrong in the code, so the version from before it runs:\n{code}"
+        return ok("{where_we_are(live)}\n{file}, {length(live.scene.things)} things{wrong}{ill}")
     if word is "things": return ok(tree_of(live.scene, rest))
     if word is "see": return seen(live, g, rest, now)
     if word is "pause":
@@ -531,6 +557,51 @@ define go_back given game, parts (edit live: Bridge<game, parts>, edit g: game, 
     live.owed = 0
     live.is_new = length(live.scene.things) > 0 or live.is_new
     ok(where_we_are(live))
+
+# --- From one version of the code to the next ---
+# `orbit run` builds the game again when its code changes, and starts it beside this one.
+# The new one asks for the state with the file `want`, gets it in `state.<version>`, and
+# this one stays in sight until the new one has a picture.
+
+define take_over given game, parts (edit live: Bridge<game, parts>, edit g: game):
+    live.is_next = false
+    path = "{live.follow}/state.{live.version}"
+    _ = file_write("{live.follow}/want", "{live.version}")
+    wait_for(path)
+    if is_written(path):
+        choose file_read(path) as result BridgeLeft<game>:
+            ok(left) then
+                g = left.now
+                live.at_step = left.left_step
+                live.is_paused = left.stands_still
+                live.kept = left.moments
+            error(_why) then warn(channel("bridge"), "what the game keeps has another shape in this version, so it begins again", "")
+    _ = file_write("{live.follow}/took.{live.version}", "")
+    if live.port > 0: live.door = opened(live.port)
+
+define leave_if_asked given game, parts (edit live: Bridge<game, parts>, g: game):
+    if not is_written("{live.follow}/want"): return
+    said = file_read("{live.follow}/want")
+    if not is_number(said) or to_whole(said as number) <= live.version: return
+    now = pack(g)
+    room = most_left // max(1, bytes_count(now))
+    many = length(live.kept)
+    moments = part(live.kept, max(0, many - room), many)
+    path = "{live.follow}/state.{said}"
+    _ = live_shut()
+    _ = live_hand(path, pack(BridgeLeft{left_step: live.at_step, stands_still: live.is_paused, now: g, moments: moments}))
+    # With a window, the last picture stands until the new one has its first.
+    seen = if is_written("{live.follow}/place") then "up" else "took"
+    wait_for("{live.follow}/{seen}.{said}")
+    _ = live_leave()
+
+# A page cannot stand still, and there each has what it needs before it begins.
+define wait_for(path: text):
+    until = monotonic_ms() + leave_ms
+    loop:
+        if is_written(path) or monotonic_ms() > until or live_wait() is 0: break
+
+define is_written(path: text) -> truth: file_stamp(path) is not 0
 
 # --- Pictures ---
 

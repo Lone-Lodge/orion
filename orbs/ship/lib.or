@@ -1,0 +1,201 @@
+# ship - the files a finished program is handed over in.
+#
+#   zip_of                      a .zip
+#   windows_resource            the icon and the manifest of a Windows program
+#   mac_icon  mac_facts         the icon and the Info.plist of a Mac app
+#   one_page  page_facts        a program in a page, and what lets a phone keep it
+#   quoted
+#   picture_size  plain_icon
+#
+# `orbit package` puts them together. Nothing here touches a disk. See README.md.
+
+use png (png_of, zlib_of, crc_of)
+
+# --- Zip ---
+
+# A file in a zip. `runs` is for a program: Mac and Linux are told that it may be started.
+public type ShipFile: path: text, body: text, runs: truth
+
+# The files as one .zip. Paths have `/` between their parts.
+public define zip_of(files: list of ShipFile) -> text:
+    example bytes_count(zip_of([])) is 22
+    edit parts: list of text = []
+    edit listed: list of text = []
+    edit at = 0
+    loop f in files:
+        packed = zlib_of(ship_bytes(f.body))
+        size = bytes_count(packed)
+        # Deflated, name in UTF-8, and the first day there is: the same files give the same zip.
+        said = "{low(20, 2)}{low(2048, 2)}{low(8, 2)}{low(0, 2)}{low(33, 2)}{low(crc_of(f.body), 4)}{low(size - 6, 4)}{low(bytes_count(f.body), 4)}{low(bytes_count(f.path), 2)}{low(0, 2)}"
+        parts = append(parts, "PK{low(1027, 2)}{said}{f.path}")
+        # Without what zlib has round it.
+        parts = append(parts, cut(packed, 2, size - 4))
+        rights = (if f.runs then 33261 else 33188) << 16
+        listed = append(listed, "PK{low(513, 2)}{low(788, 2)}{said}{low(0, 6)}{low(rights, 4)}{low(at, 4)}{f.path}")
+        at += 30 + bytes_count(f.path) + size - 6
+    list_of_all = join(listed, "")
+    count = length(files)
+    "{join(parts, "")}{list_of_all}PK{low(1541, 2)}{low(0, 4)}{low(count, 2)}{low(count, 2)}{low(bytes_count(list_of_all), 4)}{low(at, 4)}{low(0, 2)}"
+
+# A number as `count` bytes, the lowest first.
+define low(n: number, count: number) -> text:
+    edit out: list of u8 = []
+    loop i in 0 until count: out = append(out, if i > 7 then 0 else n >> i * 8 & 255)
+    text_of(out)
+
+define cut(t: text, from: number, to: number) -> text: text_of(bytes_part(t, from, to))
+
+define ship_bytes(t: text) -> list of u8:
+    edit out: list of u8 = []
+    loop i in 0 until bytes_count(t): out = append(out, byte_at(t, i))
+    out
+
+# --- Icons ---
+
+# How wide a PNG is when it is as high as it is wide, or 0.
+public define picture_size(png: text) -> number:
+    example picture_size("no picture") is 0
+    if bytes_count(png) < 24 or cut(png, 1, 4) is not "PNG": return 0
+    wide = high_number(png, 16)
+    if wide is high_number(png, 20) then wide else 0
+
+define high_number(t: text, at: number) -> number:
+    edit out = 0
+    loop i in 0 until 4: out = out << 8 | to_whole(byte_at(t, at + i) as number)
+    out
+
+define high(n: number) -> text: text_of([n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255])
+
+# What a program without an icon gets: a sun over a hill, in a colour of its name.
+public define plain_icon(name: text) -> text:
+    example picture_size(plain_icon("boat")) is 256
+    edit seed = 7
+    loop i in 0 until bytes_count(name): seed = (seed * 31 + to_whole(byte_at(name, i) as number)) % 9973
+    colours: list of list of number = [[62, 96, 168], [38, 120, 112], [150, 74, 62], [104, 78, 150], [176, 118, 44], [58, 116, 66]]
+    c = colours[seed % length(colours)]
+    edit pixels: list of u32 = []
+    loop y in 0 until 256:
+        loop x in 0 until 256:
+            sun = (x - 170) * (x - 170) + (y - 92) * (y - 92) < 1500
+            hill = (x - 90) * (x - 90) + (y - 330) * (y - 330) < 26000
+            light = if sun then 100 else if hill then -34 else 24 - y // 8
+            red = clamp(c[0] + light, 0, 255)
+            green = clamp(c[1] + light, 0, 255)
+            blue = clamp(c[2] + light - (if sun then 70 else 0), 0, 255)
+            pixels = append(pixels, 4278190080 | blue << 16 | green << 8 | red)
+    png_of(256, 256, pixels)
+
+# --- Windows ---
+
+# The .res file that the linker puts in a program. `icon` is a .ico, or a PNG of 256 x 256.
+# A manifest of "" is left out.
+public define windows_resource(icon: text, manifest: text) -> text:
+    example bytes_count(windows_resource("", "")) is 32
+    edit out = resource(0, 0, "")
+    if icon is not "":
+        edit pictures: list of text = []
+        edit about: list of text = []
+        if picture_size(icon) > 0:
+            pictures = [icon]
+            about = [text_of([0, 0, 0, 0, 1, 0, 32, 0])]
+        else:
+            require cut(icon, 0, 4) is text_of([0, 0, 1, 0])
+            loop i in 0 until low_number(icon, 4, 2):
+                at = 6 + i * 16
+                from = low_number(icon, at + 12, 4)
+                pictures = append(pictures, cut(icon, from, from + low_number(icon, at + 8, 4)))
+                about = append(about, cut(icon, at, at + 8))
+        edit group = "{low(0, 2)}{low(1, 2)}{low(length(pictures), 2)}"
+        loop i in 0 until length(pictures):
+            out = "{out}{resource(3, i + 1, pictures[i])}"
+            group = "{group}{about[i]}{low(bytes_count(pictures[i]), 4)}{low(i + 1, 2)}"
+        out = "{out}{resource(14, 1, group)}"
+    if manifest is not "": out = "{out}{resource(24, 1, manifest)}"
+    out
+
+define low_number(t: text, at: number, count: number) -> number:
+    edit out = 0
+    loop i in 0 until count: out = out | to_whole(byte_at(t, at + i) as number) << i * 8
+    out
+
+define resource(kind: number, name: number, body: text) -> text:
+    size = bytes_count(body)
+    head = "{low(size, 4)}{low(32, 4)}{low(65535, 2)}{low(kind, 2)}{low(65535, 2)}{low(name, 2)}{low(0, 16)}"
+    "{head}{body}{low(0, (4 - size % 4) % 4)}"
+
+# --- Mac ---
+
+# An .icns of a PNG that is 256 x 256.
+public define mac_icon(png: text) -> text:
+    example bytes_count(mac_icon("12345678")) is 24
+    size = bytes_count(png)
+    "icns{high(size + 16)}ic08{high(size + 8)}{png}"
+
+# The Info.plist of an app: `name` is the file that is started, `title` what people read.
+public define mac_facts(name: text, title: text, version: text) -> text:
+    example contains(mac_facts("boat", "Bo & Co", "1.0"), "<string>Bo &amp; Co</string>")
+    edit rows = ""
+    loop pair in [["CFBundleExecutable", name], ["CFBundleIdentifier", "orion.{address_of(name)}"], ["CFBundleName", title], ["CFBundleDisplayName", title], ["CFBundleShortVersionString", version], ["CFBundleVersion", version], ["CFBundlePackageType", "APPL"], ["CFBundleIconFile", "icon"], ["LSMinimumSystemVersion", "11.0"]]:
+        rows = "{rows}  <key>{pair[0]}</key><string>{escaped(pair[1])}</string>\n"
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n{rows}  <key>NSHighResolutionCapable</key><true/>\n</dict>\n</plist>\n"
+
+# Letters, digits and hyphens, which is what an identifier may hold.
+define address_of(name: text) -> text:
+    edit out: list of u8 = []
+    loop i in 0 until bytes_count(name):
+        c = byte_at(name, i)
+        plain = c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122
+        out = append(out, if plain then c else 45)
+    text_of(out)
+
+define escaped(t: text) -> text: replace(replace(replace(replace(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;")
+
+# --- Pages ---
+
+# `page` with its scripts and files inside it, so that it is one file that opens anywhere.
+# `scripts` are those it names with `<script src="...">`. What it asks for with `fetch` is
+# taken from `files` when it is there, by its path from the page: `reader` is
+# runtime/orion_kept.js, which sees to that.
+public define one_page(page: text, reader: text, scripts: list of ShipFile, files: list of ShipFile, title: text) -> text:
+    example contains(one_page("<head><script src=\"a.js\"></script></head>", "", [ShipFile{path: "a.js", body: "go()", runs: false}], [], "Boat"), "go()")
+    edit out = page
+    loop s in scripts:
+        # The tag may have more in it than its `src`.
+        named = "src=\"{s.path}\"></script>"
+        out = replace(out, named, "data-from=\"{s.path}\">\n{replace(s.body, "</script", "<\\/script")}</script>")
+    edit kept = ""
+    loop f in files:
+        kept = "{kept}{quoted(f.path)}: '{base64_encode(bytes_of(zlib_of(ship_bytes(f.body))))}', "
+    called = escaped(title)
+    head = "\n<link rel=\"manifest\" href=\"page.webmanifest\">\n<link rel=\"icon\" href=\"icon.png\">\n<link rel=\"apple-touch-icon\" href=\"icon.png\">\n<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n<meta name=\"apple-mobile-web-app-title\" content=\"{called}\">\n<script>\n{replace(reader, "KEPT;", "\{ {kept}\};")}</script>\n"
+    at = index_of(out, "<head>")
+    require at >= 0
+    "{part(out, 0, at + 6)}{head}{part(out, at + 6, length(out))}"
+
+# A text as JavaScript and JSON write it.
+public define quoted(t: text) -> text:
+    example quoted("Bo") is "\"Bo\""
+    slash = text_of([92])
+    said = replace(replace(t, slash, "{slash}{slash}"), "\"", "{slash}\"")
+    "\"{replace(said, "</", "<{slash}/")}\""
+
+# The web manifest: with it a phone puts the page among its apps, and opens it without the
+# browser round it.
+public define page_facts(title: text) -> text:
+    example contains(page_facts("Boat"), "fullscreen")
+    "\{\"name\": {quoted(title)}, \"short_name\": {quoted(title)}, \"start_url\": \"./\", \"display\": \"fullscreen\", \"background_color\": \"#0b0d12\", \"theme_color\": \"#0b0d12\", \"icons\": [\{\"src\": \"icon.png\", \"sizes\": \"256x256\", \"type\": \"image/png\"\}]\}\n"
+
+# --- Tests ---
+
+define test_an_icon_file_is_taken_apart():
+    # A .ico with two pictures, of three and five bytes.
+    first = "{text_of([16, 16, 0, 0, 1, 0, 32, 0])}{low(3, 4)}{low(38, 4)}"
+    second = "{text_of([32, 32, 0, 0, 1, 0, 32, 0])}{low(5, 4)}{low(41, 4)}"
+    ico = "{text_of([0, 0, 1, 0, 2, 0])}{first}{second}abcdefgh"
+    res = windows_resource(ico, "")
+    require bytes_count(res) is 32 + 36 + 40 + 32 + 36
+    require cut(res, 64, 67) is "abc" and cut(res, 100, 105) is "defgh"
+
+define test_the_first_script_tag_keeps_its_other_words():
+    page = one_page("<head></head><script id=\"host\" src=\"a.js\"></script>", "", [ShipFile{path: "a.js", body: "'</script>'", runs: false}], [], "a")
+    require contains(page, "<script id=\"host\" data-from=\"a.js\">\n'<\\/script>'</script>")

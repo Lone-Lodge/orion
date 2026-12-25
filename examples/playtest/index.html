@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The engine plays by itself</title>
+<meta name="claude:search" content="A game engine that tests its own games, in evening light. A hanging bridge over a gorge fills with little walkers while a hundred worlds are tried, and one sees which of them brought it down. On the other tab one draws a platform level, and glowing trails show where a tireless player got to, the soonest way to the flag and the pits one gets stuck in. An automatic playtester and level editor.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap">
+<style>
+  :root { color-scheme: dark; --ink: #fff3e2; --ground: #2a1a35; --lift: #46305a; --hot: #ff6b4a; --good: #8fe0b0; }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); font: 500 16px/1.4 Fredoka, system-ui, sans-serif; overflow: hidden; }
+  main { position: relative; flex: 1; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  nav { position: absolute; left: 16px; top: 14px; display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: #2a1a35d9; }
+  button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--lift); color: inherit; font: inherit; cursor: pointer; }
+  nav button { background: none; }
+  button[aria-pressed=true] { background: var(--ink); color: var(--ground); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 3px solid var(--good); outline-offset: 2px; }
+  #told { position: absolute; right: 16px; top: 18px; margin: 0; padding: 8px 14px; border-radius: 14px; background: #2a1a35d9; }
+  #told:empty { display: none; }
+  section { padding: 14px max(16px, calc(50vw - 560px)) 18px; }
+  section[hidden] { display: none; }
+  h1, h2 { margin: 0 0 10px; font-size: clamp(21px, 3.4vw, 32px); line-height: 1.12; font-weight: 600; text-wrap: balance; min-height: 1.12em; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  label { flex: 1 1 210px; display: grid; grid-template-columns: 1fr auto; }
+  input { grid-column: 1 / 3; width: 100%; height: 32px; margin: 0; accent-color: var(--hot); cursor: pointer; }
+  output { font-variant-numeric: tabular-nums; }
+  #worlds { display: grid; grid-template-columns: repeat(50, minmax(0, 1fr)); gap: 3px; margin: 10px 0 12px; }
+  #worlds button { min-height: 0; height: 20px; padding: 0; border-radius: 5px; background: var(--lift); }
+  #worlds .held { background: var(--good); }
+  #worlds .fell { background: var(--hot); }
+  #worlds .seen { box-shadow: 0 0 0 2px var(--ink); }
+  #brushes { gap: 6px; margin-bottom: 10px; }
+  #brushes button { padding: 0 13px; }
+  p { margin: 0; }
+  @media (max-width: 600px) { #worlds { grid-template-columns: repeat(25, minmax(0, 1fr)); } section { padding-block: 12px 14px; } nav { left: 10px; top: 10px; } #told { right: 10px; top: 72px; } .row { gap: 6px 14px; } label { flex-basis: 130px; } #brushes button { padding: 0 10px; } }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="view"></canvas>
+  <nav><button id="tab-bridge" aria-pressed="true"></button><button id="tab-board" aria-pressed="false"></button></nav>
+  <p id="told" aria-live="polite"></p>
+</main>
+<section id="bridge">
+  <h1 id="says"></h1>
+  <div class="row">
+    <label><span id="people-name"></span><output id="people-out"></output><input id="people" type="range" min="1" max="20" value="10"></label>
+    <label><span id="bears-name"></span><output id="bears-out"></output><input id="bears" type="range" min="1.5" max="5" step="0.1" value="3"></label>
+  </div>
+  <div id="worlds"></div>
+  <div class="row"><button id="matters"></button><button id="most"></button></div>
+</section>
+<section id="board" hidden>
+  <h2 id="found"></h2>
+  <div class="row" id="brushes"></div>
+  <div class="row"><button id="again"></button><p id="count"></p></div>
+</section>
+<script id="host" src="orion_host.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const sv = navigator.language.startsWith('sv');
+const many = (n) => Number(n).toLocaleString(sv ? 'sv' : 'en');
+const WORDS = sv ? {
+  title: 'Motorn spelar själv', bridge: 'Bron', board: 'Banan', people: 'Folk på bron', bears: 'Så mycket håller fästena', tonnes: (t) => `${many(t)} ton`,
+  trying: (n, p) => `Provar med ${p} personer, ${n} av 100 världar`,
+  holds: (p) => p === 1 ? 'Bron håller för en person i alla 100 världar' : `Bron håller ${p} personer i alla 100 världar`,
+  falls: (p, n) => p === 1 ? `Med en person rasar bron i ${n} av 100 världar` : `Med ${p} personer rasar bron i ${n} av 100 världar`,
+  matters: 'Visa bara det som fick den att rasa', most: 'Hur många håller den?', counting: (n) => `Provar ${n} personer`,
+  most_is: (n) => n === 0 ? 'Den håller inte ens en person' : n === 20 ? 'Den håller åtminstone 20 personer' : `Den håller ${n} ${n === 1 ? 'person' : 'personer'}, men inte ${n + 1}`,
+  nothing: 'De behöver bara gå över', needs: (n) => `Det som krävs: ${many(n)} steg då de gör annat än går`,
+  world: (n) => `Värld ${n}`, moves: ['går', 'står still', 'går tillbaka', 'hoppar'],
+  brushes: ['Luft', 'Mark', 'Taggar', 'Nyckel', 'Dörr', 'Flagga', 'Start'], again: 'Första banan igen',
+  seeks: 'Letar efter en väg till flaggan', reach: (s, n) => `Flaggan nås på ${s} sekunder${n ? `, men det finns ${n === 1 ? 'ett ställe' : n + ' ställen'} man inte kommer upp från` : ''}`,
+  never: 'Ingen väg till flaggan hittades', no_flag: 'Rita en flagga att ta sig till', count: (n, p) => `${many(n)} steg spelade, ${many(p)} ställen besökta. Rita i banan för att ändra den.`, failed: 'Det gick inte att starta'
+} : {
+  title: 'The engine plays by itself', bridge: 'The bridge', board: 'The level', people: 'People on the bridge', bears: 'What the joints bear', tonnes: (t) => `${many(t)} t`,
+  trying: (n, p) => `Trying with ${p} people, ${n} of 100 worlds`,
+  holds: (p) => p === 1 ? 'The bridge holds one person in all 100 worlds' : `The bridge holds ${p} people in all 100 worlds`,
+  falls: (p, n) => p === 1 ? `With one person the bridge falls in ${n} of 100 worlds` : `With ${p} people the bridge falls in ${n} of 100 worlds`,
+  matters: 'Show only what brought it down', most: 'How many does it hold?', counting: (n) => `Trying ${n} people`,
+  most_is: (n) => n === 0 ? 'It does not even hold one person' : n === 20 ? 'It holds at least 20 people' : `It holds ${n} ${n === 1 ? 'person' : 'people'}, but not ${n + 1}`,
+  nothing: 'All they need to do is walk', needs: (n) => `All it takes: ${many(n)} steps of anything but walking`,
+  world: (n) => `World ${n}`, moves: ['walk', 'stand still', 'walk back', 'jump'],
+  brushes: ['Air', 'Ground', 'Spikes', 'Key', 'Door', 'Flag', 'Start'], again: 'First level again',
+  seeks: 'Looking for a way to the flag', reach: (s, n) => `The flag is reached in ${s} seconds${n ? `, but there ${n === 1 ? 'is a place' : `are ${n} places`} one cannot get out of` : ''}`,
+  never: 'No way to the flag was found', no_flag: 'Draw a flag to get to', count: (n, p) => `${many(n)} steps played, ${many(p)} places visited. Draw in the level to change it.`, failed: 'It did not start'
+};
+document.documentElement.lang = sv ? 'sv' : 'en';
+document.title = WORDS.title;
+for (const [id, word] of [['tab-bridge', 'bridge'], ['tab-board', 'board'], ['people-name', 'people'], ['bears-name', 'bears'], ['matters', 'matters'], ['most', 'most'], ['again', 'again']]) $(id).textContent = WORDS[word];
+
+// --- Orion ---
+// It runs beside the page, one for each core. This whole function is sent there, and may use
+// nothing outside it but `orionHost`.
+function engine(port) {
+  let game, host;
+  // An Orion list: how much room it has, how many it holds, and then the items.
+  const copy = (list) => new Float32Array(host.memory.buffer, Number(list) + 16, Number(new DataView(host.memory.buffer).getBigInt64(Number(list) + 8, true))).slice();
+  const hears = {
+    hello: () => true,
+    async start(file) {
+      host = orionHost((text) => console.log(text));
+      const { instance } = await WebAssembly.instantiate(file, { env: host.env });
+      game = host.start(instance);
+    },
+    // Whether the bridge held, and for how many steps.
+    try_bridge({ seed, people, bears }) {
+      game.set_bridge(BigInt(people), bears);
+      return Number(game.try_bridge(BigInt(seed)));
+    },
+    show({ seed, people, bears, only }) {
+      game.set_bridge(BigInt(people), bears);
+      const steps = Number(game.show_bridge(BigInt(seed), only ? 1n : 0n));
+      return { steps, others: Number(game.other_moves()), parts: copy(game.bridge_parts()) };
+    },
+    show_on() {
+      const move = Number(game.shown_move());
+      game.show_on();
+      return { move, parts: copy(game.bridge_parts()) };
+    },
+    board({ across, tiles }) {
+      game.new_board(BigInt(across), BigInt(tiles.length / across));
+      tiles.forEach((t, i) => game.set_tile(BigInt(i), BigInt(t)));
+      game.begin_search();
+    },
+    search(rounds) {
+      const steps = Number(game.search_on(BigInt(rounds)));
+      return { steps, places: Number(game.places_found()), ways: copy(game.new_ways()), best: copy(game.best_way()), stuck: copy(game.stuck_places()) };
+    }
+  };
+  // One thing at a time, in the order it was asked for.
+  let turn = Promise.resolve();
+  port.onmessage = ({ data: [name, what] }) => { turn = turn.then(() => hears[name](what)).then((well) => port.postMessage({ well }), (e) => port.postMessage({ fault: e.message })); };
+}
+
+let source;
+// Someone to ask: `await ask(name, what)`.
+async function helper() {
+  const host = $('host');
+  source ??= host.textContent || await (await fetch(host.src)).text();
+  let port;
+  const waits = [];
+  const ask = (name, what) => new Promise((well, badly) => { waits.push([well, badly]); port.postMessage([name, what]); });
+  const answers = ({ data }) => { const [well, badly] = waits.shift(); if ('fault' in data) badly(Error(data.fault)); else well(data.well); };
+  try {
+    port = new Worker(URL.createObjectURL(new Blob([source, `;(${engine})(self);`], { type: 'text/javascript' })));
+    port.onmessage = answers;
+    await Promise.race([ask('hello'), new Promise((_, badly) => { port.onerror = badly; setTimeout(badly, 4000); })]);
+  } catch {
+    // A page that may not have a worker does it all itself.
+    waits.length = 0;
+    const there = { postMessage: (data) => setTimeout(answers, 0, { data }) };
+    engine(there);
+    port = { postMessage: (data) => setTimeout(() => there.onmessage({ data })) };
+    ask.alone = true;
+  }
+  await ask('start', await file);
+  return ask;
+}
+const file = (async () => await (await fetch('playtest.wasm')).arrayBuffer())();
+file.catch(() => {});
+
+// --- The picture ---
+const canvas = $('view'), pen = canvas.getContext('2d');
+let wide = 0, tall = 0, sharp = 1, sky = null;
+const COATS = ['#ff6b4a', '#ffd166', '#5fc9c2', '#f49ac2', '#e8f1ff', '#9ad46b'];
+const PLANKS = 13;
+let tab = 'bridge';
+
+function dice(i) { const s = Math.sin(i * 127.1 + 3.7) * 43758.5453; return s - Math.floor(s); }
+
+// The evening, painted once for each size.
+function paint_sky() {
+  sky = document.createElement('canvas');
+  sky.width = canvas.width; sky.height = canvas.height;
+  const p = sky.getContext('2d');
+  p.scale(sharp, sharp);
+  const air = p.createLinearGradient(0, 0, 0, tall);
+  air.addColorStop(0, '#3d2c6b'); air.addColorStop(0.45, '#c4587a'); air.addColorStop(0.75, '#ffab6b'); air.addColorStop(1, '#ffd79a');
+  p.fillStyle = air; p.fillRect(0, 0, wide, tall);
+  const x = wide * 0.68, y = tall * 0.44, r = Math.min(wide, tall) * 0.13;
+  const glow = p.createRadialGradient(x, y, r * 0.8, x, y, r * 5);
+  glow.addColorStop(0, '#fff0c0aa'); glow.addColorStop(1, '#fff0c000');
+  p.fillStyle = glow; p.fillRect(0, 0, wide, tall);
+  p.fillStyle = '#fff3cf'; p.beginPath(); p.arc(x, y, r, 0, 7); p.fill();
+  ['#b8527c', '#8a3f73', '#5e2f60'].forEach((tone, k) => {
+    p.fillStyle = tone; p.beginPath(); p.moveTo(0, tall);
+    for (let i = 0; i <= 60; i++) {
+      const u = i / 60 * (6 + k * 2) + k * 9;
+      p.lineTo(wide * i / 60, tall * (0.55 + k * 0.1) - tall * (0.1 * Math.sin(u) + 0.05 * Math.sin(u * 2.3 + 1) + 0.02 * Math.sin(u * 5.1)));
+    }
+    p.lineTo(wide, tall); p.fill();
+  });
+}
+
+function walker(x, y, size, coat, stride, way) {
+  // Feet at y, and as tall as `size`.
+  pen.save(); pen.translate(x, y); pen.scale(way < 0 ? -size : size, size);
+  pen.lineCap = 'round'; pen.lineWidth = 0.13; pen.strokeStyle = '#2a1a35';
+  const s = Math.sin(stride) * 0.17;
+  pen.beginPath(); pen.moveTo(0, -0.42); pen.lineTo(s, -0.05); pen.moveTo(0, -0.42); pen.lineTo(-s, -0.05); pen.stroke();
+  pen.fillStyle = coat; pen.beginPath(); pen.roundRect(-0.17, -0.8, 0.34, 0.48, 0.14); pen.fill();
+  pen.strokeStyle = coat; pen.lineWidth = 0.09; pen.beginPath(); pen.moveTo(0.02, -0.68); pen.lineTo(-s * 1.1 + 0.03, -0.42); pen.stroke();
+  pen.fillStyle = '#ffd9b5'; pen.beginPath(); pen.arc(0.02, -0.92, 0.14, 0, 7); pen.fill();
+  pen.fillStyle = '#4b2a3d'; pen.beginPath(); pen.arc(0, -0.96, 0.14, Math.PI * 0.95, Math.PI * 1.95); pen.fill();
+  pen.restore();
+}
+
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+function strained(share) {
+  const t = Math.min(share, 1);
+  return `rgb(${t < 0.6 ? mix([176, 116, 74], [255, 209, 102], t / 0.6) : mix([255, 209, 102], [255, 60, 40], (t - 0.6) / 0.4)})`;
+}
+
+let shown = null, before = null;
+function draw_bridge(share, now) {
+  const scale = Math.min(wide / 23, tall / 11.5), mid = wide / 2, top = tall * 0.5;
+  const X = (x) => mid + x * scale, Y = (y) => top - y * scale;
+  // The two sides of the gorge, and the river far down.
+  pen.fillStyle = '#7fc4c9'; pen.fillRect(X(-8), Y(-6.4), scale * 16, tall);
+  pen.fillStyle = '#ffe9c4';
+  for (let i = 0; i < 9; i++) pen.fillRect(X(-7.6 + (i * 1.9 + now / 2600) % 15), Y(-6.6 - dice(i) * 2), scale * (0.5 + dice(i + 9)), 2);
+  for (const side of [-1, 1]) {
+    pen.fillStyle = '#3b2348'; pen.beginPath(); pen.moveTo(X(side * 8), Y(0));
+    for (let i = 1; i < 12; i++) pen.lineTo(X(side * (8 + (i % 2 ? 0.1 : -0.05) + dice(i + side * 20) * 0.5 + (i > 7 ? (7 - i) * 0.3 : 0))), Y(-i * 0.95));
+    pen.lineTo(X(side * 8), tall + 9); pen.lineTo(side < 0 ? -9 : wide + 9, tall + 9); pen.lineTo(side < 0 ? -9 : wide + 9, Y(0)); pen.fill();
+    pen.fillStyle = '#ff9d5c22'; for (let i = 1; i < 6; i++) pen.fillRect(side < 0 ? 0 : X(9), Y(-i * 1.4), side < 0 ? X(-9) : wide, scale * 0.12);
+    pen.fillStyle = '#86b04c'; pen.beginPath(); pen.roundRect(side < 0 ? -9 : X(7.95), Y(0.02), side < 0 ? X(-7.95) + 9 : wide, scale * 0.34, scale * 0.12); pen.fill();
+  }
+  if (!shown) return;
+  const at = (i) => { const a = shown.parts, b = before?.parts ?? a; return b[i] + (a[i] - b[i]) * share; };
+  const planks = [];
+  for (let i = 0; i < PLANKS; i++) planks.push([at(i * 4), at(i * 4 + 1), at(i * 4 + 2), shown.parts[i * 4 + 3]]);
+  // The hand rope hangs between posts on the planks that still hold together.
+  pen.lineWidth = Math.max(1.5, scale * 0.045); pen.strokeStyle = '#2a1a35'; pen.beginPath();
+  let last = [-8, 1.05];
+  const posts = [...planks.map(([x, y, a]) => [x - Math.sin(a) * 1, y + Math.cos(a) * 1]), [8, 1.05]];
+  for (const post of posts) {
+    if (Math.hypot(post[0] - last[0], post[1] - last[1]) < 2.1) { pen.moveTo(X(last[0]), Y(last[1])); pen.quadraticCurveTo(X((last[0] + post[0]) / 2), Y((last[1] + post[1]) / 2 - 0.16), X(post[0]), Y(post[1])); }
+    last = post;
+  }
+  for (const x of [-8, 8]) { pen.moveTo(X(x), Y(0)); pen.lineTo(X(x), Y(1.2)); }
+  planks.forEach(([x, y], i) => { pen.moveTo(X(x), Y(y)); pen.lineTo(X(posts[i][0]), Y(posts[i][1])); });
+  pen.stroke();
+  for (const [x, y, a, strain] of planks) {
+    pen.save(); pen.translate(X(x), Y(y)); pen.rotate(-a);
+    pen.fillStyle = strained(strain); pen.beginPath(); pen.roundRect(-0.63 * scale, -0.11 * scale, 1.26 * scale, 0.22 * scale, 0.05 * scale); pen.fill();
+    pen.fillStyle = '#2a1a3555'; pen.fillRect(-0.63 * scale, 0.03 * scale, 1.26 * scale, 0.08 * scale);
+    pen.restore();
+  }
+  for (let i = PLANKS, k = 0; i * 4 < shown.parts.length; i++, k++) {
+    const x = at(i * 4), fast = shown.parts[i * 4 + 2];
+    walker(X(x), Y(at(i * 4 + 1) - 0.82), scale * (1.45 + (shown.parts[i * 4 + 3] - 50) / 160), COATS[k % COATS.length], Math.abs(fast) > 0.3 ? x * 4.5 + k : 0, fast);
+  }
+}
+
+// --- The board ---
+const FIRST = [
+  '............................', '............................', '............................', '..................k.........', '.................###........', '............##..............', '........................#...', '........##..............#...',
+  '........................#...', '.....#.........##.......#...', 'S...##..............#...D..F', '########..######.##.#.######', '########..######.##.#.######', '########..######.##.#.######', '########^^######.####^######', '############################'
+];
+const ACROSS = 28, DEEP = 16;
+const first = () => FIRST.flatMap((row) => [...row].map((c) => '.#^kDFS'.indexOf(c)));
+let tiles = first(), best = [], stuck = [], brush = 1, ran = 0;
+const trails = document.createElement('canvas'), GRAIN = 40;
+trails.width = ACROSS * GRAIN; trails.height = DEEP * GRAIN;
+const ink = trails.getContext('2d');
+
+function room() {
+  const s = Math.min(wide / ACROSS, (tall - 70) / DEEP);
+  return { s, x: (wide - s * ACROSS) / 2, y: 66 + Math.max(0, (tall - 66 - s * DEEP) / 2) };
+}
+
+function add_trails(ways) {
+  ink.strokeStyle = '#fff0b8'; ink.globalAlpha = 0.16; ink.lineWidth = 2; ink.lineJoin = 'round';
+  ink.beginPath();
+  for (let i = 0; i < ways.length; i += 3) {
+    const x = ways[i] * GRAIN, y = (ways[i + 1] - 0.4) * GRAIN;
+    if (ways[i + 2]) ink.lineTo(x, y); else ink.moveTo(x, y);
+  }
+  ink.stroke();
+}
+
+function key(x, y, s) {
+  pen.strokeStyle = pen.fillStyle = '#ffd166'; pen.lineWidth = s * 0.12; pen.beginPath(); pen.arc(x + s * 0.32, y + s * 0.5, s * 0.17, 0, 7); pen.stroke();
+  pen.fillRect(x + s * 0.48, y + s * 0.44, s * 0.38, s * 0.12); pen.fillRect(x + s * 0.72, y + s * 0.5, s * 0.1, s * 0.22);
+}
+
+function draw_board(now) {
+  const { s, x: left, y: top } = room(), tile = (x, y) => x < 0 || x >= ACROSS || y < 0 ? 1 : tiles[y * ACROSS + x];
+  pen.fillStyle = '#2a1a3566'; pen.fillRect(left, top, s * ACROSS, s * DEEP);
+  const step = best.length ? Math.floor((now - ran) / 1000 * 60) % (best.length / 3 + 50) : 0, i = Math.min(step, best.length / 3 - 1) * 3;
+  const has_key = best.length > 0 && best[i + 2] > 0;
+  tiles.forEach((t, k) => {
+    const x = left + k % ACROSS * s, y = top + Math.floor(k / ACROSS) * s, up = tile(k % ACROSS, Math.floor(k / ACROSS) - 1);
+    if (t === 1) {
+      pen.fillStyle = '#3b2348'; pen.fillRect(x, y, s + 0.6, s + 0.6);
+      if (dice(k) > 0.7) { pen.fillStyle = '#4f3160'; pen.fillRect(x + s * dice(k + 1) * 0.6, y + s * (0.35 + dice(k + 2) * 0.4), s * 0.3, s * 0.14); }
+      if (up !== 1) { pen.fillStyle = '#86b04c'; pen.fillRect(x, y, s + 0.6, s * 0.24); }
+    } else if (t === 2) {
+      pen.fillStyle = '#f4e4ff'; pen.beginPath();
+      for (let j = 0; j < 3; j++) { pen.moveTo(x + j * s / 3, y + s); pen.lineTo(x + (j + 0.5) * s / 3, y + s * 0.35); pen.lineTo(x + (j + 1) * s / 3, y + s); }
+      pen.fill();
+    } else if (t === 3 && !has_key) key(x, y + Math.sin(now / 400) * s * 0.06, s);
+    else if (t === 4) {
+      pen.fillStyle = has_key ? '#c07a4a55' : '#c07a4a'; pen.beginPath(); pen.roundRect(x + s * 0.1, y, s * 0.8, s, s * 0.1); pen.fill();
+      if (!has_key) { pen.fillStyle = '#ffd166'; pen.beginPath(); pen.arc(x + s * 0.68, y + s * 0.55, s * 0.09, 0, 7); pen.fill(); }
+    } else if (t === 5) {
+      pen.fillStyle = '#fff3e2'; pen.fillRect(x + s * 0.2, y - s * 0.6, s * 0.1, s * 1.6);
+      pen.fillStyle = '#ff6b4a'; pen.beginPath(); pen.moveTo(x + s * 0.3, y - s * 0.6); pen.quadraticCurveTo(x + s * 0.7, y - s * (0.6 + 0.12 * Math.sin(now / 200)), x + s * 1.1, y - s * 0.35); pen.lineTo(x + s * 0.3, y); pen.fill();
+    } else if (t === 6) { pen.fillStyle = '#8fe0b0'; pen.fillRect(x + s * 0.1, y + s * 0.88, s * 0.8, s * 0.14); }
+  });
+  pen.drawImage(trails, left, top, s * ACROSS, s * DEEP);
+  // Where one can stand and never leave.
+  pen.strokeStyle = '#ff6b4a'; pen.lineWidth = Math.max(2, s * 0.12);
+  for (const [x, y] of stuck) { pen.beginPath(); pen.arc(left + (x + 0.5) * s, top + (y + 0.5) * s, s * (0.55 + 0.08 * Math.sin(now / 250)), 0, 7); pen.stroke(); }
+  if (best.length) {
+    pen.strokeStyle = '#8fe0b0'; pen.lineWidth = Math.max(2.5, s * 0.13); pen.lineJoin = 'round'; pen.beginPath();
+    for (let j = 0; j <= i; j += 3) pen.lineTo(left + best[j] * s, top + (best[j + 1] - 0.4) * s);
+    pen.stroke();
+    walker(left + best[i] * s, top + best[i + 1] * s, s * 1.0, '#ff6b4a', best[i] * 6, i >= 3 ? best[i] - best[i - 3] : 1);
+  }
+}
+
+// --- What is going on ---
+let owed = 0, was = 0, busy = false, wait = 0, stage, job = 0, watched = -1, others = 0, steps_in = 0, step_at = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!wide) return;
+  pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+  pen.drawImage(sky, 0, 0, wide, tall);
+  const passed = Math.min(now - was, 60);
+  was = now;
+  if (tab === 'board') { draw_board(now); return; }
+  if (stage && shown && !busy) {
+    owed += passed;
+    if (owed >= 1000 / 60) {
+      owed = Math.min(owed - 1000 / 60, 40);
+      // A while after the end, it is seen from the start again.
+      if (step_at > steps_in + 150) watch(watched, only);
+      else {
+        busy = true;
+        const mine = seeing;
+        stage('show_on').then((next) => {
+          busy = false;
+          if (mine !== seeing) return;
+          before = shown; shown = next; step_at++;
+          $('told').textContent = `${WORDS.world(watched)}: ${WORDS.moves[next.move]}`;
+        }, failed);
+      }
+    }
+  }
+  draw_bridge(1, now);
+}
+
+const values = () => ({ people: Number($('people').value), bears: Number($('bears').value) });
+let only = false, seeing = 0;
+async function watch(seed, only_what_matters) {
+  const mine = ++seeing;
+  watched = seed; only = only_what_matters; step_at = -1e9;
+  document.querySelectorAll('#worlds .seen').forEach((b) => b.classList.remove('seen'));
+  $('worlds').children[seed].classList.add('seen');
+  const got = await stage('show', { seed, only, ...values() });
+  if (mine !== seeing) return;
+  shown = got; before = null; steps_in = got.steps; others = got.others; step_at = 0; busy = false;
+  if (only) $('says').textContent = others ? WORDS.needs(others) : WORDS.nothing;
+}
+
+let pool = [];
+// Gives each world to whoever is free, and tells of each as it is done.
+async function try_worlds(count, given, told) {
+  let next = 0, go = true;
+  await Promise.all(pool.map(async (ask) => {
+    while (go && next < count) { const seed = next++; go = told(seed, await ask('try_bridge', { seed, ...given })) !== false && go; }
+  }));
+}
+
+async function test_bridge() {
+  const mine = ++job, given = values(), dots = [...$('worlds').children];
+  dots.forEach((d) => { d.className = ''; });
+  $('matters').disabled = true;
+  $('most').disabled = false;
+  let done = 0, fell = 0, soonest = null;
+  $('says').textContent = WORDS.trying(0, given.people);
+  watch(0, false).catch(failed);
+  await try_worlds(100, given, (seed, steps) => {
+    if (mine !== job) return false;
+    done++;
+    dots[seed].classList.add(steps < 0 ? 'fell' : 'held');
+    if (steps < 0) { fell++; if (!soonest || -steps < soonest.steps) soonest = { seed, steps: -steps }; }
+    $('says').textContent = WORDS.trying(done, given.people);
+  });
+  if (mine !== job) return;
+  $('says').textContent = fell ? WORDS.falls(given.people, fell) : WORDS.holds(given.people);
+  if (soonest) { $('matters').disabled = false; if (watched === 0) await watch(soonest.seed, false); }
+}
+
+// The most people that no world of 40 falls with.
+async function find_most() {
+  const mine = ++job, { bears } = values();
+  $('most').disabled = true;
+  let holds = 0, falls = 21;
+  while (falls - holds > 1) {
+    const people = Math.floor((holds + falls) / 2);
+    $('says').textContent = WORDS.counting(people);
+    let well = true;
+    await try_worlds(40, { people, bears }, (_seed, steps) => { if (steps < 0) well = false; return well && mine === job; });
+    if (mine !== job) return;
+    if (well) holds = people; else falls = people;
+  }
+  $('people').value = Math.min(holds + 1, 20);
+  labels();
+  await test_bridge();
+  if (mine + 1 === job) $('says').textContent = WORDS.most_is(holds);
+}
+
+function labels() {
+  const { people, bears } = values();
+  $('people-out').textContent = people;
+  $('bears-out').textContent = WORDS.tonnes(bears);
+}
+
+let hunt = 0, hunter;
+async function test_board() {
+  const mine = ++hunt;
+  best = []; stuck = [];
+  ink.clearRect(0, 0, trails.width, trails.height);
+  if (!tiles.includes(5)) { $('found').textContent = WORDS.no_flag; $('count').textContent = ''; return; }
+  $('found').textContent = WORDS.seeks;
+  await hunter('board', { across: ACROSS, tiles });
+  for (let round = 0; round < 80; round++) {
+    const got = await hunter('search', 5);
+    if (mine !== hunt) return;
+    ink.globalAlpha = 1;
+    add_trails(got.ways);
+    if (got.best.length && got.best.length !== best.length) { best = got.best; ran = performance.now(); }
+    // Early on, much is only not tried yet.
+    const places = new Map();
+    if (round > 50) for (let i = 0; i < got.stuck.length; i += 3) places.set(`${got.stuck[i]} ${got.stuck[i + 1]}`, [got.stuck[i], got.stuck[i + 1]]);
+    stuck = [...places.values()];
+    const seconds = (best.length / 180).toLocaleString(sv ? 'sv' : 'en', { maximumFractionDigits: 1 });
+    $('found').textContent = best.length ? WORDS.reach(seconds, stuck.length) : round === 79 ? WORDS.never : WORDS.seeks;
+    $('count').textContent = WORDS.count(got.steps, got.places);
+  }
+}
+
+function failed(e) { console.error(e); $('says').textContent = $('found').textContent = WORDS.failed; }
+
+function show_tab(name) {
+  tab = name;
+  for (const n of ['bridge', 'board']) { $(n).hidden = n !== name; $(`tab-${n}`).setAttribute('aria-pressed', n === name); }
+  $('told').hidden = name !== 'bridge';
+  if (hunter && name === 'board' && !hunt) test_board().catch(failed);
+}
+$('tab-bridge').onclick = () => show_tab('bridge');
+$('tab-board').onclick = () => show_tab('board');
+
+$('worlds').innerHTML = Array.from({ length: 100 }, (_, i) => `<button title="${WORDS.world(i)}" aria-label="${WORDS.world(i)}"></button>`).join('');
+$('worlds').onclick = (e) => { const i = [...$('worlds').children].indexOf(e.target); if (i >= 0 && stage) { $('matters').disabled = !e.target.classList.contains('fell'); watch(i, false).catch(failed); } };
+let later = 0;
+for (const id of ['people', 'bears']) $(id).oninput = () => { labels(); job++; clearTimeout(later); later = setTimeout(() => stage && test_bridge().catch(failed), 250); };
+$('matters').onclick = () => watch(watched, true).catch(failed);
+$('most').onclick = () => find_most().catch(failed);
+labels();
+
+$('brushes').innerHTML = WORDS.brushes.map((word, i) => `<button data-brush="${i}" aria-pressed="${i === brush}">${word}</button>`).join('');
+$('brushes').onclick = (e) => {
+  if (!e.target.dataset.brush) return;
+  brush = Number(e.target.dataset.brush);
+  for (const b of $('brushes').children) b.setAttribute('aria-pressed', b === e.target);
+};
+$('again').onclick = () => { tiles = first(); test_board().catch(failed); };
+let drawing = false;
+function draw_at(e) {
+  const { s, x, y } = room(), box = canvas.getBoundingClientRect(), i = Math.floor((e.clientX - box.left - x) / s), j = Math.floor((e.clientY - box.top - y) / s);
+  if (i < 0 || i >= ACROSS || j < 0 || j >= DEEP || tiles[j * ACROSS + i] === brush) return;
+  // There is one flag and one start.
+  if (brush > 4) tiles = tiles.map((t) => t === brush ? 0 : t);
+  // The start is needed, and is only moved.
+  if (tiles[j * ACROSS + i] === 6) return;
+  tiles[j * ACROSS + i] = brush;
+  hunt++;
+  best = []; stuck = [];
+  clearTimeout(later);
+  later = setTimeout(() => test_board().catch(failed), 250);
+}
+canvas.onpointerdown = (e) => { if (tab !== 'board' || !hunter) return; canvas.setPointerCapture(e.pointerId); drawing = true; draw_at(e); };
+canvas.onpointermove = (e) => { if (drawing) draw_at(e); };
+canvas.onpointerup = canvas.onpointercancel = () => { drawing = false; };
+
+const sizes = new ResizeObserver(() => {
+  const box = canvas.getBoundingClientRect();
+  wide = box.width; tall = box.height; sharp = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = wide * sharp; canvas.height = tall * sharp;
+  if (wide && tall) paint_sky();
+});
+sizes.observe(canvas);
+requestAnimationFrame(frame);
+
+(async () => {
+  stage = await helper();
+  // One core is left for the page and what is seen on it.
+  const cores = stage.alone ? 1 : Math.max(1, Math.min(7, (navigator.hardwareConcurrency || 2) - 1));
+  pool = await Promise.all(Array.from({ length: cores }, helper));
+  hunter = pool[0];
+  if (tab === 'board') show_tab('board');
+  await test_bridge();
+})().catch(failed);
+}
+</script>
+</body>
+</html>

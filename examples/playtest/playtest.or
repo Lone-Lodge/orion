@@ -1,0 +1,357 @@
+# The engine plays by itself: does the bridge hold them, and can one get to the flag? The
+# same source runs on its own and in a web page (index.html), and says the same.
+#
+#   orbit run playtest.or          what the tester found, and how fast it played
+#   orbit web playtest.or          for the page
+
+tick = 0.016666667
+
+# From 0 to 1, the same for the same two numbers.
+define dice(x: number, z: number) -> f32:
+    a = (x * 374761393 + z * 668265263 + 974634777) & 4294967295
+    b = ((a ^ (a >> 13)) * 1274126177) & 4294967295
+    ((b ^ (b >> 16)) & 4095) / 4095
+
+# --- A bridge with people on it ---
+
+# `waits` is how many steps are left until one is down again after a jump.
+type Walker: id: Id, fast: f32, waits: number
+type Bridge: who: World, bodies: Column<Body>, space: Space, planks: list of Id, walkers: list of Walker, hinges: list of Hinge, broken: truth
+# `strain` is what it has held with lately, in newtons: one stamp does not break it.
+type Hinge: id: Id, strain: f32
+
+planks = 13
+long = 1.3
+half_gap = 8.0
+gives_in = 0.018     # how much steeper each plank is than the one before
+
+define add_one(edit c: Bridge, b: Body) -> Id:
+    id = create(edit c.who)
+    put(edit c.bodies, c.who, id, b)
+    id
+
+define join_at(edit c: Bridge, a: Id, b: Id, at: Vec3):
+    joint = hinge(c.bodies, a, b, at, vec3(0, 0, 1))
+    id = create(edit c.who)
+    put(edit c.space.joints, c.who, id, joint)
+    c.hinges = append(c.hinges, Hinge{id: id, strain: 0})
+
+# So many people on their way over. Who they are, how heavy and how fast, is up to the seed.
+define new_bridge(seed: number, people: number) -> Bridge:
+    edit c = Bridge{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.8, 0)), planks: [], walkers: [], hinges: [], broken: false}
+    west = add_one(edit c, fixed(rect(40, 8), vec3(0 - half_gap - 20, -4, 0)))
+    east = add_one(edit c, fixed(rect(40, 8), vec3(half_gap + 20, -4, 0)))
+    # A curve that is lowest in the middle, drawn from the west and then moved to fit.
+    edit ways: list of Vec3 = []
+    edit wide: f32 = 0
+    loop i in 0 until planks:
+        ways = append(ways, norm(vec3(1, (i - (planks - 1) / 2) * gives_in * 2, 0)))
+        wide += ways[i].x * long
+    edit from = vec3(0 - wide / 2, -0.07, 0)
+    edit before = west
+    loop w in ways:
+        turned = quat_norm(Quat{x: 0, y: 0, z: w.y, w: 1 + w.x})
+        id = add_one(edit c, Body{..body(rect(long - 0.06, 0.14), add(from, scale(w, long / 2))), turned: turned, mass: 45, grip: 1, drag: 0.2})
+        c.planks = append(c.planks, id)
+        join_at(edit c, before, id, from)
+        from = add(from, scale(w, long))
+        before = id
+    join_at(edit c, before, east, from)
+    loop i in 0 until people:
+        mass = 50 + 50 * dice(seed, i * 3)
+        # They walk through each other, and meet only what they walk on.
+        b = Body{..body(pill(0.22, 1.2), vec3(-9.2 - i * 0.55 - 0.4 * dice(seed, i * 3 + 1), 0.83, 0)), mass: mass, turns: false, group: 2, meets: 1, grip: 0.2}
+        id = add_one(edit c, b)
+        c.walkers = append(c.walkers, Walker{id: id, fast: 1.3 + 0.7 * dice(seed, i * 3 + 2), waits: 0})
+    c
+
+# What the tester tells them all: 0 walk on, 1 stand still, 2 go back, 3 jump.
+define bridge_step(before: Bridge, move: number, strength: number) -> Bridge:
+    edit c = before
+    loop i, w in c.walkers:
+        b = c.bodies.items[w.id.slot]
+        want = if move is 0 then w.fast else if move is 2 then 0 - w.fast else 0
+        jumps = move is 3 and w.waits is 0 and b.at.y > -4
+        fast = b.speed.x + (want - b.speed.x) * 0.15
+        c.bodies.items[w.id.slot] = Body{..b, speed: vec3(fast, if jumps then 2.4 else b.speed.y, 0)}
+        c.walkers[i] = Walker{..w, waits: if jumps then 36 else max(w.waits - 1, 0)}
+    simulate(edit c.bodies, edit c.space, c.who, tick)
+    loop i, h in c.hinges:
+        strain = h.strain + (c.space.known[h.id.slot].pulled.hard - h.strain) * 0.1
+        c.hinges[i] = Hinge{..h, strain: strain}
+        if strain > strength and not c.broken:
+            c.broken = true
+            j = c.space.joints.items[h.id.slot]
+            c.space.joints.items[h.id.slot] = Joint{..j, broken: true}
+    c
+
+define bridge_trial(people: number, strength: number) -> Trial<Bridge>:
+    t = trial((seed: number) -> Bridge: new_bridge(seed, people), (c: Bridge, move: number) -> Bridge: bridge_step(c, move, strength), 4, 720, [always("The bridge holds {people} people", (c: Bridge) -> truth: not c.broken)], keeps: 25)
+    Trial{..t, over: (c: Bridge) -> truth: all_over(c)}
+
+define all_over(c: Bridge) -> truth:
+    loop w in c.walkers:
+        if c.bodies.items[w.id.slot].at.x < half_gap + 1: return false
+    true
+
+# --- A board to get through ---
+
+# Squares: 0 air, 1 ground, 2 spikes, 3 the key, 4 a door the key opens, 5 the flag, 6 the start.
+type Board: across: number, tall: number, tiles: list of number
+
+# Somebody on the board, `at` in squares from the upper left corner, to the middle of the feet.
+type Runner: x: f32, y: f32, up: f32, stands: truth, key: truth, dead: truth, home: truth
+
+wide_half = 0.32
+high = 0.8
+run_speed = 0.16
+jump_speed = 0.36
+falls = 0.022
+
+define tile(b: Board, x: number, y: number) -> number:
+    if x < 0 or x >= b.across or y < 0 then 1 else if y >= b.tall then 2 else b.tiles[y * b.across + x]
+
+define is_solid(b: Board, x: number, y: number, key: truth) -> truth:
+    t = tile(b, x, y)
+    t is 1 or t is 4 and not key
+
+# Whether someone who stands there would be inside something. A hair is left on every side.
+define is_blocked(b: Board, x: f32, y: f32, key: truth) -> truth:
+    left = to_whole(floor(x - wide_half))
+    right = to_whole(floor(x + wide_half))
+    top = to_whole(floor(y - high))
+    foot = to_whole(floor(y - 0.01))
+    is_solid(b, left, top, key) or is_solid(b, right, top, key) or is_solid(b, left, foot, key) or is_solid(b, right, foot, key)
+
+# 0 nothing, 1 right, 2 left, 3 jump, 4 jump to the right, 5 jump to the left.
+define board_step(b: Board, before: Runner, move: number) -> Runner:
+    edit r = before
+    way = if move is 1 or move is 4 then run_speed else if move is 2 or move is 5 then 0 - run_speed else 0.0
+    if not is_blocked(b, r.x + way, r.y, r.key): r.x = r.x + way
+    if move > 2 and r.stands: r.up = jump_speed
+    r.up = max(r.up - falls, -0.45)
+    y = r.y - r.up
+    r.stands = false
+    if is_blocked(b, r.x, y, r.key):
+        if r.up <= 0:
+            # Down on the square's edge.
+            r.y = floor(y - 0.01)
+            r.stands = true
+        r.up = 0
+    else:
+        r.y = y
+    here = tile(b, to_whole(floor(r.x)), to_whole(floor(r.y - 0.4)))
+    if here is 2: r.dead = true
+    if here is 3: r.key = true
+    if here is 5: r.home = true
+    r
+
+define start_on(b: Board) -> Runner:
+    edit r = Runner{x: 1.5, y: 1, up: 0, stands: false, key: false, dead: false, home: false}
+    loop i, t in b.tiles:
+        if t is 6:
+            r.x = i % b.across + 0.5
+            r.y = i // b.across + 1
+    r
+
+define board_trial(b: Board) -> Trial<Runner>:
+    t = trial((_seed: number) -> Runner: start_on(b), (r: Runner, move: number) -> Runner: board_step(b, r, move), 6, 3000, [some_time("The flag can be reached", (r: Runner) -> truth: r.home)], keeps: 9)
+    Trial{..t, over: (r: Runner) -> truth: r.dead or r.home}
+
+# Which square, whether one stands there, and whether one has the key.
+define square_of(across: number, r: Runner) -> number:
+    to_whole(floor(r.x)) + to_whole(floor(r.y - 0.4)) * across + (if r.stands then 100000 else 0) + (if r.key then 200000 else 0)
+
+define board_search(b: Board) -> Search<Runner>:
+    across = b.across
+    search_in(board_trial(b), 1, (r: Runner) -> number: square_of(across, r))
+
+define board_from(rows: list of text) -> Board:
+    edit tiles: list of number = []
+    loop row in rows:
+        loop i in 0 until length(row): tiles = append(tiles, index_of(".#^kDFS", part(row, i, i + 1)))
+    Board{across: length(rows[0]), tall: length(rows), tiles: tiles}
+
+first_board = [
+    "............................",
+    "............................",
+    "............................",
+    "..................k.........",
+    ".................###........",
+    "............##..............",
+    "........................#...",
+    "........##..............#...",
+    "........................#...",
+    ".....#.........##.......#...",
+    "S...##..............#...D..F",
+    "########..######.##.#.######",
+    "########..######.##.#.######",
+    "########..######.##.#.######",
+    "########^^######.####^######",
+    "############################"
+]
+
+# --- For the page: it keeps nothing itself ---
+
+# People and tonnes.
+public define set_bridge(people: number, tonnes: f32):
+    slot_set("people", people)
+    slot_set("strength", to_whole(tonnes * 9800))
+
+define bridge_now() -> Trial<Bridge>: bridge_trial(slot_get_number("people"), slot_get_number("strength"))
+
+# How long the world of a seed was played, less than 0 if the bridge fell.
+public define try_bridge(seed: number) -> number:
+    w = play_worlds(bridge_now(), seed, 1).worlds[0]
+    if w.missed >= 0 then 0 - w.steps else w.steps
+
+# From here on the page sees this world: as it was played, or with only what brought the
+# bridge down. Answers with how many steps there are to see.
+public define show_bridge(seed: number, only_what_matters: truth) -> number:
+    t = bridge_now()
+    world = play_worlds(t, seed, 1).worlds[0]
+    way = moves_in(t, world)
+    slot_set("moves", (if only_what_matters then simpler(t, way, tries: 40) else way).moves)
+    slot_set("shown", new_bridge(seed, slot_get_number("people")))
+    slot_set("shown_step", 0)
+    world.steps
+
+# How many of the moves it is shown with are anything but to walk on.
+public define other_moves() -> number:
+    moves: list of number = slot_get("moves")
+    length(keep(moves, (m: number): m is not 0))
+
+public define shown_move() -> number:
+    moves: list of number = slot_get("moves")
+    i = slot_get_number("shown_step")
+    if i < length(moves) then moves[i] else 0
+
+public define show_on():
+    c: Bridge = slot_get("shown")
+    slot_set("shown", bridge_step(c, shown_move(), slot_get_number("strength")))
+    slot_set("shown_step", slot_get_number("shown_step") + 1)
+
+# Read by the page straight out of memory, four numbers for each: the planks' places, turns
+# and the share of what it bears that the hinge before each holds with, then the walkers.
+public define bridge_parts() -> list of f32:
+    c: Bridge = slot_get("shown")
+    strength = slot_get_number("strength")
+    edit out: list of f32 = []
+    loop i, id in c.planks:
+        b = c.bodies.items[id.slot]
+        out = append(out, b.at.x)
+        out = append(out, b.at.y)
+        # Twice the half turn, near enough for a page.
+        out = append(out, atan2(b.turned.z, b.turned.w) * 2)
+        out = append(out, c.hinges[i].strain / strength)
+    loop w in c.walkers:
+        b = c.bodies.items[w.id.slot]
+        out = append(out, b.at.x)
+        out = append(out, b.at.y)
+        out = append(out, b.speed.x)
+        out = append(out, b.mass)
+    slot_set("parts", out)
+    out
+
+public define how_many_planks() -> number: planks
+
+public define new_board(across: number, tall: number):
+    slot_set("board", Board{across: across, tall: tall, tiles: loop _i in 0 until across * tall: collect 0})
+
+public define set_tile(i: number, t: number):
+    edit b: Board = slot_get("board")
+    b.tiles[i] = t
+    slot_set("board", b)
+
+public define begin_search():
+    b: Board = slot_get("board")
+    slot_set("search", board_search(b))
+    slot_set("drawn", 1)
+
+# Searches on, and answers with how many steps have been played in all.
+public define search_on(rounds: number) -> number:
+    edit s: Search<Runner> = slot_get("search")
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("search", 0)
+    search(edit s, rounds)
+    slot_set("search", s)
+    s.steps
+
+# The ways that came since the last time it was asked: x, y and 1 for each step, 0 where a new one begins.
+public define new_ways() -> list of f32:
+    s: Search<Runner> = slot_get("search")
+    edit out: list of f32 = []
+    loop i in slot_get_number("drawn") until length(s.spots):
+        along(edit out, s.spots[s.spots[i].from].now, s.trial, s.spots[i].moves)
+    slot_set("drawn", length(s.spots))
+    slot_set("ways", out)
+    out
+
+define add_three(edit out: list of f32, a: f32, b: f32, c: f32):
+    out = append(out, a)
+    out = append(out, b)
+    out = append(out, c)
+
+define along(edit out: list of f32, from: Runner, t: Trial<Runner>, moves: list of number):
+    edit now = from
+    add_three(edit out, now.x, now.y, 0)
+    loop move in moves:
+        after: Runner = t.plays(now, move)
+        now = after
+        add_three(edit out, now.x, now.y, 1)
+
+# The soonest way to the flag, x, y and whether one has the key; empty when there is none yet.
+public define best_way() -> list of f32:
+    s: Search<Runner> = slot_get("search")
+    edit out: list of f32 = []
+    choose s.found[0]:
+        none then slot_set("way", out)
+        some(w) then
+            edit now: Runner = s.trial.begins(w.seed)
+            loop move in w.moves:
+                after: Runner = s.trial.plays(now, move)
+                now = after
+                add_three(edit out, now.x, now.y, if now.key then 1 else 0)
+    slot_set("way", out)
+    out
+
+# The squares where one can stand but never get to the flag from: x, y and whether one has the key.
+public define stuck_places() -> list of f32:
+    s: Search<Runner> = slot_get("search")
+    edit out: list of f32 = []
+    loop d in dead_ends(s, 0):
+        key = s.places[d].key
+        if key % 200000 >= 100000:
+            square = key % 100000
+            add_three(edit out, square % s_across(), square // s_across(), key // 200000)
+    slot_set("stuck", out)
+    out
+
+define s_across() -> number:
+    b: Board = slot_get("board")
+    b.across
+
+public define places_found() -> number:
+    s: Search<Runner> = slot_get("search")
+    length(s.places)
+
+define main():
+    b = board_from(first_board)
+    new_board(b.across, b.tall)
+    loop i, t in b.tiles: set_tile(i, t)
+    begin_search()
+    a = monotonic_ms()
+    edit steps = 0
+    loop _i in 0 until 10: steps = search_on(20)
+    print_line("{steps} steps in {monotonic_ms() - a} ms: {places_found()} places, the flag in {length(best_way()) // 3} steps, {length(stuck_places()) // 3} places to be stuck in")
+    print_line("{length(new_ways()) // 3} places on the ways there")
+    t = bridge_trial(10, 30000)
+    c = monotonic_ms()
+    r = play_worlds(t, 0, 24)
+    print_line("{in_words(t, r)}, {(monotonic_ms() - c) * 1000 / r.steps} us a step")
+    choose first_miss(r, 0):
+        none then print_line("nothing to show")
+        some(w) then
+            way = moves_in(t, w)
+            short = simpler(t, way, tries: 40)
+            print_line("{length(way.moves)} moves, and all it takes is {length(keep(short.moves, (m: number): m is not 0))} in {length(short.moves)} steps")
