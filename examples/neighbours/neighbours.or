@@ -1,0 +1,966 @@
+# A village where everybody understands what goes on. Have the one in the red hat light a
+# fire: those who see it call out, fetch water where they know there is some, hand buckets on
+# to each other, and remember who it was. Ask anybody why it does what it does.
+#
+#   orbit run neighbours.or           in a window: 1 to 5 choose a tool, Z goes back in time
+#   orbit run neighbours.or -- count  how long a step takes, and where it all ended up
+#   orbit web neighbours.or           for the page, where index.html has the buttons, what
+#                                     everybody says, and the texts to change
+#
+# What there is and what comes of what stands in village.rules, for `ability`, and what those
+# who live here want in village.minds, for `mind`. Nowhere is it said how to put out a fire.
+
+use ability
+use fracture
+use mind
+use motion
+use path
+use physics
+use render
+use rules (Built, Form, Line, Shown, build, drawn, form_mesh, town_rules)
+use shape
+use vfx
+use window
+
+# `things` are what can burn or give water: hay, stacks of wood, roofs, wells and the pond.
+# `homes` says what of the houses is near which roof. `errand` is what the rascal is to light.
+type Village: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, crowd: Crowd, paths: Paths, fx: Effects, minds: Minds, at: Column<Vec3>, walks: Column<Stroll>, burnt: Column<f32>, things: list of Thing_there, folk: list of Id, rascal: Id, sky: Id, errand: Id, made: number, steps: number
+
+type Sort_of: hay, wood, thatch, well, pond
+
+type Thing_there: id: Id, sort: Sort_of, turned: f32, foot: Vec3
+
+# Where somebody strolls when it wants nothing, until when, and how long it has been stuck.
+type Stroll: to: Vec3, until: number, stuck: number
+
+# What was seen of the steps since the last picture.
+type Seen: word: text, at: Vec3, from: Vec3, who: Id
+
+# Something somebody says: `about` and `whom` are for the words, and it hangs there a while.
+type Bubble: teller: Id, word: text, about: Id, whom: Id, left: number
+
+tick = 0.016666667
+half_land = 30
+land_across = 76
+land_step = 0.8
+pond_at = Vec3{x: 12.5, y: 0, z: -9}
+pond_wide = 3.4
+
+# --- The ground ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define lot(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    (net(i, k) * (1 - u) + net(i + 1, k) * u) * (1 - v) + (net(i, k + 1) * (1 - u) + net(i + 1, k + 1) * u) * v
+
+define net(i: f32, k: f32) -> f32: lot(to_whole(i) * 131 + to_whole(k) + 5000)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Flat where the village is but for the pond, and hills around it.
+define height(p: Vec3) -> f32:
+    out = magnitude(vec3(p.x, 0, p.z))
+    hills_there = softly(17, 25, out)
+    dx = p.x - pond_at.x
+    dz = p.z - pond_at.z
+    deep = clamp(1.25 - sqrt(dx * dx + dz * dz) / pond_wide, 0, 1)
+    0.02 + hills_there * (0.3 + bump(p.x * 0.13 + 7, p.z * 0.13) * 3) - 0.55 * deep * (2 - deep)
+
+define land_heights() -> list of f32:
+    half = (land_across - 1) * land_step / 2
+    loop i in 0 until land_across * land_across: collect height(vec3(i % land_across * land_step - half, 0, i // land_across * land_step - half))
+
+define on_land(x: f32, z: f32) -> Vec3: vec3(x, height(vec3(x, 0, z)), z)
+
+# --- What stands there ---
+
+define form_in(edit space: Space, form: Form, size: Vec3) -> Shape:
+    if form is Form.block or form is Form.stone: return box(size)
+    edit points = [vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0), vec3(0.5, 0.5, 0)]
+    if form is not Form.wedge:
+        points = if form is Form.cone then [vec3(0, 0.5, 0)] else []
+        loop i in 0 until 10:
+            spot = round_at(i / 10)
+            points = append(points, vec3(spot.x * 0.5, -0.5, spot.y * 0.5))
+            if form is Form.pillar: points = append(points, vec3(spot.x * 0.5, 0.5, spot.y * 0.5))
+    choose hull(edit space, loop p in points: collect times(p, size)):
+        some(shape) then shape
+        none then box(size)
+
+house_ends = [vec3(-10, 0, 4), vec3(-5, 0, 5.2), vec3(3.5, 0, 6), vec3(9, 0, 5), vec3(-9, 0, -8), vec3(-4, 0, -9)]
+
+define all_built() -> list of Built:
+    lines = [
+        drawn(1, "road", [vec3(-1, 0, 19), vec3(-1, 0, 8), vec3(0, 0, -2), vec3(2, 0, -18)]),
+        drawn(2, "house", [house_ends[0], house_ends[1]]),
+        drawn(3, "house", [house_ends[2], house_ends[3]]),
+        drawn(4, "house", [house_ends[4], house_ends[5]]),
+        Line{..drawn(5, "wall", [vec3(-14.5, 0, -3), vec3(-14, 0, -12), vec3(-7, 0, -14)]), high: 2.1}
+    ]
+    build(lines, height, town_rules)
+
+define add_thing(edit g: Village, book: Book, sort: Sort_of, state: text, x: f32, z: f32, up: f32, turned: f32) -> Id:
+    id = create(edit g.who)
+    foot = on_land(x, z)
+    at = add(foot, vec3(0, up, 0))
+    # Roofs are part of the houses, and the pond is a hollow in the ground.
+    choose sort:
+        hay then put(edit g.bodies, g.who, id, Body{..fixed(box(vec3(1.7, 1.5, 1.7)), at), turned: rot_about(turned)})
+        wood then put(edit g.bodies, g.who, id, Body{..fixed(box(vec3(2, 1.1, 1)), at), turned: rot_about(turned)})
+        well then put(edit g.bodies, g.who, id, fixed(box(vec3(1.4, 2, 1.4)), at))
+        _ then 0
+    put(edit g.at, g.who, id, at)
+    put(edit g.burnt, g.who, id, 0)
+    take_part(edit g.fx, book, g.who, id, 0, [state])
+    g.things = append(g.things, Thing_there{id: id, sort: sort, turned: turned, foot: foot})
+    id
+
+define rot_about(turned: f32) -> Quat: quat_about(vec3(0, 1, 0), turned)
+
+names = ["Alva", "Bo", "Cleo", "Dag", "Ebbe", "Frej", "Gry", "Hedda", "Ivar", "Juni", "Kaj", "Liv", "Moa", "Nils", "Odd", "Pia", "Sixten", "Tyra", "Ulf", "Vera", "Ylva", "Ada", "Ossian", "Signe"]
+rascal_name = "Rut"
+clothes = [vec3(0.12, 0.32, 0.55), vec3(0.2, 0.42, 0.24), vec3(0.78, 0.55, 0.16), vec3(0.5, 0.26, 0.4), vec3(0.82, 0.76, 0.62), vec3(0.14, 0.42, 0.44)]
+
+define new_village(book: Book, mb: MindBook, many: number) -> Village:
+    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins(), crowd: new_crowd(), paths: new_paths(vec3(-24, 0, -24), vec3(24, 0, 24)), fx: new_effects(), minds: new_minds(), at: new_column(), walks: new_column(), burnt: new_column(), things: [], folk: [], rascal: none_there, sky: none_there, errand: none_there, made: 0, steps: 0}
+    g.paths.lowest = -0.2
+    g.paths.climb = 0.4
+    ground = hills(edit g.space, land_heights(), land_across, land_step)
+    ground_id = create(edit g.who)
+    put(edit g.bodies, g.who, ground_id, fixed(ground, vec3(0, 0, 0)))
+    # Lightning comes from somebody who is nowhere, so nobody can see who did it.
+    sky = create(edit g.who)
+    g.sky = sky
+    take_part(edit g.fx, book, g.who, sky, 0, [])
+    loop b in all_built():
+        if b.line.kind is not "road":
+            edit blocks: list of Block = []
+            loop i, p in b.all.parts:
+                if not b.all.done[i]: blocks = append(blocks, block_of(form_in(edit g.space, p.form, p.size), p.at, p.turned))
+            _ = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, height)
+    loop i in 0 until 3:
+        a = house_ends[i * 2]
+        b = house_ends[i * 2 + 1]
+        loop k in 0 until 3:
+            # A bit down from the ridge, on one side and the other.
+            out = scale(norm(vec3(a.z - b.z, 0, b.x - a.x)), if k is 1 then -1 else 1)
+            p = add(mix(a, b, 0.1 + k * 0.4), out)
+            _ = add_thing(edit g, book, Sort_of.thatch, "thatch", p.x, p.z, roof_high, 0)
+    loop p in [vec3(-1.6, 0, 6.4), vec3(1.4, 0, 8.6), vec3(11.8, 0, 3.4), vec3(-11.5, 0, -5.6), vec3(3.4, 0, -11.5), vec3(-12.6, 0, 2.2)]:
+        _ = add_thing(edit g, book, Sort_of.hay, "hay", p.x, p.z, 0.75, p.x + p.z)
+    loop p in [vec3(-2.2, 0, -7.6), vec3(5.4, 0, 2.6), vec3(-6.6, 0, 1.6)]:
+        _ = add_thing(edit g, book, Sort_of.wood, "wood", p.x, p.z, 0.55, p.x)
+    _ = add_thing(edit g, book, Sort_of.well, "well", 1.6, -1.4, 1, 0)
+    _ = add_thing(edit g, book, Sort_of.pond, "pond", pond_at.x, pond_at.z, 0.6, 0)
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    survey(edit g.paths, g.bodies, g.space, g.who)
+    loop i in 0 to many: add_figure(edit g, book, mb, i is many)
+    g
+
+none_there = Id{slot: 0, turn: 0}
+roof_high = 5.3
+
+# Somewhere in the village where one can stand.
+define somewhere(g: Village, seed: number) -> Vec3:
+    loop i in 0 until 30:
+        x = lot(seed * 60 + i * 2) * 28 - 14
+        z = lot(seed * 60 + i * 2 + 1) * 28 - 15
+        p = on_land(x, z)
+        if abs(height_at(g.paths, p, -9) - p.y) < 0.15 and can_reach(g.paths, p, on_land(0, 0)): return p
+    on_land(0, 0)
+
+define add_figure(edit g: Village, book: Book, mb: MindBook, rascal: truth):
+    n = g.made
+    g.made += 1
+    at = if rascal then on_land(-0.5, 2.5) else somewhere(g, n)
+    id = create(edit g.who)
+    look = round_at(lot(n + 31))
+    build = person(if rascal then 1.62 else if n % 6 is 4 then 1.25 else 1.55 + lot(n) * 0.3, 0.8 + lot(n + 9) * 0.45)
+    put(edit g.crowd.figures, g.who, id, figure(build, at, vec3(look.x, 0, look.y), if rascal then vec3(0.72, 0.1, 0.07) else scale(clothes[n % length(clothes)], 0.8 + lot(n + 5) * 0.4)))
+    put(edit g.paths.walkers, g.who, id, walker(at, at))
+    put(edit g.at, g.who, id, add(at, vec3(0, 1, 0)))
+    put(edit g.walks, g.who, id, Stroll{to: at, until: n * 17 % 200, stuck: 0})
+    take_part(edit g.fx, book, g.who, id, 1, ["person"])
+    give_mind(edit g.minds, mb, g.who, id, if rascal then "rascal" else "villager")
+    if rascal: g.rascal = id
+    g.folk = append(g.folk, id)
+
+# --- A step of time ---
+
+# Can one see from here to there? What it is that is looked at does not stand in its own way.
+define sees_through(bodies: Column<Body>, space: Space, world: World, a: Vec3, b: Vec3) -> truth:
+    from = add(a, vec3(0, 0.6, 0))
+    way = sub(b, from)
+    far = magnitude(way)
+    if far < 2.4: return true
+    choose ray(bodies, space, world, from, scale(way, 1 / far), far - 2.2):
+        some(_hit) then false
+        none then true
+
+# Where everybody goes: what the mind says, or an errand, or a stroll.
+define decide(edit g: Village, book: Book):
+    loop id in g.folk:
+        slot = id.slot
+        mind = g.minds.all.items[slot]
+        f = g.crowd.figures.items[slot]
+        w = g.paths.walkers.items[slot]
+        edit goal = w.goal
+        edit fast = f.build.high * 0.62
+        edit face = no_way
+        edit stroll = g.walks.items[slot]
+        if mind.want >= 0:
+            goal = if mind.doing is Doing.does then f.at else on_land(mind.goes_to.x, mind.goes_to.z)
+            fast = f.build.high * (1.75 + lot(slot) * 0.35)
+            if mind.doing is Doing.does: face = sub(mind.goes_to, f.at)
+            # It has come as far as it can, and that is not near enough.
+            stroll.stuck = if mind.doing is Doing.goes and w.there then stroll.stuck + 1 else 0
+            if stroll.stuck > 45:
+                cannot_reach(edit g.minds, id)
+                stroll.stuck = 0
+        else if id is g.rascal and g.errand.turn is not 0:
+            goal = foot_of(g, g.errand)
+            fast = f.build.high * 1.8
+        else:
+            if g.steps >= stroll.until:
+                stroll.to = somewhere(g, g.steps * 3 + slot)
+                stroll.until = g.steps + 420 + to_whole(lot(g.steps + slot) * 700)
+            goal = stroll.to
+            # One who says or hears something turns to the other.
+            if w.there: face = sub(on_land(0, 0), f.at)
+        if distance(goal, w.goal) > 0.25: w_goal(edit g, slot, goal)
+        walker_now = g.paths.walkers.items[slot]
+        g.paths.walkers.items[slot] = Walker{..walker_now, fast: max(0.1, fast * amount_of(g.fx, book, id, "speed")), at: f.at, speed: f.speed}
+        g.crowd.figures.items[slot] = Figure{..f, face: vec3(face.x, 0, face.z)}
+        g.walks.items[slot] = stroll
+        g.minds.all.items[slot] = Mind{..g.minds.all.items[slot], facing: f.look}
+
+no_way = Vec3{x: 0, y: 0, z: 0}
+
+define w_goal(edit g: Village, slot: number, goal: Vec3):
+    g.paths.walkers.items[slot] = Walker{..g.paths.walkers.items[slot], goal: goal, there: false}
+
+define foot_of(g: Village, id: Id) -> Vec3:
+    p = g.at.items[id.slot]
+    on_land(p.x, p.z)
+
+define stepped(edit g: Village, book: Book, mb: MindBook) -> list of Seen:
+    g.steps += 1
+    survey(edit g.paths, g.bodies, g.space, g.who)
+    decide(edit g, book)
+    guide(edit g.paths, g.who)
+    update_with(edit g.crowd.figures, g.paths.walkers, g.who, (f: Figure, w: Walker) -> Figure: Figure{..f, wish: w.wish})
+    paths = g.paths
+    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, height(p)), tick)
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+    loop id in g.folk:
+        f = g.crowd.figures.items[id.slot]
+        g.at.items[id.slot] = add(f.at, vec3(0, 1, 0))
+    light_it(edit g, book)
+    run_effects(edit g.fx, book, g.who, g.at, tick)
+    bodies = g.bodies
+    space = g.space
+    who = g.who
+    think(edit g.minds, mb, edit g.fx, book, g.who, g.at, (a: Vec3, b: Vec3) -> truth: sees_through(bodies, space, who, a, b), tick)
+    loop t in g.things:
+        if is_in(g.fx, book, t.id, "fire"): g.burnt.items[t.id.slot] = min(1, g.burnt.items[t.id.slot] + tick * 0.05)
+    follow_news(edit g, book)
+
+# The rascal does as it was told, when it is near enough and has nothing worse to think of.
+define light_it(edit g: Village, book: Book):
+    if g.errand.turn is 0 or g.minds.all.items[g.rascal.slot].want >= 0: return
+    if is_in(g.fx, book, g.errand, "fire") or is_in(g.fx, book, g.errand, "ash"):
+        g.errand = none_there
+        return
+    there = g.at.items[g.errand.slot]
+    here = g.at.items[g.rascal.slot]
+    # A roof is lit with a burning stick that is thrown.
+    if magnitude(vec3(there.x - here.x, 0, there.z - here.z)) > 3.4: return
+    put(edit g.at, g.who, g.rascal, vec3(there.x, there.y, there.z))
+    _ = use_ability(edit g.fx, book, g.who, g.at, g.rascal, "torch", at_one(g.errand))
+    put(edit g.at, g.who, g.rascal, here)
+    g.errand = none_there
+    # And then away from there.
+    g.walks.items[g.rascal.slot] = Stroll{to: somewhere(g, g.steps), until: g.steps + 900, stuck: 0}
+
+define follow_news(edit g: Village, book: Book) -> list of Seen:
+    edit out: list of Seen = []
+    loop h in news(g.fx):
+        if h.sort is Sort.told:
+            word = book.words[h.what]
+            if word is "new" and exists(g.who, h.on): g.burnt.items[h.on.slot] = 0
+            from = if has_part(g.at, g.who, h.by) then g.at.items[h.by.slot] else h.at
+            out = append(out, Seen{word: word, at: h.at, from: from, who: h.by})
+    out
+
+# --- What the page and the window say ---
+
+# `tool` is the number in `tools`, and `chosen` the one that is asked.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, tool: number, chosen: Id, runs: truth
+
+type Play: village: Village, book: Book, mb: MindBook, kept: list of Village, late: f32, seen: list of Seen, bubbles: list of Bubble, many: number, passed: number
+
+tools = ["light", "bolt", "well", "ask", "look"]
+
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+define play() -> Play: slot_get("play")
+
+# A text comes as bytes: first the rules, and then the minds.
+public define type_in(byte: number): slot_set("typed", append(typed(), byte))
+
+define typed() -> list of number:
+    none_yet: list of number = []
+    slot_get("typed", none_yet)
+
+public define rules_typed():
+    none_left: list of number = []
+    slot_set("rules", text_of(typed()))
+    slot_set("typed", none_left)
+
+# What was typed in holds from now on, if there is nothing wrong with it.
+public define take_texts():
+    none_left: list of number = []
+    minds_text = text_of(typed())
+    slot_set("typed", none_left)
+    rules_text: text = slot_get("rules")
+    slot_set("wrong", "")
+    choose read_book(rules_text):
+        error(why_not) then slot_set("wrong", why_not)
+        ok(book) then
+            choose read_minds(minds_text, book):
+                error(why_not) then slot_set("wrong", why_not)
+                ok(mb) then if has_all(book, mb): begin_with(book, mb)
+
+define begin_with(book: Book, mb: MindBook):
+    if not slot_has("play"):
+        many = slot_get("many", 20)
+        slot_set("play", Play{village: new_village(book, mb, many), book: book, mb: mb, kept: [], late: 0, seen: [], bubbles: [], many: many, passed: 0})
+        return
+    edit p = play()
+    change_book(edit p.village.fx, p.book, book)
+    change_minds(edit p.village.minds, p.mb, mb)
+    # What was before was by other rules.
+    p.kept = []
+    p.book = book
+    p.mb = mb
+    slot_set("play", p)
+
+# The village itself asks for some names, so they have to be there.
+define has_all(book: Book, mb: MindBook) -> truth:
+    loop name in ["speed", "left", "heat"]:
+        if not has(book.number_names, name): return lost("number", name)
+    loop name in ["person", "hay", "wood", "thatch", "well", "pond"]:
+        if not has(book.state_names, name): return lost("state", name)
+    loop name in ["torch", "bolt"]:
+        if not has(book.ability_names, name): return lost("ability", name)
+    sorts = loop s in mb.sorts: collect s.name
+    loop name in ["villager", "rascal"]:
+        if not has(sorts, name): return lost("mind", name)
+    true
+
+define lost(what: text, name: text) -> truth:
+    slot_set("wrong", "the village needs a {what} `{name}`")
+    false
+
+public define wrong() -> text: slot_get("wrong", "")
+
+public define set_many(many: number): slot_set("many", many)
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
+
+public define run_on(runs: truth): sit(Seat{..seat(), runs: runs})
+
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.12, 1.4), far: clamp(it.far / closer, 6, 48)})
+
+public define from_the_start():
+    p = play()
+    slot_set("play", Play{..p, village: new_village(p.book, p.mb, p.many), kept: [], late: 0, seen: [back_word], bubbles: [], passed: 0})
+
+back_word = Seen{word: "back", at: Vec3{x: 0, y: 0, z: 0}, from: Vec3{x: 0, y: 0, z: 0}, who: Id{slot: 0, turn: 0}}
+
+# Five seconds back, or as far as is kept. A village is a value, so it is only taken up again.
+public define turn_back():
+    edit p = play()
+    n = length(p.kept)
+    if n is 0: return
+    at = max(0, n - 5)
+    p.village = p.kept[at]
+    p.kept = part(p.kept, 0, at)
+    p.seen = [back_word]
+    p.bubbles = []
+    slot_set("play", p)
+
+public define how_many_fires() -> number:
+    p = play()
+    edit out = 0
+    loop t in p.village.things:
+        if is_in(p.village.fx, p.book, t.id, "fire"): out += 1
+    out
+
+# Those who are on their way to put something out, or are at it.
+public define how_many_help() -> number:
+    p = play()
+    edit out = 0
+    loop id in p.village.folk:
+        want = p.village.minds.all.items[id.slot].want
+        if want >= 0:
+            if p.mb.wants[want].name is "put_out" or p.mb.wants[want].name is "help": out += 1
+    out
+
+public define how_many_passed() -> number: play().passed
+
+# --- What somebody thinks ---
+
+define called(g: Village, id: Id) -> text:
+    if id.turn is 0: return ""
+    if id is g.rascal: return rascal_name
+    loop i, other in g.folk:
+        if other is id: return names[i % length(names)]
+    loop t in g.things:
+        if t.id is id: return "{t.sort}"
+    "sky"
+
+# The one that is asked, for the page to put into words. The first line is its name, what it
+# is in and what it wants; then why, a line for each step; and then how it feels about
+# others.
+public define told() -> text:
+    p = play()
+    g = p.village
+    id = seat().chosen
+    if not taking_part(g.fx, g.who, id): return ""
+    want = g.minds.all.items[id.slot].want
+    edit out = ["{called(g, id)}\t{join(states_of(g.fx, p.book, id), ",")}\t{if want < 0 then "" else p.mb.wants[want].name}"]
+    loop r in reasons_for(g.minds, p.mb, id):
+        what = choose r.sort:
+            wishes then p.mb.wants[r.what].name
+            by_means_of then p.book.ability_names[r.what]
+            first_needs then p.book.mark_names[r.what]
+            at_a_loss then ""
+            _ then p.mb.signs[r.what].name
+        out = append(out, "{r.sort}\t{what}\t{called(g, r.on)}\t{called(g, r.by)}\t{round(r.seconds)}\t{if r.good then "good" else ""}")
+    loop other in g.folk:
+        feels = feeling_for(g.minds, p.mb, id, other)
+        if abs(feels) >= 5: out = append(out, "feels\t{round(feels)}\t{called(g, other)}\t\t0\t")
+    join(out, "\n")
+
+# What is said just now and where on the screen, from 0 to 1 across and down.
+public define said_now() -> text: slot_get("said", "")
+
+define write_said(p: Play, v: View):
+    g = p.village
+    edit out: list of text = []
+    loop b in p.bubbles:
+        if exists(g.who, b.teller):
+            at = on_screen(v, add(g.at.items[b.teller.slot], vec3(0, 1.05, 0)))
+            if at.z > 0: out = append(out, "{round(at.x * 1000) / 1000}\t{round(at.y * 1000) / 1000}\t{b.word}\t{called(g, b.about)}\t{called(g, b.whom)}\t{called(g, b.teller)}")
+    slot_set("said", join(out, "\n"))
+
+# Where a place is in the picture, and how far ahead.
+define on_screen(v: View, p: Vec3) -> Vec3:
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    over = cross(right, ahead)
+    to = sub(p, v.eye.from)
+    deep = dot(to, ahead)
+    if deep < 0.1: return vec3(0, 0, -1)
+    tall = sin(v.eye.fov / 2) / cos(v.eye.fov / 2) * deep
+    wide = tall * v.width / max(v.height, 1)
+    vec3(0.5 + dot(to, right) / wide / 2, 0.5 - dot(to, over) / tall / 2, deep)
+
+# What was told and done in a step, as something to say.
+define hear(edit p: Play, seen: list of Seen):
+    edit bubbles: list of Bubble = []
+    loop b in p.bubbles:
+        if b.left > tick: bubbles = append(bubbles, Bubble{..b, left: b.left - tick})
+    loop s in p.village.minds.said:
+        sign = p.mb.signs[s.sign]
+        word = if s.who.turn is not 0 then (if s.holds then "blames" else "praises") else if not s.holds then "over" else if sign.named then sign.name else "water"
+        say(edit bubbles, Bubble{teller: s.teller, word: word, about: s.about, whom: s.who, left: 2.4})
+    loop s in seen:
+        if s.word is "shame" or s.word is "thanks": say(edit bubbles, Bubble{teller: s.who, word: s.word, about: none_there, whom: none_there, left: 2.4})
+        if s.word is "pass": p.passed += 1
+    p.bubbles = bubbles
+
+# One says one thing at a time.
+define say(edit bubbles: list of Bubble, b: Bubble):
+    bubbles = keep(bubbles, (o: Bubble) -> truth: o.teller is not b.teller)
+    if length(bubbles) < 5: bubbles = append(bubbles, b)
+
+# --- Forms ---
+
+# Turned about the up axis, and round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide, as in examples/figures.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = root_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+define root_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+define hat_mesh() -> Mesh:
+    turned_mesh([vec2(0, 0), vec2(0.5, 0), vec2(0.5, 0.03), vec2(0.27, 0.05), vec2(0.15, 0.5), vec2(0.0, 1)], 18)
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = 150
+    step = half_land * 2 / count
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step - half_land
+            z = k * step - half_land
+            m.corners = append(m.corners, Corner{at: vec3(x, high(x, z), z), facing: norm(vec3(high(x - 0.2, z) - high(x + 0.2, z), 0.4, high(x, z - 0.2) - high(x, z + 0.2))), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# Hay that is raked together around a pole.
+define stack_mesh() -> Mesh:
+    turned_mesh([vec2(0, 0), vec2(0.42, 0), vec2(0.5, 0.1), vec2(0.49, 0.3), vec2(0.42, 0.55), vec2(0.28, 0.78), vec2(0.12, 0.93), vec2(0, 1)], 20)
+
+define high(x: f32, z: f32) -> f32: height(vec3(x, 0, z))
+
+# --- How it is drawn ---
+
+all_forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+form_names = ["box", "box", "wedge", "round", "cone"]
+
+# `walls` is what the houses are made of, form by form, and `scorched` how burnt they were
+# when it was put on the card.
+type Drawn: render: Render, fx: Vfx, land: Copies, water: Copies, trunks: Copies, leaves: Copies, people: list of Model, shapes: list of Model, round: Model, hat: Model, straw: Model, built: list of list of Shown, walls: list of Given, panes: list of Shown, scorched: f32, scars: list of Vec4, bolts: list of Bolt
+
+type Bolt: to: Vec3, left: f32
+
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
+polished = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+timber = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.45, fine: 16}
+leaf = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.35, fine: 5}
+straw = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 30}
+wet = Material{rough: 0.06, metal: 0, glow: 0, grain: 0, fine: 1}
+shining = Material{rough: 1, metal: 0, glow: 1.6, grain: 0, fine: 1}
+bright = Material{rough: 1, metal: 0, glow: 9, grain: 0, fine: 1}
+
+define begin(_s: Screen) -> Drawn:
+    sit(Seat{turned: -0.12, tilt: 0.55, far: 25, hour: 17.6, tool: 0, chosen: none_there, runs: true})
+    if not slot_has("play"): read_beside()
+    round = model(egg(1, 1, 1))
+    edit trunks: list of Copy = []
+    edit leaves: list of Copy = []
+    loop i in 0 until 46:
+        way = round_at(i / 46 + lot(i + 900) * 0.02)
+        far = 20.5 + lot(i + 1000) * 7
+        s = 0.8 + lot(i + 1100) * 0.8
+        at = on_land(way.x * far, way.y * far)
+        trunks = append(trunks, copy(add(at, vec3(0, 1.1 * s, 0)), vec3(0.42 * s, 2.8 * s, 0.42 * s), vec3(0.3, 0.2, 0.14)))
+        green = mix(vec3(0.16, 0.3, 0.12), vec3(0.42, 0.4, 0.12), lot(i + 1200) * lot(i + 1300))
+        loop j in 0 until 3:
+            out = round_at(j / 3 + lot(i))
+            leaves = append(leaves, copy(add(at, vec3(out.x * 0.75 * s, (2.9 + j * 0.55) * s, out.y * 0.75 * s)), vec3(2.5 * s, 2.2 * s, 2.5 * s), scale(green, 0.85 + j * 0.12)))
+    edit fx = new_vfx(0.6, 64, 24)
+    on_ground(edit fx, land_heights(), land_across, land_step)
+    fx.wind = vec3(0.8, 0, 0.3)
+    edit built: list of list of Shown = [[], [], [], [], []]
+    edit panes: list of Shown = []
+    loop b in all_built():
+        loop i, p in b.all.parts:
+            if not b.all.done[i]:
+                it = Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint}
+                loop k, form in all_forms:
+                    if p.form is form and p.paint.x <= 0.99: built[k] = append(built[k], it)
+                if p.paint.x > 0.99: panes = append(panes, it)
+    walls = loop items in built: collect keep_data(items)
+    around(edit fx, loop i, given in walls: collect stands(given, form_names[i]))
+    once = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    water = keep_data([copy(vec3(pond_at.x, -0.14, pond_at.z), vec3(pond_wide * 2.4, 0.02, pond_wide * 2.4), vec3(0.02, 0.05, 0.07))])
+    Drawn{
+        render: new_render(), fx: fx, land: Copies{..copies(model(land_mesh()), once, masonry), look: some(own_look(shader_of(paint_land)))},
+        water: Copies{..copies(round, water, wet), shade: false}, trunks: copies(round, keep_data(trunks), leaf), leaves: copies(round, keep_data(leaves), leaf),
+        people: loop m in figure_forms(): collect model(m), shapes: loop f in all_forms: collect model(form_mesh(f)), round: round, hat: model(hat_mesh()), straw: model(stack_mesh()),
+        built: built, walls: walls, panes: panes, scorched: 0, scars: [], bolts: []}
+
+# In a window the texts are the files beside this one. A page gives them by itself.
+define read_beside():
+    edit folder = ""
+    if file_read("village.rules") is "": folder = "examples/neighbours/"
+    rules_text = file_read("{folder}village.rules")
+    if rules_text is "":
+        print_line("no village.rules here yet")
+        return
+    slot_set("rules", rules_text)
+    slot_set("typed", bytes_of(file_read("{folder}village.minds")))
+    take_texts()
+    if wrong() is not "": print_line(wrong())
+    require wrong() is ""
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    if not slot_has("play"): return before
+    edit d = before
+    it = seat()
+    away = it.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
+    seen = eye_round(vec3(0.3, 1, 0.5), it.turned, it.tilt, away)
+    eye = Eye{..seen, from: vec3(seen.from.x, max(seen.from.y, height(seen.from) + 0.8), seen.from.z)}
+    light = Daylight{..day(it.hour), reach: 40, fog: 190, bright: 1.2, haze: 0.0009}
+    use_hands(s, view(s, eye, light), it)
+    edit p = play()
+    slot_set("play", 0)
+    if seat().runs:
+        p.late = min(p.late + s.step, tick * 3)
+        loop:
+            if p.late < tick: break
+            p.late -= tick
+            one_step(edit p)
+    let_fly(edit d, p, min(s.step, 0.05))
+    p.seen = []
+    v = view(s, eye, light, lights(d.fx, 14) + (loop b in d.bolts: collect Lamp{at: add(b.to, vec3(0, 1.2, 0)), reach: 20, colour: scale(vec3(5, 7, 12), b.left * 6)}))
+    write_said(p, v)
+    slot_set("play", p)
+    draw_scene(edit d.render, v, all_of(edit d, p, eye) + stir(edit d.fx, v))
+    d
+
+define one_step(edit p: Play):
+    if p.village.steps % 60 is 0:
+        p.kept = append(p.kept, p.village)
+        if length(p.kept) > 30: p.kept = part(p.kept, 1, length(p.kept))
+    seen = stepped(edit p.village, p.book, p.mb)
+    hear(edit p, seen)
+    p.seen = p.seen + seen
+
+cloud_pool = 0
+drop_pool = 1
+
+define let_fly(edit d: Drawn, p: Play, step: number):
+    g = p.village
+    edit bolts: list of Bolt = []
+    loop b in d.bolts:
+        if b.left > step: bolts = append(bolts, Bolt{..b, left: b.left - step})
+    loop h in p.seen:
+        choose h.word:
+            "bolt" then
+                bolts = append(bolts, Bolt{to: h.at, left: 0.25})
+                sparks(edit d.fx, h.at, vec3(0, 4, 0), 60)
+            "lit" then sparks(edit d.fx, h.at, vec3(0, 2, 0), 24)
+            "splash" then throw_water(edit d, h.from, h.at)
+            "out" then emit(edit d.fx, cloud_pool, Birth{..birth(h.at, 20), wide: 0.9, go: vec3(0, 1.4, 0), spread: 0.6, size: 0.5, life: 3.4, paint: vec3(0.75, 0.77, 0.8)})
+            "gone" then dust(edit d.fx, h.at, 1.4, vec3(0.1, 0.09, 0.08))
+            "back" then
+                clear_air(edit d.fx)
+                d.scars = []
+            _ then 0
+    d.bolts = bolts
+    loop t in g.things:
+        if is_in(g.fx, p.book, t.id, "fire"):
+            heat = amount_of(g.fx, p.book, t.id, "heat") / 100
+            top = add(g.at.items[t.id.slot], vec3(0, 0.25, 0))
+            fire(edit d.fx, top, 0.5 + heat * 1.3)
+            if t.sort is not Sort_of.thatch: scar(edit d, t.foot, 1.6)
+        else if is_in(g.fx, p.book, t.id, "damp") and lot(g.steps * 31 + t.id.slot) < 0.12: smoke(edit d.fx, g.at.items[t.id.slot], 0.4, vec3(0.6, 0.6, 0.62))
+    loop id in g.folk:
+        if is_in(g.fx, p.book, id, "alight"): fire(edit d.fx, add(g.at.items[id.slot], vec3(0, -0.2, 0)), 0.42)
+
+# A bucketful, thrown so that it comes down where it should.
+define throw_water(edit d: Drawn, from: Vec3, to: Vec3):
+    long = 0.55
+    start = add(from, vec3(0, 0.3, 0))
+    way = sub(to, start)
+    go = vec3(way.x / long, way.y / long + 4.905 * long, way.z / long)
+    emit(edit d.fx, drop_pool, Birth{..birth(start, 130), wide: 0.12, go: go, spread: 0.8, size: 0.024, life: 1, paint: vec3(0.5, 0.68, 0.85)})
+    emit(edit d.fx, cloud_pool, Birth{..birth(to, 5), wide: 0.7, go: vec3(0, 0.8, 0), spread: 0.5, size: 0.45, life: 2, paint: vec3(0.8, 0.82, 0.85)})
+
+define scar(edit d: Drawn, at: Vec3, wide_as: f32):
+    loop s in d.scars:
+        if abs(s.x - at.x) + abs(s.z - at.z) < 0.5: return
+    d.scars = append(d.scars, vec4(at.x, at.y, at.z, wide_as))
+    if length(d.scars) > 24: d.scars = part(d.scars, 1, 25)
+
+# The turn that takes the way ahead, along z, to `way`.
+define towards(way: Vec3) -> Quat:
+    if way.z < -0.9999: return Quat{x: 0, y: 1, z: 0, w: 0}
+    quat_norm(Quat{x: 0 - way.y, y: way.x, z: 0, w: 1 + way.z})
+
+# A crooked line of light in `out`, that looks another way each picture.
+define crooked(edit out: list of Copy, b: Bolt, thick: f32):
+    from = add(b.to, vec3(1.5, 15, -2))
+    n = clamp(to_whole(distance(from, b.to) / 0.55), 3, 26)
+    edit last = from
+    loop i in 1 to n:
+        part_way = i / n
+        loose = distance(from, b.to) * 0.05 * (1 - part_way * part_way) + 0.05
+        seed = to_whole(b.left * 1000) * 31 + i * 7 + to_whole(b.to.x * 100)
+        edit now = mix(from, b.to, part_way)
+        if i < n: now = add(now, vec3((lot(seed) - 0.5) * 2 * loose, (lot(seed + 1) - 0.5) * loose, (lot(seed + 2) - 0.5) * 2 * loose))
+        to = sub(now, last)
+        out = append(out, Copy{at: mix(last, now, 0.5), turned: towards(norm(to)), size: vec3(thick, thick, magnitude(to) * 1.06), paint: vec3(0.55, 0.75, 1)})
+        last = now
+
+# How burnt a place in a house is, by the roof that is nearest.
+define burnt_at(g: Village, at: Vec3) -> f32:
+    edit out: f32 = 0
+    loop t in g.things:
+        if t.sort is Sort_of.thatch: out = max(out, g.burnt.items[t.id.slot] * (1 - softly(1, 2.6, distance(g.at.items[t.id.slot], at))))
+    out
+
+black = Vec3{x: 0.025, y: 0.022, z: 0.02}
+
+define sooted(g: Village, items: list of Shown) -> list of Shown:
+    loop it in items: collect Shown{..it, paint: mix(it.paint, black, burnt_at(g, it.at) * 0.94)}
+
+define all_of(edit d: Drawn, p: Play, eye: Eye) -> list of Copies:
+    g = p.village
+    edit scorched: f32 = 0
+    loop t in g.things:
+        if t.sort is Sort_of.thatch: scorched += g.burnt.items[t.id.slot]
+    if abs(scorched - d.scorched) > 0.12 or scorched is 0 and d.scorched > 0:
+        d.scorched = scorched
+        loop i, items in d.built: d.walls[i] = replace_data(d.walls[i], sooted(g, items))
+    edit scene = [Copies{..d.land, more: {"scars": data(d.scars + [vec4(0, 0, 0, 0)])}}, d.water, d.trunks, d.leaves]
+    loop i, given in d.walls: scene = append(scene, copies(d.shapes[i], given, masonry))
+    if length(d.panes) > 0: scene = append(scene, copies(d.shapes[0], data(d.panes), Material{rough: 0.2, metal: 0, glow: 0.7, grain: 0.1, fine: 3}))
+    scene + things_now(d, g) + people_now(d, p, eye)
+
+define things_now(d: Drawn, g: Village) -> list of Copies:
+    edit stacks: list of Copy = []
+    edit logs: list of Copy = []
+    edit stones: list of Copy = []
+    edit posts: list of Copy = []
+    edit roofs: list of Copy = []
+    edit pools: list of Copy = []
+    loop t in g.things:
+        dark = g.burnt.items[t.id.slot] * 0.95
+        choose t.sort:
+            hay then
+                # What has burnt has sunk together.
+                tall = 2.1 * (1 - 0.6 * softly(0.6, 1, dark))
+                stacks = append(stacks, Copy{at: t.foot, turned: rot_about(t.turned), size: vec3(2.1, tall, 2.1), paint: mix(vec3(0.8, 0.62, 0.3), black, dark)})
+                posts = append(posts, copy(add(t.foot, vec3(0, tall * 0.6, 0)), vec3(0.08, tall * 1.12, 0.08), mix(vec3(0.3, 0.2, 0.12), black, dark)))
+            wood then
+                loop row in 0 until 3:
+                    loop k in 0 until 5 - row:
+                        out = turn(rot_about(t.turned), vec3(0, 0.17 + row * 0.27, (k - (4 - row) / 2) * 0.31))
+                        logs = append(logs, Copy{at: add(t.foot, out), turned: quat_times(rot_about(t.turned), lying), size: vec3(0.3, 1.9 - lot(row * 7 + k) * 0.2, 0.3), paint: mix(scale(vec3(0.42, 0.27, 0.15), 0.75 + lot(row * 5 + k) * 0.5), black, dark)})
+            well then
+                loop row in 0 until 3:
+                    loop k in 0 until 11:
+                        way = round_at((k + row * 0.5) / 11)
+                        stones = append(stones, Copy{at: add(t.foot, vec3(way.x * 0.68, 0.14 + row * 0.27, way.y * 0.68)), turned: quat_about(vec3(0, 1, 0), 0 - (k + row * 0.5) / 11 * 6.2831853 + 1.5707963), size: vec3(0.41, 0.26, 0.27), paint: scale(vec3(0.42, 0.4, 0.37), 0.75 + lot(row * 11 + k) * 0.45)})
+                pools = append(pools, copy(add(t.foot, vec3(0, 0.55, 0)), vec3(1.15, 0.03, 1.15), vec3(0.03, 0.07, 0.1)))
+                # A well that is shut has a lid on it.
+                if g.fx.heads[t.id.slot] is 0: posts = append(posts, copy(add(t.foot, vec3(0, 0.86, 0)), vec3(1.6, 0.09, 1.6), vec3(0.33, 0.22, 0.13)))
+                loop side in 0 until 2: posts = append(posts, copy(add(t.foot, vec3(side * 1.5 - 0.75, 1.1, 0)), vec3(0.13, 2.2, 0.13), vec3(0.3, 0.2, 0.13)))
+                posts = append(posts, copy(add(t.foot, vec3(0, 1.75, 0)), vec3(1.5, 0.1, 0.1), vec3(0.3, 0.2, 0.13)))
+                roofs = append(roofs, copy(add(t.foot, vec3(0, 2.4, 0)), vec3(1.95, 0.6, 1.5), vec3(0.5, 0.2, 0.12)))
+            _ then 0
+    edit out = [copies(d.shapes[0], data(posts), timber), copies(d.shapes[1], data(stones), masonry), copies(d.shapes[2], data(roofs), masonry), Copies{..copies(d.round, data(pools), wet), shade: false}]
+    if length(stacks) > 0: out = append(out, copies(d.straw, data(stacks), straw))
+    if length(logs) > 0: out = append(out, copies(d.shapes[3], data(logs), timber))
+    out
+
+# The turn that lays what stands along y down along x.
+lying = Quat{x: 0, y: 0, z: 0.70710678, w: 0.70710678}
+
+define people_now(d: Drawn, p: Play, eye: Eye) -> list of Copies:
+    g = p.village
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit out: list of Copies = []
+    edit eyes: list of Copy = []
+    edit buckets: list of Copy = []
+    edit water: list of Copy = []
+    edit hats: list of Copy = []
+    edit marks: list of Copy = []
+    # `bones` come in the order of their places, as `folk` does.
+    loop k in 0 until bone_count:
+        found = bones(g.crowd, g.who, all, k)
+        if length(found) is length(g.folk):
+            edit dressed: list of Bone = []
+            loop i, b in found:
+                id = g.folk[i]
+                bare = if k < 3 then b.paint else mix(vec3(0.82, 0.6, 0.38), b.paint, 0.15)
+                red = if is_in(g.fx, p.book, id, "ashamed") and k is 4 then 0.55 else 0
+                dressed = append(dressed, Bone{..b, paint: mix(bare, vec3(0.85, 0.14, 0.08), red)})
+                if k is 4:
+                    loop side in 0 until 2:
+                        at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
+                        eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), min(b.size.y, 0.3)), paint: vec3(0.05, 0.04, 0.04)})
+                    if id is g.rascal: hats = append(hats, Copy{at: add(b.at, turn(b.turned, vec3(0, b.size.y * 0.3, 0))), turned: b.turned, size: vec3(0.52, 0.5, 0.52), paint: vec3(0.75, 0.05, 0.03)})
+                    if id is seat().chosen: marks = append(marks, Copy{at: add(b.at, vec3(0, 0.62, 0)), turned: quat_about(norm(vec3(1, 0, 1)), 0.785), size: vec3(0.17, 0.17, 0.17), paint: vec3(1, 0.75, 0.15)})
+                full = is_in(g.fx, p.book, id, "full")
+                if k is 10 and (full or fetches(p, id)):
+                    middle = add(b.at, vec3(0, -0.22, 0))
+                    buckets = append(buckets, copy(middle, vec3(0.3, 0.28, 0.3), vec3(0.36, 0.24, 0.14)))
+                    if full: water = append(water, copy(add(middle, vec3(0, 0.135, 0)), vec3(0.27, 0.05, 0.27), vec3(0.1, 0.3, 0.5)))
+            out = append(out, copies(d.people[form_of(k)], data(dressed), polished))
+    if length(eyes) > 0: out = append(out, copies(d.round, data(eyes), Material{..polished, rough: 0.2, grain: 0}))
+    if length(buckets) > 0: out = append(out, copies(d.shapes[3], data(buckets), timber))
+    if length(water) > 0: out = append(out, Copies{..copies(d.round, data(water), Material{..wet, glow: 0.25}), shade: false})
+    if length(hats) > 0: out = append(out, copies(d.hat, data(hats), leaf))
+    # What the rascal is on the way to.
+    if g.errand.turn is not 0: marks = append(marks, Copy{at: add(g.at.items[g.errand.slot], vec3(0, 1.5, 0)), turned: quat_about(norm(vec3(1, 0, 1)), 0.785), size: vec3(0.26, 0.26, 0.26), paint: vec3(1, 0.3, 0.06)})
+    if length(marks) > 0: out = append(out, Copies{..copies(d.shapes[0], data(marks), shining), shade: false})
+    edit bolts: list of Copy = []
+    loop b in d.bolts: crooked(edit bolts, b, 0.05)
+    if length(bolts) > 0: out = append(out, Copies{..copies(d.shapes[0], data(bolts), bright), shade: false})
+    _ = eye
+    out
+
+# One who is on the way to water has a bucket along.
+define fetches(p: Play, id: Id) -> truth:
+    seeks = p.village.minds.all.items[id.slot].seeks
+    seeks >= 0 and p.book.mark_names[max(seeks, 0)] is "full"
+
+# --- What the hand does ---
+
+# How far a place is from a line out of the eye.
+define beside(eye: Vec3, way: Vec3, p: Vec3) -> f32:
+    to = sub(p, eye)
+    magnitude(sub(to, scale(way, dot(to, way))))
+
+define do_at(eye: Vec3, way: Vec3, tool: number):
+    edit p = play()
+    g = p.village
+    edit best: f32 = 2.2
+    edit found = none_there
+    if tools[tool] is "ask":
+        loop id in g.folk:
+            far = beside(eye, way, g.at.items[id.slot])
+            if far < best:
+                best = far
+                found = id
+        sit(Seat{..seat(), chosen: found})
+        return
+    if tools[tool] is "look": return
+    loop t in g.things:
+        fits = if tools[tool] is "well" then t.sort is Sort_of.well else t.sort is not Sort_of.well and t.sort is not Sort_of.pond
+        far = beside(eye, way, g.at.items[t.id.slot])
+        if fits and far < best:
+            best = far
+            found = t.id
+    if found.turn is 0: return
+    do_to(edit p, found, tool)
+    slot_set("play", p)
+
+define do_to(edit p: Play, id: Id, tool: number):
+    choose tools[tool]:
+        "light" then
+            p.village.errand = id
+        "bolt" then _ = use_ability(edit p.village.fx, p.book, p.village.who, p.village.at, p.village.sky, "bolt", at_place(p.village.at.items[id.slot]))
+        "well" then
+            if is_in(p.village.fx, p.book, id, "well") then take_off(edit p.village.fx, p.book, id, "well") else put_on(edit p.village.fx, p.book, p.village.who, id, "well", id)
+        _ then 0
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i in 0 until length(tools):
+        if pressed(s, "{i + 1}"): take_tool(i)
+    if pressed(s, "z"): turn_back()
+    if pressed(s, "mouse_left"): do_at(v.eye.from, way_to(v, s.mouse_x, s.mouse_y), it.tool)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, scars: list of Vec4) -> Vec4:
+    p = s.place
+    broad = noise(scale(p, 0.22))
+    patch = noise(scale(p, 1.7))
+    grain = noise(vec3(p.x * 16, 0, p.z * 16))
+    grass = scale(mix(vec3(0.07, 0.14, 0.03), vec3(0.24, 0.23, 0.06), broad * 0.75 + patch * 0.25), 0.7 + 0.6 * grain)
+    # Mud down towards the water.
+    mud = clamp((pond_wide * 1.22 - distance(vec3(p.x, 0, p.z), pond_at) + (patch - 0.5) * 0.7) * 2, 0, 1)
+    earth = scale(vec3(0.13, 0.09, 0.055), 0.75 + 0.5 * grain)
+    edit black: f32 = 0
+    loop i in 0 until length(scars):
+        c = scars[i]
+        if c.w > 0:
+            far = distance(vec3(p.x, 0, p.z), vec3(c.x, 0, c.z)) / c.w + (patch - 0.5) * 0.5
+            black = max(black, clamp((1.2 - far) / 0.85, 0, 1))
+    k = Skin{colour: mix(mix(grass, earth, mud), vec3(0.012, 0.011, 0.01), black * 0.88), facing: norm(s.facing), rough: 0.95 - mud * 0.5, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Is it the same everywhere? ---
+
+# So many steps at once, with nothing drawn in between.
+public define go_on(steps: number):
+    edit p = play()
+    slot_set("play", 0)
+    loop _i in 0 until steps: one_step(edit p)
+    slot_set("play", p)
+
+# The rascal lights the hay, lightning strikes a roof, and the well is shut in the middle of
+# it all. The texts have to be taken first.
+public define do_all():
+    loop i in 0 until 1500:
+        if i is 100: use_on(9, 0)
+        if i is 600: use_on(4, 1)
+        if i is 800: use_on(18, 2)
+        go_on(1)
+
+# Tool number `tool` on thing number `i`, as if somebody had pressed on it.
+public define use_on(i: number, tool: number):
+    edit p = play()
+    do_to(edit p, p.village.things[i].id, tool)
+    slot_set("play", p)
+
+public define ask_number(i: number): sit(Seat{..seat(), chosen: play().village.folk[i]})
+
+public define sum() -> number:
+    g = play().village
+    edit out = g.fx.serial
+    loop at in g.at.items: out = (out * 31 + to_whole(at.x * 65536) + to_whole(at.y * 65536) * 7 + to_whole(at.z * 65536) * 13) % 1000000007
+    loop x in g.fx.amounts: out = (out * 31 + to_whole(x * 1024)) % 1000000007
+    out
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Neighbours", 1280, 800, begin, frame)
+
+define count_up():
+    read_beside()
+    t = monotonic_ms()
+    do_all()
+    print_line("1500 steps, {round((monotonic_ms() - t) / 15) / 100} ms each, {how_many_fires()} fires, {how_many_passed()} buckets handed over, sum {sum()}")

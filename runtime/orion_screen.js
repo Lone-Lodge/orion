@@ -5,7 +5,7 @@
 // `main`, and a program with a window goes on after that.
 
 // The numbers of runtime/screen.h.
-const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13 };
+const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
 const COMMANDS = { a: 1, c: 2, x: 3 };
 const KEYS = [null,
   ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `Key${c}`),
@@ -28,7 +28,11 @@ function screenWindow(canvas) {
   const scale = () => devicePixelRatio || 1;
   const add = (kind, key = 0, x = 0, y = 0, text = '') => {
     const last = events[events.length - 1];
-    if (kind === EVENT.move && last && last.kind === kind) events.pop();
+    if (last && last.kind === kind && last.key === key) {
+      // Many small moves are one move.
+      if (kind === EVENT.move || kind === EVENT.fingerMove) events.pop();
+      if (kind === EVENT.look) { events.pop(); x += last.x; y += last.y; }
+    }
     if (kind === EVENT.keyDown) held.add(key);
     if (kind === EVENT.keyUp) held.delete(key);
     if (kind === EVENT.blur) held.clear();
@@ -105,20 +109,45 @@ function screenWindow(canvas) {
     else byHand();
   };
   let padsBefore = 0;
+  const sticksBefore = [0, 0, 0, 0];
   const pads = () => {
     let down = 0;
+    const sticks = [0, 0, 0, 0];
     const all = document.hasFocus() && navigator.getGamepads ? navigator.getGamepads() : [];
     for (const pad of all) {
       if (!pad || pad.mapping !== 'standard') continue;
       for (let i = 0; i < 16; i++) if (pad.buttons[i]?.pressed) down |= 1 << i;
       const [x, y] = pad.axes;
       down |= (y < -0.5) << 16 | (y > 0.5) << 17 | (x < -0.5) << 18 | (x > 0.5) << 19;
+      // Of several pads, the one that is pushed the most, and up is more.
+      for (const i of [0, 2]) {
+        const across = pad.axes[i] || 0, up = -pad.axes[i + 1] || 0;
+        if (Math.hypot(across, up) > Math.hypot(sticks[i], sticks[i + 1])) [sticks[i], sticks[i + 1]] = [across, up];
+      }
+    }
+    for (const i of [0, 2]) {
+      // In the middle they are never quite still, so the first part of the way is nothing.
+      const far = Math.hypot(sticks[i], sticks[i + 1]), by = far > 0.15 ? Math.min(1, (far - 0.15) / 0.85) / far * 1000 : 0;
+      const x = Math.trunc(sticks[i] * by), y = Math.trunc(sticks[i + 1] * by);
+      if (x !== sticksBefore[i] || y !== sticksBefore[i + 1]) add(EVENT.stick, 1 + i / 2, x, y);
+      [sticksBefore[i], sticksBefore[i + 1]] = [x, y];
     }
     for (let i = 0; i < 20; i++) if ((down ^ padsBefore) >> i & 1) add(down >> i & 1 ? EVENT.keyDown : EVENT.keyUp, PAD + i);
     padsBefore = down;
   };
   const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
   const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
+  // The first finger is the mouse too, and every finger has a number from 1 while it is down.
+  const fingers = [], first = (e) => e.pointerType !== 'touch' || e.isPrimary;
+  const finger = (e) => {
+    if (!fingers.includes(e.pointerId)) fingers[fingers.includes(null) ? fingers.indexOf(null) : fingers.length] = e.pointerId;
+    return fingers.indexOf(e.pointerId) + 1;
+  };
+  let keeps = false;
+  const keep = (on) => {
+    keeps = on;
+    if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
+  };
   const open = (keys = []) => {
     if (stops) stops.abort();
     stops = new AbortController();
@@ -132,7 +161,11 @@ function screenWindow(canvas) {
     if (canvas.tabIndex < 0) canvas.tabIndex = 0;
     canvas.style.outline = 'none';
     canvas.focus();
-    on(canvas, 'pointermove', (e) => add(EVENT.move, 0, ...at(e)));
+    on(canvas, 'pointermove', (e) => {
+      if (document.pointerLockElement === canvas) return add(EVENT.look, 0, e.movementX * scale(), e.movementY * scale());
+      if (e.pointerType === 'touch') add(EVENT.fingerMove, finger(e), ...at(e));
+      if (first(e)) add(EVENT.move, 0, ...at(e));
+    });
     on(canvas, 'pointerdown', (e) => {
       const [x, y] = at(e), write = e.pointerType !== 'mouse' && shown.some((f) => x >= f[0] && y >= f[1] && x < f[0] + f[2] && y < f[1] + f[3]);
       if (write) {
@@ -143,12 +176,23 @@ function screenWindow(canvas) {
         asked = 2;
       } else canvas.focus();
       try { canvas.setPointerCapture(e.pointerId); } catch { /* one that a test made */ }
+      // A browser gives the mouse away only when somebody presses, and may say no.
+      if (keeps && e.pointerType === 'mouse' && document.pointerLockElement !== canvas) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+      if (e.pointerType === 'touch') add(EVENT.fingerDown, finger(e), ...at(e));
+      if (!first(e)) return e.preventDefault();
       add(EVENT.move, 0, ...at(e));
       add(EVENT.down, button(e), ...at(e));
       e.preventDefault();
     });
-    on(canvas, 'pointerup', (e) => add(EVENT.up, button(e), ...at(e)));
-    on(canvas, 'pointercancel', (e) => add(EVENT.up, button(e), ...at(e)));
+    const lifted = (e) => {
+      if (e.pointerType === 'touch') {
+        add(EVENT.fingerUp, finger(e), ...at(e));
+        fingers[fingers.indexOf(e.pointerId)] = null;
+      }
+      if (first(e)) add(EVENT.up, button(e), ...at(e));
+    };
+    on(canvas, 'pointerup', lifted);
+    on(canvas, 'pointercancel', lifted);
     on(canvas, 'contextmenu', (e) => e.preventDefault());
     on(canvas, 'wheel', (e) => {
       const notch = e.deltaMode ? 3 : 100;
@@ -173,8 +217,8 @@ function screenWindow(canvas) {
     });
   };
   return {
-    open, fit, pads, scale, held, copy,
-    close: () => { if (stops) stops.abort(); paper?.remove(); },
+    open, fit, keep, pads, scale, held, copy,
+    close: () => { keep(false); if (stops) stops.abort(); paper?.remove(); },
     begin: () => { shown = fields; fields = []; asked--; },
     field: (...box) => { fields.push(box); },
     // The program may not have seen yet that the field was touched.
@@ -480,6 +524,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
 
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
+    window_keep_mouse: (on) => page.keep(!!on),
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,
     window_height: () => canvas.height,
