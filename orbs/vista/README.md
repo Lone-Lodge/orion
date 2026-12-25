@@ -28,6 +28,9 @@ draw_scene(edit render, view, scenery(v) + houses + waters(v))
   have its own roads and houses. When they change, say so with `changed_in`; what was there
   is shown until the new is made.
 
+For a map that is seen from high above, `new_vista(far, room, fine, groves)`: `fine` is how detailed
+the ground is, 2 as usual, and `groves` how far away a forest has trees that stand up out of it.
+
 `Stock` holds copies on the card that come and go a few at a time, without the rest being
 sent again.
 
@@ -35,7 +38,7 @@ sent again.
 |---|---|
 | the country | `new_vista` `see` `scenery` `waters` `changed_in` `is_settled` |
 | to stand on | `height_in` `water_in` |
-| things of a game | `new_stock` `put_things` `take_things` `seen_far` |
+| things of a game | `new_stock` `put_things` `take_things` `seen_far` `far_look` |
 
 ## Numbers
 
