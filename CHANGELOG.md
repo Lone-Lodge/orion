@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **People in clothes on the island** - `examples/island` has them in the sweaters and jeans of `clothes`, and those who
+  are near have faces of `folk` that look at whoever is steered and are afraid when it burns.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
