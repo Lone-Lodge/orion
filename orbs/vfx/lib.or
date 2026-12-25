@@ -1,7 +1,7 @@
 # vfx - fire, smoke, dust, sparks and water by the thousand, on the graphics card, in air
 # that goes round what stands there.
 #
-#   Vfx  new_vfx  stir  lights
+#   Vfx  new_vfx  stir  lights  blown
 #   fire  smoke  dust  sparks  spray  spray_reaches  burst  gust  clear_air
 #   around  Stands  stands  on_ground
 #   for an effect of your own: Effect  own_effect  add_effect  emit  Birth  birth
@@ -27,8 +27,9 @@ use shape
 # --- What the card reads ---
 
 # A part of the air: how it goes, in metres a second, how hot it is, how much smoke there
-# is in it, how wet it is, and how it swells, as from a blast.
-public type Cell: go: Vec3, heat: f32, smoke: f32, wet: f32, swell: f32, spare: f32
+# is in it, how wet it is, how it swells, as from a blast, and how much of the mist is gone
+# from it, 0 to 1.
+public type Cell: go: Vec3, heat: f32, smoke: f32, wet: f32, swell: f32, bare: f32
 
 # The box of air. `low` is its lowest corner, `shift` how far that moved since the picture
 # before, `cell` how wide a cell is, and there are `across` cells along x and z and `high`
@@ -45,7 +46,7 @@ public type Mote: at: Vec3, age: f32, go: Vec3, life: f32, paint: Vec3, size: f3
 public type Birth: at: Vec3, wide: f32, go: Vec3, spread: f32, paint: Vec3, size: f32, life: f32, heat: f32, weight: f32, kind: f32, count: i32, first: i32, pool: i32, seed: f32
 
 # What is done to the air within `wide` of a place, for `left` seconds.
-type Push: at: Vec3, wide: f32, go: Vec3, heat: f32, smoke: f32, wet: f32, swell: f32, left: f32
+type Push: at: Vec3, wide: f32, go: Vec3, heat: f32, smoke: f32, wet: f32, swell: f32, bare: f32, left: f32
 
 # How hard the air presses in a cell, how much more comes in than goes out, and which of the
 # six cells around it are open, a bit for each.
@@ -96,7 +97,7 @@ define is_solid(p: Vec3, solids: Picture, room: Room) -> truth:
     is_filled(to_whole(floor(c.x)), to_whole(floor(c.y)), to_whole(floor(c.z)), solids, room)
 
 define mix_cell(a: Cell, b: Cell, part: f32) -> Cell:
-    Cell{go: mix(a.go, b.go, part), heat: blend(a.heat, b.heat, part), smoke: blend(a.smoke, b.smoke, part), wet: blend(a.wet, b.wet, part), swell: 0, spare: 0}
+    Cell{go: mix(a.go, b.go, part), heat: blend(a.heat, b.heat, part), smoke: blend(a.smoke, b.smoke, part), wet: blend(a.wet, b.wet, part), swell: 0, bare: blend(a.bare, b.bare, part)}
 
 define blend(a: f32, b: f32, part: f32) -> f32:
     a + (b - a) * part
@@ -106,7 +107,7 @@ public define air_at(p: Vec3, cells: list of Cell, room: Room) -> Cell:
     example air_at(vec3(9, 0, 0), [], Room{low: vec3(0, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0, wind: vec3(2, 0, 0), time: 0, across: 2, high: 2, ground_across: 0, ground_step: 1}).go.x is 2
     c = in_cells(p, room)
     if c.x < 0 or c.y < 0 or c.z < 0 or c.x >= room.across or c.y >= room.high or c.z >= room.across:
-        return Cell{go: room.wind, heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0}
+        return Cell{go: room.wind, heat: 0, smoke: 0, wet: 0, swell: 0, bare: 0}
     x = clamp(c.x - 0.5, 0, room.across - 1.001)
     y = clamp(c.y - 0.5, 0, room.high - 1.001)
     z = clamp(c.z - 0.5, 0, room.across - 1.001)
@@ -131,7 +132,7 @@ define ground_at(p: Vec3, heights: list of f32, room: Room) -> f32:
 # One: every cell takes what the air brings there, and what is done to it.
 define flow(i: number, edit next: list of Cell, cells: list of Cell, pushes: list of Push, solids: Picture, room: Room):
     p = middle_of(i, room)
-    still = Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0}
+    still = Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, bare: 0}
     if is_solid(p, solids, room):
         next[i] = still
         return
@@ -143,6 +144,8 @@ define flow(i: number, edit next: list of Cell, cells: list of Cell, pushes: lis
     edit heat = c.heat * exp(-1.1 * room.step)
     edit smoke = c.smoke * exp(-0.22 * room.step)
     edit wet = c.wet * exp(-0.7 * room.step)
+    # Heat takes the mist out of the air, a blast does it at once, and it comes back slowly.
+    edit bare = c.bare * exp(-0.12 * room.step) + (min(c.heat, 1) * 1.5 - 0.01) * room.step
     edit swell: f32 = 0
     # What moves by itself comes to rest in the wind.
     go = mix(room.wind, go, exp(-0.35 * room.step))
@@ -156,11 +159,12 @@ define flow(i: number, edit next: list of Cell, cells: list of Cell, pushes: lis
             smoke += push.smoke * part
             wet += push.wet * part
             swell += push.swell * part
+            bare += push.bare * part
     # Water takes the heat.
     heat = heat * exp(-6 * wet * room.step)
     fast = magnitude(go)
     if fast > 40: go = scale(go, 40 / fast)
-    next[i] = Cell{go: go, heat: min(heat, 6), smoke: min(smoke, 6), wet: min(wet, 3), swell: swell, spare: 0}
+    next[i] = Cell{go: go, heat: min(heat, 6), smoke: min(smoke, 6), wet: min(wet, 3), swell: swell, bare: clamp(bare, 0, 1)}
 
 # The speed of the air in the cell beside, along one way. Out of the box it is as here.
 define go_in(x: number, y: number, z: number, cells: list of Cell, room: Room, mine: Vec3) -> Vec3:
@@ -450,8 +454,14 @@ define swap_far(i: number, edit order: list of Order, before: list of Order, tur
 
 # A pixel of a cloud: `on` is where in its square, `sun` and `around` the light that comes
 # to it from one side and from all, `toward` the way to the sun as the eye has it, and
-# `mote` its age from 0 to 1, how thick it is, its seed and how it glows.
-public type Puff: at: Vec4, on: Vec2, place: Vec3, across: Vec3, deep: f32, size: f32, paint: Vec3, sun: Vec3, around: Vec3, toward: Vec3, mote: Vec4
+# `mote` its age from 0 to 1, how thick it is, its seed and how it glows. `veil` is the mist
+# before it: its light, and how much comes through.
+public type Puff: at: Vec4, on: Vec2, place: Vec3, across: Vec3, deep: f32, size: f32, paint: Vec3, sun: Vec3, around: Vec3, toward: Vec3, mote: Vec4, veil: Vec4
+
+# The mist between a place and the eye: its light, and how much comes through.
+define veil_at(place: Vec3, air: Air, mist_picture: Picture) -> Vec4:
+    c = in_mist(vec4(0, 0, 0, 1), place, air, mist_picture)
+    vec4(c.x, c.y, c.z, through_mist(place, air, mist_picture))
 
 gone = Vec4{x: -2, y: -2, z: 0, w: 1}
 
@@ -466,10 +476,10 @@ define left_through(p: Vec3, way: Vec3, cells: list of Cell, room: Room) -> f32:
 # the sun through the smoke in between, of the sky, and of the lamps. An effect of your own
 # can use it as it is.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define cloud_corner(corner: number, item: number, motes: list of Mote, order: list of Order, cells: list of Cell, room: Room, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture) -> Puff:
+public define cloud_corner(corner: number, item: number, motes: list of Mote, order: list of Order, cells: list of Cell, room: Room, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, mist_picture: Picture) -> Puff:
     m = motes[order[item].who]
     nothing = vec3(0, 0, 0)
-    if m.age >= m.life: return Puff{at: gone, on: vec2(0, 0), place: nothing, across: vec3(0, 0, 1), deep: 0, size: 0, paint: nothing, sun: nothing, around: nothing, toward: nothing, mote: vec4(1, 0, 0, 0)}
+    if m.age >= m.life: return Puff{at: gone, on: vec2(0, 0), place: nothing, across: vec3(0, 0, 1), deep: 0, size: 0, paint: nothing, sun: nothing, around: nothing, toward: nothing, mote: vec4(1, 0, 0, 0), veil: vec4(0, 0, 0, 1)}
     old = m.age / m.life
     size = m.size * (0.45 + 1.75 * sqrt(old))
     to = square_corner(corner)
@@ -493,7 +503,8 @@ public define cloud_corner(corner: number, item: number, motes: list of Mote, or
             around = add(around, scale(l.colour, min(strong, 1.6 / max(l.colour.x, max(l.colour.y, l.colour.z)))))
     Puff{at: at, on: to, place: place, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), size: size, paint: m.paint,
         sun: scale(air.sunlight, free * (0.75 + 0.9 * pow(through, 6))), around: around,
-        toward: vec3(dot(air.sun, right), dot(air.sun, up), 0 - dot(air.sun, air.ahead)), mote: vec4(old, thick_at(m), m.seed, if m.kind > 0.5 then 1.25 - m.age * 1.5 else 0)}
+        toward: vec3(dot(air.sun, right), dot(air.sun, up), 0 - dot(air.sun, air.ahead)), mote: vec4(old, thick_at(m), m.seed, if m.kind > 0.5 then 1.25 - m.age * 1.5 else 0),
+        veil: veil_at(m.at, air, mist_picture)}
 
 # Soft when it is born and when it goes, and thinner as it spreads.
 define thick_at(m: Mote) -> f32:
@@ -547,7 +558,7 @@ public define cloud_paint(s: Puff, puffs: Picture, depths: Picture, air: Air) ->
     if hot > 0:
         light = add(light, scale(mix(vec3(1, 0.09, 0.004), vec3(1, 0.4, 0.06), hot), hot * hot * 3.2 / air.bright))
     out = finished(light, s.place, air)
-    vec4(out.x, out.y, out.z, thick * soft_end(s.deep, s.across, 0.25 + s.size * 0.5, depths, air) * 0.8)
+    vec4(out.x * s.veil.w + s.veil.x, out.y * s.veil.w + s.veil.y, out.z * s.veil.w + s.veil.z, thick * soft_end(s.deep, s.across, 0.25 + s.size * 0.5, depths, air) * 0.8)
 
 # The sixteen pictures: how thick, and which way it faces to the right and up. They are
 # drawn once.
@@ -601,7 +612,7 @@ define flame_sheet(s: Sheet) -> Vec4:
 # A flame stands up along the way it goes.
 type Flame: at: Vec4, on: Vec2, across: Vec3, deep: f32, size: f32, mote: Vec4
 
-define flame_corner(corner: number, item: number, motes: list of Mote, cells: list of Cell, room: Room, air: Air) -> Flame:
+define flame_corner(corner: number, item: number, motes: list of Mote, cells: list of Cell, room: Room, air: Air, mist_picture: Picture) -> Flame:
     m = motes[item]
     if m.age >= m.life: return Flame{at: gone, on: vec2(0, 0), across: vec3(0, 0, 1), deep: 0, size: 0, mote: vec4(1, 0, 0, 0)}
     old = m.age / m.life
@@ -613,9 +624,9 @@ define flame_corner(corner: number, item: number, motes: list of Mote, cells: li
     high = size * (1.1 + min(magnitude(m.go) * 0.08, 0.6))
     place = add(m.at, add(scale(right, to.x * size), scale(along, (to.y + 0.55) * high)))
     at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
-    # Smoke in between hides it.
+    # Smoke and mist in between hide it.
     way = sub(air.eye, m.at)
-    hidden = left_through(m.at, scale(way, 1 / max(magnitude(way), 0.01)), cells, room)
+    hidden = left_through(m.at, scale(way, 1 / max(magnitude(way), 0.01)), cells, room) * through_mist(m.at, air, mist_picture)
     Flame{at: at, on: to, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), size: size, mote: vec4(old, hidden, m.seed, m.heat)}
 
 # The colour of what burns, from the hottest, 1, to where it no longer shines.
@@ -652,7 +663,7 @@ define streak_place(m: Mote, to: Vec2, long: f32, thick: f32, air: Air) -> Vec3:
     middle = sub(m.at, scale(tail, 0.5 - to.y * 0.5))
     add(middle, add(scale(side, to.x * size), scale(ahead, (if dot(ahead, tail) < 0 then 0 - to.y else to.y) * size)))
 
-define spark_corner(corner: number, item: number, motes: list of Mote, cells: list of Cell, room: Room, air: Air) -> Streak:
+define spark_corner(corner: number, item: number, motes: list of Mote, cells: list of Cell, room: Room, air: Air, mist_picture: Picture) -> Streak:
     m = motes[item]
     if m.age >= m.life: return Streak{at: gone, on: vec2(0, 0), across: vec3(0, 0, 1), deep: 0, colour: vec4(0, 0, 0, 0)}
     old = m.age / m.life
@@ -661,14 +672,14 @@ define spark_corner(corner: number, item: number, motes: list of Mote, cells: li
     at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     flicker = 0.75 + 0.25 * sin(m.age * 40 + m.seed * 100)
     c = heat_colour(clamp(1.05 - old * 0.75, 0, 1))
-    hidden = left_through(m.at, norm(sub(air.eye, m.at)), cells, room)
+    hidden = left_through(m.at, norm(sub(air.eye, m.at)), cells, room) * through_mist(m.at, air, mist_picture)
     Streak{at: at, on: to, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), colour: vec4(c.x, c.y, c.z, hidden * flicker * (1 - soft(0.7, 1, old)))}
 
 define spark_paint(s: Streak, depths: Picture, air: Air) -> Vec4:
     if far_behind(s.across, depths, air) < s.deep - 0.06: return vec4(0, 0, 0, 0)
     vec4(s.colour.x, s.colour.y, s.colour.z, s.colour.w * soft(1, 0.15, abs(s.on.x)) * soft(1, 0.4, abs(s.on.y)))
 
-define drop_corner(corner: number, item: number, motes: list of Mote, air: Air, near_shade: Picture, far_shade: Picture, lamps: list of Lamp) -> Streak:
+define drop_corner(corner: number, item: number, motes: list of Mote, air: Air, near_shade: Picture, far_shade: Picture, lamps: list of Lamp, mist_picture: Picture) -> Streak:
     m = motes[item]
     if m.age >= m.life: return Streak{at: gone, on: vec2(0, 0), across: vec3(0, 0, 1), deep: 0, colour: vec4(0, 0, 0, 0)}
     to = square_corner(corner)
@@ -681,8 +692,14 @@ define drop_corner(corner: number, item: number, motes: list of Mote, air: Air, 
         l = lamps[i]
         away = distance(l.at, m.at)
         if away < l.reach: light = add(light, scale(l.colour, (1 - away / l.reach) * 0.4 / (away * away + 0.5)))
-    c = finished(times(m.paint, light), m.at, air)
+    c = in_mist(finished(times(m.paint, light), m.at, air), m.at, air, mist_picture)
     Streak{at: at, on: to, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), colour: vec4(c.x, c.y, c.z, 0.55 * (1 - soft(0.6, 1, m.age / m.life)))}
+
+# How thick the mist is when the air has been at it.
+define blown_mist(s: InAir, mist: Mist, banks: list of Bank, cells: list of Cell, room: Room) -> Vec4:
+    m = mist_at(s.place, mist, banks)
+    left = 1 - air_at(s.place, cells, room).bare
+    vec4(m.x, m.y, m.z, m.w * left * left)
 
 # --- For the program ---
 
@@ -701,11 +718,11 @@ type Flash: lamp: Lamp, left: f32
 # All there is of it, kept from one picture to the next. `wind` is how the air goes when
 # nothing is done to it, in metres a second, and may be changed at any time, as may `turns`,
 # how often the pressure is evened out in each picture: more is truer and takes longer.
-public type Vfx: wind: Vec3, turns: number, room: Room, pools: list of Pool, pushes: list of Push, fires: list of Lamp, flashes: list of Flash, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, presses: list of Given, puffs: Given, flames: Given, works: Works, quad: Model, seed: number, until: number
+public type Vfx: wind: Vec3, turns: number, room: Room, pools: list of Pool, pushes: list of Push, fires: list of Lamp, flashes: list of Flash, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, presses: list of Given, puffs: Given, flames: Given, works: Works, quad: Model, seed: number, until: number, blown: Look, misty: truth
 
 no_mote = Mote{at: Vec3{x: 0, y: 0, z: 0}, age: 0, go: Vec3{x: 0, y: 0, z: 0}, life: 0, paint: Vec3{x: 0, y: 0, z: 0}, size: 0, heat: 0, weight: 0, seed: 0, kind: 0}
 no_birth = Birth{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, spread: 0, paint: Vec3{x: 1, y: 1, z: 1}, size: 0.1, life: 1, heat: 0, weight: 0, kind: 0, count: 0, first: 0, pool: 1, seed: 0}
-no_push = Push{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, heat: 0, smoke: 0, wet: 0, swell: 0, left: 0}
+no_push = Push{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, heat: 0, smoke: 0, wet: 0, swell: 0, bare: 0, left: 0}
 
 # The box of air is `across` cells wide and `high` cells high, each of them `cell` metres.
 # It follows what the eye looks at.
@@ -714,7 +731,7 @@ public define new_vfx(cell: f32 = 0.5, across = 64, high = 32) -> Vfx:
     require across > 1 and high > 1
     require cell > 0
     count = across * across * high
-    still_air = many(count, Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0})
+    still_air = many(count, Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, bare: 0})
     calm = many(count, Press{press: 0, over: 0, open: 0})
     flat: list of f32 = []
     nothing: list of Corner = []
@@ -728,7 +745,8 @@ public define new_vfx(cell: f32 = 0.5, across = 64, high = 32) -> Vfx:
         works: Works{flow: work(shader_of(flow)), pile_up: work(shader_of(pile_up)), even_press: work(shader_of(even_press)), release: work(shader_of(release)),
             note_far: work(shader_of(note_far)), swap_far: work(shader_of(swap_far)),
             fill: look(shader_of(fill_corner), shader_of(fill_paint)), ground: look(shader_of(ground_corner), shader_of(ground_paint))},
-        quad: Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: 6, reach: 0}, seed: 1, until: 0}
+        quad: Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: 6, reach: 0}, seed: 1, until: 0,
+        blown: own_mist(shader_of(blown_mist)), misty: false}
     clouds = look(shader_of(cloud_corner), shader_of(cloud_paint))
     _ = add_effect(edit fx, Effect{name: "clouds", motion: work(shader_of(drift)), look: clouds, count: 8192, sorted: true})
     _ = add_effect(edit fx, Effect{name: "drops", motion: work(shader_of(splash)), look: look(shader_of(drop_corner), shader_of(spark_paint)), count: 16384, sorted: false})
@@ -829,7 +847,7 @@ public define smoke(edit fx: Vfx, at: Vec3, wide: f32, paint: Vec3 = vec3(0.32, 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define dust(edit fx: Vfx, at: Vec3, wide: f32, paint: Vec3 = vec3(0.52, 0.46, 0.38)):
     require wide > 0
-    blow_on(edit fx, Push{..no_push, at: at, wide: max(wide, fx.room.cell * 1.3), smoke: 2, swell: 1.5, left: 0.12})
+    blow_on(edit fx, Push{..no_push, at: at, wide: max(wide, fx.room.cell * 1.3), smoke: 2, swell: 1.5, bare: 0.15, left: 0.12})
     emit(edit fx, clouds, Birth{..birth(at, 5 + round(9 * wide)), wide: wide * 0.6, go: vec3(0, 0.5, 0), spread: 1.2 + wide * 0.6, size: 0.3 + wide * 0.38, life: 5.5, weight: 0.22, paint: paint})
 
 # Glowing grains that go `way`, once: iron against stone, or a fire that somebody kicks.
@@ -866,6 +884,8 @@ public define spray_reaches(at: Vec3, way: Vec3, place: Vec3) -> f32:
 public define burst(edit fx: Vfx, at: Vec3, wide: f32):
     require wide > 0
     blow_on(edit fx, Push{..no_push, at: at, wide: max(wide * 0.45, fx.room.cell * 1.5), heat: 0.25, smoke: 0.12, swell: 7, left: 0.16})
+    # It throws the mist out farther than the fire gets.
+    blow_on(edit fx, Push{..no_push, at: at, wide: wide * 1.8, bare: 0.4, left: 0.16})
     emit(edit fx, clouds, Birth{..birth(sub(at, vec3(0, wide * 0.12, 0)), 14 + round(wide * 5)), wide: wide * 0.25, go: vec3(0, 0.3, 0), spread: wide * 1.7, size: 0.3 + wide * 0.13, life: 5, weight: 0.35, paint: vec3(0.5, 0.44, 0.36)})
     # The ball of fire is smoke that glows until it is cold.
     emit(edit fx, clouds, Birth{..birth(at, 40 + round(wide * 14)), wide: wide * 0.2, go: vec3(0, 2, 0), spread: wide * 1.5, size: 0.4 + wide * 0.17, life: 5, heat: 1.6, kind: 1, paint: vec3(0.16, 0.145, 0.135)})
@@ -1001,7 +1021,7 @@ public define stir(edit fx: Vfx, v: View) -> list of Copies:
         first = fx.until is 0
         if first:
             # The air goes as the wind does from the start.
-            calm = many(fx.cells[0].count, Cell{go: fx.wind, heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0})
+            calm = many(fx.cells[0].count, Cell{go: fx.wind, heat: 0, smoke: 0, wet: 0, swell: 0, bare: 0})
             fx.cells = [replace_data(fx.cells[0], calm), fx.cells[1]]
         shift = if first then vec3(0, 0, 0) else sub(low, fx.room.low)
         if first or magnitude(shift) > 0.001: fx.fresh = true
@@ -1009,7 +1029,8 @@ public define stir(edit fx: Vfx, v: View) -> list of Copies:
         now = fx.room.time
         edit busy = length(fx.pushes) > 0
         loop p in fx.pools: busy = busy or p.until > now
-        if busy or first: fx.until = now + 4
+        # Mist takes longer to come back than the air to come to rest.
+        if busy or first: fx.until = now + (if fx.misty then 26 else 4)
         room = one(fx.room)
         if fx.fresh:
             fill_solids(fx, room)
@@ -1028,6 +1049,20 @@ public define stir(edit fx: Vfx, v: View) -> list of Copies:
         fx.flashes = loop f in fx.flashes where f.left > step: collect Flash{..f, left: f.left - step}
     fx.fires = []
     seen_now(fx)
+
+# The mist for `Render.fog`, with holes where it burns and where something went off, that drift
+# with the air and close again. Say it for every picture, after `stir`. A `look` of your own
+# is kept, and may ask for `cells` and `room`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define blown(edit fx: Vfx, fog: Fog) -> Fog:
+    fx.misty = true
+    edit more = fog.more
+    more["cells"] = fx.cells[0]
+    more["room"] = one(fx.room)
+    look = choose fog.look:
+        some(own) then own
+        none then fx.blown
+    Fog{..fog, look: some(look), more: more}
 
 define seen_now(fx: Vfx) -> list of Copies:
     room = one(fx.room)
@@ -1052,7 +1087,7 @@ define box_of(across: number, high: number, walls: function(number, number, numb
                 if walls(x, y, z): pixels[(y // 8 * across + z) * wide + y % 8 * across + x] = vec4(1, 1, 1, 1)
     count = across * across * high
     Box{room: Room{low: vec3(0, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0.03, wind: vec3(0, 0, 0), time: 0, across: across as i32, high: high as i32, ground_across: 0, ground_step: 1},
-        cells: many(count, Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0}), presses: many(count, Press{press: 0, over: 0, open: 0}), solids: Picture{width: wide, height: tall, pixels: pixels}}
+        cells: many(count, Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, bare: 0}), presses: many(count, Press{press: 0, over: 0, open: 0}), solids: Picture{width: wide, height: tall, pixels: pixels}}
 
 define next_air(edit b: Box, pushes: list of Push):
     count = length(b.cells)
@@ -1076,6 +1111,16 @@ define test_hot_air_goes_up():
     # What goes up is drawn in from the sides, at the bottom.
     require air_at(vec3(2.5, 1.5, 4.5), b.cells, b.room).go.x > 0.005
     require air_at(vec3(6.5, 1.5, 4.5), b.cells, b.room).go.x < -0.005
+
+define test_a_blast_opens_the_mist_and_it_closes_again():
+    edit b = box_of(8, 8, (_x: number, _y: number, _z: number) -> truth: false)
+    i = cell_number(4, 4, 4, b.room)
+    next_air(edit b, [Push{..no_push, at: middle_of(i, b.room), wide: 2, swell: 7, bare: 0.8, left: 0.1}])
+    opened = b.cells[i].bare
+    require opened > 0.5
+    require b.cells[0].bare is 0
+    loop _i in 0 until 30: next_air(edit b, [])
+    require b.cells[i].bare < opened
 
 define test_air_goes_round_a_wall_and_not_through_it():
     # A wall across the box with a gap in it for z from 6 and up.
