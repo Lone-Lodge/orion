@@ -51,8 +51,9 @@ type MindWish: want: number, weight: f32
 type MindSort: name: text, sees: f32, cone: f32, hears: f32, wishes: list of MindWish, unless: list of number, bad: list of number
 
 # What is noticed. `named` are those the text tells of, and the others are what the rules
-# say can give somebody something: a well, a bed of herbs.
-type MindSign: name: text, mark: number, far: f32, blame: f32, thanks: f32, forgets: f32, named: truth, takes: f32, loud: f32
+# say can give somebody something: a well, a bed of herbs. `side` is `foes` when all that
+# anybody wants with it is about those, so that nobody keeps all its friends in mind.
+type MindSign: name: text, mark: number, far: f32, blame: f32, thanks: f32, forgets: f32, named: truth, takes: f32, loud: f32, side: Side
 
 type MindAim: at_self, at_marked, at_glimpsed, at_lost, at_disliked, at_liked, at_leader, at_own
 
@@ -175,7 +176,8 @@ define not_said_of(e: MindEntry) -> text:
     if e.sort is not MindKind.a_band and e.tasks is not none: return "tasks"
     ""
 
-# Minds from a scene that is read already, as by `embed "village.minds" as Scene<MindEntry>`.
+# Minds from a scene that is read already. For a text in the program there is
+# `read_minds(embed "village.minds", book)`.
 # no example: needs a scene - proven by test_what_is_wrong_in_minds_is_told
 public define minds_of(scene: Scene<MindEntry>, book: Book) -> result MindBook:
     edit m = MindMaker{out: MindBook{sorts: [], signs: [], wants: [], ways: [], passes: [], spots: [], bands: []}, book: book, why: "", counted: []}
@@ -190,7 +192,7 @@ public define minds_of(scene: Scene<MindEntry>, book: Book) -> result MindBook:
             # A sound is a word that the rules `tell`, or that the game makes.
             loud = told_or(t.has.loud, 0)
             mark = if loud > 0 then -1 else mark_named(edit m, t.path, name)
-            m.out.signs = append(m.out.signs, MindSign{name: if loud > 0 then name else t.path, mark: mark, takes: told_or(t.has.takes, 0), loud: loud, far: told_or(t.has.far, 0), blame: told_or(t.has.blame, 0), thanks: told_or(t.has.thanks, 0), forgets: told_or(t.has.forgets, 60), named: true})
+            m.out.signs = append(m.out.signs, MindSign{name: if loud > 0 then name else t.path, mark: mark, takes: told_or(t.has.takes, 0), loud: loud, side: Side.anyone, far: told_or(t.has.far, 0), blame: told_or(t.has.blame, 0), thanks: told_or(t.has.thanks, 0), forgets: told_or(t.has.forgets, 60), named: true})
         choose t.has.make:
             some(goal) then
                 choose goal:
@@ -210,6 +212,11 @@ public define minds_of(scene: Scene<MindEntry>, book: Book) -> result MindBook:
     loop t in scene.things:
         if t.has.sort is MindKind.mind: add_sort(edit m, t.path, t.has)
         if t.has.sort is MindKind.a_band: add_band_sort(edit m, t.path, t.has)
+    loop i, sign in m.out.signs:
+        edit sides: list of Side = []
+        loop w in m.out.wants:
+            if w.sign is i and not has(sides, w.side): sides = append(sides, w.side)
+        if length(sides) is 1 and sign.blame is 0 and sign.thanks is 0: m.out.signs[i] = MindSign{..sign, side: sides[0]}
     if m.why is not "" then error(m.why) else ok(m.out)
 
 define number_named(edit m: MindMaker, path: text, name: text) -> number:
@@ -442,7 +449,7 @@ define learn_state(edit m: MindMaker, state: number):
     # The text tells of it already, by this name or by another mark that it has.
     loop sign in m.out.signs:
         if sign.named and span_has_mark(m.book, m.book.states[state], sign.mark): return
-    m.out.signs = append(m.out.signs, MindSign{name: m.book.state_names[state], mark: mark, far: 0, blame: 0, thanks: 0, forgets: never, named: false, takes: 0, loud: 0})
+    m.out.signs = append(m.out.signs, MindSign{name: m.book.state_names[state], mark: mark, far: 0, blame: 0, thanks: 0, forgets: never, named: false, takes: 0, loud: 0, side: Side.anyone})
 
 define learn_passes(edit m: MindMaker):
     loop a in m.out.ways:
@@ -641,21 +648,34 @@ define fact_at(m: Minds, slot: number, about: Id, sign: number) -> number:
         if m.facts[i].sign is sign and m.facts[i].about is about: return i
     -1
 
-# Puts a fact in, in the place of what it knew of the same, or of what matters least.
-define learn(edit m: Minds, mb: MindBook, slot: number, f: Fact):
-    edit at = fact_at(m, slot, f.about, f.sign)
-    if at >= 0:
-        was = m.facts[at]
-        m.facts[at] = Fact{..f, shut: was.shut, deed: if f.deed < 0 and f.holds is was.holds then was.deed else f.deed}
+# Puts a fact in, in the place of what it knew of the same, or of what matters least to one
+# who is at `here`: what is over, and then what is long ago or far away.
+define learn(edit m: Minds, mb: MindBook, slot: number, here: Vec3, f: Fact):
+    known = fact_at(m, slot, f.about, f.sign)
+    if known >= 0:
+        was = m.facts[known]
+        m.facts[known] = Fact{..f, shut: was.shut, deed: if f.deed < 0 and f.holds is was.holds then was.deed else f.deed}
         return
-    edit least = 1000000000000000.0
+    at = least_worth(m, mb, slot, here, f.seen - distance(f.at, here) * 0.1)
+    if at >= 0: m.facts[at] = f
+
+# The place of what matters least, or -1 if all of it matters more than something new worth
+# `new`. On its own, for a function that both goes through a list and writes to it copies it.
+define least_worth(m: Minds, mb: MindBook, slot: number, here: Vec3, new: number) -> number:
+    edit least = 1000000000.0 + new
+    edit at = -1
     loop i in slot * facts_each until (slot + 1) * facts_each:
-        old = m.facts[i]
-        worth = if old.sign < 0 then -1.0 else (if not remembered_still(m, mb, old) then 0.0 else if not old.holds then 1000000.0 + old.seen else 1000000000.0 + old.seen)
+        # Field by field: a whole fact taken out costs three times as much.
+        sign = m.facts[i].sign
+        seen = m.facts[i].seen
+        edit worth = -1.0
+        if sign >= 0:
+            worth = 0
+            if m.clock - seen <= mb.signs[sign].forgets: worth = (if m.facts[i].holds then 1000000000.0 else 1000000.0) + seen - distance(m.facts[i].at, here) * 0.1
         if worth < least:
             least = worth
             at = i
-    m.facts[at] = f
+    at
 
 define learn_deed(edit m: Minds, slot: number, d: Deed_known):
     edit at = slot * deeds_each
@@ -764,9 +784,16 @@ define look(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, 
     here = at.items[id.slot]
     edit farthest = sort.sees
     loop s in mb.signs: farthest = max(farthest, s.far)
+    # What all, friends and foes can have that it has something to do with.
+    edit of_friends = 0
+    edit of_foes = 0
+    loop i, s in mb.signs:
+        if s.side is not Side.foes: of_friends = of_friends | (1 << i)
+        if s.side is not Side.friends: of_foes = of_foes | (1 << i)
+    own_side = fx.sides[id.slot]
     loop slot in shown:
-        bits = signs[slot]
-        if slot is not id.slot:
+        bits = signs[slot] & (if fx.sides[slot] is own_side then of_friends else of_foes)
+        if bits is not 0 and slot is not id.slot:
             them = Id{slot: slot, turn: fx.turns[slot]}
             if has_part(at, world, them) and distance(at.items[slot], here) <= farthest:
                 near_by = in_sight(sort, mind.facing, here, at.items[slot], 0, clear)
@@ -775,7 +802,7 @@ define look(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, 
                         if near_by or s.far > sort.sees and in_sight(sort, mind.facing, here, at.items[slot], s.far, clear):
                             # What is near is made out sooner.
                             sure = if s.takes <= 0 then 1 else gone_by / (s.takes * clamp(distance(at.items[slot], here) / max(sort.sees, 0.1), 0.1, 1))
-                            learn_seen(edit m, mb, fx, book, id, them, i, at.items[slot], sure)
+                            learn_seen(edit m, mb, fx, book, id, them, i, here, at.items[slot], sure)
     # What it knew of and does not see where it should be is no longer so.
     loop i in id.slot * facts_each until (id.slot + 1) * facts_each:
         f = m.facts[i]
@@ -809,14 +836,14 @@ define sees_now(m: Minds, slot: number, about: Id) -> truth:
         if f.sign >= 0 and f.about is about and f.seen >= m.clock and f.sure >= 1 and f.by is none_such: return true
     false
 
-define learn_seen(edit m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, them: Id, sign: number, place: Vec3, more: f32):
+define learn_seen(edit m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, them: Id, sign: number, here: Vec3, place: Vec3, more: f32):
     i = fact_at(m, id.slot, them, sign)
     known = i >= 0 and remembered_still(m, mb, m.facts[i])
     # What one has once been sure of is known at the first glance.
     sure = if not known then more else if m.facts[i].sure >= 1 then 1 else m.facts[i].sure + more
     if sure < 1:
         got = if known then m.facts[i].got else m.clock
-        learn(edit m, mb, id.slot, Fact{..no_fact, about: them, sign: sign, holds: true, at: place, seen: m.clock, got: got, sure: sure})
+        learn(edit m, mb, id.slot, here, Fact{..no_fact, about: them, sign: sign, holds: true, at: place, seen: m.clock, got: got, sure: sure})
         return
     # Known already, and only seen again.
     if known and m.facts[i].holds and m.facts[i].sure >= 1:
@@ -824,7 +851,7 @@ define learn_seen(edit m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, 
         m.facts[i] = Fact{..f, at: place, seen: m.clock, by: none_such, got: if f.by is none_such then f.got else m.clock}
         return
     deed = if mb.signs[sign].named then deed_behind(fx, book, them, mb.signs[sign].mark) else -1
-    learn(edit m, mb, id.slot, Fact{about: them, sign: sign, holds: true, at: place, seen: m.clock, by: none_such, got: m.clock, deed: deed, shut: 0, sure: 1, lost: false})
+    learn(edit m, mb, id.slot, here, Fact{about: them, sign: sign, holds: true, at: place, seen: m.clock, by: none_such, got: m.clock, deed: deed, shut: 0, sure: 1, lost: false})
 
 # What the rules tell of, and what the game has made, comes to those who are near enough.
 # Behind something it is heard half as far.
@@ -844,7 +871,7 @@ define listen(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World
             if turn is not 0 and id is not sound.by and has_mind(m, world, id) and has_part(at, world, id):
                 far = distance(at.items[slot], sound.at)
                 if far <= sound.loud and awake(m, mb, fx, book, id) and (far <= sound.loud / 2 or clear(at.items[slot], sound.at)):
-                    learn(edit m, mb, slot, Fact{..no_fact, about: sound.by, sign: sound.sign, holds: true, at: sound.at, seen: m.clock, got: m.clock, sure: 1})
+                    learn(edit m, mb, slot, at.items[slot], Fact{..no_fact, about: sound.by, sign: sound.sign, holds: true, at: sound.at, seen: m.clock, got: m.clock, sure: 1})
 
 # Who sees both somebody and what they made begin or end knows from then on who did it.
 define witness(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, at: Column<Vec3>, clear: function(Vec3, Vec3) -> truth):
@@ -904,7 +931,7 @@ define talk(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, 
     if best >= 0:
         f = m.facts[best]
         loop slot in near_by:
-            if is_new_to(m, mb, slot, f): learn(edit m, mb, slot, Fact{..f, by: id, got: m.clock, shut: 0})
+            if is_new_to(m, mb, slot, f): learn(edit m, mb, slot, at.items[slot], Fact{..f, by: id, got: m.clock, shut: 0})
         m.said = append(m.said, Said{teller: id, about: f.about, sign: f.sign, holds: f.holds, who: none_such, at: f.at})
         return
     loop i in id.slot * deeds_each until (id.slot + 1) * deeds_each:
@@ -1696,7 +1723,7 @@ define share_out(edit m: Minds, mb: MindBook, busy: list of number, fx: Effects,
     m.bands[i] = band
     loop a in up:
         loop b in up:
-            if a is not b and distance(at.items[a.slot], at.items[b.slot]) <= sort.hears: tell_all(edit m, mb, a, b)
+            if a is not b and distance(at.items[a.slot], at.items[b.slot]) <= sort.hears: tell_all(edit m, mb, a, b, at.items[b.slot])
     if not band.acts: return
     edit all: list of list of Choice = []
     loop id in up:
@@ -1747,13 +1774,13 @@ define is_in_tasks(tasks: list of MindTask, want: number) -> truth:
         if t.want is want: return true
     false
 
-define tell_all(edit m: Minds, mb: MindBook, from: Id, to: Id):
+define tell_all(edit m: Minds, mb: MindBook, from: Id, to: Id, here: Vec3):
     loop i in from.slot * facts_each until (from.slot + 1) * facts_each:
         f = m.facts[i]
         if f.sign >= 0 and f.sure >= 1 and mb.signs[f.sign].named and mb.signs[f.sign].loud <= 0 and f.about is not to and remembered_still(m, mb, f):
             k = fact_at(m, to.slot, f.about, f.sign)
             if k < 0 or not remembered_still(m, mb, m.facts[k]) or m.facts[k].sure < 1:
-                learn(edit m, mb, to.slot, Fact{..f, by: from, got: m.clock, shut: 0})
+                learn(edit m, mb, to.slot, here, Fact{..f, by: from, got: m.clock, shut: 0})
             # Where it is now is known to all as soon as one of them sees it.
             else if f.seen > m.facts[k].seen + 0.25: m.facts[k] = Fact{..m.facts[k], holds: f.holds, lost: f.lost, at: f.at, seen: f.seen}
 
