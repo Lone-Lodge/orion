@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb cloth water ui vista adventure inspect window; do
+for name in card render vfx glb cloth water ui vista adventure inspect tree window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -50,6 +50,8 @@ limit 100 "$work/adventure" > "$work/adventure.txt" 2>&1
 judge adventure "$work/adventure.txt" "adventure: drawn"
 limit 100 "$work/water" > "$work/water.txt" 2>&1
 judge water "$work/water.txt" "water: drawn"
+limit 100 "$work/tree" > "$work/tree.txt" 2>&1
+judge tree "$work/tree.txt" "tree: grown"
 limit 100 "$work/ui" > "$work/ui.txt" 2>&1
 judge ui "$work/ui.txt" "ui: drawn"
 limit 200 "$work/vista" > "$work/vista.txt" 2>&1
@@ -72,7 +74,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth water ui vista adventure inspect window; do
+    for name in card render vfx glb cloth water ui vista adventure inspect tree window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -84,6 +86,7 @@ else
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
     judge "page, water" "$work/water.page.txt" "water: drawn"
+    judge "page, tree" "$work/tree.page.txt" "tree: grown"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
     judge "page, vista" "$work/vista.page.txt" "vista: seen"
     judge "page, inspect" "$work/inspect.page.txt" "inspect: drawn"
