@@ -25,7 +25,7 @@ judge() {
     grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
 }
 
-for name in card render vfx glb cloth water ui window; do
+for name in card render vfx glb cloth water tree ui window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -45,6 +45,8 @@ limit 100 "$work/cloth" > "$work/cloth.txt" 2>&1
 judge cloth "$work/cloth.txt" "cloth: hung"
 limit 100 "$work/water" > "$work/water.txt" 2>&1
 judge water "$work/water.txt" "water: drawn"
+limit 100 "$work/tree" > "$work/tree.txt" 2>&1
+judge tree "$work/tree.txt" "tree: grown"
 limit 100 "$work/ui" > "$work/ui.txt" 2>&1
 judge ui "$work/ui.txt" "ui: drawn"
 
@@ -63,7 +65,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth water ui window; do
+    for name in card render vfx glb cloth water tree ui window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -74,6 +76,7 @@ else
     judge "page, glb" "$work/glb.page.txt" "glb: drawn"
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, water" "$work/water.page.txt" "water: drawn"
+    judge "page, tree" "$work/tree.page.txt" "tree: grown"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
     judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
     fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
