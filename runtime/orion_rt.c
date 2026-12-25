@@ -2213,6 +2213,49 @@ long long orion_par_range(void *closure, long long low, long long high) {
     return par_turns(range_turn, &work, high > low ? high - low : 0);
 }
 
+/* The same for turns that wait for nobody. Waking the other threads and counting for
+ * several takes longer than a short loop does, so a loop that had little to do the
+ * last time takes its turns one by one, here. The answer is the same. */
+#if defined(__wasm__)
+long long orion_par_short(void *closure, long long low, long long high) { return orion_par_range(closure, low, high); }
+#else
+#define PAR_LITTLE 100000.0 /* nanoseconds */
+static long long nanoseconds(void) {
+#if defined(_WIN32)
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER c;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&c);
+    return (long long)((double)c.QuadPart * 1e9 / (double)freq.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+long long orion_par_short(void *closure, long long low, long long high) {
+    /* By the code of the turn: how long one of them took. */
+    static struct { long long code; double turn; } known[256];
+    long long count = high > low ? high - low : 0;
+    if (par_inside || count < 2 || orion_trail_seq) return orion_par_range(closure, low, high);
+    long long code = orion_rt_slot(closure, 0);
+    unsigned int at = (unsigned int)((unsigned long long)code * 0x9E3779B97F4A7C15ULL >> 56);
+    int here = known[at].code == code && known[at].turn * (double)count < PAR_LITTLE;
+    long long begun = nanoseconds(), sum;
+    if (here) {
+        range_work work = {closure, low};
+        sum = turns_in_place(range_turn, &work, count);
+    } else sum = orion_par_range(closure, low, high);
+    double took = (double)(nanoseconds() - begun);
+    if (here || known[at].code != code) known[at].turn = took / (double)count;
+    /* What several threads took does not say how much there was to do. If it went fast,
+     * one is tried now and then: it cannot take long. */
+    if (!here && took < PAR_LITTLE * 2) known[at].turn = known[at].code == code ? known[at].turn * 0.8 : 0;
+    known[at].code = code;
+    return sum;
+}
+#endif
+
 /* ---- Blocking stdio: what a language server needs -------------------
  * `orion_console_readline` above is the opposite of this: non-blocking,
  * interactive, keystroke-echoing, for a dev console polled once a frame.
