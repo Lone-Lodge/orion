@@ -12,12 +12,20 @@ loop:
     if meet(edit live, edit g, stand, parts_now): step(edit g)
 ```
 
-`examples/bridge` is a whole program to try it on.
+`examples/bridge` is a whole program to try it on. For a game in a window or a page,
+[`play`](../play/README.md) does all of this in one call.
 
 - **From the file to the game.** Save the file in any editor, and what was changed in it is
   changed in the game a tenth of a second later. The rest goes on as it was. Files it uses
   are followed too. With a fault in the file the game keeps the scene it has, and says
   the line.
+- **From the code to the game.** Under `orbit run`, change the game's own code and save. It is
+  built beside the running game, and the new version takes over: same step, same places, same
+  moments to go back to, and the window stays where it was. That takes a second or two. While
+  there is a fault in the code the game goes on as it was; the terminal and
+  `orbit ask state` say what is wrong.
+- **In a page too**, with `orbit run --page file.or`: code, files, pictures and `orbit ask`
+  work as they do for a window. The page is served on this computer only.
 - **From the game to the file.** `save_thing(edit live, path, parts)` writes the values that
   are other than the file says, and `add_thing` and `remove_thing` a whole thing. Every
   other line stands as it was, comments too.
@@ -77,6 +85,8 @@ can ask, and web pages that try are hung up on.
 
 ## Watch out for
 
+- **The game's value is written down when the code changes**, so it cannot hold a function.
+  When one of its types has changed the game begins again, and says so.
 - **Everything that changes is in the game's value**, or `back` does not take it back.
 - **Moments take room.** The last 120 steps are kept, and one in 60 of those before. With
   100,000 objects that is about half a millisecond a step and 350 MB; set

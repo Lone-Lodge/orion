@@ -60,7 +60,7 @@ No orb, no compiler code, no tool changes.
 
 ## Seam 3 - the engine blocks (window / pixels / audio / input)
 
-**The orbs `window`, `gpu`, `shader`, `render` and `vfx`** work on every platform, and `orbit` links what they
+**The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `cloth` and `water`** work on every platform, and `orbit` links what they
 need by itself when a program uses them: `window_win.c` and `gpu_vulkan.c` on Windows,
 `window_x11.c` and `gpu_vulkan.c` on Linux, `window_mac.m` and `gpu_metal.m` on Mac, and
 `screen_web.c` with `orion_screen.js` in a page. They share `runtime/screen.h`. A new
@@ -82,6 +82,11 @@ Today's blocks are Windows (`win32_min.c`, `gdi_min.c`, `ogpu_min.c`,
 exists, orbit refuses with a message naming exactly what to add - it never
 half-links. The browser (`orbit web`) is the second working render platform; its
 block is JavaScript.
+
+**A finished program** (`orbit package`, see `orbs/ship`) is built as any other, and gets
+`runtime/shipped.c` when it has a window. Windows is the one system that is also built for
+from others: the emitted module is Windows' own, so clang only needs the headers and
+libraries of mingw-w64. A Mac program takes Apple's, and is made on a Mac.
 
 ## Adding a platform, in order
 

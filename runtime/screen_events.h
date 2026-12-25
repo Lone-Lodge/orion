@@ -4,6 +4,60 @@ i64 wnd_title(const char *title);
 i64 wnd_pump(void);
 i64 wnd_close(void);
 
+/* Where a window stands, and whether it is the one that is typed in. */
+typedef struct { int x, y, wide, high, filled, typed_in; } window_place;
+static void window_where(window_place *p);
+static void window_appear(const window_place *p);
+
+/* While a game is worked on, `orbit run` starts a new version of it beside the old one.
+ * The new window stays hidden until it has a picture, and then stands where the old one
+ * did. ORION_FOLLOW is `<folder>|<which version this is>`, the first being 1. */
+extern long long live_on(void);
+
+static FILE *follow_file(const char *name, int number, const char *how) {
+    const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
+    char path[1024];
+    if (!bar) return NULL;
+    if (number) snprintf(path, sizeof path, "%.*s/%s.%s", (int)(bar - said), said, name, bar + 1);
+    else snprintf(path, sizeof path, "%.*s/%s", (int)(bar - said), said, name);
+    return fopen(path, how);
+}
+
+static int follow_takes_over(window_place *p) {
+    const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
+    if (!bar || atoi(bar + 1) < 2) return 0;
+    FILE *f = follow_file("place", 0, "r");
+    if (!f) return 0;
+    int got = fscanf(f, "%d %d %d %d %d %d", &p->x, &p->y, &p->wide, &p->high, &p->filled, &p->typed_in);
+    fclose(f);
+    return got == 6 && p->wide > 0 && p->high > 0;
+}
+
+/* After each picture: the first one is what the old version waits for. */
+static void follow_turn(void) {
+    static window_place before;
+    static int is_up;
+    if (!live_on()) return;
+    FILE *f;
+    window_place now = {0};
+    if (!is_up) {
+        is_up = 1;
+        if (follow_takes_over(&now)) window_appear(&now);
+        if ((f = follow_file("up", 1, "w"))) fclose(f);
+    }
+    if ((f = follow_file("leave", 1, "r"))) {
+        fclose(f);
+        still_open = 0;
+        return;
+    }
+    window_where(&now);
+    if (memcmp(&now, &before, sizeof now) == 0) return;
+    before = now;
+    if (!(f = follow_file("place", 0, "w"))) return;
+    fprintf(f, "%d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in);
+    fclose(f);
+}
+
 #define EVENT_ROOM 512
 static screen_event event_ring[EVENT_ROOM], event_now;
 static unsigned event_first, event_last;
@@ -14,6 +68,11 @@ static screen_event *event_add(int kind, int key, int x, int y) {
     if (last && kind == EV_MOUSE_MOVE && last->kind == kind) {
         last->x = x;
         last->y = y;
+        return last;
+    }
+    if (last && kind == EV_LOOK && last->kind == kind) {
+        last->x += x;
+        last->y += y;
         return last;
     }
     if (event_last - event_first == EVENT_ROOM) event_first++;
@@ -34,6 +93,51 @@ static __attribute__((unused)) void event_text(unsigned c) {
     else t[0] = (unsigned char)(0xF0 | c >> 18), t[1] = (unsigned char)(0x80 | (c >> 12 & 63)), t[2] = (unsigned char)(0x80 | (c >> 6 & 63)), t[3] = (unsigned char)(0x80 | (c & 63));
 }
 
+/* What was pasted last; it is asked for right after its event. */
+static char *pasted;
+static __attribute__((unused)) void event_paste(const char *text, size_t n) {
+    free(pasted);
+    pasted = malloc(n + 1);
+    if (!pasted) return;
+    memcpy(pasted, text, n);
+    pasted[n] = 0;
+    event_add(EV_PASTE, 0, 0, 0);
+}
+
+/* The signs that ctrl and a letter write: 1 for A, 3 for C, 24 for X. */
+static __attribute__((unused)) void event_command(unsigned sign) {
+    int what = sign == 1 ? COMMAND_ALL : sign == 3 ? COMMAND_COPY : sign == 24 ? COMMAND_CUT : 0;
+    if (what) event_add(EV_COMMAND, what, 0, 0);
+}
+
+/* What is down on the pads now, a bit for each from KEY_SOUTH on. */
+static __attribute__((unused)) void event_pads(unsigned now) {
+    static unsigned before;
+    for (int i = 0; i < KEY_COUNT - KEY_SOUTH; i++)
+        if ((now ^ before) >> i & 1) event_add(now >> i & 1 ? EV_KEY_DOWN : EV_KEY_UP, KEY_SOUTH + i, 0, 0);
+    before = now;
+}
+
+/* How far the two sticks are pushed, left and right, a thousand all the way and up is more.
+ * In the middle they are never quite still, so the first part of the way is nothing. */
+static __attribute__((unused)) void event_sticks(const double at[4]) {
+    static int before[4];
+    int now[4];
+    for (int i = 0; i < 4; i += 2) {
+        double x = at[i], y = at[i + 1], pushed = x * x + y * y, by = 0;
+        if (pushed > 0.15 * 0.15) {
+            double guess = 1;
+            for (int k = 0; k < 20; k++) guess = (guess + pushed / guess) / 2;
+            by = (guess < 1 ? (guess - 0.15) / 0.85 : 1) / guess;
+        }
+        now[i] = (int)(x * by * 1000);
+        now[i + 1] = (int)(y * by * 1000);
+        if (now[i] != before[i] || now[i + 1] != before[i + 1]) event_add(EV_STICK, 1 + i / 2, now[i], now[i + 1]);
+        before[i] = now[i];
+        before[i + 1] = now[i + 1];
+    }
+}
+
 /* The next event's kind, 0 when there is none; the rest is asked for after it. */
 i64 wnd_next(void) {
     if (event_first == event_last) return 0;
@@ -43,12 +147,19 @@ i64 wnd_next(void) {
 i64 wnd_event_key(void) { return event_now.key; }
 i64 wnd_event_x(void) { return event_now.x; }
 i64 wnd_event_y(void) { return event_now.y; }
-const char *wnd_event_text(void) { return orion_text_from_c(event_now.text); }
+const char *wnd_event_text(void) { return orion_text_from_c(event_now.kind == EV_PASTE && pasted ? pasted : event_now.text); }
+
+/* Only a page has a keyboard that has to be asked for. */
+i64 wnd_field(i64 x, i64 y, i64 wide, i64 high) { (void)x, (void)y, (void)wide, (void)high; return 0; }
+i64 wnd_writes(i64 yes) { (void)yes; return 0; }
 
 /* `turn` again and again until the window is closed. In a page the browser does the
  * asking, and this comes back at once. */
 i64 wnd_run(void *turn) {
-    while (wnd_pump()) orion_call_turn(turn, 0);
+    while (wnd_pump()) {
+        orion_call_turn(turn, 0);
+        follow_turn();
+    }
     wnd_close();
     return 0;
 }

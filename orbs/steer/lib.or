@@ -1,0 +1,268 @@
+# steer - what somebody wants to do in a game, whatever they hold: keys, mouse, pad or fingers.
+#
+#   new_steering  Steering  Action  action
+#   steered  Steer  wants
+#   thumb_parts, to draw what the fingers press
+#
+#   steering = new_steering([action("jump", ["space", "south"], "Jump"), action("throw", ["mouse_left", "r2"], "Throw")])
+#
+#   st = steered(edit g.steering, rest_of(g.ui, s))
+#   walk_to(st.go)
+#   turn_view(st.look)
+#   if wants(st, "jump"): jump()
+#
+# `go` is from W A S D, the arrows, the left stick or the left thumb, and `look` from the
+# mouse, the right stick or a finger on the right half. See README.md.
+
+use math
+use ui
+use window
+
+# Something one can do: its `name` in the program, the keys and buttons for it as `window`
+# names them, and what its round button says when there are only fingers. Nothing `shown`
+# is no button.
+public type Action: name: text, keys: list of text, shown: text
+
+# What is wanted now.
+#   go      x to the right and y ahead, at most 1 long
+#   look    how much to turn the view since the last picture, in radians: x to the right, y up
+#   fast    shift is held, or a stick or a thumb is pushed as far as it goes
+#   down    the names of the actions whose key, button or finger is down
+public type Steer: go: Vec2, look: Vec2, fast: truth, down: list of text
+
+# A finger that is down: `does` is the stick, the view, or the number of an action from 0.
+type Finger: key: text, does: number, from: Vec2, at: Vec2
+
+# What is remembered from picture to picture. Yours to change:
+#   actions      what one can do
+#   mouse_turns  radians for each of the designer's pixels, and `stick_turns` radians a second
+#   up_is_down   the view is tilted the other way about
+#   needs_press  the mouse only turns the view while a button is down. False with
+#                `window_keep_mouse(true)`, where every move comes as `look`
+# and `by` is what was used last: "keys", "pad" or "fingers". It says which hints to show.
+public type Steering: actions: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth
+
+the_stick = -1
+the_view = -2
+nothing_at_all = -3
+
+public define action(name: text, keys: list of text, shown: text = "") -> Action:
+    example action("jump", ["space"]).shown is ""
+    Action{name: name, keys: keys, shown: shown}
+
+public define new_steering(actions: list of Action) -> Steering:
+    example new_steering([]).by is "keys"
+    Steering{actions: actions, mouse_turns: 0.0045, stick_turns: 2.8, up_is_down: false, needs_press: true, by: "keys", left: vec2(0, 0), right: vec2(0, 0), fingers: [], mouse: vec2(0, 0), drags: false}
+
+# Is that action wanted now? It is as long as its key is down.
+public define wants(st: Steer, name: text) -> truth:
+    example wants(Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: ["jump"]}, "jump")
+    has(st.down, name)
+
+# How far the thumb goes from where it was put down, in the designer's pixels.
+thumb_goes = 52.0
+button_wide = 72.0
+
+define at_most_one(v: Vec2) -> Vec2:
+    far = magnitude2(v)
+    if far > 1 then scale2(v, 1 / far) else v
+
+# Where the round button of an action is, in pixels: in a bow around the lower right corner,
+# the first one nearest to the thumb.
+define button_at(k: number, s: Screen) -> Vec2:
+    spots = [vec2(76, 84), vec2(168, 64), vec2(72, 180), vec2(166, 158), vec2(258, 76), vec2(76, 274)]
+    p = spots[min(k, length(spots) - 1)]
+    vec2(s.width - p.x * s.scale, s.height - p.y * s.scale)
+
+# The actions that have a button, by their places in `actions`.
+define buttons_of(t: Steering) -> list of number:
+    loop i, a in t.actions where a.shown is not "":
+        collect i
+
+# What somebody wants, out of what was done since the last picture. Ask once for each.
+# no example: changes what it is given - proven by test_keys_go_and_do
+public define steered(edit t: Steering, s: Screen) -> Steer:
+    edit turns = vec2(0, 0)
+    edit touched = false
+    edit quick: list of text = []
+    loop e in s.events:
+        if e.what is "stick":
+            if e.key is "left": t.left = vec2(e.x, e.y)
+            else: t.right = vec2(e.x, e.y)
+            if abs(e.x) + abs(e.y) > 0.3: t.by = "pad"
+        if e.what is "look":
+            turns = add2(turns, vec2(e.x, 0 - e.y))
+            t.by = "keys"
+        if e.what is "key_down":
+            t.by = if is_on_pad(e.key) then "pad" else "keys"
+            quick = append(quick, e.key)
+        if e.what is "mouse_down": quick = append(quick, e.key)
+        if e.what is "blur":
+            t.left = vec2(0, 0)
+            t.right = vec2(0, 0)
+            t.fingers = []
+        if e.what is "finger_down":
+            touched = true
+            t.by = "fingers"
+            at = vec2(e.x, e.y)
+            # The first finger is the mouse too, and when `ui` has taken that press it is not ours.
+            taken = length(t.fingers) is 0 and e.key is "1" and not any(s.events, (m: Event) -> truth: m.what is "mouse_down")
+            does = if taken then nothing_at_all else finger_does(t, at, s)
+            if does >= 0: quick = append(quick, "finger {does}")
+            t.fingers = append(t.fingers, Finger{key: e.key, does: does, from: at, at: at})
+        if e.what is "finger_move":
+            loop i in 0 until length(t.fingers):
+                f = t.fingers[i]
+                if f.key is e.key:
+                    now = vec2(e.x, e.y)
+                    if f.does is the_view: turns = add2(turns, vec2((now.x - f.at.x) * 1.5, (f.at.y - now.y) * 1.5))
+                    t.fingers[i] = Finger{..f, at: now}
+        if e.what is "finger_up":
+            touched = true
+            gone = e.key
+            t.fingers = keep(t.fingers, (f: Finger) -> truth: f.key is not gone)
+
+    # The mouse, but not the one that a finger is.
+    mouse = vec2(s.mouse_x, s.mouse_y)
+    pulls = held(s, "mouse_right") or held(s, "mouse_middle") or held(s, "mouse_left")
+    if length(t.fingers) is 0 and not touched:
+        if t.needs_press and pulls and t.drags: turns = add2(turns, vec2(mouse.x - t.mouse.x, t.mouse.y - mouse.y))
+        t.drags = pulls
+    else: t.drags = false
+    t.mouse = mouse
+
+    edit look = scale2(turns, t.mouse_turns / max(s.scale, 0.1))
+    # A little push is for aiming, and a whole one for turning about.
+    bend = 0.35 + 0.65 * magnitude2(t.right)
+    look = add2(look, scale2(t.right, bend * t.stick_turns * min(s.step, 0.1)))
+    if t.up_is_down: look = vec2(look.x, 0 - look.y)
+
+    edit go = t.left
+    if held(s, "w") or held(s, "up"): go = add2(go, vec2(0, 1))
+    if held(s, "s") or held(s, "down"): go = sub2(go, vec2(0, 1))
+    if held(s, "d") or held(s, "right"): go = add2(go, vec2(1, 0))
+    if held(s, "a") or held(s, "left"): go = sub2(go, vec2(1, 0))
+    loop f in t.fingers:
+        if f.does is the_stick: go = add2(go, pushed_by(f, s))
+    pushed = magnitude2(go)
+    fast = held(s, "shift") or t.by is not "keys" and pushed > 0.94
+
+    down = loop i, a in t.actions where any(a.keys, (k: text) -> truth: is_down(s, quick, k, t)) or has(quick, "finger {i}") or any(t.fingers, (f: Finger) -> truth: f.does is i):
+        collect a.name
+    Steer{go: at_most_one(go), look: look, fast: fast, down: down}
+
+# A key that was down for less than a picture counts too. A finger is not the mouse.
+define is_down(s: Screen, quick: list of text, key: text, t: Steering) -> truth:
+    if starts_with(key, "mouse") and t.by is "fingers": return false
+    held(s, key) or has(quick, key)
+
+define is_on_pad(key: text) -> truth:
+    has(["south", "east", "west", "north", "l1", "r1", "l2", "r2", "l3", "r3", "back", "start"], key) or starts_with(key, "dpad") or starts_with(key, "stick")
+
+define pushed_by(f: Finger, s: Screen) -> Vec2:
+    off = scale2(sub2(f.at, f.from), 1 / (thumb_goes * max(s.scale, 0.1)))
+    at_most_one(vec2(off.x, 0 - off.y))
+
+# What a finger is for is settled where it is put down.
+define finger_does(t: Steering, at: Vec2, s: Screen) -> number:
+    loop k, i in buttons_of(t):
+        if distance2(at, button_at(k, s)) < button_wide * 0.62 * s.scale: return i
+    others = any(t.fingers, (f: Finger) -> truth: f.does is the_stick)
+    if at.x < s.width * 0.45 and not others then the_stick else the_view
+
+# The thumb stick and the round buttons, to put in a `screen` of `ui`. Nothing at all until
+# somebody uses their fingers, unless `always`.
+# no example: needs a type for its words - proven by test_buttons_are_drawn_for_fingers
+public define thumb_parts given wish (t: Steering, s: Screen, always = false) -> list of Part<wish>:
+    if t.by is not "fingers" and not always: return []
+    edit out: list of Part<wish> = []
+    size = max(s.scale, 0.1)
+    stick = keep(t.fingers, (f: Finger) -> truth: f.does is the_stick)
+    rest = vec2(96 * size, s.height - 104 * size)
+    from = if length(stick) > 0 then stick[0].from else rest
+    at = if length(stick) > 0 then add2(from, times2(pushed_by(stick[0], s), thumb_goes * size)) else rest
+    out = append(out, over(from.x, from.y + 60 * size, sized(ring(0), 120)))
+    out = append(out, over(at.x, at.y + 28 * size, sized(ring(1), 56)))
+    loop k, i in buttons_of(t):
+        p = button_at(k, s)
+        pressed_now = any(t.fingers, (f: Finger) -> truth: f.does is i)
+        out = append(out, over(p.x, p.y + button_wide * size / 2, sized(ring(if pressed_now then 1 else 0, t.actions[i].shown), button_wide)))
+    out
+
+define times2(v: Vec2, by: f32) -> Vec2: vec2(v.x * by, 0 - v.y * by)
+
+# --- Tests ---
+
+define blank() -> Screen: Screen{width: 800, height: 400, scale: 1, time: 0, step: 0.02, events: [], down: [], mouse_x: 0, mouse_y: 0}
+define told(before: Screen, what: text, key: text, x: number, y: number) -> Screen: screen_after(before, [Event{what: what, key: key, x: x, y: y}])
+define near2(a: Vec2, b: Vec2) -> truth: distance2(a, b) < 0.001
+
+define test_keys_go_and_do():
+    edit t = new_steering([action("jump", ["space", "south"], "Jump")])
+    edit s = told(blank(), "key_down", "w", 0, 0)
+    s = told(s, "key_down", "d", 0, 0)
+    a = steered(edit t, s)
+    require near2(a.go, vec2(0.70710677, 0.70710677)) and not wants(a, "jump") and not a.fast
+    s = told(s, "key_down", "space", 0, 0)
+    require wants(steered(edit t, s), "jump")
+    s = told(told(s, "key_up", "space", 0, 0), "resize", "", 800, 400)
+    require not wants(steered(edit t, s), "jump")
+    # Down and up again before anybody asked.
+    s = screen_after(s, [Event{what: "key_down", key: "south", x: 0, y: 0}, Event{what: "key_up", key: "south", x: 0, y: 0}])
+    require wants(steered(edit t, s), "jump") and t.by is "pad"
+
+define test_sticks_go_and_look():
+    edit t = new_steering([])
+    a = steered(edit t, told(blank(), "stick", "left", 0, 0.5))
+    require near2(a.go, vec2(0, 0.5)) and t.by is "pad" and not a.fast
+    b = steered(edit t, told(blank(), "stick", "right", 1, 0))
+    require near2(b.go, vec2(0, 0.5)) and near2(b.look, vec2(0.056, 0))
+    c = steered(edit t, told(blank(), "stick", "left", 0, 1))
+    require c.fast
+    require near2(steered(edit t, told(blank(), "blur", "", 0, 0)).go, vec2(0, 0))
+
+define test_the_mouse_turns_the_view_while_it_is_pressed():
+    edit t = new_steering([])
+    edit s = told(blank(), "mouse_move", "", 100, 100)
+    require near2(steered(edit t, s).look, vec2(0, 0))
+    s = told(s, "mouse_down", "mouse_right", 100, 100)
+    require near2(steered(edit t, s).look, vec2(0, 0))
+    s = told(s, "mouse_move", "", 200, 90)
+    require near2(steered(edit t, s).look, vec2(0.45, 0.045))
+    require near2(steered(edit t, told(blank(), "look", "", 100, 0)).look, vec2(0.45, 0))
+
+define test_two_thumbs_and_a_button():
+    edit t = new_steering([action("run", ["r1"]), action("jump", ["space", "mouse_left"], "Jump")])
+    edit s = screen_after(blank(), [Event{what: "finger_down", key: "1", x: 100, y: 300}, Event{what: "mouse_down", key: "mouse_left", x: 100, y: 300}])
+    a = steered(edit t, s)
+    require near2(a.go, vec2(0, 0)) and not wants(a, "jump")
+    s = screen_after(s, [Event{what: "finger_move", key: "1", x: 100, y: 274}, Event{what: "mouse_move", key: "", x: 100, y: 274}, Event{what: "finger_down", key: "2", x: 600, y: 100}])
+    b = steered(edit t, s)
+    require near2(b.go, vec2(0, 0.5)) and near2(b.look, vec2(0, 0))
+    s = told(s, "finger_move", "2", 620, 100)
+    require near2(steered(edit t, s).look, vec2(0.135, 0))
+    s = told(s, "finger_down", "3", 724, 316)
+    c = steered(edit t, s)
+    require wants(c, "jump") and near2(c.go, vec2(0, 0.5))
+    s = told(s, "finger_up", "3", 724, 316)
+    require not wants(steered(edit t, s), "jump")
+    s = told(s, "finger_up", "1", 100, 274)
+    require near2(steered(edit t, s).go, vec2(0, 0))
+
+define test_a_finger_on_a_menu_is_not_ours():
+    edit t = new_steering([])
+    edit s = told(blank(), "finger_down", "1", 100, 300)
+    _ = steered(edit t, s)
+    s = told(s, "finger_move", "1", 100, 200)
+    require near2(steered(edit t, s).go, vec2(0, 0))
+
+type No_wish: nobody
+
+define test_buttons_are_drawn_for_fingers():
+    edit t = new_steering([action("jump", ["space"], "Jump"), action("run", ["shift"])])
+    none_yet: list of Part<No_wish> = thumb_parts(t, blank())
+    require length(none_yet) is 0
+    _ = steered(edit t, told(blank(), "finger_down", "1", 100, 300))
+    now: list of Part<No_wish> = thumb_parts(t, blank())
+    require length(now) is 3
+    require contains(read_out(screen(now)), "Jump")

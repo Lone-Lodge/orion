@@ -2,6 +2,8 @@
 // imports a compiled program needs; `write(text, isError)` gets what it
 // prints. `host.start(instance)` answers what the program exports; call it
 // through that. A program that ends itself throws an OrionExit with its code.
+// `carrier` is for a page that carries letters for orbs/wire itself: `send(place, letter)`
+// is called with what goes out, and `came` is a list to put `{ place, letter }` in.
 class OrionExit extends Error {
   constructor(code) {
     super(`exit ${code}`);
@@ -96,14 +98,54 @@ function orionSpeakers() {
       source.start(end);
       end += frames / RATE;
     },
+    close: () => { if (audio) audio.close().catch(() => {}); audio = null; },
   };
 }
 
-function orionHost(write) {
-  const host = { memory: null }, speakers = orionSpeakers();
+// What the browser keeps for the page, for orbs/save. It keeps text, so fifteen bits go
+// in a letter, all of them letters that are whole on their own. A page that may not keep
+// anything, or has no room left, is told so when it saves.
+function orionSaves() {
+  const kept = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+  const letters = (bytes) => {
+    const out = [`${bytes.length}:`], some = [];
+    let held = 0, bits = 0;
+    const add = (v) => { if (some.push(v + 256) === 8192) out.push(String.fromCharCode(...some.splice(0))); };
+    for (const byte of bytes) {
+      held = held << 8 | byte;
+      bits += 8;
+      if (bits >= 15) { bits -= 15; add(held >> bits); held &= (1 << bits) - 1; }
+    }
+    if (bits) add(held << (15 - bits));
+    return out.join('') + String.fromCharCode(...some);
+  };
+  const read = (text) => {
+    const from = text.indexOf(':') + 1, out = new Uint8Array(parseInt(text, 10) || 0);
+    let held = 0, bits = 0, at = 0;
+    for (let i = from; i < text.length; i++) {
+      held = held << 15 | (text.charCodeAt(i) - 256);
+      bits += 15;
+      while (bits >= 8) { bits -= 8; out[at++] = held >> bits; held &= (1 << bits) - 1; }
+    }
+    return out;
+  };
+  const guarded = (what, other) => (...given) => { try { return what(kept(), ...given); } catch { return other; } };
+  return {
+    put: guarded((store, name, bytes) => { store.setItem(`orion:${name}`, letters(bytes)); return 1; }, 0),
+    get: guarded((store, name) => { const text = store.getItem(`orion:${name}`); return text === null ? null : read(text); }, null),
+    drop: guarded((store, name) => store.removeItem(`orion:${name}`)),
+    names: guarded((store, game) => Object.keys(store).filter((key) => key.startsWith(`orion:${game}/`))
+      .map((key) => `${key.slice(game.length + 7)}.save`), []),
+  };
+}
+
+function orionHost(write, carrier, version = 0) {
+  const host = { memory: null, version }, speakers = orionSpeakers(), saves = orionSaves(), lines = [];
+  let fetched = null;
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+  const word = (at, n) => new TextDecoder().decode(bytes(at, n));
   host.env = {
     host_write: (isError, at, n) => write(decoders[isError].decode(bytes(at, n), { stream: true }), !!isError),
     host_exit: (code) => { throw new OrionExit(code); },
@@ -117,6 +159,36 @@ function orionHost(write) {
         if (file && place) bytes(place, file.byteLength).set(new Uint8Array(file));
       });
     },
+    // Letters for orbs/wire: over a WebSocket, to where the page came from if there is no
+    // address, or by `carrier` if the address is `page:`.
+    host_wire_open: (at, n) => {
+      const address = new TextDecoder().decode(bytes(at, n)), safe = globalThis.location?.protocol === 'https:';
+      let line = carrier && { came: carrier.came, state: () => 1, send: (place, letter) => carrier.send(place, letter) };
+      if (address !== 'page:') {
+        let socket;
+        try {
+          socket = new WebSocket(address.includes('://') ? address : `${safe ? 'wss' : 'ws'}://${address || location.host}`);
+        } catch { return -1; }
+        const came = [];
+        socket.binaryType = 'arraybuffer';
+        socket.onmessage = (e) => { if (typeof e.data !== 'string' && came.length < 4096) came.push({ place: 0, letter: new Uint8Array(e.data) }); };
+        // What would only wait behind the rest is dropped: a newer one is soon on its way.
+        line = { came, state: () => Math.min(socket.readyState, 2), send: (_, letter) => { if (socket.readyState === 1 && socket.bufferedAmount < 65536) socket.send(letter); } };
+      }
+      return line ? lines.push(line) - 1 : -1;
+    },
+    // 0 is on its way, 1 is open, 2 is closed.
+    host_wire_state: (i) => lines[i].state(),
+    host_wire_send: (i, place, at, n) => lines[i].send(place, bytes(at, n).slice()),
+    host_wire_from: (i) => lines[i].came[0]?.place || 0,
+    host_wire_size: (i) => lines[i].came[0]?.letter.length || 0,
+    host_wire_take: (i, at) => { const { letter } = lines[i].came.shift(); bytes(at, letter.length).set(letter); },
+    host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
+    host_save_put: (at, n, from, size) => saves.put(word(at, n), bytes(from, size)),
+    host_save_size: (at, n) => { fetched = saves.get(word(at, n)); return fetched ? fetched.length : -1; },
+    host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },
+    host_save_get: (to) => { bytes(to, fetched.length).set(fetched); fetched = null; },
+    host_save_drop: (at, n) => saves.drop(word(at, n)),
     host_speakers_want: () => speakers.want(),
     host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
     host_real_text: (at, precision, v) => {
@@ -128,7 +200,16 @@ function orionHost(write) {
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
     atan2: Math.atan2, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow,
     fmod: (a, b) => a % b, exp2: (x) => 2 ** x, exp10: (x) => 10 ** x,
+    // For a page that is worked on: orion_live.js has them, and without it nobody asks.
+    host_live_version: () => 0, host_live_stamp: () => -1, host_live_read: () => {}, host_live_wrote: () => {},
+    host_live_open: () => -1, host_live_next: () => -1, host_live_question: () => {}, host_live_answer: () => {},
   };
+  if (typeof orionLive !== 'undefined') {
+    Object.assign(host.env, orionLive.env(host));
+    const here = write;
+    write = (text, isError) => { here(text, isError); orionLive.said(text); };
+  }
+  host.close = () => speakers.close();
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.
   // Answers what to throw.

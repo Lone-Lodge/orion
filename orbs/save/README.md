@@ -1,0 +1,67 @@
+# save
+
+A whole game kept under a name, and opened again: tomorrow, or in a newer version of the
+game. In a program it is a file, in a page the browser keeps it.
+
+```orion
+choose save_game("Island/evening", game):
+    ok(_done) then say("Saved.")
+    error(why) then say(why)
+
+choose load_game("Island/evening", new_game(), []):
+    ok(kept) then game = kept
+    error(why) then say(why)
+```
+
+- **The game is one value**, so there is nothing to list or to forget: all that is in `game`
+  is kept, worlds, columns and ids too, and comes back as it was. What cannot be kept, such as
+  a function, is refused when the program is built.
+- **A save is whole or not made.** The new file takes the place of the old when all of it is
+  on the disk. One that somebody has cut or changed is told as such, and never read halfway.
+- **Any name will do**, `game/save`, as the one who plays has written it.
+
+## When the game has changed
+
+Fields are found by name, so they may change places, go away, or have another kind of number,
+and a type may have another name. What a saved game is too old to know of comes from
+the new game that `load_game` is given. That leaves two things to say, in a list that grows with
+the game:
+
+```orion
+changes = [
+    "Monster.hunger = 0.5",         # new, in something there are many of
+    "Monster.health was hp",        # has another name now
+    "Tile.water was lake",          # and so for a choice
+]
+choose load_game("Island/evening", new_game(), changes): ...
+```
+
+What is not said is not guessed. The answer is an error that names the line to write, and the
+saved game stays as it was:
+
+> `Monster.hunger` is new, and this saved game is from before it; say what it was then, as in
+> "Monster.hunger = 0"
+
+A new `maybe` is `none`, and a new list or table is empty. **Keep a saved game from every
+version that is handed out** and open it in a test: that is how a forgotten line is found by you
+and not by somebody who plays.
+
+## In between two builds
+
+`saved_bytes(game)` gives the same bytes without a file, and `from_saved(bytes, fresh, changes)`
+reads them. `carried_over(bytes, fresh)` is for a game that goes on in a new build of itself while
+it is worked on: it says 0, `""`, `false` or the first choice where `load_game` would ask.
+
+| | |
+|---|---|
+| files | `save_game` `load_game` `saved_games` `has_saved_game` `remove_saved_game` `saves_folder` |
+| bytes | `saved_bytes` `from_saved` `carried_over` |
+
+## Good to know
+
+- The files are in `%APPDATA%\Island` on Windows, `~/Library/Application Support/Island` on Mac and
+  `~/.local/share/Island` on Linux, or under `ORION_SAVES` if that is set.
+- A page has room for about nine megabytes in all, and a browser that is told to forget does.
+- The program waits for the disk. 100,000 objects, 3.5 MB, take about 10 ms to save, 20 to open, and
+  0.8 s the first time after their type has changed (cloud Linux).
+- What `pack` gives is smaller, but is only read by a program with the very same types.

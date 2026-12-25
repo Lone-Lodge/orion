@@ -1,11 +1,12 @@
 // The page's side of runtime/screen_web.c: the window is a canvas and the graphics card
 // is WebGPU. `orionScreen(canvas, wasm, write)` runs a compiled program in the canvas:
 // `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
-// orion_host.js. The answer can be waited for: it is there when the program has ended
+// orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for: it is there when the program has ended
 // `main`, and a program with a window goes on after that.
 
 // The numbers of runtime/screen.h.
-const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11 };
+const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
+const COMMANDS = { a: 1, c: 2, x: 3 };
 const KEYS = [null,
   ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `Key${c}`),
   ...'0123456789'.split('').map((c) => `Digit${c}`),
@@ -16,15 +17,25 @@ const KEYS = [null,
   'ShiftRight', 'ControlRight', 'AltRight', 'CapsLock',
   ...'0123456789'.split('').map((c) => `Numpad${c}`),
   'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadEnter', 'NumpadDecimal', 'IntlBackslash'];
+// After the keys come the sixteen buttons of a pad, in the order the browser has them, and
+// the left stick up, down, left and right.
+const PAD = KEYS.length;
 
 // The canvas: how large it is, and what is done in it.
 function screenWindow(canvas) {
-  const events = [], stops = new AbortController();
-  let now = {};
+  const events = [], held = new Set();
+  let now = {}, stops = null;
   const scale = () => devicePixelRatio || 1;
   const add = (kind, key = 0, x = 0, y = 0, text = '') => {
     const last = events[events.length - 1];
-    if (kind === EVENT.move && last && last.kind === kind) events.pop();
+    if (last && last.kind === kind && last.key === key) {
+      // Many small moves are one move.
+      if (kind === EVENT.move || kind === EVENT.fingerMove) events.pop();
+      if (kind === EVENT.look) { events.pop(); x += last.x; y += last.y; }
+    }
+    if (kind === EVENT.keyDown) held.add(key);
+    if (kind === EVENT.keyUp) held.delete(key);
+    if (kind === EVENT.blur) held.clear();
     if (events.length >= 512) events.shift();
     events.push({ kind, key, x: Math.round(x), y: Math.round(y), text });
   };
@@ -37,25 +48,151 @@ function screenWindow(canvas) {
     canvas.height = height;
     add(EVENT.resize, 0, width, height);
   };
+  // A telephone only brings up its keyboard for a field of the page, and only while a finger
+  // comes down. So there is one that is not seen, which takes what is written. It always
+  // holds some spaces, for a keyboard says nothing when there is nothing to take away.
+  const SPACES = ' '.repeat(16);
+  let fields = [], shown = [], paper = null, written = SPACES, copied = null, asked = 0;
+  const refill = () => { paper.value = written = SPACES; paper.setSelectionRange(SPACES.length, SPACES.length); };
+  const tap = (key) => { add(EVENT.keyDown, KEYS.indexOf(key)); add(EVENT.keyUp, KEYS.indexOf(key)); };
+  const paperOf = () => {
+    if (paper) return paper;
+    paper = document.createElement('input');
+    Object.assign(paper, { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, enterKeyHint: 'done' });
+    paper.setAttribute('autocorrect', 'off');
+    paper.setAttribute('aria-hidden', 'true');
+    // Smaller letters than 16 make an iPhone zoom in.
+    paper.style.cssText = 'position:fixed;opacity:0;border:0;padding:0;font-size:16px;pointer-events:none;caret-color:transparent';
+    document.body.append(paper);
+    // What the keyboard changed: a word can be put in place of what was written of it.
+    on(paper, 'input', (e) => {
+      const before = [...written], now = [...paper.value];
+      let same = 0;
+      while (same < before.length && before[same] === now[same]) same++;
+      for (let i = same; i < before.length; i++) tap('Backspace');
+      for (const c of now.slice(same)) add(EVENT.text, 0, 0, 0, c);
+      written = paper.value;
+      if (!e.isComposing && (now.length < 8 || now.length > 200)) refill();
+    });
+    on(paper, 'compositionend', () => { if ([...written].length < 8) refill(); });
+    on(paper, 'keydown', (e) => {
+      if (['Enter', 'Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.code || e.key)) {
+        tap(e.code || e.key);
+        e.preventDefault();
+      }
+      command(e);
+    });
+    on(paper, 'blur', () => { if (document.activeElement !== canvas) add(EVENT.blur); });
+    return paper;
+  };
+  const command = (e) => {
+    if (!e.ctrlKey && !e.metaKey || e.altKey) return false;
+    const what = COMMANDS[e.key.toLowerCase()];
+    if (what) add(EVENT.command, what);
+    if (what) e.preventDefault();
+    return !!what;
+  };
+  const copy = (text) => {
+    copied = null;
+    const byHand = () => {
+      const from = document.activeElement, sheet = document.createElement('textarea');
+      sheet.value = text;
+      sheet.style.cssText = 'position:fixed;opacity:0';
+      document.body.append(sheet);
+      sheet.select();
+      // Where nothing is allowed it is still there for this program.
+      if (!document.execCommand('copy')) copied = text;
+      sheet.remove();
+      from?.focus();
+    };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(byHand);
+    else byHand();
+  };
+  let padsBefore = 0;
+  const sticksBefore = [0, 0, 0, 0];
+  const pads = () => {
+    let down = 0;
+    const sticks = [0, 0, 0, 0];
+    const all = document.hasFocus() && navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of all) {
+      if (!pad || pad.mapping !== 'standard') continue;
+      for (let i = 0; i < 16; i++) if (pad.buttons[i]?.pressed) down |= 1 << i;
+      const [x, y] = pad.axes;
+      down |= (y < -0.5) << 16 | (y > 0.5) << 17 | (x < -0.5) << 18 | (x > 0.5) << 19;
+      // Of several pads, the one that is pushed the most, and up is more.
+      for (const i of [0, 2]) {
+        const across = pad.axes[i] || 0, up = -pad.axes[i + 1] || 0;
+        if (Math.hypot(across, up) > Math.hypot(sticks[i], sticks[i + 1])) [sticks[i], sticks[i + 1]] = [across, up];
+      }
+    }
+    for (const i of [0, 2]) {
+      // In the middle they are never quite still, so the first part of the way is nothing.
+      const far = Math.hypot(sticks[i], sticks[i + 1]), by = far > 0.15 ? Math.min(1, (far - 0.15) / 0.85) / far * 1000 : 0;
+      const x = Math.trunc(sticks[i] * by), y = Math.trunc(sticks[i + 1] * by);
+      if (x !== sticksBefore[i] || y !== sticksBefore[i + 1]) add(EVENT.stick, 1 + i / 2, x, y);
+      [sticksBefore[i], sticksBefore[i + 1]] = [x, y];
+    }
+    for (let i = 0; i < 20; i++) if ((down ^ padsBefore) >> i & 1) add(down >> i & 1 ? EVENT.keyDown : EVENT.keyUp, PAD + i);
+    padsBefore = down;
+  };
   const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
   const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
-  const open = () => {
+  // The first finger is the mouse too, and every finger has a number from 1 while it is down.
+  const fingers = [], first = (e) => e.pointerType !== 'touch' || e.isPrimary;
+  const finger = (e) => {
+    if (!fingers.includes(e.pointerId)) fingers[fingers.includes(null) ? fingers.indexOf(null) : fingers.length] = e.pointerId;
+    return fingers.indexOf(e.pointerId) + 1;
+  };
+  let keeps = false;
+  const keep = (on) => {
+    keeps = on;
+    if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
+  };
+  const open = (keys = []) => {
+    if (stops) stops.abort();
+    stops = new AbortController();
     fit();
     events.length = 0;
+    for (const key of keys) add(EVENT.keyDown, key);
+    padsBefore = keys.reduce((all, key) => key >= PAD ? all | 1 << key - PAD : all, 0);
+    paper?.remove();   // it listened for the one before
+    paper = null;
     canvas.style.touchAction = 'none';
     if (canvas.tabIndex < 0) canvas.tabIndex = 0;
     canvas.style.outline = 'none';
     canvas.focus();
-    on(canvas, 'pointermove', (e) => add(EVENT.move, 0, ...at(e)));
+    on(canvas, 'pointermove', (e) => {
+      if (document.pointerLockElement === canvas) return add(EVENT.look, 0, e.movementX * scale(), e.movementY * scale());
+      if (e.pointerType === 'touch') add(EVENT.fingerMove, finger(e), ...at(e));
+      if (first(e)) add(EVENT.move, 0, ...at(e));
+    });
     on(canvas, 'pointerdown', (e) => {
-      canvas.focus();
+      const [x, y] = at(e), write = e.pointerType !== 'mouse' && shown.some((f) => x >= f[0] && y >= f[1] && x < f[0] + f[2] && y < f[1] + f[3]);
+      if (write) {
+        paperOf().style.left = `${e.clientX}px`;
+        paper.style.top = `${e.clientY}px`;
+        paper.focus({ preventScroll: true });
+        refill();
+        asked = 2;
+      } else canvas.focus();
       try { canvas.setPointerCapture(e.pointerId); } catch { /* one that a test made */ }
+      // A browser gives the mouse away only when somebody presses, and may say no.
+      if (keeps && e.pointerType === 'mouse' && document.pointerLockElement !== canvas) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+      if (e.pointerType === 'touch') add(EVENT.fingerDown, finger(e), ...at(e));
+      if (!first(e)) return e.preventDefault();
       add(EVENT.move, 0, ...at(e));
       add(EVENT.down, button(e), ...at(e));
       e.preventDefault();
     });
-    on(canvas, 'pointerup', (e) => add(EVENT.up, button(e), ...at(e)));
-    on(canvas, 'pointercancel', (e) => add(EVENT.up, button(e), ...at(e)));
+    const lifted = (e) => {
+      if (e.pointerType === 'touch') {
+        add(EVENT.fingerUp, finger(e), ...at(e));
+        fingers[fingers.indexOf(e.pointerId)] = null;
+      }
+      if (first(e)) add(EVENT.up, button(e), ...at(e));
+    };
+    on(canvas, 'pointerup', lifted);
+    on(canvas, 'pointercancel', lifted);
     on(canvas, 'contextmenu', (e) => e.preventDefault());
     on(canvas, 'wheel', (e) => {
       const notch = e.deltaMode ? 3 : 100;
@@ -66,15 +203,26 @@ function screenWindow(canvas) {
       const key = KEYS.indexOf(e.code), ours = !e.ctrlKey && !e.metaKey;
       if (key > 0 && !e.repeat) add(EVENT.keyDown, key);
       if (e.key.length <= 2 && [...e.key].length === 1 && ours) add(EVENT.text, 0, 0, 0, e.key);
+      command(e);
       if (ours) e.preventDefault();   // what the page would do with it: scroll, move on
     });
     on(canvas, 'keyup', (e) => { if (KEYS.indexOf(e.code) > 0) add(EVENT.keyUp, KEYS.indexOf(e.code)); });
     on(canvas, 'focus', () => add(EVENT.focus));
-    on(canvas, 'blur', () => add(EVENT.blur));
+    on(canvas, 'blur', (e) => { if (!paper || e.relatedTarget !== paper) add(EVENT.blur); });
+    on(document, 'paste', (e) => {
+      if (document.activeElement !== canvas && document.activeElement !== paper) return;
+      const text = e.clipboardData?.getData('text/plain') || copied;
+      if (text) add(EVENT.paste, 0, 0, 0, copied ?? text);
+      e.preventDefault();
+    });
   };
   return {
-    open, fit, scale,
-    close: () => stops.abort(),
+    open, fit, keep, pads, scale, held, copy,
+    close: () => { keep(false); if (stops) stops.abort(); paper?.remove(); },
+    begin: () => { shown = fields; fields = []; asked--; },
+    field: (...box) => { fields.push(box); },
+    // The program may not have seen yet that the field was touched.
+    writes: (yes) => { if (!yes && paper && document.activeElement === paper && asked < 0) canvas.focus(); },
     next: () => { now = events.shift() || { kind: 0 }; return now.kind; },
     get now() { return now; },
   };
@@ -162,15 +310,20 @@ function screenCard(device, adapter, canvas) {
     entries: it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? smooth : gifts[e.binding] })),
   });
 
+  const shows = () => context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
+
   screen = pictureOf(1, 1);
   return {
     open(withWindow, width, height) {
       screen = pictureOf(width, height);
       clear = [0, 0, 0, 1];
-      if (withWindow) {
-        context = canvas.getContext('webgpu');
-        context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
-      }
+      if (withWindow) context = canvas.getContext('webgpu');
+      if (withWindow) shows();
+    },
+    // The canvas is this one's again, and what was not sent is forgotten.
+    again() {
+      encoder = pass = null;
+      if (context) shows();
     },
     begin(width, height) {
       if (screen.width !== width || screen.height !== height) {
@@ -317,10 +470,18 @@ function screenCard(device, adapter, canvas) {
   };
 }
 
-async function orionScreen(canvas, wasm, write) {
-  const module = await WebAssembly.compile(wasm), host = orionHost(write), page = screenWindow(canvas);
+async function orionScreen(canvas, wasm, write, carrier) {
+  const program = await screenProgram(canvas, wasm, write, carrier);
+  return program.start();
+}
+
+// A program that is ready to start in the canvas. While a page is worked on, orion_live.js
+// makes one for each version of the code, and stops one when the next has begun.
+async function screenProgram(canvas, wasm, write, carrier, version = 0) {
+  const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
+  const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
-  let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, open = false, failed = null;
+  let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -358,17 +519,22 @@ async function orionScreen(canvas, wasm, write) {
   };
 
   const screen = {
-    window_open: (at, n) => { open = true; document.title = text(at, n); page.open(); return 1; },
+    window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
+    window_keep_mouse: (on) => page.keep(!!on),
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,
     window_height: () => canvas.height,
     window_scale: page.scale,
-    window_run: () => { requestAnimationFrame(turn); },
+    window_run: () => { soon(turn); },
     window_close: () => { open = false; page.close(); },
     event_next: () => page.next(),
     event_key: () => page.now.key,
     event_x: () => page.now.x,
     event_y: () => page.now.y,
+    event_text_bytes: () => new TextEncoder().encode(page.now.text).length,
+    window_copy: (at, n) => page.copy(text(at, n)),
+    window_field: page.field,
+    window_writes: (yes) => page.writes(yes),
     event_text: (at, room) => answer(page.now.text, at, room),
     card_open: (withWindow, width, height) => { if (card) card.open(withWindow, width, height); return card ? 1 : 0; },
     card_says: (at, room) => answer(says, at, room),
@@ -420,23 +586,59 @@ async function orionScreen(canvas, wasm, write) {
   };
   const turn = async () => {
     if (!open || failed) return page.close();
-    if (card && card.late()) return requestAnimationFrame(turn);
+    // Also when no picture is made this time, so that a short press is not missed.
+    page.pads();
+    if (card && card.late()) return soon(turn);
     page.fit();
+    page.begin();
     try {
       await call('orion_screen_turn');
     } catch (e) {
       page.close();
+      open = false;
+      if (program.ended) return program.ended(e);
       if (!(e instanceof OrionExit)) throw e;
       return;
     }
-    if (open) requestAnimationFrame(turn);
+    if (program.turned) program.turned();
+    if (open) soon(turn);
   };
 
-  const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
-  exports = instance.exports;
-  const guarded = host.start(instance);
-  const code = await call('main');
-  return { exports: guarded, code };
+  const program = {
+    canvas,
+    held: [],   // the keys that are down already
+    start: async () => {
+      const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
+      exports = instance.exports;
+      guarded = host.start(instance);
+      if (live) live.begun(program);
+      return { exports: guarded, code: await call('main') };
+    },
+  };
+  if (live) {
+    Object.assign(program, {
+      host,
+      keys: () => [...page.held],
+      turned: null,
+      ended: null,
+      is_going: () => open && !failed,
+      stop: () => { open = false; page.close(); },
+      go_on: () => {
+        if (card) card.again();
+        failed = null;
+        open = true;
+        page.open(program.keys());
+        turn();
+      },
+      drop: () => {
+        program.stop();
+        host.close();
+        if (card) card.close();
+      },
+      again: (wasm, version) => screenProgram(canvas, wasm, write, carrier, version),
+    });
+  }
+  return program;
 }
 
 if (typeof module !== 'undefined') module.exports = { orionScreen };

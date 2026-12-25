@@ -1,0 +1,557 @@
+# A dam in a gap between the hills, and a village under it. Fill the lake until the dam
+# gives way, or blow a hole in it, and build a new one. The ground and the river come out
+# of lines with `terrain`, the houses with `rules`, what breaks is `fracture`, the water is
+# `water`, and what flies is `vfx`.
+#
+#   orbit run dam.or           in a window: 1 bomb, 2 water, 3 fire, 4 look, N a new dam,
+#                              R from the start, and up and down let in more or less water
+#   orbit run dam.or -- count  many dams that burst after each other, and how long a step takes
+#   orbit web dam.or           for the page, where index.html has the buttons
+#
+# What runs, burns and falls is the game's own and the same every time. What is drawn never
+# comes back here.
+
+use fracture
+use gpu
+use physics
+use render
+use rules
+use shape
+use terrain
+use vfx
+use water
+use window
+
+# How a block is drawn: which of `forms`, how large, and its colour.
+type Looks: form: number, size: Vec3, paint: Vec3, pane: truth
+
+# A fire on block `block` of ruin `ruin`, or on the ground, -1.
+type Blaze: ruin: number, block: number, from: Vec3, age: number
+
+# `dam` is which of the ruins it is, `looks` how the blocks of each are drawn, `woods`
+# which of them burn, and `logs` what lies by the river and floats.
+type Valley: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, water: Water, land: Terrain, dam: number, looks: list of list of Looks, woods: list of list of truth, logs: list of Id, fires: list of Blaze, burnt: list of number, chance: number, steps: number, dams: number
+
+# What is to be seen of a step: where something heavy hit, how hard, and whether in water.
+type Thud: at: Vec3, wide: f32, wet: truth
+
+tick = 0.016666667
+land_across = 121
+land_step = 1
+most_fires = 30
+dam_at = -9.6
+crest = 17.6
+full = 16.9
+log_size = Vec3{x: 0.42, y: 0.42, z: 2.6}
+
+# --- The land ---
+
+# A ring of hills with a lake bed in it, and a river that has cut its way out.
+define new_land() -> Terrain:
+    with_lines(new_terrain(7, Nature{high: 9, wide: 900, sea: -1, warm: 0, wet: 0.15}), land_lines())
+
+define land_lines() -> list of Line:
+    [
+        Line{..draw_land(1, "ridge", [vec3(-10, 0, -8), vec3(-12, 0, -24), vec3(-30, 0, -36), vec3(-54, 0, -30), vec3(-62, 0, 0), vec3(-54, 0, 30), vec3(-30, 0, 36), vec3(-12, 0, 24), vec3(-10, 0, 8), vec3(-10, 0, -8)]), high: 11, wide: 26},
+        Line{..draw_land(2, "river", [vec3(-34, 0, 0), vec3(-20, 0, 1), vec3(-10, 0, 0), vec3(4, 0, 1), vec3(16, 0, -4), vec3(28, 0, 2), vec3(44, 0, 4), vec3(70, 0, 0)]), wide: 7, high: 1},
+        draw_land(3, "house", [vec3(6, 0, 7), vec3(11, 0, 6)]),
+        draw_land(4, "house", [vec3(17, 0, 3.4), vec3(22, 0, 4.6)]),
+        draw_land(5, "house", [vec3(8, 0, -6.4), vec3(13, 0, -8.8)]),
+        draw_land(6, "house", [vec3(24, 0, -6), vec3(29, 0, -4.6)])
+    ]
+
+define land_heights(land: Terrain) -> list of f32:
+    half = (land_across - 1) * land_step / 2
+    loop i in 0 until land_across * land_across:
+        collect high_at(land, vec3(i % land_across * land_step - half, 0, i // land_across * land_step - half))
+
+# --- What stands on it ---
+
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+form_names = ["box", "box", "wedge", "round", "cone"]
+
+define form_number(form: Form) -> number:
+    choose form:
+        block then 0
+        stone then 1
+        wedge then 2
+        pillar then 3
+        cone then 4
+
+define is_wood(kind: text) -> truth:
+    has(["post", "beam", "frame", "shutter", "door", "plank", "boards", "ridge", "flower box", "sill", "flower", "tile", "roof", "roof tile"], kind)
+
+define form_in(edit space: Space, form: Form, size: Vec3) -> Shape:
+    if form is Form.block or form is Form.stone: return box(size)
+    edit points = [vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0), vec3(0.5, 0.5, 0)]
+    if form is not Form.wedge:
+        points = if form is Form.cone then [vec3(0, 0.5, 0)] else []
+        loop i in 0 until 10:
+            spot = round_at(i / 10)
+            points = append(points, vec3(spot.x * 0.5, -0.5, spot.y * 0.5))
+            if form is Form.pillar: points = append(points, vec3(spot.x * 0.5, 0.5, spot.y * 0.5))
+    choose hull(edit space, loop p in points: collect times(p, size)):
+        some(shape) then shape
+        none then box(size)
+
+define new_valley() -> Valley:
+    land = new_land()
+    edit g = Valley{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if slot_get_number("light") is 1 then light_ruins() else new_ruins(), water: new_water(vec3(-57, 0, -31), 170, 104, 0.6, ground_of(land)), land: land, dam: 0, looks: [], woods: [], logs: [], fires: [], burnt: [], chance: 7, steps: 0, dams: 0}
+    # What breaks is dust, so nothing has to be made for its shards.
+    g.ruins.splits = 0
+    # Smaller pieces than usual, so that the water can carry them.
+    g.ruins.chunk = 8
+    g.water.dries = 0.0004
+    lay_ground(edit g)
+    loop b in build(lines_to_build(land), ground_of(land), land_rules(land)):
+        edit blocks: list of Block = []
+        edit wood: list of truth = []
+        edit looks: list of Looks = []
+        loop i, p in b.all.parts:
+            if not b.all.done[i]:
+                burns = is_wood(p.kind) or p.form is Form.wedge or p.form is Form.cone
+                heavy = if p.form is Form.cone then 60 else if burns then 700 else 2000
+                blocks = append(blocks, block_of(form_in(edit g.space, p.form, p.size), p.at, p.turned, heavy, if burns then 6000 else 2600))
+                wood = append(wood, burns)
+                looks = append(looks, Looks{form: form_number(p.form), size: p.size, paint: p.paint, pane: p.paint.x > 0.99})
+        if length(blocks) > 0:
+            _ = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, ground_of(land))
+            g.woods = append(g.woods, wood)
+            g.looks = append(g.looks, looks)
+    build_dam(edit g)
+    loop i in 0 until 9:
+        x = 2 + i % 3 * 0.48 + i // 3 * 0.05
+        z = 6.5
+        id = create(edit g.who)
+        put(edit g.bodies, g.who, id, Body{..body(box(log_size), vec3(x, high_at(land, vec3(2.5, 0, z)) + 0.3 + i // 3 * 0.46, z)), mass: log_size.x * log_size.y * log_size.z * 600})
+        g.logs = append(g.logs, id)
+    walls_known(edit g)
+    fill_to(edit g.water, vec3(-26, 0, 0), full)
+    g
+
+define lay_ground(edit g: Valley):
+    ground = hills(edit g.space, land_heights(g.land), land_across, land_step)
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, fixed(ground, vec3(0, 0, 0)))
+
+# The water goes round what has been built from the first step on.
+define walls_known(edit g: Valley):
+    wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
+
+define roll(edit g: Valley) -> number:
+    g.chance = (g.chance * 48271) % 2147483647
+    g.chance / 2147483647
+
+# Three blocks thick, from hill to hill and down to the ground everywhere.
+define build_dam(edit g: Valley):
+    size = vec3(0.82, 0.6, 1.2)
+    edit blocks: list of Block = []
+    edit looks: list of Looks = []
+    loop row in 0 until 9:
+        y = crest - 0.3 - (8 - row) * size.y
+        loop thick in 0 until 3:
+            loop i in 0 to 22:
+                at = vec3(dam_at + (thick - 1) * size.x, y, (i - 11 + (row + thick) % 2 * 0.5) * size.z)
+                if high_at(g.land, at) < y + 0.3:
+                    # A little uneven, as stone is.
+                    tone = 0.8 + roll(edit g) * 0.35
+                    blocks = append(blocks, block_of(box(size), at, quat_none(), 2000, 900))
+                    looks = append(looks, Looks{form: 1, size: size, paint: scale(vec3(0.6, 0.57, 0.52), tone), pane: false})
+    g.dam = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, blocks, ground_of(g.land))
+    g.looks = append(g.looks, looks)
+    g.woods = append(g.woods, loop _b in blocks: collect false)
+    g.dams += 1
+
+# A new dam where the last one was, with a full lake behind it: what is left of the last one
+# and the water it let out are taken away.
+define new_dam(edit g: Valley):
+    pull_down(edit g.ruins, edit g.who, g.dam)
+    drain(edit g.water)
+    build_dam(edit g)
+    walls_known(edit g)
+    fill_to(edit g.water, vec3(-26, 0, 0), full)
+
+# --- Fire, as the game knows it ---
+
+define burns_at(g: Valley, b: Blaze) -> Vec3:
+    if b.ruin < 0: return b.from
+    w = where_is(g.ruins, g.bodies, g.who, b.ruin, b.block)
+    add(w.at, turn(w.turned, b.from))
+
+define kindle(edit g: Valley, ruin: number, block: number, from: Vec3):
+    if length(g.fires) >= most_fires: return
+    if ruin >= 0:
+        key = ruin * 100000 + block
+        if has(g.burnt, key): return
+        g.burnt = append(g.burnt, key)
+    g.fires = append(g.fires, Blaze{ruin: ruin, block: block, from: from, age: 0})
+
+# The wooden block that is nearest, within `far` metres, and has not burnt.
+define set_alight(edit g: Valley, at: Vec3, far: f32) -> truth:
+    edit best = far
+    edit ruin = -1
+    edit block = -1
+    loop k, r in g.ruins.all:
+        if at.x > r.low.x - 3 and at.x < r.high.x + 3 and at.z > r.low.z - 3 and at.z < r.high.z + 3:
+            loop i, b in r.blocks:
+                if g.woods[k][i] and distance(b.at, at) < best + 2:
+                    w = where_is(g.ruins, g.bodies, g.who, k, i)
+                    if w.there and distance(w.at, at) < best and not has(g.burnt, k * 100000 + i):
+                        best = distance(w.at, at)
+                        ruin = k
+                        block = i
+    if ruin < 0: return false
+    w = where_is(g.ruins, g.bodies, g.who, ruin, block)
+    from = turn(quat_back(w.turned), sub(at, w.at))
+    kindle(edit g, ruin, block, scale(from, min(1, 0.4 / max(magnitude(from), 0.01))))
+    true
+
+# Fire spreads upwards, and is out as soon as the water reaches it.
+define burn_on(edit g: Valley):
+    fires = g.fires
+    g.fires = []
+    edit left: list of Blaze = []
+    edit lit: list of Vec3 = []
+    loop f in fires:
+        edit b = f
+        was = b.age
+        b.age += tick
+        there = b.ruin < 0 or where_is(g.ruins, g.bodies, g.who, b.ruin, b.block).there
+        at = burns_at(g, b)
+        if there and b.age < 28 and deep_at(g.water, sub(at, vec3(0, 0.15, 0))) < 0.02:
+            left = append(left, b)
+            if floor(was / 2.4) < floor(b.age / 2.4) and b.age > 3: lit = append(lit, add(at, vec3(roll(edit g) * 2.4 - 1.2, roll(edit g) * 1.6 - 0.1, roll(edit g) * 2.4 - 1.2)))
+    g.fires = left
+    loop at in lit: _ = set_alight(edit g, at, 1.3)
+
+# --- A step ---
+
+define blow_up(edit g: Valley, at: Vec3):
+    blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, at, 1500000, 4.2)
+
+define let_in(edit g: Valley, cubic_each_second: f32):
+    g.water.springs = if cubic_each_second > 0 then [spring_at(vec3(-46, 0, 4), cubic_each_second, 5)] else []
+
+define step_on(edit g: Valley) -> list of Thud:
+    edit before: list of Vec3 = []
+    loop b in g.bodies.items: before = append(before, b.speed)
+    burn_on(edit g)
+    wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
+    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
+    g.steps += 1
+    edit thuds: list of Thud = []
+    loop slot, b in g.bodies.items:
+        if slot < length(before) and b.mass > 60 and length(thuds) < 6:
+            lost = magnitude(sub(before[slot], b.speed))
+            if lost > 1.6: thuds = append(thuds, Thud{at: b.at, wide: clamp(pow(b.mass * lost, 0.3333) * 0.045, 0.3, 1.6), wet: deep_at(g.water, sub(b.at, vec3(0, 0.6, 0))) > 0.1})
+    thuds
+
+# --- What the page and the window say ---
+
+# `tool` is what the finger does: 0 bomb, 1 water, 2 fire, 3 look.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, gives: f32, tool: number, again: truth, dam: truth
+
+define seat() -> Seat:
+    slot_get("seat")
+
+public define take_tool(tool: number):
+    slot_set("seat", Seat{..seat(), tool: tool})
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+# How many cubic metres run into the lake each second.
+public define set_inflow(gives: f32):
+    slot_set("seat", Seat{..seat(), gives: gives})
+
+public define from_the_start():
+    slot_set("seat", Seat{..seat(), again: true})
+
+# For a phone: fewer stones on the move at the same time, and more small ones.
+public define go_light():
+    slot_set("light", 1)
+    from_the_start()
+
+public define another_dam():
+    slot_set("seat", Seat{..seat(), dam: true})
+
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.1, 1.45), far: clamp(it.far / closer, 9, 95)})
+
+# How high the lake stands under the top of the dam, in centimetres.
+public define room_left() -> number:
+    slot_get_number("room")
+
+# --- How it is drawn ---
+
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
+leaves = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 3}
+grown = [Sprout.trunk, Sprout.fir, Sprout.crown, Sprout.bush, Sprout.boulder, Sprout.tuft, Sprout.flower]
+
+type Drawn: valley: Valley, render: Render, fx: Vfx, sheet: WaterView, models: list of Model, still: list of Given, loose: list of Given, panes: Given, land: Copies, woods: list of Copies, moved: number, late: number, turned: number, bangs: number
+
+# All tiles of the terrain in the finest steps out to the hills, and coarser ones beyond.
+define land_tiles(land: Terrain) -> list of Tile:
+    edit out: list of Tile = []
+    loop k in -3 until 3:
+        loop i in -3 until 3: out = append(out, make_tile(land, Place{coarse: 0, i: i, k: k}))
+    loop k in -3 until 3:
+        loop i in -3 until 3:
+            if i < -1 or i > 0 or k < -1 or k > 0:
+                # Those beside the fine ones begin where they end.
+                out = append(out, make_tile(land, Place{coarse: 2, i: i, k: k}))
+    out
+
+define all_ground(tiles: list of Tile) -> Mesh:
+    edit m = new_mesh()
+    loop t in tiles:
+        first = length(m.corners)
+        loop c in t.ground.corners: m.corners = append(m.corners, c)
+        loop f in t.ground.faces: m.faces = append(m.faces, Face{a: f.a + first, b: f.b + first, c: f.c + first})
+    m
+
+# No trees where one wants to see the water: they stand on the hills and further away.
+define has_room(land: Terrain, s: Sprout, p: Shown) -> truth:
+    if s is Sprout.tuft or s is Sprout.flower or s is Sprout.bush or s is Sprout.boulder: return high_at(land, p.at) > 14.2
+    magnitude(vec3(p.at.x, 0, p.at.z)) > 78 or (p.at.x < -34 and p.at.y > 18.5)
+
+define begin(_s: Screen) -> Drawn:
+    slot_set("seat", Seat{turned: 1.42, tilt: 0.4, far: 44, hour: 15.6, gives: 0, tool: 0, again: false, dam: false})
+    slot_set("room", 0)
+    none_there: list of Shown = []
+    still_there = Shown{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
+    g = new_valley()
+    tiles = land_tiles(g.land)
+    edit fx = new_vfx(0.8, 64, 28)
+    on_ground(edit fx, land_heights(g.land), land_across, land_step)
+    edit woods: list of Copies = []
+    loop s in grown:
+        items = loop p in sprouts(tiles, s) where has_room(g.land, s, p): collect p
+        if length(items) > 0: woods = append(woods, copies(model(sprout_mesh(s)), keep_data(items), leaves))
+    Drawn{valley: g, render: new_render(), fx: fx, sheet: new_water_view(g.water), models: loop f in forms: collect model(form_mesh(f)),
+        still: loop _f in forms: collect keep_data(none_there), loose: loop _f in forms: collect keep_data(none_there), panes: keep_data(none_there),
+        land: Copies{..copies(model(all_ground(tiles)), keep_data([still_there]), masonry), look: some(own_look(shader_of(paint_land)))}, woods: woods, moved: 1, late: 0, turned: 0, bangs: 0}
+
+# Every piece where it is now, those that have moved by themselves.
+define renew(edit d: Drawn, all_of_it: truth):
+    g = d.valley
+    edit still: list of list of Shown = [[], [], [], [], []]
+    edit loose: list of list of Shown = [[], [], [], [], []]
+    edit panes: list of Shown = []
+    loop k, r in g.ruins.all:
+        loop i, b in r.blocks:
+            l = g.looks[k][i]
+            if r.holder[i].turn is not 0:
+                w = where_is(g.ruins, g.bodies, g.who, k, i)
+                if w.there: loose[l.form] = append(loose[l.form], Shown{at: w.at, turned: w.turned, size: l.size, paint: l.paint})
+            else if all_of_it:
+                it = Shown{at: b.at, turned: b.turned, size: l.size, paint: l.paint}
+                if l.pane:
+                    panes = append(panes, it)
+                else:
+                    still[l.form] = append(still[l.form], it)
+    loop i, id in g.logs:
+        b = g.bodies.items[id.slot]
+        loose[0] = append(loose[0], Shown{at: b.at, turned: b.turned, size: log_size, paint: scale(vec3(0.5, 0.34, 0.2), 0.85 + i % 4 * 0.1)})
+    loop i, items in loose: d.loose[i] = replace_data(d.loose[i], items)
+    if all_of_it:
+        loop i, items in still: d.still[i] = replace_data(d.still[i], items)
+        d.panes = replace_data(d.panes, panes)
+
+# Where a look meets the ground, what stands on it, or the water.
+define pointed_at(g: Valley, eye: Vec3, way: Vec3) -> Vec3:
+    edit far: f32 = 160
+    choose ray(g.bodies, g.space, g.who, eye, way, 160):
+        some(hit) then:
+            far = hit.far - 0.15
+        none then far = 160
+    edit gone: f32 = 0
+    loop:
+        if gone >= far: break
+        p = add(eye, scale(way, gone))
+        if deep_at(g.water, p) > 0: return p
+        gone += 0.3
+    add(eye, scale(way, far))
+
+define use_hands(edit d: Drawn, s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "r"): from_the_start()
+    if pressed(s, "n"): another_dam()
+    if pressed(s, "up"): set_inflow(min(it.gives + 10, 80))
+    if pressed(s, "down"): set_inflow(max(it.gives - 10, 0))
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or it.tool is 3 and held(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+    # A quick tap may be over before the next picture.
+    if it.tool is 3 or not (held(s, "mouse_left") or pressed(s, "mouse_left")): return
+    at = pointed_at(d.valley, v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
+    if it.tool is 1:
+        # A cloudburst over the place, as long as the finger is there.
+        pour(edit d.valley.water, at, 45 * min(s.step, 0.05), 3)
+        spray(edit d.fx, add(at, vec3(0, 7, 0)), vec3(0, -3, 0))
+        d.moved = 2
+    else if it.tool is 2:
+        far = distance(at, slot_get("lit", vec3(0, -99, 0)))
+        if pressed(s, "mouse_left") or far > 1.4:
+            slot_set("lit", at)
+            if not set_alight(edit d.valley, at, 1.2) and deep_at(d.valley.water, sub(at, vec3(0, 0.4, 0))) <= 0: kindle(edit d.valley, -1, 0, at)
+    else if pressed(s, "mouse_left"):
+        blow_up(edit d.valley, at)
+        burst(edit d.fx, at, 4)
+        # Under water it throws up more of that than fire.
+        if deep_at(d.valley.water, sub(at, vec3(0, 0.6, 0))) > 0.2: splash(edit d.fx, at, 1.6, 9)
+        d.moved = 2
+
+drops_there = 1
+clouds_there = 0
+
+# Water that is thrown up, `wide` metres of it and `up` metres a second.
+define splash(edit fx: Vfx, at: Vec3, wide: f32, up: f32):
+    emit(edit fx, drops_there, Birth{..birth(at, to_whole(180 * wide)), wide: wide * 0.6, go: vec3(0, up, 0), spread: up * 0.45, size: 0.02, life: 2, paint: vec3(0.85, 0.93, 1)})
+    emit(edit fx, clouds_there, Birth{..birth(at, 3 + to_whole(4 * wide)), wide: wide * 0.6, go: vec3(0, up * 0.4, 0), spread: 1, size: 0.3 + wide * 0.35, life: 2.2, weight: 0.6, paint: vec3(0.8, 0.84, 0.87)})
+
+define let_fly(edit d: Drawn, thuds: list of Thud):
+    loop f in d.valley.fires: fire(edit d.fx, burns_at(d.valley, f), 0.35 + 0.7 * min(f.age / 6, 1))
+    loop t in thuds:
+        if t.wet:
+            splash(edit d.fx, add(t.at, vec3(0, 0.4, 0)), t.wide, 4)
+        else:
+            dust(edit d.fx, t.at, t.wide)
+    # Spray where the water falls.
+    loop i, f in falls(d.valley.water, 0.7, 60):
+        if i % 2 is d.turned % 2:
+            strong = min(f.runs * 0.5, 1.4)
+            foot = add(f.at, vec3(f.go.x * 0.2, 0 - f.drop * 0.7, f.go.z * 0.2))
+            emit(edit d.fx, drops_there, Birth{..birth(foot, 3 + to_whole(18 * strong)), wide: 0.5, go: vec3(f.go.x * 0.7, 1.5 + f.drop * 0.6, f.go.z * 0.7), spread: 1.6, size: 0.018, life: 1.2, paint: vec3(0.85, 0.93, 1)})
+            if (i + d.turned) % 5 is 0: emit(edit d.fx, clouds_there, Birth{..birth(foot, 1), wide: 0.6, go: vec3(f.go.x * 0.4, 1, f.go.z * 0.4), spread: 0.6, size: 0.5 + strong * 0.5, life: 1.8, weight: 0.3, paint: vec3(0.8, 0.84, 0.87)})
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    if seat().again:
+        slot_set("seat", Seat{..seat(), again: false, dam: false})
+        d.valley = new_valley()
+        d.moved = 2
+        clear_air(edit d.fx)
+    if seat().dam:
+        slot_set("seat", Seat{..seat(), dam: false})
+        new_dam(edit d.valley)
+        d.moved = 2
+    it = seat()
+    away = it.far * max(1, 1.1 / sqrt(s.width / max(s.height, 1)))
+    eye = eye_round(vec3(-1, 14, 0), it.turned, it.tilt, away)
+    light = Daylight{..day(it.hour), fog: 330, reach: 75}
+    let_in(edit d.valley, it.gives)
+    use_hands(edit d, s, view(s, eye, light), it)
+    # Time goes in steps of its own, and is let go when the machine cannot keep up.
+    d.late = min(d.late + s.step, tick * 3)
+    edit thuds: list of Thud = []
+    loop:
+        if d.late < tick: break
+        d.late -= tick
+        thuds = thuds + step_on(edit d.valley)
+    let_fly(edit d, thuds)
+    high: f32 = choose surface_at(d.valley.water, vec3(-20, 0, 1)):
+        some(y) then y
+        none then 12.5
+    slot_set("room", to_whole(round((crest - high) * 100)))
+    stirs = not is_calm(d.valley.ruins, d.valley.bodies, d.valley.who) or logs_move(d.valley)
+    if stirs: d.moved = 2
+    d.turned += 1
+    if d.moved > 0:
+        whole = d.moved is 1 or d.turned % 6 is 0 or length(thuds) > 0 or pressed(s, "mouse_left")
+        renew(edit d, whole)
+        if whole and (d.moved is 1 or d.turned % 12 is 0):
+            edit blocks: list of Stands = []
+            loop i, name in form_names:
+                blocks = append(blocks, stands(d.still[i], name))
+                blocks = append(blocks, stands(d.loose[i], name))
+            around(edit d.fx, blocks)
+        if not stirs: d.moved -= 1
+    v = view(s, eye, light, lights(d.fx))
+    glow = Material{rough: 0.2, metal: 0, glow: 0.2 + light.stars * 0.8, grain: 0.1, fine: 3}
+    edit all = [d.land, copies(d.models[0], d.panes, glow)] + d.woods
+    loop i, m in d.models:
+        all = append(all, copies(m, d.still[i], masonry))
+        all = append(all, copies(m, d.loose[i], masonry))
+    all = append(all, draw_water(edit d.sheet, d.valley.water))
+    draw_scene(edit d.render, v, all + stir(edit d.fx, v))
+    d
+
+define logs_move(g: Valley) -> truth:
+    loop id in g.logs:
+        if not is_resting(g.bodies.items[id.slot]): return true
+    false
+
+define smoothly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    wide = noise(scale(p, 0.13))
+    patch = noise(scale(p, 1.1))
+    grain = noise(scale(p, 9))
+    grass = scale(mix(vec3(0.055, 0.1, 0.02), vec3(0.17, 0.17, 0.045), wide * 0.75 + patch * 0.25), 0.65 + 0.7 * grain)
+    rock = scale(vec3(0.2, 0.18, 0.155), 0.55 + 0.5 * noise(vec3(p.x * 0.8, p.y * 3.5, p.z * 0.8)) + 0.4 * grain)
+    earth = scale(vec3(0.17, 0.125, 0.08), 0.6 + 0.7 * grain)
+    steep = smoothly(0.8, 0.66, facing.y + (patch - 0.5) * 0.12)
+    # The river has washed its bed clean.
+    bed = smoothly(14.1, 13.4, p.y + (patch - 0.5) * 0.7) * smoothly(70, 60, abs(p.x))
+    k = Skin{colour: mix(mix(grass, rock, steep), earth, bed), facing: facing, rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Without a window ---
+
+define sum_of(g: Valley) -> number:
+    edit sum = length(g.fires)
+    loop i, b in g.bodies.items: sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13 + i) % 1000000007
+    loop s in g.water.squares: sum = (sum * 31 + to_whole(s.deep * 65536)) % 1000000007
+    sum
+
+# A hole in the dam, and what the water does with it: one number for all of it.
+public define do_all() -> number:
+    edit g = new_valley()
+    kindle(edit g, -1, 0, vec3(3, high_at(g.land, vec3(3, 0, 3)) + 0.1, 3))
+    loop i in 0 until 420:
+        if i is 30: blow_up(edit g, vec3(dam_at + 1.4, 14.2, 0))
+        _ = step_on(edit g)
+    sum_of(g)
+
+# One more dam after those before it, filled and blown up four times: how many milliseconds
+# the slowest of its steps took.
+public define one_more_dam() -> number:
+    rows = slot_get_number("rows")
+    slot_set("rows", rows + 1)
+    edit g = none_yet
+    if rows is 0:
+        g = new_valley()
+    else:
+        g = slot_get("row")
+        slot_set("row", none_yet)
+        new_dam(edit g)
+    edit worst = 0.0
+    loop i in 0 until 480:
+        before = monotonic_ms()
+        if i % 120 is 30: blow_up(edit g, vec3(dam_at + 1.4, 14.2, i / 60 - 3))
+        _ = step_on(edit g)
+        worst = max(worst, monotonic_ms() - before)
+    slot_set("row", g)
+    worst
+
+none_yet = Valley{who: new_world(), bodies: new_column(), space: new_space(vec3(0, 0, 0)), ruins: new_ruins(), water: new_water(vec3(0, 0, 0), 5, 5, 1, (_p: Vec3) -> f32: 0), land: new_terrain(1), dam: 0, looks: [], woods: [], logs: [], fires: [], burnt: [], chance: 7, steps: 0, dams: 0}
+
+define main():
+    if has(arguments, "count"):
+        loop n in 1 to 3:
+            t = monotonic_ms()
+            worst = one_more_dam()
+            print_line("dam {n}: {(monotonic_ms() - t) / 480} ms a step, at most {worst}")
+        sum = do_all()
+        again = do_all()
+        print_line("sum {sum}{if again is sum then ", again: the same" else ", again: ANOTHER"}")
+    else: show("Break the dam", 1280, 800, begin, frame)

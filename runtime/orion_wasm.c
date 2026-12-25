@@ -103,8 +103,8 @@ long long ll_strlen(const char *s) { return (long long)strlen(s); }
 #define EOF (-1)
 #define SEEK_SET 0
 #define SEEK_END 2
-typedef struct Stored { struct Stored *next; char *name; char *bytes; size_t len, cap; } Stored;
-typedef struct { Stored *file; size_t at; } FILE;
+typedef struct Stored { struct Stored *next; char *name; char *bytes; size_t len, cap; long long stamp; } Stored;
+typedef struct { Stored *file; size_t at; int writes; } FILE;
 static FILE std_streams[3];
 #define stdin (&std_streams[0])
 #define stdout (&std_streams[1])
@@ -147,22 +147,62 @@ static size_t fread(void *to, size_t size, size_t count, FILE *f) {
     f->at += n;
     return n / size;
 }
-static FILE *fopen(const char *name, const char *mode) {
+static Stored *stored_called(const char *name) {
     Stored *file = stored;
     while (file && strcmp(file->name, name) != 0) file = file->next;
+    return file;
+}
+static Stored *stored_new(const char *name) {
+    Stored *file = malloc(sizeof *file);
+    *file = (Stored){stored, malloc(strlen(name) + 1)};
+    memcpy(file->name, name, strlen(name) + 1);
+    return stored = file;
+}
+/* While a page is worked on, live.c has these, and its files are those of the computer. */
+__attribute__((weak)) long long page_live_stamp(const char *name) { (void)name; return -1; }
+__attribute__((weak)) void page_live_read(const char *name) { (void)name; }
+__attribute__((weak)) void page_live_wrote(const char *name, const void *bytes, size_t len) { (void)name; (void)bytes; (void)len; }
+
+/* Room for all that is in the file `name`. */
+void *page_store(const char *name, size_t len) {
+    Stored *file = stored_called(name);
+    if (!file) file = stored_new(name);
+    if (len > file->cap) {
+        file->cap = len;
+        file->bytes = realloc(file->bytes, len);
+    }
+    file->len = len;
+    return file->bytes;
+}
+static long long page_stamp(const char *name) {
+    long long live = page_live_stamp(name);
+    if (live >= 0) return live;
+    Stored *file = stored_called(name);
+    return file ? file->stamp : 0;
+}
+static FILE *fopen(const char *name, const char *mode) {
+    if (mode[0] != 'w') page_live_read(name);
+    Stored *file = stored_called(name);
     if (!file) {
         if (mode[0] == 'r') return NULL;
-        file = malloc(sizeof *file);
-        *file = (Stored){stored, malloc(strlen(name) + 1)};
-        memcpy(file->name, name, strlen(name) + 1);
-        stored = file;
+        file = stored_new(name);
     }
     if (mode[0] == 'w') file->len = 0;
     FILE *f = malloc(sizeof *f);
-    *f = (FILE){file, mode[0] == 'a' ? file->len : 0};
+    *f = (FILE){file, mode[0] == 'a' ? file->len : 0, mode[0] != 'r'};
     return f;
 }
-static int fclose(FILE *f) { free(f); return 0; }
+static int fclose(FILE *f) {
+    static long long written;
+    if (f->writes) {
+        f->file->stamp = ++written;
+        page_live_wrote(f->file->name, f->file->bytes, f->file->len);
+    }
+    free(f);
+    return 0;
+}
+/* A page's files have no folders to stand in. */
+long long mkdir_all(const char *path) { (void)path; return 1; }
 static int fseek(FILE *f, long at, int from) {
     size_t len = f->file->len, to = (size_t)at + (from == SEEK_END ? len : 0);
     f->at = to > len ? len : to;
@@ -307,6 +347,58 @@ long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 
 
 #include "orion_rt.c"
 #include "screen_web.c"
+
+/* Bytes nobody can guess, as orion_cli.c has them. */
+void IMPORT(host_entropy)(void *to, int n);
+long long *entropy_bytes(long long n) {
+    if (n < 0) n = 0;
+    long long *out = (long long *)orion_list_make(n);
+    unsigned char byte;
+    for (long long i = 0; i < n; i++) {
+        host_entropy(&byte, 1);
+        out[2 + i] = byte;
+    }
+    return out;
+}
+
+/* ---- a line to a host (orbs/wire) ----
+ * A page has no sockets, only a WebSocket, or a way of its own to carry letters: that is
+ * for the page. The sockets of a program answer that they could not. */
+int IMPORT(host_wire_open)(const char *address, size_t n);
+int IMPORT(host_wire_state)(int line);
+void IMPORT(host_wire_send)(int line, double place, const char *bytes, size_t n);
+double IMPORT(host_wire_from)(int line);
+int IMPORT(host_wire_size)(int line);
+void IMPORT(host_wire_take)(int line, char *to);
+long long page_wire_open(const char *address) { return host_wire_open(address, (size_t)orion_tlen_c(address)); }
+long long page_wire_state(long long line) { return host_wire_state((int)line); }
+long long page_wire_send(long long line, long long place, const char *data) {
+    long long n = orion_tlen_c(data);
+    host_wire_send((int)line, (double)place, data, (size_t)n);
+    return n;
+}
+/* Where the next letter is from, if there is one. */
+long long page_wire_from(long long line) { return (long long)host_wire_from((int)line); }
+const char *page_wire_next(long long line) {
+    int n = host_wire_size((int)line);
+    if (n <= 0) return orion_text_empty();
+    char *out = orion_text_alloc(n);
+    host_wire_take((int)line, out);
+    out[n] = 0;
+    return out;
+}
+long long wire_door(long long port) { (void)port; return -1; }
+long long wire_accept(long long door) { (void)door; return -1; }
+long long wire_say(long long sock, const char *data) { (void)sock; (void)data; return -1; }
+const char *wire_hear(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
+long long wire_close(long long sock) { (void)sock; return 0; }
+long long wire_patience(long long sock, long long ms) { (void)sock; (void)ms; return -1; }
+long long wire_ready(long long sock, long long ms, long long to_send) { (void)sock; (void)ms; (void)to_send; return 0; }
+long long wire_open(long long port) { (void)port; return -1; }
+long long wire_post(long long sock, const char *host, long long port, const char *data) { (void)sock; (void)host; (void)port; (void)data; return -1; }
+const char *wire_next(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
+const char *wire_sender(void) { return orion_text_empty(); }
+long long wire_port(long long sock) { (void)sock; return -1; }
 
 /* ---- speakers, for orbs/sound ---- */
 int IMPORT(host_speakers_want)(void);

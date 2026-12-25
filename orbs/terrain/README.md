@@ -37,7 +37,7 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 | `"lake"` | water inside the line, held in where the ground falls away |
 | `"shore"` | land on the left of the one who draws, sea on the right; a ring is an island |
 | a biome's name | that is what grows inside the line |
-| `"road"` `"house"` | level ground under them, and a bridge where a road meets water |
+| `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water |
 | `"wall"` and any other | nothing grows there |
 
 A river keeps its way when somebody draws a ridge across it: it cuts through.
@@ -84,15 +84,15 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 
 | | |
 |---|---|
-| ground | `new_terrain` `usual_nature` `with_lines` `ground_at` `high_at` `water_at` `seen_ground` `ground_of` |
+| ground | `new_terrain` `usual_nature` `with_lines` `ground_at` `high_at` `water_at` `seen_ground` `ground_of` `paint_of` |
 | lines | `draw_land` `spring_line` |
 | biomes | `usual_biomes` `biome_at` |
 | near | `new_around` `follow` `make_tile` `sprouts` `sprout_mesh` |
-| building | `lines_to_build` `land_rules` |
+| building | `lines_to_build` `land_rules` `plain_land_rules` |
 
 ## What it does not do
 
-- Caves and overhangs: there is one height in each place.
+- Caves and overhangs: there is one height in each place. [`cave`](../cave) digs under it.
 - Rivers of its own. It makes seas and mountains; rivers come from lines.
 - Rain that wears the mountains down.
 - From far away a narrow river is drawn wider than it is, and a wood with fewer trees.
