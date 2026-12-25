@@ -141,6 +141,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A function taken out of a field of a generic type and given a name**, `take = made.step`,
+  answers with the type the value says. It was a `number`, and an orb built without a word.
+  `Mk{step: grow}` is a `Mk<Game>` by what `grow` answers with, so the type need not be written.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.
