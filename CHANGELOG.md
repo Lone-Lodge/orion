@@ -20,6 +20,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
 - **`castle_lines` and `castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
   turrets, and houses, where there is ground to stand on.
+- **`look_around` in `fracture`** - a game that waits behind a menu finds out meanwhile what holds
+  up what in its buildings.
+- **`terrain`** - a place asks only about the roads, rivers and shores that lie near it, and the
+  ground is the same to the last bit. `examples/island` is laid out in 0.6 s instead of 1.6.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.

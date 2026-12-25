@@ -33,7 +33,7 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 
 | | |
 |---|---|
-| build and take away | `block_of` `new_ruins` `light_ruins` `put_up` `get_ready` `pull_down` |
+| build and take away | `block_of` `new_ruins` `light_ruins` `put_up` `get_ready` `look_around` `pull_down` |
 | a step of time | `crumble` |
 | a push from a place | `blast` |
 | a push that stays | `press` |
