@@ -1,9 +1,11 @@
 # A continent of one's own, shaped by hand from above: drag land out of the sea, pile up mountains,
 # wake a volcano, spread forests, deserts and snow, let a river find its way to the sea and build
-# castles. Then go down and look at it from the ground.
+# castles and towns. Roads find their own way between them, and people live there. Then go down
+# and walk among them.
 #
 #   orbit run continent.or           in a window: 1 to 9 choose a tool, Z takes back and X does again,
-#                                    - and + the size, left and right turn the hour, N another land
+#                                    - and + the size, left and right turn the hour, N another land,
+#                                    V goes down to the next town
 #   orbit run continent.or -- count  what is made, and how long it takes
 #   orbit web continent.or           for the page, where index.html has the buttons
 
@@ -16,24 +18,34 @@ use rules
 use sculpt
 use shader
 use terrain
+use throng (Throng, One, Place, Wardrobe, new_throng, floor_of, place, new_wardrobe, new_close, dressed_up)
 use vista
+use ways
 use window
 
-# Something that stands in the land: a "castle" as wide as `size`, or a "tree" as high.
+# Something that stands in the land: a "castle" or a "town" as wide as `size`, or a "tree" as high.
 type Mark: id: number, kind: text, at: Vec3, size: f32
 type Moment: relief: Relief, rivers: list of Vec3, marks: list of Mark
 # `rivers` are the springs: which way the water goes is found again when the land is another.
-type Land: base: Terrain, terrain: Terrain, relief: Relief, rivers: list of Vec3, marks: list of Mark, kept: list of Moment, now: number, next: number, busy: truth, from: Vec3, last: Vec3, news: list of Vec3, built: list of Hold, streams: list of Copy
-# A castle that stands.
-type Hold: mark: Mark, high: f32, lines: list of Line, plain: list of Built, fine: list of Built
+# `wild` is the land before anybody came to live there, and `terrain` with all they have done.
+type Land: base: Terrain, wild: Terrain, terrain: Terrain, relief: Relief, rivers: list of Vec3, marks: list of Mark, kept: list of Moment, now: number, next: number, busy: truth, from: Vec3, last: Vec3, news: list of Vec3, built: list of Hold, streams: list of Copy, roads: Roads, folk: list of Folk, work: FolkWorks
+# What is done a bit in each picture after something has changed, so that nobody has to wait for
+# it: `stage` 0 is that all is done, and `next` is which mark is to be seen to.
+type FolkWorks: stage: number, next: number, built: list of Hold, land: Terrain
+# A castle or a town that stands. `ground` tells one ground from another.
+type Hold: mark: Mark, high: f32, ground: number, lines: list of Line, fields: list of Line, plain: list of Built
+# Somebody who lives there. `place` is where they live, or -1 for those who are on the roads.
+type Folk: errand: Errand, does: FolkWork, place: number
+type FolkWork: walks, drives, tills, trades
 type Seat: at: Vec3, turned: f32, tilt: f32, far: f32, hour: f32, tool: number, size: f32
 
-tools = ["land", "sea", "peak", "forest", "desert", "frost", "even", "river", "fire", "castle", "tree", "look"]
+tools = ["land", "sea", "peak", "forest", "desert", "frost", "even", "river", "fire", "castle", "town", "tree", "look"]
 river_tool = 7
 fire_tool = 8
 castle_tool = 9
-tree_tool = 10
-look_tool = 11
+town_tool = 10
+tree_tool = 11
+look_tool = 12
 wide = 5120
 most_kept = 60
 
@@ -43,9 +55,10 @@ define new_land(seed: number) -> Land:
     base = new_terrain(7, Nature{..usual_nature(), broad: 3.4}, plan_biomes())
     empty = new_relief(wide, 10)
     r = if seed < 0 then empty else all_swiped(empty, dreamt(seed, 3000))
-    edit l = Land{base: base, terrain: base, relief: r, rivers: [], marks: [], kept: [], now: 0, next: 1, busy: false, from: vec3(0, 0, 0), last: vec3(0, 0, 0), news: [], built: [], streams: []}
+    edit l = Land{base: base, wild: base, terrain: base, relief: r, rivers: [], marks: [], kept: [], now: 0, next: 1, busy: false, from: vec3(0, 0, 0), last: vec3(0, 0, 0), news: [], built: [], streams: [], roads: no_roads, folk: [], work: FolkWorks{stage: 0, next: 0, built: [], land: base}}
     settle(edit l)
     if seed >= 0: people_it(edit l, seed)
+    begin_folk(edit l)
     l.kept = [Moment{relief: l.relief, rivers: l.rivers, marks: l.marks}]
     l.news = everywhere()
     l
@@ -71,7 +84,7 @@ define people_it(edit l: Land, seed: number):
     edit low: list of Vec3 = []
     loop n in 0 until 900:
         p = vec3((n % 30 - 15) * 110 + chance_of(seed * 31 + n) * 90, 0, (n // 30 - 15) * 110 + chance_of(seed * 37 + n) * 90)
-        g = ground_at(l.terrain, p)
+        g = ground_at(l.wild, p)
         if g.ash < 0.05 and g.high > 70 and g.high < 190: high = append(high, p)
         if g.ash < 0.05 and g.high > 9 and g.high < 45: low = append(low, p)
     loop n in 0 until 5:
@@ -79,14 +92,23 @@ define people_it(edit l: Land, seed: number):
             p = high[to_whole(chance_of(seed * 41 + n) * length(high))]
             if is_away(l.rivers, p, 500): l.rivers = append(l.rivers, p)
     settle(edit l)
-    loop n in 0 until 60:
-        if length(low) is 0 or length(l.marks) >= 7: break
+    loop n in 0 until 90:
+        if length(low) is 0 or length(l.marks) >= 8: break
         p = low[to_whole(chance_of(seed * 43 + n) * length(low))]
         near = loop m in l.marks: collect m.at
-        if is_away(near, p, 520) and ground_at(l.terrain, p).damp < 0.1:
-            l.marks = append(l.marks, Mark{id: l.next, kind: if length(l.marks) is 2 then "tree" else "castle", at: p, size: if length(l.marks) is 2 then 190 else 20 + 14 * chance_of(seed + n)})
+        kind = ["town", "castle", "tree", "town", "castle", "town", "castle", "town"][length(l.marks)]
+        if is_away(near, p, 420) and ground_at(l.wild, p).damp < 0.1 and (kind is not "town" or is_level(l.wild, p, 60)):
+            l.marks = append(l.marks, Mark{id: l.next, kind: kind, at: p, size: if kind is "tree" then 190 else if kind is "town" then 56 + 26 * chance_of(seed + n) else 20 + 14 * chance_of(seed + n)})
             l.next += 1
-    build_all(edit l)
+
+# Room for a town: dry, and no steeper than that houses can stand there.
+define is_level(t: Terrain, p: Vec3, far: f32) -> truth:
+    high = high_at(t, p)
+    loop k in 0 until 8:
+        r = round_at(k / 8)
+        there = high_at(t, add(p, vec3(r.x * far, 0, r.y * far)))
+        if there < 1.5 or abs(there - high) > far * 0.2: return false
+    true
 
 define is_away(all: list of Vec3, p: Vec3, far: f32) -> truth:
     loop q in all:
@@ -104,8 +126,199 @@ define settle(edit l: Land):
         if length(way) > 1:
             lines = append(lines, Line{..draw_land(n + 1, "river", way), wide: 20, high: 3})
             t = with_lines(t, lines)
-    l.terrain = t
+    l.wild = t
+    # What people have made stays as it was until they have seen to it.
+    l.terrain = Terrain{..l.terrain, relief: some(l.relief)}
     l.streams = streams_of(l)
+
+# --- Where people live ---
+
+road_ids = 1000
+# As wide as a road is.
+road_wide = 4
+
+# Roads between all that somebody has put there, towns where they meet, fields round the towns
+# and people in all of it: everything that follows from the ground and the marks.
+define settle_folk(edit l: Land):
+    begin_folk(edit l)
+    finish_folk(edit l)
+
+define begin_folk(edit l: Land): l.work = FolkWorks{stage: 1, next: 0, built: [], land: l.wild}
+
+define finish_folk(edit l: Land):
+    loop:
+        if l.work.stage is 0: break
+        folk_step(edit l)
+
+define folk_step(edit l: Land):
+    if l.work.stage is 1: roads_step(edit l)
+    else if l.work.stage is 2: town_step(edit l)
+    else if l.work.stage is 3: ground_step(edit l)
+    else if l.work.stage is 4: house_step(edit l)
+
+# The castles first: a road goes to their gate.
+define roads_step(edit l: Land):
+    wild = l.wild
+    marks = l.marks
+    edit w = l.work
+    loop m in marks:
+        if m.kind is "castle": w.built = append(w.built, kept_hold(l.built, m, stamp_round(wild, m), wild))
+    footing = (p: Vec3) -> Footing: footing_of(wild, marks, p)
+    l.roads = roads_between((loop m in marks: collect door_of(m, w.built)), vec3(-2520, 0, -2520), vec3(2520, 0, 2520), 60, footing)
+    edit lines = wild.lines
+    loop n, road in l.roads.roads:
+        # In short lines, so that a square of ground only has to ask those close to it.
+        bent = spline(road, 14).points
+        loop k in 0 until (length(bent) + 6) // 8:
+            some_of = part(bent, k * 8, min(length(bent), k * 8 + 9))
+            if length(some_of) > 1: lines = append(lines, Line{..draw_land(road_ids + n * 100 + k, "road", some_of), wide: road_wide})
+    w.land = with_lines(wild, lines)
+    w.stage = 2
+    l.work = w
+
+define town_step(edit l: Land):
+    edit w = l.work
+    loop:
+        if w.next >= length(l.marks): break
+        m = l.marks[w.next]
+        w.next += 1
+        if m.kind is "town":
+            w.built = append(w.built, kept_hold(l.built, m, stamp_round(w.land, m), w.land))
+            break
+    if w.next >= length(l.marks): w.stage = 3
+    l.work = w
+
+define ground_step(edit l: Land):
+    edit w = l.work
+    edit lines = w.land.lines
+    loop h in w.built:
+        if h.mark.kind is "town": lines = lines + (loop q in h.lines where q.kind is "road" or q.kind is "house" or q.kind is "square": collect q) + h.fields
+    before = l.terrain
+    l.terrain = with_lines(w.land, lines)
+    l.news = l.news + news_between(before, l.terrain, l.relief, l.relief)
+    l.built = w.built
+    l.folk = folk_of(l)
+    w.stage = 4
+    w.next = 0
+    l.work = w
+
+# Plainly, as they are seen from far away, where nobody sees that a yard is level.
+define house_step(edit l: Land):
+    edit w = l.work
+    loop:
+        if w.next >= length(l.built): break
+        n = w.next
+        h = l.built[n]
+        w.next += 1
+        if h.mark.kind is "town" and length(h.plain) is 0 and length(h.lines) > 0:
+            there = terrain_round(l.wild, h.mark)
+            l.built[n] = Hold{..h, plain: build(loop q in h.lines where q.kind is not "lantern": collect q, ground_of(there), plain_land_rules(there))}
+            break
+    if w.next >= length(l.built): w = FolkWorks{stage: 0, next: 0, built: [], land: l.wild}
+    l.work = w
+
+# Round castles, mountains and lava, over rivers where it must be, and never out in the sea.
+define footing_of(wild: Terrain, marks: list of Mark, p: Vec3) -> Footing:
+    if abs(p.x) > 2500 or abs(p.z) > 2500: return Footing{high: 0, dear: -1}
+    g = ground_at(wild, p)
+    if g.high < 1.2 and g.damp < 0.5: return Footing{high: g.high, dear: -1}
+    edit dear: f32 = if g.high < g.water then 5 else 1 + 5 * g.ash + max(0, g.high - 60) * 0.02
+    loop m in marks:
+        if m.kind is "castle" and distance(p, vec3(m.at.x, 0, m.at.z)) < m.size + 14: dear += 12
+    Footing{high: g.high, dear: dear}
+
+define terrain_round(t: Terrain, m: Mark) -> Terrain:
+    far = m.size + 90
+    terrain_in(t, vec2(m.at.x - far, m.at.z - far), vec2(m.at.x + far, m.at.z + far))
+
+# Where a road to it ends: at the gate of a castle, by the trunk of a tree and in the middle of a town.
+define door_of(m: Mark, built: list of Hold) -> Vec3:
+    loop h in built:
+        if h.mark is m:
+            loop q in h.lines:
+                if q.kind is "road":
+                    a = q.points[0]
+                    b = q.points[length(q.points) - 1]
+                    return add(b, scale(norm(sub(b, a)), 9))
+    if m.kind is "tree" then add(m.at, vec3(m.size * 0.13, 0, m.size * 0.1)) else m.at
+
+# Another number when the ground there is another, or the roads.
+define stamp_round(t: Terrain, m: Mark) -> number:
+    edit out = 1
+    loop k in 0 until 24:
+        r = round_at(k * 0.618)
+        p = add(m.at, scale(vec3(r.x, 0, r.y), m.size * 1.3 * k / 24))
+        out = (out * 31 + to_whole(high_at(t, p) * 64) + 1000000) % 1000000007
+    if m.kind is "town":
+        loop q in t.lines:
+            if q.kind is "road" and distance(q.points[0], m.at) < m.size + 150: out = (out * 31 + to_whole(q.points[0].x * 16) + to_whole(q.points[0].z * 16) * 7 + 10000000) % 1000000007
+    out
+
+define kept_hold(before: list of Hold, m: Mark, ground: number, t: Terrain) -> Hold:
+    loop h in before:
+        if h.mark is m and h.ground is ground: return h
+    if m.kind is "castle" then Hold{..hold_of(t, m, high_at(t, m.at)), ground: ground} else town_of(t, m, ground)
+
+# The line that a town is: a ring that is not quite round.
+define town_line(m: Mark) -> Line:
+    ring = loop k in 0 to 14:
+        r = round_at(k % 14 / 14)
+        far = m.size * (0.88 + 0.2 * chance_of(m.id * 57 + k % 14))
+        collect vec3(m.at.x + r.x * far, 0, m.at.z + r.y * far)
+    draw_plan(m.id, "town", ring)
+
+define town_of(t: Terrain, m: Mark, ground: number, ploughs = true) -> Hold:
+    there = terrain_round(t, m)
+    near_roads = loop q in t.lines where q.kind is "road" and distance(q.points[0], m.at) < m.size + 260 or q.kind is "river": collect q
+    land = Terrain{..there, lines: near_roads}
+    line = town_line(m)
+    lines = town_lines(land, line)
+    grows = (p: Vec3) -> truth: has(["meadow", "wood", "steppe", "palm grove", "heath", "pine wood"], biome_at(there, p))
+    Hold{mark: m, high: high_at(there, m.at), ground: ground, lines: lines, fields: if ploughs then field_lines(land, line, grows) else [], plain: []}
+
+# While a town is still pulled out only its streets and houses are there.
+define show_town(edit l: Land, m: Mark):
+    h = town_of(l.wild, m, 0, false)
+    there = terrain_round(l.wild, m)
+    new = Hold{..h, plain: build(loop q in h.lines where q.kind is not "lantern": collect q, ground_of(there), plain_land_rules(there))}
+    l.built = append((loop b in l.built where b.mark.id is not m.id: collect b), new)
+
+# Who lives there: some on every road, some in every street and field, and some by the square.
+define folk_of(l: Land) -> list of Folk:
+    edit out: list of Folk = []
+    loop n, trip in l.roads.trips:
+        long = spline_length(straight(trip.way))
+        loop k in 0 until clamp(to_whole(long / 75), 3, 24):
+            seed = n * 100 + k
+            aside: f32 = 0.7 + chance_of(seed * 3) * 0.8
+            drives = k % 3 is 0
+            out = append(out, Folk{errand: errand(beside(trip.way, aside), if drives then 1.5 else 1.1 + chance_of(seed) * 0.5, 10 + 30 * chance_of(seed + 7), seed), does: if drives then FolkWork.drives else FolkWork.walks, place: -1})
+    loop h in l.built:
+        if h.mark.kind is not "town": continue
+        loop q in h.lines:
+            if q.kind is "road" and length(q.points) > 1:
+                long = spline_length(straight(q.points))
+                loop k in 0 until clamp(to_whole(long / 9), 1, 9):
+                    seed = q.id * 10 + k
+                    out = append(out, Folk{errand: errand(beside(q.points, chance_of(seed) * 1.6 - 0.8), 0.9 + 0.6 * chance_of(seed + 1), 4 + 20 * chance_of(seed + 2), seed), does: FolkWork.walks, place: h.mark.id})
+            if q.kind is "square":
+                middle = q.points[0]
+                loop k in 0 until 26:
+                    r = round_at(k * 0.618 + 0.1)
+                    at = add(middle, scale(vec3(r.x, 0, r.y), 1.6 + 4.6 * sqrt(chance_of(q.id + k))))
+                    out = append(out, Folk{errand: errand([at, add(at, vec3(r.y, 0, 0 - r.x))], 0.7, 40 + 60 * chance_of(q.id * 3 + k), q.id + k), does: FolkWork.trades, place: h.mark.id})
+        loop q in h.fields:
+            loop k in 0 until 2:
+                u = 0.3 + 0.4 * k
+                out = append(out, Folk{errand: errand([mix(q.points[0], q.points[1], u), mix(q.points[3], q.points[2], u)], 0.45, 6, q.id + k), does: FolkWork.tills, place: h.mark.id})
+    out
+
+# A bit to the right of the middle of a road.
+define beside(way: list of Vec3, by: f32) -> list of Vec3:
+    count = length(way)
+    loop i, p in way:
+        ahead = norm(sub(way[min(i + 1, count - 1)], way[max(i - 1, 0)]))
+        collect vec3(p.x - ahead.z * by, 0, p.z + ahead.x * by)
 
 # Lava that runs down from each hollow, the steepest way there is, in lumps that grow smaller.
 define streams_of(l: Land) -> list of Copy:
@@ -113,7 +326,7 @@ define streams_of(l: Land) -> list of Copy:
     loop s in l.relief.swipes:
         if s.does is not fire: continue
         top = s.points[length(s.points) - 1]
-        if ground_at(l.terrain, top).ash < 0.5: continue
+        if ground_at(l.wild, top).ash < 0.5: continue
         loop n in 0 until 4:
             r = round_at(n / 4 + chance_of(to_whole(top.x) + n) * 0.2)
             edit p = add(top, vec3(r.x * s.reach * fire_brim * 1.05, 0, r.y * s.reach * fire_brim * 1.05))
@@ -121,10 +334,10 @@ define streams_of(l: Land) -> list of Copy:
             step = s.reach * 0.0085
             edit way = vec3(r.x, 0, r.y)
             loop k in 0 until to_whole(long):
-                high = high_at(l.terrain, p)
+                high = high_at(l.wild, p)
                 if high < 2: break
-                a = high_at(l.terrain, add(p, vec3(step, 0, 0))) - high_at(l.terrain, sub(p, vec3(step, 0, 0)))
-                b = high_at(l.terrain, add(p, vec3(0, 0, step))) - high_at(l.terrain, sub(p, vec3(0, 0, step)))
+                a = high_at(l.wild, add(p, vec3(step, 0, 0))) - high_at(l.wild, sub(p, vec3(step, 0, 0)))
+                b = high_at(l.wild, add(p, vec3(0, 0, step))) - high_at(l.wild, sub(p, vec3(0, 0, step)))
                 # It keeps some of the way it had.
                 way = norm(add(way, scale(norm(vec3(0 - a, 0, 0 - b)), 0.5)))
                 size = s.reach * 0.017 * (1.15 - k / long)
@@ -137,23 +350,16 @@ define ring_of(at: Vec3, far: f32) -> list of Vec3:
         r = round_at(k % 16 / 16)
         collect vec3(at.x + r.x * far, at.y, at.z + r.y * far)
 
-# The castles that are new, or stand on other ground than they did.
-define build_all(edit l: Land):
-    before = l.built
-    t = l.terrain
-    l.built = loop m in l.marks where m.kind is "castle":
-        edit made: maybe Hold = none
-        high = high_at(t, m.at)
-        loop old in before:
-            if old.mark is m and old.high is high: made = some(old)
-        collect choose made:
-            some(old) then old
-            none then hold_of(t, m, high)
+# The one that is being pulled out, as it is right now.
+define show_last(edit l: Land):
+    m = l.marks[length(l.marks) - 1]
+    if m.kind is "town": show_town(edit l, m)
+    if m.kind is "castle": l.built = append((loop b in l.built where b.mark.id is not m.id: collect b), hold_of(l.terrain, m, high_at(l.terrain, m.at)))
 
 define hold_of(t: Terrain, m: Mark, high: f32) -> Hold:
     is_dry = (p: Vec3) -> truth: high_at(t, p) > 0.6 and abs(high_at(t, p) - high) < 26
     lines = castle_lines(Line{id: m.id, kind: "castle", points: ring_of(m.at, m.size), high: 1.9, wide: 1}, is_dry)
-    Hold{mark: m, high: high, lines: lines, plain: build(lines, ground_of(t), plain_castle_rules), fine: []}
+    Hold{mark: m, high: high, ground: 0, lines: lines, fields: [], plain: build(lines, ground_of(terrain_round(t, m)), plain_castle_rules)}
 
 define remember(edit l: Land):
     edit kept = append(part(l.kept, 0, l.now + 1), Moment{relief: l.relief, rivers: l.rivers, marks: l.marks})
@@ -176,15 +382,16 @@ define hand_down(edit l: Land, it: Seat, v: View, way: Vec3) -> truth:
         none then return false
         some(p) then:
             if abs(p.x) > wide / 2 - 60 or abs(p.z) > wide / 2 - 60: return false
+            finish_folk(edit l)
             l.busy = true
             l.from = p
             l.last = p
             if it.tool < river_tool or it.tool is fire_tool: draw_on(edit l, it, p, true)
             if it.tool is river_tool: l.rivers = append(l.rivers, vec3(p.x, 0, p.z))
-            if it.tool is castle_tool or it.tool is tree_tool:
-                l.marks = append(l.marks, Mark{id: l.next, kind: tools[it.tool], at: p, size: if it.tool is tree_tool then it.size * 0.7 else 26})
+            if it.tool >= castle_tool:
+                l.marks = append(l.marks, Mark{id: l.next, kind: tools[it.tool], at: p, size: if it.tool is tree_tool then it.size * 0.7 else if it.tool is town_tool then 60 else 26})
                 l.next += 1
-                build_all(edit l)
+                show_last(edit l)
     true
 
 define draw_on(edit l: Land, it: Seat, p: Vec3, is_new: truth):
@@ -205,23 +412,20 @@ define hand_on(edit l: Land, it: Seat, v: View, way: Vec3):
         some(p) then:
             if it.tool < river_tool:
                 if distance(vec3(p.x, 0, p.z), l.last) > it.size * 0.12: draw_on(edit l, it, p, false)
-            if it.tool is castle_tool or it.tool is tree_tool:
+            if it.tool >= castle_tool:
                 # Pulled out as wide as one likes.
                 last = length(l.marks) - 1
                 far = distance(vec3(p.x, 0, p.z), vec3(l.from.x, 0, l.from.z))
-                size: f32 = if it.tool is castle_tool then clamp(far * 0.4, 12, 60) else clamp(far * 1.5, 40, 320)
-                if far > 12 and abs(size - l.marks[last].size) > 3:
+                size: f32 = if it.tool is castle_tool then clamp(far * 0.4, 12, 60) else if it.tool is town_tool then clamp(far * 0.8, 40, 150) else clamp(far * 1.5, 40, 320)
+                if far > 12 and abs(size - l.marks[last].size) > (if it.tool is town_tool then 14 else 3):
                     l.marks[last] = Mark{..l.marks[last], size: size}
-                    build_all(edit l)
+                    show_last(edit l)
 
 define hand_up(edit l: Land, it: Seat):
     if not l.busy: return
     l.busy = false
-    if it.tool < castle_tool:
-        before = l.terrain
-        settle(edit l)
-        l.news = l.news + news_between(before, l.terrain, l.relief, l.relief)
-    build_all(edit l)
+    if it.tool < castle_tool: settle(edit l)
+    begin_folk(edit l)
     remember(edit l)
 
 # --- What the page and the window ask for ---
@@ -252,14 +456,13 @@ public define go_to(moment: number):
     l.now = clamp(moment, 0, length(l.kept) - 1)
     l.busy = false
     was = l.kept[l.now]
-    before = l.terrain
     drawn_before = l.relief
     l.relief = was.relief
     l.rivers = was.rivers
     l.marks = was.marks
     settle(edit l)
-    build_all(edit l)
-    l.news = l.news + news_between(before, l.terrain, drawn_before, l.relief)
+    l.news = l.news + news_between(l.terrain, l.terrain, drawn_before, l.relief)
+    begin_folk(edit l)
     slot_set("land", l)
 
 # In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
@@ -275,6 +478,14 @@ public define slide(x: f32, y: f32):
     to = add(it.at, add(scale(aside, 0 - x * by), scale(ahead, y * by * 1.3)))
     sit(Seat{..it, at: vec3(clamp(to.x, -2500, 2500), 0, clamp(to.z, -2500, 2500))})
 
+# Down to the next town, among those who live there. From there one looks up again as one likes.
+public define visit():
+    marks = loop m in land().marks where m.kind is "town": collect m
+    if length(marks) is 0: return
+    next = slot_get_number("visited") % length(marks)
+    slot_set("visited", next + 1)
+    sit(Seat{..seat(), at: vec3(marks[next].at.x, 0, marks[next].at.z), tilt: 0.42, far: marks[next].size + 45})
+
 public define let_go():
     l = land()
     if l.busy: go_to(l.now)
@@ -287,14 +498,25 @@ masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.3, fine: 4}
 leaves = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.5, fine: 0.4}
 no_shine = Material{rough: 1, metal: 0, glow: 0, grain: 0, fine: 1}
 
-type Drawn: render: Render, vista: Vista, forms: Mixed, stones: Given, near_stones: Given, puff: Model, smoke_look: Look, lava_look: Look, standing: list of Hold, sizes: list of f32, nearest: number, time: f32, turns: number
+type Drawn: render: Render, vista: Vista, forms: Mixed, stones: Given, near_stones: Given, puff: Model, smoke_look: Look, lava_look: Look, standing: list of Hold, sizes: list of f32, nearest: number, time: f32, turns: number, close: CloseBy, dress: maybe Wardrobe, people: Throng
+
+# What there is of streets and houses near the eye: those within a few steps are made stone by stone,
+# a few at a time, and the rest plainly. `eye` is where it was when that was last seen to.
+# `panes` are the windows and lamps that are lit when it is dark, and `lamps` what they light up.
+type CloseBy: built: list of Built, stones: Given, eye: Vec3, waits: truth, panes: list of Copy, lamps: list of Lamp
 
 define begin(_s: Screen) -> Drawn:
     if slot_get_number("started") is 0:
         start()
         slot_set("started", 1)
     nothing: list of Copy = []
-    Drawn{render: new_render(), vista: new_vista(9000, 1100, 4, 5000), forms: mixed(loop f in all_forms: collect form_mesh(f), 44), stones: keep_data(nothing), near_stones: keep_data(nothing), puff: model(puff_mesh()), smoke_look: far_look(shader_of(paint_smoke)), lava_look: far_look(shader_of(paint_lava)), standing: [], sizes: [], nearest: -1, time: 0, turns: 0}
+    Drawn{render: new_render(), vista: new_vista(9000, 1100, 4, 5000), forms: mixed(loop f in all_forms: collect form_mesh(f), 44), stones: keep_data(nothing), near_stones: keep_data(nothing), puff: model(puff_mesh()), smoke_look: far_look(shader_of(paint_smoke)), lava_look: far_look(shader_of(paint_lava)), standing: [], sizes: [], nearest: -1, time: 0, turns: 0, close: CloseBy{built: [], stones: keep_data(nothing), eye: vec3(0, -9999, 0), waits: false, panes: [], lamps: []}, dress: none, people: nobody()}
+
+# People go by the clock here, so nobody in the throng has to look for a way.
+define nobody() -> Throng:
+    edit t = new_throng(floor_of(vec3(0, 0, 0), vec3(2, 0, 2), 1, (_p: Vec3) -> f32: 0))
+    t.places = [Place{..place(vec3(0, 0, 0), 2), act: talks}]
+    t
 
 # A ball of balls, for leaves and for smoke.
 define puff_mesh() -> Mesh:
@@ -407,8 +629,22 @@ define eye_of(l: Land, it: Seat, s: Screen) -> Eye:
     base = max(high_at(l.terrain, it.at), 0)
     far = it.far * max(1, 1.05 / sqrt(s.width / max(s.height, 1)))
     e = eye_round(vec3(it.at.x, base + min(far * 0.05, 8), it.at.z), it.turned, it.tilt, far)
-    low = max(high_at(l.terrain, e.from), 0) + 3
+    edit low: f32 = max(high_at(l.terrain, e.from), 0) + 2.2
+    # Over the roofs, and not in under them.
+    loop h in l.built:
+        if h.mark.kind is not "town" or distance(vec3(e.from.x, 0, e.from.z), vec3(h.mark.at.x, 0, h.mark.at.z)) > h.mark.size + 10: continue
+        loop q in h.lines:
+            if q.kind is not "house": continue
+            loop i in 1 until length(q.points):
+                off = off_line(q.points[i - 1], q.points[i], e.from) - q.wide * 0.5
+                roof = high_at(l.wild, q.points[0]) + q.high + 5.5
+                low = max(low, roof - max(off, 0) * 3)
     Eye{..e, from: vec3(e.from.x, max(e.from.y, low), e.from.z)}
+
+define off_line(a: Vec3, b: Vec3, p: Vec3) -> f32:
+    way = vec3(b.x - a.x, 0, b.z - a.z)
+    u = clamp(((p.x - a.x) * way.x + (p.z - a.z) * way.z) / max(dot(way, way), 0.01), 0, 1)
+    magnitude(vec3(p.x - a.x - way.x * u, 0, p.z - a.z - way.z * u))
 
 define frame(before: Drawn, s: Screen) -> Drawn:
     edit d = before
@@ -417,8 +653,11 @@ define frame(before: Drawn, s: Screen) -> Drawn:
     edit l = land()
     slot_set("land", 0)
     d.time += min(s.step, 0.1)
+    if l.work.stage > 0 and d.turns > 1: folk_step(edit l)
     # The first pictures may take longer, so that there is a land in them.
     d.turns += 1
+    if length(l.news) > 0: d.close.built = []
+    if length(l.news) > 0: d.close.waits = true
     loop n in 0 until length(l.news) // 2: changed_in(edit d.vista, l.news[n * 2], l.news[n * 2 + 1])
     l.news = []
     eye = eye_of(l, it, s)
@@ -426,8 +665,10 @@ define frame(before: Drawn, s: Screen) -> Drawn:
     see(edit d.vista, Home{east: 0, south: 0}, eye.from, vec3(0, 0, 0), if d.turns < 4 then 600 else clamp(s.step * 500, 8, 40), (_s: Square) -> Terrain: t)
     slot_set("left", d.vista.left)
     show_castles(edit d, l, eye.from)
+    show_close(edit d, l, eye.from)
     light = light_at(it)
-    v = view(s, eye, light)
+    lights = max(soft(it.hour, 18.4, 19.8), 1 - soft(it.hour, 5, 6.6))
+    v = view(s, eye, light, if lights > 0.1 then d.close.lamps else [])
     edit wood = ship_copies(d, l, eye.from, d.time)
     edit crown: list of Copy = []
     loop m in l.marks:
@@ -438,9 +679,15 @@ define frame(before: Drawn, s: Screen) -> Drawn:
     edit all = scenery(d.vista)
     if d.stones.count > 0: all = append(all, seen_far(d.vista, copies(d.forms.model, d.stones, masonry)))
     if d.nearest >= 0: all = append(all, copies(d.forms.model, d.near_stones, masonry))
+    if d.close.stones.count > 0: all = append(all, copies(d.forms.model, d.close.stones, masonry))
+    edit lamps: list of Copy = []
+    all = all + people_seen(edit d, l, eye.from, it.hour, edit wood, edit lamps)
+    if it.far > 500: wood = wood + road_copies(d, l, eye.from)
+    if lights > 0.1 and length(lamps) > 0: all = append(all, seen_far(d.vista, copies(d.puff, data(lamps), Material{rough: 1, metal: 0, glow: lights * 3, grain: 0, fine: 1})))
     if length(wood) > 0: all = append(all, seen_far(d.vista, copies(d.forms.model, data(wood), masonry)))
     if length(crown) > 0: all = append(all, seen_far(d.vista, copies(d.puff, data(crown), leaves)))
     if length(glow) > 0: all = append(all, seen_far(d.vista, copies(d.puff, data(glow), no_shine), some(d.lava_look)))
+    if lights > 0.1 and length(d.close.panes) > 0: all = append(all, copies(d.forms.model, data(d.close.panes), Material{rough: 1, metal: 0, glow: lights * 2.2, grain: 0, fine: 1}))
     if light.stars > 0.2 and length(l.built) > 0:
         lit_up = window_copies(d, l)
         if length(lit_up) > 0: all = append(all, seen_far(d.vista, copies(d.forms.model, data(lit_up), Material{rough: 1, metal: 0, glow: 0.6 + light.stars * 1.2, grain: 0, fine: 1})))
@@ -449,8 +696,156 @@ define frame(before: Drawn, s: Screen) -> Drawn:
     slot_set("land", l)
     d
 
+# --- Streets, houses and people ---
+
+define show_close(edit d: Drawn, l: Land, eye: Vec3):
+    if not d.close.waits and distance(eye, d.close.eye) < 9: return
+    edit lines: list of Line = []
+    loop h in l.built:
+        if h.mark.kind is "town" and is_close(h, eye): lines = lines + h.lines
+    loop q in l.terrain.lines:
+        if q.kind is "road" and q.id >= road_ids and q.id < 1000000:
+            if distance(q.points[length(q.points) // 2], eye) < 330: lines = append(lines, q)
+    far = vec2(500, 500)
+    there = terrain_in(l.terrain, sub2(vec2(eye.x, eye.z), far), add2(vec2(eye.x, eye.z), far))
+    gone = length(lines) is not length(d.close.built)
+    edit built = d.close.built
+    new = rebuild_near(edit built, lines, ground_of(there), land_rules(there), plain_land_rules(there), eye, 45, 2)
+    d.close.built = built
+    d.close.eye = eye
+    d.close.waits = new > 0
+    if new > 0 or gone: d.close.stones = replace_data(d.close.stones, stones_of(d.forms, built))
+    d.close.panes = []
+    d.close.lamps = []
+    loop b in built:
+        if b.line.kind is "house" and b.plain: d.close.panes = d.close.panes + house_lights(d, b, 1)
+        if b.line.kind is not "house" and b.line.kind is not "lantern": continue
+        loop p in b.all.parts:
+            is_lamp = p.kind is "lamp"
+            if not is_lamp and (p.kind is not "glass" or p.paint.x < 0.9): continue
+            loop c in as_kind(d.forms, 0, Copy{at: p.at, turned: p.turned, size: scale(p.size, 1.03), paint: vec3(1, 0.5, 0.14)}): d.close.panes = append(d.close.panes, c)
+            if length(d.close.lamps) < 32 and distance(p.at, eye) < 80: d.close.lamps = append(d.close.lamps, if is_lamp then Lamp{at: p.at, reach: 9, colour: vec3(2.4, 1.2, 0.4)} else Lamp{at: add(p.at, turn(p.turned, vec3(0, 0, 0.7))), reach: 4.5, colour: vec3(1.2, 0.6, 0.2)})
+
+# A few windows in a house that is too far away to have any.
+define house_lights(d: Drawn, b: Built, by: f32) -> list of Copy:
+    edit out: list of Copy = []
+    if length(b.all.parts) is 0: return out
+    a = b.line.points[0]
+    z = b.line.points[length(b.line.points) - 1]
+    edit low: f32 = 100000
+    loop i, p in b.all.parts:
+        if not b.all.done[i]: low = min(low, p.at.y - p.size.y * 0.5)
+    middle = mix(a, z, 0.5)
+    ahead = norm(sub(b.line.points[1], a))
+    out_there = vec3(ahead.z, 0, 0 - ahead.x)
+    loop k in 0 until 4:
+        if chance_of(b.line.id * 3 + k) < 0.45: continue
+        side = if k % 2 is 0 then 1 else -1
+        at = add(add(a, scale(ahead, (1.6 + 2.2 * (k // 2)))), scale(out_there, side * b.line.wide * 0.5))
+        placed = add(vec3(middle.x, low, middle.z), scale(vec3(at.x - middle.x, b.line.high - 1.1, at.z - middle.z), by))
+        out = out + as_kind(d.forms, 0, Copy{at: placed, turned: facing(out_there), size: vec3(0.8 * by, 1.1 * by, 0.3 * by), paint: vec3(1, 0.5, 0.14)})
+    out
+
+define is_close(h: Hold, eye: Vec3) -> truth: distance(eye, vec3(h.mark.at.x, h.high, h.mark.at.z)) < h.mark.size + 330
+
+# The roads as on a map: broader the farther away one is, and gone when one is there.
+define road_copies(d: Drawn, l: Land, eye: Vec3) -> list of Copy:
+    edit out: list of Copy = []
+    loop q in l.terrain.lines:
+        if q.kind is not "road" or q.id < road_ids or q.id >= 1000000: continue
+        loop i in 1 until length(q.points):
+            a = q.points[i - 1]
+            b = q.points[i]
+            # In dashes.
+            from = mix(a, b, 0.12)
+            to = mix(a, b, 0.88)
+            by = distance(eye, a) / 330
+            if by < 1.4: continue
+            p = vec3(from.x, max(high_at(l.wild, from), 0.8), from.z)
+            r = vec3(to.x, max(high_at(l.wild, to), 0.8), to.z)
+            loop c in as_kind(d.forms, 0, Copy{at: mix(p, r, 0.5), turned: facing(sub(r, p)), size: vec3(min(by, 7) * 1.1, min(by, 7) * 0.9, distance(p, r)), paint: vec3(0.8, 0.68, 0.46)}): out = append(out, c)
+    out
+
+# Those who are out right now, where the clock says they are. People are only seen close by, and
+# carts, like ships and castles, from as far away as one likes. At night most are at home.
+define people_seen(edit d: Drawn, l: Land, eye: Vec3, hour: f32, edit wood: list of Copy, edit lamps: list of Copy) -> list of Copies:
+    edit ones: list of One = []
+    dark = hour < 5.5 or hour > 20.5
+    builds = d.people.builds
+    edit near_town: table of truth = {}
+    loop h in l.built: near_town["{h.mark.id}"] = is_close(h, eye)
+    there = terrain_in(l.terrain, vec2(eye.x - 300, eye.z - 300), vec2(eye.x + 300, eye.z + 300))
+    loop n, f in l.folk:
+        if f.place >= 0:
+            if not near_town["{f.place}"]: continue
+        own = chance_of(f.errand.seed * 11 + 3)
+        if dark and own > (if f.place < 0 then 0.5 else 0.2): continue
+        now = where_now(f.errand, d.time)
+        off = distance(vec3(eye.x, 0, eye.z), now.at)
+        drives = f.does is drives
+        if not drives and off > 240: continue
+        at = vec3(now.at.x, footing_at(if off < 290 then there else l.terrain, now.at), now.at.z)
+        by = if drives then map_size(eye, at, 5) else 1
+        if drives: cart(d, at, now, by, f.errand.seed, edit wood)
+        if dark: lamps = append(lamps, Copy{at: add(at, vec3(0.3 * by, 1.3 * by + (if drives then by else 0), 0)), turned: quat_none(), size: vec3(0.16, 0.2, 0.16) , paint: vec3(1, 0.55, 0.16)})
+        if off > 240: continue
+        # Whoever drives walks beside the horse.
+        side = if drives then scale(vec3(0 - now.ahead.z, 0, now.ahead.x), 1.5) else vec3(0, 0, 0)
+        kind = to_whole(own * length(builds) * 0.9999)
+        tall = 0.94 + 0.12 * chance_of(f.errand.seed * 5)
+        pace: f32 = if now.goes then f.errand.pace else 0
+        rate: f32 = if now.goes then stride_rate(builds[kind], pace) else 0.2
+        beat = d.time * rate + own
+        ones = append(ones, One{at: add(at, side), beat: beat - floor(beat), speed: vec2(now.ahead.x * pace, now.ahead.z * pace), ahead: vec2(now.ahead.x, now.ahead.z), from: vec2(0, 0), goal: 0 as u16, kind: kind as u8, state: (if now.goes then 0 else 1) as u8, tall: tall, fast: pace, fear: 0, rests: 0, seed: (n * 7919 % 65536) as u32})
+    if length(ones) is 0: return []
+    if d.dress is none: d.dress = some(new_wardrobe())
+    d.people.all = ones
+    choose d.dress:
+        some(w) then dressed_up(w, d.people, new_close(), eye)
+        none then []
+
+# A horse with a cart after it, `by` times as large as it is.
+define cart(d: Drawn, at: Vec3, now: Errander, by: f32, seed: number, edit out: list of Copy):
+    turned = facing(now.ahead)
+    step = if now.goes then now.gone * 0.9 else 0
+    put = (kind: number, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32, paint: Vec3, own: Quat, out: list of Copy) -> list of Copy: out + as_kind(d.forms, kind, Copy{at: add(at, turn(turned, vec3(x * by, y * by, z * by))), turned: quat_times(turned, own), size: vec3(a * by, b * by, c * by), paint: paint})
+    straight_up = quat_none()
+    wood_paint = vec3(0.42, 0.28, 0.17)
+    coat = [vec3(0.32, 0.2, 0.12), vec3(0.16, 0.12, 0.1), vec3(0.62, 0.56, 0.48), vec3(0.45, 0.27, 0.14)][seed % 4]
+    load = [vec3(0.85, 0.7, 0.32), vec3(0.88, 0.84, 0.74), vec3(0.55, 0.2, 0.16), vec3(0.35, 0.42, 0.55)][seed // 4 % 4]
+    out = put(0, 0, 0.85, -1.3, 1.3, 0.12, 2.3, wood_paint, straight_up, out)
+    out = put(0, 0.62, 1.1, -1.3, 0.07, 0.42, 2.3, wood_paint, straight_up, out)
+    out = put(0, -0.62, 1.1, -1.3, 0.07, 0.42, 2.3, wood_paint, straight_up, out)
+    out = put(1, 0, 1.3, -1.3, 1.1, 0.85, 2, load, straight_up, out)
+    on_side = part_turn(vec3(0, 0, 1), 0.25)
+    loop x in [-0.75, 0.75]: out = put(3, x, 0.55, -1.4, 1.1, 0.1, 1.1, scale(wood_paint, 0.7), on_side, out)
+    loop x in [-0.4, 0.4]: out = put(0, x, 0.9, 0.7, 0.06, 0.06, 2.4, wood_paint, straight_up, out)
+    # The horse: a body, a neck, a head and four legs that take turns.
+    out = put(1, 0, 1.2, 1.5, 0.62, 0.72, 1.75, coat, straight_up, out)
+    out = put(1, 0, 1.68, 2.42, 0.3, 0.95, 0.42, coat, part_turn(vec3(1, 0, 0), 0.09), out)
+    out = put(1, 0, 2.02, 2.85, 0.25, 0.3, 0.72, coat, part_turn(vec3(1, 0, 0), 0.06), out)
+    out = put(0, 0, 1.1, 0.58, 0.1, 0.75, 0.1, scale(coat, 0.5), straight_up, out)
+    loop k in 0 until 4:
+        swing = sin((step + [0, 0.5, 0.75, 0.25][k]) * 6.2831853) * 0.07
+        hip = vec3([-0.2, 0.2, -0.2, 0.2][k], 0.95, [0.85, 0.85, 2.15, 2.15][k])
+        leg = part_turn(vec3(1, 0, 0), swing)
+        foot = turn(leg, vec3(0, -0.47, 0))
+        out = put(0, hip.x, hip.y + foot.y, hip.z + foot.z, 0.15, 0.96, 0.17, scale(coat, 0.8), leg, out)
+
 # On a map a castle is drawn larger than it is. So here: as one comes closer it shrinks to its own size.
 define map_size(eye: Vec3, at: Vec3, most: f32) -> f32: clamp(distance(eye, at) / 800, 1, most)
+
+define houses_far(d: Drawn, h: Hold, by: f32) -> list of Copy:
+    edit out: list of Copy = []
+    loop b in h.plain:
+        if b.line.kind is "road" or b.line.kind is "lantern" or b.line.kind is "square": continue
+        those = stones_of(d.forms, [b])
+        if length(those) is 0: continue
+        middle = if b.line.kind is "wall" then h.mark.at else mix(b.line.points[0], b.line.points[length(b.line.points) - 1], 0.5)
+        edit low: f32 = 100000
+        loop c in those: low = min(low, c.at.y)
+        loop c in larger(those, vec3(middle.x, low, middle.z), if b.line.kind is "wall" then 1 else by): out = append(out, c)
+    out
 
 define larger(all: list of Copy, foot: Vec3, by: f32) -> list of Copy:
     if by is 1: return all
@@ -464,8 +859,9 @@ define show_castles(edit d: Drawn, l: Land, eye: Vec3):
     loop h in l.built:
         foot = vec3(h.mark.at.x, h.high, h.mark.at.z)
         off = distance(eye, foot)
-        sizes = append(sizes, map_size(eye, foot, 3))
-        if off < least:
+        # A town is as large as it is, and only its houses are drawn larger. Close by it is drawn by itself.
+        sizes = append(sizes, if h.mark.kind is not "town" then map_size(eye, foot, 3) else if is_close(h, eye) then 0 else map_size(eye, foot, 1.7))
+        if off < least and h.mark.kind is not "town":
             least = off
             nearest = h.mark.id
     edit same = nearest is d.nearest and length(l.built) is length(d.standing) and are_same(l.built, d.standing)
@@ -478,6 +874,8 @@ define show_castles(edit d: Drawn, l: Land, eye: Vec3):
     loop n, h in l.built:
         if h.mark.id is nearest:
             if not was_near: d.near_stones = replace_data(d.near_stones, stones_of(d.forms, build(h.lines, ground_of(l.terrain), castle_rules)))
+        else if h.mark.kind is "town":
+            if sizes[n] > 0: far = far + houses_far(d, h, sizes[n])
         else:
             far = far + larger(stones_of(d.forms, h.plain), vec3(h.mark.at.x, h.high, h.mark.at.z), sizes[n])
     d.stones = replace_data(d.stones, far)
@@ -490,6 +888,12 @@ define window_copies(d: Drawn, l: Land) -> list of Copy:
     edit out: list of Copy = []
     loop n, h in l.built:
         if h.mark.id is d.nearest or n >= length(d.sizes): continue
+        if h.mark.kind is "town":
+            loop b in h.plain:
+                if d.sizes[n] <= 0 or b.line.kind is not "house": continue
+                # From far away a town is a cluster of lights.
+                loop c in house_lights(d, b, d.sizes[n]): out = append(out, Copy{..c, size: scale(c.size, 1 + 2 * (d.sizes[n] - 1))})
+            continue
         foot = vec3(h.mark.at.x, h.high, h.mark.at.z)
         loop line in h.lines:
             if line.kind is not "spire": continue
@@ -503,7 +907,7 @@ define window_copies(d: Drawn, l: Land) -> list of Copy:
 
 define are_same(a: list of Hold, b: list of Hold) -> truth:
     loop n in 0 until length(a):
-        if a[n].mark is not b[n].mark or a[n].high is not b[n].high: return false
+        if a[n].mark is not b[n].mark or a[n].high is not b[n].high or length(a[n].plain) is not length(b[n].plain): return false
     true
 
 define use_hands(s: Screen):
@@ -512,6 +916,7 @@ define use_hands(s: Screen):
     if pressed(s, "z"): go_to(moment() - 1)
     if pressed(s, "x"): go_to(moment() + 1)
     if pressed(s, "n"): another(to_whole(monotonic_ms()) % 10007)
+    if pressed(s, "v"): visit()
     if pressed(s, "-"): set_size(seat().size - 30)
     if pressed(s, "+"): set_size(seat().size + 30)
     if held(s, "left") or held(s, "right"): set_hour((seat().hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
@@ -542,7 +947,10 @@ define use_hands(s: Screen):
 # --- Is it the same everywhere? ---
 
 public define sum() -> number:
-    l = land()
+    edit l = land()
+    slot_set("land", 0)
+    finish_folk(edit l)
+    slot_set("land", l)
     edit sum = 0
     loop n in 0 until 4096:
         g = ground_at(l.terrain, vec3(n % 64 * 80 - 2560, 0, n // 64 * 80 - 2560))
@@ -565,7 +973,7 @@ public define do_all():
         draw_on(edit l, Seat{..seat(), tool: n}, at, true)
         draw_on(edit l, Seat{..seat(), tool: n}, add(at, vec3(260, 0, 90)), false)
         settle(edit l)
-        build_all(edit l)
+        settle_folk(edit l)
         remember(edit l)
     slot_set("land", l)
     go_to(0)
