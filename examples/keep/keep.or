@@ -1,0 +1,508 @@
+# A keep in the evening. Take the three chests and get out through the gate again, past
+# watchmen who look, listen, search and close in on you together. Press T to see what they
+# think: where each believes that you are, where it means to stand, and why.
+#
+#   orbit run keep.or             in a window: W A S D, shift runs, or a pad
+#   orbit run keep.or -- count    how long a step takes, and where everybody ended up
+#   orbit web keep.or             for the page
+#
+# What they care about stands in keep.minds, and what can be done in keep.rules. Nothing in
+# this file says where to look for you, or how to surround anybody.
+
+use ability
+use adventure
+use camera
+use gpu
+use hero (Hero)
+use mannequin (Mannes)
+use math
+use mind
+use motion
+use path
+use physics
+use render
+use shape
+use steer
+use ui
+use window
+use world
+
+# All that a step changes, but for what is in `Adventure`.
+type Keep: a: Adventure, fx: Effects, minds: Minds, at: Column<Vec3>, paths: Paths, folk: list of Id, band: number, chests: list of truth, steps: number, stride: f32, over: Ending, catcher: Id
+
+type Ending: goes_on, is_caught, got_away
+
+type Block: at: Vec3, size: Vec3
+
+tick = 0.016666667
+eyes_up = 1.5
+begins_at = Vec3{x: 0, y: 0, z: -24}
+yard = 19
+
+# --- What stands there ---
+
+wall_high = 2.7
+
+define block(x: f32, z: f32, wide: f32, deep: f32, high: f32) -> Block: Block{at: vec3(x, high / 2, z), size: vec3(wide, high, deep)}
+
+define blocks() -> list of Block:
+    [
+        # Around the yard, with a gate towards the one who comes.
+        block(-11, -yard, 17, 1, 3.6), block(11, -yard, 17, 1, 3.6), block(0, yard, 39, 1, 3.6), block(-yard, 0, 1, 37, 3.6), block(yard, 0, 1, 37, 3.6),
+        # Houses, sheds and walls in it.
+        block(-11, -8, 7, 5, wall_high), block(10, -9.5, 5, 7, wall_high), block(-12.5, 7, 4, 8, wall_high), block(11, 9, 8, 4, wall_high),
+        block(0, 2, 6, 1, wall_high), block(-2.5, 5, 1, 5, wall_high), block(4, 12, 1, 7, wall_high), block(-5, 13.5, 5, 1, wall_high), block(4.5, -4, 1, 5, wall_high), block(-3.5, -12, 1, 6, wall_high),
+        # And a wall around the place one comes from.
+        block(-9, -24.5, 1, 10, wall_high), block(9, -24.5, 1, 10, wall_high), block(0, -29, 19, 1, wall_high),
+        block(13.5, 0.5, 4, 1, wall_high), block(-15.5, -1.5, 5, 1, wall_high)
+    ]
+
+define chest_spots() -> list of Vec3: [vec3(-15.5, 0, -14), vec3(15.5, 0, 14), vec3(1, 0, 15.5)]
+
+define fires() -> list of Vec3: [vec3(-7.1, 2.3, -4.9), vec3(7.1, 2.3, -6), vec3(0, 2.3, 1.2), vec3(-9.9, 2.3, 10), vec3(7.5, 2.3, 6.6), vec3(-3, 2.6, -18.2), vec3(3, 2.6, -18.2)]
+
+# --- Who is there ---
+
+type Texts: book: Book, minds: MindBook
+
+define texts() -> Texts:
+    choose read_book(embed "keep.rules"):
+        ok(book) then
+            choose read_minds(embed "keep.minds", book):
+                ok(mb) then Texts{book: book, minds: mb}
+                error(why) then stop_with(why)
+        error(why) then stop_with(why)
+
+define stop_with(why: text) -> Texts:
+    print_line(why)
+    require why is ""
+    texts()
+
+# The way each goes when nothing is the matter.
+define rounds() -> list of list of Vec3:
+    [
+        [vec3(-16.5, 0, -4), vec3(-6, 0, -4), vec3(-6.5, 0, -13), vec3(-16.5, 0, -11.5)],
+        [vec3(16, 0, -3), vec3(6.5, 0, -2), vec3(6, 0, -14), vec3(16, 0, -14.5)],
+        [vec3(-5, 0, 9), vec3(-9, 0, 12.5), vec3(-9, 0, 16.5), vec3(-1, 0, 11)],
+        [vec3(7, 0, 5), vec3(16.5, 0, 5), vec3(16.5, 0, 12), vec3(7, 0, 12.5)],
+        [vec3(1.5, 0, 8), vec3(6, 0, 1), vec3(0, 0, -2), vec3(0, 0, -8)]
+    ]
+
+# Two who work there, and hide.
+define errands() -> list of list of Vec3: [[vec3(-7, 0, 2), vec3(-16, 0, 1), vec3(-7, 0, 5)], [vec3(9, 0, 3), vec3(14, 0, 3), vec3(8, 0, -2)]]
+
+define new_keep(t: Texts) -> Keep:
+    floor = fixed(box(vec3(90, 4, 90)), vec3(0, -2, 0))
+    walls = loop b in blocks(): collect fixed(box(b.size), b.at)
+    acts = figure_actions("Hopp", "", "") + [action("think", ["t", "north"]), action("bird", ["v", "l1"]), action("again", ["r", "start"])]
+    edit a = new_adventure([floor] + walls, begins_at, acts)
+    f = a.crowd.figures.items[a.id.slot]
+    a.crowd.figures.items[a.id.slot] = Figure{..f, paint: vec3(0.6, 0.09, 0.06)}
+    a.heroes.items[a.id.slot] = Hero{..a.heroes.items[a.id.slot], climbs: false}
+    # A few empty barrels to knock over.
+    loop p in [vec3(-8, 0.45, -12), vec3(6, 0.45, 3), vec3(-1, 0.45, 9), vec3(13.6, 0.45, -14)]: _ = add_body(edit a, Body{..body(capsule(0.3, 0.3), p), mass: 12})
+    simulate(edit a.bodies, edit a.space, a.who, tick)
+    edit k = Keep{a: a, fx: new_effects(), minds: new_minds(), at: new_column(), paths: new_paths(vec3(-22, 0, -30), vec3(22, 0, 21)), folk: [], band: 0, chests: [false, false, false], steps: 0, stride: 0, over: goes_on, catcher: a.id}
+    k.paths.minds = 4294967293
+    survey(edit k.paths, k.a.bodies, k.a.space, k.a.who)
+    put(edit k.at, k.a.who, k.a.id, add(begins_at, vec3(0, eyes_up, 0)))
+    take_part(edit k.fx, t.book, k.a.who, k.a.id, 2, ["thief"])
+    watch = new_band(edit k.minds, t.minds, "watch")
+    k.band = watch
+    loop i, round in rounds():
+        id = add_one(edit k, t, "guard", round, vec3(0.1, 0.26 + i * 0.012, 0.62), 1.78 + i * 0.03)
+        join_band(edit k.minds, k.band, id)
+    loop round in errands(): _ = add_one(edit k, t, "servant", round, vec3(0.62, 0.52, 0.34), 1.64)
+    k
+
+define add_one(edit k: Keep, t: Texts, sort: text, round: list of Vec3, paint: Vec3, high: f32) -> Id:
+    id = create(edit k.a.who)
+    put(edit k.a.crowd.figures, k.a.who, id, figure(person(high), round[0], sub(round[1], round[0]), paint))
+    put(edit k.paths.walkers, k.a.who, id, walker(round[0], round[0]))
+    put(edit k.at, k.a.who, id, add(round[0], vec3(0, eyes_up, 0)))
+    take_part(edit k.fx, t.book, k.a.who, id, 1, [sort])
+    give_mind(edit k.minds, t.minds, k.a.who, id, sort)
+    give_places(edit k.minds, id, "round", loop p in round: collect add(p, vec3(0, eyes_up, 0)))
+    k.folk = append(k.folk, id)
+    id
+
+# --- A step ---
+
+# Nothing in the way between the eyes of two. The last bit is the one who is looked at.
+define sees(bodies: Column<Body>, space: Space, world: World, from: Vec3, to: Vec3) -> truth:
+    way = sub(to, from)
+    far = magnitude(way)
+    if far < 0.8: return true
+    choose ray(bodies, space, world, from, scale(way, 1 / far), far - 0.6):
+        # Behind somebody else one is not hidden.
+        some(hit) then bodies.items[hit.id.slot].mass > 0
+        none then true
+
+public define pace_of_want(name: text) -> f32:
+    example pace_of_want("walk_round") is 1.25
+    if name is "catch" or name is "cut_off" or name is "hide" then 4.2 else if name is "search" or name is "look_into" or name is "follow_steps" then 2.6 else if name is "look_closer" then 1.7 else 1.25
+
+define want_of(k: Keep, t: Texts, id: Id) -> text:
+    want = k.minds.all.items[id.slot].want
+    if want < 0 then "" else t.minds.wants[want].name
+
+# What the minds want becomes where the figures go.
+define steer_folk(edit k: Keep, t: Texts):
+    loop id in k.folk:
+        mind = k.minds.all.items[id.slot]
+        f = k.a.crowd.figures.items[id.slot]
+        w = k.paths.walkers.items[id.slot]
+        goes = mind.doing is Doing.goes
+        goal = if goes then sub(mind.goes_to, vec3(0, eyes_up, 0)) else f.at
+        k.paths.walkers.items[id.slot] = Walker{..w, goal: if distance(goal, w.goal) > 0.15 then vec3(goal.x, 0, goal.z) else w.goal, there: w.there and goes, fast: pace_of_want(want_of(k, t, id)), at: f.at, speed: f.speed}
+        # On its way it looks ahead. Where it stands it looks at what it has in mind, or about.
+        edit face = vec3(0, 0, 0)
+        if not goes:
+            to = sub(mind.looks, k.at.items[id.slot])
+            turned = (k.steps + id.slot * 50) / 60
+            face = if magnitude(vec3(to.x, 0, to.z)) > 0.8 then to else vec3(sin(turned), 0, cos(turned))
+        k.a.crowd.figures.items[id.slot] = Figure{..f, face: vec3(face.x, 0, face.z)}
+        k.minds.all.items[id.slot] = Mind{..mind, facing: f.look}
+    guide(edit k.paths, k.a.who)
+    loop id in k.folk:
+        k.a.crowd.figures.items[id.slot] = Figure{..k.a.crowd.figures.items[id.slot], wish: k.paths.walkers.items[id.slot].wish}
+
+define think_now(edit k: Keep, t: Texts):
+    k.steps += 1
+    thief = k.a.id
+    loop id in append(k.folk, thief): k.at.items[id.slot] = add(k.a.crowd.figures.items[id.slot].at, vec3(0, eyes_up, 0))
+    here = k.at.items[thief.slot]
+    # Who runs is heard at each stride.
+    v = k.a.crowd.figures.items[thief.slot].speed
+    fast = sqrt(v.x * v.x + v.z * v.z)
+    if fast > 2.8: k.stride += tick
+    if k.stride > 0.45:
+        k.stride = 0
+        make_sound(edit k.minds, t.minds, "steps", here, thief)
+    loop m in meetings(k.a.space):
+        if m.began and m.push > 14 and (is_loose(k, m.a) or is_loose(k, m.b)): make_sound(edit k.minds, t.minds, "bang", m.at, none_there)
+    run_effects(edit k.fx, t.book, k.a.who, k.at, tick)
+    bodies = k.a.bodies
+    space = k.a.space
+    who = k.a.who
+    paths = k.paths
+    think(edit k.minds, t.minds, edit k.fx, t.book, who, k.at, (a: Vec3, b: Vec3) -> truth: sees(bodies, space, who, a, b), tick, (a: Vec3, b: Vec3) -> maybe Vec3: stands_at(paths, a, b))
+    loop i, p in chest_spots():
+        if not k.chests[i] and distance(p, sub(here, vec3(0, eyes_up, 0))) < 1.3: k.chests[i] = true
+    if is_in(k.fx, t.book, thief, "caught"):
+        k.over = is_caught
+        loop h in news(k.fx):
+            if h.sort is Sort.used: k.catcher = h.by
+    else if how_many(k) is 3 and here.z < 0 - yard - 1.5: k.over = got_away
+
+none_there = Id{slot: 0, turn: 0}
+
+define is_loose(k: Keep, id: Id) -> truth: has_part(k.a.bodies, k.a.who, id) and k.a.bodies.items[id.slot].mass > 11 and k.a.bodies.items[id.slot].mass < 13
+
+define stands_at(paths: Paths, from: Vec3, to: Vec3) -> maybe Vec3:
+    choose foot_at(paths, sub(from, vec3(0, eyes_up, 0)), sub(to, vec3(0, eyes_up, 0))):
+        some(p) then some(add(p, vec3(0, eyes_up, 0)))
+        none then none
+
+define how_many(k: Keep) -> number: length(keep(k.chests, (c: truth) -> truth: c))
+
+# As many steps as there is time for. `go_on` keeps count of them.
+define stepped(edit k: Keep, t: Texts, s: Screen) -> Steer:
+    survey(edit k.paths, k.a.bodies, k.a.space, k.a.who)
+    steer_folk(edit k, t)
+    before = k.a.late + min(s.step, 0.07)
+    st = go_on(edit k.a, s)
+    loop _i in 0 until clamp(to_whole(round((before - k.a.late) / tick)), 0, 4):
+        if k.over is goes_on: think_now(edit k, t)
+    st
+
+# --- What one sees ---
+
+type Wish: play, again, thoughts, bird
+
+type Seat: keep: Keep, texts: Texts, render: Render, ui: Ui, stands: truth, thinks: truth, above: truth, pressed: list of text, mannes: Mannes, stones: Copies, ground: Copies, box: Model, round: Model, ring: Model
+
+stone = Material{rough: 0.92, metal: 0, glow: 0, grain: 0.3, fine: 9}
+wood = Material{rough: 0.6, metal: 0, glow: 0, grain: 0.35, fine: 8}
+gold = Material{rough: 0.3, metal: 0.8, glow: 0.12, grain: 0.05, fine: 9}
+flame = Material{rough: 0.5, metal: 0, glow: 3, grain: 0, fine: 1}
+mark = Material{rough: 0.6, metal: 0, glow: 0.55, grain: 0, fine: 1}
+
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# A wall is laid of stones, but only those that are seen.
+define stones_of(b: Block, n: number) -> list of Copy:
+    across = max(1, to_whole(round(b.size.x / 0.9)))
+    up = max(1, to_whole(round(b.size.y / 0.45)))
+    deep = max(1, to_whole(round(b.size.z / 0.9)))
+    size = vec3(b.size.x / across, b.size.y / up, b.size.z / deep)
+    low = sub(b.at, scale(b.size, 0.5))
+    edit out: list of Copy = []
+    loop j in 0 until up:
+        loop i in 0 until across:
+            loop k in 0 until deep:
+                if i is 0 or i is across - 1 or k is 0 or k is deep - 1 or j is up - 1:
+                    chance = dice(n * 5000 + j * 400 + i * 20 + k)
+                    warm = mix(vec3(0.42, 0.39, 0.36), vec3(0.55, 0.47, 0.38), dice(n * 77 + j * 31 + i * 7 + k * 3))
+                    at = add(low, vec3((i + 0.5) * size.x, (j + 0.5) * size.y, (k + 0.5) * size.z))
+                    out = append(out, copy(at, sub(size, vec3(0.012, 0.012, 0.012)), scale(warm, 0.75 + chance * 0.4)))
+    out
+
+define begin_seat(_s: Screen) -> Seat:
+    edit stones: list of Copy = []
+    loop n, b in blocks(): stones = stones + stones_of(b, n)
+    earth = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.45, fine: 3}
+    t = texts()
+    Seat{
+        keep: new_keep(t), texts: t, render: new_render(), ui: new_ui(), stands: true, thinks: true, above: false, pressed: [], mannes: figure_models(),
+        stones: copies(model(stone_mesh(vec3(1, 1, 1), 0.035)), keep_data(stones), stone),
+        ground: copies(model(box_mesh(vec3(1, 1, 1))), keep_data([copy(vec3(0, -2, 0), vec3(90, 4, 90), vec3(0.27, 0.26, 0.16))]), earth),
+        box: model(stone_mesh(vec3(1, 1, 1), 0.05)), round: model(capsule_ball()), ring: model(ring_mesh())
+    }
+
+define capsule_ball() -> Mesh:
+    profile = loop i in 0 to 10:
+        r = round_at(i / 20 - 0.25)
+        collect vec2(0.5 * max(0, r.x), r.y * 0.5)
+    lathe(profile, 14)
+
+define ring_mesh() -> Mesh: lathe([vec2(0.43, 0), vec2(0.5, 0), vec2(0.5, 0.04), vec2(0.43, 0.04), vec2(0.43, 0)], 28)
+
+red = Vec3{x: 1, y: 0.05, z: 0.02}
+amber = Vec3{x: 1, y: 0.42, z: 0.02}
+blue = Vec3{x: 0.05, y: 0.35, z: 1}
+
+# What one of them has in mind as a colour, and how much of it, or nothing.
+type Mood: paint: Vec3, full: f32
+
+define mood_of(k: Keep, t: Texts, id: Id) -> maybe Mood:
+    want = want_of(k, t, id)
+    if want is "catch" or want is "cut_off" or want is "hide": return some(Mood{paint: red, full: 1})
+    if want is "search": return some(Mood{paint: amber, full: 1})
+    if want is "look_into" or want is "follow_steps": return some(Mood{paint: blue, full: 1})
+    loop f in facts_of(k.minds, t.minds, id):
+        if f.about is k.a.id and f.sure < 1: return some(Mood{paint: amber, full: f.sure})
+    none
+
+# Where it believes that you are, if it believes anything.
+define belief_of(k: Keep, t: Texts, id: Id) -> maybe Vec3:
+    loop f in facts_of(k.minds, t.minds, id):
+        if f.about is k.a.id and f.sure >= 1 and f.holds: return some(f.at)
+    none
+
+# A thin line along the ground from one place to another.
+define line_of(a: Vec3, b: Vec3, paint: Vec3, thick: f32) -> Copy:
+    from = vec3(a.x, 0.06, a.z)
+    to = vec3(b.x, 0.06, b.z)
+    way = sub(to, from)
+    Copy{at: mix(from, to, 0.5), turned: quat_about(vec3(0, 1, 0), atan2(way.x, way.z)), size: vec3(thick, 0.03, magnitude(way)), paint: paint}
+
+define draw_keep(edit it: Seat, s: Screen):
+    k = it.keep
+    t = it.texts
+    edit lamps: list of Lamp = []
+    edit flames: list of Copy = []
+    edit posts: list of Copy = []
+    loop i, p in fires():
+        beat = 0.85 + 0.15 * sin(s.time * 9 + i * 2) * sin(s.time * 5.3 + i)
+        lamps = append(lamps, Lamp{at: p, reach: 9, colour: scale(vec3(5.5, 2.6, 0.9), beat)})
+        flames = append(flames, copy(p, vec3(0.16, 0.3 * beat, 0.16), vec3(1, 0.5, 0.14)))
+        posts = append(posts, copy(vec3(p.x, p.y - 0.36, p.z), vec3(0.08, 0.5, 0.08), vec3(0.16, 0.1, 0.06)))
+    edit golds: list of Copy = []
+    loop i, p in chest_spots():
+        posts = append(posts, copy(add(p, vec3(0, 0.22, 0)), vec3(0.8, 0.44, 0.5), vec3(0.3, 0.17, 0.08)))
+        if not k.chests[i]:
+            golds = append(golds, copy(add(p, vec3(0, 0.5, 0)), vec3(0.7, 0.16, 0.4), vec3(1, 0.72, 0.2)))
+            lamps = append(lamps, Lamp{at: add(p, vec3(0, 1, 0)), reach: 3.5, colour: vec3(1.6, 1.1, 0.3)})
+    edit barrels: list of Copy = []
+    loop slot, b in k.a.bodies.items:
+        id = Id{slot: slot, turn: k.a.bodies.turns[slot]}
+        if id.turn is not 0 and is_loose(k, id): barrels = append(barrels, Copy{..copy_of_body(k.a, id, vec3(0.42, 0.25, 0.12)), at: b.at})
+    # From far above they have to be larger to be seen.
+    large = if it.above then 2.0 else 1.0
+    thick = 0.05 * large * large
+    edit marks: list of Copy = []
+    edit rings: list of Copy = []
+    loop id in k.folk:
+        head = add(k.a.crowd.figures.items[id.slot].at, vec3(0, 2.25, 0))
+        choose mood_of(k, t, id):
+            some(m) then marks = append(marks, copy(add(head, vec3(0, 0.2 * m.full, 0)), vec3(0.11 * large, 0.05 + 0.4 * m.full, 0.11 * large), m.paint))
+            none then 0
+        if it.thinks:
+            mind = k.minds.all.items[id.slot]
+            here = k.at.items[id.slot]
+            if it.above: rings = append(rings, Copy{at: vec3(here.x, 0.05, here.z), turned: quat_none(), size: vec3(0.8, 1, 0.8), paint: vec3(0.8, 0.8, 0.75)})
+            choose belief_of(k, t, id):
+                some(p) then rings = append(rings, Copy{at: vec3(p.x, 0.05, p.z), turned: quat_none(), size: vec3(1.1 * large, 1, 1.1 * large), paint: red})
+                none then 0
+            if mind.held:
+                rings = append(rings, Copy{at: vec3(mind.spot.x, 0.05, mind.spot.z), turned: quat_none(), size: vec3(0.6 * large, 1, 0.6 * large), paint: amber})
+                marks = append(marks, line_of(here, mind.spot, amber, thick))
+            else if mind.doing is Doing.goes and want_of(k, t, id) is not "walk_round": marks = append(marks, line_of(here, mind.goes_to, if want_of(k, t, id) is "catch" then red else blue, thick))
+    light = Daylight{..day(17.7), reach: 34, fog: if it.above then 600 else 150, bright: 1.7}
+    edit scene = [it.ground, it.stones, copies(it.box, data(posts), wood), copies(it.round, data(barrels), wood), Copies{..copies(it.round, data(flames), flame), shade: false}]
+    if length(golds) > 0: scene = append(scene, copies(it.box, data(golds), gold))
+    if length(marks) > 0: scene = append(scene, Copies{..copies(it.box, data(marks), mark), shade: false})
+    if length(rings) > 0: scene = append(scene, Copies{..copies(it.ring, data(rings), mark), shade: false})
+    # From above one sees them close in. It is still steered as from behind.
+    you = k.at.items[k.a.id.slot]
+    eye = if it.above then eye_at(add(you, vec3(0, 18, -8)), add(you, vec3(0, 0, 1.5)), 0.95) else k.a.eye
+    draw_scene(edit it.render, view(s, eye, light, lamps), scene + figure_copies(k.a, it.mannes))
+
+# --- In words ---
+
+define called(k: Keep, id: Id) -> text:
+    if id is k.a.id: return "dig"
+    names = ["Arvid", "Bodil", "Ceder", "Disa", "Egil", "Fina", "Gunnar"]
+    loop i, other in k.folk:
+        if other is id: return names[i]
+    "någon"
+
+define want_words(name: text) -> text:
+    choose name:
+        "catch" then "vill ta fast dig"
+        "cut_off" then "går runt för att möta dig från andra hållet"
+        "look_closer" then "undrar vem det är"
+        "look_into" then "ser efter vad som small"
+        "follow_steps" then "går mot fotstegen"
+        "search" then "letar bakom nästa hörn"
+        "hide" then "gömmer sig för dig"
+        "walk_round" then "går sin runda"
+        _ then "står och väntar"
+
+define reason_in_words(k: Keep, r: Reason) -> text:
+    ago = if r.seconds < 1.5 then "nyss" else "för {round(r.seconds)} s sedan"
+    choose r.sort:
+        sees_it then "såg {called(k, r.on)} första gången {ago}"
+        heard_it then "{called(k, r.by)} ropade att du är här, {ago}"
+        heard_sound then "hörde något {ago}"
+        lost_it then "tappade bort dig {ago}"
+        is_told_to then "de andra tar resten"
+        _ then ""
+
+# The one of the watch that is nearest and has you in mind, or just the nearest.
+define nearest_guard(k: Keep, t: Texts) -> Id:
+    here = k.at.items[k.a.id.slot]
+    edit best = k.folk[0]
+    edit least: f32 = 1000
+    loop id in k.folk:
+        far = distance(k.at.items[id.slot], here) + (if want_of(k, t, id) is "walk_round" then 30 else 0)
+        if far < least:
+            least = far
+            best = id
+    best
+
+define thoughts_of(k: Keep, t: Texts, id: Id) -> text:
+    edit lines = ["{called(k, id)} {want_words(want_of(k, t, id))}"]
+    loop r in reasons_for(k.minds, t.minds, id):
+        said = reason_in_words(k, r)
+        if said is not "": lines = append(lines, "• {said}")
+    # What it weighed that against.
+    story = story_of(k.minds, id)
+    if length(story) > 0:
+        last = story[length(story) - 1]
+        if last.over >= 0: lines = append(lines, "• annars: {want_words(t.minds.wants[last.over].name)}")
+    join(lines, "\n")
+
+define screen_of(it: Seat, s: Screen) -> Part<Wish>:
+    k = it.keep
+    if it.stands:
+        help = "Ta de tre skrinen och ta dig ut genom porten igen. Vakterna ser inte allt på en gång: ju närmare och ju längre du syns, desto säkrare blir de. Den som springer hörs."
+        keys = "W A S D eller vänster tumme går, skift springer, musen eller höger tumme tittar, mellanslag hoppar. T visar vad de tänker, V ser allt uppifrån."
+        return screen([menu([title("Borggården"), words(help), words(keys), button("Smyg in", play, main: true)], back: [play], wide: 460)])
+    if k.over is not goes_on:
+        first = if k.over is got_away then "Du kom undan!" else "{called(k, k.catcher)} tog dig"
+        more = if k.over is got_away then "Alla tre skrinen, och ut genom porten." else thoughts_of(k, it.texts, k.catcher)
+        return screen([menu([title(first), words(more), button("En gång till", again, main: true)], back: [again], wide: 460)])
+    left = how_many(k)
+    count = if left is 3 then "Alla skrin! Ut genom porten." else "Skrin: {left} av 3"
+    edit parts = [pinned(top_left, panel([words(count), button(if it.thinks then "Dölj tankarna" else "Visa tankarna", thoughts), button(if it.above then "Se bakifrån" else "Se uppifrån", bird)]))]
+    if it.thinks: parts = append(parts, pinned(top_right, panel([words(thoughts_of(k, it.texts, nearest_guard(k, it.texts)))], wide: min(330, s.width / s.scale * 0.45))))
+    screen(parts + thumb_parts(k.a.steering, s))
+
+define frame(before: Seat, s: Screen) -> Seat:
+    edit it = before
+    loop did in ask(edit it.ui, s, screen_of(it, s)):
+        choose did.what:
+            play then:
+                it.stands = false
+            thoughts then:
+                it.thinks = not it.thinks
+            bird then:
+                it.above = not it.above
+            again then:
+                it.keep = new_keep(it.texts)
+    if not it.stands and it.keep.over is goes_on:
+        st = stepped(edit it.keep, it.texts, rest_of(it.ui, s))
+        if wants(st, "think") and not has(it.pressed, "think"): it.thinks = not it.thinks
+        if wants(st, "bird") and not has(it.pressed, "bird"): it.above = not it.above
+        it.pressed = st.down
+        if wants(st, "again"): it.keep = new_keep(it.texts)
+    loop _i in 0 until slot_get_number("wind", 0):
+        i = it.keep.steps
+        _ = stepped(edit it.keep, it.texts, hands_of(i))
+    slot_set("wind", 0)
+    draw_keep(edit it, s)
+    draw_ui(edit it.ui, s)
+    it
+
+# --- Is it the same everywhere? ---
+
+# In through the gate, running, and in behind a wall when they come.
+define keys_at(step: number) -> list of text:
+    if step < 420 then ["w"] else if step < 600 then ["d", "shift"] else if step < 760 then ["w", "shift"] else if step < 900 then ["a", "shift"] else if step < 1040 then ["s", "shift"] else if step < 1200 then ["d", "shift"] else []
+
+# The same hands as a screen, at a step.
+define hands_of(i: number) -> Screen:
+    down = keys_at(i)
+    before = if i > 0 then keys_at(i - 1) else []
+    events = (loop key in keep(down, (d: text) -> truth: not has(before, d)): collect Event{what: "key_down", key: key, x: 0, y: 0}) + (loop key in keep(before, (d: text) -> truth: not has(down, d)): collect Event{what: "key_up", key: key, x: 0, y: 0})
+    Screen{width: 800, height: 600, scale: 1, time: 0, step: tick, events: events, down: down, mouse_x: 0, mouse_y: 0}
+
+# So many steps in the next picture, played by those hands: to look at a certain moment.
+public define wind_on(steps: number): slot_set("wind", steps)
+
+public define start(): slot_set("keep", new_keep(texts()))
+
+public define do_all() -> number:
+    edit k: Keep = slot_get("keep")
+    slot_set("keep", 0)
+    t = texts()
+    edit wants_seen: list of text = []
+    loop i in 0 until 1300:
+        _ = stepped(edit k, t, hands_of(i))
+        loop id in k.folk:
+            want = want_of(k, t, id)
+            if not has(wants_seen, want): wants_seen = append(wants_seen, want)
+    slot_set("wants", wants_seen)
+    slot_set("keep", k)
+    length(wants_seen)
+
+public define sum() -> number:
+    k: Keep = slot_get("keep")
+    edit out = k.steps
+    loop id in append(k.folk, k.a.id):
+        at = k.a.crowd.figures.items[id.slot].at
+        out = (out * 31 + to_whole(at.x * 65536) + to_whole(at.y * 65536) * 7 + to_whole(at.z * 65536) * 13) % 1000000007
+    out
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("The keep", 1280, 800, begin_seat, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    _ = do_all()
+    after = monotonic_ms()
+    k: Keep = slot_get("keep")
+    seen: list of text = slot_get("wants")
+    print_line("{k.steps} steps, {k.over}, {round((after - t) / 13) / 100} ms each, sum {sum()}")
+    print_line("wanted: {join(seen, ", ")}")
+    first = sum()
+    start()
+    _ = do_all()
+    print_line(if sum() is first then "once more: the same" else "once more: NOT the same")
