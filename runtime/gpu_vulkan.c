@@ -67,6 +67,8 @@ typedef struct {
     char shapes[32]; /* 'b' for a list, 'p' for a picture */
 } thing;
 
+static i64 lent_now; /* how many lists these commands have been lent */
+
 /* What a list of commands needs until the card is done with it. */
 #define RING_BYTES (4u << 20)
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; unsigned char *at; VkDeviceSize used, room; } ring;
@@ -217,6 +219,7 @@ static VkCommandBuffer commands(void) {
     m->dead_count = 0;
     for (int i = 0; i < m->ring_count; i++) m->rings[i].used = 0;
     m->ring_now = 0;
+    lent_now = 0;
     for (int i = 0; i < m->set_count; i++) pvkResetDescriptorPool(device, m->sets[i], 0);
     m->set_now = 0;
     VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -296,24 +299,23 @@ static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes
     if (bytes > there) memset(to + there, 0, (size_t)bytes - there);
 }
 
-/* The list as a gift for the draws of this picture: a number below 0. There is room for all
- * that one picture lends, or a number would come to stand for somebody else's list. Whoever
- * only counts and never shows a picture begins again after a million. */
-#define LENT_MOST (1 << 20)
+/* The list as a gift for the next draws: a number below 0. The numbers go round, but never
+ * back to one that these commands were given: then there is made more room. */
 static gift *lent;
-static int lent_room, lent_count;
+static i64 lent_room, lent_next;
 i64 gpu_lend(const void *list) {
-    if (lent_count == LENT_MOST) lent_count = 0;
-    if (lent_count == lent_room) {
-        lent_room = lent_room ? lent_room * 2 : 4096;
-        lent = realloc(lent, (size_t)lent_room * sizeof *lent);
-        if (!lent) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
-    }
     gift g;
     VkDeviceSize bytes = list_bytes(list);
     list_copy_to(lend(bytes, &g), list, bytes);
-    lent[lent_count++] = g;
-    return -(i64)lent_count;
+    if (lent_now == lent_room) {
+        lent_next = lent_room;
+        lent_room = lent_room ? lent_room * 2 : 1024;
+        lent = realloc(lent, (size_t)lent_room * sizeof *lent);
+        if (!lent) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    } else if (lent_next == lent_room) lent_next = 0;
+    lent[lent_next++] = g;
+    lent_now++;
+    return -lent_next;
 }
 
 static void buffer_fill(thing *t, const void *list) {
@@ -356,6 +358,20 @@ i64 gpu_buffer_set(i64 id, const void *list) {
         buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     }
     buffer_fill(t, list);
+    return 0;
+}
+
+/* The items of `list` written over those that lie from byte `at` on. */
+i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
+    gift g;
+    VkDeviceSize bytes = (VkDeviceSize)(list_length(list) * list_item_bytes(list));
+    if (!bytes) return 0;
+    list_copy_to(lend(bytes, &g), list, bytes);
+    pass_end();
+    in_order();
+    VkBufferCopy part = {g.from, (VkDeviceSize)at, bytes};
+    pvkCmdCopyBuffer(commands(), g.buffer, thing_at(id)->buffer, 1, &part);
+    in_order();
     return 0;
 }
 
@@ -729,7 +745,6 @@ i64 gpu_begin(i64 w, i64 h) {
     target = screen_picture;
     clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
     clear_wanted = 1;
-    lent_count = 0;
     return 0;
 }
 
@@ -929,12 +944,12 @@ i64 gpu_close(void) {
     pvkDestroyDevice(device, NULL);
     if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
     pvkDestroyInstance(instance, NULL);
+    free(lent);
+    lent = NULL;
+    lent_room = lent_next = lent_now = 0;
     free(things);
     things = NULL;
     thing_count = 0;
-    free(lent);
-    lent = NULL;
-    lent_room = lent_count = 0;
     device = VK_NULL_HANDLE;
     return 0;
 }

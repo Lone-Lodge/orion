@@ -49,6 +49,14 @@ define main():
   metres away it is drawn.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
+- **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
+  the orb [`detail`](../detail/README.md) cuts it in pieces that get coarser step by step, and
+  of each copy the card draws the pieces that are fine enough where it stands: a hundred
+  million triangles can be in the world. `render.fault` is how many pixels a piece may be
+  from where it should be, 0.6 to begin with. A look of your own is made with
+  `own_look(f, cut: true)`.
+- **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
+  gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **Light bounces** from what is lit to what is not, also from what is outside of the
   picture, and a room without windows is dark. `render.bounce` is 2 to begin with; 1 is less
   for the card to do, and 0 only takes light from what is in the picture.
@@ -95,10 +103,11 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
+| a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `own_form` `own_depth` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:

@@ -1,0 +1,559 @@
+# scenery - what the orb `weather` counts out, to be seen: rain and snow that go
+# round houses with the wind, puddles, snow with footprints in it, grass that bends and
+# burns, lightning and mist.
+#
+#   Scenery  new_scenery  show_weather  flash_lamps
+#   sky_light  sky_fog
+#   ground_mesh  ground_copies  outside  swaying  meadow
+#   for a look of your own: Now  ground_there  gust_there  weathered
+#
+#   edit seen = new_scenery(edit fx, land)
+#   v = view(s, eye, sky_light(day(12), sky, seen), lights(fx) + flash_lamps(seen))
+#   weather = show_weather(edit seen, edit fx, sky, land, hits, v)
+#   draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses)] + weather + stir(edit fx, v))
+#
+# Nothing here comes back to the game, and it is heard with the orb `thunder`. See README.md.
+
+use gpu
+use math
+use render
+use shader
+use shape
+use vfx
+use weather
+
+# --- What the card reads ---
+
+# The weather as looks read it, by the name `now`. `gone` is how far the air has gone by,
+# `bow` how clear the rainbow is, and the ground lies in `patches: list of Patch`, `across` in a row and `step` metres apart.
+public type Now: wind: Vec3, falls: f32, gone: Vec3, warm: f32, on_snow: f32, on_wet: f32, across: i32, step: f32, bow: f32
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define between(a: f32, b: f32, part: f32) -> f32:
+    a + (b - a) * part
+
+define mix_patch(a: Patch, b: Patch, part: f32) -> Patch:
+    Patch{wet: between(a.wet, b.wet, part), pool: between(a.pool, b.pool, part), snow: between(a.snow, b.snow, part), packed: between(a.packed, b.packed, part),
+        fuel: between(a.fuel, b.fuel, part), most: between(a.most, b.most, part), fire: between(a.fire, b.fire, part), cover: between(a.cover, b.cover, part)}
+
+# The ground at a place, evenly between the four patches around it.
+public define ground_there(p: Vec3, patches: list of Patch, now: Now) -> Patch:
+    example ground_there(vec3(0, 0, 0), new_land([0, 0, 0, 0], 2, 1).patches, Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0}).fuel is 1
+    n = now.across
+    x = clamp(p.x / now.step + (n - 1) * 0.5, 0, n - 1.001)
+    z = clamp(p.z / now.step + (n - 1) * 0.5, 0, n - 1.001)
+    i = to_whole(floor(z)) * n + to_whole(floor(x))
+    a = x - floor(x)
+    mix_patch(mix_patch(patches[i], patches[i + 1], a), mix_patch(patches[i + n], patches[i + n + 1], a), z - floor(z))
+
+# How the wind is at a place, for what bends in it.
+public define gust_there(p: Vec3, now: Now) -> Vec3:
+    example gust_there(vec3(0, 0, 0), Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0}) is vec3(0, 0, 0)
+    at = sub(p, now.gone)
+    scale(now.wind, 0.35 + 0.9 * noise(vec3(at.x / 13, 0.5, at.z / 13)) + 0.35 * noise(vec3(at.x / 3.1, 7.5, at.z / 3.1)))
+
+# --- Where corners go ---
+
+define seen_at(place: Vec3, facing: Vec3, own: Vec3, it: Copy, on: Vec2, air: Air) -> Surface:
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    c = it.paint
+    Surface{at: at, place: place, facing: norm(facing), paint: vec3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2)), on: on, own: add(own, scale(it.at, 3.1)),
+        deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: it.turned}
+
+define corner_of(corner: number, corners: list of Corner, faces: list of Face) -> Corner:
+    face = faces[corner // 3]
+    which = corner % 3
+    corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+
+# The ground is as much higher as the snow is deep.
+define stand_ground(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, patches: list of Patch, now: Now) -> Surface:
+    c = corner_of(corner, corners, faces)
+    g = ground_there(c.at, patches, now)
+    seen_at(add(c.at, vec3(0, g.snow + g.packed, 0)), c.facing, c.at, items[item], c.on, air)
+
+# What is fast at its foot, y 0, bends over with the wind, more the higher up. The length of
+# `on` is how much: 1 for a birch, 0 for a rock.
+define stand_swaying(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, now: Now) -> Surface:
+    c = corner_of(corner, corners, faces)
+    it = items[item]
+    own = times(c.at, it.size)
+    wind = gust_there(it.at, now)
+    fast = magnitude(wind)
+    trembles = sin(air.time * (2.2 + fast * 0.25) + it.at.x * 3 + own.x * 2 + own.y) * 0.012 * fast
+    bends = own.y * own.y * 0.0022 * c.on.x
+    side = add(scale(wind, bends), scale(vec3(own.z, 0, own.x), trembles * c.on.y * 0.35))
+    place = add(add(it.at, turn(it.turned, own)), vec3(side.x, 0 - magnitude(side) * 0.25, side.z))
+    seen_at(place, turn(it.turned, vec3(c.facing.x / it.size.x, c.facing.y / it.size.y, c.facing.z / it.size.z)), own, it, c.on, air)
+
+# Tufts: burnt grass is gone, and snow covers it from below.
+define stand_meadow(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, patches: list of Patch, now: Now) -> Surface:
+    c = corner_of(corner, corners, faces)
+    it = items[item]
+    g = ground_there(it.at, patches, now)
+    tall = it.size.y * soft(0.15, 0.8, g.fuel) * (1 - soft(45, 65, distance(it.at, air.eye))) * (1 - 0.6 * soft(0.3, 0.8, g.pool))
+    own = times(c.at, vec3(it.size.x, tall, it.size.z))
+    wind = gust_there(it.at, now)
+    fast = magnitude(wind)
+    bent = tall * c.on.y * c.on.y / (6 + fast)
+    side = add(scale(wind, bent), scale(vec3(1, 0, 0.6), sin(air.time * (4 + fast * 0.6) + it.at.x * 7 + it.at.z * 5 + c.on.x) * bent * (0.2 + fast * 0.12)))
+    place = add(add(it.at, turn(it.turned, own)), vec3(side.x, 0 - dot(side, side) * 0.5 / max(tall, 0.05), side.z))
+    out = seen_at(place, add(turn(it.turned, c.facing), vec3(0, 1.6, 0)), own, it, c.on, air)
+    # `own` says how much of it has burnt, and how wet it is.
+    lost = clamp((g.most - g.fuel) * 1.6, 0, 1)
+    if tall > g.snow + g.packed + 0.02 then Surface{..out, own: vec3(lost, g.wet, 0)} else Surface{..out, at: vec4(-2, -2, 0, 1)}
+
+# --- How it looks ---
+
+snow_white = Vec3{x: 0.8, y: 0.85, z: 0.92}
+
+# A surface as the weather has made it: darker and smoother when it is wet, white on top when
+# snow lies on it. `wet` is 0 to 1, `snow` how thick in metres, and `up` how much it faces up.
+public define weathered(k: Skin, wet: f32, snow: f32, grain: f32) -> Skin:
+    example weathered(Skin{colour: vec3(1, 1, 1), facing: vec3(0, 1, 0), rough: 1, metal: 0, glow: 0}, 0, 0, 0.5).colour is vec3(1, 1, 1)
+    white = soft(0.002, 0.03, snow * soft(0.3, 0.75, k.facing.y + (grain - 0.5) * 0.3) + (grain - 0.5) * 0.006 * soft(0, 0.004, snow))
+    # What drinks water gets dark; what is smooth already only shines.
+    dark = 1 - wet * 0.45 * k.rough
+    Skin{..k, colour: mix(scale(k.colour, dark), snow_white, white), rough: between(k.rough * (1 - wet * 0.45), 0.92, white), glow: k.glow * (1 - white), metal: k.metal * (1 - white)}
+
+# As `render` draws what has no look of its own, and then the weather on it.
+define paint_outside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, now: Now) -> Vec4:
+    coarse = noise_slope(scale(s.own, material.fine))
+    small = noise(scale(s.own, material.fine * 3.7))
+    grain = coarse.w * 0.6 + small * 0.4
+    grains = distance(s.place, air.eye) * air.lens.y * 0.002 * material.fine
+    slope = scale(vec3(coarse.x, coarse.y, coarse.z), 0.7 * soft(0.7, 0.2, grains))
+    facing = uneven(norm(s.facing), turn(s.turned, slope), material.grain * 0.5)
+    k = Skin{colour: scale(s.paint, 1 + (grain - 0.5) * 2 * material.grain), facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
+    finished(lit(weathered(k, now.on_wet, now.on_snow, coarse.w), s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+define paint_meadow(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, now: Now, mist_picture: Picture) -> Vec4:
+    fresh = scale(s.paint, (0.35 + 0.65 * s.on.y) * (1 - s.own.y * 0.3))
+    k = Skin{colour: mix(mix(fresh, vec3(0.012, 0.01, 0.009), s.own.x), snow_white, soft(0.5, 1, s.on.y) * soft(0.004, 0.05, now.on_snow) * 0.8), facing: norm(s.facing), rough: 0.7 - s.own.y * 0.25, metal: 0, glow: 0}
+    toward = max(dot(norm(sub(s.place, air.eye)), air.sun), 0)
+    through = scale(times(k.colour, air.sunlight), s.on.y * pow(toward, 3) * 0.9 * sun_at(s.place, vec3(0, 1, 0), air, near_shade, far_shade))
+    in_mist(finished(add(lit(k, s, air, lamps, near_shade, far_shade, open), through), s.place, air), s.place, air, mist_picture)
+
+# How high snow lies, with the small drifts that are finer than the patches.
+define snow_high(p: Vec3, patches: list of Patch, now: Now) -> f32:
+    g = ground_there(p, patches, now)
+    g.snow * (0.85 + 0.3 * noise(vec3(p.x * 1.3, 0, p.z * 1.3))) + g.packed
+
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, patches: list of Patch, now: Now) -> Vec4:
+    p = s.place
+    g = ground_there(p, patches, now)
+    broad = noise(scale(p, 0.3))
+    patch = noise(scale(p, 2.1))
+    grain = noise(vec3(p.x * 14, 0, p.z * 14))
+    turf = scale(mix(vec3(0.065, 0.115, 0.022), vec3(0.17, 0.165, 0.045), broad * 0.7 + patch * 0.3), 0.65 + 0.7 * grain)
+    earth = scale(vec3(0.27, 0.2, 0.13), 0.7 + 0.6 * grain)
+    grown = soft(0.25, 0.75, g.most + (patch - 0.5) * 0.5)
+    lost = clamp((g.most - g.fuel) * 1.8 + (patch - 0.5) * 0.4, 0, 1) * soft(0.02, 0.15, g.most - g.fuel)
+    dry = mix(mix(earth, turf, grown), scale(mix(vec3(0.016, 0.014, 0.013), vec3(0.085, 0.08, 0.075), soft(0.5, 0.85, patch * 0.6 + grain * 0.4)), 0.7 + 0.6 * broad), lost * 0.94)
+    lies = g.snow + g.packed
+    edit facing = norm(s.facing)
+    if lies > 0.001:
+        side = now.step * 0.45
+        dx = snow_high(sub(p, vec3(side, 0, 0)), patches, now) - snow_high(add(p, vec3(side, 0, 0)), patches, now)
+        dz = snow_high(sub(p, vec3(0, 0, side)), patches, now) - snow_high(add(p, vec3(0, 0, side)), patches, now)
+        facing = norm(add(facing, scale(vec3(dx, 0, dz), 0.8 / side)))
+    k = weathered(Skin{colour: dry, facing: facing, rough: 0.95, metal: 0, glow: 0}, g.wet, 0, 0.5)
+    white = soft(0.002, 0.022, lies + (patch - 0.5) * 0.012 * soft(0, 0.004, lies))
+    # Trodden snow is greyer, and has some of the ground in it.
+    trodden = clamp(g.packed / max(lies, 0.001) * 1.2, 0, 1)
+    snowed = mix(scale(snow_white, 0.94 + 0.08 * grain), vec3(0.5, 0.53, 0.58), trodden * 0.65)
+    # Beyond the edge nobody has counted where water stands.
+    edge = (now.across - 1) * now.step * 0.5
+    counted = soft(edge + 1, edge - 1, max(abs(p.x), abs(p.z)))
+    water = soft(0.12, 0.42, g.pool + (broad - 0.5) * 0.3 + (patch - 0.5) * 0.25) * (1 - white) * counted
+    frozen = soft(0.5, -2, now.warm)
+    edit skin = Skin{..k, colour: mix(mix(k.colour, mix(vec3(0.02, 0.022, 0.02), vec3(0.3, 0.36, 0.42), frozen), water * 0.85), snowed, white), rough: between(between(k.rough, 0.06 + frozen * 0.2, water), 0.9 - trodden * 0.25, white)}
+    if water > 0.02:
+        # Rings where drops hit, and small waves when it blows.
+        rings = noise_slope(vec3(p.x * 9, air.time * 7, p.z * 9))
+        waves = noise_slope(vec3((p.x - now.gone.x) * 2.2, air.time, (p.z - now.gone.z) * 2.2))
+        rough_water = add(scale(vec3(rings.x, 0, rings.z), now.falls * soft(0, 2, now.warm) * 0.09), scale(vec3(waves.x, 0, waves.z), min(magnitude(now.wind) * 0.005, 0.06)))
+        skin.facing = norm(mix(skin.facing, uneven(vec3(0, 1, 0), rough_water, 1 - frozen), water))
+    way = norm(sub(p, air.eye))
+    after = sub(way, scale(skin.facing, 2 * dot(skin.facing, way)))
+    edit there = sky(after, air)
+    if water > 0.05: there = mix(there, mirrored(p, after, air, depths, before, before_air), water)
+    edit light = lit_with(skin, s, there, air, lamps, near_shade, far_shade, open)
+    # Against dark ground still water shows the sky more than a clean mirror would.
+    light = add(light, scale(there, water * 0.16))
+    # Embers at the edge of what burns.
+    if g.fire > 0.02: light = add(light, scale(vec3(2.6, 0.55, 0.06), soft(0.45, 0.8, grain * 0.6 + patch * 0.5) * g.fire * 1.6))
+    finished(light, p, air)
+
+# --- What falls ---
+
+# Anywhere in the box of air, from the height it was given and `weight` metres up.
+define scattered(m: Mote, room: Room) -> Vec3:
+    wide = room.across * room.cell
+    vec3(room.low.x + chance(m.seed * 917, 3) * wide, m.at.y + chance(m.seed * 613, 5) * m.weight, room.low.z + chance(m.seed * 401, 9) * wide)
+
+define rain_on(i: number, edit motes: list of Mote, births: list of Birth, cells: list of Cell, solids: Picture, heights: list of f32, room: Room):
+    m = alive(i, motes[i], births, room)
+    if m.age >= m.life:
+        motes[i] = m
+        return
+    if m.age <= 0 and m.kind < 0.5:
+        motes[i] = Mote{..m, at: scattered(m, room), go: add(room.wind, vec3(0, -9, 0))}
+        return
+    air = air_at(m.at, cells, room)
+    if m.kind > 0.5:
+        motes[i] = carried(m, vec3(0, 0, 0), 1, 9.81, room)
+        return
+    on = carried(m, add(air.go, vec3(0, -9, 0)), 3, 0, room)
+    after = stopped(on, 0, 0.1, solids, heights, room)
+    # Where it lands it jumps up a little, broken.
+    motes[i] = if distance(on.go, after.go) > 1 then Mote{..after, go: vec3((m.seed - 0.5) * 1.6, 0.9 + m.seed, (chance(m.seed * 77, 1) - 0.5) * 1.6), kind: 1, age: 0, life: 0.16} else after
+
+define snow_on(i: number, edit motes: list of Mote, births: list of Birth, cells: list of Cell, solids: Picture, heights: list of f32, room: Room):
+    m = alive(i, motes[i], births, room)
+    if m.age >= m.life:
+        motes[i] = m
+        return
+    if m.age <= 0:
+        motes[i] = Mote{..m, at: scattered(m, room), go: room.wind}
+        return
+    air = air_at(m.at, cells, room)
+    turns = room.time * (1.2 + m.seed) + m.seed * 40
+    sways = vec3(sin(turns) * 0.45, -0.9 - m.seed * 0.7, cos(turns * 0.83) * 0.45)
+    on = carried(m, add(air.go, sways), 3, 0, room)
+    after = stopped(on, 0, 0, solids, heights, room)
+    motes[i] = if distance(on.go, after.go) > 0.3 then Mote{..after, age: after.life} else after
+
+type Falling: at: Vec4, on: Vec2, place: Vec3, across: Vec3, deep: f32, colour: Vec4
+
+nowhere = Falling{at: Vec4{x: -2, y: -2, z: 0, w: 1}, on: Vec2{x: 0, y: 0}, place: Vec3{x: 0, y: 0, z: 0}, across: Vec3{x: 0, y: 0, z: 1}, deep: 0, colour: Vec4{x: 0, y: 0, z: 0, w: 0}}
+
+# The light on something small in the open air: the sky from all sides, the sun more when one
+# looks towards it, and lamps close by.
+define light_in_air(at: Vec3, air: Air, lamps: list of Lamp) -> Vec3:
+    toward = max(dot(norm(sub(at, air.eye)), air.sun), 0)
+    edit light = add(scale(mix(air.horizon, air.above, 0.4), 0.8), scale(air.sunlight, 0.12 + 0.7 * pow(toward, 8)))
+    loop i in 0 until air.lamp_count:
+        l = lamps[i]
+        away = distance(l.at, at)
+        if away < l.reach: light = add(light, scale(l.colour, (1 - away / l.reach) * 0.4 / (away * away + 0.6)))
+    light
+
+define rain_corner(corner: number, item: number, motes: list of Mote, air: Air, lamps: list of Lamp) -> Falling:
+    m = motes[item]
+    away = distance(air.eye, m.at)
+    if m.age >= m.life or away < 0.8: return nowhere
+    to = square_corner(corner)
+    tail = scale(m.go, 0.028)
+    across = cross(tail, norm(sub(air.eye, m.at)))
+    side = scale(across, 1 / max(magnitude(across), 0.0001))
+    # Far away a drop is thinner than a pixel, and is drawn fainter instead.
+    thin = away * air.lens.y * 0.0012
+    wide = max(m.size, thin)
+    place = add(m.at, add(scale(side, to.x * wide), scale(tail, to.y * 0.5)))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    c = finished(light_in_air(m.at, air, lamps), m.at, air)
+    Falling{at: at, on: to, place: place, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), colour: vec4(c.x, c.y, c.z, 0.62 * max(m.size / wide, 0.4))}
+
+define flake_corner(corner: number, item: number, motes: list of Mote, air: Air, lamps: list of Lamp) -> Falling:
+    m = motes[item]
+    away = distance(air.eye, m.at)
+    if m.age >= m.life or away < 0.6: return nowhere
+    to = square_corner(corner)
+    right = norm(cross(air.ahead, vec3(0, 1, 0)))
+    up = cross(right, air.ahead)
+    wide = max(m.size, away * air.lens.y * 0.0014)
+    place = add(m.at, add(scale(right, to.x * wide), scale(up, to.y * wide)))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    c = finished(scale(light_in_air(m.at, air, lamps), 1.15), m.at, air)
+    Falling{at: at, on: to, place: place, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), colour: vec4(c.x, c.y, c.z, 0.9 * max(m.size / wide, 0.4) * soft(0, 0.05, m.age / m.life))}
+
+# Whether something solid hides a place. `depths` is how far away all is, as `render` keeps it.
+define is_hidden(s: Falling, depths: Picture, air: Air) -> truth:
+    x = (s.across.x / s.across.z * 0.5 + 0.5) * depths.width
+    y = (0.5 - s.across.y / s.across.z * 0.5) * depths.height
+    c = pixel_at(depths, to_whole(floor(x)), to_whole(floor(y)))
+    (c.x + c.y / 255 + c.z / 65025) * air.far < s.deep - 0.03
+
+define rain_paint(s: Falling, depths: Picture, air: Air, mist_picture: Picture) -> Vec4:
+    if is_hidden(s, depths, air): return vec4(0, 0, 0, 0)
+    in_mist(vec4(s.colour.x, s.colour.y, s.colour.z, s.colour.w * soft(1, 0.1, abs(s.on.x)) * soft(1, 0.2, abs(s.on.y))), s.place, air, mist_picture)
+
+define flake_paint(s: Falling, depths: Picture, air: Air, mist_picture: Picture) -> Vec4:
+    if is_hidden(s, depths, air): return vec4(0, 0, 0, 0)
+    in_mist(vec4(s.colour.x, s.colour.y, s.colour.z, s.colour.w * soft(1, 0.35, magnitude2(s.on))), s.place, air, mist_picture)
+
+# --- The rainbow ---
+
+type Whole: at: Vec4, on: Vec2
+
+define bow_corner(corner: number, _item: number) -> Whole:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Whole{at: vec4(x, y, 0, 1), on: vec2(x, y)}
+
+# A colour of it: strongest at `middle`, in the cosine of how far from the sun's back one looks.
+define band(x: f32, middle: f32) -> f32:
+    d = (x - middle) / 0.0065
+    exp(0 - d * d)
+
+# It stands where sunlight comes back out of the drops, 41 degrees around the point straight
+# away from the sun, and the second one, fainter and the other way round, at 52.
+define bow_paint(s: Whole, depths: Picture, air: Air, now: Now) -> Vec4:
+    side = norm(cross(air.ahead, vec3(0, 1, 0)))
+    way = norm(add(air.ahead, add(scale(side, s.on.x * air.lens.x), scale(cross(side, air.ahead), s.on.y * air.lens.y))))
+    x = 0 - dot(way, air.sun)
+    c = pixel_at(depths, to_whole(floor((s.on.x * 0.5 + 0.5) * depths.width)), to_whole(floor((0.5 - s.on.y * 0.5) * depths.height)))
+    away = (c.x + c.y / 255 + c.z / 65025) * air.far
+    # There has to be rain in between, so it is faint before what is near.
+    deep = soft(8, 70, away) * now.bow
+    first = vec3(band(x, 0.7395), band(x, 0.7475) * 0.8, band(x, 0.757) * 0.9)
+    second = vec3(band(x, 0.632), band(x, 0.62) * 0.8, band(x, 0.606) * 0.9)
+    # Inside it the sky is brighter.
+    within_it = soft(0.75, 0.79, x) * 0.05
+    light = times(add(add(first, scale(second, 0.28)), vec3(within_it, within_it, within_it)), air.sunlight)
+    vec4(light.x, light.y, light.z, deep * 0.2)
+
+# --- For the program ---
+
+# A flash of lightning: its pieces, and how many seconds are left of it.
+type Bolt: pieces: list of Copy, at: Vec3, left: f32
+
+type Looks: ground: Look, outside: Look, swaying: Look, meadow: Look, bow: Look
+
+# What is kept from one picture to the next. `drops` and `flakes` are how many are born in a
+# second when it falls as hardest, and may be changed: fewer for a slow card.
+public type Scenery: patches: Given, now: Now, rain: number, snow: number, drops: number, flakes: number, bolts: list of Bolt, piece: Model, looks: Looks, part: f32, struck: number, one_more: Given, bow: f32
+
+bolt_time = 0.45
+
+define now_of(sky: Sky, land: Land) -> Now:
+    Now{wind: sky.wind, falls: sky.falls, gone: sky.gone, warm: sky.warm, on_snow: sky.on_snow, on_wet: sky.on_wet, across: land.across as i32, step: land.step, bow: 0}
+
+# It adds rain and snow to `fx`, and tells it how high the ground is.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_scenery(edit fx: Vfx, land: Land) -> Scenery:
+    on_ground(edit fx, land.heights, land.across, land.step)
+    rain = add_effect(edit fx, own_effect("rain", shader_of(rain_on), look(shader_of(rain_corner), shader_of(rain_paint)), 16384))
+    snow = add_effect(edit fx, own_effect("snow", shader_of(snow_on), look(shader_of(flake_corner), shader_of(flake_paint)), 16384))
+    Scenery{patches: keep_data(land.patches), now: now_of(new_sky(), land), rain: rain, snow: snow, drops: 7500, flakes: 1000, bolts: [], piece: model(box_mesh(vec3(1, 1, 1))),
+        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true), outside: own_look(shader_of(paint_outside)), swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true)},
+        part: 0, struck: 0, one_more: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), bow: 0}
+
+# The ground as a mesh, with a corner for each place of `land`, that goes on flat as far as
+# one sees.
+public define ground_mesh(land: Land) -> Mesh:
+    example length(ground_mesh(new_land([0, 0, 0, 0], 2, 1)).faces) is 10
+    n = land.across
+    half = (n - 1) * land.step * 0.5
+    edit m = new_mesh()
+    loop i, high in land.heights:
+        x = i % n
+        z = i // n
+        left = land.heights[if x > 0 then i - 1 else i]
+        right = land.heights[if x < n - 1 then i + 1 else i]
+        near = land.heights[if z > 0 then i - n else i]
+        far = land.heights[if z < n - 1 then i + n else i]
+        m.corners = append(m.corners, Corner{at: vec3(x * land.step - half, high, z * land.step - half), facing: norm(vec3(left - right, land.step * 2, near - far)), on: vec2(0, 0)})
+    loop k in 0 until n - 1:
+        loop i in 0 until n - 1:
+            a = k * n + i
+            m.faces = append(append(m.faces, Face{a: a, b: a + n, c: a + 1}), Face{a: a + 1, b: a + n, c: a + n + 1})
+    loop side in 0 until 4:
+        first = length(m.corners)
+        way = round_at(side / 4)
+        loop k in 0 until 4:
+            along = if k % 2 is 0 then -1 else 1
+            out = if k < 2 then half else half + 700
+            wide = along * out
+            m.corners = append(m.corners, Corner{at: vec3(way.x * out - way.y * wide, land.heights[0], way.y * out + way.x * wide), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        m.faces = append(append(m.faces, Face{a: first, b: first + 1, c: first + 2}), Face{a: first + 1, b: first + 3, c: first + 2})
+    m
+
+define with_look(c: Copies, l: Look, seen: Scenery) -> Copies:
+    edit more = c.more
+    more["patches"] = seen.patches
+    more["now"] = one(seen.now)
+    Copies{..c, look: some(l), more: more}
+
+# The ground, whose model is made of `ground_mesh`: grass, earth where none grows, ash,
+# puddles and snow.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define ground_copies(seen: Scenery, c: Copies) -> Copies:
+    with_look(c, seen.looks.ground, seen)
+
+# Things that stand outside: they get wet, and snow settles on what faces up.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define outside(seen: Scenery, c: Copies) -> Copies:
+    with_look(c, seen.looks.outside, seen)
+
+# The same for what bends in the wind. The model stands on y 0, and in `on` of its corners x
+# is how much it bends and y how much it trembles: 1 and 1 for leaves.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define swaying(seen: Scenery, c: Copies) -> Copies:
+    with_look(c, seen.looks.swaying, seen)
+
+# Grass that goes with the wind, burns and is covered by snow. `c` comes from `grass` in `render`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define meadow(seen: Scenery, c: Copies) -> Copies:
+    with_look(c, seen.looks.meadow, seen)
+
+# The way and the length of a flash from the cloud to `at`, as thin pieces.
+define bolt_to(at: Vec3, seed: number) -> list of Copy:
+    top = add(at, vec3((chance(seed, 1) - 0.5) * 26, 62, (chance(seed, 2) - 0.5) * 26))
+    edit out: list of Copy = []
+    edit was = top
+    many = 46
+    loop i in 1 to many:
+        part = i / many
+        off = 13 * part * (1 - part) + (if i is many then 0 else 0.6)
+        to = add(mix(top, at, part), vec3((chance(seed + i, 3) - 0.5) * off, 0, (chance(seed + i, 4) - 0.5) * off))
+        out = append(out, piece_between(was, to, 0.11))
+        if i % 6 is 2:
+            # A branch that does not get all the way.
+            edit from = to
+            way = norm(vec3(chance(seed + i, 5) - 0.5, -0.45, chance(seed + i, 6) - 0.5))
+            loop j in 0 until 5:
+                next = add(from, add(scale(way, 2.2), vec3((chance(seed + i * 7 + j, 7) - 0.5) * 1.8, 0, (chance(seed + i * 7 + j, 8) - 0.5) * 1.8)))
+                out = append(out, piece_between(from, next, 0.06 - j * 0.009))
+                from = next
+        was = to
+    out
+
+define piece_between(a: Vec3, b: Vec3, wide: f32) -> Copy:
+    d = sub(b, a)
+    long = max(magnitude(d), 0.001)
+    way = scale(d, 1 / long)
+    # The turn that lays y along the way.
+    turned = if way.y < -0.999 then Quat{x: 1, y: 0, z: 0, w: 0} else quat_norm(Quat{x: way.z, y: 0, z: 0 - way.x, w: 1 + way.y})
+    Copy{at: mix(a, b, 0.5), turned: turned, size: vec3(wide, long + wide * 0.5, wide), paint: vec3(0.82, 0.88, 1)}
+
+# How bright a flash is with `left` seconds to go: it comes twice.
+define flicker(left: f32) -> f32:
+    gone_by = bolt_time - left
+    clamp(1 - gone_by / 0.12, 0, 1) + clamp(1 - abs(gone_by - 0.2) / 0.1, 0, 1) * 0.8
+
+define flash_now(seen: Scenery) -> f32:
+    edit sum: f32 = 0
+    loop b in seen.bolts: sum = max(sum, flicker(b.left))
+    sum
+
+# The light of flashes, for `view`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define flash_lamps(seen: Scenery) -> list of Lamp:
+    loop b in seen.bolts:
+        collect Lamp{at: add(b.at, vec3(0, 3, 0)), reach: 60, colour: scale(vec3(75, 90, 130), flicker(b.left))}
+
+# The light of a day under this sky: clouds take the sun, and rain what is far away. `seen`
+# adds the flashes.
+# no example: a `Scenery` needs a graphics card - proven by tools/screen_test.sh
+public define sky_light(light: Daylight, sky: Sky, seen: Scenery) -> Daylight:
+    lit_up(under_clouds(light, grey(sky), sky.falls, soft(0, 0.05, sky.on_snow)), flash_now(seen))
+
+# `white` is how much of the land has snow on it, that throws the light back up.
+define under_clouds(light: Daylight, cover: f32, falls: f32, white: f32) -> Daylight:
+    thick = cover * cover
+    dim = strength_of(light.above) * 0.6 + strength_of(light.horizon) * 0.4
+    dull = scale(vec3(0.86, 0.94, 1.06), dim * (1.5 - 0.5 * falls + 0.35 * white))
+    Daylight{..light, sunlight: scale(light.sunlight, 1 - 0.94 * thick), above: mix(light.above, scale(dull, 0.8), thick * 0.92), horizon: mix(light.horizon, dull, thick * 0.92), below: mix(light.below, scale(dull, 0.75), white * 0.8), clouds: 0.25 + 0.75 * cover,
+        stars: light.stars * (1 - thick), fog: light.fog * (1 - 0.72 * falls), haze: light.haze + falls * 0.004}
+
+define strength_of(c: Vec3) -> f32:
+    c.x * 0.3 + c.y * 0.59 + c.z * 0.11
+
+define lit_up(light: Daylight, flash: f32) -> Daylight:
+    if flash <= 0: return light
+    glare = scale(vec3(0.6, 0.72, 1), flash * 1.4)
+    Daylight{..light, above: add(light.above, glare), horizon: add(light.horizon, scale(glare, 0.8)), below: add(light.below, scale(glare, 0.25))}
+
+# The mist for `render.fog`, `none` when the air is clear.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define sky_fog(sky: Sky) -> maybe Fog:
+    if sky.mist < 0.04: return none
+    base = new_fog(sky.mist * 0.11)
+    some(Fog{..base, mist: Mist{..base.mist, wind: sky.wind, sinks: 0.22}})
+
+# A picture on: rain, snow, burning grass and lightning. `hits` is what `weather_on` has
+# answered since the last picture. It comes before `stir`, whose wind it settles, and answers
+# what there is to draw beside that: put it after what is solid.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define show_weather(edit seen: Scenery, edit fx: Vfx, sky: Sky, land: Land, hits: list of Strike, v: View) -> list of Copies:
+    seen.patches = replace_data(seen.patches, land.patches)
+    fx.wind = sky.wind
+    step = min(v.step, 0.0334)
+    # Drops hang in the air for a while when the rain is over, and that is when the sun is out.
+    rains = min(sky.falls * (1 - snows(sky)) * 3, 1)
+    seen.bow = max(rains, seen.bow * (1 - step / 16))
+    seen.now = Now{..now_of(sky, land), bow: seen.bow * (1 - grey(sky) * grey(sky)) * soft(0, 0.06, v.light.sun.y)}
+    if step > 0 and sky.falls > 0.01:
+        cold = snows(sky)
+        # In the highest part of the box of air, so that nothing is born under a roof.
+        high = fx.room.high * fx.room.cell
+        top = vec3(0, v.eye.at.y + high * 0.5, 0)
+        seen.part += 1
+        wets = sky.falls * (1 - cold) * seen.drops * step + chance(seen.part, 1)
+        whites = sky.falls * cold * seen.flakes * step + chance(seen.part, 2)
+        emit(edit fx, seen.rain, Birth{..birth(top, to_whole(floor(wets))), size: 0.006, life: 3, weight: high * 0.24})
+        emit(edit fx, seen.snow, Birth{..birth(top, to_whole(floor(whites))), size: 0.022, life: 17, weight: high * 0.24})
+    if step > 0: burn_grass(edit fx, land)
+    loop hit in hits:
+        seen.struck += 1
+        seen.bolts = append(seen.bolts, Bolt{pieces: bolt_to(hit.at, seen.struck * 37 % 1000), at: hit.at, left: bolt_time})
+        sparks(edit fx, hit.at, vec3(0, 3, 0), 60)
+        smoke(edit fx, hit.at, 0.8, vec3(0.5, 0.5, 0.52))
+    seen.bolts = loop b in seen.bolts where b.left > step: collect Bolt{..b, left: b.left - step}
+    edit out: list of Copies = []
+    if seen.now.bow > 0.02:
+        rainbow = Copies{..copies(Model{..seen.piece, count: 3, reach: 0}, seen.one_more, matte), shade: false}
+        out = append(out, with_look(rainbow, seen.looks.bow, seen))
+    loop b in seen.bolts:
+        bright = flicker(b.left)
+        if bright > 0.05: out = append(out, Copies{..copies(seen.piece, data(b.pieces), Material{rough: 1, metal: 0, glow: 70 * bright, grain: 0, fine: 1}), shade: false})
+    out
+
+# Flames where the grass burns, no more than so many of them at a time.
+most_flames = 16
+
+define burn_grass(edit fx: Vfx, land: Land):
+    if land.burning is 0: return
+    apart = max(1, land.burning // most_flames)
+    half = (land.across - 1) * land.step * 0.5
+    edit n = 0
+    # Which of them it is changes from picture to picture, so that all of it seems to burn.
+    turn_now = to_whole(floor(fx.room.time * 5)) % apart
+    loop i, p in land.patches:
+        if p.fire > 0.05:
+            n += 1
+            if n % apart is turn_now:
+                at = vec3(i % land.across * land.step - half, land.heights[i], i // land.across * land.step - half)
+                fire(edit fx, at, 0.25 + 0.45 * p.fire)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_clouds_make_a_grey_day_and_a_flash_lights_it():
+    noon = day(12)
+    dull = under_clouds(noon, 1, 1, 0)
+    require strength_of(dull.sunlight) < strength_of(noon.sunlight) * 0.1
+    require dull.fog < noon.fog and dull.clouds is 1
+    # Grey: hardly any colour left in it.
+    require abs(dull.above.x - dull.above.z) < abs(noon.above.x - noon.above.z) * 0.4
+    require strength_of(lit_up(dull, 1).above) > strength_of(dull.above) * 2
+
+define test_a_flash_goes_all_the_way_down():
+    at = vec3(3, 1, -4)
+    pieces = bolt_to(at, 5)
+    edit low: f32 = 1000
+    loop p in pieces:
+        end = sub(p.at, turn(p.turned, vec3(0, 0 - p.size.y * 0.5, 0)))
+        low = min(low, distance(end, at))
+    require low < 0.3
+    require flicker(bolt_time) is 1 and flicker(0) is 0
+
+define test_snow_lies_on_what_faces_up():
+    k = Skin{colour: vec3(0.2, 0.1, 0.1), facing: vec3(0, 1, 0), rough: 0.9, metal: 0, glow: 0}
+    require weathered(k, 0, 0.1, 0.5).colour.x > 0.7
+    require weathered(Skin{..k, facing: vec3(1, 0, 0)}, 0, 0.1, 0.5).colour.x < 0.25
+    wet = weathered(k, 1, 0, 0.5)
+    require wet.colour.x < 0.15 and wet.rough < 0.6

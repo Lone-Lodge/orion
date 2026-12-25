@@ -36,7 +36,7 @@ define frame(it: Game, s: Screen) -> Game:
   nothing to open, close or keep in step: what is not in the value is not on the screen.
 - **What the person did comes back as your own words.** `ask` answers with a list of `Did`,
   and `did.what` is what you gave the button, `buy(3)` too. A word that `choose` forgets is
-  refused when the program is built. What it is now stands in `did.value` (slider), `did.on`
+  refused when the program is built. What it is now stands in `did.value` (slider, amount), `did.on`
   (toggle), `did.pick` (choice) and `did.written` (field).
 - **`rest_of(ui, s)`** is the screen without what was meant for the menus, so nobody walks
   while there is a menu or shoots when a button is pressed. Use it for the rest of the game.
@@ -45,7 +45,7 @@ define frame(it: Game, s: Screen) -> Game:
 
 | | |
 |---|---|
-| to choose in | `button` `card` (a button with anything in it) `toggle` `slider` `choice` `field` `tabs` `slot` |
+| to choose in | `button` `card` (a button with anything in it) `toggle` `slider` `amount` `choice` `field` `tabs` `slot` |
 | to look at | `title` `words` `bar` `ring` `image` `patch` `divider` |
 | to place | `menu` `panel` `column` `row` `grid` `screen` `pinned` `over` `gap` `space` `pane` `popup` `layers` `stands` `long_list` |
 | the same, a little different | `off` `tip` `tinted` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `pointed` |
@@ -92,7 +92,11 @@ the same, north on a pad, or shift and enter. Answer with a `popup([...], close)
 `screen`; it stands where one pressed, and a press beside it says `close`.
 
 **Long lists**: `long_list(ui, "people", 10000, (i: number) -> Part<Wish>: person_row(i))`
-makes only the rows that are seen, so ten thousand cost as much as ten.
+makes only the rows that are seen, so ten thousand cost as much as ten. `show_row(edit ui,
+"people", 712)` scrolls to one.
+
+**Numbers without ends**: `amount("x", at.x, move_x, step: 0.1)` is dragged sideways, or pressed
+and written in; `did.value` either way.
 
 **Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place`, and
 `layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.

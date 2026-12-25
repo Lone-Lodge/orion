@@ -728,8 +728,8 @@ define eased(turn: Spread, mass: f32, about: f32, turns: truth, flat: truth) -> 
 type Solid: at: Vec3, turned: Quat, size: Vec3, round: f32, hull: u32, three: u32, flat: truth, wide: Vec3, inner: f32
 
 define solid_of(bodies: list of Body, slot: number, part: number, forms: Forms) -> Solid:
-    if bodies[slot].shape.parts > 0 and not is_land(bodies[slot].shape.parts, forms): return solid_in(bodies, slot, to_whole(forms.groups[bodies[slot].shape.parts - 1].first) + part, forms)
-    Solid{at: bodies[slot].at, turned: bodies[slot].turned, size: bodies[slot].shape.size, round: bodies[slot].shape.round, hull: bodies[slot].shape.hull, three: 0, flat: bodies[slot].shape.flat, wide: bodies[slot].shape.wide, inner: bodies[slot].shape.inner}
+    if bodies[slot].shape.parts > 0 and not is_land(bodies[slot].shape.parts, forms) then solid_in(bodies, slot, to_whole(forms.groups[bodies[slot].shape.parts - 1].first) + part, forms)
+    else Solid{at: bodies[slot].at, turned: bodies[slot].turned, size: bodies[slot].shape.size, round: bodies[slot].shape.round, hull: bodies[slot].shape.hull, three: 0, flat: bodies[slot].shape.flat, wide: bodies[slot].shape.wide, inner: bodies[slot].shape.inner}
 
 define solid_in(bodies: list of Body, slot: number, place: number, forms: Forms) -> Solid:
     piece = forms.pieces[place]
@@ -1017,8 +1017,7 @@ define in_order(covers: list of Cover, slots: list of u32) -> list of u32:
     loop k in list: collect k.slot
 
 define by_ten_bits(list: list of Keyed, edit out: list of Keyed, shift: number):
-    edit places: list of number = []
-    loop _i in 0 to 1024: places = append(places, 0)
+    edit places: list of number = loop _i in 0 to 1024: collect 0
     loop k in list:
         digit = (k.key >> shift) & 1023
         places[digit + 1] = places[digit + 1] + 1
@@ -1833,13 +1832,12 @@ public define simulate(edit bodies: Column<Body>, edit space: Space, world: Worl
     groups = who_is_awake(edit bodies.items, space.touches, space.ties, turns, stirred)
     move_all(edit bodies.items, edit space, turns, groups, dt)
     loop slot in 0 until n:
-        if turns[slot] is not 0: space.seen[slot] = seen_of(bodies.items[slot], turns[slot])
+        # Whoever else is there stands as it did.
+        if turns[slot] is not 0 and (groups.awake[slot] or stirred[slot] or is_moving(bodies.items[slot])): space.seen[slot] = seen_of(bodies.items[slot], turns[slot])
 
 # Whose each place is, and 0 where nobody has a body.
 define turns_of(bodies: Column<Body>, world: World) -> list of u32:
-    edit turns: list of u32 = []
-    loop slot in 0 until length(bodies.items): turns = append(turns, if bodies.turns[slot] is world.turns[slot] then bodies.turns[slot] else 0 as u32)
-    turns
+    loop slot in 0 until length(bodies.items): collect if bodies.turns[slot] is world.turns[slot] then bodies.turns[slot] else 0 as u32
 
 define seen_of(b: Body, turn: number) -> Seen:
     Seen{turn: turn, at: b.at, turned: b.turned, size: b.shape.size, round: b.shape.round, hull: b.shape.hull, parts: b.shape.parts, mass: b.mass, group: b.group, meets: b.meets}
@@ -1893,30 +1891,31 @@ define differs(a: Vec3, b: Vec3) -> truth: a.x is not b.x or a.y is not b.y or a
 
 # Who is near whom is only asked for those that move: between two that are `calm` it is as it was.
 define gather(edit bodies: list of Body, edit space: Space, turns: list of u32, stirred: list of truth, all_new: truth, dt: f32):
-    edit calm: list of truth = []
-    loop slot in 0 until length(bodies): calm = append(calm, turns[slot] is not 0 and not all_new and not stirred[slot] and not is_moving(bodies[slot]) and is_covered(bodies, space, slot))
+    quiet = space.quiet
+    calm: list of truth = loop slot in 0 until length(bodies): collect turns[slot] is not 0 and not all_new and not stirred[slot] and not is_moving(bodies[slot]) and ((slot < length(quiet) and quiet[slot]) or is_covered(bodies, space, slot))
     old_firsts = space.firsts
     old_covers = space.covers
-    space.leaves = []
-    space.firsts = []
-    space.covers = []
-    edit slots: list of u32 = []
+    edit leaves: list of Leaf = []
+    edit firsts: list of u32 = []
+    edit covers: list of Cover = []
     room = vec3(loose, loose, loose)
     loop slot in 0 until length(bodies):
-        first = length(space.leaves)
-        space.firsts = append(space.firsts, first as u32)
+        firsts = append(firsts, length(leaves) as u32)
         if turns[slot] is not 0:
             loop part in 0 until parts_in(bodies[slot].shape, space.forms):
-                slots = append(slots, length(space.leaves) as u32)
-                space.leaves = append(space.leaves, Leaf{slot: slot, part: part})
+                leaves = append(leaves, Leaf{slot: slot, part: part})
                 if calm[slot]:
-                    space.covers = append(space.covers, old_covers[old_firsts[slot] + part])
+                    covers = append(covers, old_covers[old_firsts[slot] + part])
                 else:
                     solid = solid_of(bodies, slot, part, space.forms)
                     c = cover_of(solid, scale(speed_at(bodies[slot].speed, bodies[slot].spin, bodies[slot].at, solid.at), dt * 2))
-                    space.covers = append(space.covers, Cover{low: sub(c.low, room), high: add(c.high, room)})
-    space.firsts = append(space.firsts, length(space.leaves) as u32)
-    space.tree = tree_of(space.covers, in_order(space.covers, slots))
+                    covers = append(covers, Cover{low: sub(c.low, room), high: add(c.high, room)})
+    firsts = append(firsts, length(leaves) as u32)
+    slots: list of u32 = loop k in 0 until length(leaves): collect k as u32
+    space.tree = tree_of(covers, in_order(covers, slots))
+    space.leaves = leaves
+    space.firsts = firsts
+    space.covers = covers
     edit same: list of Touch = []
     edit others: list of Touch = []
     loop t in space.touches:
@@ -2047,8 +2046,7 @@ type Groups: awake: list of truth, first: list of u32
 # Those that touch sleep and wake together: a tower does not hang in the air when what is
 # under it goes. Answers who is awake, and only somebody with a mass can be.
 define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: list of Tie, turns: list of u32, stirred: list of truth) -> Groups:
-    edit above: list of u32 = []
-    loop slot in 0 until length(bodies): above = append(above, slot as u32)
+    edit above: list of u32 = loop slot in 0 until length(bodies): collect slot as u32
     # Most only are near each other.
     edit met_now: list of u32 = []
     loop i in 0 until length(touches):
@@ -2067,8 +2065,7 @@ define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: lis
                 if b_heavy and (gone or (not a_heavy and (stirred[a] or is_moving(bodies[a])))): bodies[b] = Body{..bodies[b], still: 0}
     # Whoever is `by_itself` rests although it touches somebody who moves, until that one is
     # fast enough. Those that a joint holds together do as each other.
-    edit by_itself: list of truth = []
-    loop slot in 0 until length(bodies): by_itself = append(by_itself, bodies[slot].wakes_at > 0 and bodies[slot].mass > 0)
+    edit by_itself: list of truth = loop slot in 0 until length(bodies): collect bodies[slot].wakes_at > 0 and bodies[slot].mass > 0
     loop t in ties:
         by_itself[t.a] = false
         by_itself[t.b] = false
@@ -2089,16 +2086,13 @@ define who_is_awake(edit bodies: list of Body, touches: list of Touch, ties: lis
         if a_heavy and b_heavy: join_two(edit above, t.a, t.b)
         if not b_heavy and (stirred[t.b] or is_moving(bodies[t.b])): bodies[t.a] = Body{..bodies[t.a], still: 0}
         if not a_heavy and (stirred[t.a] or is_moving(bodies[t.a])): bodies[t.b] = Body{..bodies[t.b], still: 0}
-    edit moving: list of truth = []
-    loop _slot in 0 until length(bodies): moving = append(moving, false)
+    edit moving: list of truth = loop _slot in 0 until length(bodies): collect false
     loop slot in 0 until length(bodies):
         above[slot] = top_of(above, slot) as u32
         if turns[slot] is not 0 and bodies[slot].mass > 0 and bodies[slot].still < rest_after: moving[above[slot]] = true
-    edit awake: list of truth = []
-    loop slot in 0 until length(bodies): awake = append(awake, turns[slot] is not 0 and bodies[slot].mass > 0 and moving[above[slot]])
+    awake: list of truth = loop slot in 0 until length(bodies): collect turns[slot] is not 0 and bodies[slot].mass > 0 and moving[above[slot]]
     # How long those that touch have been still is what the least still of them has been.
-    edit shortest: list of f32 = []
-    loop _slot in 0 until length(bodies): shortest = append(shortest, rest_after)
+    edit shortest: list of f32 = loop _slot in 0 until length(bodies): collect rest_after
     loop slot in 0 until length(bodies):
         if awake[slot]: shortest[above[slot]] = least_of(shortest[above[slot]], bodies[slot].still)
     loop slot in 0 until length(bodies):
@@ -2198,8 +2192,7 @@ define jobs_of(bodies: list of Body, touches: list of Touch, ties: list of Tie, 
                 job = job_of[groups.first[slot]] + 0
             if job is jobs - 1: filled += 1
         job_of = append(job_of, job as u32)
-    edit whose: list of u32 = []
-    loop slot in 0 until n: whose = append(whose, if groups.awake[slot] then job_of[slot] + 1 else 0)
+    whose: list of u32 = loop slot in 0 until n: collect if groups.awake[slot] then job_of[slot] + 1 else 0
     slot_starts = starts_of(whose, jobs)
     number_of = numbers_of(whose, jobs)
     edit felt_now: list of u32 = []
@@ -2219,8 +2212,7 @@ define jobs_of(bodies: list of Body, touches: list of Touch, ties: list of Tie, 
 # Where each job's part of a list starts, and last where they all end. `whose` has the
 # job from 1, and 0 for what is in none.
 define starts_of(whose: list of u32, jobs: number) -> list of u32:
-    edit counts: list of u32 = []
-    loop _j in 0 to jobs: counts = append(counts, 0 as u32)
+    edit counts: list of u32 = loop _j in 0 to jobs: collect 0 as u32
     loop j in whose: counts[j] = counts[j] + 1
     counts[0] = 0
     loop j in 1 to jobs: counts[j] = counts[j] + counts[j - 1]
@@ -2228,8 +2220,7 @@ define starts_of(whose: list of u32, jobs: number) -> list of u32:
 
 # The number each has in its job, from 1, and 0 for what is in none.
 define numbers_of(whose: list of u32, jobs: number) -> list of u32:
-    edit counts: list of u32 = []
-    loop _j in 0 to jobs: counts = append(counts, 0 as u32)
+    edit counts: list of u32 = loop _j in 0 to jobs: collect 0 as u32
     edit out: list of u32 = []
     loop j in whose:
         if j > 0: counts[j] = counts[j] + 1
@@ -2238,8 +2229,7 @@ define numbers_of(whose: list of u32, jobs: number) -> list of u32:
 
 define sorted_by_job(whose: list of u32, starts: list of u32) -> list of u32:
     edit next = starts
-    edit out: list of u32 = []
-    loop _i in 0 until starts[length(starts) - 1]: out = append(out, 0 as u32)
+    edit out: list of u32 = loop _i in 0 until starts[length(starts) - 1]: collect 0 as u32
     loop i, j in whose:
         if j > 0:
             out[next[j - 1]] = i as u32
@@ -2266,8 +2256,7 @@ define move_all(edit bodies: list of Body, edit space: Space, turns: list of u32
         else if turns[slot] is not 0 and bodies[slot].mass <= 0 and is_moving(bodies[slot]):
             bodies[slot] = settled(bodies[slot], Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: scale(bodies[slot].speed, dt), swung: scale(bodies[slot].spin, dt)}, false, dt)
     # Who has nobody near is not stopped by anybody, if it did not leave the room it had.
-    edit beside_some: list of truth = []
-    loop _slot in 0 until length(bodies): beside_some = append(beside_some, false)
+    edit beside_some: list of truth = loop _slot in 0 until length(bodies): collect false
     loop i in 0 until length(space.touches):
         beside_some[space.touches[i].a] = true
         beside_some[space.touches[i].b] = true
