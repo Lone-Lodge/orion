@@ -89,7 +89,7 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|face: lived|soft: drawn|water: drawn|patchwork: drawn|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|material: worn|tree: grown|scenery: shown|heaven: shown|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|face: lived|soft: drawn|water: drawn|patchwork: drawn|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
   if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);

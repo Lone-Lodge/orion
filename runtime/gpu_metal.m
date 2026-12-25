@@ -49,6 +49,7 @@ static NSMutableArray<OrionThing *> *things;
 static NSMutableArray<OrionGift *> *lent;
 static OrionGift *gifts[SLOTS];
 static OrionThing *screen, *target, *pass_target;
+static int part[4];               /* where on it: x, y down from the top, width and height; no width is all */
 static MTLClearColor clear_colour;
 static int clear_wanted;
 static char says[1024];
@@ -207,6 +208,12 @@ static OrionThing *picture_make(NSUInteger w, NSUInteger h, MTLPixelFormat kind)
     return t;
 }
 
+static void part_set(void) {
+    int w = part[2] ? part[2] : (int)target.picture.width, h = part[2] ? part[3] : (int)target.picture.height;
+    [pass setViewport:(MTLViewport){part[0], part[1], w, h, 0, 1}];
+    [pass setScissorRect:(MTLScissorRect){(NSUInteger)part[0], (NSUInteger)part[1], (NSUInteger)w, (NSUInteger)h}];
+}
+
 /* Draws go to the target from here on, on a clean one when that was asked for. */
 static void pass_begin(void) {
     if (pass && pass_target == target && !clear_wanted) return;
@@ -230,6 +237,7 @@ static void pass_begin(void) {
     pass = [written() renderCommandEncoderWithDescriptor:how];
     pass_target = target;
     clear_wanted = 0;
+    part_set();
 }
 
 static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
@@ -405,11 +413,22 @@ i64 gpu_clear(double r, double g, double b, double a) {
     }
 }
 
+/* What is drawn from here on, until the next target, goes on this part of it. */
+i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
+    @autoreleasepool {
+        if (clear_wanted) pass_begin();
+        part[0] = (int)x, part[1] = (int)y, part[2] = (int)w, part[3] = (int)h;
+        if (pass && pass_target == target) part_set();
+        return 0;
+    }
+}
+
 i64 gpu_target(i64 id) {
     @autoreleasepool {
         /* The background that was asked for is for the one before. */
         if (clear_wanted) pass_begin();
         target = id ? thing_at(id) : screen;
+        gpu_part(0, 0, 0, 0);
         return 0;
     }
 }
@@ -493,6 +512,7 @@ i64 gpu_forget(i64 id) {
     }
 }
 i64 gpu_there(i64 id) { return id > 0 && (NSUInteger)id < things.count ? thing_at(id).kind : 0; }
+i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- Beginning and end ---- */
 i64 gpu_begin(i64 w, i64 h) {
@@ -502,6 +522,7 @@ i64 gpu_begin(i64 w, i64 h) {
             screen = picture_make((NSUInteger)w, (NSUInteger)h, COLOUR);
         }
         target = screen;
+        part[2] = 0, part[0] = part[1] = 0;
         clear_colour = MTLClearColorMake(0, 0, 0, 1);
         clear_wanted = 1;
         return 0;
@@ -511,6 +532,7 @@ i64 gpu_begin(i64 w, i64 h) {
 i64 gpu_show(void) {
     @autoreleasepool {
         target = screen;
+        part[2] = 0, part[0] = part[1] = 0;
         if (clear_wanted) pass_begin();
         pass_end();
         id<CAMetalDrawable> to = layer ? [layer nextDrawable] : nil;

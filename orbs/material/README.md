@@ -12,7 +12,7 @@ define brick(at: Vec2) -> Grain:
     clay = shades(b.chance, vec3(0.33, 0.2, 0.17), vec3(0.54, 0.32, 0.25), vec3(0.65, 0.46, 0.36))
     over(joint, grain(clay, 0.008 + 0.002 * clouds(at, 24), 0.8), soft_step(0.004, 0.01, b.edge))
 
-define make_brick(i: number, edit out: list of Grain, sheet: Sheet): out[i] = brick(spot_of(i, sheet))
+define make_brick(i: number, edit out: list of Grain, sheet: Swatch): out[i] = brick(spot_of(i, sheet))
 
 edit m = new_materials(1024, [recipe("brick", shader_of(make_brick), 1)])
 load_materials(edit m)
