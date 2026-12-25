@@ -13,6 +13,12 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "ship_test: FAIL - $1"; exit 1; }
 
+# Git Bash has no unzip, and Windows' own tar reads a zip.
+opened() {
+    mkdir -p "$2"
+    if command -v unzip > /dev/null; then unzip -q "$1" -d "$2"; else "C:/Windows/System32/tar.exe" -x -f "$1" -C "$2"; fi
+}
+
 mkdir -p "$WORK/src" "$WORK/levels/deep"
 cd "$WORK"
 echo "the first level" > levels/deep/one.txt
@@ -55,9 +61,9 @@ if grep -q "not for Windows" said.txt; then
     echo "  SKIP the Windows program: no mingw-w64 and lld"
 else
     zip=dist/boat-2.0-win.zip
-    unzip -tq $zip > /dev/null || fail "the zip is broken"
-    [ "$(unzip -p $zip boat/levels/deep/one.txt)" = "the first level" ] || fail "the zip lacks the level"
-    unzip -p $zip boat/boat.exe > boat.exe
+    opened $zip opened || fail "the zip is broken"
+    [ "$(cat opened/boat/levels/deep/one.txt)" = "the first level" ] || fail "the zip lacks the level"
+    cp opened/boat/boat.exe boat.exe
     [ "$(head -c 2 boat.exe)" = MZ ] || fail "the zip has no Windows program"
     # 2 at this place is a program with a window, 3 one with a console.
     pe=$(od -An -tu4 -j60 -N4 boat.exe | tr -d ' ')
@@ -69,7 +75,7 @@ if grep -q "no page" said.txt; then
     command -v wasm-ld > /dev/null && { cat said.txt; fail "no page was made"; }
     echo "  SKIP the page: no wasm-ld"
 elif command -v node > /dev/null; then
-    unzip -tq dist/boat-2.0-web.zip > /dev/null || fail "the zip of the page is broken"
+    opened dist/boat-2.0-web.zip opened_web && cmp opened_web/boat/index.html dist/boat-web/index.html || fail "the zip of the page is broken"
     node - dist/boat-web <<'END' || fail "the page is not whole"
 const fs = require('fs'), folder = process.argv[2], page = fs.readFileSync(`${folder}/index.html`, 'utf8');
 const is = (right, what) => { if (!right) { console.log(`  ${what}`); process.exit(1); } };
