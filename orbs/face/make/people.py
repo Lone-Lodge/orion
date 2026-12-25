@@ -117,17 +117,20 @@ def add_lashes(first, last, upper, lower):
         many = upper if up else lower
         for k in range(many):
             u = (k + 0.5 + rng.uniform(-0.35, 0.35)) / many * (len(columns) - 1)
-            lean = rng.normal(0, 0.55) if up else rng.normal(0, 0.7)
-            long = (0.62 if up else 0.5) * rng.uniform(0.72, 1.06)
-            # Shorter at the inner corner.
+            lean = rng.normal(0, 0.3) if up else rng.normal(0, 0.25)
+            # As the cards bend, but shorter, and shortest at the ends of the lid.
+            long = (0.66 if up else 0.55) * rng.uniform(0.75, 1.05) * (1 - 0.3 * abs(2 * (k + 0.5) / many - 1) ** 3)
             row = []
             for j in range(lash_points):
                 t = j / (lash_points - 1)
-                v = 1 + t * long * (len(vs) - 2)
+                v = t * (len(vs) - 1.001)
                 w = np.clip(u + lean * t * t, 0, len(columns) - 1.001)
-                i0, j0 = int(w), min(int(v), len(vs) - 2)
+                i0, j0 = int(w), int(v)
                 fu, fv = w - i0, v - j0
-                row.append([(grid[(columns[i0], j0)], (1 - fu) * (1 - fv)), (grid[(columns[i0 + 1], j0)], fu * (1 - fv)), (grid[(columns[i0], j0 + 1)], (1 - fu) * fv), (grid[(columns[i0 + 1], j0 + 1)], fu * fv)])
+                here = [(i0, j0, (1 - fu) * (1 - fv)), (i0 + 1, j0, fu * (1 - fv)), (i0, j0 + 1, (1 - fu) * fv), (i0 + 1, j0 + 1, fu * fv)]
+                r0 = int(np.clip(u, 0, len(columns) - 1.001))
+                fr = np.clip(u, 0, len(columns) - 1.001) - r0
+                row.append([(grid[(columns[i], n)], f * long) for i, n, f in here] + [(grid[(columns[r0], 0)], (1 - fr) * (1 - long)), (grid[(columns[r0 + 1], 0)], fr * (1 - long))])
             made.append(row)
     return made
 
@@ -188,7 +191,7 @@ def brow(way, many):
 
 lash_first = len(between)
 for n, (first, last) in enumerate([(25304, 25844), (25844, 26384)]):
-    rows = add_lashes(first, last, 64, 26)
+    rows = add_lashes(first, last, 60, 18)
     rng.shuffle(rows)
     lashes[n] = len(rows)
     for row in rows:
