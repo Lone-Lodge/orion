@@ -1,0 +1,47 @@
+# vista
+
+A country as far as one sees: the ground, the water and what grows of a
+[`terrain`](../terrain), made in the squares of [`roam`](../roam) while somebody walks, and
+drawn with [`render`](../render). `examples/journey` is one to travel through.
+
+```orion
+edit v = new_vista(12000)
+# For each picture:
+new = home_near(home, me)
+see(edit v, new, eye, speed, 3, (_s: Square) -> Terrain: land)
+draw_scene(edit render, view, scenery(v) + houses + waters(v))
+```
+
+- **What the card holds is settled from the beginning.** The ground has `room` places of
+  26 KB, and a new square is written into the place of an old one. Herbs and trees are kept
+  the same way, in handfuls.
+- **Nothing pops up.** Each corner knows how high it will be when the ground gets coarser,
+  and goes there little by little. Trees far away sink into the ground, which already has
+  their colour.
+- **Twelve kilometres in 900 metres.** `render` sees 900 metres. What is farther away than
+  600 is drawn closer and smaller, so that it looks the same and the hills stand in the
+  right order. `seen_far` does it with anything of your own: a village, a beacon.
+- **The land may be many.** `land` is asked for each square, so each part of the world can
+  have its own roads and houses. When they change, say so with `changed_in`; what was there
+  is shown until the new is made.
+
+`Stock` holds copies on the card that come and go a few at a time, without the rest being
+sent again.
+
+| | |
+|---|---|
+| the country | `new_vista` `see` `scenery` `waters` `changed_in` `is_settled` |
+| to stand on | `height_in` `water_in` |
+| things of a game | `new_stock` `put_things` `take_things` `seen_far` |
+| far from the middle | `move_picture` |
+
+## Numbers
+
+On four cores in the cloud: a square of ground 1.3 ms, a square of woods 2.5 ms. A trip of 70
+kilometres at up to nine kilometres a second takes 3 ms for each picture. After
+250 kilometres the program holds as much memory as after the first ten.
+
+## What it does not do
+
+- Light that bounces, mirrors and shadows end where `render` ends them, some 100 metres away.
+- No caves under the ground, and no ground that hangs over: a place has one height.
