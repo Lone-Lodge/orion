@@ -222,6 +222,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
+  gives out. A program that used both orbs was told to say which `Tile` it meant.
+- **A parameter's default is worked out by the orb that wrote it.** `use ui (new_ui)` was not enough
+  to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
 - **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
 - **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read

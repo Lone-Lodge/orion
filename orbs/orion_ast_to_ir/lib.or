@@ -2795,9 +2795,16 @@ define apart_from(kind: text, name: text, orb: text) -> [text]:
                 if slot_has(otir_k3("only", orb, one, name)): asked = append(asked, one)
                 else if not slot_has(otir_k2("onlyn", orb, one)): seen = append(seen, one)
     if length(asked) > 0: return asked
-    if length(seen) > 0 or kind is "fn": return seen
+    if length(seen) > 0 or kind is "fn": return apart_public(kind, name, seen)
     # A type needs no `use`.
-    others
+    apart_public(kind, name, others)
+
+# Those that let others have `name`; all of them, where it is private everywhere.
+define apart_public(kind: text, name: text, owners: [text]) -> [text]:
+    if length(owners) < 2 or (kind is not "type" and kind is not "choice"):
+        return owners
+    given = loop one in owners where slot_has(otir_k3("apartgives", kind, name, one)): collect one
+    if length(given) > 0 then given else owners
 
 define apart_type(name: text, orb: text, at: table) -> text:
     if length(apart_owners("type", name)) < 2:
@@ -2844,7 +2851,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
     if length(from) is 0 and not apart_is_ours(name):
         return false
     loop one in kinds:
-        seen = one is orb or (slot_has(otir_k2("apartgiven", name, one)) and otir_sees(orb, one))
+        seen = one is orb or (slot_has(otir_k3("apartgives", "choice", name, one)) and otir_sees(orb, one))
         if seen and slot_get_number(otir_k2("aparttakes", name, one)) is count:
             return false
     true
@@ -3041,6 +3048,7 @@ define apart_pass(program: table) -> table:
         # What `core` has is seen everywhere, and is looked for last.
         if orb is not "core" and (kind is "Data" or kind is "Enum" or kind is "TypeAlias"):
             apart_note("type", name, orb)
+            if get_or(d, "pub", 0) is 1: slot_set(otir_k3("apartgives", "type", name, orb), 1)
             if kind is "Data":
                 loop f in get_list(d, "fields"): slot_set(otir_k2("apart", "field", get(f, "name")), 1)
             if kind is "Enum":
@@ -3051,7 +3059,7 @@ define apart_pass(program: table) -> table:
                     if length(apart_owners("const", choice)) + length(apart_owners("fn", choice)) > 0: slot_set(otir_k1("apartany", ""), 1)
                     slot_set(otir_k2("apartholder", choice, orb), name)
                     slot_set(otir_k2("aparttakes", choice, orb), if has(v, "payload") then length(get_list(v, "payload")) else 0)
-                    if get_int(d, "pub") is 1: slot_set(otir_k2("apartgiven", choice, orb), 1)
+                    if get_int(d, "pub") is 1: slot_set(otir_k3("apartgives", "choice", choice, orb), 1)
                     if apart_is_ours(choice): slot_set(otir_k1("apartany", ""), 1)
         if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
     if not slot_has(otir_k1("apartany", "")):
@@ -3381,6 +3389,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # is free at run time too.
                     if otir_is_caller_call(na_def):
                         na_def = {"kind": "Str", "value": otir_where(na_line, na_col)}
+                    else if get(na_def, "kind") is "Call" or get(na_def, "kind") is "Binary":
+                        na_def = {"kind": "AtHome", "expr": na_def, "orb": slot_get(otir_k1("declorb", callee_g), ""), "line": na_line, "col": na_col}
                     na_pos = set(na_pos, na_d, na_def)
                     na_filled = set(na_filled, na_d, 1)
         args = na_pos
@@ -5817,9 +5827,20 @@ define within_instance(name: text, within: text, scope: Scope) -> text:
     slot_set("otir:tvgen", here)
     inst
 
+# A parameter's default is what it says to the orb that wrote it, and nothing around the
+# call has a say in it.
+define at_home_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    was: text = slot_get("otir:curorb", "")
+    slot_set("otir:curorb", get(node, "orb"))
+    made = ast_value_to_ir(fn_value, scope_truncate(scope, 0), get_map(node, "expr"))
+    slot_set("otir:curorb", was)
+    ConvResult{function: made.function, scope: scope, id: made.id}
+
 define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     kind = get(node, "kind")
     note_here(node)
+    if kind is "AtHome":
+        return at_home_to_ir(fn_value, scope, node)
     # `xs[i]` / `m[k]` is sugar for `xs[i]` (lists) or `get(m, k)` (maps).
     # Lower the container ONCE, then dispatch on its type and emit the accessor
     # directly - mirroring is_at / is_get's element typing. An earlier version
