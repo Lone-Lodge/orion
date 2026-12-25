@@ -12,7 +12,7 @@ cp out/einar.body ../../orbs/einar/
 for n in colour facing made; do cp out/${n}2048.jpg ../../orbs/einar/$n.jpg; done
 ```
 
-- `bake.py` puts his arms down with his own rig, makes all 180 things one, lays them on one sheet and has Blender
+- `bake.py` puts his arms down with his own rig, makes all 191 things one, lays them on one sheet and has Blender
   work out each picture. `body.py` cuts the corners, gives each a bone, and packs the pictures.
 - A thing that his rig hides is not worked out at all: it stays at nothing, 0. So the drivers go first.
 - Every material calls its node tree the same name: tell them apart by pointer.
