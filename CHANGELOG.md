@@ -383,6 +383,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A program that closes its window in the middle of a picture** could end with "the graphics card
+  would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
   the `Kind` in `ui`, was refused with "this holds `Kind` and cannot take a `Kind`". A message about
   two types of one name now says where each is from: `Kind in ui`. The choices of a type that an
