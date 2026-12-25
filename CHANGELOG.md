@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+  near by and one for far away. `examples/playset` is a land with towns and castles of them.
+- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
+  painted ones, with strokes that hold from the street and from far above.
+- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
+  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
+  `examples/continent` is one to draw, and to go down into.
+- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
+  of one's own for what is far away. Shallow water is green a longer way out.
+- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
+- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
+  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
+  in `terrain` says how high one stands on a bridge.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -24,7 +37,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`clay` orb** - rock to shape by hand: pull it out, dig in it, smooth it, let a cliff loose in the air. Overhangs
   and arches, only what is touched is made again, and the strokes are all there is to save. `examples/cliff`
   is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
-- **`castle_lines` and `castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
+- **`castle_lines`, `castle_rules` and `plain_castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
   turrets, and houses, where there is ground to stand on.
 - **`look_around` in `fracture`** - a game that waits behind a menu finds out meanwhile what holds
   up what in its buildings.
@@ -401,6 +414,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page that calls into its program from the start** - it could come in half way through the
   first picture, while the card made its shaders, and end with `exit 70`. `orionScreen` now
   answers when the first picture is there, and later shaders are waited for between pictures.
+- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
+  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
+  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
+- **`render` with few pixels** - a picture made more than twice as large no longer has hairs along its
+  edges.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
