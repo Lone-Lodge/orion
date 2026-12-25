@@ -83,7 +83,8 @@ the picture is made into the colours of a screen when all is drawn. For water an
 - `behind_at(place, air, depths, behind)` is what is solid behind a place, and how far
   behind. Move the place a little and it is bent, as through waves.
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
-  Do it last. What throws shadows gets its mist by itself.
+  Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
+  is multiplied by `through_mist(place, air, mist_picture)` instead.
 - `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
   light without more corners.
 
@@ -92,7 +93,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
 | eye and light | `eye_round` `way_to` `day` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
