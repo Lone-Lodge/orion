@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`language` orb** - what a game says stands in files, one for each language, and changes while it runs: plurals and
+  gender, numbers, dates and the clock for 47 languages by Unicode's CLDR, the next language where a line is missing,
+  recordings and subtitles that follow, and `line_faults`, which finds what is missing before the player does. The unused
+  orb `words` is gone. `examples/menu` speaks seven languages.
+- **Text from right to left** - `typeface` orders lines with both directions by Unicode's rules and joins Arabic letters, and
+  `ui.mirrored` turns whole menus around. `add_letters` gives menus fonts to look in when the first one lacks a letter,
+  and Chinese and Japanese are broken where they may be. `tools/font_for.py` makes a font with just the letters a game uses.
+- **A film in another language** - `with_lines` in `film` changes the words and their lengths in the middle of a line.
 - **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
   finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
 - **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
