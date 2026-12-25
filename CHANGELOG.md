@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
+  walled town with gates, streets and a square, a line a village, and a line on a hillside
+  a cave to walk into. `examples/realm` is a country to draw them on.
+- **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
+  so that a whole town can be followed while it is drawn.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
