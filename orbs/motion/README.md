@@ -57,16 +57,17 @@ one metre wide, high and deep, and everybody's in one list. `bone_at` says which
 
 ## Recorded movement
 
-There is none here yet, but there is a place for it. What moves is made in three parts, and
-each only knows the one before:
+[`puppet`](../puppet) makes a `Pose` of a movement recorded for a model from Blender, and
+holds such a model as a figure here is held. What moves is made in three parts, and each only
+knows the one before:
 
 1. where the body goes and which foot stands where: `Figure` and `Feet`
 2. how the skeleton is held for that: a `Pose`
 3. what is drawn: `bones`
 
 A recording is a list of `Pose`. It says how every bone is turned and not how long it is,
-so it fits other builds. Change `all.poses` before `bones`, or `mix_pose` it with what the
-rules say. Motion matching is to choose the pose, among many recorded, that is nearest to
+so it fits other builds. Before `bones`, change `all.poses[i]` and set `all.joints[i]` to
+`joints_of(build, pose)`, or `mix_pose` it first with what the rules say. Motion matching is to choose the pose, among many recorded, that is nearest to
 what a `Figure` and its `Feet` say already: speed, way, and where the feet are.
 
 ## How long it takes

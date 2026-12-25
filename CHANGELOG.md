@@ -13,6 +13,34 @@ versions follow [Semantic Versioning](https://semver.org/).
   actions are wanted, with a thumb stick and round buttons for a telephone.
 - **`window` tells more**: how far the sticks of a pad are pushed, several fingers at once,
   and with `window_keep_mouse` how the mouse was moved while it is hidden.
+- **A finished game with one command.** `orbit package boat.or` makes a program for Windows
+  (from Linux too), one page with all of it inside that a phone can keep as an app, and a
+  program for the system it runs on: with an icon, the files the game reads, and a box that
+  says why if it stops. The new `ship` orb writes the files.
+- **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
+  browser, and `load_game` opens it in later versions too: fields are found by name, and what is
+  new is told rather than guessed.
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
+  `.wav` is dropped in the page, or given to the program when it is run.
+- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
+  models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
+  movements: thousands that stand still, or each in a stance of its own, bent by the card.
+- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
+  stereo, once or going round, at any speed.
+- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
+- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
 - **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
   jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
   something happened, and the rules can change while it runs. `examples/magic` is a glade to
@@ -20,6 +48,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
+- **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
+  should hold, and it tells whether it does, the shortest way to make it go wrong, how many
+  the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
+  `examples/playtest` tests a bridge with people on it, and a board one can draw in.
+- **`tester`: several futures, and goals that are guarded.** `futures` goes on from the same
+  moment in many ways and `best_future` chooses, which is a player that needs no training.
+  `keep_watch` plays beside the running game and tells when a change breaks a goal, or mends
+  it. `examples/futures` is a rocket that lands so, with three goals to try to break.
+- **`players` orb** - several players in the same world. Only what the hands do is sent; what
+  one does is seen at once, and time is turned back where a guess about the others was
+  wrong. Works over a net that is late and loses things, and one can come and go at any time.
+  `examples/marbles` is a game to try it on, in windows and pages at once.
+- **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
+  pages, a WebSocket at the same port, where the page itself is had too.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
@@ -27,11 +69,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
   glade full of them to lead about and throw balls at.
-- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
-  for mouse, finger, keys and pads. What the person did comes back as the program's own
-  words, letters are sharp at every size, and an AI can read and press it all as text.
-  `examples/menu` is a lighthouse with the menus of a whole game.
-- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`players` orb** - several players in the same world. Only what the hands do is sent; what
+  one does is seen at once, and time is turned back where a guess about the others was
+  wrong. Works over a net that is late and loses things, and one can come and go at any time.
+  `examples/marbles` is a game to try it on, in windows and pages at once.
+- **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
+  pages, a WebSocket at the same port, where the page itself is had too.
+- **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
+  should hold, and it tells whether it does, the shortest way to make it go wrong, how many
+  the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
+  `examples/playtest` tests a bridge with people on it, and a board one can draw in.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
@@ -40,6 +87,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
   being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
   handed over. `examples/bridge` shows it.
+- **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
+  over with the same step, the same places and the same window. A fault in the code leaves
+  the game as it was. It works for programs with a bridge or a window.
+- **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
+  reach the game in the browser while it runs.
+- **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
+  the above. `examples/play` is a small one.
 - **`orbit ask picture`** - what the running game shows, as a file in `build/pictures`, so an
   AI can look at what it changed. The game gives it with `picture_asked` and `give_picture`.
 - **`png` orb** - writes a picture as a PNG file.
@@ -167,10 +221,24 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A generic record whose type is told only by a function in it (`fresh: function() -> game`)
+  is made for what that function answers, and not for a number.
+- A key that is down when a window opens is down in its first `Screen` too.
 - **A whole number is no longer taken for the address of a value.** The heap let go of a word
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of
   bounds". Now all that holds a value writes down that it does, and lets go of only that.
+- **A function taken out of a field of a generic type and given a name**, `take = made.step`,
+  answers with the type the value says. It was a `number`, and an orb built without a word.
+  `Mk{step: grow}` is a `Mk<Game>` by what `grow` answers with, so the type need not be written.
+- **A function of the program's own named as one in an orb**, `draw`, no longer makes the
+  compiler refuse a line that calls something else in that orb.
+- **A choice in one orb no longer hides a function in another.** `play(edit s, tone(3))` was refused
+  when an orb had a type with the choice `play`, also one it kept to itself. A call that no choice
+  in sight has room for goes to the function, or to the builtin: `round(2.6)` beside `round(text, number)`.
+- **`p: number = x` and `to_real(x)` hold 64 bits when `x` is an `f32`**, as `edit p: number = x` did.
+  They went on with 32 without a word.
+- **Two orbs may ask for the same function of C**, with an `external define` each.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.

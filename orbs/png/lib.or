@@ -1,10 +1,12 @@
 # png - a picture as the bytes of a .png file, that everything opens.
 #
-#   png_of
+#   png_of  read_png  Image
+#   zlib_of  crc_of             what a PNG is made with, for other files that are too
 #
 #   file_write("boat.png", png_of(width, height, pixels))
+#   read_png(file_read("boat.png"))
 #
-# It looks for repeats in one place only, so it is quick, and the file somewhat larger than
+# `png_of` looks for repeats in one place only, so it is quick, and the file somewhat larger than
 # another program would make it.
 
 # How far back a repeat is looked for, and how long it may be: DEFLATE's own limits.
@@ -31,7 +33,9 @@ define chunk(kind: text, body: text) -> text:
     whole = "{kind}{body}"
     "{four(bytes_count(body))}{whole}{four(crc_of(whole))}"
 
-define crc_of(t: text) -> number:
+# CRC-32, as PNG and ZIP have it.
+public define crc_of(t: text) -> number:
+    example crc_of("IEND") is 2923585666
     edit table_of: list of u32 = []
     loop i in 0 until 256:
         edit c = i
@@ -68,8 +72,10 @@ define rows_of(width: number, height: number, pixels: list of u32) -> list of u8
 
 define small(d: number) -> number: if d < 128 then d else 256 - d
 
-# DEFLATE with the codes that are fixed in it, in the wrapping that PNG has round it.
-define zlib_of(raw: list of u8) -> text:
+# DEFLATE with the codes that are fixed in it, in the wrapping that PNG has round it: two
+# bytes before and four after.
+public define zlib_of(raw: list of u8) -> text:
+    example bytes_count(zlib_of([])) is 8
     size = length(raw)
     codes = letter_codes()
     edit last: list of u32 = []
@@ -164,45 +170,262 @@ define top_bit(n: number) -> number:
 # A byte goes round at 256 in a sum, and this does not.
 define wide(byte: u8) -> number: to_whole(byte as number)
 
-# --- Tests ---
+# --- Reading ---
 
-type PngReader: bytes: text, bit_at: number
+# A picture row by row from the top, each pixel as 0xAABBGGRR, as `picture` in `gpu` takes it.
+public type Image: width: number, height: number, pixels: list of u32
 
-define test_bits(edit r: PngReader, count: number) -> number:
-    edit out = 0
-    loop i in 0 until count:
-        out = out | (byte_at(r.bytes, r.bit_at // 8) >> r.bit_at % 8 & 1) << i
-        r.bit_at += 1
+# The picture in the bytes of a .png file, of any kind but the interlaced.
+public define read_png(bytes: text) -> result Image:
+    example err_msg(read_png("GIF89a")) is "this is not a .png file"
+    size = bytes_count(bytes)
+    if size < 33 or byte_at(bytes, 0) is not 137 or word_at(bytes, 12) is not 1229472850: return error("this is not a .png file")
+    width = word_at(bytes, 16)
+    height = word_at(bytes, 20)
+    deep = byte_at(bytes, 24)
+    kind = byte_at(bytes, 25)
+    if width < 1 or height < 1 or width > 32768 or height > 32768: return error("this .png file is {width} by {height} pixels, which is not read")
+    if not has([1, 2, 4, 8, 16], deep) or not has([0, 2, 3, 4, 6], kind): return error("this .png file has colours of a kind there is not")
+    if byte_at(bytes, 28) is not 0: return error("this .png file is interlaced: save it without that")
+    # Colours by number, each see-through or not, and the one colour that stands for nothing.
+    edit colours: list of u32 = []
+    edit clear = -1
+    edit packed: list of u8 = []
+    edit at = 33
+    loop:
+        if at + 12 > size: break
+        long = word_at(bytes, at)
+        name = word_at(bytes, at + 4)
+        from = at + 8
+        if long > size - from: break
+        if name is 1347179589:
+            loop i in 0 until long // 3: colours = append(colours, byte_at(bytes, from + i * 3) | byte_at(bytes, from + i * 3 + 1) << 8 | byte_at(bytes, from + i * 3 + 2) << 16 | 4278190080)
+        else if name is 1951551059:
+            if kind is 3:
+                loop i in 0 until min(long, length(colours)): colours[i] = colours[i] & 16777215 | byte_at(bytes, from + i) << 24
+            else if kind is 0 and long >= 2:
+                clear = byte_at(bytes, from) << 8 | byte_at(bytes, from + 1)
+        else if name is 1229209940:
+            loop i in from until from + long: packed = append(packed, byte_at(bytes, i))
+        else if name is 1229278788:
+            break
+        at = from + long + 4
+    bits = deep * (if kind is 2 then 3 else if kind is 4 then 2 else if kind is 6 then 4 else 1)
+    row = (width * bits + 7) // 8
+    edit raw = unpacked(packed, 2, (row + 1) * height)
+    if length(raw) < (row + 1) * height: return error("this .png file is broken")
+    straighten(edit raw, row, height, max(bits // 8, 1))
+    ok(Image{width: width, height: height, pixels: pixels_in(raw, width, height, row, deep, kind, colours, clear)})
+
+define word_at(bytes: text, at: number) -> number:
+    byte_at(bytes, at) << 24 | byte_at(bytes, at + 1) << 16 | byte_at(bytes, at + 2) << 8 | byte_at(bytes, at + 3)
+
+# Each row told as itself again, and no longer by its neighbours. `far` is how many bytes
+# back the pixel to the left is.
+define straighten(edit raw: list of u8, row: number, height: number, far: number):
+    loop y in 0 until height:
+        start = y * (row + 1)
+        way = raw[start]
+        over = start - row - 1
+        loop i in 1 to row:
+            left = if i > far then wide(raw[start + i - far]) else 0
+            above = if y > 0 then wide(raw[over + i]) else 0
+            guess = if way is 0 then 0 else if way is 1 then left else if way is 2 then above else if way is 3 then left + above >> 1 else nearest(left, above, if i > far and y > 0 then wide(raw[over + i - far]) else 0)
+            raw[start + i] = wide(raw[start + i]) + guess & 255
+
+# The one of three neighbours that is nearest to left + above - corner.
+define nearest(left: number, above: number, corner: number) -> number:
+    a = abs(above - corner)
+    b = abs(left - corner)
+    c = abs(left + above - corner - corner)
+    if a <= b and a <= c then left else if b <= c then above else corner
+
+define pixels_in(raw: list of u8, width: number, height: number, row: number, deep: number, kind: number, colours: list of u32, clear: number) -> list of u32:
+    edit out: list of u32 = []
+    # Of 16 bits the first eight say it well enough.
+    step = if deep is 16 then 2 else 1
+    many = if deep < 8 then (1 << deep) - 1 else 255
+    loop y in 0 until height:
+        start = y * (row + 1) + 1
+        loop x in 0 until width:
+            if kind is 2 or kind is 6:
+                at = start + x * step * (if kind is 2 then 3 else 4)
+                full = if kind is 2 then 255 else wide(raw[at + step * 3])
+                out = append(out, wide(raw[at]) | wide(raw[at + step]) << 8 | wide(raw[at + step * 2]) << 16 | full << 24)
+            else if kind is 4:
+                at = start + x * step * 2
+                out = append(out, wide(raw[at]) * 65793 | wide(raw[at + step]) << 24)
+            else:
+                v = if deep >= 8 then wide(raw[start + x * step]) else wide(raw[start + x * deep // 8]) >> 8 - deep - x * deep % 8 & many
+                if kind is 3:
+                    out = append(out, get_or(colours, v, 4278190080))
+                else:
+                    whole = if deep is 16 then v << 8 | wide(raw[start + x * 2 + 1]) else v
+                    out = append(out, v * 255 // many * 65793 | (if whole is clear then 0 else 4278190080))
     out
 
-# Reads what `zlib_of` writes, by the book and as slowly as that.
-define test_opened(bytes: text) -> list of number:
-    codes = letter_codes()
-    edit r = PngReader{bytes: bytes, bit_at: 16}
-    edit out: list of number = []
-    require test_bits(edit r, 3) is 3
+# Letters as they are found: `ways` has for the next `most_bits` bits which letter they begin
+# with, and how many of the bits it takes in the four lowest. 0 is no letter at all.
+type PngWays: ways: list of u32, most_bits: number
+
+define ways_of(sizes: list of number) -> PngWays:
+    edit counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    loop n in sizes: counts[n] = counts[n] + 1
+    edit most_bits = 1
+    loop n in 1 until 16:
+        if counts[n] > 0: most_bits = n
+    edit next = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    loop n in 2 until 16: next[n] = next[n - 1] + counts[n - 1] << 1
+    edit ways: list of u32 = []
+    loop _i in 0 until 1 << most_bits: ways = append(ways, 0)
+    loop letter, n in sizes:
+        if n > 0:
+            code = next[n]
+            next[n] = code + 1
+            edit at = turned_round(code, n)
+            loop:
+                if at >= 1 << most_bits: break
+                ways[at] = letter << 4 | n
+                at += 1 << n
+    PngWays{ways: ways, most_bits: most_bits}
+
+# The next bits of what is read. Past the end there are only zeros, and `at` goes on.
+type PngSource: at: number, loose: number, loose_count: number
+
+define fill_up(edit r: PngSource, packed: list of u8):
     loop:
-        edit code = 0
-        edit count = 0
-        edit letter = -1
-        loop:
-            code = code | test_bits(edit r, 1) << count
-            count += 1
-            letter = find(codes, code << 4 | count)
-            if letter >= 0: break
-        if letter is 256: break
-        if letter < 256:
+        if r.loose_count > 40: break
+        if r.at < length(packed): r.loose = r.loose | wide(packed[r.at]) << r.loose_count
+        r.at += 1
+        r.loose_count += 8
+
+define take_bits(edit r: PngSource, packed: list of u8, count: number) -> number:
+    if r.loose_count < count: fill_up(edit r, packed)
+    out = r.loose & (1 << count) - 1
+    r.loose = r.loose >> count
+    r.loose_count -= count
+    out
+
+# The letter that comes next, or -1.
+define take_letter(edit r: PngSource, packed: list of u8, w: PngWays) -> number:
+    if r.loose_count < 16: fill_up(edit r, packed)
+    found = wide_word(w.ways[r.loose & (1 << w.most_bits) - 1])
+    if found is 0: return -1
+    r.loose = r.loose >> (found & 15)
+    r.loose_count -= found & 15
+    found >> 4
+
+define wide_word(x: u32) -> number: to_whole(x as number)
+
+# What DEFLATE made small, from byte `from` on and at most `most` bytes of it. Where the
+# bytes make no sense it ends.
+define unpacked(packed: list of u8, from: number, most: number) -> list of u8:
+    edit out: list of u8 = []
+    edit r = PngSource{at: from, loose: 0, loose_count: 0}
+    loop:
+        is_last = take_bits(edit r, packed, 1) is 1
+        kind = take_bits(edit r, packed, 2)
+        if kind is 3 or r.at > length(packed) + 16: break
+        if kind is 0:
+            _ = take_bits(edit r, packed, r.loose_count % 8)
+            count = take_bits(edit r, packed, 16)
+            _ = take_bits(edit r, packed, 16)
+            loop _i in 0 until count:
+                if length(out) >= most: break
+                out = append(out, take_bits(edit r, packed, 8))
+        else:
+            edit sizes = fixed_sizes()
+            edit letters = 288
+            if kind is 2:
+                letters = take_bits(edit r, packed, 5) + 257
+                fars = take_bits(edit r, packed, 5) + 1
+                sizes = take_sizes(edit r, packed, letters + fars)
+                if length(sizes) is 0: break
+            words = ways_of(part(sizes, 0, letters))
+            steps = ways_of(part(sizes, letters, length(sizes)))
+            if not unpack_block(edit out, edit r, packed, words, steps, most): break
+        if is_last or length(out) >= most: break
+    out
+
+define fixed_sizes() -> list of number:
+    loop i in 0 until 320: collect if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else if i < 288 then 8 else 5
+
+# How long the code of each letter is, itself told in code.
+define take_sizes(edit r: PngSource, packed: list of u8, count: number) -> list of number:
+    many = take_bits(edit r, packed, 4) + 4
+    edit first: list of number = loop _i in 0 until 19: collect 0
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    loop i in 0 until many: first[order[i]] = take_bits(edit r, packed, 3)
+    ways = ways_of(first)
+    edit out: list of number = []
+    loop:
+        if length(out) >= count: break
+        letter = take_letter(edit r, packed, ways)
+        if letter < 0 or r.at > length(packed) + 16: return []
+        if letter < 16:
             out = append(out, letter)
+        else:
+            again = if letter is 16 then get_or(out, length(out) - 1, 0) else 0
+            times = if letter is 16 then 3 + take_bits(edit r, packed, 2) else if letter is 17 then 3 + take_bits(edit r, packed, 3) else 11 + take_bits(edit r, packed, 7)
+            loop _i in 0 until times: out = append(out, again)
+    part(out, 0, count)
+
+# False when what stands there cannot be. Nearly all the time goes here, so the bits are
+# held in names of its own, which is nine times as fast as in `r`.
+define unpack_block(edit out: list of u8, edit r: PngSource, packed: list of u8, words: PngWays, steps: PngWays, most: number) -> truth:
+    word_ways = words.ways
+    step_ways = steps.ways
+    word_mask = (1 << words.most_bits) - 1
+    step_mask = (1 << steps.most_bits) - 1
+    size = length(packed)
+    edit at = r.at
+    edit loose = r.loose
+    edit count = r.loose_count
+    edit fine = false
+    loop:
+        # Enough for a length and a distance, with what each has more of.
+        loop:
+            if count > 48: break
+            if at < size: loose = loose | wide(packed[at]) << count
+            at += 1
+            count += 8
+        found = wide_word(word_ways[loose & word_mask])
+        letter = found >> 4
+        if found is 0 or letter > 285 or at > size + 16: break
+        loose = loose >> (found & 15)
+        count -= found & 15
+        if letter < 256:
+            if length(out) >= most: break
+            out = append(out, letter)
+        else if letter is 256:
+            fine = true
+            break
         else:
             step = letter - 257
             extra = if step < 8 or step is 28 then 0 else step // 4 - 1
             start = if step is 28 then 258 else if step < 8 then 3 + step else 3 + (4 + step % 4 << extra)
-            size = start + test_bits(edit r, extra)
-            far = turned_round(test_bits(edit r, 5), 5)
+            long = start + (loose & (1 << extra) - 1)
+            loose = loose >> extra
+            way = wide_word(step_ways[loose & step_mask])
+            far = way >> 4
+            if way is 0 or far > 29: break
+            loose = loose >> (way & 15)
             more = if far < 4 then 0 else far // 2 - 1
-            back = (if far < 4 then 1 + far else 1 + (2 + far % 2 << more)) + test_bits(edit r, more)
-            loop _i in 0 until size: out = append(out, out[length(out) - back])
-    out
+            back = (if far < 4 then 1 + far else 1 + (2 + far % 2 << more)) + (loose & (1 << more) - 1)
+            loose = loose >> more
+            count -= extra + (way & 15) + more
+            from = length(out) - back
+            if from < 0 or length(out) + long > most + 258: break
+            loop i in 0 until long: out = append(out, out[from + i])
+    r.at = at
+    r.loose = loose
+    r.loose_count = count
+    fine
+
+# --- Tests ---
+
+define as_bytes(t: text) -> list of u8:
+    loop i in 0 until bytes_count(t): collect byte_at(t, i)
 
 define test_what_is_squeezed_comes_out_again():
     edit raw: list of u8 = []
@@ -215,7 +438,7 @@ define test_what_is_squeezed_comes_out_again():
         raw = append(raw, v)
         plain = append(plain, v)
     packed = zlib_of(raw)
-    require test_opened(packed) is plain
+    require unpacked(as_bytes(packed), 2, 1000000) is raw
     require bytes_count(packed) < 40000
 
 define test_a_row_is_told_by_its_neighbours():
@@ -228,3 +451,14 @@ define test_the_small_steps():
     require crc_of("IEND") is 2923585666
     require turned_round(6, 4) is 6 and turned_round(1, 5) is 16
     require top_bit(1) is 0 and top_bit(255) is 7
+
+define test_a_picture_comes_back():
+    edit pixels: list of u32 = []
+    loop i in 0 until 40 * 30: pixels = append(pixels, 4278190080 | i * 7919 % 256 | i // 40 * 8 << 8 | (i ^ i >> 3) % 256 << 16)
+    bytes = png_of(40, 30, pixels)
+    choose read_png(bytes):
+        ok(image) then:
+            require image.width is 40 and image.height is 30 and image.pixels is pixels
+        error(_why) then:
+            require false
+    require err_msg(read_png(text_of(part(bytes_of(bytes), 0, bytes_count(bytes) // 2)))) is "this .png file is broken"
