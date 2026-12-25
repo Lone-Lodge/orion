@@ -7,12 +7,13 @@
 #
 #   fox = model_in(embed "fox.glb")
 #   edit foxes = on_card(fox)
-#   draw_scene(edit r, v, actors_of(edit foxes, [actor(vec3(0, 0, 0), stance(fox, "Walk", s.time))]))
+#   draw_scene(edit r, v, actors_of(foxes, [actor(vec3(0, 0, 0), stance(fox, "Walk", s.time))]))
 #
 # A .glb is a glTF 2.0 file in one piece: some JSON that says what there is, and after it
 # all the numbers and pictures. Up is y, ahead is z, and lengths are metres, as here.
 # See README.md.
 
+use detail
 use gpu
 use jpg
 use json
@@ -711,15 +712,17 @@ public define box_of(m: Mesh) -> Box:
 
 # What `paint_glb` reads of a look.
 type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f32, rough_laid: f32, glow_laid: f32
-type GlbHow: corners: u32, grips: u32
 
-# One part of a model on the card. `model` is it at rest, and `bent` the same for as many as
-# there is room for, each as it is held right now.
-type GlbDrawn: model: Model, look: Look, sheet: maybe Given, more: table of Given, shade: truth, raw: Given, holds: Given, corners: number, faces: list of Face, bent: Given, bent_faces: Given, room: number
+# What moves a corner, as the card reads it: four grips of 16 bits, and how much of each in 8.
+type GlbWeld: low: u32, high: u32, much: u32
 
-# A model with its pictures on the card, ready to be drawn as often as one likes.
+# One part of a model on the card, as fine as it is when it is `off` metres from what was made.
+type GlbDrawn: part: number, model: Model, off: f32, depth: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
+
+# A model with its pictures on the card, ready to be drawn as often as one likes. `parts` is
+# what bends, each part followed by its coarser ones, and `still` the same as it was made.
 # `balls` are what each of its grips holds, as made: where, and how far out.
-public type GlbModel: glb: Glb, bend: Work, parts: list of GlbDrawn, balls: list of Vec4
+public type GlbModel: glb: Glb, look: Look, parts: list of GlbDrawn, still_look: Look, cut_look: Look, still: list of GlbDrawn, balls: list of Vec4
 
 # One that is drawn in a stance of its own. `size` is 1 for as large as it was made.
 public type Actor: at: Vec3, turned: Quat, size: f32, stance: Stance
@@ -728,26 +731,98 @@ public define actor(at: Vec3, s: Stance, turned: Quat = quat_none(), size: f32 =
     example actor(vec3(1, 0, 0), Stance{places: []}).stance.places is []
     Actor{at: at, turned: turned, size: size, stance: s}
 
-# Once for each model, when the card is there.
+# Once for each model, when the card is there. Coarser versions of it are made here, so it
+# takes a while when there are very many corners.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define on_card(g: Glb) -> GlbModel:
     pictures = loop image in g.images: collect picture(image.width, image.height, image.pixels)
     white = picture(1, 1, [4294967295])
-    solid = own_look(shader_of(paint_glb))
     grips = grips_in(g, at_rest(g))
-    edit parts: list of GlbDrawn = []
     # What one sees through is drawn last.
-    loop last in [false, true]:
-        loop part in g.parts:
-            l = part.look
-            if l.clear is last:
-                skin = GlbSkin{paint: l.paint, rough: l.rough, glow: l.glow, metal: l.metal, full: l.full, cut: l.cut, rough_laid: if l.rough_sheet < 0 then 0 else 1, glow_laid: if l.glow_sheet < 0 then 0 else 1}
-                more = {"skins": keep_data([skin]), "rough_sheet": get_or(pictures, l.rough_sheet, white), "glow_sheet": get_or(pictures, l.glow_sheet, white)}
-                raw = keep_data(part.mesh.corners)
-                parts = append(parts, GlbDrawn{
-                    model: model(held_mesh(part, grips)), look: solid, sheet: some(get_or(pictures, l.sheet, white)), more: more, shade: not l.clear,
-                    raw: raw, holds: keep_data(part.holds), corners: length(part.mesh.corners), faces: part.mesh.faces, bent: raw, bent_faces: raw, room: 0})
-    GlbModel{glb: g, bend: work(shader_of(bend_corner)), parts: parts, balls: held_balls(g)}
+    order = (loop p in g.parts where not p.look.clear: collect p) + (loop p in g.parts where p.look.clear: collect p)
+    edit finer: list of list of GlbCoarse = loop _p in order: collect []
+    loop parallel i in 0 until length(order): finer[i] = coarser_of(order[i], grips)
+    bends = length(g.movements) > 0 or any(g.parts, (p: GlbPart) -> truth: is_bent(p))
+    depth = own_depth(shader_of(stand_glb))
+    edit parts: list of GlbDrawn = []
+    edit still: list of GlbDrawn = []
+    loop i, part in order:
+        l = part.look
+        skin = GlbSkin{paint: l.paint, rough: l.rough, glow: l.glow, metal: l.metal, full: l.full, cut: l.cut, rough_laid: if l.rough_sheet < 0 then 0 else 1, glow_laid: if l.glow_sheet < 0 then 0 else 1}
+        more = {"skins": keep_data([skin]), "rough_sheet": get_or(pictures, l.rough_sheet, white), "glow_sheet": get_or(pictures, l.glow_sheet, white)}
+        sheet = some(get_or(pictures, l.sheet, white))
+        loop one_of in finer[i]:
+            edit mine = more
+            mine["welds"] = keep_data(loop h in one_of.part.holds: collect weld_of(h))
+            parts = append(parts, GlbDrawn{part: i, model: model(one_of.part.mesh), off: one_of.off, depth: if l.clear then none else some(depth), sheet: sheet, more: mine, shade: not l.clear})
+        # What never bends can be cut in pieces, and then it is as fine as each place on it needs.
+        whole = held_mesh(part, grips)
+        cut = not bends and length(whole.faces) >= worth_cutting
+        still = append(still, GlbDrawn{part: i, model: if cut then fine_model(in_pieces(whole)) else model(whole), off: 0, depth: none, sheet: sheet, more: more, shade: not l.clear})
+    GlbModel{glb: g, look: own_form(shader_of(stand_glb), shader_of(paint_glb)), parts: parts, still_look: own_look(shader_of(paint_glb)), cut_look: own_look(shader_of(paint_glb), cut: true), still: still, balls: held_balls(g)}
+
+# Fewer triangles than this in a part are not worth cutting in pieces.
+worth_cutting = 512
+
+# Does anything move a part of it more than the rest?
+define is_bent(p: GlbPart) -> truth:
+    any(p.holds, (h: GlbHold) -> truth: h.much.x < 1)
+
+# --- Coarser from afar ---
+
+type GlbCoarse: part: GlbPart, off: f32
+
+# A part with this many triangles is not made coarser.
+coarsest = 300
+
+# The part, and after it others with about a quarter as many triangles each time. The
+# corners that stay are bent by the same bones as before.
+define coarser_of(part: GlbPart, grips: list of Mat4) -> list of GlbCoarse:
+    edit out = [GlbCoarse{part: part, off: 0}]
+    if length(part.mesh.faces) <= coarsest: return out
+    edit m = held_mesh(part, grips)
+    bends = loop h in part.holds: collect Bend{held: held_way(h), moved: vec3(0, 0, 0)}
+    edit off: f32 = 0
+    loop:
+        if length(m.faces) <= coarsest: break
+        had = length(m.faces)
+        loop _i in 0 until 2:
+            less = halved(m, bends)
+            m.faces = less.faces
+            # Faults go one way and the other.
+            off = sqrt(off * off + less.off * less.off)
+        if length(m.faces) * 10 > had * 6 or length(m.faces) is 0: break
+        out = append(out, GlbCoarse{part: with_faces(part, m.faces), off: off})
+    out
+
+# Every bone has a way of its own, so that corners held by different ones are far apart.
+define held_way(h: GlbHold) -> Vec3:
+    add(add(scale(own_way(h.a), h.much.x), scale(own_way(h.b), h.much.y)), add(scale(own_way(h.c), h.much.z), scale(own_way(h.d), h.much.w)))
+
+define own_way(grip: number) -> Vec3:
+    up = 1 - 2 * (grip * 0.618034 - floor(grip * 0.618034))
+    out = sqrt(max(1 - up * up, 0))
+    vec3(cos(grip * 2.39996) * out, up, sin(grip * 2.39996) * out)
+
+# The part with only these triangles, and no corners but theirs.
+define with_faces(part: GlbPart, faces: list of Face) -> GlbPart:
+    edit new_of: list of number = loop _c in part.mesh.corners: collect -1
+    edit corners: list of Corner = []
+    edit holds: list of GlbHold = []
+    edit out: list of Face = []
+    loop f in faces:
+        loop id in [f.a as number, f.b as number, f.c as number]:
+            if new_of[id] < 0:
+                new_of[id] = length(corners)
+                corners = append(corners, part.mesh.corners[id])
+                holds = append(holds, part.holds[id])
+        out = append(out, Face{a: new_of[f.a], b: new_of[f.b], c: new_of[f.c]})
+    GlbPart{..part, mesh: Mesh{corners: corners, faces: out}, holds: holds}
+
+# How far off one can see that something is, for each metre away: a pixel or so.
+least_seen = 0.001
+
+# --- How far they reach ---
 
 define held_balls(g: Glb) -> list of Vec4:
     edit low = loop _g in g.grips: collect vec3(1000000, 1000000, 1000000)
@@ -774,62 +849,85 @@ define ball_reach(b: Vec4, m: Mat4) -> f32:
 # `copies`, and their colour is laid over its own: white leaves it as it is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define copies_of(m: GlbModel, items: Given) -> list of Copies:
-    loop p in m.parts: collect Copies{..copies(p.model, items, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade}
+    loop p in m.still:
+        look = if p.model.cut is none then m.still_look else m.cut_look
+        collect Copies{..copies(p.model, items, matte), sheet: p.sheet, look: some(look), more: p.more, shade: p.shade}
 
-# Each in its own stance. The card bends the corners, so what a figure costs here is only
-# its bones, and all of them are drawn at once, but for those that nobody sees when they are
-# 64 or more.
+# Each in its own stance. The card bends the corners while it draws them, so what a figure
+# costs here is only its bones. Those that nobody sees are left out when there are many, and
+# the farther away one is, the fewer corners it has.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define actors_of(edit m: GlbModel, actors: list of Actor) -> list of Copies:
-    count = length(actors)
-    if count is 0: return []
-    edit all: list of Mat4 = []
-    edit reach: f32 = 0
+public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
+    if length(actors) is 0: return []
+    edit rows: list of Vec4 = []
+    edit reaches: list of f32 = []
+    edit reach: f32 = 0.0001
+    edit size: f32 = 0
     loop a in actors:
+        size = max(size, abs(a.size))
         # Bent round its own middle, so that how far it reaches says where it can be seen.
         place = mat_place(vec3(0, 0, 0), a.turned, vec3(a.size, a.size, a.size))
+        edit mine: f32 = 0
         loop k, grip in grips_in(m.glb, a.stance):
             moved = mat_times(place, grip)
-            all = append(all, moved)
-            reach = max(reach, ball_reach(m.balls[k], moved))
-    grips = data(all)
+            rows = append(rows, vec4(moved.a.x, moved.b.x, moved.c.x, moved.d.x))
+            rows = append(rows, vec4(moved.a.y, moved.b.y, moved.c.y, moved.d.y))
+            rows = append(rows, vec4(moved.a.z, moved.b.z, moved.c.z, moved.d.z))
+            mine = max(mine, ball_reach(m.balls[k], moved))
+        reaches = append(reaches, mine)
+        reach = max(reach, mine)
+    if length(rows) is 0: return []
+    each = length(m.glb.grips) * 3
+    lent = data(rows)
+    # Of the item the card reads where it stands, its paint, and in `turned` where its rows begin.
+    # How large it is only says how far it reaches.
+    here = loop i, a in actors:
+        far = reaches[i] / reach
+        collect Copy{at: a.at, turned: Quat{x: i * each, y: 0, z: 0, w: 0}, size: vec3(far, far, far), paint: vec3(1, 1, 1)}
+    items = data(here)
     edit out: list of Copies = []
-    loop i in 0 until length(m.parts):
-        if m.parts[i].room < count: m.parts[i] = with_room(m.parts[i], count)
-        p = m.parts[i]
-        # Only as many as there are now, of all there is room for.
-        bent = Given{..p.bent, count: count * p.corners}
-        compute(m.bend, [bent, p.raw, p.holds, grips, one(GlbHow{corners: p.corners, grips: length(m.glb.grips)})])
-        # Each has corners of its own: as in a `mixed` model the paint says where its faces begin.
-        many = length(p.faces)
-        here = data(loop who, a in actors: collect copy(a.at, vec3(1, 1, 1), vec3(1 - 2 * who * many, 1, 1)))
-        drawn = Model{corners: bent, faces: p.bent_faces, count: many * 3, reach: reach, cut: none}
-        out = append(out, Copies{..copies(drawn, here, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade})
+    loop i, p in m.parts:
+        last = i + 1 >= length(m.parts) or m.parts[min(i + 1, length(m.parts) - 1)].part is not p.part
+        from = p.off * size / least_seen
+        until = if last then 1000000 else m.parts[i + 1].off * size / least_seen
+        if until > from:
+            edit more = p.more
+            more["rows"] = lent
+            out = append(out, Copies{..copies(Model{..p.model, reach: reach}, items, matte), sheet: p.sheet, look: some(m.look), more: more, shade: p.shade, depth: p.depth, from: from, until: until})
     out
 
-define with_room(p: GlbDrawn, count: number) -> GlbDrawn:
-    if p.room > 0:
-        forget(p.bent)
-        forget(p.bent_faces)
-    # Twice as many at a time, so that a crowd that grows does not do this every turn.
-    edit room = max(p.room, 1)
-    loop:
-        if room >= count: break
-        room = room * 2
-    edit corners: list of Corner = []
-    edit faces: list of Face = []
-    loop who in 0 until room:
-        first = who * p.corners
-        loop _i in 0 until p.corners: corners = append(corners, Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)})
-        loop f in p.faces: faces = append(faces, Face{a: first + f.a, b: first + f.b, c: first + f.c})
-    GlbDrawn{..p, bent: keep_data(corners), bent_faces: keep_data(faces), room: room}
+define weld_of(h: GlbHold) -> GlbWeld:
+    # What is lost when it is made whole goes to the first, so that they are 255 together.
+    y = to_whole(h.much.y * 255 + 0.5)
+    z = to_whole(h.much.z * 255 + 0.5)
+    w = to_whole(h.much.w * 255 + 0.5)
+    x = max(255 - y - z - w, 0)
+    GlbWeld{low: h.a | h.b << 16, high: h.c | h.d << 16, much: x | y << 8 | z << 16 | w << 24}
 
-define bend_corner(i: number, edit bent: list of Corner, raw: list of Corner, holds: list of GlbHold, grips: list of Mat4, how: GlbHow):
-    who = i // how.corners
-    k = i % how.corners
-    first = who * how.grips
-    h = holds[k]
-    bent[i] = moved_corner(weighed(h, grips[first + h.a], grips[first + h.b], grips[first + h.c], grips[first + h.d]), raw[k])
+# Where a corner is when the bones have moved it.
+define stand_glb(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, welds: list of GlbWeld, rows: list of Vec4) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    c = corners[n]
+    weld = welds[n]
+    it = items[item]
+    first = to_whole(it.turned.x + 0.5)
+    edit x = vec4(0, 0, 0, 0)
+    edit y = vec4(0, 0, 0, 0)
+    edit z = vec4(0, 0, 0, 0)
+    loop k in 0 until 4:
+        share = to_whole(weld.much >> (k * 8) & 255) / 255
+        if share > 0:
+            grip = first + to_whole((if k < 2 then weld.low else weld.high) >> (k % 2 * 16) & 65535) * 3
+            x = add4(x, scale4(rows[grip], share))
+            y = add4(y, scale4(rows[grip + 1], share))
+            z = add4(z, scale4(rows[grip + 2], share))
+    bent = moved_corner(Mat4{a: vec4(x.x, y.x, z.x, 0), b: vec4(x.y, y.y, z.y, 0), c: vec4(x.z, y.z, z.z, 0), d: vec4(x.w, y.w, z.w, 1)}, c)
+    place = add(it.at, bent.at)
+    seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    # What moves is not among the blocks that light bounces between.
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: bent.facing, paint: it.paint, on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: quat_none()}
 
 # A picture is laid again and again beside itself.
 define round_again(x: f32) -> f32:

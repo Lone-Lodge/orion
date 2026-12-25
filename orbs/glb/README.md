@@ -14,7 +14,7 @@ define begin(_s: Screen) -> State:
 define frame(it: State, s: Screen) -> State:
     edit now = it
     runs = actor(vec3(0, 0, 0), stance(it.fox, "Run", s.time))
-    draw_scene(edit now.render, view(s, eye_round(vec3(0, 1, 0), 0.6, 0.3, 6), day(10)), actors_of(edit now.foxes, [runs]))
+    draw_scene(edit now.render, view(s, eye_round(vec3(0, 1, 0), 0.6, 0.3, 6), day(10)), actors_of(now.foxes, [runs]))
     now
 ```
 
