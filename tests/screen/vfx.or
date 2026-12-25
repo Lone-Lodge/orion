@@ -1,0 +1,117 @@
+# What the orb `vfx` makes fly, by what it should look like: fire shines, a wall hides it,
+# smoke goes with the wind and not through walls, and water puts it out.
+# tools/screen_test.sh runs it.
+
+use gpu
+use math
+use render
+use shape
+use vfx
+
+wide = 96
+high = 64
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+# How much two pictures differ between two columns, on average for a pixel.
+define changed(a: list of u32, b: list of u32, from: number, to: number) -> number:
+    edit sum = 0
+    loop y in 0 until high:
+        loop x in from until to:
+            p = a[y * wide + x] as number
+            q = b[y * wide + x] as number
+            sum += abs(p % 256 - q % 256) + abs(p // 256 % 256 - q // 256 % 256) + abs(p // 65536 % 256 - q // 65536 % 256)
+    round(sum / (high * (to - from)) * 100) / 100
+
+type Stage: r: Render, fx: Vfx, box: Model, still: Given, hour: number
+
+define looks(edit s: Stage, step: number) -> list of u32:
+    eye = Eye{from: vec3(0, 2, 12), at: vec3(0, 2, 0), fov: 0.6}
+    v = View{width: wide, height: high, time: 0, step: step, eye: eye, light: Daylight{..day(s.hour), clouds: 0, stars: 0}, lamps: []}
+    flying = stir(edit s.fx, v)
+    draw_scene(edit s.r, v, [copies(s.box, s.still, matte)] + flying)
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    grey = vec3(0.6, 0.6, 0.6)
+    floor = copy(vec3(0, -0.5, 0), vec3(60, 1, 60), grey)
+    # A wall straight across to the right, with its side to the eye.
+    wall = copy(vec3(2, 3, 0), vec3(0.6, 12, 12), grey)
+    edit s = Stage{r: new_render(1), fx: new_vfx(0.5, 32, 16), box: model(box_mesh(vec3(1, 1, 1))), still: keep_data([floor]), hour: 12}
+    s.fx.wind = vec3(0, 0, 0)
+    around(edit s.fx, [stands(s.still)])
+    edit wrong = 0
+
+    bare = looks(edit s, 0.03)
+    wrong += tell("nothing flies before something is lit", looks(edit s, 0.03) is bare, "{changed(bare, looks(edit s, 0.03), 0, wide)}")
+    loop _i in 0 until 12:
+        fire(edit s.fx, vec3(-2, 0, 0), 1)
+        _ = looks(edit s, 0.03)
+    burning = looks(edit s, 0.03)
+    left = changed(bare, burning, 0, wide // 2)
+    right = changed(bare, burning, wide // 2 + 8, wide)
+    wrong += tell("fire is seen where it burns", left > 3 and right < left / 4, "{left} to the left and {right} to the right")
+    stood = looks(edit s, 0)
+    wrong += tell("it stands still when time does", changed(stood, looks(edit s, 0), 0, wide) is 0, "it moved")
+
+    s.still = keep_data([floor, copy(vec3(-2, 3, 4), vec3(5, 8, 0.4), grey)])
+    # Light goes on from the picture before, where the fire was still seen.
+    _ = looks(edit s, 0)
+    hidden = looks(edit s, 0)
+    clear_air(edit s.fx)
+    alone = looks(edit s, 0)
+    wrong += tell("what is behind a wall is not seen", changed(hidden, alone, 12, wide // 2 - 6) < 0.1, "{changed(hidden, alone, 12, wide // 2 - 6)}")
+
+    # The same smoke in the same wind, without a wall in the way and with one.
+    edit past: list of number = []
+    loop blocked in [false, true]:
+        s.still = keep_data(if blocked then [floor, wall] else [floor])
+        clear_air(edit s.fx)
+        s.fx.wind = vec3(5, 0, 0)
+        around(edit s.fx, [stands(s.still)])
+        loop _i in 0 until 4: _ = looks(edit s, 0.03)
+        empty = looks(edit s, 0)
+        loop _i in 0 until 60:
+            smoke(edit s.fx, vec3(-2, 1, 0), 0.8, vec3(0.05, 0.05, 0.05))
+            _ = looks(edit s, 0.03)
+        smoked = looks(edit s, 0)
+        past = append(past, changed(empty, smoked, wide * 3 // 4, wide))
+        if not blocked: wrong += tell("smoke goes with the wind", past[0] > 2 and changed(empty, smoked, 0, wide // 8) < 0.5, "{past[0]} with it and {changed(empty, smoked, 0, wide // 8)} against it")
+    wrong += tell("and not through a wall", past[1] < past[0] * 0.35, "{past[1]} with a wall and {past[0]} without")
+
+    s.still = keep_data([floor])
+    around(edit s.fx, [stands(s.still)])
+    s.fx.wind = vec3(0, 0, 0)
+    s.hour = 0
+    edit shines: list of number = []
+    loop wet in [false, true]:
+        clear_air(edit s.fx)
+        loop _i in 0 until 4: _ = looks(edit s, 0.03)
+        dark = looks(edit s, 0)
+        loop _i in 0 until 30:
+            fire(edit s.fx, vec3(0, 0, 0), 1)
+            if wet: spray(edit s.fx, vec3(-4, 0.5, 0), vec3(8, 2, 0))
+            _ = looks(edit s, 0.03)
+        lit = looks(edit s, 0)
+        edit red = 0
+        loop i in 0 until wide * high: red += if (lit[i] as number % 256) - (lit[i] as number // 65536 % 256) > 120 then 1 else 0
+        shines = append(shines, red)
+        if not wet: wrong += tell("fire shines at night", changed(dark, lit, 30, 66) > 5, "{changed(dark, lit, 30, 66)}")
+    wrong += tell("water takes the fire down", shines[1] < shines[0] * 0.6, "{shines[1]} pixels of fire with water and {shines[0]} without")
+
+    burst(edit s.fx, vec3(0, 1, 0), 3)
+    dust(edit s.fx, vec3(1, 1, 0), 1)
+    sparks(edit s.fx, vec3(0, 1, 0), vec3(0, 3, 0), 50)
+    before = looks(edit s, 0)
+    loop _i in 0 until 6: _ = looks(edit s, 0.03)
+    wrong += tell("a blast is seen", changed(before, looks(edit s, 0), 20, 76) > 20, "{changed(before, looks(edit s, 0), 20, 76)}")
+    card_stop()
+    print_line("vfx: flown")
+    if wrong > 0 then 1 else 0

@@ -20,6 +20,12 @@ orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
   record for as long as that takes (`field_move`, `field_back`).
 - A value read from a variable, list, table or record needs no count of its own
   while nothing between the read and its last use can give anything back.
+- A word that **may be a number** is counted by what it was when it came: a number can
+  equal the address some value gets later, in a web page often. `orion_hold_sure`
+  answers with the word when it is a value and with 0 when it is not, and that answer
+  (`.h` beside a value, `.k` beside a variable) is what is dropped. A function that is
+  called as a value hands over its answer held, if it is a value when it is handed over.
+  Lists, tables and records write down what they hold (`runtime/orion_heap.c`).
 - A **plain** value, a number most of all, is never counted. `count_facts` finds
   the arguments and results that are plain in every call of the program.
 
