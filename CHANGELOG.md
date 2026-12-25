@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
+  finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -508,6 +510,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   prog.or` builds for a page, with the same compiler and runtime as everything else.
 - The `scheduler` orb and the async orb's timer-queue block. All of it was the
   pre-task workaround; nothing used it once real tasks landed.
+- The orbs `ori`, `overlay`, `raster` and `glyphs`, and the part of `typeface` that drew letters into a list of pixels.
+  Only they used each other: `render` and `ui` draw everything on the graphics card.
 
 ## [0.1.0] - 2026-07-28
 
