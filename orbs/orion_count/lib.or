@@ -261,6 +261,36 @@ define put_into(user: Inst, root: list of number, id: number) -> number:
             name = 0 - 1
     name
 
+# Where each loop is entered again from: for the label it begins with the last jump back
+# to it, and -1 for all else.
+define jumps_back(insts: list of Inst) -> list of number:
+    edit back: list of number = loop _inst in insts: collect 0 - 1
+    edit labels: table of number = {}
+    loop i, inst in insts:
+        if inst.op is "label": labels[inst.name] = i
+        else if inst.op is "br" and has(labels, inst.name): back[labels[inst.name]] = i
+        else if inst.op is "br_if":
+            loop name in split_bytes(inst.name, 124):
+                if has(labels, name): back[labels[name]] = i
+    back
+
+# No further than this is looked for what is written in a variable.
+define far_enough() -> number: 400
+
+# Does the variable that `i` reads have the same value until `i` is used last, whichever
+# way is taken there? Loops that begin in between are gone through to their end.
+define stays_in(insts: list of Inst, back: list of number, i: number, last: number) -> truth:
+    edit end = last
+    edit k = i + 1
+    loop:
+        if k > end or k - i > far_enough(): break
+        inst = insts[k]
+        if back[k] > end: end = back[k]
+        if (inst.op is "store" or inst.op is "var_lend") and inst.value is insts[i].value and (k < last or end > last): return false
+        if inst.op is "field_move" and insts[inst.value].op is "load" and insts[inst.value].value is insts[i].value: return false
+        k += 1
+    k > end
+
 public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPlan:
     ops = count_ops()
     insts = f.instructions
@@ -279,6 +309,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
     edit root: list of number = []   # the value this one is another name for
     edit last: list of number = []   # where it is used last
     edit spread: list of truth = []  # used outside its own block
+    edit joined: list of truth = []  # goes on under another name where two ways meet
     edit wiped: list of number = []  # per variable: the nearest store below
     # An argument, or something in one: the caller holds it all along.
     edit lent: list of truth = []
@@ -305,6 +336,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
         firm = append(firm, facts.steady and (op is "call" or op is "closure_call" or op is "slot_get" or op is "struct_cons" or ((op is "int_to_ptr" or is_read_from(op)) and firm[inst.value])))
         last = append(last, i)
         spread = append(spread, false)
+        joined = append(joined, false)
         wiped = append(wiped, never)
         # Uses.
         reads = get_or(ops.reads, op, 15)
@@ -320,6 +352,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
             if u >= 0 and u < i:
                 r = root[u]
                 last[r] = i
+                if through: joined[r] = true
                 if through or block[r] is not block[i]:
                     spread[r] = true
         if reads >= 8:
@@ -331,6 +364,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                         spread[r] = true
     # From the end, so that a value read out of another is settled before the
     # one it lies in, which must last as long.
+    back_to = jumps_back(insts)
     edit effect = never
     edit below = 0 - 1
     loop back in 0 until n:
@@ -348,6 +382,11 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                 free = spread[holder] or (not spread[i] and block[holder] is block[i])
                 if free and last[holder] < last[i]:
                     last[holder] = last[i]
+            if not free and op is "load" and spread[i] and not joined[i]:
+                free = stays_in(insts, back_to, i, last[i])
+            # A write that nobody reads the answer of: whoever holds the list holds it.
+            if last[i] is i and (op is "list_set_val" or op is "item_set"):
+                free = true
             if not free and not spread[i]:
                 if op is "load":
                     nearest = wiped[inst.value]
