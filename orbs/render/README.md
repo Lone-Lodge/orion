@@ -86,6 +86,12 @@ It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `la
 `near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
 `examples/town` has land and water made like this.
 
+**Skin** is ready made: `look: some(skin_look())`. Light goes a few millimetres into it, so
+shadows on it have a warm edge and an ear glows with the sun behind it. The same for wax, leaves and
+marble in a look of your own is `lit_skin(k, s, lets, ...)`, where `lets` is how many metres each colour gets in, and
+`sun_into(place, air, lets, near_shade, far_shade)` how much of the sun is left at a place inside.
+They see no finer than the shadows are drawn: give a face from close by a `Daylight.reach` of 1.
+
 What it answers is light, where twice as much is twice as much and nothing is too bright;
 the picture is made into the colours of a screen when all is drawn. For water and glass:
 
@@ -104,7 +110,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
