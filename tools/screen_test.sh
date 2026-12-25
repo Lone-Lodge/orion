@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx` and `scenery`: the same functions on the graphics card and on the
-# processor give the same answers, pictures come out as they should, and a window opens,
-# natively and in a page. Without a card or a screen that part is skipped, and says so.
+# The orbs `window`, `gpu`, `shader`, `render`, `ui`, `glb`, `vfx` and `scenery`: the same functions
+# on the graphics card and on the processor give the same answers, pictures come out as
+# they should, and a window opens, natively and in a page. Without a card or a screen that
+# part is skipped, and says so.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 work=dist/.screen_test
 mkdir -p "$work"
-cp tests/screen/*.or "$work"
+cp tests/screen/*.or tests/screen/*.glb "$work"
 fail=0
 x=""
 trap '[ -z "$x" ] || kill "$x" 2>/dev/null' EXIT
@@ -25,7 +26,7 @@ judge() {
     grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
 }
 
-for name in card render vfx scenery window; do
+for name in card render ui glb vfx scenery window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -37,6 +38,10 @@ limit 100 "$work/card" > "$work/card.txt" 2>&1
 judge card "$work/card.txt" "can grow"
 limit 100 "$work/render" > "$work/render.txt" 2>&1
 judge render "$work/render.txt" "render: drawn"
+limit 100 "$work/ui" > "$work/ui.txt" 2>&1
+judge ui "$work/ui.txt" "ui: drawn"
+limit 100 "$work/glb" > "$work/glb.txt" 2>&1
+judge glb "$work/glb.txt" "glb: drawn"
 limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
 judge vfx "$work/vfx.txt" "vfx: flown"
 limit 200 "$work/scenery" > "$work/scenery.txt" 2>&1
@@ -57,16 +62,18 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx scenery window; do
+    for name in card render ui glb vfx scenery window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
+    judge "page, ui" "$work/ui.page.txt" "ui: drawn"
+    judge "page, glb" "$work/glb.page.txt" "glb: drawn"
     judge "page, vfx" "$work/vfx.page.txt" "vfx: flown"
     judge "page, scenery" "$work/scenery.page.txt" "scenery: shown"
-    judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel"
+    judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, mouse_down mouse_left, mouse_up mouse_left, text å, key_down backspace, key_up backspace, mouse_down mouse_left, mouse_up mouse_left, key_down z, text z, key_up z"
 fi
 [ "$fail" = 0 ] && echo "screen: ok"
 exit $fail

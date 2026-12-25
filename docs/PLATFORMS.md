@@ -83,6 +83,11 @@ exists, orbit refuses with a message naming exactly what to add - it never
 half-links. The browser (`orbit web`) is the second working render platform; its
 block is JavaScript.
 
+**A finished program** (`orbit package`, see `orbs/ship`) is built as any other, and gets
+`runtime/shipped.c` when it has a window. Windows is the one system that is also built for
+from others: the emitted module is Windows' own, so clang only needs the headers and
+libraries of mingw-w64. A Mac program takes Apple's, and is made on a Mac.
+
 ## Adding a platform, in order
 
 1. Toolchain row (seam 1) in orbit + test runner + bootstrap scripts.

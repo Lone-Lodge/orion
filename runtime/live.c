@@ -10,9 +10,94 @@
  */
 long long live_on(void) { return 1; }
 
-#if !defined(__wasm__) /* a page asks its own program */
+#if !defined(__wasm__)
+extern const char *env_get(const char *name);
+/* `<folder>|<version>` when `orbit run` follows the code of this program, or "". */
+const char *live_follow(void) { return env_get("ORION_FOLLOW"); }
+#endif
+
+#if defined(__wasm__)
+/* A page has no door of its own. `orbit run --page` has one, and hands on what comes in
+ * through it to runtime/orion_live.js, which these ask. Without it nobody asks, and the
+ * page's program can ask itself. */
+#define PAGE(name) __attribute__((import_module("env"), import_name(#name))) name
+int PAGE(host_live_version)(void);
+double PAGE(host_live_stamp)(const char *name, int n);
+void PAGE(host_live_read)(const char *name, int n, void *(*room)(int));
+void PAGE(host_live_wrote)(const char *name, int n, const void *bytes, int len);
+int PAGE(host_live_open)(int port);
+int PAGE(host_live_next)(void);
+void PAGE(host_live_question)(int who, void *(*room)(int));
+void PAGE(host_live_answer)(int who, const char *said, int n);
+char *orion_text_alloc(long long len);
+const char *orion_text_from_c(const char *text);
+long long orion_file_write(const char *path, const char *bytes);
+void *page_store(const char *name, __SIZE_TYPE__ len);
+
+static int bytes_in(const char *name) {
+    int n = 0;
+    while (name[n]) n++;
+    return n;
+}
+static const char *asked_name;
+static char *asked_text;
+static void *room_in_file(int size) { return page_store(asked_name, (__SIZE_TYPE__)size); }
+static void *room_in_text(int size) {
+    asked_text = orion_text_alloc(size);
+    asked_text[size] = 0;
+    return asked_text;
+}
+
+long long page_live_stamp(const char *name) { return (long long)host_live_stamp(name, bytes_in(name)); }
+void page_live_read(const char *name) {
+    asked_name = name;
+    host_live_read(name, bytes_in(name), room_in_file);
+}
+void page_live_wrote(const char *name, const void *bytes, __SIZE_TYPE__ len) {
+    host_live_wrote(name, bytes_in(name), bytes, (int)len);
+}
+
+const char *live_follow(void) {
+    char said[24] = "live|";
+    int version = host_live_version(), at = 5, size = 1;
+    if (version < 1) return orion_text_from_c("");
+    while (version / size > 9) size *= 10;
+    for (; size; size /= 10) said[at++] = (char)('0' + version / size % 10);
+    said[at] = 0;
+    return orion_text_from_c(said);
+}
+long long live_open(long long port) { return host_live_open((int)port); }
+long long live_shut(void) { return 0; }
+long long live_next(void) { return host_live_next(); }
+const char *live_question(long long who) {
+    host_live_question((int)who, room_in_text);
+    return asked_text;
+}
+long long live_answer(long long who, const char *said) {
+    host_live_answer((int)who, said, (int)((const long long *)said)[-1]);
+    return 1;
+}
+long long live_hand(const char *path, const char *bytes) { return orion_file_write(path, bytes); }
+long long live_wait(void) { return 0; }
+/* The page takes over between two turns, so this one is taken to its end. */
+long long live_leave(void) { return 0; }
+
+#else
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+void __orion_sleep_ms(long long ms);
+long long orion_file_write(const char *path, const char *bytes);
+
+/* The file is there first when all of it is. */
+long long live_hand(const char *path, const char *bytes) {
+    char part[1024];
+    if ((size_t)snprintf(part, sizeof part, "%s.part", path) >= sizeof part) return 0;
+    return orion_file_write(part, bytes) && rename(part, path) == 0;
+}
+long long live_wait(void) { __orion_sleep_ms(2); return 1; }
+long long live_leave(void) { fflush(stdout); exit(0); }
 
 char *orion_text_alloc(long long len);
 long long tcp_listen(long long port);
@@ -50,6 +135,14 @@ long long live_open(long long port) {
 #endif
     door = tcp_listen(port);
     return door < 0 ? -1 : 0;
+}
+
+/* Another version of the program answers from now on. */
+long long live_shut(void) {
+    for (int i = 0; i < CALLERS; i++) if (callers[i].used) hang_up(&callers[i]);
+    if (door >= 0) tcp_close(door);
+    door = -1;
+    return 0;
 }
 
 /* Takes what has come, and answers 0 if the caller should be hung up on. */
