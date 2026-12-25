@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
+  walled town with gates, streets and a square, a line a village, and a line on a hillside
+  a cave to walk into. `examples/realm` is a country to draw them on.
+- **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
+  so that a whole town can be followed while it is drawn.
 - **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
   is in the way, go along with what they are fastened to, tear when pulled too hard and can be
   cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all

@@ -1,0 +1,828 @@
+# cave - draw a line on the ground, and there is a cave under it.
+#
+#   cave     new_cave  tunnel_from  spike_mesh  crystal_mesh  shroom_mesh  boulder_mesh
+#   to see   new_dug  dig  open_ground  grown_over
+#   to walk  rock_at  floor_under  keep_off
+#
+# The line begins where the cave has its mouth. From there it goes down until there is
+# rock enough over it, with halls on the way and side tunnels from them. A line right
+# through a mountain comes out on the other side.
+#
+# What is rock and what is air is a number in each place, more than 0 in the rock and
+# about how many metres it is to the air, and the walls are drawn where it is 0. Only
+# `+ - * /`, `sqrt` and `floor` in 32 bits: the same line gives the same cave on every
+# machine. See README.md.
+
+# A piece of the cave: from `a` to `b`, which lie on its floor, `wide` to each side and
+# `high` up. A hall has both in the same place. `pool` is how deep its water is.
+public type CaveRoom: a: Vec3, b: Vec3, wide: f32, next_wide: f32, high: f32, next_high: f32, pool: f32
+
+# Something that stands or hangs in a cave. Each `what` has a mesh one high.
+public type CaveThing: what: CaveSort, at: Vec3, turned: Quat, size: Vec3, paint: Vec3
+public type CaveSort: spike, crystal, shroom, boulder
+
+# What shines in there.
+public type CaveLight: at: Vec3, reach: f32, colour: Vec3
+
+# `low` and `top` are what it all lies within. `pools` are the middle of the surface of
+# each water, and how far out it goes. `stamp` is another as soon as the cave is.
+public type Cave: line: Line, rooms: list of CaveRoom, mouths: list of Vec3, pools: list of Vec4, things: list of CaveThing, lights: list of CaveLight, low: Vec3, top: Vec3, stamp: number
+
+# A cube of rock with its walls: a mesh with a colour for each corner. A corner's `on.x`
+# is how much daylight gets there, from 0 to 1.
+public type CaveTile: i: number, j: number, k: number, walls: Mesh, paints: list of Vec3, stamp: number
+
+# What has been dug. `tiles` are all of `caves`, always. `coming` are those made for the
+# next, which take over when all of them are there.
+public type Dug: tiles: list of CaveTile, coming: list of CaveTile, goal: list of CaveSpot, caves: list of Cave, busy: truth
+public type CaveSpot: i: number, j: number, k: number, stamp: number
+
+cells = 12
+cell = 0.6
+# How much rock there is to be over a cave, and how steeply it goes down to get it.
+cover = 3.5
+steep = 0.48
+# The mouth has a rim of ground of its own this far out, where the ground around it ends.
+rim = 4
+
+# --- Chance ---
+
+define cave_lot(seed: number, n: number) -> f32:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    ((b ^ (b >> 13)) & 65535) / 65536
+
+define cave_stir(seed: number, n: number) -> number:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    b ^ (b >> 13)
+
+# Chance in a corner of a net, from -1 to 1.
+define grain_at(i: number, j: number, k: number) -> f32:
+    a = wrapped(i * 374761393 + j * 2147483647 + k * 668265263) & 4294967295
+    b = wrapped((a ^ (a >> 13)) * 1274126177) & 4294967295
+    ((b ^ (b >> 16)) & 65535) * 0.000030518 - 1
+
+# Soft lumps about 1 wide in all directions, from -1 to 1.
+define lumps(x: f32, y: f32, z: f32) -> f32:
+    fx = floor(x)
+    fy = floor(y)
+    fz = floor(z)
+    i = to_whole(fx)
+    j = to_whole(fy)
+    k = to_whole(fz)
+    a = x - fx
+    b = y - fy
+    c = z - fz
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    w = c * c * (3 - 2 * c)
+    low_near = grain_at(i, j, k) * (1 - u) + grain_at(i + 1, j, k) * u
+    top_near = grain_at(i, j + 1, k) * (1 - u) + grain_at(i + 1, j + 1, k) * u
+    low_far = grain_at(i, j, k + 1) * (1 - u) + grain_at(i + 1, j, k + 1) * u
+    top_far = grain_at(i, j + 1, k + 1) * (1 - u) + grain_at(i + 1, j + 1, k + 1) * u
+    (low_near * (1 - v) + top_near * v) * (1 - w) + (low_far * (1 - v) + top_far * v) * w
+
+define least(a: f32, b: f32) -> f32: if a < b then a else b
+define most(a: f32, b: f32) -> f32: if a > b then a else b
+define blend(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+define soft(x: f32, from: f32, to: f32) -> f32:
+    t = least(most((x - from) / (to - from), 0), 1)
+    t * t * (3 - 2 * t)
+
+# --- What is rock ---
+
+# How far a place is from the air of one room.
+define wall_of(rooms: list of CaveRoom, i: number, x: f32, y: f32, z: f32) -> f32:
+    r = rooms[i]
+    way_x = r.b.x - r.a.x
+    way_z = r.b.z - r.a.z
+    long = way_x * way_x + way_z * way_z
+    t: f32 = if long < 0.0001 then 0 else least(most(((x - r.a.x) * way_x + (z - r.a.z) * way_z) / long, 0), 1)
+    dx = x - r.a.x - way_x * t
+    dz = z - r.a.z - way_z * t
+    off = dx * dx + dz * dz
+    wide = blend(r.wide, r.next_wide, t)
+    high = blend(r.high, r.next_high, t)
+    edit bottom = blend(r.a.y, r.b.y, t)
+    if r.pool > 0: bottom -= r.pool * most(1 - off / (wide * wide * 0.5), 0) * 1.4
+    up = y - bottom
+    v = most(up, 0) / high
+    dome = (sqrt(off / (wide * wide) + v * v) - 1) * least(wide, high)
+    # Twice as far down in the floor as it is, so that the lumps on it are half as high.
+    down = 0 - up * 2
+    if down > dome then down else dome
+
+# How much rock there is around a place, less than 0 in the air. Only the shapes of the
+# cave: the ground over it is not asked.
+define rock_in(rooms: list of CaveRoom, x: f32, y: f32, z: f32) -> f32:
+    edit out: f32 = 100000
+    loop i in 0 until length(rooms):
+        a = wall_of(rooms, i, x, y, z)
+        # Where two meet the edge between them is worn away.
+        h = most(1.4 - abs(a - out), 0)
+        out = least(a, out) - h * h * 0.17857
+    if out > 4: return out
+    out + lumps(x * 0.31, y * 0.42, z * 0.31) * 0.62 + lumps(x * 1.13, y * 1.6, z * 1.13) * 0.2
+
+# How much rock or earth is around a place, less than 0 where there is air: over the
+# ground, and in a cave under it. `ground` answers how high the ground is.
+public define rock_at(caves: list of Cave, ground: function(Vec3) -> f32, p: Vec3) -> f32:
+    example rock_at([], (_p: Vec3) -> f32: 2, vec3(0, 5, 0)) is -3
+    edit out = ground(p) - p.y
+    loop c in caves:
+        if within_box(c.low, c.top, p, 2): out = least(out, rock_in(c.rooms, p.x, p.y, p.z))
+    out
+
+define within_box(low: Vec3, top: Vec3, p: Vec3, by: f32) -> truth:
+    p.x > low.x - by and p.y > low.y - by and p.z > low.z - by and p.x < top.x + by and p.y < top.y + by and p.z < top.z + by
+
+# The place somebody stands on who is in `p`: straight down on the floor of the cave, or
+# on the ground if they are out of doors.
+public define floor_under(caves: list of Cave, ground: function(Vec3) -> f32, p: Vec3) -> f32:
+    example floor_under([], (_p: Vec3) -> f32: 2, vec3(0, 5, 0)) is 2
+    edit in_reach = false
+    loop c in caves:
+        if within_box(c.low, c.top, p, 2): in_reach = true
+    if not in_reach: return ground(p)
+    # Whoever has got a little way into the floor is lifted out of it first.
+    edit y = p.y
+    loop _i in 0 until 12:
+        if rock_at(caves, ground, vec3(p.x, y, p.z)) < 0: break
+        y += 0.25
+    edit last = y
+    loop _i in 0 until 160:
+        if rock_at(caves, ground, vec3(p.x, y, p.z)) >= 0: break
+        last = y
+        y -= 0.25
+    loop _i in 0 until 7:
+        middle = (y + last) * 0.5
+        if rock_at(caves, ground, vec3(p.x, middle, p.z)) < 0:
+            last = middle
+        else:
+            y = middle
+    last
+
+# Somebody `wide` across with their middle in `p`, moved out of the walls.
+public define keep_off(caves: list of Cave, ground: function(Vec3) -> f32, p: Vec3, wide: f32) -> Vec3:
+    example keep_off([], (_p: Vec3) -> f32: 0, vec3(1, 5, 2), 0.8) is vec3(1, 5, 2)
+    edit at = p
+    loop _i in 0 until 4:
+        near = rock_at(caves, ground, at) + wide * 0.5
+        if near <= 0: break
+        x = rock_at(caves, ground, vec3(at.x + 0.2, at.y, at.z)) - rock_at(caves, ground, vec3(at.x - 0.2, at.y, at.z))
+        z = rock_at(caves, ground, vec3(at.x, at.y, at.z + 0.2)) - rock_at(caves, ground, vec3(at.x, at.y, at.z - 0.2))
+        long = sqrt(x * x + z * z)
+        if long < 0.0001: break
+        at = vec3(at.x - x / long * near, at.y, at.z - z / long * near)
+    at
+
+# --- From a line to a cave ---
+
+# A line for a cave, as high and wide as they usually are.
+public define tunnel_from(id: number, points: list of Vec3) -> Line:
+    example tunnel_from(1, [vec3(0, 0, 0), vec3(40, 0, 0)]).wide is 6
+    Line{id: id, kind: "cave", points: points, high: 5, wide: 6}
+
+# The cave under a line. `ground` answers how high the ground is.
+# no example: takes a page to write out - proven by test_a_cave_has_a_mouth_and_rock_over_it
+public define new_cave(line: Line, ground: function(Vec3) -> f32) -> Cave:
+    flat = tidy_line(loop p in line.points: collect vec3(p.x, 0, p.z), 1.2)
+    empty = Cave{line: line, rooms: [], mouths: [], pools: [], things: [], lights: [], low: vec3(0, 0, 0), top: vec3(0, 0, 0), stamp: 0}
+    if length(flat) < 2: return empty
+    s = spline(flat, 3)
+    long = spline_length(s)
+    if long < 8: return empty
+    count = length(s.points)
+    grounds = loop p in s.points: collect ground(p)
+    edit peak = grounds[0]
+    loop g in grounds: peak = most(peak, g)
+    last = count - 1
+    through = peak > most(grounds[0], grounds[last]) + line.high + 4
+    # The floor: down until there is rock enough, and never up into the hill again.
+    edit floors: list of f32 = loop i in 0 until count:
+        gone = s.far[i]
+        from_mouth = if through then least(gone, long - gone) else gone
+        wanted = if through then blend(grounds[0], grounds[last], gone / long) else grounds[0] - gone * 0.05
+        collect least(wanted, grounds[i] - least(from_mouth * steep, line.high * 1.25 + cover))
+    loop i in 1 until count: floors[i] = least(floors[i], floors[i - 1] + (s.far[i] - s.far[i - 1]) * steep)
+    loop n in 1 until count:
+        i = last - n
+        floors[i] = least(floors[i], floors[i + 1] + (s.far[i + 1] - s.far[i]) * steep)
+    seed = cave_stir(line.id, 5)
+    edit rooms: list of CaveRoom = []
+    # A few steps outside the mouth, so that it is open.
+    ends = if through then 2 else 1
+    edit mouths: list of Vec3 = []
+    loop e in 0 until ends:
+        i = if e is 0 then 0 else last
+        next = if e is 0 then 1 else last - 1
+        ahead = norm(sub(s.points[i], s.points[next]))
+        here = vec3(s.points[i].x, floors[i], s.points[i].z)
+        out = add(here, scale(ahead, 3))
+        rooms = append(rooms, CaveRoom{a: here, b: vec3(out.x, least(here.y, ground(out)) + 0.15, out.z), wide: line.wide * 0.5, next_wide: line.wide * 0.55, high: line.high, next_high: line.high, pool: 0})
+        mouths = append(mouths, here)
+    loop i in 0 until last:
+        a = s.points[i]
+        b = s.points[i + 1]
+        rooms = append(rooms, CaveRoom{a: vec3(a.x, floors[i], a.z), b: vec3(b.x, floors[i + 1], b.z), wide: tunnel_wide(line, seed, i), next_wide: tunnel_wide(line, seed, i + 1), high: tunnel_high(line, seed, i), next_high: tunnel_high(line, seed, i + 1), pool: 0})
+    edit c = Cave{..empty, rooms: rooms, mouths: mouths}
+    # Halls on the way, and one where it ends.
+    halls = to_whole(floor((long - 12) / 40))
+    loop n in 0 until halls:
+        far = 32 + n * 40
+        if far < long - (if through then 22 else 16): add_hall(edit c, seed, n, on_floor(s, floors, far), spline_at(s, far).ahead, ground, 1)
+    if not through: add_hall(edit c, seed, 99, vec3(s.points[last].x, floors[last], s.points[last].z), spline_at(s, long).ahead, ground, 1.25)
+    c.low = c.rooms[0].a
+    c.top = c.low
+    edit stamp = seed
+    loop r in c.rooms:
+        reach = most(most(r.wide, r.next_wide), most(r.high, r.next_high)) + 2
+        loop p in [r.a, r.b]:
+            c.low = vec3(least(c.low.x, p.x - reach), least(c.low.y, p.y - 3 - r.pool * 1.4), least(c.low.z, p.z - reach))
+            c.top = vec3(most(c.top.x, p.x + reach), most(c.top.y, p.y + reach), most(c.top.z, p.z + reach))
+            loop x in [p.x, p.y, p.z, r.wide, r.high]: stamp = cave_stir(stamp, to_whole(x * 4096))
+    # The rim of the mouth follows the ground there.
+    loop m in c.mouths:
+        loop n in 0 until 12:
+            r = round_at(n / 12)
+            stamp = cave_stir(stamp, to_whole(ground(vec3(m.x + r.x * 7, 0, m.z + r.y * 7)) * 256))
+    c.stamp = stamp
+    furnish(edit c, seed, s, floors)
+    loop n, m in c.mouths: frame_mouth(edit c, cave_stir(seed, n + 40), m, sub(c.rooms[n].b, c.rooms[n].a), ground)
+    c
+
+define tunnel_wide(line: Line, seed: number, i: number) -> f32:
+    line.wide * 0.5 * (0.72 + 0.5 * cave_lot(seed, 100 + i // 2))
+
+define tunnel_high(line: Line, seed: number, i: number) -> f32:
+    line.high * (0.72 + 0.45 * cave_lot(seed, 5000 + i // 3))
+
+define on_floor(s: Spline, floors: list of f32, far: f32) -> Vec3:
+    at = spline_at(s, far).at
+    edit i = 0
+    loop:
+        if i + 2 >= length(floors) or s.far[i + 1] >= far: break
+        i += 1
+    part = least(most((far - s.far[i]) / (s.far[i + 1] - s.far[i]), 0), 1)
+    vec3(at.x, blend(floors[i], floors[i + 1], part), at.z)
+
+# How far up there is rock over a floor, when so much of it is to be left.
+define free_high(ground: function(Vec3) -> f32, at: Vec3, wide: f32) -> f32:
+    edit lowest = ground(at)
+    loop k in 0 until 6:
+        r = round_at(k / 6)
+        lowest = least(lowest, ground(vec3(at.x + r.x * wide, 0, at.z + r.y * wide)))
+    lowest - at.y - cover
+
+define add_hall(edit c: Cave, seed: number, n: number, at: Vec3, ahead: Vec3, ground: function(Vec3) -> f32, large: f32):
+    own = cave_stir(seed, n)
+    wide = (7 + cave_lot(own, 1) * 4.5) * large
+    high = least((6.5 + cave_lot(own, 2) * 4) * large, free_high(ground, at, wide))
+    # Too little rock over it, and it is only a tunnel.
+    if high < 3.5: return
+    pool: f32 = if cave_lot(own, 3) < 0.62 then 0.9 + cave_lot(own, 4) * 0.8 else 0
+    c.rooms = append(c.rooms, CaveRoom{a: at, b: at, wide: wide, next_wide: wide, high: high, next_high: high, pool: pool})
+    if pool > 0: c.pools = append(c.pools, vec4(at.x, at.y - 0.32, at.z, wide * 0.68))
+    if cave_lot(own, 5) > 0.75: return
+    # A tunnel aside, narrow, to a chamber of its own.
+    side: f32 = if cave_lot(own, 6) < 0.5 then 1 else -1
+    edit way = norm(add(scale(vec3(ahead.z, 0, 0 - ahead.x), side), scale(ahead, cave_lot(own, 7) - 0.4)))
+    edit here = add(at, scale(way, wide * 0.75))
+    loop k in 0 until 4:
+        bend = (cave_lot(own, 10 + k) - 0.5) * 0.8
+        way = norm(add(way, scale(vec3(way.z, 0, 0 - way.x), bend)))
+        p = add(here, scale(way, 5))
+        next = vec3(p.x, here.y - 0.5 + cave_lot(own, 20 + k) * 0.6, p.z)
+        if free_high(ground, next, 3) < 3: return
+        narrow = 1.7 + cave_lot(own, 30 + k) * 0.7
+        c.rooms = append(c.rooms, CaveRoom{a: here, b: next, wide: narrow, next_wide: narrow, high: 3, next_high: 3, pool: 0})
+        here = next
+    room = least(4.6, free_high(ground, here, 4.5))
+    if room > 3: c.rooms = append(c.rooms, CaveRoom{a: here, b: here, wide: 4.4, next_wide: 4.4, high: room, next_high: room, pool: 0})
+
+# --- What is in there ---
+
+glows = [vec3(0.35, 0.75, 1), vec3(0.72, 0.42, 1), vec3(0.3, 1, 0.72)]
+
+define furnish(edit c: Cave, seed: number, s: Spline, floors: list of f32):
+    # Dripstone, in pairs: what falls from the one builds the other.
+    loop n, r in c.rooms:
+        hall = distance(r.a, r.b) < 0.01
+        near_mouth = n < length(c.mouths) + 3
+        drops = if hall then to_whole(r.wide * 2.2) else if near_mouth then 0 else 1
+        loop k in 0 until drops:
+            own = cave_stir(cave_stir(seed, n + 300), k)
+            spot = round_at(cave_lot(own, 1))
+            off = r.wide * sqrt(cave_lot(own, 2)) * 0.88
+            t = if hall then 0 else cave_lot(own, 3)
+            at = add(mix(r.a, r.b, t), vec3(spot.x * off, 0, spot.y * off))
+            drip(edit c, own, at, r.high)
+    edit chambers = 0
+    loop n, r in c.rooms:
+        if distance(r.a, r.b) < 0.01:
+            own = cave_stir(seed, n + 900)
+            first = to_whole(cave_lot(own, 1) * 3)
+            clusters = if r.wide > 6 then 3 else 1
+            loop k in 0 until clusters:
+                spot = round_at(cave_lot(own, 2) + k / clusters)
+                off = r.wide * (if r.wide > 6 then 0.8 else 0.45)
+                crystals(edit c, cave_stir(own, k), add(r.a, vec3(spot.x * off, 0.6, spot.y * off)), glows[(first + k) % 3])
+            chambers += 1
+    # Mushrooms that shine a little where it is damp, along the walls of the tunnel.
+    long = spline_length(s)
+    loop n in 0 until to_whole(long / 9):
+        own = cave_stir(seed, n + 1500)
+        far = 10 + n * 9
+        if far < long - 6 and cave_lot(own, 1) < 0.75:
+            spot = on_floor(s, floors, far)
+            ahead = spline_at(s, far).ahead
+            side: f32 = if cave_lot(own, 2) < 0.5 then 1.7 else -1.7
+            shrooms(edit c, own, add(spot, vec3(ahead.z * side, 0.5, 0 - ahead.x * side)))
+
+# Up or down from a place in the air to the rock, no further than 12 metres.
+define rock_from(rooms: list of CaveRoom, at: Vec3, step: f32) -> maybe f32:
+    edit y = at.y
+    loop _i in 0 until 60:
+        if rock_in(rooms, at.x, y, at.z) > 0: return some(y)
+        y += step
+    none
+
+# Boulders where the mouth ends and the ground begins, but not where one goes in, which
+# is along `out`.
+define frame_mouth(edit c: Cave, own: number, mouth: Vec3, out: Vec3, ground: function(Vec3) -> f32):
+    loop k in 0 until 16:
+        r = round_at((k + cave_lot(own, k) * 0.7) / 16)
+        edit was_open = false
+        if dot(norm(out), vec3(r.x, 0, r.y)) > 0.35: continue
+        loop n in 0 until 28:
+            off = n * 0.5
+            at = vec3(mouth.x + r.x * off, 0, mouth.z + r.y * off)
+            y = ground(at)
+            edge = rock_in(near_rooms(c, at, 4), at.x, y, at.z)
+            if edge < 0: was_open = true
+            if was_open and edge > 0.25:
+                big = 1 + cave_lot(own, 20 + k) * 1.5
+                turned = quat_times(part_turn(vec3(0, 1, 0), cave_lot(own, 40 + k)), part_turn(vec3(1, 0, 0), cave_lot(own, 60 + k) * 0.12))
+                shade = 0.85 + cave_lot(own, 80 + k) * 0.3
+                c.things = append(c.things, CaveThing{what: boulder, at: vec3(at.x, y + big * 0.12, at.z), turned: turned, size: vec3(big * 1.3, big, big), paint: scale(vec3(0.46, 0.43, 0.39), shade)})
+                break
+
+define near_rooms(c: Cave, at: Vec3, by: f32) -> list of CaveRoom:
+    loop r in c.rooms where distance(vec3(r.a.x, 0, r.a.z), vec3(at.x, 0, at.z)) < most(r.wide, r.next_wide) + by + distance(r.a, r.b): collect r
+
+define in_pool(c: Cave, at: Vec3) -> truth:
+    loop p in c.pools:
+        x = at.x - p.x
+        z = at.z - p.z
+        if x * x + z * z < p.w * p.w * 0.9 and abs(at.y - p.y) < 4: return true
+    false
+
+define drip(edit c: Cave, own: number, at: Vec3, high: f32):
+    rooms = near_rooms(c, at, 3)
+    start = vec3(at.x, at.y + 1, at.z)
+    if rock_in(rooms, start.x, start.y, start.z) > -0.4: return
+    choose rock_from(rooms, start, 0.2):
+        some(roof) then:
+            long = 0.7 + cave_lot(own, 5) * high * 0.32
+            thick = 0.16 + long * 0.13
+            shade = 0.85 + cave_lot(own, 6) * 0.3
+            paint = scale(vec3(0.6, 0.53, 0.44), shade)
+            turned = part_turn(vec3(0, 1, 0), cave_lot(own, 7))
+            if roof - at.y > long + 2.2:
+                c.things = append(c.things, CaveThing{what: spike, at: vec3(at.x, roof + 0.6, at.z), turned: quat_times(turned, part_turn(vec3(1, 0, 0), 0.5)), size: vec3(thick, long + 0.6, thick), paint: paint})
+                choose rock_from(rooms, start, -0.2):
+                    some(bottom) then:
+                        if cave_lot(own, 8) < 0.7:
+                            up = long * (0.35 + cave_lot(own, 9) * 0.4)
+                            c.things = append(c.things, CaveThing{what: spike, at: vec3(at.x, bottom - 0.2, at.z), turned: turned, size: vec3(thick * 1.25, up + 0.2, thick * 1.25), paint: paint})
+                    none then: 0
+        none then: 0
+
+define crystals(edit c: Cave, own: number, at: Vec3, colour: Vec3):
+    rooms = near_rooms(c, at, 3)
+    if rock_in(rooms, at.x, at.y + 0.6, at.z) > -0.2: return
+    choose rock_from(rooms, vec3(at.x, at.y + 0.6, at.z), -0.15):
+        some(bottom) then:
+            loop k in 0 until 7:
+                r = round_at(k / 6 + cave_lot(own, k) * 0.13)
+                out: f32 = if k is 6 then 0 else 0.3 + cave_lot(own, 10 + k) * 0.35
+                tall = (if k is 6 then 2.3 else 0.8 + cave_lot(own, 20 + k) * 1.1) * (0.8 + cave_lot(own, 40) * 0.5)
+                lean = if k is 6 then quat_none() else quat_times(facing(vec3(0 - r.y, 0, r.x)), part_turn(vec3(1, 0, 0), 0.05 + out * 0.09))
+                c.things = append(c.things, CaveThing{what: crystal, at: vec3(at.x + r.x * out, bottom - 0.15, at.z + r.y * out), turned: lean, size: vec3(tall * 0.26, tall, tall * 0.26), paint: colour})
+            c.lights = append(c.lights, CaveLight{at: vec3(at.x, bottom + 1.3, at.z), reach: 15, colour: scale(colour, 7)})
+        none then: 0
+
+define shrooms(edit c: Cave, own: number, at: Vec3):
+    rooms = near_rooms(c, at, 3)
+    edit some_there = false
+    loop k in 0 until 6:
+        r = round_at(cave_lot(own, 10 + k))
+        off = 0.1 + cave_lot(own, 20 + k) * 0.6
+        p = vec3(at.x + r.x * off, at.y + 0.3, at.z + r.y * off)
+        if rock_in(rooms, p.x, p.y, p.z) < 0 and not in_pool(c, p):
+            choose rock_from(rooms, p, -0.1):
+                some(bottom) then:
+                    tall = 0.22 + cave_lot(own, 30 + k) * 0.4
+                    c.things = append(c.things, CaveThing{what: shroom, at: vec3(p.x, bottom - 0.03, p.z), turned: part_turn(vec3(0, 1, 0), cave_lot(own, 40 + k)), size: vec3(tall, tall, tall), paint: vec3(0.35, 1, 0.75)})
+                    some_there = true
+                none then: 0
+    if some_there: c.lights = append(c.lights, CaveLight{at: vec3(at.x, at.y + 0.7, at.z), reach: 8, colour: vec3(0.5, 1.7, 1.2)})
+
+# One high, standing in 0. One that hangs is turned upside down.
+public define spike_mesh() -> Mesh:
+    example length(spike_mesh().faces) > 20
+    lathe([vec2(0, 0), vec2(1, 0), vec2(0.72, 0.13), vec2(0.5, 0.36), vec2(0.27, 0.68), vec2(0, 1)], 9)
+
+public define crystal_mesh() -> Mesh:
+    example length(crystal_mesh().faces) > 10
+    lathe([vec2(0, 0), vec2(0.5, 0), vec2(0.62, 0.72), vec2(0, 1)], 6)
+
+public define boulder_mesh() -> Mesh:
+    example length(boulder_mesh().faces) > 20
+    stone_mesh(vec3(1, 1, 1), 0.27)
+
+public define shroom_mesh() -> Mesh:
+    example length(shroom_mesh().faces) > 20
+    lathe([vec2(0, 0), vec2(0.1, 0), vec2(0.07, 0.62), vec2(0.4, 0.58), vec2(0.34, 0.78), vec2(0.16, 0.95), vec2(0, 1)], 9)
+
+# --- The walls, as something to draw ---
+
+# Nothing yet.
+public define new_dug() -> Dug:
+    example length(new_dug().tiles) is 0
+    Dug{tiles: [], coming: [], goal: [], caves: [], busy: false}
+
+# Digs what is new in `caves`, at most `at_most` cubes each time, the nearest to the eye
+# first. True when there are others to draw. `colour` answers what the ground looks like in
+# a place, for the rim of the mouths.
+# no example: changes what it is given - proven by test_only_what_is_new_is_dug
+public define dig(edit d: Dug, caves: list of Cave, ground: function(Vec3) -> f32, colour: function(Vec3) -> Vec3, eye: Vec3, at_most: number) -> truth:
+    require at_most > 0
+    if not d.busy:
+        if (loop c in d.caves: collect c.stamp) is (loop c in caves: collect c.stamp): return false
+        d.caves = caves
+        d.goal = cubes_of(caves, eye)
+        d.busy = true
+    edit there: list of CaveTile = []
+    edit missing: list of CaveSpot = []
+    edit places: table of number = {}
+    all = d.tiles + d.coming
+    loop n, t in all: places["{t.i} {t.j} {t.k} {t.stamp}"] = n
+    loop p in d.goal:
+        n = get_or(places, "{p.i} {p.j} {p.k} {p.stamp}", -1)
+        if n >= 0:
+            there = append(there, all[n])
+        else:
+            missing = append(missing, p)
+    count = min(at_most, length(missing))
+    if count > 0:
+        caves_now = d.caves
+        # What the ground says is asked for here, since it is a function of somebody else's.
+        edit nets: list of CaveNet = []
+        loop n in 0 until count: nets = append(nets, net_of(missing[n], ground))
+        edit made: list of CaveTile = loop _n in 0 until count: collect CaveTile{i: 0, j: 0, k: 0, walls: new_mesh(), paints: [], stamp: 0}
+        loop parallel n in 0 until count: made[n] = cube_walls(caves_now, missing[n], nets[n])
+        loop n in 0 until count: made[n] = on_ground(made[n], ground, colour)
+        there = there + made
+    if count < length(missing):
+        d.coming = there
+        return false
+    d.tiles = there
+    d.coming = []
+    d.busy = false
+    true
+
+wide_cube = 7.2
+
+define cubes_of(caves: list of Cave, eye: Vec3) -> list of CaveSpot:
+    edit seen: table of truth = {}
+    edit out: list of CaveSpot = []
+    loop c in caves:
+        loop r in c.rooms:
+            by = most(most(r.wide, r.next_wide), most(r.high, r.next_high)) + 1.5
+            low = vec3(least(r.a.x, r.b.x) - by, least(r.a.y, r.b.y) - 2 - r.pool * 1.4, least(r.a.z, r.b.z) - by)
+            top = vec3(most(r.a.x, r.b.x) + by, most(r.a.y, r.b.y) + most(r.high, r.next_high) + 1.5, most(r.a.z, r.b.z) + by)
+            loop k in cube_at(low.z) to cube_at(top.z):
+                loop j in cube_at(low.y) to cube_at(top.y):
+                    loop i in cube_at(low.x) to cube_at(top.x):
+                        name = "{i} {j} {k}"
+                        if not has(seen, name):
+                            seen[name] = true
+                            middle = vec3((i + 0.5) * wide_cube, (j + 0.5) * wide_cube, (k + 0.5) * wide_cube)
+                            # All rock or all air: no wall goes through it.
+                            deep = rock_in(rooms_near(c, middle), middle.x, middle.y, middle.z)
+                            if abs(deep) < 9: out = append(out, CaveSpot{i: i, j: j, k: k, stamp: cube_stamp(caves, middle)})
+    sorted(out, order_of{less: (a: CaveSpot, b: CaveSpot) -> truth: from_eye(eye, a) < from_eye(eye, b)})
+
+define cube_at(x: f32) -> number: to_whole(floor(x / wide_cube))
+
+define from_eye(eye: Vec3, p: CaveSpot) -> f32:
+    distance(eye, vec3((p.i + 0.5) * wide_cube, (p.j + 0.5) * wide_cube, (p.k + 0.5) * wide_cube))
+
+# The rooms that a cube with its middle there has to ask.
+define rooms_near(c: Cave, middle: Vec3) -> list of CaveRoom:
+    by = wide_cube * 0.87 + rim + 1.5
+    loop i, r in c.rooms where wall_of(c.rooms, i, middle.x, middle.y, middle.z) < by: collect r
+
+define cube_stamp(caves: list of Cave, middle: Vec3) -> number:
+    edit out = 17
+    loop c in caves:
+        if within_box(c.low, c.top, middle, wide_cube + rim):
+            near = rooms_near(c, middle)
+            loop r in near:
+                loop x in [r.a.x, r.a.y, r.a.z, r.b.x, r.b.y, r.b.z, r.wide, r.next_wide, r.high, r.next_high, r.pool]: out = cave_stir(out, to_whole(x * 4096))
+            # By a mouth the ground counts too, and that is in the stamp of the cave.
+            loop m in c.mouths:
+                if distance(m, middle) < 24: out = cave_stir(out, c.stamp)
+    out
+
+# The heights of the ground over a cube, or none where it is far under it.
+type CaveNet: deep: truth, heights: list of f32
+
+define net_of(p: CaveSpot, ground: function(Vec3) -> f32) -> CaveNet:
+    x0 = p.i * wide_cube
+    z0 = p.k * wide_cube
+    top = (p.j + 1) * wide_cube
+    edit lowest: f32 = 100000
+    loop n in 0 until 9: lowest = least(lowest, ground(vec3(x0 + n % 3 * wide_cube * 0.5, 0, z0 + n // 3 * wide_cube * 0.5)))
+    if lowest > top + 3: return CaveNet{deep: true, heights: []}
+    CaveNet{deep: false, heights: loop n in 0 until (cells + 2) * (cells + 2): collect ground(vec3(x0 + (n % (cells + 2) - 1) * cell, 0, z0 + (n // (cells + 2) - 1) * cell))}
+
+# Where the rock ends in one cube. In every little cell that the edge goes through there is
+# a corner, in the middle of where it crosses the sides, and where it crosses between two
+# places of the net, the four cells around have a wall between them. A cell more to the
+# left, below and behind makes it meet the next cube without a seam.
+define cube_walls(caves: list of Cave, p: CaveSpot, net: CaveNet) -> CaveTile:
+    middle = vec3((p.i + 0.5) * wide_cube, (p.j + 0.5) * wide_cube, (p.k + 0.5) * wide_cube)
+    edit rooms: list of CaveRoom = []
+    edit mouths: list of Vec3 = []
+    loop c in caves:
+        if within_box(c.low, c.top, middle, wide_cube + rim):
+            rooms = rooms + rooms_near(c, middle)
+            mouths = mouths + c.mouths
+    across = cells + 2
+    x0 = p.i * wide_cube - cell
+    y0 = p.j * wide_cube - cell
+    z0 = p.k * wide_cube - cell
+    airs = air_net(rooms, x0, y0, z0, across)
+    # Rock is under the ground and outside the cave.
+    rocks = loop n in 0 until length(airs):
+        if net.deep:
+            collect airs[n]
+        else:
+            collect least(airs[n], net.heights[n // (across * across) * across + n % across] - (y0 + n // across % across * cell))
+    edit corners: list of Corner = []
+    edit paints: list of Vec3 = []
+    edit airy: list of f32 = []
+    edit number_of: list of number = loop _n in 0 until length(rocks): collect -1
+    steps = [0, 1, across, across + 1, across * across, across * across + 1, across * across + across, across * across + across + 1]
+    # The twelve sides of a cell, as two of its eight places each.
+    ones = [0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3]
+    others = [1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7]
+    loop n in 0 until length(rocks):
+        i = n % across
+        j = n // across % across
+        k = n // (across * across)
+        if i < across - 1 and j < across - 1 and k < across - 1:
+            edit inside = 0
+            loop m in 0 until 8:
+                if rocks[n + steps[m]] > 0: inside += 1
+            if inside > 0 and inside < 8:
+                edit x: f32 = 0
+                edit y: f32 = 0
+                edit z: f32 = 0
+                edit crossed: f32 = 0
+                loop e in 0 until 12:
+                    a = rocks[n + steps[ones[e]]]
+                    b = rocks[n + steps[others[e]]]
+                    if (a > 0) is not (b > 0):
+                        t = a / (a - b)
+                        o = ones[e]
+                        x += o % 2 + (if e < 4 then t else 0)
+                        y += o // 2 % 2 + (if e >= 4 and e < 8 then t else 0)
+                        z += o // 4 + (if e >= 8 then t else 0)
+                        crossed += 1
+                at = vec3(x0 + (i + x / crossed) * cell, y0 + (j + y / crossed) * cell, z0 + (k + z / crossed) * cell)
+                # Out of the rock is the way it gets less.
+                out_x = rocks[n] + rocks[n + steps[2]] + rocks[n + steps[4]] + rocks[n + steps[6]] - rocks[n + 1] - rocks[n + steps[3]] - rocks[n + steps[5]] - rocks[n + steps[7]]
+                out_y = rocks[n] + rocks[n + 1] + rocks[n + steps[4]] + rocks[n + steps[5]] - rocks[n + steps[2]] - rocks[n + steps[3]] - rocks[n + steps[6]] - rocks[n + steps[7]]
+                out_z = rocks[n] + rocks[n + 1] + rocks[n + steps[2]] + rocks[n + steps[3]] - rocks[n + steps[4]] - rocks[n + steps[5]] - rocks[n + steps[6]] - rocks[n + steps[7]]
+                facing = norm(vec3(out_x, out_y, out_z))
+                number_of[n] = length(corners)
+                corners = append(corners, Corner{at: at, facing: facing, on: vec2(daylight(mouths, at), 0)})
+                paints = append(paints, rock_paint(at, facing))
+                airy = append(airy, airs[n])
+    edit faces: list of Face = []
+    loop n in 0 until length(rocks):
+        i = n % across
+        j = n // across % across
+        k = n // (across * across)
+        if i > 0 and j > 0 and k > 0 and i < across - 1 and j < across - 1 and k < across - 1:
+            loop axis in 0 until 3:
+                step = if axis is 0 then 1 else if axis is 1 then across else across * across
+                u = if axis is 0 then across else if axis is 1 then across * across else 1
+                v = if axis is 0 then across * across else if axis is 1 then 1 else across
+                solid = rocks[n] > 0
+                if solid is not (rocks[n + step] > 0):
+                    a = number_of[n - u - v]
+                    b = number_of[n - v]
+                    c = number_of[n]
+                    d = number_of[n - u]
+                    # The ground itself is drawn by whoever has it: only a rim is kept.
+                    if airy[a] < rim or airy[c] < rim:
+                        if solid:
+                            faces = append(faces, Face{a: a, b: b, c: c})
+                            faces = append(faces, Face{a: a, b: c, c: d})
+                        else:
+                            faces = append(faces, Face{a: a, b: c, c: b})
+                            faces = append(faces, Face{a: a, b: d, c: c})
+    CaveTile{i: p.i, j: p.j, k: p.k, walls: Mesh{corners: corners, faces: faces}, paints: paints, stamp: p.stamp}
+
+# How much rock there is in every place of the net of a cube. It is asked in blocks of four
+# places each way, first in the middle: most of them are all rock, and the others have
+# only a few rooms near. The blocks are the same in the next cube, and so are the answers.
+define air_net(rooms: list of CaveRoom, x0: f32, y0: f32, z0: f32, across: number) -> list of f32:
+    deep: f32 = 6
+    edit out: list of f32 = loop _n in 0 until across * across * across: collect deep
+    loop b in 0 until 64:
+        i0 = b % 4 * 4
+        j0 = b // 4 % 4 * 4
+        k0 = b // 16 * 4
+        x = x0 + (i0 + 1.5) * cell
+        y = y0 + (j0 + 1.5) * cell
+        z = z0 + (k0 + 1.5) * cell
+        offs = loop i in 0 until length(rooms): collect wall_of(rooms, i, x, y, z)
+        edit nearest: f32 = 1000
+        loop a in offs: nearest = least(nearest, a)
+        if nearest < 5.5:
+            near = loop n, r in rooms where offs[n] < nearest + 7: collect r
+            loop k in k0 until min(k0 + 4, across):
+                loop j in j0 until min(j0 + 4, across):
+                    loop i in i0 until min(i0 + 4, across): out[(k * across + j) * across + i] = rock_in(near, x0 + i * cell, y0 + j * cell, z0 + k * cell)
+    out
+
+define daylight(mouths: list of Vec3, at: Vec3) -> f32:
+    edit out: f32 = 0
+    loop m in mouths: out = most(out, 1 - soft(distance(m, at), 4, 26))
+    out
+
+# Layers that lie nearly level, sand on the floor, and here and there something greener.
+define rock_paint(p: Vec3, facing: Vec3) -> Vec3:
+    layer = lumps(p.x * 0.06, p.y * 1.4 + lumps(p.x * 0.2, 0, p.z * 0.2) * 0.8, p.z * 0.06)
+    spots = lumps(p.x * 0.7, p.y * 0.7, p.z * 0.7)
+    rock = mix(vec3(0.36, 0.32, 0.28), vec3(0.52, 0.44, 0.35), soft(layer, -0.5, 0.6))
+    under = mix(rock, vec3(0.47, 0.41, 0.31), soft(facing.y, 0.55, 0.9) * 0.8)
+    scale(under, 1 + spots * 0.18)
+
+# What is at the ground or over it gets the colour of the ground and the light of day, and
+# lies a hair over it.
+define on_ground(t: CaveTile, ground: function(Vec3) -> f32, colour: function(Vec3) -> Vec3) -> CaveTile:
+    edit corners = t.walls.corners
+    edit paints = t.paints
+    edit any = false
+    loop c in corners:
+        if c.on.x > 0.55: any = true
+    if not any: return t
+    loop n in 0 until length(corners):
+        c = corners[n]
+        if c.on.x > 0.55:
+            deep = ground(c.at) - c.at.y
+            k = 1 - soft(deep, 0.15, 1.1)
+            if k > 0:
+                paints[n] = mix(paints[n], colour(c.at), k)
+                corners[n] = Corner{at: vec3(c.at.x, c.at.y + 0.04 * k, c.at.z), facing: c.facing, on: vec2(blend(c.on.x, 1, k), 0)}
+    CaveTile{..t, walls: Mesh{corners: corners, faces: t.walls.faces}, paints: paints}
+
+# --- The hole in the ground ---
+
+# The faces of a piece of ground without those over a mouth: `step` is how far apart its
+# corners are. When nothing is taken away it is the same list.
+public define open_ground(caves: list of Cave, ground: Mesh, step: f32) -> list of Face:
+    example open_ground([], box_mesh(vec3(1, 1, 1)), 1) is box_mesh(vec3(1, 1, 1)).faces
+    if length(ground.corners) is 0 or step > 2: return ground.faces
+    # A mesh of ground begins in one corner and has the last of them in the other.
+    edit low = ground.corners[0].at
+    edit top = low
+    loop c in ground.corners:
+        low = vec3(least(low.x, c.at.x), least(low.y, c.at.y), least(low.z, c.at.z))
+        top = vec3(most(top.x, c.at.x), most(top.y, c.at.y), most(top.z, c.at.z))
+    near = loop c in caves where c.low.x < top.x and c.low.z < top.z and c.top.x > low.x and c.top.z > low.z and c.top.y > low.y: collect c
+    if length(near) is 0: return ground.faces
+    edit any = false
+    gone = loop c in ground.corners:
+        edit open = false
+        loop cave in near:
+            if within_box(cave.low, cave.top, c.at, 1):
+                if rock_in(cave.rooms, c.at.x, c.at.y, c.at.z) < step * 0.5 + 0.2: open = true
+        if open: any = true
+        collect open
+    if not any: return ground.faces
+    loop f in ground.faces where not gone[f.a] and not gone[f.b] and not gone[f.c]: collect f
+
+# Is a place on the ground whole, so that something can grow in it?
+public define grown_over(caves: list of Cave, p: Vec3) -> truth:
+    example grown_over([], vec3(0, 0, 0))
+    loop c in caves:
+        if within_box(c.low, c.top, p, 1):
+            if rock_in(c.rooms, p.x, p.y + 0.3, p.z) < 1.2: return false
+        # Room to see that there is a mouth.
+        loop m in c.mouths:
+            if distance(m, p) < 9: return false
+    true
+
+# ----- Tests (`orbit test` runs these) -----
+
+define level_ground(_p: Vec3) -> f32: 12
+
+# A ridge across the way, 40 metres high.
+define ridge_ground(p: Vec3) -> f32:
+    off = abs(p.x - 60) / 45
+    if off >= 1 then 5 else 5 + 40 * (1 - off * off)
+
+define earth(_p: Vec3) -> Vec3: vec3(0.3, 0.5, 0.2)
+
+define straight_cave(id: number, long: f32) -> Line:
+    tunnel_from(id, [vec3(0, 0, 0), vec3(long * 0.5, 0, 4), vec3(long, 0, 0)])
+
+define test_a_cave_has_a_mouth_and_rock_over_it():
+    c = new_cave(straight_cave(1, 120), level_ground)
+    require length(c.mouths) is 1 and length(c.rooms) > 40 and length(c.lights) > 4
+    # Open sky over the mouth, and from there one walks all the way in.
+    require rock_at([c], level_ground, vec3(0, 13, 0)) < 0
+    edit at = vec3(-6, 13, 0)
+    edit deepest: f32 = 12
+    loop i in 0 until 240:
+        x = i * 0.5 - 6
+        s = spline(c.line.points, 1)
+        side = if x < 0 then vec3(x, 0, 0) else spline_at(s, spline_near(s, vec3(x, 0, 0))).at
+        y = floor_under([c], level_ground, vec3(side.x, at.y + 0.9, side.z))
+        require abs(y - at.y) < 1.6
+        at = vec3(side.x, y, side.z)
+        deepest = least(deepest, y)
+        # Room for a head.
+        require rock_at([c], level_ground, vec3(at.x, at.y + 1.5, at.z)) < 0
+    require deepest < 12 - 7
+    # And nothing falls in from above.
+    loop r in part(c.rooms, 12, length(c.rooms)): require rock_at([c], level_ground, vec3(r.a.x, 11, r.a.z)) > 0
+
+define test_through_a_mountain_it_comes_out_again():
+    c = new_cave(straight_cave(2, 120), ridge_ground)
+    require length(c.mouths) is 2
+    require rock_at([c], ridge_ground, vec3(60, 30, 2)) > 0
+    require abs(floor_under([c], ridge_ground, vec3(119, 7, 0)) - 5) < 1.5
+
+# The walls of all the cubes together have an edge only out on the rim.
+define test_the_walls_have_no_holes():
+    c = new_cave(straight_cave(1, 70), level_ground)
+    edit d = new_dug()
+    require dig(edit d, [c], level_ground, earth, vec3(0, 12, 0), 100000)
+    edit sides: table of number = {}
+    edit faces = 0
+    loop t in d.tiles:
+        loop f in t.walls.faces:
+            faces += 1
+            a = spot_name(t.walls.corners[f.a].at)
+            b = spot_name(t.walls.corners[f.b].at)
+            e = spot_name(t.walls.corners[f.c].at)
+            loop pair in ["{a}|{b}", "{b}|{e}", "{e}|{a}"]: sides[pair] = get_or(sides, pair, 0) + 1
+    require faces > 3000
+    loop t in d.tiles:
+        loop f in t.walls.faces:
+            loop pair in [[f.a, f.b], [f.b, f.c], [f.c, f.a]]:
+                p = t.walls.corners[pair[0]].at
+                q = t.walls.corners[pair[1]].at
+                if p.y < 10.5 and q.y < 10.5 and spot_name(p) is not spot_name(q): require has(sides, "{spot_name(q)}|{spot_name(p)}")
+
+define spot_name(p: Vec3) -> text:
+    "{to_whole(round(p.x * 200))},{to_whole(round(p.y * 200))},{to_whole(round(p.z * 200))}"
+
+define test_only_what_is_new_is_dug():
+    a = new_cave(straight_cave(1, 60), level_ground)
+    b = new_cave(tunnel_from(2, [vec3(0, 0, 200), vec3(60, 0, 200)]), level_ground)
+    edit d = new_dug()
+    require dig(edit d, [a], level_ground, earth, vec3(0, 12, 0), 100000)
+    was = d.tiles
+    require not dig(edit d, [a], level_ground, earth, vec3(9, 12, 0), 100000)
+    # What was there stays until all of the new is ready.
+    require not dig(edit d, [a, b], level_ground, earth, vec3(0, 12, 0), 3)
+    require d.busy and length(d.tiles) is length(was)
+    loop _i in 0 until 1000:
+        if not d.busy: break
+        _ = dig(edit d, [a, b], level_ground, earth, vec3(0, 12, 0), 8)
+    require length(d.tiles) > length(was)
+    edit again = new_dug()
+    _ = dig(edit again, [a, b], level_ground, earth, vec3(0, 12, 0), 100000)
+    require length(again.tiles) is length(d.tiles)
+    loop t in d.tiles: require has(again.tiles, t)
+
+define test_the_ground_has_a_hole_at_the_mouth():
+    c = new_cave(straight_cave(1, 60), level_ground)
+    edit g = new_mesh()
+    loop n in 0 until 41 * 41: g.corners = append(g.corners, Corner{at: vec3(n % 41 - 20, 12, n // 41 - 20), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    loop k in 0 until 40:
+        loop i in 0 until 40: g.faces = append(g.faces, Face{a: k * 41 + i, b: k * 41 + i + 41, c: k * 41 + i + 1})
+    left = open_ground([c], g, 1)
+    require length(left) < length(g.faces) and length(left) > length(g.faces) // 2
+    loop f in left: require rock_at([c], (_p: Vec3) -> f32: 100, g.corners[f.a].at) > 0
+    require not grown_over([c], vec3(1, 12, 0)) and grown_over([c], vec3(-15, 12, 0))

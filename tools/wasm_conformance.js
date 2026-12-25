@@ -194,6 +194,29 @@ async function wilds() {
   if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
 }
 
+// One line becomes the same town, forest and cave on the page as on its own, with nothing drawn.
+async function realm() {
+  const source = path.join(TMP, 'realm.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/realm/realm.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'realm.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  program.start(7n);
+  program.do_all();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  const drawn_again = () => {
+    program.go_to(0n);
+    program.do_all();
+  };
+  for (let i = 0; i < 4; i++) drawn_again();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 6; i++) drawn_again();
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when the same is drawn again');
+}
+
 // A page may ask for a text as often as it likes: each answer is given back at
 // the next call.
 async function answers() {
@@ -346,6 +369,7 @@ async function alone() {
     await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
+    await realm().catch((e) => wrong.push(`examples/realm  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
