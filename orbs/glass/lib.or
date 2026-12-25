@@ -1,0 +1,227 @@
+# glass - what one sees through, and that bends what is behind it: windows, bottles, balls,
+# ice and gems, clear or frosted.
+#
+#   Glass  window_glass  frosted_glass  solid_glass  thin_glass  glass_look  glazed
+#   for a look of your own: Melt  melted  Pane  stand_glass  glassy
+#
+#   look = glass_look()
+#   draw_scene(edit r, v, all + [glazed(copies(box, panes, matte), look, window_glass())])
+#
+# The light is followed into the glass, through it, round inside it where it cannot get out, and
+# on to what it meets behind. The colour of an item is what is left of white light after
+# `Glass.deep` metres of it, so a thick piece is darker than a thin one. See README.md.
+
+use gpu
+use math
+use render
+use shader
+use shape
+
+# `rough` is 0 for clear and 1 for so frosted that only light and shadow come through. `index`
+# is how much it bends: 1.33 for water and ice, 1.5 for glass, 2.4 for a diamond, 1 for not at
+# all. `splits` is how far apart it brings the colours, 0.03 for crystal. `deep` is how many
+# metres of it give the colour of the item. `wavy` is how uneven it is, as old windows are.
+# `form` is what the light goes through: "box" for panes and blocks, "round" for balls, gems and
+# all that is one lump, "thin" for what is hollow, as a bottle, and then `wall` metres thick.
+# `fills` is how large the model is where its item has size 1.
+public type Glass: rough: f32, index: f32, splits: f32, deep: f32, wavy: f32, form: text, wall: f32, fills: Vec3
+
+# The same as the card has it, `melted(g)`.
+public type Melt: rough: f32, index: f32, splits: f32, deep: f32, wavy: f32, form: f32, wall: f32, fills: Vec3
+
+# What a pixel of glass is given: that of a `Surface`, and what it is a piece of.
+public type Pane: at: Vec4, place: Vec3, facing: Vec3, paint: Vec3, on: Vec2, own: Vec3, across: Vec3, turned: Quat, middle: Vec3, half: Vec3
+
+# --- Light in glass, on the card ---
+
+# What came out on the other side: where, which way, and how many metres of glass it went.
+type Out: place: Vec3, way: Vec3, long: f32
+
+# `way` as it goes on in what is `eta` times as thin, through a side that faces `facing`. All 0
+# when it cannot get out and is thrown back.
+define bend(way: Vec3, facing: Vec3, eta: f32) -> Vec3:
+    c = 0 - dot(way, facing)
+    k = 1 - eta * eta * (1 - c * c)
+    if k < 0: return vec3(0, 0, 0)
+    add(scale(way, eta), scale(facing, eta * c - sqrt(k)))
+
+define back_from(way: Vec3, facing: Vec3) -> Vec3:
+    sub(way, scale(facing, 2 * dot(way, facing)))
+
+# One where `x` is above 0, and below 0 else.
+define side_of(x: f32) -> f32: if x < 0 then -1 else 1
+
+# How far it is to the inside of a box, seen from `p` in it along `way`, along one of its sides.
+define far_to(p: f32, way: f32, half: f32) -> f32:
+    if abs(way) < 0.00001 then 100000 else max((side_of(way) * half - p) / way, 0)
+
+# Follows light that comes in at `place` through a piece of glass, until it gets out.
+define followed(place: Vec3, facing: Vec3, way: Vec3, middle: Vec3, half: Vec3, turned: Quat, g: Melt) -> Out:
+    back = quat_back(turned)
+    edit p = turn(back, sub(place, middle))
+    edit w = turn(back, bend(way, facing, 1 / g.index))
+    edit long: f32 = 0
+    loop i in 0 until 5:
+        edit side = vec3(0, 0, 0)
+        edit far: f32 = 0
+        if g.form < 0.5:
+            x = far_to(p.x, w.x, half.x)
+            y = far_to(p.y, w.y, half.y)
+            z = far_to(p.z, w.z, half.z)
+            far = min(x, min(y, z))
+            side = if x <= y and x <= z then vec3(side_of(w.x), 0, 0) else if y <= z then vec3(0, side_of(w.y), 0) else vec3(0, 0, side_of(w.z))
+        else:
+            # As in a ball, when all is measured in halves of the piece.
+            q = vec3(p.x / half.x, p.y / half.y, p.z / half.z)
+            u = vec3(w.x / half.x, w.y / half.y, w.z / half.z)
+            a = dot(u, u)
+            b = dot(q, u)
+            far = max((sqrt(max(b * b - a * (dot(q, q) - 1), 0)) - b) / a, 0)
+            e = add(q, scale(u, far))
+            side = norm(vec3(e.x / half.x, e.y / half.y, e.z / half.z))
+        long += far
+        p = add(p, scale(w, far))
+        out = bend(w, scale(side, -1), g.index)
+        if dot(out, out) > 0.5: return Out{place: add(middle, turn(turned, p)), way: norm(turn(turned, out)), long: long}
+        # The last time it gets out all the same.
+        if i < 4: w = back_from(w, side)
+    Out{place: add(middle, turn(turned, p)), way: norm(turn(turned, w)), long: long}
+
+# Where the corners of glass stand.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define stand_glass(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, glass: Melt, air: Air) -> Pane:
+    it = items[item]
+    s = stand_whole(corner, item, corners, faces, items, air)
+    Pane{at: s.at, place: s.place, facing: s.facing, paint: s.paint, on: s.on, own: s.own, across: s.across, turned: s.turned, middle: it.at, half: scale(times(it.size, glass.fills), 0.5)}
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# How much of the light of each colour is left.
+define left_of(paint: Vec3, long: f32, deep: f32) -> Vec3:
+    n = long / max(deep, 0.0001)
+    vec3(pow(max(paint.x, 0.0001), n), pow(max(paint.y, 0.0001), n), pow(max(paint.z, 0.0001), n))
+
+# A pixel of glass, with what is behind it. `k` is its surface: `rough` how frosted it is just
+# there and `facing` which way it faces, so that scratches, dew and frost can be laid on it, and
+# `colour` what lies on it and does not let light through, as dirt.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define glassy(k: Skin, s: Pane, g: Melt, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, through: Picture, mist_picture: Picture) -> Vec4:
+    way = norm(sub(s.place, air.eye))
+    # What is thrown back from the front of it.
+    seen_way = back_from(way, k.facing)
+    edit seen = whole_sky(seen_way, air, blocks)
+    if k.rough < 0.45: seen = mix(mirrored(s.place, seen_way, air, depths, before, before_air, blocks), seen, soft(0.25, 0.45, k.rough))
+    surface = Surface{at: s.at, place: s.place, facing: k.facing, paint: s.paint, on: s.on, own: s.own, deep: 0, across: s.across, turned: s.turned}
+    edit front = lit_with(Skin{..k, rough: max(k.rough, 0.06), metal: 0}, surface, seen, air, lamps, near_shade, far_shade, open)
+    # Frost shines when the sun is behind it.
+    front = add(front, scale(times(air.sunlight, s.paint), k.rough * k.rough * sun_through(s.place, way, k.facing, air, near_shade, far_shade)))
+    # And what goes into it, and comes out on the other side.
+    slant = clamp(0 - dot(way, k.facing), 0, 1)
+    thrown = 0.04 + 0.96 * pow(1 - slant, 5)
+    out = if g.form > 1.5 then Out{place: s.place, way: way, long: g.wall * 2 / sqrt(1 - (1 - slant * slant) / (g.index * g.index))} else followed(s.place, k.facing, way, s.middle, s.half, s.turned, g)
+    left = scale(left_of(s.paint, out.long, g.deep), (1 - thrown) * (1 - thrown))
+    behind = seen_through(out.place, out.way, k.rough, g.splits, air, depths, through, blocks)
+    # Where it comes out as it went in, what is there already is left to shine through: that is
+    # sharper than the picture of it.
+    aside = magnitude(cross(sub(out.place, s.place), way)) / (max(dot(sub(s.place, air.eye), air.ahead), 0.01) * air.lens.y) * through.height * 0.5
+    stays = min(left.x, min(left.y, left.z)) * soft(0.9999, 0.99995, dot(out.way, way)) * (1 - soft(0.5, 2, aside)) * (1 - soft(0.02, 0.08, k.rough))
+    # Haze and mist before the glass are in what is behind it already.
+    lit_there = finished(front, s.place, air)
+    dark = finished(vec3(0, 0, 0), s.place, air)
+    clear = through_mist(s.place, air, mist_picture)
+    c = add(times(behind, sub(left, vec3(stays, stays, stays))), scale(vec3(lit_there.x - dark.x, lit_there.y - dark.y, lit_there.z - dark.z), clear))
+    covers = 1 - stays
+    vec4(c.x / covers, c.y / covers, c.z / covers, covers)
+
+# How much of the sun goes through frost towards the eye.
+define sun_through(place: Vec3, way: Vec3, facing: Vec3, air: Air, near_shade: Picture, far_shade: Picture) -> f32:
+    if dot(facing, air.sun) > 0: return 0.03 * sun_at(place, facing, air, near_shade, far_shade)
+    toward = max(dot(way, air.sun), 0)
+    (0.06 + 0.5 * pow(toward, 8)) * sun_at(place, scale(facing, -1), air, near_shade, far_shade)
+
+define paint_glass(s: Pane, glass: Melt, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, through: Picture, mist_picture: Picture) -> Vec4:
+    away = sub(air.eye, s.place)
+    edit facing = norm(s.facing)
+    # Seen from the inside it is the other side of it.
+    if dot(facing, away) < 0: facing = scale(facing, -1)
+    if glass.wavy > 0:
+        slope = noise_slope(scale(s.own, 3))
+        facing = uneven(facing, turn(s.turned, vec3(slope.x, slope.y, slope.z)), glass.wavy * 0.1)
+    k = Skin{colour: vec3(0, 0, 0), facing: facing, rough: glass.rough, metal: 0, glow: 0}
+    glassy(k, s, glass, air, lamps, near_shade, far_shade, open, depths, before, before_air, blocks, through, mist_picture)
+
+# --- For the program ---
+
+# Once, when the card is there: it does for all glass.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define glass_look() -> Look:
+    own_form(shader_of(stand_glass), shader_of(paint_glass))
+
+# Clear, in panes and blocks: `box_mesh(vec3(1, 1, 1))` with items as large as each is.
+public define window_glass(wavy: f32 = 0) -> Glass:
+    example window_glass().rough is 0
+    Glass{rough: 0, index: 1.5, splits: 0, deep: 0.02, wavy: wavy, form: "box", wall: 0, fills: vec3(1, 1, 1)}
+
+# Panes and blocks that let the light in, and nobody's eyes.
+public define frosted_glass(rough: f32 = 0.5) -> Glass:
+    example frosted_glass().rough is 0.5
+    Glass{..window_glass(), rough: rough}
+
+# One lump of glass, such as a ball, a lens or a gem: `lathe` or `stone_mesh` one metre across.
+public define solid_glass(splits: f32 = 0) -> Glass:
+    example solid_glass().form is "round"
+    Glass{..window_glass(), splits: splits, deep: 0.5, form: "round"}
+
+# What is hollow: a bottle, a lamp, a greenhouse in one piece. `wall` is how thick it is.
+public define thin_glass(wall: f32 = 0.004) -> Glass:
+    example thin_glass().form is "thin"
+    Glass{..window_glass(), form: "thin", wall: wall, deep: 0.01}
+
+# The same things, made of glass. It comes last in what `draw_scene` gets, after smoke and
+# sparks that are to be seen through it.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define glazed(c: Copies, look: Look, g: Glass) -> Copies:
+    edit more = c.more
+    more["glass"] = one(melted(g))
+    Copies{..c, look: some(look), more: more, shade: false}
+
+# For a look of your own, that reads it as `glass: Melt`.
+public define melted(g: Glass) -> Melt:
+    example melted(solid_glass()).form is 1
+    require g.form is "box" or g.form is "round" or g.form is "thin"
+    require g.index >= 1 and g.deep > 0
+    Melt{rough: clamp(g.rough, 0, 1), index: g.index, splits: g.splits, deep: g.deep, wavy: g.wavy, form: if g.form is "box" then 0 else if g.form is "round" then 1 else 2, wall: g.wall, fills: g.fills}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_a_pane_lets_light_out_as_it_came_in():
+    way = norm(vec3(0.5, -0.2, -1))
+    pane = melted(window_glass())
+    out = followed(vec3(0.1, 0.1, 0.005), vec3(0, 0, 1), way, vec3(0, 0, 0), vec3(1, 1, 0.005), quat_none(), pane)
+    require dot(out.way, way) > 0.9999
+    require abs(out.place.z + 0.005) < 0.0001 and out.long > 0.01 and out.long < 0.0135
+
+define test_a_ball_turns_the_world_upside_down():
+    ball = melted(solid_glass())
+    high = followed(vec3(0, 0.3, 0.4), vec3(0, 0.6, 0.8), vec3(0, 0, -1), vec3(0, 0, 0), vec3(0.5, 0.5, 0.5), quat_none(), ball)
+    low = followed(vec3(0, -0.3, 0.4), vec3(0, -0.6, 0.8), vec3(0, 0, -1), vec3(0, 0, 0), vec3(0.5, 0.5, 0.5), quat_none(), ball)
+    require high.way.y < -0.3 and low.way.y > 0.3
+    # Straight through its middle nothing happens.
+    middle = followed(vec3(0, 0, 0.5), vec3(0, 0, 1), vec3(0, 0, -1), vec3(0, 0, 0), vec3(0.5, 0.5, 0.5), quat_none(), ball)
+    require middle.way.z < -0.9999 and abs(middle.long - 1) < 0.001
+
+define test_a_turned_piece_is_turned_inside_too():
+    pane = melted(window_glass())
+    turned = quat_about(vec3(0, 1, 0), 0.7)
+    facing = turn(turned, vec3(0, 0, 1))
+    out = followed(scale(facing, 0.05), facing, scale(facing, -1), vec3(0, 0, 0), vec3(1, 1, 0.05), turned, pane)
+    require abs(out.long - 0.1) < 0.0001 and distance(out.place, scale(facing, -0.05)) < 0.0001
+
+define test_light_bends_and_goes_out():
+    require distance(bend(vec3(0, -1, 0), vec3(0, 1, 0), 0.6), vec3(0, -1, 0)) < 0.0001
+    # Too flat a way out of glass is no way out.
+    require magnitude(bend(norm(vec3(1, -0.2, 0)), vec3(0, 1, 0), 1.5)) is 0
+    # Twice as deep lets a half through twice.
+    require abs(left_of(vec3(0.5, 1, 1), 2, 1).x - 0.25) < 0.0001

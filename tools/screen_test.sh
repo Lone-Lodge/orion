@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `face`, `soft`, `water`, `patchwork`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine` and `material`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `face`, `soft`, `water`, `patchwork`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `trail` and `glass`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb cloth hair face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven flat material window; do
+for name in card render vfx glb cloth hair face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven flat material trail glass window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -70,6 +70,10 @@ limit 100 "$work/flat" > "$work/flat.txt" 2>&1
 judge flat "$work/flat.txt" "flat: drawn"
 limit 100 "$work/material" > "$work/material.txt" 2>&1
 judge material "$work/material.txt" "material: worn"
+limit 100 "$work/trail" > "$work/trail.txt" 2>&1
+judge trail "$work/trail.txt" "trail: left behind"
+limit 100 "$work/glass" > "$work/glass.txt" 2>&1
+judge glass "$work/glass.txt" "glass: seen through"
 limit 100 "$work/ui" > "$work/ui.txt" 2>&1
 judge ui "$work/ui.txt" "ui: drawn"
 limit 200 "$work/vista" > "$work/vista.txt" 2>&1
@@ -92,7 +96,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth hair face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven flat material window; do
+    for name in card render vfx glb cloth hair face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven flat material trail glass window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 300 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -114,6 +118,8 @@ else
     judge "page, heaven" "$work/heaven.page.txt" "heaven: shown"
     judge "page, flat" "$work/flat.page.txt" "flat: drawn"
     judge "page, material" "$work/material.page.txt" "material: worn"
+    judge "page, trail" "$work/trail.page.txt" "trail: left behind"
+    judge "page, glass" "$work/glass.page.txt" "glass: seen through"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
     judge "page, vista" "$work/vista.page.txt" "vista: seen"
     judge "page, inspect" "$work/inspect.page.txt" "inspect: drawn"

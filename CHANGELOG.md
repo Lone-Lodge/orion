@@ -24,6 +24,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   third less than before. `examples/listen` is a house to walk through with the ears.
 - **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
   and are unpacked as they are heard.
+- **`trail` orb** - what fast things leave behind them: light along a sword, smoke after a rocket, and air that
+  bends what is seen through it. A stroke of four pictures is still an arc.
+- **`glass` orb** - glass that bends what is behind it, clear, coloured or frosted, in panes, blocks, balls and
+  bottles. `render` has `through` and `seen_through` for looks of one's own, and a game without glass pays nothing.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the

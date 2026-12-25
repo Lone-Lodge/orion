@@ -97,7 +97,7 @@ grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(pai
 ```
 
 It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
-`near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
+`near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `through`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
 `examples/town` has land and water made like this.
 
 **Skin** is ready made: `look: some(skin_look())`. Light goes a few millimetres into it, so
@@ -113,6 +113,9 @@ the picture is made into the colours of a screen when all is drawn. For water an
   along a way: the things in the picture, the blocks, or the sky. Hand it to `lit_with` as what is `seen`.
 - `behind_at(place, air, depths, behind)` is what is solid behind a place, and how far
   behind. Move the place a little and it is bent, as through waves.
+- `seen_through(place, way, rough, splits, air, depths, through, blocks)` is what is seen through glass, clear or
+  frosted, from where the light leaves it. `through` is what is drawn before that look in the list, in six
+  sizes, and is only made when a look asks for it. The orb [`glass`](../glass/README.md) is made with it.
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
   Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
   is multiplied by `through_mist(place, air, mist_picture)` instead.
@@ -126,7 +129,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
