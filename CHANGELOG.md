@@ -231,6 +231,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A list that began with a `u8`**, and whose type nobody wrote, refuses a wider number; 300 went
+  in as 44. `list of u8` written out goes round as before.
+- **A text, a list or a record given to a parameter without a type** is refused when the program
+  is built, with the type to write. Such a parameter is a number, and got an address.
+- **`append` grows a list where it stands, wherever it lies**: in another list, a table, a field
+  or an `edit` parameter, and also as `append(append(xs, a), b)` and `xs += [a, b]`. Whether somebody
+  else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
+  `orbit slowfacts`, which listed those that copied, is gone.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
@@ -261,6 +269,19 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
+  whole 1, and was read as 5e-324.
+- **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
+  gives out. A program that used both orbs was told to say which `Tile` it meant.
+- **A parameter's default is worked out by the orb that wrote it.** `use ui (new_ui)` was not enough
+  to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
+- **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
+- **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
+- **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
+  as texts, `t["5"]` finds what `t[5]` does, and a key that is no number may stand among them.
+- **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
+  of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
+  Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
   is made for what that function answers, and not for a number.
 - A key that is down when a window opens is down in its first `Screen` too.
