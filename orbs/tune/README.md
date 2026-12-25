@@ -110,12 +110,12 @@ dial speed = 0
 event horn
 
 mix:
-    grains(motor, speed, 1 + speed * 0.2) + saw(vary(190, 200)) * told(horn, 0.05, 0.9)
+    grains(motor, speed, 1 + speed * 0.2, 0.08, 0.01) + saw(vary(190, 200)) * told(horn, 0.05, 0.9)
 ```
 
 ```orion
 _ = takes_in(source)                                                    # the files it asks for
-read_tune(source, [Take{name: "motor", sound: recording_in(bytes)}])
+read_tune(source, [Take{name: "motor.ogg", sound: recording_in(bytes)}])
 tell(edit s, id, "horn")
 ```
 
