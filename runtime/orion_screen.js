@@ -218,6 +218,10 @@ function screenCard(device, adapter, canvas) {
       put(it.buffer, 0, items.length ? items : new Uint8Array(256));
       it.bytes = bytes;
     },
+    bufferPart(id, at, items) {
+      send();
+      if (items.length) put(things[id].buffer, at, items);
+    },
     picture(width, height, pixels, format = FORMAT) {
       const most = device.limits.maxTextureDimension2D;
       if (width > most || height > most) return `this card takes pictures up to ${most} pixels wide and high`;
@@ -380,6 +384,7 @@ async function orionScreen(canvas, wasm, write) {
     card_buffer: (at, n) => card.buffer(bytes(at, n)),
     card_room: (n) => card.room(n),
     card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
+    card_buffer_part: (id, from, at, n) => card.bufferPart(id, from, bytes(at, n)),
     card_read: canWait ? new WebAssembly.Suspending(read) : () => {
       write('orion: this browser cannot wait for the graphics card, so nothing can be read back from it here\n', true);
       throw new OrionExit(1);

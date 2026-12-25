@@ -351,6 +351,20 @@ i64 gpu_buffer_set(i64 id, const void *list) {
     return 0;
 }
 
+/* The items of `list` written over those that lie from byte `at` on. */
+i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
+    gift g;
+    VkDeviceSize bytes = (VkDeviceSize)(list_length(list) * list_item_bytes(list));
+    if (!bytes) return 0;
+    list_copy_to(lend(bytes, &g), list, bytes);
+    pass_end();
+    in_order();
+    VkBufferCopy part = {g.from, (VkDeviceSize)at, bytes};
+    pvkCmdCopyBuffer(commands(), g.buffer, thing_at(id)->buffer, 1, &part);
+    in_order();
+    return 0;
+}
+
 /* What lies in the card's memory now, written over the items of `list`, which nobody
  * else has. */
 i64 gpu_buffer_get(i64 id, void *list) {
