@@ -40,10 +40,10 @@ const orionLive = (() => {
   const tidy = () => { for (const name of [...files.keys()]) if (isOwn(name) && name !== 'live/wrong') files.delete(name); };
   // The last picture, over the canvas until the new version has its first.
   const coverOf = (canvas) => {
-    const cover = document.createElement('canvas'), at = canvas.getBoundingClientRect();
+    const cover = document.createElement('canvas');
     cover.width = canvas.width;
     cover.height = canvas.height;
-    cover.style.cssText = `position:absolute;pointer-events:none;left:${at.left + scrollX}px;top:${at.top + scrollY}px;width:${at.width}px;height:${at.height}px`;
+    cover.style.cssText = `position:absolute;pointer-events:none;left:${canvas.offsetLeft}px;top:${canvas.offsetTop}px;width:${canvas.offsetWidth}px;height:${canvas.offsetHeight}px`;
     cover.getContext('2d').drawImage(canvas, 0, 0);
     canvas.after(cover);
     return cover;
