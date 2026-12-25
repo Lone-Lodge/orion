@@ -103,16 +103,16 @@ async function swarm() {
 }
 
 // A castle that is shot at falls the same way on all cores and on the page's only one.
-// So does a car with a trailer over hills and a hanging bridge, and a town that is torn down.
-// Marbles on planks fall the same too, and are heard the same.
+// So does a car with a trailer over hills and a hanging bridge, a town that is torn down,
+// and a crowd that is led up a stair. Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
   fs.copyFileSync(path.join(ROOT, `examples/${name}/${name}.or`), source);
   await run(ORBIT, ['web', source], 60000);
-  const native = (await run(ORBIT, ['run', source], 60000)).out;
+  const native = (await run(ORBIT, ['run', source, '--', 'count'], 60000)).out;
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env });
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
   const program = host.start(instance);
   program.start();
   program.do_all();
@@ -293,7 +293,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
