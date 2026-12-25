@@ -37,7 +37,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdCopyBuffer) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
     X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage)
 #define VK_SWAP(X) \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
@@ -663,15 +663,26 @@ i64 gpu_draw_counted(i64 look, i64 counted) {
     return 0;
 }
 
-i64 gpu_run(i64 work, i64 turns) {
+static void run_ready(i64 work) {
     thing *t = thing_at(work);
     pass_end();
     in_order();
     VkDescriptorSet set = gifts_set(t);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->pipeline);
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
+}
+
+i64 gpu_run(i64 work, i64 turns) {
+    run_ready(work);
     i64 groups = (turns + 63) / 64;
     pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1);
+    in_order();
+    return 0;
+}
+
+i64 gpu_run_counted(i64 work, i64 counted) {
+    run_ready(work);
+    pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, 0);
     in_order();
     return 0;
 }

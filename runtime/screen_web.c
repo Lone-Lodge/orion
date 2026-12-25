@@ -45,6 +45,7 @@ void PAGE(card_target)(int id);
 void PAGE(card_draw)(int look, int corners, int items);
 void PAGE(card_draw_counted)(int look, int counted);
 void PAGE(card_run)(int work, int turns);
+void PAGE(card_run_counted)(int work, int counted);
 void PAGE(card_forget)(int id);
 int PAGE(card_there)(int id);
 
@@ -124,5 +125,6 @@ i64 gpu_target(i64 id) { page_card_target((int)id); return 0; }
 i64 gpu_draw(i64 look, i64 corners, i64 items) { page_card_draw((int)look, (int)corners, (int)items); return 0; }
 i64 gpu_draw_counted(i64 look, i64 counted) { page_card_draw_counted((int)look, (int)counted); return 0; }
 i64 gpu_run(i64 work, i64 turns) { page_card_run((int)work, (int)turns); return 0; }
+i64 gpu_run_counted(i64 work, i64 counted) { page_card_run_counted((int)work, (int)counted); return 0; }
 i64 gpu_forget(i64 id) { page_card_forget((int)id); return 0; }
 i64 gpu_there(i64 id) { return page_card_there((int)id); }

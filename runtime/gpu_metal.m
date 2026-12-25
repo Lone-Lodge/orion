@@ -414,7 +414,8 @@ i64 gpu_draw_counted(i64 look, i64 counted) {
     return 0;
 }
 
-i64 gpu_run(i64 work, i64 turns) {
+/* `turns`, or when it is below 0 as many as the card has counted in `counted`. */
+static void run(i64 work, i64 turns, i64 counted) {
     @autoreleasepool {
         OrionThing *t = thing_at(work);
         uint32_t sizes[SLOTS];
@@ -427,12 +428,16 @@ i64 gpu_run(i64 work, i64 turns) {
             if (gifts[i].picture) [counting setTexture:gifts[i].picture atIndex:i];
             else if (gifts[i]) [counting setBuffer:gifts[i].buffer offset:gifts[i].from atIndex:i];
         }
-        [counting dispatchThreadgroups:MTLSizeMake((NSUInteger)(turns + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        MTLSize group = MTLSizeMake(64, 1, 1);
+        if (turns < 0) [counting dispatchThreadgroupsWithIndirectBuffer:thing_at(counted).buffer indirectBufferOffset:0 threadsPerThreadgroup:group];
+        else [counting dispatchThreadgroups:MTLSizeMake((NSUInteger)(turns + 63) / 64, 1, 1) threadsPerThreadgroup:group];
         [counting endEncoding];
         gifts_done();
-        return 0;
     }
 }
+
+i64 gpu_run(i64 work, i64 turns) { run(work, turns, 0); return 0; }
+i64 gpu_run_counted(i64 work, i64 counted) { run(work, -1, counted); return 0; }
 
 /* The commands hold on to what they use, so it can be let go at once. */
 i64 gpu_forget(i64 id) {

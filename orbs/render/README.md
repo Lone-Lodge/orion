@@ -148,7 +148,9 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
 6. The glow around what is bright, near and far, then colours, and soft edges.
 
 It is drawn with up to two pixels for each that is seen, sideways and down, and with fewer
-when the card is late. `new_render(1.5)` settles it.
+when the card is late or the screen is so dense that nobody tells them apart. A card that is late
+also gets coarser pieces, shadows that last for some pictures and less light to follow.
+`new_render(1.5)` settles it, and leaves nothing out.
 
 A look with corners of its own may move them farther out than the model reaches: say so in
 `Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is

@@ -4,19 +4,18 @@ Trees that grow from a number, with trunk, limbs, twigs and every leaf as a mode
 Thousands of them stand in a forest, move in the wind and let the sun shine through.
 
 ```orion
-g = grow(oak(), 3)
-t = plant(g)
-places = [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]
+t = plant(grow(oak(), 3))
+edit g = grove(t, [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
 
 # For each picture:
-draw_scene(edit r, v, standing(t, places, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}))
+draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}))
 ```
 
 | | |
 |---|---|
 | kinds | `TreeKind` `oak` `birch` `spruce` `bush` |
 | grow | `grow` `Grown` |
-| draw | `plant` `Tree` `standing` `Wind` |
+| draw | `plant` `Tree` `grove` `Grove` `standing` `forget_grove` `Wind` |
 
 - **The same number gives the same tree**, everywhere. `grow` needs no graphics card, and what
   it answers has the bark as meshes and the leaves as one.
@@ -28,6 +27,7 @@ draw_scene(edit r, v, standing(t, places, v.eye.from, Wind{way: vec3(1, 0, 0), t
   over the forest, limbs sway and twigs tremble. Shadows go with it.
 - **Leaves let light by**, from the sun when one looks towards it, and in part the light that
   goes from thing to thing (`leafy` in [`render`](../render/README.md)).
+- **A grove lies on the card**, and is sent there again only when the eye has gone some metres.
 - `plant` takes up to about a second for the largest, so do it once for each and let
   many copies share it. Four of each kind, turned and of different size, are a forest.
 
