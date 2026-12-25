@@ -16,6 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   music.
 - **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
   `.wav` is dropped in the page, or given to the program when it is run.
+- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
+  models from Blender. Finds hips, back, arms and legs in a model by itself.
 - **`glb` orb** - models from Blender and other programs, with their pictures, bones and
   movements: thousands that stand still, or each in a stance of its own, bent by the card.
 - **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
@@ -161,6 +163,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A whole number is no longer taken for the address of a value.** The heap let go of a word
+  that looked like one when it was let go, also when it had been a number all along. In a web page,
+  where addresses are small, that freed what was still in use and ended in "memory access out of
+  bounds". Now all that holds a value writes down that it does, and lets go of only that.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.

@@ -16,8 +16,12 @@ through its movements. The page has buttons for them, and for how many, how larg
 fast. A sound goes to the figure that is chosen: it is heard from where that one stands, and
 follows its pace.
 
+A model with arms and legs can also walk by itself: then it goes where it is dragged by the
+rules of `motion`, and not as recorded. And a wooden man beside it can imitate all it does.
+
 It is all in `models.or`: `glb` reads and draws, `sound` reads and plays, `assets` fetches what
 was dropped, and going from one movement to another is `mix_stance`.
+`puppet` is what lies between recorded movements and the figures of `motion`.
 
 - `whale.glb` is made by `whale.py` in Blender (`blender -b -P whale.py`), and `tune.wav` by
   `tune.py`.
