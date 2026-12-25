@@ -61,7 +61,9 @@ it is worked on: it says 0, `""`, `false` or the first choice where `load_game` 
 
 - The files are in `%APPDATA%\Island` on Windows, `~/Library/Application Support/Island` on Mac and
   `~/.local/share/Island` on Linux, or under `ORION_SAVES` if that is set.
-- A page has room for about nine megabytes in all, and a browser that is told to forget does.
+- In a page all that is smaller than a megabyte shares room for about nine. What is larger goes in the
+  browser's database, where there is room for much more: it can be opened a moment after the page has
+  started, and `save_game` answers before it is there. A browser that is told to forget does.
 - The program waits for the disk. 100,000 objects, 3.5 MB, take about 10 ms to save, 20 to open, and
   0.8 s the first time after their type has changed (cloud Linux).
 - What `pack` gives is smaller, but is only read by a program with the very same types.
