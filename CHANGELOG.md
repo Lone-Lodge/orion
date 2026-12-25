@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Skin from photographs in `face`** - colour, pores and folds that were there, for young and old, and `drawn_down`:
+  the fine hair along a hairline, that one sees through. Brows and lashes are as thin as they are.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.
