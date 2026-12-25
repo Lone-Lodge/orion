@@ -318,6 +318,7 @@ i en text: `ability`. Figurer som ser, minns och själva räknar ut av reglerna 
 ligger i `mind`, och små neurala nät som lär sig medan spelet går i `brain`.
 Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`,
 och hår, man och päls i `hair`.
+Gelé, bollar som plattas till, plåt som bucklas och lera som tar avtryck finns i `soft`.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
 `tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
 
