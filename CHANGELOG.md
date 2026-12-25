@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`--times`** - what each picture's time goes to, by orb and function in the program and by shader on the card:
   `orbit run --times` keeps it as text, and the meter of a page built with `orbit web --times` shows it with a strip of
   the last pictures. A press on one of them tells of that picture.
+- **`examples/stress`** - how much the engine manages in sixty pictures a second: one thing at a
+  time is turned up, stones, blocks, grass, trees, people, falling bodies, water and lamps, until
+  pictures come late, and the page tells how many it was and whether the program or the card
+  held it back. `tools/speed_test.sh` counts a small scene of each.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and

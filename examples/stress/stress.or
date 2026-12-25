@@ -1,0 +1,349 @@
+# How much of one thing at a time the engine draws and works out before it no longer makes sixty
+# pictures a second: stones, blocks that move, grass, trees, people, bodies that fall, water, lamps.
+#
+#   orbit run stress.or           all of them in a window, with the answers in the terminal
+#   orbit run stress.or -- trees  only that one, and with a number after it just so many of them
+#   orbit web stress.or           for the page, where index.html shows the answers
+#
+# It asks for twice as much each time until pictures come late, and then looks for the limit in
+# between. So nothing ever takes much more than two pictures' time, and it stops by itself.
+
+use gpu
+use physics
+use render
+use shape
+use throng
+use tree (Tree, Grove, birch, forget_grove, grove, grow, oak, plant, spruce, standing)
+use water
+use window
+use world
+
+# One thing to turn up: how many to begin with, and how many are enough for anybody.
+type Kind: name: text, first: number, most: number
+
+kinds = [
+    Kind{name: "nothing", first: 0, most: 0}, Kind{name: "stones", first: 2000, most: 256000}, Kind{name: "blocks", first: 500, most: 128000},
+    Kind{name: "grass", first: 5000, most: 320000}, Kind{name: "trees", first: 60, most: 30720}, Kind{name: "people", first: 100, most: 12800},
+    Kind{name: "falling", first: 60, most: 15360}, Kind{name: "water", first: 4096, most: 262144}, Kind{name: "lamps", first: 4, most: 1024}
+]
+
+# The try that goes on: `good` is the most that kept up and `bad` the least that did not, or 0.
+# `late` is how long a picture may take on average. `turns` and `took` are the pictures that
+# count, after the `settles` that do not, and `again` that it was late once and gets another try.
+type Trial: kind: number, many: number, good: number, bad: number, late: f32, settles: number, turns: number, took: f32, again: truth, going: truth, only: number, level: number
+
+type Fall: who: World, bodies: Column<Body>, space: Space, ids: list of Id, next: number
+
+type Shown: render: Render, kind: number, many: number, block: Model, round_one: Model, ground: Copies, stones: list of Copies, grass: Copies, trees: list of Tree, groves: list of Grove, wardrobe: Wardrobe, people: Throng, close: Close, fall: Fall, water: Water, sheet: maybe WaterView, wide: f32
+
+settles = 14
+counted = 36
+unit = Vec3{x: 1, y: 1, z: 1}
+
+# --- How far to go ---
+
+define trial() -> Trial: slot_get("trial")
+
+define new_trial(kind: number, only: number, late: f32, level: number) -> Trial:
+    Trial{kind: kind, many: kinds[kind].first, good: -1, bad: 0, late: late, settles: settles, turns: 0, took: 0, again: false, going: true, only: only, level: level}
+
+# Tries all of them, one after the other.
+public define try_all(): slot_set("trial", new_trial(0, -1, 0.0185, -1))
+
+# Tries only one, by its number in `kinds`.
+public define try_one(kind: number): slot_set("trial", new_trial(clamp(kind, 0, length(kinds) - 1), kind, 0.0185, -1))
+
+# Shows so many of one thing and leaves it at that.
+public define hold(kind: number, many: number): slot_set("trial", Trial{..new_trial(clamp(kind, 0, length(kinds) - 1), kind, 1, -1), many: clamp(many, 0, kinds[kind].most), going: false})
+
+public define is_going() -> truth: trial().going
+
+# A picture has been shown, and it came `took` seconds after the one before.
+define after_picture(edit t: Trial, took: f32):
+    # What is made anew takes its time once, and says nothing of the pictures after it.
+    if t.settles > 0:
+        t.settles -= 1
+        t.took += took
+        if t.took > 1.5 and t.settles > 3: t.settles = 3
+        if t.settles is 0: t.took = 0
+        return
+    t.turns += 1
+    # Something else on the computer may hold up a picture now and then.
+    t.took += min(took, max(0.1, t.late * 3))
+    each = t.took / t.turns
+    # What is far too late needs no more proof.
+    if t.turns < counted and (t.turns < 5 or each < 0.06): return
+    if each <= t.late: keeps_up(edit t, each)
+    else if t.kind is 0: starts_slow(edit t, each)
+    else if each < 0.03 and not t.again:
+        t.again = true
+        t = afresh(t)
+    else:
+        print_line("late {kinds[t.kind].name} {to_whole(t.many)} {ms_of(each)}")
+        t.bad = t.many
+        go_on(edit t)
+
+define afresh(t: Trial) -> Trial: Trial{..t, settles: settles, turns: 0, took: 0}
+
+define ms_of(seconds: f32) -> number: to_whole(seconds * 10000 + 0.5) / 10
+
+define keeps_up(edit t: Trial, each: f32):
+    print_line("kept {kinds[t.kind].name} {to_whole(t.many)} {ms_of(each)}")
+    t.good = t.many
+    go_on(edit t)
+
+# Not even the empty ground is drawn in time. It is drawn coarser, and when that does not help
+# what it takes is what the others are held against.
+define starts_slow(edit t: Trial, each: f32):
+    if t.level > 0: t.level -= 1
+    else:
+        print_line("slow {ms_of(each)}")
+        # Ten pictures a second for an empty ground: there is nothing to find out here.
+        if each > 0.1:
+            print_line("finished")
+            t.going = false
+        t.late = each * 1.12
+    t = afresh(t)
+
+define go_on(edit t: Trial):
+    k = kinds[t.kind]
+    edit next = 0
+    if t.bad is 0: next = if t.good < k.most then min(t.good * 2, k.most) else 0
+    # Within a tenth is near enough.
+    else if t.good > 0 and t.bad > t.good * 1.1: next = round(sqrt(t.good * t.bad))
+    # Not even the first few: how many less is it, then.
+    else if t.good < 0 and t.bad > 1: next = t.bad // 2
+    if next > 0 and next is not t.good and next is not t.bad:
+        t.many = next
+        t = afresh(t)
+        t.again = false
+        return
+    print_line("done {k.name} {to_whole(max(t.good, 0))} {if t.bad is 0 then "or more" else "at most"}")
+    if t.only < 0 and t.kind + 1 < length(kinds): t = new_trial(t.kind + 1, -1, t.late, t.level)
+    else:
+        print_line("finished")
+        t.going = false
+        t.many = max(t.good, 0)
+
+# --- What there is ---
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((to_whole(i) + to_whole(turn) * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# Around the middle, each as far from the others: as the seeds in a sunflower.
+define seed_at(i: number, gap: f32) -> Vec3:
+    far = gap * sqrt(i + 0.5)
+    angle = i * 2.3999632 % 6.2831853
+    vec3(cos(angle) * far, 0, sin(angle) * far)
+
+define spread(many: number, gap: f32) -> f32: gap * sqrt(many + 1)
+
+define some_paint(i: number) -> Vec3:
+    warm = chance(i, 5)
+    tone = 0.55 + 0.4 * chance(i, 6)
+    scale(mix(vec3(0.85, 0.42, 0.25), vec3(0.3, 0.55, 0.62), warm), tone)
+
+define some_turn(i: number) -> Quat: quat_about(norm(vec3(chance(i, 7) - 0.5, 1, chance(i, 8) - 0.5)), chance(i, 9) * 6.2831853)
+
+define stones_there(many: number) -> list of Copy:
+    loop i in 0 until many:
+        at = seed_at(i, 1.3)
+        s = 0.4 + 0.9 * chance(i, 1)
+        tone = 0.35 + 0.35 * chance(i, 2)
+        collect Copy{at: vec3(at.x, s * 0.25, at.z), turned: some_turn(i), size: vec3(s, s * 0.8, s), paint: vec3(tone, tone * 0.97, tone * 0.9)}
+
+define blocks_now(many: number, time: f32) -> list of Copy:
+    loop i in 0 until many:
+        at = seed_at(i, 1.5)
+        up = 1.2 + sin(time * 2 + (at.x + at.z) * 0.12) * 0.9
+        collect Copy{at: vec3(at.x, up, at.z), turned: quat_about(vec3(0, 1, 0), time + i * 0.1), size: unit, paint: some_paint(i)}
+
+define tufts(many: number) -> list of Copy:
+    gap = 45 / sqrt(many)
+    loop i in 0 until many:
+        at = seed_at(i, gap)
+        s = 0.35 + 0.4 * chance(i, 1)
+        tone = 0.75 + 0.4 * chance(i, 2)
+        collect Copy{at: at, turned: quat_about(vec3(0, 1, 0), chance(i, 3) * 6.28), size: vec3(s * 1.4, s, s * 1.4), paint: vec3(0.3 * tone, 0.44 * tone, 0.14 * tone)}
+
+define trees_of(kind: number, all: number, many: number) -> list of Copy:
+    loop i in 0 until many where i % all is kind:
+        s = 0.7 + 0.5 * chance(i, 1)
+        collect Copy{at: seed_at(i, 5.5), turned: quat_about(vec3(0, 1, 0), chance(i, 2) * 6.28), size: vec3(s, s, s), paint: unit}
+
+# A square with places all round, so that everybody has somewhere to go.
+define nobody() -> Throng:
+    edit t = new_throng(floor_of(vec3(-90, 0, -90), vec3(90, 0, 90), 1, (_p: Vec3) -> f32: 0))
+    loop i in 0 until 6: _ = add_place(edit t, Place{..place(scale(seed_at(i * 9 + 4, 8), 1), 18), stay: 6})
+    t
+
+define more_people(edit t: Throng, many: number):
+    if many < length(t.all): keep_first(edit t, many)
+    loop i in length(t.all) until many: _ = enter(edit t, seed_at(i, 0.75), i % 6)
+
+define nothing_falls() -> Fall:
+    edit f = Fall{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ids: [], next: 0}
+    floor_id = create(edit f.who)
+    put(edit f.bodies, f.who, floor_id, fixed(box(vec3(400, 2, 400)), vec3(0, -1, 0)))
+    f
+
+define thrown(i: number, turn: number, many: number) -> Body:
+    at = seed_at(to_whole(chance(i, turn) * many), 0.9)
+    size = 0.5 + 0.5 * chance(i, 3)
+    form = if i % 3 is 0 then ball(size * 0.5) else box(vec3(size, size * (0.5 + 0.5 * chance(i, 4)), size))
+    Body{..body(form, vec3(at.x, 5 + 7 * chance(i, turn + 1), at.z)), turned: some_turn(i + turn)}
+
+# As many as are asked for, and none of them ever lies still for long: each is thrown again
+# every other second.
+define fall_on(edit f: Fall, many: number):
+    loop i in many until length(f.ids):
+        take_out(edit f.bodies, f.ids[i])
+        _ = remove(edit f.who, f.ids[i])
+    f.ids = loop i in 0 until min(many, length(f.ids)): collect f.ids[i]
+    loop i in length(f.ids) until many:
+        id = create(edit f.who)
+        put(edit f.bodies, f.who, id, thrown(i, 11, many))
+        f.ids = append(f.ids, id)
+    loop _i in 0 until many // 120 + 1:
+        if many is 0: break
+        f.next += 1
+        i = f.next % many
+        put(edit f.bodies, f.who, f.ids[i], thrown(i, f.next % 977, many))
+    simulate(edit f.bodies, edit f.space, f.who, 1 / 60)
+
+define fallen(f: Fall, round_ones: truth) -> list of Copy:
+    loop i, id in f.ids where (i % 3 is 0) is round_ones:
+        b = f.bodies.items[to_whole(id.slot)]
+        size = 0.5 + 0.5 * chance(i, 3)
+        collect Copy{at: b.at, turned: b.turned, size: vec3(size, if round_ones then size else size * (0.5 + 0.5 * chance(i, 4)), size), paint: some_paint(i)}
+
+# A lake with an uneven bottom, as many squares as are asked for.
+define lake(many: number) -> Water:
+    n = max(round(sqrt(many)), 8)
+    half = n * 0.25
+    edit w = new_water(vec3(0 - half, 0, 0 - half), n, n, 0.5, (p: Vec3) -> f32: noise(vec3(p.x * 0.09, 2, p.z * 0.09)) * 1.6 - 2)
+    fill_to(edit w, vec3(0, 0, 0), 0.4)
+    w
+
+# Something is always dropped in it, all over, so that no part of it is ever calm.
+define stir_lake(edit w: Water, turn: number):
+    half = w.across * 0.25
+    loop i in 0 until w.across * w.across // 1024 + 1:
+        at = vec3((chance(i, turn % 991) * 1.8 - 0.9) * half, 0, (chance(i, turn % 991 + 1) * 1.8 - 0.9) * half)
+        pour(edit w, at, if turn % 2 is 0 then 0.4 else -0.4, 2)
+    flow(edit w, 1 / 60)
+
+define lamps_now(many: number, time: f32) -> list of Lamp:
+    loop i in 0 until many:
+        at = seed_at(i, 3.2)
+        colour = mix(vec3(1, 0.45, 0.15), vec3(0.25, 0.5, 1), chance(i, 1))
+        collect Lamp{at: vec3(at.x + sin(time + i) * 1.5, 2.2, at.z + cos(time * 0.8 + i) * 1.5), reach: 7, colour: scale(colour, 7)}
+
+# --- To see it ---
+
+define begin(_s: Screen) -> Shown:
+    block = model(box_mesh(unit))
+    ground = copies(block, keep_data([copy(vec3(0, -0.5, 0), vec3(3000, 1, 3000), vec3(0.2, 0.22, 0.15))]), matte)
+    trees = loop i, kind in [oak(), birch(), spruce()]: collect plant(grow(kind, 3 + i))
+    Shown{render: new_render(), kind: -1, many: -1, block: block, round_one: model(lathe(loop i in 0 to 10: collect vec2(sin(i * 0.314159265) * 0.5, 0 - cos(i * 0.314159265) * 0.5), 16)), ground: ground, stones: [], grass: grass(keep_data([copy(vec3(0, 0, 0), unit, unit)])), trees: trees, groves: [], wardrobe: new_wardrobe(), people: nobody(), close: new_close(), fall: nothing_falls(), water: lake(64), sheet: none, wide: 20}
+
+# All that was there of the last kind goes, and what is kept of this one is made.
+define set_up(edit d: Shown, t: Trial):
+    if t.kind is not d.kind:
+        d.people = nobody()
+        d.fall = nothing_falls()
+        d.water = lake(64)
+    loop c in d.stones: forget(c.items)
+    d.stones = []
+    loop i in 0 until length(d.groves):
+        edit g = d.groves[i]
+        forget_grove(edit g)
+    d.groves = []
+    choose d.sheet:
+        some(old) then drop_sheet(old)
+        none then nothing_to_do()
+    d.sheet = none
+    d.kind = t.kind
+    d.many = t.many
+    name = kinds[t.kind].name
+    if name is "stones": d.stones = [copies(d.block, keep_data(stones_there(t.many)), matte)]
+    else if name is "grass": d.stones = [Copies{..d.grass, items: keep_data(tufts(t.many))}]
+    else if name is "lamps": d.stones = [copies(d.block, keep_data(stones_there(1500)), matte)]
+    else if name is "trees": d.groves = loop i, k in d.trees: collect grove(k, trees_of(i, length(d.trees), t.many))
+    else if name is "people": more_people(edit d.people, t.many)
+    else if name is "water":
+        d.water = lake(t.many)
+        d.sheet = some(new_water_view(d.water))
+
+define drop_sheet(old: WaterView):
+    loop g in [old.still, old.waves, old.model.corners, old.model.faces]: forget(g)
+
+define nothing_to_do(): _ = 0
+
+# How far away one stands: all of it is to be seen, but not from so far that it is only dots.
+define wide_of(t: Trial) -> f32:
+    choose kinds[t.kind].name:
+        "stones" then spread(t.many, 1.3)
+        "blocks" then spread(t.many, 1.5)
+        "grass" then 14
+        "trees" then spread(t.many, 5.5)
+        "people" then spread(t.many, 0.9)
+        "falling" then spread(t.many, 0.9)
+        "water" then sqrt(t.many) * 0.27
+        "lamps" then spread(t.many, 3.2)
+        _ then 20
+
+define frame(before: Shown, s: Screen) -> Shown:
+    edit d = before
+    edit t = trial()
+    if t.kind is not d.kind or t.many is not d.many: set_up(edit d, t)
+    else if t.going:
+        after_picture(edit t, s.step)
+        slot_set("trial", t)
+        if t.kind is not d.kind or t.many is not d.many: set_up(edit d, t)
+    d.wide += (clamp(wide_of(t), 14, 170) - d.wide) * min(1, s.step * 5)
+    upright = max(1, 1.1 * s.height / max(s.width, 1))
+    eye = eye_round(vec3(0, 0, 0), 0.6 + s.time * 0.06, 0.42, 6 + d.wide * 1.25 * upright)
+    name = kinds[t.kind].name
+    edit scene = append(d.stones, d.ground)
+    edit lamps: list of Lamp = []
+    if name is "blocks": scene = append(scene, copies(d.block, data(blocks_now(t.many, s.time)), matte))
+    else if name is "lamps": lamps = lamps_now(t.many, s.time)
+    else if name is "trees":
+        loop i in 0 until length(d.groves):
+            edit g = d.groves[i]
+            scene = scene + standing(edit g, eye.from, Wind{way: vec3(1, 0, 0.4), time: s.time})
+            d.groves[i] = g
+    else if name is "people":
+        stroll(edit d.people, 1 / 60)
+        come_close(edit d.close, d.people, eye.from, (_p: Vec3) -> f32: 0, 1 / 60)
+        scene = scene + dressed_up(d.wardrobe, d.people, d.close, eye.from)
+    else if name is "falling":
+        fall_on(edit d.fall, t.many)
+        scene = scene + [copies(d.block, data(fallen(d.fall, false)), matte), copies(d.round_one, data(fallen(d.fall, true)), matte)]
+    else if name is "water":
+        stir_lake(edit d.water, to_whole(s.time * 60))
+        choose d.sheet:
+            some(kept) then
+                edit sheet = kept
+                scene = append(scene, draw_water(edit sheet, d.water))
+                d.sheet = some(sheet)
+            none then nothing_to_do()
+    # As fine all the way through, or the answers could not be compared.
+    if t.level >= 0:
+        d.render.level = t.level
+        d.render.turns = 0
+        d.render.slow = 0
+    draw_scene(edit d.render, view(s, eye, if name is "lamps" then day(21.5) else day(15), lamps), scene)
+    if t.level < 0: slot_set("trial", Trial{..trial(), level: d.render.level})
+    d
+
+define main():
+    try_all()
+    loop i, k in kinds:
+        if has(arguments, k.name):
+            if is_number(arguments[length(arguments) - 1]): hold(i, to_whole(arguments[length(arguments) - 1] as number))
+            else: try_one(i)
+    show("How much the engine keeps up with", 1280, 800, begin, frame)
