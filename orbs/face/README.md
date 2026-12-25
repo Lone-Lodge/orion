@@ -37,6 +37,8 @@ draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_h
 - **`cut_hair(form, bob_cut, many)`** cuts and combs its hair, and `drawn_haircut` draws it. A `Haircut` is numbers: how
   long, where it is parted, how it is combed and curled. There are `short_cut`, `side_cut`, `back_cut`, `bob_cut`, `long_cut`
   and `curly_cut`. A grown beard comes with the head and goes with the mouth.
+- **`drawn_down(locks, f, head, v, look)`** is the fine hair over that, which one sees through: the down along the hairline and the
+  strands that stand out. Draw it last, and only for somebody near.
 - **`combed_hair(head_skin(likeness), long_cut, many, links, holds, near)`** is the same cut as a `Hair` of the orb [`hair`](../hair), to
   pull and blow in. `hairline_of(mesh)` says where the strands of its `wig` grow. `examples/mane` does so.
 - **`voice_of(likeness)`** is a voice that goes with it, for [`voice`](../voice).
@@ -72,6 +74,12 @@ feel(edit f, feeling_of(feeling_for(minds, book, id, other)))
 look_to(edit f, head_of(other))
 ```
 
+## Its skin
+
+The colour, the pores and the folds are from photographs and a scan, laid on the head: a man's and a woman's, young and old,
+mixed by `age` and the first of `ways`. `Likeness.skin` is still the colour, and the pictures say how it is uneven. The folds get deeper with the years, and when somebody
+smiles or knits the brows. Where the pictures do not reach, behind the ears and on the neck, the skin is worked out as before.
+
 ## What it takes
 
 A face lives a step in 5 to 15 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms. Where a pixel is more than
@@ -79,7 +87,7 @@ A face lives a step in 5 to 15 µs. Its 14,000 corners of skin are bent on the p
 Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves. `strands: false`
 in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
 that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
-for a face than anything else.
+for a face than anything else. In a dark room, with one warm lamp and cold light from behind, it looks as in a film: `examples/faces`.
 
 [`folk`](../folk) puts the head on a body.
 
@@ -95,3 +103,6 @@ they differ. `make/people.py` packs it as `people.head`:
 ```sh
 python3 orbs/face/make/people.py <folder of ICT-FaceKit>    # needs numpy, trimesh and embreex
 ```
+
+`skin.png` and `pores.png` are made by `make/skin.py`. The colour is from [MakeHuman](http://www.makehuman.org)'s pictures (CC0). The pores are from "Infinite, 3D Head Scan by Lee Perry-Smith" (CC BY 3.0),
+and only they and the small lines are taken, not the form of his face. [LICENSE-skin](LICENSE-skin) has to follow with a game that shows a face.
