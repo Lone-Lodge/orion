@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
 - **`hero` swims and dives** - up with jump, down with grab, and out of the water on a beach, a quay or a boat. `water_at`
   in `adventure` tells it how high the water stands.
+- **`orbit package android`** - a game as an .apk that a phone installs: native code on all cores, Vulkan, fingers and
+  pads. Written and signed by `orbit` itself; Google's NDK is needed to compile the C, and nothing of Java.
+- **`meter` orb** and `speed` in `gpu` - how fast a game goes in a window or an app, and which passes the card works the
+  longest with: the same as the meter of a page.
+- **`continent`** has buttons of its own in a window and as an app.
 - **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
   near by and one for far away. `examples/playset` is a land with towns and castles of them.
 - **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
@@ -443,6 +448,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page that calls into its program from the start** - it could come in half way through the
   first picture, while the card made its shaders, and end with `exit 70`. `orionScreen` now
   answers when the first picture is there, and later shaders are waited for between pictures.
+- **`render` on a telephone** - pictures that were late while a land was laid out made it coarse for good. It gets its
+  pixels back, holds 60 pictures a second and gives what is left to finer pixels.
+- **`render` with few pixels** - a picture made more than twice as large no longer has hairs along its
+  edges.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
