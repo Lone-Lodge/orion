@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`clay` orb** - rock to shape by hand: pull it out, dig in it, smooth it, let a cliff loose in the air. Overhangs
+  and arches, only what is touched is made again, and the strokes are all there is to save. `examples/cliff`
+  is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
+- **`castle_lines` and `castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
+  turrets, and houses, where there is ground to stand on.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.
