@@ -7,10 +7,10 @@ export MH_DATA=.../makehuman/data      # github.com/makehumancommunity/makehuman
 export MH_PACK=.../makehuman-data      # MakeHuman's own skins, hair, brows and lashes, now "system assets" under CC0
 export PYTHONPATH=tools/villagers
 
-python heads.py male tiles                      # heads, hands, hair
+python heads.py tiles                           # heads, hands, hair
 python wardrobe.py male cloth                   # clothes: cut, and let fall in Blender
 python sheet.py male shirt cloth tiles          # each one coarser, laid out and baked
-python props.py                                 # what they hold
+python props.py UAL1_Standard.glb UAL2_Standard.glb tiles   # what they hold
 python atlas.py male tiles male.glb UAL1_Standard.glb UAL2_Standard.glb
 ```
 

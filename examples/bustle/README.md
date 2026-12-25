@@ -1,7 +1,7 @@
 # Market day
 
 A square in a town of wood, with 300 people on it, no two alike: they sell, buy, sit, watch the stage, play, talk and
-carry, and there are thousands more outside the houses. Turn the number up to 10,000.
+carry, and there are thousands more on the squares round it. Turn the number up to 7,500.
 
 ```sh
 orbit run examples/bustle/bustle.or            # in a window
