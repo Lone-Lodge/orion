@@ -22,6 +22,19 @@ typedef unsigned long Window, VisualID;
 #include "../vendor/vulkan_min.h"
 #include "screen.h"
 
+/* What vulkan_min.h leaves out, for the time each pass takes. */
+VK_DEFINE_NON_DISPATCHABLE_HANDLE(VkQueryPool)
+typedef struct { VkStructureType sType; const void *pNext; VkFlags flags; int queryType; uint32_t queryCount; VkFlags pipelineStatistics; } VkQueryPoolCreateInfo;
+#define VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO ((VkStructureType)11)
+#define VK_QUERY_TYPE_TIMESTAMP 2
+#define VK_QUERY_RESULT_64_BIT 1
+#define VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT 0x2000
+typedef VkResult (VKAPI_PTR *PFN_vkCreateQueryPool)(VkDevice, const VkQueryPoolCreateInfo *, const VkAllocationCallbacks *, VkQueryPool *);
+typedef void (VKAPI_PTR *PFN_vkDestroyQueryPool)(VkDevice, VkQueryPool, const VkAllocationCallbacks *);
+typedef void (VKAPI_PTR *PFN_vkCmdResetQueryPool)(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t);
+typedef void (VKAPI_PTR *PFN_vkCmdWriteTimestamp)(VkCommandBuffer, VkFlags, VkQueryPool, uint32_t);
+typedef VkResult (VKAPI_PTR *PFN_vkGetQueryPoolResults)(VkDevice, VkQueryPool, uint32_t, uint32_t, size_t, void *, VkDeviceSize, VkFlags);
+
 #define VK_GLOBAL(X) X(vkCreateInstance)
 #define VK_INSTANCE(X) \
     X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
@@ -40,7 +53,8 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
-    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage)
+    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
+    X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
 #define VK_POINTER(name) static PFN_##name p##name;
@@ -67,6 +81,7 @@ typedef struct {
     VkDescriptorSetLayout set;
     int slots;
     char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them */
+    char name[40];   /* of the shader, for `--times` */
 } thing;
 
 static i64 lent_now; /* how many lists these commands have been lent */
@@ -85,6 +100,9 @@ typedef struct {
     int set_count, set_now;
     thing *dead;
     int dead_count;
+    VkQueryPool clock;       /* with `--times`: when each pass began, and the last ended */
+    int stamps;
+    char (*passes)[48];
 } moment;
 
 /* What a slot of the next draw gets: a stretch of a buffer, or a picture. */
@@ -116,7 +134,7 @@ static i64 screen_picture, target;   /* what is drawn on: the screen's picture, 
 static i64 pass_target;
 static int part[4];               /* where on it: x, y down from the top, width and height; no width is all */
 static float clear_colour[4] = {0, 0, 0, 1};
-static int clear_wanted;
+static int clear_wanted, unnamed; /* `unnamed`: a pass has begun that nothing is drawn in yet */
 static char says[256];
 
 const char *gpu_says(void) { return orion_text_from_c(says); }
@@ -183,6 +201,42 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
     must(pvkBindBufferMemory(device, *buffer, *memory, 0), "keep a list");
 }
 
+/* ---- What the card's time goes to, with `--times` (times.c) ---- */
+#define STAMPS 2048
+extern i64 orion_times_on(void);
+extern void orion_time_in(const char *name), orion_time_out(void), orion_time_pass(const char *name, double ms), orion_time_card(double ms);
+static VkCommandBuffer commands(void);
+
+/* What the card does from here on is called `name`, and is on a picture `on`. */
+static void stamp(const char *name, const thing *on) {
+    if (!orion_times_on() || !card.limits.timestampComputeAndGraphics) return;
+    VkCommandBuffer to = commands();
+    moment *m = &moments[moment_now];
+    if (m->stamps == STAMPS) return;
+    if (on) snprintf(m->passes[m->stamps], sizeof *m->passes, "%s %ux%u", name, on->width, on->height);
+    else snprintf(m->passes[m->stamps], sizeof *m->passes, "%s", name);
+    pvkCmdWriteTimestamp(to, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m->clock, (uint32_t)m->stamps++);
+}
+
+/* The commands of `m` are done: tells what they took, and makes ready for the next. */
+static void stamps_read(moment *m) {
+    static uint64_t at[STAMPS];
+    if (!orion_times_on() || !card.limits.timestampComputeAndGraphics) return;
+    if (!m->clock) {
+        VkQueryPoolCreateInfo info = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, STAMPS, 0};
+        must(pvkCreateQueryPool(device, &info, NULL, &m->clock), "tell the time");
+        m->passes = calloc(STAMPS, sizeof *m->passes);
+        if (!m->passes) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    }
+    if (m->stamps > 1 && pvkGetQueryPoolResults(device, m->clock, 0, (uint32_t)m->stamps, sizeof at, at, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        double each = card.limits.timestampPeriod / 1e6;
+        for (int i = 0; i + 1 < m->stamps; i++)
+            if (at[i + 1] > at[i]) orion_time_pass(m->passes[i], (double)(at[i + 1] - at[i]) * each);
+        orion_time_card((double)(at[m->stamps - 1] - at[0]) * each);
+    }
+    m->stamps = 0;
+}
+
 /* ---- The list of commands ---- */
 static void pipeline_end(making *it);
 static void thing_end(thing *t) {
@@ -215,7 +269,9 @@ static VkCommandBuffer commands(void) {
     moment *m = &moments[moment_now];
     if (recording) return m->commands;
     if (m->waiting) {
+        orion_time_in("the card__wait until it is done");
         must(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX), "finish");
+        orion_time_out();
         must(pvkResetFences(device, 1, &m->fence), "go on");
         m->waiting = 0;
     }
@@ -230,6 +286,9 @@ static VkCommandBuffer commands(void) {
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
     recording = 1;
+    stamps_read(m);
+    if (m->clock) pvkCmdResetQueryPool(m->commands, m->clock, 0, STAMPS);
+    stamp("copy", NULL);
     return m->commands;
 }
 
@@ -255,6 +314,7 @@ static void pass_end(void) {
 /* Sends what is written down; `wait` until the card has done it. */
 static void send(VkSemaphore first, VkSemaphore then, int wait) {
     pass_end();
+    stamp("", NULL);
     moment *m = &moments[moment_now];
     must(pvkEndCommandBuffer(commands()), "take commands");
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -721,23 +781,24 @@ static void pipeline_end(making *it) {
 }
 
 i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corners, const void *pixels, const char *shapes, i64 how) {
-    (void)corners_text, (void)pixels_text;
+    (void)corners_text;
     i64 id = thing_new(THING_LOOK);
     thing *t = thing_at(id);
     layout_make(t, shapes);
     t->vertex = module_of(corners);
     t->pixel = module_of(pixels);
     t->how = (int)how;
+    snprintf(t->name, sizeof t->name, "%s", pixels_text);
     for (int i = 0; i < 2; i++) t->pipelines[i] = pipeline_begin(t, i);
     return id;
 }
 
 i64 gpu_work(const char *text, const void *words, const char *shapes) {
-    (void)text;
     i64 id = thing_new(THING_WORK);
     thing *t = thing_at(id);
     layout_make(t, shapes);
     t->vertex = module_of(words);
+    snprintf(t->name, sizeof t->name, "%s", text);
     t->pipelines[0] = pipeline_begin(t, 0);
     return id;
 }
@@ -791,8 +852,8 @@ static void part_set(void) {
 }
 
 /* Draws go to the target from here on, on a clean one when that was asked for. */
-static void pass_begin(void) {
-    if (passing && pass_target == target && !clear_wanted) return;
+static int pass_begin(void) {
+    if (passing && pass_target == target && !clear_wanted) return 0;
     pass_end();
     commands();
     thing *t = thing_at(target);
@@ -807,18 +868,19 @@ static void pass_begin(void) {
     passing = 1;
     pass_target = target;
     part_set();
+    return 1;
 }
 
 i64 gpu_clear(double r, double g, double b, double a) {
     clear_colour[0] = (float)r, clear_colour[1] = (float)g, clear_colour[2] = (float)b, clear_colour[3] = (float)a;
     clear_wanted = 1;
-    pass_begin();
+    unnamed = pass_begin();
     return 0;
 }
 
 /* What is drawn from here on, until the next target, goes on this part of it. */
 i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
-    if (clear_wanted) pass_begin();
+    if (clear_wanted) unnamed = pass_begin();
     part[0] = (int)x, part[1] = (int)y, part[2] = (int)w, part[3] = (int)h;
     if (passing && pass_target == target) part_set();
     return 0;
@@ -826,7 +888,7 @@ i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
 
 i64 gpu_target(i64 id) {
     /* The background that was asked for is for the one before. */
-    if (clear_wanted) pass_begin();
+    if (clear_wanted) unnamed = pass_begin();
     target = id ? id : screen_picture;
     gpu_part(0, 0, 0, 0);
     return 0;
@@ -834,7 +896,9 @@ i64 gpu_target(i64 id) {
 
 static void draw_ready(i64 look) {
     thing *t = thing_at(look);
-    pass_begin();
+    /* A pass is called what is first drawn in it. */
+    if (pass_begin() || unnamed) stamp(t->name, thing_at(target));
+    unnamed = 0;
     VkDescriptorSet set = gifts_set(t);
     int bright = thing_at(target)->bright;
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_of(t->pipelines[bright]));
@@ -857,6 +921,7 @@ static void run_ready(i64 work) {
     thing *t = thing_at(work);
     pass_end();
     in_order();
+    stamp(t->name, NULL);
     VkDescriptorSet set = gifts_set(t);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_of(t->pipelines[0]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
@@ -1145,6 +1210,8 @@ i64 gpu_close(void) {
         pvkDestroyFence(device, m->fence, NULL);
         pvkDestroySemaphore(device, m->ready, NULL);
         pvkDestroyCommandPool(device, m->pool, NULL);
+        if (m->clock) pvkDestroyQueryPool(device, m->clock, NULL);
+        free(m->passes);
         free(m->dead);
         free(m->rings);
         free(m->sets);
