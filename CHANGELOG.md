@@ -363,6 +363,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A value named as a choice** - with `block = 28` beside a type that has a choice `block`,
+  `block` is the choice where that type is wanted, and 28 elsewhere. One went in as the other
+  without a word. A number where a choice is wanted is now an error.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.

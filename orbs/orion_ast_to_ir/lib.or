@@ -2867,6 +2867,21 @@ define apart_choice(name: text, orb: text) -> text:
     holder: text = slot_get(otir_k2("apartholder", name, from[0]))
     if length(apart_owners("type", holder)) < 2 then holder else apart_name(holder, from[0])
 
+# The type that has a choice `name`, where `orb` reads both that and a value of the same
+# name (`block = 28`), or "". What is wanted there says which of them is meant.
+define apart_either(name: text, orb: text) -> text:
+    kinds = apart_owners("choice", name)
+    values = apart_owners("const", name)
+    if length(kinds) is 0 or length(values) is 0 or has(apart_owners("fn", name), orb): return ""
+    edit read = has(values, orb)
+    if not read and not has(kinds, orb):
+        loop one in values: read = read or (one is not "" and otir_sees(orb, one))
+    from = apart_from("choice", name, orb)
+    if not read or length(from) is not 1 or slot_has(otir_k3("aparttwice", name, from[0], "")) or slot_get_number(otir_k2("aparttakes", name, from[0])) > 0:
+        return ""
+    holder: text = slot_get(otir_k2("apartholder", name, from[0]))
+    if length(apart_owners("type", holder)) < 2 then holder else apart_name(holder, from[0])
+
 # Does `name(..)` with that many values call a function here, though a type has a
 # choice of that name? The orb's own function does. So does a builtin, or a function
 # the orb sees, when no choice it sees takes that many.
@@ -2974,6 +2989,10 @@ define apart_in(node: table, hidden: [text]) -> table:
     if kind is "Ident":
         name = get(node, "name")
         if apart_is_bound(name, hidden): return node
+        either = apart_either(name, orb)
+        if either is not "":
+            slot_set("either:any", 1)
+            return set(node, "either", either)
         holder = apart_choice(name, orb)
         if holder is not "":
             return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": [], "line": dfv_line(node), "col": dfv_col(node)}
@@ -6734,6 +6753,9 @@ define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> 
         return false
     if is_enum_type(want) and is_enum_type(got):
         return want is not got
+    # A choice is kept as a number, and no number is a choice.
+    if is_enum_type(want) and is_number_ir(got):
+        return true
     want_kind = type_kind(want)
     got_kind = type_kind(got)
     if want_kind is "" or got_kind is "":
@@ -7803,6 +7825,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         idx = subst_find(names, get(node, "name"))
         if idx >= 0:
             out = if get(exprs[idx], "kind") is "Own" then set(node, "name", get(exprs[idx], "name")) else exprs[idx]
+            if has(node, "either") and get(exprs[idx], "kind") is not "Own":
+                out = set(out, "or_choice", {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": get(node, "either")}, "method": get(node, "name"), "args": part([{}], 0, 0), "line": dfv_line(node), "col": dfv_col(node)})
             if get(out, "kind") is "Error":
                 out = set(set(out, "line", dfv_line(node)), "col", dfv_col(node))
     if kind is "Lambda" and edits_walked(names):
@@ -13263,6 +13287,60 @@ define owner_name(t: table, field: text) -> text:
     decl = owner_decl(t)
     if get(decl, "kind") is "Data" then get(decl, "name") else num_told(num_k_note("oneowner", "", field))
 
+# `block` is the value `block = 28`, unless a type that has a choice `block` is wanted there.
+define meant(node: table, want: table) -> table:
+    if not slot_has("either:any") or get(want, "kind") is "": return node
+    if has(node, "or_choice"):
+        choice = get_map(node, "or_choice")
+        from = otir_k1("tyaliassrc", get_or(want, "name", ""))
+        name = if slot_has(from) then slot_get(from) else get_or(want, "name", "")
+        return if get(want, "kind") is "Named" and get(get_map(choice, "receiver"), "name") is name then choice else node
+    kind = get_or(node, "kind", "")
+    if kind is "If" or kind is "IfBlock": return set(set(node, "then", meant(get_map(node, "then"), want)), "else", meant(get_map(node, "else"), want))
+    if kind is "ExprStmt": return set(node, "expr", meant(get_map(node, "expr"), want))
+    if kind is "Block":
+        edit stmts = get_list(node, "stmts")
+        if length(stmts) > 0: stmts[length(stmts) - 1] = meant(stmts[length(stmts) - 1], want)
+        return set(node, "stmts", stmts)
+    if kind is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(node, "arms"): arms = append(arms, set(arm, "body", meant(get_map(arm, "body"), want)))
+        return set(node, "arms", arms)
+    if kind is "Tuple" and get(want, "kind") is "TupleType": return set(node, "items", meant_all(get_list(node, "items"), get_list(want, "elems")))
+    if kind is "StructCons" and get(want, "kind") is "Named" and (get(node, "name") is "" or get(node, "name") is get_or(want, "name", "")):
+        return set(node, "fields", loop f in get_list(node, "fields"): collect set(f, "value", meant(get_map(f, "value"), owner_field(want, get(f, "name")))))
+    held = owner_held(want)
+    if kind is "ListLit": return set(node, "items", loop one in get_list(node, "items"): collect meant(one, held))
+    if kind is "ForIn" or kind is "ForRange" or kind is "Collect": return node
+    if kind is "MapLit":
+        edit pairs: [table] = []
+        loop one in get_list(node, "pairs"): pairs = append(pairs, set(one, "value", meant(get_map(one, "value"), held)))
+        return set(node, "pairs", pairs)
+    name = if kind is "Call" then get(node, "callee") else if kind is "MethodCall" then get(node, "method") else ""
+    decl = if name is "" or not has(want, "args") then untold_type() else declared_as("variantof", spoken_declared(name))
+    if get(decl, "kind") is "Enum" and get(decl, "name") is get_or(want, "name", ""):
+        return set(node, "args", meant_all(get_list(node, "args"), owner_put_all(owner_payload(decl, spoken_declared(name)), owner_gens(decl), get_list(want, "args"))))
+    node
+
+define meant_all(nodes: [table], wants: [table]) -> [table]:
+    edit out: [table] = []
+    loop i, one in nodes: out = append(out, if i < length(wants) then meant(one, wants[i]) else one)
+    out
+
+# What the arguments of `callee(..)` are wanted as, when they are of the types `given`.
+define owner_wants(callee: text, given: [table], names: table) -> [table]:
+    none_told = untold_type()
+    if has(names, callee): return if has(get_map(names, callee), "params") then get_list(get_map(names, callee), "params") else part([none_told], 0, 0)
+    decl = declared_as("tdfn", callee)
+    if get(decl, "kind") is "Fn":
+        wanted = owner_types(get_list(decl, "params"))
+        return owner_put_all(wanted, owner_gens(decl), owner_solved(decl, wanted, given))
+    held = if length(given) > 0 then owner_held(given[0]) else untold_type()
+    if callee is "append" or callee is "push" or callee is "__push_inplace" or callee is "has": return [none_told, held]
+    if callee is "set" or callee is "__set_inplace" or callee is "get_or": return [none_told, none_told, held]
+    if is_builtin_name(callee): return part([none_told], 0, 0)
+    owner_payload(declared_as("variantof", spoken_declared(callee)), spoken_declared(callee))
+
 define owner_all(nodes: [table], names: table) -> list of Placed:
     edit out: list of Placed = []
     loop one in nodes: out = append(out, owner_in(one, names))
@@ -13312,6 +13390,7 @@ define owner_block(block: table, names: table) -> Placed:
 
 define owner_in(node: table, names: table) -> Placed:
     kind = get_or(node, "kind", "")
+    if has(node, "or_choice"): return Placed{n: node, t: untold_type()}
     if kind is "Block": return owner_block(node, names)
     if kind is "Str" or kind is "Int" or kind is "Float":
         return Placed{n: node, t: plain_type(if has(node, "truth") then "truth" else if kind is "Str" then "text" else "number")}
@@ -13332,7 +13411,9 @@ define owner_in(node: table, names: table) -> Placed:
     if kind is "StructCons": return owner_cons(node, names)
     if kind is "Call":
         args = owner_all(get_list(node, "args"), names)
-        return Placed{n: set(node, "args", owner_nodes(args)), t: owner_answer(get(node, "callee"), owner_told(args), names)}
+        told = owner_told(args)
+        given = if slot_has("either:any") then meant_all(owner_nodes(args), owner_wants(get(node, "callee"), told, names)) else owner_nodes(args)
+        return Placed{n: set(node, "args", given), t: owner_answer(get(node, "callee"), told, names)}
     if kind is "MethodCall" or kind is "Perform":
         args = owner_all(get_list(node, "args"), names)
         edit out = set(node, "args", owner_nodes(args))
@@ -13340,6 +13421,11 @@ define owner_in(node: table, names: table) -> Placed:
         from = owner_in(get_map(node, "receiver"), names)
         out = set(out, "receiver", from.n)
         call = num_as_call(node)
+        if slot_has("either:any"):
+            if get(call, "kind") is "Call":
+                wants = owner_wants(get(call, "callee"), defer_concat([from.t], owner_told(args)), names)
+                if length(wants) > 0: out = set(set(out, "receiver", meant(from.n, wants[0])), "args", meant_all(owner_nodes(args), part(wants, 1, length(wants))))
+            else: out = set(out, "args", meant_all(owner_nodes(args), owner_wants(get(node, "method"), owner_told(args), {})))
         if get(call, "kind") is "Call": return Placed{n: out, t: owner_answer(get(call, "callee"), defer_concat([from.t], owner_told(args)), names)}
         held = owner_field(from.t, get(node, "method"))
         return Placed{n: out, t: if get(held, "kind") is "FnType" then get_map(held, "ret") else owner_variant(get(node, "method"), owner_told(args))}
@@ -13347,8 +13433,11 @@ define owner_in(node: table, names: table) -> Placed:
         types = if has(node, "param_types") then get_list(node, "param_types") else []
         edit within = names
         loop i, name in get_text_list(node, "params"): within[name] = if i < length(types) then types[i] else untold_type()
+        around: table = slot_get("either:answer", {})
+        slot_set("either:answer", if has(node, "ret") then get_map(node, "ret") else untold_type())
         body = owner_in(get_map(node, "body"), within)
-        return Placed{n: set(node, "body", body.n), t: {"kind": "FnType", "params": types, "ret": if has(node, "ret") then get_map(node, "ret") else body.t}}
+        slot_set("either:answer", around)
+        return Placed{n: set(node, "body", if has(node, "ret") then meant(body.n, get_map(node, "ret")) else body.n), t: {"kind": "FnType", "params": types, "ret": if has(node, "ret") then get_map(node, "ret") else body.t}}
     if kind is "Match":
         scrutinee = owner_in(get_map(node, "scrutinee"), names)
         edit arms: [table] = []
@@ -13360,11 +13449,14 @@ define owner_in(node: table, names: table) -> Placed:
             if has(arm, "guard"): made = set(made, "guard", owner_in(get_map(arm, "guard"), within).n)
             arms = append(arms, made)
             all = append(all, body.t)
-        return Placed{n: set(set(node, "scrutinee", scrutinee.n), "arms", arms), t: owner_same(all)}
+        return Placed{n: meant(set(set(node, "scrutinee", scrutinee.n), "arms", arms), owner_same(all)), t: owner_same(all)}
     if kind is "ListLit" or kind is "Tuple":
         items = owner_all(get_list(node, "items"), names)
         told = owner_told(items)
         made = if kind is "Tuple" then {"kind": "TupleType", "elems": told} else if length(told) > 0 and get(told[0], "kind") is not "" then {"kind": "List", "elem": told[0]} else untold_type()
+        if kind is "ListLit" and slot_has("either:any"):
+            one = owner_same(told)
+            if get(one, "kind") is not "": return Placed{n: meant(set(node, "items", owner_nodes(items)), {"kind": "List", "elem": one}), t: {"kind": "List", "elem": one}}
         return Placed{n: set(node, "items", owner_nodes(items)), t: made}
     if kind is "ForIn":
         iter = owner_in(get_map(node, "iter"), names)
@@ -13392,10 +13484,20 @@ define owner_in(node: table, names: table) -> Placed:
             if key is "expr" or key is "value" or key is "object" or key is "inner": t = done.t
     if kind is "Cast": t = get_map(node, "type")
     if kind is "Binary" or kind is "Unary": t = if num_is_truth_op(get(node, "op")) then plain_type("truth") else if length(sides) > 0 and get(node, "op") is "+" then owner_same(sides) else plain_type("number")
-    if kind is "If" or kind is "IfBlock": t = owner_same(sides)
+    if kind is "If" or kind is "IfBlock":
+        t = owner_same(sides)
+        out = meant(out, t)
+    if kind is "Binary" and num_is_truth_op(get(node, "op")) and length(sides) is 2:
+        out = set(set(out, "left", meant(get_map(out, "left"), sides[1])), "right", meant(get_map(out, "right"), sides[0]))
+    if kind is "Return" and slot_has("either:any"):
+        answer: table = slot_get("either:answer")
+        out = set(out, "expr", meant(get_map(out, "expr"), answer))
     if kind is "Index": t = owner_held(t)
     if kind is "Question": t = num_held_type(t)
     if has(node, "decl_type"): t = get_map(node, "decl_type")
+    if has(node, "value") and slot_has("either:any"):
+        was = if has(node, "decl_type") or not has(names, get_or(node, "name", "")) then t else get_map(names, get(node, "name"))
+        out = set(out, "value", meant(get_map(out, "value"), was))
     Placed{n: out, t: t}
 
 # The one type all of `types` are, as far as any of them tells.
@@ -13423,6 +13525,9 @@ define owner_cons(node: table, names: table) -> Placed:
     of_type = owner_name(t, first)
     if of_type is "": return Placed{n: out, t: t}
     if get(t, "kind") is "": t = plain_type(of_type)
+    if slot_has("either:any"):
+        full = owner_filled(t, get_list(node, "fields"), given)
+        out = set(out, "fields", loop f in fields: collect set(f, "value", meant(get_map(f, "value"), owner_field(full, get(f, "name")))))
     Placed{n: set(out, "of", of_type), t: owner_filled(t, get_list(node, "fields"), given)}
 
 # `Box{held: v}` is a `Box` of what `v` is.
@@ -13442,11 +13547,13 @@ define owner_fn(d: table) -> table:
     edit params: [table] = []
     loop p in get_list(d, "params"):
         names[get(p, "name")] = if has(p, "type") then get_map(p, "type") else untold_type()
-        params = append(params, if has(p, "default") then set(p, "default", owner_in(get_map(p, "default"), {}).n) else p)
-    set(set(d, "params", params), "body", owner_in(get_map(d, "body"), names).n)
+        params = append(params, if has(p, "default") then set(p, "default", meant(owner_in(get_map(p, "default"), {}).n, get_map(names, get(p, "name")))) else p)
+    answer = get_map(d, "ret")
+    slot_set("either:answer", answer)
+    set(set(d, "params", params), "body", meant(owner_in(get_map(d, "body"), names).n, answer))
 
 define owner_pass(decls: [table]) -> [table]:
-    if num_none(): return decls
+    if num_none() and not slot_has("either:any"): return decls
     edit owners: table of text = {}
     loop d in decls:
         loop f in (if get(d, "kind") is "Data" then get_list(d, "fields") else []):
