@@ -3,6 +3,7 @@
 #
 #   new_render  draw_scene  view  move_picture
 #   Model  model  fine_model  Copy  copy  Copies  copies  coarser  leafy  Material  matte  grass
+#   Mixed  mixed  as_kind  first_face  own_paint
 #   Eye  eye_at  eye_round  way_to  Daylight  day  Lamp
 #   for a look of your own: own_look  stand_whole  stand_cut  Cutout  own_form  own_depth  Surface  Air  Skin  lit  lit_with  mirrored
 #   lit_but_sun  lit_skin  sun_into  skin_look  behind_at  sun_at  finished  sky  noise  noise_slope  uneven
@@ -83,6 +84,50 @@ public define fine_model(d: Detail) -> Model:
     edit reach: f32 = 0
     loop c in d.corners: reach = max(reach, magnitude(c.at))
     Model{corners: keep_data(d.corners), faces: keep_data(d.faces), count: in_a_piece * 3, reach: reach, cut: some(CutUp{pieces: keep_data(d.pieces), count: length(d.pieces)})}
+
+# Many models as one, so that things of all kinds lie in one list: the card sorts out what is
+# seen and draws once for each list, not for each thing in it, so ten lists cost ten times
+# as much as one. The models are cut in pieces of as many triangles each; `starts` is which
+# piece each model begins with, and last how many there are.
+public type Mixed: model: Model, starts: list of number
+
+# `each` is how many triangles a piece has. A thing is as many items as its model has pieces,
+# and the last piece is filled up with triangles that are not seen, so about as many as the
+# smallest models have is good.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define mixed(all: list of Mesh, each: number) -> Mixed:
+    require length(all) > 0 and each > 0
+    laid = laid_out(all, each)
+    Mixed{model: Model{..model(laid.mesh), count: each * 3}, starts: laid.starts}
+
+type Laid: mesh: Mesh, starts: list of number
+
+define laid_out(all: list of Mesh, each: number) -> Laid:
+    edit m = new_mesh()
+    edit starts: list of number = [0]
+    loop one_of in all:
+        join_mesh(edit m, one_of)
+        loop _i in 0 until (each - length(m.faces) % each) % each: m.faces = append(m.faces, Face{a: 0, b: 0, c: 0})
+        starts = append(starts, length(m.faces) // each)
+    Laid{mesh: m, starts: starts}
+
+# The items that `c` is when it looks as model number `kind`. Which piece an item is lies
+# in how far under 0 the red of its paint is, and no paint is 2 or more. A look
+# that reads `items` itself takes the colour from `own_paint`.
+# no example: needs a mixed model - proven by test_many_models_lie_in_one
+public define as_kind(m: Mixed, kind: number, c: Copy) -> list of Copy:
+    each = m.model.count // 3
+    loop n in m.starts[kind] until m.starts[kind + 1]: collect Copy{..c, paint: vec3(min(c.paint.x, 1.99) - 2 * n * each, c.paint.y, c.paint.z)}
+
+# For a corner function of your own: the first triangle of the piece that an item is, 0 when
+# its model is not `mixed`, and its paint without that.
+public define first_face(c: Copy) -> number:
+    example first_face(copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.5 - 24, 0, 0))) is 12
+    to_whole(0 - min(floor(c.paint.x / 2), 0))
+
+public define own_paint(c: Copy) -> Vec3:
+    example own_paint(copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.5 - 24, 0, 0))).x is 0.5
+    vec3(c.paint.x - 2 * min(floor(c.paint.x / 2), 0), c.paint.y, c.paint.z)
 
 public define copy(at: Vec3, size: Vec3, paint: Vec3) -> Copy:
     example copy(vec3(0, 1, 0), vec3(1, 1, 1), vec3(1, 0, 0)).turned is quat_none()
@@ -194,7 +239,7 @@ public type Skin: colour: Vec3, facing: Vec3, rough: f32, metal: f32, glow: f32
 # Where the corners of a thing stand, for a corner function of your own to begin with.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define stand_whole(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
-    stand_by(corner % 3, faces[corner // 3], items[item], corners, air)
+    stand_by(corner % 3, faces[first_face(items[item]) + corner // 3], items[item], corners, air)
 
 # One piece of one thing.
 public type Cutout: item: u32, piece: u32
@@ -213,7 +258,7 @@ define stand_by(which: number, face: Face, it: Copy, corners: list of Corner, ai
     facing = turn(it.turned, vec3(c.facing.x / it.size.x, c.facing.y / it.size.y, c.facing.z / it.size.z))
     seen_from = if air.mist < 0 then in_a_layer(place, face, corners, it, air) else place
     at = mat_vec4(air.seen, vec4(seen_from.x, seen_from.y, seen_from.z, 1))
-    Surface{at: at, place: place, facing: norm(facing), paint: as_light(it.paint), on: c.on, own: add(own, scale(it.at, 3.1)), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: it.turned}
+    Surface{at: at, place: place, facing: norm(facing), paint: as_light(own_paint(it)), on: c.on, own: add(own, scale(it.at, 3.1)), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: it.turned}
 
 # For a layer of blocks, that is seen from above: what stands up straight would not be seen
 # at all, so it is tilted to be as wide as a block where it goes through the layer. `air.far`
@@ -2130,7 +2175,8 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
         none then new_round()
     cell = block_size(v)
     # What is only drawn far away has nothing in them, not even when it is three times as large.
-    all = only_within(everything, cell * grid_across * 1.5)
+    # Nor has what has items of its own kind, as strands of hair: the looks here read `Copy`.
+    all = loop c in only_within(everything, cell * grid_across * 1.5): collect if c.items.bytes is 52 then c else nothing_of(c)
     # Most of the blocks are before the eye, but mirrors show what is behind it too.
     ahead = add(v.eye.from, scale(air.ahead, min(distance(v.eye.from, v.eye.at), cell * 10)))
     low = vec3(floor(ahead.x / cell / 4 + 0.5) * 4 - grid_across / 2, floor(ahead.y / cell / 4 + 0.5) * 4 - grid_layers / 2, floor(ahead.z / cell / 4 + 0.5) * 4 - grid_across / 2)
@@ -2385,6 +2431,22 @@ define test_a_way_fits_in_a_number():
         code = packed_way(norm(way))
         require code >= 2 and code < 2048 and code is floor(code)
         require dot(way_of(code), norm(way)) > 0.997
+
+define test_many_models_lie_in_one():
+    a = box_mesh(vec3(1, 1, 1))
+    b = wedge_mesh(vec3(1, 1, 1))
+    laid = laid_out([a, b], 7)
+    none_yet = Given{id: 0, shape: "", bytes: 0, count: 0, width: 0, height: 0}
+    require laid.starts is [0, 2, 2 + (length(b.faces) + 6) // 7]
+    require length(laid.mesh.faces) is laid.starts[2] * 7
+    m = Mixed{model: Model{corners: none_yet, faces: none_yet, count: 21, reach: 1, cut: none}, starts: laid.starts}
+    edit seen: list of Vec3 = []
+    loop it in as_kind(m, 1, copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 0.5, 0))):
+        require own_paint(it) is vec3(1, 0.5, 0)
+        loop n in 0 until 7:
+            f = laid.mesh.faces[first_face(it) + n]
+            if f.a is not f.b: seen = append(seen, laid.mesh.corners[f.a].at)
+    require seen is (loop f in b.faces: collect b.corners[f.a].at)
 
 define test_the_day_goes_round():
     require day(9).sun.x > 0 and day(15).sun.x < 0

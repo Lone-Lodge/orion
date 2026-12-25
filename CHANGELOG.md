@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
+  country without an end asks the card for 145 works and 89 drawings a picture instead of 534
+  and 350, and draws no village behind the eye.
+- **`patchwork` orb** - many meshes that are not alike, drawn as one: the squares of the ground,
+  the sea, the walls of a cave. The card still finds out piece by piece what is seen.
+  `examples/island` asks the card for some hundreds of things in a picture, not two thousand.
+- **`water` that lies still costs nothing**, and slow water is counted more seldom.
 - **Building in a running game no longer makes it stop.** A new wall across a town took up to a
   quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
   `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
@@ -63,6 +70,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
   `command`, and `text_field_at`.
 - **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`folk` orb** - whole people: a living head of `face` on a body of `mannequin`, with a collar between them.
+  `new_head(.., tucked: true)` and `Stand.collar` are what it stands on, and `examples/bodies` shows it.
+- **`mannequin` orb** - the figure that everybody in a game can be: a body with panels, joints that
+  bend and a mask for a face, in three builds, instead of the wooden eggs. It takes every pose of
+  `motion`, and `adventure` draws its figures so. `examples/bodies` is a yard to try them in.
 - **`mimic` orb** - figures move as somebody did in a recording: many times a second each finds the
   moment that fits best where it is going, and goes over to it without a jump, with the feet
   still where they stand. `mime_take` does one recording to its end. `examples/mimes` has five
@@ -159,7 +171,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   so that a whole town can be followed while it is drawn.
 - **`face` orb** - faces that look at things, blink, feel six feelings and any mix of them, and speak.
   Everybody is made up from a seed, as a mix of the ways heads differ (from ICT-FaceKit, MIT), with
-  49 muscles, teeth, lashes, brows and six ways to cut the hair. A line in a `film` or a number from `mind` says what
+  49 muscles, teeth, lashes, brows, beards and six ways to cut the hair, still or to pull and blow in. A line in a `film` or a number from `mind` says what
   they feel. `examples/faces` has one to talk to and two who quarrel.
 - **`voice` orb** - written words read aloud in Swedish or English by a voice that is worked out, and how
   the mouth stands meanwhile, for that or for any sound file.

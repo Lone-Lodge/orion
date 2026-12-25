@@ -1,0 +1,21 @@
+# How the mannequins are made
+
+`orbs/mannequin/*.manne` come from here. Nobody needs to run it to use them.
+
+```sh
+python3 -m venv /tmp/v && /tmp/v/bin/pip install bpy scipy
+/tmp/v/bin/python tools/mannequin/make.py <folder>    # half a minute
+```
+
+`<folder>` holds files from `makehuman/data` in
+[makehumancommunity/makehuman](https://github.com/makehumancommunity/makehuman): `3dobjs/base.obj`, and the targets
+that `shape` in `body.py` asks for, where the proportions have `prop-` put first. Those files are CC0 1.0, by
+MakeHuman's own LICENSE.md. No code of MakeHuman's is used, and nothing of anybody else's mannequin.
+
+1. `body.py` mixes a body of a sex, muscle and weight, with its joints.
+2. `skin.py` makes one closed skin of it: no eyes, no mouth, calm feet and belly.
+3. `head.py` draws the head out to a mask that is only worked out.
+4. `panels.py` says where every panel and seam is, from the joints, so any body gets them.
+5. `cut.py` cuts the skin along their rims, lifts them half a centimetre and digs the seams.
+6. `rig.py` binds each corner to four bones at the most: what is hard follows one, and what lies between is
+   filled in as heat spreads. Then it is made coarser twice, and the shade in every fold is worked out.
