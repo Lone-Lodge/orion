@@ -30,6 +30,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
+- **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
+  should hold, and it tells whether it does, the shortest way to make it go wrong, how many
+  the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
+  `examples/playtest` tests a bridge with people on it, and a board one can draw in.
+- **`tester`: several futures, and goals that are guarded.** `futures` goes on from the same
+  moment in many ways and `best_future` chooses, which is a player that needs no training.
+  `keep_watch` plays beside the running game and tells when a change breaks a goal, or mends
+  it. `examples/futures` is a rocket that lands so, with three goals to try to break.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.

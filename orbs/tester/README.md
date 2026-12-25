@@ -34,6 +34,8 @@ that plays itself has 1 move. Any value can be a world: a game with bodies in
 | many worlds by chance | `play_worlds` `misses` `first_miss` `in_words` `most_that_hold` |
 | one world again | `moves_in` `play_way` `replay` `simpler` |
 | all that can be reached | `search_in` `search` `way_to` `dead_ends` |
+| the same moment in many ways | `futures` `best_future` |
+| goals that are guarded | `new_guard` `keep_watch` `news_in_words` |
 
 `Trial{..t, over: ..}` says when a world is over before its steps are, and `keeps` how many
 steps the player keeps to a move, about. A world stops at the first goal it misses.
@@ -65,9 +67,47 @@ the pit one cannot climb out of.
 A way that was found is sure, as it can be played again. What was not found may only take a
 longer search. The moments are kept, so many places in a large game take memory.
 
+## Several futures
+
+```orion
+all = futures(t, game, plan, seed, 48, 60, (g: Game) -> number: 0 - distance(g.at, goal))
+best = all[best_future(all)]
+```
+
+goes on from the world as it is now in 48 ways, 60 steps far, on all cores, and gives each end
+a score. The first is to keep to `plan`, the second to do nothing, and the others change the
+plan or are quite new. `best_future` never takes one where a goal of `always` is missed when
+there is one where none is.
+
+This is also a player: do the first moves of the best, and ask again with the rest of them as
+the plan. It needs nothing but the game's own step and a word on what is good. In
+`examples/futures` a rocket lands that way among moving stones, and takes 0.2 milliseconds a
+step for it.
+
+## Goals that are guarded
+
+```orion
+type Game: ..., guard: Guard<Bridge>          # new_guard(100): so many worlds for each change
+
+loop n in keep_watch(edit g.guard, bridge_trial(g.strength), "{g.strength}", 4):
+    print_line(news_in_words(n))
+# The bridge holds ten people: no longer holds, in world 4 after 263 steps
+```
+
+Call `keep_watch` every turn. It plays 8 worlds a few steps further, on all cores, beside the
+game, and answers only when there is something new: a goal that broke, or holds again. When
+the text is another than before, such as when somebody drags a slider or a scene's file is
+changed, all is tried again, and the worlds that went wrong the last time are the first. So it
+is when `orbit run` puts changed code in a running game. The guard is only data: keep it in
+the game, and it knows how the goals stood before the new code.
+
+A goal of `always` or `in_the_end` is broken by one world. One of `some_time` holds when one
+world of them all has met it.
+
 ## What it does not do
 
 - Learn from one game to the next.
 - Look at pictures or listen: goals ask the world itself.
 
 `examples/playtest` tests a bridge with people on it, and a board to get through.
+`examples/futures` has a rocket that sees its futures, and three goals that are guarded.
