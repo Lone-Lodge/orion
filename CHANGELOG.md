@@ -259,6 +259,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,
+  also when the file has a value of that name. That one was read, without a word.
 - **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
   whole 1, and was read as 5e-324.
 - **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
