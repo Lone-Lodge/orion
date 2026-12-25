@@ -228,6 +228,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A game is compiled faster.** `orbit run`, `build` and `web` compile only what a program
+  uses of the orbs that came with Orion, and what a number may hold is worked out by going
+  again only through the functions it matters to. `orbit check` and `orbit test` still go
+  through all of every orb.
+- **A list that grows in an outer loop and is written in an inner one** is no longer copied
+  for each turn.
 - **A list that began with a `u8`**, and whose type nobody wrote, refuses a wider number; 300 went
   in as 44. `list of u8` written out goes round as before.
 - **A text, a list or a record given to a parameter without a type** is refused when the program

@@ -58,6 +58,24 @@ sed -i.old 's/one/two/' "$work/same.or"
 [ "$(again)" = "two" ] || { echo "  FAIL  a changed program was not built again"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# With `--lib` only what is used of the toolchain's orbs is compiled, whichever way it is
+# named, and all of an orb that is not the toolchain's.
+work=$(mktemp -d)
+mkdir -p "$work/lib/shed" "$work/own/shed"
+cat > "$work/lib/shed/lib.or" <<'EOF'
+public define in_a_text(n: number) -> number: n + deep(n)
+define deep(n: number) -> number: n
+public define as_a_value(n: number) -> number: n * 2
+public define by_a_dot(n: number) -> number: n - 1
+public define unused() -> number: "not a number"
+EOF
+printf 'use shed\n\ndefine main() -> number:\n    f = as_a_value\n    print_line("{in_a_text(2)} {f(3)} {4.by_a_dot()}")\n    0\n' > "$work/used.or"
+only() { ( cd "$work" && "$ROOT/dist/orion.exe" used.or used.ll "$1" "$ROOT/orbs" --lib="$work/lib" --quiet > used.txt 2>&1 ); }
+only "$work/lib" || { echo "  FAIL  what is not used of an orb is compiled"; cat "$work/used.txt"; fail=$((fail + 1)); }
+{ cat "$work/lib/shed/lib.or"; echo "# mine"; } > "$work/own/shed/lib.or"
+if only "$work/own"; then echo "  FAIL  a fault in an orb of one's own is not told"; fail=$((fail + 1)); fi
+rm -rf "$work"
+
 # A test that answers `false` has failed.
 work=$(mktemp -d)
 printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"

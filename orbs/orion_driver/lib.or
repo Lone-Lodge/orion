@@ -653,6 +653,89 @@ define drv_add_chunk(tokens: [table], owner: text, chunk: [table]) -> [table]:
         out = __push_inplace(out, chunk[i])
     out
 
+# --- What is never asked for ---
+#
+# A program of a hundred lines reaches a tenth of the orbs it uses. What nobody names is
+# taken away before it is parsed: not a function by which one it is, but every one of a
+# name that no other thing that stays has in it, so that what a name means is the same.
+
+# One thing a file declares: where it is among the tokens, the function it makes or "",
+# and the names in it.
+type Piece: from: number, upto: number, name: text, given: truth
+
+# Is `name` the file of the toolchain itself, where `orbit check` and the tests see it all?
+define drv_is_given(name: text, src: text) -> truth:
+    dir: text = slot_get("drv:lib", "")
+    dir is not "" and not drv_list_has(drv_always_used(), name) and file_read("{dir}/{name}/lib.or") is src
+
+define drv_pieces(tokens: [table], from: number, upto: number, given: truth) -> list of Piece:
+    edit out: list of Piece = []
+    edit start = from
+    edit fresh = true
+    loop i in from until upto:
+        kind = get(tokens[i], "kind")
+        if kind is "newline":
+            fresh = true
+        else:
+            if fresh and i > start and get_int(tokens[i], "col") <= 1:
+                out = append(out, drv_piece(tokens, start, i, given))
+                start = i
+            fresh = false
+    if upto > start:
+        out = append(out, drv_piece(tokens, start, upto, given))
+    out
+
+define drv_piece(tokens: [table], from: number, upto: number, given: truth) -> Piece:
+    edit at = from
+    loop:
+        if at + 1 >= upto or not has(["public", "proven", "deterministic"], get(tokens[at], "value")): break
+        at += 1
+    makes = at + 1 < upto and get(tokens[at], "kind") is "ident" and get(tokens[at], "value") is "define" and get(tokens[at + 1], "kind") is "ident"
+    Piece{from: from, upto: upto, name: if makes then get(tokens[at + 1], "value") else "", given: given}
+
+# Every name in a piece that may be a function's. A field that is only read is not one.
+define drv_names_in(tokens: [table], from: number, upto: number) -> [text]:
+    edit out: [text] = []
+    loop i in from until upto:
+        if get(tokens[i], "kind") is "ident":
+            after_dot = i > from and get(tokens[i - 1], "kind") is "symbol" and get(tokens[i - 1], "value") is "."
+            if not after_dot or (i + 1 < upto and get(tokens[i + 1], "value") is "("): out = append(out, get(tokens[i], "value"))
+    out
+
+# What the compiler calls itself, though nothing in the program names it: `lines as result Scene`.
+define drv_always_asked() -> [text]: ["config_packed"]
+
+define drv_only_used(tokens: [table], pieces: list of Piece) -> [table]:
+    edit by_name: table of list of number = {}
+    edit wanted: table of truth = {}
+    edit next: list of number = []
+    loop i, p in pieces:
+        if not p.given or p.name is "" or has(drv_always_asked(), p.name):
+            next = append(next, i)
+        else:
+            if not has(by_name, p.name): by_name[p.name] = []
+            by_name[p.name] = append(by_name[p.name], i)
+    edit stays: list of truth = loop p in pieces: collect not p.given or p.name is "" or has(drv_always_asked(), p.name)
+    edit at = 0
+    loop:
+        if at >= length(next): break
+        p = pieces[next[at]]
+        at += 1
+        holes = drv_holes(tokens, p.from, p.upto)
+        inside = if holes is "" then part([{}], 0, 0) else self_lex(holes)
+        loop names in [drv_names_in(tokens, p.from, p.upto), drv_names_in(inside, 0, length(inside))]:
+            loop name in names:
+                if not has(wanted, name) and has(by_name, name):
+                    wanted[name] = true
+                    loop k in by_name[name]:
+                        stays[k] = true
+                        next = append(next, k)
+    edit out: [table] = []
+    loop i, p in pieces:
+        if stays[i]:
+            loop k in p.from until p.upto: out = append(out, tokens[k])
+    out
+
 # The entry's own lines are numbered from here, whatever is loaded before it:
 # it is lexed first, and the orbs it needs are known only then.
 const ENTRY_LINE = 100000000
@@ -682,6 +765,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     # Whose tokens end where, and how many files have been asked what they need.
     edit owners = []
     edit ends = []
+    edit given: list of truth = []
     edit asked = 0
     edit entry_asked = false
     edit qi = 0
@@ -734,6 +818,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
         drv_note_defines(src, name)
         owners = append(owners, name)
         ends = append(ends, length(tokens))
+        given = append(given, drv_is_given(name, src))
         deps = drv_uses_of(src)
         n_deps = length(deps)
         loop di in 0 until n_deps:
@@ -747,7 +832,11 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     slot_set("drv:bytes", orb_bytes + bytes_count(entry_src))
     slot_set("drv:lines", line_at + drv_count_lines(entry_src))
     tokens = drv_add_chunk(tokens, "", entry_tokens)
-    append(tokens, entry_tokens[length(entry_tokens) - 1])
+    tokens = append(tokens, entry_tokens[length(entry_tokens) - 1])
+    if not has(given, true): return tokens
+    edit pieces: list of Piece = []
+    loop i, g in given: pieces += drv_pieces(tokens, if i is 0 then 0 else ends[i - 1], ends[i], g)
+    drv_only_used(tokens, append(pieces, Piece{from: ends[length(ends) - 1], upto: length(tokens), name: "", given: false}))
 
 # ---- Effect inference: facts all the way down (Orion 2 / L2 v0) ----
 # `orion <input> facts` prints every function's inferred effect row
@@ -1085,6 +1174,9 @@ public define driver_main() -> number:
         loop flag_i in 1 until argc():
             if argv(flag_i) is "--trace":
                 slot_set("drv:trace", 1)
+            # Where the orbs that came with the compiler are: of those, only what is used.
+            if starts_text(argv(flag_i), "--lib="):
+                slot_set("drv:lib", text_after(argv(flag_i), 6))
             # `orbit web`: the page calls the program's public functions.
             if argv(flag_i) is "--leaks":
                 slot_set("drv:leaks", 1)
