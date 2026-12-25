@@ -1,0 +1,730 @@
+# plan - one line becomes a whole town or a whole forest.
+#
+#   plan     new_plan  planned  plan_biomes
+#   lines    draw_plan  town_lines  forest_lines
+#   rules    plan_rules  plain_plan_rules
+#
+# A large line becomes many small ones of the kinds that `terrain` and `rules` know:
+# streets, houses, a wall, paths, glades. The large ones are all there is to save. What
+# there is in a place goes by where the line began, not by how far it has come, so a town
+# that is drawn larger keeps every house it had. See README.md.
+
+# `lines` are those that somebody has drawn, `small` what they became, and `land` the
+# ground with all of it. `bare` is the ground with only the small ones that were drawn.
+public type Plan: lines: list of Line, small: list of Line, bare: Terrain, land: Terrain
+
+# A house that has been given its place: `half` is how far it goes along `ahead` and across.
+type PlanPlot: at: Vec3, ahead: Vec3, half: Vec2
+
+# What a town has so far. Nothing new may stand in the way of any of it.
+type PlanTown: id: number, seed: number, land: Terrain, outline: list of Vec3, ring: truth, roads: list of Spline, wides: list of f32, plots: list of PlanPlot, lines: list of Line
+
+street_wide = 2.6
+# From one street to the next.
+block = 28
+# Numbers for the lines that a large one becomes: its own, and then this many.
+ids = 1000000
+
+# --- Plans ---
+
+# no example: takes a page to write out - proven by test_a_ring_is_a_town_with_a_wall
+public define new_plan(land: Terrain) -> Plan:
+    Plan{lines: [], small: [], bare: land, land: land}
+
+# The plan with these lines, instead of those it had. "town" and "forest" become what they
+# are made of, a "cave" is left to the orb `cave`, and all others are as they were drawn.
+# no example: takes a page to write out - proven by test_a_ring_is_a_town_with_a_wall
+public define planned(p: Plan, lines: list of Line) -> Plan:
+    if p.lines is lines: return p
+    drawn_small = loop l in lines where not is_large(l) and l.kind is not "cave": collect l
+    bare = with_lines(p.bare, drawn_small)
+    edit small = drawn_small
+    # A town stands where it is drawn, and a forest goes round it.
+    loop l in lines where l.kind is "town": small = small + town_lines(bare, l)
+    towns = loop l in lines where l.kind is "town" and length(l.points) > 1: collect outline_of(l)
+    loop l in lines where l.kind is "forest": small = small + forest_lines(bare, l, towns)
+    Plan{lines: lines, small: small, bare: bare, land: with_lines(p.land, small)}
+
+define is_large(l: Line) -> truth: l.kind is "town" or l.kind is "forest"
+
+# A line for a plan, as wide as its kind usually is: a "town" or a "forest" that is not
+# drawn as a ring reaches `wide` across. The rest is as in `draw_land`.
+public define draw_plan(id: number, kind: text, points: list of Vec3) -> Line:
+    example draw_plan(1, "town", [vec3(0, 0, 0), vec3(90, 0, 0)]).wide is 76
+    example draw_plan(1, "house", [vec3(0, 0, 0), vec3(9, 0, 0)]).wide is 5
+    if kind is "town": return Line{id: id, kind: kind, points: points, high: 4, wide: 76}
+    if kind is "forest": return Line{id: id, kind: kind, points: points, high: 1, wide: 90}
+    if kind is "cave": return Line{id: id, kind: kind, points: points, high: 5, wide: 6}
+    draw_land(id, kind, points)
+
+# --- Outlines ---
+
+define flat(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
+
+define goes_round(points: list of Vec3) -> truth:
+    count = length(points)
+    if count < 4: return false
+    edit widest: f32 = 0
+    loop p in points: widest = max(widest, distance(p, points[0]))
+    widest > 24 and distance(points[0], points[count - 1]) < max(8, widest * 0.3)
+
+# Softly along what the hand drew, without its trembling.
+define middle_of(line: Line) -> list of Vec3:
+    tidy = tidy_line(loop p in line.points: collect flat(p), 1.5)
+    if length(tidy) < 2 then tidy else spline(tidy, 5).points
+
+# The edge of a town or a forest, all the way round and back to where it began: the ring
+# that was drawn, or as far as `wide` says from the line that was.
+define outline_of(line: Line) -> list of Vec3:
+    points = middle_of(line)
+    if length(points) < 2: return points
+    if goes_round(points):
+        kept = if distance(points[0], points[length(points) - 1]) < 4 then part(points, 0, length(points) - 1) else points
+        round = spline(append(tidy_line(kept, 1), kept[0]), 4).points
+        # Always the same way round.
+        return if area_above(round) > 0 then round else reversed(round)
+    half = line.wide * 0.5
+    edit out: list of Vec3 = []
+    loop side in 0 until 2:
+        way = if side is 0 then points else reversed(points)
+        count = length(way)
+        loop i, p in way:
+            ahead = norm(sub(way[min(i + 1, count - 1)], way[max(i - 1, 0)]))
+            q = add(p, scale(left_of(ahead), half))
+            # In a sharp bend the inner side would go back over itself.
+            if far_from(points, q) > half - 1: out = append(out, q)
+        end = way[count - 1]
+        ahead = norm(sub(end, way[count - 2]))
+        loop k in 1 until 6:
+            r = round_at(k / 12)
+            out = append(out, add(end, add(scale(left_of(ahead), r.x * half), scale(ahead, r.y * half))))
+    if length(out) < 4: return points
+    closed = append(out, out[0])
+    if area_above(closed) > 0 then closed else reversed(closed)
+
+define left_of(ahead: Vec3) -> Vec3: vec3(ahead.z, 0, 0 - ahead.x)
+
+# How far it is to the nearest place on a line.
+define far_from(line: list of Vec3, p: Vec3) -> f32:
+    edit best: f32 = 100000000
+    loop i in 0 until length(line) - 1:
+        a = line[i]
+        way = sub(line[i + 1], a)
+        long = dot(way, way)
+        along = if long < 0.0001 then 0 else max(0, min(1, dot(sub(p, a), way) / long))
+        off = sub(p, add(a, scale(way, along)))
+        best = min(best, dot(off, off))
+    sqrt(best)
+
+# More than `margin` from the edge, on the inside.
+define well_inside(outline: list of Vec3, p: Vec3, margin: f32) -> truth:
+    is_inside(outline, p) and far_from(outline, p) > margin
+
+define box_of(outline: list of Vec3) -> (Vec3, Vec3):
+    edit low = outline[0]
+    edit high = outline[0]
+    loop p in outline:
+        low = vec3(min(low.x, p.x), 0, min(low.z, p.z))
+        high = vec3(max(high.x, p.x), 0, max(high.z, p.z))
+    (low, high)
+
+# --- Chance ---
+
+# From 0 up to 1, the same every time for the same three numbers.
+define luck(seed: number, place: number, n: number) -> f32:
+    dice(numbered(numbered(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), seed), place), n)
+
+# A number of its own for each place in a net, up to a hundred from the middle.
+define spot_number(i: number, k: number) -> number:
+    (i + 100) % 200 * 200 + (k + 100) % 200
+
+# --- Towns ---
+
+# What a "town" becomes. Drawn as a ring it gets a wall with gates, streets, a square and
+# a church in the middle; drawn as a line it is a village along that road. Roads, houses
+# and rivers that are in `land` already are left in peace.
+# no example: takes a page to write out - proven by test_a_ring_is_a_town_with_a_wall
+public define town_lines(land: Terrain, line: Line) -> list of Line:
+    if length(line.points) < 2: return []
+    points = middle_of(line)
+    if length(points) < 2: return []
+    ring = goes_round(points)
+    edit t = PlanTown{id: line.id * ids, seed: line.id, land: land, outline: outline_of(line), ring: ring, roads: [], wides: [], plots: [], lines: []}
+    # What somebody has drawn there comes first.
+    loop l in land.lines:
+        if l.kind is "road" or l.kind is "wall" or l.kind is "square":
+            if length(l.points) > 1:
+                t.roads = append(t.roads, spline(loop p in tidy_line(l.points, 0.35): collect flat(p), 1))
+                t.wides = append(t.wides, l.wide)
+        if l.kind is "house":
+            loop i in 0 until length(l.points) - 1:
+                a = flat(l.points[i])
+                b = flat(l.points[i + 1])
+                if distance(a, b) > 0.5: t.plots = append(t.plots, PlanPlot{at: mix(a, b, 0.5), ahead: norm(sub(b, a)), half: vec2(distance(a, b) * 0.5 + 2.5, l.wide * 0.5)})
+    if ring: walled(edit t, line)
+    else: along_road(edit t, line, points)
+    t.lines
+
+define add_road(edit t: PlanTown, number: number, points: list of Vec3, wide: f32):
+    t.lines = append(t.lines, Line{id: t.id + number, kind: "road", points: points, high: 0.2, wide: wide})
+    t.roads = append(t.roads, spline(points, 1))
+    t.wides = append(t.wides, wide)
+
+define add_square(edit t: PlanTown, number: number, at: Vec3, ahead: Vec3, wide: f32):
+    t.lines = append(t.lines, Line{..drawn(t.id + number, "square", [at, add(at, scale(ahead, 0.5))]), wide: wide})
+    t.roads = append(t.roads, straight([sub(at, scale(ahead, 0.3)), add(at, scale(ahead, 0.3))]))
+    t.wides = append(t.wides, wide)
+    lanterns_round(edit t, number + 1, at, wide * 0.5 + 0.2)
+    church(edit t, number + 10, at, ahead, wide * 0.5)
+
+# Is there room for it: on level dry land, inside the town, and with nothing in its way?
+define has_room(t: PlanTown, p: PlanPlot, margin: f32) -> truth:
+    side = left_of(p.ahead)
+    edit low: f32 = 100000
+    edit high: f32 = -100000
+    loop i in -1 to 1:
+        loop k in -1 to 1:
+            at = add(p.at, add(scale(p.ahead, i * p.half.x), scale(side, k * p.half.y)))
+            g = ground_at(t.land, at)
+            if g.high < g.water + 0.5 or g.high < 0.7: return false
+            low = min(low, g.high)
+            high = max(high, g.high)
+            if not well_inside(t.outline, at, margin): return false
+    loop n, r in t.roads:
+        room = t.wides[n] * 0.5 + 0.35
+        loop q in r.points:
+            off = sub(q, p.at)
+            if abs(dot(off, p.ahead)) < p.half.x + room and abs(dot(off, side)) < p.half.y + room: return false
+    if high - low > 4.4: return false
+    # A gap between neighbours, so that both have walls of their own.
+    loop other in t.plots:
+        if are_on(p, other, 0.45): return false
+    true
+
+# Do two plots with `gap` between them lie over one another?
+define are_on(a: PlanPlot, b: PlanPlot, gap: f32) -> truth:
+    if distance(a.at, b.at) > magnitude2(a.half) + magnitude2(b.half) + gap: return false
+    loop way in [a.ahead, left_of(a.ahead), b.ahead, left_of(b.ahead)]:
+        off = abs(dot(sub(b.at, a.at), way))
+        if off > reach_of(a, way) + reach_of(b, way) + gap: return false
+    true
+
+define reach_of(p: PlanPlot, way: Vec3) -> f32:
+    abs(dot(p.ahead, way)) * p.half.x + abs(dot(left_of(p.ahead), way)) * p.half.y
+
+# A house beside road number `road`, `far` along it, if there is room. `side` is 1 or -1.
+define settle(edit t: PlanTown, number: number, road: number, far: f32, side: number, margin: f32):
+    place = number
+    if luck(t.seed, place, 1) < 0.07 or is_taken(t, number): return
+    r = t.roads[road]
+    spot = spline_at(r, far)
+    if far < 0 or far > spline_length(r): return
+    out = scale(left_of(spot.ahead), side)
+    long: f32 = 6 + luck(t.seed, place, 2) * 2.6
+    wide: f32 = 4.6 + luck(t.seed, place, 3) * 1.2
+    from_road = t.wides[road] * 0.5 + 0.7 + luck(t.seed, place, 4) * 0.9
+    at = add(spot.at, scale(out, from_road + wide * 0.5))
+    plot = PlanPlot{at: at, ahead: spot.ahead, half: vec2(long * 0.5, wide * 0.5)}
+    if not has_room(t, plot, margin): return
+    t.plots = append(t.plots, plot)
+    a = sub(at, scale(spot.ahead, long * 0.5))
+    b = add(at, scale(spot.ahead, long * 0.5))
+    edit points = [a, b]
+    if luck(t.seed, place, 5) < 0.3:
+        # A wing out into the yard, from the inside of the corner.
+        deep: f32 = 3.4 + luck(t.seed, place, 6) * 2
+        corner = sub(b, scale(spot.ahead, wide * 0.5))
+        yard = PlanPlot{at: add(corner, scale(out, wide * 0.5 + 0.5 + deep * 0.5)), ahead: out, half: vec2(deep * 0.5, wide * 0.5)}
+        if has_room(PlanTown{..t, plots: part(t.plots, 0, length(t.plots) - 1)}, yard, margin):
+            t.plots = append(t.plots, yard)
+            points = [a, corner, add(corner, scale(out, wide * 0.5 + deep))]
+    high: f32 = if luck(t.seed, place, 7) < 0.42 then 5.4 else 2.9
+    t.lines = append(t.lines, Line{id: t.id + number, kind: "house", points: points, high: high, wide: wide})
+
+# A long house with a tower at its end, by a square.
+define church(edit t: PlanTown, number: number, at: Vec3, ahead: Vec3, half: f32):
+    loop k in 0 until 8:
+        r = round_at(k / 8 + 0.0625)
+        out = norm(add(scale(ahead, r.y), scale(left_of(ahead), r.x)))
+        along = left_of(out)
+        middle = add(at, scale(out, half + 4.8))
+        whole = PlanPlot{at: middle, ahead: along, half: vec2(9, 3.8)}
+        if has_room(t, whole, if t.ring then 4 else 1):
+            t.plots = append(t.plots, whole)
+            nave = sub(middle, scale(along, 2.3))
+            t.lines = append(t.lines, Line{id: t.id + number, kind: "house", points: [sub(nave, scale(along, 6)), add(nave, scale(along, 5.6))], high: 6, wide: 7})
+            tower = add(middle, scale(along, 6))
+            t.lines = append(t.lines, Line{id: t.id + number + 1, kind: "keep", points: [tower, add(tower, scale(along, 0.1))], high: 13, wide: 4.4})
+            return
+
+# Two places in a large town may come to the same number, and then the first has it.
+define is_taken(t: PlanTown, number: number) -> truth:
+    loop l in t.lines:
+        if l.id is t.id + number: return true
+    false
+
+define add_lantern(edit t: PlanTown, number: number, at: Vec3):
+    if is_taken(t, number): return
+    g = ground_at(t.land, at)
+    if g.high < g.water + 0.3: return
+    loop n, r in t.roads:
+        if distance(spline_at(r, spline_near(r, at)).at, at) < t.wides[n] * 0.5 + 0.1: return
+    loop p in t.plots:
+        if are_on(PlanPlot{at: at, ahead: vec3(1, 0, 0), half: vec2(0.2, 0.2)}, p, 0): return
+    t.lines = append(t.lines, Line{id: t.id + number, kind: "lantern", points: [at, add(at, vec3(0.1, 0, 0))], high: 2.7, wide: 0.4})
+
+define lanterns_round(edit t: PlanTown, number: number, at: Vec3, half: f32):
+    loop k in 0 until 4:
+        r = round_at(k / 4 + 0.125)
+        add_lantern(edit t, number + k, add(at, vec3(r.x * half, 0, r.y * half)))
+
+# --- A village along a road ---
+
+define along_road(edit t: PlanTown, line: Line, points: list of Vec3):
+    first = length(t.roads)
+    s = spline(tidy_line(points, 1), 1)
+    long = spline_length(s)
+    add_road(edit t, 0, tidy_line(points, 0.5), street_wide + 0.6)
+    # The square is by the second street, so that it stays when the road is drawn longer.
+    if long > 60:
+        spot = spline_at(s, 45)
+        add_square(edit t, 100, add(spot.at, scale(left_of(spot.ahead), 5)), spot.ahead, 13)
+    half = line.wide * 0.5 - 9
+    edit streets: list of number = []
+    loop n in 0 until to_whole(long / block):
+        far = (n + 0.62) * block
+        spot = spline_at(s, far)
+        side: f32 = if n % 2 is 0 then 1 else -1
+        out = scale(left_of(spot.ahead), side)
+        edit way: list of Vec3 = [spot.at]
+        loop k in 1 to 3:
+            p = add(add(spot.at, scale(out, half * k / 3)), scale(spot.ahead, (luck(t.seed, n, k) - 0.5) * 5))
+            g = ground_at(t.land, p)
+            if g.high > g.water + 0.3 and g.high > 0.7: way = append(way, p)
+            else: break
+        if length(way) > 1 and long - far > 6:
+            streets = append(streets, length(t.roads))
+            add_road(edit t, 1000 + n, way, street_wide - 0.4)
+    loop n in 0 until to_whole(long / 9.6):
+        loop side in 0 until 2: settle(edit t, 2000 + n * 2 + side, first, (n + 0.5) * 9.6, side * 2 - 1, 0)
+    loop i, road in streets:
+        loop n in 0 until 4:
+            loop side in 0 until 2: settle(edit t, 10000 + i * 8 + n * 2 + side, road, 12 + n * 8.8, side * 2 - 1, 0)
+    loop n in 0 until to_whole(long / 15):
+        spot = spline_at(s, (n + 0.3) * 15)
+        side = if n % 2 is 0 then 1 else -1
+        add_lantern(edit t, 20000 + n, add(spot.at, scale(left_of(spot.ahead), side * (street_wide * 0.5 + 0.75))))
+
+# --- A town with a wall ---
+
+# The corners of the blocks: a net that hangs where the ring began, and bends a little.
+define node_at(t: PlanTown, i: number, k: number) -> Vec3:
+    # The first place on the outline would move as the ring is drawn. The town is where it
+    # is in the world, and its net follows from its number alone.
+    turned = round_at(luck(t.seed, 0, 1) * 0.25)
+    n = spot_number(i, k)
+    x = (i + luck(t.seed, 0, 2) + (luck(t.seed, n, 11) - 0.5) * 0.36) * block
+    z = (k + luck(t.seed, 0, 3) + (luck(t.seed, n, 12) - 0.5) * 0.36) * block
+    vec3(x * turned.x - z * turned.y, 0, x * turned.y + z * turned.x)
+
+# Which corner of the net is nearest to a place.
+define node_near(t: PlanTown, p: Vec3) -> (number, number):
+    turned = round_at(luck(t.seed, 0, 1) * 0.25)
+    x = (p.x * turned.x + p.z * turned.y) / block - luck(t.seed, 0, 2)
+    z = (p.z * turned.x - p.x * turned.y) / block - luck(t.seed, 0, 3)
+    (to_whole(round(x)), to_whole(round(z)))
+
+# The corner for the square: the nearest one to the middle where it is dry and level.
+define market_near(t: PlanTown, middle: Vec3) -> (number, number):
+    i, k = node_near(t, middle)
+    edit best_i = i
+    edit best_k = k
+    edit least: f32 = 1000000
+    loop m in k - 3 to k + 3:
+        loop n in i - 3 to i + 3:
+            p = node_at(t, n, m)
+            room = PlanPlot{at: p, ahead: vec3(1, 0, 0), half: vec2(8, 8)}
+            if distance(p, middle) < least:
+                if has_room(t, room, 4):
+                    least = distance(p, middle)
+                    best_i = n
+                    best_k = m
+    (best_i, best_k)
+
+define walled(edit t: PlanTown, line: Line):
+    low, high = box_of(t.outline)
+    middle = mix(low, high, 0.5)
+    across = to_whole(distance(low, high) / block) + 2
+    mid_i, mid_k = market_near(t, middle)
+    # The square, and the two streets through it that go out through the wall.
+    centre = node_at(t, mid_i, mid_k)
+    first = length(t.roads)
+    edit starts: list of f32 = []
+    loop way in 0 until 2:
+        loop n in 0 to across * 2:
+            row = if way is 0 then mid_k + n - across else mid_i + n - across
+            main = n is across
+            stretches = street_through(t, way, row, main, if way is 0 then mid_i else mid_k, across)
+            loop m, points in stretches:
+                # Streets that are not the main ones may be missing here and there.
+                number = 1000 + way * 100000 + (row + 1000) % 2000 * 40 + m
+                add_road(edit t, number, points, if main then street_wide + 0.6 else street_wide - 0.3)
+    loop _r in first until length(t.roads): starts = append(starts, 0)
+    if well_inside(t.outline, centre, 14): add_square(edit t, 100, centre, norm(sub(node_at(t, mid_i + 1, mid_k), centre)), 15)
+    last = first + length(starts)
+    # The number of a house goes by where it is, so that it stays when streets grow longer.
+    loop road in first until last:
+        s = t.roads[road]
+        code = t.lines[road - first].id - t.id
+        long = spline_length(s)
+        # The places along a street are counted from a corner that is there whoever looks.
+        begin = first_place(s, t)
+        loop n in 0 until to_whole(long / 8.8) + 1:
+            far = begin + n * 8.8
+            at = spline_at(s, far).at
+            here = to_whole(floor(at.x / 6)) * 7919 + to_whole(floor(at.z / 6))
+            loop side in 0 until 2: settle(edit t, 300000 + ((here % 40000 + 40000) % 40000) * 4 + side + (code // 100000 % 2) * 2, road, far, side * 2 - 1, 3.4)
+            if n % 2 is 0: add_lantern(edit t, 600000 + ((here % 40000 + 40000) % 40000) * 4 + code // 100000 % 2, add(at, scale(left_of(spline_at(s, far).ahead), t.wides[road] * 0.5 + 0.45)))
+    # The wall comes last: it knows about the gates by itself.
+    t.lines = append(t.lines, Line{id: t.id + 1, kind: "wall", points: tidy_line(t.outline, 0.4), high: line.high, wide: 1})
+    around = straight(t.outline)
+    edge = spline_length(around)
+    keeps = max(3, to_whole(edge / 34))
+    loop n in 0 until keeps:
+        at = spline_at(around, (n + 0.5) * edge / keeps).at
+        edit free = ground_at(t.land, at).high > ground_at(t.land, at).water + 0.3
+        loop road in first until length(t.roads):
+            r = t.roads[road]
+            if distance(spline_at(r, spline_near(r, at)).at, at) < t.wides[road] * 0.5 + 3.2: free = false
+        if free: t.lines = append(t.lines, Line{id: t.id + 10 + n, kind: "keep", points: [at, add(at, vec3(0.1, 0, 0))], high: line.high, wide: 4.4})
+
+# How far along a street the first house has its place: counted from the world's own net,
+# since the end of the street moves when the town grows.
+define first_place(s: Spline, _t: PlanTown) -> f32:
+    a = s.points[0]
+    ahead = norm(sub(s.points[length(s.points) - 1], a))
+    along = dot(a, ahead) / 8.8
+    (ceil(along) - along) * 8.8
+
+# The stretches of a street of the net that are inside the town. A main street goes on
+# out through the wall.
+define street_through(t: PlanTown, way: number, row: number, main: truth, from: number, across: number) -> list of list of Vec3:
+    edit out: list of list of Vec3 = []
+    edit now: list of Vec3 = []
+    # Finely, to find where the wall is.
+    corners = loop n in 0 to across * 2:
+        at = n + from - across
+        collect if way is 0 then node_at(t, at, row) else node_at(t, row, at)
+    s = spline(corners, 2)
+    edit was_in = false
+    margin: f32 = if main then 0 else 6
+    loop i, p in s.points:
+        g = ground_at(t.land, p)
+        inside = well_inside(t.outline, p, margin)
+        # A main street has a bridge if there is water, the others end there.
+        walkable = main or g.high > g.water + 0.3 and g.high > 0.7
+        if inside and walkable:
+            if not was_in and main: loop k in 0 until 6: now = append(now, s.points[max(0, i - 6 + k)])
+            now = append(now, p)
+            was_in = true
+        else:
+            if was_in:
+                if main: loop k in 0 until 6: now = append(now, s.points[min(length(s.points) - 1, i + k)])
+                out = with_street(out, now)
+            now = []
+            was_in = false
+    if length(now) > 1: out = with_street(out, now)
+    out
+
+define with_street(streets: list of list of Vec3, points: list of Vec3) -> list of list of Vec3:
+    if spline_length(straight(points)) < 14 then streets else append(streets, tidy_line(points, 0.25))
+
+# --- Forests ---
+
+# What a "forest" becomes: old trees and what grows under them, a path that winds through
+# it, and glades with a hut, a ring of stones, a pond or only flowers. `not_in` are the
+# outlines of what it goes round.
+# no example: takes a page to write out - proven by test_a_forest_has_glades_and_a_path
+public define forest_lines(land: Terrain, line: Line, not_in: list of list of Vec3) -> list of Line:
+    points = middle_of(line)
+    if length(points) < 2: return []
+    outline = outline_of(line)
+    if length(outline) < 4: return []
+    first = line.id * ids
+    edit out = [Line{id: first, kind: "forest", points: tidy_line(outline, 0.8), high: 1, wide: 8}]
+    # Every place in the net may have a glade, the same one whoever draws round it.
+    low, high = box_of(outline)
+    net = 36
+    edit glades: list of Vec3 = []
+    loop k in to_whole(floor(low.z / net)) to to_whole(ceil(high.z / net)):
+        loop i in to_whole(floor(low.x / net)) to to_whole(ceil(high.x / net)):
+            n = spot_number(i % 100, k % 100)
+            at = vec3((i + 0.2 + luck(line.id, n, 1) * 0.6) * net, 0, (k + 0.2 + luck(line.id, n, 2) * 0.6) * net)
+            half: f32 = 6.5 + luck(line.id, n, 3) * 3.5
+            if luck(line.id, n, 4) < 0.62 and well_inside(outline, at, half + 4) and is_free(land, not_in, at, half):
+                glades = append(glades, at)
+                ring = loop m in 0 to 8:
+                    r = round_at(m % 8 / 8)
+                    wide = half * (0.8 + 0.4 * luck(line.id, n, 20 + m % 8))
+                    collect vec3(at.x + r.x * wide, 0, at.z + r.y * wide)
+                out = append(out, Line{id: first + 10 + n * 10, kind: "glade", points: ring, high: 1, wide: 3})
+                out = out + in_glade(line.id, first + 11 + n * 10, n, at, half)
+    ring = goes_round(points)
+    # The path is the line that was drawn. In a ring it goes in where that began, from
+    # glade to glade, always to the nearest that is left.
+    trail = if ring then through(outline, points[0], glades) else points
+    if length(trail) > 1:
+        out = append(out, Line{id: first + 1, kind: "path", points: tidy_line(spline(tidy_line(trail, 0.6), 2).points, 0.2), high: 0.1, wide: 1.5})
+    # And a small one to every glade that it does not come to.
+    if not ring:
+        s = straight(trail)
+        loop n, at in glades:
+            near = spline_at(s, spline_near(s, at)).at
+            if distance(near, at) > 9:
+                middle = add(mix(near, at, 0.5), scale(left_of(norm(sub(at, near))), (luck(line.id, n, 40) - 0.5) * 9))
+                out = append(out, Line{id: first + 2000000 // 4 + n, kind: "path", points: spline([near, middle, at], 2).points, high: 0.1, wide: 1.1})
+    out
+
+define is_free(land: Terrain, not_in: list of list of Vec3, at: Vec3, half: f32) -> truth:
+    edit low: f32 = 100000
+    edit high: f32 = -100000
+    loop k in 0 until 9:
+        r = round_at(k / 8)
+        g = ground_at(land, if k is 8 then at else add(at, vec3(r.x * half, 0, r.y * half)))
+        if g.high < g.water + 0.6 or g.high < 1.2 or g.bare > 0.05: return false
+        low = min(low, g.high)
+        high = max(high, g.high)
+    loop outline in not_in:
+        if length(outline) > 3:
+            if is_inside(outline, at) or far_from(outline, at) < half + 3: return false
+    high - low < half * 0.55
+
+# What there is in a glade.
+define in_glade(seed: number, id: number, n: number, at: Vec3, half: f32) -> list of Line:
+    kind = luck(seed, n, 5)
+    r = round_at(luck(seed, n, 6))
+    way = vec3(r.x, 0, r.y)
+    if kind < 0.3:
+        a = add(at, scale(way, half * 0.35))
+        fire = sub(at, scale(way, half * 0.3))
+        across = left_of(way)
+        return [Line{..drawn(id, "house", [sub(a, scale(across, 2.2)), add(a, scale(across, 2.2))]), high: 2.4, wide: 3.8}, Line{..drawn(id + 1, "camp", [fire, add(fire, vec3(0.1, 0, 0))]), high: 0.6, wide: 1.6}]
+    if kind < 0.55: return [Line{..drawn(id, "stones", [at, add(at, way)]), high: 2.2, wide: half * 1.1}]
+    if kind < 0.75:
+        ring = loop m in 0 to 7:
+            p = round_at(m % 7 / 7)
+            wide = half * (0.42 + 0.2 * luck(seed, n, 30 + m % 7))
+            collect vec3(at.x + p.x * wide, 0, at.z + p.y * wide)
+        return [Line{..draw_land(id, "lake", ring), high: 1.4}]
+    []
+
+define through(outline: list of Vec3, from: Vec3, glades: list of Vec3) -> list of Vec3:
+    edit left = glades
+    edit way = [from]
+    loop:
+        if length(left) is 0: break
+        here = way[length(way) - 1]
+        edit best = left[0]
+        loop g in left:
+            if distance(g, here) < distance(best, here): best = g
+        # Aside of the straight way, one time to the left and the next to the right.
+        side: f32 = if length(way) % 4 is 1 then 0.16 else -0.16
+        aside = add(mix(here, best, 0.5), scale(left_of(sub(best, here)), side))
+        if is_inside(outline, aside): way = append(way, aside)
+        way = append(way, best)
+        left = loop g in left where g is not best: collect g
+    if length(glades) is 0:
+        # Straight through, to the other side.
+        edit other = from
+        loop p in outline:
+            if distance(p, from) > distance(other, from): other = p
+        middle = mix(from, other, 0.5)
+        return [from, add(middle, scale(left_of(sub(other, from)), 0.12)), other]
+    # Out again where it is nearest, on the far side of the last glade.
+    last = way[length(way) - 1]
+    edit out = outline[0]
+    edit best_off: f32 = 1000000
+    loop p in outline:
+        off = distance(p, last) - distance(p, from) * 0.35
+        if off < best_off:
+            best_off = off
+            out = p
+    append(way, out)
+
+# The biomes of `terrain` and those that a plan needs, for `new_terrain`. They lie in no
+# climate, so there are none where nobody has drawn.
+public define plan_biomes() -> list of Biome:
+    example length(plan_biomes()) is 10
+    nowhere = -30
+    usual_biomes() + [
+        Biome{name: "forest", warm: nowhere, wet: nowhere, ground: vec3(0.24, 0.3, 0.13), patch: vec3(0.34, 0.27, 0.15), hilly: 1, grows: [
+            Growing{sprout: oak, often: 0.05, tall: 15, paint: vec3(0.27, 0.37, 0.13)}, Growing{sprout: crown, often: 0.22, tall: 11, paint: vec3(0.31, 0.44, 0.16)}, Growing{sprout: crown, often: 0.03, tall: 9, paint: vec3(0.62, 0.43, 0.13)}, Growing{sprout: fir, often: 0.17, tall: 14, paint: vec3(0.14, 0.27, 0.16)},
+            Growing{sprout: bush, often: 0.07, tall: 1.5, paint: vec3(0.22, 0.36, 0.14)}, Growing{sprout: log, often: 0.02, tall: 5, paint: vec3(0.33, 0.27, 0.19)}, Growing{sprout: boulder, often: 0.02, tall: 1.4, paint: vec3(0.4, 0.43, 0.34)}, Growing{sprout: fern, often: 0.25, tall: 0.8, paint: vec3(0.25, 0.44, 0.15)}, Growing{sprout: mushroom, often: 0.07, tall: 0.42, paint: vec3(0.72, 0.2, 0.12)}]},
+        Biome{name: "glade", warm: nowhere, wet: nowhere, ground: vec3(0.42, 0.55, 0.2), patch: vec3(0.5, 0.58, 0.24), hilly: 0.5, grows: [
+            Growing{sprout: flower, often: 0.3, tall: 0.55, paint: vec3(0.95, 0.85, 0.5)}, Growing{sprout: flower, often: 0.18, tall: 0.6, paint: vec3(0.6, 0.45, 0.85)}, Growing{sprout: tuft, often: 0.3, tall: 0.6, paint: vec3(0.45, 0.6, 0.22)}]}
+    ]
+
+# --- Rules ---
+
+# The rules for `build` on the ground of a plan: those of `land_rules`, and for what only a
+# plan draws.
+# no example: a function cannot be compared - proven by test_all_that_is_planned_is_built
+public define plan_rules(p: Plan) -> function(Site) -> list of Rule:
+    usual = land_rules(p.land)
+    (site: Site) -> list of Rule: with_plan_rules(site, usual(site))
+
+# The same from far away, for `rebuild_near`.
+# no example: a function cannot be compared - proven by test_all_that_is_planned_is_built
+public define plain_plan_rules(p: Plan) -> function(Site) -> list of Rule:
+    usual = plain_land_rules(p.land)
+    (site: Site) -> list of Rule: with_plan_rules(site, usual(site))
+
+define with_plan_rules(site: Site, usual: list of Rule) -> list of Rule:
+    kind = site.line.kind
+    if kind is "path": return with_rule(usual, kind, (q: Part) -> list of Part: path_rule(site, q))
+    if kind is "stones": return with_rule(usual, kind, (q: Part) -> list of Part: stones_rule(site, q))
+    if kind is "camp": return with_rule(usual, kind, (q: Part) -> list of Part: camp_rule(site, q))
+    usual
+
+on_moss = vec3(0.46, 0.48, 0.38)
+
+# Earth that is walked on, which is the ground's own, and a flat stone here and there.
+define path_rule(site: Site, p: Part) -> list of Part:
+    ground = site.ground
+    edit out: list of Part = []
+    loop b in bays(p, "step stone", 0.9):
+        if dice(b, 1) < 0.3:
+            far = b.at.x
+            spot = spline_at(site.spline, far)
+            at = add(spot.at, scale(left_of(spot.ahead), (dice(b, 2) - 0.5) * p.size.z * 0.7))
+            size = 0.35 + dice(b, 3) * 0.35
+            out = append(out, shown(Part{..b, bent: false, turned: part_turn(vec3(0, 1, 0), dice(b, 4)), at: vec3(at.x, ground(at) - 0.03, at.z), size: vec3(size * 1.3, 0.16, size)}, stone, tint(on_moss, b, 0.15)))
+    out
+
+# Stones that somebody raised in a ring, some with one across, and one that has fallen.
+define stones_rule(site: Site, p: Part) -> list of Part:
+    ground = site.ground
+    middle = site.corners[0]
+    r = site.line.wide * 0.5
+    count = 9
+    edit out: list of Part = []
+    loop n in 0 until count:
+        q = numbered(p, n)
+        spot = round_at(n / count)
+        at = vec3(middle.x + spot.x * r, 0, middle.z + spot.y * r)
+        way = facing(vec3(spot.y, 0, 0 - spot.x))
+        high = site.line.high * (0.8 + dice(q, 1) * 0.3)
+        lean = part_turn(vec3(1, 0, 0), (dice(q, 2) - 0.5) * 0.03)
+        paint = tint(on_moss, q, 0.14)
+        if dice(q, 3) < 0.15:
+            out = append(out, shown(Part{..q, kind: "fallen stone", bent: false, turned: way, at: vec3(at.x, ground(at) + 0.15, at.z), size: vec3(0.9, 0.5, high)}, stone, paint))
+        else:
+            out = append(out, shown(Part{..q, kind: "raised stone", bent: false, turned: quat_times(way, lean), at: vec3(at.x, ground(at) + high * 0.5 - 0.3, at.z), size: vec3(0.95, high, 0.55)}, stone, paint))
+    altar = Part{..p, kind: "altar", bent: false, turned: part_turn(vec3(0, 1, 0), dice(p, 8)), at: vec3(middle.x, ground(middle) + 0.3, middle.z), size: vec3(1.9, 0.8, 1.1)}
+    append(out, shown(altar, stone, scale(on_moss, 0.9)))
+
+# Logs to sit on around a fire. The embers are painted as a lamp is.
+define camp_rule(site: Site, p: Part) -> list of Part:
+    ground = site.ground
+    middle = site.corners[0]
+    foot = ground(middle)
+    edit out: list of Part = []
+    loop n in 0 until 9:
+        q = numbered(p, n)
+        spot = round_at(n / 9)
+        out = append(out, shown(Part{..q, kind: "hearth", bent: false, turned: facing(vec3(spot.y, 0, 0 - spot.x)), at: vec3(middle.x + spot.x * 0.6, foot + 0.05, middle.z + spot.y * 0.6), size: vec3(0.38, 0.3, 0.3)}, stone, tint(vec3(0.4, 0.38, 0.35), q, 0.2)))
+    loop n in 0 until 4:
+        turned = quat_times(part_turn(vec3(0, 1, 0), n / 4 + 0.06), part_turn(vec3(0, 0, 1), 0.09))
+        out = append(out, shown(Part{..p, kind: "firewood", bent: false, turned: turned, at: vec3(middle.x, foot + 0.2, middle.z), size: vec3(0.75, 0.11, 0.11)}, block, vec3(0.22, 0.14, 0.09)))
+    out = append(out, shown(Part{..p, kind: "embers", bent: false, turned: quat_none(), at: vec3(middle.x, foot + 0.16, middle.z), size: vec3(0.42, 0.22, 0.42)}, stone, vec3(1, 0.5, 0.15)))
+    loop n in 0 until 3:
+        spot = round_at(n / 3 + 0.1)
+        out = append(out, shown(Part{..p, kind: "seat", bent: false, turned: facing(vec3(0 - spot.y, 0, spot.x)), at: vec3(middle.x + spot.x * 1.7, foot + 0.18, middle.z + spot.y * 1.7), size: vec3(1.5, 0.4, 0.4)}, block, vec3(0.36, 0.26, 0.17)))
+    out
+
+# ----- Tests (`orbit test` runs these) -----
+
+define flat_land() -> Terrain:
+    # High and dry, and even.
+    calm = loop b in plan_biomes(): collect Biome{..b, hilly: 0}
+    with_lines(new_terrain(4, Nature{high: 0, wide: 100000, sea: -1, warm: 0, wet: 0}, calm), [])
+
+define ring_of(id: number, kind: text, at: Vec3, r: f32) -> Line:
+    points = loop k in 0 to 24:
+        a = round_at(k % 24 / 24)
+        collect vec3(at.x + a.x * r, 0, at.z + a.y * r)
+    draw_plan(id, kind, points)
+
+define how_many(lines: list of Line, kind: text) -> number:
+    length(loop l in lines where l.kind is kind: collect l)
+
+define test_a_ring_is_a_town_with_a_wall():
+    p = planned(new_plan(flat_land()), [ring_of(1, "town", vec3(200, 0, 100), 62)])
+    require how_many(p.small, "wall") is 1 and how_many(p.small, "square") is 1
+    require how_many(p.small, "house") > 24 and how_many(p.small, "road") > 4 and how_many(p.small, "lantern") > 6
+    outline = outline_of(p.lines[0])
+    loop l in p.small where l.kind is "house":
+        loop q in l.points: require well_inside(outline, q, 2)
+    # No line has the number of another.
+    loop i, a in p.small:
+        loop b in part(p.small, i + 1, length(p.small)): require a.id is not b.id
+
+define test_every_house_has_a_road_and_none_stands_in_it():
+    p = planned(new_plan(flat_land()), [ring_of(1, "town", vec3(200, 0, 100), 62), draw_plan(2, "town", [vec3(-200, 0, 0), vec3(-60, 0, 20), vec3(40, 0, -30)])])
+    loop h in p.small where h.kind is "house":
+        edit nearest: f32 = 1000
+        middle = mix(h.points[0], h.points[1], 0.5)
+        loop r in p.small where r.kind is "road" or r.kind is "square":
+            s = spline(r.points, 1)
+            off = distance(spline_at(s, spline_near(s, middle)).at, middle)
+            nearest = min(nearest, off - r.wide * 0.5)
+        require nearest > h.wide * 0.5 and nearest < 12
+
+define test_a_town_that_grows_keeps_its_houses():
+    small = town_lines(flat_land(), draw_plan(3, "town", [vec3(0, 0, 0), vec3(100, 0, 0)]))
+    large = town_lines(flat_land(), draw_plan(3, "town", [vec3(0, 0, 0), vec3(160, 0, 0)]))
+    require how_many(small, "house") > 10 and length(large) > length(small)
+    edit kept = 0
+    loop l in small where l.kind is "house" and has(large, l): kept += 1
+    # Those in the end of it may have to make room for a new street.
+    require kept * 10 >= how_many(small, "house") * 7
+
+define test_what_was_there_is_left_in_peace():
+    river = draw_land(5, "river", [vec3(200, 0, 0), vec3(205, 0, 200)])
+    p = planned(new_plan(flat_land()), [river, ring_of(1, "town", vec3(200, 0, 100), 62)])
+    loop h in p.small where h.kind is "house":
+        loop q in h.points: require water_at(p.bare, q) is none
+    require how_many(p.small, "house") > 14
+
+define test_a_forest_has_glades_and_a_path():
+    town = ring_of(1, "town", vec3(120, 0, 0), 50)
+    p = planned(new_plan(flat_land()), [town, ring_of(2, "forest", vec3(0, 0, 0), 110)])
+    glades = loop l in p.small where l.kind is "glade": collect l
+    require length(glades) > 6 and how_many(p.small, "path") is 1
+    outline = outline_of(town)
+    loop g in glades: require not is_inside(outline, g.points[0])
+    require biome_at(p.land, vec3(-104, 0, 4)) is "forest"
+    # A path and not trees where one walks.
+    path = (loop l in p.small where l.kind is "path": collect l)[0]
+    require ground_at(p.land, path.points[length(path.points) // 2]).bare > 0.5
+
+define test_all_that_is_planned_is_built():
+    p = planned(new_plan(flat_land()), [ring_of(1, "town", vec3(200, 0, 100), 40), ring_of(2, "forest", vec3(0, 0, 0), 100)])
+    fine = build(lines_to_build(p.land), ground_of(p.land), plan_rules(p))
+    plain = build(lines_to_build(p.land), ground_of(p.land), plain_plan_rules(p))
+    edit many = 0
+    edit few = 0
+    loop f in [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]:
+        many += length(pieces(fine, f))
+        few += length(pieces(plain, f))
+    require few * 15 < many
+    # A kind that nobody has a rule for would stand there as a box.
+    loop b in fine:
+        loop i, q in b.all.parts:
+            if q.kind is b.line.kind: require b.all.done[i] or b.line.kind is "stones"
+
+define test_the_same_every_time():
+    lines = [ring_of(1, "town", vec3(200, 0, 100), 50), ring_of(2, "forest", vec3(0, 0, 0), 90)]
+    at_once = planned(new_plan(flat_land()), lines)
+    later = planned(planned(new_plan(flat_land()), [lines[1]]), lines)
+    require at_once.small is later.small
