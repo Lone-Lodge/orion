@@ -36,7 +36,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 
 | | |
 |---|---|
-| how somebody is built | `person` `dog` `leg_length` `top_speed` |
+| how somebody is built | `person` `dog` `leg_length` `top_speed` `stride_rate` |
 | everybody | `new_crowd` `figure` `feet_of` |
 | a step of time | `lead` `catch_up`, or `walk` without physics |
 | throw somebody | `fall` |
