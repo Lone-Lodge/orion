@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`heaven` orb** - a sky: air that scatters the light, so that dusk is red and noon is blue by
+  itself, clouds with volume that go with the wind, shade the land and stand in the water, beams
+  of sun between them, moon and stars. The weather of `scenery` makes the clouds of it, and the
+  country without an end has it too. `examples/clouds` is islands in the sea to pull at it from.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.
