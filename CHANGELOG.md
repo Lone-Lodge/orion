@@ -12,6 +12,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   country without an end has it too. `examples/clouds` is islands in the sea to pull at it from.
 - **Skin from photographs in `face`** - colour, pores and folds that were there, for young and old, and `drawn_down`:
   the fine hair along a hairline, that one sees through. Brows and lashes are as thin as they are.
+- **People in `motion` and `hero` move as if drawn by hand**, because they are: moves by Quaternius
+  (CC0) hold the body while standing, walking, running, jumping, landing, climbing and carrying, and
+  the feet still stand where they are put. Every game gets it without a change.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.

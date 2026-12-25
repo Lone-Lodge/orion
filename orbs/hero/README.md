@@ -29,6 +29,8 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 - **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
   before the ground. In the air, against a wall, it comes up over an edge it can reach and else
   holds on: then `way` climbs, `jump` leaps upwards or away, and `grab` lets go.
+- **It weighs something.** It gathers itself for a jump, and lands softer or deeper by how fast it
+  came down; who lands running runs on.
 - **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
   again. What is heavy makes it slow. The load is a body all the while: it stops at walls,
   and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
