@@ -109,14 +109,22 @@ until_said "standing still" state || wrong "the new version does not answer"
 [ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after the code was changed: $(ask state)"
 [ "$(ask see gull)" = "$(cat gull.txt)" ] || wrong "the boat moved when the code was changed"
 ask back 30 > /dev/null || wrong "no way back to before the code was changed"
+# A new field in the game leaves the rest of it as it was.
+ask step 40 > /dev/null; until_said "standing still" state
+ask state > was.txt; ask see gull > gull.txt
+sed -i.old 's/placed: Placed<Parts>$/placed: Placed<Parts>, tide: f32/; s/placed: new_placed()}/placed: new_placed(), tide: 0}/; s/"all boats are in"/"all boats are home"/' harbour.or
+version_is 6 || wrong "a changed type never came into the game"
+until_said "standing still" state || wrong "the version with a new field does not answer"
+[ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after a type was changed: $(ask state)"
+[ "$(ask see gull)" = "$(cat gull.txt)" ] || wrong "the boat moved when a type was changed"
 echo "oops oops" >> harbour.or
 until_said "wrong in the code" state || wrong "a fault in the code is not told"
 sed -i.old '/^oops/d' harbour.or
 until_said "harbour.scene" state
 echo "# only a remark" >> harbour.or
 sleep 4
-[ ! -f build/live/harbour/took.5 ] || wrong "a remark started the game again"
-[ "$(ask stop)" = "all boats are in" ] || wrong "the new code does not run"
+[ ! -f build/live/harbour/took.7 ] || wrong "a remark started the game again"
+[ "$(ask stop)" = "all boats are home" ] || wrong "the new code does not run"
 wait "$game" || wrong "orbit run did not end well"
 mv harbour.or changed.or; cp "$ROOT"/examples/bridge/harbour.or .; sed -i.old "s/usual_port()/$port/" harbour.or
 "$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
