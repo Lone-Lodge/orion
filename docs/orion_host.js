@@ -2,6 +2,8 @@
 // imports a compiled program needs; `write(text, isError)` gets what it
 // prints. `host.start(instance)` answers what the program exports; call it
 // through that. A program that ends itself throws an OrionExit with its code.
+// `carrier` is for a page that carries letters for orbs/wire itself: `send(place, letter)`
+// is called with what goes out, and `came` is a list to put `{ place, letter }` in.
 class OrionExit extends Error {
   constructor(code) {
     super(`exit ${code}`);
@@ -99,8 +101,8 @@ function orionSpeakers() {
   };
 }
 
-function orionHost(write) {
-  const host = { memory: null }, speakers = orionSpeakers();
+function orionHost(write, carrier) {
+  const host = { memory: null }, speakers = orionSpeakers(), lines = [];
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
@@ -117,6 +119,31 @@ function orionHost(write) {
         if (file && place) bytes(place, file.byteLength).set(new Uint8Array(file));
       });
     },
+    // Letters for orbs/wire: over a WebSocket, to where the page came from if there is no
+    // address, or by `carrier` if the address is `page:`.
+    host_wire_open: (at, n) => {
+      const address = new TextDecoder().decode(bytes(at, n)), safe = globalThis.location?.protocol === 'https:';
+      let line = carrier && { came: carrier.came, state: () => 1, send: (place, letter) => carrier.send(place, letter) };
+      if (address !== 'page:') {
+        let socket;
+        try {
+          socket = new WebSocket(address.includes('://') ? address : `${safe ? 'wss' : 'ws'}://${address || location.host}`);
+        } catch { return -1; }
+        const came = [];
+        socket.binaryType = 'arraybuffer';
+        socket.onmessage = (e) => { if (typeof e.data !== 'string' && came.length < 4096) came.push({ place: 0, letter: new Uint8Array(e.data) }); };
+        // What would only wait behind the rest is dropped: a newer one is soon on its way.
+        line = { came, state: () => Math.min(socket.readyState, 2), send: (_, letter) => { if (socket.readyState === 1 && socket.bufferedAmount < 65536) socket.send(letter); } };
+      }
+      return line ? lines.push(line) - 1 : -1;
+    },
+    // 0 is on its way, 1 is open, 2 is closed.
+    host_wire_state: (i) => lines[i].state(),
+    host_wire_send: (i, place, at, n) => lines[i].send(place, bytes(at, n).slice()),
+    host_wire_from: (i) => lines[i].came[0]?.place || 0,
+    host_wire_size: (i) => lines[i].came[0]?.letter.length || 0,
+    host_wire_take: (i, at) => { const { letter } = lines[i].came.shift(); bytes(at, letter.length).set(letter); },
+    host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
     host_speakers_want: () => speakers.want(),
     host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
     host_real_text: (at, precision, v) => {

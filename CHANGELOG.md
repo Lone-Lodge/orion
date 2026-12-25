@@ -17,6 +17,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
   glade full of them to lead about and throw balls at.
+- **`players` orb** - several players in the same world. Only what the hands do is sent; what
+  one does is seen at once, and time is turned back where a guess about the others was
+  wrong. Works over a net that is late and loses things, and one can come and go at any time.
+  `examples/marbles` is a game to try it on, in windows and pages at once.
+- **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
+  pages, a WebSocket at the same port, where the page itself is had too.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.

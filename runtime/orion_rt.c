@@ -3537,7 +3537,7 @@ static void orion_sock_nonblock(orion_sock_t s, int on) {
 }
 #endif
 
-long long tcp_listen(long long port) {
+static long long tcp_listen_at(long long port, unsigned long from) {
     orion_net_init();
     orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == ORION_BADSOCK) return -1;
@@ -3546,7 +3546,7 @@ long long tcp_listen(long long port) {
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = htonl(from);
     a.sin_port = htons((unsigned short)port);
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) { orion_closesock(s); return -1; }
     /* Backlog 8 deadlocked a single-process demo the moment ten clients
@@ -3556,6 +3556,7 @@ long long tcp_listen(long long port) {
     if (listen(s, 128) != 0) { orion_closesock(s); return -1; }
     return (long long)s;
 }
+long long tcp_listen(long long port) { return tcp_listen_at(port, INADDR_LOOPBACK); }
 
 long long tcp_accept(long long listener) {
     orion_sock_t c = accept((orion_sock_t)listener, NULL, NULL);
@@ -3673,8 +3674,8 @@ long long tcp_close(long long h) {
 
 /* ---- UDP: the datagram floor a game's netcode stands on --------------------
  * Connectionless: one socket per side, no accept. A UDP socket is a socket -
- * sock_wait_ready parks a task on it exactly like TCP. Datagrams carry TEXT
- * like the tcp_* family; a binary protocol rides bytes/base64 on top. */
+ * sock_wait_ready parks a task on it exactly like TCP. A datagram is a text of
+ * any bytes, zeros too. */
 
 /* udp_open(port) -> a bound UDP socket, or -1. Port 0 picks an ephemeral
  * one (read it back with sock_local_port). */
@@ -3698,7 +3699,7 @@ long long udp_send_to(long long sock, const char *host, long long port, const ch
     a.sin_family = AF_INET;
     a.sin_port = htons((unsigned short)port);
     if (inet_pton(AF_INET, host, &a.sin_addr) != 1) return -1;
-    size_t n = strlen(data);
+    size_t n = (size_t)orion_tlen_c(data);
     return (long long)sendto((orion_sock_t)sock, data, (int)n, 0,
                              (struct sockaddr *)&a, sizeof a);
 }
@@ -3739,6 +3740,28 @@ long long sock_local_port(long long sock) {
     if (getsockname((orion_sock_t)sock, (struct sockaddr *)&a, &len) != 0) return -1;
     return (long long)ntohs(a.sin_port);
 }
+
+/* What orbs/wire stands on. A page has these too, there with nothing behind the sockets,
+ * while a program that uses `net` is refused when it is built for one. `wire_door` is for
+ * whoever can reach this computer. */
+long long tcp_set_timeout(long long sock, long long ms);
+long long wire_door(long long port) { return tcp_listen_at(port, INADDR_ANY); }
+long long wire_accept(long long door) { return tcp_accept(door); }
+long long wire_say(long long sock, const char *data) { return tcp_send_len(sock, data); }
+const char *wire_hear(long long sock, long long most) { return tcp_recv(sock, most); }
+long long wire_close(long long sock) { return tcp_close(sock); }
+long long wire_patience(long long sock, long long ms) { return tcp_set_timeout(sock, ms); }
+long long wire_ready(long long sock, long long ms, long long to_send) { return sock_wait_ready(sock, ms, to_send); }
+long long wire_open(long long port) { return udp_open(port); }
+long long wire_post(long long sock, const char *host, long long port, const char *data) { return udp_send_to(sock, host, port, data); }
+const char *wire_next(long long sock, long long most) { return udp_recv_from(sock, most); }
+const char *wire_sender(void) { return udp_last_sender(); }
+long long wire_port(long long sock) { return sock_local_port(sock); }
+long long page_wire_open(const char *address) { (void)address; return -1; }
+long long page_wire_state(long long line) { (void)line; return 2; }
+long long page_wire_send(long long line, long long place, const char *data) { (void)line; (void)place; (void)data; return -1; }
+long long page_wire_from(long long line) { (void)line; return 0; }
+const char *page_wire_next(long long line) { (void)line; return orion_text_empty(); }
 
 #endif
 
