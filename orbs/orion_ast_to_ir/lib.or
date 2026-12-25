@@ -3394,8 +3394,17 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # is free at run time too.
                     if otir_is_caller_call(na_def):
                         na_def = {"kind": "Str", "value": otir_where(na_line, na_col)}
-                    else if get(na_def, "kind") is "Call" or get(na_def, "kind") is "Binary":
-                        na_def = {"kind": "AtHome", "expr": na_def, "orb": slot_get(otir_k1("declorb", callee_g), ""), "line": na_line, "col": na_col}
+                    else if slot_has(otir_k1("decl", callee_g)):
+                        na_before = part(own_param_names(slot_get(otir_k1("decl", callee_g))), 0, na_d)
+                        edit na_from: table = {}
+                        loop na_b, na_name in na_before:
+                            if own_mentions(na_def, na_name):
+                                if not is_simple_read(na_pos[na_b]):
+                                    return call_with_given(fn_value, scope, node, na_pos, na_filled, na_b)
+                                na_from[na_name] = na_pos[na_b]
+                        na_kind = get(na_def, "kind")
+                        if length(na_from) > 0 or na_kind is "Call" or na_kind is "Binary" or na_kind is "MethodCall" or na_kind is "Field" or na_kind is "Index":
+                            na_def = {"kind": "AtHome", "expr": na_def, "fn": callee_g, "from": na_from, "line": na_line, "col": na_col}
                     na_pos = set(na_pos, na_d, na_def)
                     na_filled = set(na_filled, na_d, 1)
         args = na_pos
@@ -5832,12 +5841,40 @@ define within_instance(name: text, within: text, scope: Scope) -> text:
     slot_set("otir:tvgen", here)
     inst
 
-# A parameter's default is what it says to the orb that wrote it, and nothing around the
-# call has a say in it.
+# May this be worked out twice, with the same answer and nothing done?
+define is_simple_read(node: table) -> truth:
+    kind = get(node, "kind")
+    if kind is "Field" then is_simple_read(get_map(node, "object")) else kind is "Ident" or kind is "Int" or kind is "Float" or kind is "Str" or kind is "Bool" or kind is "AtHome"
+
+# The call `node` once more, with argument `k` worked out and given a name, since a default
+# reads it too.
+define call_with_given(fn_value: IRFn, scope: Scope, node: table, args: [table], filled: [number], k: number) -> ConvResult:
+    given = ast_expr_to_ir(fn_value, scope, args[k])
+    name = "__given_{length(given.function.instructions)}"
+    spoken = own_param_names(slot_get(otir_k1("decl", otir_resolve(get(node, "callee")))))
+    edit out: [table] = []
+    loop i, one in args:
+        # A default before `k` is filled in again.
+        if filled[i] is 1 and get(one, "kind") is not "AtHome":
+            value = if i is k then {"kind": "Ident", "name": name, "line": dfv_line(one), "col": dfv_col(one)} else one
+            out = append(out, {"kind": "NamedArg", "name": spoken[i], "value": value})
+    ast_call_to_ir(given.function, scope_bind(given.scope, name, given.id), set(node, "args", out))
+
+# A parameter's default is what it says to the orb that wrote it. It sees the parameters
+# before it, and nothing around the call has a say in it.
 define at_home_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    callee = get(node, "fn")
     was: text = slot_get("otir:curorb", "")
-    slot_set("otir:curorb", get(node, "orb"))
-    made = ast_value_to_ir(fn_value, scope_truncate(scope, 0), get_map(node, "expr"))
+    names = own_param_names(slot_get(otir_k1("decl", callee)))
+    edit now = fn_value
+    edit home = scope_truncate(scope, 0)
+    loop name, from in get_map(node, "from"):
+        given = ast_expr_to_ir(now, scope, from)
+        fits = fit_argument(given.function, given.id, callee, friendly_fn_name(callee), subst_find(names, name), node)
+        now = fits.function
+        home = scope_bind(home, name, fits.id)
+    slot_set("otir:curorb", slot_get(otir_k1("declorb", callee), ""))
+    made = ast_value_to_ir(now, home, get_map(node, "expr"))
     slot_set("otir:curorb", was)
     ConvResult{function: made.function, scope: scope, id: made.id}
 
@@ -8389,29 +8426,20 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
 # A body that shadows a const and also wants its value gets a loud unknown-
 # identifier error, which beats a silent wrong number. (Match-arm pattern
 # binds are not collected; their names live inside the pattern encoding.)
-define note_bound(block: table, what: text, owner: text):
-    loop s in get_list(block, "stmts"):
-        kind = get(s, "kind")
-        if kind is "MutLet" or kind is "LetOrAssign":
-            slot_set(otir_k2(what, owner, get(s, "name")), 1)
-        if kind is "ForRange" or kind is "ForIn":
-            slot_set(otir_k2(what, owner, get(s, "var")), 1)
-            note_bound(get_map(s, "body"), what, owner)
-        if kind is "ForIn" and get(s, "index_var") is not "":
-            slot_set(otir_k2(what, owner, get(s, "index_var")), 1)
-        if kind is "Loop":
-            note_bound(get_map(s, "body"), what, owner)
-        if kind is "IfBlock":
-            note_bound(get_map(s, "then"), what, owner)
-            els = get_map(s, "else")
-            if get(els, "kind") is "Block":
-                note_bound(els, what, owner)
-            if get(els, "kind") is "IfBlock":
-                note_bound({"kind": "Block", "stmts": [els]}, what, owner)
-        if kind is "Match":
-            loop arm in get_list(s, "arms"):
-                if get(get_map(arm, "body"), "kind") is "Block":
-                    note_bound(get_map(arm, "body"), what, owner)
+define note_bound(node: table, what: text, owner: text):
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node):
+        return
+    if kind is "MutLet" or kind is "LetOrAssign":
+        slot_set(otir_k2(what, owner, get(node, "name")), 1)
+    if kind is "ForRange" or kind is "ForIn":
+        slot_set(otir_k2(what, owner, get(node, "var")), 1)
+    if kind is "ForIn" and get(node, "index_var") is not "":
+        slot_set(otir_k2(what, owner, get(node, "index_var")), 1)
+    if kind is "Lambda":
+        note_bound(get_map(node, "body"), what, owner)
+    loop kid in own_kids(node, "read", "read"):
+        note_bound(kid.n, what, owner)
 
 # ---- nested lambda lift (lambda in a call-arg / expression position) -----
 # The main lift handles `name = function(...)` and bare/returned lambdas. This lifts

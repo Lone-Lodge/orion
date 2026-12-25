@@ -308,12 +308,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,
+  also when the file has a value of that name. That one was read, without a word.
 - **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
   whole 1, and was read as 5e-324.
 - **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
   gives out. A program that used both orbs was told to say which `Tile` it meant.
 - **A parameter's default is worked out by the orb that wrote it.** `use ui (new_ui)` was not enough
   to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
+  It may read the parameters before it: `seed: number = length(t.all)` found `t` only where the
+  caller had a `t` of its own.
 - **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
 - **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
