@@ -1,0 +1,230 @@
+# png - a picture as the bytes of a .png file, that everything opens.
+#
+#   png_of
+#
+#   file_write("boat.png", png_of(width, height, pixels))
+#
+# It looks for repeats in one place only, so it is quick, and the file somewhat larger than
+# another program would make it.
+
+# How far back a repeat is looked for, and how long it may be: DEFLATE's own limits.
+farthest = 32768
+longest = 258
+
+# Where the last three bytes that looked like these were.
+places = 32768
+
+# `loose` are the bits that do not fill a byte yet, `loose_count` of them.
+type PngBits: out: list of u8, loose: number, loose_count: number
+
+# The picture whose pixels are given row by row from the top, each as 0xAABBGGRR, as
+# `screen_pixels` in `gpu` gives them. How see-through a pixel is does not come along.
+public define png_of(width: number, height: number, pixels: list of u32) -> text:
+    example part(png_of(1, 1, [255]), 1, 4) is "PNG"
+    require width > 0 and height > 0 and length(pixels) is width * height
+    head = "{four(width)}{four(height)}{text_of([8, 2, 0, 0, 0])}"
+    "{text_of([137, 80, 78, 71, 13, 10, 26, 10])}{chunk("IHDR", head)}{chunk("IDAT", zlib_of(rows_of(width, height, pixels)))}{chunk("IEND", "")}"
+
+define four(n: number) -> text: text_of([n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255])
+
+define chunk(kind: text, body: text) -> text:
+    whole = "{kind}{body}"
+    "{four(bytes_count(body))}{whole}{four(crc_of(whole))}"
+
+define crc_of(t: text) -> number:
+    edit table_of: list of u32 = []
+    loop i in 0 until 256:
+        edit c = i
+        loop _k in 0 until 8: c = if c & 1 is 1 then c >> 1 ^ 3988292384 else c >> 1
+        table_of = append(table_of, c)
+    edit crc = 4294967295
+    loop i in 0 until bytes_count(t): crc = table_of[(crc ^ byte_at(t, i)) & 255] ^ crc >> 8
+    crc ^ 4294967295
+
+# Each row as red, green and blue, told as how they differ from the pixel to the left or
+# the one above, whichever makes smaller numbers.
+define rows_of(width: number, height: number, pixels: list of u32) -> list of u8:
+    edit out: list of u8 = []
+    loop y in 0 until height:
+        start = y * width
+        edit by_left = 0
+        edit by_above = 0
+        loop x in 0 until width:
+            p = pixels[start + x]
+            left = if x > 0 then pixels[start + x - 1] else 0
+            above = if y > 0 then pixels[start + x - width] else 0
+            loop shift in [0, 8, 16]:
+                by_left += small((p >> shift) - (left >> shift) & 255)
+                by_above += small((p >> shift) - (above >> shift) & 255)
+        is_left = by_left <= by_above
+        out = append(out, if is_left then 1 else 2)
+        loop x in 0 until width:
+            p = pixels[start + x]
+            from = if is_left then (if x > 0 then pixels[start + x - 1] else 0) else if y > 0 then pixels[start + x - width] else 0
+            out = append(out, p - from & 255)
+            out = append(out, (p >> 8) - (from >> 8) & 255)
+            out = append(out, (p >> 16) - (from >> 16) & 255)
+    out
+
+define small(d: number) -> number: if d < 128 then d else 256 - d
+
+# DEFLATE with the codes that are fixed in it, in the wrapping that PNG has round it.
+define zlib_of(raw: list of u8) -> text:
+    size = length(raw)
+    codes = letter_codes()
+    edit last: list of u32 = []
+    loop _i in 0 until places: last = append(last, size)
+    edit bits = PngBits{out: [120, 1], loose: 0, loose_count: 0}
+    put_bits(edit bits, 3, 3)
+    edit at = 0
+    loop:
+        if at >= size: break
+        edit same = 0
+        edit back = 0
+        if at + 2 < size:
+            look = wrapped(wide(raw[at]) * 506832829 + wide(raw[at + 1]) * 16777619 + wide(raw[at + 2]) * 65599) >> 8 & places - 1
+            before = last[look]
+            last[look] = at
+            if before < at and at - before <= farthest:
+                back = at - before
+                loop:
+                    if same >= longest or at + same >= size or raw[before + same] is not raw[at + same]: break
+                    same += 1
+        if same >= 4:
+            put_length(edit bits, codes, same)
+            put_distance(edit bits, back)
+            at += same
+        else:
+            put_letter(edit bits, codes, raw[at])
+            at += 1
+    put_letter(edit bits, codes, 256)
+    put_bits(edit bits, 0, 7)
+    edit a = 1
+    edit b = 0
+    loop byte in raw:
+        a = (a + wide(byte)) % 65521
+        b = (b + a) % 65521
+    "{text_of(bits.out)}{four(b * 65536 + a)}"
+
+define put_bits(edit bits: PngBits, value: number, count: number):
+    bits.loose = bits.loose | value << bits.loose_count
+    bits.loose_count += count
+    loop:
+        if bits.loose_count < 8: break
+        bits.out = append(bits.out, bits.loose & 255)
+        bits.loose = bits.loose >> 8
+        bits.loose_count -= 8
+
+# A code is written from its highest bit, and everything else from its lowest.
+define turned_round(code: number, count: number) -> number:
+    edit out = 0
+    loop i in 0 until count: out = out << 1 | code >> i & 1
+    out
+
+# The code of each letter and length, and how many bits it has in the four lowest.
+define letter_codes() -> list of u32:
+    edit out: list of u32 = []
+    loop i in 0 until 286:
+        count = if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else 8
+        code = if i < 144 then 48 + i else if i < 256 then 256 + i else if i < 280 then i - 256 else i - 88
+        out = append(out, turned_round(code, count) << 4 | count)
+    out
+
+define put_letter(edit bits: PngBits, codes: list of u32, letter: number):
+    code = codes[letter]
+    put_bits(edit bits, code >> 4, code & 15)
+
+# Lengths and distances come in steps that double: a code for the step, and how far into it.
+define put_length(edit bits: PngBits, codes: list of u32, n: number):
+    if n is longest:
+        put_letter(edit bits, codes, 285)
+    else if n < 11:
+        put_letter(edit bits, codes, 254 + n)
+    else:
+        extra = top_bit(n - 3) - 2
+        step = n - 3 >> extra
+        put_letter(edit bits, codes, 257 + extra * 4 + step)
+        put_bits(edit bits, n - 3 & (1 << extra) - 1, extra)
+
+define put_distance(edit bits: PngBits, n: number):
+    if n < 5:
+        put_bits(edit bits, turned_round(n - 1, 5), 5)
+    else:
+        extra = top_bit(n - 1) - 1
+        put_bits(edit bits, turned_round(extra * 2 + (n - 1 >> extra), 5), 5)
+        put_bits(edit bits, n - 1 & (1 << extra) - 1, extra)
+
+define top_bit(n: number) -> number:
+    edit out = 0
+    loop:
+        if n >> out + 1 is 0: break
+        out += 1
+    out
+
+# A byte goes round at 256 in a sum, and this does not.
+define wide(byte: u8) -> number: to_whole(byte as number)
+
+# --- Tests ---
+
+type PngReader: bytes: text, bit_at: number
+
+define test_bits(edit r: PngReader, count: number) -> number:
+    edit out = 0
+    loop i in 0 until count:
+        out = out | (byte_at(r.bytes, r.bit_at // 8) >> r.bit_at % 8 & 1) << i
+        r.bit_at += 1
+    out
+
+# Reads what `zlib_of` writes, by the book and as slowly as that.
+define test_opened(bytes: text) -> list of number:
+    codes = letter_codes()
+    edit r = PngReader{bytes: bytes, bit_at: 16}
+    edit out: list of number = []
+    require test_bits(edit r, 3) is 3
+    loop:
+        edit code = 0
+        edit count = 0
+        edit letter = -1
+        loop:
+            code = code | test_bits(edit r, 1) << count
+            count += 1
+            letter = find(codes, code << 4 | count)
+            if letter >= 0: break
+        if letter is 256: break
+        if letter < 256:
+            out = append(out, letter)
+        else:
+            step = letter - 257
+            extra = if step < 8 or step is 28 then 0 else step // 4 - 1
+            start = if step is 28 then 258 else if step < 8 then 3 + step else 3 + (4 + step % 4 << extra)
+            size = start + test_bits(edit r, extra)
+            far = turned_round(test_bits(edit r, 5), 5)
+            more = if far < 4 then 0 else far // 2 - 1
+            back = (if far < 4 then 1 + far else 1 + (2 + far % 2 << more)) + test_bits(edit r, more)
+            loop _i in 0 until size: out = append(out, out[length(out) - back])
+    out
+
+define test_what_is_squeezed_comes_out_again():
+    edit raw: list of u8 = []
+    edit plain: list of number = []
+    edit seed = 7
+    loop i in 0 until 90000:
+        # Noise, long runs, and what was there long ago.
+        seed = (seed * 75 + 74) % 65537
+        v = if i < 300 then i % 256 else if i % 7000 < 900 then seed % 256 else if i % 900 < 300 then 5 else plain[i - 299]
+        raw = append(raw, v)
+        plain = append(plain, v)
+    packed = zlib_of(raw)
+    require test_opened(packed) is plain
+    require bytes_count(packed) < 40000
+
+define test_a_row_is_told_by_its_neighbours():
+    # Alike sideways, and then alike downwards.
+    require rows_of(3, 1, [66051, 66051, 66051]) is [1, 3, 2, 1, 0, 0, 0, 0, 0, 0]
+    require rows_of(2, 2, [255, 65280, 255, 65280]) is [2, 255, 0, 0, 0, 255, 0, 2, 0, 0, 0, 0, 0, 0]
+
+define test_the_small_steps():
+    # The number every PNG ends with.
+    require crc_of("IEND") is 2923585666
+    require turned_round(6, 4) is 6 and turned_round(1, 5) is 16
+    require top_bit(1) is 0 and top_bit(255) is 7

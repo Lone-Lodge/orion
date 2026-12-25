@@ -60,13 +60,17 @@ No orb, no compiler code, no tool changes.
 
 ## Seam 3 - the engine blocks (window / pixels / audio / input)
 
-**The orbs `window`, `gpu` and `shader`** work on every platform, and `orbit` links what they
+**The orbs `window`, `gpu`, `shader` and `render`** work on every platform, and `orbit` links what they
 need by itself when a program uses them: `window_win.c` and `gpu_vulkan.c` on Windows,
 `window_x11.c` and `gpu_vulkan.c` on Linux, `window_mac.m` and `gpu_metal.m` on Mac, and
 `screen_web.c` with `orion_screen.js` in a page. They share `runtime/screen.h`. A new
 platform is one file that opens a window and, unless it has Vulkan, one that draws;
 `tools/screen_test.sh` says when they are right. X11 and Vulkan are found when the program
 runs, so nothing has to be installed to build one.
+
+**The orb `sound`** makes its samples in Orion, so a platform only hands them on:
+`runtime/speakers.c` holds WASAPI, ALSA and AudioQueue, a page has `orionSpeakers` in
+`orion_host.js`, and `tools/sound_test.sh` says when they are right.
 
 The older blocks are for programs that bring their own backend. They link platform backends instead of orion_cli.c: `runtime/*_min.c`,
 selected per host by `platform_c_files()` in `tools/orbit.or`. The contract
