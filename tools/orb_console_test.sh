@@ -29,7 +29,7 @@ allowed() {
 }
 
 fail=0
-for dir in "$ROOT"/orbs/*/; do
+for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
     orb="$(basename "$dir")"
     [ -f "$dir/lib.or" ] || continue
     # Comment lines do not print - `option` and `result` only mention

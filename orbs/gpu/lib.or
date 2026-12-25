@@ -1,10 +1,11 @@
 # gpu - drawing and counting on the graphics card, with shaders written in Orion.
 #
 #   show  card_start  card_name  card_stop
-#   look  draw  Amount  draw_counted  background  draw_on  draw_on_screen
+#   look  draw  Amount  draw_counted  background  draw_on  draw_on_part  draw_on_screen
 #   work  compute  Turns  turns_for  compute_counted
 #   Given  data  one  keep_data  keep_room  picture  light_picture  replace_data  write_data
-#   read_data  read_pixels  forget
+#   new_layers  takes_pixels  row_bytes  level_count  fill_layer
+#   read_data  read_pixels  times_written  forget
 #
 #   define place(corner: number, item: number, dots: list of Dot) -> Spot: ...
 #   define paint(s: Spot) -> Vec4: ...
@@ -32,18 +33,23 @@ external define gpu_buffer_part(id: int, at: int, items: list)
 external define gpu_buffer_get(id: int, items: list)
 external define gpu_picture(width: int, height: int, pixels: list of u32) -> int
 external define gpu_light_picture(width: int, height: int) -> int
+external define gpu_takes(format: int) -> int
+external define gpu_layers(format: int, width: int, height: int, count: int, levels: int) -> int
+external define gpu_layers_fill(id: int, format: int, layer: int, level: int, from: int, at: int, row: int)
 external define gpu_pixels(id: int) -> list of u32
 external define gpu_look(corners: text, pixels: text, corner_words: list of u32, pixel_words: list of u32, shapes: text, how: int) -> int
 external define gpu_work(turns: text, words: list of u32, shapes: text) -> int
 external define gpu_give(slot: int, id: int, count: int, bytes: int)
 external define gpu_clear(r: float, g: float, b: float, a: float)
 external define gpu_target(id: int)
+external define gpu_part(x: int, y: int, width: int, height: int)
 external define gpu_draw(look: int, corners: int, items: int)
 external define gpu_draw_counted(look: int, counted: int)
 external define gpu_run(work: int, turns: int)
 external define gpu_run_counted(work: int, counted: int)
 external define gpu_forget(id: int)
 external define gpu_there(id: int) -> int
+external define gpu_changes(id: int, more: int) -> int
 external define list_item_bytes(items: list) -> int
 external define stop_with(why: text) -> int
 
@@ -53,7 +59,7 @@ public type Look: id: number, name: text, inputs: list of ShaderInput
 # Something the card counts out, for every item of a list at the same time.
 public type Work: id: number, name: text, inputs: list of ShaderInput
 
-# What a shader is given to read: `shape` is `list` or `picture`, `bytes` what an item
+# What a shader is given to read: `shape` is `list`, `picture` or `layers`, `bytes` what an item
 # takes, `count` how many there are. Below 0 `id` is something lent for this picture only.
 public type Given: id: number, shape: text, bytes: number, count: number, width: number, height: number
 
@@ -110,7 +116,7 @@ public define card_stop():
 
 define shapes_of(inputs: list of ShaderInput) -> text:
     edit out = ""
-    loop i in inputs: out = "{out}{if i.shape is "picture" then "p" else "b"}"
+    loop i in inputs: out = "{out}{if i.shape is "picture" then "p" else if i.shape is "layers" then "l" else "b"}"
     out
 
 define fitted(shaders: list of Shader) -> list of ShaderInput:
@@ -195,6 +201,7 @@ public define keep_room given item (like: list of item, count: number) -> Given:
 public define replace_data given item (g: Given, items: list of item) -> Given:
     refuse_gone(g, "list")
     gpu_buffer_set(g.id, items)
+    _ = gpu_changes(g.id, 1)
     given_list(g.id, list_item_bytes(items), length(items))
 
 # Writes `items` over those that lie in `g` from number `from` on, and leaves the rest. What is
@@ -207,6 +214,7 @@ public define write_data given item (g: Given, from: number, items: list of item
         if list_item_bytes(items) is not g.bytes or from < 0 or from + length(items) > g.count:
             _ = stop_with("`write_data` puts items of {g.bytes} bytes at 0 to {g.count}; it got {length(items)} of {list_item_bytes(items)} bytes from {from}")
         gpu_buffer_part(g.id, from * g.bytes, items)
+        _ = gpu_changes(g.id, 1)
 
 # What the card has in `g` now, as items like those of `like`: `xs = read_data(g, xs)`.
 # It waits for the card, so it is nothing for every picture.
@@ -243,6 +251,77 @@ public define light_picture(width: number, height: number) -> Given:
     if id is 0: _ = stop_with(gpu_says())
     Given{id: id, shape: "picture", bytes: 8, count: width * height, width: width, height: height}
 
+# How the pixels of `new_layers` may lie. The first two are whole pixels, 0xAABBGGRR, which every
+# card takes; the rest are squares of four by four packed in 16 bytes, a quarter as much, and a
+# card takes those of its own kind. In `colour`, `bc7` and `astc` the first three numbers are
+# colours of a screen, and a shader gets them as light.
+format_names = ["colour", "plain", "bc7", "bc5", "astc", "eac"]
+
+define format_number(format: text) -> number:
+    edit found = 0 - 1
+    loop i, name in format_names:
+        if name is format: found = i
+    if found < 0: _ = stop_with("no pixels are called `{format}`; there are {join(format_names, ", ")}")
+    found
+
+# Whether this card reads pixels that lie so.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define takes_pixels(format: text) -> truth:
+    gpu_takes(format_number(format)) > 0
+
+# How many bytes there are from one row to the next in what `fill_layer` is given, for a
+# picture `width` pixels wide. A row of packed pixels is four high.
+public define row_bytes(format: text, width: number) -> number:
+    example row_bytes("plain", 100) is 512
+    example row_bytes("bc7", 1024) is 4096
+    packed = format_number(format) > 1
+    ((if packed then (width + 3) // 4 * 16 else width * 4) + 255) // 256 * 256
+
+# How many versions there are of a picture when each is half as large as the one before,
+# until one pixel is left.
+public define level_count(width: number, height: number) -> number:
+    example level_count(1024, 512) is 11
+    example level_count(1, 1) is 1
+    edit left = max(width, height)
+    edit count = 1
+    loop:
+        if left < 2: break
+        left = left // 2
+        count += 1
+    count
+
+# Room for `count` pictures of one size, with all their smaller versions, that a shader reads
+# as `Layers`: what covers a surface over and over. `fill_layer` puts something in each. What
+# is packed has sides that are multiples of four.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_layers(format: text, width: number, height: number, count: number) -> Given:
+    require width > 0 and height > 0 and count > 0
+    n = format_number(format)
+    if gpu_takes(n) is 0: _ = stop_with("this card does not take pixels as `{format}`; ask with `takes_pixels`")
+    if n > 1 and (width % 4 > 0 or height % 4 > 0): _ = stop_with("`{format}` packs squares of four by four pixels, and {width} by {height} is not made of those")
+    id = gpu_layers(n, width, height, count, level_count(width, height))
+    if id is 0: _ = stop_with(gpu_says())
+    Given{id: id, shape: "layers", bytes: n, count: count, width: width, height: height}
+
+# Version `level` of picture `layer`, 0 the largest, from the kept list `from`, which the card
+# may have counted out itself. It begins with item `at` there, and its rows lie `row_bytes` apart.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define fill_layer(g: Given, layer: number, level: number, from: Given, at: number = 0):
+    refuse_gone(g, "layers")
+    refuse_gone(from, "list")
+    require layer >= 0 and layer < g.count and level >= 0 and level < level_count(g.width, g.height) and at >= 0
+    format = format_names[g.bytes]
+    high = max(floor_half(g.height, level), 1)
+    needs = row_bytes(format, max(floor_half(g.width, level), 1)) * (if g.bytes > 1 then (high + 3) // 4 else high)
+    if at * from.bytes + needs > from.count * from.bytes:
+        _ = stop_with("version {level} of a picture with {g.width} by {g.height} pixels as `{format}` takes {needs} bytes, and the list has {from.count * from.bytes - at * from.bytes} left")
+    gpu_layers_fill(g.id, g.bytes, layer, level, from.id, at * from.bytes, row_bytes(format, max(floor_half(g.width, level), 1)))
+
+define floor_half(n: number, times: number) -> number:
+    edit left = n
+    loop _i in 0 until times: left = left // 2
+    left
+
 # A list written out, `[4278190335, 0]`, holds each number in 64 bits.
 define in_32_bits(pixels: list of u32) -> list of u32:
     edit out: list of u32 = []
@@ -264,10 +343,18 @@ public define screen_pixels() -> list of u32:
 # Gives back what a kept list or a picture takes on the card.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget(g: Given):
-    if g.id > 0: gpu_forget(g.id)
+    if g.id > 0:
+        gpu_forget(g.id)
+        _ = gpu_changes(g.id, 1)
+
+# How many times what is kept in `g` has been written, by the program or by the card: the same
+# number again says that it is as it was. What is lent for one picture has no number, and it is -1.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define times_written(g: Given) -> number:
+    if g.id > 0 then gpu_changes(g.id, 0) else -1
 
 define refuse_gone(g: Given, shape: text):
-    if g.shape is not shape: _ = stop_with("this takes a {shape} on the card, and it got a {g.shape}")
+    if g.shape is not shape: _ = stop_with("this takes {spoken_shape(shape)} on the card, and it got {spoken_shape(g.shape)}")
     if g.id < 0: _ = stop_with("`data` lends a list for one picture only; keep it with `keep_data` to change or read it")
     if gpu_there(g.id) is 0: _ = stop_with("this {shape} was given back with `forget`")
 
@@ -280,17 +367,21 @@ define hand_over(name: text, inputs: list of ShaderInput, given: list of Given):
         _ = stop_with("`{name}` reads {asked(inputs)}, and it was given {length(given)}")
     loop i, input in inputs:
         g = given[i]
-        picture_asked = input.shape is "picture"
-        if picture_asked is not (g.shape is "picture"):
-            _ = stop_with("`{name}` reads `{input.name}` as a {if picture_asked then "picture" else "list"}, and it was given a {g.shape}")
-        if not picture_asked and g.count > 0 and g.bytes is not input.bytes:
+        shape = if input.shape is "one" then "list" else input.shape
+        if shape is not g.shape:
+            _ = stop_with("`{name}` reads `{input.name}` as {spoken_shape(shape)}, and it was given {spoken_shape(g.shape)}")
+        if shape is "list" and g.count > 0 and g.bytes is not input.bytes:
             _ = stop_with("`{name}` reads `{input.name}` {input.bytes} bytes at a time, and it was given items of {g.bytes}: is it another type, or in another order than {asked(inputs)}?")
         if input.writes and g.id < 0:
             _ = stop_with("`{name}` writes in `{input.name}`, and `data` only lends it for this picture; keep it with `keep_data`")
         if g.id > 0 and gpu_there(g.id) is 0:
             _ = stop_with("`{name}` was given a `{input.name}` that is given back with `forget`")
+        if input.writes: _ = gpu_changes(g.id, 1)
         # A card cannot be given nothing, so an empty list is one item of zeros there.
         gpu_give(i, g.id, max(g.count, 1), input.bytes)
+
+define spoken_shape(shape: text) -> text:
+    if shape is "layers" then shape else "a {shape}"
 
 define asked(inputs: list of ShaderInput) -> text:
     edit names: list of text = []
@@ -327,6 +418,13 @@ public define background(colour: Vec4):
 public define draw_on(g: Given):
     refuse_gone(g, "picture")
     gpu_target(g.id)
+
+# The next draws go on a part of that picture only, `x` and `y` down from its corner at the top
+# to the left. So many small pictures can lie in one, and be drawn without a pause between.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_on_part(x: number, y: number, width: number, height: number):
+    require x >= 0 and y >= 0 and width > 0 and height > 0
+    gpu_part(x, y, width, height)
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define draw_on_screen():

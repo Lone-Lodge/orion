@@ -99,6 +99,7 @@ webbläsaren.
 
 ```
 orbs/       biblioteken, och kompilatorn själv (lex, parse, ir, emit)
+kits/       saker ett spel kan välja: `use` hittar dem som en orb
 runtime/    C-runtimen som den utsända koden länkar mot
 vendor/     tredjeparts-C som en orb länkar mot: sqlite, whisper.cpp
 tools/      bootstrap, testriggar, mätningar, LSP:n, orbit, lekplatsen
