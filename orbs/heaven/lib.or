@@ -1,0 +1,719 @@
+# heaven - the sky: air that scatters the light, clouds with volume that go with the wind, their
+# shadows on the land, beams of sun between them, sunrise, dusk, moon and stars.
+#
+#   Overhead  overhead  heaven_light
+#   Heaven  new_heaven  show_heaven
+#
+#   edit h = new_heaven()
+#   # in every picture:
+#   o = overhead(hour, 0.5)
+#   v = view(s, eye, heaven_light(o))
+#   sky = show_heaven(edit h, edit r, v, o)
+#   draw_scene(edit r, v, solid + [sky] + what_one_sees_through)
+#
+# The colours are not chosen: they are what is left of white light when it has gone through as
+# much air as there is on its way. See README.md.
+
+use gpu
+use math
+use render
+use shader
+
+# --- What there is overhead ---
+
+# The sky as it is just now. `hour` is 0 to 24. `cover` is how much of the sky has clouds, 0 to 1,
+# and `heavy` how dark they are below, 1 for thunder. They begin `base` metres up and are `high`
+# metres thick, and go with `wind`, in metres a second. `veil` is thin ice clouds high up, `dust`
+# how much there is in the air to scatter light: 1 on a clear day, 4 when it is hazy. `flash` is
+# lightning in them.
+public type Overhead: hour: f32, cover: f32, heavy: f32, base: f32, high: f32, wind: Vec3, veil: f32, dust: f32, flash: f32
+
+public define overhead(hour: f32, cover: f32 = 0.45) -> Overhead:
+    example overhead(12).cover is 0.45 as f32
+    Overhead{hour: hour, cover: cover, heavy: cover * cover * 0.6, base: 1100, high: 1500, wind: vec3(9, 0, 4), veil: 0.4, dust: 1, flash: 0}
+
+# --- The air ---
+
+# In kilometres: how large the earth is, and how far out the air is counted.
+earth = 6360
+air_end = 6460
+
+# How much of red, green and blue a kilometre of air at the sea takes out of the light: what the
+# air itself scatters, what dust does, and what ozone takes, 25 km up.
+air_takes = Vec3{x: 0.0058, y: 0.01356, z: 0.0331}
+ozone_takes = Vec3{x: 0.00065, y: 0.00188, z: 0.000085}
+dust_takes = 0.004
+
+# How far it is, along a way with `up` in it from `r` out from the middle of the earth, to the end
+# of the air.
+define to_end(r: f32, up: f32) -> f32:
+    0 - r * up + sqrt(max(r * r * (up * up - 1) + air_end * air_end, 0))
+
+# How much there is of air, dust and ozone `high` kilometres up, beside at the sea.
+define air_there(high: f32) -> Vec3:
+    vec3(exp(0 - max(high, 0) / 8), exp(0 - max(high, 0) / 1.2), max(1 - abs(high - 25) / 15, 0))
+
+define taken(sum: Vec3, dust: f32) -> Vec3:
+    motes = sum.y * dust * dust_takes * 1.1
+    vec3(sum.x * air_takes.x + sum.z * ozone_takes.x + motes, sum.x * air_takes.y + sum.z * ozone_takes.y + motes, sum.x * air_takes.z + sum.z * ozone_takes.z + motes)
+
+define left_of(t: Vec3) -> Vec3:
+    vec3(exp(0 - t.x), exp(0 - t.y), exp(0 - t.z))
+
+# What is left of the sun at `r`, when it stands `up` over the horizon there (the sine of it).
+# The shadow of the earth has a soft edge, as the sun is no point.
+define sun_left(r: f32, up: f32, dust: f32) -> Vec3:
+    far = to_end(r, up)
+    edit sum = vec3(0, 0, 0)
+    loop i in 0 until 8:
+        a = (i + 0.5) / 8
+        at = a * a * far
+        sum = add(sum, scale(air_there(sqrt(r * r + at * at + 2 * r * up * at) - earth), 2 * a / 8 * far))
+    below = 1 - earth / r * (earth / r)
+    scale(left_of(taken(sum, dust)), clamp((up + sqrt(max(below, 0))) / 0.012 + 0.4, 0, 1))
+
+# The light that the air sends to an eye on the ground that looks along `way`. The sun is as strong
+# as `day` in `render` has it at noon.
+define scattered(way: Vec3, sun: Vec3, dust: f32, steps: number) -> Vec3:
+    up = max(way.y, 0)
+    r0 = earth + 0.05
+    far = to_end(r0, up)
+    c = dot(way, sun)
+    by_air = 0.0597 * (1 + c * c)
+    g = 0.77
+    by_dust = 0.1194 * (1 - g * g) * (1 + c * c) / ((2 + g * g) * pow(1 + g * g - 2 * g * c, 1.5))
+    edit light = vec3(0, 0, 0)
+    edit left = vec3(1, 1, 1)
+    loop i in 0 until steps:
+        a = (i + 0.5) / steps
+        at = a * a * far
+        p = vec3(way.x * at, r0 + up * at, way.z * at)
+        r = magnitude(p)
+        there = air_there(r - earth)
+        high = dot(p, sun) / r
+        gets = sun_left(r, high, dust)
+        one_way = vec3(air_takes.x * there.x * by_air, air_takes.y * there.x * by_air, air_takes.z * there.x * by_air)
+        motes = there.y * dust * dust_takes
+        # Light that has been scattered before comes from all around, and has lost less on its way.
+        soft = clamp((high + 0.14) / 0.24, 0, 1) * 0.05
+        again = vec3(pow(gets.x + 0.0001, 0.3) * soft, pow(gets.y + 0.0001, 0.22) * soft, pow(gets.z + 0.0001, 0.14) * soft)
+        sent = add(times(gets, add(one_way, scale(vec3(1, 1, 1), motes * by_dust))), times(again, add(scale(air_takes, there.x), scale(vec3(1, 1, 1), motes))))
+        goes = taken(there, dust)
+        wide = 2 * a / steps * far
+        passes = left_of(scale(goes, wide))
+        light = add(light, times(left, vec3(sent.x * (1 - passes.x) / goes.x, sent.y * (1 - passes.y) / goes.y, sent.z * (1 - passes.z) / goes.z)))
+        left = times(left, passes)
+    scale(light, 20)
+
+define strength_of(c: Vec3) -> f32:
+    c.x * 0.3 + c.y * 0.59 + c.z * 0.11
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define between(a: f32, b: f32, part: f32) -> f32:
+    a + (b - a) * part
+
+# --- The light of an hour ---
+
+# Where the sun is, also when it is under the horizon. The same way over the sky as `day` in
+# `render` lets it go.
+define sun_way(hour: f32) -> Vec3:
+    turned = (hour - 6) / 12 * 3.14159265
+    norm(vec3(cos(turned), sin(turned) * 0.95, 0.42))
+
+# All that the light of an hour comes to. `gain` is how much stronger all of it is shown when it
+# gets dark, as an eye would see it.
+type Lit: sun: Vec3, moon: Vec3, moonlight: f32, gain: f32, above: Vec3, near: Vec3, away: Vec3, direct: Vec3, high_up: Vec3
+
+night_above = Vec3{x: 0.0055, y: 0.0105, z: 0.031}
+night_edge = Vec3{x: 0.014, y: 0.023, z: 0.05}
+
+define lit_at(hour: f32, dust: f32, cloud_height: f32) -> Lit:
+    sun = sun_way(hour)
+    flat = norm(vec3(sun.x, 0, sun.z))
+    side = vec3(0 - flat.z, 0, flat.x)
+    above = scattered(norm(add(vec3(0, 2.4, 0), side)), sun, dust, 14)
+    near = scattered(norm(add(vec3(0, 0.045, 0), add(scale(flat, 0.82), scale(side, 0.57)))), sun, dust, 14)
+    away = scattered(norm(add(vec3(0, 0.045, 0), scale(flat, -1))), sun, dust, 14)
+    seen = strength_of(above) * 0.6 + strength_of(near) * 0.12 + strength_of(away) * 0.2
+    # A hundredth of the light looks like a tenth.
+    # And a low sun is not to blind.
+    gain = min(pow(0.9 / max(seen, 0.000001), 0.5), 40) * (1 - 0.5 * soft(0.32, 0.04, sun.y))
+    dark = soft(0.02, -0.2, sun.y)
+    moon = norm(vec3(0 - sun.x, abs(sun.y), 0.42))
+    Lit{sun: sun, moon: moon, moonlight: soft(-0.03, -0.25, sun.y), gain: gain,
+        above: add(scale(above, gain), scale(night_above, dark)), near: add(scale(near, gain), scale(night_edge, dark)), away: add(scale(away, gain), scale(night_edge, dark)),
+        direct: scale(sun_left(earth + 0.05, sun.y, dust), 3.3 * gain), high_up: scale(sun_left(earth + cloud_height / 1000, sun.y, dust), 3.3 * gain)}
+
+moon_colour = Vec3{x: 0.095, y: 0.125, z: 0.21}
+
+# Whether the sun is what lights the clouds, or the moon.
+define by_sun(l: Lit) -> truth:
+    l.high_up.x > 0.002
+
+# How much of the land clouds leave in the light, on the whole.
+define open_part(o: Overhead) -> f32:
+    1 - soft(0.35, 1, o.cover) * 0.9
+
+# The light of an hour under what there is overhead, for `view`. Shadows of clouds are not in it:
+# they come from `show_heaven`.
+public define heaven_light(o: Overhead) -> Daylight:
+    example heaven_light(overhead(12, 0)).sun.y > 0.7 is true
+    example heaven_light(overhead(0, 0)).stars > 0.9 is true
+    l = lit_at(o.hour, o.dust, o.base + o.high * 0.5)
+    up = l.sun.y
+    lights = soft(-0.2, 0.1, up)
+    thick = 1 - open_part(o)
+    dim = strength_of(l.above) * 0.55 + strength_of(l.near) * 0.2 + strength_of(l.away) * 0.2
+    grey = scale(vec3(0.9, 0.97, 1.05), dim * (0.95 - 0.55 * o.heavy))
+    sun_is_up = l.direct.x > 0.0005
+    glare = scale(vec3(0.6, 0.72, 1), o.flash * 0.7)
+    Daylight{..day(12), sun: if sun_is_up then vec3(l.sun.x, max(l.sun.y, 0.002), l.sun.z) else l.moon, sunlight: if sun_is_up then l.direct else scale(moon_colour, l.moonlight),
+        above: add(mix(l.above, grey, thick), glare), horizon: add(mix(l.near, grey, thick), glare), away: add(mix(l.away, grey, thick), glare),
+        below: mix(vec3(0.02, 0.024, 0.036), scale(mix(vec3(0.24, 0.2, 0.16), grey, thick * 0.5), 0.35 + 0.65 * lights), lights),
+        clouds: 0, stars: soft(-0.06, -0.2, up), bright: 1 + 1.4 * (1 - lights) + 0.25 * thick, haze: 0.00012 * o.dust}
+
+# --- What the card reads ---
+
+# One who looks, and how the picture before was seen.
+type Looker: eye: Vec3, wide: f32, ahead: Vec3, tall: f32, right: Vec3, turn: f32, over: Vec3, step: f32, eye_before: Vec3, wide_before: f32, ahead_before: Vec3, tall_before: f32, right_before: Vec3, steps: f32, over_before: Vec3, fresh: f32
+
+# The sky in numbers, all lengths in metres. `drifted` is how far the wind has taken the clouds.
+type Vault: sun: Vec3, cover: f32, light: Vec3, base: f32, above: Vec3, high: f32, near: Vec3, heavy: f32, away: Vec3, veil: f32, drifted: Vec3, dust: f32, middle: Vec3, shade_wide: f32, true_sun: Vec3, gain: f32, moon: Vec3, moonlight: f32, stars: f32, flash: f32, dark: f32, time: f32, wind: Vec3, beams: f32, flat: Vec3, more: f32
+
+type Whole: at: Vec4, on: Vec2
+
+define all_of_it(corner: number, _item: number) -> Whole:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Whole{at: vec4(x, y, 1, 1), on: vec2(x * 0.5 + 0.5, 0.5 - y * 0.5)}
+
+# --- Noise that clouds are made of ---
+
+# It is 64 by 64 by 64 and goes on after itself: layers of 66 pixels, eight in a row, in one
+# picture. Each has the layer after it along, so that one look between two layers is enough: in
+# red and green what gives a cloud its form, in blue and alpha what eats at its edges.
+grain = 64
+sheet_across = 528
+
+define part_of(x: f32) -> f32:
+    x - floor(x)
+
+define goes_round(x: f32, n: f32) -> f32:
+    x - floor(x / n) * n
+
+define dice(x: f32, y: f32, z: f32) -> f32:
+    a = part_of(x * 0.1031)
+    b = part_of(y * 0.1031)
+    c = part_of(z * 0.1031)
+    more = a * (c + 31.32) + b * (b + 31.32) + c * (a + 31.32)
+    part_of((a + b + more * 2) * (c + more))
+
+define three_dice(x: f32, y: f32, z: f32) -> Vec3:
+    vec3(dice(x + 1.5, y + 7.5, z + 3.5), dice(x + 37.5, y + 11.5, z + 71.5), dice(x + 83.5, y + 53.5, z + 19.5))
+
+# How far it is to the closest of points thrown out one in each box: round lumps, 1 in the middle.
+define lumps(p: Vec3, n: f32) -> f32:
+    q = scale(p, n)
+    i = vec3(floor(q.x), floor(q.y), floor(q.z))
+    f = sub(q, i)
+    edit least: f32 = 1
+    loop z in -1 to 1:
+        loop y in -1 to 1:
+            loop x in -1 to 1:
+                d = three_dice(goes_round(i.x + x, n), goes_round(i.y + y, n), goes_round(i.z + z, n))
+                to = vec3(x + d.x - f.x, y + d.y - f.y, z + d.z - f.z)
+                least = min(least, dot(to, to))
+    1 - sqrt(least)
+
+define slope_at(i: Vec3, x: f32, y: f32, z: f32, f: Vec3, n: f32) -> f32:
+    d = three_dice(goes_round(i.x + x, n), goes_round(i.y + y, n), goes_round(i.z + z, n))
+    (d.x * 2 - 1) * (f.x - x) + (d.y * 2 - 1) * (f.y - y) + (d.z * 2 - 1) * (f.z - z)
+
+# Soft hills, round 0.
+define hills(p: Vec3, n: f32) -> f32:
+    q = scale(p, n)
+    i = vec3(floor(q.x), floor(q.y), floor(q.z))
+    f = sub(q, i)
+    u = f.x * f.x * f.x * (f.x * (f.x * 6 - 15) + 10)
+    v = f.y * f.y * f.y * (f.y * (f.y * 6 - 15) + 10)
+    w = f.z * f.z * f.z * (f.z * (f.z * 6 - 15) + 10)
+    low = between(between(slope_at(i, 0, 0, 0, f, n), slope_at(i, 1, 0, 0, f, n), u), between(slope_at(i, 0, 1, 0, f, n), slope_at(i, 1, 1, 0, f, n), u), v)
+    top = between(between(slope_at(i, 0, 0, 1, f, n), slope_at(i, 1, 0, 1, f, n), u), between(slope_at(i, 0, 1, 1, f, n), slope_at(i, 1, 1, 1, f, n), u), v)
+    between(low, top, w)
+
+# Hills that are round on top, as clouds are.
+define form_at(p: Vec3) -> f32:
+    soft_ones = hills(p, 4) * 0.6 + hills(p, 8) * 0.3 + hills(p, 16) * 0.15
+    round_ones = lumps(p, 4) * 0.52 + lumps(p, 8) * 0.29 + lumps(p, 16) * 0.19
+    clamp((soft_ones * 0.9 + 0.5) * 0.45 + round_ones * 0.75 - 0.1, 0, 1)
+
+define edges_at(p: Vec3) -> f32:
+    clamp(lumps(p, 5) * 0.5 + lumps(p, 11) * 0.31 + lumps(p, 23) * 0.19, 0, 1)
+
+define make_grain(f: Whole) -> Vec4:
+    x = floor(f.on.x * sheet_across)
+    y = floor(f.on.y * sheet_across)
+    layer = floor(x / 66) + floor(y / 66) * 8
+    p = vec3((goes_round(x, 66) - 0.5) / grain, (goes_round(y, 66) - 0.5) / grain, layer / grain)
+    q = vec3(p.x, p.y, goes_round(layer + 1, grain) / grain)
+    a = vec3(part_of(p.x), part_of(p.y), p.z)
+    b = vec3(part_of(q.x), part_of(q.y), q.z)
+    vec4(form_at(a), form_at(b), edges_at(a), edges_at(b))
+
+# Both kinds at a place, where the noise goes on after itself for every 1.
+define grain_at(p: Vec3, grains: Picture) -> Vec2:
+    z = part_of(p.z) * grain
+    layer = min(floor(z), grain - 1)
+    column = goes_round(layer, 8)
+    row = floor(layer / 8)
+    c = colour_at(grains, (column * 66 + 1 + part_of(p.x) * grain) / sheet_across, (row * 66 + 1 + part_of(p.y) * grain) / sheet_across)
+    vec2(between(c.x, c.y, z - layer), between(c.z, c.w, z - layer))
+
+# --- Clouds ---
+
+earth_metres = 6360000
+
+# How far it is along a way to what is `up` metres higher than the eye, over a round earth.
+define to_height(way_up: f32, up: f32) -> f32:
+    bend = (1 - way_up * way_up) / earth_metres * 2
+    2 * up / max(way_up + sqrt(max(way_up * way_up + bend * up, 0)), 0.00001)
+
+# How much cloud there may be over a place of the land: some parts of the sky have many clouds
+# and others none.
+define cover_at(x: f32, z: f32, k: Vault, grains: Picture) -> f32:
+    g = grain_at(vec3(x / 21000, z / 21000, 0.37), grains)
+    clamp(k.cover + (g.x - 0.52) * 1.5 * (1 - abs(k.cover * 2 - 1) * 0.6), 0, 1)
+
+# How thick a cloud is at `h`, 0 at its foot and 1 at its top, without the small of it. Below 0
+# is how far it is from being one.
+define rough_cloud(p: Vec3, h: f32, k: Vault, grains: Picture) -> f32:
+    cover = cover_at(p.x, p.z, k, grains)
+    g = grain_at(vec3(p.x / 5200, p.z / 5200, (p.y + p.x * 0.08) / 5200), grains)
+    # Flat below, and round above: what reaches high has to be much of a cloud.
+    foot = soft(0, 0.09, h)
+    top = 1 - soft(0.18 + cover * 0.35, 0.7 + cover * 0.5, h)
+    g.x * foot * top - (1 - cover * 0.9) * 0.76 
+
+# What the wind has taken along is where the noise is.
+define in_noise(p: Vec3, h: f32, k: Vault) -> Vec3:
+    # The tops lean ahead with the wind.
+    vec3(p.x - k.drifted.x - k.wind.x * h * 22, p.y, p.z - k.drifted.z - k.wind.z * h * 22)
+
+define cloud_at(p: Vec3, h: f32, fine: f32, k: Vault, grains: Picture) -> f32:
+    q = in_noise(p, h, k)
+    d = rough_cloud(q, h, k, grains)
+    if d <= 0: return 0
+    if fine <= 0: return min(d * 3.5, 1)
+    e = grain_at(vec3((q.x + k.time * 1.5) / 1150, q.z / 1150, (q.y - k.time * 2) / 1150), grains)
+    # Wisps at the foot and lumps on top.
+    bites = between(1 - e.y, e.y, soft(0.05, 0.3, h))
+    edit eaten = (1 - bites) * 0.3
+    if fine > 0.5:
+        s = grain_at(vec3(q.x / 210, q.z / 210, (q.y - k.time * 3) / 210), grains)
+        eaten += (1 - s.y) * 0.12 - 0.03
+    clamp((d - 0.02 - eaten * (1 - 0.6 * soft(0.1, 0.5, d))) * 5, 0, 1)
+
+# How much of the light a metre of the thickest cloud takes.
+cloud_takes = 0.045
+
+# How much cloud the sun has to go through to a place, in the end as a part of the light.
+define cloud_before_sun(p: Vec3, k: Vault, grains: Picture, looks: number) -> f32:
+    edit sum: f32 = 0
+    edit at: f32 = 0
+    edit step: f32 = k.high * 0.018
+    loop i in 0 until looks:
+        q = add(p, scale(k.sun, at + step * 0.5))
+        h = (q.y - k.base) / k.high
+        if h > 1 or h < 0: break
+        sum += cloud_at(q, h, if i < 3 then 0.4 else 0, k, grains) * step
+        at += step
+        step *= 2.1
+    sum * cloud_takes
+
+# How much of the light goes on in a way that is `c` (as a cosine) from where it was going: most
+# straight ahead, some back.
+define thrown_by(c: f32, g: f32) -> f32:
+    (1 - g * g) / pow(max(1 + g * g - 2 * g * c, 0.0001), 1.5) * 0.0796
+
+define thrown_by_cloud(c: f32, less: f32) -> f32:
+    thrown_by(c, 0.8 * less) * 0.55 + thrown_by(c, -0.18 * less) * 0.45
+
+# The light of the sun in a cloud with so much cloud before it: straight, and what has been thrown
+# to and fro more and more times and gets deeper in.
+define light_in_cloud(before: f32, c: f32, heavy: f32) -> f32:
+    a = exp(0 - before) * thrown_by_cloud(c, 1) * 1.5
+    b = exp(0 - before * 0.25) * thrown_by_cloud(c, 0.5) * 0.42
+    d = exp(0 - before * 0.05) * thrown_by_cloud(c, 0.2) * 0.14
+    (a + b + d * (1 - heavy * 0.6)) * 18
+
+# What one sees along a way: light in x, y and z, and how much of what is behind comes through.
+type Seen: light: Vec3, left: f32, away: f32
+
+define along(way: Vec3, eye: Vec3, first: f32, steps: number, fine: truth, k: Vault, grains: Picture) -> Seen:
+    nothing = Seen{light: vec3(0, 0, 0), left: 1, away: 100000}
+    if way.y < 0.004 or k.cover <= 0: return nothing
+    edit from = to_height(way.y, max(k.base - eye.y, 0))
+    edit until = to_height(way.y, max(k.base + k.high - eye.y, 1))
+    if from > 70000: return nothing
+    until = min(until, from + 16000)
+    c = dot(way, k.sun)
+    wide = (until - from) / steps
+    edit at = from + first * wide
+    edit light = vec3(0, 0, 0)
+    edit left: f32 = 1
+    edit away: f32 = 0
+    edit all: f32 = 0
+    bend = (1 - way.y * way.y) / earth_metres * 0.5
+    loop i in 0 until steps:
+        p0 = add(eye, scale(way, at))
+        p = vec3(p0.x, p0.y + at * at * bend, p0.z)
+        h = (p.y - k.base) / k.high
+        d = cloud_at(p, h, if not fine then 0.2 else if at < 9000 then 1 else 0.4, k, grains)
+        if d > 0:
+            before = cloud_before_sun(p, k, grains, if fine then 5 else 3)
+            goes = exp(0 - d * cloud_takes * wide)
+            # Edges have too little cloud around them to be as bright as what is inside.
+            powder = 1 - exp(0 - d * 5 - h * 0.6) * 0.55 * (1 - max(c, 0))
+            sun = light_in_cloud(before, c, k.heavy) * powder
+            # The sky lights from above, and the land from below.
+            dome = scale(k.above, (0.3 + 1.1 * h) * (1 - k.heavy * 0.55) * (1 - 0.45 * d))
+            under = scale(mix(k.near, k.away, 0.5), 0.2 * (1 - h) * (1 - k.heavy * 0.5) + 0.06)
+            here = add(add(scale(k.light, sun), add(dome, under)), scale(vec3(0.7, 0.8, 1), k.flash * (0.4 + d)))
+            part = left * (1 - goes)
+            light = add(light, scale(here, part))
+            away += at * part
+            all += part
+            left *= goes
+            if left < 0.015: break
+        at += wide
+    if all <= 0: return nothing
+    # Nothing ends all at once at the horizon.
+    seen = soft(70000, 30000, from)
+    Seen{light: scale(light, seen), left: 1 - (1 - (if left < 0.015 then 0 else left)) * seen, away: away / all}
+
+# Thin clouds of ice, far above the others, drawn out along the wind there.
+define veil_at(way: Vec3, k: Vault, grains: Picture) -> f32:
+    if k.veil <= 0 or way.y < 0.02: return 0
+    far = to_height(way.y, 8200)
+    x = way.x * far - k.drifted.x * 1.6
+    z = way.z * far - k.drifted.z * 1.6
+    bent = grain_at(vec3(x / 47000, z / 47000, 0.81), grains).x - 0.5
+    a = x * 0.83 + z * 0.55 + bent * 5200
+    b = z * 0.83 - x * 0.55 + bent * 7600
+    large = grain_at(vec3(a / 52000, b / 17000, 0.13), grains)
+    threads = grain_at(vec3(a / 23000, b / 3300, 0.55), grains)
+    small = grain_at(vec3(a / 7000, b / 1300, 0.31), grains)
+    clamp((large.x - 0.62 + k.veil * 0.3) * 2.4, 0, 1) * clamp(threads.x * 1.1 + small.x * 0.5 - 0.42, 0, 1) * soft(0.02, 0.16, way.y)
+
+# --- What the sky is behind the clouds ---
+
+# The air's own light as a picture laid out by `on_sky`.
+define paint_clear(f: Whole, k: Vault) -> Vec4:
+    way = way_on_sky(f.on)
+    c = scale(scattered(way, k.true_sun, k.dust, 22), k.gain)
+    low = 1 - way.y
+    dark = add(mix(night_above, night_edge, low * low * low), scale(moon_colour, k.moonlight * pow(max(dot(way, k.moon), 0), 24) * 0.25))
+    all = add(c, scale(dark, k.dark))
+    vec4(all.x, all.y, all.z, 1)
+
+define clear_there(way: Vec3, clear: Picture) -> Vec3:
+    on = on_sky(vec3(way.x, max(way.y, 0), way.z))
+    n = clear.width
+    c = colour_at(clear, clamp(on.x, 0.5 / n, 1 - 0.5 / n), clamp(on.y, 0.5 / n, 1 - 0.5 / n))
+    vec3(c.x, c.y, c.z)
+
+# The colour of the horizon in the direction of a way: the same as `sky` in `render` has it.
+define edge_there(way: Vec3, k: Vault) -> Vec3:
+    c = 0.5 + 0.5 * dot(norm(vec3(way.x, 0.0001, way.z)), k.flat)
+    mix(k.away, k.near, c * c)
+
+# Clouds with the veil behind them, and all of it fading into the air before it.
+define with_air(s: Seen, way: Vec3, k: Vault, clear: Picture, grains: Picture) -> Vec4:
+    edit light = s.light
+    edit left = s.left
+    behind = clear_there(way, clear)
+    if left > 0.02:
+        v = veil_at(way, k, grains) * 0.75
+        if v > 0:
+            c = dot(way, k.sun)
+            ice = add(scale(k.light, (thrown_by(c, 0.75) * 0.6 + 0.045) * 4.6), scale(k.above, 0.5))
+            light = add(light, scale(ice, v * left))
+            left *= 1 - v * 0.6
+    if s.left >= 1: return vec4(light.x, light.y, light.z, left)
+    # Far away one sees the air before the cloud more than the cloud.
+    gone = 1 - exp(0 - s.away / (44000 / (0.6 + 0.4 * k.dust)))
+    all = 1 - left
+    air_before = mix(behind, edge_there(way, k), 0.6 * soft(0.3, 0, way.y))
+    light = add(scale(light, 1 - gone), scale(air_before, gone * all))
+    vec4(light.x, light.y, light.z, left)
+
+# --- Beams ---
+
+# How much of the air along a way, under the clouds, the sun gets to: from 0 to 1. Dust there throws
+# light on, and what is left dark between are beams.
+define lit_along(way: Vec3, k: Vault, eye: Vec3, shade: Picture) -> f32:
+    far = min(to_height(max(way.y, 0.004), max(k.base - eye.y, 10)), k.shade_wide * 0.46)
+    edit sum: f32 = 0
+    loop i in 0 until 20:
+        out = (i + 0.5) / 20
+        sum += shade_there(add(eye, scale(way, out * far)), k, eye, shade)
+    sum / 20
+
+# The beams before what one sees. Dust throws most of the light on ahead, so they are there
+# towards the sun.
+define with_beams(c: Vec4, way: Vec3, k: Vault, eye: Vec3, shade: Picture) -> Vec4:
+    toward = max(dot(way, k.sun), 0)
+    much = k.beams * (0.08 + 0.92 * pow(toward, 6)) * soft(-0.02, 0.03, way.y)
+    if much < 0.01 or k.cover <= 0: return c
+    lit = lit_along(way, k, eye, shade)
+    dark = 1 - much * (1 - lit) * 0.75
+    glow = scale(k.light, much * lit * (0.05 + 0.22 * pow(toward, 12)))
+    vec4(c.x * dark + glow.x, c.y * dark + glow.y, c.z * dark + glow.z, c.w * dark)
+
+define shade_there(p: Vec3, k: Vault, eye: Vec3, shade: Picture) -> f32:
+    down = p.y / max(k.sun.y, 0.06)
+    x = (p.x - k.sun.x * down - eye.x) / k.shade_wide + 0.5
+    z = (p.z - k.sun.z * down - eye.z) / k.shade_wide + 0.5
+    colour_at(shade, clamp(x, 0.002, 0.998), clamp(z, 0.002, 0.998)).x
+
+# --- The steps of a picture ---
+
+# How much of the sun gets through to the land round the eye.
+define cast_shade(f: Whole, k: Vault, grains: Picture, looker: Looker) -> Vec4:
+    if k.cover <= 0: return vec4(1, 1, 1, 1)
+    x = looker.eye.x + (f.on.x - 0.5) * k.shade_wide
+    z = looker.eye.z + (f.on.y - 0.5) * k.shade_wide
+    up = max(k.sun.y, 0.06)
+    edit sum: f32 = 0
+    loop i in 0 until 7:
+        h = (i + 0.5) / 7
+        y = k.base + h * k.high
+        sum += cloud_at(vec3(x + k.sun.x / up * y, y, z + k.sun.z / up * y), h, 0.3, k, grains)
+    # Some light finds its way through anything.
+    left = exp(0 - sum / 7 * k.high / max(up, 0.25) * cloud_takes * 0.8)
+    s = 0.06 + 0.94 * left
+    vec4(s, s, s, 1)
+
+define way_at(on: Vec2, l: Looker) -> Vec3:
+    norm(add(l.ahead, add(scale(l.right, (on.x * 2 - 1) * l.wide), scale(l.over, (1 - on.y * 2) * l.tall))))
+
+# Another number for each pixel, that looks even and not like patterns.
+define scatter(x: f32, y: f32, turn: f32) -> f32:
+    part_of(52.9829189 * part_of(x * 0.06711056 + y * 0.00583715) + turn * 0.61803)
+
+# A fourth of the pixels each way, half a one aside in turns: the rest is there since before.
+define march(f: Whole, k: Vault, looker: Looker, grains: Picture, clear: Picture, shade: Picture, size: Size) -> Vec4:
+    x = floor(f.on.x * size.wide)
+    y = floor(f.on.y * size.tall)
+    way = way_at(vec2((x * 2 + size.right + 0.5) / (size.wide * 2), (y * 2 + size.down + 0.5) / (size.tall * 2)), looker)
+    first = scatter(x, y, looker.turn)
+    if way.y < -0.02: return vec4(0, 0, 0, 1)
+    s = along(way, looker.eye, first, to_whole(looker.steps), true, k, grains)
+    c = with_air(s, way, k, clear, grains)
+    with_beams(c, way, k, looker.eye, shade)
+
+type Size: wide: f32, tall: f32, right: f32, down: f32
+
+# Where in the picture before a way was seen, for what is as far away as the clouds.
+define was_at(way: Vec3, k: Vault, l: Looker) -> Vec3:
+    far = min(to_height(max(way.y, 0.01), max(k.base + k.high * 0.25 - l.eye.y, 100)), 60000)
+    to = sub(sub(add(l.eye, scale(way, far)), scale(k.wind, l.step)), l.eye_before)
+    ahead = dot(to, l.ahead_before)
+    if ahead <= 0: return vec3(0, 0, -1)
+    vec3(dot(to, l.right_before) / ahead / l.wide_before * 0.5 + 0.5, 0.5 - dot(to, l.over_before) / ahead / l.tall_before * 0.5, 1)
+
+# The new pixels among those there were. What is no longer so is kept within what is new around it.
+define gather_up(f: Whole, k: Vault, looker: Looker, new: Picture, before: Picture, size: Size) -> Vec4:
+    x = to_whole(floor(f.on.x * before.width))
+    y = to_whole(floor(f.on.y * before.height))
+    column = x // 2
+    row = y // 2
+    here = pixel_at(new, column, row)
+    smooth = colour_at(new, f.on.x + (0.5 - size.right) * 0.5 / new.width, f.on.y + (0.5 - size.down) * 0.5 / new.height)
+    if looker.fresh > 0.5: return smooth
+    way = way_at(f.on, looker)
+    at = was_at(way, k, looker)
+    if at.z < 0 or at.x < 0 or at.x > 1 or at.y < 0 or at.y > 1: return smooth
+    edit low = here
+    edit top = here
+    loop j in -1 to 1:
+        loop i in -1 to 1:
+            c = pixel_at(new, column + i, row + j)
+            low = vec4(min(low.x, c.x), min(low.y, c.y), min(low.z, c.z), min(low.w, c.w))
+            top = vec4(max(top.x, c.x), max(top.y, c.y), max(top.z, c.z), max(top.w, c.w))
+    b = colour_at(before, at.x, at.y)
+    slack = 0.02
+    was = vec4(clamp(b.x, low.x - slack, top.x + slack), clamp(b.y, low.y - slack, top.y + slack), clamp(b.z, low.z - slack, top.z + slack), clamp(b.w, low.w - slack, top.w + slack))
+    mine = x % 2 is to_whole(size.right) and y % 2 is to_whole(size.down)
+    part = if mine then 0.16 else 0.04
+    now = if mine then scale4(add4(here, smooth), 0.5) else smooth
+    add4(scale4(was, 1 - part), scale4(now, part))
+
+# A small picture of all the sky, for mirrors, made in squares.
+define one_square(corner: number, item: number, square: Square) -> Whole:
+    c = square_corner(corner)
+    n = item + square.first
+    x = (n % 4 + c.x * 0.5 + 0.5) / 4
+    y = (n // 4 + 0.5 - c.y * 0.5) / 4
+    Whole{at: vec4(x * 2 - 1, 1 - y * 2, 0, 1), on: vec2(x, y)}
+
+type Square: first: i32
+
+define paint_mirror(f: Whole, k: Vault, looker: Looker, grains: Picture, clear: Picture) -> Vec4:
+    way = way_on_sky(f.on)
+    s = along(way, looker.eye, 0.5, 14, false, k, grains)
+    c = with_air(s, way, k, clear, grains)
+    b = clear_there(way, clear)
+    vec4(c.x + b.x * c.w, c.y + b.y * c.w, c.z + b.z * c.w, 1)
+
+# --- In the picture ---
+
+define over_all(corner: number, _item: number) -> Surface:
+    w = all_of_it(corner, 0)
+    Surface{at: w.at, place: vec3(0, 0, 0), facing: vec3(0, 1, 0), paint: vec3(1, 1, 1), on: w.on, own: vec3(0, 0, 0), deep: 1, across: vec3(0, 0, 1), turned: quat_none()}
+
+# Stars of all sizes and warmths, closer together along the Milky Way.
+define stars_there(way: Vec3, k: Vault) -> Vec3:
+    if k.stars <= 0 or way.y <= 0: return vec3(0, 0, 0)
+    band = dot(way, vec3(0.48, 0.42, -0.77))
+    near_band = exp(0 - band * band * 26)
+    p = scale(way, 170)
+    i = vec3(floor(p.x), floor(p.y), floor(p.z))
+    d = three_dice(i.x, i.y, i.z)
+    middle = sub(sub(p, i), add(vec3(0.3, 0.3, 0.3), scale(vec3(d.y, d.z, part_of(d.x * 57)), 0.4)))
+    edit c = vec3(0, 0, 0)
+    if d.x > 0.99 - near_band * 0.02:
+        size = part_of(d.x * 913)
+        bright = 0.03 + 0.9 * size * size * size * size * size
+        winks = 1 + 0.35 * sin(k.time * (3 + d.y * 5) + d.z * 40) * (1 - way.y)
+        c = scale(mix(vec3(1, 0.78, 0.6), vec3(0.7, 0.83, 1), d.z), bright * winks * soft(0.3, 0.05, magnitude(middle)))
+    q = scale(way, 5)
+    dust = noise(q) * 0.5 + noise(scale(q, 2.7)) * 0.3 + noise(scale(q, 7)) * 0.2
+    glow = near_band * soft(0.25, 0.8, dust) * 0.022
+    scale(add(c, vec3(glow * 0.85, glow * 0.9, glow * 1.15)), k.stars * soft(0, 0.25, way.y))
+
+# The moon, with its seas.
+define moon_there(way: Vec3, k: Vault) -> Vec4:
+    c = dot(way, k.moon)
+    if k.moonlight <= 0 or c < 0.9995: return vec4(0, 0, 0, 0)
+    side = norm(cross(vec3(0, 1, 0), k.moon))
+    x = dot(way, side) / 0.0125
+    y = dot(way, cross(k.moon, side)) / 0.0125
+    out = x * x + y * y
+    if out > 1.1: return vec4(0, 0, 0, 0)
+    z = sqrt(max(1 - out, 0))
+    seas = noise(vec3(x * 2 + 4, y * 2 + 1, z * 2)) * 0.6 + noise(vec3(x * 5, y * 5, z * 5)) * 0.3
+    lit = clamp(dot(vec3(x, y, z), norm(vec3(0.55, 0.25, 0.8))) * 3, 0, 1)
+    b = (0.65 + 0.35 * soft(0.62, 0.4, seas)) * lit * 1.5
+    vec4(b, b * 0.97, b * 0.9, soft(1.08, 0.95, out))
+
+define paint_heaven(s: Surface, air: Air, mist_picture: Picture, k: Vault, looker: Looker, clouds: Picture, clear: Picture) -> Vec4:
+    way = way_at(s.on, looker)
+    behind = clear_there(way, clear)
+    toward = dot(way, k.true_sun)
+    # The sun itself is a disc half a degree wide, darker at its edge.
+    disc = soft(0.99996, 0.99999, toward) * soft(-0.012, 0.004, way.y)
+    m = moon_there(way, k)
+    before_it = colour_at(clouds, s.on.x, s.on.y)
+    edit c = add(behind, scale(stars_there(way, k), 1 - m.w))
+    c = add(c, scale(vec3(m.x, m.y, m.z), k.moonlight * m.w * soft(0, 0.1, way.y)))
+    c = add(c, scale(k.light, disc * 26 * before_it.w))
+    c = add(scale(c, before_it.w), vec3(before_it.x, before_it.y, before_it.z))
+    # Under a heavy sky the last of the air has the colour of what is under it.
+    c = mix(c, edge_there(way, k), k.more * soft(0.12, 0, way.y))
+    c = mix(c, air.below, soft(0, -0.25, way.y))
+    in_mist(vec4(max(c.x, 0), max(c.y, 0), max(c.z, 0), 1), add(air.eye, scale(way, air.far * 0.98)), air, mist_picture)
+
+# --- For a program ---
+
+type Making: grains: Look, clear: Look, shade: Look, march: Look, gather: Look, mirror: Look, whole: Look
+
+# What is kept from one picture to the next.
+public type Heaven: making: Making, grains: Given, clear: Given, shade: Given, mirror: Given, new: Given, kept: list of Given, piece: Model, one_item: Given, turn: number, drifted: Vec3, before: list of Looker, dug: truth, lit_for: Vec3, square: number
+
+# How many metres of land the shadows of clouds are counted for.
+shade_wide = 16000
+
+# Makes what the sky needs. Once, when the card is there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_heaven() -> Heaven:
+    whole = shader_of(all_of_it)
+    dot_there = light_picture(1, 1)
+    Heaven{making: Making{grains: look(whole, shader_of(make_grain), plain: true), clear: look(whole, shader_of(paint_clear), plain: true), shade: look(whole, shader_of(cast_shade), plain: true),
+        march: look(whole, shader_of(march), plain: true), gather: look(whole, shader_of(gather_up), plain: true), mirror: look(shader_of(one_square), shader_of(paint_mirror), plain: true), whole: own_form(shader_of(over_all), shader_of(paint_heaven))},
+        grains: picture(sheet_across, sheet_across, []), clear: light_picture(192, 192), shade: picture(512, 512, []), mirror: light_picture(256, 256), new: dot_there, kept: [],
+        piece: Model{corners: keep_data([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}]), faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 0, cut: none},
+        one_item: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), turn: 0, drifted: vec3(0, 0, 0), before: [], dug: false, lit_for: vec3(0, 0, 0), square: 0}
+
+# How many looks into the clouds a way gets, from the coarsest level of `render` to the finest.
+steps_of = [20, 22, 26, 34, 48, 64]
+
+define looker_of(h: Heaven, v: View, steps: number) -> Looker:
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    side = norm(cross(ahead, vec3(0, 1, 0)))
+    right = add(scale(side, cos(v.eye.lean)), scale(cross(ahead, side), sin(v.eye.lean)))
+    tall = tan(v.eye.fov / 2)
+    wide = tall * v.width / max(v.height, 1)
+    now = Looker{eye: v.eye.from, wide: wide, ahead: ahead, tall: tall, right: right, turn: h.turn % 1024, over: cross(right, ahead), step: v.step, eye_before: v.eye.from, wide_before: wide, ahead_before: ahead, tall_before: tall, right_before: right, steps: steps, over_before: cross(right, ahead), fresh: 1}
+    if length(h.before) is 0: return now
+    b = h.before[0]
+    Looker{..now, eye_before: b.eye, wide_before: b.wide, ahead_before: b.ahead, tall_before: b.tall, right_before: b.right, over_before: b.over, fresh: 0}
+
+define vault_of(o: Overhead, v: View, h: Heaven) -> Vault:
+    l = lit_at(o.hour, o.dust, o.base + o.high * 0.5)
+    sunny = by_sun(l)
+    d = v.light
+    lights = if sunny then l.high_up else scale(moon_colour, l.moonlight)
+    Vault{sun: if sunny then l.sun else l.moon, cover: o.cover, light: lights, base: o.base, above: d.above, high: o.high, near: d.horizon, heavy: o.heavy, away: d.away, veil: o.veil,
+        drifted: h.drifted, dust: o.dust, middle: vec3(0, 0, 0), shade_wide: shade_wide, true_sun: l.sun, gain: l.gain, moon: l.moon, moonlight: l.moonlight, stars: d.stars, flash: o.flash, dark: soft(0.02, -0.2, l.sun.y),
+        time: v.time, wind: o.wind, beams: min(0.55 + 0.15 * o.dust, 1) * soft(0.1, 0.35, o.cover), flat: norm(vec3(d.sun.x, 0, d.sun.z)), more: (1 - open_part(o)) * 0.9}
+
+define draw_all(l: Look, on: Given, given: list of Given):
+    draw_on(on)
+    draw(l, 3, 1, given)
+
+# Makes the sky for this picture, before `draw_scene`, and answers what is to be drawn: put it after
+# all that is solid and before water and what else one sees through. The light in `v` has to come
+# from `heaven_light` for the same `o`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define show_heaven(edit h: Heaven, edit r: Render, v: View, o: Overhead) -> Copies:
+    h.turn += 1
+    h.drifted = add(h.drifted, scale(o.wind, v.step))
+    if not h.dug:
+        draw_all(h.making.grains, h.grains, [])
+        h.dug = true
+    level = if r.fine > 0 or r.level < 0 then length(steps_of) - 1 else r.level
+    # As many pixels as `render` draws now, or will.
+    wide = max((if r.width > 0 then r.width else v.width) // 4, 8)
+    tall = max((if r.height > 0 then r.height else v.height) // 4, 8)
+    if h.new.width is not wide or h.new.height is not tall:
+        forget(h.new)
+        loop p in h.kept: forget(p)
+        h.new = light_picture(wide, tall)
+        h.kept = [light_picture(wide * 2, tall * 2), light_picture(wide * 2, tall * 2)]
+        h.before = []
+    now = looker_of(h, v, steps_of[level])
+    vault = vault_of(o, v, h)
+    looker = one(now)
+    k = one(vault)
+    # Only when the sun has gone on.
+    mark = vec3(o.hour, o.dust, vault.moonlight)
+    if mark is not h.lit_for:
+        draw_all(h.making.clear, h.clear, [k])
+        h.lit_for = mark
+    draw_all(h.making.shade, h.shade, [k, h.grains, looker])
+    size = one(Size{wide: wide, tall: tall, right: h.turn % 2, down: h.turn // 2 % 2})
+    draw_all(h.making.march, h.new, [k, looker, h.grains, h.clear, h.shade, size])
+    out = h.kept[h.turn % 2]
+    draw_all(h.making.gather, out, [k, looker, h.new, h.kept[(h.turn + 1) % 2], size])
+    draw_on(h.mirror)
+    first = now.fresh > 0
+    draw(h.making.mirror, 6, if first then 16 else 1, [one(Square{first: (if first then 0 else h.square) as i32}), k, looker, h.grains, h.clear])
+    h.square = (h.square + 7) % 16
+    h.before = [now]
+    draw_on_screen()
+    r.heaven = some(Heavens{shade: h.shade, sky: h.mirror, wide: shade_wide})
+    Copies{..copies(h.piece, h.one_item, matte), look: some(h.making.whole), shade: false, more: {"k": k, "looker": looker, "clouds": out, "clear": h.clear}}
