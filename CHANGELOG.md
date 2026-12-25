@@ -15,6 +15,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `examples/continent` is one to draw, and to go down into.
 - **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
   of one's own for what is far away. Shallow water is green a longer way out.
+- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.

@@ -90,7 +90,7 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 
 | | |
 |---|---|
-| ground | `new_terrain` `usual_nature` `with_lines` `with_relief` `terrain_in` `ground_at` `high_at` `water_at` `seen_ground` `ground_of` `paint_of` |
+| ground | `new_terrain` `usual_nature` `with_lines` `with_relief` `terrain_in` `ground_at` `high_at` `footing_at` `water_at` `seen_ground` `ground_of` `paint_of` |
 | lines | `draw_land` `spring_line` |
 | biomes | `usual_biomes` `biome_at` |
 | near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` |

@@ -50,7 +50,7 @@ _ = rebuild_near(edit built, lines_to_build(p.land), ground_of(p.land), plan_rul
 | | |
 |---|---|
 | plan | `new_plan` `planned` `plan_biomes` |
-| lines | `draw_plan` `town_lines` `forest_lines` `castle_lines` |
+| lines | `draw_plan` `town_lines` `forest_lines` `castle_lines` `field_lines` |
 | rules | `plan_rules` `plain_plan_rules` `castle_rules` |
 
 ## What it does not do
