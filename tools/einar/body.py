@@ -382,7 +382,7 @@ def pictures(folder, out):
         im = Image.fromarray(byte(spread(a, there)))
         for s in (size, size // 2):
             path = os.path.join(out, f"{name}{s}.jpg")
-            halves(im, s).save(path, quality=90, subsampling=2 if name == "colour" else 0)
+            halves(im, s).save(path, quality=82, subsampling=2)
             print(name, s, os.path.getsize(path), flush=True)
 
 
