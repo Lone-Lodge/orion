@@ -346,13 +346,13 @@ define lay(edit out: Sketched, t: Thing<SketchThing>):
         return
     if kind is "mountain" or kind is "hill":
         middle = if length(long) > 0 then vec3(0, 0, 0) else find_place(edit out, t, size)
-        # As long as it is wider one way than the other.
+        # Drawn by its size it goes round, since a mountain runs out in the ends of its line.
         reach = min(size.x, size.y)
-        half_way = if size.x >= size.y then vec3(max(1, (size.x - reach) * 0.5), 0, 0) else vec3(0, 0, max(1, (size.y - reach) * 0.5))
-        points = if length(long) > 0 then long else [sub(middle, half_way), add(middle, half_way)]
-        wide = if length(long) > 0 and not said_size then (if kind is "hill" then 70 else 110) else max(20, reach)
-        out.lines = append(out.lines, Line{..draw_plan(id, "ridge", points), high: if high > 0 then high else if kind is "hill" then 16 else 46, wide: wide})
-        keep_spot(edit out, t, id, spline_at(straight(points), spline_length(straight(points)) * 0.5).at, points, false, wide * 0.32)
+        points = if length(long) > 0 then long else ring_about(middle, vec2(size.x - reach * 0.72, size.y - reach * 0.72), id)
+        wide = if length(long) > 0 and not said_size then (if kind is "hill" then 70 else 110) else if length(long) > 0 then max(20, reach) else max(20, reach * 0.74)
+        out.lines = append(out.lines, Line{..draw_plan(id, "ridge", points), high: if high > 0 then high else if kind is "hill" then 18 else 46, wide: wide})
+        at = if length(long) > 0 then spline_at(straight(points), spline_length(straight(points)) * 0.5).at else middle
+        keep_spot(edit out, t, id, at, points, length(long) is 0, wide * 0.32)
         return
     if kind is "cave":
         if length(long) is 0:
@@ -430,15 +430,17 @@ define lay_sea(edit out: Sketched, t: Thing<SketchThing>, id: number, long: list
     last_way = norm(sub(long[last], long[last - 1]))
     coast = append([add(long[0], scale(first_way, 900))] + long, add(long[last], scale(last_way, 900)))
     # To the left of one who goes east is north, which is less z.
-    edit near = 0
     s = straight(coast)
     spot = spline_at(s, spline_near(s, vec3(0, 0, 0)))
     left = vec3(spot.ahead.z, 0, 0 - spot.ahead.x)
-    if dot(left, sub(vec3(0, 0, 0), spot.at)) >= 0: near = 1
-    points = if near is 1 then coast else reversed(coast)
-    out.lines = append(out.lines, Line{..draw_plan(id, "shore", points), wide: 70})
-    # What is by the sea is on land, and what the sea is seen by is out in it.
-    out_way = if near is 1 then scale(left, -1) else left
+    out_way = if dot(left, sub(vec3(0, 0, 0), spot.at)) >= 0 then scale(left, -1) else left
+    along = norm(sub(long[last], long[0]))
+    across = vec3(along.z, 0, 0 - along.x)
+    beyond = scale(across, if dot(across, out_way) > 0 then 1500 else -1500)
+    points = spline(long, 7).points
+    round = append(append([coast[0]] + points, coast[length(coast) - 1]), add(coast[length(coast) - 1], beyond))
+    out.lines = append(out.lines, Line{..draw_plan(id, "sea", append(round, add(coast[0], beyond))), wide: 70})
+    # What is by the sea is on land, and where one looks for it is out in it.
     keep_spot(edit out, t, id, add(long[last // 2], scale(out_way, 40)), long, false, 6)
 
 define lay_line(edit out: Sketched, t: Thing<SketchThing>):
@@ -783,12 +785,17 @@ define highest_of(p: Plan, s: SketchSpot) -> Vec3:
                 if top > best.y: best = vec3(at.x, top, at.z)
     best
 
+# At a window, so to say: a tower's roof is where its top is.
+define out_of_the_tower(top: Vec3, goal: Vec3, kind: text) -> Vec3:
+    if kind is "mountain" or kind is "hill": return add(top, vec3(0, 0.6, 0))
+    add(top, scale(norm(flat(sub(goal, top))), 6.5))
+
 # Does somebody at one thing see another? They may stand anywhere by it, or on its top if it
 # has one, and it is enough to see the highest there is of the other.
 define looked(s: Sketched, p: Plan, out: WishAnswer, a: SketchSpot, b: SketchSpot) -> WishAnswer:
     goal = highest_of(p, b)
     edit eyes: list of Vec3 = []
-    if a.kind is "castle" or a.kind is "tower" or a.kind is "mountain" or a.kind is "hill": eyes = [add(highest_of(p, a), vec3(0, 1.2, 0))]
+    if a.kind is "castle" or a.kind is "tower" or a.kind is "church" or a.kind is "mountain" or a.kind is "hill": eyes = [out_of_the_tower(highest_of(p, a), goal, a.kind)]
     edit reach = a.half + 3
     loop q in a.points: reach = max(reach, distance(q, flat(a.at)) + 3)
     loop far in [reach, reach * 0.6, 0]:
@@ -860,3 +867,102 @@ public define in_a_sentence(a: WishAnswer) -> text:
         else if a.why is "few" then "it has {a.count}"
         else "it is {a.count} m above"
     "NO: {says}, but {why}"
+
+# ----- Tests (`orbit test` runs these) -----
+
+quote = text_of([34])
+
+# Tests write ' for the quotes of a sketch.
+define test_place(source: text) -> Sketched:
+    choose read_sketch(replace(source, "'", quote)):
+        ok(s) then sketched(s)
+        error(why) then:
+            print_line(why)
+            require false
+            sketched(Sketch{seed: none, hour: none, ground: none, climate: none, wishes: none, things: []})
+
+define test_answers(source: text) -> list of WishAnswer:
+    it = test_place(source)
+    answers_of(it, planned(new_plan(it.land), it.lines))
+
+define test_thing(name: text, kind: text, more: text) -> text: "thing {name}:\n    kind = '{kind}'\n    {more}\n"
+
+define test_a_text_becomes_a_place():
+    it = test_place("seed = 3\n{test_thing("lake", "lake", "at = (0, 0)")}{test_thing("mill", "house", "near = 'lake'")}{test_thing("inn", "house", "at = (90, 60)")}{test_thing("way", "road", "between = ['mill', 'inn']")}")
+    require length(it.faults) is 0 and length(it.lines) is 4
+    mill = spot_of(it.spots, "mill")
+    off = off_from(spot_of(it.spots, "lake"), mill.at)
+    require off > 3 and off < 30 and water_at(it.land, mill.at) is none
+    # East is x, and north is away from us.
+    require distance(spot_of(it.spots, "inn").at, vec3(90, 0, -60)) < 8
+    # Moved, it is still the same house.
+    moved = test_place("seed = 3\n{test_thing("inn", "house", "at = (-90, 60)")}")
+    require spot_of(moved.spots, "inn").id is spot_of(it.spots, "inn").id
+
+define test_what_is_wrong_is_told():
+    it = test_place("{test_thing("a", "dragon", "at = (0, 0)")}{test_thing("b", "house", "near = 'nowhere'")}{test_thing("c", "road", "between = ['b', 'gone']")}")
+    require length(it.faults) is 3 and contains(it.faults[0], "`dragon`") and contains(it.faults[1], "`nowhere`") and contains(it.faults[2], "`gone`")
+    choose read_sketch("thing a:\n    kin = 3\n"):
+        ok(_s) then:
+            require false
+        error(why) then:
+            require contains(why, "line 2")
+
+define test_every_kind_can_be_built():
+    loop kind in land_kinds + other_kinds + built_kinds + line_kinds:
+        along = kind is "sea" or kind is "cave" or kind is "wall" or kind is "road"
+        it = test_place(test_thing("it", kind, if along then "along = [(-60, -50), (0, -40), (60, -50)]" else "at = (10, 20)"))
+        require length(it.faults) is 0 and length(it.spots) is 1 and length(it.lines) > 0
+        # The guide tells of all of them.
+        require contains(guide, kind)
+
+define test_a_hill_is_a_hill():
+    loop kind in ["hill", "mountain"]:
+        it = test_place("{test_thing("top", kind, "at = (0, 0)")}{test_thing("watch", "tower", "on = 'top'")}")
+        require high_at(it.land, spot_of(it.spots, "watch").at) > high_at(it.land, vec3(130, 0, 130)) + 8
+
+river_between = "thing river:\n    kind = 'river'\n    along = [(0, 170), (6, 0), (0, -170)]\n    size = (12, 340)\nthing west:\n    kind = 'house'\n    at = (-50, 0)\nthing east:\n    kind = 'house'\n    at = (50, 0)\n"
+
+define test_wishes_are_tried():
+    wishes = "wishes = [can_walk('west', 'east'), is_above('east', 'west'), has_houses('west', 2), is_dry('west'), can_see('west', 'nobody')]\n"
+    without = test_answers("{wishes}{river_between}")
+    require not without[0].holds and without[0].why is "water" and abs(without[0].at.x) < 14
+    require not without[1].holds and without[1].why is "low"
+    require not without[2].holds and without[2].count is 1
+    require without[3].holds and without[4].why is "gone"
+    require starts_with(in_a_sentence(without[0]), "NO: one can walk from west to east, but there is water at (")
+    # A road finds its own way over, on a bridge.
+    bridge = test_answers("{wishes}{river_between}{test_thing("way", "road", "between = ['west', 'east']")}")
+    require bridge[0].holds and length(bridge[0].way) > 1 and bridge[0].count > 80 and bridge[0].count < 170
+
+define test_a_wall_and_a_hill_are_in_the_way():
+    houses = "{test_thing("a", "house", "at = (-70, 0)")}{test_thing("b", "house", "at = (70, 0)")}"
+    wishes = "wishes = [can_walk('a', 'b'), can_see('a', 'b')]\n"
+    open = test_answers("{wishes}{houses}")
+    require open[0].holds and open[1].holds
+    ring = "along = [(-100, 30), (-100, -30), (-40, -30), (-40, 30), (-100, 30)]"
+    shut = test_answers("{wishes}{houses}{test_thing("wall", "wall", ring)}")
+    require not shut[0].holds and shut[0].why is "wall"
+    hidden = test_answers("{wishes}{houses}{test_thing("hill", "hill", "at = (0, 0)")}")
+    require not hidden[1].holds and hidden[1].why is "hidden"
+
+define test_a_castle_lets_its_road_in():
+    answers = test_answers("wishes = [can_walk('a', 'castle')]\n{test_thing("castle", "castle", "at = (0, 0)")}{test_thing("a", "house", "at = (-80, 60)")}{test_thing("way", "road", "between = ['a', 'castle']")}")
+    require answers[0].holds
+
+define test_a_thing_is_moved_in_the_text():
+    text_before = replace("# mine\n{test_thing("a", "house", "at = (1, 2)   # here")}{test_thing("b", "wall", "along = [(0, 0), (10, 0)]")}", "'", quote)
+    choose move_thing(text_before, "a", 30.4, -7):
+        ok(now) then:
+            require contains(now, "at = (30, -7)") and contains(now, "# mine") and contains(now, "# here")
+        error(_why) then:
+            require false
+    choose move_thing(text_before, "b", 5, 20):
+        ok(now) then:
+            require contains(now, "along = [(0, 20), (10, 20)]")
+        error(_why) then:
+            require false
+
+define test_the_same_place_every_time():
+    source = "{test_thing("lake", "lake", "at = (0, 0)")}{test_thing("village", "village", "near = 'lake'")}{test_thing("castle", "castle", "near = 'village'")}{test_thing("way", "road", "between = ['village', 'castle']")}"
+    require test_place(source).lines is test_place(source).lines
