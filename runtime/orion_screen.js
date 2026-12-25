@@ -419,12 +419,13 @@ function screenCard(device, adapter, canvas, canWait) {
     tally,
     clock,
     canvas,
-    // The largest picture light is drawn in, shaped as the screen: a card that is late gets a
-    // smaller one.
+    // The picture things are drawn in, which is smaller for a card that is late: of those with
+    // light in them and shaped as the screen, the one that is drawn on the most. What is gathered
+    // over many pictures is as large as the screen, and drawn on once in each.
     drawn: () => things.reduce((most, it) => {
       const alike = it?.format === LIGHT && Math.abs(it.width * canvas.height - it.height * canvas.width) < Math.max(canvas.width, canvas.height) * 2;
-      return alike && it.width > most.width ? it : most;
-    }, { width: 0, height: 0 }),
+      return alike && it.asked > most.asked ? it : most;
+    }, { width: 0, height: 0, asked: 0 }),
     lend,
     buffer(items) {
       const it = { kind: 1, number: ++numbers, buffer: bufferOf(items.length), bytes: items.length || 256 };
@@ -603,6 +604,7 @@ function pictureTally() {
     now: none(), last: none(), took: 0, whole: false, parts: new Map(), sizes: new Map(),
     drawn(name, on, triangles) {
       tally.now.draws++;
+      on.asked = (on.asked || 0) + 1;
       tally.now.triangles += triangles;
       if (!tally.whole) return;
       add(tally.parts, name, { draws: 1, triangles });
