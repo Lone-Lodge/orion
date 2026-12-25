@@ -1,7 +1,7 @@
 # sound
 
-Sounds written as Orion code. Nothing is recorded: a stone wall and a wooden house sound
-as they do because of what they are made of and how large they are.
+Sounds written as Orion code, and recorded ones. A stone wall and a wooden house sound as
+they do because of what they are made of and how large they are, with nothing recorded.
 
 ```orion
 edit s = new_speakers()
@@ -26,6 +26,7 @@ speak(edit s)                       # once a turn of the game
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
+| recorded | `read_wav` `recorded` `looped` `looped_by` |
 | how it comes and goes | `swell` `beat` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
 | put together | `blend` `shaped` `louder` `within` `driven` `ring` `echo` `later` |
@@ -47,6 +48,23 @@ define engine() -> Sound:
     low_pass(driven(blend([saw_by(turning), square_by(within(turning, 0, 0.5))]), 3), 900)
 ```
 
+## Recorded sounds
+
+```orion
+choose read_wav(asset_or(files, "door.wav", "")):
+    ok(door) then _ = play_at(edit s, recorded(door), at)
+    error(why) then print_line(why)
+```
+
+`read_wav` takes the bytes of a .wav file, wherever they came from
+([`assets`](../assets/README.md) reads them while the game goes on), of 8 to 32 bits and at any
+rate. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
+play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
+without a gap, and `looped_by(engine, dial("speed", 1))` lets the game change its speed.
+
+`play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
+comes from a place. Three minutes in stereo take 30 MB, as the file does.
+
 ## What things sound like
 
 `struck(what, size, speed)` takes a size in metres and the speed of the blow. A long plank
@@ -66,7 +84,7 @@ together rather than crackle.
 
 ## What it does not do
 
-- Recorded files.
+- Read .mp3 and .ogg. Save them as .wav first.
 - A pitch that changes as something rushes past, or walls in between. Use `low_pass_by`
   with a dial for a wall.
 
