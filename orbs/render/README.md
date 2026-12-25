@@ -46,7 +46,9 @@ define main():
 - **What is not seen is not drawn**, and not what is smaller than half a pixel. The card
   finds that out by itself for each list of 64 items or more, for the eye and for each
   shadow, so put a whole world in one list. `from` and `until` in `Copies` are how many
-  metres away it is drawn.
+  metres away it is drawn. What is behind other things is left out too: each picture is first
+  asked by how far away things were in the one before, then again by how far away they are
+  now, so nothing is missing when it comes in sight. `render.hides = false` turns that off.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
 - **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
@@ -60,6 +62,8 @@ define main():
 - **Light bounces** from what is lit to what is not, also from what is outside of the
   picture, and a room without windows is dark. `render.bounce` is 2 to begin with; 1 is less
   for the card to do, and 0 only takes light from what is in the picture.
+- **Mirrors** show what is in the picture as it is, and what is beside or behind the eye as
+  the blocks that light bounces on: right in place and colour, but without what is finer.
 - **Mist** is what `render.fog` says, and it may be another for every picture:
 
   ```orion
@@ -85,14 +89,14 @@ grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(pai
 ```
 
 It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
-`near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
+`near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
 `examples/town` has land and water made like this.
 
 What it answers is light, where twice as much is twice as much and nothing is too bright;
 the picture is made into the colours of a screen when all is drawn. For water and glass:
 
-- `mirrored(place, way, air, depths, before, before_air)` is what is seen from a place along
-  a way: the things in the picture, or the sky. Hand it to `lit_with` as what is `seen`.
+- `mirrored(place, way, air, depths, before, before_air, blocks)` is what is seen from a place
+  along a way: the things in the picture, the blocks, or the sky. Hand it to `lit_with` as what is `seen`.
 - `behind_at(place, air, depths, behind)` is what is solid behind a place, and how far
   behind. Move the place a little and it is bent, as through waves.
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
@@ -147,11 +151,11 @@ such a look is its number among those that are drawn.
 ## What it does not do
 
 - Shadows from lamps, and more than some fifty lamps at once.
-- Mirrors and light from things that are not in the picture: there the sky takes over.
+- Mirrors of what is outside of the blocks and not in the picture: there the sky takes over.
 - Light from thing to thing outside of the blocks, 32 metres across when one looks at something
   close and more when it is far away: there it goes five metres, and only in the picture.
 - See walls thinner than a block as thin, half a metre close by: light may leak past them.
-- Leave out what is hidden behind something else.
+- Leave out what is hidden in a list of fewer than 64 items that is not cut in pieces.
 - Mist that shades itself or the ground, and mist farther away than `mist.reach`: there it is
   as `haze` says.
 - Things that throw shadows from more than 120 metres above what the eye looks at.
