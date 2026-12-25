@@ -50,8 +50,9 @@ public type Material: rough: f32, metal: f32, glow: f32, grain: f32, fine: f32
 # another way to draw it (`own_look`), `more` what that one reads beside what is there for
 # all, by the names of its parameters. What has no `shade` throws no shadow, as water.
 # `depth` is for a look with corners of its own that throws shadows (`own_depth`).
+# `went` is for what moves by itself, see `own_going`.
 # Only what is at least `from` and less than `until` metres from the eye is drawn.
-public type Copies: model: Model, items: Given, material: Material, sheet: maybe Given, look: maybe Look, more: table of Given, shade: truth, depth: maybe Look, from: f32, until: f32
+public type Copies: model: Model, items: Given, material: Material, sheet: maybe Given, look: maybe Look, more: table of Given, shade: truth, depth: maybe Look, went: maybe Look, from: f32, until: f32
 
 # A light that shines `reach` metres around. It throws no shadow.
 public type Lamp: at: Vec3, reach: f32, colour: Vec3
@@ -158,7 +159,7 @@ public define copy(at: Vec3, size: Vec3, paint: Vec3) -> Copy:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define copies(m: Model, items: Given, material: Material) -> Copies:
     more: table of Given = {}
-    Copies{model: m, items: items, material: material, sheet: none, look: none, more: more, shade: true, depth: none, from: 0, until: far_away}
+    Copies{model: m, items: items, material: material, sheet: none, look: none, more: more, shade: true, depth: none, went: none, from: 0, until: far_away}
 
 # The same things as `c`, for leaves, straw and what else is thin and has gaps between: light
 # that goes from thing to thing gets by in part, and lights them on both sides.
@@ -807,6 +808,57 @@ public define own_form(corners: text, pixels: text) -> Look:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define own_depth(corners: text) -> Look:
     look(corners, shader_of(write_deep), deep: true)
+
+# For `Copies.went`, of what moves by itself: people, leaves in the wind. Without it what was gathered in the
+# pictures before is looked for where the thing no longer is, and fine things flicker. `corners` is
+# `shader_of(f)`, where `f` finds a corner twice by the same function as the look has, with what is now and
+# with what was in the picture before, and answers `gone_from(now, before)`. What was in `more` as `x` in
+# the picture before is there as `x_before`, and `air` as `air_before`. The items come in another order
+# in each picture, so there is no `items_before`. A page gives corners at most 8 lists.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define own_going(corners: text) -> Look:
+    look(corners, shader_of(write_going), deep: true, plain: true)
+
+# no example: runs on the card - proven by tools/screen_test.sh
+public define gone_from(now: Surface, before: Surface) -> Surface:
+    Surface{..now, facing: before.place}
+
+# How far away as `write_deep`, and in the fourth number where it was in the picture before.
+define write_going(s: Surface, air_before: Air) -> Vec4:
+    c = packed_deep(s.deep)
+    was = mat_vec4(air_before.seen, vec4(s.facing.x, s.facing.y, s.facing.z, 1))
+    if was.w < 0.05 or s.across.z < 0.05: return c
+    vec4(c.x, c.y, c.z, packed_going(vec2((was.x / was.w - s.across.x / s.across.z) * 0.5, (s.across.y / s.across.z - was.y / was.w) * 0.5)))
+
+# Two ways, in parts of the picture, in one number of 16 bits: 247 steps each, small ones near 0. What
+# did not say comes as 1, so that is never the answer.
+define packed_going(way: Vec2) -> f32:
+    n = (going_step(way.x) + 123) * 247 + going_step(way.y) + 123
+    code = if n is 14336 then n + 1 else n
+    left = if code >= 30504 then code - 30504 else code
+    size = floor(left / 1024)
+    (if code >= 30504 then -1 else 1) * pow(2, size - 14) * (1 + (left - size * 1024) / 1024)
+
+define going_step(x: f32) -> f32:
+    far = min(log2(1 + abs(x) * 16384) / 10, 1) * 123
+    if x < 0 then 0 - floor(far + 0.5) else floor(far + 0.5)
+
+define read_going(code: f32) -> Vec4:
+    if code is 1 or code is 0: return vec4(0, 0, 0, 1)
+    size = floor(log2(abs(code)) + 14.0001)
+    left = size * 1024 + floor((abs(code) / pow(2, size - 14) - 1) * 1024 + 0.5) + (if code < 0 then 30504 else 0)
+    x = floor(left / 247)
+    vec4(step_going(x - 123), step_going(left - x * 247 - 123), 1, 1)
+
+define step_going(n: f32) -> f32:
+    far = (pow(2, abs(n) / 123 * 10) - 1) / 16384
+    if n < 0 then 0 - far else far
+
+define test_where_it_was_fits_in_one_number():
+    loop x in [0, 0.0003, -0.002, 0.03]:
+        loop y in [0, -0.0004, 0.01, -0.06]:
+            back = read_going(packed_going(vec2(x, y)))
+            require abs(back.x - x) < 0.00002 + abs(x) * 0.04 and abs(back.y - y) < 0.00002 + abs(y) * 0.04
 
 # --- Grass ---
 
@@ -1677,13 +1729,13 @@ define from_hues(c: Vec3) -> Vec4:
     vec4(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z, 1)
 
 # How the picture held from before was seen, how many pixels this one is moved, and whether there is
-# one from before.
-type Holding: before: Mat4, shift: Vec2, holds: f32
+# one from before. `goes` is whether anything says where it was.
+type Holding: before: Mat4, shift: Vec2, holds: f32, goes: f32
 
 # A picture for each pixel of the window, out of few pixels: each picture is moved a part of a pixel,
 # and what those before saw is held where it still fits. What does not lie between the pixels round
 # about it now is something else, that moved or came forth.
-define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, depths: Picture, held: Picture) -> Vec4:
+define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, depths: Picture, held: Picture, went: Picture) -> Vec4:
     x = f.on.x * drawn.width + h.shift.x
     y = f.on.y * drawn.height + h.shift.y
     column = to_whole(floor(x))
@@ -1693,6 +1745,7 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, depths: Pictur
     edit sum = vec3(0, 0, 0)
     edit weight: f32 = 0
     edit away = air.far
+    edit nearest = f.on
     loop j in 0 until 3:
         loop i in 0 until 3:
             p = pixel_at(drawn, column + i - 1, row + j - 1)
@@ -1705,18 +1758,28 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, depths: Pictur
             low = vec3(min(low.x, c.x), min(low.y, c.y), min(low.z, c.z))
             high = vec3(max(high.x, c.x), max(high.y, c.y), max(high.z, c.z))
             # An edge moves with what is in front.
-            if i is not 1 and j is not 1: away = min(away, away_at(depths, vec2(clamp((column + i - 0.5) / drawn.width, 0, 0.9999), clamp((row + j - 0.5) / drawn.height, 0, 0.9999)), air))
+            if i is not 1 and j is not 1:
+                there = vec2(clamp((column + i - 0.5) / drawn.width, 0, 0.9999), clamp((row + j - 0.5) / drawn.height, 0, 0.9999))
+                far = away_at(depths, there, air)
+                if far < away:
+                    away = far
+                    nearest = there
     now = scale(sum, 1 / weight)
     place = add(air.eye, in_world(from_eye(f.on, away, air), air))
     at = mat_vec4(h.before, vec4(place.x, place.y, place.z, 1))
-    if h.holds < 0.5 or at.w < 0.05 or abs(at.x) >= at.w or abs(at.y) >= at.w: return told_with(from_hues(now), 0)
-    on = vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
+    if h.holds < 0.5 or at.w < 0.05: return told_with(from_hues(now), 0)
+    # What moves by itself has said where it was.
+    way = if h.goes > 0.5 then pixel_at(went, to_whole(floor(nearest.x * went.width)), to_whole(floor(nearest.y * went.height))) else vec4(0, 0, 0, 0)
+    on = if way.z > 0.5 then vec2(f.on.x + way.x + h.shift.x / drawn.width, f.on.y + way.y + h.shift.y / drawn.height) else vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
+    if on.x <= 0 or on.y <= 0 or on.x >= 1 or on.y >= 1: return told_with(from_hues(now), 0)
     kept = enlarged(held, on)
     was = in_hues(vec3(kept.x, kept.y, kept.z))
     # The nearer the middle of a pixel that was drawn now, the more that one knows.
     dx = x - column - 0.5
     dy = y - row - 0.5
-    part = 0.01 + 0.16 * exp(0 - (dx * dx + dy * dy) * 12)
+    # What moves lies between the pixels of the picture before in a new way each time, and flickers more.
+    goes = soft_step(0, 0.3, abs(on.x - f.on.x) * held.width + abs(on.y - f.on.y) * held.height)
+    part = 0.01 + (0.16 - 0.08 * goes) * exp(0 - (dx * dx + dy * dy) * 12)
     fits = vec3(clamp(was.x, low.x, high.x), clamp(was.y, low.y, high.y), clamp(was.z, low.z, high.z))
     off = distance(was, fits)
     told = pixel_at(held, to_whole(floor(on.x * held.width)), to_whole(floor(on.y * held.height))).w
@@ -1847,6 +1910,16 @@ define middle_of_4(f: Flat, deeper: Picture) -> Vec4:
             sum += 1 / max(one_of, 0.000001)
             many += 1
     packed_deep(many / sum)
+
+# Where the nearest of four pixels was in the picture before.
+define going_of_4(f: Flat, deeper: Picture) -> Vec4:
+    x = to_whole(floor(f.on.x * (deeper.width // 2))) * 2
+    y = to_whole(floor(f.on.y * (deeper.height // 2))) * 2
+    edit best = pixel_at(deeper, x, y)
+    loop i in 1 until 4:
+        c = pixel_at(deeper, x + i % 2, y + i // 2)
+        if read_deep(c) < read_deep(best): best = c
+    read_going(best.w)
 
 define farthest_of_4(f: Flat, deeper: Picture, size: Squares) -> Vec4:
     farthest_of(4, f, deeper, size)
@@ -2018,7 +2091,7 @@ public type Heavens: shade: Given, sky: Given, wide: f32
 # a `fine_model` may be from where it should be. `hides` leaves out what is behind other things.
 # `settles` finds what is nearest in each pixel before anything is lit: then nothing is lit
 # in vain, but all that is seen is drawn twice.
-public type Render: fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, hold: Look, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
+public type Render: fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, hold: Look, going: Look, went: Given, goes: truth, trail: table of Given, copying: Work, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
@@ -2047,7 +2120,7 @@ public define new_render(fine: f32 = 0) -> Render:
         even: look(shader_of(whole), shader_of(even_out), plain: true), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true), spread: look(shader_of(whole), shader_of(spread_glow), light: true),
         develop: look(shader_of(whole), shader_of(develop), plain: true),
-        hold: look(shader_of(whole), shader_of(gather_over), plain: true), held: [], holds: false, held_from: seen_nowhere, shifted: 0,
+        hold: look(shader_of(whole), shader_of(gather_over), plain: true), going: look(shader_of(whole), shader_of(going_of_4), plain: true), went: nothing_given(), goes: false, trail: {}, copying: work(shader_of(copy_words)), held: [], holds: false, held_from: seen_nowhere, shifted: 0,
         last: look(shader_of(whole), shader_of(put_together)), white: picture(1, 1, [4294967295]), nothing: picture(1, 1, [0]),
         near_shade: picture(shade_pixels, shade_pixels, []), far_shade: picture(shade_pixels, shade_pixels, []),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_seen)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_amount)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather))},
@@ -2136,7 +2209,7 @@ define gathered(edit r: Render, v: View, air: Given, steady: Mat4) -> Given:
         r.holds = false
     to = r.held[r.shifted % 2]
     from = r.held[(r.shifted + 1) % 2]
-    draw_whole(r.hold, to, [air, one(Holding{before: r.held_from, shift: shift_of(r.shifted), holds: if r.holds then 1 else 0}), here.colours, here.depths, from])
+    draw_whole(r.hold, to, [air, one(Holding{before: r.held_from, shift: shift_of(r.shifted), holds: if r.holds then 1 else 0, goes: if r.goes then 1 else 0}), here.colours, here.depths, from, if r.goes then r.went else r.white])
     r.held_from = steady
     r.holds = true
     r.shifted = (r.shifted + 1) % 32
@@ -2339,15 +2412,17 @@ define find_seen(edit r: Render, air: Air, all: list of Copies):
     lent = one(air)
     # Where it can be the same depth serves the picture itself, and is only made smaller.
     on = if settles_once(r, all) then here.drawn else here.depths
+    r.goes = on is here.drawn and r.holds and any(all, (c: Copies) -> truth: c.went is not none and c.items.count > 0)
     if not hides_any(r, all):
         sort_out(edit r, all, sight, false)
-        draw_deep(r, on, air, all)
+        draw_deep(r, on, air, all, r.goes)
         if on is here.drawn: draw_whole(r.halve, here.depths, [here.drawn])
+        keep_going(edit r)
         return
     asked = Sight{..sight, across: here.depths.width, down: here.depths.height}
     mark_all(edit r, all, asked, one(r.before[0]), here.squares, true, true)
     lay_out(r, all, "earlier")
-    draw_deep(r, on, air, all)
+    draw_deep(r, on, air, all, r.goes)
     if on is here.drawn: draw_whole(r.halve, here.depths, [here.drawn])
     loop i, to in here.squares:
         by = if i > 0 then r.farther else if on is here.drawn then r.farthest_of_all else r.farthest
@@ -2356,6 +2431,7 @@ define find_seen(edit r: Render, air: Air, all: list of Copies):
     lay_out(r, all, "late")
     draw_late(r, on, air, all)
     if on is here.drawn: draw_whole(r.halve, here.depths, [here.drawn])
+    keep_going(edit r)
     # What one sees through comes in its order, and has thrown nothing in the way of anything.
     lay_out(r, loop c in all: collect if c.shade then nothing_of(c) else c, "marks")
 
@@ -2397,19 +2473,95 @@ define put(l: Look, c: Copies, room: Sorted, there: table of Given, late: truth 
     else: draw(l, c.model.count, c.items.count, given)
 
 # All that is solid, drawn as how far away it is in `air`.
-define draw_deep(r: Render, on: Given, air: Air, all: list of Copies):
+define draw_deep(r: Render, on: Given, air: Air, all: list of Copies, goes: truth = false):
     draw_on(on)
     background(vec4(1, 1, 1, 1))
-    there = {"air": one(air), "white": r.white}
+    there = deep_there(r, air)
     loop i, c in all:
-        if c.shade and c.items.count > 0: put(deep_look(r, c), c, r.rooms[i], there)
+        if c.shade and c.items.count > 0: put_going(r, all, i, goes, there, false)
+
+define put_going(r: Render, all: list of Copies, i: number, goes: truth, there: table of Given, late: truth):
+    c = if goes then with_before(r, all, i) else all[i]
+    put(going_look(r, c, goes), c, r.rooms[i], there, late)
+
+define deep_there(r: Render, air: Air) -> table of Given:
+    {"air": one(air), "white": r.white, "air_before": one(if length(r.before) is 0 then air else Air{..r.before[0], seen: r.held_from})}
+
+# With `goes` what moves by itself says where it was too.
+define going_look(r: Render, c: Copies, goes: truth) -> Look:
+    choose c.went:
+        some(own) then if goes and has_been(c, own) then own else deep_look(r, c)
+        none then deep_look(r, c)
+
+# What a list is known by from one picture to the next.
+define known_as(all: list of Copies, i: number) -> text:
+    choose all[i].went:
+        some(own) then:
+            edit before = 0
+            loop k in 0 until i:
+                choose all[k].went:
+                    some(other) then before += if other.id is own.id then 1 else 0
+                    none then _ = 0
+            "{own.id} {before} "
+        none then ""
+
+# With what it had in the picture before, for a look that asks for it.
+define with_before(r: Render, all: list of Copies, i: number) -> Copies:
+    c = all[i]
+    if c.went is none or not r.goes: return c
+    name = known_as(all, i)
+    edit more = c.more
+    loop what, now in c.more:
+        if not has(r.trail, name + what): continue
+        was: Given = r.trail[name + what]
+        if was.bytes is now.bytes and was.count is now.count: more["{what}_before"] = was
+    Copies{..c, more: more}
+
+# Whether all that `l` asks for of the picture before is there.
+define has_been(c: Copies, l: Look) -> truth:
+    loop what, _now in c.more:
+        if asks_before(l, what) and not has(c.more, "{what}_before"): return false
+    true
+
+define asks_before(l: Look, what: text) -> truth: any(l.inputs, (i: ShaderInput) -> truth: i.name is "{what}_before")
+
+# Keeps on the card what the lists that say where they were ask for in the next picture.
+define remember(edit r: Render, all: list of Copies):
+    loop i, c in all:
+        choose c.went:
+            some(l) then:
+                name = known_as(all, i)
+                loop what, now in c.more where asks_before(l, what):
+                    key = name + what
+                    old: Given = if has(r.trail, key) then r.trail[key] else nothing_given()
+                    same = old.bytes is now.bytes and old.count is now.count
+                    if not same and old.count > 0: forget(old)
+                    to = if same then old else room_like(now)
+                    r.trail[key] = to
+                    words = now.bytes * now.count // 4
+                    compute(r.copying, [Given{..to, bytes: 4, count: words}, Given{..now, bytes: 4, count: words}])
+            none then _ = 0
+
+define room_like(g: Given) -> Given:
+    Given{..keep_room([0 as u32], g.bytes * g.count // 4), bytes: g.bytes, count: g.count}
+
+define copy_words(i: number, edit to: list of u32, from: list of u32):
+    to[i] = from[i]
+
+# Where all was, before the picture itself is drawn over it.
+define keep_going(edit r: Render):
+    if not r.goes: return
+    if r.went.width is not max(r.width // 2, 1) or r.went.height is not max(r.height // 2, 1):
+        if r.went.width > 0: forget(r.went)
+        r.went = light_picture(max(r.width // 2, 1), max(r.height // 2, 1))
+    draw_whole(r.going, r.went, [r.made[0].drawn])
 
 # On what is there already, what was not thought to be seen.
 define draw_late(r: Render, on: Given, air: Air, all: list of Copies):
     draw_on(on)
-    there = {"air": one(air), "white": r.white}
+    there = deep_there(r, air)
     loop i, c in all:
-        if c.shade and is_sorted(c): put(deep_look(r, c), c, r.rooms[i], there, late: true)
+        if c.shade and is_sorted(c): put_going(r, all, i, r.goes, there, true)
 
 # Whether the depth of it is drawn with the same corners as itself: otherwise it could hide itself.
 # Whether all that hides anything is drawn deep just as it is drawn, so that how far away it all is
@@ -2538,6 +2690,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
         draw_on_screen()
         draw(r.last, 3, 1, [here.colours, one(Last{soften: if r.width < v.width * 1.9 then 1 else 0})])
     if r.bounce > 0: r.made = [Pictures{..here, rough_open: here.open_before, open_before: here.rough_open, depths: here.depths_before, depths_before: here.depths}]
+    if gathers(r, v): remember(edit r, all)
     r.before = [air]
 
 # What the sky has is laid in pictures that every look reads already: the shadows of clouds under what
@@ -3013,7 +3166,7 @@ define nothing_given() -> Given:
 define a_render() -> Render:
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
+    Render{fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, going: nothing, went: nothing_given(), goes: false, trail: {}, copying: none_yet, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
 
 define test_only_what_stands_the_same_is_drawn_as_deep_first():
     stands = (name: text) -> Look: Look{id: 0, name: name, inputs: []}

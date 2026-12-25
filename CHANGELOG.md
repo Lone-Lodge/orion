@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
+  before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur and people do it too.
 - **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
   picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
 - **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture

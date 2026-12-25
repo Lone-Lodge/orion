@@ -129,7 +129,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `gone_from` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
@@ -166,7 +166,9 @@ also gets coarser pieces, shadows that last for some pictures and less light to 
 
 A look with corners of its own may move them farther out than the model reaches: say so in
 `Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is
-such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. The number of an item in
+such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. When it
+moves, give `own_going(corners)` in `Copies.went` too: corners that answer `gone_from(now, before)`, with what `more`
+held as `bones` in the picture before as `bones_before`. Without it, hair and leaves that move flicker. The number of an item in
 such a look is its number among those that are drawn.
 
 ## What it does not do
