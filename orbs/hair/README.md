@@ -26,7 +26,7 @@ draw_scene(edit r, v, [..., drawn_hair(strands, hairs.items[id.slot], v, look)])
 - **Some hundred strands are moved, tens of thousands are drawn.** The moved ones are a `Hair`: rows of points
   on the processor, so a game may go by them, and the answer is the same everywhere. A `Wig` is all that are
   seen: the card puts each between the three moved ones that grow nearest to it, and does not
-  mix those from both sides of a parting.
+  mix those from both sides of a parting, or of a shoulder.
 - **`hair_roots(mesh, many, long, paint)`** spreads them evenly over any mesh. `long` says how
   many metres the hair is at a place, and 0 is where none grows, so it is the hairline too.
 - **`new_hair`** wants the head with its middle at 0. `comb` says which way it lies at a place. Then it falls over
@@ -53,8 +53,7 @@ small `Daylight.reach`: 1 metre for a face, 9 for a cow.
 
 ## What it takes
 
-`examples/mane` moves 190 strands on a face and 114 in a cow's fringe and tail, 3,965 points in all: 1.2 ms a step natively
-and 1.7 in a page, the walking cow included. What the card does goes by how many strands are drawn: `share` in `drawn_hair`
+`examples/mane` moves 320 strands on a face and 114 in a cow's fringe and tail, 6,500 points in all: 1.8 ms a step natively, the walking cow included. What the card does goes by how many strands are drawn: `share` in `drawn_hair`
 and `drawn_fur` is a part of them, each as much wider, and 0.3 is right for a phone. Farther
 away than two metres fewer are drawn by themselves.
 
