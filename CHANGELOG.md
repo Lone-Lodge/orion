@@ -13,6 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.

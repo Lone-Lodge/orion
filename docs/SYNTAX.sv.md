@@ -312,7 +312,7 @@ update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, 
 Ett system går över alla som har delarna, på alla kärnor, och svaret är detsamma varje gång.
 Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna mellan dem
 i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`,
-och människor och djur som går, springer och faller i `motion`.
+och människor och djur som går, springer och faller i `motion`. Vägen dit de ska hittar `path`.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
 `tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
 
