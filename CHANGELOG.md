@@ -14,6 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
+- **`motion` orb** - people and animals with a skeleton that move by rules and not by
+  recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
+  stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
+  glade full of them to lead about and throw balls at.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
