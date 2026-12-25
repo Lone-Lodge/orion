@@ -7,6 +7,7 @@
 //
 // The page's own code runs here (runtime/orion_screen.js), on a card that does nothing. So the
 // counts are the same on every computer, and they are what decides. Time is not, and only warns.
+// A page built with `orbit web --times` also tells what the program's time went to.
 // What the card counts itself, as how much of a list is seen, is not known here.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
@@ -75,7 +76,11 @@ async function openPage(file, first) {
   vm.createContext(inside);
   // The browser can wait for the card in the middle of a turn, and there is nothing to wait for here.
   const code = ['orion_host.js', 'orion_screen.js'].map((name) => fs.readFileSync(path.join(ROOT, 'runtime', name), 'utf8')).join('\n');
-  vm.runInContext(`${code}\nglobalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
+  inside.exact = () => performance.now();
+  vm.runInContext(`${code}
+    const hostOf = orionHost;
+    orionHost = (...given) => { const host = hostOf(...given); host.env.host_exact_ms = exact; return host; };
+    globalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
   const wrong = [];
   const opened = inside.orionScreen(canvas, fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); }, undefined, first);
   // What the page waits for is there at once, so a few rounds are enough for it to ask for the next.
@@ -97,7 +102,13 @@ async function openPage(file, first) {
   };
   while (!next.length) await Promise.race([opened.then(() => { if (!next.length) throw new Error(`it opened no window: ${wrong.join('') || page.said}`); }), new Promise(setImmediate)]);
   await page.turn(1000 / 60);
-  await opened;
+  const { exports } = await opened;
+  // A text that the program answers with, or nothing from one that has no such function.
+  page.text = (name) => {
+    if (!exports[name]) return '';
+    const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
+    return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
+  };
   page.tally = () => inside.orionMeter.card?.tally;
   return page;
 }
@@ -137,6 +148,7 @@ async function measure(file, does, hz, pictures = PICTURES) {
   const tally = page.tally();
   if (!tally) throw new Error('the program draws nothing');
   tally.whole = true;
+  page.text('orion_times_text');   // what came before is not to be in it
   const sums = {}, took = [];
   for (let i = 0; i < pictures; i++) {
     took.push(await page.turn(1000 / hz));
@@ -145,7 +157,7 @@ async function measure(file, does, hz, pictures = PICTURES) {
   const each = (it) => Object.fromEntries(Object.entries(it).map(([key, sum]) => [key, sum / pictures]));
   const rows = (map) => [...map].map(([name, it]) => [name, each(it)]);
   took.sort((a, b) => a - b);
-  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1) };
+  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1), times: page.text('orion_times_text') };
 }
 
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} million` : n >= 1e4 ? `${Math.round(n / 1e3)} thousand` : String(Math.round(n * 10) / 10));
@@ -240,6 +252,7 @@ async function one(file, given) {
   };
   table('by shader', found.parts, ['draws', 'triangles', 'runs', 'turns']);
   table('by the size of what is drawn on', found.sizes, ['draws', 'triangles']);
+  if (found.times) console.log(`\n${found.times}`);
 }
 
 const [, , at, ...rest] = process.argv;
