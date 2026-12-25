@@ -1,0 +1,383 @@
+# A country without end to draw on: rivers, ridges, lakes and shores change the ground,
+# walls, houses and roads stand on it, and boulders roll down it. Only what is near is
+# made. index.html draws it and hands over where the finger is.
+#
+#   orbit run wilds.or         what is made, and how long it takes
+#   orbit web wilds.or         for the page
+
+# `kept` is every moment there has been, and the one that is shown is number `now`.
+# A number and lists of lines are all there is to keep: the country comes out of them.
+type Wilds: land: Terrain, near: Around, built: list of Built, kept: list of list of Line, now: number, next: number, hold: Grasp, stones: Stones, late: truth
+
+# The line that is being drawn, -1 for none, and where it began.
+type Grasp: id: number, from: Vec3
+
+# What rolls. The ground is there only where somebody is on it: `places` have it.
+type Stones: who: World, bodies: Column<Body>, space: Space, ids: list of Id, sizes: list of f32, places: list of Place, forms: list of Shape
+
+far_away = 1150
+free = Grasp{id: -1, from: vec3(0, 0, 0)}
+kinds = ["river", "ridge", "lake", "shore", "road", "wall", "house"]
+
+# A village by a river, to begin with.
+define first_lines() -> list of Line:
+    [
+        Line{..draw_land(1, "ridge", [vec3(-190, 0, -90), vec3(-130, 0, -165), vec3(-50, 0, -185), vec3(40, 0, -230)]), high: 52, wide: 150},
+        draw_land(2, "river", [vec3(-72, 0, -128), vec3(-34, 0, -98), vec3(-12, 0, -72), vec3(-16, 0, -42), vec3(4, 0, -18), vec3(2, 0, 12), vec3(26, 0, 30), vec3(62, 0, 28)]),
+        Line{..draw_land(3, "shore", [vec3(120, 0, -8), vec3(138, 0, -14), vec3(150, 0, 2), vec3(140, 0, 18), vec3(122, 0, 14), vec3(120, 0, -8)]), wide: 26, high: 5},
+        draw_land(4, "palm grove", [vec3(112, 0, -16), vec3(158, 0, -16), vec3(158, 0, 26), vec3(112, 0, 26)]),
+        draw_land(5, "road", [vec3(-46, 0, 74), vec3(-36, 0, 36), vec3(-22, 0, 4), vec3(3, 0, -4), vec3(26, 0, -18), vec3(38, 0, -48), vec3(34, 0, -92)]),
+        draw_land(6, "house", [vec3(-12, 0, 14), vec3(-4, 0, 19)]),
+        draw_land(7, "house", [vec3(-34, 0, -4), vec3(-27, 0, -10), vec3(-22, 0, -5)]),
+        draw_land(8, "house", [vec3(18, 0, -28), vec3(25, 0, -33)]),
+        draw_land(9, "house", [vec3(34, 0, -10), vec3(41, 0, -13)]),
+        Line{..draw_land(10, "wall", [vec3(-74, 0, 0), vec3(-82, 0, 16), vec3(-68, 0, 28), vec3(-54, 0, 20), vec3(-56, 0, 3), vec3(-74, 0, 0)]), high: 3.6}
+    ]
+
+define new_wilds(seed: number, lines: list of Line) -> Wilds:
+    land = with_lines(new_terrain(seed), lines)
+    moments = loop i in 0 to length(lines): collect part(lines, 0, i)
+    edit most = 0
+    loop l in lines: most = max(most, l.id)
+    Wilds{land: land, near: new_around(far_away), built: build(lines_to_build(land), ground_of(land), land_rules(land)), kept: moments, now: length(lines), next: most + 1, hold: free, stones: no_stones(), late: false}
+
+define changed(edit w: Wilds, lines: list of Line):
+    if lines is w.land.lines: return
+    w.land = with_lines(w.land, lines)
+    # What stands on ground that is being drawn waits for it, and moves along with it.
+    w.late = true
+    held = loop l in lines where l.id is w.hold.id: collect l
+    if length(held) > 0:
+        if is_built(held[0]): stand_up(edit w)
+    lay_again(edit w.stones)
+
+define stand_up(edit w: Wilds):
+    _ = rebuild(edit w.built, lines_to_build(w.land), ground_of(w.land), land_rules(w.land))
+    w.late = false
+
+# At most so many tiles, and true when there are others to show.
+define followed(edit w: Wilds, eye: Vec3, at_most: number) -> truth:
+    land = w.land
+    others = follow(edit w.near, land, eye, at_most)
+    if w.late and not w.near.busy: stand_up(edit w)
+    others
+
+# What was undone is gone when something new is done.
+define remember(edit w: Wilds):
+    if w.land.lines is w.kept[w.now]: return
+    w.kept = append(part(w.kept, 0, w.now + 1), w.land.lines)
+    w.now += 1
+
+# --- What a finger does ---
+
+define pressed(edit w: Wilds, kind: text, p: Vec3):
+    if kind is "stone":
+        drop_stones(edit w, p)
+    else if kind is "erase":
+        id = line_under(w.land.lines, p)
+        lines = loop l in w.land.lines where l.id is not id: collect l
+        changed(edit w, lines)
+        remember(edit w)
+    else:
+        w.hold = Grasp{id: w.next, from: p}
+        w.next += 1
+        lines = append(w.land.lines, draw_land(w.hold.id, kind, [p]))
+        changed(edit w, lines)
+
+define dragged(edit w: Wilds, p: Vec3):
+    if w.hold.id < 0: return
+    lines = loop l in w.land.lines:
+        collect if l.id is w.hold.id and distance(l.points[length(l.points) - 1], p) > (if is_built(l) then 0.5 else 2) then Line{..l, points: append(l.points, p)} else l
+    changed(edit w, lines)
+
+define released(edit w: Wilds):
+    if w.hold.id < 0: return
+    edit lines: list of Line = []
+    loop l in w.land.lines:
+        if l.id is not w.hold.id:
+            lines = append(lines, l)
+        else:
+            long = spline_length(straight(l.points))
+            # A river that is only a dot is a spring, and finds its own way.
+            if l.kind is "river" and long < 6:
+                way = spring_line(with_lines(w.land, lines), l.points[0])
+                if length(way) > 1: lines = append(lines, Line{..l, points: way})
+            else if is_built(l):
+                lines = append(lines, tidy_draw(l))
+            else if long > 6:
+                lines = append(lines, Line{..l, points: tidy_line(l.points, 1)})
+    w.hold = free
+    changed(edit w, lines)
+    remember(edit w)
+
+define is_built(l: Line) -> truth: l.kind is "road" or l.kind is "wall" or l.kind is "house"
+
+# What somebody has built is taken before what it stands on.
+define line_under(lines: list of Line, p: Vec3) -> number:
+    flat = vec3(p.x, 0, p.z)
+    edit best = -1
+    edit least: f32 = 100000
+    loop l in lines:
+        line = loop q in l.points: collect vec3(q.x, 0, q.z)
+        s = straight(line)
+        edit off = distance(spline_at(s, spline_near(s, flat)).at, flat)
+        reach = if is_built(l) then l.wide * 0.5 + 1.5 else if l.kind is "river" then 8 else 26
+        if not is_built(l) and l.kind is not "river":
+            if l.kind is not "ridge" and is_inside(line, flat): off = lower_of(off, reach - 1)
+            off += 60
+        if off < (if is_built(l) or l.kind is "river" then reach else reach + 60) and off < least:
+            least = off
+            best = l.id
+    best
+
+define lower_of(a: f32, b: f32) -> f32: if a < b then a else b
+
+# --- Boulders ---
+
+define no_stones() -> Stones:
+    Stones{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ids: [], sizes: [], places: [], forms: []}
+
+# The ground has changed, or there is too much of it that nobody is on: the same stones
+# in a new space, which gets its ground as they need it.
+define lay_again(edit s: Stones):
+    if length(s.ids) is 0: return
+    bodies = loop id in s.ids: collect s.bodies.items[id.slot]
+    sizes = s.sizes
+    s = no_stones()
+    loop i, b in bodies: add_stone(edit s, sizes[i], b)
+
+define add_stone(edit s: Stones, size: f32, like: Body):
+    loop _i in length(s.forms) until 1: s.forms = append(s.forms, stone_form(edit s.space))
+    form = s.forms[0]
+    id = create(edit s.who)
+    # As a stone one wide, but `size` as large.
+    shape = Shape{..form, size: scale(form.size, size), wide: scale(form.wide, size), inner: form.inner * size, volume: form.volume * size * size * size, spread: spread_by(form.spread, size * size)}
+    put(edit s.bodies, s.who, id, Body{..like, shape: shape, mass: shape.volume * 2500, grip: 0.7, bounce: 0.15})
+    s.ids = append(s.ids, id)
+    s.sizes = append(s.sizes, size)
+
+define spread_by(s: Spread, by: f32) -> Spread: Spread{xx: s.xx * by, yy: s.yy * by, zz: s.zz * by, xy: s.xy * by, xz: s.xz * by, yz: s.yz * by}
+
+define stone_form(edit space: Space) -> Shape:
+    corners = loop c in sprout_mesh(Sprout.boulder).corners: collect sub(c.at, vec3(0, 0.3, 0))
+    choose hull(edit space, corners):
+        some(shape) then shape
+        none then ball(0.5)
+
+define drop_stones(edit w: Wilds, p: Vec3):
+    loop i in 0 until 7:
+        r = round_at(i / 6)
+        off = if i is 6 then vec3(0, 0, 0) else vec3(r.x * 3.4, i % 3 * 0.9, r.y * 3.4)
+        size: f32 = 1.3 + (i * 5 % 7) * 0.24
+        add_stone(edit w.stones, size, Body{..body(ball(1), add(p, add(off, vec3(0, 7, 0)))), turned: part_turn(vec3(1, i, 2), i / 7)})
+    # The oldest go when there are many.
+    if length(w.stones.ids) > 140:
+        w.stones.ids = part(w.stones.ids, 7, length(w.stones.ids))
+        w.stones.sizes = part(w.stones.sizes, 7, length(w.stones.sizes))
+        lay_again(edit w.stones)
+
+define rolled(edit w: Wilds):
+    if length(w.stones.ids) is 0: return
+    land = w.land
+    none_yet: list of Tile = []
+    # Tiles on their way out may be of the ground as it was.
+    tiles = if w.near.busy then none_yet else w.near.tiles
+    roll_on(edit w.stones, land, tiles)
+
+define roll_on(edit s: Stones, land: Terrain, tiles: list of Tile):
+    if length(s.places) > 70: lay_again(edit s)
+    loop id in s.ids:
+        b = s.bodies.items[id.slot]
+        if not is_resting(b):
+            loop k in tile_of(b.at.z - 4) to tile_of(b.at.z + 4):
+                loop i in tile_of(b.at.x - 4) to tile_of(b.at.x + 4): lay_ground(edit s, land, tiles, Place{coarse: 0, i: i, k: k})
+            # Water holds it back.
+            wet = water_at(land, b.at) is not none and b.at.y < top_of(land, b.at.x, b.at.z)
+            s.bodies.items[id.slot] = Body{..b, drag: if wet then 0.85 else 0.05}
+    simulate(edit s.bodies, edit s.space, s.who, 1 / 60)
+
+define tile_of(x: f32) -> number: to_whole(floor(x / 32))
+
+define lay_ground(edit s: Stones, land: Terrain, tiles: list of Tile, p: Place):
+    if has(s.places, p): return
+    tile = tile_at(land, tiles, p)
+    shape = hills(edit s.space, tile.heights, tile.across, tile.step)
+    id = create(edit s.who)
+    put(edit s.bodies, s.who, id, Body{..fixed(shape, tile.middle), grip: 0.9})
+    s.places = append(s.places, p)
+
+define tile_at(land: Terrain, tiles: list of Tile, p: Place) -> Tile:
+    loop t in tiles:
+        if t.coarse is p.coarse and t.i is p.i and t.k is p.k: return t
+    make_tile(land, p)
+
+# --- For the page ---
+
+define wilds() -> Wilds: slot_get("wilds")
+
+public define start(seed: number):
+    slot_set("wilds", new_wilds(seed, if seed is first_seed then first_lines() else []))
+
+first_seed = 7
+
+public define look(x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32) -> truth:
+    choose seen_ground(wilds().land, vec3(x, y, z), vec3(to_x, to_y, to_z), 2500):
+        some(p) then:
+            slot_set("seen", p)
+            true
+        none then false
+
+public define seen_x() -> f32: seen().x
+public define seen_z() -> f32: seen().z
+define seen() -> Vec3: slot_get("seen")
+
+# What stands there: the ground, or the water over it.
+public define top_at(x: f32, z: f32) -> f32: top_of(wilds().land, x, z)
+
+define top_of(land: Terrain, x: f32, z: f32) -> f32:
+    g = ground_at(land, vec3(x, 0, z))
+    if g.high < g.water then g.water else g.high
+
+# `tool` is a kind of line, then the stones, then the eraser, then the biomes.
+public define press(tool: number):
+    names = kinds + ["stone", "erase"] + (loop b in usual_biomes(): collect b.name)
+    edit w = wilds()
+    slot_set("wilds", 0)
+    pressed(edit w, names[tool], seen())
+    slot_set("wilds", w)
+
+public define drag():
+    edit w = wilds()
+    slot_set("wilds", 0)
+    dragged(edit w, seen())
+    slot_set("wilds", w)
+
+public define release():
+    edit w = wilds()
+    slot_set("wilds", 0)
+    released(edit w)
+    slot_set("wilds", w)
+
+# Makes at most so many tiles, and says whether there are others to show.
+public define follow_eye(x: f32, y: f32, z: f32, at_most: number) -> truth:
+    edit w = wilds()
+    slot_set("wilds", 0)
+    others = followed(edit w, vec3(x, y, z), at_most)
+    slot_set("wilds", w)
+    others
+
+public define is_busy() -> truth: wilds().near.busy
+
+public define roll():
+    edit w = wilds()
+    slot_set("wilds", 0)
+    rolled(edit w)
+    slot_set("wilds", w)
+
+public define moments() -> number: length(wilds().kept)
+public define moment() -> number: wilds().now
+
+public define go_to(moment: number):
+    edit w = wilds()
+    slot_set("wilds", 0)
+    w.now = max(0, min(length(w.kept) - 1, moment))
+    w.hold = free
+    lines = w.kept[w.now]
+    changed(edit w, lines)
+    slot_set("wilds", w)
+
+public define biome_here(x: f32, z: f32) -> text: biome_at(wilds().land, vec3(x, 0, z))
+
+# Lists are read by the page straight out of memory.
+public define tile_count() -> number: length(wilds().near.tiles)
+
+# Another number for each tile, and for the same tile when it has changed.
+public define tile_key(n: number) -> number:
+    t = wilds().near.tiles[n]
+    wrapped(((t.stamp * 1000003 + t.i) * 1000003 + t.k) * 8 + t.coarse)
+
+public define tile_corners(n: number) -> list of Corner: wilds().near.tiles[n].ground.corners
+public define tile_paints(n: number) -> list of Vec3: wilds().near.tiles[n].paints
+# The same for every tile.
+public define tile_faces() -> list of Face: wilds().near.tiles[0].ground.faces
+public define water_corners(n: number) -> list of Corner: wilds().near.tiles[n].water.corners
+public define water_deep(n: number) -> list of f32: wilds().near.tiles[n].deep
+public define water_faces(n: number) -> list of Face: wilds().near.tiles[n].water.faces
+
+all_sprouts = [Sprout.trunk, Sprout.fir, Sprout.crown, Sprout.bush, Sprout.palm, Sprout.cactus, Sprout.boulder, Sprout.tuft, Sprout.flower]
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+
+# First what grows, then what is built, and last what rolls.
+public define kind_count() -> number: length(all_sprouts) + length(forms) + 1
+
+define kind_mesh(n: number) -> Mesh:
+    if n < length(all_sprouts): return sprout_mesh(all_sprouts[n])
+    if n < length(all_sprouts) + length(forms): return form_mesh(forms[n - length(all_sprouts)])
+    sprout_mesh(Sprout.boulder)
+
+public define kind_corners(n: number) -> list of Corner: kind_mesh(n).corners
+public define kind_faces(n: number) -> list of Face: kind_mesh(n).faces
+
+public define pieces_of(n: number) -> list of Shown:
+    w = wilds()
+    if n < length(all_sprouts): return sprouts(w.near.tiles, all_sprouts[n])
+    if n < length(all_sprouts) + length(forms): return pieces(w.built, forms[n - length(all_sprouts)])
+    loop i, id in w.stones.ids:
+        b = w.stones.bodies.items[id.slot]
+        size = w.stones.sizes[i]
+        collect Shown{at: sub(b.at, turn(b.turned, vec3(0, 0.3 * size, 0))), turned: b.turned, size: vec3(size, size, size), paint: vec3(0.5, 0.47, 0.43)}
+
+# Everything there is in one number: a tree a hair off, and it is another.
+define sum_of(w: Wilds) -> number:
+    edit sum = 0
+    loop t in w.near.tiles:
+        edit here = 0
+        loop i, h in t.heights: here = (here * 31 + to_whole(h * 4096) + to_whole(t.paints[i].x * 65536)) % 1000000007
+        loop p in t.plants: here = (here * 31 + to_whole(p.at.x * 4096) + to_whole(p.at.y * 4096) * 7 + to_whole(p.size.y * 65536)) % 1000000007
+        sum = (sum + here) % 1000000007
+    loop form in forms:
+        loop p in pieces(w.built, form): sum = (sum * 31 + to_whole(p.at.x * 4096) + to_whole(p.at.y * 4096) * 7) % 1000000007
+    loop id in w.stones.ids: sum = (sum * 31 + to_whole(w.stones.bodies.items[id.slot].at.x * 65536)) % 1000000007
+    sum
+
+public define sum() -> number: sum_of(wilds())
+
+# Draws some, lets stones roll, and turns it all back.
+public define do_all():
+    edit w = wilds()
+    slot_set("wilds", 0)
+    pressed(edit w, "ridge", vec3(-90, 0, -60))
+    loop i in 1 to 12:
+        dragged(edit w, vec3(i * 10 - 90, 0, -60 + i))
+        _ = followed(edit w, vec3(0, 30, 0), 6)
+    released(edit w)
+    pressed(edit w, "river", vec3(-40, 0, -50))
+    released(edit w)
+    pressed(edit w, "house", vec3(20, 0, 20))
+    dragged(edit w, vec3(29, 0, 22))
+    released(edit w)
+    pressed(edit w, "stone", vec3(-30, high_at(w.land, vec3(-30, 0, -40)), -40))
+    loop _i in 0 until 240: rolled(edit w)
+    # What is on its way first, and then the country as it is now.
+    loop _i in 0 until 2: _ = followed(edit w, vec3(0, 30, 0), 1000)
+    slot_set("wilds", w)
+
+define main():
+    start(first_seed)
+    a = monotonic_ms()
+    _ = follow_eye(0, 30, 0, 1000)
+    b = monotonic_ms()
+    do_all()
+    c = monotonic_ms()
+    edit w = wilds()
+    edit plants = 0
+    loop t in w.near.tiles: plants += length(t.plants)
+    print_line("{length(w.near.tiles)} tiles with {plants} plants in {b - a} ms, and all that was drawn in {c - b} ms")
+    print_line("sum {sum()}")
+    slot_set("wilds", 0)
+    was = sum_of(w)
+    again = new_wilds(first_seed, w.land.lines)
+    w.near = again.near
+    land = again.land
+    _ = follow(edit w.near, land, vec3(0, 30, 0), 1000)
+    print_line(if sum_of(w) is was then "made again from the lines alone: the same" else "made again from the lines alone: NOT the same")
