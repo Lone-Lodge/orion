@@ -41,6 +41,8 @@ define main():
   them, so some fifty is a good number.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
+- **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
+  is sharp four metres away. The orb [`camera`](../camera) has eyes for games and films.
 - **What one sees through comes last** in the list, with `shade: false`.
 
 ## A look of your own
@@ -73,7 +75,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | | |
 |---|---|
 | for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `matte` `grass` |
-| eye and light | `eye_round` `way_to` `day` |
+| eye and light | `eye_at` `eye_round` `way_to` `day` |
 | in a look of your own | `own_look` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `sky` `noise` `noise_slope` `uneven` |
 
 ## How a picture is made

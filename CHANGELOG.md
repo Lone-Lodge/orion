@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
+  ending up in a wall, from above, and cameras that are told as in a film (close-up, over
+  the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
+  can be the camera. In `render` an eye can lean and be out of focus. `examples/cabin` has
+  them all.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
