@@ -11,9 +11,5 @@ orbit web examples/bodies/bodies.or
 python3 -m http.server -d examples/bodies 8099   # http://localhost:8099
 ```
 
-W A S D, shift, space, E, F and C, a pad, or two thumbs. On flat ground they move as people were
-recorded, by [`mimic`](../../orbs/mimic) and the recordings of [`examples/mimes`](../mimes), and otherwise by the rules of
-[`hero`](../../orbs/hero), [`motion`](../../orbs/motion) and [`physics`](../../orbs/physics). `mix_pose` goes softly from one to the other.
-
-The data used in this project was obtained from mocap.cs.cmu.edu. The database was created
-with funding from NSF EIA-0196217.
+W A S D, shift, space, E, F and C, a pad, or two thumbs. They walk, run and fall by the rules of
+[`motion`](../../orbs/motion), [`hero`](../../orbs/hero) and [`physics`](../../orbs/physics).
