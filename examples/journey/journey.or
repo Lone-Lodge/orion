@@ -214,7 +214,7 @@ define new_trip() -> Trip:
     # A village by the sea, to begin with.
     h = hamlet_at(base, first_region.i, first_region.k)
     home = Home{east: (h.east // 256 * 256) as i32, south: (h.south // 256 * 256) as i32}
-    me = vec3(h.east - home.east + 14, high_at(base, vec3(h.east + 14, 0, h.south + 40)), h.south - home.south + 40)
+    me = vec3(h.east - home.east + 6, high_at(base, vec3(h.east + 6, 0, h.south + 34)), h.south - home.south + 34)
     hold(Hands{turned: 0.3, tilt: 0.16, far: 7, hour: 9.5, ahead: 0, aside: 0, up: 0, runs: false, flies: false})
     edit it = Trip{
         base: base, home: home, regions: new_roam(cell, 1, 3400, 36), vista: new_vista(see_far), me: me, speed: vec3(0, 0, 0), me_id: Id{slot: 0, turn: 0},
@@ -379,7 +379,8 @@ define on_foot(edit it: Trip, step: f32):
     shift = moved(it.crowd_home, it.home)
     vista = it.vista
     base = it.base
-    ground = (p: Vec3) -> f32: stood_on(vista, base, add(p, shift))
+    home = it.home
+    ground = (p: Vec3) -> f32: stood_on(vista, base, home, add(p, shift))
     loop _i in 0 until 3:
         if it.late >= tick:
             it.late -= tick
@@ -388,10 +389,10 @@ define on_foot(edit it: Trip, step: f32):
     it.me = add(it.crowd.figures.items[it.me_id.slot].at, shift)
     if step > 0: it.speed = scale(flat(sub(it.me, was)), 1 / max(step, 0.004))
 
-define stood_on(v: Vista, base: Terrain, p: Vec3) -> f32:
+define stood_on(v: Vista, base: Terrain, home: Home, p: Vec3) -> f32:
     high = choose height_in(v, p):
         some(h) then h
-        none then high_at(base, vec3(v.home.east + p.x, 0, v.home.south + p.z))
+        none then high_at(base, vec3(home.east + p.x, 0, home.south + p.z))
     choose water_in(v, p):
         some(w) then max(high, w - 0.95)
         none then high
@@ -416,10 +417,11 @@ define lead_others(edit it: Trip, step: f32):
     shift = moved(it.crowd_home, it.home)
     vista = it.vista
     base = it.base
+    home = it.home
     loop _i in 0 until 3:
         if it.late >= tick:
             it.late -= tick
-            walk(edit it.crowd, it.who, (p: Vec3) -> f32: stood_on(vista, base, add(p, shift)), tick)
+            walk(edit it.crowd, it.who, (p: Vec3) -> f32: stood_on(vista, base, home, add(p, shift)), tick)
 
 # A long way in a few seconds, high over the ground.
 define on_the_way(edit it: Trip, step: f32):
@@ -576,11 +578,11 @@ define draw_trip(edit it: Trip, s: Screen):
         size = max(1, off * 0.0035)
         flicker = 1 + 0.15 * sin(it.clock * 11 + x)
         poles = append(poles, copy(vec3(x, base, z), vec3(0.8, 2.6, 0.8), vec3(0.3, 0.2, 0.13)))
-        fires = append(fires, copy(vec3(x, base + 3 + size * 0.4, z), vec3(size * 0.9, size * 1.5 * flicker, size * 0.9), vec3(1, 0.45, 0.12)))
+        fires = append(fires, copy(vec3(x, base + 3 + size * 0.4, z), vec3(size * 0.9, size * 1.5 * flicker, size * 0.9), vec3(1, 0.36, 0.07)))
         if off < 90: lamps = append(lamps, Lamp{at: vec3(x, base + 3.6, z), reach: 22, colour: scale(vec3(9, 4, 1.2), flicker * (0.25 + dark))})
     if length(poles) > 0:
         all = append(all, seen_far(it.vista, copies(it.looks.pole, data(poles), cloth)))
-        all = append(all, seen_far(it.vista, copies(it.looks.ball, data(fires), Material{rough: 1, metal: 0, glow: 5, grain: 0, fine: 1})))
+        all = append(all, seen_far(it.vista, copies(it.looks.ball, data(fires), Material{rough: 1, metal: 0, glow: 1.6, grain: 0, fine: 1})))
     v = view(s, eye, light, lamps)
     draw_scene(edit it.render, v, all + waters(it.vista))
 
@@ -624,6 +626,10 @@ public define light_beacon(): slot_set("wish", "light")
 public define east_now() -> number: to_whole(trip().home.east + trip().me.x)
 public define south_now() -> number: to_whole(trip().home.south + trip().me.z)
 public define high_now() -> number: to_whole(trip().me.y)
+# Which way one looks, clockwise from north.
+public define looks_to() -> number:
+    ahead = ahead_of(hands())
+    atan2(ahead.x, 0 - ahead.z)
 public define squares_kept() -> number: length(trip().vista.ground.things) + length(trip().vista.woods.things) + length(trip().vista.herbs.things)
 public define left_to_make() -> number: waiting(trip().vista.ground) + waiting(trip().vista.woods) + waiting(trip().vista.herbs)
 public define folk_here() -> number: length(trip().cast)
@@ -731,10 +737,63 @@ define frame(n: number, s: Screen) -> number:
     edit it = trip()
     slot_set("trip", 0)
     do_wish(edit it)
-    trip_on(edit it, min(s.step, 0.1), 5)
+    # A third of the time a picture takes here, so that a slow card does not make the country late.
+    trip_on(edit it, min(s.step, 0.1), clamp(s.step * 300, 4, 60))
     draw_trip(edit it, s)
     slot_set("trip", it)
     n + 1
 
+# --- Without a card, for the tests ---
+
+# What is kept of a square on the way, and what has been seen of the country so far.
+type Tour: ground: Roam<Tile>, regions: Roam<Region>, sum: number, most: number, made: number
+
+public define start(): slot_set("tour", Tour{ground: new_roam(256, 3, 1800, 400), regions: new_roam(cell, 1, 3400, 36), sum: 0, most: 0, made: 0})
+
+# Twenty kilometres east, with all there is on the way.
+public define do_all():
+    loop n in 0 until 40: stop_at(n)
+
+define stop_at(n: number):
+    edit t: Tour = slot_get("tour")
+    slot_set("tour", 0)
+    base = country()
+    home = Home{east: (6144 + n * 512) as i32, south: 4096}
+    here = vec3(100, 0, 60)
+    loop:
+        roam_to(edit t.regions, home, here)
+        if waiting(t.regions) is 0: break
+        _ = make_more(edit t.regions, 1000, (s: Square) -> Region: region_at(base, s.i, s.k))
+    loop:
+        roam_to(edit t.ground, home, here)
+        if waiting(t.ground) is 0: break
+        t.made += length(make_more(edit t.ground, 1000, (s: Square) -> Tile: make_tile(base, Place{coarse: s.size + 3, i: s.i, k: s.k}, false)))
+    loop slot in t.ground.shown:
+        h = t.ground.things[slot].heights
+        t.sum = (t.sum + to_whole((h[0] + h[40] + h[length(h) - 1]) * 1000) + 10000000) % 1000000007
+    loop slot in t.regions.shown: t.sum += length(t.regions.things[slot].lines) * 7 + length(t.regions.things[slot].folk)
+    t.most = max(t.most, length(t.ground.things))
+    slot_set("tour", t)
+
+public define sum() -> number:
+    t: Tour = slot_get("tour")
+    t.sum
+
+define count_up():
+    start()
+    began = monotonic_ms()
+    stop_at(0)
+    first = sum()
+    do_all()
+    t: Tour = slot_get("tour")
+    print_line("{t.made} squares made in {to_whole(monotonic_ms() - began)} ms, at most {t.most} of them kept")
+    before = sum()
+    stop_at(0)
+    again = sum() - before
+    start()
+    do_all()
+    print_line("sum {sum()}: {if again is first then "the same" else "NOT the same"}")
+
 define main():
+    if has(arguments, "count"): return count_up()
     show("The country without an end", 1280, 800, begin, frame)
