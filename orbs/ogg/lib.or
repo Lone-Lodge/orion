@@ -1,0 +1,797 @@
+# ogg - the sound in the bytes of a .ogg file (Vorbis), a little at a time.
+#
+#   Ogg  read_ogg
+#   Unpacking  unpacking  unpack
+#
+#   song = try read_ogg(file_read("song.ogg"))
+#   edit u = unpacking(song)
+#   loop: if unpack(edit u, song) is 0: break      # u.left and u.right, `many` of them
+#
+# A file is packets of some thousand samples each. A packet tells a rough line over all
+# pitches (the floor) and what is to be multiplied with it (the rest), both in short words
+# for what is common. The first packets say what the words mean, and `read_ogg` makes tables
+# of them. The names in the comments are those of the Vorbis I specification. See README.md.
+
+# A codebook. `quick_at` is where its table for the next ten bits begins in `quick`, and
+# `vectors_at` where its numbers do, `wide` for each word, or -1 when it has none.
+type Book: wide: number, words: number, quick_at: number, vectors_at: number
+
+# A class of points on a floor: `wide` of them, told by `1 << splits` kinds of books.
+type Kind: wide: number, splits: number, master: number, books: list of number
+
+# A floor of type 1: `xs` are where its line may bend, `order` them from left to right, and
+# `under` and `over` the nearest on each side among those that came before.
+type Floor: parts: list of number, kinds: list of Kind, steps: number, xs: list of number, order: list of number, under: list of number, over: list of number
+
+type Rest: kind: number, from: number, upto: number, long: number, classes: number, master: number, books: list of number
+
+type Mapping: louds: list of number, angles: list of number, sub_of: list of number, floors: list of number, rests: list of number
+
+type Mode: is_long: truth, mapping: number
+
+# What turns `half` pitches into samples: the turns of the transform, and the slope that
+# one block fades over into the next by.
+type Turns: half: number, twist_x: list of f32, twist_y: list of f32, root_x: list of f32, root_y: list of f32, order: list of u32, slope: list of f32
+
+# A file that is read but not unpacked: it takes the room it has on the disk, and some
+# hundred thousand bytes of tables. `count` is how many samples there are for each ear.
+public type Ogg: rate: number, ears: number, count: number, packed: list of u8, starts: list of u32, books: list of Book, quick: list of i32, tree: list of i32, vectors: list of f32, floors: list of Floor, rests: list of Rest, mappings: list of Mapping, modes: list of Mode, short: Turns, long: Turns, louds: list of f32
+
+# How far somebody has come in it. `left` and `right` are the `many` samples of the last
+# packet, `made` how many there have been. `before` is what the next one fades over from.
+public type Unpacking: next: number, many: number, made: number, left: list of f32, right: list of f32, before: list of f32, before_half: number, now: list of f32, line: list of f32, work_x: list of f32, work_y: list of f32
+
+quick_bits = 10
+largest_half = 4096
+
+# --- The file ---
+
+# What the bytes of a .ogg file say, or what is wrong with them.
+public define read_ogg(bytes: text) -> result Ogg:
+    example err_msg(read_ogg("RIFF")) is "this is not a .ogg file"
+    size = bytes_count(bytes)
+    if size < 58 or not says(bytes, 0, "OggS"): return error("this is not a .ogg file")
+    edit packed: list of u8 = []
+    edit starts: list of u32 = [0]
+    edit count = 0
+    edit at = 0
+    owner = four_at(bytes, 14)
+    loop:
+        if at + 27 > size or not says(bytes, at, "OggS"): break
+        pieces = byte_at(bytes, at + 26)
+        edit from = at + 27 + pieces
+        if from > size: break
+        # Other streams, pictures for one, lie between the pages of the sound.
+        ours = four_at(bytes, at + 14) is owner
+        edit is_whole = true
+        loop i in 0 until pieces:
+            long = byte_at(bytes, at + 27 + i)
+            if from + long > size:
+                is_whole = false
+                break
+            if ours:
+                loop k in from until from + long: packed = append(packed, byte_at(bytes, k) as u8)
+                if long < 255: starts = append(starts, length(packed) as u32)
+            from += long
+        # Where the page ends, in samples. All ones: no packet ends in it.
+        if ours and four_at(bytes, at + 10) < 65536: count = max(count, four_at(bytes, at + 6) | four_at(bytes, at + 10) << 32)
+        if not is_whole: break
+        at = from
+    loop _i in 0 until 16: packed = append(packed, 0)
+    if length(starts) < 2 or starts[1] < 19: return error("this is not a .ogg file")
+    if packed[0] is 79 and packed[1] is 112: return error("this .ogg file is packed as Opus: save it as Ogg Vorbis")
+    if not is_header(packed, 0, 1): return error("there is no sound of the kind Vorbis in this .ogg file")
+    if length(starts) < 5: return error("this .ogg file is broken")
+    ears = to_whole(packed[11])
+    rate = bits(packed, 12 * 8, 32)
+    sizes = to_whole(packed[28])
+    short = sizes & 15
+    long = sizes >> 4
+    if ears < 1 or ears > 2: return error("this .ogg file has {ears} channels: save it with one or two")
+    if rate < 1 or short < 6 or long > 13 or short > long: return error("this .ogg file is broken")
+    edit o = Ogg{rate: rate, ears: ears, count: count, packed: packed, starts: starts, books: [], quick: [], tree: [], vectors: [], floors: [], rests: [], mappings: [], modes: [], short: turns_for(1 << short - 1), long: turns_for(1 << long - 1), louds: all_louds()}
+    if not is_header(packed, to_whole(starts[2]), 5) or not take_setup(edit o): return error("this .ogg file is broken")
+    if count < 1: o.count = count_all(o)
+    ok(o)
+
+define says(bytes: text, at: number, word: text) -> truth:
+    loop i in 0 until bytes_count(word):
+        if byte_at(bytes, at + i) is not byte_at(word, i): return false
+    true
+
+define four_at(bytes: text, at: number) -> number:
+    byte_at(bytes, at) | byte_at(bytes, at + 1) << 8 | byte_at(bytes, at + 2) << 16 | byte_at(bytes, at + 3) << 24
+
+define is_header(packed: list of u8, at: number, which: number) -> truth:
+    packed[at] is which and packed[at + 1] is 118 and packed[at + 2] is 111 and packed[at + 6] is 115
+
+# A file cut off in the middle does not always say how long it is.
+define count_all(o: Ogg) -> number:
+    edit out = 0
+    edit before = 0
+    loop p in 3 until length(o.starts) - 1:
+        half = half_of(o, p)
+        if half > 0:
+            if before > 0: out += (before + half) // 2
+            before = half
+    out
+
+define half_of(o: Ogg, packet: number) -> number:
+    from = to_whole(o.starts[packet])
+    if o.starts[packet + 1] is from or (o.packed[from] & 1) is 1: return 0
+    mode = bits(o.packed, from * 8 + 1, ilog(length(o.modes) - 1))
+    if mode >= length(o.modes) then 0 else if o.modes[mode].is_long then o.long.half else o.short.half
+
+# --- Bits ---
+
+# The next `count` bits, at most 32, the lowest first. After the end there are zeros.
+define bits(packed: list of u8, at: number, count: number) -> number:
+    from = at >> 3
+    if from + 5 > length(packed): return 0
+    all = to_whole(packed[from]) | to_whole(packed[from + 1]) << 8 | to_whole(packed[from + 2]) << 16 | to_whole(packed[from + 3]) << 24 | to_whole(packed[from + 4]) << 32
+    all >> (at & 7) & (1 << count) - 1
+
+define take(packed: list of u8, edit at: number, count: number) -> number:
+    out = bits(packed, at, count)
+    at += count
+    out
+
+# How many bits it takes to write `x`.
+define ilog(x: number) -> number:
+    edit out = 0
+    edit left = x
+    loop:
+        if left <= 0: break
+        out += 1
+        left = left >> 1
+    out
+
+# --- What the words mean ---
+
+define take_setup(edit o: Ogg) -> truth:
+    packed = o.packed
+    end = to_whole(o.starts[3]) * 8
+    edit at = to_whole(o.starts[2]) * 8 + 56
+    loop _b in 0 to take(packed, edit at, 8):
+        if at > end or not take_book(edit o, edit at): return false
+    loop _t in 0 to take(packed, edit at, 6): at += 16
+    loop _f in 0 to take(packed, edit at, 6):
+        if at > end or take(packed, edit at, 16) is not 1 or not take_floor(edit o, edit at): return false
+    loop _r in 0 to take(packed, edit at, 6):
+        if at > end or not take_rest(edit o, edit at): return false
+    loop _m in 0 to take(packed, edit at, 6):
+        if at > end or not take_mapping(edit o, edit at): return false
+    loop _m in 0 to take(packed, edit at, 6):
+        is_long = take(packed, edit at, 1) is 1
+        at += 32
+        mapping = take(packed, edit at, 8)
+        if mapping >= length(o.mappings): return false
+        o.modes = append(o.modes, Mode{is_long: is_long, mapping: mapping})
+    at < end
+
+define take_book(edit o: Ogg, edit at: number) -> truth:
+    packed = o.packed
+    if take(packed, edit at, 24) is not 5653314: return false
+    wide = take(packed, edit at, 16)
+    words = take(packed, edit at, 24)
+    if wide < 1 or words < 1 or words > 65536 or wide * words > 4000000: return false
+    edit longs: list of number = []
+    if take(packed, edit at, 1) is 1:
+        edit long = take(packed, edit at, 5) + 1
+        loop:
+            if length(longs) >= words: break
+            many = take(packed, edit at, ilog(words - length(longs)))
+            if long > 32 or length(longs) + many > words: return false
+            loop _i in 0 until many: longs = append(longs, long)
+            long += 1
+    else:
+        some_are_out = take(packed, edit at, 1) is 1
+        loop _i in 0 until words:
+            longs = append(longs, if some_are_out and take(packed, edit at, 1) is 0 then 0 else take(packed, edit at, 5) + 1)
+    quick_at = length(o.quick)
+    if not plant(edit o, longs): return false
+    kind = take(packed, edit at, 4)
+    if kind > 2: return false
+    edit vectors_at = -1
+    if kind > 0:
+        low = real_of(take(packed, edit at, 32))
+        step = real_of(take(packed, edit at, 32))
+        wide_value = take(packed, edit at, 4) + 1
+        adds_up = take(packed, edit at, 1) is 1
+        count = if kind is 1 then root_of(words, wide) else words * wide
+        values = loop _i in 0 until count: collect take(packed, edit at, wide_value)
+        vectors_at = length(o.vectors)
+        edit all = o.vectors
+        o.vectors = []
+        loop word in 0 until words:
+            edit last: f32 = 0
+            edit by = 1
+            loop i in 0 until wide:
+                which = if kind is 1 then word // by % count else word * wide + i
+                x: f32 = values[which] * step + low + last
+                all = append(all, x)
+                if adds_up: last = x
+                if by <= words: by = by * count
+        o.vectors = all
+    o.books = append(o.books, Book{wide: wide, words: words, quick_at: quick_at, vectors_at: vectors_at})
+    true
+
+# The largest number that is at most `words` when it is multiplied with itself `wide` times.
+define root_of(words: number, wide: number) -> number:
+    edit out = 1
+    loop:
+        edit all = 1
+        loop _i in 0 until wide:
+            if all <= words: all = all * (out + 1)
+        if all > words: break
+        out += 1
+    out
+
+define real_of(x: number) -> f32:
+    edit out: number = (x & 2097151) * 1.0
+    power = (x >> 21 & 1023) - 788
+    loop _i in 0 until abs(power): out = if power < 0 then out / 2 else out * 2
+    if x >> 31 is 1 then 0 - out else out
+
+# Which word begins with which bits. In `tree` each fork has two places, for a 0 and a 1:
+# the next fork, or -2 - the word, or -1 for nothing. In `quick` lies where the next ten bits lead: a word
+# and how many of the bits it took, or -1 - the fork that they come to.
+define plant(edit o: Ogg, longs: list of number) -> truth:
+    edit next: list of number = loop _i in 0 to 32: collect 0
+    root = length(o.tree)
+    edit tree = o.tree
+    o.tree = []
+    tree = append(tree, -1)
+    tree = append(tree, -1)
+    edit used = 0
+    edit only = 0
+    loop word, long in longs:
+        if long > 0:
+            used += 1
+            only = word
+            code = next[long]
+            if code >> long > 0: return false
+            edit back = long
+            loop:
+                if back < 1: break
+                if (next[back] & 1) is 1:
+                    next[back] = if back is 1 then next[1] + 1 else next[back - 1] << 1
+                    break
+                next[back] = next[back] + 1
+                back -= 1
+            edit was = code
+            loop longer in long + 1 to 32:
+                if next[longer] >> 1 is not was: break
+                was = next[longer]
+                next[longer] = next[longer - 1] << 1
+            edit fork = root
+            loop i in 1 until long:
+                place = fork + (code >> long - i & 1)
+                if tree[place] < -1: return false
+                if tree[place] is -1:
+                    tree[place] = length(tree) as i32
+                    tree = append(tree, -1)
+                    tree = append(tree, -1)
+                fork = to_whole(tree[place])
+            tree[fork + (code & 1)] = (-2 - word) as i32
+    if used is 1:
+        # A book with a single word: whichever bit comes, it is that one.
+        tree[root] = (-2 - only) as i32
+        tree[root + 1] = (-2 - only) as i32
+    edit quick = o.quick
+    o.quick = []
+    loop start in 0 until 1 << quick_bits:
+        edit fork = root
+        edit took = 0
+        loop:
+            if fork < 0 or took >= quick_bits: break
+            fork = to_whole(tree[fork + (start >> took & 1)])
+            took += 1
+        quick = append(quick, (if fork < -1 then (-2 - fork) << 5 | took else if fork is -1 then -1 else -1 - fork) as i32)
+    o.quick = quick
+    o.tree = tree
+    true
+
+# The next word in a book, or -1 when the packet is over or says nothing that is known.
+define word_in(packed: list of u8, quick: list of i32, tree: list of i32, b: Book, edit at: number, end: number) -> number:
+    next = bits(packed, at, 32)
+    found = to_whole(quick[b.quick_at + (next & (1 << quick_bits) - 1)])
+    edit out = -1
+    if found >= 0:
+        out = found >> 5
+        at += found & 31
+    else if found < -1:
+        edit fork = -1 - found
+        edit took = quick_bits
+        loop:
+            if fork < 0 or took >= 32: break
+            fork = to_whole(tree[fork + (next >> took & 1)])
+            took += 1
+        at += took
+        out = if fork < -1 then -2 - fork else -1
+    if at > end then -1 else out
+
+define take_floor(edit o: Ogg, edit at: number) -> truth:
+    packed = o.packed
+    parts = loop _i in 0 until take(packed, edit at, 5): collect take(packed, edit at, 4)
+    edit last = -1
+    loop p in parts: last = max(last, p)
+    edit kinds: list of Kind = []
+    loop _k in 0 to last:
+        wide = take(packed, edit at, 3) + 1
+        splits = take(packed, edit at, 2)
+        master = if splits > 0 then take(packed, edit at, 8) else 0
+        books = loop _i in 0 until 1 << splits: collect take(packed, edit at, 8) - 1
+        if master >= length(o.books): return false
+        loop b in books:
+            if b >= length(o.books): return false
+        kinds = append(kinds, Kind{wide: wide, splits: splits, master: master, books: books})
+    steps = take(packed, edit at, 2) + 1
+    wide_x = take(packed, edit at, 4)
+    edit xs = [0, 1 << wide_x]
+    loop p in parts:
+        loop _i in 0 until kinds[p].wide: xs = append(xs, take(packed, edit at, wide_x))
+    if length(xs) > 65: return false
+    edit order: list of number = []
+    edit under: list of number = []
+    edit over: list of number = []
+    loop i, x in xs:
+        edit place = length(order)
+        loop:
+            if place is 0 or xs[order[place - 1]] < x: break
+            place -= 1
+        if place < length(order) and xs[order[place]] is x: return false
+        order = part(order, 0, place) + [i] + part(order, place, length(order))
+        # The nearest among those before it, which are those that are in `order` now.
+        under = append(under, if place > 0 then order[place - 1] else 0)
+        over = append(over, if place + 1 < length(order) then order[place + 1] else 1)
+    o.floors = append(o.floors, Floor{parts: parts, kinds: kinds, steps: steps, xs: xs, order: order, under: under, over: over})
+    true
+
+define take_rest(edit o: Ogg, edit at: number) -> truth:
+    packed = o.packed
+    kind = take(packed, edit at, 16)
+    from = take(packed, edit at, 24)
+    upto = take(packed, edit at, 24)
+    long = take(packed, edit at, 24) + 1
+    classes = take(packed, edit at, 6) + 1
+    master = take(packed, edit at, 8)
+    if kind > 2 or master >= length(o.books) or upto < from: return false
+    edit passes: list of number = []
+    loop _i in 0 until classes:
+        low = take(packed, edit at, 3)
+        high = if take(packed, edit at, 1) is 1 then take(packed, edit at, 5) else 0
+        passes = append(passes, high << 3 | low)
+    edit books: list of number = []
+    loop p in passes:
+        loop i in 0 until 8:
+            book = if (p >> i & 1) is 1 then take(packed, edit at, 8) else -1
+            if book >= length(o.books): return false
+            if book >= 0:
+                b = o.books[book]
+                if b.vectors_at < 0 or long % b.wide is not 0: return false
+            books = append(books, book)
+    o.rests = append(o.rests, Rest{kind: kind, from: from, upto: upto, long: long, classes: classes, master: master, books: books})
+    true
+
+define take_mapping(edit o: Ogg, edit at: number) -> truth:
+    packed = o.packed
+    if take(packed, edit at, 16) is not 0: return false
+    subs = if take(packed, edit at, 1) is 1 then take(packed, edit at, 4) + 1 else 1
+    edit louds: list of number = []
+    edit angles: list of number = []
+    if take(packed, edit at, 1) is 1:
+        wide = ilog(o.ears - 1)
+        loop _i in 0 to take(packed, edit at, 8):
+            loud = take(packed, edit at, wide)
+            angle = take(packed, edit at, wide)
+            if loud is angle or max(loud, angle) >= o.ears: return false
+            louds = append(louds, loud)
+            angles = append(angles, angle)
+    if take(packed, edit at, 2) is not 0: return false
+    sub_of = loop _e in 0 until o.ears: collect if subs > 1 then take(packed, edit at, 4) else 0
+    loop s in sub_of:
+        if s >= subs: return false
+    edit floors: list of number = []
+    edit rests: list of number = []
+    loop _s in 0 until subs:
+        at += 8
+        floors = append(floors, take(packed, edit at, 8))
+        rests = append(rests, take(packed, edit at, 8))
+    loop i, f in floors:
+        if f >= length(o.floors) or rests[i] >= length(o.rests): return false
+    o.mappings = append(o.mappings, Mapping{louds: louds, angles: angles, sub_of: sub_of, floors: floors, rests: rests})
+    true
+
+# --- Unpacking it ---
+
+# At the beginning of it.
+public define unpacking(o: Ogg) -> Unpacking:
+    # no example: needs a file - proven by tests/ogg
+    half = o.long.half
+    Unpacking{next: 3, many: 0, made: 0, left: zeros(half), right: if o.ears > 1 then zeros(half) else [], before: zeros(half * o.ears), before_half: 0, now: zeros(half * o.ears), line: zeros(half), work_x: zeros(half), work_y: zeros(half)}
+
+define zeros(count: number) -> list of f32:
+    edit out: list of f32 = []
+    loop _i in 0 until count: out = append(out, 0)
+    out
+
+# The next packet, and how many samples it gave: 0 when there are no more. They lie first in
+# `u.left`, and in `u.right` when there are two ears.
+public define unpack(edit u: Unpacking, o: Ogg) -> number:
+    # no example: needs a file - proven by tests/ogg
+    u.many = 0
+    loop:
+        if u.many > 0 or u.next >= length(o.starts) - 1 or u.made >= o.count: break
+        packet = u.next
+        u.next += 1
+        half = half_of(o, packet)
+        if half > 0:
+            one_packet(edit u, o, packet, half)
+            if u.before_half > 0:
+                many = min((u.before_half + half) // 2, o.count - u.made)
+                fade = if min(u.before_half, half) is o.long.half then o.long.slope else o.short.slope
+                fade_over(edit u.left, u.before, u.now, 0, u.before_half, half, fade, many)
+                if o.ears > 1: fade_over(edit u.right, u.before, u.now, o.long.half, u.before_half, half, fade, many)
+                u.many = many
+            was = u.before
+            u.before = u.now
+            u.now = was
+            u.before_half = half
+            u.made += u.many
+    u.many
+
+define one_packet(edit u: Unpacking, o: Ogg, packet: number, half: number):
+    packed = o.packed
+    end = to_whole(o.starts[packet + 1]) * 8
+    edit at = to_whole(o.starts[packet]) * 8 + 1
+    mode = o.modes[take(packed, edit at, ilog(length(o.modes) - 1))]
+    if mode.is_long: at += 2
+    mapping = o.mappings[mode.mapping]
+    apart = o.long.half
+    edit now = u.now
+    u.now = []
+    loop i in 0 until length(now): now[i] = 0
+    edit bends: list of list of number = []
+    edit speaks: list of truth = []
+    loop ear in 0 until o.ears:
+        ys = floor_points(o, o.floors[mapping.floors[mapping.sub_of[ear]]], edit at, end)
+        bends = append(bends, ys)
+        speaks = append(speaks, length(ys) > 0)
+    # Of two that are told together both are there if one is.
+    edit told = speaks
+    loop i, loud in mapping.louds:
+        if told[loud] or told[mapping.angles[i]]:
+            told[loud] = true
+            told[mapping.angles[i]] = true
+    loop s, rest in mapping.rests:
+        edit ears: list of number = []
+        edit wanted: list of truth = []
+        loop ear in 0 until o.ears:
+            if mapping.sub_of[ear] is s:
+                ears = append(ears, ear)
+                wanted = append(wanted, told[ear])
+        if length(ears) > 0: rest_on(edit now, o, o.rests[rest], ears, wanted, edit at, end, half, apart)
+    loop back in 1 to length(mapping.louds):
+        i = length(mapping.louds) - back
+        apart_again(edit now, mapping.louds[i] * apart, mapping.angles[i] * apart, half)
+    loop ear in 0 until o.ears:
+        if speaks[ear]:
+            floor_line(edit u.line, o, o.floors[mapping.floors[mapping.sub_of[ear]]], bends[ear], half)
+            to_samples(edit now, ear * apart, u.line, if mode.is_long then o.long else o.short, edit u.work_x, edit u.work_y)
+        else:
+            loop i in 0 until half: now[ear * apart + i] = 0
+    u.now = now
+
+# Two that were told as the louder one and how much the other differs.
+define apart_again(edit now: list of f32, loud_at: number, angle_at: number, half: number):
+    loop i in 0 until half:
+        loud = now[loud_at + i]
+        angle = now[angle_at + i]
+        if loud > 0:
+            if angle > 0: now[angle_at + i] = loud - angle
+            else:
+                now[angle_at + i] = loud
+                now[loud_at + i] = loud + angle
+        else if angle > 0: now[angle_at + i] = loud + angle
+        else:
+            now[angle_at + i] = loud
+            now[loud_at + i] = loud - angle
+
+# --- The floor ---
+
+# How high the floor is where it bends, with -1 for a point that lies on the line between
+# its neighbours. Empty when this ear is silent.
+define floor_points(o: Ogg, f: Floor, edit at: number, end: number) -> list of number:
+    packed = o.packed
+    if at >= end or take(packed, edit at, 1) is 0: return []
+    high = [256, 128, 86, 64][f.steps - 1]
+    edit told: list of number = []
+    loop _i in 0 until 2: told = append(told, take(packed, edit at, ilog(high - 1)))
+    loop p in f.parts:
+        k = f.kinds[p]
+        edit which = if k.splits > 0 then word_in(packed, o.quick, o.tree, o.books[k.master], edit at, end) else 0
+        if which < 0: return []
+        loop _i in 0 until k.wide:
+            book = k.books[which & (1 << k.splits) - 1]
+            which = which >> k.splits
+            y = if book >= 0 then word_in(packed, o.quick, o.tree, o.books[book], edit at, end) else 0
+            if y < 0: return []
+            told = append(told, y)
+    edit ys = [min(told[0], high - 1), min(told[1], high - 1)]
+    edit bends = [true, true]
+    loop i in 2 until length(f.xs):
+        a = f.under[i]
+        b = f.over[i]
+        meant = on_line(f.xs[a], ys[a], f.xs[b], ys[b], f.xs[i])
+        up = high - meant
+        room = min(up, meant) * 2
+        off = told[i]
+        if off is 0:
+            ys = append(ys, meant)
+            bends = append(bends, false)
+        else:
+            y = if off >= room then (if up > meant then off else high - 1 - off) else if (off & 1) is 1 then meant - (off + 1) // 2 else meant + off // 2
+            ys = append(ys, clamp(y, 0, high - 1))
+            bends[a] = true
+            bends[b] = true
+            bends = append(bends, true)
+    loop i, y in ys: collect if bends[i] then y else -1
+
+define on_line(x0: number, y0: number, x1: number, y1: number, x: number) -> number:
+    off = abs(y1 - y0) * (x - x0) // (x1 - x0)
+    if y1 < y0 then y0 - off else y0 + off
+
+# How loud each step of a floor is: from a ten millionth to 1, evenly to the ear.
+define all_louds() -> list of f32:
+    edit out: list of f32 = []
+    edit x: number = 1.0649863e-07
+    # The 255th root of what is between them.
+    loop _i in 0 until 256:
+        out = append(out, x)
+        x = x * 1.0649856327439609
+    out
+
+define floor_line(edit line: list of f32, o: Ogg, f: Floor, ys: list of number, half: number):
+    louds = o.louds
+    edit from = 0
+    edit y = ys[0] * f.steps
+    loop k in 1 until length(f.order):
+        i = f.order[k]
+        if ys[i] >= 0:
+            upto = f.xs[i]
+            goal = ys[i] * f.steps
+            wide = upto - from
+            tall = goal - y
+            # A line in whole steps, the same on every machine.
+            base = if tall < 0 then 0 - abs(tall) // wide else tall // wide
+            left = abs(tall) - abs(base) * wide
+            edit here = y
+            edit off = 0
+            loop x in from until min(upto, half):
+                line[x] = louds[here]
+                here += base
+                off += left
+                if off >= wide:
+                    off -= wide
+                    here += if tall < 0 then -1 else 1
+            from = upto
+            y = goal
+    loop x in from until half: line[x] = louds[y]
+
+# --- The rest ---
+
+# What is to be multiplied with the floor. It is told in stretches of `long`, each of a
+# class, and up to eight times over, finer each time.
+define rest_on(edit now: list of f32, o: Ogg, r: Rest, ears: list of number, wanted: list of truth, edit at: number, end: number, half: number, apart: number):
+    mixed = r.kind is 2
+    rows = if mixed then 1 else length(ears)
+    size = if mixed then half * length(ears) else half
+    from = min(r.from, size)
+    stretches = (min(r.upto, size) - from) // r.long
+    edit wants = wanted
+    if mixed: wants = [has(wanted, true)]
+    if stretches < 1 or not has(wants, true): return
+    master = o.books[r.master]
+    edit class_of: list of number = []
+    loop _i in 0 until rows * (stretches + master.wide): class_of = append(class_of, 0)
+    row = stretches + master.wide
+    loop turn in 0 until 8:
+        edit s = 0
+        loop:
+            if s >= stretches: break
+            if turn is 0:
+                loop w in 0 until rows:
+                    if wants[w]:
+                        edit word = word_in(o.packed, o.quick, o.tree, master, edit at, end)
+                        if word < 0: return
+                        loop back in 1 to master.wide:
+                            class_of[w * row + s + master.wide - back] = word % r.classes
+                            word = word // r.classes
+            loop k in s until min(s + master.wide, stretches):
+                loop w in 0 until rows:
+                    if wants[w]:
+                        book = r.books[class_of[w * row + k] * 8 + turn]
+                        if book >= 0:
+                            first = from + k * r.long
+                            fine = if mixed and length(ears) is 2 then told_mixed(edit now, o, o.books[book], edit at, end, first, r.long, apart) else if r.kind is 0 then told_strewn(edit now, o, o.books[book], edit at, end, ears[w] * apart + first, r.long) else told_even(edit now, o, o.books[book], edit at, end, ears[w] * apart + first, r.long)
+                            if not fine: return
+            s += master.wide
+
+# One stretch, the numbers after one another. False when the packet is over.
+define told_even(edit now: list of f32, o: Ogg, b: Book, edit at: number, end: number, first: number, long: number) -> truth:
+    edit place = first
+    loop:
+        if place >= first + long: break
+        word = word_in(o.packed, o.quick, o.tree, b, edit at, end)
+        if word < 0: return false
+        from = b.vectors_at + word * b.wide
+        loop i in 0 until b.wide: now[place + i] = now[place + i] + o.vectors[from + i]
+        place += b.wide
+    true
+
+# One stretch, every other number for each ear.
+define told_mixed(edit now: list of f32, o: Ogg, b: Book, edit at: number, end: number, first: number, long: number, apart: number) -> truth:
+    edit place = first
+    loop:
+        if place >= first + long: break
+        word = word_in(o.packed, o.quick, o.tree, b, edit at, end)
+        if word < 0: return false
+        from = b.vectors_at + word * b.wide
+        loop i in 0 until b.wide:
+            to = (place + i & 1) * apart + (place + i >> 1)
+            now[to] = now[to] + o.vectors[from + i]
+        place += b.wide
+    true
+
+# One stretch, each word's numbers spread out over all of it.
+define told_strewn(edit now: list of f32, o: Ogg, b: Book, edit at: number, end: number, first: number, long: number) -> truth:
+    step = long // b.wide
+    loop k in 0 until step:
+        word = word_in(o.packed, o.quick, o.tree, b, edit at, end)
+        if word < 0: return false
+        from = b.vectors_at + word * b.wide
+        loop i in 0 until b.wide: now[first + k + i * step] = now[first + k + i * step] + o.vectors[from + i]
+    true
+
+# --- From pitches to samples ---
+
+# sin of so many times round, made of + and * alone: the same on every machine.
+define wave(turns: number) -> number:
+    left = turns - floor(turns + 0.5)
+    x = if left > 0.25 then 0.5 - left else if left < -0.25 then -0.5 - left else left
+    y = x * x * 39.47841760435743
+    x * 6.283185307179586 * (1 - y / 6 * (1 - y / 20 * (1 - y / 42 * (1 - y / 72 * (1 - y / 110 * (1 - y / 156))))))
+
+define turns_for(half: number) -> Turns:
+    quarter = half // 2
+    edit t = Turns{half: half, twist_x: [], twist_y: [], root_x: [], root_y: [], order: [], slope: []}
+    loop n in 0 until quarter:
+        t.twist_x = append(t.twist_x, wave((8 * n + 1) / (16.0 * half) + 0.25))
+        t.twist_y = append(t.twist_y, 0 - wave((8 * n + 1) / (16.0 * half)))
+    loop n in 0 until quarter // 2:
+        t.root_x = append(t.root_x, wave(n / (quarter * 1.0) + 0.25))
+        t.root_y = append(t.root_y, 0 - wave(n / (quarter * 1.0)))
+    loop n in 0 until quarter:
+        edit back = 0
+        edit left = n
+        edit places = quarter
+        loop:
+            if places <= 1: break
+            back = back << 1 | left & 1
+            left = left >> 1
+            places = places >> 1
+        t.order = append(t.order, back as u32)
+    loop n in 0 until half:
+        up = wave((n + 0.5) / (4.0 * half))
+        t.slope = append(t.slope, wave(up * up / 4))
+    t
+
+# `half` pitches at `first`, times the floor, become the `half` numbers that hold a whole
+# block: its two halves are each a number and its mirror (a cosine transform of type 4, by
+# one of Fourier's of half its size).
+define to_samples(edit now: list of f32, first: number, line: list of f32, t: Turns, edit xs: list of f32, edit ys: list of f32):
+    half = t.half
+    quarter = half // 2
+    loop n in 0 until quarter:
+        a = now[first + 2 * n] * line[2 * n]
+        b = now[first + half - 1 - 2 * n] * line[half - 1 - 2 * n]
+        place = to_whole(t.order[n])
+        xs[place] = a * t.twist_x[n] - b * t.twist_y[n]
+        ys[place] = a * t.twist_y[n] + b * t.twist_x[n]
+    edit size = 1
+    loop:
+        if size >= quarter: break
+        spread(edit xs, edit ys, t, quarter, size)
+        size = size * 2
+    loop k in 0 until quarter:
+        now[first + 2 * k] = xs[k] * t.twist_x[k] - ys[k] * t.twist_y[k]
+        now[first + half - 1 - 2 * k] = 0 - (xs[k] * t.twist_y[k] + ys[k] * t.twist_x[k])
+
+# One round of the fast Fourier transform: groups of `size` two by two become twice as large.
+define spread(edit xs: list of f32, edit ys: list of f32, t: Turns, quarter: number, size: number):
+    step = quarter // (size * 2)
+    loop group in 0 until step:
+        a = group * size * 2
+        b = a + size
+        loop i in 0 until size:
+            cx = t.root_x[i * step]
+            cy = t.root_y[i * step]
+            x = xs[b + i] * cx - ys[b + i] * cy
+            y = xs[b + i] * cy + ys[b + i] * cx
+            xs[b + i] = xs[a + i] - x
+            ys[b + i] = ys[a + i] - y
+            xs[a + i] = xs[a + i] + x
+            ys[a + i] = ys[a + i] + y
+
+# From the middle of one block to the middle of the next. They overlap as far as the shorter
+# one reaches, and one fades out as the other fades in.
+define fade_over(edit out: list of f32, before: list of f32, now: list of f32, first: number, was: number, half: number, slope: list of f32, many: number):
+    over = min(was, half)
+    flat = (was - over) // 2
+    shift = (was - half) // 2
+    loop i in 0 until min(flat, many): out[i] = falling(before, first, was, i)
+    loop i in flat until min(flat + over, many):
+        out[i] = falling(before, first, was, i) * slope[over - 1 - (i - flat)] + rising(now, first, half, i - shift) * slope[i - flat]
+    loop i in flat + over until many: out[i] = rising(now, first, half, i - shift)
+
+define falling(c: list of f32, first: number, half: number, i: number) -> f32:
+    quarter = half // 2
+    if i < quarter then 0 - c[first + quarter - 1 - i] else 0 - c[first + i - quarter]
+
+define rising(c: list of f32, first: number, half: number, i: number) -> f32:
+    quarter = half // 2
+    if i < quarter then c[first + i + quarter] else 0 - c[first + half + quarter - 1 - i]
+
+# ----- Tests (`orbit test` runs these) -----
+
+# 0.6 seconds: 440 swings a second with two clicks to the left, 660 to the right.
+hum_file = embed "hum.ogg"
+
+define hum() -> Ogg:
+    choose read_ogg(hum_file):
+        ok(o) then o
+        error(why) then:
+            require why is ""
+            hum()
+
+define test_a_file_is_unpacked():
+    o = hum()
+    require o.rate is 22050 and o.ears is 2 and o.count is 13230
+    edit u = unpacking(o)
+    edit ups = [0, 0]
+    edit last: list of f32 = [0, 0]
+    edit loud: f32 = 0
+    edit sum = 0
+    loop:
+        many = unpack(edit u, o)
+        if many is 0: break
+        sum += many
+        loop i in 0 until many:
+            if last[0] < 0 and u.left[i] >= 0: ups[0] = ups[0] + 1
+            if last[1] < 0 and u.right[i] >= 0: ups[1] = ups[1] + 1
+            last = [u.left[i], u.right[i]]
+            loud = max(loud, abs(u.right[i]))
+    require sum is 13230 and u.made is 13230
+    require abs(ups[0] - 264) <= 4 and abs(ups[1] - 396) <= 2
+    require loud > 0.19 and loud < 0.22
+
+# Whatever is wrong with a file it is told of, or sounds wrong, but nothing stops.
+define test_a_broken_file_stops_nothing():
+    whole = bytes_of(hum_file)
+    edit seed = 7
+    edit was_read = 0
+    loop _t in 0 until 60:
+        edit hurt = whole
+        loop _k in 0 until 3:
+            seed = wrapped(seed * 6364136223846793005 + 1442695040888963407)
+            hurt[(seed >> 33 & 1073741823) % length(whole)] = seed >> 20 & 255
+        if seed % 5 is 0: hurt = part(hurt, 0, (seed >> 33 & 1073741823) % length(whole))
+        choose read_ogg(text_of(hurt)):
+            error(_why) then: was_read += 0
+            ok(o) then:
+                was_read += 1
+                edit u = unpacking(o)
+                loop:
+                    if unpack(edit u, o) is 0: break
+    require was_read > 5
