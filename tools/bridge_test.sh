@@ -126,11 +126,21 @@ sleep 4
 [ ! -f build/live/harbour/took.7 ] || wrong "a remark started the game again"
 [ "$(ask stop)" = "all boats are home" ] || wrong "the new code does not run"
 wait "$game" || wrong "orbit run did not end well"
+# What is changed while it is built for the first time comes into the game too.
+rm -rf build/live
+sed -i.old 's/"all boats are home"/"the boats sleep"/' harbour.or
+"$ORBIT" run harbour.or >> out.txt 2>&1 & game=$!
+for _i in $(seq 300); do [ -s harbour.ll ] && break; sleep 0.1; done
+sed -i.old 's/"the boats sleep"/"the boats wake"/' harbour.or
+version_is 3 || wrong "a change during the first build never came into the game"
+until_said "going" state || wrong "the version made after the first build does not answer"
+[ "$(ask stop)" = "the boats wake" ] || wrong "the change during the first build does not run"
+wait "$game" || wrong "orbit run did not end well after a change during its build"
 mv harbour.or changed.or; cp "$ROOT"/examples/bridge/harbour.or .; sed -i.old "s/usual_port()/$port/" harbour.or
-"$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
+"$ORBIT" run harbour.or >> out.txt 2>&1 & game=$!
 until_said "going" state || wrong "nobody answers the second time"
 [ ! -f build/live/harbour/v0.args ] || wrong "the fast version was not kept for the next time"
 ask stop > /dev/null; wait "$game" || wrong "the second time did not end well"
 cd ..
-[ "$fail" = 0 ] && echo "  bridge: green"
+[ "$fail" = 0 ] && echo "  bridge: green" || cat code/out.txt
 exit "$fail"
