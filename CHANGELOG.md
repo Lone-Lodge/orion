@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
 - **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
+- **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
+  picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
+- **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
+  brows, eyes and cheeks, and `act_out` plays them on the whole face.
 - **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
   are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
@@ -237,8 +241,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   time to the sample, `string_by` is a string, `sides` a sound for each ear, `swap_sound`
   puts one sound in the place of another without a click, and `play_on_beat` waits for the
   music.
-- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
-  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
@@ -407,6 +409,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   through where they are thin, and are darker under each lump.
 - **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
   smaller than a pixel now draw the mirror out instead.
+- **A beard in `face` has fewer strands farther away**, as the hair has: each was drawn from any distance.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
