@@ -480,6 +480,11 @@ function screenCard(device, adapter, canvas, canWait) {
       things[from].given = sends;
       commands().copyBufferToTexture({ buffer: things[from].buffer, offset, bytesPerRow }, { texture: it.texture, mipLevel, origin: [0, 0, layer] }, [part(it.width), part(it.height)]);
     },
+    picturePart(to, x, y, from, fromX, fromY, width, height) {
+      if (clear) passBegin();
+      passEnd();
+      commands().copyTextureToTexture({ texture: thing(from).texture, origin: [fromX, fromY] }, { texture: thing(to).texture, origin: [x, y] }, [width, height]);
+    },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
       const it = thing(id), row = Math.ceil(it.width * 4 / 256) * 256;
@@ -949,6 +954,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       return 0;
     },
     card_layers_fill: (id, layer, level, from, at, row) => card.layersFill(id, layer, level, from, at, row),
+    card_picture_part: (to, x, y, from, fromX, fromY, width, height) => card.picturePart(to, x, y, from, fromX, fromY, width, height),
     // Only the first picture waits half way. After it the page may call into the program, and what
     // is new is waited for between two pictures. No promise, and the program is not stopped.
     card_ready: canWait ? new WebAssembly.Suspending(() => (hasPicture ? undefined : card.shadersReady())) : () => {},
