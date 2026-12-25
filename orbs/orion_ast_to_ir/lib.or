@@ -919,6 +919,11 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                             pr_ann_l = ir_fn_push(pr_ann_s.function, ir_load(pr_ann_a.id, ann_type))
                             current_fn = pr_ann_l.function
                             bind_id = pr_ann_l.id
+                        # `p: number = x` holds 64 bits also when `x` is an `f32`.
+                        if ann_type is not cur_type and is_real_ir(ann_type) and is_real_ir(cur_type):
+                            wide = as_real(current_fn, er.id, ann_type)
+                            current_fn = wide.function
+                            bind_id = wide.id
                     if has(stmt, "linear"):
                         # `move x = e` - bind linear and (re)start its read count.
                         current_scope = scope_bind_linear(current_scope, name, bind_id)
@@ -2753,6 +2758,28 @@ define apart_choice(name: text, orb: text) -> text:
     holder: text = slot_get(otir_k2("apartholder", name, from[0]))
     if length(apart_owners("type", holder)) < 2 then holder else apart_name(holder, from[0])
 
+# Does `name(..)` with that many values call a function here, though a type has a
+# choice of that name? The orb's own function does. So does a builtin, or a function
+# the orb sees, when no choice it sees takes that many.
+define apart_calls_fn(name: text, count: number, orb: text) -> truth:
+    kinds = apart_owners("choice", name)
+    if length(kinds) is 0:
+        return false
+    from = apart_from("fn", name, orb)
+    if not has(kinds, orb) and has(from, orb):
+        return true
+    if length(from) is 0 and not apart_is_ours(name):
+        return false
+    loop one in kinds:
+        seen = one is orb or (slot_has(otir_k2("apartgiven", name, one)) and otir_sees(orb, one))
+        if seen and slot_get_number(otir_k2("aparttakes", name, one)) is count:
+            return false
+    true
+
+# A name that the language itself answers to.
+define apart_is_ours(name: text) -> truth:
+    is_builtin_name(name) or math_libm_name(name) is not ""
+
 define apart_types(nodes: [table], hidden: [text]) -> [table]:
     edit out = part(nodes, 0, 0)
     loop one in nodes:
@@ -2846,7 +2873,10 @@ define apart_in(node: table, hidden: [text]) -> table:
     if kind is "Call":
         name = get(node, "callee")
         out = set(out, "args", apart_list(get_list(node, "args"), hidden))
-        if has(hidden, name) or slot_has(apart_bound_key("{name}()")) or is_builtin_name(name): return out
+        if has(hidden, name) or slot_has(apart_bound_key("{name}()")) or (is_builtin_name(name) and length(apart_owners("choice", name)) is 0): return out
+        if apart_calls_fn(name, length(get_list(node, "args")), orb):
+            return set(set(out, "callee", if apart_is_ours(name) then name else apart_fn(name, orb)), "calls_fn", 1)
+        if is_builtin_name(name): return out
         holder = apart_choice(name, orb)
         if holder is not "":
             return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": get_list(out, "args"), "line": dfv_line(node), "col": dfv_col(node)}
@@ -2947,6 +2977,9 @@ define apart_pass(program: table) -> table:
                     apart_note("choice", choice, orb)
                     if length(apart_owners("const", choice)) + length(apart_owners("fn", choice)) > 0: slot_set(otir_k1("apartany", ""), 1)
                     slot_set(otir_k2("apartholder", choice, orb), name)
+                    slot_set(otir_k2("aparttakes", choice, orb), if has(v, "payload") then length(get_list(v, "payload")) else 0)
+                    if get_int(d, "pub") is 1: slot_set(otir_k2("apartgiven", choice, orb), 1)
+                    if apart_is_ours(choice): slot_set(otir_k1("apartany", ""), 1)
         if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
     if not slot_has(otir_k1("apartany", "")):
         return program
@@ -3289,7 +3322,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # nobody asked for; a file that declares its own `define Ok(v)` must keep
     # calling it, and did not - it built a core variant instead and answered
     # a wrong number with no error at all.
-    vc_enum = if vc_found is not "" and is_callable_here(fn_value, scope, callee) then "" else if otir_core_enum(vc_found) and scope_lookup_fn_ret(scope, otir_resolve(callee)) is not "" then "" else vc_found
+    vc_enum = if has(node, "calls_fn") then "" else if vc_found is not "" and is_callable_here(fn_value, scope, callee) then "" else if otir_core_enum(vc_found) and scope_lookup_fn_ret(scope, otir_resolve(callee)) is not "" then "" else vc_found
     if vc_enum is not "":
         # Arity is checked here, not trusted: the native compiler used
         # to accept a 3-arg construction of a 4-payload variant and
@@ -3385,7 +3418,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if is_to_float:
         tf_r = ast_expr_to_ir(fn_value, scope, args[0])
         tf_type = get_value_type(tf_r.function, tf_r.id)
-        if is_real_ir(tf_type) or (has(node, "widen") and (tf_type is "truth" or not is_whole_ir(tf_type))):
+        if tf_type is "f32" and not has(node, "widen"):
+            tf_wide = as_real(tf_r.function, tf_r.id, "f64")
+            result = ConvResult{function: tf_wide.function, scope: tf_r.scope, id: tf_wide.id}
+        else if is_real_ir(tf_type) or (has(node, "widen") and (tf_type is "truth" or not is_whole_ir(tf_type))):
             result = tf_r
         else:
             if tf_type is "text":
@@ -5133,7 +5169,10 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # is where in a text with holes it stands, 0 outside one.
         if slot_get_number("drv:refs") is 1 and has(node, "line") and field_idx >= 0:
             print_line("FIELD {otir_where(get_int(node, "line"), get_int(node, "col"))}:{field_name}:{struct_name}:{if has(node, "at") then get_int(node, "at") else 0}")
-        field_type = member_type(struct_name, field_idx, field_type_at(parts, field_idx), obj_type)
+        edit field_type = member_type(struct_name, field_idx, field_type_at(parts, field_idx), obj_type)
+        if is_fn_type(field_type) and fn_answer(field_type) is "":
+            told = field_answer("", struct_name, field_idx, obj_type)
+            if told is "truth" or storage_is_ptr(told): field_type = "{field_type}={told}"
         if field_idx < 0:
             line = if has(node, "line") then get_int(node, "line") else 0
             col = if has(node, "col") then get_int(node, "col") else 0
@@ -10126,7 +10165,11 @@ define loose_answer(key: text) -> text:
         else if starts_with(get(decl, "name"), "__handler_"):
             slot_set(known, "")
         else:
+            # The names in its body are those its own orb sees.
+            was = slot_get("otir:curorb")
+            slot_set("otir:curorb", slot_get(key + ":orb"))
             slot_set(known, if said is "Unit" then loose_hands_on(get_map(decl, "body")) else "value")
+            slot_set("otir:curorb", was)
     slot_get(known)
 
 # What `node` ends in answers with. An outcome in one branch is enough, a plain
@@ -10291,6 +10334,7 @@ define loose_pass(decls: [table]):
             orb = get(d, "name")
         if get(d, "kind") is "Fn":
             slot_set(loose_note(orb, get(d, "name")), d)
+            slot_set(loose_note(orb, get(d, "name")) + ":orb", orb)
     was = if slot_has("otir:curorb") then slot_get("otir:curorb") else ""
     slot_set("otir:curorb", "")
     loop i, d in decls:
@@ -14082,7 +14126,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
             module = ir_module_add_fn(module, fn_ir)
             if fn_ir.name is "main":
                 has_main = 1
-        if kind is "ExternFn":
+        # Two orbs may ask for the same function of C.
+        if kind is "ExternFn" and not slot_has(otir_k1("extdone", get(decl, "name"))):
+            slot_set(otir_k1("extdone", get(decl, "name")), 1)
             ext_ret2 = ast_type_to_ir_with_scope(get(decl, "ret"), sig_scope)
             edit ext_fn = ir_fn_new(get_or(decl, "name", ""), ext_ret2)
             ext_params = get_list(decl, "params")

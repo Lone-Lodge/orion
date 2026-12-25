@@ -182,6 +182,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of
   bounds". Now all that holds a value writes down that it does, and lets go of only that.
+- **A function taken out of a field of a generic type and given a name**, `take = made.step`,
+  answers with the type the value says. It was a `number`, and an orb built without a word.
+  `Mk{step: grow}` is a `Mk<Game>` by what `grow` answers with, so the type need not be written.
+- **A function of the program's own named as one in an orb**, `draw`, no longer makes the
+  compiler refuse a line that calls something else in that orb.
+- **A choice in one orb no longer hides a function in another.** `play(edit s, tone(3))` was refused
+  when an orb had a type with the choice `play`, also one it kept to itself. A call that no choice
+  in sight has room for goes to the function, or to the builtin: `round(2.6)` beside `round(text, number)`.
+- **`p: number = x` and `to_real(x)` hold 64 bits when `x` is an `f32`**, as `edit p: number = x` did.
+  They went on with 32 without a word.
+- **Two orbs may ask for the same function of C**, with an `external define` each.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.
