@@ -666,14 +666,17 @@ function passClock(device) {
     },
     add(passes, times) {
       const now = new Map();
+      // A card may say that a pass has begun while it still waits for the one before. That time is
+      // of the one before, and is not to be counted twice.
       let first = times[0], last = times[0];
       passes.forEach((it, i) => {
         const from = times[i * 2], to = times[i * 2 + 1];
         if (to < from) return;   // a card may begin to count anew
         if (from < first) first = from;
-        if (to > last) last = to;
+        const since = from > last ? from : last;
         const all = [...it.all], name = (it.name || (all.length > 3 ? `${all.slice(0, 2).join(', ')} +${all.length - 2}` : all.join(', ')) || 'clear') + it.where;
-        now.set(name, (now.get(name) || 0) + Number(to - from) / 1e6);
+        now.set(name, (now.get(name) || 0) + (to > since ? Number(to - since) / 1e6 : 0));
+        if (to > last) last = to;
       });
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       const part = clock.parts.size ? 0.2 : 1;
@@ -1025,4 +1028,4 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   return program;
 }
 
-if (typeof module !== 'undefined') module.exports = { orionScreen };
+if (typeof module !== 'undefined') module.exports = { orionScreen, passClock };

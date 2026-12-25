@@ -62,6 +62,12 @@ else
     judge "page" page.txt
     "$ORBIT" web mill.or > web.txt 2>&1
     if node "$ROOT/tools/speed.js" mill.wasm --pictures 5 | grep -q "the program works"; then wrong "a page built without --times is timed"; fi
+    # The second pass says that it begins while it still waits for the first, which is done at 10 ms.
+    node -e '
+        const { passClock } = require(process.argv[1]), clock = passClock({ features: new Set() }), pass = (name) => ({ name, where: "", all: new Set() });
+        clock.add([pass("draw"), pass("count")], [0n, 10000000n, 1000000n, 12000000n]);
+        const says = [...clock.parts, ["whole", clock.whole]].join(" ");
+        if (says !== "draw,10 count,2 whole,12") { console.log(says); process.exit(1); }' "$ROOT/runtime/orion_screen.js" || wrong "waiting on the card is counted twice"
 fi
 
 "$ORBIT" build mill.or --times > build.txt 2>&1 || { cat build.txt; exit 1; }
