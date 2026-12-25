@@ -64,14 +64,8 @@ static const char *says = "";
 #include "screen_events.h"
 static int keeps, kept_now, in_front;
 
-/* X counts keys from 8, and the ones a PC got later have numbers of their own. */
-static int key_of_scan_x(unsigned code) {
-    static const unsigned char later[] = {KEY_PAD_ENTER, KEY_RIGHT_CONTROL, KEY_PAD_DIVIDE, 0, KEY_RIGHT_ALT, 0, KEY_HOME, KEY_UP, KEY_PAGE_UP,
-                                          KEY_LEFT, KEY_RIGHT, KEY_END, KEY_DOWN, KEY_PAGE_DOWN, KEY_INSERT, KEY_DELETE};
-    int scan = (int)code - 8;
-    if (scan >= 96 && scan < 96 + (int)sizeof later) return later[scan - 96];
-    return scan == 125 || scan == 126 ? KEY_SUPER : key_of_scan(scan);
-}
+/* X counts keys from 8. */
+static int key_of_scan_x(unsigned code) { return key_of_evdev((int)code - 8); }
 
 const char *wnd_says(void) { return orion_text_from_c(says); }
 void *wnd_handle(int which) { return which ? (void *)window : (void *)display; }
