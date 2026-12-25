@@ -11,6 +11,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
   it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
   what one hears. `examples/skies` is a farm to try it on.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
