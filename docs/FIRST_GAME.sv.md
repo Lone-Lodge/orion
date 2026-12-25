@@ -351,6 +351,7 @@ Lägg en bild som heter `icon.png`, 256 gånger 256 punkter, bredvid spelet, så
 
 | Om du vill ha | så läs |
 |---|---|
+| att trycka på en sak i spelet, flytta den och få det sparat | [`inspect`](../orbs/inspect/README.md) |
 | menyer, knappar och inställningar | [`ui`](../orbs/ui/README.md) |
 | egna regler: ett staket, ett annat tak | [`rules`](../orbs/rules/README.md) |
 | kullar, stränder och skogar | [`terrain`](../orbs/terrain/README.md) |
