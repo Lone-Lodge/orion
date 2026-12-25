@@ -399,6 +399,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page that calls into its program from the start** - it could come in half way through the
   first picture, while the card made its shaders, and end with `exit 70`. `orionScreen` now
   answers when the first picture is there, and later shaders are waited for between pictures.
+- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
+  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
+  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
