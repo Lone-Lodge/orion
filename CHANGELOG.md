@@ -167,7 +167,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   so that a whole town can be followed while it is drawn.
 - **`face` orb** - faces that look at things, blink, feel six feelings and any mix of them, and speak.
   Everybody is made up from a seed, as a mix of the ways heads differ (from ICT-FaceKit, MIT), with
-  49 muscles, teeth, lashes, brows and six ways to cut the hair. A line in a `film` or a number from `mind` says what
+  49 muscles, teeth, lashes, brows, beards and six ways to cut the hair, still or to pull and blow in. A line in a `film` or a number from `mind` says what
   they feel. `examples/faces` has one to talk to and two who quarrel.
 - **`voice` orb** - written words read aloud in Swedish or English by a voice that is worked out, and how
   the mouth stands meanwhile, for that or for any sound file.
