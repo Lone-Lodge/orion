@@ -34,7 +34,7 @@
   <div id="tools"></div>
   <label><button id="slow" type="button" aria-pressed="false"></button><input id="moment" type="range" min="0" max="0" value="0"><output id="clock">0.0 s</output></label>
 </footer>
-<script src="orion_host.js"></script>
+<script id="host" src="orion_host.js"></script>
 <script>
 {
 const swedish = navigator.language.startsWith('sv');
@@ -129,7 +129,7 @@ function program(vertex, fragment) {
 }
 
 let programs, forms = [], shards, land, plain, shadow, heights;
-function setUp(read) {
+function setUp(made, ground) {
   const nothing = 'out vec4 o; void main() { o = vec4(1.0); }';
   programs = {
     pieces: program(`${PIECE} out vec3 p, n, c, own; flat out float glow;
@@ -171,14 +171,13 @@ function setUp(read) {
         s = mix(s, vec3(1.0, 0.87, 0.74), cloud * 0.6); o = vec4(shown(s, eye + d), 1.0); }`),
   };
   // `corner` lies as at, facing, on; `Shown` as at, turned, size, paint.
-  const mesh = (corners, faces, pieces) => {
+  const mesh = ([corners, order], pieces) => {
     const vao = gl.createVertexArray(), stock = pieces && gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, read(corners, 32), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
     [[0, 0], [1, 12]].forEach(([slot, off]) => { gl.enableVertexAttribArray(slot); gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 32, off); });
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    const order = read(faces, 12);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, order, gl.STATIC_DRAW);
     if (pieces) {
       gl.bindBuffer(gl.ARRAY_BUFFER, stock);
@@ -189,14 +188,14 @@ function setUp(read) {
     gl.bindVertexArray(null);
     return { vao, stock, count: order.byteLength / 4, many: 0 };
   };
-  for (let i = 0n; i < town.form_count(); i++) forms.push(mesh(town.corners_in(i), town.faces_in(i), true));
+  forms = made.map((one) => mesh(one, true));
   // Shards have the corners they are drawn with where they are: at, facing, paint.
   shards = { vao: gl.createVertexArray(), stock: gl.createBuffer(), many: 0 };
   gl.bindVertexArray(shards.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, shards.stock);
   [[0, 0], [1, 12], [6, 24]].forEach(([slot, off]) => { gl.enableVertexAttribArray(slot); gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 36, off); });
   gl.vertexAttrib4f(3, 0, 0, 0, 1); gl.vertexAttrib4f(4, 0, 0, 0, 1); gl.vertexAttrib4f(5, 1, 1, 1, 1);
-  land = mesh(town.land_corners(), town.land_faces());
+  land = mesh(ground);
   plain = gl.createVertexArray();
   shadow = { picture: gl.createTexture(), frame: gl.createFramebuffer() };
   gl.bindTexture(gl.TEXTURE_2D, shadow.picture);
@@ -206,7 +205,7 @@ function setUp(read) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadow.picture, 0);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   // How high the land is, for the water to know where its edge goes.
-  const all = new Float32Array(read(town.land_corners(), 32).slice().buffer), side = Math.sqrt(all.length / 8);
+  const all = new Float32Array(ground[0].buffer), side = Math.sqrt(all.length / 8);
   heights = gl.createTexture();
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, heights);
@@ -284,29 +283,155 @@ function drawAll(shade, now, eyes) {
   gl.disable(gl.BLEND);
 }
 
-// --- Orion, and the finger ---
-let town, fresh = true;
-async function run() {
-  if (!gl) throw new Error('WebGL 2');
-  const host = orionHost((text) => console.log(text));
-  const file = self.RUINS ?? await (await fetch('ruins.wasm')).arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(file, { env: host.env });
-  town = host.start(instance);
-  town.start();
+// --- Orion ---
+// It runs beside the page, so that one can look around at full speed however much falls.
+// This whole function is sent there, and may use nothing outside it but `orionHost`.
+function engine(port) {
+  let town, host, fresh = true, behind = false, owed = 0, dear = 1, spare = null, line = [];
   // An Orion list: how much room it has, how many it holds, and then the items.
   const read = (list, size) => new Uint8Array(host.memory.buffer, Number(list) + 16, Number(new DataView(host.memory.buffer).getBigInt64(Number(list) + 8, true)) * size);
-  setUp(read);
-  choose(tool);
+  const copy = (list, size) => read(list, size).slice();
+  const hears = {
+    hello: () => port.postMessage({}),
+    async start(file) {
+      host = orionHost((text) => console.log(text));
+      const { instance } = await WebAssembly.instantiate(file, { env: host.env });
+      town = host.start(instance);
+      town.start();
+      town.step();
+      const forms = [];
+      for (let i = 0n; i < town.form_count(); i++) forms.push([copy(town.corners_in(i), 32), copy(town.faces_in(i), 12)]);
+      port.postMessage({ ready: { forms, land: [copy(town.land_corners(), 32), copy(town.land_faces(), 12)] } });
+    },
+    // So much time has passed on the screen: go on as far, and say what there is to draw.
+    // `room` is the last picture, given back to be filled again.
+    on({ passed, room }) {
+      let steps = 0, spent = 0;
+      spare = room ?? spare;
+      if (!behind) {
+        // As many steps as there is time for. Only a machine that cannot keep up shows it slower.
+        owed = Math.min(owed + passed, 17 * Math.max(1, Math.min(4, Math.floor(32 / dear))));
+        for (; owed >= 1000 / 60; owed -= 1000 / 60) {
+          const t = performance.now();
+          if (!town.step()) { owed = 0; break; }
+          const took = performance.now() - t;
+          dear += (took - dear) * 0.1;
+          spent += took;
+          steps++;
+          fresh = true;
+        }
+      }
+      const told = { steps, spent, first: Number(town.first_step()), now: Number(town.now_at()), stones: Number(town.how_many()) };
+      if (fresh) {
+        if (behind) town.see_then(); else town.see_now();
+        // Asked for first: the memory is another one when it has grown.
+        const lists = [];
+        for (let i = 0n; i < town.form_count(); i++) lists.push([town.pieces_of(i), 52]);
+        lists.push([town.shards_now(), 36]);
+        const views = lists.map(([list, size]) => read(list, size)), bytes = views.reduce((sum, v) => sum + v.length, 0);
+        const all = spare && spare.byteLength >= bytes ? spare : new ArrayBuffer(bytes + 100000);
+        let at = 0;
+        told.parts = views.map((v) => { new Uint8Array(all).set(v, at); at += v.length; return v.length; });
+        told.all = all;
+        spare = null;
+        fresh = false;
+      }
+      port.postMessage({ told }, told.all ? [told.all] : []);
+    },
+    throw: (at) => town.throw(...at),
+    set_off: (at) => town.set_off(...at),
+    // One more place on the line that is drawn, if it is some way from the last.
+    mark(way) {
+      town.look_at(...way);
+      const [x, y, z] = [0n, 1n, 2n].map((i) => town.looked_at(i)), last = line.at(-1);
+      if (last && Math.hypot(x - last[0], z - last[1]) < 0.5) return;
+      line.push([x, z]);
+      town.draw_to(x, z);
+      port.postMessage({ mark: [x, Math.max(y, 0) + 0.2, z] });
+    },
+    drawn(which) { line = []; town.draw_done(BigInt(which)); },
+    look_back(step) { behind = true; town.look_back_to(BigInt(step)); fresh = true; },
+    go_back(step) { behind = false; owed = 0; town.go_back_to(BigInt(step)); fresh = true; },
+  };
+  // One thing at a time, in the order it was asked for.
+  let turn = Promise.resolve();
+  port.onmessage = ({ data: [name, what] }) => { turn = turn.then(() => hears[name](what)).catch((e) => port.postMessage({ fault: e.message })); };
+}
 
+// Both ends of a wire, for a page that may not have a worker.
+async function beside() {
+  const host = $('host'), text = host.textContent || await (await fetch(host.src)).text();
+  try {
+    const worker = new Worker(URL.createObjectURL(new Blob([text, `;(${engine})(self);`], { type: 'text/javascript' })));
+    await new Promise((well, badly) => { worker.onerror = badly; worker.onmessage = well; worker.postMessage(['hello']); setTimeout(badly, 4000); });
+    return worker;
+  } catch {
+    const { port1, port2 } = new MessageChannel();
+    engine(port2);
+    return port1;
+  }
+}
+
+// --- The page ---
+async function run() {
+  if (!gl) throw new Error('WebGL 2');
+  const file = self.RUINS ?? await (await fetch('ruins.wasm')).arrayBuffer();
+  const town = await beside(), tell = (name, what, given) => town.postMessage([name, what], given ?? []);
   const slider = $('moment');
-  let behind = false, wanted = -1, owed = 0, spent = 0, steps = 0, dear = 0;
-  const tell = (step) => { $('clock').textContent = `${(step / 60).toFixed(1)} s`; };
+  let behind = false, wanted = -1, picture = null, fresh = false, waits = true, began = 0, late = false, room;
+  let spent = 0, steps = 0;
+  // The line that is being drawn: small stones on the ground until it is let go.
+  let marks = [];
+  const clock = (step) => { $('clock').textContent = `${(step / 60).toFixed(1)} s`; };
+  const ask = () => {
+    const now = performance.now(), passed = Math.min(now - began, 70) * ($('slow').getAttribute('aria-pressed') === 'true' ? 0.2 : 1);
+    began = now;
+    waits = true;
+    late = false;
+    if (wanted >= 0) { tell('look_back', wanted); wanted = -1; }
+    tell('on', { passed, room }, room ? [room] : []);
+    room = undefined;
+  };
+  const answers = {
+    ready({ forms: made, land: ground }) {
+      setUp(made, ground);
+      choose(tool);
+      gl.enable(gl.DEPTH_TEST);
+      look();
+      ask();
+      if (!self.held) requestAnimationFrame(frame);
+    },
+    told(it) {
+      waits = false;
+      steps += it.steps;
+      spent += it.spent;
+      if (it.all) {
+        if (picture) room = picture.all;
+        picture = it;
+        fresh = true;
+      }
+      if (!behind) {
+        slider.min = it.first;
+        slider.max = slider.value = it.now;
+        clock(it.now);
+      }
+      if (steps >= 30) { $('pace').textContent = words.pace(it.stones, (spent / steps).toFixed(1)); spent = steps = 0; }
+      // The screen has been drawn since it was asked: on with it.
+      if (late) ask();
+    },
+    mark(at) { if (drawing) { marks.push(at); fresh = true; } },
+    fault(why) { $('hint').textContent = words.fault + why; console.error(why); },
+  };
+  town.onerror = null;
+  town.onmessage = ({ data }) => { for (const [name, what] of Object.entries(data)) answers[name]?.(what); };
+  tell('start', file);
+
   // While the time line is held we only look at the past; let go, and it goes on from there.
-  slider.addEventListener('input', () => { behind = true; wanted = +slider.value; tell(wanted); $('hint').textContent = words.back; });
+  slider.addEventListener('input', () => { behind = true; wanted = +slider.value; clock(wanted); $('hint').textContent = words.back; });
   slider.addEventListener('change', () => {
     if (!behind) return;
-    town.go_back_to(BigInt(slider.value));
-    behind = false; wanted = -1; owed = 0; fresh = true;
+    tell('go_back', +slider.value);
+    behind = false; wanted = -1;
     slider.max = slider.value;
     choose(tool);
   });
@@ -315,22 +440,13 @@ async function run() {
 
   const fingers = new Map();
   let drawing = false, moved = 0;
-  // The line that is being drawn: small stones on the ground until it is let go.
-  let marks = [];
-  const mark = (e) => {
-    town.look_at(...way(e));
-    const [x, y, z] = [0n, 1n, 2n].map((i) => town.looked_at(i)), last = marks.at(-1);
-    if (last && Math.hypot(x - last[0], z - last[2]) < 0.5) return;
-    marks.push([x, Math.max(y, 0) + 0.2, z]);
-    town.draw_to(x, z);
-    fresh = true;
-  };
   canvas.addEventListener('pointerdown', (e) => {
+    if (!axes) return;
     canvas.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     moved = fingers.size > 1 ? 99 : 0;
     const which = TOOLS.find(([name]) => name === tool)[1];
-    if (fingers.size === 1 && which !== null && e.button === 0) { drawing = true; marks = []; mark(e); }
+    if (fingers.size === 1 && which !== null && e.button === 0) { drawing = true; marks = []; tell('mark', way(e)); }
   });
   canvas.addEventListener('pointermove', (e) => {
     const before = fingers.get(e.pointerId);
@@ -338,7 +454,7 @@ async function run() {
     const now = [e.clientX, e.clientY];
     moved += Math.abs(now[0] - before[0]) + Math.abs(now[1] - before[1]);
     const other = [...fingers].find(([id]) => id !== e.pointerId);
-    if (drawing && !other) { mark(e); fingers.set(e.pointerId, now); return; }
+    if (drawing && !other) { tell('mark', way(e)); fingers.set(e.pointerId, now); return; }
     const part = other ? 0.5 : 1;
     camera.turn -= (now[0] - before[0]) * 0.006 * part;
     camera.tilt = Math.min(1.45, Math.max(0.12, camera.tilt + (now[1] - before[1]) * 0.005 * part));
@@ -347,15 +463,15 @@ async function run() {
   });
   const lift = (e) => {
     if (!fingers.delete(e.pointerId) || fingers.size) return;
-    if (drawing) { drawing = false; marks = []; town.draw_done(TOOLS.find(([name]) => name === tool)[1]); fresh = true; return; }
+    if (drawing) { drawing = false; marks = []; tell('drawn', TOOLS.find(([name]) => name === tool)[1]); fresh = true; return; }
     if (moved > 8 || e.type !== 'pointerup' || behind) return;
     const from = way(e);
-    if (tool === 'bomb') town.set_off(...from);
+    if (tool === 'bomb') tell('set_off', from);
     if (tool === 'ball') {
       // From a little in front of the eye, so that it is seen to fly.
       const start = Math.max(3, camera.far * 0.45);
       const at = [0, 1, 2].map((i) => from[i] + from[i + 3] / Math.hypot(...from.slice(3)) * start);
-      town.throw(at[0], at[1] - 0.8, at[2], from[3], from[4], from[5]);
+      tell('throw', [at[0], at[1] - 0.8, at[2], from[3], from[4], from[5]]);
     }
   };
   canvas.addEventListener('pointerup', lift);
@@ -364,54 +480,35 @@ async function run() {
   const zoom = (by) => { camera.far = Math.min(95, Math.max(12, camera.far * by)); };
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
 
-  gl.enable(gl.DEPTH_TEST);
-  let slow = 0, last = 0, was = performance.now();
-  const go = () => {
-    const t = performance.now();
-    if (!town.step()) { owed = 0; return; }
-    const took = performance.now() - t;
-    dear += (took - dear) * 0.1;
-    spent += took;
-    steps++;
-    fresh = true;
-    slider.min = Number(town.first_step()); slider.max = slider.value = Number(town.now_at());
-    tell(+slider.value);
+  // How long a drawn screen takes, and with how many dots. Fewer of them on a machine
+  // that does not keep up, as long as it helps.
+  let last = 0, paces = [], before = 0;
+  const pace = (took) => {
+    if (took > 200 || before < 0) return;
+    if (paces.push(took) < 30) return;
+    const usual = paces.sort((a, b) => a - b)[15];
+    paces = [];
+    if (before && usual > before * 0.9) { sharp = Math.min(1, sharp / 0.75); before = -1; return; }
+    if (before >= 0 && usual > 21 && sharp > 0.5) { before = usual; sharp *= 0.75; } else if (before > 0) before = 0;
   };
-  go();
   const frame = (ms) => {
-    // Fewer dots on a machine that does not keep up.
-    slow = ms - last > 40 ? slow + 1 : Math.max(0, slow - 0.2);
-    if (slow > 25 && sharp > 0.6) { sharp *= 0.8; slow = 0; }
+    pace(ms - last);
     last = ms;
     const dots = Math.min(devicePixelRatio, 2) * sharp, w = Math.round(canvas.clientWidth * dots), h = Math.round(canvas.clientHeight * dots);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const passed = Math.min(ms - was, 50);
-    was = ms;
-    if (behind) {
-      if (wanted >= 0) { town.look_back_to(BigInt(wanted)); wanted = -1; fresh = true; }
-    } else {
-      // The same steps however fast the screen is. A machine that cannot keep up shows it
-      // slower, and never otherwise.
-      owed = Math.min(owed + passed * ($('slow').getAttribute('aria-pressed') === 'true' ? 0.2 : 1), dear > 12 ? 17 : 34);
-      for (; owed >= 1000 / 60; owed -= 1000 / 60) go();
-    }
-    if (steps >= 30) { $('pace').textContent = words.pace(town.how_many(), (spent / steps).toFixed(1)); spent = steps = 0; }
-    if (fresh) {
-      if (behind) town.see_then(); else town.see_now();
-      forms.forEach((f, i) => {
-        // Asked for first: the memory is another one when it has grown.
-        const list = town.pieces_of(BigInt(i)), bytes = read(list, 52);
-        f.many = bytes.length / 52;
+    if (waits) late = true; else ask();
+    if (fresh && picture) {
+      let at = 0;
+      [...forms, shards].forEach((f, i) => {
+        const bytes = new Uint8Array(picture.all, at, picture.parts[i]), size = f === shards ? 36 : 52;
+        at += bytes.length;
+        f.many = bytes.length / size;
         gl.bindBuffer(gl.ARRAY_BUFFER, f.stock);
         const more = i === 1 ? new Float32Array(marks.flatMap(([x, y, z]) => [x, y, z, 0, 0, 0, 1, 0.45, 0.45, 0.45, 0.86, 0.75, 0.6])) : [];
         gl.bufferData(gl.ARRAY_BUFFER, bytes.length + more.length * 4, gl.DYNAMIC_DRAW);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, bytes);
         if (more.length) { gl.bufferSubData(gl.ARRAY_BUFFER, bytes.length, more); f.many += marks.length; }
       });
-      const loose = read(town.shards_now(), 36);
-      shards.many = loose.length / 36;
-      gl.bindBuffer(gl.ARRAY_BUFFER, shards.stock);
-      gl.bufferData(gl.ARRAY_BUFFER, loose, gl.DYNAMIC_DRAW);
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.frame);
       gl.viewport(0, 0, SHADOW, SHADOW);
       gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -427,12 +524,8 @@ async function run() {
     drawAll(false, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms / 1000, look());
     if (!self.held) requestAnimationFrame(frame);
   };
-  look();
-  self.frame = frame;
-  self.camera = camera;
-  self.town = town;
-  self.go = (n) => { for (let i = 0; i < n; i++) go(); };
-  if (!self.held) requestAnimationFrame(frame);
+  // For whoever tries the page out from the console.
+  Object.assign(self, { frame, camera, tell });
 }
 run().catch((e) => { $('hint').textContent = words.fault + e.message; console.error(e); });
 }
