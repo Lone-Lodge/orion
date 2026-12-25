@@ -392,6 +392,10 @@ static void on_input(ANativeActivity *a, AInputQueue *q) { (void)a; AInputQueue_
 static void on_input_gone(ANativeActivity *a, AInputQueue *q) { (void)a; AInputQueue_detachLooper(q); }
 static void on_focus(ANativeActivity *a, int has) {
     (void)a;
+    if (has && ended) {   /* the box has been read */
+        ANativeActivity_finish(app);
+        return;
+    }
     if (has) fill_screen();
     TOLD(in_front_next = has);
 }
