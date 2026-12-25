@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+=======
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`hero` orb** - a figure that somebody steers: it walks, runs, jumps, climbs walls, comes up
   over edges, rides lifts, and lifts, carries and throws what is loose. `examples/tower` is a
   ruin to try it in, from behind or through its eyes.
