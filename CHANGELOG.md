@@ -49,6 +49,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   moment in many ways and `best_future` chooses, which is a player that needs no training.
   `keep_watch` plays beside the running game and tells when a change breaks a goal, or mends
   it. `examples/futures` is a rocket that lands so, with three goals to try to break.
+- **`players` orb** - several players in the same world. Only what the hands do is sent; what
+  one does is seen at once, and time is turned back where a guess about the others was
+  wrong. Works over a net that is late and loses things, and one can come and go at any time.
+  `examples/marbles` is a game to try it on, in windows and pages at once.
+- **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
+  pages, a WebSocket at the same port, where the page itself is had too.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
