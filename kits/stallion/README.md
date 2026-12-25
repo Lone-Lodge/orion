@@ -21,12 +21,13 @@ draw_scene(edit r, v, scene + drawn_stallion(it, [living_stallion(s, bay)]))
 - **A hoof stands where it came down** until it is lifted. The legs are bent from there, as those of a horse
   can be: the knee is locked while the leg carries, and stifle and hock bend together.
 - **`ground`** is how high the ground is at a place, so it walks on hills too.
+- **`saddle_of(s, body)`** is where a rider sits, and how the back leans there. There is no saddle yet.
 - **The muscles work by themselves**, by which legs carry and how fast it goes. `tense` makes it work harder than that.
-- **A `Coat`** is a colour, how dark the legs and nose are, how much it shines, and its dapples: `bay`, `black_coat`, `chestnut`
+- **A `HorseCoat`** is a colour, how dark the legs and nose are, how much it shines, and its dapples: `bay`, `black_coat`, `chestnut`
   and `grey`, or your own.
-- **It has no mane or tail hair.** That is [`hair`](../hair/README.md), as in `examples/sinews`.
+- **It has no mane or tail hair.** That is [`hair`](../../orbs/hair/README.md), as in `examples/sinews`.
 
-[`ride`](../ride/README.md) has a horse one sits on, of wood and with its own way of moving. They are not joined yet.
+[`ride`](../../orbs/ride/README.md) has a horse one sits on, of wood and with its own way of moving. They are not joined yet.
 
 ## Where it comes from
 

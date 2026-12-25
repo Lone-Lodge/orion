@@ -1,10 +1,10 @@
 # How the horse is made
 
-`orbs/stallion/horse.flesh` comes from here. Nobody needs to run it to use it.
+`kits/stallion/horse.flesh` comes from here. Nobody needs to run it to use it.
 
 ```sh
 python3 -m venv /tmp/v && /tmp/v/bin/pip install bpy numpy scipy numba trimesh libigl
-cd tools/horse && /tmp/v/bin/python bake.py <horse_head.gltf> ../../orbs/stallion/horse.flesh    # a minute and a half
+cd tools/horse && /tmp/v/bin/python bake.py <horse_head.gltf> ../../kits/stallion/horse.flesh    # a minute and a half
 ```
 
 `horse_head.gltf` is [horse_head](https://polyhaven.com/a/horse_head) by Tina at Poly Haven, CC0 1.0. All else is made from numbers here.
