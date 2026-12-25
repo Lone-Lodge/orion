@@ -49,6 +49,11 @@ define main():
   metres away it is drawn. What is behind other things is left out too: each picture is first
   asked by how far away things were in the one before, then again by how far away they are
   now, so nothing is missing when it comes in sight. `render.hides = false` turns that off.
+- **`mixed(meshes, 44)`** makes one model of many, so that trees, stones and houses can lie in
+  one list. The card goes through each list several times for every picture, so on a phone it
+  is the number of lists that costs, not how much there is in them. `as_kind(mixed, n, copy)`
+  is the items for a thing that looks as mesh `n`. 44 is how many triangles a piece has: a
+  larger mesh becomes several items, a smaller one is filled up.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
 - **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
@@ -148,7 +153,9 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
 6. The glow around what is bright, near and far, then colours, and soft edges.
 
 It is drawn with up to two pixels for each that is seen, sideways and down, and with fewer
-when the card is late. `new_render(1.5)` settles it.
+when the card is late or the screen is so dense that nobody tells them apart. A card that is late
+also gets coarser pieces, shadows that last for some pictures and less light to follow.
+`new_render(1.5)` settles it, and leaves nothing out.
 
 A look with corners of its own may move them farther out than the model reaches: say so in
 `Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is

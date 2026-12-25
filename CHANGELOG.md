@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
+  country without an end asks the card for 145 works and 89 drawings a picture instead of 534
+  and 350, and draws no village behind the eye.
 - **Building in a running game no longer makes it stop.** A new wall across a town took up to a
   quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
   `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
@@ -161,7 +164,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
 - **`face` orb** - faces that look at things, blink, feel six feelings and any mix of them, and speak.
-  Everybody is made up from a seed. A line in a `film` or a number from `mind` says what
+  Everybody is made up from a seed, as a mix of the ways heads differ (from ICT-FaceKit, MIT), with
+  49 muscles, teeth, lashes, brows and six ways to cut the hair. A line in a `film` or a number from `mind` says what
   they feel. `examples/faces` has one to talk to and two who quarrel.
 - **`voice` orb** - written words read aloud in Swedish or English by a voice that is worked out, and how
   the mouth stands meanwhile, for that or for any sound file.

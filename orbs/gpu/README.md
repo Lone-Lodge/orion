@@ -37,6 +37,8 @@ define main():
   `work` writes one `Amount` in a kept list, and nothing has to come back to the program.
 - **`work(f)`** and **`compute(work, given)`** let the card count: once for every item of
   the list it writes.
+- **`compute_counted(work, turns, given)`** takes only as many turns as a `work` has written
+  in `turns` with `turns_for(n)`.
 
 **What shaders read** is given in the order they ask, first those of the corners:
 
