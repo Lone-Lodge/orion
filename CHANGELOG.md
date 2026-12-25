@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
+  country without an end asks the card for 145 works and 89 drawings a picture instead of 534
+  and 350, and draws no village behind the eye.
 - **Building in a running game no longer makes it stop.** A new wall across a town took up to a
   quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
   `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
