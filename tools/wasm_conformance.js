@@ -418,7 +418,7 @@ public define start():
 public define turn() -> number:
     edit g: Game = slot_get("game")
     edit live: Bridge<Game, Parts> = slot_get("live")
-    ask(edit live, "see gull")
+    ask_game(edit live, "see gull")
     if meet(edit live, edit g, stand, parts_now): step(edit g)
     slot_set("game", g)
     slot_set("live", live)

@@ -16,6 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`adventure` orb** - one figure to steer among solid things, with a camera, ready made: a
   game to walk around in is three calls, and all of `hero`, `steer`, `camera` and `physics`
   lies open in it.
+- **`inspect` orb** - look inside a game while it runs. F1 shows the things of its scene as a tree
+  with their values; a thing pressed in the picture is found in the tree, it is pulled about with
+  arrows, and a value is dragged or written and seen at once. All of it lands in the scene's
+  file. `play_open` in place of `play` is all it takes. `examples/inspect` is a cove to try it on.
+- **`orbit ask undo`**, and `change_thing`, `undo_change` and `values_of` in `bridge`.
+- **`amount` in `ui`** - a number to drag sideways or write, and `show_row` for a long list.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
@@ -256,6 +262,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   or an `edit` parameter, and also as `append(append(xs, a), b)` and `xs += [a, b]`. Whether somebody
   else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
   `orbit slowfacts`, which listed those that copied, is gone.
+- `ask` in `bridge` is called `ask_game`, so that it can be used beside `ask` in `ui`.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
