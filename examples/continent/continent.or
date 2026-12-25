@@ -208,7 +208,7 @@ define town_step(edit l: Land):
         m = l.marks[w.next]
         w.next += 1
         if m.kind is "town":
-            w.built = append(w.built, kept_hold(l.built, m, stamp_round(w.land, m, trees_of(l.marks)), w.land, trees_of(l.marks)))
+            w.built = append(w.built, kept_hold(l.built, m, stamp_round(w.land, m, beside_it(l.marks, m)), w.land, beside_it(l.marks, m)))
             break
     # The walls last: they have a gate where a road goes through.
     if w.next >= length(l.marks):
@@ -277,10 +277,10 @@ define door_of(m: Mark, built: list of Hold) -> Vec3:
     if m.kind is "tree" then add(m.at, vec3(m.size * 0.13, 0, m.size * 0.1)) else m.at
 
 # Another number when the ground there is another, or the roads.
-define stamp_round(t: Terrain, m: Mark, trees: list of Mark) -> number:
+define stamp_round(t: Terrain, m: Mark, others: list of Mark) -> number:
     edit out = 1
-    loop o in trees:
-        if distance(o.at, m.at) < m.size * 1.3 + trunk_wide(o): out = (out * 31 + o.id * 7 + to_whole(o.size * 16) + to_whole(o.at.x + o.at.z * 3) + 10000000) % 1000000007
+    loop o in others:
+        if o.kind is "town" or distance(o.at, m.at) < m.size * 1.3 + trunk_wide(o): out = (out * 31 + o.id * 7 + to_whole(o.size * 16) + to_whole(o.at.x + o.at.z * 3) + 10000000) % 1000000007
     loop k in 0 until 24:
         r = round_at(k * 0.618)
         p = add(m.at, scale(vec3(r.x, 0, r.y), m.size * 1.3 * k / 24))
@@ -290,55 +290,80 @@ define stamp_round(t: Terrain, m: Mark, trees: list of Mark) -> number:
             if q.kind is "road" and distance(q.points[0], m.at) < m.size + 150: out = (out * 31 + to_whole(q.points[0].x * 16) + to_whole(q.points[0].z * 16) * 7 + 10000000) % 1000000007
     out
 
-define kept_hold(before: list of Hold, m: Mark, ground: number, t: Terrain, trees: list of Mark) -> Hold:
+define kept_hold(before: list of Hold, m: Mark, ground: number, t: Terrain, others: list of Mark) -> Hold:
     loop h in before:
         if h.mark is m and h.ground is ground: return h
-    if m.kind is "castle" then Hold{..hold_of(t, m, high_at(t, m.at)), ground: ground} else town_of(t, m, ground, trees)
+    if m.kind is "castle" then Hold{..hold_of(t, m, high_at(t, m.at)), ground: ground} else town_of(t, m, ground, others)
 
 # The line that a town is: a ring that is not quite round.
 define town_line(m: Mark) -> Line:
     ring = loop k in 0 to 14:
         r = round_at(k % 14 / 14)
-        far = m.size * (0.88 + 0.2 * chance_of(m.id * 57 + k % 14))
+        far = wall_far(m, k)
         collect vec3(m.at.x + r.x * far, 0, m.at.z + r.y * far)
     draw_plan(m.id, "town", ring)
 
-define town_of(t: Terrain, m: Mark, ground: number, trees: list of Mark, ploughs = true) -> Hold:
+define town_of(t: Terrain, m: Mark, ground: number, others: list of Mark, ploughs = true) -> Hold:
     there = terrain_round(t, m)
     near_roads = loop q in t.lines where q.kind is "road" and distance(q.points[0], m.at) < m.size + 260 or q.kind is "river": collect q
     land = Terrain{..there, lines: near_roads}
     line = town_line(m)
-    lines = round_trunks(town_lines(land, line), trees)
+    lines = round_others(town_lines(land, line), m, others)
     grows = (p: Vec3) -> truth: has(["meadow", "wood", "steppe", "palm grove", "heath", "pine wood"], biome_at(there, p))
-    fields = if ploughs then field_lines(land, line, grows) else []
+    ploughed = if ploughs then field_lines(land, line, grows) else []
+    fields = loop q in ploughed where not any(q.points, (p: Vec3) -> truth: in_town(others, p)): collect q
     Hold{mark: m, high: high_at(there, m.at), ground: ground, lines: lines, fields: fields, stands: town_stands(there, m, lines, near_roads, fields), door: m.at}
 
-define trees_of(marks: list of Mark) -> list of Mark: loop m in marks where m.kind is "tree": collect m
+# What a town has to make room for: the giant trees, and the towns so close that the two are one.
+define beside_it(marks: list of Mark, m: Mark) -> list of Mark:
+    loop o in marks where o.kind is "tree" or (o.kind is "town" and o.id is not m.id and distance(vec3(o.at.x, 0, o.at.z), vec3(m.at.x, 0, m.at.z)) < (o.size + m.size) * 1.1): collect o
 
 # How far from the middle of a giant tree nobody builds.
 define trunk_wide(m: Mark) -> f32: m.size * 0.18 + 5
 
-define in_trunk(trees: list of Mark, p: Vec3) -> truth:
-    loop m in trees:
-        if distance(vec3(m.at.x, 0, m.at.z), vec3(p.x, 0, p.z)) < trunk_wide(m): return true
-    false
+define in_trunk(others: list of Mark, p: Vec3) -> truth:
+    any(others, (o: Mark) -> truth: o.kind is "tree" and distance(vec3(o.at.x, 0, o.at.z), vec3(p.x, 0, p.z)) < trunk_wide(o))
 
-# A town where a giant tree stands goes round it: no house is there, and a street ends before it.
-define round_trunks(lines: list of Line, trees: list of Mark) -> list of Line:
-    if length(trees) is 0: return lines
+define in_town(others: list of Mark, p: Vec3) -> truth:
+    any(others, (o: Mark) -> truth: o.kind is "town" and is_within(o, p))
+
+# How far the wall of a town is from its middle at corner `k` of 14.
+define wall_far(m: Mark, k: number) -> f32: m.size * (0.88 + 0.2 * chance_of(m.id * 57 + k % 14))
+
+define is_within(m: Mark, p: Vec3) -> truth:
+    x = p.x - m.at.x
+    z = p.z - m.at.z
+    off = sqrt(x * x + z * z)
+    if off > m.size * 1.1: return false
+    if off < 1: return true
+    turned = (atan2(z, x) / 6.2831853 + 1) * 14
+    k = to_whole(floor(turned))
+    left = turned - k
+    off < wall_far(m, k) * (1 - left) + wall_far(m, k + 1) * left
+
+# Two towns that touch are one: there is no wall between them, and the oldest keeps its houses where both would stand.
+define is_taken(m: Mark, others: list of Mark, kind: text, p: Vec3) -> truth:
+    if in_trunk(others, p): return true
+    any(others, (o: Mark) -> truth: o.kind is "town" and (kind is "wall" or kind is "keep" or o.id < m.id) and is_within(o, p))
+
+# A street or a wall ends where something else is, and a house there is not built at all.
+define round_others(lines: list of Line, m: Mark, others: list of Mark) -> list of Line:
+    if length(others) is 0: return lines
     edit out: list of Line = []
     loop q in lines:
-        if q.kind is not "road" and q.kind is not "wall":
-            if not any(q.points, (p: Vec3) -> truth: in_trunk(trees, p)): out = append(out, q)
+        kind = q.kind
+        if kind is not "road" and kind is not "wall":
+            if not any(q.points, (p: Vec3) -> truth: is_taken(m, others, kind, p)): out = append(out, q)
             continue
         edit now: list of Vec3 = []
         edit piece = 0
         way = straight(q.points)
         long = spline_length(way)
         many = max(1, to_whole(ceil(long / 6)))
-        points = if any(loop k in 0 to many: collect spline_at(way, long * k / many).at, (p: Vec3) -> truth: in_trunk(trees, p)) then (loop k in 0 to many: collect spline_at(way, long * k / many).at) else q.points
+        close = loop k in 0 to many: collect spline_at(way, long * k / many).at
+        points = if any(close, (p: Vec3) -> truth: is_taken(m, others, kind, p)) then close else q.points
         loop p in points:
-            if in_trunk(trees, p):
+            if is_taken(m, others, kind, p):
                 if length(now) > 1: out = append(out, Line{..q, id: q.id + piece * 7919, points: now})
                 piece += 1
                 now = []
@@ -581,9 +606,30 @@ define town_stands(t: Terrain, m: Mark, lines: list of Line, roads: list of Line
                 out = append(out, ToyAt{thing: if k is 4 then Toy.hay else Toy.stall, at: on_land(p), turned: towards(vec3(0 - r.x, 0, 0 - r.y)), size: 0.9, paint: roofs[k % 4]})
         else if q.kind is "wall":
             out = out + wall_stands(t, q, streets, paint, false)
+    out = out + grown_together(t, out)
     loop n, q in fields:
         if n % 5 is 2: out = append(out, toy_at(Toy.hay, on_land(mix(q.points[0], q.points[2], 0.5)), chance_of(n), paint))
         if n is 0: out = append(out, ToyAt{thing: Toy.mill, at: on_land(add(q.points[0], scale(sub(m.at, q.points[0]), 0.02))), turned: towards(vec3(0.3, 0, 1)), size: 1.15, paint: paint})
+    out
+
+# Houses side by side with a narrow gap between them have a lower part of a house in it, so that they are one row.
+define grown_together(t: Terrain, stands: list of ToyAt) -> list of ToyAt:
+    houses = loop s in stands where s.thing is Toy.cottage or s.thing is Toy.house or s.thing is Toy.longhouse or s.thing is Toy.inn: collect s
+    edit out: list of ToyAt = []
+    loop n, a in houses:
+        along = turn(a.turned, vec3(1, 0, 0))
+        loop k in n + 1 until length(houses):
+            b = houses[k]
+            way = vec3(b.at.x - a.at.x, 0, b.at.z - a.at.z)
+            off = magnitude(way)
+            if off > 22 or abs(b.at.y - a.at.y) > 1.2 or dot(along, turn(b.turned, vec3(1, 0, 0))) < 0.9: continue
+            if abs(dot(way, along)) < off * 0.93: continue
+            gap = off - (toy_room(a.thing).x * a.size + toy_room(b.thing).x * b.size) * 0.5
+            if gap < -0.5 or gap > 4.5: continue
+            side = scale(way, (toy_room(a.thing).x * a.size + gap) * 0.5 / off)
+            p = add(a.at, side)
+            low = clamp((gap + 2.6) / toy_room(Toy.cottage).x, 0.5, 0.85)
+            out = append(out, ToyAt{thing: Toy.cottage, at: vec3(p.x, high_at(t, p), p.z), turned: a.turned, size: low, paint: mix(a.paint, b.paint, 0.5)})
     out
 
 define nearest_of(all: list of Vec3, p: Vec3) -> f32:
@@ -711,7 +757,7 @@ roofs = [vec3(0.76, 0.28, 0.17), vec3(0.2, 0.36, 0.66), vec3(0.8, 0.45, 0.18), v
 define show_last(edit l: Land):
     m = l.marks[length(l.marks) - 1]
     if m.kind is "tree": return
-    new = if m.kind is "town" then town_of(l.wild, m, 0, trees_of(l.marks), false) else hold_of(l.wild, m, high_at(l.wild, m.at))
+    new = if m.kind is "town" then town_of(l.wild, m, 0, beside_it(l.marks, m), false) else hold_of(l.wild, m, high_at(l.wild, m.at))
     l.built = append((loop b in l.built where b.mark.id is not m.id: collect b), new)
 
 define remember(edit l: Land):
