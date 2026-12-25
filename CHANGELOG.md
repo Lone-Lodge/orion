@@ -324,12 +324,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **New names in the editor are quick again.** The server asked the compiler about every orb with a
+  field of the same name, also when it was a variable that got the new name: up to 40 seconds.
+- **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,
+  also when the file has a value of that name. That one was read, without a word.
 - **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
   whole 1, and was read as 5e-324.
 - **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
   gives out. A program that used both orbs was told to say which `Tile` it meant.
 - **A parameter's default is worked out by the orb that wrote it.** `use ui (new_ui)` was not enough
   to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
+  It may read the parameters before it: `seed: number = length(t.all)` found `t` only where the
+  caller had a `t` of its own.
 - **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
 - **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
@@ -337,6 +343,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
   of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
   Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
+- `orbit run` takes in what is saved while the first version is still being built. It was
+  missed until the code was changed again.
 - A picture that draws a great many kinds of things (more than 4,096 lists lent for one
   picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
