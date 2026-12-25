@@ -1,0 +1,2371 @@
+# ui - menus, buttons and what stands on the screen in a game.
+#
+#   menu  panel  column  row  grid  screen  pinned  over  pane  popup  long_list  layers  stands
+#   title  words  button  card  toggle  slider  choice  field  tabs  slot
+#   bar  ring  image  patch  gap  space  divider
+#   off  tip  tinted  centred  sized  grow  broad  also  drag  drop_on  pointed
+#   new_ui  ask  draw_ui  rest_of  Did  carrying  swept  Sweep
+#   read_out  press  carry  place_of
+#   Theme  night  day_theme
+#
+#   type Wish: play, volume, quit
+#
+#   view = menu([title("Island"), button("Play", play), slider("Sound", g.sound, volume), button("Quit", quit)])
+#   loop did in ask(edit g.ui, s, view):
+#       choose did.what:
+#           play then: ...
+#           volume then: g.sound = did.value
+#           quit then: ...
+#   draw_ui(edit g.ui, s)
+#
+# What is on the screen is a value made anew for every picture, and what the person did
+# comes back as the program's own words, so there is nothing to keep in step. See README.md.
+
+use gpu
+use math
+use shader
+use typeface
+use window
+
+# ----- What there is to show -----
+
+type Kind: a_text, a_button, a_toggle, a_slider, a_choice, a_field, a_bar, a_ring, an_image, a_gap, a_space, a_divider, a_column, a_row, a_grid, a_screen, a_place, a_pane, a_tabs, a_cell, a_layers, a_patch
+
+public type Edge: top_left, top, top_right, left, centre, right, bottom_left, bottom, bottom_right
+
+# One thing on the screen, and what is inside it. Made with the functions below. `does` is
+# what it says when it is used, at most one; `also` what the right button says; `carries`
+# what is dragged when it is dragged, and `takes` what it says when something is dropped on
+# it. `back` is what a menu says on escape.
+public type Part given wish: kind: Kind, says: text, does: list of wish, also: list of wish, carries: list of wish, takes: list of wish, back: list of wish, inside: list of Part<wish>, value: f32, low: f32, high: f32, step: f32, on: truth, off: truth, options: list of text, pick: number, wide: f32, tall: f32, size: f32, pad: f32, gap: f32, grows: truth, strong: truth, middle: truth, boxed: truth, menu: truth, popup: truth, sweeps: truth, dim: f32, edge: Edge, colour: list of Vec4, hint: text, sheet: list of Given
+
+# What was done. `what` is the word the program gave, `name` the same as text. The rest is
+# what it is now: `value` of a slider, `on` of a toggle, `pick` of a choice, `written` in a field,
+# `carried` what was dropped, `place` where in a picture, 0 to 1 from its upper left corner.
+public type Did given wish: what: wish, name: text, value: f32, on: truth, pick: number, written: text, carried: list of wish, place: Vec2
+
+define just_said given wish (what: wish) -> Did<wish>:
+    Did{what: what, name: "{what}", value: 0, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)}
+
+define plain given wish (kind: Kind, says: text, inside: list of Part<wish>) -> Part<wish>:
+    Part{kind: kind, says: says, does: [], also: [], carries: [], takes: [], back: [], inside: inside, value: 0, low: 0, high: 1, step: 0, on: false, off: false, options: [], pick: 0, wide: 0, tall: 0, size: 16, pad: 0, gap: 10, grows: false, strong: false, middle: false, boxed: false, menu: false, popup: false, sweeps: false, dim: 0, edge: centre, colour: [], hint: "", sheet: []}
+
+# What is chosen in: it lies in front of everything before it, takes the keys and the pad
+# while it is there, and scrolls when it is higher than the window. `back` is what escape
+# says, `[]` for nothing; `dim` how much darker the rest gets.
+public define menu given wish (inside: list of Part<wish>, back: list of wish = [], wide: f32 = 360, dim: f32 = 0.35) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_menu_is_steered_with_keys
+    require length(back) <= 1
+    Part{..plain(a_column, "", inside), boxed: true, menu: true, back: back, wide: wide, dim: dim, pad: 28}
+
+# A box with things in it, for what stands there while one plays.
+public define panel given wish (inside: list of Part<wish>, wide: f32 = 0) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_column, "", inside), boxed: true, wide: wide, pad: 14}
+
+# A small menu where the person last pressed: what one can do with a thing. A press beside
+# it says `back`.
+public define popup given wish (inside: list of Part<wish>, back: wish, wide: f32 = 220) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_the_right_button_opens_a_menu
+    Part{..plain(a_place, "", [Part{..plain(a_column, "", inside), boxed: true, menu: true, popup: true, back: [back], wide: wide, pad: 8, gap: 4}]), popup: true}
+
+# A window in the game: it is moved by its title, and lies in front of the others when it is
+# pressed. The title is also its name, so no two have the same. `back` is what its cross
+# says, `[]` for no cross; `edge` where it first stands. It scrolls when it is higher than `tall`.
+public define pane given wish (says: text, inside: list of Part<wish>, back: list of wish = [], wide: f32 = 320, tall: f32 = 0, edge: Edge = centre) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_pane_is_moved_by_its_title
+    require length(back) <= 1
+    Part{..plain(a_pane, says, inside), boxed: true, back: back, wide: wide, tall: tall, edge: edge, pad: 14}
+
+# A long list that is only made where it is seen: `each(i)` makes row number i, and every
+# row is `step` high. `name` is what its place is remembered by.
+public define long_list given wish (ui: Ui, name: text, count: number, each: function(number) -> Part<wish>, wide: f32 = 320, tall: f32 = 400, step: f32 = 48) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_long_list_makes_only_what_is_seen
+    require step > 0 and count >= 0
+    down = max(0, min(count * step - tall, kept(ui.scrolls, "list {name}", 0)))
+    first = max(0, floor(down / step) - 2)
+    last = min(count, first + ceil(tall / step) + 5)
+    edit rows: list of Part<wish> = [gap(first * step)]
+    loop i in first until last: rows = append(rows, Part{..plain(a_cell, "", [each(i)]), tall: step, gap: 4})
+    Part{..plain(a_column, "list {name}", append(rows, gap((count - last) * step))), wide: wide, tall: tall, gap: 0}
+
+# One under the other. With `tall` it is no higher than that, and scrolls.
+public define column given wish (inside: list of Part<wish>, wide: f32 = 0, tall: f32 = 0, gap: f32 = 10) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_column, "", inside), wide: wide, tall: tall, gap: gap}
+
+# Side by side, and on a new line where the room ends.
+public define row given wish (inside: list of Part<wish>, gap: f32 = 10) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_row_breaks_where_the_room_ends
+    Part{..plain(a_row, "", inside), gap: gap}
+
+# So many equally wide things in every line.
+public define grid given wish (across: number, inside: list of Part<wish>, gap: f32 = 8) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    require across > 0
+    Part{..plain(a_grid, "", inside), pick: across, gap: gap}
+
+# The whole window, for several things that each have a place in it, the last in front.
+# With `keys` arrows, enter and the pad steer in it also when there is no menu: for a game
+# that does not use them itself. With `sweeps` one can drag a rectangle over the game, see `swept`.
+public define screen given wish (inside: list of Part<wish>, keys = false, sweeps = false) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_screen, "", inside), on: keys, sweeps: sweeps}
+
+# At an edge or a corner of the window, or `centre`.
+public define pinned given wish (edge: Edge, inside: Part<wish>, margin: f32 = 16) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_place, "", [inside]), edge: edge, pad: margin}
+
+# Standing on a point of the window, in its pixels: a name over a head.
+public define over given wish (x: f32, y: f32, inside: Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_place, "", [inside]), on: true, low: x, high: y}
+
+public define title given wish (says: text) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_text, says, []), size: 34, strong: true, middle: true}
+
+# Text, on as many lines as it takes.
+public define words given wish (says: text) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_words_break_where_the_room_ends
+    plain(a_text, says, [])
+
+# `main` is for the one that is most likely wanted.
+public define button given wish (says: text, does: wish, main = false) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_click_says_its_word
+    Part{..plain(a_button, says, []), does: [does], strong: main}
+
+# A button with anything in it: a thing in a bag, a level to choose. `on` marks the one
+# that is chosen.
+public define card given wish (inside: list of Part<wish>, does: wish, on = false) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_button, "", inside), does: [does], on: on, pad: 10, gap: 4}
+
+# A place for a thing that is dragged with `drag` and `drop_on`. It does nothing by itself.
+public define slot given wish (inside: list of Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_dragged_to_a_place
+    Part{..plain(a_button, "", inside), pad: 10, gap: 4}
+
+# Names in a row, of which one is chosen: `did.pick`. What belongs to it the program puts
+# below. A pad turns them with l1 and r1.
+public define tabs given wish (names: list of text, pick: number, does: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_tabs_are_turned
+    require pick >= 0 and pick < length(names)
+    Part{..plain(a_tabs, "", []), options: names, pick: pick, does: [does]}
+
+# On or off. `did.on` is what it is now.
+public define toggle given wish (says: text, on: truth, does: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_controls_say_what_they_are_now
+    Part{..plain(a_toggle, says, []), on: on, does: [does]}
+
+# A number from `low` to `high`. `did.value` is what it is now. With a `step` it stops at
+# whole steps.
+public define slider given wish (says: text, value: f32, does: wish, low: f32 = 0, high: f32 = 1, step: f32 = 0) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_controls_say_what_they_are_now
+    require high > low
+    Part{..plain(a_slider, says, []), value: max(low, min(high, value)), low: low, high: high, step: step, does: [does]}
+
+# One of several. `did.pick` is the number of the one it is now, the first is 0.
+public define choice given wish (says: text, options: list of text, pick: number, does: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_controls_say_what_they_are_now
+    require pick >= 0 and pick < length(options)
+    Part{..plain(a_choice, says, []), options: options, pick: pick, does: [does]}
+
+# A line to write in, with at most `most` letters. `did.written` is what stands there now.
+public define field given wish (says: text, written: text, does: wish, most: number = 24) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_writing_in_a_field
+    Part{..plain(a_field, says, []), hint: written, pick: most, does: [does]}
+
+# How much is left of something, 0 to 1.
+public define bar given wish (value: f32, says: text = "") -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_bar, says, []), value: max(0, min(1, value)), wide: 180, size: 13}
+
+# The same as a ring, with a few letters in it.
+public define ring given wish (value: f32, says: text = "") -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_ring, says, []), value: max(0, min(1, value)), wide: 56, size: 15}
+
+# A picture from the orb `gpu`.
+public define image given wish (sheet: Given, wide: f32, tall: f32) -> Part<wish>:
+    # no example: needs a graphics card - proven by tools/screen_test.sh
+    Part{..plain(an_image, "", []), sheet: [sheet], wide: wide, tall: tall}
+
+# Things on top of each other in a room of this size, each with its place from `stands`:
+# marks on a map, a tree of what can be learnt.
+public define layers given wish (wide: f32, tall: f32, inside: list of Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_map_is_pressed
+    Part{..plain(a_layers, "", inside), wide: wide, tall: tall}
+
+# The middle of the part is x and y from the upper left corner of the `layers` it is in.
+public define stands given wish (x: f32, y: f32, inside: Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_map_is_pressed
+    Part{..plain(a_place, "", [inside]), low: x, high: y}
+
+# A plain area of a colour from `tinted`, or only its edge.
+public define patch given wish (wide: f32, tall: f32, corner: f32 = 0, filled = true) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_map_is_pressed
+    Part{..plain(a_patch, "", []), wide: wide, tall: tall, size: corner, on: not filled}
+
+public define gap given wish (size: f32) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_gap, "", []), wide: size, tall: size}
+
+# Takes the room that is left in a row, so that what comes after stands to the right.
+public define space given wish () -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..plain(a_space, "", []), grows: true}
+
+public define divider given wish () -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    plain(a_divider, "", [])
+
+# ----- The same thing a little different -----
+
+# It is seen but cannot be used, `when` that is so.
+public define off given wish (p: Part<wish>, when = true) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_off_says_nothing
+    Part{..p, off: when}
+
+# Said beside it while it is pointed at.
+public define tip given wish (p: Part<wish>, says: text) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    require p.kind is not a_field
+    Part{..p, hint: says}
+
+# What the right button says about it, a finger that stays, north on a pad, or shift and enter.
+public define also given wish (p: Part<wish>, says: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_the_right_button_opens_a_menu
+    require p.kind is a_button
+    Part{..p, also: [says]}
+
+# It can be dragged, and `what` is then what is dragged. Without a mouse space or west
+# picks it up, and once more puts it down.
+public define drag given wish (p: Part<wish>, what: wish, when = true) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_dragged_to_a_place
+    require p.kind is a_button
+    if when then Part{..p, carries: [what]} else p
+
+# Things can be dropped on it: it says `says`, and `did.carried` is what was dropped.
+public define drop_on given wish (p: Part<wish>, says: wish, when = true) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_dragged_to_a_place
+    require p.kind is a_button or p.boxed and not p.menu
+    if when then Part{..p, takes: [says]} else p
+
+# A picture that is pressed or dragged on says where: `did.place`.
+public define pointed given wish (p: Part<wish>, does: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_map_is_pressed
+    require p.kind is an_image or p.kind is a_patch
+    Part{..p, does: [does]}
+
+# Exactly this wide, so that things in different rows stand under each other.
+public define broad given wish (p: Part<wish>, wide: f32) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_long_list_makes_only_what_is_seen
+    Part{..plain(a_cell, "", [p]), wide: wide}
+
+public define tinted given wish (p: Part<wish>, colour: Vec4) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..p, colour: [colour]}
+
+# Text in the middle of its room and not to the left.
+public define centred given wish (p: Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..p, middle: true}
+
+# Letters of another size, or a ring as wide as that.
+public define sized given wish (p: Part<wish>, size: f32) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    if p.kind is a_ring then Part{..p, wide: size, size: size * 0.27} else Part{..p, size: size}
+
+# Takes the room that is left in its row.
+public define grow given wish (p: Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_places
+    Part{..p, grows: true}
+
+# ----- How it looks -----
+
+# `panel` is behind menus, `ink` the letters, `faint` those that matter less, `accent` what
+# is chosen, `on_accent` letters on that. `corner` is how round.
+public type Theme: panel: Vec4, edge: Vec4, control: Vec4, ink: Vec4, faint: Vec4, accent: Vec4, on_accent: Vec4, corner: f32
+
+public define night() -> Theme:
+    example night().corner is 14
+    Theme{panel: vec4(0.045, 0.06, 0.09, 0.95), edge: vec4(1, 1, 1, 0.1), control: vec4(1, 1, 1, 0.075), ink: vec4(0.95, 0.94, 0.9, 1), faint: vec4(0.68, 0.71, 0.76, 1), accent: vec4(1, 0.76, 0.36, 1), on_accent: vec4(0.13, 0.08, 0.02, 1), corner: 14}
+
+public define day_theme() -> Theme:
+    example day_theme().corner is 14
+    Theme{panel: vec4(0.98, 0.965, 0.93, 0.98), edge: vec4(0.2, 0.14, 0.08, 0.16), control: vec4(0.25, 0.17, 0.08, 0.08), ink: vec4(0.15, 0.12, 0.1, 1), faint: vec4(0.42, 0.37, 0.33, 1), accent: vec4(0.76, 0.3, 0.14, 1), on_accent: vec4(1, 0.98, 0.94, 1), corner: 14}
+
+# ----- Letters -----
+
+# On the card a letter is its outline: lines in parts of an em, y up. The box is cut in
+# `slices` slices from the bottom, and the lines are cut with it, so a pixel only asks those
+# beside it and no line is counted twice.
+type Slice: from: i32, count: i32
+type Letter: box: Vec4, step: f32, slice: f32
+
+# How far a letter moves the pen is in `step`. `index` says where in `letters` each sign
+# is, plus one.
+type Face: font: Font, index: table of number, letters: list of Letter, glyphs: list of number, high: f32, low: f32
+
+slices = 8
+
+# A text that has been set: which letters, and where each of them stands, for a size of 1.
+# `x` has one more, the end.
+type Run: signs: list of text, letters: list of number, x: list of f32
+
+define face_of(font: Font) -> Face:
+    require font.ok
+    Face{font: font, index: {}, letters: [], glyphs: [], high: font_ascent(font) / font.upm, low: font_descent(font) / font.upm}
+
+define cut(at: Vec2, to: Vec2, y: f32) -> f32:
+    at.x + (to.x - at.x) * (y - at.y) / (to.y - at.y)
+
+# The outline as lines. A point that is less than a thousandth of an em beside the line
+# from the last to the next is left out: nobody sees it, and the card is spared half of them.
+define outline(font: Font, glyph: number) -> list of Vec4:
+    flat = flatten_glyph(font, glyph)
+    size: f32 = font.upm
+    edit out: list of Vec4 = []
+    edit first = 0
+    loop last in flat.ends:
+        begin = vec2(flat.px[first] / size, flat.py[first] / size)
+        edit from = begin
+        loop i in first + 1 to last:
+            to = vec2(flat.px[i] / size, flat.py[i] / size)
+            next = if i is last then begin else vec2(flat.px[i + 1] / size, flat.py[i + 1] / size)
+            way = norm2(sub2(next, from))
+            aside = sub2(to, from)
+            if abs(aside.x * way.y - aside.y * way.x) > 0.0007 or dot2(way, sub2(next, to)) <= 0:
+                out = append(out, vec4(from.x, from.y, to.x, to.y))
+                from = to
+        out = append(out, vec4(from.x, from.y, begin.x, begin.y))
+        first = last + 1
+    out
+
+define letter_of(edit ui: Ui, bold: truth, sign: text) -> number:
+    edit face = if bold then ui.head else ui.body
+    if has(face.index, sign): return face.index[sign] - 1
+    glyph = glyph_id(face.font, cp_at(bytes_of(sign), 0))
+    lines = outline(face.font, glyph)
+    edit box = vec4(0, 0, 0, 0)
+    if length(lines) > 0: box = vec4(lines[0].x, lines[0].y, lines[0].x, lines[0].y)
+    loop l in lines:
+        box = vec4(min(box.x, l.x), min(box.y, l.y), max(box.z, l.x), max(box.w, l.y))
+    face.letters = append(face.letters, Letter{box: box, step: advance_width(face.font, glyph) / face.font.upm, slice: length(ui.slices)})
+    face.glyphs = append(face.glyphs, glyph)
+    tall = (box.w - box.y) / slices
+    loop i in 0 until slices:
+        low = box.y + tall * i
+        high = low + tall
+        from = length(ui.lines)
+        loop l in lines:
+            up = l.w > l.y
+            a = if up then vec2(l.x, l.y) else vec2(l.z, l.w)
+            b = if up then vec2(l.z, l.w) else vec2(l.x, l.y)
+            if b.y > low and a.y < high and b.y > a.y:
+                p = if a.y < low then vec2(cut(a, b, low), low) else a
+                q = if b.y > high then vec2(cut(a, b, high), high) else b
+                ui.lines = append(ui.lines, if up then vec4(p.x, p.y, q.x, q.y) else vec4(q.x, q.y, p.x, p.y))
+        ui.slices = append(ui.slices, Slice{from: from, count: length(ui.lines) - from})
+    ui.grew = true
+    face.index[sign] = length(face.letters)
+    n = length(face.letters) - 1
+    if bold:
+        ui.head = face
+    else:
+        ui.body = face
+    n
+
+# Each text is set once, and remembered for as long as it is shown.
+define run_of(edit ui: Ui, bold: truth, says: text) -> Run:
+    key = if bold then "b{says}" else "a{says}"
+    if has(ui.runs, key):
+        run = ui.runs[key]
+        ui.runs_now[key] = run
+        return run
+    edit signs: list of text = []
+    edit letters: list of number = []
+    edit x: list of f32 = [0]
+    edit pen: f32 = 0
+    edit before = -1
+    loop i in 0 until length(says):
+        sign = part(says, i, i + 1)
+        n = if sign is "\n" then -1 else letter_of(edit ui, bold, sign)
+        face = if bold then ui.head else ui.body
+        if n >= 0:
+            if before >= 0:
+                pen += kern_cached(face.font, face.glyphs[before], face.glyphs[n]) / face.font.upm
+                x[i] = pen
+            pen += face.letters[n].step
+        before = n
+        signs = append(signs, sign)
+        letters = append(letters, n)
+        x = append(x, pen)
+    run = Run{signs: signs, letters: letters, x: x}
+    ui.runs_now[key] = run
+    run
+
+define wide_of(edit ui: Ui, bold: truth, says: text, size: f32) -> f32:
+    run = run_of(edit ui, bold, says)
+    run.x[length(run.x) - 1] * size
+
+# Letters `from` until `to` are one line.
+type Row: from: number, to: number
+
+define rows_of(run: Run, size: f32, room: f32) -> list of Row:
+    edit out: list of Row = []
+    edit from = 0
+    edit pause = -1
+    count = length(run.signs)
+    loop i in 0 until count:
+        sign = run.signs[i]
+        if sign is "\n":
+            out = append(out, Row{from: from, to: i})
+            from = i + 1
+            pause = -1
+            continue
+        if sign is " ":
+            pause = i
+            continue
+        if (run.x[i + 1] - run.x[from]) * size > room + 0.01 and i > from:
+            to = if pause >= from then pause else i
+            out = append(out, Row{from: from, to: to})
+            from = if pause >= from then pause + 1 else i
+            pause = -1
+    append(out, Row{from: from, to: count})
+
+define kept(from: table of f32, name: text, other: f32) -> f32:
+    if has(from, name) then from[name] else other
+
+# ----- What is remembered from one picture to the next -----
+
+type Box: x: f32, y: f32, wide: f32, tall: f32
+
+# Something the card paints. `how` is what, how round, how thick the edge, how soft; for a
+# letter how large it is and its first slice, for a ring how much of it.
+type Ink: box: Vec4, clip: Vec4, top: Vec4, low: Vec4, edge: Vec4, cut: Vec4, how: Vec4
+
+# Things in a row that are painted with the same picture.
+type Batch: from: number, count: number, sheet: list of Given
+
+# What the card has: made the first time something is drawn.
+type Pens: look: Look, lines: Given, slices: Given, blank: Given
+
+# Where something is that can be used, in pixels.
+type Spot: name: text, says: text, box: Box
+
+# `size` makes everything larger or smaller, for the one who has to read it. `theme` is the
+# colours. The rest is the orb's own.
+public type Ui: size: f32, theme: Theme, body: Face, head: Face, lines: list of Vec4, slices: list of Slice, grew: truth, runs: table of Run, runs_now: table of Run, inks: list of Ink, batches: list of Batch, pens: list of Pens, focus: text, ringed: truth, hold: text, hold_y: f32, held_from: Vec2, held_for: f32, grab: Vec2, carry: text, lifted: text, by_keys: truth, popped: Vec2, panes: list of text, pane_spots: table of f32, sweep: list of Vec2, sweep_done: truth, landing: truth, focus_at: Vec2, unit: f32, copied: list of text, write_boxes: list of Box, dragged: truth, pointing: truth, mouse: Vec2, caret: number, mark: number, again: f32, again_key: text, warm: table of f32, warm_now: table of f32, scrolls: table of f32, menu: truth, steered: truth, writes: truth, covers: truth, spots: list of Spot, hovered: f32, tip_of: text
+
+public define new_ui(size: f32 = 1, theme: Theme = night()) -> Ui:
+    example place_of(new_ui(), "Play") is none
+    Ui{size: size, theme: theme, body: face_of(font_body()), head: face_of(font_title()), lines: [], slices: [], grew: false, runs: {}, runs_now: {}, inks: [], batches: [], pens: [], focus: "", ringed: false, hold: "", hold_y: 0, held_from: vec2(0, 0), held_for: 0, grab: vec2(0, 0), carry: "", lifted: "", by_keys: false, popped: vec2(0, 0), panes: [], pane_spots: {}, sweep: [], sweep_done: false, landing: false, focus_at: vec2(0, 0), unit: 1, copied: [], write_boxes: [], dragged: false, pointing: false, mouse: vec2(0, 0), caret: 0, mark: 0, again: 0, again_key: "", warm: {}, warm_now: {}, scrolls: {}, menu: false, steered: false, writes: false, covers: false, spots: [], hovered: 0, tip_of: ""}
+
+# Other letters than its own, from TrueType fonts: `load_font_blob(embed "my.ttf")` in the
+# orb `typeface`. `head` is for titles.
+public define with_fonts(ui: Ui, body: Font, head: Font) -> Ui:
+    # no example: needs a font - proven by test_other_letters
+    Ui{..ui, body: face_of(body), head: face_of(head), lines: [], slices: [], grew: true, runs: {}}
+
+# ----- Where everything goes -----
+#
+# All of it is in points, as large on every screen; `ask` turns them to pixels.
+
+# A part that has its place. `menu` is the number of the menu it is in, 0 for none, and
+# `zone` that of what it scrolls with, plus one.
+type Placed given wish: p: Part<wish>, box: Box, clip: Box, name: text, menu: number, zone: number, in_card: truth
+
+# Things from `first_item` until `last_item` are in it.
+type Zone: name: text, box: Box, high: f32, menu: number, first_item: number, last_item: number
+
+type Laid given wish: items: list of Placed<wish>, zones: list of Zone, menus: number, names: table of number, screen: Box, unit: f32, steered: truth, sweeps: truth, carrying: truth
+
+line_high = 1.35
+
+# How high the title of a pane is.
+title_high = 42
+
+define tall_control given wish (p: Part<wish>) -> f32:
+    max(44, p.size * 2.6)
+
+define of_all given wish (edit ui: Ui, inside: list of Part<wish>, room: f32) -> f32:
+    edit wide: f32 = 0
+    loop p in inside: wide = max(wide, size_of(edit ui, p, room).x)
+    wide
+
+# How much room it wants when it can be `room` wide.
+define size_of given wish (edit ui: Ui, p: Part<wish>, room: f32) -> Vec2:
+    choose p.kind:
+        a_text then:
+            run = run_of(edit ui, p.strong, p.says)
+            edit wide: f32 = 0
+            rows = rows_of(run, p.size, room)
+            loop r in rows: wide = max(wide, (run.x[r.to] - run.x[r.from]) * p.size)
+            vec2(wide, length(rows) * p.size * line_high)
+        a_button then:
+            if length(p.inside) is 0: return vec2(min(room, wide_of(edit ui, false, p.says, p.size) + 40), tall_control(p))
+            inner = of_all(edit ui, p.inside, room - p.pad * 2)
+            vec2(inner + p.pad * 2, tall_of(edit ui, p, inner) + p.pad * 2)
+        a_toggle then vec2(min(room, wide_of(edit ui, false, p.says, p.size) + 74), tall_control(p))
+        a_slider then vec2(min(room, 320), tall_control(p))
+        a_choice then vec2(min(room, 320), tall_control(p))
+        a_field then vec2(min(room, 320), tall_control(p))
+        a_tabs then vec2(min(room, 320), 44)
+        a_patch then vec2(p.wide, p.tall)
+        a_layers then vec2(p.wide, p.tall)
+        a_pane then vec2(p.wide, title_high)
+        a_cell then:
+            inner = size_of(edit ui, p.inside[0], if p.wide > 0 then p.wide else room)
+            vec2(if p.wide > 0 then p.wide else inner.x, if p.tall > 0 then p.tall else inner.y)
+        a_bar then vec2(min(room, p.wide), if p.says is "" then 10 else p.size * 1.7)
+        a_ring then vec2(p.wide, p.wide)
+        an_image then vec2(p.wide, p.tall)
+        a_gap then vec2(p.wide, p.tall)
+        a_space then vec2(0, 0)
+        a_divider then vec2(0, 13)
+        a_column then:
+            most = (if p.wide > 0 then min(p.wide, room) else room) - p.pad * 2
+            inner = if p.wide > 0 then most else of_all(edit ui, p.inside, most)
+            tall = tall_of(edit ui, p, inner) + p.pad * 2
+            # Room for what it is scrolled with, as in `lay_column`.
+            more = if p.tall > 0 and tall > p.tall and p.pad < 12 then 12 else 0
+            vec2(min(most + p.pad * 2, inner + p.pad * 2 + more), if p.tall > 0 then min(p.tall, tall) else tall)
+        a_row then:
+            edit size = vec2(0, 0)
+            loop l in lines_of(edit ui, p, room):
+                size = vec2(max(size.x, l.wide), size.y + l.tall + (if size.y > 0 then p.gap else 0))
+            size
+        a_grid then:
+            cell = min(of_all(edit ui, p.inside, room), (room - p.gap * (p.pick - 1)) / p.pick)
+            vec2(cell * p.pick + p.gap * (p.pick - 1), grid_tall(edit ui, p, cell))
+        a_screen then vec2(room, 0)
+        a_place then if length(p.inside) is 0 then vec2(0, 0) else size_of(edit ui, p.inside[0], room)
+
+# How high a column's things are together.
+define tall_of given wish (edit ui: Ui, p: Part<wish>, room: f32) -> f32:
+    edit tall: f32 = 0
+    loop i, q in p.inside: tall += size_of(edit ui, q, room).y + (if i > 0 then p.gap else 0)
+    tall
+
+define grid_tall given wish (edit ui: Ui, p: Part<wish>, cell: f32) -> f32:
+    edit tall: f32 = 0
+    edit line: f32 = 0
+    loop i, q in p.inside:
+        if i % p.pick is 0:
+            tall += line + (if i > 0 then p.gap else 0)
+            line = 0
+        line = max(line, size_of(edit ui, q, cell).y)
+    tall + line
+
+# One line of a row: things `from` until `to`.
+type Line: from: number, to: number, wide: f32, tall: f32, growing: number
+
+define lines_of given wish (edit ui: Ui, p: Part<wish>, room: f32) -> list of Line:
+    edit out: list of Line = []
+    edit now = Line{from: 0, to: 0, wide: 0, tall: 0, growing: 0}
+    loop i, q in p.inside:
+        size = size_of(edit ui, q, room)
+        between = if i > now.from then p.gap else 0
+        if i > now.from and now.wide + between + size.x > room + 0.01:
+            out = append(out, now)
+            now = Line{from: i, to: i + 1, wide: size.x, tall: size.y, growing: if q.grows then 1 else 0}
+        else:
+            now = Line{from: now.from, to: i + 1, wide: now.wide + between + size.x, tall: max(now.tall, size.y), growing: now.growing + (if q.grows then 1 else 0)}
+    append(out, now)
+
+define both(a: Box, b: Box) -> Box:
+    x = max(a.x, b.x)
+    y = max(a.y, b.y)
+    Box{x: x, y: y, wide: max(0, min(a.x + a.wide, b.x + b.wide) - x), tall: max(0, min(a.y + a.tall, b.y + b.tall) - y)}
+
+define inside_box(b: Box, p: Vec2) -> truth:
+    p.x >= b.x and p.y >= b.y and p.x < b.x + b.wide and p.y < b.y + b.tall
+
+# The same word on two buttons is two names, "buy(3)" and "buy(3) 2".
+define name_for given wish (edit laid: Laid<wish>, p: Part<wish>) -> text:
+    edit name = if length(p.does) > 0 then "{p.does[0]}" else if length(p.takes) > 0 then "{p.takes[0]}" else if length(p.carries) > 0 then "{p.carries[0]}" else if p.menu then "menu" else ""
+    if name is "": return ""
+    count = get_or(laid.names, name, 0) + 1
+    laid.names[name] = count
+    if count is 1 then name else "{name} {count}"
+
+# `hold` is what it lies in: where it may be seen, which menu, which zone.
+type Holder: clip: Box, menu: number, zone: number, in_card: truth, off: truth
+
+define put_down given wish (edit laid: Laid<wish>, p: Part<wish>, box: Box, h: Holder):
+    name = name_for(edit laid, p)
+    laid.items = append(laid.items, Placed{p: if h.off then Part{..p, off: true} else p, box: box, clip: h.clip, name: name, menu: h.menu, zone: h.zone, in_card: h.in_card})
+
+define lay given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, box: Box, h: Holder):
+    choose p.kind:
+        a_column then lay_column(edit ui, edit laid, p, box, h)
+        a_button then:
+            put_down(edit laid, p, box, h)
+            if length(p.inside) > 0:
+                wide = box.wide - p.pad * 2
+                tall = tall_of(edit ui, p, wide)
+                lay_down(edit ui, edit laid, p, Box{x: box.x + p.pad, y: box.y + (box.tall - tall) / 2, wide: wide, tall: tall}, Holder{..h, in_card: true, off: p.off})
+        a_row then:
+            edit y = box.y
+            loop l in lines_of(edit ui, p, box.wide):
+                spare = if l.growing > 0 then max(0, box.wide - l.wide) / l.growing else 0
+                edit x = box.x
+                loop i in l.from until l.to:
+                    q = p.inside[i]
+                    size = size_of(edit ui, q, box.wide)
+                    wide = size.x + (if q.grows then spare else 0)
+                    lay(edit ui, edit laid, q, Box{x: x, y: y + (l.tall - size.y) / 2, wide: wide, tall: size.y}, h)
+                    x += wide + p.gap
+                y += l.tall + p.gap
+        a_grid then:
+            cell = (box.wide - p.gap * (p.pick - 1)) / p.pick
+            edit y = box.y
+            loop from in 0 until (length(p.inside) + p.pick - 1) // p.pick:
+                edit tall: f32 = 0
+                line = part(p.inside, from * p.pick, min(length(p.inside), (from + 1) * p.pick))
+                loop q in line: tall = max(tall, size_of(edit ui, q, cell).y)
+                loop i, q in line: lay(edit ui, edit laid, q, Box{x: box.x + (cell + p.gap) * i, y: y, wide: cell, tall: tall}, h)
+                y += tall + p.gap
+        a_screen then lay_screen(edit ui, edit laid, p, h)
+        a_pane then lay_pane(edit ui, edit laid, p, h)
+        a_cell then lay(edit ui, edit laid, p.inside[0], Box{..box, tall: box.tall - (if p.tall > 0 then p.gap else 0)}, h)
+        a_layers then:
+            within = Holder{..h, clip: both(h.clip, box)}
+            loop q in p.inside:
+                stood = q.kind is a_place and length(q.inside) > 0
+                inner = if stood then q.inside[0] else q
+                size = size_of(edit ui, inner, box.wide)
+                lay(edit ui, edit laid, inner, Box{x: box.x + (if stood then q.low - size.x / 2 else 0), y: box.y + (if stood then q.high - size.y / 2 else 0), wide: size.x, tall: size.y}, within)
+        a_place then lay_alone(edit ui, edit laid, p, h)
+        a_gap then return
+        a_space then return
+        _ then put_down(edit laid, p, box, h)
+
+# A thing that has the whole window to be in.
+define lay_alone given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, h: Holder):
+    room = laid.screen
+    if p.kind is a_screen:
+        lay_screen(edit ui, edit laid, p, h)
+        return
+    if p.kind is a_pane:
+        lay_pane(edit ui, edit laid, p, h)
+        return
+    placed = p.kind is a_place
+    if placed and length(p.inside) is 0: return
+    q = if placed then p.inside[0] else p
+    m = if placed then p.pad else 16
+    size = size_of(edit ui, q, max(40, room.wide - m * 2))
+    tall = min(size.y, room.tall - m * 2)
+    room_unit = laid.unit
+    if p.popup:
+        x = max(8, min(room.wide - size.x - 8, ui.popped.x))
+        # Upwards where there is no room below.
+        y = if ui.popped.y + tall + 8 > room.tall then max(8, ui.popped.y - tall) else ui.popped.y
+        lay(edit ui, edit laid, q, Box{x: x, y: y, wide: size.x, tall: tall}, h)
+        return
+    if placed and p.on:
+        lay(edit ui, edit laid, q, Box{x: p.low / room_unit - size.x / 2, y: p.high / room_unit - tall, wide: size.x, tall: tall}, h)
+        return
+    lay(edit ui, edit laid, q, at_edge(if placed then p.edge else centre, room, vec2(size.x, tall), m), h)
+
+define at_edge(edge: Edge, room: Box, size: Vec2, m: f32) -> Box:
+    x = if edge is top_left or edge is left or edge is bottom_left then m
+        else if edge is top_right or edge is right or edge is bottom_right then room.wide - m - size.x
+        else (room.wide - size.x) / 2
+    y = if edge is top_left or edge is top or edge is top_right then m
+        else if edge is bottom_left or edge is bottom or edge is bottom_right then room.tall - m - size.y
+        else (room.tall - size.y) / 2
+    Box{x: x, y: y, wide: size.x, tall: size.y}
+
+define lay_screen given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, h: Holder):
+    if p.on: laid.steered = true
+    if p.sweeps: laid.sweeps = true
+    edit done = false
+    loop q in p.inside:
+        if q.kind is not a_pane: lay_alone(edit ui, edit laid, q, h)
+        else if not done:
+            # All of them where the first is written, the one pressed last in front.
+            done = true
+            edit order: list of text = []
+            loop name in ui.panes:
+                if any(p.inside, (o: Part<wish>) -> truth: o.kind is a_pane and o.says is name): order = append(order, name)
+            loop o in p.inside:
+                if o.kind is a_pane and not has(order, o.says): order = append(order, o.says)
+            ui.panes = order
+            loop name in order:
+                loop o in p.inside:
+                    if o.kind is a_pane and o.says is name: lay_pane(edit ui, edit laid, o, h)
+
+define lay_pane given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, h: Holder):
+    room = laid.screen
+    wide = min(p.wide, room.wide - 16)
+    inner = Part{..plain(a_column, "", p.inside), pad: p.pad}
+    wanted = tall_of(edit ui, inner, wide - p.pad * 2) + p.pad * 2 + title_high
+    tall = min(room.tall - 32, if p.tall > 0 then min(p.tall, wanted) else wanted)
+    # It stands by how high it was at first, so that its title stays when what is in it changes.
+    began = min(room.tall - 32, kept(ui.pane_spots, "{p.says} tall", tall))
+    ui.pane_spots["{p.says} tall"] = began
+    first = at_edge(p.edge, room, vec2(wide, began), 16)
+    # Its title can always be reached.
+    x = max(60 - wide, min(room.wide - 60, first.x + kept(ui.pane_spots, "{p.says} x", 0)))
+    y = max(0, min(room.tall - title_high, first.y + kept(ui.pane_spots, "{p.says} y", 0)))
+    ui.pane_spots["{p.says} x"] = x - first.x
+    ui.pane_spots["{p.says} y"] = y - first.y
+    box = Box{x: x, y: y, wide: wide, tall: tall}
+    put_down(edit laid, p, box, h)
+    if length(p.back) > 0:
+        cross = Part{..plain(a_button, "×", []), does: p.back, size: 18}
+        put_down(edit laid, cross, Box{x: x + wide - 37, y: y + 6, wide: 30, tall: 30}, h)
+    lay_column(edit ui, edit laid, inner, Box{x: x, y: y + title_high, wide: wide, tall: tall - title_high}, h)
+
+define lay_column given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, box: Box, h: Holder):
+    edit held = h
+    if p.menu:
+        laid.menus += 1
+        held = Holder{..h, menu: laid.menus, zone: 0}
+    if p.boxed: put_down(edit laid, p, box, held)
+    edit wide = box.wide - p.pad * 2
+    edit tall = tall_of(edit ui, p, wide)
+    scrolls = tall + p.pad * 2 > box.tall + 0.5
+    if scrolls and p.pad < 12:
+        # Room for what it is scrolled with.
+        wide -= 12
+        tall = tall_of(edit ui, p, wide)
+    edit y = box.y + p.pad
+    if scrolls:
+        # It does not fit, so it scrolls: under the edge of the box, not of its margin.
+        name = if p.says is "" then "zone {length(laid.zones)}" else p.says
+        seen = both(h.clip, Box{x: box.x, y: box.y + 1, wide: box.wide, tall: max(0, box.tall - 2)})
+        laid.zones = append(laid.zones, Zone{name: name, box: seen, high: tall + p.pad * 2 - box.tall, menu: held.menu, first_item: length(laid.items), last_item: 0})
+        held = Holder{..held, clip: seen, zone: length(laid.zones)}
+        y -= max(0, min(tall + p.pad * 2 - box.tall, kept(ui.scrolls, name, 0)))
+    lay_down(edit ui, edit laid, p, Box{x: box.x + p.pad, y: y, wide: wide, tall: tall}, held)
+    if scrolls:
+        z = laid.zones[held.zone - 1]
+        laid.zones[held.zone - 1] = Zone{..z, last_item: length(laid.items)}
+
+define lay_down given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, box: Box, h: Holder):
+    edit y = box.y
+    loop q in p.inside:
+        size = size_of(edit ui, q, box.wide)
+        # In a card everything stands in the middle, and pictures and rings always do.
+        own = q.kind is an_image or q.kind is a_ring or q.kind is a_layers or p.kind is a_button and not q.grows
+        lay(edit ui, edit laid, q, if own then Box{x: box.x + (box.wide - size.x) / 2, y: y, wide: size.x, tall: size.y} else Box{x: box.x, y: y, wide: box.wide, tall: size.y}, h)
+        y += size.y + p.gap
+
+define laid_out given wish (edit ui: Ui, view: Part<wish>, wide: f32, tall: f32, unit: f32) -> Laid<wish>:
+    whole = Box{x: 0, y: 0, wide: wide, tall: tall}
+    edit laid: Laid<wish> = Laid{items: [], zones: [], menus: 0, names: {}, screen: whole, unit: unit, steered: false, sweeps: false, carrying: ui.by_keys}
+    lay_alone(edit ui, edit laid, view, Holder{clip: whole, menu: 0, zone: 0, in_card: false, off: false})
+    laid
+
+# ----- What the person does -----
+
+# How many pixels a point is.
+define point_size(ui: Ui, s: Screen) -> f32:
+    max(0.25, s.scale * ui.size)
+
+# Can it be used now? Only what is in the last menu, when there is one. While something is
+# carried with keys it is the places for it that can.
+define usable given wish (laid: Laid<wish>, i: Placed<wish>) -> truth:
+    wanted = if laid.carrying then length(i.p.takes) > 0 else length(i.p.does) + length(i.p.carries) > 0
+    wanted and not i.p.off and i.menu is laid.menus
+
+define under given wish (i: Placed<wish>, p: Vec2) -> truth:
+    inside_box(both(i.box, i.clip), p)
+
+# A panel or a pane hides what is under it.
+define spot_at given wish (laid: Laid<wish>, p: Vec2) -> number:
+    edit found = -1
+    loop n, i in laid.items:
+        if (i.p.boxed or usable(laid, i)) and under(i, p): found = if usable(laid, i) then n else -1
+    found
+
+# Where something that is carried would end up.
+define target_at given wish (laid: Laid<wish>, p: Vec2) -> number:
+    edit found = -1
+    loop n, i in laid.items:
+        takes = length(i.p.takes) > 0 and not i.p.off and i.menu is laid.menus
+        if (i.p.boxed or takes) and under(i, p): found = if takes then n else -1
+    found
+
+define pane_at given wish (laid: Laid<wish>, p: Vec2) -> number:
+    edit found = -1
+    loop n, i in laid.items:
+        if i.p.boxed and under(i, p): found = if i.p.kind is a_pane then n else if i.zone > 0 or i.in_card then found else -1
+    if laid.menus > 0 then -1 else found
+
+define zone_at given wish (laid: Laid<wish>, p: Vec2) -> number:
+    edit found = -1
+    loop n, z in laid.zones:
+        if z.menu is laid.menus and inside_box(z.box, p):
+            edit hidden = false
+            loop k in z.last_item until length(laid.items):
+                i = laid.items[k]
+                if i.p.boxed and under(i, p): hidden = true
+            if not hidden: found = n
+    found
+
+define top_menu given wish (laid: Laid<wish>) -> number:
+    loop n, i in laid.items:
+        if i.p.menu and i.menu is laid.menus: return n
+    -1
+
+define in_popup given wish (laid: Laid<wish>) -> truth:
+    n = top_menu(laid)
+    n >= 0 and laid.items[n].p.popup
+
+define item_named given wish (laid: Laid<wish>, name: text) -> number:
+    if name is "": return -1
+    loop n, i in laid.items:
+        if i.name is name: return n
+    -1
+
+define named given wish (laid: Laid<wish>, name: text) -> number:
+    n = item_named(laid, name)
+    if n >= 0 and usable(laid, laid.items[n]) then n else -1
+
+# What the part would say, with what has already been done to it since the last picture.
+define state_of given wish (dids: list of Did<wish>, i: Placed<wish>) -> Did<wish>:
+    loop d in dids:
+        if d.name is i.name: return d
+    Did{..just_said(i.p.does[0]), name: i.name, value: i.p.value, on: i.p.on, pick: i.p.pick, written: i.p.hint}
+
+define said given wish (edit dids: list of Did<wish>, d: Did<wish>):
+    loop i in 0 until length(dids):
+        if dids[i].name is d.name:
+            dids[i] = d
+            return
+    dids = append(dids, d)
+
+# Where on a control that has a name to the left the rest of it is.
+define handle(b: Box) -> Box:
+    Box{x: b.x + b.wide * 0.44, y: b.y, wide: b.wide * 0.56 - 14, tall: b.tall}
+
+define track(b: Box) -> Box:
+    h = handle(b)
+    Box{x: h.x + 8, y: h.y, wide: max(1, h.wide - 58), tall: h.tall}
+
+define stepped given wish (p: Part<wish>, value: f32) -> f32:
+    v = if p.step > 0 then p.low + round((value - p.low) / p.step) * p.step else value
+    max(p.low, min(p.high, v))
+
+define slide_to given wish (edit dids: list of Did<wish>, i: Placed<wish>, x: f32):
+    t = track(i.box)
+    value = stepped(i.p, i.p.low + (x - t.x) / t.wide * (i.p.high - i.p.low))
+    now = state_of(dids, i)
+    if value is not now.value: said(edit dids, Did{..now, value: value})
+
+define point_to given wish (edit dids: list of Did<wish>, i: Placed<wish>, p: Vec2):
+    now = state_of(dids, i)
+    said(edit dids, Did{..now, place: vec2(max(0, min(1, (p.x - i.box.x) / i.box.wide)), max(0, min(1, (p.y - i.box.y) / i.box.tall)))})
+
+define turned given wish (edit dids: list of Did<wish>, i: Placed<wish>, by: number):
+    now = state_of(dids, i)
+    count = length(i.p.options)
+    said(edit dids, Did{..now, pick: (now.pick + by + count) % count})
+
+# With x below 0 it was done with a key.
+define used given wish (edit dids: list of Did<wish>, i: Placed<wish>, x: f32):
+    if length(i.p.does) is 0: return
+    now = state_of(dids, i)
+    choose i.p.kind:
+        a_button then said(edit dids, now)
+        a_toggle then said(edit dids, Did{..now, on: not now.on})
+        a_choice then:
+            h = handle(i.box)
+            turned(edit dids, i, if x >= h.x and x < h.x + h.wide * 0.4 then -1 else 1)
+        a_tabs then:
+            pick = if x < 0 then (now.pick + 1) % length(i.p.options) else to_whole(floor(max(0, min(0.999, (x - i.box.x) / i.box.wide)) * length(i.p.options)))
+            if pick is not now.pick: said(edit dids, Did{..now, pick: pick})
+        _ then return
+
+define middle_of(b: Box) -> Vec2:
+    vec2(b.x + b.wide / 2, b.y + b.tall / 2)
+
+# The nearest in that direction, or the farthest the other way when there is none, so that
+# one goes round.
+define next_from given wish (laid: Laid<wish>, from: number, way: Vec2) -> number:
+    here = middle_of(laid.items[from].box)
+    edit best = from
+    edit least: f32 = 1000000
+    edit round_best = from
+    edit round_least: f32 = 1000000
+    loop n, i in laid.items:
+        if n is not from and usable(laid, i) and i.p.kind is not an_image and i.p.kind is not a_patch:
+            to = sub2(middle_of(i.box), here)
+            along = dot2(to, way)
+            aside = abs(to.x * way.y - to.y * way.x)
+            if along > 1:
+                if along + aside * 2.5 < least:
+                    least = along + aside * 2.5
+                    best = n
+            else if along < -1 and along + aside * 2.5 < round_least:
+                round_least = along + aside * 2.5
+                round_best = n
+    if best is not from then best else round_best
+
+# The next in the order they were written.
+define after given wish (laid: Laid<wish>, from: number, by: number) -> number:
+    count = length(laid.items)
+    edit n = from
+    loop _i in 0 until count:
+        n = (n + by + count) % count
+        i = laid.items[n]
+        if usable(laid, i) and i.p.kind is not an_image and i.p.kind is not a_patch: return n
+    from
+
+define focus_on given wish (edit ui: Ui, laid: Laid<wish>, n: number, dids: list of Did<wish>):
+    if n < 0: return
+    i = laid.items[n]
+    if ui.focus is not i.name and i.p.kind is a_field:
+        # All of it is marked when one comes there with a key, so that writing writes anew.
+        ui.caret = length(state_of(dids, i).written)
+        ui.mark = if ui.ringed then 0 else ui.caret
+    ui.focus = i.name
+    ui.focus_at = middle_of(i.box)
+    # What was chosen with a key has to be seen.
+    if ui.ringed and i.zone > 0:
+        z = laid.zones[i.zone - 1]
+        above = z.box.y + 24 - i.box.y
+        under = i.box.y + i.box.tall + 24 - z.box.y - z.box.tall
+        now = kept(ui.scrolls, z.name, 0)
+        ui.scrolls[z.name] = max(0, min(z.high, now + (if above > 0 then 0 - above else max(0, under))))
+
+define scroll_by given wish (edit ui: Ui, laid: Laid<wish>, p: Vec2, by: f32) -> truth:
+    n = zone_at(laid, p)
+    if n < 0: return false
+    z = laid.zones[n]
+    ui.scrolls[z.name] = max(0, min(z.high, kept(ui.scrolls, z.name, 0) + by))
+    true
+
+# A page up or down from what is chosen, and then what stands there is chosen.
+define page_by given wish (edit ui: Ui, laid: Laid<wish>, i: Placed<wish>, way: f32):
+    if i.zone is 0: return
+    z = laid.zones[i.zone - 1]
+    was = kept(ui.scrolls, z.name, 0)
+    now = max(0, min(z.high, was + way * z.box.tall * 0.9))
+    ui.scrolls[z.name] = now
+    ui.ringed = true
+    ui.landing = true
+    ui.focus = ""
+    ui.focus_at = if now is was then vec2(ui.focus_at.x, if way > 0 then z.box.y + z.box.tall else z.box.y) else middle_of(i.box)
+
+# What is marked in a field: from the first letter until the last.
+define marked_of(ui: Ui, count: number) -> Row:
+    a = min(ui.mark, count)
+    b = min(ui.caret, count)
+    Row{from: min(a, b), to: max(a, b)}
+
+# `letters` in place of what is marked.
+define write_in given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, letters: text):
+    now = state_of(dids, i)
+    count = length(now.written)
+    m = marked_of(ui, count)
+    room = i.p.pick - count + m.to - m.from
+    fits = part(letters, 0, max(0, min(length(letters), room)))
+    if fits is "" and letters is not "": return
+    after_it = "{part(now.written, 0, m.from)}{fits}{part(now.written, m.to, count)}"
+    if after_it is not now.written: said(edit dids, Did{..now, written: after_it})
+    ui.caret = m.from + length(fits)
+    ui.mark = ui.caret
+
+define key_in_field given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, key: text, shift: truth):
+    now = state_of(dids, i)
+    count = length(now.written)
+    m = marked_of(ui, count)
+    has_mark = m.to > m.from
+    at_letter = min(ui.caret, count)
+    if key is "backspace" or key is "delete":
+        if not has_mark: ui.mark = if key is "delete" then min(count, at_letter + 1) else max(0, at_letter - 1)
+        write_in(edit ui, edit dids, i, "")
+        return
+    to = choose key:
+        "left" then if has_mark and not shift then m.from else max(0, at_letter - 1)
+        "right" then if has_mark and not shift then m.to else min(count, at_letter + 1)
+        "home" then 0
+        "end" then count
+        _ then -1
+    if to < 0: return
+    ui.caret = to
+    if not shift: ui.mark = to
+
+# What ctrl and a letter ask for.
+define command_in_field given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, what: text):
+    written = state_of(dids, i).written
+    count = length(written)
+    if what is "all":
+        ui.mark = 0
+        ui.caret = count
+        return
+    m = marked_of(ui, count)
+    if m.to is m.from: return
+    ui.copied = [part(written, m.from, m.to)]
+    if what is "cut": write_in(edit ui, edit dids, i, "")
+
+# The word around a letter.
+define mark_word(edit ui: Ui, written: text):
+    count = length(written)
+    edit from = min(ui.caret, count)
+    edit to = from
+    loop:
+        if from is 0 or part(written, from - 1, from) is " ": break
+        from -= 1
+    loop:
+        if to >= count or part(written, to, to + 1) is " ": break
+        to += 1
+    ui.mark = from
+    ui.caret = to
+
+define way_of(key: text) -> Vec2:
+    choose key:
+        "up" then vec2(0, -1)
+        "down" then vec2(0, 1)
+        "left" then vec2(-1, 0)
+        "right" then vec2(1, 0)
+        _ then vec2(0, 0)
+
+# What a pad's button is on a keyboard: south says yes and east goes back.
+define as_key(key: text) -> text:
+    choose key:
+        "south" then "enter"
+        "pad_enter" then "enter"
+        "east" then "escape"
+        "start" then "escape"
+        _ then if starts_with(key, "dpad_") then part(key, 5, length(key)) else if starts_with(key, "stick_") then part(key, 6, length(key)) else key
+
+define key_pressed given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>, raw_key: text, shift: truth):
+    key = as_key(raw_key)
+    now = if ui.by_keys then item_named(laid, ui.focus) else named(laid, ui.focus)
+    writing = now >= 0 and laid.items[now].p.kind is a_field
+    if laid.menus is 0 and not writing and not laid.steered: return
+    if key is "escape":
+        if ui.carry is not "":
+            put_back(edit ui)
+            return
+        if writing and laid.menus is 0:
+            ui.focus = ""
+            return
+        loop i in laid.items:
+            if i.p.menu and i.menu is laid.menus and length(i.p.back) > 0:
+                said(edit dids, just_said(i.p.back[0]))
+        return
+    if (key is "l1" or key is "r1") and not writing:
+        loop i in laid.items:
+            if i.p.kind is a_tabs and usable(laid, i):
+                turned(edit dids, i, if key is "l1" then -1 else 1)
+                return
+    if writing: key_in_field(edit ui, edit dids, laid.items[now], key, shift)
+    if writing and laid.menus is 0 and not laid.steered:
+        if key is "enter": ui.focus = ""
+        return
+    way = way_of(key)
+    along = way.x is not 0
+    moves = way.y is not 0 or along or key is "tab"
+    if now < 0:
+        if moves or key is "enter" or key is "space":
+            ui.ringed = true
+            focus_on(edit ui, laid, after(laid, length(laid.items) - 1, 1), dids)
+        return
+    i = laid.items[now]
+    if not writing and (key is "page_up" or key is "page_down"):
+        page_by(edit ui, laid, i, if key is "page_up" then -1 else 1)
+        return
+    if length(i.p.also) > 0 and (key is "north" or shift and key is "enter"):
+        ask_more(edit ui, edit dids, laid, now, vec2(i.box.x + 12, i.box.y + i.box.tall))
+        return
+    enters = key is "enter" or key is "space"
+    if ui.by_keys and (enters or key is "west"):
+        put_at(edit ui, edit dids, laid, now)
+        return
+    if length(i.p.carries) > 0 and (key is "west" or key is "space" or enters and length(i.p.does) is 0):
+        ui.ringed = true
+        ui.by_keys = true
+        ui.carry = "{i.p.carries[0]}"
+        ui.lifted = i.name
+        return
+    if key is "tab" or writing and key is "enter":
+        ui.ringed = true
+        focus_on(edit ui, laid, after(laid, now, if shift and key is "tab" then -1 else 1), dids)
+    else if enters and not writing:
+        ui.ringed = true
+        if not in_popup(laid): ui.popped = vec2(i.box.x, i.box.y + i.box.tall + 4)
+        ui.warm_now["{i.name}/pressed"] = 1
+        used(edit dids, i, -1)
+    else if along and i.p.kind is a_slider:
+        ui.ringed = true
+        by = if i.p.step > 0 then i.p.step else (i.p.high - i.p.low) / 20
+        before = state_of(dids, i)
+        value = stepped(i.p, before.value + way.x * by)
+        if value is not before.value: said(edit dids, Did{..before, value: value})
+    else if along and (i.p.kind is a_choice or i.p.kind is a_tabs):
+        ui.ringed = true
+        turned(edit dids, i, if way.x > 0 then 1 else -1)
+    else if moves and not (writing and along):
+        ui.ringed = true
+        focus_on(edit ui, laid, next_from(laid, now, way), dids)
+
+define put_back(edit ui: Ui):
+    ui.carry = ""
+    ui.lifted = ""
+    ui.by_keys = false
+
+# What is carried is put down on thing number n, or back where it was when n is below 0.
+define put_at given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>, n: number):
+    from = item_named(laid, ui.lifted)
+    if n >= 0 and from >= 0 and n is not from and length(laid.items[n].p.takes) > 0:
+        said(edit dids, Did{..just_said(laid.items[n].p.takes[0]), carried: laid.items[from].p.carries})
+    put_back(edit ui)
+
+define ask_more given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>, n: number, p: Vec2):
+    said(edit dids, just_said(laid.items[n].p.also[0]))
+    ui.popped = p
+
+# A key that is held says itself again after a while, as in every other program.
+define said_again(edit ui: Ui, s: Screen) -> text:
+    edit key = ""
+    loop k in s.down:
+        if has(["up", "down", "left", "right", "backspace", "delete"], as_key(k)): key = k
+    if key is not ui.again_key or key is "":
+        ui.again_key = key
+        ui.again = -0.4
+        return ""
+    ui.again += min(s.step, 0.1)
+    if ui.again < 0: return ""
+    ui.again = -0.06
+    key
+
+# What the person has done with `view` since the last picture, in the program's own words.
+# Shows it too, when `draw_ui` comes.
+public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list of Did<wish>:
+    # no example: needs a type for its words - proven by test_a_click_says_its_word
+    unit = point_size(ui, s)
+    edit dids: list of Did<wish> = []
+    ui.runs_now = {}
+    ui.warm_now = {}
+    ui.unit = unit
+    ui.held_for += min(s.step, 0.1)
+    if ui.sweep_done:
+        ui.sweep = []
+        ui.sweep_done = false
+    # What was carried may be gone by itself.
+    edit laid = laid_out(edit ui, view, s.width / unit, s.height / unit, unit)
+    if ui.carry is not "" and item_named(laid, ui.lifted) < 0: put_back(edit ui)
+    held_shift = held(s, "shift") or held(s, "right_shift")
+    # A new menu begins at its first thing for the one who steers with keys.
+    if (laid.menus > 0 or laid.steered) and not ui.by_keys and named(laid, ui.focus) < 0:
+        ui.focus = ""
+        if ui.landing: focus_on(edit ui, laid, nearest_to(laid, ui.focus_at), dids)
+        else if ui.ringed: focus_on(edit ui, laid, after(laid, max(0, length(laid.items) - 1), 1), dids)
+    ui.landing = false
+    again = said_again(edit ui, s)
+    if again is not "" and not pressed(s, again): key_pressed(edit ui, edit dids, laid, again, held_shift)
+    loop e in s.events:
+        laid.carrying = ui.by_keys
+        choose e.what:
+            "mouse_move" then:
+                ui.mouse = scale2(vec2(e.x, e.y), 1 / unit)
+                ui.pointing = true
+                moved(edit ui, edit dids, laid)
+            "mouse_down" then:
+                if e.key is "mouse_left":
+                    ui.mouse = scale2(vec2(e.x, e.y), 1 / unit)
+                    ui.pointing = true
+                    taken_hold(edit ui, edit dids, laid, held_shift)
+                if e.key is "mouse_right":
+                    ui.mouse = scale2(vec2(e.x, e.y), 1 / unit)
+                    if not pressed_beside(edit ui, edit dids, laid):
+                        n = spot_at(laid, ui.mouse)
+                        if not in_popup(laid): ui.popped = ui.mouse
+                        if n >= 0 and length(laid.items[n].p.also) > 0: ask_more(edit ui, edit dids, laid, n, ui.mouse)
+            "mouse_up" then:
+                if e.key is "mouse_left":
+                    n = named(laid, ui.hold)
+                    if ui.carry is not "": put_at(edit ui, edit dids, laid, target_at(laid, ui.mouse))
+                    else if n >= 0 and n is spot_at(laid, ui.mouse): used(edit dids, laid.items[n], ui.mouse.x)
+                    if length(ui.sweep) > 0: ui.sweep_done = true
+                    ui.hold = ""
+                    ui.dragged = false
+                    # A finger that is lifted points at nothing, and a mouse soon moves.
+                    ui.pointing = false
+            "wheel" then:
+                _ = scroll_by(edit ui, laid, ui.mouse, e.y * -60)
+                ui.ringed = false
+            "key_down" then key_pressed(edit ui, edit dids, laid, e.key, held_shift)
+            "text" then:
+                n = named(laid, ui.focus)
+                if n >= 0 and laid.items[n].p.kind is a_field: write_in(edit ui, edit dids, laid.items[n], e.key)
+            "paste" then:
+                n = named(laid, ui.focus)
+                # A field is one line.
+                if n >= 0 and laid.items[n].p.kind is a_field: write_in(edit ui, edit dids, laid.items[n], replace(replace(e.key, "\r", ""), "\n", " "))
+            "command" then:
+                n = named(laid, ui.focus)
+                if n >= 0 and laid.items[n].p.kind is a_field: command_in_field(edit ui, edit dids, laid.items[n], e.key)
+            "blur" then:
+                put_back(edit ui)
+                ui.sweep = []
+                ui.hold = ""
+                ui.dragged = false
+            _ then continue
+    laid.carrying = ui.by_keys
+    waiting = named(laid, ui.hold)
+    if waiting >= 0 and ui.carry is "" and ui.held_for > 0.55 and length(laid.items[waiting].p.also) > 0:
+        ask_more(edit ui, edit dids, laid, waiting, ui.mouse)
+        ui.hold = ""
+    if ui.carry is not "" and not ui.by_keys: scroll_at_edge(edit ui, laid, min(s.step, 0.1))
+    n = named(laid, ui.focus)
+    ui.menu = laid.menus > 0
+    ui.steered = laid.steered
+    ui.writes = n >= 0 and laid.items[n].p.kind is a_field
+    ui.covers = ui.menu or ui.hold is not "" or ui.dragged or any_under(laid, ui.mouse)
+    ui.write_boxes = fields_of(laid)
+    paint_all(edit ui, laid, dids, s, unit)
+    ui.runs = ui.runs_now
+    ui.warm = ui.warm_now
+    dids
+
+define any_under given wish (laid: Laid<wish>, p: Vec2) -> truth:
+    loop i in laid.items:
+        if (i.p.boxed or usable(laid, i)) and under(i, p): return true
+    false
+
+define fields_of given wish (laid: Laid<wish>) -> list of Box:
+    loop i in keep(laid.items, (i: Placed<wish>) -> truth: i.p.kind is a_field and usable(laid, i)): collect both(i.box, i.clip)
+
+define nearest_to given wish (laid: Laid<wish>, p: Vec2) -> number:
+    edit best = -1
+    edit least: f32 = 1000000
+    loop n, i in laid.items:
+        far = magnitude2(sub2(middle_of(i.box), p))
+        # What is outside its zone is not seen.
+        if usable(laid, i) and i.p.kind is not an_image and under(i, middle_of(i.box)) and far < least:
+            least = far
+            best = n
+    best
+
+# Something that is carried to the edge of what scrolls makes it scroll.
+define scroll_at_edge given wish (edit ui: Ui, laid: Laid<wish>, step: f32):
+    n = zone_at(laid, ui.mouse)
+    if n < 0: return
+    b = laid.zones[n].box
+    way = if ui.mouse.y < b.y + 32 then -1 else if ui.mouse.y > b.y + b.tall - 32 then 1 else 0
+    if way is not 0: _ = scroll_by(edit ui, laid, ui.mouse, way * step * 500)
+
+# A press beside a small menu closes it, and does nothing else.
+define pressed_beside given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>) -> truth:
+    n = top_menu(laid)
+    if n < 0: return false
+    i = laid.items[n]
+    if not i.p.popup or inside_box(i.box, ui.mouse): return false
+    said(edit dids, just_said(i.p.back[0]))
+    ui.hold = ""
+    true
+
+# The handle that tells how far a zone is scrolled.
+define thumb(ui: Ui, z: Zone) -> Box:
+    whole = z.box.tall + z.high
+    tall = max(24, z.box.tall / whole * (z.box.tall - 16))
+    Box{x: z.box.x + z.box.wide - 9, y: z.box.y + 8 + (z.box.tall - 16 - tall) * max(0, min(1, kept(ui.scrolls, z.name, 0) / z.high)), wide: 5, tall: tall}
+
+define taken_hold given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>, shift: truth):
+    twice = ui.held_for < 0.4 and magnitude2(sub2(ui.held_from, ui.mouse)) < 5
+    ui.ringed = false
+    ui.dragged = false
+    ui.hold_y = ui.mouse.y
+    ui.held_from = ui.mouse
+    ui.held_for = 0
+    if ui.by_keys: put_back(edit ui)
+    if pressed_beside(edit ui, edit dids, laid): return
+    if not in_popup(laid): ui.popped = ui.mouse
+    on_pane = pane_at(laid, ui.mouse)
+    if on_pane >= 0:
+        name = laid.items[on_pane].p.says
+        ui.panes = append(keep(ui.panes, (o: text) -> truth: o is not name), name)
+    zone = zone_at(laid, ui.mouse)
+    if zone >= 0:
+        z = laid.zones[zone]
+        if ui.mouse.x > z.box.x + z.box.wide - 14:
+            t = thumb(ui, z)
+            ui.hold = "=bar {z.name}"
+            ui.grab = vec2(0, if inside_box(Box{..t, x: t.x - 20, wide: 60}, ui.mouse) then ui.mouse.y - t.y else t.tall / 2)
+            moved(edit ui, edit dids, laid)
+            return
+    n = spot_at(laid, ui.mouse)
+    if n < 0:
+        ui.focus = ""
+        ui.hold = ""
+        if on_pane >= 0 and ui.mouse.y < laid.items[on_pane].box.y + title_high:
+            name = laid.items[on_pane].p.says
+            ui.hold = "=pane {name}"
+            ui.grab = sub2(ui.mouse, vec2(kept(ui.pane_spots, "{name} x", 0), kept(ui.pane_spots, "{name} y", 0)))
+            return
+        ui.dragged = scroll_by(edit ui, laid, ui.mouse, 0)
+        if laid.sweeps and laid.menus is 0 and not any_under(laid, ui.mouse): ui.sweep = [ui.mouse, ui.mouse]
+        return
+    i = laid.items[n]
+    ui.hold = i.name
+    if i.p.kind is an_image or i.p.kind is a_patch:
+        point_to(edit dids, i, ui.mouse)
+        return
+    before = ui.focus
+    focus_on(edit ui, laid, n, dids)
+    if i.p.kind is a_slider: slide_to(edit dids, i, ui.mouse.x)
+    if i.p.kind is a_field:
+        written = state_of(dids, i).written
+        ui.caret = letter_at(edit ui, i, written, ui.mouse.x, before is i.name)
+        if not (shift and before is i.name): ui.mark = ui.caret
+        if twice: mark_word(edit ui, written)
+
+define moved given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>):
+    if length(ui.sweep) > 0 and not ui.sweep_done: ui.sweep = [ui.sweep[0], ui.mouse]
+    if starts_with(ui.hold, "=pane "):
+        name = part(ui.hold, 6, length(ui.hold))
+        ui.pane_spots["{name} x"] = ui.mouse.x - ui.grab.x
+        ui.pane_spots["{name} y"] = ui.mouse.y - ui.grab.y
+        return
+    if starts_with(ui.hold, "=bar "):
+        loop z in laid.zones:
+            if "=bar {z.name}" is ui.hold:
+                t = thumb(ui, z)
+                ui.scrolls[z.name] = max(0, min(1, (ui.mouse.y - ui.grab.y - z.box.y - 8) / max(1, z.box.tall - 16 - t.tall))) * z.high
+        return
+    n = named(laid, ui.hold)
+    if n >= 0:
+        i = laid.items[n]
+        if i.p.kind is a_slider:
+            slide_to(edit dids, i, ui.mouse.x)
+            return
+        if i.p.kind is an_image or i.p.kind is a_patch:
+            point_to(edit dids, i, ui.mouse)
+            return
+        if i.p.kind is a_field:
+            ui.caret = letter_at(edit ui, i, state_of(dids, i).written, ui.mouse.x, true)
+            return
+        if length(i.p.carries) > 0:
+            if ui.carry is "" and magnitude2(sub2(ui.mouse, ui.held_from)) > 6:
+                ui.carry = "{i.p.carries[0]}"
+                ui.lifted = i.name
+            return
+        # A finger that goes up or down over a button wants to scroll, not to press.
+        if abs(ui.mouse.y - ui.hold_y) > 10 and i.zone > 0:
+            ui.hold = ""
+            ui.dragged = true
+    if ui.dragged:
+        _ = scroll_by(edit ui, laid, ui.mouse, ui.hold_y - ui.mouse.y)
+        ui.hold_y = ui.mouse.y
+
+# How far the text of a field is moved to the left, so that the place one writes at is seen.
+define field_shift given wish (ui: Ui, i: Placed<wish>, run: Run) -> f32:
+    max(0, run.x[min(ui.caret, length(run.x) - 1)] * i.p.size - (handle(i.box).wide - 12))
+
+define letter_at given wish (edit ui: Ui, i: Placed<wish>, written: text, x: f32, focused: truth) -> number:
+    run = run_of(edit ui, false, written)
+    from = handle(i.box).x + 10 - (if focused then field_shift(ui, i, run) else 0)
+    edit best = 0
+    loop n in 0 until length(run.x):
+        if abs(from + run.x[n] * i.p.size - x) < abs(from + run.x[best] * i.p.size - x): best = n
+    best
+
+# Is it one of those that steer? Escape is not: with no menu it is for the game.
+define steers(key: text) -> truth:
+    has(["up", "down", "left", "right", "enter", "space", "tab"], as_key(key))
+
+# The screen without what was meant for `ui`, for the rest of the game: no walking while
+# there is a menu, and no shot when a button is pressed. Ask for it after `ask`.
+public define rest_of(ui: Ui, s: Screen) -> Screen:
+    example length(rest_of(new_ui(), Screen{width: 9, height: 9, scale: 1, time: 0, step: 0, events: [Event{what: "key_down", key: "a", x: 0, y: 0}], down: ["a"], mouse_x: 0, mouse_y: 0}).down) is 1
+    all_keys = ui.menu or ui.writes
+    edit events: list of Event = []
+    loop e in s.events:
+        mouse = e.what is "mouse_down" or e.what is "wheel"
+        key = has(["key_down", "text", "paste", "command"], e.what)
+        if not (mouse and ui.covers or key and (all_keys or e.what is "key_down" and ui.steered and steers(e.key))): events = append(events, e)
+    edit down: list of text = []
+    loop k in s.down:
+        if not (if starts_with(k, "mouse") then ui.covers else all_keys or ui.steered and steers(k)): down = append(down, k)
+    Screen{..s, events: events, down: down}
+
+# What is carried now, as text, or "": `"item(3)"`. For a program that marks where it may go.
+public define carrying(ui: Ui) -> text:
+    example carrying(new_ui()) is ""
+    ui.carry
+
+# A rectangle that is dragged over the game, in pixels, from where it began to where the
+# mouse is; `done` in the picture when it is let go. A press without dragging is one too,
+# with no size.
+public type Sweep: first: Vec2, last: Vec2, done: truth
+
+public define swept(ui: Ui) -> maybe Sweep:
+    example swept(new_ui()) is none
+    if length(ui.sweep) is 0: return none
+    wide = magnitude2(sub2(ui.sweep[1], ui.sweep[0])) > 6
+    if not wide and not ui.sweep_done: return none
+    some(Sweep{first: scale2(ui.sweep[0], ui.unit), last: scale2(if wide then ui.sweep[1] else ui.sweep[0], ui.unit), done: ui.sweep_done})
+
+# ----- Painting -----
+
+define faded(c: Vec4, by: f32) -> Vec4:
+    vec4(c.x, c.y, c.z, c.w * by)
+
+define between(a: Vec4, b: Vec4, part_of: f32) -> Vec4:
+    add4(scale4(a, 1 - part_of), scale4(b, part_of))
+
+define corners_of(b: Box) -> Vec4:
+    vec4(b.x, b.y, b.wide, b.tall)
+
+define nothing() -> Vec4:
+    vec4(0, 0, 0, 0)
+
+# What is painted right now: how it is seen, in what menu, how large a point is.
+type Brush: clip: Box, fade: f32, down: f32, right: f32, unit: f32
+
+define inked(edit ui: Ui, ink: Ink):
+    last = length(ui.batches) - 1
+    if last < 0:
+        ui.batches = append(ui.batches, Batch{from: 0, count: 1, sheet: []})
+    else:
+        b = ui.batches[last]
+        ui.batches[last] = Batch{..b, count: b.count + 1}
+    ui.inks = append(ui.inks, ink)
+
+define brushed(b: Box, k: Brush) -> Vec4:
+    vec4((b.x + k.right) * k.unit, (b.y + k.down) * k.unit, b.wide * k.unit, b.tall * k.unit)
+
+define clipped(k: Brush) -> Vec4:
+    brushed(k.clip, k)
+
+define fill(edit ui: Ui, k: Brush, b: Box, high: Vec4, low: Vec4, corner: f32, edge: Vec4 = nothing(), thick: f32 = 0, soft: f32 = 0):
+    inked(edit ui, Ink{box: brushed(b, k), clip: clipped(k), top: faded(high, k.fade), low: faded(low, k.fade), edge: faded(edge, k.fade), cut: nothing(), how: vec4(0, min(corner, min(b.wide, b.tall) / 2) * k.unit, thick * k.unit, soft * k.unit)})
+
+define arc(edit ui: Ui, k: Brush, b: Box, colour: Vec4, thick: f32, part_of: f32):
+    inked(edit ui, Ink{box: brushed(b, k), clip: clipped(k), top: faded(colour, k.fade), low: faded(colour, k.fade), edge: nothing(), cut: nothing(), how: vec4(2, part_of, thick * k.unit, 0)})
+
+# Letters `r` of a run, beginning at x and standing on y.
+define set_row(edit ui: Ui, k: Brush, run: Run, r: Row, bold: truth, x: f32, y: f32, size: f32, colour: Vec4):
+    # On whole pixels, so that a line of letters stands still and is sharp.
+    foot = round((y + k.down) * k.unit)
+    big = size * k.unit
+    c = faded(colour, k.fade)
+    clip = clipped(k)
+    loop i in r.from until r.to:
+        n = run.letters[i]
+        if n < 0: continue
+        l = if bold then ui.head.letters[n] else ui.body.letters[n]
+        if l.box.z <= l.box.x: continue
+        pen = (x + k.right) * k.unit + (run.x[i] - run.x[r.from]) * big
+        inked(edit ui, Ink{box: vec4(pen + l.box.x * big, foot - l.box.w * big, (l.box.z - l.box.x) * big, (l.box.w - l.box.y) * big), clip: clip, top: c, low: c, edge: nothing(), cut: l.box, how: vec4(1, big, l.slice, 0)})
+
+# Where a line stands when it is in the middle of a height.
+define foot_of(face: Face, size: f32, tall: f32) -> f32:
+    tall / 2 + (face.high + face.low) / 2 * size
+
+# One line in the middle of a box's height. `align` is 0 for the left, 0.5 for the middle,
+# 1 for the right.
+define line_in(edit ui: Ui, k: Brush, b: Box, says: text, size: f32, align: f32, colour: Vec4):
+    run = run_of(edit ui, false, says)
+    x = b.x + (b.wide - run.x[length(run.x) - 1] * size) * align
+    cut_off = Brush{..k, clip: both(k.clip, b)}
+    set_row(edit ui, cut_off, run, Row{from: 0, to: length(run.letters)}, false, x, b.y + foot_of(ui.body, size, b.tall), size, colour)
+
+# Goes from where it was to `to`, quickly at first. New things start at `from`.
+define eased(edit ui: Ui, name: text, to: f32, step: f32, from: f32) -> f32:
+    was = kept(ui.warm, name, from)
+    part_of = 1 - exp(0 - step * 16)
+    now = if abs(to - was) < 0.002 then to else was + (to - was) * part_of
+    ui.warm_now[name] = now
+    now
+
+define paint_all given wish (edit ui: Ui, laid: Laid<wish>, dids: list of Did<wish>, s: Screen, unit: f32):
+    ui.inks = []
+    ui.batches = []
+    ui.spots = []
+    step = min(s.step, 0.1)
+    paint_sweep(edit ui, laid, unit)
+    aim = if ui.carry is "" then -1 else if ui.by_keys then item_named(laid, ui.focus) else target_at(laid, ui.mouse)
+    source = if ui.carry is "" then -1 else item_named(laid, ui.lifted)
+    source_end = last_in(laid, source)
+    over_n = if ui.carry is not "" then -1 else if ui.pointing and ui.hold is "" and not ui.dragged then spot_at(laid, ui.mouse) else named(laid, ui.hold)
+    edit fades: list of f32 = [1]
+    loop n, i in laid.items:
+        if i.p.menu:
+            shown = eased(edit ui, "{i.name}/{say_first(i.p)}", 1, step, 0)
+            fades = append(fades, shown)
+            if i.p.dim > 0:
+                whole = Brush{clip: laid.screen, fade: shown, down: 0, right: 0, unit: unit}
+                fill(edit ui, whole, laid.screen, vec4(0.01, 0.015, 0.03, i.p.dim), vec4(0.01, 0.015, 0.03, i.p.dim), 0)
+        fade = get_or(fades, i.menu, 1) * (if n >= source and n < source_end then 0.35 else 1)
+        k = Brush{clip: i.clip, fade: fade, down: if i.menu > 0 then (1 - get_or(fades, i.menu, 1)) * 14 else 0, right: 0, unit: unit}
+        if i.name is not "" and not i.p.menu: ui.spots = append(ui.spots, Spot{name: i.name, says: spoken(i.p), box: Box{x: i.box.x * unit, y: i.box.y * unit, wide: i.box.wide * unit, tall: i.box.tall * unit}})
+        seen = both(i.clip, Box{x: i.box.x - 30, y: i.box.y - 30, wide: i.box.wide + 60, tall: i.box.tall + 60})
+        hot = over_n >= 0 and laid.items[over_n].name is i.name and length(i.p.does) + length(i.p.carries) > 0
+        if seen.wide > 0 and seen.tall > 0:
+            paint_one(edit ui, k, now_as(dids, i), hot, step, s.time)
+            if ui.carry is not "" and length(i.p.takes) > 0 and not i.p.off and i.menu is laid.menus and n is not source:
+                # Here it can be put down.
+                glow = eased(edit ui, "{i.name}/aim", if n is aim then 1 else 0, step, 0)
+                fill(edit ui, k, i.box, faded(ui.theme.accent, glow * 0.22), faded(ui.theme.accent, glow * 0.22), ui.theme.corner * 0.65, edge: faded(ui.theme.accent, 0.4 + glow * 0.6), thick: 1.5 + glow)
+        loop z in laid.zones:
+            if z.last_item is n + 1: paint_zone(edit ui, z, unit)
+    if source >= 0: paint_carried(edit ui, laid, dids, source, aim, unit, s.time)
+    say_tip(edit ui, laid, if ui.pointing and not ui.dragged and ui.carry is "" then hint_at(laid, ui.mouse) else -1, step, unit)
+
+# The part as it is after what was just done to it.
+define now_as given wish (dids: list of Did<wish>, i: Placed<wish>) -> Placed<wish>:
+    if length(i.p.does) is 0: return i
+    now = state_of(dids, i)
+    choose i.p.kind:
+        a_field then Placed{..i, p: Part{..i.p, hint: now.written}}
+        a_slider then Placed{..i, p: Part{..i.p, value: now.value}}
+        a_toggle then Placed{..i, p: Part{..i.p, on: now.on}}
+        a_choice then Placed{..i, p: Part{..i.p, pick: now.pick}}
+        a_tabs then Placed{..i, p: Part{..i.p, pick: now.pick}}
+        _ then i
+
+# What lies in a thing comes right after it: the number after the last of it.
+define last_in given wish (laid: Laid<wish>, n: number) -> number:
+    if n < 0: return -1
+    b = laid.items[n].box
+    edit last = n + 1
+    loop k in n + 1 until length(laid.items):
+        i = laid.items[k]
+        if k is not last or not i.in_card or not inside_box(b, middle_of(i.box)): break
+        last = k + 1
+    last
+
+# What is carried follows the mouse, or stands at the place that is chosen with keys.
+define paint_carried given wish (edit ui: Ui, laid: Laid<wish>, dids: list of Did<wish>, source: number, aim: number, unit: f32, time: f32):
+    from = laid.items[source].box
+    way = if ui.by_keys and aim >= 0 then vec2(laid.items[aim].box.x - from.x + 10, laid.items[aim].box.y - from.y - 12) else if ui.by_keys then vec2(10, -12) else sub2(ui.mouse, ui.held_from)
+    k = Brush{clip: Box{x: laid.screen.x - way.x, y: laid.screen.y - way.y, wide: laid.screen.wide, tall: laid.screen.tall}, fade: 0.92, down: way.y, right: way.x, unit: unit}
+    shadow(edit ui, k, from, ui.theme.corner * 0.65)
+    solid = Vec4{..ui.theme.panel, w: 0.95}
+    fill(edit ui, k, from, solid, solid, ui.theme.corner * 0.65)
+    loop n in source until last_in(laid, source): paint_one(edit ui, k, now_as(dids, laid.items[n]), n is source, 0, time)
+
+define paint_sweep given wish (edit ui: Ui, laid: Laid<wish>, unit: f32):
+    if length(ui.sweep) is 0: return
+    a = ui.sweep[0]
+    b = ui.sweep[1]
+    if magnitude2(sub2(a, b)) <= 6: return
+    k = Brush{clip: laid.screen, fade: 1, down: 0, right: 0, unit: unit}
+    see = faded(ui.theme.accent, 0.12)
+    fill(edit ui, k, Box{x: min(a.x, b.x), y: min(a.y, b.y), wide: abs(a.x - b.x), tall: abs(a.y - b.y)}, see, see, 2, edge: faded(ui.theme.accent, 0.9), thick: 1.5)
+
+# What has something to say there. Also what is off: that is when one wonders why.
+define hint_at given wish (laid: Laid<wish>, p: Vec2) -> number:
+    edit found = -1
+    loop n, i in laid.items:
+        if i.p.hint is not "" and i.p.kind is not a_field and i.menu is laid.menus and inside_box(both(i.box, i.clip), p): found = n
+    found
+
+# The first words in it, which tell one menu from another.
+define say_first given wish (p: Part<wish>) -> text:
+    loop q in p.inside:
+        if q.says is not "": return q.says
+    ""
+
+define paint_zone(edit ui: Ui, z: Zone, unit: f32):
+    held_now = ui.hold is "=bar {z.name}"
+    near = held_now or ui.pointing and inside_box(z.box, ui.mouse) and ui.mouse.x > z.box.x + z.box.wide - 14
+    k = Brush{clip: z.box, fade: 1, down: 0, right: 0, unit: unit}
+    see = faded(if held_now then ui.theme.accent else ui.theme.faint, if near then 0.9 else 0.5)
+    fill(edit ui, k, thumb(ui, z), see, see, 2.5)
+
+define say_tip given wish (edit ui: Ui, laid: Laid<wish>, over_n: number, step: f32, unit: f32):
+    edit on = ""
+    edit hint = ""
+    if over_n >= 0 and ui.hold is "":
+        i = laid.items[over_n]
+        hint = i.p.hint
+        on = "{i.name} {hint}"
+    ui.hovered = if on is ui.tip_of and on is not "" then ui.hovered + step else 0
+    ui.tip_of = on
+    if ui.hovered < 0.35 or on is "": return
+    size: f32 = 14
+    run = run_of(edit ui, false, hint)
+    rows = rows_of(run, size, 260)
+    edit wide: f32 = 0
+    loop r in rows: wide = max(wide, (run.x[r.to] - run.x[r.from]) * size)
+    b = laid.items[over_n].box
+    tall = length(rows) * size * line_high + 16
+    y = if b.y > tall + 16 then b.y - tall - 8 else b.y + b.tall + 8
+    x = max(8, min(laid.screen.wide - wide - 32, b.x + b.wide / 2 - wide / 2 - 12))
+    k = Brush{clip: laid.screen, fade: min(1, (ui.hovered - 0.35) * 8), down: 0, right: 0, unit: unit}
+    box = Box{x: x, y: y, wide: wide + 24, tall: tall}
+    shadow(edit ui, k, box, 8)
+    solid = Vec4{..ui.theme.panel, w: 0.98}
+    fill(edit ui, k, box, solid, solid, 8, edge: ui.theme.edge, thick: 1)
+    loop n, r in rows:
+        set_row(edit ui, k, run, r, false, x + 12, y + 8 + size * line_high * n + foot_of(ui.body, size, size * line_high), size, ui.theme.ink)
+
+define shadow(edit ui: Ui, k: Brush, b: Box, corner: f32):
+    dark = vec4(0, 0, 0, 0.42)
+    fill(edit ui, k, Box{..b, y: b.y + 8}, dark, dark, corner, soft: 26)
+
+define shown_value given wish (p: Part<wish>) -> text:
+    if p.low is 0 and p.high is 1: return "{to_whole(round(p.value * 100))} %"
+    if p.step >= 1 or p.step is 0 and p.high - p.low >= 20: return "{to_whole(round(p.value))}"
+    tenths = to_whole(round(p.value * 10))
+    "{if tenths < 0 then "-" else ""}{abs(tenths) // 10}.{abs(tenths) % 10}"
+
+define paint_one given wish (edit ui: Ui, k0: Brush, i: Placed<wish>, over_it: truth, step: f32, time: f32):
+    p = i.p
+    b = i.box
+    t = ui.theme
+    k = if p.off then Brush{..k0, fade: k0.fade * 0.38} else k0
+    lit_ink = get_or(p.colour, 0, t.ink)
+    accent = get_or(p.colour, 0, t.accent)
+    choose p.kind:
+        a_text then:
+            run = run_of(edit ui, p.strong, p.says)
+            face = if p.strong then ui.head else ui.body
+            loop n, r in rows_of(run, p.size, b.wide):
+                wide = (run.x[r.to] - run.x[r.from]) * p.size
+                x = if p.middle then b.x + (b.wide - wide) / 2 else b.x
+                set_row(edit ui, k, run, r, p.strong, x, b.y + p.size * line_high * n + foot_of(face, p.size, p.size * line_high), p.size, lit_ink)
+        a_column then:
+            if p.menu or p.boxed:
+                if p.menu: shadow(edit ui, k, b, t.corner)
+                see = if p.menu then t.panel else faded(t.panel, 0.8)
+                fill(edit ui, k, b, see, see, t.corner, edge: t.edge, thick: 1)
+        a_pane then:
+            shadow(edit ui, k, b, t.corner)
+            fill(edit ui, k, b, t.panel, t.panel, t.corner, edge: t.edge, thick: 1)
+            fill(edit ui, k, Box{x: b.x + 1, y: b.y + title_high - 1, wide: b.wide - 2, tall: 1}, t.edge, t.edge, 0)
+            run = run_of(edit ui, true, p.says)
+            set_row(edit ui, Brush{..k, clip: both(k.clip, Box{..b, wide: b.wide - 42})}, run, Row{from: 0, to: length(run.letters)}, true, b.x + 14, b.y + foot_of(ui.head, 18, title_high), 18, lit_ink)
+        a_layers then return
+        a_patch then:
+            see = get_or(p.colour, 0, t.control)
+            if p.on: fill(edit ui, k, b, nothing(), nothing(), p.size, edge: see, thick: 1.5)
+            else: fill(edit ui, k, b, see, see, p.size)
+        a_divider then:
+            fill(edit ui, k, Box{x: b.x, y: b.y + 6, wide: b.wide, tall: 1}, t.edge, t.edge, 0)
+        a_bar then:
+            fill(edit ui, k, b, vec4(0, 0, 0, 0.45), vec4(0, 0, 0, 0.45), b.tall / 2, edge: t.edge, thick: 1)
+            # It is `says` that tells two bars apart, so one that changes its words jumps.
+            now = eased(edit ui, "bar {p.says} {b.x} {b.y}", p.value, step, p.value)
+            inner = Box{x: b.x + 2, y: b.y + 2, wide: (b.wide - 4) * now, tall: b.tall - 4}
+            if inner.wide > 1: fill(edit ui, k, inner, accent, between(accent, vec4(0, 0, 0, 1), 0.28), inner.tall / 2)
+            if p.says is not "":
+                line_in(edit ui, k, Box{..b, y: b.y + 1}, p.says, p.size, 0.5, vec4(0, 0, 0, 0.7))
+                line_in(edit ui, k, b, p.says, p.size, 0.5, vec4(1, 1, 1, 1))
+        a_ring then:
+            thick = b.wide * 0.11
+            fill(edit ui, k, b, vec4(0, 0, 0, 0.45), vec4(0, 0, 0, 0.45), b.wide / 2)
+            arc(edit ui, k, b, faded(t.faint, 0.3), thick, 1)
+            arc(edit ui, k, b, accent, thick, p.value)
+            line_in(edit ui, k, b, p.says, p.size, 0.5, t.ink)
+        an_image then:
+            c = get_or(p.colour, 0, vec4(1, 1, 1, 1))
+            ui.batches = append(ui.batches, Batch{from: length(ui.inks), count: 0, sheet: p.sheet})
+            inked(edit ui, Ink{box: brushed(b, k), clip: clipped(k), top: faded(c, k.fade), low: faded(c, k.fade), edge: nothing(), cut: vec4(0, 0, 1, 1), how: vec4(3, 0, 0, 0)})
+            ui.batches = append(ui.batches, Batch{from: length(ui.inks), count: 0, sheet: []})
+        _ then paint_control(edit ui, k, i, over_it, step, time, accent)
+
+define paint_control given wish (edit ui: Ui, k: Brush, i: Placed<wish>, over_it: truth, step: f32, time: f32, accent: Vec4):
+    p = i.p
+    b0 = i.box
+    t = ui.theme
+    focused = ui.focus is i.name and (ui.ringed or p.kind is a_field)
+    held_down = ui.hold is i.name and over_it and p.kind is a_button or kept(ui.warm_now, "{i.name}/pressed", 0) > 0.9
+    warm = eased(edit ui, "{i.name}/warm", if over_it or focused then 1 else 0, step, 0)
+    push = eased(edit ui, "{i.name}/pressed", if held_down then 1 else 0, step * 1.5, 0)
+    # It gives way a little under the finger.
+    b = Box{x: b0.x + push * 2, y: b0.y + push * 1.5, wide: b0.wide - push * 4, tall: b0.tall - push * 3}
+    corner = t.corner * 0.65
+    base = if p.strong then accent else t.control
+    lifted = if p.strong then between(accent, vec4(1, 1, 1, 1), warm * 0.25) else between(t.control, faded(accent, 0.24), warm)
+    low = if p.strong then between(lifted, vec4(0, 0, 0, base.w), 0.14) else lifted
+    if p.strong and warm > 0.01: fill(edit ui, k, b, faded(accent, 0.3 * warm), faded(accent, 0.3 * warm), corner, soft: 18)
+    marked = p.on and p.kind is a_button
+    edge = if marked then accent else between(t.edge, faded(accent, 0.75), warm)
+    fill(edit ui, k, b, lifted, low, corner, edge: edge, thick: if marked then 2 else 1)
+    if focused and p.kind is not a_field: fill(edit ui, k, Box{x: b.x - 4, y: b.y - 4, wide: b.wide + 8, tall: b.tall + 8}, nothing(), nothing(), corner + 4, edge: accent, thick: 2)
+    ink = if p.strong then t.on_accent else t.ink
+    if p.kind is a_button:
+        if length(p.inside) is 0: line_in(edit ui, k, Box{x: b.x + 4, y: b.y, wide: b.wide - 8, tall: b.tall}, p.says, p.size, 0.5, ink)
+        return
+    if p.kind is a_tabs:
+        each = b.wide / length(p.options)
+        loop n, name in p.options:
+            cell = Box{x: b.x + each * n, y: b.y, wide: each, tall: b.tall}
+            chosen = n is p.pick
+            if chosen: fill(edit ui, k, Box{x: cell.x + 4, y: cell.y + 4, wide: cell.wide - 8, tall: cell.tall - 8}, faded(accent, 0.24), faded(accent, 0.24), corner - 3, edge: faded(accent, 0.6), thick: 1)
+            line_in(edit ui, k, Box{x: cell.x + 6, y: cell.y, wide: cell.wide - 12, tall: cell.tall}, name, p.size, 0.5, if chosen then t.ink else t.faint)
+        return
+    h = handle(b)
+    named_box = if p.kind is a_toggle then Box{x: b.x + 14, y: b.y, wide: b.wide - 74, tall: b.tall} else Box{x: b.x + 14, y: b.y, wide: h.x - b.x - 18, tall: b.tall}
+    line_in(edit ui, k, named_box, p.says, p.size, 0, ink)
+    y = b.y + b.tall / 2
+    choose p.kind:
+        a_toggle then:
+            on = eased(edit ui, "{i.name}/on", if p.on then 1 else 0, step, if p.on then 1 else 0)
+            back = between(vec4(0, 0, 0, 0.35), accent, on)
+            fill(edit ui, k, Box{x: b.x + b.wide - 56, y: y - 12, wide: 42, tall: 24}, back, back, 12, edge: t.edge, thick: 1)
+            knob = between(t.ink, vec4(1, 1, 1, 1), on)
+            fill(edit ui, k, Box{x: b.x + b.wide - 53 + on * 18, y: y - 9, wide: 18, tall: 18}, knob, knob, 9)
+        a_slider then:
+            r = track(b)
+            full = (p.value - p.low) / (p.high - p.low)
+            fill(edit ui, k, Box{x: r.x, y: y - 3, wide: r.wide, tall: 6}, vec4(0, 0, 0, 0.35), vec4(0, 0, 0, 0.35), 3)
+            fill(edit ui, k, Box{x: r.x, y: y - 3, wide: max(1, r.wide * full), tall: 6}, accent, accent, 3)
+            big = 8 + warm * 1.5
+            fill(edit ui, k, Box{x: r.x + r.wide * full - big, y: y - big, wide: big * 2, tall: big * 2}, vec4(1, 1, 1, 1), vec4(0.86, 0.86, 0.86, 1), big, edge: vec4(0, 0, 0, 0.25), thick: 1)
+            line_in(edit ui, k, Box{x: r.x + r.wide + 12, y: b.y, wide: b.x + b.wide - 14 - r.x - r.wide - 12, tall: b.tall}, shown_value(p), 14, 1, t.faint)
+        a_choice then:
+            arrow = between(t.faint, accent, warm)
+            line_in(edit ui, k, Box{x: h.x, y: b.y, wide: 16, tall: b.tall}, "<", p.size * 1.4, 0, arrow)
+            line_in(edit ui, k, Box{x: h.x + h.wide - 16, y: b.y, wide: 16, tall: b.tall}, ">", p.size * 1.4, 1, arrow)
+            line_in(edit ui, k, Box{x: h.x + 16, y: b.y, wide: h.wide - 32, tall: b.tall}, p.options[p.pick], p.size, 0.5, t.ink)
+        a_field then:
+            room = Box{x: h.x, y: b.y + 7, wide: h.wide + 7, tall: b.tall - 14}
+            fill(edit ui, k, room, vec4(0, 0, 0, 0.3), vec4(0, 0, 0, 0.3), 6)
+            run = run_of(edit ui, false, p.hint)
+            shift = if focused then field_shift(ui, i, run) else 0
+            inner = Brush{..k, clip: both(k.clip, Box{x: room.x + 6, y: b.y, wide: room.wide - 10, tall: b.tall})}
+            left = room.x + 10 - shift
+            m = marked_of(ui, length(p.hint))
+            if focused and m.to > m.from:
+                see = faded(accent, 0.35)
+                fill(edit ui, inner, Box{x: left + run.x[m.from] * p.size, y: y - 11, wide: (run.x[m.to] - run.x[m.from]) * p.size, tall: 22}, see, see, 2)
+            set_row(edit ui, inner, run, Row{from: 0, to: length(run.letters)}, false, left, b.y + foot_of(ui.body, p.size, b.tall), p.size, t.ink)
+            if focused and time % 1 < 0.6:
+                x = left + run.x[min(ui.caret, length(run.x) - 1)] * p.size
+                fill(edit ui, k, Box{x: x, y: y - 10, wide: 1.5, tall: 20}, accent, accent, 0)
+        _ then return
+
+# ----- On the card -----
+
+type Page: wide: f32, tall: f32, from: f32
+
+type Pixel: at: Vec4, on: Vec2, item: f32
+
+# A little larger than the thing itself, for soft edges and shadows.
+define ink_corner(corner: number, item: number, page: Page, inks: list of Ink) -> Pixel:
+    n = item + to_whole(page.from)
+    ink = inks[n]
+    c = square_corner(corner)
+    more = 1.5 + (if ink.how.x < 0.5 then ink.how.w else 0)
+    x = ink.box.x + ink.box.z * 0.5 + c.x * (ink.box.z * 0.5 + more)
+    y = ink.box.y + ink.box.w * 0.5 + c.y * (ink.box.w * 0.5 + more)
+    Pixel{at: vec4(x / page.wide * 2 - 1, 1 - y / page.tall * 2, 0, 1), on: vec2(x, y), item: n}
+
+# How much of 0 to 1 lies to the right of something that goes from u to v, on average.
+define half_of(u: f32) -> f32:
+    c = max(0, min(1, u))
+    c * c * 0.5 + max(0, u - 1)
+
+define right_of(u: f32, v: f32) -> f32:
+    if abs(v - u) < 0.001 then max(0, min(1, (u + v) * 0.5)) else (half_of(v) - half_of(u)) / (v - u)
+
+# How much of the pixel around `p` the letter covers: every line takes away or gives back
+# what is to its right, so what is left is exactly what is inside.
+define letter_covers(p: Vec2, ink: Ink, lines: list of Vec4, slices_of: list of Slice) -> f32:
+    size = ink.how.y
+    x = ink.cut.x * size + (p.x - ink.box.x) - 0.5
+    y = ink.cut.w * size - (p.y - ink.box.y) - 0.5
+    tall = (ink.cut.w - ink.cut.y) * size / slices
+    low = ink.cut.y * size
+    first = max(0, min(slices - 1, floor((y - low) / tall)))
+    last = max(0, min(slices - 1, floor((y + 1 - low) / tall)))
+    edit sum: f32 = 0
+    loop s in to_whole(first) to to_whole(last):
+        slice = slices_of[to_whole(ink.how.z) + s]
+        loop i in slice.from until slice.from + slice.count:
+            l = scale4(lines[i], size)
+            a = max(y, min(y + 1, l.y))
+            b = max(y, min(y + 1, l.w))
+            if abs(b - a) > 0.00001:
+                slope = (l.z - l.x) / (l.w - l.y)
+                u = x + 1 - (l.x + (a - l.y) * slope)
+                v = x + 1 - (l.x + (b - l.y) * slope)
+                sum += (b - a) * right_of(u, v)
+    min(1, abs(sum))
+
+# How far outside a box with round corners a place is, below 0 inside.
+define outside(p: Vec2, middle: Vec2, half: Vec2, corner: f32) -> f32:
+    x = abs(p.x - middle.x) - half.x + corner
+    y = abs(p.y - middle.y) - half.y + corner
+    magnitude2(vec2(max(x, 0), max(y, 0))) + min(max(x, y), 0) - corner
+
+define covered(far: f32) -> f32:
+    max(0, min(1, 0.5 - far))
+
+define cut_away(p: Vec2, clip: Vec4) -> f32:
+    x = min(p.x - clip.x, clip.x + clip.z - p.x)
+    y = min(p.y - clip.y, clip.y + clip.w - p.y)
+    max(0, min(1, min(x, y) + 0.5))
+
+define ink_colour(p: Vec2, ink: Ink, lines: list of Vec4, slices_of: list of Slice, sheet: Picture) -> Vec4:
+    half = vec2(ink.box.z * 0.5, ink.box.w * 0.5)
+    middle = vec2(ink.box.x + half.x, ink.box.y + half.y)
+    seen = cut_away(p, ink.clip)
+    if ink.how.x > 2.5:
+        u = (p.x - ink.box.x) / ink.box.z
+        v = (p.y - ink.box.y) / ink.box.w
+        c = colour_at(sheet, max(0, min(1, u)), max(0, min(1, v)))
+        inside = covered(outside(p, middle, half, 0))
+        return vec4(c.x * ink.top.x, c.y * ink.top.y, c.z * ink.top.z, c.w * ink.top.w * inside * seen)
+    if ink.how.x > 1.5:
+        from = sub2(p, middle)
+        far = abs(magnitude2(from) - half.x + ink.how.z * 0.5) - ink.how.z * 0.5
+        # The angle from the top, the way a clock goes, 0 to 1.
+        around = atan2(0 - from.x, from.y) / 6.2831853 + 0.5
+        ends = max(0, min(1, (ink.how.y - around) * 6.2831853 * half.x + 0.5))
+        shown = if ink.how.y > 0.999 then 1 else ends
+        return vec4(ink.top.x, ink.top.y, ink.top.z, ink.top.w * covered(far) * shown * seen)
+    if ink.how.x > 0.5:
+        return vec4(ink.top.x, ink.top.y, ink.top.z, ink.top.w * letter_covers(p, ink, lines, slices_of) * seen)
+    far = outside(p, middle, half, ink.how.y)
+    if ink.how.w > 0.01:
+        near = max(0, min(1, 0.5 - far / (2 * ink.how.w)))
+        return vec4(ink.top.x, ink.top.y, ink.top.z, ink.top.w * near * near * (3 - 2 * near) * seen)
+    down = max(0, min(1, (p.y - ink.box.y) / ink.box.w))
+    body = between(ink.top, ink.low, down)
+    rim = if ink.how.z > 0 then covered(0 - far - ink.how.z) * ink.edge.w else 0
+    # The edge lies over the rest, and both are cut by the shape.
+    all_of = rim + body.w * (1 - rim)
+    k = if all_of > 0.0001 then rim / all_of else 0
+    vec4(body.x + (ink.edge.x - body.x) * k, body.y + (ink.edge.y - body.y) * k, body.z + (ink.edge.z - body.z) * k, all_of * covered(far) * seen)
+
+define ink_pixel(s: Pixel, inks: list of Ink, lines: list of Vec4, slices_of: list of Slice, sheet: Picture) -> Vec4:
+    ink_colour(s.on, inks[to_whole(s.item + 0.5)], lines, slices_of, sheet)
+
+# Draws what `ask` was given, over what is drawn already. The same `s` as `ask` got.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_ui(edit ui: Ui, s: Screen):
+    loop says in ui.copied: _ = copy_text(says)
+    ui.copied = []
+    loop b in ui.write_boxes: text_field_at(b.x * ui.unit, b.y * ui.unit, b.wide * ui.unit, b.tall * ui.unit)
+    text_is_written(ui.writes)
+    if length(ui.inks) is 0: return
+    if length(ui.pens) is 0:
+        ui.pens = [Pens{look: look(shader_of(ink_corner), shader_of(ink_pixel)), lines: keep_data(ui.lines), slices: keep_data(ui.slices), blank: picture(1, 1, [4294967295])}]
+    else if ui.grew:
+        old = ui.pens[0]
+        ui.pens = [Pens{..old, lines: replace_data(old.lines, ui.lines), slices: replace_data(old.slices, ui.slices)}]
+    ui.grew = false
+    pens = ui.pens[0]
+    inks = data(ui.inks)
+    loop b in ui.batches:
+        sheet = if length(b.sheet) > 0 then b.sheet[0] else pens.blank
+        page = one(Page{wide: s.width, tall: s.height, from: b.from})
+        if b.count > 0: draw(pens.look, 6, b.count, [page, inks, pens.lines, pens.slices, sheet])
+
+# ----- For the one who cannot see it -----
+
+# What a card says is what is in it, in the order it is read.
+define spoken given wish (p: Part<wish>) -> text:
+    if p.says is not "" or length(p.inside) is 0: return p.says
+    join(keep(loop q in p.inside: collect spoken(q), (t: text) -> truth: t is not ""), " ")
+
+define goes_by given wish (i: Placed<wish>, says: text) -> truth:
+    if i.p.says is says or i.name is says or spoken(i.p) is says: return true
+    loop q in i.p.inside:
+        if q.says is says: return true
+    false
+
+# Everything that is shown, a line each, as a person would read it out. An AI that plays a
+# game reads this in place of a picture.
+public define read_out given wish (view: Part<wish>) -> text:
+    # no example: needs a type for its words - proven by test_an_ai_reads_and_presses
+    edit ui = new_ui()
+    laid = laid_out(edit ui, view, 1000, 10000, 1)
+    edit out: list of text = []
+    loop i in laid.items:
+        p = i.p
+        state = choose p.kind:
+            a_text then p.says
+            a_pane then "window {p.says}:"
+            a_tabs then "tabs: {p.options[p.pick]} of {join(p.options, ", ")}"
+            a_button then if length(p.does) is 0 then "place {i.name}: {if trim(spoken(p)) is "" then "empty" else spoken(p)}" else "button {spoken(p)}{if p.on then ", chosen" else ""}"
+            a_toggle then "toggle {p.says}: {if p.on then "on" else "off"}"
+            a_slider then "slider {p.says}: {shown_value(p)}"
+            a_choice then "choice {p.says}: {p.options[p.pick]} of {join(p.options, ", ")}"
+            a_field then "field {p.says}: {p.hint}"
+            a_bar then "bar {p.says}: {to_whole(round(p.value * 100))} %"
+            a_ring then "ring {p.says}: {to_whole(round(p.value * 100))} %"
+            _ then ""
+        if state is not "" and state is not "button ×" and not i.in_card:
+            blocked = length(p.does) > 0 and not usable(laid, i)
+            more = if p.hint is not "" and p.kind is not a_field then ". {p.hint}" else ""
+            moves = if length(p.carries) > 0 then ". Can be moved" else ""
+            asks = if length(p.also) > 0 then ". Also {p.also[0]}" else ""
+            out = append(out, "{state}{if blocked then " (off)" else ""}{more}{moves}{asks}")
+    join(out, "\n")
+
+# What `ask` would answer if the person used what says `says`: presses it, or sets it to
+# `value` (a slider, or the number of a choice) or `written`. The error says what there is.
+public define press given wish (view: Part<wish>, says: text, value: f32 = 0, written: text = "") -> result Did<wish>:
+    # no example: needs a type for its words - proven by test_an_ai_reads_and_presses
+    edit ui = new_ui()
+    laid = laid_out(edit ui, view, 1000, 10000, 1)
+    edit there: list of text = []
+    loop i in laid.items:
+        if length(i.p.also) > 0 and usable(laid, i) and "{i.p.also[0]}" is says: return ok(just_said(i.p.also[0]))
+        if length(i.p.does) > 0 and usable(laid, i):
+            if i.p.kind is a_tabs and has(i.p.options, says):
+                loop n, o in i.p.options:
+                    if o is says: return ok(Did{..state_of([], i), pick: n})
+            if goes_by(i, says):
+                now = state_of([], i)
+                choose i.p.kind:
+                    a_toggle then return ok(Did{..now, on: not now.on})
+                    a_slider then return ok(Did{..now, value: stepped(i.p, value)})
+                    a_tabs then return ok(Did{..now, pick: max(0, min(length(i.p.options) - 1, to_whole(value)))})
+                    a_choice then return ok(Did{..now, pick: max(0, min(length(i.p.options) - 1, to_whole(value)))})
+                    a_field then return ok(Did{..now, written: part(written, 0, min(length(written), i.p.pick))})
+                    _ then return ok(now)
+            there = append(there, spoken(i.p))
+    error("nothing here says `{says}`; there is {if length(there) is 0 then "nothing to press" else join(there, ", ")}")
+
+# What `ask` would answer if the person dragged what says `says` to what says `to`; both go
+# by their words as well, `"item(3)"` and `"into(4)"`.
+public define carry given wish (view: Part<wish>, says: text, to: text) -> result Did<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_dragged_to_a_place
+    edit ui = new_ui()
+    laid = laid_out(edit ui, view, 1000, 10000, 1)
+    loop i in laid.items:
+        if length(i.p.carries) > 0 and usable(laid, i) and (goes_by(i, says) or "{i.p.carries[0]}" is says):
+            loop t in laid.items:
+                if length(t.p.takes) > 0 and not t.p.off and t.menu is laid.menus and (goes_by(t, to) or "{t.p.takes[0]}" is to): return ok(Did{..just_said(t.p.takes[0]), carried: i.p.carries})
+            return error("nothing can be put on `{to}` here")
+    error("nothing here that says `{says}` can be moved")
+
+# Where the thing that says `says` was in the last picture: its middle, in pixels.
+public define place_of(ui: Ui, says: text) -> maybe Vec2:
+    example place_of(new_ui(), "Play") is none
+    loop i in ui.spots:
+        if i.says is says or i.name is says: return some(middle_of(i.box))
+    none
+
+# ----- Tests (`orbit test` runs these) -----
+
+type Wish: go_on, loud, shake, detail, called, buy(number), leave, barrel(number), into_slot(number), more_of(number), turn_tab, on_chart
+
+define screen_of(events: list of Event) -> Screen:
+    Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.1, events: events, down: [], mouse_x: 0, mouse_y: 0}
+
+define did(what: text, key: text, at_point: Vec2) -> Event:
+    Event{what: what, key: key, x: at_point.x, y: at_point.y}
+
+define click(at_point: Vec2) -> Screen:
+    screen_of([did("mouse_move", "", at_point), did("mouse_down", "mouse_left", at_point), did("mouse_up", "mouse_left", at_point)])
+
+define keys(names: list of text) -> Screen:
+    screen_of(loop n in names: collect did("key_down", n, vec2(0, 0)))
+
+define spot(ui: Ui, says: text) -> Vec2:
+    choose place_of(ui, says):
+        some(p) then p
+        none then:
+            require false
+            vec2(0, 0)
+
+define names_of(dids: list of Did<Wish>) -> list of text:
+    loop d in dids: collect d.name
+
+define settings() -> Part<Wish>:
+    menu([title("Island"), button("Play", go_on), slider("Sound", 0.5, loud), toggle("Shake", true, shake), choice("Picture", ["Low", "High"], 1, detail), field("Name", "Bo", called)], back: [leave])
+
+define test_a_click_says_its_word():
+    edit ui = new_ui()
+    view: Part<Wish> = column([button("Play", go_on), button("Axe", buy(3))])
+    require length(ask(edit ui, screen_of([]), view)) is 0
+    at_axe = spot(ui, "Axe")
+    require names_of(ask(edit ui, click(at_axe), view)) is ["buy(3)"]
+    # Pressed on one thing and let go on another is neither.
+    away = [did("mouse_down", "mouse_left", at_axe), did("mouse_up", "mouse_left", spot(ui, "Play")), did("mouse_move", "", spot(ui, "Play"))]
+    require length(ask(edit ui, screen_of([away[0], away[2], away[1]]), view)) is 0
+
+define test_controls_say_what_they_are_now():
+    edit ui = new_ui()
+    view = settings()
+    _ = ask(edit ui, screen_of([]), view)
+    flipped = ask(edit ui, click(spot(ui, "Shake")), view)
+    require names_of(flipped) is ["shake"] and not flipped[0].on
+    turned_on = ask(edit ui, click(spot(ui, "Picture")), view)
+    require names_of(turned_on) is ["detail"] and turned_on[0].pick is 0
+    low = spot(ui, "Sound")
+    slid = ask(edit ui, screen_of([did("mouse_down", "mouse_left", low), did("mouse_move", "", vec2(799, low.y))]), view)
+    require names_of(slid) is ["loud"] and slid[0].value is 1
+
+define test_a_menu_is_steered_with_keys():
+    edit ui = new_ui()
+    view = settings()
+    require names_of(ask(edit ui, keys(["down", "enter"]), view)) is ["go_on"]
+    louder = ask(edit ui, keys(["down", "right"]), view)
+    require names_of(louder) is ["loud"] and abs(louder[0].value - 0.55) < 0.001
+    require names_of(ask(edit ui, keys(["escape"]), view)) is ["leave"]
+    require names_of(ask(edit ui, keys(["dpad_down", "south"]), view)) is ["shake"]
+    require names_of(ask(edit ui, keys(["stick_up"]), view)) is [] and ui.focus is "loud"
+    require names_of(ask(edit ui, keys(["east"]), view)) is ["leave"]
+    # Round the end, and back the way it came.
+    require names_of(ask(edit ui, keys(["up", "enter"]), view)) is ["go_on"]
+    require names_of(ask(edit ui, keys(["up", "up", "enter"]), view)) is ["detail"]
+
+define test_writing_in_a_field():
+    edit ui = new_ui()
+    view = settings()
+    _ = ask(edit ui, screen_of([]), view)
+    first = ask(edit ui, click(vec2(530, spot(ui, "Name").y)), view)
+    require length(first) is 0 and ui.writes
+    wrote = ask(edit ui, screen_of([did("text", "å", vec2(0, 0)), did("key_down", "left", vec2(0, 0)), did("key_down", "backspace", vec2(0, 0)), did("text", " ", vec2(0, 0))]), view)
+    require length(wrote) is 1 and wrote[0].written is "B å"
+    # Space writes and does not press, escape goes back from here too.
+    require length(ask(edit ui, keys(["space"]), view)) is 0
+    require names_of(ask(edit ui, keys(["escape"]), view)) is ["leave"]
+
+define test_what_is_off_says_nothing():
+    edit ui = new_ui()
+    view: Part<Wish> = menu([off(button("Play", go_on)), button("Quit", leave)])
+    _ = ask(edit ui, screen_of([]), view)
+    require length(ask(edit ui, click(spot(ui, "Play")), view)) is 0
+    require names_of(ask(edit ui, keys(["down", "enter"]), view)) is ["leave"]
+
+define test_a_card_that_is_off_is_dimmed_and_says_why():
+    edit ui = new_ui()
+    view = (gone: truth) -> Part<Wish>: tip(off(card([words("Oil")], go_on), gone), "Fills the lamp")
+    _ = ask(edit ui, screen_of([]), view(false))
+    bright_ink = ui.inks[length(ui.inks) - 1].top.w
+    hover = screen_of([did("mouse_move", "", spot(ui, "Oil"))])
+    _ = ask(edit ui, screen_of([]), view(true))
+    require ui.inks[length(ui.inks) - 1].top.w < bright_ink / 2
+    before = length(ui.inks)
+    loop _i in 0 until 8: _ = ask(edit ui, hover, view(true))
+    require length(ui.inks) > before + 10
+
+define test_the_last_menu_is_the_one():
+    edit ui = new_ui()
+    view: Part<Wish> = screen([pinned(top_left, button("Behind", go_on)), menu([button("Play", go_on)]), menu([words("Sure?"), button("Yes", leave)])])
+    _ = ask(edit ui, screen_of([]), view)
+    require length(ask(edit ui, click(spot(ui, "Behind")), view)) is 0
+    require names_of(ask(edit ui, click(spot(ui, "Yes")), view)) is ["leave"]
+    require length(rest_of(ui, keys(["w"])).events) is 0
+
+define test_the_game_gets_the_rest():
+    edit ui = new_ui()
+    view: Part<Wish> = pinned(top_left, button("Pause", leave))
+    _ = ask(edit ui, screen_of([]), view)
+    on_it = screen_of([did("mouse_move", "", spot(ui, "Pause")), did("mouse_down", "mouse_left", spot(ui, "Pause")), did("key_down", "space", vec2(0, 0))])
+    # The key is the game's: nothing here is a menu.
+    require length(ask(edit ui, on_it, view)) is 0
+    require not pressed(rest_of(ui, on_it), "mouse_left") and pressed(rest_of(ui, on_it), "space")
+    beside = screen_of([did("mouse_up", "mouse_left", vec2(700, 500)), did("mouse_move", "", vec2(700, 500)), did("mouse_down", "mouse_left", vec2(700, 500))])
+    _ = ask(edit ui, beside, view)
+    require pressed(rest_of(ui, beside), "mouse_left")
+
+define test_a_pad_steers_with_no_menu_when_asked():
+    edit ui = new_ui()
+    hud = [pinned(bottom, row([button("Rope", buy(1)), button("Oil", buy(2))])), pinned(top_right, button("Pause", leave))]
+    view: Part<Wish> = screen(hud, keys: true)
+    pad = keys(["dpad_right", "stick_right", "south", "start"])
+    require names_of(ask(edit ui, pad, view)) is ["buy(2)"]
+    require not pressed(rest_of(ui, pad), "south") and pressed(rest_of(ui, pad), "start")
+    require names_of(ask(edit ui, keys(["dpad_up", "south"]), view)) is ["leave"]
+    # Not asked for, they are all the game's.
+    edit other = new_ui()
+    plain_view: Part<Wish> = screen(hud)
+    require length(ask(edit other, pad, plain_view)) is 0 and pressed(rest_of(other, pad), "south")
+
+define test_what_does_not_fit_scrolls():
+    edit ui = new_ui()
+    rows = loop i in 0 until 40: collect button("Level {i}", buy(i))
+    view: Part<Wish> = menu(rows)
+    _ = ask(edit ui, screen_of([]), view)
+    require spot(ui, "Level 39").y > 600
+    require length(ask(edit ui, click(spot(ui, "Level 39")), view)) is 0
+    _ = ask(edit ui, screen_of([did("mouse_move", "", vec2(400, 300)), did("wheel", "", vec2(0, -100))]), view)
+    _ = ask(edit ui, screen_of([]), view)
+    require spot(ui, "Level 39").y < 600
+    require names_of(ask(edit ui, click(spot(ui, "Level 39")), view)) is ["buy(39)"]
+    # A finger that drags scrolls, and does not press what it began on.
+    drag = [did("mouse_down", "mouse_left", vec2(400, 300)), did("mouse_move", "", vec2(400, 400)), did("mouse_up", "mouse_left", vec2(400, 400))]
+    before = spot(ui, "Level 39").y
+    require length(ask(edit ui, screen_of(drag), view)) is 0
+    _ = ask(edit ui, screen_of([]), view)
+    require abs(spot(ui, "Level 39").y - before - 100) < 0.1
+
+define test_places():
+    edit ui = new_ui()
+    view: Part<Wish> = screen([pinned(bottom_right, panel([row([button("Left", go_on), space(), button("Right", leave)]), bar(0.5), ring(0.2), gap(4), divider()], wide: 300)), pinned(top, grid(3, loop i in 0 until 6: collect card([words("c")], buy(i)))), over(100, 200, tip(button("Fox", shake), "A fox"))])
+    _ = ask(edit ui, screen_of([]), view)
+    require spot(ui, "Right").x > 700 and spot(ui, "Left").x < 600 and spot(ui, "Right").y > 300
+    require spot(ui, "buy(3)").x is spot(ui, "buy(0)").x and spot(ui, "buy(3)").y > spot(ui, "buy(2)").y
+    require spot(ui, "Fox").x is 100 and spot(ui, "Fox").y < 200
+    # Pixels are pixels, however large everything else is.
+    _ = ask(edit ui, Screen{..screen_of([]), scale: 2}, view)
+    require abs(spot(ui, "Fox").x - 100) < 0.01 and spot(ui, "Right").x < 760
+
+define test_a_row_breaks_where_the_room_ends():
+    edit ui = new_ui()
+    view: Part<Wish> = panel([row([button("A long button", go_on), button("Another long one", leave)])], wide: 220)
+    _ = ask(edit ui, screen_of([]), view)
+    require spot(ui, "A long button").y < spot(ui, "Another long one").y
+
+define test_words_break_where_the_room_ends():
+    edit ui = new_ui()
+    run = run_of(edit ui, false, "one two three\nfour")
+    require rows_of(run, 16, 1000) is [Row{from: 0, to: 13}, Row{from: 14, to: 18}]
+    require rows_of(run, 16, run.x[8] * 16) is [Row{from: 0, to: 7}, Row{from: 8, to: 13}, Row{from: 14, to: 18}]
+
+define test_an_ai_reads_and_presses():
+    view = settings()
+    require contains(read_out(view), "slider Sound: 50 %") and contains(read_out(view), "choice Picture: High of Low, High")
+    choose press(view, "Sound", value: 0.25):
+        ok(d) then:
+            require d.name is "loud" and d.value is 0.25
+        error(_) then:
+            require false
+    bag: Part<Wish> = card([words("5"), words("Rope")], buy(1), on: true)
+    require read_out(tip(bag, "To climb")) is "button 5 Rope, chosen. To climb"
+    require is_ok(press(bag, "Rope")) and is_ok(press(bag, "buy(1)"))
+    choose press(view, "Plya"):
+        ok(_) then:
+            require false
+        error(why) then:
+            require contains(why, "Play, Sound")
+
+# The card's own functions, here on the processor: a letter covers as much as its outline.
+define test_a_letter_covers_what_it_should():
+    edit ui = new_ui()
+    n = letter_of(edit ui, false, "o")
+    l = ui.body.letters[n]
+    size: f32 = 40
+    box = vec4(5, 5, (l.box.z - l.box.x) * size, (l.box.w - l.box.y) * size)
+    ink = Ink{box: box, clip: vec4(0, 0, 100, 100), top: vec4(1, 1, 1, 1), low: nothing(), edge: nothing(), cut: l.box, how: vec4(1, size, l.slice, 0)}
+    edit sum: f32 = 0
+    loop y in 0 until 60:
+        loop x in 0 until 60: sum += letter_covers(vec2(x + 0.5, y + 0.5), ink, ui.lines, ui.slices)
+    edit area: f32 = 0
+    loop line in ui.lines: area += (line.x + line.z) * (line.w - line.y) / 2
+    require abs(sum - abs(area) * size * size) < 0.5
+    middle = vec2(5 + box.z / 2, 5 + box.w / 2)
+    require letter_covers(middle, ink, ui.lines, ui.slices) < 0.01
+    require letter_covers(vec2(5 + 2.5, middle.y), ink, ui.lines, ui.slices) > 0.99
+
+define test_other_letters():
+    edit ui = with_fonts(new_ui(), font_mono(), font_mono())
+    require wide_of(edit ui, false, "i", 10) is wide_of(edit ui, false, "W", 10)
+
+# ----- Dragging, panes, lists -----
+
+define mouse(what: text, at_point: Vec2) -> Event:
+    did(what, if what is "mouse_move" then "" else "mouse_left", at_point)
+
+define press_right(at_point: Vec2) -> Screen:
+    screen_of([did("mouse_down", "mouse_right", at_point), did("mouse_up", "mouse_right", at_point)])
+
+define store_room(stood: number) -> Part<Wish>:
+    grid(3, loop i in 0 until 3: collect drop_on(if i is stood then drag(slot([words("Oil")]), barrel(7)) else slot([gap(20)]), into_slot(i)))
+
+define test_a_thing_is_dragged_to_a_place():
+    edit ui = new_ui()
+    view = store_room(0)
+    _ = ask(edit ui, screen_of([]), view)
+    from = spot(ui, "Oil")
+    to = spot(ui, "into_slot(2)")
+    require length(ask(edit ui, screen_of([mouse("mouse_move", from), mouse("mouse_down", from), mouse("mouse_move", to)]), view)) is 0
+    require carrying(ui) is "barrel(7)"
+    done = ask(edit ui, screen_of([mouse("mouse_up", to)]), view)
+    require names_of(done) is ["into_slot(2)"] and done[0].carried is [barrel(7)] and carrying(ui) is ""
+    # Beside every place, or where it was, it stays.
+    require length(ask(edit ui, screen_of([mouse("mouse_down", from), mouse("mouse_move", vec2(5, 5)), mouse("mouse_up", vec2(5, 5))]), view)) is 0
+    require length(ask(edit ui, screen_of([mouse("mouse_down", from), mouse("mouse_move", to), mouse("mouse_move", from), mouse("mouse_up", from)]), view)) is 0
+    # An AI says it in words.
+    require read_out(view) is "place into_slot(0): Oil. Can be moved\nplace into_slot(1): empty\nplace into_slot(2): empty"
+    choose carry(view, "Oil", "into_slot(1)"):
+        ok(d) then:
+            require d.what is into_slot(1) and d.carried is [barrel(7)]
+        error(_e) then:
+            require false
+
+define test_a_thing_is_dragged_with_keys():
+    edit ui = new_ui()
+    view = screen([store_room(0)], keys: true)
+    require length(ask(edit ui, keys(["right", "space", "right"]), view)) is 0
+    require carrying(ui) is "barrel(7)"
+    require names_of(ask(edit ui, keys(["right", "enter"]), view)) is ["into_slot(2)"]
+    # On a pad, and east puts it back.
+    _ = ask(edit ui, keys(["left", "left", "west"]), view)
+    require carrying(ui) is "barrel(7)"
+    require length(ask(edit ui, keys(["east"]), view)) is 0 and carrying(ui) is ""
+
+define test_what_is_carried_can_go_away():
+    edit ui = new_ui()
+    _ = ask(edit ui, screen_of([]), store_room(0))
+    from = spot(ui, "Oil")
+    _ = ask(edit ui, screen_of([mouse("mouse_down", from), mouse("mouse_move", vec2(5, 5))]), store_room(0))
+    require carrying(ui) is "barrel(7)"
+    _ = ask(edit ui, screen_of([]), column([words("Gone")]))
+    require carrying(ui) is ""
+
+define test_the_right_button_opens_a_menu():
+    edit ui = new_ui()
+    ship: Part<Wish> = also(button("Ship", go_on), more_of(1))
+    shown = screen([ship, popup([button("Sail", buy(1)), button("Sink", buy(2))], leave)])
+    _ = ask(edit ui, screen_of([]), ship)
+    where = spot(ui, "Ship")
+    require names_of(ask(edit ui, press_right(where), ship)) is ["more_of(1)"]
+    _ = ask(edit ui, screen_of([]), shown)
+    # It stands where one pressed.
+    sail = spot(ui, "Sail")
+    require sail.x > where.x and sail.y > where.y and sail.y < where.y + 60
+    require names_of(ask(edit ui, click(sail), shown)) is ["buy(1)"]
+    # Beside it is only back, not what stands there.
+    require names_of(ask(edit ui, click(vec2(where.x - 9, where.y)), shown)) is ["leave"]
+    # A finger that stays, a pad and an AI.
+    _ = ask(edit ui, screen_of([mouse("mouse_down", where)]), ship)
+    edit told: list of text = []
+    loop _i in 0 until 12: told = told + names_of(ask(edit ui, screen_of([]), ship))
+    require told is ["more_of(1)"]
+    require length(ask(edit ui, screen_of([mouse("mouse_up", where)]), ship)) is 0
+    require names_of(ask(edit ui, keys(["north"]), screen([ship], keys: true))) is ["more_of(1)"]
+    require read_out(ship) is "button Ship. Also more_of(1)"
+    require is_ok(press(ship, "more_of(1)"))
+
+define harbour(back: list of Wish) -> Part<Wish>:
+    pane("Harbour", [button("Sail", go_on)], back: back, wide: 300)
+
+define test_a_pane_is_moved_by_its_title():
+    edit ui = new_ui()
+    view = screen([button("Under", shake), pane("Store", [button("Sell", loud)], wide: 300), harbour([leave])])
+    _ = ask(edit ui, screen_of([]), view)
+    before = spot(ui, "Sail")
+    # The title is above the first thing.
+    title_at = vec2(before.x, before.y - 52)
+    _ = ask(edit ui, screen_of([mouse("mouse_down", title_at), mouse("mouse_move", vec2(title_at.x + 40, title_at.y + 70)), mouse("mouse_up", title_at)]), view)
+    _ = ask(edit ui, screen_of([]), view)
+    require spot(ui, "Sail") is vec2(before.x + 40, before.y + 70)
+    # It never leaves the window altogether.
+    grip = vec2(title_at.x + 40, title_at.y + 70)
+    _ = ask(edit ui, screen_of([mouse("mouse_down", grip), mouse("mouse_move", vec2(-900, -900)), mouse("mouse_up", vec2(-900, -900))]), view)
+    _ = ask(edit ui, screen_of([]), view)
+    require spot(ui, "Sail").y > 0 and spot(ui, "Sail").x > -150
+    require names_of(ask(edit ui, click(spot(ui, "×")), view)) is ["leave"]
+
+define test_a_pane_stays_when_it_gets_lower():
+    edit ui = new_ui()
+    long = pane("Store", [button("Sell", loud), button("Buy", shake), gap(120)])
+    _ = ask(edit ui, screen_of([]), long)
+    before = spot(ui, "Sell")
+    _ = ask(edit ui, screen_of([]), pane("Store", [button("Sell", loud)]))
+    require spot(ui, "Sell") is before
+
+define test_the_pane_pressed_last_is_in_front():
+    edit ui = new_ui()
+    view = screen([pane("Store", [button("Sell", loud)], wide: 300), harbour([])])
+    _ = ask(edit ui, screen_of([]), view)
+    middle = spot(ui, "Sail")
+    # Both stand in the middle, and only the one in front is pressed.
+    require names_of(ask(edit ui, click(middle), view)) is ["go_on"]
+    _ = ask(edit ui, screen_of([mouse("mouse_down", vec2(middle.x, middle.y - 52)), mouse("mouse_move", vec2(middle.x + 100, middle.y - 52)), mouse("mouse_up", vec2(middle.x + 100, middle.y - 52))]), view)
+    _ = ask(edit ui, click(vec2(middle.x - 140, middle.y - 52)), view)
+    require names_of(ask(edit ui, click(middle), view)) is ["loud"]
+    require length(ui.panes) is 2
+
+define test_tabs_are_turned():
+    edit ui = new_ui()
+    view: Part<Wish> = menu([tabs(["Store", "People", "War"], 0, turn_tab), button("Play", go_on)])
+    _ = ask(edit ui, screen_of([]), view)
+    where = spot(ui, "turn_tab")
+    war = ask(edit ui, click(vec2(where.x + 110, where.y)), view)
+    require names_of(war) is ["turn_tab"] and war[0].pick is 2
+    # The one it is already says nothing.
+    require length(ask(edit ui, click(vec2(where.x - 110, where.y)), view)) is 0
+    require ask(edit ui, keys(["l1"]), view)[0].pick is 2
+    require ask(edit ui, keys(["r1"]), view)[0].pick is 1
+    choose press(view, "People"):
+        ok(d) then:
+            require d.pick is 1
+        error(_e) then:
+            require false
+
+define people(ui: Ui) -> Part<Wish>:
+    menu([long_list(ui, "people", 10000, (i: number) -> Part<Wish>: card([broad(words("Person {i}"), 100)], buy(i)), tall: 300, step: 50)])
+
+define test_a_long_list_makes_only_what_is_seen():
+    edit ui = new_ui()
+    _ = ask(edit ui, screen_of([]), people(ui))
+    require length(people(ui).inside[0].inside) < 16
+    first = spot(ui, "Person 0")
+    _ = ask(edit ui, screen_of([did("wheel", "", vec2(0, -5))]), people(ui))
+    require is_none(place_of(ui, "Person 9999"))
+    _ = ask(edit ui, screen_of([mouse("mouse_move", first), did("wheel", "", vec2(0, -5))]), people(ui))
+    _ = ask(edit ui, screen_of([]), people(ui))
+    # Five notches are 300, six rows.
+    require spot(ui, "Person 6") is first
+    # Its handle goes all the way down.
+    bar_at = vec2(first.x + 145, first.y)
+    _ = ask(edit ui, screen_of([mouse("mouse_down", bar_at), mouse("mouse_move", vec2(bar_at.x, 599)), mouse("mouse_up", vec2(bar_at.x, 599))]), people(ui))
+    _ = ask(edit ui, screen_of([]), people(ui))
+    require spot(ui, "Person 9999").y < 500
+
+define test_a_long_list_is_steered_with_keys():
+    edit ui = new_ui()
+    _ = ask(edit ui, keys(["down"]), people(ui))
+    loop _i in 0 until 40: _ = ask(edit ui, keys(["down"]), people(ui))
+    require ui.focus is "buy(40)"
+    _ = ask(edit ui, keys(["page_down"]), people(ui))
+    _ = ask(edit ui, screen_of([]), people(ui))
+    require ui.focus is "buy(45)"
+    require names_of(ask(edit ui, keys(["enter"]), people(ui))) is ["buy(45)"]
+
+define test_a_map_is_pressed():
+    edit ui = new_ui()
+    view: Part<Wish> = column([layers(200, 100, [pointed(patch(200, 100), on_chart), stands(50, 50, patch(10, 10)), stands(150, 50, button("Town", go_on))])])
+    _ = ask(edit ui, screen_of([]), view)
+    town = spot(ui, "Town")
+    where = ask(edit ui, screen_of([mouse("mouse_down", vec2(town.x - 100, town.y))]), view)
+    require names_of(where) is ["on_chart"] and where[0].place is vec2(0.25, 0.5)
+    on = ask(edit ui, screen_of([mouse("mouse_move", vec2(town.x + 900, town.y - 25)), mouse("mouse_up", vec2(0, 0))]), view)
+    require on[0].place is vec2(1, 0.25)
+    require names_of(ask(edit ui, click(town), view)) is ["go_on"]
+
+define test_a_rectangle_over_the_game():
+    edit ui = new_ui()
+    view: Part<Wish> = screen([pinned(top_left, button("Play", go_on))], sweeps: true)
+    _ = ask(edit ui, screen_of([mouse("mouse_down", vec2(300, 300)), mouse("mouse_move", vec2(400, 200))]), view)
+    choose swept(ui):
+        some(b) then:
+            require b.first is vec2(300, 300) and b.last is vec2(400, 200) and not b.done
+        none then:
+            require false
+    _ = ask(edit ui, screen_of([mouse("mouse_up", vec2(400, 200))]), view)
+    choose swept(ui):
+        some(b) then:
+            require b.done
+        none then:
+            require false
+    _ = ask(edit ui, screen_of([]), view)
+    require is_none(swept(ui))
+    # Not from a button.
+    _ = ask(edit ui, screen_of([mouse("mouse_down", spot(ui, "Play")), mouse("mouse_move", vec2(400, 200))]), view)
+    require is_none(swept(ui))
+
+define test_text_is_marked_and_copied():
+    edit ui = new_ui()
+    view = (written: text) -> Part<Wish>: screen([field("Name", written, called, most: 12)], keys: true)
+    # One comes there with a key, and what is written takes the place of all.
+    _ = ask(edit ui, keys(["tab"]), view("Bo Ek"))
+    anew = ask(edit ui, screen_of([did("text", "A", vec2(0, 0))]), view("Bo Ek"))
+    require anew[0].written is "A"
+    all_of = [did("command", "all", vec2(0, 0)), did("command", "cut", vec2(0, 0))]
+    require ask(edit ui, screen_of(all_of), view("Bo Ek"))[0].written is "" and ui.copied is ["Bo Ek"]
+    pasted = ask(edit ui, screen_of([did("paste", "one\ntwo three", vec2(0, 0))]), view(""))
+    require pasted[0].written is "one two thre"
+    # Twice on a word marks it.
+    in_bo = vec2(396, spot(ui, "Name").y)
+    _ = ask(edit ui, click(in_bo), view("Bo Ek"))
+    _ = ask(edit ui, click(in_bo), view("Bo Ek"))
+    _ = ask(edit ui, screen_of([did("command", "copy", vec2(0, 0))]), view("Bo Ek"))
+    require ui.copied is ["Bo"]
+    shifted = Screen{..keys(["right", "right"]), down: ["shift"]}
+    _ = ask(edit ui, keys(["home"]), view("Bo Ek"))
+    _ = ask(edit ui, shifted, view("Bo Ek"))
+    require ask(edit ui, keys(["delete"]), view("Bo Ek"))[0].written is " Ek"

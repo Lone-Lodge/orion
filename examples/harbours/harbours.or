@@ -1,0 +1,690 @@
+# harbours - a small strategy game: ships carry goods from the harbour to five villages.
+# It shows what the orb `ui` has for games with much to keep in order: windows one moves,
+# things one drags between them, a list of ten thousand people, a map to press on, a
+# rectangle over the ships and small menus on the right button.
+#
+#   orbit run harbours.or           in a window
+#   orbit run harbours.or -- read   what the windows say, as an AI reads them
+#   orbit web harbours.or           for the page
+
+use gpu
+use math
+use shader
+use ui
+use window
+
+type Wish: lift(number), put(number), open(number), shut(number), crew, crew_shut, sort, search, person(number), chart, pick_ship(number), orders(number), sail_to(number, number), sail_here, home_all, anchor, hush, again, trade
+
+# An island in the archipelago. The shaders read this too.
+type Isle: x: f32, y: f32, wide: f32, seed: f32, lit: f32, village: f32
+
+# `to` is where it is going, `goal` the island it will moor at, or -1.
+type Ship: at_x: f32, at_y: f32, to_x: f32, to_y: f32, turned: f32, speed: f32, goal: number, chosen: truth
+
+# `cargo` is what lies in every place there is: 12 in the harbour, then two for each
+# village, then three for each ship. -1 is an empty place.
+type Game: ui: Ui, looks: list of Look, small_map: list of Given, icons: list of Given, isles: list of Isle, ships: list of Ship, cargo: list of number, opened: list of number, people: truth, tab: number, wanted: text, found: list of number, shown_for: text, middle: Vec2, high: f32, menu_of: number, menu_open: truth, spot: Vec2, done: truth, seen_end: truth, chosen_person: number, lifted: number
+
+type View: x: f32, y: f32, high: f32, wide: f32, time: f32, isles: f32, tall: f32, spare: f32
+
+type Hull: x: f32, y: f32, turned: f32, speed: f32, chosen: f32, to_x: f32, to_y: f32, full: f32
+
+type Spot: at: Vec4, uv: Vec2
+
+type Mark: at: Vec4, on: Vec2, ship: f32
+
+world_wide = 22
+world_high = 14
+harbour_room = 12
+village_room = 2
+ship_room = 3
+ship_count = 7
+
+define island_names() -> list of text:
+    ["Hamnen", "Sandö", "Tallskär", "Gråholm", "Vinö", "Fjärdlång"]
+
+define ship_names() -> list of text:
+    ["Alma", "Briggen", "Cecilia", "Dagny", "Ellida", "Freja", "Gudrun"]
+
+define goods() -> list of text:
+    ["Fisk", "Ved", "Salt", "Järn", "Duk"]
+
+# What the villages ask for, two each.
+define wants() -> list of number:
+    [1, 3, 2, 4, 0, 1, 3, 0, 4, 2]
+
+define all_isles() -> list of Isle:
+    [
+        Isle{x: -1.2, y: -0.4, wide: 1.75, seed: 3, lit: 1, village: 1},
+        Isle{x: -7.6, y: 3.4, wide: 1.25, seed: 11, lit: 0, village: 1},
+        Isle{x: 2.6, y: 4.3, wide: 1.05, seed: 23, lit: 0, village: 1},
+        Isle{x: 8.2, y: 1.6, wide: 1.45, seed: 31, lit: 0, village: 1},
+        Isle{x: 5.0, y: -4.2, wide: 1.2, seed: 47, lit: 0, village: 1},
+        Isle{x: -7.0, y: -3.9, wide: 1.35, seed: 59, lit: 0, village: 1},
+        Isle{x: -3.6, y: 5.2, wide: 0.5, seed: 61, lit: 0, village: 0},
+        Isle{x: 5.6, y: 1.0, wide: 0.42, seed: 71, lit: 0, village: 0},
+        Isle{x: -4.6, y: 1.9, wide: 0.45, seed: 83, lit: 0, village: 0},
+        Isle{x: 1.4, y: -5.6, wide: 0.55, seed: 97, lit: 0, village: 0},
+        Isle{x: 9.6, y: -3.4, wide: 0.6, seed: 101, lit: 0, village: 0},
+        Isle{x: -10.0, y: 0.2, wide: 0.5, seed: 113, lit: 0, village: 0}
+    ]
+
+# The quay lies south of the island, and each ship has a berth of its own there.
+define berth(isles: list of Isle, isle: number, ship: number) -> Vec2:
+    i = isles[isle]
+    vec2(i.x + (ship - 3) * 0.42, i.y - i.wide * 1.25 - 0.32 - (ship % 2) * 0.22)
+
+define new_game() -> Game:
+    isles = all_isles()
+    ships = loop n in 0 until ship_count:
+        b = berth(isles, 0, n)
+        collect Ship{at_x: b.x, at_y: b.y, to_x: b.x, to_y: b.y, turned: 1.4 + n * 0.12, speed: 0, goal: 0, chosen: false}
+    edit cargo: list of number = []
+    loop n in 0 until harbour_room: cargo = append(cargo, if n < 10 then wants()[(n * 7 + 3) % 10] else -1)
+    loop _n in 0 until 5 * village_room + ship_count * ship_room: cargo = append(cargo, -1)
+    Game{ui: new_ui(), looks: [], small_map: [], icons: [], isles: isles, ships: ships, cargo: cargo, opened: [0], people: false, tab: 0, wanted: "", found: [], shown_for: "-", middle: vec2(-1.5, -0.4), high: 11.5, menu_of: -1, menu_open: false, spot: vec2(0, 0), done: false, seen_end: false, chosen_person: -1, lifted: -1}
+
+# --- Where goods lie ---
+
+define first_of_village(isle: number) -> number:
+    harbour_room + (isle - 1) * village_room
+
+define first_of_ship(ship: number) -> number:
+    harbour_room + 5 * village_room + ship * ship_room
+
+define ship_of(place: number) -> number:
+    if place < first_of_ship(0) then -1 else (place - first_of_ship(0)) // ship_room
+
+# The island a place is at now, -1 at sea.
+define isle_of(g: Game, place: number) -> number:
+    ship = ship_of(place)
+    if ship >= 0: return moored_at(g, ship)
+    if place < harbour_room then 0 else (place - harbour_room) // village_room + 1
+
+define moored_at(g: Game, ship: number) -> number:
+    s = g.ships[ship]
+    if s.goal >= 0 and s.speed < 0.05 and distance2(vec2(s.at_x, s.at_y), vec2(s.to_x, s.to_y)) < 0.1 then s.goal else -1
+
+define ships_at(g: Game, isle: number) -> list of number:
+    keep(loop n in 0 until ship_count: collect n, (n: number) -> truth: moored_at(g, n) is isle)
+
+define has_got(g: Game, isle: number, n: number) -> truth:
+    g.cargo[first_of_village(isle) + n] is wants()[(isle - 1) * village_room + n]
+
+define delivered(g: Game) -> number:
+    edit count = 0
+    loop isle in 1 to 5:
+        loop n in 0 until village_room:
+            if has_got(g, isle, n): count += 1
+    count
+
+# --- The people: nobody is kept in a list, for who they are follows from their number ---
+
+people_count = 10000
+
+define person_name(i: number) -> text:
+    first = ["Alva", "Birger", "Cajsa", "David", "Edla", "Folke", "Greta", "Hjalmar", "Ida", "Jon", "Kerstin", "Ludvig", "Maja", "Nils", "Olga", "Petter", "Rut", "Sixten", "Tyra", "Ulf", "Vera", "Yngve", "Åke", "Ägir", "Östen"]
+    last = ["Berg", "Dahl", "Ek", "Fors", "Gran", "Holm", "Kvist", "Lind", "Malm", "Norén", "Ros", "Sand", "Strand", "Söder", "Tall", "Udd", "Vik", "Wall", "Å", "Öst"]
+    "{first[(i * 7 + i // 25) % 25]} {last[(i * 13 + i // 500) % 20]}"
+
+define person_isle(i: number) -> number:
+    (i * 31 + i // 7) % 6
+
+define person_job(i: number) -> number:
+    (i * 17 + i // 11) % 4
+
+define jobs() -> list of text:
+    ["Fiskare", "Smed", "Snickare", "Barn"]
+
+define search_people(edit g: Game):
+    asked = "{g.tab} {lower(g.wanted)}"
+    if asked is g.shown_for: return
+    g.shown_for = asked
+    what = lower(g.wanted)
+    edit found: list of number = []
+    loop i in 0 until people_count:
+        if g.tab is 0 or person_job(i) is g.tab - 1:
+            if what is "" or contains(lower(person_name(i)), what): found = append(found, i)
+    g.found = found
+
+# --- What is on the screen ---
+
+define good_colour(kind: number) -> Vec4:
+    [vec4(0.42, 0.72, 0.9, 1), vec4(0.78, 0.52, 0.28, 1), vec4(0.93, 0.93, 0.96, 1), vec4(0.6, 0.64, 0.72, 1), vec4(0.9, 0.42, 0.4, 1)][kind]
+
+define icon(g: Game, kind: number, size: f32) -> Part<Wish>:
+    if length(g.icons) is 0 then tinted(patch(size, size, 6), good_colour(kind)) else image(g.icons[kind], size, size)
+
+# A place for goods. Only what lies at the same island can be carried between two places.
+define place_for(g: Game, place: number, wish: number = -1) -> Part<Wish>:
+    kind = g.cargo[place]
+    inside = if kind >= 0 then [icon(g, kind, 40), sized(words(goods()[kind]), 12)]
+        else if wish >= 0 then [tinted(icon(g, wish, 40), vec4(1, 1, 1, 0.2)), tinted(sized(words(goods()[wish]), 12), g.ui.theme.faint)]
+        else [gap(40), sized(words(" "), 12)]
+    here = isle_of(g, place)
+    drop_on(drag(slot(inside), lift(place), when: kind >= 0 and here >= 0), put(place), when: here >= 0 and (g.lifted < 0 or isle_of(g, g.lifted) is here))
+
+define places(g: Game, from: number, count: number, across: number) -> Part<Wish>:
+    grid(across, loop n in from until from + count: collect place_for(g, n))
+
+define trade_pane(g: Game, isle: number) -> Part<Wish>:
+    moored = ships_at(g, isle)
+    edit inside: list of Part<Wish> = []
+    if isle is 0:
+        inside = [places(g, 0, harbour_room, 6)]
+    else:
+        first = first_of_village(isle)
+        ready = has_got(g, isle, 0) and has_got(g, isle, 1)
+        inside = [
+            tinted(words(if ready then "Byn har fått allt den bad om." else "Byn behöver:"), g.ui.theme.faint),
+            grid(4, [place_for(g, first, wish: wants()[(isle - 1) * 2]), place_for(g, first + 1, wish: wants()[(isle - 1) * 2 + 1])])
+        ]
+    inside = append(inside, divider())
+    if length(moored) is 0: inside = append(inside, tinted(words("Inget skepp ligger vid kajen."), g.ui.theme.faint))
+    loop n in moored:
+        inside = append(inside, row([broad(words(ship_names()[n]), 76), broad(places(g, first_of_ship(n), ship_room, 3), 252)]))
+    pane(island_names()[isle], inside, back: [shut(isle)], wide: if isle is 0 then 460 else 372, tall: 430, edge: if isle is 0 then left else right)
+
+define person_row(g: Game, i: number) -> Part<Wish>:
+    card([grow(row([broad(words(person_name(i)), 132), broad(tinted(words(jobs()[person_job(i)]), g.ui.theme.faint), 78), tinted(words(island_names()[person_isle(i)]), g.ui.theme.faint)]))], person(i), on: i is g.chosen_person)
+
+define people_pane(g: Game) -> Part<Wish>:
+    count = length(g.found)
+    pane("Folket", [
+        field("Sök", g.wanted, search, most: 40),
+        tabs(["Alla", "Fiskare", "Smeder", "Snickare", "Barn"], g.tab, sort),
+        tinted(words("{count} av {people_count}"), g.ui.theme.faint),
+        long_list(g.ui, "folk", count, (n: number) -> Part<Wish>: person_row(g, g.found[n]), wide: 372, tall: 300, step: 46)
+    ], back: [crew_shut], wide: 400)
+
+define ship_card(g: Game, n: number) -> Part<Wish>:
+    s = g.ships[n]
+    here = moored_at(g, n)
+    where = if here >= 0 then "vid {island_names()[here]}" else if s.goal >= 0 then "till {island_names()[s.goal]}" else if s.speed > 0.05 then "seglar" else "för ankar"
+    first = first_of_ship(n)
+    holds = loop k in first until first + ship_room:
+        collect if g.cargo[k] >= 0 then icon(g, g.cargo[k], 22) else tinted(patch(22, 22, 5, filled: false), g.ui.theme.edge)
+    also(card([words(ship_names()[n]), tinted(sized(words(where), 12), g.ui.theme.faint), row(holds, gap: 4)], pick_ship(n)), orders(n))
+
+define chosen_ships(g: Game) -> list of number:
+    keep(loop n in 0 until ship_count: collect n, (n: number) -> truth: g.ships[n].chosen)
+
+define order_menu(g: Game) -> Part<Wish>:
+    n = g.menu_of
+    if n < 0:
+        return popup([button("Segla hit", sail_here, main: true), button("Alla hem till Hamnen", home_all), button("Lägg ankar", anchor)], hush)
+    popup([tinted(words("{ship_names()[n]} ska segla till"), g.ui.theme.faint)] + (loop i, name in island_names(): collect off(button(name, sail_to(n, i)), moored_at(g, n) is i)), hush)
+
+define map_part(g: Game, s: Screen) -> Part<Wish>:
+    wide: f32 = 220
+    tall: f32 = wide * world_high / world_wide
+    k = wide / world_wide
+    see_wide = min(world_wide, g.high * s.width / max(1, s.height))
+    edit marks: list of Part<Wish> = [if length(g.small_map) > 0 then pointed(image(g.small_map[0], wide, tall), chart) else pointed(patch(wide, tall), chart)]
+    loop one_ship in g.ships:
+        marks = append(marks, stands((one_ship.at_x + world_wide / 2) * k, (world_high / 2 - one_ship.at_y) * k, tinted(patch(5, 5, 2.5), if one_ship.chosen then g.ui.theme.accent else vec4(1, 1, 1, 1))))
+    marks = append(marks, stands((g.middle.x + world_wide / 2) * k, (world_high / 2 - g.middle.y) * k, tinted(patch(see_wide * k, g.high * k, 3, filled: false), vec4(1, 1, 1, 0.9))))
+    panel([layers(wide, tall, marks)])
+
+define on_screen(g: Game, s: Screen, x: f32, y: f32) -> Vec2:
+    k = s.height / g.high
+    vec2(s.width / 2 + (x - g.middle.x) * k, s.height / 2 - (y - g.middle.y) * k)
+
+define in_world(g: Game, s: Screen, x: f32, y: f32) -> Vec2:
+    k = s.height / g.high
+    vec2(g.middle.x + (x - s.width / 2) / k, g.middle.y - (y - s.height / 2) / k)
+
+define view_of(g: Game, s: Screen) -> Part<Wish>:
+    edit all: list of Part<Wish> = []
+    loop i, name in island_names():
+        isle = g.isles[i]
+        p = on_screen(g, s, isle.x, isle.y + isle.wide * 0.95)
+        asks = i > 0 and not (has_got(g, i, 0) and has_got(g, i, 1))
+        all = append(all, over(p.x, p.y, tip(tinted(sized(button(if asks then "{name}  !" else name, open(i), main: true), 14), if asks then g.ui.theme.accent else vec4(0.84, 0.88, 0.86, 0.92)), if asks then "Byn behöver {goods()[wants()[(i - 1) * 2]]} och {goods()[wants()[(i - 1) * 2 + 1]]}." else "Se vad som finns här.")))
+    chosen = chosen_ships(g)
+    # Where the chosen ships are going.
+    loop n in chosen:
+        ship = g.ships[n]
+        to = on_screen(g, s, ship.to_x, ship.to_y)
+        if ship.speed > 0: all = append(all, over(to.x, to.y + 6 * g.ui.size * s.scale, tinted(patch(12, 12, 6, filled: false), g.ui.theme.accent)))
+    count = delivered(g)
+    all = append(all, pinned(top_left, panel([
+        row([sized(title("Skärgården"), 24), tinted(bar(count / 10, "{count} av 10 leveranser"), g.ui.theme.accent)]),
+        row([button("Hamnen", trade), button("Folket", crew)])
+    ])))
+    # On a telephone there is only room for one of them down there.
+    if s.width > s.height or length(chosen) < 3: all = append(all, pinned(bottom_right, map_part(g, s)))
+    if length(chosen) > 0:
+        all = append(all, pinned(bottom_left, panel([row(loop n in chosen: collect ship_card(g, n))])))
+    else:
+        all = append(all, pinned(bottom_left, panel([sized(tinted(words("Dra en ruta över skeppen, eller tryck på ett. Tryck sedan på vattnet för att segla dit. Höger knapp ger fler val."), g.ui.theme.faint), 14)], wide: max(180, min(330, s.width / (g.ui.size * s.scale) - 300)))))
+    loop isle in g.opened: all = append(all, trade_pane(g, isle))
+    if g.people: all = append(all, people_pane(g))
+    if g.done and not g.seen_end: all = append(all, menu([
+        title("Alla byar har fått sitt"),
+        centred(words("Ljusen är tända på varje ö. Skärgården klarar vintern.")),
+        button("Segla vidare", hush, main: true),
+        button("Börja om", again)
+    ], back: [hush]))
+    if g.menu_open: all = append(all, order_menu(g))
+    screen(all, keys: true, sweeps: true)
+
+# --- What happens ---
+
+define without(xs: list of number, gone: number) -> list of number:
+    keep(xs, (x: number) -> truth: x is not gone)
+
+define send(edit g: Game, n: number, to: Vec2, goal: number):
+    g.ships[n] = Ship{..g.ships[n], to_x: max(-10.6, min(10.6, to.x)), to_y: max(-6.6, min(6.6, to.y)), goal: goal}
+
+# Ships that sail to the same place lie beside each other there. A press on an island is an
+# order to its quay.
+define send_chosen(edit g: Game, to: Vec2):
+    edit goal = -1
+    loop i, isle in g.isles:
+        if isle.village > 0 and distance2(to, vec2(isle.x, isle.y)) < isle.wide * 1.25: goal = i
+    loop k, n in chosen_ships(g):
+        place = if goal >= 0 then berth(g.isles, goal, n) else vec2(to.x + (k % 3 - 1) * 0.5, to.y - (k // 3) * 0.5)
+        send(edit g, n, place, goal)
+
+define heed(edit g: Game, d: Did<Wish>):
+    choose d.what:
+        put(place) then:
+            loop w in d.carried:
+                choose w:
+                    lift(from) then:
+                        # What lay there comes back the other way.
+                        kind = g.cargo[from]
+                        g.cargo[from] = g.cargo[place]
+                        g.cargo[place] = kind
+                    _ then continue
+        lift(_from) then return
+        open(isle) then:
+            if not has(g.opened, isle): g.opened = append(g.opened, isle)
+        shut(isle) then:
+            g.opened = without(g.opened, isle)
+        trade then:
+            g.opened = if has(g.opened, 0) then without(g.opened, 0) else append(g.opened, 0)
+        crew then:
+            g.people = not g.people
+        crew_shut then:
+            g.people = false
+        sort then:
+            g.tab = d.pick
+        search then:
+            g.wanted = d.written
+        person(i) then:
+            g.chosen_person = i
+            home = g.isles[person_isle(i)]
+            g.middle = vec2(home.x, home.y)
+        chart then:
+            g.middle = vec2((d.place.x - 0.5) * world_wide, (0.5 - d.place.y) * world_high)
+        pick_ship(n) then:
+            g.middle = vec2(g.ships[n].at_x, g.ships[n].at_y)
+        orders(n) then:
+            g.menu_of = n
+            g.menu_open = true
+        sail_to(n, isle) then:
+            send(edit g, n, berth(g.isles, isle, n), isle)
+            g.menu_open = false
+        sail_here then:
+            send_chosen(edit g, g.spot)
+            g.menu_open = false
+        home_all then:
+            loop n in chosen_ships(g): send(edit g, n, berth(g.isles, 0, n), 0)
+            g.menu_open = false
+        anchor then:
+            loop n in chosen_ships(g): send(edit g, n, vec2(g.ships[n].at_x, g.ships[n].at_y), -1)
+            g.menu_open = false
+        hush then:
+            if g.menu_open: g.menu_open = false
+            else: g.seen_end = true
+        again then:
+            fresh = new_game()
+            g.cargo = fresh.cargo
+            g.ships = fresh.ships
+            g.opened = [0]
+            g.done = false
+
+# A ship turns slowly and goes round what is in the way.
+define sailed(isles: list of Isle, s: Ship, step: f32) -> Ship:
+    here = vec2(s.at_x, s.at_y)
+    left_to_go = sub2(vec2(s.to_x, s.to_y), here)
+    far = magnitude2(left_to_go)
+    if far < 0.04: return Ship{..s, speed: 0}
+    edit way = scale2(left_to_go, 1 / far)
+    loop i in isles:
+        from = sub2(here, vec2(i.x, i.y))
+        near = magnitude2(from) - i.wide * 1.25
+        if near < 0.75 and dot2(way, from) < 0:
+            out = scale2(from, 1 / magnitude2(from))
+            # Along the shore, on the side that is nearer.
+            side = if out.x * way.y - out.y * way.x > 0 then 1 else -1
+            along = vec2(0 - out.y * side, out.x * side)
+            much = min(1, (0.75 - near) / 0.45)
+            way = norm2(add2(scale2(way, 1 - much), add2(scale2(along, much), scale2(out, much * 0.25))))
+    wanted = atan2(way.y, way.x)
+    off_by = (wanted - s.turned + 9.42478) % 6.28319 - 3.14159
+    turned = s.turned + max(-2.4 * step, min(2.4 * step, off_by))
+    speed = min(min(1.15, far * 1.6 + 0.1), s.speed + step * 0.7) * max(0.35, 1 - abs(off_by) * 0.4)
+    gone = min(far, speed * step)
+    # Close by it slides in to the quay without turning round.
+    ahead = if far < 0.5 then way else vec2(cos(turned), sin(turned))
+    Ship{..s, at_x: s.at_x + ahead.x * gone, at_y: s.at_y + ahead.y * gone, turned: turned, speed: speed}
+
+define ship_near(g: Game, p: Vec2) -> number:
+    edit best = -1
+    edit least: f32 = 0.35
+    loop n, s in g.ships:
+        far = distance2(p, vec2(s.at_x, s.at_y))
+        if far < least:
+            least = far
+            best = n
+    best
+
+define choose_ships(edit g: Game, s: Screen, b: Sweep):
+    a = in_world(g, s, b.first.x, b.first.y)
+    c = in_world(g, s, b.last.x, b.last.y)
+    if distance2(b.first, b.last) < 1:
+        n = ship_near(g, a)
+        if n < 0 and length(chosen_ships(g)) > 0: send_chosen(edit g, a)
+        if n >= 0: g.ships = loop k, one_ship in g.ships: collect Ship{..one_ship, chosen: k is n or one_ship.chosen and held(s, "shift")}
+    else:
+        g.ships = loop one_ship in g.ships: collect Ship{..one_ship, chosen: one_ship.at_x > min(a.x, c.x) and one_ship.at_x < max(a.x, c.x) and one_ship.at_y > min(a.y, c.y) and one_ship.at_y < max(a.y, c.y)}
+
+define steer(edit g: Game, s: Screen, mine: Screen, step: f32):
+    choose swept(g.ui):
+        some(b) then:
+            if b.done: choose_ships(edit g, s, b)
+        none then:
+            g.spot = g.spot
+    if pressed(mine, "mouse_right"):
+        g.spot = in_world(g, s, s.mouse_x, s.mouse_y)
+        n = ship_near(g, g.spot)
+        if n >= 0 or length(chosen_ships(g)) > 0:
+            g.menu_of = n
+            g.menu_open = true
+    loop e in mine.events:
+        if e.what is "wheel":
+            before = in_world(g, s, s.mouse_x, s.mouse_y)
+            g.high = max(4, min(14, g.high * exp(0 - e.y * 0.12)))
+            after_it = in_world(g, s, s.mouse_x, s.mouse_y)
+            g.middle = add2(g.middle, sub2(before, after_it))
+    x = (if held(mine, "d") then 1 else 0) - (if held(mine, "a") then 1 else 0)
+    y = (if held(mine, "w") then 1 else 0) - (if held(mine, "s") then 1 else 0)
+    if pressed(mine, "escape"): g.ships = loop one_ship in g.ships: collect Ship{..one_ship, chosen: false}
+    half = g.high / 2
+    wide = half * s.width / max(1, s.height)
+    g.middle = vec2(kept_in(g.middle.x + x * step * g.high * 0.8, world_wide / 2 + 1 - wide), kept_in(g.middle.y + y * step * g.high * 0.8, world_high / 2 + 1 - half))
+
+define kept_in(x: f32, most: f32) -> f32:
+    m = max(0, most)
+    max(0 - m, min(m, x))
+
+define frame(it: Game, s: Screen) -> Game:
+    edit g = it
+    if length(g.looks) is 0:
+        g.looks = [look(shader_of(whole), shader_of(paint_sea)), look(shader_of(hull_corner), shader_of(paint_hull))]
+        g.icons = loop kind in 0 until 5: collect picture(64, 64, icon_pixels(kind))
+        g.small_map = [picture(220, 140, map_pixels(g.isles))]
+    # A narrow window, as a telephone, gets smaller letters.
+    g.ui.size = max(0.72, min(1, min(s.height / s.scale / 720, s.width / s.scale / 900)))
+    step = min(s.step, 0.1)
+    if g.people: search_people(edit g)
+    g.lifted = -1
+    loop place in 0 until length(g.cargo):
+        if carrying(g.ui) is "lift({place})": g.lifted = place
+    view = view_of(g, s)
+    loop d in ask(edit g.ui, s, view): heed(edit g, d)
+    steer(edit g, s, rest_of(g.ui, s), step)
+    g.ships = loop one_ship in g.ships: collect sailed(g.isles, one_ship, step)
+    loop i in 1 to 5:
+        ready = has_got(g, i, 0) and has_got(g, i, 1)
+        isle = g.isles[i]
+        g.isles[i] = Isle{..isle, lit: max(0, min(1, isle.lit + (if ready then step else 0 - step)))}
+    if delivered(g) is 10 and not g.done:
+        g.done = true
+        g.seen_end = false
+    air = View{x: g.middle.x, y: g.middle.y, high: g.high, wide: s.width / max(1, s.height), time: s.time, isles: length(g.isles), tall: s.height, spare: 0}
+    draw(g.looks[0], 3, 1, [one(air), data(g.isles)])
+    hulls = loop n, one_ship in g.ships:
+        first = first_of_ship(n)
+        load = length(keep(part(g.cargo, first, first + ship_room), (k: number) -> truth: k >= 0))
+        collect Hull{x: one_ship.at_x, y: one_ship.at_y, turned: one_ship.turned, speed: one_ship.speed, chosen: if one_ship.chosen then 1 else 0, to_x: one_ship.to_x, to_y: one_ship.to_y, full: load / ship_room}
+    draw(g.looks[1], 6, length(hulls), [one(air), data(hulls)])
+    draw_ui(edit g.ui, s)
+    g
+
+# --- Pictures made once: what goods look like, and the small map ---
+
+define colour_word(c: Vec4) -> u32:
+    b = (x: f32) -> number: to_whole(max(0, min(1, x)) * 255)
+    (b(c.x) + b(c.y) * 256 + b(c.z) * 65536 + b(c.w) * 16777216) as u32
+
+define boxed(x: f32, y: f32, wide: f32, high: f32, corner: f32) -> f32:
+    a = abs(x) - wide + corner
+    b = abs(y) - high + corner
+    sqrt(max(a, 0) * max(a, 0) + max(b, 0) * max(b, 0)) + min(max(a, b), 0) - corner
+
+# How far outside the thing a point is, and how light it is there.
+define icon_at(kind: number, x: f32, y: f32) -> Vec2:
+    choose kind:
+        0 then:
+            body = sqrt(x * x + y * y * 5.2) - 0.62
+            tail = max(abs(y) - (x - 0.42) * 0.95, max(x - 0.92, 0.42 - x))
+            eye = sqrt((x + 0.36) * (x + 0.36) + (y - 0.06) * (y - 0.06)) - 0.06
+            vec2(min(body, tail), if eye < 0 then 0.15 else 0.85 + y * 0.5)
+        1 then:
+            a = boxed(x, y + 0.36, 0.8, 0.2, 0.18)
+            b = boxed(x + 0.12, y - 0.02, 0.74, 0.2, 0.18)
+            c = boxed(x - 0.08, y - 0.4, 0.66, 0.2, 0.18)
+            ring_at = min(a, min(b, c))
+            vec2(ring_at, 0.72 + 0.4 * fraction(abs(ring_at) * 9))
+        2 then:
+            sack = max(boxed(x, y + 0.14, 0.58 + 0.1 * cos(y * 3), 0.6, 0.3), y - 0.44)
+            neck = boxed(x, y - 0.56, 0.32 + (y - 0.56) * 0.5, 0.16, 0.08)
+            vec2(min(sack, neck), if abs(y - 0.45) < 0.05 then 0.5 else 0.98 - x * 0.18)
+        3 then:
+            low = boxed(x + (y + 0.32) * 0.3, y + 0.32, 0.82, 0.22, 0.05)
+            high = boxed(x + (y - 0.2) * 0.3, y - 0.2, 0.52, 0.22, 0.05)
+            vec2(min(low, high), 0.72 + fraction(y * 2.2 + 0.7) * 0.42)
+        _ then:
+            roll = boxed(x, y, 0.72, 0.44, 0.12)
+            end_of = sqrt((x - 0.5) * (x - 0.5) * 2.6 + y * y) - 0.44
+            vec2(min(roll, end_of), if end_of < 0 then 0.62 + 0.4 * fraction(sqrt((x - 0.5) * (x - 0.5) * 2.6 + y * y) * 7) else 0.95 + y * 0.25)
+
+define icon_pixels(kind: number) -> list of u32:
+    c = good_colour(kind)
+    edit out: list of u32 = []
+    loop j in 0 until 64:
+        loop i in 0 until 64:
+            at_it = icon_at(kind, (i - 31.5) / 32, (31.5 - j) / 32)
+            seen = max(0, min(1, 0.5 - at_it.x * 28))
+            out = append(out, colour_word(vec4(c.x * at_it.y, c.y * at_it.y, c.z * at_it.y, seen)))
+    out
+
+define map_pixels(isles: list of Isle) -> list of u32:
+    edit out: list of u32 = []
+    loop j in 0 until 140:
+        loop i in 0 until 220:
+            land = land_at(vec2((i + 0.5) / 10 - 11, 7 - (j + 0.5) / 10), isles, length(isles)).x
+            c = if land > 0.12 then vec4(0.38, 0.52, 0.3, 1) else if land > 0 then vec4(0.86, 0.78, 0.58, 1) else if land > -0.3 then vec4(0.16, 0.46, 0.5, 1) else vec4(0.06, 0.24, 0.34, 1)
+            out = append(out, colour_word(c))
+    out
+
+# --- The sea and the islands, seen from above ---
+
+define fraction(x: f32) -> f32:
+    x - floor(x)
+
+define chance(x: f32, y: f32) -> f32:
+    a = fraction(x * 0.1031 + 0.37)
+    b = fraction(y * 0.1137 + 0.71)
+    c = a * (b + 33.33) + b * (a + 19.19) + a * b
+    fraction((a + b + c) * (c + 7.7))
+
+define cloth(x: f32, y: f32) -> f32:
+    i = floor(x)
+    k = floor(y)
+    a = x - i
+    b = y - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    (chance(i, k) * (1 - u) + chance(i + 1, k) * u) * (1 - v) + (chance(i, k + 1) * (1 - u) + chance(i + 1, k + 1) * u) * v
+
+define cloud(x: f32, y: f32) -> f32:
+    cloth(x, y) * 0.52 + cloth(x * 2.1 + 5, y * 2.1) * 0.28 + cloth(x * 4.3 + 9, y * 4.3 + 3) * 0.2
+
+define soft_step(from: f32, to: f32, x: f32) -> f32:
+    t = max(0, min(1, (x - from) / (to - from)))
+    t * t * (3 - 2 * t)
+
+# How high the land is there, below 0 in the sea, and which island is the nearest. The same
+# function makes the small map on the processor and the sea on the card.
+define land_at(p: Vec2, isles: list of Isle, count: number) -> Vec2:
+    edit best: f32 = -100
+    edit which: f32 = 0
+    loop i in 0 until count:
+        isle = isles[i]
+        dx = p.x - isle.x
+        dy = p.y - isle.y
+        far = sqrt(dx * dx + dy * dy)
+        if far < isle.wide * 1.6 + 1.4:
+            rough = cloud(p.x * 1.1 / isle.wide + isle.seed, p.y * 1.1 / isle.wide + isle.seed * 0.7) * 0.85 + cloth(p.x * 5 + isle.seed, p.y * 5) * 0.12
+            high = isle.wide * (0.55 + rough) - far
+            if high > best:
+                best = high
+                which = i
+    vec2(best, which)
+
+define whole(corner: number, _item: number) -> Spot:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Spot{at: vec4(x, y, 0, 1), uv: vec2(x, y)}
+
+define water(p: Vec2, land: f32, v: View) -> Vec3:
+    near = exp(land * 1.5)
+    deep = mix(vec3(0.025, 0.15, 0.25), vec3(0.09, 0.44, 0.5), near)
+    a = cloud(p.x * 1.6 + v.time * 0.12, p.y * 2.6 - v.time * 0.07)
+    b = cloud(p.x * 4.2 - v.time * 0.2, p.y * 7 + v.time * 0.16)
+    glint = soft_step(0.62, 0.86, a * 0.45 + b * 0.55)
+    edit c = scale(deep, 0.86 + a * 0.32)
+    c = add(c, scale(vec3(0.75, 0.85, 0.85), glint * 0.24))
+    # Foam comes in to the shore in lines.
+    line = sin(land * 26 + v.time * 1.3 + b * 5)
+    foam = soft_step(0.55, 1, line) * soft_step(-0.38, -0.02, land)
+    add(c, scale(vec3(0.8, 0.87, 0.86), foam * 0.5))
+
+define tree_at(p: Vec2, isles: list of Isle, v: View) -> f32:
+    c = vec2(floor(p.x * 8), floor(p.y * 8))
+    luck = chance(c.x, c.y)
+    middle = vec2((c.x + 0.3 + luck * 0.4) / 8, (c.y + 0.3 + fraction(luck * 7) * 0.4) / 8)
+    land = land_at(middle, isles, to_whole(v.isles))
+    grows = if land.x > 0.36 and cloud(middle.x * 1.4 + 3, middle.y * 1.4) > 0.44 then 1 else 0
+    r = 0.045 + luck * 0.022
+    grows * soft_step(r, r * 0.65, distance2(p, middle)) * (0.62 + 0.5 * max(0, min(1, 0.5 + (middle.x - p.x + p.y - middle.y) / r * 0.4)))
+
+# The houses of a village stand along the quay. The answer is the colour, and in w how much.
+define houses(p: Vec2, isle: Isle, dusk: f32) -> Vec4:
+    if isle.village < 0.5: return vec4(0, 0, 0, 0)
+    q = vec2(p.x - isle.x, p.y - isle.y + isle.wide * 0.42)
+    edit c = vec4(0, 0, 0, 0)
+    loop k in 0 until 9:
+        n = floor(k / 3)
+        x = (k - n * 3 - 1) * 0.34 + (n - 1) * 0.1
+        y = n * 0.27 - 0.22
+        a = q.x - x
+        b = q.y - y
+        d = max(abs(a) - 0.1, abs(b) - 0.075)
+        shade = max(abs(a - 0.035) - 0.1, abs(b + 0.04) - 0.075)
+        if shade < 0 and d > 0 and c.w < 0.5: c = vec4(0.05, 0.09, 0.06, 0.5)
+        if d < 0: c = roof_of(b, chance(k + isle.seed, 3), isle.lit, d, dusk)
+    pier = max(abs(q.x) - 0.05, abs(q.y + isle.wide * 0.62) - isle.wide * 0.34)
+    if pier < 0 and c.w < 0.9: c = vec4(0.42, 0.31, 0.21, 1)
+    c
+
+define roof_of(b: f32, luck: f32, lit: f32, d: f32, dusk: f32) -> Vec4:
+    red = mix(vec3(0.62, 0.2, 0.13), vec3(0.78, 0.4, 0.2), luck)
+    side = if b > 0 then 1.12 else 0.74
+    edge = soft_step(0, -0.02, d)
+    warm = scale(vec3(1, 0.7, 0.28), lit * 0.75 * (1 - edge * 0.4) * dusk)
+    c = add(scale(red, side * (0.7 + edge * 0.3)), warm)
+    vec4(c.x, c.y, c.z, 1)
+
+define ground(p: Vec2, land: f32, v: View, isles: list of Isle) -> Vec3:
+    count = to_whole(v.isles)
+    # The light comes from the upper left.
+    slope = land_at(vec2(p.x - 0.05, p.y + 0.05), isles, count).x - land
+    grass = mix(vec3(0.44, 0.56, 0.28), vec3(0.3, 0.46, 0.22), cloud(p.x * 2.3, p.y * 2.3))
+    edit c = mix(vec3(0.88, 0.8, 0.6), grass, soft_step(0.08, 0.17, land + cloth(p.x * 9, p.y * 9) * 0.05))
+    c = mix(c, vec3(0.56, 0.55, 0.52), soft_step(0.7, 0.95, land * 0.5 + cloud(p.x * 1.9 + 7, p.y * 1.9) * 0.62))
+    c = scale(c, max(0.55, min(1.3, 1 - slope * 3.4)))
+    dark = tree_at(vec2(p.x - 0.03, p.y + 0.035), isles, v)
+    if dark > 0.05: c = scale(c, 0.68)
+    tree = tree_at(p, isles, v)
+    if tree > 0.05: c = mix(c, scale(vec3(0.17, 0.36, 0.2), tree * 1.25), min(1, tree * 2))
+    c
+
+define paint_sea(s: Spot, v: View, isles: list of Isle) -> Vec4:
+    p = vec2(v.x + s.uv.x * v.high * 0.5 * v.wide, v.y + s.uv.y * v.high * 0.5)
+    here = land_at(p, isles, to_whole(v.isles))
+    edit c = if here.x > 0 then ground(p, here.x, v, isles) else water(p, max(-3, here.x), v)
+    isle = isles[to_whole(here.y + 0.5)]
+    house = houses(p, isle, 1)
+    c = mix(c, vec3(house.x, house.y, house.z), house.w)
+    # A village that has got what it asked for shines.
+    shine = exp(0 - ((p.x - isle.x) * (p.x - isle.x) + (p.y - isle.y + isle.wide * 0.4) * (p.y - isle.y + isle.wide * 0.4)) * 2.2) * isle.lit * isle.village
+    c = add(c, scale(vec3(0.5, 0.3, 0.1), shine * (0.75 + 0.1 * sin(v.time * 2 + isle.seed))))
+    # Shadows of clouds drift over it all.
+    sky = soft_step(0.5, 0.72, cloud(p.x * 0.22 + v.time * 0.018, p.y * 0.3 + 4))
+    c = scale(c, 1 - sky * 0.3)
+    edge = 1 - 0.16 * dot2(s.uv, s.uv)
+    vec4(c.x * edge, c.y * edge, c.z * edge, 1)
+
+# --- Ships ---
+
+define hull_corner(corner: number, item: number, v: View, hulls: list of Hull) -> Mark:
+    h = hulls[item]
+    c = square_corner(corner)
+    x = h.x + c.x * 0.75
+    y = h.y + c.y * 0.75
+    Mark{at: vec4((x - v.x) / (v.high * 0.5 * v.wide), (y - v.y) / (v.high * 0.5), 0, 1), on: vec2(c.x * 0.75, c.y * 0.75), ship: item}
+
+# A sail that is seen from above: a bow, full of wind.
+define sail(a: f32, b: f32, middle: f32, half: f32) -> f32:
+    bend = middle + 0.055 * (1 - b * b / (half * half))
+    soft_step(0.024, 0.012, abs(a - bend)) * soft_step(half, half - 0.02, abs(b))
+
+define laid_on(under: Vec4, c: Vec3, much: f32) -> Vec4:
+    w = much + under.w * (1 - much)
+    k = if w > 0.001 then much / w else 0
+    vec4(under.x + (c.x - under.x) * k, under.y + (c.y - under.y) * k, under.z + (c.z - under.z) * k, w)
+
+define paint_hull(m: Mark, v: View, hulls: list of Hull) -> Vec4:
+    h = hulls[to_whole(m.ship + 0.5)]
+    a = m.on.x * cos(h.turned) + m.on.y * sin(h.turned)
+    b = m.on.y * cos(h.turned) - m.on.x * sin(h.turned)
+    far = magnitude2(m.on)
+    soft = v.high / v.tall
+    edit c = vec4(1, 0.78, 0.36, h.chosen * soft_step(0.02 + soft, 0.008, abs(far - 0.42)) * 0.95)
+    # The wake behind.
+    behind = 0 - a - 0.2
+    wake = soft_step(0.05, 0, abs(abs(b) - behind * 0.28)) * soft_step(0, 0.08, behind) * soft_step(0.5, 0.1, behind) * min(1, h.speed)
+    c = laid_on(c, vec3(0.9, 0.96, 0.96), wake * 0.6)
+    # Its shadow on the water, the hull, the deck, and two sails.
+    wide = 0.085 * (1 - pow(max(0, a / 0.3), 3)) * (if a < -0.24 then 0.8 else 1)
+    dark = max(abs(a - 0.03) - 0.3, abs(b + 0.045) - 0.09)
+    c = laid_on(c, vec3(0, 0.06, 0.1), soft_step(0.05, -0.03, dark) * 0.45)
+    hull = max(abs(b) - wide, abs(a) - 0.29)
+    c = laid_on(c, vec3(0.3, 0.17, 0.1), soft_step(soft, 0 - soft, hull))
+    c = laid_on(c, mix(vec3(0.68, 0.48, 0.29), vec3(0.86, 0.62, 0.3), h.full), soft_step(soft, 0 - soft, hull + 0.022))
+    c = laid_on(c, vec3(0.97, 0.95, 0.88), max(sail(a, b, 0.06, 0.17), sail(a, b, -0.13, 0.14)))
+    c
+
+define main():
+    if length(arguments) > 0 and has(arguments, "read"):
+        edit g = Game{..new_game(), opened: [0, 3], people: true}
+        search_people(edit g)
+        print_line(read_out(view_of(g, Screen{width: 1280, height: 800, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0})))
+        return
+    show("Skärgården", 1280, 800, (_s: Screen) -> Game: new_game(), frame)
