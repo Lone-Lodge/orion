@@ -1673,18 +1673,39 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
     other = ir_fn_push(no.function, ir_icmp_eq(same.id, no.id))
     ConvResult{function: other.function, scope: same.scope, id: other.id}
 
-# Is this a list of whole numbers where one of reals is wanted? What nothing is
-# known of, such as an empty list, is left as it is.
+# Are there whole numbers in this where fractions are wanted, or numbers where `f32` is?
+# What nothing is known of, such as an empty list, is left as it is.
 define wants_reals(fn_value: IRFn, id: number, want: text) -> truth:
-    if id < 0 or (want is not "list:f64" and want is not "list:f32") or is_dynamic_read(fn_value, id, true):
+    if id < 0 or (not is_list_type(want) and not is_map_type(want) and not is_maybe_type(want)) or is_dynamic_read(fn_value, id, true):
         return false
-    got = get_value_type(fn_value, id)
-    (got is "list:i64" and is_sure_number(fn_value, id)) or (got is "list:f64" and want is "list:f32")
+    real_change(shape_of_reals(fn_value, id, want), want, is_sure_number(fn_value, id)) is 2
 
+define shape_of_reals(fn_value: IRFn, id: number, want: text) -> text:
+    if is_maybe_type(want) then told_type(fn_value, id) else get_value_type(fn_value, id)
+
+define is_maybe_type(t: text) -> truth: starts_text(t, "struct:Option<")
+
+# What becomes of a `got` where a `want` is asked for: 1 when it is one, 2 when it is one
+# once its numbers have been made into fractions or `f32`, else 0.
+define real_change(got: text, want: text, sure: truth) -> number:
+    if got is want or got is "_" or want is "_":
+        return 1
+    if is_real_ir(want):
+        if is_real_ir(got): return if want is "f32" then 2 else 1
+        return if is_whole_ir(got) and got is not "truth" and (sure or got is not "i64") then 2 else 0
+    if is_list_type(want) and is_list_type(got):
+        return real_change(extract_list_elem(got), extract_list_elem(want), sure)
+    if type_kind(want) is "table" and type_kind(got) is "table":
+        return real_change(extract_map_val(got), extract_map_val(want), sure)
+    held = held_types(got)
+    if is_maybe_type(want) and is_maybe_type(got) and length(held) is 1 then real_change(held[0], held_types(want)[0], true) else 0
+
+# The same with its numbers made into what `want` holds.
 define list_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
-    word = if want is "list:f32" then "f32" else "number"
-    source = "define reals(a) -> table:\n    edit out: list of {word} = []\n    loop one in a:\n        out = __push_inplace(out, one as {word})\n    out\n"
-    name = made_fn("reals", [get_value_type(fn_value, id), want], source, node)
+    got = shape_of_reals(fn_value, id, want)
+    head = "define reals(a) -> table:\n"
+    source = if is_maybe_type(want) then "{head}    choose a:\n        some(v) then some(__real(\"{held_types(want)[0]}\", v))\n        none then none\n" else if is_list_type(want) then "{head}    edit out = __none(\"{want}\")\n    loop one in a:\n        out = __push_inplace(out, __real(\"{extract_list_elem(want)}\", one))\n    out\n" else "{head}    edit out = __none(\"{want}\")\n    loop k in map_keys(a):\n        out = set(out, k, __real(\"{extract_map_val(want)}\", a[k]))\n    out\n"
+    name = made_fn("reals", [got, want], source, node)
     slot_set(otir_k1("maderet", name), want)
     ir_fn_push(fn_value, ir_call(name, [id], want))
 
@@ -1969,6 +1990,11 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
         callee_name = get(args[0], "value")
         checked = callee_name is "config_packed"
         return call_made(held, if checked then otir_mangle("config", callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" then "text" else "i64")
+    if callee is "__real":
+        want = get(args[0], "value")
+        one = ast_expr_to_ir(fn_value, scope, args[1])
+        made = if is_real_ir(want) then as_real(one.function, one.id, want) else if real_change(shape_of_reals(one.function, one.id, want), want, true) is 2 then list_as_real(one.function, one.id, want, node) else PushResult{function: one.function, id: one.id}
+        return ConvResult{function: made.function, scope: one.scope, id: made.id}
     held = ast_expr_to_ir(fn_value, scope, args[0])
     if callee is "__put":
         return put_to_ir(held, node)
@@ -3376,7 +3402,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if get_value_type(shown.function, shown.id) is "text":
             return call_made(shown, made_fn("text", ["text"], quoted_source(), node), [shown.id], "text")
         return ast_cast_to_text(shown, node)
-    if callee is "__take" or callee is "__none" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
+    if callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
         return data_word_to_ir(fn_value, scope, callee, args, node)
     if callee is "__joined":
         pieces = ast_expr_to_ir(fn_value, scope, args[0])
@@ -6484,8 +6510,53 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
         return length(inst.args) > 1 and is_sure_number(fn_value, inst.args[1])
     # A binding is as sure as the value it was born with.
     if op is "load" and fn_value.instructions[inst.value].op is "alloca":
-        return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value))
+        return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value)) or (holds_words(inst.type_text) and is_filled_with_numbers(fn_value, inst.value))
+    if not holds_words(inst.type_text):
+        return false
+    if op is "list_slice":
+        return is_sure_number(fn_value, inst.value)
+    if op is "phi" and inst.lhs < value_id and inst.rhs < value_id:
+        left = is_sure_number(fn_value, inst.lhs)
+        right = is_sure_number(fn_value, inst.rhs)
+        return (left and right) or (left and is_empty_list(fn_value, inst.rhs)) or (right and is_empty_list(fn_value, inst.lhs))
+    # A field says what it is, when its type stands for no other.
+    if op is "field_load":
+        owner = strip_struct_prefix(get_value_type(fn_value, inst.value))
+        return length(held_types(get_value_type(fn_value, inst.value))) is 0 and length(generics_of(owner)) is 0
     false
+
+# A list or table, or lists of them, whose innermost items are whole numbers or untold.
+define holds_words(t: text) -> truth:
+    if is_list_type(t): return extract_list_elem(t) is "i64" or holds_words(extract_list_elem(t))
+    starts_text(t, "map:") and (extract_map_val(t) is "i64" or holds_words(extract_map_val(t)))
+
+define is_empty_list(fn_value: IRFn, id: number) -> truth:
+    id >= 0 and fn_value.instructions[id].op is "list_lit" and length(fn_value.instructions[id].args) is 0
+
+# A name born with `[]`, or before the arms of a `choose`, holds numbers when all that
+# is stored there later does.
+define is_filled_with_numbers(fn_value: IRFn, slot_id: number) -> truth:
+    first = first_stored(fn_value, slot_id)
+    if first >= 0 and not is_empty_list(fn_value, first):
+        return false
+    # `xs = part(xs, 1, n)` asks the name about itself, and that decides nothing.
+    asking = otir_k1("asking", "{slot_id}")
+    if slot_get_number(asking) is 1:
+        return true
+    slot_set(asking, 1)
+    edit found = false
+    edit sure = true
+    loop i in slot_id + 1 until length(fn_value.instructions):
+        one = fn_value.instructions[i]
+        if one.op is "store" and one.value is slot_id and not is_empty_list(fn_value, one.lhs):
+            filled_by = fn_value.instructions[one.lhs]
+            # `append(x, v)` is as sure as `v`.
+            word = if filled_by.op is "list_push" or filled_by.op is "list_push_mut" then filled_by.lhs else one.lhs
+            sure = is_sure_number(fn_value, word)
+            found = true
+            if not sure: break
+    slot_set(asking, 0)
+    found and sure
 
 # Does value `value_id` break the promise `want`? Dynamic reads are believed.
 define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: truth) -> truth:

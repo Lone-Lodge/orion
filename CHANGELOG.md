@@ -148,6 +148,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
+  of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
+  Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
 - **A whole number is no longer taken for the address of a value.** The heap let go of a word
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of
