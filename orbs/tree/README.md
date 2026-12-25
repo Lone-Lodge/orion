@@ -26,7 +26,7 @@ draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time
   larger and fewer leaves on bare limbs farther away.
 - **Far away it is a cloud of flecks**, as voxels are in Unreal's foliage: one triangle that turns to
   the eye for each block of the crown, as large as the leaves in it. There are three clouds, of
-  some 3,000, 500 and 70 flecks for a large tree. `standing(.., near: 80)` says where they begin.
+  some 2,000, 400 and 90 flecks for a large tree. `standing(.., near: 80)` says where they begin.
 - **The wind** is a direction, as strong as it is long: 1 is a breeze and 4 a gale. Gusts come
   over the forest, limbs sway and twigs tremble. Farther than 60 m only the whole tree
   sways, and beyond 220 m none does. Shadows go with it.
