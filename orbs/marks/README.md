@@ -13,11 +13,14 @@ choose ray(bodies, space, world, from, way, 100):
 r.marks = append(r.marks, moss(corner, vec3(0, 1, 0), 0.6, much: how_old))
 ```
 
-- **Ready to use**: `bullet_hole`, `splash` (blood, or any paint), `mud`, `moss`, `soot` and `cracks`. Each is a `Mark` like
+- **Ready to use**: `bullet_hole`, `splash` (blood, or any paint), `water`, `dust`, `mud`, `moss`, `soot` and `cracks`. Each is a `Mark` like
   any other, so change what you like: `Mark{..mud(at, facing), paint: vec3(0.8, 0.85, 0.9), rough: 0.4}` is slush.
 - **Nothing is painted beforehand.** The shape is reckoned out for each pixel, so it is as sharp close by as you go,
   no two are alike, and one weighs 84 bytes on the card.
 - **They have height.** Light falls into a crack and on the rim of a hole, and wet blood shines where the wall does not.
+- **One sees through them.** `clear` says how much light goes through: thin blood stains the stone, thick blood hides it,
+  and steel under it is red steel. What is wet shines on its own above what is under, and stone that drinks it goes darker.
+- **They wash off.** `wash(edit marks, at, 0.4, 0.05)` takes a little of all that lies near, for a hose or for rain.
 - **They grow.** `much` goes from 0 to 1 and the mark spreads from its middle. Only its looks are sent to the card
   then, so hundreds may grow at once.
 - **They can go with what moves.** `as_held` turns a mark into one of the car's own, and `carried` puts it where the
@@ -27,10 +30,10 @@ r.marks = append(r.marks, moss(corner, vec3(0, 1, 0), 0.6, much: how_old))
 
 | | |
 |---|---|
-| a mark | `Mark` `mark` `splash` `mud` `moss` `soot` `cracks` `bullet_hole` |
-| the list of them | `leave` `marks_within` `as_held` `carried` |
+| a mark | `Mark` `mark` `splash` `water` `dust` `mud` `moss` `soot` `cracks` `bullet_hole` |
+| the list of them | `leave` `wash` `marks_within` `as_held` `carried` |
 | on the card | `lay_marks` `mark_records` `same_marks` `lie_as_before` |
-| in a shader | `Worn` `worn_at` `marks_from`; most looks only need `with_marks` in `render` |
+| in a shader | `Trace` `worn_at` `marks_from`; most looks only need `with_marks` in `render` |
 
 ## What it does not do
 

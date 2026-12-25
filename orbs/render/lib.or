@@ -509,26 +509,42 @@ define mirror_of(k: Skin) -> Vec3:
 # back by the things around, and lamps.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit(k: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    worn = with_marks(k, s, air, lamps)
-    lit_as_it_is(worn, s, sky(thrown_back(s.place, worn.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
+    c = with_marks(k, s, air, lamps)
+    lit_through(c, s, sky(thrown_back(s.place, c.body.facing, air), air), sky(thrown_back(s.place, c.film_facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
+
+# A surface with something clear on it, as water, blood or lacquer: `body` is what is seen through it, with its
+# own shine, and `film` how much there is of the clear, which has a shine of its own.
+public type Coated: body: Skin, film: f32, film_rough: f32, film_facing: Vec3
 
 # What has been left on it with `Render.marks` put on a surface. `lit` and `lit_with` do this first, so it
 # is for a look that lights itself.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define with_marks(k: Skin, s: Surface, air: Air, lamps: list of Lamp) -> Skin:
+public define with_marks(k: Skin, s: Surface, air: Air, lamps: list of Lamp) -> Coated:
+    edit out = Coated{body: k, film: 0, film_rough: 0.1, film_facing: s.facing}
     first = marks_from(lamps)
-    if first is 0: return k
+    if first is 0: return out
     near = lamps_at(s.place, lamps, first)
     # About a pixel, or a large part of a block.
     pixel = if air.mist < 0 then 0.15 else distance(s.place, air.eye) * 0.0015
-    edit out = k
     loop i in 0 until near.count:
         w = worn_at(s.place, s.facing, pixel, lamps, first + lamp_number(near, i, lamps))
         if w.covers > 0:
+            # What hides is a new body, and takes away the film there was. What is clear only colours the body.
             c = w.covers
-            out = Skin{
-                colour: mix(out.colour, w.paint, c), facing: norm(add(out.facing, w.lean)),
-                rough: blend(out.rough, w.rough, c), metal: blend(out.metal, w.metal, c), glow: out.glow * (1 - c)}
+            hides = c * (1 - w.clear)
+            shows = c * w.clear
+            b = out.body
+            # Stone and cloth drink what is wet, and are darker then.
+            drunk = 1 - 0.45 * shows * (1 - w.rough) * b.rough * (1 - b.metal)
+            seen = scale(times(b.colour, mix(vec3(1, 1, 1), w.lets, shows)), drunk)
+            film = shows + out.film * (1 - c)
+            part = shows / max(film, 0.0001)
+            out = Coated{
+                body: Skin{
+                    colour: mix(seen, w.paint, hides), facing: norm(add(b.facing, scale(w.lean, 1 - w.clear))),
+                    rough: blend(b.rough, w.rough, hides), metal: blend(b.metal, w.metal, hides), glow: b.glow * (1 - hides)},
+                film: film, film_rough: blend(out.film_rough, w.rough, part),
+                film_facing: norm(add(mix(out.film_facing, s.facing, part), w.lean))}
     out
 
 # The way one looks after a mirror at `place` that faces `facing`.
@@ -539,14 +555,25 @@ define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
 # The same when what is seen in the surface, as in a mirror, is known.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    lit_as_it_is(with_marks(k, s, air, lamps), s, seen, air, lamps, near_shade, far_shade, lamp_shade, open)
+    c = with_marks(k, s, air, lamps)
+    lit_through(c, s, seen, sky(thrown_back(s.place, c.film_facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
 
-define lit_as_it_is(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    back = towards_eye(k, s, air)
+# A surface under something clear: the body gets the light that the film does not throw back, and the film
+# shines above it. `seen` is what is mirrored in the body, and `above` in the film.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define lit_through(c: Coated, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     edit sun: f32 = 0
-    if dot(k.facing, air.sun) > 0: sun = sun_at(s.place, s.facing, air, near_shade, far_shade)
-    free = colour_at(open, s.across.x / s.across.z * 0.5 + 0.5, 0.5 - s.across.y / s.across.z * 0.5).w
-    add(scale(thrown(k, air.sun, back, air.sunlight), sun * (0.7 + 0.3 * free)), lit_but_sun(k, s, seen, air, lamps, lamp_shade, open))
+    if dot(c.body.facing, air.sun) > 0 or c.film > 0 and dot(c.film_facing, air.sun) > 0: sun = sun_at(s.place, s.facing, air, near_shade, far_shade)
+    sun = sun * (0.7 + 0.3 * colour_at(open, s.across.x / s.across.z * 0.5 + 0.5, 0.5 - s.across.y / s.across.z * 0.5).w)
+    body = lit_in_sun(c.body, s, seen, sun, air, lamps, lamp_shade, open)
+    if c.film < 0.01 or air.mist < 0: return body
+    film = Skin{colour: vec3(0, 0, 0), facing: c.film_facing, rough: c.film_rough, metal: 0, glow: 0}
+    shine = lit_in_sun(film, s, above, sun, air, lamps, lamp_shade, open)
+    kept = 0.04 + 0.96 * fifth(1 - max(dot(film.facing, towards_eye(film, s, air)), 0)) * (1 - film.rough)
+    add(scale(body, 1 - c.film * kept), scale(shine, c.film))
+
+define lit_in_sun(k: Skin, s: Surface, seen: Vec3, sun: f32, air: Air, lamps: list of Lamp, lamp_shade: Picture, open: Picture) -> Vec3:
+    add(scale(thrown(k, air.sun, towards_eye(k, s, air), air.sunlight), sun), lit_but_sun(k, s, seen, air, lamps, lamp_shade, open))
 
 # A block sends the same light everywhere, so it does not shine towards the eye.
 define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
@@ -827,11 +854,19 @@ define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lam
     grains = distance(s.place, air.eye) * air.lens.y * 0.002 * material.fine
     slope = add(scale(vec3(coarse.x, coarse.y, coarse.z), 0.6 * soft_step(0.7, 0.2, grains)), scale(vec3(small.x, small.y, small.z), 0.4 * soft_step(0.7, 0.2, grains * 3.7)))
     facing = uneven(norm(s.facing), turn(s.turned, slope), material.grain * 0.5)
-    k = Skin{colour: colour, facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
-    way = thrown_back(s.place, facing, air)
-    edit seen = sky(way, air)
-    if k.rough < 0.45: seen = mix(mirrored(s.place, way, air, depths, before, before_air, blocks), seen, soft_step(0.25, 0.45, k.rough))
-    finished(lit_with(k, s, seen, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+    c = with_marks(Skin{colour: colour, facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}, s, air, lamps)
+    # What is mirrored in the thing itself, and in what is wet on it.
+    edit seen = vec3(0, 0, 0)
+    edit above = vec3(0, 0, 0)
+    loop k in 0 until 2:
+        if k is 1 and c.film < 0.01: break
+        rough = if k is 0 then c.body.rough else c.film_rough
+        way = thrown_back(s.place, if k is 0 then c.body.facing else c.film_facing, air)
+        edit there = sky(way, air)
+        if rough < 0.45: there = mix(mirrored(s.place, way, air, depths, before, before_air, blocks), there, soft_step(0.25, 0.45, rough))
+        if k is 0: seen = there
+        else: above = there
+    finished(lit_through(c, s, seen, above, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 # A way to draw surfaces with colours of its own: `pixels` is `shader_of(f)`, where `f`
 # takes a `Surface` and then those it wants of `air`, `material`, `sheet`, `lamps`,
