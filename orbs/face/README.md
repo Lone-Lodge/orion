@@ -30,8 +30,9 @@ draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_h
 - **`Likeness`**: `ways` is how far the head goes in each of 32 ways that heads differ, from about -1.5 to 1.5. The first goes
   from a man's to a woman's. Then come the colours, `age`, `freckles`, `beard` (shaved, but seen), `ruddy`, brows and
   lashes. `some_likeness()` is the mean of all, and `made_up(seed)` somebody nobody has seen.
-- **`new_head(likeness, fine, neck)`** makes the head: skin down to the collarbones, eyes, teeth, tongue, lashes and
-  brows. `fine` below 1 leaves out some hairs. `neck` is how many metres of it are kept below the middle of the head, for clothes.
+- **`new_head(likeness, fine, neck, tucked)`** makes the head: skin down to the collarbones, eyes, teeth, tongue, lashes and
+  brows. `fine` below 1 leaves out some hairs. `neck` is how many metres of it are kept below the middle of the head, for clothes,
+  and `tucked` draws its foot in, to go down in a collar.
 - **`cut_hair(form, bob_cut, many)`** cuts and combs its hair, and `drawn_haircut` draws it. A `Haircut` is numbers: how
   long, where it is parted, how it is combed and curled. There are `short_cut`, `side_cut`, `back_cut`, `bob_cut`, `long_cut`
   and `curly_cut`. For hair to pull and blow in, grow it from `form.mesh` with [`hair`](../hair); `scalp(p)` says where.
@@ -76,7 +77,9 @@ in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wa
 that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
 for a face than anything else.
 
-Left out: tears, sweat, a grown beard, and a body. Heads do not get coarser by themselves far off, and cut hair goes with the
+[`folk`](../folk) puts the head on a body.
+
+Left out: tears, sweat and a grown beard. Heads do not get coarser by themselves far off, and cut hair goes with the
 head without lying on the shoulders.
 
 ## Where the heads come from

@@ -66,6 +66,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
   `command`, and `text_field_at`.
 - **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`folk` orb** - whole people: a living head of `face` on a body of `mannequin`, with a collar between them.
+  `new_head(.., tucked: true)` and `Stand.collar` are what it stands on, and `examples/bodies` shows it.
 - **`mannequin` orb** - the figure that everybody in a game can be: a body with panels, joints that
   bend and a mask for a face, in three builds, instead of the wooden eggs. It takes every pose of
   `motion`, and `adventure` draws its figures so. `examples/bodies` is a yard to try them in.

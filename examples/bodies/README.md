@@ -1,8 +1,9 @@
 # Ask, Embla and Björn
 
-A yard to try the three bodies of [`mannequin`](../../orbs/mannequin) in. Choose one and its colours, and
-run, jump, climb the high wall, carry and throw the crates, fall and get up again. Others are out
-for a walk around it.
+A yard to try the three bodies of [`mannequin`](../../orbs/mannequin) in. Choose one, its colours, and whether it has
+a mask or a face, and run, jump, climb the high wall, carry and throw the crates, fall and get up again. Others are
+out for a walk around it, and two stand and look on: their eyes follow you, and they are afraid for you when you fall.
+The faces are those of [`face`](../../orbs/face), put on by [`folk`](../../orbs/folk). On a phone only yours is there.
 
 ```sh
 orbit run examples/bodies/bodies.or            # in a window
