@@ -161,7 +161,7 @@ define is_apart(insts: list of Inst, records: list of text, id: number) -> truth
     op = insts[id].op
     if records[id] is "" then false
     else if op is "field_load" then is_apart(insts, records, insts[id].value)
-    else op is "list_at" or op is "struct_cons" or op is "phi"
+    else op is "list_at" or op is "struct_cons" or op is "phi" or op is "load"
 
 # Two of one kind go by the same type in the finished program.
 define number_kind(type_text: text) -> text:
@@ -185,13 +185,45 @@ public define pack_records(functions: list of IRFn) -> list of IRFn:
 
 define uses_records(f: IRFn) -> truth:
     loop inst in f.instructions:
-        if record_of(f.instructions, inst) is not "":
+        if record_of(f.instructions, inst) is not "" or (inst.op is "alloca" and shape_size(inst.type_text) > 0):
             return true
     false
 
+# Variables of records that are only set and read whole: each of their numbers can be
+# a variable of its own. By the number of the instruction that makes the variable.
+# One that takes a parameter stays whole: what comes with `edit` is let go by it.
+define find_apart(insts: list of Inst, reads: table of number) -> list of truth:
+    edit apart: list of truth = loop inst in insts: collect inst.op is "alloca" and shape_size(inst.type_text) > 0
+    loop inst in insts:
+        kinds = get_or(reads, inst.op, 15)
+        op = inst.op
+        fits = if op is "load" then inst.type_text is insts[inst.value].type_text
+            else if op is "store" then insts[inst.lhs].type_text is insts[inst.value].type_text and insts[inst.lhs].op is not "param"
+            else false
+        if kinds % 2 is 1 and inst.value >= 0 and not fits: apart[inst.value] = false
+        if kinds // 2 % 2 is 1 and inst.lhs >= 0: apart[inst.lhs] = false
+        if kinds // 4 % 2 is 1 and inst.rhs >= 0: apart[inst.rhs] = false
+        if kinds >= 8:
+            loop arg in inst.args:
+                apart[arg] = false
+    apart
+
+# The record each instruction has to do with, or "".
+define find_records(insts: list of Inst, apart: list of truth) -> list of text:
+    edit records: list of text = []
+    loop i, inst in insts:
+        op = inst.op
+        record = if op is "phi" then record_met(insts, records, inst)
+            else if op is "alloca" then (if apart[i] then inst.type_text else "")
+            else if op is "load" or op is "store" then (if apart[inst.value] then insts[inst.value].type_text else "")
+            else record_of(insts, inst)
+        records = append(records, record)
+    records
+
 # Which of the values need memory of their own: those that something else than a
-# read of a field, or a list that takes the numbers, has a use for.
-define find_kept(insts: list of Inst, records: list of text, reads: table of number) -> list of truth:
+# read of a field, or a list or variable that takes the numbers, has a use for.
+# With `but_returned` those that are only answered are left out.
+define find_kept(insts: list of Inst, records: list of text, reads: table of number, but_returned: truth) -> list of truth:
     n = length(insts)
     edit kept: list of truth = []
     loop inst in insts:
@@ -206,12 +238,12 @@ define find_kept(insts: list of Inst, records: list of text, reads: table of num
             # A record that is only taken apart does not hold what is in it either.
             loop arg in inst.args:
                 kept[arg] = kept[arg] or not (in_list and op is "struct_cons") or kept[i]
-        if kinds % 2 is 1 and op is not "field_load" and inst.value >= 0:
+        if kinds % 2 is 1 and op is not "field_load" and inst.value >= 0 and not (in_list and (op is "load" or op is "store")) and not (but_returned and op is "return"):
             kept[inst.value] = true
         # What two ways bring is taken apart in each of them.
         if op is "phi" and in_list:
             continue
-        if kinds // 2 % 2 is 1 and inst.lhs >= 0 and not (in_list and (op is "list_push" or op is "list_push_mut")):
+        if kinds // 2 % 2 is 1 and inst.lhs >= 0 and not (in_list and (op is "list_push" or op is "list_push_mut" or op is "store")):
             kept[inst.lhs] = true
         if kinds // 4 % 2 is 1 and inst.rhs >= 0 and not (in_list and op is "list_set_val"):
             kept[inst.rhs] = true
@@ -221,10 +253,21 @@ define find_kept(insts: list of Inst, records: list of text, reads: table of num
 # from where `first` says.
 define pack_function(f: IRFn, reads: table of number) -> IRFn:
     insts = f.instructions
-    edit records: list of text = []
-    loop inst in insts:
-        records = append(records, if inst.op is "phi" then record_met(insts, records, inst) else record_of(insts, inst))
-    kept = find_kept(insts, records, reads)
+    edit apart = find_apart(insts, reads)
+    edit records = find_records(insts, apart)
+    # A variable that is handed on whole stays whole: it would be made anew each time.
+    # Those that are left can hand on what they are set to in turn.
+    loop:
+        used = find_kept(insts, records, reads, true)
+        edit fewer = false
+        loop i, inst in insts:
+            if inst.op is "load" and used[i] and apart[inst.value]:
+                apart[inst.value] = false
+                fewer = true
+        if not fewer:
+            break
+        records = find_records(insts, apart)
+    kept = find_kept(insts, records, reads, false)
     none = 0 - 1
     edit out: list of Inst = []
     edit ids: list of number = []
@@ -257,6 +300,16 @@ define pack_function(f: IRFn, reads: table of number) -> IRFn:
             loop k in 0 until length(leaves):
                 met = Inst{..inst, type_text: leaves[k], lhs: parts[first[inst.lhs] + k], rhs: parts[first[inst.rhs] + k]}
                 out = append(out, met)
+                parts = append(parts, length(out) - 1)
+        else if op is "alloca":
+            part_at = length(parts)
+            loop leaf in leaves:
+                out = append(out, Inst{..inst, type_text: leaf})
+                parts = append(parts, length(out) - 1)
+        else if op is "load":
+            part_at = length(parts)
+            loop k in 0 until length(leaves):
+                out = append(out, ir_load(parts[first[inst.value] + k], leaves[k]))
                 parts = append(parts, length(out) - 1)
         else if op is "list_at":
             out = append(out, Inst{op: "item_at", type_text: record, value: ids[inst.value], lhs: ids[inst.lhs], rhs: 0, name: inst.name, args: []})
@@ -298,7 +351,7 @@ define pack_function(f: IRFn, reads: table of number) -> IRFn:
                     out = append(out, made)
                 ids = append(ids, length(out) - 1)
             continue
-        # Into a list.
+        # Into a list, or a variable.
         items = if op is "list_lit" then inst.args else [if op is "list_set_val" then inst.rhs else inst.lhs]
         edit numbers: list of number = []
         loop item in items:
@@ -309,6 +362,13 @@ define pack_function(f: IRFn, reads: table of number) -> IRFn:
                 loop load in loads_of(record, ids[item], length(out)):
                     out = append(out, load)
                     if load.rhs is 1: numbers = append(numbers, length(out) - 1)
+        if op is "store":
+            loop k, id in numbers:
+                out = append(out, ir_store(parts[first[inst.value] + k], id))
+            # A way through an `if` that ends here is told from others by it.
+            ids = append(ids, length(out) - 1)
+            first = append(first, none)
+            continue
         name = if op is "list_lit" then "item_lit" else if op is "list_set_val" then "item_set" else if op is "list_push" then "item_push" else "item_push_mut"
         into = if op is "list_lit" then length(items) else ids[inst.value]
         at = if op is "list_set_val" then ids[inst.lhs] else 0
