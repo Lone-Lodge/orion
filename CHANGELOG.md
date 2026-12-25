@@ -38,6 +38,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
   being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
   handed over. `examples/bridge` shows it.
+- **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
+  over with the same step, the same places and the same window. A fault in the code leaves
+  the game as it was. It works for programs with a bridge or a window.
+- **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
+  reach the game in the browser while it runs.
+- **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
+  the above. `examples/play` is a small one.
 - **`orbit ask picture`** - what the running game shows, as a file in `build/pictures`, so an
   AI can look at what it changed. The game gives it with `picture_asked` and `give_picture`.
 - **`png` orb** - writes a picture as a PNG file.
@@ -165,6 +172,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A generic record whose type is told only by a function in it (`fresh: function() -> game`)
+  is made for what that function answers, and not for a number.
+- A key that is down when a window opens is down in its first `Screen` too.
 - **A whole number is no longer taken for the address of a value.** The heap let go of a word
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of

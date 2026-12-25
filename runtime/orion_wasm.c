@@ -99,8 +99,8 @@ long long ll_strlen(const char *s) { return (long long)strlen(s); }
 #define EOF (-1)
 #define SEEK_SET 0
 #define SEEK_END 2
-typedef struct Stored { struct Stored *next; char *name; char *bytes; size_t len, cap; } Stored;
-typedef struct { Stored *file; size_t at; } FILE;
+typedef struct Stored { struct Stored *next; char *name; char *bytes; size_t len, cap; long long stamp; } Stored;
+typedef struct { Stored *file; size_t at; int writes; } FILE;
 static FILE std_streams[3];
 #define stdin (&std_streams[0])
 #define stdout (&std_streams[1])
@@ -143,22 +143,62 @@ static size_t fread(void *to, size_t size, size_t count, FILE *f) {
     f->at += n;
     return n / size;
 }
-static FILE *fopen(const char *name, const char *mode) {
+static Stored *stored_called(const char *name) {
     Stored *file = stored;
     while (file && strcmp(file->name, name) != 0) file = file->next;
+    return file;
+}
+static Stored *stored_new(const char *name) {
+    Stored *file = malloc(sizeof *file);
+    *file = (Stored){stored, malloc(strlen(name) + 1)};
+    memcpy(file->name, name, strlen(name) + 1);
+    return stored = file;
+}
+/* While a page is worked on, live.c has these, and its files are those of the computer. */
+__attribute__((weak)) long long page_live_stamp(const char *name) { (void)name; return -1; }
+__attribute__((weak)) void page_live_read(const char *name) { (void)name; }
+__attribute__((weak)) void page_live_wrote(const char *name, const void *bytes, size_t len) { (void)name; (void)bytes; (void)len; }
+
+/* Room for all that is in the file `name`. */
+void *page_store(const char *name, size_t len) {
+    Stored *file = stored_called(name);
+    if (!file) file = stored_new(name);
+    if (len > file->cap) {
+        file->cap = len;
+        file->bytes = realloc(file->bytes, len);
+    }
+    file->len = len;
+    return file->bytes;
+}
+static long long page_stamp(const char *name) {
+    long long live = page_live_stamp(name);
+    if (live >= 0) return live;
+    Stored *file = stored_called(name);
+    return file ? file->stamp : 0;
+}
+static FILE *fopen(const char *name, const char *mode) {
+    if (mode[0] != 'w') page_live_read(name);
+    Stored *file = stored_called(name);
     if (!file) {
         if (mode[0] == 'r') return NULL;
-        file = malloc(sizeof *file);
-        *file = (Stored){stored, malloc(strlen(name) + 1)};
-        memcpy(file->name, name, strlen(name) + 1);
-        stored = file;
+        file = stored_new(name);
     }
     if (mode[0] == 'w') file->len = 0;
     FILE *f = malloc(sizeof *f);
-    *f = (FILE){file, mode[0] == 'a' ? file->len : 0};
+    *f = (FILE){file, mode[0] == 'a' ? file->len : 0, mode[0] != 'r'};
     return f;
 }
-static int fclose(FILE *f) { free(f); return 0; }
+static int fclose(FILE *f) {
+    static long long written;
+    if (f->writes) {
+        f->file->stamp = ++written;
+        page_live_wrote(f->file->name, f->file->bytes, f->file->len);
+    }
+    free(f);
+    return 0;
+}
+/* A page's files have no folders to stand in. */
+long long mkdir_all(const char *path) { (void)path; return 1; }
 static int fseek(FILE *f, long at, int from) {
     size_t len = f->file->len, to = (size_t)at + (from == SEEK_END ? len : 0);
     f->at = to > len ? len : to;

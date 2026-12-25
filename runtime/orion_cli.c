@@ -2472,3 +2472,12 @@ long long eprint(const char *s) {
     fputc('\n', stderr);
     return 0;
 }
+
+/* What the programs that are started from now on see as the variable `name`. */
+long long env_put(const char *name, const char *value) {
+#ifdef _WIN32
+    return SetEnvironmentVariableA(name, value) ? 0 : -1;
+#else
+    return setenv(name, value, 1);
+#endif
+}

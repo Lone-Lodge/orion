@@ -4,6 +4,60 @@ i64 wnd_title(const char *title);
 i64 wnd_pump(void);
 i64 wnd_close(void);
 
+/* Where a window stands, and whether it is the one that is typed in. */
+typedef struct { int x, y, wide, high, filled, typed_in; } window_place;
+static void window_where(window_place *p);
+static void window_appear(const window_place *p);
+
+/* While a game is worked on, `orbit run` starts a new version of it beside the old one.
+ * The new window stays hidden until it has a picture, and then stands where the old one
+ * did. ORION_FOLLOW is `<folder>|<which version this is>`, the first being 1. */
+extern long long live_on(void);
+
+static FILE *follow_file(const char *name, int number, const char *how) {
+    const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
+    char path[1024];
+    if (!bar) return NULL;
+    if (number) snprintf(path, sizeof path, "%.*s/%s.%s", (int)(bar - said), said, name, bar + 1);
+    else snprintf(path, sizeof path, "%.*s/%s", (int)(bar - said), said, name);
+    return fopen(path, how);
+}
+
+static int follow_takes_over(window_place *p) {
+    const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
+    if (!bar || atoi(bar + 1) < 2) return 0;
+    FILE *f = follow_file("place", 0, "r");
+    if (!f) return 0;
+    int got = fscanf(f, "%d %d %d %d %d %d", &p->x, &p->y, &p->wide, &p->high, &p->filled, &p->typed_in);
+    fclose(f);
+    return got == 6 && p->wide > 0 && p->high > 0;
+}
+
+/* After each picture: the first one is what the old version waits for. */
+static void follow_turn(void) {
+    static window_place before;
+    static int is_up;
+    if (!live_on()) return;
+    FILE *f;
+    window_place now = {0};
+    if (!is_up) {
+        is_up = 1;
+        if (follow_takes_over(&now)) window_appear(&now);
+        if ((f = follow_file("up", 1, "w"))) fclose(f);
+    }
+    if ((f = follow_file("leave", 1, "r"))) {
+        fclose(f);
+        still_open = 0;
+        return;
+    }
+    window_where(&now);
+    if (memcmp(&now, &before, sizeof now) == 0) return;
+    before = now;
+    if (!(f = follow_file("place", 0, "w"))) return;
+    fprintf(f, "%d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in);
+    fclose(f);
+}
+
 #define EVENT_ROOM 512
 static screen_event event_ring[EVENT_ROOM], event_now;
 static unsigned event_first, event_last;
@@ -48,7 +102,10 @@ const char *wnd_event_text(void) { return orion_text_from_c(event_now.text); }
 /* `turn` again and again until the window is closed. In a page the browser does the
  * asking, and this comes back at once. */
 i64 wnd_run(void *turn) {
-    while (wnd_pump()) orion_call_turn(turn, 0);
+    while (wnd_pump()) {
+        orion_call_turn(turn, 0);
+        follow_turn();
+    }
     wnd_close();
     return 0;
 }

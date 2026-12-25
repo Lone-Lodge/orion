@@ -4,6 +4,7 @@
 # build / run / test compile with orion.exe + clang and run the native exe.
 use file (size_of)
 use ship
+use net (accept_within, close, connect_within, listen, readable_within, recv, send_raw, set_timeout)
 
 external define orion_console_color() -> int
 external define host_self_exe() -> text
@@ -248,7 +249,8 @@ define usage():
     # questions nobody has on their first day, while the single-file path was
     # not here at all -- it did not exist.
     eprint(c_bold("  getting started"))
-    eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project"))
+    eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project; a game follows its code"))
+    eprint("  run --page [file.or]        " + c_dim("the same in a web page: code, files and `orbit ask` work as for a window"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it"))
@@ -363,17 +365,13 @@ define cmd_web():
     choose build_web(path, wasm):
         error(why) then die(why)
         ok(has_screen) then:
-            runtime = web_runtime()
+            runtime = web_places().runtime
             file_copy_or_die(runtime + "/orion_host.js", path_parent(wasm) + "/orion_host.js")
             if has_screen:
                 file_copy_or_die(runtime + "/orion_screen.js", path_parent(wasm) + "/orion_screen.js")
                 # A page to open; one that is there already may be the program's own.
                 if not file_exists(stem + ".html"): write_or_stop(stem + ".html", plain_page(runtime, last_part(stem)))
             print_line(c_bold(wasm) + " " + c_green("ok"))
-
-define web_runtime() -> text:
-    if file_exists("Orbit.toml") then nb_setting(nb_lines(read_file("Orbit.toml")), "runtime", default_runtime())
-    else default_runtime()
 
 define last_part(path: text) -> text:
     ways = split(replace(path, "\\", "/"), "/")
@@ -383,34 +381,49 @@ define plain_page(runtime: text, name: text) -> text: replace(read_file(runtime 
 
 # Compiles `path` to `wasm`. The answer is whether it has a window, or why there is none.
 define build_web(path: text, wasm: text) -> result truth:
-    edit compiler = default_compiler()
-    edit runtime = default_runtime()
-    edit dirs = [default_orbs()]
-    if file_exists("Orbit.toml"):
-        lines = nb_lines(read_file("Orbit.toml"))
-        compiler = nb_setting(lines, "compiler", compiler)
-        runtime = nb_setting(lines, "runtime", runtime)
-        dirs = nb_orb_dirs(lines)
-    host = nb_rt_web(runtime)
-    if host is "": return error("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
-    ll = wasm + ".ll"
     if file_exists(wasm):
         remove_file(wasm)
+    ll = wasm + ".ll"
+    has_screen = try web_ir(path, ll)
+    linked = web_link(ll, wasm, "-O2")
+    _ = remove_file(ll)
+    _ = try linked
+    ok(has_screen)
+
+type WebPlaces: compiler: text, runtime: text, dirs: list of text
+
+define web_places() -> WebPlaces:
+    lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
+    WebPlaces{compiler: nb_setting(lines, "compiler", default_compiler()), runtime: nb_setting(lines, "runtime", default_runtime()), dirs: if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]}
+
+# Compiles `path` for a page into the file `ll`. True when the program has a window.
+define web_ir(path: text, ll: text) -> result truth:
+    places = web_places()
     edit compile_args = [path, ll, "--web", "--quiet"]
     # A page has no environment to ask, so the asking is built in.
     if env("ORION_LEAKS") is not "":
         compile_args = append(compile_args, "--leaks")
-    loop dir in dirs:
-        compile_args = append(compile_args, dir)
-    if run_command(compiler, compile_args) is not 0: return error("orbit: `{path}` does not compile for a web page")
-    said_ll = read_file(ll)
-    has_screen = contains(said_ll, "@wnd_") or contains(said_ll, "@gpu_")
-    screen_args = if has_screen then ["-Wl,--export=orion_screen_turn"] else []
-    edit link_args = ["--target=wasm32", "-O2", "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
+    if run_command(places.compiler, compile_args + places.dirs) is not 0: return error("orbit: `{path}` does not compile for a web page")
+    ok(has_web_screen(ll))
+
+define or_die(it: result truth) -> truth:
+    choose it:
+        ok(right) then right
+        error(why) then die(why)
+
+define has_web_screen(ll: text) -> truth:
+    said = read_file(ll)
+    contains(said, "@wnd_") or contains(said, "@gpu_")
+
+define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
+    runtime = web_places().runtime
+    host = nb_rt_web(runtime)
+    if host is "": return error("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
+    screen_args = if has_web_screen(ll) then ["-Wl,--export=orion_screen_turn"] else []
+    edit link_args = ["--target=wasm32", how_fast, "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
     if is_live():
         link_args = append(link_args, runtime + "/live.c")
     said = capture_output_in(".", web_clang(), link_args)
-    _ = remove_file(ll)
     if not file_exists(wasm):
         edit missing = []
         loop line in split(said, "\n"):
@@ -419,7 +432,7 @@ define build_web(path: text, wasm: text) -> result truth:
                 missing = append(missing, trim(parts[1]))
         if length(missing) is 0: return error(said)
         return error(join(loop name in missing: "orbit: a web page has no `{name}`, which this program uses", "\n"))
-    ok(has_screen)
+    ok(true)
 
 # `orbit ask see house.by_door` - a question to the program that is running, if it has a
 # bridge (orbs/bridge). 0 when it was answered, 1 when it was refused.
@@ -443,12 +456,457 @@ define cmd_run():
             kill_running(proj + "_cli")
     slot_set("orbit:live", 1)
     second = first_param()
+    if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else "src/main.or"))
     has_path = ends_with(second, ".or")
     path = if has_path then second else "src/main.or"
     fname_index = if has_path then 3 else 2
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
-    exit_with(__os_orbit_run(path, fname, rest))
+    exit_with(__os_orbit_run(path, fname, rest, true))
+
+# --- A game that follows its code ---
+# While a program with a bridge or a window runs, its code is watched. What is changed is
+# built beside it, first quickly and then as fast as it can be, and each version takes over
+# from the one before: orbs/bridge hands the state over, and the window stands where it
+# stood. The program goes on until the new one is there, so a fault in the code never
+# stops it.
+
+external define env_put(name: text, value: text) -> int
+
+# Every source file that the program may be made of, and when it was written.
+define code_stamps(path: text) -> text:
+    lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
+    dirs = if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]
+    edit out = ""
+    loop dir in append(dirs, path_parent(path)):
+        loop file in scan_tree(dir) where ends_with(file, ".or"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
+    out
+
+# `orbit __beside <stem> file.or`: what `orbit run` starts to build a version.
+define cmd_beside():
+    slot_set("orbit:live", 1)
+    slot_set("orbit:beside", first_param())
+    if cli_build(arg(3)) is "": exit_with(1)
+
+# <stem>.made tells what it was made from, and <stem>.quick and <stem>.good that there is
+# an exe of that name with `_quick` or `_good` in it.
+define two_versions(ll: text, link_args: list of text) -> text:
+    stem: text = slot_get("orbit:beside")
+    write_or_stop("{stem}.made", sha256_hex(read_file(ll)))
+    loop kind in ["quick", "good"]:
+        # Somebody has changed the code again, or not changed it at all.
+        if file_exists("{stem}.stop"): break
+        exe = follow_exe(stem, kind)
+        edit args: list of text = []
+        loop a in link_args: args = append(args, if a is "-O2" and kind is "quick" then "-O0" else if a is stem then exe else a)
+        if run_command(nb_clang(), args) is not 0: return ""
+        write_or_stop("{stem}.{kind}", exe)
+    _ = remove_file(ll)
+    stem
+
+define follow_exe(stem: text, kind: text) -> text: "{stem}_{kind}{if os_kind() is 0 then ".exe" else ""}"
+
+# A program with a bridge or a window, as `cli_build` saw it, and not a script.
+define wants_to_follow() -> truth: slot_has("orbit:follows")
+
+type Version: job: number, number: number, exe: text
+
+define start_version(exe: text, number: number, folder: text, args: list of text) -> Version:
+    _ = env_put("ORION_FOLLOW", "{folder}|{number}")
+    Version{job: start_command(exe, args), number: number, exe: exe}
+
+define follow_name(path: text) -> text:
+    parts = split(replace(path_drop_or(path), "\\", "/"), "/")
+    parts[length(parts) - 1]
+
+# --- Building beside what runs ---
+# `ready` are the versions that are built and that nobody has started yet. `made` is what
+# the last one was made from, and `wrong` why the code does not build now, or "".
+type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text
+
+define beside(path: text, folder: text, command: text, made: text) -> Beside:
+    Beside{path: path, folder: folder, command: command, stamps: code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: ""}
+
+# What it has begun to link it ends, and nothing more.
+define give_up(edit b: Beside):
+    if b.build >= 0:
+        _ = write_file("{b.stem}.stop", "")
+        _ = stop_command(b.build)
+        _ = finished_within(b.build, 1000)
+        _ = command_result(b.build)
+    b.build = -1
+
+define follow_say(line: text): eprint(c_dim("orbit: ") + line)
+
+define look_at_code(edit b: Beside):
+    # A save is often several writes, so the files are to stand still first.
+    fresh = code_stamps(b.path)
+    if fresh is not b.stamps:
+        b.stamps = fresh
+        give_up(edit b)
+        b.stem = ""
+        b.builds += 1
+        return
+    if b.builds > 0 and b.stem is "":
+        b.stem = "{b.folder}/v{b.builds}"
+        b.ready = []
+        b.build = start_command_to_file(program_path(), [b.command, b.stem, b.path], "{b.stem}.said")
+    if b.build < 0: return
+    if file_exists("{b.stem}.made") and read_file("{b.stem}.made") is b.made:
+        give_up(edit b)
+        b.wrong = ""
+        return
+    is_over = finished_within(b.build, 0)
+    loop kind in ["quick", "good"]:
+        if file_exists("{b.stem}.{kind}"):
+            b.ready = append(b.ready, read_file("{b.stem}.{kind}"))
+            _ = remove_file("{b.stem}.{kind}")
+            b.wrong = ""
+            if kind is "quick" and (b.builds > 1 or b.made is not ""): follow_say("changed; the new version takes over")
+    if is_over:
+        code = command_result(b.build)
+        b.build = -1
+        b.wrong = if code is 0 then "" else read_file("{b.stem}.said")
+        if code is 0 and file_exists("{b.stem}.made"): b.made = read_file("{b.stem}.made")
+        if code is not 0: eprint(b.wrong)
+
+define run_and_follow(path: text, exe: text, args: list of text) -> number:
+    folder = "build/live/" + follow_name(path)
+    _ = remove_tree(folder)
+    mkdir_all(folder)
+    edit now_is = start_version(exe, 1, folder, args)
+    edit next: maybe Version = none
+    edit code = beside(path, folder, "__beside", slot_get("orbit:follows"))
+    edit wrong = ""
+    edit number = 1
+    edit seen_ms = 0.0
+    loop:
+        is_over = finished_within(now_is.job, 100)
+        choose next:
+            some(new) then
+                has_taken = file_exists("{folder}/took.{new.number}") or file_exists("{folder}/up.{new.number}")
+                if has_taken:
+                    if seen_ms is 0.0: seen_ms = monotonic_ms()
+                    # One without a bridge does not know that it is to leave.
+                    if file_exists("{folder}/up.{new.number}"): _ = write_file("{folder}/leave.{now_is.number}", "")
+                    if not is_over and monotonic_ms() - seen_ms > 5000: _ = stop_command(now_is.job)
+                    if finished_within(now_is.job, 0):
+                        _ = command_result(now_is.job)
+                        if starts_with(now_is.exe, folder): _ = remove_file(now_is.exe)
+                        now_is = new
+                        next = none
+                        continue
+                else if finished_within(new.job, 0):
+                    ended = command_result(new.job)
+                    follow_say(c_red("the new version stopped with {ended} before it had begun; the one before it goes on"))
+                    _ = remove_file("{folder}/want")
+                    next = none
+                    code.ready = []
+                else if is_over and not file_exists("{folder}/state.{new.number}"):
+                    # The window was closed, or the program ended by itself.
+                    _ = stop_command(new.job)
+                    return command_result(now_is.job)
+            none then
+                if is_over:
+                    give_up(edit code)
+                    return command_result(now_is.job)
+                if length(code.ready) > 0:
+                    number += 1
+                    seen_ms = 0.0
+                    next = some(start_version(code.ready[0], number, folder, args))
+                    code.ready = part(code.ready, 1, length(code.ready))
+        look_at_code(edit code)
+        if code.wrong is not wrong:
+            wrong = code.wrong
+            if wrong is not "":
+                follow_say(c_red("the change does not build, so the program goes on as it was"))
+                _ = write_file("{folder}/wrong", wrong)
+            else:
+                _ = remove_file("{folder}/wrong")
+    0
+
+# --- The same for a page: `orbit run --page file.or` ---
+# This is the page's server while it is worked on, and runtime/orion_live.js the other end.
+# The page hears of new code and new files, reads and writes the files of its program, and
+# answers what comes in through the door that `orbit ask` knocks at. Only this computer
+# reaches it, and no page but its own: another one cannot send the header it asks for.
+
+external define live_open(port: int) -> int
+external define live_next() -> int
+external define live_question(who: int) -> text
+external define live_answer(who: int, said: text) -> int
+external define shell_open(path: text) -> int
+
+type PageNews: word: text, about: text, body: text
+type PageFile: name: text, stamp: text
+
+# `calls` are the connections that have not said all yet, and `waits` the one that is told
+# the news, from the page that was opened last.
+type PageDesk: at: text, folder: text, stem: text, runtime: text, news: list of PageNews, files: list of PageFile, own: text, version: number, wasm: text, door: number, page: text, calls: list of number, waits: number, seen: number, heard_ms: number
+
+# `orbit __beside_page <stem> file.or`: what builds a version of the page's program.
+define cmd_beside_page():
+    slot_set("orbit:live", 1)
+    stem = first_param()
+    path = arg(3)
+    _ = or_die(web_ir(path, "{stem}.ll"))
+    write_or_stop("{stem}.made", sha256_hex(read_file("{stem}.ll")))
+    loop kind in ["quick", "good"]:
+        if file_exists("{stem}.stop"): break
+        wasm = "{stem}_{kind}.wasm"
+        _ = or_die(web_link("{stem}.ll", wasm, if kind is "quick" then "-O0" else "-O2"))
+        write_or_stop("{stem}.{kind}", wasm)
+    _ = remove_file("{stem}.ll")
+
+define run_page(path: text) -> number:
+    if not file_exists(path): die("orbit: no such file `{path}`")
+    folder = "build/live/{follow_name(path)}_page"
+    _ = remove_tree(folder)
+    mkdir_all(folder)
+    edit code = beside(path, folder, "__beside_page", "")
+    code.builds = 1
+    loop:
+        look_at_code(edit code)
+        if length(code.ready) > 0: break
+        if code.wrong is not "": return 1
+        sleep_ms(20)
+    edit port = 4180
+    edit srv = -1
+    loop:
+        srv = page_port(port)
+        if srv >= 0 or port >= 4200: break
+        port += 1
+    if srv < 0: die("orbit: ports 4180 to 4200 are taken")
+    edit desk = PageDesk{at: "127.0.0.1:{port}", folder: path_parent(path), stem: follow_name(path), runtime: default_runtime(), news: [], files: [], own: "", version: 0, wasm: "", door: 0, page: "", calls: [], waits: -1, seen: 0, heard_ms: 0}
+    desk.own = page_sources(desk)
+    edit wrong = ""
+    edit looked_ms = 0.0
+    follow_say("{c_bold("http://{desk.at}")} follows {path} and its files; Ctrl+C ends it")
+    if env("APP_HEADLESS") is "": _ = shell_open("http://{desk.at}")
+    loop:
+        if monotonic_ms() - looked_ms > 100:
+            looked_ms = monotonic_ms()
+            look_at_code(edit code)
+            loop wasm in code.ready:
+                desk.version += 1
+                desk.wasm = wasm
+                if desk.version > 1: page_news(edit desk, "code", "{desk.version}", "")
+            code.ready = []
+            if code.wrong is not wrong:
+                wrong = code.wrong
+                page_news(edit desk, "wrong", "0", wrong)
+                if wrong is not "": follow_say(c_red("the change does not build, so the page goes on as it was"))
+            look_at_files(edit desk)
+        # It says nothing more, so what can be read is that it is gone.
+        if desk.waits >= 0 and readable_within(desk.waits, 0):
+            _ = close(desk.waits)
+            desk.waits = -1
+            desk.heard_ms = to_whole(monotonic_ms())
+        loop:
+            who = live_next()
+            if who < 0: break
+            question = live_question(who)
+            if desk.waits < 0 and monotonic_ms() - desk.heard_ms > 3000:
+                said = "the page is not open; it is at http://{desk.at}"
+                _ = live_answer(who, "no {bytes_count(said)}\n{said}")
+            else:
+                page_news(edit desk, "ask", "{who}", question)
+        call = accept_within(srv, 10)
+        if call >= 0:
+            _ = set_timeout(call, 2000)
+            desk.calls = append(desk.calls, call)
+        edit left: list of number = []
+        loop c in desk.calls:
+            if readable_within(c, 0): page_call(edit desk, c)
+            else: left = append(left, c)
+        desk.calls = left
+        tell_page(edit desk)
+    0
+
+# Windows lets two programs listen at the same port, so it is asked for first.
+define page_port(port: number) -> number:
+    other = if os_kind() is 0 then connect_within("127.0.0.1", port, 50) else -1
+    if other >= 0:
+        _ = close(other)
+        return -1
+    listen(port)
+
+define page_news(edit desk: PageDesk, word: text, about: text, body: text):
+    desk.news = append(desk.news, PageNews{word: word, about: about, body: body})
+
+define stamp_of(path: text) -> text: if is_file(path) then "{modified_at(path)}:{size_of(path)}" else ""
+
+# As a program without a page finds it, or beside the program's own file.
+define page_path(desk: PageDesk, name: text) -> text:
+    beside_it = "{desk.folder}/{name}"
+    if not is_file(name) and is_file(beside_it) then beside_it else name
+
+# The page's own html and scripts. When one is written, the page begins again.
+define page_sources(desk: PageDesk) -> text:
+    edit out = ""
+    loop name in list_dir(desk.folder):
+        if ends_with(name, ".html") or ends_with(name, ".js") or ends_with(name, ".css"): out = "{out}{name} {stamp_of("{desk.folder}/{name}")}\n"
+    out
+
+define look_at_files(edit desk: PageDesk):
+    edit files = desk.files
+    loop i, file in files:
+        stamp = stamp_of(page_path(desk, file.name))
+        if stamp is not file.stamp:
+            files[i] = PageFile{name: file.name, stamp: stamp}
+            page_news(edit desk, if stamp is "" then "gone" else "file", "0", file.name)
+    desk.files = files
+    own = page_sources(desk)
+    if own is not desk.own:
+        desk.own = own
+        page_news(edit desk, "again", "0", "")
+
+define follow_file(edit desk: PageDesk, name: text):
+    edit left: list of PageFile = []
+    loop file in desk.files:
+        if file.name is not name: left = append(left, file)
+    desk.files = append(left, PageFile{name: name, stamp: stamp_of(page_path(desk, name))})
+
+# The one that waits is told what is new, and after a while that nothing is.
+define tell_page(edit desk: PageDesk):
+    if desk.waits < 0: return
+    if length(desk.news) <= desk.seen and monotonic_ms() - desk.heard_ms < 20000: return
+    edit body = ["{length(desk.news)}\n"]
+    loop n in part(desk.news, min(desk.seen, length(desk.news)), length(desk.news)): body = append(body, "{n.word} {n.about} {bytes_count(n.body)}\n{n.body}")
+    page_answer(desk.waits, "200 OK", "application/octet-stream", join(body, ""))
+    desk.waits = -1
+    desk.heard_ms = to_whole(monotonic_ms())
+
+define page_answer(call: number, status: text, mime: text, body: text):
+    _ = send_raw(call, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {bytes_count(body)}\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n")
+    if body is not "": _ = send_raw(call, body)
+    _ = close(call)
+
+# Where the head of a request ends: after the first empty line, or -1.
+define head_end(bytes: text) -> number:
+    loop i in 3 until bytes_count(bytes):
+        if byte_at(bytes, i) is 10 and byte_at(bytes, i - 1) is 13 and byte_at(bytes, i - 2) is 10: return i + 1
+    -1
+
+define header_of(head: list of text, name: text) -> text:
+    loop line in head:
+        cut = index_of(line, ":")
+        if cut > 0 and lower(part(line, 0, cut)) is name: return trim(part(line, cut + 1, length(line)))
+    ""
+
+define word_of(query: text, name: text) -> text:
+    loop pair in split(query, "&"):
+        if starts_with(pair, name + "="): return percent_decode(replace(part(pair, length(name) + 1, length(pair)), "+", " "))
+    ""
+
+# A name of a file that lies under where the program runs.
+define is_under(name: text) -> truth:
+    name is not "" and not starts_with(name, "/") and not contains(name, "\\") and not contains(name, ":") and not contains("/{name}/", "/../")
+
+define page_call(edit desk: PageDesk, call: number):
+    edit got = ""
+    edit end = -1
+    loop:
+        chunk = recv(call, 65536)
+        got = got + chunk
+        end = head_end(got)
+        if chunk is "" or end >= 0 or bytes_count(got) > 65536: break
+    if end < 0:
+        _ = close(call)
+        return
+    head = split(text_of(bytes_part(got, 0, end)), "\r\n")
+    asks = split(head[0], " ")
+    edit body = [text_of(bytes_part(got, end, bytes_count(got)))]
+    size_said = header_of(head, "content-length")
+    size = if is_number(size_said) then to_whole(size_said as number) else 0
+    edit here = bytes_count(body[0])
+    loop:
+        if here >= size: break
+        chunk = recv(call, min(1048576, size - here))
+        if chunk is "": break
+        body = append(body, chunk)
+        here += bytes_count(chunk)
+    # A page elsewhere that has given itself this address says its own name here.
+    host = header_of(head, "host")
+    is_ours = host is desk.at or host is replace(desk.at, "127.0.0.1", "localhost")
+    if length(asks) < 2 or here < size or not is_ours:
+        page_answer(call, "403 Forbidden", "text/plain", "")
+        return
+    target = split(asks[1], "?")
+    path = percent_decode(target[0])
+    query = if length(target) > 1 then target[1] else ""
+    if starts_with(path, "/orion/"):
+        if header_of(head, "x-orion") is "1" then page_word(edit desk, call, part(path, 7, length(path)), query, join(body, "")) else page_answer(call, "403 Forbidden", "text/plain", "")
+    else:
+        page_file(edit desk, call, part(path, 1, length(path)))
+
+# What orion_live.js says and asks.
+define page_word(edit desk: PageDesk, call: number, word: text, query: text, body: text):
+    name = word_of(query, "path")
+    edit status = "200 OK"
+    edit said = ""
+    if word is "news":
+        # Of two tabs with the same page, the one that was opened last is the one that goes on.
+        if word_of(query, "page") is not desk.page and word_of(query, "is_first") is not "1":
+            page_answer(call, "410 Gone", "text/plain", "")
+            return
+        desk.heard_ms = to_whole(monotonic_ms())
+        if desk.waits >= 0: page_answer(desk.waits, "410 Gone", "text/plain", "")
+        seen = word_of(query, "seen")
+        desk.page = word_of(query, "page")
+        desk.waits = call
+        desk.seen = if is_number(seen) then to_whole(seen as number) else 0
+        return
+    if word is "code":
+        page_answer(call, "200 OK", "application/wasm", read_file(desk.wasm))
+        return
+    if word is "there" or word is "file":
+        if is_under(name): follow_file(edit desk, name)
+        if is_under(name) and is_file(page_path(desk, name)):
+            if word is "file": said = read_file(page_path(desk, name))
+        else:
+            status = "404 Not Found"
+    else if word is "wrote":
+        # Its files and its pictures, and nothing new anywhere else.
+        is_picture = starts_with(name, "build/pictures/") and ends_with(name, ".png")
+        if is_under(name) and (is_picture or is_file(page_path(desk, name))) and not ends_with(name, ".or"):
+            if is_picture: mkdir_all("build/pictures")
+            if write_file(page_path(desk, name), body) is 0: status = "500 Internal Server Error"
+            if not is_picture: follow_file(edit desk, name)
+        else:
+            status = "403 Forbidden"
+        if status is not "200 OK": follow_say(c_red("the page could not write `{name}`"))
+    else if word is "answer":
+        who = word_of(query, "who")
+        if is_number(who): _ = live_answer(to_whole(who as number), body)
+    else if word is "door":
+        port = word_of(query, "port")
+        if is_number(port) and desk.door is not to_whole(port as number):
+            desk.door = to_whole(port as number)
+            if live_open(desk.door) < 0: follow_say(c_red("port {desk.door} is taken, so `orbit ask` does not reach this page"))
+    else if word is "said":
+        print(body)
+    else:
+        status = "404 Not Found"
+    page_answer(call, status, "application/octet-stream", said)
+
+define page_file(edit desk: PageDesk, call: number, asked_for: text):
+    name = if asked_for is "" then (if is_file("{desk.folder}/{desk.stem}.html") then "{desk.stem}.html" else "") else asked_for
+    if name is "" or ends_with(name, ".html"):
+        source = if name is "" then replace(read_file("{desk.runtime}/orion_page.html"), "PROGRAM", desk.stem) else if is_under(name) then read_file("{desk.folder}/{name}") else ""
+        if source is "" then page_answer(call, "404 Not Found", "text/plain", "") else page_answer(call, "200 OK", "text/html; charset=utf-8", with_live(source, length(desk.news)))
+        return
+    if name is "{desk.stem}.wasm":
+        page_answer(call, "200 OK", "application/wasm", read_file(desk.wasm))
+        return
+    path = if name is "orion_host.js" or name is "orion_screen.js" or name is "orion_live.js" then "{desk.runtime}/{name}" else "{desk.folder}/{name}"
+    if is_under(name) and is_file(path) then page_answer(call, "200 OK", mime_of(path), read_file(path)) else page_answer(call, "404 Not Found", "text/plain", "")
+
+# The page as it stands, with orion_live.js before its own scripts.
+define with_live(source: text, seen: number) -> text:
+    scripts = "<script>const START = {seen};</script><script src=\"/orion_live.js\"></script>"
+    cut = index_of(source, "<script")
+    if cut < 0 then source + scripts else part(source, 0, cut) + scripts + part(source, cut, length(source))
 
 # `orbit debug [file.or] [fn] [args...]` - exactly `orbit run`, but the build
 # carries the call trail: every define's entry is recorded (last 64 kept), and
@@ -634,7 +1092,7 @@ define package_page(p: Package, asked: truth):
         ok(has_screen) then:
             # A program that shows nothing has nothing to show in a page.
             if not asked and not has_screen and not file_exists(own): return
-            runtime = web_runtime()
+            runtime = web_places().runtime
             page = if file_exists(own) then read_file(own) else replace(plain_page(runtime, name), "<title>{name}<", "<title>{p.title}<")
             edit files = [ShipFile{path: name + ".wasm", body: read_file(wasm), runs: false}]
             loop a in p.assets: files = files + files_in(a, a, "")
@@ -1316,6 +1774,10 @@ define cli_build(path: text) -> text:
     if packaged:
         exe = packaged_to()
         ll = exe + ".ll"
+    if slot_has("orbit:beside"):
+        beside: text = slot_get("orbit:beside")
+        ll = "{beside}.ll"
+        exe = beside
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     edit compile_args = [path, ll]
@@ -1408,6 +1870,10 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, "-MANIFESTINPUT:" + runtime + "/orion.manifest")
     link_args = append(link_args, "-o")
     link_args = append(link_args, exe)
+    said_ll = read_file(ll)
+    if contains(said_ll, "@live_on") or contains(said_ll, "@wnd_open"): slot_set("orbit:follows", sha256_hex(said_ll))
+    if slot_has("orbit:beside"):
+        return two_versions(ll, link_args)
     made_from = nb_made_from(runtime, ll, link_args, extra_link)
     note = nb_note_path(runtime, exe)
     kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
@@ -1432,14 +1898,14 @@ define cli_build(path: text) -> text:
 # collapsed anything non-zero to 1, so the one promise the language makes about
 # main stopped being true the moment you ran it through the tool. 1 stays
 # reserved for "the build itself failed".
-define __os_orbit_run(path: text, _fname: text, args: [text]) -> number:
+define __os_orbit_run(path: text, _fname: text, args: [text], is_following: truth) -> number:
     exe = cli_build(path)
     if exe is "":
         return 1
     source = "\n" + read_file(path)
     if not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
         die("orbit: `" + path + "` has no `main`, so there is nothing to run")
-    run_command(exe, args)
+    if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
 # each path-orb's lib.or (tests live with the code they test), and runs
@@ -1692,6 +2158,10 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+        else if command is "__beside":
+            cmd_beside()
+        else if command is "__beside_page":
+            cmd_beside_page()
         else if command is "ask":
             cmd_ask()
         else:

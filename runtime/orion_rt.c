@@ -2134,8 +2134,7 @@ const char *load_take(long long at) {
 /* A number that is another when the file has been written, 0 when there is none. */
 long long file_stamp(const char *path) {
 #if defined(__wasm__)
-    (void)path;
-    return 0;
+    return page_stamp(path);
 #elif defined(_WIN32)
     WIN32_FILE_ATTRIBUTE_DATA is;
     if (!GetFileAttributesExA(path, GetFileExInfoStandard, &is)) return 0;
@@ -2155,7 +2154,12 @@ long long file_stamp(const char *path) {
 /* --- The door into a running program, for orbs/bridge ---
  * Shut here. live.c opens it, and is linked only while a program is being worked on. */
 __attribute__((weak)) long long live_on(void) { return 0; }
+__attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
+__attribute__((weak)) long long live_shut(void) { return 0; }
+__attribute__((weak)) long long live_hand(const char *path, const char *bytes) { (void)path; (void)bytes; return 0; }
+__attribute__((weak)) long long live_wait(void) { return 0; }
+__attribute__((weak)) long long live_leave(void) { return 0; }
 __attribute__((weak)) long long live_next(void) { return -1; }
 __attribute__((weak)) const char *live_question(long long who) { (void)who; return orion_text_from_c(""); }
 __attribute__((weak)) long long live_answer(long long who, const char *said) { (void)who; (void)said; return -1; }

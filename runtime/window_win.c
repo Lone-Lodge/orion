@@ -130,12 +130,33 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     RECT inside = {0, 0, (LONG)((double)wide * scale), (LONG)((double)high * scale)}, outside = inside;
     AdjustWindowRect(&outside, WS_OVERLAPPEDWINDOW, FALSE);
     SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER);
-    ShowWindow(window, SW_SHOW);
+    window_place old;
+    if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
+    else ShowWindow(window, SW_SHOW);
     GetClientRect(window, &inside);
     width = inside.right;
     height = inside.bottom;
     still_open = 1;
     return 1;
+}
+
+static void window_where(window_place *p) {
+    WINDOWPLACEMENT is = {.length = sizeof is};
+    GetWindowPlacement(window, &is);
+    RECT r = is.rcNormalPosition;
+    p->filled = is.showCmd == SW_SHOWMAXIMIZED;
+    if (!p->filled && !IsIconic(window)) GetWindowRect(window, &r);
+    p->x = r.left;
+    p->y = r.top;
+    p->wide = r.right - r.left;
+    p->high = r.bottom - r.top;
+    p->typed_in = GetForegroundWindow() == window;
+}
+
+static void window_appear(const window_place *p) {
+    if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
+    else ShowWindow(window, p->typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (p->typed_in) SetForegroundWindow(window);
 }
 
 i64 wnd_pump(void) {
