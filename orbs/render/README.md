@@ -97,6 +97,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 |---|---|
 | for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
+| a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
 | in a look of your own | `own_look` `own_form` `own_depth` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
 

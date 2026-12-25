@@ -36,6 +36,7 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 | `"ridge"` | a mountain range; out at sea, an island |
 | `"lake"` | water inside the line, held in where the ground falls away |
 | `"shore"` | land on the left of the one who draws, sea on the right; a ring is an island |
+| `"sea"` | all inside the line is sea, so go along the coast and round out of sight |
 | a biome's name | that is what grows inside the line |
 | `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water |
 | `"wall"` and any other | nothing grows there |
@@ -87,7 +88,7 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 | ground | `new_terrain` `usual_nature` `with_lines` `ground_at` `high_at` `water_at` `seen_ground` `ground_of` `paint_of` |
 | lines | `draw_land` `spring_line` |
 | biomes | `usual_biomes` `biome_at` |
-| near | `new_around` `follow` `make_tile` `sprouts` `sprout_mesh` |
+| near | `new_around` `follow` `make_tile` `plants_on` `trees_over` `sprouts` `sprout_mesh` |
 | building | `lines_to_build` `land_rules` `plain_land_rules` |
 
 ## What it does not do
