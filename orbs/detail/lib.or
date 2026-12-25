@@ -1,0 +1,685 @@
+# detail - a mesh with any number of triangles, cut in pieces to be drawn as finely as it is
+# seen.
+#
+#   Piece  Detail  in_pieces  is_fine_for  pieces_for
+#
+# A piece holds at most 128 triangles. Four pieces that lie together are made into two that
+# are twice as coarse, those again with others, and so on up to a single one. Each piece
+# knows how far it is from the mesh one began with, and what comes instead of it. So every
+# place on a model can be drawn by the coarsest piece whose fault is too small to be seen,
+# and pieces of different coarseness still meet without a gap: while four pieces are made
+# coarser, their edge towards all others is left as it is. See README.md.
+
+use math
+use shape
+
+# The triangles are 128 times its own number and on. `at` and `reach` are a ball around it.
+# `made_off` is how far it is from the mesh, in the lengths of the mesh, and `left_off` how
+# far what comes instead of it is, each with a ball to count from: those are the same for
+# all that are changed at once, so that they are. 64 bytes, as a card wants it.
+public type Piece: at: Vec3, reach: f32, made_at: Vec3, made_reach: f32, left_at: Vec3, left_reach: f32, made_off: f32, left_off: f32, count: u32, level: u32
+
+# `faces` holds 128 for each piece; the last ones of a piece that has fewer are only a point.
+public type Detail: corners: list of Corner, faces: list of Face, pieces: list of Piece
+
+public in_a_piece = 128
+
+# Nothing comes instead of the coarsest.
+never = 1000000000
+
+type Ball: at: Vec3, reach: f32
+
+# --- Which to draw ---
+
+# Whether something `off` from what it should be, somewhere in a ball, is fine enough from
+# `eye`. `least` is what one can see: how far off for each metre away.
+public define is_fine_for(at: Vec3, reach: f32, off: f32, eye: Vec3, least: f32) -> truth:
+    example is_fine_for(vec3(0, 0, 0), 1, 0.01, vec3(0, 0, 11), 0.001) is true
+    example is_fine_for(vec3(0, 0, 0), 1, 0.01, vec3(0, 0, 9), 0.001) is false
+    off <= least * max(distance(at, eye) - reach, 0)
+
+# The pieces that together are the whole model seen from `eye`, as a graphics card would
+# choose them: fine enough themselves, but what comes instead is not.
+public define pieces_for(d: Detail, eye: Vec3, least: f32) -> list of number:
+    loop i, p in d.pieces where is_fine_for(p.made_at, p.made_reach, p.made_off, eye, least) and not is_fine_for(p.left_at, p.left_reach, p.left_off, eye, least): collect i
+
+# --- Cutting ---
+
+# Puts what lies together side by side: `order` from `from` until `until` is cut across where
+# it is longest, again and again, until there are no more than `most` in each part. All
+# parts but the last are full.
+define lay_together(edit order: list of i32, places: list of Vec3, from: number, until: number, most: number):
+    count = until - from
+    if count <= most: return
+    edit low = places[order[from]]
+    edit high = low
+    loop i in from until until:
+        p = places[order[i]]
+        low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+        high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+    wide = sub(high, low)
+    along = if wide.x >= wide.y and wide.x >= wide.z then vec3(1, 0, 0) else if wide.y >= wide.z then vec3(0, 1, 0) else vec3(0, 0, 1)
+    parts = (count + most - 1) // most
+    middle = from + parts // 2 * most
+    split_at(edit order, places, along, from, until, middle)
+    lay_together(edit order, places, from, middle, most)
+    lay_together(edit order, places, middle, until, most)
+
+# Moves things so that none before `middle` lies farther along than those from it and on.
+define split_at(edit order: list of i32, places: list of Vec3, along: Vec3, from: number, until: number, middle: number):
+    edit a = from
+    edit b = until - 1
+    loop:
+        if a >= b: break
+        limit = dot(places[order[(a + b) // 2]], along)
+        edit i = a
+        edit j = b
+        loop:
+            loop:
+                if dot(places[order[i]], along) >= limit: break
+                i += 1
+            loop:
+                if dot(places[order[j]], along) <= limit: break
+                j -= 1
+            if i <= j:
+                kept = order[i]
+                order[i] = order[j]
+                order[j] = kept
+                i += 1
+                j -= 1
+            if i > j: break
+        if middle <= j: b = j
+        else if middle >= i: a = i
+        else: break
+
+define up_to(count: number) -> list of i32:
+    loop i in 0 until count: collect i as i32
+
+# A number for each corner that is the same for all in the same place.
+define places_of(corners: list of Corner) -> list of i32:
+    edit size = 16
+    loop:
+        if size >= length(corners) * 2: break
+        size = size * 2
+    edit slots: list of i32 = loop _i in 0 until size: collect -1 as i32
+    edit found: list of i32 = up_to(length(corners))
+    loop i, c in corners:
+        edit k = spread(to_whole(floor(c.at.x * 4096)), to_whole(floor(c.at.y * 4096)), to_whole(floor(c.at.z * 4096))) % size
+        loop:
+            if slots[k] < 0:
+                slots[k] = i as i32
+                break
+            there = corners[slots[k]].at
+            if there.x is c.at.x and there.y is c.at.y and there.z is c.at.z:
+                found[i] = slots[k]
+                break
+            k = (k + 1) % size
+    found
+
+define spread(x: number, y: number, z: number) -> number:
+    h = wrapped(x * 73856093 + y * 19349663 + z * 83492791)
+    m = wrapped((h ^ (h >> 15)) * 2246822519)
+    (m ^ (m >> 13)) & 1099511627775
+
+# --- Making it coarser ---
+
+# What a number of triangles became, and how far that is from what it was.
+type Coarse: faces: list of Face, off: f32
+
+# How far a place is from a number of planes: the sum of the squares, each by its area. The
+# ten numbers of a symmetric matrix of four by four, and the area.
+type Planes: xx: f32, xy: f32, xz: f32, xw: f32, yy: f32, yz: f32, yw: f32, zz: f32, zw: f32, ww: f32, area: f32
+
+no_planes = Planes{xx: 0, xy: 0, xz: 0, xw: 0, yy: 0, yz: 0, yw: 0, zz: 0, zw: 0, ww: 0, area: 0}
+
+define plane_through(p: Vec3, n: Vec3, area: f32) -> Planes:
+    w = 0 - dot(n, p)
+    Planes{xx: n.x * n.x * area, xy: n.x * n.y * area, xz: n.x * n.z * area, xw: n.x * w * area, yy: n.y * n.y * area, yz: n.y * n.z * area, yw: n.y * w * area, zz: n.z * n.z * area, zw: n.z * w * area, ww: w * w * area, area: area}
+
+define both(a: Planes, b: Planes) -> Planes:
+    Planes{xx: a.xx + b.xx, xy: a.xy + b.xy, xz: a.xz + b.xz, xw: a.xw + b.xw, yy: a.yy + b.yy, yz: a.yz + b.yz, yw: a.yw + b.yw, zz: a.zz + b.zz, zw: a.zw + b.zw, ww: a.ww + b.ww, area: a.area + b.area}
+
+# The square of how far `p` is from them, as a middle of them all.
+define off_from(q: Planes, p: Vec3) -> f32:
+    sum = q.xx * p.x * p.x + q.yy * p.y * p.y + q.zz * p.z * p.z + 2 * (q.xy * p.x * p.y + q.xz * p.x * p.z + q.yz * p.y * p.z + q.xw * p.x + q.yw * p.y + q.zw * p.z) + q.ww
+    if q.area > 0 then max(sum, 0) / q.area else 0
+
+# One place that may be put on another, and what that costs.
+type Move: cost: f32, from: i32, onto: i32
+
+# The same surface with about half as many triangles. Places are only ever put on other
+# places, so there are no new corners. What `shared` says is left alone: others need it.
+define make_coarser(faces: list of Face, corners: list of Corner, place: list of i32, shared: list of u8) -> Coarse:
+    # Its own short numbers, for the corners and for the places they are in.
+    edit size = 64
+    loop:
+        if size >= length(faces) * 4: break
+        size = size * 2
+    edit slots: list of i32 = loop _i in 0 until size: collect -1 as i32
+    edit ids: list of i32 = []
+    edit tris: list of i32 = []
+    loop f in faces:
+        loop id in [f.a as number, f.b as number, f.c as number]: tris = append(tris, short_of(edit slots, edit ids, id) as i32)
+    loop i in 0 until size: slots[i] = -1
+    edit sites: list of i32 = []
+    site: list of i32 = loop id in ids: collect short_of(edit slots, edit sites, place[id] as number) as i32
+    n = length(sites)
+    middle = corners[sites[0]].at
+    at: list of Vec3 = loop s in sites: collect sub(corners[s].at, middle)
+    fixed: list of truth = loop s in sites: collect shared[s] is 1
+    edit planes: list of Planes = loop _s in sites: collect no_planes
+    edit facing: list of Vec3 = loop _s in sites: collect vec3(0, 0, 0)
+    loop t in 0 until length(tris) // 3:
+        a = site[tris[t * 3]]
+        b = site[tris[t * 3 + 1]]
+        c = site[tris[t * 3 + 2]]
+        across = cross(sub(at[b], at[a]), sub(at[c], at[a]))
+        area = magnitude(across)
+        if area > 0:
+            q = plane_through(at[a], scale(across, 1 / area), area)
+            planes[a] = both(planes[a], q)
+            planes[b] = both(planes[b], q)
+            planes[c] = both(planes[c], q)
+            loop s in [a, b, c]: facing[s] = add(facing[s], across)
+    loop s in 0 until n:
+        if magnitude(facing[s]) > 0: facing[s] = norm(facing[s])
+    edit left = length(tris) // 3
+    # As many full pieces as half of it takes.
+    goal = max((left + in_a_piece) // (in_a_piece * 2), 1) * in_a_piece
+    edit off: f32 = 0
+    edit first: list of i32 = loop _s in 0 until n + 1: collect 0 as i32
+    edit touched: list of truth = loop _s in 0 until n: collect false
+    edit rim: list of truth = loop _s in 0 until n: collect false
+    edit onto: list of i32 = up_to(length(ids))
+    # Seams are left alone until there is nothing else to do.
+    edit seams_too = false
+    loop _round in 0 until 32:
+        if left <= goal: break
+        # The triangles around each place.
+        loop s in 0 until n + 1: first[s] = 0 as i32
+        loop k in tris: first[site[k] + 1] = (first[site[k] + 1] + 1) as i32
+        loop s in 0 until n: first[s + 1] = (first[s + 1] + first[s]) as i32
+        edit next: list of i32 = loop s in 0 until n: collect first[s]
+        edit around: list of i32 = up_to(length(tris))
+        loop k, c in tris:
+            s = site[c]
+            around[next[s]] = (k // 3) as i32
+            next[s] = (next[s] + 1) as i32
+        # An open edge has a triangle on one side only.
+        if _round is 0:
+            loop t in 0 until length(tris) // 3:
+                loop e in 0 until 3:
+                    a = site[tris[t * 3 + e]]
+                    b = site[tris[t * 3 + (e + 1) % 3]]
+                    if count_with(tris, site, around, first, a, b) is 1:
+                        rim[a] = true
+                        rim[b] = true
+                        # A wall straight up from the edge keeps it where it is.
+                        along = sub(at[b], at[a])
+                        up = norm(cross(along, sub(at[site[tris[t * 3 + (e + 2) % 3]]], at[a])))
+                        wall = plane_through(at[a], norm(cross(along, up)), dot(along, along) * 4)
+                        planes[a] = both(planes[a], wall)
+                        planes[b] = both(planes[b], wall)
+        # The best move for each place.
+        edit moves: list of Move = []
+        loop s in 0 until n:
+            touched[s] = false
+            if fixed[s] or first[s] is first[s + 1]: continue
+            edit best = Move{cost: never, from: s as i32, onto: -1}
+            loop k in first[s] until first[s + 1]:
+                loop e in 0 until 3:
+                    o = site[tris[around[k] * 3 + e]]
+                    if o is s or o is best.onto: continue
+                    if rim[s] and count_with(tris, site, around, first, s, o) is not 1: continue
+                    # Something for how long it is, so that flat ground is taken evenly.
+                    cost = off_from(both(planes[s], planes[o]), at[o]) + off_by_turn(at, facing, s, o) + distance(at[s], at[o]) * distance(at[s], at[o]) * 0.00001
+                    if cost < best.cost: best = Move{cost: cost, from: s as i32, onto: o as i32}
+            if best.onto >= 0: moves = append(moves, best)
+        if length(moves) is 0: break
+        edit order = up_to(length(moves))
+        by_cost: list of Vec3 = loop m in moves: collect vec3(m.cost, 0, 0)
+        sort_by_x(edit order, by_cost, 0, length(order) - 1)
+        edit done = 0
+        loop rank, m_now in order:
+            if left <= goal or (rank > 8 and rank > length(order) // 2 and done > 0): break
+            m = moves[m_now]
+            s: number = m.from
+            o: number = m.onto
+            if touched[s] or touched[o]: continue
+            if not can_move(edit onto, tris, site, at, around, first, s, o): continue
+            # What had no corner of the same surface there takes the one that is most like it.
+            edit bent: f32 = 0
+            loop k in first[s] until first[s + 1]:
+                loop e in 0 until 3:
+                    mine: number = tris[around[k] * 3 + e]
+                    if site[mine] is s:
+                        if onto[mine] < 0: onto[mine] = most_like(corners[ids[mine]], tris, site, corners, ids, around, first, o) as i32
+                        was = corners[ids[mine]]
+                        new = corners[ids[onto[mine]]]
+                        far = distance(at[s], at[o])
+                        # Across a seam in a picture laid on it, all the way there is wrong.
+                        if distance2(was.on, new.on) > far * 3 + 0.0001 and not has_edge_with(tris, site, around, first, s, o, mine, onto[mine] as number): bent = max(bent, far)
+                        bent = max(bent, far * distance(was.facing, new.facing) * 0.3)
+            if bent * bent > m.cost * 4 and not seams_too: continue
+            loop k in first[s] until first[s + 1]:
+                t: number = around[k]
+                loop e in 0 until 3:
+                    touched[site[tris[t * 3 + e]]] = true
+            loop k in first[s] until first[s + 1]:
+                t: number = around[k]
+                edit gone = false
+                loop e in 0 until 3:
+                    if site[tris[t * 3 + e]] is o: gone = true
+                if gone: left -= 1
+                loop e in 0 until 3:
+                    if site[tris[t * 3 + e]] is s: tris[t * 3 + e] = onto[tris[t * 3 + e]]
+            planes[o] = both(planes[s], planes[o])
+            off = max(max(off, bent), sqrt(off_from(planes[o], at[o]) + off_by_turn(at, facing, s, o)))
+            done += 1
+        if done is 0:
+            if seams_too: break
+            seams_too = true
+            continue
+        edit kept: list of i32 = []
+        loop t in 0 until length(tris) // 3:
+            a = tris[t * 3]
+            b = tris[t * 3 + 1]
+            c = tris[t * 3 + 2]
+            if site[a] is not site[b] and site[b] is not site[c] and site[c] is not site[a]:
+                kept = append(kept, a)
+                kept = append(kept, b)
+                kept = append(kept, c)
+        tris = kept
+        left = length(tris) // 3
+    Coarse{faces: loop t in 0 until length(tris) // 3: collect Face{a: ids[tris[t * 3]] as u32, b: ids[tris[t * 3 + 1]] as u32, c: ids[tris[t * 3 + 2]] as u32}, off: off}
+
+# The square of how far off it is that light falls on `s` as it does on `o`. A round surface
+# that turns so much on that way is an eighth of this from a straight one, but light shows
+# more than edges do.
+define off_by_turn(at: list of Vec3, facing: list of Vec3, s: number, o: number) -> f32:
+    x = distance(at[s], at[o]) * distance(facing[s], facing[o]) * 0.3
+    x * x
+
+define short_of(edit slots: list of i32, edit ids: list of i32, id: number) -> number:
+    edit k = spread(to_whole(id), 0, 0) % length(slots)
+    loop:
+        if slots[k] < 0:
+            slots[k] = length(ids) as i32
+            ids = append(ids, id as i32)
+            return length(ids) - 1
+        if ids[slots[k]] is id: break
+        k = (k + 1) % length(slots)
+    slots[k] as number
+
+# How many triangles have both places.
+define count_with(tris: list of i32, site: list of i32, around: list of i32, first: list of i32, a: number, b: number) -> number:
+    edit sum = 0
+    loop k in first[a] until first[a + 1]:
+        t = around[k] * 3
+        if site[tris[t]] is b or site[tris[t + 1]] is b or site[tris[t + 2]] is b: sum += 1
+    sum
+
+# The corner in the place `o` that is most like `c`.
+define most_like(c: Corner, tris: list of i32, site: list of i32, corners: list of Corner, ids: list of i32, around: list of i32, first: list of i32, o: number) -> number:
+    edit best = -1
+    edit least = never
+    loop k in first[o] until first[o + 1]:
+        loop e in 0 until 3:
+            its: number = tris[around[k] * 3 + e]
+            if site[its] is o:
+                there = corners[ids[its]]
+                apart = distance(c.facing, there.facing) + distance2(c.on, there.on)
+                if apart < least:
+                    least = apart
+                    best = its
+    best
+
+# Whether an edge of a triangle goes between the two corners.
+define has_edge_with(tris: list of i32, site: list of i32, around: list of i32, first: list of i32, s: number, o: number, mine: number, its: number) -> truth:
+    loop k in first[s] until first[s + 1]:
+        t = around[k] * 3
+        edit both_there = 0
+        loop e in 0 until 3:
+            if (site[tris[t + e]] is s and tris[t + e] is mine) or (site[tris[t + e]] is o and tris[t + e] is its): both_there += 1
+        if both_there is 2: return true
+    false
+
+# Whether the place `s` can be put on `o`: no triangle turns over, and the surface does not
+# close on itself. `onto` is told what each corner there becomes, or -1 when no triangle
+# that goes away says so.
+define can_move(edit onto: list of i32, tris: list of i32, site: list of i32, at: list of Vec3, around: list of i32, first: list of i32, s: number, o: number) -> truth:
+    edit both_have = 0
+    loop k in first[s] until first[s + 1]:
+        loop e in 0 until 3:
+            if site[tris[around[k] * 3 + e]] is s: onto[tris[around[k] * 3 + e]] = -1
+    loop k in first[s] until first[s + 1]:
+        t = around[k] * 3
+        edit mine = -1
+        edit its = -1
+        loop e in 0 until 3:
+            if site[tris[t + e]] is s: mine = tris[t + e] as number
+            if site[tris[t + e]] is o: its = tris[t + e] as number
+        if its >= 0:
+            onto[mine] = its as i32
+            both_have += 1
+    # Places next to both of them: only those of the triangles that go away.
+    edit next_to_both: list of i32 = []
+    loop k in first[s] until first[s + 1]:
+        t = around[k] * 3
+        edit goes = false
+        loop e in 0 until 3:
+            if site[tris[t + e]] is o: goes = true
+        edit a = at[site[tris[t]]]
+        edit b = at[site[tris[t + 1]]]
+        edit c = at[site[tris[t + 2]]]
+        before = cross(sub(b, a), sub(c, a))
+        loop e in 0 until 3:
+            here: number = site[tris[t + e]]
+            if here is s:
+                if e is 0: a = at[o]
+                else if e is 1: b = at[o]
+                else: c = at[o]
+            else if here is not o and not includes(next_to_both, here as i32) and count_with(tris, site, around, first, o, here) > 0: next_to_both = append(next_to_both, here as i32)
+        if not goes:
+            after = cross(sub(b, a), sub(c, a))
+            if dot(before, after) <= 0: return false
+    length(next_to_both) <= both_have
+
+define sort_by_x(edit order: list of i32, keys: list of Vec3, from: number, until: number):
+    if from >= until: return
+    limit = keys[order[(from + until) // 2]].x
+    edit i = from
+    edit j = until
+    loop:
+        loop:
+            if keys[order[i]].x >= limit: break
+            i += 1
+        loop:
+            if keys[order[j]].x <= limit: break
+            j -= 1
+        if i <= j:
+            kept = order[i]
+            order[i] = order[j]
+            order[j] = kept
+            i += 1
+            j -= 1
+        if i > j: break
+    sort_by_x(edit order, keys, from, j)
+    sort_by_x(edit order, keys, i, until)
+
+# --- All of it ---
+
+# A ball around the corners of some triangles.
+define ball_of(faces: list of Face, from: number, count: number, corners: list of Corner) -> Ball:
+    edit low = corners[faces[from].a].at
+    edit high = low
+    loop i in from until from + count:
+        loop p in [corners[faces[i].a].at, corners[faces[i].b].at, corners[faces[i].c].at]:
+            low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+            high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+    middle = scale(add(low, high), 0.5)
+    edit reach: f32 = 0
+    loop i in from until from + count:
+        loop p in [corners[faces[i].a].at, corners[faces[i].b].at, corners[faces[i].c].at]: reach = max(reach, distance(p, middle))
+    Ball{at: middle, reach: reach * 1.00001}
+
+# A ball around other balls.
+define ball_round(balls: list of Ball) -> Ball:
+    edit low = balls[0].at
+    edit high = low
+    loop b in balls:
+        low = vec3(min(low.x, b.at.x - b.reach), min(low.y, b.at.y - b.reach), min(low.z, b.at.z - b.reach))
+        high = vec3(max(high.x, b.at.x + b.reach), max(high.y, b.at.y + b.reach), max(high.z, b.at.z + b.reach))
+    middle = scale(add(low, high), 0.5)
+    edit reach: f32 = 0
+    loop b in balls: reach = max(reach, distance(b.at, middle) + b.reach)
+    Ball{at: middle, reach: reach * 1.00001}
+
+# Sets pieces side by side four and four, each with those that it has the longest edge in
+# common with: that edge is then inside, and can be made coarser too.
+define put_in_fours(d: Detail, now: list of i32, place: list of i32) -> list of i32:
+    n = length(now)
+    middles: list of Vec3 = loop i in now: collect d.pieces[i].at
+    edit order = up_to(n)
+    lay_together(edit order, middles, 0, n, 4)
+    # Which piece was first to have an edge, by the two places the edge is between.
+    edit edges = 0
+    loop i in now: edges += (d.pieces[i].count as number) * 3
+    edit size = 64
+    loop:
+        if size >= edges: break
+        size = size * 2
+    edit slots: list of i32 = loop _i in 0 until size: collect -1 as i32
+    edit one_end: list of i32 = loop _i in 0 until size: collect 0 as i32
+    edit other_end: list of i32 = loop _i in 0 until size: collect 0 as i32
+    edit pairs_a: list of i32 = []
+    edit pairs_b: list of i32 = []
+    loop k, piece_now in now:
+        piece = to_whole(piece_now)
+        loop f in piece * in_a_piece until piece * in_a_piece + (d.pieces[piece].count as number):
+            t = d.faces[f]
+            loop e in 0 until 3:
+                a = place[if e is 0 then t.a else if e is 1 then t.b else t.c]
+                b = place[if e is 0 then t.b else if e is 1 then t.c else t.a]
+                low = min(a, b)
+                high = max(a, b)
+                edit at = spread(to_whole(low), to_whole(high), 0) % size
+                loop:
+                    if slots[at] < 0:
+                        slots[at] = k as i32
+                        one_end[at] = low as i32
+                        other_end[at] = high as i32
+                        break
+                    if one_end[at] is low and other_end[at] is high:
+                        if slots[at] is not k:
+                            pairs_a = append(pairs_a, slots[at])
+                            pairs_b = append(pairs_b, k as i32)
+                        break
+                    at = (at + 1) % size
+    # The neighbours of each piece, once for each edge.
+    edit first: list of i32 = loop _k in 0 until n + 1: collect 0 as i32
+    loop a in pairs_a: first[a + 1] = (first[a + 1] + 1) as i32
+    loop b in pairs_b: first[b + 1] = (first[b + 1] + 1) as i32
+    loop k in 0 until n: first[k + 1] = (first[k + 1] + first[k]) as i32
+    edit next: list of i32 = loop k in 0 until n: collect first[k]
+    edit beside: list of i32 = up_to(length(pairs_a) * 2)
+    loop i, a in pairs_a:
+        b = pairs_b[i]
+        beside[next[a]] = b
+        beside[next[b]] = a
+        next[a] = (next[a] + 1) as i32
+        next[b] = (next[b] + 1) as i32
+    edit taken: list of truth = loop _k in 0 until n: collect false
+    edit common: list of i32 = loop _k in 0 until n: collect 0 as i32
+    edit answer: list of i32 = []
+    edit from = 0
+    loop:
+        loop:
+            if from >= n: break
+            if not taken[order[from]]: break
+            from += 1
+        if from >= n: break
+        edit four: list of i32 = [order[from]]
+        taken[order[from]] = true
+        loop _turn in 1 until 4:
+            edit best = -1
+            edit most = 0
+            loop p in four:
+                loop i in first[p] until first[p + 1]:
+                    o = beside[i]
+                    if not taken[o]:
+                        common[o] = (common[o] + 1) as i32
+                        if common[o] > most:
+                            most = to_whole(common[o])
+                            best = to_whole(o)
+            loop p in four:
+                loop i in first[p] until first[p + 1]: common[beside[i]] = 0 as i32
+            # A piece all by itself goes with the next one there is.
+            edit ahead = from
+            loop:
+                if best >= 0 or ahead >= n: break
+                if not taken[order[ahead]]: best = to_whole(order[ahead])
+                ahead += 1
+            if best < 0: break
+            taken[best] = true
+            four = append(four, best as i32)
+        answer = answer + four
+    answer
+
+# Adds triangles as new pieces, each made at once with `made` and `off`.
+define add_pieces(edit d: Detail, faces: list of Face, made: maybe Ball, off: f32, level: number):
+    middles: list of Vec3 = loop f in faces: collect scale(add(add(d.corners[f.a].at, d.corners[f.b].at), d.corners[f.c].at), 0.3333333)
+    edit order = up_to(length(faces))
+    lay_together(edit order, middles, 0, length(order), in_a_piece)
+    loop part in 0 until (length(faces) + in_a_piece - 1) // in_a_piece:
+        from = part * in_a_piece
+        count = min(length(faces) - from, in_a_piece)
+        start = length(d.faces)
+        loop i in from until from + count: d.faces = append(d.faces, faces[order[i]])
+        point = d.faces[start].a
+        loop _i in count until in_a_piece: d.faces = append(d.faces, Face{a: point, b: point, c: point})
+        own = ball_of(d.faces, start, count, d.corners)
+        since = choose made:
+            some(b) then b
+            none then own
+        d.pieces = append(d.pieces, Piece{at: own.at, reach: own.reach, made_at: since.at, made_reach: since.reach, left_at: since.at, left_reach: since.reach, made_off: off, left_off: never, count: count as u32, level: level as u32})
+
+# Cuts a mesh in pieces, and makes coarser ones of them until there is one left, or none can
+# be made coarser. It takes a while, about a second for a million triangles on every core
+# there is: do it once and keep the answer.
+public define in_pieces(m: Mesh) -> Detail:
+    example length(in_pieces(box_mesh(vec3(1, 1, 1))).pieces) is 1
+    edit d = Detail{corners: m.corners, faces: [], pieces: []}
+    if length(m.faces) is 0: return d
+    place = places_of(m.corners)
+    add_pieces(edit d, m.faces, none, 0, 0)
+    edit now: list of i32 = up_to(length(d.pieces))
+    edit owner: list of i32 = up_to(length(m.corners))
+    edit shared: list of u8 = loop _c in m.corners: collect 0 as u8
+    loop level in 1 until 40:
+        if length(now) < 2: break
+        order = put_in_fours(d, now, place)
+        groups = (length(now) + 3) // 4
+        loop i in 0 until length(owner):
+            owner[i] = -1
+            shared[i] = 0
+        edit work: list of list of Face = []
+        loop g in 0 until groups:
+            edit faces: list of Face = []
+            loop k in g * 4 until min(g * 4 + 4, length(now)):
+                piece: number = now[order[k]]
+                loop f in piece * in_a_piece until piece * in_a_piece + (d.pieces[piece].count as number): faces = append(faces, d.faces[f])
+            loop f in faces:
+                loop c in [f.a as number, f.b as number, f.c as number]:
+                    s = place[c]
+                    if owner[s] < 0: owner[s] = g as i32
+                    else if owner[s] is not g: shared[s] = 1
+            work = append(work, faces)
+        edit made: list of Coarse = loop _g in 0 until groups: collect Coarse{faces: [], off: 0}
+        loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared)
+        edit after: list of i32 = []
+        edit better = false
+        loop g in 0 until groups:
+            mine: list of i32 = loop k in g * 4 until min(g * 4 + 4, length(now)): collect now[order[k]]
+            if length(made[g].faces) * 10 > length(work[g]) * 8 or length(made[g].faces) is 0:
+                # They get other neighbours next time.
+                after = after + mine
+                continue
+            better = true
+            edit off: f32 = 0
+            balls: list of Ball = loop i in mine: collect Ball{at: d.pieces[i].made_at, reach: d.pieces[i].made_reach}
+            loop i in mine: off = max(off, d.pieces[i].made_off)
+            ball = ball_round(balls)
+            # Faults go one way and the other: they add up as steps in all directions do.
+            off = sqrt(off * off + made[g].off * made[g].off)
+            loop i in mine: d.pieces[i] = Piece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
+            start = length(d.pieces)
+            add_pieces(edit d, made[g].faces, some(ball), off, level)
+            loop i in start until length(d.pieces): after = append(after, i as i32)
+        now = after
+        if not better and level > 4: break
+    d
+
+# --- Tests ---
+
+# A ball with bumps, closed, of `n` rows.
+define bumpy(n: number) -> Mesh:
+    edit m = new_mesh()
+    loop y in 0 until n + 1:
+        loop x in 0 until n * 2 + 1:
+            around = round_at(x / (n * 2))
+            down = round_at(y / (n * 2))
+            p = if y is 0 then vec3(0, 1, 0) else if y is n then vec3(0, -1, 0) else vec3(down.y * around.x, down.x, down.y * around.y)
+            r = 1 + 0.1 * round_at(p.x + p.y * 0.7).x * round_at(p.z * 1.3).y
+            m.corners = append(m.corners, Corner{at: scale(p, r), facing: p, on: vec2(x / n, y / n)})
+    loop y in 0 until n:
+        loop x in 0 until n * 2:
+            i = y * (n * 2 + 1) + x
+            j = i + n * 2 + 1
+            if y > 0: m.faces = append(m.faces, Face{a: i as u32, b: (i + 1) as u32, c: j as u32})
+            if y < n - 1: m.faces = append(m.faces, Face{a: (i + 1) as u32, b: (j + 1) as u32, c: j as u32})
+    m
+
+# How many edges of the pieces do not meet another one that goes the other way.
+define gaps(d: Detail, place: list of i32, chosen: list of number) -> number:
+    edit there: table of number = {}
+    loop i in chosen:
+        loop f in i * in_a_piece until i * in_a_piece + (d.pieces[i].count as number):
+            t = d.faces[f]
+            loop e in 0 until 3:
+                a = place[if e is 0 then t.a else if e is 1 then t.b else t.c]
+                b = place[if e is 0 then t.b else if e is 1 then t.c else t.a]
+                key = "{min(a, b)} {max(a, b)}"
+                there[key] = get_or(there, key, 0) + (if a < b then 1 else -1)
+    edit sum = 0
+    loop _k, x in there:
+        if x is not 0: sum += 1
+    sum
+
+define triangles_in(d: Detail, chosen: list of number) -> number:
+    edit sum = 0
+    loop i in chosen: sum += d.pieces[i].count
+    sum
+
+# Near one side of it the pieces are fine and on the other coarse, and still it is closed.
+define test_no_gaps_between_fine_and_coarse():
+    m = bumpy(32)
+    d = in_pieces(m)
+    place = places_of(m.corners)
+    edit last = length(m.faces) + 1
+    edit mixed = false
+    loop away in [1.2, 2, 4, 12, 400]:
+        chosen = pieces_for(d, vec3(away, 0.3, 0), 0.004)
+        require gaps(d, place, chosen) is 0
+        now = triangles_in(d, chosen)
+        require now <= last
+        last = now
+        levels: list of number = loop i in chosen: collect d.pieces[i].level as number
+        if length(unique(levels)) > 1: mixed = true
+    require mixed
+    require last <= in_a_piece
+
+define test_nothing_is_lost_close_by():
+    m = bumpy(12)
+    d = in_pieces(m)
+    require triangles_in(d, pieces_for(d, vec3(1, 0, 0), 0)) is length(m.faces)
+
+# Flat ground can be made of a few triangles without a fault, and keeps its rim.
+define test_flat_ground_stays_whole():
+    edit m = new_mesh()
+    loop z in 0 until 33:
+        loop x in 0 until 33: m.corners = append(m.corners, Corner{at: vec3(x, 0, z), facing: vec3(0, 1, 0), on: vec2(x, z)})
+    loop z in 0 until 32:
+        loop x in 0 until 32:
+            i = z * 33 + x
+            m.faces = append(m.faces, Face{a: i as u32, b: (i + 33) as u32, c: (i + 1) as u32})
+            m.faces = append(m.faces, Face{a: (i + 1) as u32, b: (i + 33) as u32, c: (i + 34) as u32})
+    d = in_pieces(m)
+    chosen = pieces_for(d, vec3(16, 5000, 16), 0.001)
+    require triangles_in(d, chosen) <= in_a_piece
+    edit area: f32 = 0
+    loop i in chosen:
+        loop f in i * in_a_piece until (i + 1) * in_a_piece:
+            a = d.corners[d.faces[f].a].at
+            area += cross(sub(d.corners[d.faces[f].b].at, a), sub(d.corners[d.faces[f].c].at, a)).y / 2
+    require abs(area - 1024) < 0.5
