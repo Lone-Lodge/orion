@@ -88,6 +88,16 @@ define main():
   costs nothing.
 - **A sky with clouds** is the orb [`heaven`](../heaven/README.md). It fills in `render.heaven`: how much
   of the sun the clouds let through to the land, and a picture of the whole sky for mirrors.
+- **An eye that gets used to the light**: `r.pupil = some(new_pupil())`. Who comes into a cave
+  sees little at first and more after some seconds, and is dazzled on the way out. After a cut,
+  or when somebody is somewhere else at once, `see_anew(edit r)`. `none` costs nothing.
+- **Each place its own colours**: `r.mood` is how the picture is coloured last, and `mood_at`
+  mixes the moods of places as one goes between them:
+
+  ```orion
+  cold = Mood{..new_mood(), darks: vec3(0.8, 1, 1.2), contrast: 1.1}
+  r.mood = some(mood_at(new_mood(), [MoodPlace{at: cave, within: 10, fades: 15, mood: cold}], eye.from))
+  ```
 - **What one sees through comes last** in the list, with `shade: false`.
 
 ## A look of your own
@@ -135,6 +145,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
+| the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
 | in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 

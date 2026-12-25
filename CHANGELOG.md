@@ -17,6 +17,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
   brows, eyes and cheeks, and `act_out` plays them on the whole face.
+- **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
+  and **each place its own colours** that mix as one goes between them. Both can be seen in the
+  cave of `examples/island`.
 - **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
   are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
