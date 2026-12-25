@@ -45,7 +45,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | throw somebody | `fall` |
 | to draw | `skeletons` `bones` `bone_count` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
-| the moves drawn by hand | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_fall` `move_land` `move_over` |
+| ready moves | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_leap` `move_fall` `move_land` `move_over` |
 | moved by somebody else | `held` in `Crowd`, `walk_alone` `limb_to` |
 
 ## To draw them
@@ -59,10 +59,11 @@ loop k in 0 until bone_count:
 `bones` lie as `Copy` does in [`render`](../render): one mesh for each of the 18 bones,
 one metre wide, high and deep, and everybody's in one list. `bone_at` says which is which.
 
-## Moves drawn by hand
+## Ready moves
 
-How people stand, walk, run, jump and land is from Universal Animation Library 1 and 2 by
-[Quaternius](https://quaternius.com), who gave them to everybody (CC0). They are 33 KB in
+How people stand, walk, run, fall and climb was drawn by hand: Universal Animation Library 1 and 2 by
+[Quaternius](https://quaternius.com), who gave them to everybody (CC0). How they jump, leap and land are recordings
+of real people from Carnegie Mellon University, which asks to be named: see [`mimic`](../mimic). They are 32 KB in
 `person.moves`, which [`tools/moves`](../../tools/moves) makes. `pose_of` uses them for everybody
 on two legs, so nothing needs to be asked for. To hold a figure in one of them yourself:
 
