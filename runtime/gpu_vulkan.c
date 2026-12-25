@@ -113,6 +113,7 @@ static i64 thing_count;
 static gift gifts[32];
 static i64 screen_picture, target;   /* what is drawn on: the screen's picture, or another */
 static i64 pass_target;
+static int part[4];               /* where on it: x, y down from the top, width and height; no width is all */
 static float clear_colour[4] = {0, 0, 0, 1};
 static int clear_wanted;
 static char says[256];
@@ -742,6 +743,16 @@ static VkDescriptorSet gifts_set(thing *t) {
     return set;
 }
 
+/* Up is up: Vulkan alone counts down the picture. */
+static void part_set(void) {
+    thing *t = thing_at(target);
+    int w = part[2] ? part[2] : (int)t->width, h = part[2] ? part[3] : (int)t->height;
+    VkViewport view = {(float)part[0], (float)(part[1] + h), (float)w, -(float)h, 0, 1};
+    VkRect2D inside = {{part[0], part[1]}, {(uint32_t)w, (uint32_t)h}};
+    pvkCmdSetViewport(commands(), 0, 1, &view);
+    pvkCmdSetScissor(commands(), 0, 1, &inside);
+}
+
 /* Draws go to the target from here on, on a clean one when that was asked for. */
 static void pass_begin(void) {
     if (passing && pass_target == target && !clear_wanted) return;
@@ -755,14 +766,10 @@ static void pass_begin(void) {
     clears[1].depthStencil = (VkClearDepthStencilValue){1, 0};
     VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, (clear_wanted ? pass_new : pass_on)[t->bright], t->frame, {{0, 0}, {t->width, t->height}}, 2, clears};
     pvkCmdBeginRenderPass(commands(), &info, VK_SUBPASS_CONTENTS_INLINE);
-    /* Up is up: Vulkan alone counts down the picture. */
-    VkViewport view = {0, (float)t->height, (float)t->width, -(float)t->height, 0, 1};
-    VkRect2D all = {{0, 0}, {t->width, t->height}};
-    pvkCmdSetViewport(commands(), 0, 1, &view);
-    pvkCmdSetScissor(commands(), 0, 1, &all);
     clear_wanted = 0;
     passing = 1;
     pass_target = target;
+    part_set();
 }
 
 i64 gpu_clear(double r, double g, double b, double a) {
@@ -772,10 +779,19 @@ i64 gpu_clear(double r, double g, double b, double a) {
     return 0;
 }
 
+/* What is drawn from here on, until the next target, goes on this part of it. */
+i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
+    if (clear_wanted) pass_begin();
+    part[0] = (int)x, part[1] = (int)y, part[2] = (int)w, part[3] = (int)h;
+    if (passing && pass_target == target) part_set();
+    return 0;
+}
+
 i64 gpu_target(i64 id) {
     /* The background that was asked for is for the one before. */
     if (clear_wanted) pass_begin();
     target = id ? id : screen_picture;
+    gpu_part(0, 0, 0, 0);
     return 0;
 }
 
@@ -835,6 +851,7 @@ i64 gpu_forget(i64 id) {
 
 /* 0 when it was given back, and otherwise what it is. */
 i64 gpu_there(i64 id) { return id > 0 && id < thing_count ? (i64)things[id].kind : 0; }
+i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- The window ---- */
 static int swapchain_make(void) {
@@ -891,6 +908,7 @@ i64 gpu_begin(i64 w, i64 h) {
         picture_make(t, (uint32_t)w, (uint32_t)h, 0);
     }
     target = screen_picture;
+    part[2] = 0, part[0] = part[1] = 0;
     clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
     clear_wanted = 1;
     return 0;
@@ -899,6 +917,7 @@ i64 gpu_begin(i64 w, i64 h) {
 /* The picture is done: onto the window with it. */
 i64 gpu_show(void) {
     target = screen_picture;
+    part[2] = 0, part[0] = part[1] = 0;
     if (clear_wanted) pass_begin();
     pass_end();
     if (!surface) {
