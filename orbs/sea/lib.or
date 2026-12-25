@@ -49,7 +49,7 @@ public type Sea: now: SeaNow, swells: list of Swell, spots: list of ShoreSpot, w
 public type SeaPlace: high: f32, facing: Vec3, speed: Vec3, deep: f32, white: f32
 
 # How a place at rest has moved, how the surface leans there, and its foam.
-type Rolled: x: f32, high: f32, z: f32, lean_x: f32, lean_z: f32, white: f32, deep: f32, out: f32
+public type Rolled: x: f32, high: f32, z: f32, lean_x: f32, lean_z: f32, white: f32, deep: f32, out: f32
 
 pull = 9.81
 waves = 14
@@ -76,9 +76,10 @@ define eased(low: f32, high: f32, x: f32) -> f32:
     t = min(max((x - low) / (high - low), 0), 1)
     t * t * (3 - 2 * t)
 
-# How far wave number `i` goes beside the wind, in turns: long ones hardly, short ones all over.
+# How far wave number `i` goes beside the wind, in turns: long ones a little, so that they cross and
+# no crest goes on for ever, and short ones all over.
 define askew(i: number) -> f32:
-    side = [0.0, 0.03, -0.04, 0.06, -0.075, 0.02, 0.1, -0.11, 0.05, -0.15, 0.135, -0.03, 0.19, -0.2][i % waves]
+    side = [0.045, -0.06, 0.015, 0.09, -0.1, 0.03, 0.13, -0.125, 0.06, -0.17, 0.15, -0.04, 0.2, -0.21][i % waves]
     side
 
 define long_of(i: number) -> f32:
@@ -292,7 +293,11 @@ define surf_part(out: f32) -> f32: eased(76, 26, out) * (0.3 + 0.7 * eased(-3, 9
 # Where the water goes that would lie in one place if it was calm. What is shorter than twice `fine`
 # metres is left out: who draws it with squares that large could not show it.
 define rolled(x: f32, z: f32, fine: f32, now: SeaNow, swells: list of Swell, spots: list of ShoreSpot) -> Rolled:
-    here = spot_at(x, z, now, spots)
+    rolled_over(x, z, fine, now, swells, spot_at(x, z, now, spots))
+
+# The same where one knows by oneself how deep it is, as an orb that draws a whole land does: also in a shader.
+# no example: needs a sea - proven by test_waves_are_the_same_for_who_knows_the_depth
+public define rolled_over(x: f32, z: f32, fine: f32, now: SeaNow, swells: list of Swell, here: ShoreSpot) -> Rolled:
     deep = max(here.deep, 0)
     edit to_x: f32 = 0
     edit to_z: f32 = 0
@@ -888,39 +893,88 @@ define paint_wake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture,
 
 # --- The painted look ---
 
-# Flat colours with an edge between them, tops that are lighter, and foam as with a dry brush.
-define paint_painted_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, sea: SeaNow) -> Vec4:
+define paint_painted_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, sea: SeaNow, swells: list of Swell, spots: list of ShoreSpot) -> Vec4:
     p = s.place
     away = s.own.z
     way = scale(sub(p, air.eye), 1 / max(away, 0.001))
-    t = sea.time
-    along = s.on.x * sea.wind_x + s.on.y * sea.wind_z
-    across = s.on.y * sea.wind_x - s.on.x * sea.wind_z
-    # Strokes are about as large in the picture wherever they are.
-    size = log2(max(away, 6) / 14)
-    step = floor(size)
-    part = eased(0.25, 0.75, size - step)
-    f = pow(2, 0 - step)
-    a = noise(vec3(along * 0.7 * f - t * 0.35, t * 0.12, across * 0.24 * f))
-    b = noise(vec3(along * 0.35 * f - t * 0.35, t * 0.12, across * 0.12 * f))
-    stroke = a + (b - a) * part
-    fine = noise(vec3(along * 1.9 * f - t * 0.6, t * 0.2, across * 0.6 * f + stroke * 2))
     sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
-    light = light_on(air, sun)
-    deep = max(s.paint.y, 0)
-    shore = deep + (stroke - 0.5) * 1.4
-    colour = mix(mix(vec3(0.1, 0.5, 0.48), vec3(0.03, 0.27, 0.4), eased(0.4, 3.5, shore)), vec3(0.012, 0.1, 0.24), eased(3, 16, shore))
-    # Lighter on the side that faces the light and on the tops, violet in the hollows.
-    faces = dot(s.facing, norm(vec3(air.sun.x, 0.9, air.sun.z)))
-    tone = s.own.x * 0.5 + (faces - 0.7) * 1.6 + (stroke - 0.5) * 0.75
-    lighter = mix(mix(times(colour, vec3(0.72, 0.68, 0.95)), colour, eased(-0.35, -0.22, tone)), add(scale(colour, 1.35), vec3(0.015, 0.06, 0.06)), eased(0.22, 0.32, tone))
-    glint = eased(0.71, 0.75, fine * 0.6 + stroke * 0.4) * 0.4
-    much = max(max(s.paint.x * 1.1, surf_foam(s.on.x, s.on.y, s.paint.z, sea) * 1.1), eased(0.5, 0.1, shore) * 0.9)
-    foam = eased(0.97, 1.03, much * 0.85 + fine * 0.35 + stroke * 0.2)
-    far_sky = pow(1 - max(0 - way.y, 0), 6) * 0.45
-    c = mix(mix(times(lighter, scale(light, 1.25)), mix(air.horizon, air.above, 0.35), far_sky), scale(light, 0.72), max(foam, glint * 0.5))
-    if sea.dive > 0 and dot(way, s.facing) > 0: return veiled(scale(c, 1.2), way, away, light, sun, air, sea)
+    surf = surf_foam(s.on.x, s.on.y, s.paint.z, sea)
+    c = painted_water(p, vec3(s.on.x, 0, s.on.y), spot_at(s.on.x, s.on.y, sea, spots), away, max(surf, s.paint.x * 0.8), sun, air, sea, swells)
+    if sea.dive > 0 and dot(way, s.facing) > 0: return veiled(scale(c, 1.2), way, away, light_on(air, sun), sun, air, sea)
     finished(c, p, air)
+
+# Water painted by hand, from a street by the harbour to high above a continent: dark in the hollows, green where light
+# comes through the tops, foam where they fall over and sand that shines through by the shore. For a shader: `place`
+# is where it is, `rest` where that water would lie in a calm, and `white` foam from elsewhere. One draw and no mirror.
+# no example: for the card - proven by tools/screen_test.sh
+public define painted_water(place: Vec3, rest: Vec3, here: ShoreSpot, away: f32, white: f32, sun: f32, air: Air, sea: SeaNow, swells: list of Swell) -> Vec3:
+    way = scale(sub(place, air.eye), 1 / max(away, 0.001))
+    deep = max(here.deep, 0)
+    t = sea.time
+    # Waves that are smaller than a pixel are left out, and the others lean more the farther away they are, as a
+    # painter does it: else a sea from above is only a colour.
+    pixel = away * 0.0013 / max(0 - way.y, 0.12)
+    r = rolled_over(rest.x, rest.z, max(pixel, 0.3), sea, swells, here)
+    tall = 0.25 + sea.surf * 1.25
+    along = rest.x * sea.wind_x + rest.z * sea.wind_z
+    across = rest.z * sea.wind_x - rest.x * sea.wind_z
+    # Waves come in groups: here some high ones, and there next to none.
+    group = noise(vec3(along * 0.0052 - t * 0.03, 5.5 + t * 0.01, across * 0.0036))
+    bold = (1 + 0.8 * eased(150, 2600, away)) * (0.45 + 1.1 * eased(0.3, 0.7, group))
+    # Ripples along the wind, as large in the picture wherever they are.
+    size = log2(max(away, 7) / 11)
+    step = floor(size)
+    part = eased(0.2, 0.8, size - step)
+    f = pow(2, 0 - step)
+    a = noise_slope(vec3(along * 0.9 * f - t * 0.7 * sqrt(f), t * 0.25 * f, across * 0.42 * f))
+    b = noise_slope(vec3(along * 0.45 * f - t * 0.5 * sqrt(f), t * 0.18 * f, across * 0.21 * f))
+    ripple = mix(vec3(a.x, a.w, a.z), vec3(b.x, b.w, b.z), part)
+    calm = min(deep * 0.5, 1) * (0.5 + 0.5 * min(sea.wind / 8, 1.3))
+    down = ripple.x * 0.085 * calm
+    side = ripple.z * 0.07 * calm
+    facing = norm(vec3(0 - r.lean_x * bold - down * sea.wind_x + side * sea.wind_z, 1, 0 - r.lean_z * bold - down * sea.wind_z - side * sea.wind_x))
+    high = r.high / tall * (0.45 + 1.1 * eased(0.3, 0.7, group)) + (ripple.y - 0.5) * 0.55
+    # Gusts and currents: a slow change from place to place, so that no two parts of an ocean are alike.
+    wide = noise(vec3(rest.x * 0.0021 - t * 0.004, 3.3, rest.z * 0.0021)) * 0.65 + noise(vec3(rest.x * 0.0083, 8.1 + t * 0.01, rest.z * 0.0083 - t * 0.012)) * 0.35
+
+    hollow = mix(vec3(0.003, 0.05, 0.1), vec3(0.004, 0.08, 0.125), wide)
+    slope_blue = mix(vec3(0.008, 0.135, 0.19), vec3(0.01, 0.185, 0.215), wide)
+    through = vec3(0.04, 0.46, 0.41)
+    level = vec3(air.sun.x, 0.001, air.sun.z)
+    toward = 0.45 + 0.55 * max(dot(norm(vec3(way.x, 0, way.z)), norm(level)), 0)
+    top = eased(0.12, 1.15, high)
+    ocean = mix(mix(hollow, slope_blue, eased(-0.75, 0.35, high)), through, top * 0.62 * toward)
+    # Sand that shines through, then turquoise, then the deep.
+    bay = mix(vec3(0.62, 0.56, 0.38), vec3(0.055, 0.5, 0.45), 1 - exp(0 - deep * 0.75))
+    lagoon = mix(bay, vec3(0.015, 0.27, 0.31), eased(2.5, 14, deep + (ripple.y - 0.5) * 1.5))
+    colour = mix(lagoon, ocean, eased(7, 36, deep + (wide - 0.5) * 9))
+
+    # Foam: tops that fall over, a web that they leave behind, and lines that come in to the beach.
+    tight = max(r.white, eased(0.75, 1.5, high) * eased(5, 11, sea.wind))
+    edit web = ripple.y + 0.2
+    if away < 260: web = web + (threads(rest.x * 0.34, rest.z * 0.34, t * 0.12) - web) * eased(260, 120, away)
+    # Not on all tops at once.
+    falls = eased(0.36, 0.62, noise(vec3(along * 0.021 - t * 0.17, t * 0.05, across * 0.034)))
+    tops = eased(0.78, 0.98, tight * falls * (0.6 + 0.4 * eased(0.3, 0.7, group)) + web * 0.36 - 0.02)
+    trail = eased(0.86, 0.97, web) * falls * eased(-0.2, 0.7, high) * 0.4 * eased(240, 110, away) * eased(4, 10, sea.wind)
+    line = t * 0.085 + wide * 2
+    comes = line - floor(line)
+    reach = clamp(away * 0.0016, 1, 3)
+    out = deep / reach
+    edge = 1 - eased(0.25, 0.8, out + (web - 0.7) * 0.9)
+    second = (1 - eased(0.12, 0.42, abs(out - 3.6 * (1 - comes) - 0.3 + (ripple.y - 0.5) * 1.1))) * eased(0, 0.25, comes) * eased(0.5, 0.85, web + 0.1)
+    foam = min(max(max(tops, trail), max(max(edge, second * 0.85 * eased(10, 5, deep)), foam_seen(white, web, ripple.y))), 1)
+
+    # Lit with a strong hand: the side of a wave that looks at the sun is lighter than it would be.
+    faces = dot(facing, air.sun) - air.sun.y
+    light = add(scale(air.sunlight, 0.4 * sun * max(air.sun.y + faces * 1.1, 0.05)), mix(air.horizon, air.above, 0.55))
+    steep = max(0 - dot(way, facing), 0)
+    mirror = 0.02 + 0.72 * pow(1 - steep, 5)
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    sky_there = mix(air.horizon, air.above, eased(0, 0.7, abs(back.y)))
+    glitter = eased(0.3, 0.9, pow(max(dot(back, air.sun), 0), 180) * (0.4 + ripple.y)) * sun * (1 - 0.6 * eased(300, 2500, away))
+    water = add(mix(times(colour, light), sky_there, mirror), scale(air.sunlight, glitter * 0.75))
+    mix(water, times(vec3(0.86, 0.94, 0.95), scale(light, 0.92 + 0.2 * faces)), foam)
 
 # --- Proofs ---
 
@@ -1086,3 +1140,10 @@ define test_tiles_cover_what_is_seen_once():
             side = c.paint.z * cells
             if p.x >= c.paint.x and p.x < c.paint.x + side and p.z >= c.paint.y and p.z < c.paint.y + side: over += 1
         require over is 1
+
+define test_waves_are_the_same_for_who_knows_the_depth():
+    sea = new_sea(vec3(9, 0, 2), 0.8)
+    here = ShoreSpot{deep: open_deep, out: 4000, in_x: 0, in_z: 0}
+    loop i in 0 until 20:
+        a = rolled(i * 9, i * -4, 0, sea.now, sea.swells, sea.spots)
+        require rolled_over(i * 9, i * -4, 0, sea.now, sea.swells, here).high is a.high

@@ -38,6 +38,7 @@ sent again.
 |---|---|
 | the country | `new_vista` `see` `scenery` `waters` `changed_in` `is_settled` |
 | to stand on | `height_in` `water_in` |
+| waves | `v.sea`, a `Sea` of [`sea`](../sea) that the game rolls: put it in before `scenery` in each picture. Still water until then |
 | things of a game | `new_stock` `put_things` `take_things` `seen_far` `far_look` |
 | a look of its own | `Style`, the last thing `new_vista` takes: pixels for ground, water and leaves, and the trees |
 
