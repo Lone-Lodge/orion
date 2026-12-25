@@ -3,7 +3,8 @@
 // `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
 // orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for:
 // it is there when the program has ended `main`, or when one with a window has made its first
-// picture and goes on. Only then may the page call into the program.
+// picture and goes on. Only then may the page call into the program, but for what is to be so
+// already in the first picture: `first(exports)` is called right before it.
 
 // The numbers of runtime/screen.h.
 const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
@@ -236,14 +237,13 @@ function screenCard(device, adapter, canvas, canWait) {
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
-  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null;
+  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
   let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0;
   // Every buffer and picture has a number of its own, for the groups that are kept.
   let numbers = 0, sends = 0, shown = 0;
   const groups = new Map();
-  // What `orionMeter` shows: calls for this picture, and what the card took.
-  const tally = { draws: 0, runs: 0, took: 0, last: { draws: 0, runs: 0 } };
+  const tally = pictureTally();
   const clock = passClock(device);
 
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
@@ -261,7 +261,10 @@ function screenCard(device, adapter, canvas, canWait) {
   };
   // What is lent is written all at once, for each time costs as much as a large one.
   const lentSend = () => {
-    if (used > sent) device.queue.writeBuffer(ring.buffer, sent, shadow, sent, used - sent);
+    if (used > sent) {
+      device.queue.writeBuffer(ring.buffer, sent, shadow, sent, used - sent);
+      tally.now.bytes += used - sent;
+    }
     sent = used;
   };
   const send = () => {
@@ -276,7 +279,9 @@ function screenCard(device, adapter, canvas, canWait) {
 
   // An empty list still has to be something: 256 bytes of nothing.
   const put = (buffer, from, items) => {
-    if (items.length) device.queue.writeBuffer(buffer, from, items);
+    if (!items.length) return;
+    device.queue.writeBuffer(buffer, from, items);
+    tally.now.bytes += items.length;
   };
   const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
   const lend = (items) => {
@@ -305,6 +310,11 @@ function screenCard(device, adapter, canvas, canWait) {
     return { kind: 2, number: ++numbers, format, width, height, texture, view: texture.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
+  const partSet = () => {
+    const it = thing(target), [x, y, w, h] = part || [0, 0, it.width, it.height];
+    pass.setViewport(x, y, w, h, 0, 1);
+    pass.setScissorRect(x, y, w, h);
+  };
   const passBegin = () => {
     if (pass && passTarget === target && !clear) return;
     passEnd();
@@ -318,8 +328,10 @@ function screenCard(device, adapter, canvas, canWait) {
       depthStencilAttachment: { view: it.depthView, depthLoadOp: clear || first ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' },
       timestampWrites: clock.pass(` ${it.width}×${it.height}`),
     });
+    tally.now.passes++;
     passTarget = target;
     clear = null;
+    partSet();
   };
 
   // The shaders say themselves which slots they read, and which they write.
@@ -372,10 +384,12 @@ function screenCard(device, adapter, canvas, canWait) {
         screen = pictureOf(width, height);
       }
       target = 0;
+      part = null;
       clear = [0, 0, 0, 1];
     },
     show() {
       target = 0;
+      part = null;
       if (clear) passBegin();
       passEnd();
       const told = clock.end(encoder);
@@ -392,8 +406,7 @@ function screenCard(device, adapter, canvas, canWait) {
       used = sent = 0;
       if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
       behind++;
-      tally.last = { draws: tally.draws, runs: tally.runs };
-      tally.draws = tally.runs = 0;
+      tally.shown();
       const since = performance.now();
       device.queue.onSubmittedWorkDone().then(() => {
         behind--;
@@ -435,7 +448,7 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     bufferPart(id, at, items) {
       if (things[id].given === sends) send();
-      if (items.length) put(things[id].buffer, at, items);
+      put(things[id].buffer, at, items);
     },
     picture(width, height, pixels, format = FORMAT) {
       const most = device.limits.maxTextureDimension2D;
@@ -510,6 +523,14 @@ function screenCard(device, adapter, canvas, canWait) {
     target(id) {
       if (clear) passBegin();   // the background that was asked for is for the one before
       target = id;
+      this.part(0, 0, 0, 0);
+    },
+    // What is drawn from here on, until the next target, goes on this part of it.
+    part(x, y, width, height) {
+      if (clear) passBegin();
+      if (!width && !part) return;
+      part = width ? [x, y, width, height] : null;
+      if (pass && passTarget === target) partSet();
     },
     ready(look) {
       const it = things[look];
@@ -520,18 +541,18 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     draw(look, corners, items) {
       this.ready(look);
-      tally.draws++;
+      tally.drawn(things[look].name, thing(target), corners / 3 * items);
       pass.draw(corners, items);
     },
     drawCounted(look, counted) {
       this.ready(look);
-      tally.draws++;
+      tally.drawn(things[look].name, thing(target), 0);
       things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
     },
     // One after the other, each sees what those before it wrote, so they can share a pass.
-    counts(work) {
-      tally.runs++;
+    counts(work, turns = 0) {
+      tally.run(things[work].name, turns);
       const it = things[work], given = giftsSet(it);
       if (!counting || clock.splits(it.name)) {
         passEnd();
@@ -543,7 +564,7 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     run(work, turns) {
       const groups = Math.ceil(turns / 64);
-      this.counts(work);
+      this.counts(work, turns);
       counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
     },
     runCounted(work, counted) {
@@ -567,6 +588,35 @@ function screenCard(device, adapter, canvas, canWait) {
 
 // The function that a shader was made of is told in its first line.
 const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
+
+// What is asked of the card for a picture. `now` is the picture that is made, `last` the one
+// before it. `triangles` and `turns` are those the program asks for itself: how many there are
+// where the card has counted them, nobody here is told. With `whole` it also keeps, for as long
+// as it is set, what was asked by each shader (`parts`) and on pictures of each size (`sizes`).
+function pictureTally() {
+  const none = () => ({ draws: 0, triangles: 0, runs: 0, turns: 0, passes: 0, bytes: 0 });
+  const add = (to, name, what) => {
+    const it = to.get(name) || to.set(name, { draws: 0, triangles: 0, runs: 0, turns: 0 }).get(name);
+    for (const key in what) it[key] += what[key];
+  };
+  const tally = {
+    now: none(), last: none(), took: 0, whole: false, parts: new Map(), sizes: new Map(),
+    drawn(name, on, triangles) {
+      tally.now.draws++;
+      tally.now.triangles += triangles;
+      if (!tally.whole) return;
+      add(tally.parts, name, { draws: 1, triangles });
+      add(tally.sizes, `${on.width}x${on.height}`, { draws: 1, triangles });
+    },
+    run(name, turns) {
+      tally.now.runs++;
+      tally.now.turns += turns;
+      if (tally.whole) add(tally.parts, name, { runs: 1, turns });
+    },
+    shown() { tally.last = tally.now; tally.now = none(); },
+  };
+  return tally;
+}
 
 // What each kind of pass takes on the card, for `orionMeter` while it is open. One picture in
 // eight is measured. What is counted has a pass for each kind then, which costs next to nothing;
@@ -690,14 +740,15 @@ const orionMeter = {
       `${sv ? 'Från skickad till ritad' : 'From sent to drawn'} ${n(tally.took)} ms`,
       `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
       `${tally.last.draws} ${sv ? 'ritningar' : 'draws'}, ${tally.last.runs} ${sv ? 'beräkningar' : 'runs'}`,
+      `${n(tally.last.triangles / 1000)} ${sv ? 'tusen trianglar utan gallring' : 'thousand triangles not culled'}, ${n(tally.last.bytes / 1000)} kB`,
       /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
       ...parts].join('\n');
   },
 };
 
-async function orionScreen(canvas, wasm, write, carrier) {
+async function orionScreen(canvas, wasm, write, carrier, first) {
   const program = await screenProgram(canvas, wasm, write, carrier);
-  return program.start();
+  return program.start(first);
 }
 
 // A program that is ready to start in the canvas. While a page is worked on, orion_live.js
@@ -800,6 +851,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_give: (slot, id, n) => card.give(slot, id, n),
     card_clear: (r, g, b, a) => card.clear(r, g, b, a),
     card_target: (id) => card.target(id),
+    card_part: (x, y, width, height) => card.part(x, y, width, height),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
     card_run: (work, turns) => card.run(work, turns),
@@ -854,13 +906,14 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const program = {
     canvas,
     held: [],   // the keys that are down already
-    start: async () => {
+    start: async (first) => {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
       guarded = host.start(instance);
       if (live) live.begun(program);
       if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10);
       const code = await call('main');
+      if (open && first) first(guarded);
       if (open) await firstPicture;
       return { exports: guarded, code };
     },
