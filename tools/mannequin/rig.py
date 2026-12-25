@@ -224,7 +224,7 @@ def weights(v, t, S, names, B, j, o, part):
     return W / W.sum(1, keepdims=True)
 
 
-def coarse(R, T, km, N, A, W, count):
+def coarse(R, T, km, count):
     m = bpy.data.meshes.new("c")
     m.from_pydata([tuple(p) for p in R.astype(float)], [], T.tolist())
     m.polygons.foreach_set("material_index", km.astype(np.int32))
@@ -484,29 +484,34 @@ def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0
         + struct.pack("<3i", len(nums), len(BONES), len(counts))
         + struct.pack(f"<{len(nums)}i", *[int(round(x * 1e6)) for x in nums])
     )
+    write(name, out, R, T, km, N, W, counts, smooth_skin, (hi[1] + H * 0.80, 0.034 * sh[0] / 0.17))
+    print({k: np.round(v, 3) for k, v in build.items()}, "neck foot", np.round(foot_neck, 3))
+
+
+def write(name, out, R, T, km, N, W, counts, smooth_skin=None, marked=None):
+    """three finenesses of a body after what `out` says about its bones, and the file"""
     lods = []
-    Y = lambda f: hi[1] + H * f
     for n in counts:
-        p, ix, k, near = coarse(R, T, km, N, A, W, n)
-        flat = np.isin(k, (SHELL, SECOND, GLASS))
-        # A panel looks for shade from above the groove round it, or the groove would run out over it.
-        lift = np.where(flat, 0.007, 0.0012)
-        nr = np.where(flat[:, None], smooth_skin[near], N[near])
-        k = k % KINDS
+        p, ix, k, near = coarse(R, T, km, n)
+        lift = np.full(len(p), 0.0012)
+        nr = N[near]
         Wn = W[near]
-        if n > 3000:
-            p, ix, k, nr, Wn = mark(p, ix, k, nr, Wn, R, T, Y(0.80), 0.034 * sh[0] / 0.17)
+        if smooth_skin is not None:
+            flat = np.isin(k, (SHELL, SECOND, GLASS))
+            nr = np.where(flat[:, None], smooth_skin[near], nr)
+            # A panel looks for shade from above the groove round it, or the groove would run out over it.
+            lift = np.where(flat, 0.007, lift)
+        k = k % KINDS
+        if n > 3000 and marked:
+            p, ix, k, nr, Wn = mark(p, ix, k, nr, Wn, R, T, *marked)
             lift = np.concatenate([lift, np.full(len(p) - len(lift), 0.0035)])
-        a = shade(p, nr, R, T, lift) if n > 3000 else np.ones(len(p))
-        if n <= 3000:
-            a = lods[0][5][cKDTree(lods[0][0]).query(p)[1]]
-        w = Wn
-        four = np.argsort(-w, 1)[:, :4]
-        held = np.take_along_axis(w, four, 1)
+        a = shade(p, nr, R, T, lift) if n > 3000 else lods[0][1][cKDTree(lods[0][0]).query(p)[1]]
+        four = np.argsort(-Wn, 1)[:, :4]
+        held = np.take_along_axis(Wn, four, 1)
         held /= held.sum(1, keepdims=True)
         q = np.floor(held * 255).astype(int)
         q[:, 0] += 255 - q.sum(1)
-        lods.append((p, ix, k, near, nr, a))
+        lods.append((p, a))
         P16 = np.clip(np.round((p + np.array([1, 0.1, 1])) / 2.2 * 65535), 0, 65535).astype("<u2")
         N8 = np.clip(np.round(nr * 127), -127, 127).astype("i1")
         out += (
@@ -518,8 +523,5 @@ def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0
             + q.astype("u1").tobytes()
             + ix.astype("<u2").tobytes()
         )
-        print(n, len(p), len(ix), len(out))
         assert len(p) < 65536
     open(name + ".manne", "wb").write(out)
-    print({k: np.round(v, 3) for k, v in build.items()}, "neck foot", np.round(foot_neck, 3))
-    return lods
