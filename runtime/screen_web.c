@@ -100,6 +100,7 @@ i64 gpu_close(void) { page_card_close(); return 0; }
 const char *gpu_says(void) { return page_text(page_card_says); }
 const char *gpu_name(void) { return page_text(page_card_name); }
 i64 gpu_language(void) { return 3; }
+const char *gpu_told(i64 closely) { (void)closely; return orion_text_from_c(""); } /* a page has a meter of its own */
 i64 gpu_begin(i64 w, i64 h) { page_card_begin((int)w, (int)h); return 0; }
 i64 gpu_show(void) { page_card_show(); return 0; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
