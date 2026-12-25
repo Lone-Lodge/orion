@@ -32,6 +32,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
   `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
   `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
+- **`terrain` orb** - ground and biomes without end, made from a number and the lines drawn
+  on it: rivers that run downhill, ridges, lakes, shores, and roads that cross water on
+  bridges. Only what is near is made, finely by the eye and coarsely far away, and it is the
+  same on every machine. `examples/wilds` is a country to draw on.
 - **`fracture` orb** - walls, houses and anything of many blocks that break where they are
   hit and fall when they have lost what carried them, the same way every time. What stands
   costs next to nothing. `examples/ruins` is a town to tear down, with time to turn back.
@@ -132,6 +136,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A field is its type's own.** Whether a field holds fractions went by its name over the
+  whole program, so `gpu` and `world`, which both have a `slot`, could not be used together.
+- **A `u8` no longer cuts a wider number**: `70000 + b` was 56 and is 70200. A number written
+  out still takes the type it stands beside, `b + 100`, and a name that only began as a `u8`
+  refuses a wider number instead of cutting it.
 - **`gpu` and `world` can be used in one program.** The place of a shader's input was read as a
   number with a fraction, and every field called `slot` became one with it.
 - **A change is no longer lost on the line that saves the answer**: after `c.last = grow(edit c)`
