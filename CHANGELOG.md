@@ -24,6 +24,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
+  eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
+  surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`
+  has the division of the land that does it. A look of your own takes `lamp_shade: Picture` before `open`, and
+  `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
+- **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
+  sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -407,6 +418,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
+  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
+  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
+- **Clouds seen from below** were one even grey. They now hang lower in some places, let light
+  through where they are thin, and are darker under each lump.
+- **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
+  smaller than a pixel now draw the mirror out instead.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
@@ -419,11 +437,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page that calls into its program from the start** - it could come in half way through the
   first picture, while the card made its shaders, and end with `exit 70`. `orionScreen` now
   answers when the first picture is there, and later shaders are waited for between pictures.
-- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
-  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
-  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
-- **`render` with few pixels** - a picture made more than twice as large no longer has hairs along its
-  edges.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.

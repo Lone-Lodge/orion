@@ -29,6 +29,21 @@ extern void orion_hold(i64 word);
 static inline i64 list_length(const void *list) { return ((const i64 *)list)[1]; }
 static inline const void *list_items(const void *list) { return (const i64 *)list + 2; }
 
+/* How many times what the card keeps under each number was written, and `more` to that. */
+static inline i64 changes_of(i64 id, i64 more) {
+    static i64 *changes, room;
+    if (id < 1) return 0;
+    if (id >= room) {
+        i64 wider = id * 2 + 64;
+        i64 *kept = calloc((size_t)wider, sizeof *kept);
+        if (!kept) abort();
+        if (changes) memcpy(kept, changes, (size_t)room * sizeof *kept);
+        free(changes);
+        changes = kept, room = wider;
+    }
+    return changes[id] += more;
+}
+
 /* What a window tells. The numbers are those of `event_names` in orbs/window. */
 enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR, EV_COMMAND, EV_PASTE,
        EV_FINGER_DOWN, EV_FINGER_MOVE, EV_FINGER_UP, EV_STICK, EV_LOOK };
