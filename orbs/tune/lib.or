@@ -1,7 +1,7 @@
 # tune - sounds and music as a text of parts, that can be changed while it is heard.
 #
 #   Tune  read_tune  sound_in  change_tune  put_in_tune
-#   Turned  Player  Piece  Sort
+#   Turned  Player  Piece  Sort  Take  takes_in
 #
 #   choose read_tune(file_read("night.tune")):
 #       ok(night) then id = play(edit s, night.music)
@@ -22,6 +22,9 @@ public type Turned: name: text, start: f32, least: f32, most: f32
 # Somebody who plays: the notes of a `part`, and how many beats one word of them lasts.
 public type Player: name: text, notes: Notes, step: f32
 
+# A recording that a text may ask for by its name: `take engine = "engine.ogg"`.
+public type Take: name: text, sound: Recording
+
 public type Sort: is_figures, is_name, is_call, is_sum, is_difference, is_product, is_share, is_less, is_words
 
 # Where something stands in the text, from the byte `from` until `upto`, for whoever draws
@@ -30,7 +33,7 @@ public type Sort: is_figures, is_name, is_call, is_sum, is_difference, is_produc
 public type Piece: sort: Sort, name: text, from: number, upto: number, under: number, in_what: text
 
 # `music` is all that plays by itself, and `sounds` what the game plays when something happens.
-public type Tune: music: Sound, sound_names: list of text, sounds: list of Sound, dials: list of Turned, players: list of Player, pieces: list of Piece, tempo: f32, bar: f32
+public type Tune: music: Sound, sound_names: list of text, sounds: list of Sound, dials: list of Turned, events: list of text, players: list of Player, pieces: list of Piece, tempo: f32, bar: f32
 
 # --- Words ---
 
@@ -47,10 +50,11 @@ type Node: sort: Sort, says: text, value: f32, more: list of number, from: numbe
 
 type Named: name: text, node: number
 
-type Block: is_value, is_dial, is_sound, is_part, is_mix
+type Block: is_value, is_dial, is_sound, is_part, is_mix, is_event, is_recorded
 
-# `lines` are the names in a block, and `last` what it comes to.
-type Told: block: Block, name: text, lines: list of Named, last: number, least: f32, most: f32, from: number
+# `lines` are the names in a block, and `last` what it comes to. `given` is what a sound is called
+# with, as `zap(high, long)`.
+type Told: block: Block, name: text, given: list of text, lines: list of Named, last: number, least: f32, most: f32, from: number
 
 # Where a byte is, as `3:12 - `.
 define place_of(source: text, at: number) -> text:
@@ -257,10 +261,10 @@ define read_dial(edit r: Reader, from: number) -> Told:
         most = read_number(edit r)
     if r.why is "" and (start < least or start > most): wrong(edit r, begins, "the dial `{name}` goes from {least} to {most}, and begins outside that")
     expect_line_end(edit r)
-    Told{block: is_dial, name: name, lines: [], last: last, least: least, most: most, from: from}
+    Told{block: is_dial, name: name, given: [], lines: [], last: last, least: least, most: most, from: from}
 
 # The lines that are moved in. Those with a `=` are names, and the last one is what it is.
-define read_block(edit r: Reader, block: Block, name: text, from: number) -> Told:
+define read_block(edit r: Reader, block: Block, name: text, given: list of text, from: number) -> Told:
     expect(edit r, ":")
     edit lines: list of Named = []
     edit last = -1
@@ -281,6 +285,7 @@ define read_block(edit r: Reader, block: Block, name: text, from: number) -> Tol
                 r.at += 2
                 if w.says is "tempo" or w.says is "bar": wrong(edit r, w.from, "`{w.says}` is the same for everybody, so it stands on a line of its own outside `{name}`")
                 if block is not is_part and has(settings, w.says): wrong(edit r, w.from, "`{w.says}` is said in a `part`, or outside for all of them")
+                if has(given, w.says): wrong(edit r, w.from, "`{w.says}` is given to `{name}` already")
                 loop l in lines:
                     if l.name is w.says: wrong(edit r, w.from, "`{w.says}` is said twice in `{name}`")
                 value = read_sum(edit r)
@@ -288,7 +293,7 @@ define read_block(edit r: Reader, block: Block, name: text, from: number) -> Tol
             else: last = read_sum(edit r)
             expect_line_end(edit r)
     if last < 0: wrong(edit r, from, "`{name}` does not say what it sounds like: its last line is the sound, without a `=`")
-    Told{block: block, name: name, lines: lines, last: max(last, 0), least: 0, most: 1, from: from}
+    Told{block: block, name: name, given: given, lines: lines, last: max(last, 0), least: 0, most: 1, from: from}
 
 define read_all(edit r: Reader) -> list of Told:
     edit out: list of Told = []
@@ -300,7 +305,7 @@ define read_all(edit r: Reader) -> list of Told:
             continue
         if w.inward > 0: wrong(edit r, w.from, "this line is moved in, but does not stand under anything")
         word = expect_name(edit r)
-        edit told = Told{block: is_value, name: word, lines: [], last: 0, least: 0, most: 1, from: w.from}
+        edit told = Told{block: is_value, name: word, given: [], lines: [], last: 0, least: 0, most: 1, from: w.from}
         if is_sign_now(r, "="):
             r.at += 1
             told.last = read_sum(edit r)
@@ -308,14 +313,40 @@ define read_all(edit r: Reader) -> list of Told:
         else if word is "dial": told = read_dial(edit r, w.from)
         else if word is "sound" or word is "part":
             name = expect_name(edit r)
-            told = read_block(edit r, if word is "part" then is_part else is_sound, name, w.from)
-        else if word is "mix": told = read_block(edit r, is_mix, "mix", w.from)
-        else: wrong(edit r, w.from, "a line begins with `dial`, `sound`, `part`, `mix`, or a name and `=`, and not with `{word}`")
+            given = if word is "sound" then read_given(edit r) else []
+            told = read_block(edit r, if word is "part" then is_part else is_sound, name, given, w.from)
+        else if word is "mix": told = read_block(edit r, is_mix, "mix", [], w.from)
+        else if word is "event":
+            told.block = is_event
+            told.name = expect_name(edit r)
+            expect_line_end(edit r)
+        else if word is "take":
+            told.block = is_recorded
+            told.name = expect_name(edit r)
+            expect(edit r, "=")
+            told.last = read_sum(edit r)
+            if r.why is "" and r.nodes[told.last].sort is not Sort.is_words: wrong(edit r, r.nodes[told.last].from, "a recording is told by the name of its file, in \" \"")
+            expect_line_end(edit r)
+        else: wrong(edit r, w.from, "a line begins with `dial`, `event`, `take`, `sound`, `part`, `mix`, or a name and `=`, and not with `{word}`")
         if told.block is is_value and told.name is "notes": wrong(edit r, w.from, "`notes` stand in a `part`")
         loop t in out:
             if t.name is told.name: wrong(edit r, w.from, "there is a `{told.name}` already")
         if told.block is not is_value and (has(settings, told.name) or has(for_all, told.name) or has(own_names, told.name)): wrong(edit r, w.from, "`{told.name}` means something already, so nothing else can be called that")
         out = append(out, told)
+    out
+
+# What stands in ( ) after the name of a sound, that others are to be made of.
+define read_given(edit r: Reader) -> list of text:
+    edit out: list of text = []
+    if not skip(edit r, "("): return out
+    loop:
+        w = now(r)
+        name = expect_name(edit r)
+        if r.why is not "": break
+        if has(out, name) or has(own_names, name): wrong(edit r, w.from, "`{name}` cannot be given: it is something else already")
+        out = append(out, name)
+        if not skip(edit r, ","): break
+    expect(edit r, ")")
     out
 
 own_names = ["pitch", "beat", "pluck", "hold"]
@@ -543,10 +574,13 @@ just_a_hit = 1000
 # What a line comes to: a number, a sound, a sound for each ear, or a word as "a minor".
 type Value: plain(f32), one(Sound), both(Sound, Sound)
 
+type Handed: name: text, value: Value
+
 type Settings: scale: Scale, chords: list of Written, chords_long: number, step: f32, octave: number, voices: number, notes: number
 
-# `made` remembers what each name came to, for each voice of each part.
-type Maker: reader: Reader, told: list of Told, count: Sound, tempo: f32, bar: f32, part_now: number, lane_now: number, lanes: list of Notes, in_block: number, made: table of number, values: list of Value, busy: list of text, turns: number, whole: Settings
+# `made` remembers what each name came to, for each voice of each part and each time a sound that
+# takes something is used: `use_now` tells those apart, and `given` is what it was given.
+type Maker: reader: Reader, told: list of Told, count: Sound, tempo: f32, bar: f32, part_now: number, lane_now: number, lanes: list of Notes, in_block: number, use_now: number, uses: number, given: list of Handed, takes: list of Take, made: table of number, values: list of Value, busy: list of text, turns: number, whole: Settings
 
 define fail(edit m: Maker, node_at: number, why: text) -> Value:
     wrong(edit m.reader, m.reader.nodes[node_at].from, why)
@@ -647,25 +681,67 @@ define worth_of_name(edit m: Maker, at: number, name: text) -> Value:
         return one(pitch_in(m.lanes[m.lane_now], m.count))
     if name is "beat": return plain(60 / m.tempo)
     block = m.in_block
+    loop g in m.given:
+        if g.name is name: return g.value
     here = if block >= 0 then line_at(m.told[block], name) else -1
-    if here >= 0 and not has(settings, name): return kept(edit m, at, "{block}.{name}", here, block)
+    if here >= 0 and not has(settings, name): return kept(edit m, at, "{block}.{name} {m.use_now}", here, block, true)
     there = told_at(m, name)
     if there < 0 or has(for_all, name): return fail(edit m, at, unknown(m, name))
     t = m.told[there]
     if t.block is is_dial: return one(dial(name, m.reader.nodes[t.last].value))
     if t.block is is_part: return worth_of_part(edit m, at, there)
-    kept(edit m, at, "{there}", t.last, there)
+    if t.block is is_event: return fail(edit m, at, "`{name}` is an event: `told({name}, 0.01, 0.3)` goes up and down when it happens")
+    if t.block is is_recorded: return one(recorded(take_told(edit m, there)))
+    if length(t.given) > 0: return fail(edit m, at, "it is written `{name}({join(t.given, ", ")})`")
+    kept(edit m, at, "{there}", t.last, there, false)
+
+# The recording that the game gave for a `take`.
+define take_told(edit m: Maker, there: number) -> Recording:
+    file = m.reader.nodes[m.told[there].last]
+    loop t in m.takes:
+        if t.name is file.says: return t.sound
+    wrong(edit m.reader, file.from, "the game has no recording called `{file.says}`")
+    Recording{left: [], right: [], rate: 48000, packed: []}
+
+# A sound that takes something, made of what it is given here.
+define worth_of_use(edit m: Maker, at: number, n: Node, there: number) -> Value:
+    t = m.told[there]
+    if length(n.more) is not length(t.given): return fail(edit m, at, "it is written `{t.name}({join(t.given, ", ")})`")
+    busy = "use {there}"
+    if has(m.busy, busy): return fail(edit m, at, "`{t.name}` is made of itself")
+    edit handed: list of Handed = []
+    loop i, node_at in n.more: handed = append(handed, Handed{name: t.given[i], value: worth(edit m, node_at)})
+    if m.reader.why is not "": return plain(0)
+    was = m.given
+    was_use = m.use_now
+    m.busy = append(m.busy, busy)
+    m.uses += 1
+    m.use_now = m.uses
+    m.given = handed
+    out = kept(edit m, at, "{there} {m.use_now}", t.last, there, true)
+    m.given = was
+    m.use_now = was_use
+    m.busy = part(m.busy, 0, length(m.busy) - 1)
+    out
 
 # What a name comes to, reckoned once for each voice it is used in.
-define kept(edit m: Maker, at: number, name: text, node_at: number, block: number) -> Value:
+define kept(edit m: Maker, at: number, name: text, node_at: number, block: number, is_inside: truth) -> Value:
     key = "{name} {m.part_now} {m.lane_now}"
     if has(m.made, key): return m.values[m.made[key]]
     if has(m.busy, key): return fail(edit m, at, "`{m.reader.nodes[at].says}` is made of itself")
     m.busy = append(m.busy, key)
     was = m.in_block
+    given = m.given
+    use_now = m.use_now
+    # What stands outside does not see what is given to the sound that asked for it.
+    if not is_inside:
+        m.given = []
+        m.use_now = 0
     m.in_block = block
     out = worth(edit m, node_at)
     m.in_block = was
+    m.given = given
+    m.use_now = use_now
     m.busy = part(m.busy, 0, length(m.busy) - 1)
     # Asked while it is built, or a small text could take long to find too much.
     if m.reader.why is "" and steps_in(sound_of(out)) > most_steps: return fail(edit m, at, too_much)
@@ -687,7 +763,7 @@ define worth_of_part(edit m: Maker, at: number, which: number) -> Value:
     edit out = plain(0)
     loop lane in 0 until length(lanes):
         m.lane_now = lane
-        voice = kept(edit m, at, "{which}", m.told[which].last, which)
+        voice = kept(edit m, at, "{which}", m.told[which].last, which, false)
         out = if lane is 0 then voice else add_up(out, voice)
     m.part_now = -1
     m.lane_now = 0
@@ -700,7 +776,7 @@ define worth_of_part(edit m: Maker, at: number, which: number) -> Value:
 type Known: name: text, takes: text
 
 # What each is given, to say so when it is wrong.
-known = [Known{name: "tone", takes: "pitch"}, Known{name: "saw", takes: "pitch"}, Known{name: "square", takes: "pitch"}, Known{name: "noise", takes: "seed"}, Known{name: "drift", takes: "seed, times a second"}, Known{name: "drops", takes: "seed, times a second"}, Known{name: "swell", takes: "rise, fall"}, Known{name: "beat", takes: "seconds, rise, fall"}, Known{name: "pluck", takes: "rise, fall"}, Known{name: "hold", takes: "rise, fall"}, Known{name: "low_pass", takes: "sound, pitch"}, Known{name: "high_pass", takes: "sound, pitch"}, Known{name: "band_pass", takes: "sound, pitch, narrow"}, Known{name: "driven", takes: "sound, much"}, Known{name: "ring", takes: "sound, pitch, seconds"}, Known{name: "string", takes: "sound, pitch, seconds, soft"}, Known{name: "echo", takes: "sound, seconds, keeps"}, Known{name: "later", takes: "sound, seconds"}, Known{name: "smooth", takes: "sound, seconds"}, Known{name: "fade", takes: "sound, from, upto"}, Known{name: "each_beats", takes: "sound, beats"}, Known{name: "aside", takes: "sound, where"}, Known{name: "sides", takes: "left, right"}, Known{name: "struck", takes: "material, long, wide, thick, speed"}, Known{name: "rubble", takes: "material, large, many, seconds"}]
+known = [Known{name: "tone", takes: "pitch"}, Known{name: "saw", takes: "pitch"}, Known{name: "square", takes: "pitch"}, Known{name: "noise", takes: "seed"}, Known{name: "drift", takes: "seed, times a second"}, Known{name: "drops", takes: "seed, times a second"}, Known{name: "swell", takes: "rise, fall"}, Known{name: "beat", takes: "seconds, rise, fall"}, Known{name: "pluck", takes: "rise, fall"}, Known{name: "hold", takes: "rise, fall"}, Known{name: "low_pass", takes: "sound, pitch"}, Known{name: "high_pass", takes: "sound, pitch"}, Known{name: "band_pass", takes: "sound, pitch, narrow"}, Known{name: "driven", takes: "sound, much"}, Known{name: "ring", takes: "sound, pitch, seconds"}, Known{name: "string", takes: "sound, pitch, seconds, soft"}, Known{name: "echo", takes: "sound, seconds, keeps"}, Known{name: "later", takes: "sound, seconds"}, Known{name: "vary", takes: "low, high"}, Known{name: "one_of", takes: "sound, sound"}, Known{name: "told", takes: "event, rise, fall"}, Known{name: "strength", takes: "sound, rise, fall"}, Known{name: "play", takes: "take, speed"}, Known{name: "loop", takes: "take, speed"}, Known{name: "grains", takes: "take, place, speed, seconds, spread"}, Known{name: "smooth", takes: "sound, seconds"}, Known{name: "fade", takes: "sound, from, upto"}, Known{name: "each_beats", takes: "sound, beats"}, Known{name: "aside", takes: "sound, where"}, Known{name: "sides", takes: "left, right"}, Known{name: "struck", takes: "material, long, wide, thick, speed"}, Known{name: "rubble", takes: "material, large, many, seconds"}]
 
 define takes_of(name: text) -> text:
     loop k in known:
@@ -711,12 +787,16 @@ define worth_of_call(edit m: Maker, at: number, n: Node) -> Value:
     name = n.says
     takes = takes_of(name)
     if takes is "":
-        there = told_at(m, name) >= 0
+        where = told_at(m, name)
+        there = where >= 0
+        if there and length(m.told[where].given) > 0: return worth_of_use(edit m, at, n, where)
         return fail(edit m, at, if there then "`{name}` is written without `( )`" else unknown(m, name))
     wants = length(split(takes, ", "))
     # How soft a string is need not be said.
-    if length(n.more) is not wants and not (name is "string" and length(n.more) is 3): return fail(edit m, at, "it is written `{name}({takes})`")
+    if length(n.more) is not wants and not (name is "string" and length(n.more) is 3) and not (name is "one_of" and length(n.more) > 1): return fail(edit m, at, "it is written `{name}({takes})`")
     if name is "struck" or name is "rubble": return worth_of_blow(edit m, at, n)
+    if name is "play" or name is "loop" or name is "grains": return worth_of_take(edit m, n)
+    if name is "told": return worth_of_event(edit m, n)
     edit given_all: list of Value = []
     edit wide = false
     loop one_of in n.more:
@@ -767,8 +847,12 @@ define called(edit m: Maker, n: Node, all: list of Value) -> Sound:
         "driven" then driven(first, plain_at(edit m, n, all, 1, 0, 1000))
         "ring" then ring_by(first, sound_of(all[1]), plain_at(edit m, n, all, 2, 0.001, 60))
         "string" then string_by(first, sound_of(all[1]), plain_at(edit m, n, all, 2, 0.001, 60), if length(all) > 3 then plain_at(edit m, n, all, 3, 0, 0.5) else 0.3)
-        "echo" then echo(first, plain_at(edit m, n, all, 1, 0.001, 10), plain_at(edit m, n, all, 2, 0, 0.95))
-        "later" then later(first, plain_at(edit m, n, all, 1, 0.001, 10))
+        # What is left to chance has a die for each place in the text.
+        "vary" then vary(plain_at(edit m, n, all, 0, -1000000, 1000000), plain_at(edit m, n, all, 1, -1000000, 1000000), n.from)
+        "one_of" then one_of(loop v in all: collect sound_of(v), n.from)
+        "strength" then strength(first, plain_at(edit m, n, all, 1, 0, 60), plain_at(edit m, n, all, 2, 0, 60))
+        "echo" then if not is_plain(all[1]) then echo_by(first, sound_of(all[1]), plain_at(edit m, n, all, 2, 0, 0.95), 1) else echo(first, plain_at(edit m, n, all, 1, 0.001, 10), plain_at(edit m, n, all, 2, 0, 0.95))
+        "later" then if not is_plain(all[1]) then later_by(first, sound_of(all[1]), 1) else later(first, plain_at(edit m, n, all, 1, 0.001, 10))
         "smooth" then smooth(first, plain_at(edit m, n, all, 1, 0.001, 60))
         "each_beats" then:
             beats = plain_at(edit m, n, all, 1, 0.01, 1024)
@@ -780,6 +864,33 @@ define called(edit m: Maker, n: Node, all: list of Value) -> Sound:
                 _ = fail(edit m, n.more[2], "`fade` goes from one number to another")
                 return first
             fade(first, from, upto)
+
+# The first thing in the ( ) has to be a line of that kind. -1 when it is not.
+define line_told(edit m: Maker, n: Node, block: Block, line: text) -> number:
+    word = m.reader.nodes[n.more[0]]
+    there = if word.sort is Sort.is_name then told_at(m, word.says) else -1
+    if there < 0 or m.told[there].block is not block:
+        _ = fail(edit m, n.more[0], "`{n.says}` takes the name of a line that says `{line}`")
+        return -1
+    there
+
+define worth_of_event(edit m: Maker, n: Node) -> Value:
+    there = line_told(edit m, n, is_event, "event knock")
+    if there < 0: return plain(0)
+    all = [plain(0), worth(edit m, n.more[1]), worth(edit m, n.more[2])]
+    if m.reader.why is not "": return plain(0)
+    one(when_told(m.told[there].name, plain_at(edit m, n, all, 1, 0, 600), plain_at(edit m, n, all, 2, 0, 600)))
+
+define worth_of_take(edit m: Maker, n: Node) -> Value:
+    there = line_told(edit m, n, is_recorded, "take door = \"door.ogg\"")
+    if there < 0: return plain(0)
+    take = take_told(edit m, there)
+    edit all = [plain(0)]
+    loop i in 1 until length(n.more): all = append(all, worth(edit m, n.more[i]))
+    if m.reader.why is not "": return plain(0)
+    if n.says is "loop": return one(looped_by(take, sound_of(all[1])))
+    if n.says is "play": return one(recorded_by(take, sound_of(all[1])))
+    one(grains(take, sound_of(all[1]), sound_of(all[2]), plain_at(edit m, n, all, 3, 0.011, 2), plain_at(edit m, n, all, 4, 0, 10)))
 
 define touched_by(edit m: Maker, n: Node, all: list of Value) -> Sound:
     if m.part_now < 0:
@@ -952,16 +1063,16 @@ define notes_of(edit m: Maker, which: number) -> list of Notes:
 # --- The whole of it ---
 
 # A tune from its text. What is wrong is told with the line and the place in it, and the
-# music that is heard can go on as it was.
-public define read_tune(source: text) -> result Tune:
+# music that is heard can go on as it was. `takes` are the recordings it asks for (`takes_in`).
+public define read_tune(source: text, takes: list of Take = []) -> result Tune:
     example is_ok(read_tune("part a:\n    notes = \"1 3 5 8\"\n    tone(pitch) * pluck(0.01, 1)"))
-    example err_msg(read_tune("sound a: tone(foo)")) is "1:15 - there is nothing called `foo`"
+    example err_msg(read_tune("sound a: tone(xyzzy)")) is "1:15 - there is nothing called `xyzzy`"
     edit reader = Reader{source: source, words: [], at: 0, why: "", nodes: [], depth: 0}
     split_up(edit reader)
     told = if reader.why is "" then read_all(edit reader) else []
     if reader.why is not "": return error(reader.why)
     whole = Settings{scale: Scale{root: 9, steps: steps_of("minor")}, chords: [], chords_long: 0, step: 1, octave: 4, voices: 1, notes: -1}
-    edit m = Maker{reader: reader, told: told, count: steady(0), tempo: 120, bar: 4, part_now: -1, lane_now: 0, lanes: [], in_block: -1, made: {}, values: [], busy: [], turns: 0, whole: whole}
+    edit m = Maker{reader: reader, told: told, count: steady(0), tempo: 120, bar: 4, part_now: -1, lane_now: 0, lanes: [], in_block: -1, use_now: 0, uses: 0, given: [], takes: takes, made: {}, values: [], busy: [], turns: 0, whole: whole}
     count_beats(edit m)
     edit all = m.whole
     loop t in told:
@@ -973,11 +1084,15 @@ public define read_tune(source: text) -> result Tune:
     edit sound_names: list of text = []
     edit sounds: list of Sound = []
     edit dials: list of Turned = []
+    edit events: list of text = []
     edit players: list of Player = []
     loop i, t in told:
         if m.reader.why is not "": break
         choose t.block:
             is_dial then dials = append(dials, Turned{name: t.name, start: m.reader.nodes[t.last].value, least: t.least, most: t.most})
+            is_event then events = append(events, t.name)
+            is_recorded then:
+                _ = take_told(edit m, i)
             is_mix then mixed = i
             is_part then:
                 voice = worth_of_part(edit m, t.last, i)
@@ -988,25 +1103,38 @@ public define read_tune(source: text) -> result Tune:
                 begun = true
             is_sound then:
                 # One that needs notes is an instrument, and only heard in a part.
-                if needs_notes(m, t): try_out(edit m, i)
+                if length(t.given) > 0: try_out_given(edit m, i)
+                else if needs_notes(m, t): try_out(edit m, i)
                 else:
-                    v = kept(edit m, t.last, "{i}", t.last, i)
+                    v = kept(edit m, t.last, "{i}", t.last, i, false)
                     sound_names = append(sound_names, t.name)
                     sounds = append(sounds, sound_of(v))
             _ then:
                 if not has(for_all, t.name): try_out(edit m, i)
-    if mixed >= 0: music = kept(edit m, m.told[mixed].last, "{mixed}", m.told[mixed].last, mixed)
+    if mixed >= 0: music = kept(edit m, m.told[mixed].last, "{mixed}", m.told[mixed].last, mixed, false)
     if m.reader.why is not "": return error(m.reader.why)
     heard_of = sound_of(music)
     if steps_in(heard_of) > most_steps: return error("1:1 - {too_much}")
-    ok(Tune{music: heard_of, sound_names: sound_names, sounds: sounds, dials: dials, players: players, pieces: pieces_of(m), tempo: m.tempo, bar: m.bar})
+    ok(Tune{music: heard_of, sound_names: sound_names, sounds: sounds, dials: dials, events: events, players: players, pieces: pieces_of(m), tempo: m.tempo, bar: m.bar})
 
 # What no part uses is read as if one did, so that what is wrong in it is told.
 define try_out(edit m: Maker, which: number):
     m.part_now = length(m.told)
     m.lanes = [Notes{notes: [], beats: 1, seed: 0}]
-    _ = kept(edit m, m.told[which].last, "{which}", m.told[which].last, which)
+    _ = kept(edit m, m.told[which].last, "{which}", m.told[which].last, which, false)
     m.part_now = -1
+
+# One that takes something is tried with sounds, and only what is wrong whatever it is given is told.
+define try_out_given(edit m: Maker, which: number):
+    m.given = loop g in m.told[which].given: collect Handed{name: g, value: plain(1)}
+    m.use_now = -1 - which
+    m.part_now = length(m.told)
+    m.lanes = [Notes{notes: [], beats: 1, seed: 0}]
+    _ = kept(edit m, m.told[which].last, "{which} tried", m.told[which].last, which, true)
+    if contains(m.reader.why, " is from ") or contains(m.reader.why, "divided by 0") or contains(m.reader.why, "one number to another"): m.reader.why = ""
+    m.part_now = -1
+    m.given = []
+    m.use_now = 0
 
 # The tempo may be a sum with dials in it; what `beat` says is what it begins as.
 define count_beats(edit m: Maker):
@@ -1037,7 +1165,7 @@ define needs_notes(m: Maker, t: Told) -> truth:
             nodes = nodes + n.more
             if n.sort is Sort.is_name and n.says is "pitch": return true
             if n.sort is Sort.is_call and (n.says is "pluck" or n.says is "hold"): return true
-            if n.sort is Sort.is_name and not has(looked, n.says):
+            if (n.sort is Sort.is_name or n.sort is Sort.is_call) and not has(looked, n.says):
                 looked = append(looked, n.says)
                 there = told_at(m, n.says)
                 if there >= 0 and m.told[there].block is not is_part: left = append(left, m.told[there])
@@ -1056,6 +1184,17 @@ define pieces_of(m: Maker) -> list of Piece:
         i = length(names) - back
         if names[i] is "" and under[i] >= 0: names[i] = names[under[i]]
     loop i, n in m.reader.nodes: collect Piece{sort: n.sort, name: n.says, from: n.from, upto: n.upto, under: under[i], in_what: names[i]}
+
+# The files that a text asks for, to read them before `read_tune`. A text that is wrong asks for none.
+public define takes_in(source: text) -> list of text:
+    example takes_in("take door = \"door.ogg\"\nsound a: door") is ["door.ogg"]
+    edit reader = Reader{source: source, words: [], at: 0, why: "", nodes: [], depth: 0}
+    split_up(edit reader)
+    told = if reader.why is "" then read_all(edit reader) else []
+    edit out: list of text = []
+    loop t in told:
+        if t.block is is_recorded and reader.why is "" and not has(out, reader.nodes[t.last].says): out = append(out, reader.nodes[t.last].says)
+    out
 
 # A sound that the game plays when something happens, or silence when there is none
 # called that.
@@ -1097,7 +1236,7 @@ define test_tune(source: text) -> Tune:
         ok(t) then t
         error(why) then:
             require why is ""
-            Tune{music: steady(0), sound_names: [], sounds: [], dials: [], players: [], pieces: [], tempo: 0, bar: 0}
+            Tune{music: steady(0), sound_names: [], sounds: [], dials: [], events: [], players: [], pieces: [], tempo: 0, bar: 0}
 
 define test_why(source: text) -> text:
     choose read_tune(source):
@@ -1142,7 +1281,7 @@ define test_what_is_wrong_is_told_with_its_place():
     require test_why("sound a:\n    tome(440)") is "2:5 - there is nothing called `tome`; is it `tone`?"
     require test_why("sound a:\n    x = x + 1\n    x") is "2:9 - `x` is made of itself"
     require test_why("sound a: low_pass(noise(1))") is "1:10 - it is written `low_pass(sound, pitch)`"
-    require test_why("sound a: echo(noise(1), drift(1, 1), 0.5)") is "1:25 - `echo(sound, seconds, keeps)` takes a plain number as `seconds`, not something that moves"
+    require test_why("sound a: echo(noise(1), 0.1, drift(1, 1))") is "1:30 - `echo(sound, seconds, keeps)` takes a plain number as `keeps`, not something that moves"
     require test_why("sound a: tone(pitch) + 1") is "nothing is wrong"
     require test_why("sound a: tone(pitch) + pith") is "1:24 - there is nothing called `pith`; is it `pitch`?"
     require test_why("mix: tone(pitch)") is "1:11 - `pitch` is the pitch of the notes, so it can only be used in a `part`, or in a `sound` that a part uses"
@@ -1182,6 +1321,32 @@ define test_every_piece_knows_its_place():
         if p.name is "saw":
             require part(source, p.from, p.upto) is "saw(pitch)" and p.in_what is "a" and t.pieces[p.under].name is "low_pass"
         if p.name is "1 2": require p.in_what is "a.notes" and p.under is -1
+
+define test_a_sound_that_takes_something():
+    t = test_tune("sound zap(high, long):\n    pitch_now = high * (1 + swell(0, long))\n    saw(pitch_now) * swell(0.001, long)\nsound a: zap(300, 0.2) + zap(500, 0.4)")
+    require t.sound_names is ["a"] and abs(lasts(sound_in(t, "a")) - 0.401) < 0.001
+    own = blend([shaped(saw_by(moved(moved(swell(0, 0.2), 1, 1), 300, 0)), swell(0.001, 0.2)), shaped(saw_by(moved(moved(swell(0, 0.4), 1, 1), 500, 0)), swell(0.001, 0.4))])
+    require samples_of(sound_in(t, "a"), 0.1) is samples_of(own, 0.1)
+    require test_why("sound z(a): tone(a)\nsound b: z") is "2:10 - it is written `z(a)`"
+    require test_why("sound z(a): z(a)\nsound b: z(1)") is "1:13 - `z` is made of itself"
+    require test_why("sound z(a): tone(b)") is "1:18 - there is nothing called `b`"
+    require test_why("sound z(a): noise(1) * swell(0, 700 * a)\nsound b: z(0.1)") is "nothing is wrong"
+    # What stands outside does not see what a sound is given.
+    require contains(test_why("deep = low * 2\nsound z(low): tone(deep)\nsound b: z(1)"), "1:8 - there is nothing called `low`")
+
+define test_a_text_with_recordings_events_and_chance():
+    source = "take door = \"door.ogg\"\nevent knock\nsound a: play(door, vary(0.9, 1.1)) * told(knock, 0.01, 0.2)\nsound b: grains(door, tone(1) * 0.5 + 0.5, 1, 0.05, 0) + loop(door, 2)\nsound c: one_of(tone(1), tone(2), door)"
+    take = Take{name: "door.ogg", sound: Recording{left: loop i in 0 until 9600: collect i % 100 * 100, right: [], rate: 48000, packed: []}}
+    require takes_in(source) is ["door.ogg"]
+    require test_why(source) is "1:13 - the game has no recording called `door.ogg`"
+    choose read_tune(source, [take]):
+        error(why) then:
+            require why is ""
+        ok(t) then:
+            require t.events is ["knock"] and length(t.sounds) is 3 and lasts(t.sounds[1]) is -1
+    require test_why("event knock\nsound a: tone(knock)") is "2:15 - `knock` is an event: `told(knock, 0.01, 0.3)` goes up and down when it happens"
+    require test_why("sound a: play(tone(1), 1)") is "1:15 - `play` takes the name of a line that says `take door = \"door.ogg\"`"
+    require test_why("sound a: later(noise(1), 0.01 + 0.005 * tone(0.5))") is "nothing is wrong"
 
 # A text that is changed while it is heard goes on from the same beat.
 define test_it_goes_on_when_it_is_changed():
