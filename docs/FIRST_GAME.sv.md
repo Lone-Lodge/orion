@@ -122,6 +122,10 @@ orbit run lyktorna.or           # i ett fönster
 orbit run --page lyktorna.or    # eller på en sida i webbläsaren
 ```
 
+Första gången tar det någon minut. Sedan följer spelet det du sparar: världen på ett
+ögonblick, och koden efter några sekunder. Står det något fel i koden så går spelet vidare som det var,
+och terminalen säger vad och på vilken rad.
+
 **Prova nu.** Ändra `hour` till 9 och spara. Flytta en punkt i muren. Lägg till
 `line torn:` med `kind = "house"` och två punkter. Stigen får en port där den går genom muren,
 och husets dörr hamnar mot stigen: det sköter reglerna.
@@ -243,7 +247,7 @@ template lantern:
     light = 8                   # hur långt den lyser, i meter
 ```
 
-De är släckta, och den man kommer nära tänds:
+De är släckta, och den man kommer nära tänds. Modellen läggs in i spelet av `embed` när det byggs:
 
 ```orion
 type Parts: hour: maybe f32, kind: maybe text, points: maybe list of Vec3, at: maybe Vec3, light: maybe f32
@@ -279,14 +283,6 @@ type Art: render: Render, land: list of Copies, forms: list of Model, limb: Mode
 define prepare(_s: Screen) -> Art:
     Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), limb: model(stone_mesh(vec3(1, 1, 1), 0.2)), lantern: on_card(model_in(embed "lantern.glb"))}
 
-# Modellen ur filen. Är filen trasig sägs det i terminalen, och inget ritas.
-define model_in(bytes: text) -> Glb:
-    choose read_glb(bytes):
-        ok(it) then it
-        error(why) then:
-            print_line(why)
-            Glb{parts: [], nodes: [], grips: [], movements: [], images: []}
-
 define seen_in(g: Game, art: Art) -> list of Copies:
     lanterns = loop l in g.lanterns: collect copy(l.at, vec3(1.5, 1.5, 1.5), if has(g.lit, l.path) then vec3(1, 1, 1) else vec3(0.1, 0.1, 0.12))
     art.land + stones_in(g, art) + figure_in(g.walk, art) + copies_of(art.lantern, data(lanterns))
@@ -301,21 +297,14 @@ Spela in något kort och spara det som `chime.wav` bredvid spelet, eller ta det 
 [`examples/first`](../examples/first). Det hörs när en lykta tänds, därifrån där den står.
 
 ```orion
-use sound (listen_from, new_speakers, play_at, read_wav, recorded, speak, steady)
+use sound (listen_from, new_speakers, play_at, recorded, recording_in, speak)
 
 type Art: render: Render, land: list of Copies, forms: list of Model, limb: Model, lantern: GlbModel, chime: Sound, speakers: Speakers, heard: number, ui: Ui
 
 # `heard` är hur många tända lyktor som har hörts. Den börjar högt, så att inget ringer
 # för dem som redan är tända när spelet öppnas.
 define prepare(_s: Screen) -> Art:
-    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), limb: model(stone_mesh(vec3(1, 1, 1), 0.2)), lantern: on_card(model_in(embed "lantern.glb")), chime: sound_in(embed "chime.wav"), speakers: new_speakers(), heard: 1000, ui: new_ui()}
-
-define sound_in(bytes: text) -> Sound:
-    choose read_wav(bytes):
-        ok(it) then recorded(it)
-        error(why) then:
-            print_line(why)
-            steady(0)
+    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), limb: model(stone_mesh(vec3(1, 1, 1), 0.2)), lantern: on_card(model_in(embed "lantern.glb")), chime: recorded(recording_in(embed "chime.wav")), speakers: new_speakers(), heard: 1000, ui: new_ui()}
 
 define draw_game(g: Game, before: Art, s: Screen) -> Art:
     edit art = before
