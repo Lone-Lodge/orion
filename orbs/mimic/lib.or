@@ -3,7 +3,7 @@
 #   people_habits  people_who_act                   # real people, ready to use
 #   Habits  new_habits  learn  habit_seconds
 #   Recording  recordings_in  learn_all  learn_acts  packed  unpacked
-#   Mimes   new_mimes  mime  mime_take  mime_ends  take_called  mimed  mime_shows
+#   Mimes   new_mimes  mime  mime_take  mime_ends  take_called  begins_at  mimed  mime_shows
 #
 #   moves = people_habits()                         # or new_habits, and learn from a Glb
 #   ...
@@ -27,8 +27,9 @@ use world
 # --- What is known ---
 
 # One recording. `mirrored` is the same with left and right changed, which is learnt with it. What
-# is done only when `mime_take` says so has `asked`, and `from`, `to` and `arms` of its `Recording`.
-public type Take: name: text, first: number, count: number, mirrored: truth, asked: truth, from: number, to: number, arms: truth
+# is done only when `mime_take` says so has `asked`, and `from`, `to` and `arms` of its `Recording`. `there` is
+# where one stays in it and `faces` how one looks there, for who began at 0 and looked along z.
+public type Take: name: text, first: number, count: number, mirrored: truth, asked: truth, from: number, to: number, arms: truth, there: Vec3, faces: Vec3
 
 # How somebody who moves so goes on, as seen from itself: metres and radians a second.
 type Going: along: Vec3, turns: f32, left_down: truth, right_down: truth, left: number
@@ -87,6 +88,16 @@ public define people_who_act() -> Habits:
         slot_set("mimic:people", m)
     m
 
+# Where to stand and look before a recording, to be at `at` and look along `ahead` while one stays in it:
+# before a chair, to sit on it. `b` is how large somebody is.
+public define begins_at(m: Habits, take: number, b: Build, at: Vec3, ahead: Vec3) -> Begins:
+    example begins_at(people_habits(), 0, person(1.75), vec3(1, 0, 2), vec3(0, 0, 1)).at is vec3(1, 0, 2)
+    t = m.takes[take]
+    way = quat_times(turn_to(ahead), quat_back(turn_to(t.faces)))
+    Begins{at: sub(at, scale(turn(way, t.there), share_of(b, m))), ahead: turn(way, ahead_z)}
+
+public type Begins: at: Vec3, ahead: Vec3
+
 define learnt(edit m: Habits, g: Glb, rig: Rig) -> text:
     found = recordings_with(g, rig, m.build)
     if length(found) is 0: return "there is no movement of half a second or more in this model"
@@ -140,7 +151,7 @@ public define learn_acts(edit m: Habits, these: list of Recording):
         require length(r.poses) >= rate // 2 and r.from >= 0 and r.from <= r.to and r.to < length(r.poses)
         keep_take(edit m, r, false)
         last = length(m.takes) - 1
-        m.takes[last] = Take{..m.takes[last], asked: true, from: r.from, to: r.to, arms: r.arms}
+        m.takes[last] = Take{..m.takes[last], asked: true}
     m.fastest = fastest
     loop i in length(m.traits) until length(m.raw): m.traits = append(m.traits, m.raw[i] * m.spreads[i % trait_count])
 
@@ -311,10 +322,12 @@ define keep_take(edit m: Habits, r: Recording, mirrored: truth):
             v = turn(back, aheads[min(i + k * looks_ahead, count - 1)])
             raw = append(raw, v.x)
             raw = append(raw, v.z)
+    began = quat_back(turn_to(aheads[0]))
+    stays = (r.from + r.to) // 2
     m.poses = m.poses + held
     m.goings = m.goings + goings
     m.raw = m.raw + raw
-    m.takes = append(m.takes, Take{name: r.name, first: first, count: count, mirrored: mirrored, asked: false, from: 0, to: 0, arms: false})
+    m.takes = append(m.takes, Take{name: r.name, first: first, count: count, mirrored: mirrored, asked: false, from: r.from, to: r.to, arms: r.arms, there: turn(began, sub(ways[stays], ways[0])), faces: turn(began, aheads[stays])})
 
 define speed_at(xs: list of Vec3, i: number, back: Quat) -> Vec3:
     a = max(i - 1, 0)
@@ -793,9 +806,9 @@ define stand_all(edit poses: list of Pose, turns: list of u32, mimes: list of Mi
 # to it as softly as always, and then looks for what fits again. Meanwhile it goes where the recording
 # goes and not where its `Figure` is, so put that where `mime_shows` says. In one of `learn_acts` it stays
 # where one stays until `mime_ends`, and one for the arms is done while it goes on walking. Take -1
-# lets it go before the end.
+# lets it go before the end. With `begins`, out of `begins_at`, it glides the last bit to there meanwhile, so be near.
 # no example: needs recordings - proven by test_one_recording_is_done_to_its_end
-public define mime_take(edit all: Mimes, m: Habits, id: Id, take: number, seconds: f32):
+public define mime_take(edit all: Mimes, m: Habits, id: Id, take: number, seconds: f32, begins: maybe Begins = none):
     require take >= -1 and take < length(m.takes)
     slot = to_whole(id.slot)
     if slot >= length(all.mimes): return
@@ -807,7 +820,12 @@ public define mime_take(edit all: Mimes, m: Habits, id: Id, take: number, second
     t = m.takes[take]
     frame = t.first + clamp(to_whole(floor(seconds * rate)), 0, max(t.count - 2, 0))
     if t.arms: all.mimes[slot] = Mime{..o, arms: frame, arms_end: t.first + t.count - 2}
-    else: all.mimes[slot] = Mime{..o, asks: frame, stays_from: t.first + t.from, stays_to: if t.to > 0 then t.first + t.to else -1, rises: false}
+    else:
+        # What glides goes 1/7 of its speed before it stands.
+        glides = choose begins:
+            some(b) then scale(flat(sub(b.at, o.at)), 7)
+            none then o.glides
+        all.mimes[slot] = Mime{..o, glides: glides, asks: frame, stays_from: t.first + t.from, stays_to: if t.to > 0 then t.first + t.to else -1, rises: false}
 
 # Who sits, kneels or talks has done so for long enough: it goes on to what comes after, and rises.
 # no example: needs recordings - proven by test_who_is_told_to_sit_stays_until_it_is_told_to_rise
