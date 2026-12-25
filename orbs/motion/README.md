@@ -1,0 +1,81 @@
+# motion
+
+People and animals that move. They have a skeleton, and rules in place of recordings: say
+where somebody wants to go, and it walks, runs, turns and stops as its legs allow. On top
+of [`world`](../world) and [`physics`](../physics).
+
+```orion
+type Game: who: World, bodies: Column<Body>, space: Space, crowd: Crowd
+
+edit g = Game{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd()}
+
+id = create(edit g.who)
+put(edit g.crowd.figures, g.who, id, Figure{..figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), wish: vec3(0, 0, 1.4)})
+
+lead(edit g.crowd, edit g.bodies, g.who, ground, 1 / 60)
+simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
+catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
+```
+
+`ground` answers how high the ground is at a place: `(p: Vec3) -> f32: 0`. Those three
+lines are a step of time. Put `crumble` from [`fracture`](../fracture) in the middle where
+houses can fall. Where nobody can be hit, `walk` alone is enough and needs no physics.
+
+- **Say where, not how.** `wish` is a way and a speed, metres a second. At 1.4 somebody
+  1.75 tall walks, at 3 it runs, and a child runs before that. `face` lets it look one way
+  and go another.
+- **A foot that stands does not slide.** It stays where it was put until it is lifted, and
+  the leg is bent to reach it: on a slope, a stair, whatever `ground` says.
+- **Two legs or four.** `person(1.75)` and `dog(0.6)` are a `Build`, which is only lengths.
+  Change them for a giant, a horse or something that never was; it finds its own pace.
+- **Who is pushed staggers, and who is hit hard falls**: its bones become bodies in
+  `physics`, and when it has lain still for a while it gets up from how it lay. `fall`
+  throws somebody when you say so, and `lies_for: -1` leaves everybody lying.
+- **The answer is the same every time**, on one core, on all of them and on the web, as
+  long as `dt` is the same. A `Crowd` is a value: `kept = g` keeps the moment.
+
+| | |
+|---|---|
+| how somebody is built | `person` `dog` `leg_length` `top_speed` |
+| everybody | `new_crowd` `figure` `feet_of` |
+| a step of time | `lead` `catch_up`, or `walk` without physics |
+| throw somebody | `fall` |
+| to draw | `skeletons` `bones` `bone_count` |
+| one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
+
+## To draw them
+
+```orion
+all = skeletons(g.crowd, g.bodies, g.who)
+loop k in 0 until bone_count:
+    scene = append(scene, copies(forms[k], data(bones(g.crowd, g.who, all, k)), wood))
+```
+
+`bones` lie as `Copy` does in [`render`](../render): one mesh for each of the 18 bones,
+one metre wide, high and deep, and everybody's in one list. `bone_at` says which is which.
+
+## Recorded movement
+
+There is none here yet, but there is a place for it. What moves is made in three parts, and
+each only knows the one before:
+
+1. where the body goes and which foot stands where: `Figure` and `Feet`
+2. how the skeleton is held for that: a `Pose`
+3. what is drawn: `bones`
+
+A recording is a list of `Pose`. It says how every bone is turned and not how long it is,
+so it fits other builds. Change `all.poses` before `bones`, or `mix_pose` it with what the
+rules say. Motion matching is to choose the pose, among many recorded, that is nearest to
+what a `Figure` and its `Feet` say already: speed, way, and where the feet are.
+
+## How long it takes
+
+A thousand people on four cores of a cloud machine: 2 ms for a step, 5 ms for all their
+skeletons and bones, and what `physics` takes for a thousand bodies that move, about 10 ms.
+Skeletons are only for those who are drawn. One who has fallen is eleven bodies.
+
+## What it does not do
+
+- Find the way, or keep out of each other's way: they only push.
+- Jump, climb, swim, or use their hands. Dogs trot, and do not gallop.
+- Stand on what moves. Over an edge higher than its knees it falls.
