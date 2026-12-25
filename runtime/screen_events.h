@@ -34,6 +34,14 @@ static __attribute__((unused)) void event_text(unsigned c) {
     else t[0] = (unsigned char)(0xF0 | c >> 18), t[1] = (unsigned char)(0x80 | (c >> 12 & 63)), t[2] = (unsigned char)(0x80 | (c >> 6 & 63)), t[3] = (unsigned char)(0x80 | (c & 63));
 }
 
+/* What is down on the pads now, a bit for each from KEY_SOUTH on. */
+static __attribute__((unused)) void event_pads(unsigned now) {
+    static unsigned before;
+    for (int i = 0; i < KEY_COUNT - KEY_SOUTH; i++)
+        if ((now ^ before) >> i & 1) event_add(now >> i & 1 ? EV_KEY_DOWN : EV_KEY_UP, KEY_SOUTH + i, 0, 0);
+    before = now;
+}
+
 /* The next event's kind, 0 when there is none; the rest is asked for after it. */
 i64 wnd_next(void) {
     if (event_first == event_last) return 0;
