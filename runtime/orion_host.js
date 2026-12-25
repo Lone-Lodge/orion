@@ -96,11 +96,12 @@ function orionSpeakers() {
       source.start(end);
       end += frames / RATE;
     },
+    close: () => { if (audio) audio.close().catch(() => {}); audio = null; },
   };
 }
 
-function orionHost(write) {
-  const host = { memory: null }, speakers = orionSpeakers();
+function orionHost(write, version = 0) {
+  const host = { memory: null, version }, speakers = orionSpeakers();
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
@@ -128,7 +129,12 @@ function orionHost(write) {
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
     atan2: Math.atan2, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow,
     fmod: (a, b) => a % b,
+    // For a page that is worked on: orion_live.js has them, and without it nobody asks.
+    host_live_version: () => 0, host_live_stamp: () => -1, host_live_read: () => {}, host_live_wrote: () => {},
+    host_live_open: () => -1, host_live_next: () => -1, host_live_question: () => {}, host_live_answer: () => {},
   };
+  if (typeof orionLive !== 'undefined') Object.assign(host.env, orionLive.env(host));
+  host.close = () => speakers.close();
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.
   // Answers what to throw.

@@ -19,8 +19,8 @@ const KEYS = [null,
 
 // The canvas: how large it is, and what is done in it.
 function screenWindow(canvas) {
-  const events = [], stops = new AbortController();
-  let now = {};
+  const events = [];
+  let now = {}, stops = null;
   const scale = () => devicePixelRatio || 1;
   const add = (kind, key = 0, x = 0, y = 0, text = '') => {
     const last = events[events.length - 1];
@@ -40,6 +40,8 @@ function screenWindow(canvas) {
   const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
   const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
   const open = () => {
+    if (stops) stops.abort();
+    stops = new AbortController();
     fit();
     events.length = 0;
     canvas.style.touchAction = 'none';
@@ -74,7 +76,7 @@ function screenWindow(canvas) {
   };
   return {
     open, fit, scale,
-    close: () => stops.abort(),
+    close: () => { if (stops) stops.abort(); },
     next: () => { now = events.shift() || { kind: 0 }; return now.kind; },
     get now() { return now; },
   };
@@ -162,15 +164,20 @@ function screenCard(device, adapter, canvas) {
     entries: it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? smooth : gifts[e.binding] })),
   });
 
+  const shows = () => context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
+
   screen = pictureOf(1, 1);
   return {
     open(withWindow, width, height) {
       screen = pictureOf(width, height);
       clear = [0, 0, 0, 1];
-      if (withWindow) {
-        context = canvas.getContext('webgpu');
-        context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
-      }
+      if (withWindow) context = canvas.getContext('webgpu');
+      if (withWindow) shows();
+    },
+    // The canvas is this one's again, and what was not sent is forgotten.
+    again() {
+      encoder = pass = null;
+      if (context) shows();
     },
     begin(width, height) {
       if (screen.width !== width || screen.height !== height) {
@@ -304,9 +311,17 @@ function screenCard(device, adapter, canvas) {
 }
 
 async function orionScreen(canvas, wasm, write) {
-  const module = await WebAssembly.compile(wasm), host = orionHost(write), page = screenWindow(canvas);
+  const program = await screenProgram(canvas, wasm, write);
+  return program.start();
+}
+
+// A program that is ready to start in the canvas. While a page is worked on, orion_live.js
+// makes one for each version of the code, and stops one when the next has begun.
+async function screenProgram(canvas, wasm, write, version = 0) {
+  const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
+  const module = await WebAssembly.compile(wasm), host = orionHost(write, version), page = screenWindow(canvas);
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
-  let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, open = false, failed = null;
+  let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -349,7 +364,7 @@ async function orionScreen(canvas, wasm, write) {
     window_width: () => canvas.width,
     window_height: () => canvas.height,
     window_scale: page.scale,
-    window_run: () => { requestAnimationFrame(turn); },
+    window_run: () => { soon(turn); },
     window_close: () => { open = false; page.close(); },
     event_next: () => page.next(),
     event_key: () => page.now.key,
@@ -398,23 +413,53 @@ async function orionScreen(canvas, wasm, write) {
   };
   const turn = async () => {
     if (!open || failed) return page.close();
-    if (card && card.late()) return requestAnimationFrame(turn);
+    if (card && card.late()) return soon(turn);
     page.fit();
     try {
       await call('orion_screen_turn');
     } catch (e) {
       page.close();
+      open = false;
+      if (program.ended) return program.ended(e);
       if (!(e instanceof OrionExit)) throw e;
       return;
     }
-    if (open) requestAnimationFrame(turn);
+    if (program.turned) program.turned();
+    if (open) soon(turn);
   };
 
-  const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
-  exports = instance.exports;
-  const guarded = host.start(instance);
-  const code = await call('main');
-  return { exports: guarded, code };
+  const program = {
+    canvas,
+    start: async () => {
+      const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
+      exports = instance.exports;
+      guarded = host.start(instance);
+      if (live) live.begun(program);
+      return { exports: guarded, code: await call('main') };
+    },
+  };
+  if (live) {
+    Object.assign(program, {
+      turned: null,
+      ended: null,
+      is_going: () => open && !failed,
+      stop: () => { open = false; page.close(); },
+      go_on: () => {
+        if (card) card.again();
+        failed = null;
+        open = true;
+        page.open();
+        turn();
+      },
+      drop: () => {
+        program.stop();
+        host.close();
+        if (card) card.close();
+      },
+      again: (wasm, version) => screenProgram(canvas, wasm, write, version),
+    });
+  }
+  return program;
 }
 
 if (typeof module !== 'undefined') module.exports = { orionScreen };
