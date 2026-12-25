@@ -296,16 +296,24 @@ static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes
     if (bytes > there) memset(to + there, 0, (size_t)bytes - there);
 }
 
-/* The list as a gift for the next draws: a number below 0. */
-#define LENT_ROOM 4096
-static gift lent[LENT_ROOM];
-static unsigned lent_count;
+/* The list as a gift for the draws of this picture: a number below 0. There is room for all
+ * that one picture lends, or a number would come to stand for somebody else's list. Whoever
+ * only counts and never shows a picture begins again after a million. */
+#define LENT_MOST (1 << 20)
+static gift *lent;
+static int lent_room, lent_count;
 i64 gpu_lend(const void *list) {
+    if (lent_count == LENT_MOST) lent_count = 0;
+    if (lent_count == lent_room) {
+        lent_room = lent_room ? lent_room * 2 : 4096;
+        lent = realloc(lent, (size_t)lent_room * sizeof *lent);
+        if (!lent) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    }
     gift g;
     VkDeviceSize bytes = list_bytes(list);
     list_copy_to(lend(bytes, &g), list, bytes);
-    lent[lent_count % LENT_ROOM] = g;
-    return -(i64)(lent_count++ % LENT_ROOM) - 1;
+    lent[lent_count++] = g;
+    return -(i64)lent_count;
 }
 
 static void buffer_fill(thing *t, const void *list) {
@@ -721,6 +729,7 @@ i64 gpu_begin(i64 w, i64 h) {
     target = screen_picture;
     clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
     clear_wanted = 1;
+    lent_count = 0;
     return 0;
 }
 
@@ -923,6 +932,9 @@ i64 gpu_close(void) {
     free(things);
     things = NULL;
     thing_count = 0;
+    free(lent);
+    lent = NULL;
+    lent_room = lent_count = 0;
     device = VK_NULL_HANDLE;
     return 0;
 }
