@@ -35,7 +35,8 @@ total=0
 tested=0
 revived=""
 
-for lib in orbs/*/lib.or; do
+for lib in orbs/*/lib.or kits/*/lib.or; do
+    [ -f "$lib" ] || continue
     orb=$(basename "$(dirname "$lib")")
     grep -q "^define test_\|^public define test_" "$lib" || continue
     n=$(grep -c "^define test_\|^public define test_" "$lib")
@@ -44,7 +45,7 @@ for lib in orbs/*/lib.or; do
 
     proj="$work/$orb"
     mkdir -p "$proj/src"
-    printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../orbs/%s"\n' "$orb" "$orb" "$orb" > "$proj/Orbit.toml"
+    printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../%s"\n' "$orb" "$orb" "$(dirname "$lib")" > "$proj/Orbit.toml"
     printf 'use %s\n\ndefine main() -> number:\n    0\n' "$orb" > "$proj/src/main.or"
 
     rc=0; out=$( (cd "$proj" && "$ORBIT" test) 2>&1 ) || rc=$?

@@ -1,0 +1,109 @@
+# What the orb `flat` draws and `shine` lights: a lamp is seen and lights what is near, a wall throws
+# a shadow, a map has its tiles where they are, and a pixel stays a square.
+# tools/screen_test.sh runs it.
+
+use flat
+use gpu
+use math
+use shader
+use shine
+use window
+
+wide = 160
+high = 80
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+define plain(_x: f32, _y: f32) -> Paint: Paint{colour: vec4(1, 1, 1, 1), glow: 1}
+
+# One metre is ten pixels, and the middle of the picture is 0, 0.
+define at_place(px: list of u32, x: f32, y: f32) -> number:
+    px[to_whole(40 - y * 10) * wide + to_whole(80 + x * 10)] as number
+
+define red(p: number) -> number: p % 256
+define green(p: number) -> number: p // 256 % 256
+define blue(p: number) -> number: p // 65536 % 256
+
+define seen(edit f: Flat, layers: list of Layer, time: number = 0) -> list of u32:
+    s = Screen{width: wide, height: high, scale: 1, time: time, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    draw_flat(edit f, scope(vec2(0, 0), 8), s, time, layers)
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit sheet = new_sheet(sharp: true)
+    edit first = 0
+    loop c in 0 until 16:
+        n = add_drawing(edit sheet, "edge {c}", painted(16, 16, (x: f32, y: f32) -> Paint: Paint{colour: vec4(1, 1, 1, if tile_shape(c, x, y) > 0.5 then 1 else 0), glow: 1}))
+        if c is 0: first = n
+    block = add_drawing(edit sheet, "block", painted(8, 8, plain))
+    two = add_drawing(edit sheet, "two", pixel_drawing(["rb"], {"r": 4278190335 as u32, "b": 4294901760 as u32}))
+    blinks = add_moves(edit sheet, "blinks", [pixel_drawing(["r"], {"r": 4278190335 as u32}), pixel_drawing(["b"], {"b": 4294901760 as u32})], 1)
+    edit f = new_flat(sheet)
+    f.air = dark_air()
+    f.bounce = 0
+    f.cells = 80
+    edit wrong = 0
+
+    # A lamp to the left, a wall in the middle, and a sheet of paper behind them all.
+    paper = Layer{..sprites(data([sprite(block, vec2(0, 0), vec2(16, 8))])), in_light: false}
+    lamp = Sprite{..sprite(block, vec2(-4, 0), vec2(0.5, 0.5)), glow: 20, tint: vec4(1, 0.5, 0.2, 1)}
+    wall = Sprite{..sprite(block, vec2(0, 0), vec2(0.4, 2)), solid: 60}
+    lit = seen(edit f, [paper, sprites(data([lamp, wall]))])
+    near = red(at_place(lit, -3, 0))
+    far = red(at_place(lit, -7, 0))
+    behind = red(at_place(lit, 2, 0))
+    beside = red(at_place(lit, 2, 3))
+    wrong += tell("a lamp lights what is near more than what is far", near > far + 20 and far > 20, "{near} near and {far} far")
+    wrong += tell("a wall throws a shadow", behind < beside / 4 and beside > 10, "{behind} behind it and {beside} beside")
+    wrong += tell("light has the colour of its lamp", green(at_place(lit, -6, 0)) * 3 < red(at_place(lit, -6, 0)) * 2, "{at_place(lit, -6, 0)}")
+    paper_again = Layer{..sprites(data([sprite(block, vec2(0, 0), vec2(16, 8))])), in_light: false}
+    dark = seen(edit f, [paper_again])
+    wrong += tell("without a lamp it is dark", red(at_place(dark, -3, 0)) is 0, "{at_place(dark, -3, 0)}")
+
+    # The same from every side: what a sky gives everywhere is what the sky is.
+    f.air = Air{..dark_air(), up: vec3(0.5, 0.5, 0.5), side: vec3(0.5, 0.5, 0.5), down: vec3(0.5, 0.5, 0.5)}
+    even = seen(edit f, [Layer{..sprites(data([sprite(block, vec2(0, 0), vec2(16, 8))])), in_light: false}])
+    edit most = 0
+    edit least = 255
+    loop p in even:
+        most = max(most, red(p as number))
+        least = min(least, red(p as number))
+    wrong += tell("an even sky gives even light", least >= 125 and most <= 130, "{least} to {most}")
+
+    # The sun from the right leaves a shadow to the left.
+    f.air = Air{..dark_air(), sun: vec3(0.5, 0.5, 0.5), sun_at: vec2(1, 0)}
+    shade = seen(edit f, [Layer{..sprites(data([sprite(block, vec2(0, 0), vec2(16, 8))])), in_light: false}, sprites(data([wall]))])
+    wrong += tell("the sun throws shadows away from itself", red(at_place(shade, -4, 0)) < 12 and abs(red(at_place(shade, 4, 0)) - 128) < 8, "{red(at_place(shade, -4, 0))} and {red(at_place(shade, 4, 0))}")
+
+    # A map of three tiles, and what lies where. Shown as it is drawn, without light.
+    kind = TileKind{shape: first as u32, sorts: 1, fill: block as u32, over: 1, glow: 0, solid: 0, tint: vec4(1, 0, 0, 1)}
+    edit cells: list of u32 = []
+    loop c in [1, 0, 2, 1]: cells = append(cells, c as u32)
+    map = Layer{..tile_map(keep_data(cells), Grid{at: vec2(0, 0), size: 2, across: 2, down: 2}, [kind, TileKind{..kind, tint: vec4(0, 0, 1, 1)}]), lit: 0}
+    tiles = seen(edit f, [map])
+    wrong += tell("a tile is where the map says", red(at_place(tiles, 1, 1)) > 200 and at_place(tiles, 3, 1) % 16777216 is 0 and blue(at_place(tiles, 1, 3)) > 200 and red(at_place(tiles, 3, 3)) > 200 and at_place(tiles, -1, 1) % 16777216 is 0, "{at_place(tiles, 1, 1)} {at_place(tiles, 3, 1)} {at_place(tiles, 1, 3)} {at_place(tiles, 3, 3)}")
+
+    # Two pixels, six metres wide: no third colour between them, and mirrored they change places.
+    pair = seen(edit f, [Layer{..sprites(data([sprite(two, vec2(0, 2), vec2(6, 2)), sprite(two, vec2(0, -2), vec2(-6, 2))])), lit: 0}])
+    wrong += tell("a pixel stays a square", red(at_place(pair, -0.3, 2)) > 200 and blue(at_place(pair, -0.3, 2)) is 0 and blue(at_place(pair, 0.3, 2)) > 200 and red(at_place(pair, 0.3, 2)) is 0, "{at_place(pair, -0.3, 2)} and {at_place(pair, 0.3, 2)}")
+    wrong += tell("a negative size is mirrored", blue(at_place(pair, -2, -2)) > 200 and red(at_place(pair, 2, -2)) > 200, "{at_place(pair, -2, -2)}")
+
+    # The card itself takes the next drawing when it is time.
+    one_then = seen(edit f, [Layer{..sprites(data([sprite(blinks, vec2(0, 0), vec2(2, 2))])), lit: 0}], time: 0.5)
+    other_then = seen(edit f, [Layer{..sprites(data([sprite(blinks, vec2(0, 0), vec2(2, 2))])), lit: 0}], time: 1.5)
+    wrong += tell("what moves takes its next drawing", red(at_place(one_then, 0, 0)) > 200 and blue(at_place(other_then, 0, 0)) > 200, "{at_place(one_then, 0, 0)} and {at_place(other_then, 0, 0)}")
+
+    # Fewer pixels, the same picture.
+    f.fine = 0.5
+    half = seen(edit f, [Layer{..sprites(data([sprite(two, vec2(0, 2), vec2(6, 2))])), lit: 0}])
+    wrong += tell("half as fine it is the same picture", red(at_place(half, -2, 2)) > 200 and blue(at_place(half, 2, 2)) > 200 and at_place(half, 0, -2) % 16777216 is 0, "{at_place(half, -2, 2)}")
+    card_stop()
+    print_line("flat: drawn")
+    if wrong is 0 then 0 else 1
