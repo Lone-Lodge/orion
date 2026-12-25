@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
   finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
 - **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
