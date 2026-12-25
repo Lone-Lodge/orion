@@ -1,0 +1,345 @@
+# tiles - worlds of tiles for games in the plane, and somebody who runs about in them.
+#
+#   Tiles    new_tiles  tiles_from  tiles_as_text  tile_there  set_tile  tile_under  tile_middle
+#   Bedrock  new_bedrock  lay_bedrock
+#   Runner   new_runner  put_runner  run_and_jump  feet_of
+#
+# A map is a number for each tile, from the lower left corner and row by row: 0 is nothing. It is
+# the same list that `tile_map` in `flat` draws. See README.md.
+
+use math
+use physics
+use world
+
+public type Tiles: across: number, down: number, cells: list of u32
+
+public define new_tiles(across: number, down: number, what: function(number, number) -> number) -> Tiles:
+    example new_tiles(3, 2, (x, y): x + y).cells[5] is 3 as u32
+    require across > 0 and down > 0
+    edit cells: list of u32 = []
+    loop y in 0 until down:
+        loop x in 0 until across: cells = append(cells, what(x, y) as u32)
+    Tiles{across: across, down: down, cells: cells}
+
+# A map drawn with signs, the top row first. The first of `signs` is nothing, the next is kind 1.
+public define tiles_from(rows: list of text, signs: text) -> Tiles:
+    example tiles_from(["..", "#."], ".#").cells[0] is 1 as u32
+    require length(rows) > 0
+    down = length(rows)
+    edit cells: list of u32 = []
+    loop y in 0 until down:
+        row = rows[down - 1 - y]
+        require length(row) is length(rows[0])
+        loop x in 0 until length(row):
+            kind = index_of(signs, part(row, x, x + 1))
+            require kind >= 0
+            cells = append(cells, kind as u32)
+    Tiles{across: length(rows[0]), down: down, cells: cells}
+
+# The same back again: to save, to compare, and for an AI to read.
+public define tiles_as_text(t: Tiles, signs: text) -> list of text:
+    example tiles_as_text(tiles_from(["..", "#."], ".#"), ".#") is ["..", "#."]
+    loop y in 0 until t.down:
+        edit row = ""
+        loop x in 0 until t.across:
+            kind = to_whole(t.cells[(t.down - 1 - y) * t.across + x])
+            require kind < length(signs)
+            row = "{row}{part(signs, kind, kind + 1)}"
+        collect row
+
+# What is outside is nothing.
+public define tile_there(t: Tiles, x: number, y: number) -> number:
+    example tile_there(tiles_from(["..", "#."], ".#"), 0, 0) is 1
+    example tile_there(tiles_from(["..", "#."], ".#"), 0 - 1, 0) is 0
+    if x < 0 or y < 0 or x >= t.across or y >= t.down then 0 else to_whole(t.cells[y * t.across + x])
+
+# Whether it changed anything: what is outside cannot be changed.
+public define set_tile(edit t: Tiles, x: number, y: number, kind: number) -> truth:
+    if x < 0 or y < 0 or x >= t.across or y >= t.down: return false
+    if tile_there(t, x, y) is kind: return false
+    t.cells[y * t.across + x] = kind as u32
+    true
+
+# The tile a place is in, for a map that begins at `corner` with tiles `size` wide.
+public define tile_under(at: Vec2, corner: Vec2, size: f32) -> Vec2:
+    example tile_under(vec2(2.5, 0.1), vec2(0, 0), 1) is vec2(2, 0)
+    vec2(floor((at.x - corner.x) / size), floor((at.y - corner.y) / size))
+
+public define tile_middle(x: number, y: number, corner: Vec2, size: f32) -> Vec2:
+    example tile_middle(2, 0, vec2(0, 0), 1) is vec2(2.5, 0.5)
+    vec2(corner.x + (x + 0.5) * size, corner.y + (y + 0.5) * size)
+
+# --- Ground for physics ---
+
+# The map as bodies that stand still. Tiles beside one another are one piece from end to end, so
+# nothing that slides on the ground stumbles on a seam, and rows that are alike are one piece too.
+# `solid` says for each kind, from 0, whether one can stand on it.
+public type Bedrock: corner: Vec2, size: f32, solid: list of truth, grip: f32, bands: list of Band, laid: list of u32
+
+# So many rows are made anew when a tile in them changes.
+band = 8
+
+type Band: ids: list of Id
+
+type Slab: x: number, y: number, wide: number, high: number
+
+public define new_bedrock(corner: Vec2, size: f32, solid: list of truth) -> Bedrock:
+    example new_bedrock(vec2(0, 0), 1, [false, true]).size is 1
+    require size > 0
+    Bedrock{corner: corner, size: size, solid: solid, grip: 0.8, bands: [], laid: []}
+
+# Lays the map out in the world, or what has changed in it since last time. Call it whenever a tile
+# has changed; it answers with how many bands of rows it made.
+# no example: needs a world - proven by test_one_can_dig
+public define lay_bedrock(edit b: Bedrock, t: Tiles, edit bodies: Column<Body>, edit who: World) -> number:
+    many = (t.down + band - 1) // band
+    edit made = 0
+    first = length(b.laid) is not length(t.cells)
+    if first:
+        loop old in b.bands:
+            loop id in old.ids: _ = remove(edit who, id)
+        b.bands = loop _i in 0 until many: collect Band{ids: []}
+    loop i in 0 until many:
+        if first or has_changed(b, t, i * band):
+            loop id in b.bands[i].ids: _ = remove(edit who, id)
+            edit ids: list of Id = []
+            loop s in slabs_in(b, t, i * band):
+                id = create(edit who)
+                middle = vec3(b.corner.x + (s.x + s.wide * 0.5) * b.size, b.corner.y + (s.y + s.high * 0.5) * b.size, 0)
+                put(edit bodies, who, id, Body{..fixed(rect(s.wide * b.size, s.high * b.size), middle), grip: b.grip})
+                ids = append(ids, id)
+            b.bands[i] = Band{ids: ids}
+            made += 1
+    b.laid = t.cells
+    made
+
+define has_changed(b: Bedrock, t: Tiles, low: number) -> truth:
+    loop at in low * t.across until min(low + band, t.down) * t.across:
+        if b.laid[at] is not t.cells[at]: return true
+    false
+
+define slabs_in(b: Bedrock, t: Tiles, low: number) -> list of Slab:
+    edit out: list of Slab = []
+    # Those of the row below, which one of this row may make higher.
+    edit under_from = 0
+    loop y in low until min(low + band, t.down):
+        row_from = length(out)
+        edit row: list of Slab = []
+        edit x = 0
+        loop:
+            if x >= t.across: break
+            from = x
+            loop:
+                if x >= t.across or not is_solid(b, tile_there(t, x, y)): break
+                x += 1
+            if x > from: row = append(row, Slab{x: from, y: y, wide: x - from, high: 1})
+            x += 1
+        edit next: list of Slab = []
+        loop s in row:
+            edit same = 0 - 1
+            loop i in under_from until row_from:
+                if out[i].x is s.x and out[i].wide is s.wide: same = i
+            if same >= 0:
+                next = append(next, Slab{..out[same], high: out[same].high + 1})
+                out[same] = Slab{..s, wide: 0}
+            else: next = append(next, s)
+        under_from = row_from
+        out = out + next
+    keep(out, (s: Slab) -> truth: s.wide > 0)
+
+define is_solid(b: Bedrock, kind: number) -> truth: kind < length(b.solid) and b.solid[kind]
+
+# --- Somebody who runs and jumps ---
+
+# Change what you like: metres, seconds.
+#   high, wide    how large it is
+#   runs          how fast it runs, and `hurries` how fast it comes up to that and stops
+#   leaps         how high it jumps with the button held; let go, and it is lower
+#   forgives      for how long one may be late with a jump off an edge, or early before a landing
+#   in_air        how much it can steer in the air, 1 as on the ground
+#   thin          bits in `group` of what it goes up through and stands on, as a bridge of boards
+# and look at these: `stands` is whether it has something under it, `faces` 1 or -1, `leapt` and
+# `landed` are true for one step, and `landed_at` how fast it came down then.
+public type Runner: id: Id, high: f32, wide: f32, runs: f32, hurries: f32, leaps: f32, forgives: f32, in_air: f32, thin: u32, stands: truth, faces: f32, leapt: truth, landed: truth, landed_at: f32, late: f32, early: f32, rising: truth, held: truth, fell: f32
+
+public define new_runner() -> Runner:
+    example new_runner().leaps > 2
+    Runner{id: Id{slot: 0, turn: 0}, high: 1.5, wide: 0.7, runs: 6, hurries: 0.12, leaps: 3.2, forgives: 0.1, in_air: 0.7, thin: 0, stands: false, faces: 1, leapt: false, landed: false, landed_at: 0, late: 1, early: 1, rising: false, held: false, fell: 0}
+
+# Puts it in the world with its feet at `feet`. It is a body like the others: it pushes crates, rides
+# on what moves and can be thrown.
+# no example: needs a world - proven by test_it_jumps_as_high_as_it_says
+public define put_runner(edit r: Runner, edit bodies: Column<Body>, edit who: World, feet: Vec2):
+    if not exists(who, r.id) or not has_part(bodies, who, r.id): r.id = create(edit who)
+    round = r.wide * 0.5
+    put(edit bodies, who, r.id, Body{..body(pill(round, r.high - r.wide), vec3(feet.x, feet.y + r.high * 0.5, 0)), mass: 40, turns: false, grip: 0, drag: 0})
+
+# no example: needs a world - proven by test_it_jumps_as_high_as_it_says
+public define feet_of(r: Runner, bodies: Column<Body>) -> Vec2:
+    at = bodies.items[r.id.slot].at
+    vec2(at.x, at.y - r.high * 0.5)
+
+# One step of what the hands want: `go` from -1 to 1, `jump` as long as the button is down, `drop` to
+# let go of a thin floor. Call it before `simulate`, with the same `dt`.
+# no example: needs a world - proven by test_it_jumps_as_high_as_it_says
+public define run_and_jump(edit r: Runner, edit bodies: Column<Body>, space: Space, who: World, go: f32, jump: truth, dt: f32, drop = false):
+    if not has_part(bodies, who, r.id): return
+    edit b = bodies.items[r.id.slot]
+    round = r.wide * 0.5
+    low = sub(b.at, vec3(0, r.high * 0.5 - round, 0))
+    # The ball at the bottom of it, a little thinner, a hand's width down.
+    under_it = ray(bodies, space, who, low, vec3(0, -1, 0), round * 0.15 + 0.06, round * 0.85)
+    edit carried = vec3(0, 0, 0)
+    edit stands = false
+    edit gap: f32 = 0
+    choose under_it:
+        some(hit) then:
+            floor_body = bodies.items[hit.id.slot]
+            carried = floor_body.speed
+            is_let_go = drop and to_whole(floor_body.group) & to_whole(r.thin) is not 0
+            stands = hit.normal.y > 0.5 and b.speed.y - carried.y < 1.5 and not is_let_go
+            gap = hit.far - round * 0.15
+            # It floats a hair above what it stands on, so its weight has to be told.
+            if stands and floor_body.mass > 0:
+                bodies.items[hit.id.slot] = pushed(floor_body, vec3(0, space.gravity.y * b.mass * dt, 0), hit.at)
+        none then:
+            carried = vec3(0, 0, 0)
+    r.landed = stands and not r.stands
+    r.landed_at = if r.landed then r.fell else 0
+    r.fell = max(0, carried.y - b.speed.y)
+    r.stands = stands
+    r.late = if stands then 0 else r.late + dt
+    r.early = if jump and not r.held then 0 else r.early + dt
+    r.held = jump
+    pull = 0 - space.gravity.y
+    # Sideways: straight towards what is wanted, as much as the feet or the air can give.
+    wanted = clamp(go, -1, 1) * r.runs + (if stands then carried.x else 0)
+    hurry = r.runs / max(r.hurries, 0.01) * dt * (if stands then 1 else r.in_air)
+    b.speed.x = b.speed.x + clamp(wanted - b.speed.x, 0 - hurry, hurry)
+    if go > 0.05: r.faces = 1
+    if go < -0.05: r.faces = -1
+    r.leapt = false
+    if r.early <= r.forgives and r.late <= r.forgives:
+        b.speed.y = max(carried.y, 0) + sqrt(2 * pull * r.leaps)
+        r.leapt = true
+        r.rising = true
+        r.early = 1
+        r.late = 1
+        r.stands = false
+    if r.rising and b.speed.y <= 0: r.rising = false
+    if r.rising and not jump:
+        b.speed.y = b.speed.y * 0.45
+        r.rising = false
+    # It comes down faster than it went up, or it feels as if it floats.
+    b.pull = if r.stands then 0 else if b.speed.y < 0 then 1.7 else 1
+    # Nothing to stumble on: standing, it is held a hair above the ground and slides on nothing.
+    if r.stands: b.speed.y = carried.y + (0.01 - gap) * 0.25 / dt
+    b.speed.y = max(b.speed.y, 0 - 22)
+    if r.thin > 0: b.meets = if b.speed.y > 0.5 and not stands or drop or is_in_thin(r, bodies, space, who, b) then bits_without(r.thin) else 4294967295 as u32
+    b.still = 0
+    bodies.items[r.id.slot] = b
+
+define bits_without(bits: u32) -> u32:
+    (4294967295 - to_whole(bits)) as u32
+
+# On its way up through a thin floor: something of it is higher than the feet.
+define is_in_thin(r: Runner, bodies: Column<Body>, space: Space, who: World, b: Body) -> truth:
+    half = vec3(r.wide * 0.5, r.high * 0.5, 0.5)
+    edit yes = false
+    loop id in near_by(bodies, space, who, add(sub(b.at, half), vec3(0, 0.12, 0)), add(b.at, half)):
+        if to_whole(bodies.items[id.slot].group) & to_whole(r.thin) is not 0: yes = true
+    yes
+
+# --- Tests ---
+
+type Game: who: World, bodies: Column<Body>, space: Space, map: Tiles, rock: Bedrock, one: Runner
+
+define a_game(rows: list of text, feet: Vec2) -> Game:
+    edit g = Game{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -20, 0)), map: tiles_from(rows, ".#"), rock: new_bedrock(vec2(0, 0), 1, [false, true]), one: new_runner()}
+    _ = lay_bedrock(edit g.rock, g.map, edit g.bodies, edit g.who)
+    put_runner(edit g.one, edit g.bodies, edit g.who, feet)
+    g
+
+define stepped(edit g: Game, go: f32, jump: truth):
+    run_and_jump(edit g.one, edit g.bodies, g.space, g.who, go, jump, 1 / 60)
+    simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
+
+define flat_rows(wide: number) -> list of text:
+    edit rows: list of text = []
+    loop y in 0 until 8:
+        edit row = ""
+        loop _x in 0 until wide: row = "{row}{if y < 6 then "." else "#"}"
+        rows = append(rows, row)
+    rows
+
+define test_it_jumps_as_high_as_it_says():
+    edit g = a_game(flat_rows(20), vec2(5, 2))
+    loop _i in 0 until 30: stepped(edit g, 0, false)
+    require g.one.stands
+    edit top: f32 = 0
+    loop _i in 0 until 90:
+        stepped(edit g, 0, true)
+        top = max(top, feet_of(g.one, g.bodies).y)
+    require abs(top - 2 - g.one.leaps) < 0.05
+    # Held down it does not jump again by itself, and a short press is a low jump.
+    require g.one.stands
+    stepped(edit g, 0, false)
+    edit low: f32 = 0
+    loop i in 0 until 60:
+        stepped(edit g, 0, i < 4)
+        low = max(low, feet_of(g.one, g.bodies).y)
+    require low < top - 1
+
+define test_it_does_not_stumble_where_pieces_meet():
+    edit g = a_game(flat_rows(60), vec2(3, 2))
+    loop i in 0 until 300:
+        stepped(edit g, 1, false)
+        if i > 30:
+            require abs(feet_of(g.one, g.bodies).y - 2.01) < 0.01
+            require abs(g.bodies.items[g.one.id.slot].speed.x - g.one.runs) < 0.05
+
+define test_a_crate_slides_over_the_ground():
+    edit g = a_game(flat_rows(60), vec2(50, 2))
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, Body{..body(rect(0.8, 0.8), vec3(3, 2.4, 0)), grip: 0, drag: 0, speed: vec3(0.5, 0, 0)})
+    loop _i in 0 until 60 * 30: simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
+    require abs(g.bodies.items[id.slot].at.x - 18) < 0.1
+
+define test_rows_that_are_alike_are_one_piece():
+    t = tiles_from(["......", "###.##", "###.##", "######"], ".#")
+    slabs = slabs_in(new_bedrock(vec2(0, 0), 1, [false, true]), t, 0)
+    require slabs is [Slab{x: 0, y: 0, wide: 6, high: 1}, Slab{x: 0, y: 1, wide: 3, high: 2}, Slab{x: 4, y: 1, wide: 2, high: 2}]
+
+define test_one_can_dig():
+    edit g = a_game(flat_rows(40), vec2(5.5, 2))
+    require lay_bedrock(edit g.rock, g.map, edit g.bodies, edit g.who) is 0
+    require set_tile(edit g.map, 5, 1, 0)
+    require not set_tile(edit g.map, 5, 1, 0)
+    require lay_bedrock(edit g.rock, g.map, edit g.bodies, edit g.who) is 1
+    loop _i in 0 until 60: stepped(edit g, 0, false)
+    require abs(feet_of(g.one, g.bodies).y - 1) < 0.05
+
+define test_late_and_early_are_forgiven():
+    edit g = a_game(["......", "......", "......", "......", "......", "###...", "###...", "###..."], vec2(2, 3))
+    loop _i in 0 until 20: stepped(edit g, 0, false)
+    # Over the edge, a few steps too late.
+    loop:
+        stepped(edit g, 1, false)
+        if not g.one.stands: break
+    loop _i in 0 until 3: stepped(edit g, 1, false)
+    stepped(edit g, 1, true)
+    require g.one.leapt
+
+define test_up_through_a_thin_floor():
+    edit g = a_game(flat_rows(20), vec2(5, 2))
+    g.one.thin = 2
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, Body{..fixed(rect(4, 0.3), vec3(5, 4, 0)), group: 2})
+    loop _i in 0 until 20: stepped(edit g, 0, false)
+    loop i in 0 until 90: stepped(edit g, 0, i < 30)
+    require abs(feet_of(g.one, g.bodies).y - 4.15) < 0.05
+    loop _i in 0 until 8:
+        run_and_jump(edit g.one, edit g.bodies, g.space, g.who, 0, false, 1 / 60, drop: true)
+        simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
+    loop _i in 0 until 60: stepped(edit g, 0, false)
+    require abs(feet_of(g.one, g.bodies).y - 2) < 0.05
