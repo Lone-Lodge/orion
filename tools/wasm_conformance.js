@@ -104,7 +104,8 @@ async function swarm() {
 
 // A castle that is shot at falls the same way on all cores and on the page's only one.
 // So does a car with a trailer over hills and a hanging bridge, a town that is torn down,
-// and a crowd that is led up a stair. Marbles on planks fall the same too, and are heard the same.
+// and a crowd that is led up a stair.
+// Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
   fs.copyFileSync(path.join(ROOT, `examples/${name}/${name}.or`), source);
@@ -116,6 +117,8 @@ async function same_fall(name) {
   const program = host.start(instance);
   program.start();
   program.do_all();
+  // The time slider hands over whole numbers, and gets them back.
+  if (program.now_at && typeof program.now_at() !== 'bigint') throw new Error('now_at does not give a whole number');
   const sum = String(program.sum());
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
@@ -144,6 +147,37 @@ async function town() {
   const before = host.memory.buffer.byteLength;
   for (let i = 0; i < 20; i++) there_and_back();
   if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
+}
+
+// The same number and the same lines become the same country on the page, tree for tree,
+// and going back and forth in time leaves nothing behind.
+async function wilds() {
+  const source = path.join(TMP, 'wilds.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/wilds/wilds.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = (await run(ORBIT, ['run', source], 60000)).out;
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'wilds.wasm')), { env: host.env });
+  const program = host.start(instance);
+  program.start(7n);
+  program.follow_eye(0, 30, 0, 1000n);
+  program.do_all();
+  const sum = String(program.sum());
+  if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
+  const last = program.moments() - 1n;
+  const there_and_back = () => {
+    for (const moment of [0n, 2n, last]) {
+      program.go_to(moment);
+      for (let i = 0; i < 2; i++) program.follow_eye(0, 30, 0, 1000n);
+      for (let kind = 0n; kind < program.kind_count(); kind++) program.pieces_of(kind);
+    }
+  };
+  there_and_back();
+  there_and_back();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 8; i++) there_and_back();
   if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
 }
 
@@ -293,10 +327,11 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'figures', 'chimes']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
+    await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
     await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
     await clash().catch((e) => wrong.push(`export names  ${e.message}`));
