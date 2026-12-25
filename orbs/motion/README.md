@@ -45,7 +45,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | throw somebody | `fall` |
 | to draw | `skeletons` `bones` `bone_count` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
-| ready moves | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_leap` `move_fall` `move_land` `move_over` |
+| ready moves | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_leap` `move_fall` `move_land` `move_over` `move_swim` `move_float` |
 | moved by somebody else | `held` in `Crowd`, `walk_alone` `limb_to` |
 
 ## To draw them
@@ -61,9 +61,9 @@ one metre wide, high and deep, and everybody's in one list. `bone_at` says which
 
 ## Ready moves
 
-How people stand, walk, run, fall and climb was drawn by hand: Universal Animation Library 1 and 2 by
+How people stand, walk, run, fall, climb and swim was drawn by hand: Universal Animation Library 1 and 2 by
 [Quaternius](https://quaternius.com), who gave them to everybody (CC0). How they jump, leap and land are recordings
-of real people from Carnegie Mellon University, which asks to be named: see [`mimic`](../mimic). They are 32 KB in
+of real people from Carnegie Mellon University, which asks to be named: see [`mimic`](../mimic). They are 39 KB in
 `person.moves`, which [`tools/moves`](../../tools/moves) makes. `pose_of` uses them for everybody
 on two legs, so nothing needs to be asked for. To hold a figure in one of them yourself:
 
@@ -72,7 +72,8 @@ p = on_its_feet(placed(move_at(move_land, 0.4), f), f, feet)
 ```
 
 `placed` makes it as large as the figure, turned and leaning as it is, and `on_its_feet` bends the
-legs to where the feet stand. Animals are held by rules alone.
+legs to where the feet stand. `move_swim` and `move_float` stand at the surface
+of the water instead: 0 is where it is, and they need no `on_its_feet`. Animals are held by rules alone.
 
 ## Recorded movement
 
