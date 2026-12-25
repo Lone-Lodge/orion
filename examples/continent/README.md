@@ -19,6 +19,7 @@ dist/orbit.exe web examples/continent/continent.or           # for index.html
   that is shorter. Everybody on them is where the clock says, so only those who are seen cost anything.
 - A line can be a wall, a road, a river, a fence or a belt of trees, and changed afterwards: take hold of one of its
   points, or of the line between two. A road through a wall gets a gate, and one over a river a bridge.
+- Every zone has an air of its own: down in a wood, a desert or among ashes the light, the sky and the haze are others.
 - What is new pops up out of the ground, one piece after another, each with a small knock of stone or wood.
 - What a change leads to is worked out in steps, one for each picture. If one fails, the page calls `recover`, and the
   land is as it was when all of it was last built. `-- shake 7` lets a hand do whatever it likes, to look for such faults.
