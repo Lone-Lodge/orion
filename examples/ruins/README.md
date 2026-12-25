@@ -13,3 +13,5 @@ python3 -m http.server -d examples/ruins 8099      # http://localhost:8099
 
 The sum is the same in the page: every stone falls to the same place.
 `tools/wasm_conformance.sh` checks that.
+
+The page reckons in a worker, beside what it draws: however much falls, one can look around.

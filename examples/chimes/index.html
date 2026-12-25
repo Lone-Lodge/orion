@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orion: ringing planks</title>
+<meta name="claude:search" content="A sound toy: marbles drip on planks of stone, wood, metal and glass that hang on a yellow wall, and each plank rings as its material and length say. Drag out planks, move them, knock on them, turn up the wind, or tear it all down. No recordings, every sound is worked out as it is heard. Like a marble run, a xylophone or a chime machine.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap">
+<style>
+  :root { color-scheme: light; --wall: #f0b429; --ink: #2b1a08; --floor: #2b1a08; --pale: #ffeec4; }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; background: var(--wall); color: var(--ink); font: 500 16px/1.35 "Familjen Grotesk", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #hint { position: fixed; left: 0; right: 0; top: 74px; margin: 0; padding: 0 20px; text-align: center; font-size: 17px; pointer-events: none; transition: opacity .6s; }
+  #hint b { display: inline-block; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--pale); font-weight: 500; }
+  form { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; justify-content: center; padding: 8px 16px max(14px, env(safe-area-inset-bottom, 0px)); background: var(--floor); color: var(--pale); }
+  fieldset { display: flex; gap: 8px; margin: 0; padding: 0; border: 0; }
+  button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: #4a3218; color: inherit; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  .what { display: grid; gap: 4px; justify-items: center; padding: 8px 10px 6px; min-width: 66px; font-size: 14px; }
+  .what i { width: 44px; height: 10px; border-radius: 2px; }
+  [aria-pressed=true] { background: var(--wall); color: var(--ink); }
+  label { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+  input[type=range] { width: 120px; height: 44px; margin: 0; accent-color: var(--wall); cursor: pointer; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  @media (max-width: 620px) {
+    form { gap: 8px; }
+    fieldset { width: 100%; }
+    fieldset button { flex: 1; padding-inline: 4px; font-size: 14px; }
+    label { flex: 1 1 40%; gap: 8px; }
+    input[type=range] { flex: 1; width: 60px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<p id="hint"><b>Loading…</b></p>
+<form>
+  <fieldset id="whats"></fieldset>
+  <label><span id="pace-name"></span><input id="pace" type="range" min="60" max="420" step="10" value="230"></label>
+  <label><span id="wind-name"></span><input id="wind" type="range" min="0" max="1" step="0.01" value="0"></label>
+  <fieldset>
+    <button type="button" id="tuned" aria-pressed="true"></button>
+    <button type="button" id="undo" disabled></button>
+    <button type="button" id="gone" disabled></button>
+    <button type="button" id="tear"></button>
+  </fieldset>
+</form>
+<script src="orion_host.js"></script>
+<script>
+{
+const WORDS = navigator.language.startsWith('sv')
+  ? { what: ['Sten', 'Trä', 'Metall', 'Glas'], pace: 'Takt', wind: 'Vind', tuned: 'Stämt', undo: 'Ångra', gone: 'Ta bort', tear: 'Riv allt', again: 'Häng upp igen',
+      touch: 'Tryck någonstans för ljud', pull: 'Dra ut en planka. Kort låter ljust, lång låter djupt.', failed: 'Det gick inte att starta' }
+  : { what: ['Stone', 'Wood', 'Metal', 'Glass'], pace: 'Pace', wind: 'Wind', tuned: 'In tune', undo: 'Undo', gone: 'Remove', tear: 'Tear down', again: 'Hang it up again',
+      touch: 'Tap anywhere for sound', pull: 'Drag out a plank. Short is high, long is deep.', failed: 'It did not start' };
+document.documentElement.lang = navigator.language.startsWith('sv') ? 'sv' : 'en';
+const $ = (id) => document.getElementById(id);
+const say = (words) => { $('hint').firstChild.textContent = words; $('hint').style.opacity = words ? 1 : 0; };
+for (const id of ['tuned', 'undo', 'gone', 'tear']) $(id).textContent = WORDS[id];
+$('pace-name').textContent = WORDS.pace;
+$('wind-name').textContent = WORDS.wind;
+const LOOKS = [
+  { face: '#8d8f98', edge: '#b9bbc4', under: '#63656f' },
+  { face: '#a0522a', edge: '#cf7f4c', under: '#6f3315' },
+  { face: '#c9d3dc', edge: '#ffffff', under: '#8494a3' },
+  { face: '#7fd6c4cc', edge: '#e4fff8', under: '#3fa892' }];
+$('whats').innerHTML = WORDS.what.map((name, i) => `<button type="button" class="what" data-what="${i}" aria-pressed="${i === 2}"><i style="background:${LOOKS[i].face}"></i>${name}</button>`).join('');
+const NOTES = ['A', 'A♯', 'B', 'C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯'];
+const note = (pitch) => { const n = Math.round(12 * Math.log2(pitch / 440)); return `${NOTES[((n % 12) + 12) % 12]}${4 + Math.floor((n + 9) / 12)}`; };
+
+const FLOOR = -1.7, TOP = 1.95, THICK = 0.024;
+const canvas = $('view'), pen = canvas.getContext('2d');
+let wide = 1, high = 1, size = 1, floor_y = 1;
+const fit = () => {
+  const dots = Math.min(devicePixelRatio || 1, 2.5);
+  wide = innerWidth;
+  high = innerHeight;
+  canvas.width = Math.round(wide * dots);
+  canvas.height = Math.round(high * dots);
+  pen.setTransform(dots, 0, 0, dots, 0, 0);
+  floor_y = high - document.forms[0].offsetHeight - 34;
+  size = Math.min(floor_y / (TOP - FLOOR), wide / 2);
+};
+const X = (x) => wide / 2 + x * size, Y = (y) => floor_y - (y - FLOOR) * size;
+const back = (e) => [(e.clientX - wide / 2) / size, FLOOR + (floor_y - e.clientY) / size];
+
+async function run() {
+  const waves = new Float32Array(2048);
+  const host = orionHost((text) => console.log(text));
+  const speak = host.env.host_speakers_play;
+  // The floor shows what is sent to the speakers.
+  host.env.host_speakers_play = (at, frames) => {
+    const all = new Float32Array(host.memory.buffer, at, frames * 2), n = Math.min(frames, waves.length);
+    waves.copyWithin(0, n);
+    for (let i = 0; i < n; i++) waves[waves.length - n + i] = all[(frames - n + i) * 2] + all[(frames - n + i) * 2 + 1];
+    speak(at, frames);
+  };
+  const file = await (await fetch('chimes.wasm')).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(file, { env: host.env });
+  const it = host.start(instance);
+  const numbers = (list, count) => { const at = Number(list()); return new Float32Array(host.memory.buffer.slice(at + 16, at + 16 + count * 4)); };
+  it.start();
+
+  let planks = [], what = 2, chosen = -1, heard = false;
+  const taps = [-0.62, 0.55], shakes = [], rings = [];
+  const look = () => {
+    const n = Number(it.how_many_planks()), all = numbers(it.seen_planks, n * 7);
+    planks = Array.from({ length: n }, (_, i) => {
+      const [x, y, long, z, w, kind, pitch] = all.subarray(i * 7, i * 7 + 7), turn = 2 * Math.atan2(z, w), c = Math.cos(turn) * long / 2, s = Math.sin(turn) * long / 2;
+      return { x, y, long, turn, kind, pitch, a: [x - c, y - s], b: [x + c, y + s] };
+    });
+  };
+  const show = () => {
+    const down = !!it.is_down();
+    if (down || chosen >= planks.length) chosen = -1;
+    $('undo').disabled = !it.can_undo() || down;
+    $('gone').disabled = chosen < 0;
+    $('tear').textContent = down ? WORDS.again : WORDS.tear;
+    document.querySelectorAll('.what').forEach((b, i) => b.setAttribute('aria-pressed', i === what));
+  };
+  const keep = () => { try { if (!it.is_down()) localStorage.setItem('orion-chimes', JSON.stringify(planks.map((p) => [...p.a, ...p.b, p.kind]))); } catch { /* a page that may not keep anything */ } };
+  const changed = () => { look(); show(); keep(); };
+
+  // --- The hand ---
+  let held = null;
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) * size;
+  const found = (at) => {
+    let best = null;
+    taps.forEach((x, i) => { if (Math.abs(at[0] - x) * size < 26 && at[1] > 1.6) best = { tap: i }; });
+    if (best) return best;
+    let least = 22;
+    planks.forEach((p, i) => {
+      const c = Math.cos(p.turn), s = Math.sin(p.turn), dx = at[0] - p.x, dy = at[1] - p.y;
+      const along = Math.min(Math.max(dx * c + dy * s, -p.long / 2), p.long / 2), off = near(at, [p.x + along * c, p.y + along * s]);
+      if (off >= least) return;
+      least = off;
+      const end = near(at, p.a) < 20 ? 'a' : near(at, p.b) < 20 ? 'b' : '';
+      best = { plank: i, end, where: along / p.long + 0.5 };
+    });
+    return best;
+  };
+  const pull = (i, a, b, kind) => Number(it.pull(BigInt(i), ...a, ...b, BigInt(kind)));
+  canvas.onpointerdown = (e) => {
+    if (!heard) { heard = true; say(WORDS.pull); }
+    else say('');
+    const at = back(e), hit = found(at), down = it.is_down();
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* one that a test made */ }
+    held = { ...hit, from: at, moved: false, id: e.pointerId };
+    if (hit && 'plank' in hit) {
+      const p = planks[hit.plank];
+      it.knock(BigInt(hit.plank), hit.where, 3);
+      if (down) { held = null; return; }
+      chosen = hit.plank;
+      what = p.kind;
+      held.was = p;
+    } else if (down) held = null;
+    else chosen = -1;
+    show();
+  };
+  canvas.onpointermove = (e) => {
+    if (!held || held.id !== e.pointerId) {
+      const hit = found(back(e));
+      canvas.style.cursor = !hit ? 'crosshair' : 'tap' in hit ? 'ew-resize' : hit.end ? 'pointer' : 'grab';
+      return;
+    }
+    const at = back(e);
+    if (!held.moved && near(at, held.from) < 7) return;
+    if ('tap' in held) {
+      taps[held.tap] = Math.min(Math.max(at[0], -wide / size / 2 + 0.08), wide / size / 2 - 0.08);
+      it.move_tap(BigInt(held.tap), taps[held.tap]);
+    } else if ('plank' in held) {
+      const { was } = held, dx = at[0] - held.from[0], dy = at[1] - held.from[1];
+      if (!held.moved) it.keep_this();
+      if (held.end) pull(held.plank, was[held.end === 'a' ? 'b' : 'a'], at, was.kind);
+      else pull(held.plank, [was.a[0] + dx, was.a[1] + dy], [was.b[0] + dx, was.b[1] + dy], was.kind);
+    } else if (near(at, held.from) > 28) {
+      held.plank = pull(-1, held.from, at, what);
+      chosen = held.plank;
+      look();
+      held.was = { ...planks[chosen], a: held.from };
+      held.end = 'b';
+    } else return;
+    held.moved = true;
+    look();
+    show();
+    say('');
+  };
+  canvas.onpointerup = canvas.onpointercancel = (e) => {
+    if (!held || held.id !== e.pointerId) return;
+    if (held.moved && 'plank' in held) {
+      // Let go of on the floor, it is thrown away.
+      if (planks[held.plank].y < FLOOR + 0.02) { it.take_away(BigInt(held.plank)); chosen = -1; }
+      else it.knock(BigInt(held.plank), 0.1, 3);
+      changed();
+    }
+    held = null;
+  };
+
+  // --- The buttons ---
+  const remove = () => { if (chosen >= 0) { it.keep_this(); it.take_away(BigInt(chosen)); chosen = -1; changed(); } };
+  const undo = () => { if (it.can_undo()) { it.undo(); chosen = -1; changed(); } };
+  $('whats').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    what = Number(b.dataset.what);
+    if (chosen >= 0 && planks[chosen].kind !== what) {
+      it.keep_this();
+      pull(chosen, planks[chosen].a, planks[chosen].b, what);
+      it.knock(BigInt(chosen), 0.1, 3);
+      changed();
+    }
+    show();
+  };
+  $('undo').onclick = undo;
+  $('gone').onclick = remove;
+  $('tear').onclick = () => { if (it.is_down()) undo(); else { keep(); it.tear_down(); look(); show(); } };
+  $('tuned').onclick = () => {
+    const on = $('tuned').getAttribute('aria-pressed') !== 'true';
+    $('tuned').setAttribute('aria-pressed', on);
+    it.set_tuned(BigInt(on));
+  };
+  $('pace').oninput = (e) => it.set_pace(BigInt(e.target.value));
+  $('wind').oninput = (e) => it.set_wind(Number(e.target.value));
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Delete' || e.key === 'Backspace') remove();
+    if (e.key === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo(); }
+  });
+  document.forms[0].onsubmit = (e) => e.preventDefault();
+  addEventListener('resize', fit);
+  new ResizeObserver(fit).observe(document.forms[0]);
+
+  // --- The picture ---
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // A plank as it swings: its middle line bends as the deepest swing does, much too far.
+  const path = (p, bend, dx, dy, half) => {
+    const c = Math.cos(p.turn), s = -Math.sin(p.turn), long = p.long * size, x = X(p.x) + dx, y = Y(p.y) + dy, steps = 12;
+    const at = (i, side) => {
+      const t = i / steps - 0.5, off = side * half + bend * (Math.cos(t * 4.73) - 0.35);
+      pen.lineTo(x + t * long * c - off * s, y + t * long * s + off * c);
+    };
+    pen.beginPath();
+    for (let i = 0; i <= steps; i++) at(i, -1);
+    for (let i = steps; i >= 0; i--) at(i, 1);
+    pen.closePath();
+  };
+  const draw = (now) => {
+    pen.fillStyle = '#f0b429';
+    pen.fillRect(0, 0, wide, high);
+    // Light falls in from a window up to the left.
+    pen.fillStyle = '#f7c64a';
+    pen.beginPath();
+    for (const [a, b] of [[-0.75, 0.05], [0.13, 0.93]]) {
+      pen.moveTo(X(a), 0); pen.lineTo(X(b), 0); pen.lineTo(X(b + 1.05), floor_y); pen.lineTo(X(a + 1.05), floor_y); pen.closePath();
+    }
+    pen.fill();
+    const half = Math.max(THICK * size / 2, 5), far = size * 0.06;
+    const bends = planks.map((p, i) => {
+      const k = shakes[i];
+      if (!k || calm) return 0;
+      const age = (now - k.at) / 1000, left = 1 - age / Math.max(k.seconds, 0.25);
+      return left <= 0 ? 0 : Math.sin(age * 95) * k.hard * left * left * 1.6;
+    });
+    const balls = numbers(it.seen_marbles, Number(it.how_many_marbles()) * 2), r = 0.036 * size;
+    // Everything throws a flat shadow on the wall.
+    pen.fillStyle = '#c98a12';
+    planks.forEach((p, i) => { path(p, bends[i], far, far * 1.3, half); pen.fill(); });
+    pen.beginPath();
+    for (let i = 0; i < balls.length; i += 2) { pen.moveTo(X(balls[i]) + far + r, Y(balls[i + 1]) + far * 1.3); pen.arc(X(balls[i]) + far, Y(balls[i + 1]) + far * 1.3, r, 0, 7); }
+    pen.fill();
+    for (const x of taps) pen.fillRect(X(x) - r * 1.5 + far, 0, r * 3, Y(1.8) + far);
+    // Rings where something was hit.
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const k = rings[i], age = (now - k.at) / 1000, left = 1 - age / 0.9;
+      if (left <= 0) { rings.splice(i, 1); continue; }
+      pen.strokeStyle = `rgba(255,250,232,${(left * Math.min(k.hard / 4, 1)).toFixed(3)})`;
+      pen.lineWidth = 1 + 5 * left;
+      pen.beginPath();
+      pen.arc(X(k.x), Y(k.y), (0.05 + age * 0.35 * (0.5 + k.hard / 6)) * size, 0, 7);
+      pen.stroke();
+    }
+    planks.forEach((p, i) => {
+      const { face, edge, under } = LOOKS[p.kind], up = Math.cos(p.turn) < 0 ? -1 : 1, s = Math.sin(p.turn) * half * up, c = Math.cos(p.turn) * half * up;
+      path(p, bends[i], 0, 0, half); pen.fillStyle = face; pen.fill();
+      path(p, bends[i], s * 0.62, c * 0.62, half * 0.38); pen.fillStyle = under; pen.fill();
+      path(p, bends[i], -s * 0.8, -c * 0.8, half * 0.2); pen.fillStyle = edge; pen.fill();
+      if (i === chosen) {
+        for (const end of [p.a, p.b]) {
+          pen.beginPath(); pen.arc(X(end[0]), Y(end[1]), 9, 0, 7);
+          pen.fillStyle = '#fff'; pen.fill(); pen.strokeStyle = '#2b1a08'; pen.lineWidth = 2.5; pen.stroke();
+        }
+        pen.fillStyle = '#2b1a08'; pen.font = '700 17px "Familjen Grotesk", system-ui, sans-serif'; pen.textAlign = 'center';
+        pen.fillText(`${note(p.pitch)}  ${Math.round(p.pitch)} Hz  ${(p.long * 100).toFixed(0)} cm`, Math.min(Math.max(X(p.x), 100), wide - 100), Math.min(Y(p.a[1]), Y(p.b[1])) - 20);
+      }
+    });
+    for (let i = 0; i < balls.length; i += 2) {
+      const x = X(balls[i]), y = Y(balls[i + 1]);
+      pen.fillStyle = '#1f4fd8'; pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill();
+      pen.fillStyle = '#7fa6ff'; pen.beginPath(); pen.arc(x + r * 0.2, y + r * 0.25, r * 0.55, 0, 7); pen.fill();
+      pen.fillStyle = '#fff'; pen.beginPath(); pen.arc(x - r * 0.35, y - r * 0.4, r * 0.24, 0, 7); pen.fill();
+    }
+    for (const x of taps) {
+      const w = r * 1.5, y = Y(1.8);
+      pen.fillStyle = '#b8431f'; pen.fillRect(X(x) - w, 0, w * 2, y - w * 0.8);
+      pen.fillStyle = '#e0683d'; pen.fillRect(X(x) - w, 0, w * 0.5, y - w * 0.8);
+      pen.fillStyle = '#8c2f13'; pen.fillRect(X(x) - w * 1.3, y - w * 0.8, w * 2.6, w * 0.8);
+    }
+    // The floor, and in it what is heard just now.
+    pen.fillStyle = '#2b1a08'; pen.fillRect(0, floor_y, wide, high - floor_y);
+    pen.strokeStyle = '#f0b429'; pen.lineWidth = 2; pen.beginPath();
+    // From a place where it goes up through 0, so that a tone stands still.
+    let first = 0;
+    while (first < 900 && !(waves[first] <= 0 && waves[first + 1] > 0)) first++;
+    for (let x = 0; x <= wide; x += 3) pen.lineTo(x, floor_y + 18 - Math.tanh(waves[first + Math.floor(x / wide * 1100)] * 1.4) * 15);
+    pen.stroke();
+  };
+
+  try {
+    const kept = JSON.parse(localStorage.getItem('orion-chimes'));
+    if (Array.isArray(kept) && kept.length && kept.every((p) => p.length === 5 && p.every(Number.isFinite) && LOOKS[p[4]])) {
+      it.empty_it();
+      it.set_tuned(0n);
+      kept.forEach(([ax, ay, bx, by, kind]) => pull(-1, [ax, ay], [bx, by], kind));
+      it.set_tuned(1n);
+    }
+  } catch { /* nothing kept */ }
+  it.set_pace(BigInt($('pace').value));
+  fit();
+  look();
+  show();
+  say(WORDS.touch);
+  let before = performance.now(), owed = 0;
+  (function frame(now) {
+    owed = Math.min(owed + Math.max(now - before, 0), 60);
+    before = now;
+    const steps = Math.floor(owed * 0.12);
+    owed -= steps / 0.12;
+    it.one_turn(BigInt(steps));
+    const n = Number(it.how_many_blows()), blows = numbers(it.seen_blows, n * 4);
+    if (it.is_down()) look();
+    for (let i = 0; i < n; i++) {
+      const [which, where, hard, seconds] = blows.subarray(i * 4, i * 4 + 4), p = planks[which];
+      if (!p) continue;
+      shakes[which] = { at: now, hard: Math.min(hard, 6), seconds: Math.min(seconds, 2) };
+      rings.push({ at: now, hard: Math.min(hard, 6), x: p.a[0] + (p.b[0] - p.a[0]) * where, y: p.a[1] + (p.b[1] - p.a[1]) * where });
+    }
+    draw(now);
+    requestAnimationFrame(frame);
+  })(before);
+}
+run().catch((e) => say(`${WORDS.failed}: ${e.message}`));
+}
+</script>
+</body>
+</html>
