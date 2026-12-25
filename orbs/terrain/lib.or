@@ -37,7 +37,11 @@ public type Sprout: trunk, fir, crown, bush, palm, cactus, boulder, tuft, flower
 
 public type Plant: sprout: Sprout, at: Vec3, turned: Quat, size: Vec3, paint: Vec3
 
-public type Terrain: seed: number, nature: Nature, biomes: list of Biome, tones: list of Tone, lines: list of Line, courses: list of Course, stamp: number
+public type Terrain: seed: number, nature: Nature, biomes: list of Biome, tones: list of Tone, lines: list of Line, courses: list of Course, squares: Squares, stamp: number
+
+# The lines that touch each square of what they cover, `more` squares a side, so that a place
+# asks only about what lies near it.
+public type Squares: low: Vec2, wide: f32, more: number, near: list of list of Course
 
 # The numbers of a biome, which lie side by side: every place asks for all of them.
 public type Tone: warm: f32, wet: f32, hilly: f32, ground: Vec3, patch: Vec3
@@ -50,7 +54,7 @@ public type Deed: shore, sea, ridge, lake, river, paint, level, stand
 
 # From one place on the line to the next. `level` is how high it lies there, `half` how
 # far out it goes, and `own` is 0 where it leaves the ground alone, as a road on a bridge.
-public type Stretch: from: Vec2, way: Vec2, long: f32, level: f32, next_level: f32, half: f32, next_half: f32, own: f32, next_own: f32
+public type Stretch: from: Vec2, to: Vec2, way: Vec2, long: f32, level: f32, next_level: f32, half: f32, next_half: f32, own: f32, next_own: f32
 
 # What there is in one place. `water` is how high the water stands, over the ground or
 # under it, `flow` which way it runs and how fast, `damp` how near fresh water is, and
@@ -202,9 +206,7 @@ define beside_line(c: Course, x: f32, z: f32) -> TerrainBeside:
             at = i
             at_part = far / p.long
         if c.ring:
-            # The very numbers that the next one starts with, or a place on a level with
-            # them is crossed twice or not at all.
-            next = c.line[if i + 1 < length(c.line) then i + 1 else 0].from
+            next = p.to
             if (p.from.y > z) is not (next.y > z) and a < (next.x - p.from.x) / (next.y - p.from.y) * b: inside = not inside
     if length(c.line) is 0: return TerrainBeside{far: nowhere_near, level: 0, half: 0, own: 0, way: vec2(1, 0), drop: 0, right: false, inside: false}
     p = c.line[at]
@@ -231,7 +233,8 @@ define bedded(g: Ground, level: f32, out: f32, bed: f32, reach: f32, steep: f32,
 # What one line makes of the ground in a place. `fine` is how close the places that are
 # asked about lie: what is narrower than that is made as wide.
 define shaped(c: Course, g: Ground, x: f32, z: f32, fine: f32, seed: number) -> Ground:
-    if x < c.low.x or z < c.low.y or x > c.top.x or z > c.top.y: return g
+    # A biome is a colour, and leaves the ground as it is.
+    if c.does is paint or x < c.low.x or z < c.low.y or x > c.top.x or z > c.top.y: return g
     b = beside_line(c, x, z)
     in_water = b.inside and c.does is lake
     if b.far > c.reach and not b.inside: return g
@@ -289,7 +292,7 @@ public define new_terrain(seed: number, nature: Nature = usual_nature(), biomes:
         loop x in [b.warm, b.wet, b.hilly, b.ground.x, b.ground.y, b.ground.z, b.patch.x, b.patch.y, b.patch.z]: stamp = stir(stamp, to_whole(x * 4096))
         loop g in b.grows: stamp = stir(stir(stamp, to_whole(g.often * 65536)), to_whole(g.tall * 4096))
     tones = loop b in biomes: collect Tone{warm: b.warm, wet: b.wet, hilly: b.hilly, ground: b.ground, patch: b.patch}
-    Terrain{seed: seed, nature: nature, biomes: biomes, tones: tones, lines: [], courses: [], stamp: stamp}
+    Terrain{seed: seed, nature: nature, biomes: biomes, tones: tones, lines: [], courses: [], squares: no_squares(), stamp: stamp}
 
 public define usual_nature() -> Nature:
     example usual_nature().high is 105
@@ -334,7 +337,34 @@ public define with_lines(t: Terrain, lines: list of Line) -> Terrain:
                         made = append(made, c)
                         news = append(news, c)
                 out.courses = made
+    out.squares = squares_of(out)
     out
+
+define no_squares() -> Squares: Squares{low: vec2(0, 0), wide: 1, more: 0, near: []}
+
+define squares_of(t: Terrain) -> Squares:
+    if length(t.courses) is 0: return no_squares()
+    edit low = t.courses[0].low
+    edit top = t.courses[0].top
+    loop c in t.courses:
+        low = vec2(lower(low.x, c.low.x), lower(low.y, c.low.y))
+        top = vec2(higher(top.x, c.top.x), higher(top.y, c.top.y))
+    wide = higher(higher(top.x - low.x, top.y - low.y) / squares_a_side, 8)
+    near = loop i in 0 until squares_a_side * squares_a_side:
+        corner = vec2(low.x + i % squares_a_side * wide, low.y + i // squares_a_side * wide)
+        # A little over the edge, for a place that is rounded into the square beside.
+        collect near_courses(t, vec2(corner.x - 0.1, corner.y - 0.1), vec2(corner.x + wide + 0.1, corner.y + wide + 0.1))
+    Squares{low: low, wide: wide, more: squares_a_side, near: near}
+
+squares_a_side = 16
+
+# The lines that may touch a place.
+define near_here(t: Terrain, x: f32, z: f32) -> list of Course:
+    q = t.squares
+    if q.more is 0: return []
+    a = (x - q.low.x) / q.wide
+    b = (z - q.low.y) / q.wide
+    if a < 0 or b < 0 or a >= q.more or b >= q.more then [] else q.near[to_whole(b) * q.more + to_whole(a)]
 
 define line_of(lines: list of Line, id: number) -> Line:
     loop l in lines:
@@ -423,7 +453,10 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
             q = places[i + 1]
             way = vec2(q.x - p.x, q.z - p.z)
             long = magnitude2(way)
-            out = append(out, Stretch{from: vec2(p.x, p.z), way: scale2(way, 1 / long), long: long, level: levels[i], next_level: levels[i + 1], half: halves[i], next_half: halves[i + 1], own: owns[i], next_own: owns[i + 1]})
+            out = append(out, Stretch{from: vec2(p.x, p.z), to: vec2(q.x, q.z), way: scale2(way, 1 / long), long: long, level: levels[i], next_level: levels[i + 1], half: halves[i], next_half: halves[i + 1], own: owns[i], next_own: owns[i + 1]})
+    # A ring ends with the very numbers that it starts with, or a place on a level with them is
+    # crossed twice or not at all.
+    if ring and length(out) > 0: out[length(out) - 1] = Stretch{..out[length(out) - 1], to: out[0].from}
     Course{id: line.id, does: does, biome: biome_number(t, line.kind), ring: ring, high: line.high, reach: reach, low: vec2(low.x - reach, low.y - reach), top: vec2(top.x + reach, top.y + reach), line: out, stamp: stir(stamp, work_number(does))}
 
 # With a place at least every `step`, on straight ways too.
@@ -497,12 +530,12 @@ define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: li
 
 public define ground_at(t: Terrain, p: Vec3) -> Ground:
     example ground_at(new_terrain(1), vec3(5, 0, 5)) is ground_at(new_terrain(1), vec3(5, 9, 5))
-    ground_here(t, t.courses, p.x, p.z, 0)
+    ground_here(t, near_here(t, p.x, p.z), p.x, p.z, 0)
 
 # How high the ground is, also under water.
 public define high_at(t: Terrain, p: Vec3) -> f32:
     example high_at(new_terrain(1), vec3(5, 0, 5)) is not high_at(new_terrain(2), vec3(5, 0, 5))
-    ground_here(t, t.courses, p.x, p.z, 0).high
+    ground_here(t, near_here(t, p.x, p.z), p.x, p.z, 0).high
 
 # How high the water stands, or none where it is dry.
 public define water_at(t: Terrain, p: Vec3) -> maybe f32:
@@ -649,7 +682,7 @@ define most_of_it(parts: list of f32) -> number:
 public define biome_at(t: Terrain, p: Vec3) -> text:
     example biome_at(with_lines(new_terrain(1), [draw_land(1, "desert", [vec3(-60, 0, -60), vec3(60, 0, -60), vec3(60, 0, 60), vec3(-60, 0, 60)])]), vec3(0, 0, 0)) is "desert"
     g = ground_at(t, p)
-    t.biomes[most_of_it(shares(t, t.courses, g, p.x, p.z))].name
+    t.biomes[most_of_it(shares(t, near_here(t, p.x, p.z), g, p.x, p.z))].name
 
 # The colour of the ground in a place. `up` is 1 where it is flat and 0 on a cliff.
 define paint_at(t: Terrain, courses: list of Course, g: Ground, x: f32, z: f32, up: f32) -> Vec3:
@@ -675,7 +708,7 @@ define paint_at(t: Terrain, courses: list of Course, g: Ground, x: f32, z: f32, 
 # The colour the ground has in a place, where it is `up`: 1 is flat and 0 a cliff.
 public define paint_of(t: Terrain, p: Vec3, up: f32) -> Vec3:
     example paint_of(new_terrain(1), vec3(5, 0, 5), 1) is not paint_of(new_terrain(1), vec3(5, 0, 5), 0)
-    paint_at(t, t.courses, ground_at(t, p), p.x, p.z, up)
+    paint_at(t, near_here(t, p.x, p.z), ground_at(t, p), p.x, p.z, up)
 
 # The biomes there are if nobody says anything else.
 public define usual_biomes() -> list of Biome:
@@ -765,7 +798,7 @@ public define trees_over(t: Terrain, p: Vec3) -> Vec4:
     thick = groves_at(t, p.x, p.z)
     edit paint = vec3(0, 0, 0)
     edit hidden: f32 = 0
-    loop i, much in shares(t, t.courses, g, p.x, p.z):
+    loop i, much in shares(t, near_here(t, p.x, p.z), g, p.x, p.z):
         if much > 0.02:
             loop w in t.biomes[i].grows:
                 if w.tall > 2.5 and w.sprout is not boulder:
@@ -881,12 +914,34 @@ define near_courses(t: Terrain, low: Vec2, top: Vec2) -> list of Course:
     loop c in t.courses:
         if c.low.x < top.x and c.low.y < top.y and c.top.x > low.x and c.top.y > low.y:
             if c.ring:
-                # Inside or outside takes all of it to tell.
-                out = append(out, c)
+                # A ring tells inside from outside too, and inside it, how far off it is may
+                # count wherever one stands. So what may be nearest to a place in the square,
+                # and what is crossed on the way out of it to the right.
+                edit least: f32 = 1000000000000
+                loop s in c.line: least = lower(least, farthest_off(s, low, top))
+                sides = loop s in c.line where nearest_off(s, low, top) <= least + 0.1 or crosses(s, low, top): collect s
+                edit comes = false
+                loop s in sides:
+                    if nearest_off(s, low, top) <= c.reach: comes = true
+                if comes or beside_line(c, (low.x + top.x) / 2, (low.y + top.y) / 2).inside: out = append(out, Course{..c, line: sides})
             else:
                 near = loop s in c.line where touches(s, c.reach, low, top): collect s
                 if length(near) > 0: out = append(out, Course{..c, line: near})
     out
+
+# How far at least it is from any place in the square to a stretch, and how far at most.
+define nearest_off(s: Stretch, low: Vec2, top: Vec2) -> f32:
+    a = higher(higher(lower(s.from.x, s.to.x) - top.x, low.x - higher(s.from.x, s.to.x)), 0)
+    b = higher(higher(lower(s.from.y, s.to.y) - top.y, low.y - higher(s.from.y, s.to.y)), 0)
+    sqrt(a * a + b * b)
+
+define farthest_off(s: Stretch, low: Vec2, top: Vec2) -> f32:
+    a = higher(abs(s.from.x - low.x), abs(s.from.x - top.x))
+    b = higher(abs(s.from.y - low.y), abs(s.from.y - top.y))
+    sqrt(a * a + b * b)
+
+define crosses(s: Stretch, low: Vec2, top: Vec2) -> truth:
+    higher(s.from.x, s.to.x) >= low.x and lower(s.from.y, s.to.y) <= top.y and higher(s.from.y, s.to.y) >= low.y
 
 define touches(s: Stretch, reach: f32, low: Vec2, top: Vec2) -> truth:
     end = add2(s.from, scale2(s.way, s.long))
@@ -1207,6 +1262,18 @@ define test_tiles_meet_and_hold_what_is_asked():
         p = a.ground.corners[f.a].at
         front = cross(sub(a.ground.corners[f.b].at, p), sub(a.ground.corners[f.c].at, p))
         require front.y > -0.001
+
+define test_what_lies_near_is_all_that_counts():
+    ring = [vec3(-90, 0, -70), vec3(10, 0, -120), vec3(80, 0, -20), vec3(20, 0, 10), vec3(60, 0, 90), vec3(-80, 0, 60)]
+    lines = [
+        Line{..draw_land(1, "shore", loop p in ring: collect scale(p, 1.6)), wide: 40}, draw_land(2, "ridge", [vec3(-60, 0, -50), vec3(40, 0, -60)]), draw_land(3, "lake", loop p in ring: collect scale(p, 0.4)),
+        draw_land(4, "river", [vec3(30, 0, 30), vec3(120, 0, 50)]), draw_land(5, "road", [vec3(-100, 0, 40), vec3(90, 0, 60)]), draw_land(6, "desert", ring)]
+    t = with_lines(dry_land(4), lines)
+    loop i in 0 until 2500:
+        p = vec3(i % 50 * 8.37 - 209, 0, i // 50 * 8.37 - 209)
+        g = ground_here(t, t.courses, p.x, p.z, 0)
+        require ground_at(t, p) is g
+        require paint_of(t, p, 1) is paint_at(t, t.courses, g, p.x, p.z, 1)
 
 define test_a_river_runs_down_to_the_sea():
     t = new_terrain(3)

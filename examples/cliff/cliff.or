@@ -1,0 +1,549 @@
+# Cliffs among the clouds, to shape by hand: pull the rock out, dig in it, smooth it, let a new one
+# loose in the air, and draw a ring on top for a castle. The castle stays when the rock is changed,
+# and all of it can be taken back.
+#
+#   orbit run cliff.or           in a window: 1 to 6 choose a tool, Z takes back and X does again,
+#                                - and + the size, and left and right turn the hour
+#   orbit run cliff.or -- count  what is made, and how long it takes
+#   orbit web cliff.or           for the page, where index.html has the buttons
+
+use clay
+use patchwork
+use plan
+use render
+use rules
+use sculpt
+use terrain
+use window
+
+# A moment there has been. Two that follow each other share every cube that is the same.
+type Moment: rock: Clay, rings: list of Line
+# A castle that stands: the ring it came from, the rock under it, and its stones.
+type Castle: ring: Line, floor: ClayFloor, built: list of Built
+# `kept` is every moment, `now` the one that is shown. `doing` is what the hand has begun: `from`
+# is where, and `rock` and `rings` are as they were before it.
+type Cliffs: rock: Clay, rings: list of Line, kept: list of Moment, now: number, next: number, skin: ClaySkin, castles: list of Castle, doing: Act, busy: truth, from: Vec3, path: list of Vec3, news: list of ClayTile
+type Seat: at: Vec3, turned: f32, tilt: f32, far: f32, hour: f32, tool: number, size: f32
+
+tools = ["pull", "dig", "smooth", "cliff", "castle", "look"]
+castle_tool = 4
+look_tool = 5
+grain = 0.9
+see_far = 900
+# So many moments are kept. A stroke is about half a megabyte.
+most_kept = 80
+
+# --- What there is ---
+
+define ring_from(middle: Vec3, wide: f32, deep: f32) -> list of Vec3:
+    loop k in 0 to 16:
+        r = round_at(k % 16 / 16)
+        collect vec3(middle.x + r.x * wide, middle.y, middle.z + r.y * deep)
+
+define castle_ring(id: number, points: list of Vec3) -> Line: Line{id: id, kind: "castle", points: points, high: 1, wide: 1}
+
+define first_strokes() -> list of Stroke:
+    [
+        stroke(Act.cliff, [vec3(0, 0, 0)], 36),
+        stroke(Act.cliff, [vec3(66, 15, -22)], 15),
+        stroke(Act.cliff, [vec3(-58, -17, 26)], 12),
+        # A nose of rock out over the clouds, and a bridge that nobody built.
+        stroke(Act.pull, [vec3(24, -7, 18), vec3(40, -5, 28), vec3(52, 1, 33)], 8),
+        stroke(Act.pull, [vec3(26, -4, -12), vec3(40, 6, -17), vec3(56, 11, -21)], 5)
+    ]
+
+define new_cliffs() -> Cliffs:
+    rock = kneaded(first_strokes(), grain)
+    rings = [castle_ring(1, ring_from(vec3(-5, 1, -4), 23, 21))]
+    edit c = Cliffs{rock: rock, rings: rings, kept: [Moment{rock: rock, rings: rings}], now: 0, next: 2, skin: new_skin(), castles: [], doing: Act.pull, busy: false, from: vec3(0, 0, 0), path: [], news: []}
+    follow_rock(edit c, true)
+    c
+
+# Makes the walls that have changed, and the castles that stand on them: `all` of them when the hand
+# has let go, and until then only those whose ring is another.
+define follow_rock(edit c: Cliffs, all: truth):
+    if skin_over(edit c.skin, c.rock):
+        loop n in c.skin.new: c.news = append(c.news, c.skin.tiles[n])
+    before = c.castles
+    c.castles = loop ring in c.rings:
+        edit made: maybe Castle = none
+        loop old in before:
+            if old.ring is ring and not all: made = some(old)
+        collect choose made:
+            some(old) then old
+            none then raised(c.rock, ring, before)
+
+define raised(rock: Clay, ring: Line, before: list of Castle) -> Castle:
+    edit low = ring.points[0]
+    edit high = low
+    edit y: f32 = 0
+    loop p in ring.points:
+        low = vec3(min(low.x, p.x), 0, min(low.z, p.z))
+        high = vec3(max(high.x, p.x), 0, max(high.z, p.z))
+        y += p.y / length(ring.points)
+    middle = mix(low, high, 0.5)
+    reach = min(max(high.x - low.x, high.z - low.z) * 0.5, 60) + 5
+    floor = new_floor(rock, vec3(middle.x, y, middle.z), reach)
+    # What stands on the same rock as before keeps its stones.
+    loop old in before:
+        if old.ring is ring and old.floor.high is floor.high and old.floor.there is floor.there: return old
+    lines = castle_lines(ring, (p: Vec3) -> truth: is_floor(floor, p))
+    Castle{ring: ring, floor: floor, built: build(lines, on_floor(floor), castle_rules)}
+
+define remember(edit c: Cliffs):
+    edit kept = append(part(c.kept, 0, c.now + 1), Moment{rock: c.rock, rings: c.rings})
+    if length(kept) > most_kept: kept = part(kept, 1, length(kept))
+    c.kept = kept
+    c.now = length(kept) - 1
+
+# --- What a hand does ---
+
+# Where a look comes to the plane through `p` that is turned to the eye.
+define on_plane(v: View, way: Vec3, p: Vec3) -> Vec3:
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    add(v.eye.from, scale(way, dot(sub(p, v.eye.from), ahead) / max(dot(way, ahead), 0.05)))
+
+# True when the hand has taken hold of something.
+define hand_down(edit c: Cliffs, it: Seat, v: View, way: Vec3) -> truth:
+    if it.tool is look_tool: return false
+    hit = touched(c.rock, v.eye.from, way, see_far)
+    edit at = on_plane(v, way, it.at)
+    choose hit:
+        some(p) then at = p
+        none then:
+            if it.tool is not 3: return false
+    c.busy = true
+    c.path = [at]
+    c.from = at
+    c.doing = if it.tool is 0 then Act.pull else if it.tool is 1 then Act.dig else if it.tool is 2 then Act.smooth else if it.tool is 3 then Act.cliff else Act.level
+    if it.tool is 1 or it.tool is 2:
+        knead(edit c.rock, stroke(c.doing, [at], it.size))
+        follow_rock(edit c, false)
+    if it.tool is castle_tool:
+        c.rings = append(c.rings, castle_ring(c.next, [at]))
+        c.next += 1
+    true
+
+define hand_on(edit c: Cliffs, it: Seat, v: View, ways: list of Vec3):
+    before = c.kept[c.now]
+    last = ways[length(ways) - 1]
+    if it.tool is 0:
+        # Back over where it has been takes that away again.
+        loop way in ways:
+            p = on_plane(v, way, c.from)
+            edit until_there = length(c.path)
+            loop n in 1 until length(c.path) - 1:
+                if n < until_there and distance(c.path[n], p) < it.size * 0.45: until_there = n + 1
+            c.path = part(c.path, 0, until_there)
+            if distance(c.path[length(c.path) - 1], p) > it.size * 0.4: c.path = append(c.path, p)
+        tip = on_plane(v, last, c.from)
+        if distance(tip, c.from) < 1: return
+        # It begins a bit into the rock, or it would hang in a thread.
+        root = add(c.from, scale(norm(sub(v.eye.at, v.eye.from)), it.size * 0.4))
+        c.rock = before.rock
+        knead(edit c.rock, stroke(Act.pull, append([root] + part(c.path, 1, length(c.path)), tip), it.size))
+        follow_rock(edit c, false)
+    if it.tool is 1 or it.tool is 2:
+        edit any = false
+        loop way in ways:
+            choose touched(c.rock, v.eye.from, way, see_far):
+                some(p) then:
+                    if distance(p, c.path[length(c.path) - 1]) > it.size * 0.3:
+                        # Never through the air to a rock far behind.
+                        if distance(p, c.path[length(c.path) - 1]) < it.size * 4: go_on(edit c.rock, p)
+                        else: knead(edit c.rock, stroke(c.doing, [p], it.size))
+                        c.path = append(c.path, p)
+                        any = true
+                none then: 0
+        if any: follow_rock(edit c, false)
+    if it.tool is 3:
+        wide = clamp(distance(on_plane(v, last, c.from), c.from), 0, 44)
+        if wide < 7: return
+        c.rock = before.rock
+        knead(edit c.rock, stroke(Act.cliff, [c.from], wide))
+        follow_rock(edit c, false)
+    if it.tool is castle_tool:
+        loop way in ways:
+            choose touched(c.rock, v.eye.from, way, see_far):
+                some(p) then:
+                    if distance(p, c.path[length(c.path) - 1]) > 1.2 and abs(p.y - c.from.y) < 14: c.path = append(c.path, p)
+                none then: 0
+        id = c.rings[length(c.rings) - 1].id
+        c.rings = append(before.rings, castle_ring(id, c.path))
+        follow_rock(edit c, false)
+
+define hand_up(edit c: Cliffs, it: Seat):
+    if not c.busy: return
+    c.busy = false
+    before = c.kept[c.now]
+    if it.tool is 3 and length(c.rock.strokes) is length(before.rock.strokes): knead(edit c.rock, stroke(Act.cliff, [c.from], it.size * 2.4))
+    follow_rock(edit c, true)
+    # A ring in the air, or where the rock has gone, is nothing.
+    kept = loop s in c.castles where length(s.built) > 0: collect s.ring
+    if length(kept) < length(c.rings):
+        c.rings = kept
+        follow_rock(edit c, false)
+    if length(c.rock.strokes) is not length(before.rock.strokes) or c.rings is not before.rings: remember(edit c)
+
+# --- What the page and the window ask for ---
+
+define cliffs() -> Cliffs: slot_get("cliffs")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define start():
+    slot_set("cliffs", new_cliffs())
+    sit(Seat{at: vec3(3, -2, 0), turned: 0.62, tilt: 0.2, far: 150, hour: 9.4, tool: 0, size: 6})
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
+public define set_hour(hour: f32): sit(Seat{..seat(), hour: hour})
+public define set_size(size: f32): sit(Seat{..seat(), size: clamp(size, 2, 16)})
+public define moments() -> number: length(cliffs().kept)
+public define moment() -> number: cliffs().now
+
+public define go_to(moment: number):
+    edit c = cliffs()
+    slot_set("cliffs", 0)
+    c.now = clamp(moment, 0, length(c.kept) - 1)
+    c.busy = false
+    c.rock = c.kept[c.now].rock
+    c.rings = c.kept[c.now].rings
+    follow_rock(edit c, true)
+    slot_set("cliffs", c)
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, -0.75, 1.45), far: clamp(it.far / closer, 14, 330)})
+
+public define slide(x: f32, y: f32):
+    it = seat()
+    by = it.far * 0.0014
+    to = add(it.at, add(scale(vec3(cos(it.turned), 0, 0 - sin(it.turned)), 0 - x * by), vec3(0, y * by, 0)))
+    sit(Seat{..it, at: vec3(clamp(to.x, -160, 160), clamp(to.y, -70, 90), clamp(to.z, -160, 160))})
+
+# Lets go of what a hand has begun, when it turned out to be two fingers that look around.
+public define let_go():
+    c = cliffs()
+    if c.busy: go_to(c.now)
+    slot_set("turns", 0)
+
+# --- How it is drawn ---
+
+all_forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+all_sprouts = [Sprout.oak, Sprout.fir, Sprout.bush, Sprout.boulder, Sprout.tuft, Sprout.flower, Sprout.fern]
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.3, fine: 7}
+leaves = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.55, fine: 2.2}
+
+# `sewn_in` says which patch each cube is, by its place.
+type Drawn: render: Render, rock: Patchwork, rock_look: Look, sewn_in: table of number, forms: Mixed, stones: Given, panes: Given, lamps: list of Lamp, sprouts: Mixed, trees: Given, herbs: Given, clouds: Mixed, cloud_look: Look, standing: list of Castle, fresh: truth
+
+define begin(_s: Screen) -> Drawn:
+    if slot_get_number("started") is 0:
+        start()
+        slot_set("started", 1)
+    nothing: list of Copy = []
+    Drawn{
+        render: new_render(), rock: new_patchwork(320, 1100, 2176), rock_look: patch_look(shader_of(paint_rock)), sewn_in: {},
+        forms: mixed(loop f in all_forms: collect form_mesh(f), 44), stones: keep_data(nothing), panes: keep_data(nothing), lamps: [],
+        sprouts: mixed(loop p in all_sprouts: collect sprout_mesh(p), 48), trees: keep_data(nothing), herbs: keep_data(nothing),
+        clouds: mixed(loop k in 0 until 3: collect cloud_mesh(k), 512), cloud_look: own_look(shader_of(paint_cloud)), standing: [], fresh: true}
+
+# Balls of air on balls of air, flat below.
+define cloud_mesh(seed: number) -> Mesh:
+    luck = (n: number) -> f32: chance_of(seed * 977 + n)
+    edit all = [lump_ball(vec3(0, 0.02, 0), vec3(0.62, 0.17, 0.4), 0.05)]
+    loop n in 0 until 14:
+        x: f32 = (luck(n) - 0.5) * 1.25
+        far = 1 - abs(x) * 1.3
+        wide = 0.12 + 0.17 * far * (0.6 + 0.4 * luck(n + 20))
+        at = vec3(x, 0.02 + (wide * 0.5 + luck(n + 40) * 0.3) * far, (luck(n + 60) - 0.5) * 0.6 * far)
+        all = append(all, lump_ball(at, vec3(wide, wide * 0.92, wide), 0.025))
+        # Smaller ones out of each.
+        loop k in 0 until 4:
+            r = round_at(luck(n * 7 + k + 100))
+            up = 0.15 + 0.8 * luck(n * 7 + k + 300)
+            side = sqrt(1 - up * up)
+            small = wide * (0.32 + 0.2 * luck(n * 7 + k + 500))
+            all = append(all, lump_ball(add(at, scale(vec3(r.x * side, up, r.y * side), wide * 0.88)), vec3(small, small, small), 0.015))
+    all = append(all, hollow(lump_ball(vec3(0, -0.72, 0), vec3(1.6, 0.66, 1.6), 0.06)))
+    skin_of(all, vec3(-1.05, -0.3, -0.75), vec3(1.05, 1, 0.75), 0.045)
+
+define chance_of(n: number) -> f32: dice(numbered(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), n), 1)
+
+# A sea of clouds under all of it, and some that stand higher farther off. They go with the
+# wind, and come back in on the other side far out where nobody sees it.
+define clouds_now(m: Mixed, time: f32) -> list of Copy:
+    edit out: list of Copy = []
+    loop n in 0 until 118:
+        low = n < 96
+        wide = if low then 80 + 90 * chance_of(n + 7) else 70 + 110 * chance_of(n + 7)
+        x = (chance_of(n + 200) * 1600 + time * (if low then 1.6 else 2.4)) % 1600 - 800
+        z = chance_of(n + 400) * 1600 - 800
+        near = sqrt(x * x + z * z)
+        y = if low then -96 - 26 * chance_of(n + 600) else -40 + 120 * chance_of(n + 600)
+        if low or near > 230: out = out + as_kind(m, n % 3, Copy{at: vec3(x, y, z), turned: part_turn(vec3(0, 1, 0), chance_of(n + 800)), size: vec3(wide, wide * (if low then 0.6 else 0.85), wide), paint: vec3(1, 1, 1)})
+    out
+
+define is_pane(p: Shown) -> truth: p.paint.x > 0.99
+
+define place_of(t: ClayTile) -> text: "{t.i} {t.j} {t.k}"
+
+define show_all(edit d: Drawn, edit c: Cliffs):
+    # The newest of each cube that has been made since the last picture.
+    changed = length(c.news) > 0 or length(c.skin.gone) > 0
+    if changed:
+        edit there: table of truth = {}
+        loop t in c.skin.tiles: there[place_of(t)] = true
+        edit left: table of number = {}
+        edit fresh: table of truth = {}
+        loop t in c.news: fresh[place_of(t)] = true
+        loop name, n in d.sewn_in:
+            if has(there, name) and not has(fresh, name): left[name] = n
+            else: rip(edit d.rock, n)
+        loop t in c.skin.tiles:
+            name = place_of(t)
+            if has(fresh, name) and length(t.walls.faces) > 0: left[name] = sew(edit d.rock, t.walls, loop p in t.paints: collect vec4(p.x, p.y, p.z, 1))
+        d.sewn_in = left
+        c.news = []
+        c.skin.gone = []
+    same = length(c.castles) is length(d.standing) and are_same(c.castles, d.standing)
+    if not same or d.fresh: show_castles(edit d, c.castles)
+    if changed and not c.busy or not same or d.fresh: show_green(edit d, c)
+    d.fresh = false
+
+define are_same(a: list of Castle, b: list of Castle) -> truth:
+    loop n in 0 until length(a):
+        if a[n].ring is not b[n].ring or a[n].floor.high is not b[n].floor.high: return false
+    true
+
+define show_castles(edit d: Drawn, castles: list of Castle):
+    edit stones: list of Copy = []
+    edit panes: list of Copy = []
+    d.lamps = []
+    loop s in castles:
+        loop i, form in all_forms:
+            loop p in pieces(s.built, form):
+                one = as_kind(d.forms, i, Copy{at: p.at, turned: p.turned, size: p.size, paint: p.paint})
+                if is_pane(p):
+                    panes = panes + one
+                    if length(d.lamps) < 60: d.lamps = append(d.lamps, Lamp{at: add(p.at, turn(p.turned, vec3(0, 0, 0.8))), reach: 6, colour: vec3(1.5, 0.75, 0.27)})
+                else:
+                    loop q in one: stones = append(stones, q)
+    d.stones = replace_data(d.stones, stones)
+    d.panes = replace_data(d.panes, panes)
+    d.standing = castles
+
+# Woods and flowers by themselves wherever it is flat enough and nobody has built.
+define show_green(edit d: Drawn, c: Cliffs):
+    outlines = loop s in c.castles: collect outline_of_walls(s)
+    edit trees: list of Copy = []
+    edit herbs: list of Copy = []
+    loop t in c.skin.tiles:
+        loop g in t.grows:
+            if g.w < 0.2:
+                at = vec3(g.x, g.y, g.z)
+                own = to_whole(g.w * 65536) + to_whole(floor(g.x)) * 31 + to_whole(floor(g.z)) * 1013
+                a = chance_of(own)
+                b = chance_of(own + 1)
+                free = is_free(outlines, at)
+                # Trees keep together, with room between.
+                woods = value_there(g.x * 0.055, g.z * 0.055)
+                size = 0.75 + b * 0.6
+                if free and g.w < 0.012 + 0.034 * woods * woods:
+                    kind = if a < 0.6 then 0 else if a < 0.72 then 1 else if a < 0.94 then 2 else 3
+                    tall = (if kind is 0 then 6.2 else if kind is 1 then 8.4 else if kind is 2 then 1.7 else 1.4) * size
+                    green = mix(vec3(0.27, 0.42, 0.15), vec3(0.47, 0.55, 0.2), a)
+                    paint = if kind is 1 then vec3(0.17, 0.33, 0.2) else if kind is 3 then vec3(0.5, 0.49, 0.46) else green
+                    trees = trees + as_kind(d.sprouts, kind, Copy{at: sub(at, vec3(0, 0.12, 0)), turned: part_turn(vec3(0, 1, 0), b), size: vec3(tall, tall, tall), paint: paint})
+                else if free and g.w > 0.06:
+                    kind = if a < 0.74 then 4 else if a < 0.88 then 5 else 6
+                    paint = if kind is 5 then mix(vec3(0.95, 0.86, 0.5), vec3(0.78, 0.5, 0.76), b) else mix(vec3(0.36, 0.5, 0.18), vec3(0.55, 0.6, 0.25), b)
+                    herbs = herbs + as_kind(d.sprouts, kind, Copy{at: at, turned: part_turn(vec3(0, 1, 0), b), size: scale(vec3(0.7, 0.7, 0.7), size), paint: paint})
+    d.trees = replace_data(d.trees, trees)
+    d.herbs = replace_data(d.herbs, herbs)
+
+# Soft patches from 0 to 1.
+define value_there(x: f32, z: f32) -> f32:
+    i = to_whole(floor(x))
+    k = to_whole(floor(z))
+    u = x - i
+    w = z - k
+    luck = (a: number, b: number) -> f32: chance_of(a * 7919 + b * 104729)
+    (luck(i, k) * (1 - u) + luck(i + 1, k) * u) * (1 - w) + (luck(i, k + 1) * (1 - u) + luck(i + 1, k + 1) * u) * w
+
+define outline_of_walls(s: Castle) -> list of Vec3:
+    loop b in s.built:
+        if b.line.kind is "wall":
+            loop p in b.line.points: collect add(p, scale(norm(vec3(p.x - s.floor.at.x, 0, p.z - s.floor.at.z)), 3))
+    
+define is_free(outlines: list of list of Vec3, p: Vec3) -> truth:
+    flat = vec3(p.x, 0, p.z)
+    loop o in outlines:
+        if length(o) > 3 and is_inside(o, flat): return false
+    true
+
+define light_at(it: Seat) -> Daylight:
+    plain = day(it.hour)
+    # There is no ground under it, only air and clouds that are lit. High up the sky is deeper.
+    above = times(plain.above, vec3(0.5, 0.8, 1.12))
+    horizon = times(plain.horizon, vec3(0.76, 0.91, 1.05))
+    Daylight{..plain, above: above, horizon: horizon, below: scale(mix(horizon, above, 0.5), 0.9), fog: see_far, haze: 0, reach: clamp(it.far * 0.8, 50, 130), clouds: 0.25}
+
+define eye_of(it: Seat, s: Screen) -> Eye:
+    eye_round(it.at, it.turned, it.tilt, it.far * max(1, 1.05 / sqrt(s.width / max(s.height, 1))))
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    use_hands(s)
+    it = seat()
+    edit c = cliffs()
+    slot_set("cliffs", 0)
+    show_all(edit d, edit c)
+    slot_set("cliffs", c)
+    light = light_at(it)
+    v = view(s, eye_of(it, s), light, if light.stars > 0.25 then part(d.lamps, 0, min(length(d.lamps), 40)) else [])
+    glow = Material{rough: 0.2, metal: 0, glow: 0.25 + light.stars * 2.6, grain: 0.1, fine: 3}
+    draw_scene(edit d.render, v, [
+        sewn(d.rock, d.rock_look),
+        copies(d.forms.model, d.stones, masonry),
+        Copies{..copies(d.forms.model, d.panes, glow), shade: false},
+        leafy(copies(d.sprouts.model, d.trees, leaves)),
+        Copies{..copies(d.sprouts.model, d.herbs, leaves), shade: false, until: 140},
+        Copies{..copies(d.clouds.model, data(clouds_now(d.clouds, s.time)), matte), look: some(d.cloud_look), shade: false}])
+    d
+
+define use_hands(s: Screen):
+    loop i, key in ["1", "2", "3", "4", "5", "6"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "z"): go_to(moment() - 1)
+    if pressed(s, "x"): go_to(moment() + 1)
+    if pressed(s, "-"): set_size(seat().size - 1)
+    if pressed(s, "+"): set_size(seat().size + 1)
+    if held(s, "left") or held(s, "right"): set_hour((seat().hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
+    it = seat()
+    v = view(s, eye_of(it, s), day(12))
+    edit ways: list of Vec3 = []
+    edit c = cliffs()
+    slot_set("cliffs", 0)
+    loop e in s.events:
+        if e.what is "mouse_down" and e.key is "mouse_left":
+            # In the air there is nothing to take hold of, so the hand turns the view.
+            slot_set("turns", if hand_down(edit c, it, v, way_to(v, e.x, e.y)) then 0 else 1)
+        if e.what is "mouse_move" and c.busy: ways = append(ways, way_to(v, e.x, e.y))
+        if e.what is "mouse_up" and e.key is "mouse_left":
+            ways = slot_get("ways", part(ways, 0, 0)) + ways
+            if c.busy and length(ways) > 0: hand_on(edit c, it, v, ways)
+            slot_set("ways", part(ways, 0, 0))
+            ways = []
+            hand_up(edit c, it)
+            slot_set("turns", 0)
+    # What takes long is done more seldom, so that there is time to draw it.
+    ways = slot_get("ways", part(ways, 0, 0)) + ways
+    if c.busy and length(ways) > 0 and monotonic_ms() > slot_get_number("rests until"):
+        began = monotonic_ms()
+        hand_on(edit c, it, v, ways)
+        ways = []
+        slot_set("rests until", monotonic_ms() + (monotonic_ms() - began) // 2)
+    slot_set("ways", if c.busy then ways else part(ways, 0, 0))
+    slot_set("cliffs", c)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    x = (s.mouse_x - last.x) / s.scale
+    y = (s.mouse_y - last.y) / s.scale
+    if held(s, "mouse_middle"): slide(x, y)
+    else if held(s, "mouse_right") or slot_get_number("turns") is 1 and held(s, "mouse_left"): look_around(x, y, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- What the card does ---
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define paint_rock(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    near = 1 - softly(40, 170, distance(p, air.eye))
+    up = softly(0.6, 0.82, norm(s.facing).y)
+    large = noise_slope(vec3(p.x * 0.22, p.y * 0.3, p.z * 0.22))
+    # Rock splits in slabs along its layers, that lean a little, and in blocks across them.
+    lean = p.y + (large.w - 0.5) * 3 + p.x * 0.09
+    slab = noise_slope(vec3(p.x * 0.35, lean * 1.5, p.z * 0.35))
+    block = noise_slope(vec3(p.x * 1.1, p.y * 0.42, p.z * 1.1))
+    fine = noise_slope(scale(p, 3.9))
+    tiny = noise_slope(scale(p, 11))
+    # Darker in between the slabs, softly.
+    open_there = 1 - (1 - softly(0.3, 0.46, slab.w)) * (1 - up) * 0.55
+    grain = 1 + (large.w - 0.5) * 0.3 + (slab.w - 0.5) * 0.5 * (1 - up) + ((fine.w - 0.5) * 0.45 + (tiny.w - 0.5) * 0.35) * near
+    paint = vec3(pow(s.paint.x, 2.2), pow(s.paint.y, 2.2), pow(s.paint.z, 2.2))
+    rough = 1 - up * 0.8
+    slope = add(add(scale(vec3(slab.x * 0.35, slab.y * 1.5, slab.z * 0.35), 0.3 * rough), scale(vec3(block.x, block.y * 0.4, block.z), 0.3 * rough)), scale(add(vec3(fine.x, fine.y, fine.z), vec3(tiny.x, tiny.y, tiny.z)), 0.17 * near))
+    k = Skin{colour: scale(paint, grain * (0.45 + 0.55 * open_there)), facing: uneven(norm(s.facing), slope, 1), rough: 0.93, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# Light goes into a cloud and comes out softly, and its edge is thin enough to see the sky through.
+define paint_cloud(s: Surface, air: Air) -> Vec4:
+    p = s.place
+    n = noise_slope(vec3(p.x * 0.05, p.y * 0.07, p.z * 0.05))
+    m = noise_slope(vec3(p.x * 0.17, p.y * 0.2, p.z * 0.17))
+    facing = uneven(norm(s.facing), add(scale(vec3(n.x, n.y, n.z), 0.55), scale(vec3(m.x, m.y, m.z), 0.3)), 1)
+    way = norm(sub(p, air.eye))
+    sun = softly(-0.55, 0.9, dot(facing, air.sun))
+    through = pow(max(dot(way, air.sun), 0), 6) * 0.35
+    high = softly(-0.7, 0.8, facing.y)
+    light = add(scale(air.sunlight, 0.92 * sun + through), scale(mix(air.horizon, air.above, high * 0.6), 0.55 + 0.3 * high))
+    edge = pow(1 - clamp(0 - dot(way, norm(s.facing)), 0, 1), 2.2)
+    behind = sky(way, air)
+    whole = finished(light, p, air)
+    vec4(whole.x + (behind.x - whole.x) * edge, whole.y + (behind.y - whole.y) * edge, whole.z + (behind.z - whole.z) * edge, whole.w)
+
+# --- Is it the same everywhere? ---
+
+define sum_of(c: Cliffs) -> number:
+    edit sum = 0
+    loop t in c.skin.tiles:
+        loop q in t.walls.corners: sum = (sum * 31 + to_whole(q.at.x * 4096) + to_whole(q.at.y * 4096) * 7 + to_whole(q.facing.x * 65536)) % 1000000007
+    loop s in c.castles:
+        loop form in all_forms:
+            loop p in pieces(s.built, form): sum = (sum * 31 + to_whole(p.at.x * 4096) + to_whole(p.at.y * 4096) * 7 + to_whole(p.paint.x * 65536)) % 1000000007
+    sum
+
+public define sum() -> number: sum_of(cliffs())
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Cliffs among the clouds", 1280, 800, begin, frame)
+
+public define count_up():
+    a = monotonic_ms()
+    rock = kneaded(first_strokes(), grain)
+    b = monotonic_ms()
+    edit s = new_skin()
+    _ = skin_over(edit s, rock)
+    d = monotonic_ms()
+    edit faces = 0
+    edit most_corners = 0
+    edit most_faces = 0
+    loop t in s.tiles:
+        faces += length(t.walls.faces)
+        most_corners = max(most_corners, length(t.walls.corners))
+        most_faces = max(most_faces, length(t.walls.faces))
+    print_line("the rock: {length(rock.cubes)} cubes in {b - a} ms, {faces} faces in {d - b} ms, at most {most_corners} corners and {most_faces} faces in one")
+    ring = castle_ring(1, ring_from(vec3(-5, 1, -4), 23, 21))
+    e = monotonic_ms()
+    castle = raised(rock, ring, [])
+    f = monotonic_ms()
+    edit stones = 0
+    loop form in all_forms: stones += length(pieces(castle.built, form))
+    print_line("a castle: {length(castle.built)} lines and {stones} pieces in {f - e} ms")
+    edit c = rock
+    g = monotonic_ms()
+    loop n in 1 to 10:
+        c = rock
+        knead(edit c, stroke(Act.pull, [vec3(-30, -4, 0), vec3(-30 - n * 2, n * 0.8, 0)], 6))
+        _ = skin_over(edit s, c)
+    h = monotonic_ms()
+    print_line("a pull follows the hand in {(h - g) / 10} ms")
+    start()
+    print_line("sum {sum()}")
