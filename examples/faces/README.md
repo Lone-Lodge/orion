@@ -14,5 +14,5 @@ orbit web faces.or            # then open index.html from a web server
 - "Somebody else" makes a new face, with other hair and another voice.
 - The quarrel is [`quarrel.film`](quarrel.film): what they say, what they feel and who they look at, as text.
 
-The faces are the orb [`face`](../../orbs/face), the voices [`voice`](../../orbs/voice), the heads are made by
-[`sculpt`](../../orbs/sculpt), the hair is [`hair`](../../orbs/hair) and the scene [`film`](../../orbs/film).
+The faces and their hair are the orb [`face`](../../orbs/face), the voices [`voice`](../../orbs/voice), the jerseys are made by
+[`sculpt`](../../orbs/sculpt) and the scene [`film`](../../orbs/film).
