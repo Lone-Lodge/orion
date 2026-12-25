@@ -418,10 +418,10 @@ public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of
     add(sum, scale(k.colour, k.glow))
 
 # What one sees from `place` along `way`, as in a mirror: the things that are in the
-# picture, as they were in the picture before, and otherwise the sky.
+# picture, as they were in the picture before, others as the blocks that light bounces on,
+# and otherwise the sky.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define mirrored(place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air) -> Vec3:
-    rest = sky(way, air)
+public define mirrored(place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
     # Half way between the way back to the eye and the way of the light the mirror faces.
     facing = norm(add(way, norm(sub(air.eye, place))))
     edit near: f32 = 0
@@ -439,14 +439,15 @@ public define mirrored(place: Vec3, way: Vec3, air: Air, depths: Picture, before
                 break
         near = far
         far = far * 1.22 + 0.2
-    if not found: return rest
+    if not found: return in_blocks(place, facing, way, sky(way, air), blocks)
     loop _i in 0 until 6:
         middle = (near + far) * 0.5
         past = how_behind(add(place, scale(way, middle)), air, depths) > 0
         far = if past then middle else far
         near = if past then near else middle
     c = was_there(add(place, scale(way, far)), before, before_air)
-    mix(rest, vec3(c.x, c.y, c.z), c.w)
+    if c.w > 0.99: return vec3(c.x, c.y, c.z)
+    mix(in_blocks(place, facing, way, sky(way, air), blocks), vec3(c.x, c.y, c.z), c.w)
 
 # What is solid behind a place that one sees through, and the sky: the light from it, and as
 # the fourth number how many metres farther ahead it is, below 0 when it is before the place.
@@ -521,7 +522,7 @@ define bent(x: f32) -> f32:
 
 # --- How all is drawn that has no look of its own ---
 
-define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air) -> Vec4:
+define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
     small = noise_slope(scale(s.own, material.fine * 3.7))
     grain = coarse.w * 0.6 + small.w * 0.4
@@ -534,12 +535,12 @@ define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lam
     k = Skin{colour: colour, facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
     way = thrown_back(s.place, facing, air)
     edit seen = sky(way, air)
-    if k.rough < 0.45: seen = mix(mirrored(s.place, way, air, depths, before, before_air), seen, soft_step(0.25, 0.45, k.rough))
+    if k.rough < 0.45: seen = mix(mirrored(s.place, way, air, depths, before, before_air, blocks), seen, soft_step(0.25, 0.45, k.rough))
     finished(lit_with(k, s, seen, air, lamps, near_shade, far_shade, open), s.place, air)
 
 # A way to draw surfaces with colours of its own: `pixels` is `shader_of(f)`, where `f`
 # takes a `Surface` and then those it wants of `air`, `material`, `sheet`, `lamps`,
-# `near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `behind`, `mist_picture`
+# `near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `mist_picture`
 # and what is in `more`, by these names.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define own_look(pixels: text, cut: truth = false) -> Look:
@@ -765,14 +766,61 @@ grid_layers = 32
 # How much of the light a block with leaves in it stops.
 leaves_stop = 0.25
 
-define in_tile(p: Picture, layer: number, x: number, z: number) -> Vec4:
-    pixel_at(p, layer % 8 * grid_across + x, layer // 8 * grid_across + z)
+# All layers lie in one picture, eight in a row: the light that leaves a block, and as the
+# fourth number which way it faces, 0 when it is empty and 1 when it has leaves in it. Under
+# them is one more row, that says where each layer was, in whole blocks, and how large they are.
+define in_tile(blocks: Picture, layer: number, x: number, z: number) -> Vec4:
+    pixel_at(blocks, layer % 8 * grid_across + x, layer // 8 * grid_across + z)
 
-# Follows a ray through the blocks, from what faces `facing`. The light that comes along it,
-# and how much of the sky one sees that way, or below 0 when it began too close to something to
-# say. The back of something is dark, but leaves are lit on both sides and let light by.
-define follow(from: Vec3, facing: Vec3, way: Vec3, slabs: list of Slab, block_facing: Picture, block_light: Picture) -> Vec4:
-    cell = slabs[0].cell
+# What faces a way as one whole number that 16 bits can hold: the ball of ways folded to a
+# square of 44 by 44.
+define packed_way(n: Vec3) -> f32:
+    all = abs(n.x) + abs(n.y) + abs(n.z)
+    x = n.x / all
+    z = n.z / all
+    u = if n.y < 0 then (1 - abs(z)) * (if x < 0 then -1 else 1) else x
+    v = if n.y < 0 then (1 - abs(x)) * (if z < 0 then -1 else 1) else z
+    2 + floor((u * 0.5 + 0.5) * 43 + 0.5) * 44 + floor((v * 0.5 + 0.5) * 43 + 0.5)
+
+define way_of(code: f32) -> Vec3:
+    example dot(way_of(packed_way(norm(vec3(0.3, -0.8, 0.5)))), norm(vec3(0.3, -0.8, 0.5))) > 0.997 is true
+    example way_of(packed_way(vec3(0, 1, 0))).y > 0.99 is true
+    first = floor((code - 2) / 44)
+    u = first / 43 * 2 - 1
+    v = (code - 2 - first * 44) / 43 * 2 - 1
+    y = 1 - abs(u) - abs(v)
+    x = if y < 0 then (1 - abs(v)) * (if u < 0 then -1 else 1) else u
+    z = if y < 0 then (1 - abs(u)) * (if v < 0 then -1 else 1) else v
+    norm(vec3(x, y, z))
+
+# Where the layer that holds the height `y` begins, in blocks, and 1 as the fourth number, or 0
+# when it holds another height.
+define layer_low(blocks: Picture, y: f32, cell: f32) -> Vec4:
+    layer = to_whole(y - floor(y / grid_layers) * grid_layers + 0.5)
+    a = pixel_at(blocks, layer * 2, grid_layers // 8 * grid_across)
+    b = pixel_at(blocks, layer * 2 + 1, grid_layers // 8 * grid_across)
+    right = abs(b.y * 2048 + a.y - y) < 0.5 and a.w is cell
+    vec4(b.x * 2048 + a.x, y, b.z * 2048 + a.z, if right then 1 else 0)
+
+define block_at(blocks: Picture, low: Vec4, x: f32, y: f32, z: f32) -> Vec4:
+    column = to_whole(floor(x - low.x + 0.5))
+    row = to_whole(floor(z - low.z + 0.5))
+    if low.w < 0.5 or column < 0 or row < 0 or column >= grid_across or row >= grid_across: return vec4(0, 0, 0, -1)
+    in_tile(blocks, to_whole(y - floor(y / grid_layers) * grid_layers + 0.5), column, row)
+
+# How large the blocks are, or 0 when there are none.
+define cell_of(blocks: Picture) -> f32:
+    if blocks.width < grid_across * 8 then 0 else pixel_at(blocks, 0, grid_layers // 8 * grid_across).w
+
+# What a ray through the blocks comes to: the light along it, how much of the sky one sees that
+# way, or below 0 when it began too close to something to say, and the block it ended in, with
+# which way that faces and how many blocks away it is, 0 when it ended in none.
+type Met: light: Vec3, left: f32, block: Vec3, code: f32, far: f32
+
+# Follows a ray from what faces `facing`. The back of something is dark, but leaves are lit on
+# both sides and let light by.
+define follow(from: Vec3, facing: Vec3, way: Vec3, steps: number, blocks: Picture) -> Met:
+    cell = cell_of(blocks)
     p = scale(from, 1 / cell)
     edit x = floor(p.x)
     edit y = floor(p.y)
@@ -784,49 +832,73 @@ define follow(from: Vec3, facing: Vec3, way: Vec3, slabs: list of Slab, block_fa
     edit to_z = (if way.z > 0 then z + 1 - p.z else p.z - z) * each.z
     edit sum = vec3(0, 0, 0)
     edit left: f32 = 1
-    loop i in 0 until 160:
-        layer = to_whole(y - floor(y / grid_layers) * grid_layers + 0.5)
-        slab = slabs[layer]
-        column = to_whole(floor(x - slab.low.x / cell + 0.5))
-        row = to_whole(floor(z - slab.low.z / cell + 0.5))
-        if column < 0 or row < 0 or column >= grid_across or row >= grid_across or abs(slab.low.y / cell - y) > 0.5 or slab.cell is not cell: break
-        there = in_tile(block_facing, layer, column, row)
-        leaves = has_leaves(there)
-        if leaves and i > 0:
-            c = in_tile(block_light, layer, column, row)
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * leaves_stop))
+    edit far: f32 = 0
+    edit low = layer_low(blocks, y, cell)
+    loop i in 0 until steps:
+        there = block_at(blocks, low, x, y, z)
+        if there.w < 0: break
+        if there.w > 0.5 and there.w < 1.5 and i > 0:
+            sum = add(sum, scale(vec3(there.x, there.y, there.z), left * leaves_stop))
             left = left * (1 - leaves_stop)
             if left < 0.03: break
-        if there.w > 0.5 and not leaves:
-            fronts = vec3(there.x * 2 - 1, there.y * 2 - 1, there.z * 2 - 1)
-            if dot(fronts, way) < 0.05:
-                c = in_tile(block_light, layer, column, row)
-                return vec4(sum.x + c.x * left, sum.y + c.y * left, sum.z + c.z * left, 0)
+        if there.w > 1.5:
+            fronts = way_of(there.w)
             # What faces this so close lies against it, and the ray begins on its other side.
-            if i < 2 and dot(fronts, facing) < -0.5:
-                c = in_tile(block_light, layer, column, row)
-                return vec4(sum.x + c.x * left, sum.y + c.y * left, sum.z + c.z * left, 0)
+            if dot(fronts, way) < 0.05 or (i < 2 and dot(fronts, facing) < -0.5):
+                return Met{light: add(sum, scale(vec3(there.x, there.y, there.z), left)), left: 0, block: vec3(x, y, z), code: there.w, far: far}
             # Where it begins it is before what is there, and the first blocks that face the
             # same way are those of the thing one stands on. Of others so close one cannot tell.
-            if i > 2: return vec4(sum.x, sum.y, sum.z, 0)
-            if i > 0 and dot(fronts, facing) < 0.5: return vec4(0, 0, 0, -1)
+            if i > 2: return Met{light: sum, left: 0, block: vec3(0, 0, 0), code: 0, far: 0}
+            if i > 0 and dot(fronts, facing) < 0.5: return Met{light: vec3(0, 0, 0), left: -1, block: vec3(0, 0, 0), code: 0, far: 0}
         by_x = to_x < to_y and to_x < to_z
         by_y = not by_x and to_y < to_z
         by_z = not by_x and not by_y
+        far = if by_x then to_x else if by_y then to_y else to_z
         x += if by_x then (if way.x > 0 then 1 else -1) else 0
         y += if by_y then (if way.y > 0 then 1 else -1) else 0
         z += if by_z then (if way.z > 0 then 1 else -1) else 0
         to_x += if by_x then each.x else 0
         to_y += if by_y then each.y else 0
         to_z += if by_z then each.z else 0
-    vec4(sum.x, sum.y, sum.z, left)
+        if by_y: low = layer_low(blocks, y, cell)
+    Met{light: sum, left: left, block: vec3(0, 0, 0), code: 0, far: 0}
+
+# What a mirror shows of the things that are not in the picture: the blocks, even where one
+# goes over to the next, and `rest` where there are none.
+define in_blocks(place: Vec3, facing: Vec3, way: Vec3, rest: Vec3, blocks: Picture) -> Vec3:
+    cell = cell_of(blocks)
+    if cell <= 0: return rest
+    from = add(place, scale(facing, cell * 1.1))
+    m = follow(from, facing, way, 120, blocks)
+    if m.left < 0: return scale(rest, 0.3)
+    if m.code < 1.5: return add(m.light, scale(rest, m.left))
+    fronts = way_of(m.code)
+    on = add(scale(from, 1 / cell), scale(way, m.far + 0.5))
+    # Along the two sides that it faces the least.
+    flat_x = abs(fronts.x) < max(abs(fronts.y), abs(fronts.z))
+    flat_y = abs(fronts.y) < max(abs(fronts.x), abs(fronts.z)) or (flat_x and abs(fronts.y) <= abs(fronts.z))
+    out = sub(on, add(m.block, vec3(0.5, 0.5, 0.5)))
+    first = if flat_x then vec3(if out.x < 0 then -1 else 1, 0, 0) else vec3(0, if out.y < 0 then -1 else 1, 0)
+    second = if flat_x and flat_y then vec3(0, if out.y < 0 then -1 else 1, 0) else vec3(0, 0, if out.z < 0 then -1 else 1)
+    a = clamp(abs(dot(out, first)), 0, 0.5)
+    b = clamp(abs(dot(out, second)), 0, 0.5)
+    edit sum = vec3(0, 0, 0)
+    edit all: f32 = 0
+    loop i in 0 until 4:
+        at = add(m.block, add(scale(first, i % 2), scale(second, i // 2)))
+        c = block_at(blocks, layer_low(blocks, at.y, cell), at.x, at.y, at.z)
+        part = (if i % 2 is 0 then 1 - a else a) * (if i // 2 is 0 then 1 - b else b)
+        if c.w > 1.5:
+            sum = add(sum, scale(vec3(c.x, c.y, c.z), part))
+            all += part
+    scale(sum, 1 / max(all, 0.001))
 
 # The light that comes to a place that faces `facing`, from all it can see. `which` of
 # sixteen patterns, and `rays` for each of them: together they look evenly.
-define light_round(place: Vec3, facing: Vec3, which: number, rays: number, turned_by: f32, air: Air, slabs: list of Slab, block_facing: Picture, block_light: Picture) -> Vec3:
+define light_round(place: Vec3, facing: Vec3, which: number, rays: number, turned_by: f32, air: Air, blocks: Picture) -> Vec3:
     side = norm(if abs(facing.y) > 0.9 then cross(facing, vec3(1, 0, 0)) else cross(facing, vec3(0, 1, 0)))
     over = cross(side, facing)
-    cell = slabs[0].cell
+    cell = cell_of(blocks)
     from = add(place, scale(facing, cell * 1.1))
     above = mix(air.horizon, air.above, 0.55)
     edit sum = scale(around_it(facing, air), 0.002)
@@ -840,10 +912,10 @@ define light_round(place: Vec3, facing: Vec3, which: number, rays: number, turne
         # Not all from the same place, or one would see where the blocks begin and end.
         aside = part_of(j * 0.618 + turned_by * 1.37) - 0.5
         along = part_of(j * 0.755 + turned_by * 2.11) - 0.5
-        c = follow(add(from, scale(add(scale(side, aside), scale(over, along)), cell)), facing, way, slabs, block_facing, block_light)
+        c = follow(add(from, scale(add(scale(side, aside), scale(over, along)), cell)), facing, way, 160, blocks)
         sky_there = if way.y > 0 then above else air.below
-        if c.w >= 0:
-            sum = add(add(sum, vec3(min(c.x, 8), min(c.y, 8), min(c.z, 8))), scale(sky_there, c.w))
+        if c.left >= 0:
+            sum = add(add(sum, vec3(min(c.light.x, 8), min(c.light.y, 8), min(c.light.z, 8))), scale(sky_there, c.left))
             told += 1
     scale(sum, 1 / told)
 
@@ -864,7 +936,7 @@ type Rays: middle: Slab, rays: i32, turn: i32
 
 # `see_open`, but with light from the blocks. `lit_with` adds the light of the sky itself,
 # so that is taken away here.
-define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air: Air, slabs: list of Slab, block_facing: Picture, block_light: Picture, rays: Rays) -> Vec4:
+define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture, rays: Rays) -> Vec4:
     near = see_open(f, air, depths, before, before_air)
     away = away_at(depths, f.on, air)
     if away > air.far * 0.9: return near
@@ -874,7 +946,7 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
     within = inside_blocks(place, rays.middle)
     if within <= 0: return near
     which = (to_whole(floor(f.on.x * depths.width)) % 4) * 4 + to_whole(floor(f.on.y * depths.height)) % 4
-    all = light_round(place, facing, (which + rays.turn * 7) % 16, rays.rays, rays.turn * 0.7, air, slabs, block_facing, block_light)
+    all = light_round(place, facing, (which + rays.turn * 7) % 16, rays.rays, rays.turn * 0.7, air, blocks)
     sky_all = around_it(facing, air)
     # What shines in the light of the sky does so only as far as there is any.
     open = near.w * min((all.x + all.y + all.z) / max(sky_all.x + sky_all.y + sky_all.z, 0.0001), 1)
@@ -917,7 +989,7 @@ define has_leaves(c: Vec4) -> truth:
     c.w > 0.5 and c.x + c.y + c.z < 0.1
 
 # The same as `see_round`, for the blocks of a layer: this is how light bounces again.
-define see_blocks(f: Flat, air: Air, layer_facing: Picture, mine: Slab, slabs: list of Slab, block_facing: Picture, block_light: Picture) -> Vec4:
+define see_blocks(f: Flat, air: Air, layer_facing: Picture, mine: Slab, blocks: Picture) -> Vec4:
     x = to_whole(floor(f.on.x * grid_across))
     z = to_whole(floor(f.on.y * grid_across))
     n = pixel_at(layer_facing, x, z)
@@ -926,7 +998,7 @@ define see_blocks(f: Flat, air: Air, layer_facing: Picture, mine: Slab, slabs: l
     place = add(mine.low, scale(vec3(x + 0.5, 0.5, z + 0.5), mine.cell))
     # No light at all from round about when only the sun is asked for.
     if mine.turn < 0: return less_sky(vec3(0, 0, 0), facing, air)
-    all = light_round(place, facing, (x * 5 + z * 3 + mine.turn) % 16, 8, mine.turn * 0.7, air, slabs, block_facing, block_light)
+    all = light_round(place, facing, (x * 5 + z * 3 + mine.turn) % 16, 8, mine.turn * 0.7, air, blocks)
     less_sky(all, facing, air)
 
 # `lit_with` adds the light of the sky itself, so that is taken away here.
@@ -941,11 +1013,29 @@ define on_tile(corner: number, _item: number, tile: LayerOf) -> Flat:
     layer = to_whole(tile.layer)
     c = square_corner(corner)
     x = (layer % 8 + c.x * 0.5 + 0.5) / 8
-    y = (layer // 8 + 0.5 - c.y * 0.5) / 4
+    y = (layer // 8 + 0.5 - c.y * 0.5) * grid_across / (grid_layers // 8 * grid_across + 1)
     Flat{at: vec4(x * 2 - 1, 1 - y * 2, 0, 1), on: vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)}
 
-define copy_layer(f: Flat, drawn: Picture) -> Vec4:
-    pixel_at(drawn, to_whole(floor(f.on.x * grid_across)), to_whole(floor(f.on.y * grid_across)))
+define copy_layer(f: Flat, layer_light: Picture, layer_facing: Picture) -> Vec4:
+    x = to_whole(floor(f.on.x * grid_across))
+    z = to_whole(floor(f.on.y * grid_across))
+    c = pixel_at(layer_light, x, z)
+    n = pixel_at(layer_facing, x, z)
+    vec4(c.x, c.y, c.z, if n.w < 0.5 then 0 else if has_leaves(n) then 1 else packed_way(norm(vec3(n.x * 2 - 1, n.y * 2 - 1, n.z * 2 - 1))))
+
+define under_tiles(corner: number, _item: number) -> Flat:
+    c = square_corner(corner)
+    x = (c.x * 0.5 + 0.5) / 8
+    y = grid_layers // 8 * grid_across + 0.5 - c.y * 0.5
+    Flat{at: vec4(x * 2 - 1, 1 - y / (grid_layers // 8 * grid_across + 1) * 2, 0, 1), on: vec2(c.x * 0.5 + 0.5, 0)}
+
+define write_places(f: Flat, slabs: list of Slab) -> Vec4:
+    i = to_whole(floor(f.on.x * grid_layers * 2))
+    it = slabs[i // 2]
+    if it.cell <= 0: return vec4(0, 0, 0, 0)
+    low = vec3(floor(it.low.x / it.cell + 0.5), floor(it.low.y / it.cell + 0.5), floor(it.low.z / it.cell + 0.5))
+    many = vec3(floor(low.x / 2048), floor(low.y / 2048), floor(low.z / 2048))
+    if i % 2 is 1 then vec4(many.x, many.y, many.z, 1) else vec4(low.x - many.x * 2048, low.y - many.y * 2048, low.z - many.z * 2048, it.cell)
 
 # --- The air ---
 
@@ -1408,7 +1498,7 @@ type Cutting: solid: Look, depth: Look, facing: Look, leafy: Look, mark: Work, g
 
 # What light round the eye takes. `slabs` is where each layer was when it was drawn, and
 # `next` the layer whose turn it is.
-type Round: open: Look, facing: Look, leafy: Look, bounce: Look, settle: Look, keep: Look, move: Look, black: Given, layer_facing: Given, layer_open: Given, layer_light: Given, facings: Given, lights: Given, slabs: list of Slab, middle: Slab, next: number
+type Round: open: Look, facing: Look, leafy: Look, bounce: Look, settle: Look, keep: Look, move: Look, say_where: Look, black: Given, layer_facing: Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number
 
 # What mist takes: how thick it is, its light, and all of it on the way to the eye.
 type Misting: look: Look, light: Look, gather: Look, cover: Look, thick: Given, lit: Given, gathered: Given
@@ -1643,9 +1733,13 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     draw_whole(r.see_missing, here.rough_missing, [lent, here.depths, r.near_shade, r.far_shade])
     draw_whole(r.even, here.missing, [here.rough_missing, here.depths])
     mist_picture = make_mist(edit r, v, lent)
+    # Without light that bounces there are no blocks, and a white pixel says so.
+    blocks = choose r.round:
+        some(w) then if r.bounce > 0 then w.blocks else r.white
+        none then r.white
     draw_on(here.drawn)
     background(vec4(0, 0, 0, 1))
-    there = {"mist_picture": mist_picture, "air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": if r.bounce > 0 then here.rough_open else here.open, "depths": here.depths, "before": before, "before_air": before_air, "behind": here.behind}
+    there = {"mist_picture": mist_picture, "air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": if r.bounce > 0 then here.rough_open else here.open, "depths": here.depths, "before": before, "before_air": before_air, "blocks": blocks, "behind": here.behind}
     edit clear = false
     loop i, c in all:
         # The sky comes after what is solid and before what one sees through it.
@@ -1720,7 +1814,7 @@ define see_all_round(r: Render, near: list of Given):
             draw_whole(r.open, out, near)
             return
     if r.bounce < 1: draw_whole(r.open, out, near)
-    else: draw_whole(w.open, out, near + [data(w.slabs), w.facings, w.lights, one(Rays{middle: w.middle, rays: if follows_well(r) then 2 else 1, turn: r.turned as i32})])
+    else: draw_whole(w.open, out, near + [w.blocks, one(Rays{middle: w.middle, rays: if follows_well(r) then 2 else 1, turn: r.turned as i32})])
 
 # What was settled goes on to the next picture too, so `rough_open` is used again for it.
 define settle_light(edit r: Render, air: Given, before_air: Given):
@@ -1752,10 +1846,10 @@ define draw_layers(edit r: Render, edit w: Round, v: View, air: Air, all: list o
         draw_on(w.layer_facing)
         background(vec4(0, 0, 0, 0))
         lent = one(above)
-        there = {"air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": w.layer_open, "depths": r.white, "before": w.black, "before_air": lent, "behind": w.black, "mist_picture": r.white}
+        there = {"air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": w.layer_open, "depths": r.white, "before": w.black, "before_air": lent, "blocks": w.black, "behind": w.black, "mist_picture": r.white}
         loop k, c in all:
             if c.shade and c.items.count > 0: put(if has(c.more, "leafy") then look_for(r, c, w.leafy, "leafy") else look_for(r, c, w.facing, "facing"), c, r.rooms[k], there)
-        draw_whole(w.bounce, w.layer_open, [lent, w.layer_facing, one(mine), data(w.slabs), w.facings, w.lights])
+        draw_whole(w.bounce, w.layer_open, [lent, w.layer_facing, one(mine), w.blocks])
         draw_on(w.layer_light)
         background(vec4(0, 0, 0, 0))
         loop k, c in all:
@@ -1764,11 +1858,10 @@ define draw_layers(edit r: Render, edit w: Round, v: View, air: Air, all: list o
                     some(own) then own
                     none then look_for(r, c, r.solid, "solid")
                 put(l, c, r.rooms[k], there)
-        draw_on(w.facings)
-        draw(w.move, 6, 1, [one(LayerOf{layer: layer as i32}), w.layer_facing])
-        draw_on(w.lights)
-        draw(w.move, 6, 1, [one(LayerOf{layer: layer as i32}), w.layer_light])
+        draw_on(w.blocks)
+        draw(w.move, 6, 1, [one(LayerOf{layer: layer as i32}), w.layer_light, w.layer_facing])
         w.slabs[layer] = mine
+        draw(w.say_where, 6, 1, [data(w.slabs)])
 
 # What is in a box, seen from above: x to the right, z down, and `high` metres up from `low`.
 define from_above(low: Vec3, wide: f32, high: f32) -> Mat4:
@@ -1778,14 +1871,14 @@ define from_above(low: Vec3, wide: f32, high: f32) -> Mat4:
 define new_round() -> Round:
     empty = Slab{low: vec3(0, -100000, 0), cell: 0, turn: 0}
     black = picture(1, 1, [4278190080])
-    facings = picture(grid_across * 8, grid_across * 4, [])
-    draw_on(facings)
+    blocks = light_picture(grid_across * 8, grid_layers // 8 * grid_across + 1)
+    draw_on(blocks)
     background(vec4(0, 0, 0, 0))
     Round{
         open: look(shader_of(whole), shader_of(see_round), plain: true), facing: own_look(shader_of(write_facing)), leafy: own_look(shader_of(write_leafy)),
-        bounce: look(shader_of(whole), shader_of(see_blocks), plain: true), settle: look(shader_of(whole), shader_of(settle), plain: true), keep: look(shader_of(whole), shader_of(as_it_is), plain: true), move: look(shader_of(on_tile), shader_of(copy_layer), plain: true), black: black,
+        bounce: look(shader_of(whole), shader_of(see_blocks), plain: true), settle: look(shader_of(whole), shader_of(settle), plain: true), keep: look(shader_of(whole), shader_of(as_it_is), plain: true), move: look(shader_of(on_tile), shader_of(copy_layer), plain: true), say_where: look(shader_of(under_tiles), shader_of(write_places), plain: true), black: black,
         layer_facing: picture(grid_across, grid_across, []), layer_open: light_picture(grid_across, grid_across), layer_light: light_picture(grid_across, grid_across),
-        facings: facings, lights: light_picture(grid_across * 8, grid_across * 4), slabs: loop _i in 0 until grid_layers: collect empty, middle: empty, next: 0}
+        blocks: blocks, slabs: loop _i in 0 until grid_layers: collect empty, middle: empty, next: 0}
 
 # Counts the mist for this picture, and answers what looks read. It is made the first time
 # there is any.
