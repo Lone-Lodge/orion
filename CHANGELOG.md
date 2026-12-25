@@ -137,6 +137,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"sea"` in `terrain`** - a coast with sea beyond it out of sight.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
+- **`hair` orb** - hair, manes and fur of tens of thousands of strands, straight or curly, that hang,
+  blow, follow the head and can be pulled, and look right against the light. `render` has
+  `skin_look`: skin that light goes a little way into, so that an ear glows. `examples/mane` is a
+  face and a highland cow in the evening sun.
 - **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
   is in the way, go along with what they are fastened to, tear when pulled too hard and can be
   cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all

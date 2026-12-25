@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `water`, `ui`, `vista`, `adventure`, `inspect` and `tree`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `water`, `ui`, `vista`, `adventure`, `inspect` and `tree`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb cloth water ui vista adventure inspect tree window; do
+for name in card render vfx glb cloth hair water ui vista adventure inspect tree window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -48,6 +48,8 @@ limit 100 "$work/cloth" > "$work/cloth.txt" 2>&1
 judge cloth "$work/cloth.txt" "cloth: hung"
 limit 100 "$work/adventure" > "$work/adventure.txt" 2>&1
 judge adventure "$work/adventure.txt" "adventure: drawn"
+limit 100 "$work/hair" > "$work/hair.txt" 2>&1
+judge hair "$work/hair.txt" "hair: grown"
 limit 100 "$work/water" > "$work/water.txt" 2>&1
 judge water "$work/water.txt" "water: drawn"
 limit 100 "$work/tree" > "$work/tree.txt" 2>&1
@@ -74,7 +76,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth water ui vista adventure inspect tree window; do
+    for name in card render vfx glb cloth hair water ui vista adventure inspect tree window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -85,6 +87,7 @@ else
     judge "page, glb" "$work/glb.page.txt" "glb: drawn"
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
+    judge "page, hair" "$work/hair.page.txt" "hair: grown"
     judge "page, water" "$work/water.page.txt" "water: drawn"
     judge "page, tree" "$work/tree.page.txt" "tree: grown"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
