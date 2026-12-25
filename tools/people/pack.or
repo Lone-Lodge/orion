@@ -1,0 +1,89 @@
+# Makes `orbs/mimic/people.moves`: how real people stand, walk, run, start, stop and turn.
+# See README.md for where the recordings come from, and how it is run.
+
+use bvh
+use math
+use mimic
+use motion
+
+# From which second to which of a recording is taken.
+type Taken: name: text, from: f32, to: f32
+
+# One who was recorded. The hips and the knees lie where the markers were, in front of the joints,
+# so that somebody upright gets the feet a hand behind the hips: `behind` is how much further back
+# the hips are, in centimetres, and `straighter` how much less the knees bend, in degrees.
+type Somebody: who: text, behind: f32, straighter: f32, taken: list of Taken
+
+define all_of(names: list of text) -> list of Taken: loop n in names: collect Taken{name: n, from: 0, to: 9}
+
+people = [
+    # Stand and wait, with weight now on one leg and now on the other.
+    Somebody{who: "137", behind: 6, straighter: 2, taken: [Taken{name: "28", from: 3.5, to: 31}, Taken{name: "29", from: 0, to: 9}]},
+    Somebody{who: "82", behind: 8.5, straighter: 3, taken: [Taken{name: "08", from: 0.3, to: 14}, Taken{name: "09", from: 2, to: 10}]},
+    Somebody{who: "77", behind: 8.5, straighter: 0, taken: [Taken{name: "02", from: 0.3, to: 7.5}]},
+    # Walks, bends, turns, starts and stops.
+    Somebody{who: "16", behind: 6, straighter: 9, taken: all_of(["11", "13", "15", "17", "19", "21", "22", "23", "25", "27", "28", "29", "30", "31", "32", "33", "34", "47", "58",
+        "35", "36", "37", "39", "41", "42", "43", "44", "45", "46", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57"])},
+    Somebody{who: "104", behind: 7, straighter: 0, taken: all_of(["06", "08", "09", "10", "28", "29", "53", "54", "56", "57"]) + [Taken{name: "05", from: 0.3, to: 9}, Taken{name: "19", from: 1, to: 8}, Taken{name: "20", from: 0.5, to: 6}, Taken{name: "22", from: 1.5, to: 9}, Taken{name: "30", from: 1.5, to: 12}, Taken{name: "32", from: 0.8, to: 13}]},
+    Somebody{who: "91", behind: 7, straighter: 0, taken: [Taken{name: "02", from: 1.5, to: 14.5}]},
+    Somebody{who: "08", behind: 5, straighter: 0, taken: all_of(["01", "02", "03"])},
+    Somebody{who: "07", behind: 5, straighter: 0, taken: all_of(["12"])},
+    Somebody{who: "35", behind: 7, straighter: 12, taken: all_of(["01", "17", "22"])},
+    Somebody{who: "143", behind: 6, straighter: 0, taken: all_of(["32"])},
+    # Runs: fast, round bends, to a stop and off again.
+    Somebody{who: "09", behind: 8, straighter: 5, taken: all_of(["01", "03", "08"])},
+    Somebody{who: "127", behind: 8, straighter: 12, taken: all_of(["03", "04", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18"])},
+    Somebody{who: "128", behind: 7, straighter: 12, taken: all_of(["02", "03", "04", "05", "06", "07", "08"])},
+    # Turns where it stands, and goes backwards and to the side.
+    Somebody{who: "69", behind: 4.5, straighter: 8, taken: [Taken{name: "16", from: 0, to: 9}, Taken{name: "18", from: 0, to: 9}, Taken{name: "06", from: 0, to: 11}, Taken{name: "13", from: 0, to: 11}, Taken{name: "34", from: 0, to: 12}, Taken{name: "42", from: 0, to: 12}]}]
+
+define opened(folder: text, name: text) -> Recording:
+    choose read_bvh(name, file_read("{folder}/{name}.bvh")):
+        ok(g) then first_of(recordings_in(g, person(1.75)), name)
+        error(why) then stop_with("{name}: {why}")
+
+define first_of(found: list of Recording, name: text) -> Recording:
+    if length(found) is 0: _ = stop_with("{name}: nothing in it")
+    found[0]
+
+ahead = vec3(0, 0, 1)
+down = vec3(0, -1, 0)
+
+define shortest(a: Vec3, b: Vec3) -> Quat:
+    around = cross(a, b)
+    quat_norm(Quat{x: around.x, y: around.y, z: around.z, w: 1 + dot(a, b)})
+
+# Hip and knee moved back, by so many metres, with the ankle where it is.
+define leg_mended(l: Limb, b: Build, front: Vec3, hip: f32, knee: f32) -> Limb:
+    upper = turn(l.upper, down)
+    lower = turn(l.lower, down)
+    knee_at = sub(scale(upper, b.thigh), scale(turn(l.upper, ahead), knee))
+    ankle_at = add(scale(upper, b.thigh), scale(lower, b.shin))
+    hip_at = scale(front, 0 - hip)
+    Limb{
+        upper: quat_times(shortest(upper, norm(sub(knee_at, hip_at))), l.upper),
+        lower: quat_times(shortest(lower, norm(sub(ankle_at, knee_at))), l.lower), tip: l.tip}
+
+define mended(p: Pose, s: Somebody) -> Pose:
+    b = person(1.75)
+    hip = s.behind * 0.01
+    knee = hip * 0.5 + s.straighter * 0.0175 * b.thigh * 0.5
+    front = turn(p.hips, ahead)
+    Pose{..p, at: sub(p.at, scale(front, hip)), leg_left: leg_mended(p.leg_left, b, front, hip, knee), leg_right: leg_mended(p.leg_right, b, front, hip, knee)}
+
+define main() -> number:
+    folder = if length(arguments) > 1 then arguments[1] else "."
+    edit out: list of Recording = []
+    edit count = 0
+    loop s in people:
+        loop t in s.taken:
+            r = opened(folder, "{s.who}_{t.name}")
+            poses = part(r.poses, to_whole(t.from * 30), min(to_whole(t.to * 30), length(r.poses)))
+            # They begin where the world does, so that 16 bits are enough.
+            begins = vec3(poses[0].at.x, 0, poses[0].at.z)
+            out = append(out, Recording{name: r.name, poses: loop p in poses: collect mended(Pose{..p, at: sub(p.at, begins)}, s)})
+            count += length(poses)
+    s = packed(out)
+    if file_write("people.moves", s) is 0: _ = stop_with("could not write people.moves")
+    print_line("{length(out)} recordings, {count // 30} seconds, {bytes_count(s)} bytes")
+    0
