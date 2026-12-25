@@ -649,11 +649,36 @@ define levels_of(edit v: Voice) -> Levels:
                 moving = one_moves or (v.clock > 0 and abs(v.kept[s * 4] - one) > 0.00001)
                 level = one
                 if not moving: v.kept[s * 4] = one
+            is_pitch then:
+                moving = begins_soon(v, m)
+                level = v.kept[s * 4]
+            is_pluck then: moving = v.kept[s * 4] is not 0 or v.kept[s * 4 + 2] is not 0 or begins_soon(v, m)
+            is_hold then:
+                level = v.kept[s * 4]
+                moving = v.kept[s * 4 + 2] is 1 or (v.kept[s * 4 + 2] is 0 and level is not 0) or (v.kept[s * 4 + 2] is 2) or begins_soon(v, m)
+            is_low then: moving = one_moves or one is not 0 or v.kept[s * 4] is not 0 or v.kept[s * 4 + 1] is not 0
+            is_band then: moving = one_moves or one is not 0 or v.kept[s * 4] is not 0 or v.kept[s * 4 + 1] is not 0
+            is_high then: moving = one_moves or one is not 0 or v.kept[s * 4] is not 0 or v.kept[s * 4 + 1] is not 0
+            is_ring then: moving = one_moves or one is not 0 or v.kept[s * 4] is not 0 or v.kept[s * 4 + 1] is not 0
+            is_bell then: moving = one_moves or one is not 0 or v.kept[s * 4] is not 0 or v.kept[s * 4 + 1] is not 0
+            is_driven then:
+                moving = one_moves
+                level = one * m.by_x / (1 + abs(one * m.by_x))
+            is_string then: moving = one_moves or one is not 0 or v.kept[s * 4 + 2] < string_line
             _ then:
                 moving = true
         moves = append(moves, moving)
         at = append(at, if moving then 0 else level)
     Levels{moves: moves, at: at}
+
+# Does a note begin in the block that is to come? The beats go at most four times as fast in
+# it as they did.
+define begins_soon(v: Voice, m: Making) -> truth:
+    notes = v.scores[m.one]
+    if length(notes.notes) is 0: return false
+    if v.clock is 0 or v.kept[m.two * 4 + 3] <= 0: return true
+    beat = beat_upto(v.kept, m.two)
+    begins_at(notes, note_from(notes, beat)) - beat < v.kept[m.two * 4 + 3] * 0.0107
 
 # Which steps somebody hears of, now. What remembers what it has heard, as an echo, is made
 # also when nobody listens; a tone or a noise begins again where it is.
@@ -716,56 +741,20 @@ define make_block(edit v: Voice, edit work: list of list of f32):
             work[s] = out
             continue
         choose m.does:
-            is_steady then:
-                all_are(edit out, m.by_x)
+            is_steady then all_are(edit out, m.by_x)
             is_dial then:
                 from = v.now_at[m.one]
                 goal = from + (v.goal_at[m.one] - from) * 0.1
-                loop i in 0 until block_length: out[i] = from + (goal - from) * (i / 128)
+                goes_to(edit out, from, goal)
                 v.now_at[m.one] = goal
-            is_tone then:
-                pitch = work[m.one]
-                edit at = v.kept[s * 4]
-                loop i in 0 until block_length:
-                    out[i] = wave(at)
-                    at = at + pitch[i] / 48000
-                    at = at - floor(at)
-                v.kept[s * 4] = at
-            is_saw then:
-                pitch = work[m.one]
-                edit at = v.kept[s * 4]
-                loop i in 0 until block_length:
-                    by: f32 = pitch[i] / 48000
-                    out[i] = at * 2 - 1 - corner(at, by)
-                    at = at + by
-                    at = at - floor(at)
-                v.kept[s * 4] = at
-            is_square then:
-                pitch = work[m.one]
-                edit at = v.kept[s * 4]
-                loop i in 0 until block_length:
-                    by: f32 = pitch[i] / 48000
-                    half: f32 = if at < 0.5 then at + 0.5 else at - 0.5
-                    out[i] = (if at < 0.5 then 1 else -1) + corner(at, by) - corner(half, by)
-                    at = at + by
-                    at = at - floor(at)
-                v.kept[s * 4] = at
-            is_noise then:
-                seed = to_whole(m.by_x)
-                loop i in 0 until block_length:
-                    out[i] = (chance(seed, v.clock + i) - 8388608) / 8388608
+            is_tone then tone_on(edit out, work[m.one], edit v.kept, s)
+            is_saw then saw_on(edit out, work[m.one], edit v.kept, s)
+            is_square then square_on(edit out, work[m.one], edit v.kept, s)
+            is_noise then noise_on(edit out, to_whole(m.by_x), v.clock)
             is_drift then drifted(edit out, m, v.clock)
-            is_drops then:
-                seed = to_whole(m.by_x)
-                often = to_whole(m.by_y * 16777216)
-                loop i in 0 until block_length:
-                    die = chance(seed, v.clock + i)
-                    out[i] = if die < often then (chance(seed + 1, v.clock + i) - 8388608) / 8388608 else 0
-            is_swell then:
-                loop i in 0 until block_length: out[i] = swelled(v.clock + i, m.by_x, m.by_y)
-            is_beat then:
-                every = max(1, to_whole(round(m.by_z * rate_of_sound)))
-                loop i in 0 until block_length: out[i] = swelled((v.clock + i) % every, m.by_x, m.by_y)
+            is_drops then drops_on(edit out, m, v.clock)
+            is_swell then swell_on(edit out, m, v.clock)
+            is_beat then beat_on(edit out, m, v.clock)
             is_low then filtered(edit out, work[m.one], work[m.two], edit v.kept, s, m)
             is_high then filtered(edit out, work[m.one], work[m.two], edit v.kept, s, m)
             is_band then filtered(edit out, work[m.one], work[m.two], edit v.kept, s, m)
@@ -773,21 +762,7 @@ define make_block(edit v: Voice, edit work: list of list of f32):
             is_product then multiplied(edit out, work[m.one], work[m.two])
             is_within then moved_within(edit out, work[m.one], m.by_x, m.by_y)
             is_driven then driven_on(edit out, work[m.one], m.by_x)
-            is_ring then:
-                given = work[m.one]
-                keeps = left_a_sample(m.by_y)
-                across = wave(m.by_x / 48000 + 0.25) * keeps
-                along = wave(m.by_x / 48000) * keeps
-                edit x = v.kept[s * 4]
-                edit y = v.kept[s * 4 + 1]
-                loop i in 0 until block_length:
-                    x += given[i]
-                    was = x
-                    x = x * across - y * along
-                    y = was * along + y * across
-                    out[i] = y
-                v.kept[s * 4] = still(x)
-                v.kept[s * 4 + 1] = still(y)
+            is_ring then ring_on(edit out, work[m.one], edit v.kept, s, m)
             is_echo then echo_on(edit out, work[m.one], edit v.lines, v.line_at[s], v.clock % line_length(m), line_length(m), m.by_y)
             is_later then later_on(edit out, work[m.one], edit v.lines, v.line_at[s], v.clock % line_length(m), line_length(m))
             is_take then:
@@ -806,16 +781,81 @@ define make_block(edit v: Voice, edit work: list of list of f32):
             is_string then string_on(edit out, work[m.one], work[m.two], edit v.lines, edit v.kept, s, m, v.line_at[s] + v.clock % string_line, v.line_at[s])
             is_bell then bell_on(edit out, work[m.one], work[m.two], edit v.kept, s, m)
             is_fade then faded(edit out, work[m.one], m.by_x, m.by_y)
-            is_smooth then:
-                given = work[m.one]
-                edit x = if v.clock is 0 then given[0] else v.kept[s * 4]
-                loop i in 0 until block_length:
-                    x += (given[i] - x) * m.by_x
-                    out[i] = x
-                v.kept[s * 4] = still(x)
+            is_smooth then smooth_on(edit out, work[m.one], edit v.kept, s, m, v.clock is 0)
             is_sides then between(edit out, work[m.one], work[m.two])
         work[s] = out
     v.clock += block_length
+
+# Each step in a function of its own: a list that is written in an arm of `choose` was copied
+# for every block, and that was a third of the time.
+define goes_to(edit out: list of f32, from: f32, goal: f32):
+    loop i in 0 until block_length: out[i] = from + (goal - from) * (i / 128)
+
+define tone_on(edit out: list of f32, pitch: list of f32, edit kept: list of f32, s: number):
+    edit at = kept[s * 4]
+    loop i in 0 until block_length:
+        out[i] = wave(at)
+        at = at + pitch[i] / 48000
+        at = at - floor(at)
+    kept[s * 4] = at
+
+define saw_on(edit out: list of f32, pitch: list of f32, edit kept: list of f32, s: number):
+    edit at = kept[s * 4]
+    loop i in 0 until block_length:
+        by: f32 = pitch[i] / 48000
+        out[i] = at * 2 - 1 - corner(at, by)
+        at = at + by
+        at = at - floor(at)
+    kept[s * 4] = at
+
+define square_on(edit out: list of f32, pitch: list of f32, edit kept: list of f32, s: number):
+    edit at = kept[s * 4]
+    loop i in 0 until block_length:
+        by: f32 = pitch[i] / 48000
+        half: f32 = if at < 0.5 then at + 0.5 else at - 0.5
+        out[i] = (if at < 0.5 then 1 else -1) + corner(at, by) - corner(half, by)
+        at = at + by
+        at = at - floor(at)
+    kept[s * 4] = at
+
+define noise_on(edit out: list of f32, seed: number, clock: number):
+    loop i in 0 until block_length: out[i] = (chance(seed, clock + i) - 8388608) / 8388608
+
+define drops_on(edit out: list of f32, m: Making, clock: number):
+    seed = to_whole(m.by_x)
+    often = to_whole(m.by_y * 16777216)
+    loop i in 0 until block_length:
+        die = chance(seed, clock + i)
+        out[i] = if die < often then (chance(seed + 1, clock + i) - 8388608) / 8388608 else 0
+
+define swell_on(edit out: list of f32, m: Making, clock: number):
+    loop i in 0 until block_length: out[i] = swelled(clock + i, m.by_x, m.by_y)
+
+define beat_on(edit out: list of f32, m: Making, clock: number):
+    every = max(1, to_whole(round(m.by_z * rate_of_sound)))
+    loop i in 0 until block_length: out[i] = swelled((clock + i) % every, m.by_x, m.by_y)
+
+define ring_on(edit out: list of f32, given: list of f32, edit kept: list of f32, s: number, m: Making):
+    keeps = left_a_sample(m.by_y)
+    across = wave(m.by_x / 48000 + 0.25) * keeps
+    along = wave(m.by_x / 48000) * keeps
+    edit x = kept[s * 4]
+    edit y = kept[s * 4 + 1]
+    loop i in 0 until block_length:
+        x += given[i]
+        was = x
+        x = x * across - y * along
+        y = was * along + y * across
+        out[i] = y
+    kept[s * 4] = still(x)
+    kept[s * 4 + 1] = still(y)
+
+define smooth_on(edit out: list of f32, given: list of f32, edit kept: list of f32, s: number, m: Making, begins: truth):
+    edit x = if begins then given[0] else kept[s * 4]
+    loop i in 0 until block_length:
+        x += (given[i] - x) * m.by_x
+        out[i] = x
+    kept[s * 4] = still(x)
 
 # The steps that only reckon.
 define all_are(edit out: list of f32, level: f32):
@@ -1016,6 +1056,7 @@ define string_on(edit out: list of f32, given: list of f32, pitches: list of f32
     edit whole = 0
     edit past: f32 = 0
     edit keeps: f32 = 0
+    edit most: f32 = 0
     loop i in 0 until block_length:
         if pitches[i] is not pitch:
             pitch = pitches[i]
@@ -1038,6 +1079,9 @@ define string_on(edit out: list of f32, given: list of f32, pitches: list of f32
         was = x
         lines[start + (now - start + i & 2047)] = still(made)
         out[i] = made
+        most = max(most, made * made)
+    # How long nobody has heard it: when that is all of its length it stands still.
+    kept[s * 4 + 2] = if most < 1.0e-12 then kept[s * 4 + 2] + block_length else 0
     kept[s * 4] = still(was)
     kept[s * 4 + 1] = still(leans)
 
@@ -1429,32 +1473,40 @@ define room_is_built(edit s: Speakers):
 # of 128, so there may be a few more. `speak` does this for the real speakers.
 public define heard(edit s: Speakers, frames: number) -> list of f32:
     blocks = (frames + block_length - 1) // block_length
-    edit most = 1
-    loop v in s.voices: most = max(most, length(v.makings))
+    most = most_steps(s.voices)
     edit out: list of f32 = []
     loop _i in 0 until blocks * block_length * 2: out = append(out, 0)
     edit work = room_for(most)
     edit sent = no_sound()
     edit nears = no_sound()
+    edit lefts = no_sound()
+    edit rights = no_sound()
+    edit made = no_sound()
+    nobody = nobody_heard()
     loop block in 0 until blocks:
-        at = block * block_length * 2
-        loop i in 0 until block_length:
-            sent[i] = 0
-            nears[i] = 0
+        all_are(edit sent, 0)
+        all_are(edit nears, 0)
+        all_are(edit lefts, 0)
+        all_are(edit rights, 0)
         if s.ear_at is not s.ear: follow(edit s.ear_at, edit s.ear_speed, s.ear)
         edit over = false
         loop i in 0 until length(s.voices):
             # Taken out while it is changed, so that nobody else holds it.
             edit v = s.voices[i]
-            s.voices[i] = nobody_heard()
-            hear_voice(edit v, edit work, edit out, edit sent, edit nears, at, s.ear_at, s.ear_speed, s.ear_side)
+            s.voices[i] = nobody
+            hear_voice(edit v, edit work, edit made, edit lefts, edit rights, edit sent, edit nears, s.ear_at, s.ear_speed, s.ear_side)
             if (v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0: over = true
             s.voices[i] = v
         if over: s.voices = keep(s.voices, (v: Voice) -> truth: not ((v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0))
-        if length(s.around.echo_line) > 0: thrown_back(edit s.around, nears, edit out, at, s.ear_side)
-        if s.room_wet > 0: roomed(edit s, sent, edit out, at)
-        held_back(edit s, edit out, at)
+        if length(s.around.echo_line) > 0: thrown_back(edit s.around, nears, edit lefts, edit rights, s.ear_side)
+        if s.room_wet > 0: roomed(edit s, sent, edit lefts, edit rights)
+        held_back(edit s, lefts, rights, edit out, block * block_length * 2)
     out
+
+define most_steps(voices: list of Voice) -> number:
+    edit most = 1
+    loop v in voices: most = max(most, length(v.makings))
+    most
 
 define nobody_heard() -> Voice:
     Voice{number_of: 0, makings: [], dials: [], takes: [], scores: [], left_from: 0, right_from: 0, now_at: [], goal_at: [], kept: [], lines: [], line_at: [], flows: [], clock: 0, ending: 0, waits: 0, placed: false, place: vec3(0, 0, 0), at: vec3(0, 0, 0), speed: vec3(0, 0, 0), pace: 1, ahead: 0, passed: [], passed_to: 0, way: open_way(), clear: 1, let_in: 1, round_left: 0, round_right: 0, round_dulled: 0, loud: 0, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 0, hush_by: 0, heard_last: 0}
@@ -1517,7 +1569,7 @@ define at_its_pace(edit v: Voice, edit work: list of list of f32, edit out: list
 
 # One block of one voice, into both ears and out in the room: straight, as much as the walls
 # let through, and the way round them.
-define hear_voice(edit v: Voice, edit work: list of list of f32, edit out: list of f32, edit sent: list of f32, edit nears: list of f32, at: number, ear: Vec3, ear_speed: Vec3, ear_side: Vec3):
+define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list of f32, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32, edit nears: list of f32, ear: Vec3, ear_speed: Vec3, ear_side: Vec3):
     if v.placed and v.at is not v.place: follow(edit v.at, edit v.speed, v.place)
     if v.waits > 0:
         v.waits -= block_length
@@ -1559,48 +1611,55 @@ define hear_voice(edit v: Voice, edit work: list of list of f32, edit out: list 
         clear = v.clear / (1 + far / 30)
         # The room is as full of a sound far off as of a near one.
         fill = v.loud * hushed * v.let_in / sqrt(near)
-        thrown = if not v.placed then 0 else v.loud * hushed * v.let_in / (near + 4)
-        rights = work[v.right_from]
-        other = work[v.left_from]
-        same = v.left_from is v.right_from
-        edit dulled = v.dulled
-        edit most: f32 = 0
-        loop i in 0 until block_length:
-            dulled += (rights[i] - dulled) * clear
-            # What is heard in two ears is not placed, and so never dulled.
-            lefts = if same then dulled else other[i]
-            out[at + i * 2] = out[at + i * 2] + lefts * (v.ear_left + left_step * i)
-            out[at + i * 2 + 1] = out[at + i * 2 + 1] + dulled * (v.ear_right + right_step * i)
-            most = max(most, dulled * dulled)
-            sent[i] = sent[i] + (lefts + dulled) * 0.5 * fill
-            nears[i] = nears[i] + dulled * thrown
-        v.dulled = still(dulled)
+        thrown = v.loud * hushed * v.let_in / (near + 4)
+        given = work[v.right_from]
+        v.dulled = dulled_on(edit made, given, v.dulled, clear)
+        # What is heard in two ears is not placed, and so never dulled.
+        if v.left_from is v.right_from:
+            ramped(edit lefts, made, v.ear_left, left_step)
+            added(edit sent, made, fill)
+        else:
+            ramped(edit lefts, work[v.left_from], v.ear_left, left_step)
+            added(edit sent, work[v.left_from], fill * 0.5)
+            added(edit sent, made, fill * 0.5)
+        ramped(edit rights, made, v.ear_right, right_step)
+        if v.placed: added(edit nears, made, thrown)
         v.ear_left = left
         v.ear_right = right
         v.hushed = hushed
-        v.heard_last = sqrt(most) * loud
-        if v.round_left + v.round_right + round_loud > 0.00001: round_the_corner(edit v, rights, edit out, edit sent, at, round_goal_left, round_goal_right)
+        v.heard_last = loudest_in(made) * loud
+        if v.round_left + v.round_right + round_loud > 0.00001: round_the_corner(edit v, given, edit made, edit lefts, edit rights, edit sent, round_goal_left, round_goal_right)
 
 # What finds its way round a wall is heard from where the way bends.
-define round_the_corner(edit v: Voice, given: list of f32, edit out: list of f32, edit sent: list of f32, at: number, left: f32, right: f32):
+define round_the_corner(edit v: Voice, given: list of f32, edit made: list of f32, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32, left: f32, right: f32):
     # An eighth of the way there in each block, or a new way would click.
     left_step = (left - v.round_left) / 1024
     right_step = (right - v.round_right) / 1024
-    clear = v.way.round_clear / (1 + v.way.far / 30)
+    v.round_dulled = dulled_on(edit made, given, v.round_dulled, v.way.round_clear / (1 + v.way.far / 30))
+    ramped(edit lefts, made, v.round_left, left_step)
+    ramped(edit rights, made, v.round_right, right_step)
     # In here it rings as if it came from the door.
-    fill = (v.round_left + v.round_right) * 0.5 * sqrt(max(v.way.far, 1))
-    edit dulled = v.round_dulled
-    edit most: f32 = 0
-    loop i in 0 until block_length:
-        dulled += (given[i] - dulled) * clear
-        out[at + i * 2] = out[at + i * 2] + dulled * (v.round_left + left_step * i)
-        out[at + i * 2 + 1] = out[at + i * 2 + 1] + dulled * (v.round_right + right_step * i)
-        sent[i] = sent[i] + dulled * fill
-        most = max(most, dulled * dulled)
-    v.round_dulled = still(dulled)
+    added(edit sent, made, (v.round_left + v.round_right) * 0.5 * sqrt(max(v.way.far, 1)))
     v.round_left += left_step * 128
     v.round_right += right_step * 128
-    v.heard_last = max(v.heard_last, sqrt(most) * max(left, right))
+    v.heard_last = max(v.heard_last, loudest_in(made) * max(left, right))
+
+# Through one step of a filter that lets through `clear`. Says how far it got.
+define dulled_on(edit out: list of f32, given: list of f32, was: f32, clear: f32) -> f32:
+    edit x = was
+    loop i in 0 until block_length:
+        x += (given[i] - x) * clear
+        out[i] = x
+    still(x)
+
+# Added as loud as `from`, and `step` louder for each sample.
+define ramped(edit out: list of f32, one: list of f32, from: f32, step: f32):
+    loop i in 0 until block_length: out[i] = out[i] + one[i] * (from + step * i)
+
+define loudest_in(one: list of f32) -> f32:
+    edit most: f32 = 0
+    loop i in 0 until block_length: most = max(most, one[i] * one[i])
+    sqrt(most)
 
 # --- What stands in between ---
 
@@ -1787,7 +1846,7 @@ define look_for_echo(edit a: Around, ear: Vec3, which: number, meets: function(V
             a.echo_wants[which] = (1 - m.what.soaks) * faces * faces * 5 / (5 + 2 * far)
 
 # What the nearest walls throw back of what is heard now.
-define thrown_back(edit a: Around, nears: list of f32, edit out: list of f32, at: number, ear_side: Vec3):
+define thrown_back(edit a: Around, nears: list of f32, edit lefts: list of f32, edit rights: list of f32, ear_side: Vec3):
     edit line = a.echo_line
     a.echo_line = []
     now = a.echo_clock & echo_long - 1
@@ -1815,8 +1874,8 @@ define thrown_back(edit a: Around, nears: list of f32, edit out: list of f32, at
                 past: f32 = back - whole
                 place = now + i - whole + echo_long
                 x = (line[place & echo_long - 1] * (1 - past) + line[place - 1 & echo_long - 1] * past) * (was + (goal - was) * (i / 128))
-                out[at + i * 2] = out[at + i * 2] + x * left
-                out[at + i * 2 + 1] = out[at + i * 2 + 1] + x * right
+                lefts[i] = lefts[i] + x * left
+                rights[i] = rights[i] + x * right
             a.echo_after[k] = after + slides
         a.echo_loud[k] = goal
     a.echo_line = line
@@ -2037,7 +2096,7 @@ public define met_wall(walls: list of Wall, from: Vec3, way: Vec3, far: f32) -> 
 
 # Eight ways between the walls of a room. What comes back from all of them goes out again
 # in each, duller and fainter every time.
-define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: number):
+define roomed(edit s: Speakers, sent: list of f32, edit lefts: list of f32, edit rights: list of f32):
     edit starts = 0
     edit base: list of number = []
     edit keeps: list of f32 = []
@@ -2054,11 +2113,6 @@ define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: nu
     # read in a later one.
     edit all = no_sound()
     edit back = room_for(length(room_ways))
-    edit lefts = no_sound()
-    edit rights = no_sound()
-    loop i in 0 until block_length:
-        lefts[i] = out[at + i * 2]
-        rights[i] = out[at + i * 2 + 1]
     loop w, way in room_ways:
         edit one = back[w]
         back[w] = []
@@ -2069,9 +2123,6 @@ define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: nu
         if w % 2 is 0: added(edit lefts, one, loud)
         else: added(edit rights, one, loud)
         back[w] = one
-    loop i in 0 until block_length:
-        out[at + i * 2] = lefts[i]
-        out[at + i * 2 + 1] = rights[i]
     edit next = no_sound()
     loop w, way in room_ways:
         sent_out(edit next, back[w], all, sent, keeps[w])
@@ -2106,23 +2157,25 @@ define laid_in(edit lines: list of f32, one: list of f32, begins: number, from: 
 
 # Turns everything down before it gets too loud, and slowly up again. To know what is
 # coming it holds a block back, so what is heard is 128 samples late.
-define held_back(edit s: Speakers, edit out: list of f32, at: number):
-    edit most: f32 = 0
-    loop i in 0 until block_length * 2:
-        x = out[at + i]
-        most = max(most, if x < 0 then 0 - x else x)
+define held_back(edit s: Speakers, lefts: list of f32, rights: list of f32, edit out: list of f32, at: number):
+    most = max(loudest_in(lefts), loudest_in(rights))
     fits = if most > 0.95 then 0.95 / most else 1
     from = s.strength
     edit held = s.held
     s.held = []
     goal = min(min(fits, s.fits), from + (1 - from) * 0.004)
-    loop i in 0 until block_length * 2:
-        coming = out[at + i]
-        out[at + i] = held[i] * (from + (goal - from) * (i / 256))
-        held[i] = coming
+    let_go(edit out, at, edit held, lefts, rights, from, goal - from)
     s.held = held
     s.fits = fits
     s.strength = goal
+
+define let_go(edit out: list of f32, at: number, edit held: list of f32, lefts: list of f32, rights: list of f32, from: f32, more: f32):
+    loop i in 0 until block_length:
+        strength = from + more * (i / 128)
+        out[at + i * 2] = held[i * 2] * strength
+        out[at + i * 2 + 1] = held[i * 2 + 1] * strength
+        held[i * 2] = lefts[i]
+        held[i * 2 + 1] = rights[i]
 
 # Call this once a turn of the game: it makes as much sound as will be heard before the
 # next one and hands it to the real speakers. Without any the time goes by in silence, and
