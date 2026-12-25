@@ -255,7 +255,7 @@ define usage():
     # questions nobody has on their first day, while the single-file path was
     # not here at all -- it did not exist.
     eprint(c_bold("  getting started"))
-    eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project"))
+    eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project; a game follows its code"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it"))
@@ -444,7 +444,157 @@ define cmd_run():
     fname_index = if has_path then 3 else 2
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
-    exit_with(__os_orbit_run(path, fname, rest))
+    exit_with(__os_orbit_run(path, fname, rest, true))
+
+# --- A game that follows its code ---
+# While a program with a bridge or a window runs, its code is watched. What is changed is
+# built beside it, first quickly and then as fast as it can be, and each version takes over
+# from the one before: orbs/bridge hands the state over, and the window stands where it
+# stood. The program goes on until the new one is there, so a fault in the code never
+# stops it.
+
+external define env_put(name: text, value: text) -> int
+
+# Every source file that the program may be made of, and when it was written.
+define code_stamps(path: text) -> text:
+    lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
+    dirs = if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]
+    edit out = ""
+    loop dir in append(dirs, path_parent(path)):
+        loop file in scan_tree(dir) where ends_with(file, ".or"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
+    out
+
+# `orbit __beside <stem> file.or`: what `orbit run` starts to build a version.
+define cmd_beside():
+    slot_set("orbit:live", 1)
+    slot_set("orbit:beside", first_param())
+    if cli_build(arg(3)) is "": exit_with(1)
+
+# <stem>.made tells what it was made from, and <stem>.quick and <stem>.good that there is
+# an exe of that name with `_quick` or `_good` in it.
+define two_versions(ll: text, link_args: list of text) -> text:
+    stem: text = slot_get("orbit:beside")
+    write_or_stop("{stem}.made", sha256_hex(read_file(ll)))
+    loop kind in ["quick", "good"]:
+        # Somebody has changed the code again, or not changed it at all.
+        if file_exists("{stem}.stop"): break
+        exe = follow_exe(stem, kind)
+        edit args: list of text = []
+        loop a in link_args: args = append(args, if a is "-O2" and kind is "quick" then "-O0" else if a is stem then exe else a)
+        if run_command(nb_clang(), args) is not 0: return ""
+        write_or_stop("{stem}.{kind}", exe)
+    _ = remove_file(ll)
+    stem
+
+define follow_exe(stem: text, kind: text) -> text: "{stem}_{kind}{if os_kind() is 0 then ".exe" else ""}"
+
+# A program with a bridge or a window, as `cli_build` saw it, and not a script.
+define wants_to_follow() -> truth: slot_has("orbit:follows")
+
+type Version: job: number, number: number, exe: text
+
+define start_version(exe: text, number: number, folder: text, args: list of text) -> Version:
+    _ = env_put("ORION_FOLLOW", "{folder}|{number}")
+    Version{job: start_command(exe, args), number: number, exe: exe}
+
+define follow_name(path: text) -> text:
+    parts = split(replace(path_drop_or(path), "\\", "/"), "/")
+    parts[length(parts) - 1]
+
+# What it has begun to link it ends, and nothing more.
+define give_up(build: number, stem: text):
+    _ = write_file("{stem}.stop", "")
+    _ = stop_command(build)
+    _ = finished_within(build, 1000)
+    _ = command_result(build)
+
+define follow_say(line: text): eprint(c_dim("orbit: ") + line)
+
+define run_and_follow(path: text, exe: text, args: list of text) -> number:
+    folder = "build/live/" + follow_name(path)
+    _ = remove_tree(folder)
+    mkdir_all(folder)
+    edit now_is = start_version(exe, 1, folder, args)
+    edit next: maybe Version = none
+    edit ready: list of text = []
+    edit number = 1
+    edit stamps = code_stamps(path)
+    edit made: text = slot_get("orbit:follows")
+    edit builds = 0
+    edit build = -1
+    edit stem = ""
+    edit seen_ms = 0.0
+    loop:
+        is_over = finished_within(now_is.job, 100)
+        choose next:
+            some(new) then
+                has_taken = file_exists("{folder}/took.{new.number}") or file_exists("{folder}/up.{new.number}")
+                if has_taken:
+                    if seen_ms is 0.0: seen_ms = monotonic_ms()
+                    # One without a bridge does not know that it is to leave.
+                    if file_exists("{folder}/up.{new.number}"): _ = write_file("{folder}/leave.{now_is.number}", "")
+                    if not is_over and monotonic_ms() - seen_ms > 5000: _ = stop_command(now_is.job)
+                    if finished_within(now_is.job, 0):
+                        _ = command_result(now_is.job)
+                        if starts_with(now_is.exe, folder): _ = remove_file(now_is.exe)
+                        now_is = new
+                        next = none
+                        continue
+                else if finished_within(new.job, 0):
+                    code = command_result(new.job)
+                    follow_say(c_red("the new version stopped with {code} before it had begun; the one before it goes on"))
+                    _ = remove_file("{folder}/want")
+                    next = none
+                    ready = []
+                else if is_over and not file_exists("{folder}/state.{new.number}"):
+                    # The window was closed, or the program ended by itself.
+                    _ = stop_command(new.job)
+                    return command_result(now_is.job)
+            none then
+                if is_over:
+                    if build >= 0: give_up(build, stem)
+                    return command_result(now_is.job)
+                if length(ready) > 0:
+                    number += 1
+                    seen_ms = 0.0
+                    next = some(start_version(ready[0], number, folder, args))
+                    ready = part(ready, 1, length(ready))
+        # A save is often several writes, so the files are to stand still first.
+        fresh = code_stamps(path)
+        if fresh is not stamps:
+            stamps = fresh
+            if build >= 0:
+                give_up(build, stem)
+            build = -1
+            stem = ""
+            builds += 1
+            continue
+        if builds > 0 and build < 0 and stem is "":
+            stem = "{folder}/v{builds}"
+            ready = []
+            build = start_command_to_file(program_path(), ["__beside", stem, path], "{stem}.said")
+        if build >= 0:
+            if file_exists("{stem}.made") and read_file("{stem}.made") is made:
+                give_up(build, stem)
+                build = -1
+                _ = remove_file("{folder}/wrong")
+                continue
+            loop kind in ["quick", "good"]:
+                if file_exists("{stem}.{kind}"):
+                    ready = append(ready, follow_exe(stem, kind))
+                    _ = remove_file("{stem}.{kind}")
+                    if kind is "quick": follow_say("changed; the new version takes over")
+            if finished_within(build, 0):
+                code = command_result(build)
+                build = -1
+                if code is 0 and file_exists("{stem}.made"): made = read_file("{stem}.made")
+                _ = remove_file("{folder}/wrong")
+                if code is not 0:
+                    said = read_file("{stem}.said")
+                    eprint(said)
+                    follow_say(c_red("the change does not build, so the program goes on as it was"))
+                    _ = write_file("{folder}/wrong", said)
+    0
 
 # `orbit debug [file.or] [fn] [args...]` - exactly `orbit run`, but the build
 # carries the call trail: every define's entry is recorded (last 64 kept), and
@@ -1226,6 +1376,10 @@ define cli_build(path: text) -> text:
         # the project links, space-separated, project-relative. The door to
         # the C ecosystem: vendor a C file, declare externs, wrap an orb.
         extra_link = nb_setting(lines, "link", "")
+    if slot_has("orbit:beside"):
+        beside: text = slot_get("orbit:beside")
+        ll = "{beside}.ll"
+        exe = beside
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     edit compile_args = [path, ll]
@@ -1313,6 +1467,10 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, "-MANIFESTINPUT:" + runtime + "/orion.manifest")
     link_args = append(link_args, "-o")
     link_args = append(link_args, exe)
+    said_ll = read_file(ll)
+    if contains(said_ll, "@live_on") or contains(said_ll, "@wnd_open"): slot_set("orbit:follows", sha256_hex(said_ll))
+    if slot_has("orbit:beside"):
+        return two_versions(ll, link_args)
     made_from = nb_made_from(runtime, ll, link_args, extra_link)
     note = nb_note_path(runtime, exe)
     kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
@@ -1337,14 +1495,14 @@ define cli_build(path: text) -> text:
 # collapsed anything non-zero to 1, so the one promise the language makes about
 # main stopped being true the moment you ran it through the tool. 1 stays
 # reserved for "the build itself failed".
-define __os_orbit_run(path: text, _fname: text, args: [text]) -> number:
+define __os_orbit_run(path: text, _fname: text, args: [text], is_following: truth) -> number:
     exe = cli_build(path)
     if exe is "":
         return 1
     source = "\n" + read_file(path)
     if not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
         die("orbit: `" + path + "` has no `main`, so there is nothing to run")
-    run_command(exe, args)
+    if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
 # each path-orb's lib.or (tests live with the code they test), and runs
@@ -1597,6 +1755,8 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+        else if command is "__beside":
+            cmd_beside()
         else if command is "ask":
             cmd_ask()
         else:
