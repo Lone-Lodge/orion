@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
   says why if it stops. The new `ship` orb writes the files.
+- **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
+  browser, and `load_game` opens it in later versions too: fields are found by name, and what is
+  new is told rather than guessed.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.

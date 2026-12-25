@@ -101,11 +101,50 @@ function orionSpeakers() {
   };
 }
 
+// What the browser keeps for the page, for orbs/save. It keeps text, so fifteen bits go
+// in a letter, all of them letters that are whole on their own. A page that may not keep
+// anything, or has no room left, is told so when it saves.
+function orionSaves() {
+  const kept = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+  const letters = (bytes) => {
+    const out = [`${bytes.length}:`], some = [];
+    let held = 0, bits = 0;
+    const add = (v) => { if (some.push(v + 256) === 8192) out.push(String.fromCharCode(...some.splice(0))); };
+    for (const byte of bytes) {
+      held = held << 8 | byte;
+      bits += 8;
+      if (bits >= 15) { bits -= 15; add(held >> bits); held &= (1 << bits) - 1; }
+    }
+    if (bits) add(held << (15 - bits));
+    return out.join('') + String.fromCharCode(...some);
+  };
+  const read = (text) => {
+    const from = text.indexOf(':') + 1, out = new Uint8Array(parseInt(text, 10) || 0);
+    let held = 0, bits = 0, at = 0;
+    for (let i = from; i < text.length; i++) {
+      held = held << 15 | (text.charCodeAt(i) - 256);
+      bits += 15;
+      while (bits >= 8) { bits -= 8; out[at++] = held >> bits; held &= (1 << bits) - 1; }
+    }
+    return out;
+  };
+  const guarded = (what, other) => (...given) => { try { return what(kept(), ...given); } catch { return other; } };
+  return {
+    put: guarded((store, name, bytes) => { store.setItem(`orion:${name}`, letters(bytes)); return 1; }, 0),
+    get: guarded((store, name) => { const text = store.getItem(`orion:${name}`); return text === null ? null : read(text); }, null),
+    drop: guarded((store, name) => store.removeItem(`orion:${name}`)),
+    names: guarded((store, game) => Object.keys(store).filter((key) => key.startsWith(`orion:${game}/`))
+      .map((key) => `${key.slice(game.length + 7)}.save`), []),
+  };
+}
+
 function orionHost(write, carrier) {
-  const host = { memory: null }, speakers = orionSpeakers(), lines = [];
+  const host = { memory: null }, speakers = orionSpeakers(), saves = orionSaves(), lines = [];
+  let fetched = null;
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+  const word = (at, n) => new TextDecoder().decode(bytes(at, n));
   host.env = {
     host_write: (isError, at, n) => write(decoders[isError].decode(bytes(at, n), { stream: true }), !!isError),
     host_exit: (code) => { throw new OrionExit(code); },
@@ -144,6 +183,11 @@ function orionHost(write, carrier) {
     host_wire_size: (i) => lines[i].came[0]?.letter.length || 0,
     host_wire_take: (i, at) => { const { letter } = lines[i].came.shift(); bytes(at, letter.length).set(letter); },
     host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
+    host_save_put: (at, n, from, size) => saves.put(word(at, n), bytes(from, size)),
+    host_save_size: (at, n) => { fetched = saves.get(word(at, n)); return fetched ? fetched.length : -1; },
+    host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },
+    host_save_get: (to) => { bytes(to, fetched.length).set(fetched); fetched = null; },
+    host_save_drop: (at, n) => saves.drop(word(at, n)),
     host_speakers_want: () => speakers.want(),
     host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
     host_real_text: (at, precision, v) => {
