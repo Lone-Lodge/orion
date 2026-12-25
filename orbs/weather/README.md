@@ -41,6 +41,11 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
 **For cloth, sails and smoke** `wind_at(sky, place)` is the wind with its gusts, in metres a
 second. **For running water** `rain_at(sky, land, place)` is how hard it rains, 0 to 1.
 
+```orion
+move_cloths(edit cloths, who, (p: Vec3) -> Vec3: wind_at(sky, p), height, [], 1 / 60)
+pour(edit water, spring, rain_at(sky, land, spring) * 0.4 * dt, 3)
+```
+
 It goes faster than outdoors: a weather comes in within half a minute, and a hard rain fills
 a puddle in one. For slower weather give it a smaller `dt`.
 
