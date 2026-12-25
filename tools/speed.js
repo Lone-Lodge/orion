@@ -20,12 +20,18 @@ const RATES = [60, 26];
 
 // What the page of each does on a telephone before one plays.
 const GAMES = {
+  apples: [],
+  apples_middle: [['set_effort', 1n]],
+  apples_full: [['set_effort', 2n]],
   tabletop: [],
   forest: [['set_fault', 2]],
   market: [],
   dam: [['go_light']],
   island: [['go_light'], ['press', 540, 300]],
 };
+
+// A small game that asks for little is to go on doing so, and there little more is much.
+const PLAIN = { draws: 2, triangles: 3000, runs: 0, turns: 0, passes: 1, bytes: 2000 };
 
 const COUNTS = {
   draws: 'drawings', triangles: 'triangles that nothing culls', runs: 'computations', turns: 'turns of computing',
@@ -168,15 +174,16 @@ function readSaved() {
 const isWorse = (now, was, small) => now > was * 1.1 && now - was > small;
 
 function judge(name, hz, found, was, stick) {
+  const least = name === 'apples' ? PLAIN : SMALL;
   const where = `${name}, ${hz} pictures a second`, out = [];
   const hold = (what, now, before, small, more) => {
     if (before === undefined) out.push(`FAIL ${where}: ${what} are not in tools/speed.txt`);
     else if (isWorse(now, before, small)) out.push(`FAIL ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}${more ? `\n       the most: ${more}` : ''}`);
     else if (isWorse(before, now, small)) out.push(`better ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}`);
   };
-  for (const key in COUNTS) hold(COUNTS[key], found.counts[key], was[key], SMALL[key], dearest(found, key));
+  for (const key in COUNTS) hold(COUNTS[key], found.counts[key], was[key], least[key], dearest(found, key));
   // The dearest on a telephone has been many small pictures, which the sum does not show.
-  if (was.draws !== undefined) for (const [size, it] of found.sizes) hold(`drawings on ${size}`, it.draws, was[`on_${size}`] || 0, SMALL.draws);
+  if (was.draws !== undefined) for (const [size, it] of found.sizes) hold(`drawings on ${size}`, it.draws, was[`on_${size}`] || 0, least.draws);
   const slow = was.ms && found.ms / stick > was.ms * 2 && found.ms > was.ms * stick + 2;
   if (slow) out.push(`slower? ${where}: its own work takes ${(found.ms / stick / was.ms).toFixed(1)} times as long as it did, next to a fixed piece of work. Time is uneven, so this only warns`);
   return out;
@@ -188,23 +195,25 @@ function provenSelf() {
   const found = (triangles, small = 0) => ({ counts: { ...was, triangles }, sizes: [['64x64', { draws: small }]], parts, ms: 1 });
   const said = (it) => judge('test', 60, it, was, 1).join('\n');
   const holds = said(found(1e5)) === '' && said(found(1.05e5)) === '' && /^FAIL .*500 thousand triangles[^]*rocks 500 thousand, sea/.test(said(found(5e5))) &&
-    /^better/.test(said(found(1e4))) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^slower\?/.test(said({ ...found(1e5), ms: 9 }));
+    /^FAIL .*pictures drawn on/.test(judge('apples', 60, { ...found(1e5), counts: { ...was, passes: 3 } }, was, 1).join('')) && /^better/.test(said(found(1e4))) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^slower\?/.test(said({ ...found(1e5), ms: 9 }));
   if (!holds) throw new Error('speed.js does not tell a game that got worse from one that did not');
 }
 
-async function games(folder, names, writes) {
+async function games(folder, given, writes) {
   provenSelf();
+  // `apples_full` is the game `apples` as it is asked for more.
+  const names = given.flatMap((game) => Object.keys(GAMES).filter((name) => name === game || name.startsWith(`${game}_`)));
   const saved = readSaved(), stick = yardstick();
   let wrong = 0, better = 0;
   for (const name of names) {
     for (const hz of RATES) {
-      const found = await measure(path.join(folder, name, `${name}.wasm`), GAMES[name], hz);
+      const found = await measure(path.join(folder, name.split('_')[0], `${name.split('_')[0]}.wasm`), GAMES[name], hz);
       const { counts } = found;
-      console.log(`  ${name.padEnd(9)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  program ${found.ms.toFixed(1)} ms`);
+      console.log(`  ${name.padEnd(13)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  program ${found.ms.toFixed(1)} ms`);
       if (writes) {
         const now = saved[`${name} ${hz}`] = {};
         for (const key in COUNTS) now[key] = Math.round(counts[key] * 10) / 10;
-        for (const [size, it] of found.sizes.sort()) if (it.draws >= SMALL.draws) now[`on_${size}`] = Math.round(it.draws * 10) / 10;
+        for (const [size, it] of found.sizes.sort()) if (it.draws >= (name === 'apples' ? PLAIN : SMALL).draws) now[`on_${size}`] = Math.round(it.draws * 10) / 10;
         now.ms = Math.round(found.ms / stick * 100) / 100;
         continue;
       }
@@ -228,7 +237,7 @@ async function games(folder, names, writes) {
 async function one(file, given) {
   const option = (name, other) => { const at = given.indexOf(name); return at < 0 ? other : Number(given.splice(at, 2)[1]); };
   const pictures = option('--pictures', PICTURES), hz = option('--hz', 60), does = [];
-  for (let i = 0; i < given.length; i++) does.push(/^-?[\d.]/.test(given[i + 1] || '') ? [given[i], ...given[++i].split(',').map(Number)] : [given[i]]);
+  for (let i = 0; i < given.length; i++) does.push(/^-?[\d.]/.test(given[i + 1] || '') ? [given[i], ...given[++i].split(',').map((n) => (n.endsWith('n') ? BigInt(n.slice(0, -1)) : Number(n)))] : [given[i]]);
   const found = await measure(file, does, hz, pictures);
   console.log(`a picture on a telephone, ${hz} a second`);
   for (const key in COUNTS) console.log(`${short(found.counts[key]).padStart(14)}  ${COUNTS[key]}`);
