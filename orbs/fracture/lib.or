@@ -1,6 +1,6 @@
 # fracture - what is built can be torn down: walls, houses and anything of many blocks.
 #
-#   block_of  new_ruins  light_ruins  put_up  pull_down      blocks that hold together and stand
+#   block_of  new_ruins  light_ruins  put_up  get_ready  pull_down   blocks that hold together and stand
 #   crumble                                 a step of time in which they break
 #   blast                                   a push from the middle of a place
 #   press                                   a push that stays, as from water or wind
@@ -30,7 +30,10 @@ public type Mortar: block: u32, area: f32, at: Vec3, rise: f32
 #   holder   who has each block: `nobody_holds` while it stands, else a body
 #   shaken   in how many steps it is to be asked what no longer stands; 0 never
 #   pushed   newtons on each block from the side, or empty; `press` says it
-public type Ruin: id: Id, shape: Shape, low: Vec3, high: Vec3, blocks: list of Block, firsts: list of u32, bonds: list of Mortar, foot: list of truth, lent: list of f32, bore: list of f32, holder: list of Id, shaken: number, pushed: list of Vec3
+#   known    whether `bonds`, `lent` and `bore` are worked out. Nobody needs them until it is
+#            hit, so `crumble` does it a little at a time; `asked` blocks have been asked, and
+#            `links` is what they answered
+public type Ruin: id: Id, shape: Shape, low: Vec3, high: Vec3, blocks: list of Block, firsts: list of u32, bonds: list of Mortar, foot: list of truth, lent: list of f32, bore: list of f32, holder: list of Id, shaken: number, pushed: list of Vec3, known: truth, asked: number, links: list of Beside
 
 # A body that came loose from ruin number `ruin`: `count` blocks, the first of them
 # `block`, or a shard of that one when `count` is 0. `from` is where its middle was when it stood.
@@ -125,20 +128,52 @@ public define put_up(edit ruins: Ruins, edit bodies: Column<Body>, edit space: S
         middle = middle_of(b)
         foot = append(foot, middle.y - goes_out(b).y - 0.05 <= ground(middle))
         holder = append(holder, nobody_holds)
-    touching_now = beside(space, shape, 0.03)
-    edit r = Ruin{id: id, shape: shape, low: sub(shape.middle, shape.wide), high: add(shape.middle, shape.wide), blocks: blocks, firsts: [], bonds: [], foot: foot, lent: [], bore: [], holder: holder, shaken: 0, pushed: []}
-    r = tied(r, touching_now)
-    # What hangs in the air holds on to what is nearest, and what is near nothing by itself.
-    if has(reached(r).far, unreached):
-        r = tied(r, beside(space, shape, 0.25))
-        far = reached(r).far
-        loop i in 0 until length(blocks):
-            if far[i] is unreached: r.foot[i] = true
-    now = reached(r)
-    r.lent = now.far
-    r.bore = pressed_by(r, now)
-    ruins.all = append(ruins.all, r)
+    ruins.all = append(ruins.all, Ruin{id: id, shape: shape, low: sub(shape.middle, shape.wide), high: add(shape.middle, shape.wide), blocks: blocks, firsts: [], bonds: [], foot: foot, lent: [], bore: [], holder: holder, shaken: 0, pushed: [], known: false, asked: 0, links: []})
     length(ruins.all) - 1
+
+# So many blocks are asked in a step who is beside them.
+asked_each = 256
+
+# Works out at once what `crumble` else finds out a little at a time after `put_up`. Call it
+# when all of a town has been built, while it is being loaded: whoever hits a building the
+# first moment has else to wait for it.
+# no example: changes what it is given - proven by test_who_hits_a_new_wall_need_not_wait
+public define get_ready(edit ruins: Ruins, space: Space):
+    loop k in 0 until length(ruins.all): know(edit ruins, space, k)
+
+# A step's worth of finding out what holds on to what, in the first that is not `known`.
+define ask_some(edit ruins: Ruins, space: Space):
+    loop k in 0 until length(ruins.all):
+        if not ruins.all[k].known:
+            ask_more(edit ruins, space, k, asked_each)
+            return
+
+# Somebody needs to know it now.
+define know(edit ruins: Ruins, space: Space, k: number):
+    loop:
+        if ruins.all[k].known: break
+        ask_more(edit ruins, space, k, length(ruins.all[k].blocks))
+
+define ask_more(edit ruins: Ruins, space: Space, k: number, many: number):
+    r = ruins.all[k]
+    if r.asked < length(r.blocks):
+        to = min(length(r.blocks), r.asked + many)
+        ruins.all[k] = Ruin{..r, asked: to, links: r.links + beside_some(space, r.shape, 0.03, r.asked, to)}
+    else:
+        ruins.all[k] = weighed(space, r)
+
+# With its bonds, and how it carries itself.
+define weighed(space: Space, ruin: Ruin) -> Ruin:
+    edit r = tied(ruin, ruin.links)
+    edit now = reached(r)
+    # What hangs in the air holds on to what is nearest, and what is near nothing by itself.
+    if has(now.far, unreached):
+        r = tied(r, beside(space, r.shape, 0.25))
+        far = reached(r).far
+        loop i in 0 until length(r.blocks):
+            if far[i] is unreached: r.foot[i] = true
+        now = reached(r)
+    Ruin{..r, lent: now.far, bore: pressed_by(r, now), known: true, links: []}
 
 # The ruin with these bonds, those of each block after each other.
 define tied(ruin: Ruin, pairs: list of Beside) -> Ruin:
@@ -170,7 +205,7 @@ public define pull_down(edit ruins: Ruins, edit world: World, number: number):
         if c.ruin is number and ruins.chunks.turns[slot] is world.turns[slot]: _ = remove(edit world, Id{slot: slot, turn: world.turns[slot]})
     loop i, bit in ruins.bits:
         if bit.ruin is number: ruins.bits[i] = Crumb{..bit, gone: true}
-    ruins.all[number] = Ruin{..r, blocks: [], firsts: [], bonds: [], foot: [], lent: [], bore: [], holder: [], shaken: 0, pushed: []}
+    ruins.all[number] = Ruin{..r, blocks: [], firsts: [], bonds: [], foot: [], lent: [], bore: [], holder: [], shaken: 0, pushed: [], known: true, links: []}
 
 # --- What stands ---
 
@@ -308,6 +343,7 @@ define moved_to(p: Pose, at: Vec3) -> Vec3: add(p.at, turn(p.turned, sub(at, p.f
 # no example: changes what it is given - proven by test_a_wall_stands_and_a_ball_makes_a_hole
 public define crumble(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, dt: f32):
     hit_ahead(edit ruins, edit bodies, edit space, edit world, dt)
+    ask_some(edit ruins, space)
     loop k in 0 until length(ruins.all):
         if ruins.all[k].shaken is 1:
             let_fall(edit ruins, edit bodies, edit space, edit world, k)
@@ -452,6 +488,7 @@ define knows(edge: list of Reach, number: number) -> truth:
 # What a hit does to something that stands: some blocks come loose, each by itself, and
 # the first may go in shards. Answers how much of the hit it took.
 define crack(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, k: number, first_block: number, at: Vec3, energy: f32) -> f32:
+    know(edit ruins, space, k)
     loose_now = loosened_by(ruins.all[k], first_block, at, energy)
     if length(loose_now.blocks) is 0: return 0
     edit used = loose_now.used
@@ -653,6 +690,7 @@ define laid(q: Quat, thin: Vec3, facing: Vec3, part_way: f32) -> Quat:
 # What no longer has anything to stand on falls, and what is pressed too hard gives way.
 # One round of it: what falls leaves others with more to carry.
 define let_fall(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, k: number):
+    know(edit ruins, space, k)
     r = ruins.all[k]
     now = reached(r)
     pressed = pressed_by(r, now)
@@ -955,9 +993,11 @@ define note_hit(edit hits: list of Struck_block, ruins: Ruins, bodies: Column<Bo
 public define blast(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space, edit world: World, at: Vec3, energy: f32, wide: f32):
     room = vec3(wide, wide, wide)
     loop k in 0 until length(ruins.all):
+        near = length(ruins.all[k].blocks) > 0 and is_between(at, sub(ruins.all[k].low, room), add(ruins.all[k].high, room))
+        if near: know(edit ruins, space, k)
         r = ruins.all[k]
         edit torn: list of u32 = []
-        if length(r.blocks) > 0 and is_between(at, sub(r.low, room), add(r.high, room)):
+        if near:
             loop i in 0 until length(r.blocks):
                 edit is_torn = false
                 # Most are too far away, and what holds a block takes time to count.
@@ -1220,6 +1260,18 @@ define test_a_wall_stands_and_a_ball_makes_a_hole():
     require y.bodies.items[b.slot].at.z < -1
     # The foot of the wall by its ends stands as it did.
     require where_is(y.ruins, y.bodies, y.who, 0, 0) is Whereabouts{at: vec3(0, 0.25, 0), turned: quat_none(), stands: true, there: true}
+
+# However far it has got with asking, it answers the same.
+define test_who_hits_a_new_wall_need_not_wait():
+    edit y = yard()
+    add_wall(edit y, brick_wall(60, 10))
+    edit hit_at_once = y
+    get_ready(edit y.ruins, y.space)
+    loop _i in 0 until 2: ask_some(edit hit_at_once.ruins, hit_at_once.space)
+    require not hit_at_once.ruins.all[0].known and y.ruins.all[0].known
+    blast(edit y.ruins, edit y.bodies, edit y.space, edit y.who, vec3(30, 1, 0.8), 600000, 6)
+    blast(edit hit_at_once.ruins, edit hit_at_once.bodies, edit hit_at_once.space, edit hit_at_once.who, vec3(30, 1, 0.8), 600000, 6)
+    require hit_at_once.ruins.all[0] is y.ruins.all[0] and still_up(y.ruins.all[0]) < 590
 
 define test_what_has_lost_its_foot_falls():
     edit y = yard()

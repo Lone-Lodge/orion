@@ -59,7 +59,7 @@ town = build([drawn(3, "fence", line)], ground, my_rules)
 | | |
 |---|---|
 | lines | `drawn` `tidy_draw` `pull` `line_near` |
-| build | `build` `rebuild` `rebuild_near` `pieces` `form_mesh` `why` |
+| build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `form_mesh` `why` |
 | rules | `town_rules` `plain_rules` `with_rule` `grow` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` |
 
@@ -67,6 +67,8 @@ town = build([drawn(3, "fence", line)], ground, my_rules)
   on every machine and in a page. Keep the lists of lines there have been, and time can
   be turned back.
 - **`rebuild` builds what has changed and what is near it**, and leaves the rest.
+- **`rebuild_some` does the same a few lines at a time**, so that no step of a game takes
+  long, however many a new wall crosses.
 - **`rebuild_near` is for a whole town**: what is near the eye is made stone by stone, a few
   lines at a time, and the rest by `plain_rules` in a handful of parts each.
 - **A `Shown` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form

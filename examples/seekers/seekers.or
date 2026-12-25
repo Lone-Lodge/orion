@@ -17,7 +17,8 @@ use shape
 use window
 
 # `built` is what the rules made of the lines, and `which` the ruin each of them is, -1 for a road.
-type Village: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, crowd: Crowd, paths: Paths, lines: list of Line, built: list of Built, which: list of number, next: number, made: number, flag: Vec3
+# While `builds` there is more to build after a change, and `times` is how often something was.
+type Village: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, crowd: Crowd, paths: Paths, lines: list of Line, built: list of Built, which: list of number, builds: truth, times: number, next: number, made: number, flag: Vec3
 
 # What the player did in a step: a bomb, a new wall, another place for the flag. The same
 # village and the same moves give the same again.
@@ -91,10 +92,13 @@ define shape_of(edit space: Space, form: Form, size: Vec3) -> Shape:
         some(shape) then shape
         none then box(size)
 
-# Lines that were not there are built, and those they changed built again.
-define build_up(edit g: Village):
+# Lines that were not there are built, and those they changed built again: `at_most` of them
+# now, and the others in the steps that follow.
+define build_up(edit g: Village, at_most: number):
     was = g.built
-    _ = rebuild(edit g.built, g.lines, height, town_rules)
+    g.builds = rebuild_some(edit g.built, g.lines, height, town_rules, at_most) > 0
+    if not g.builds: return
+    g.times += 1
     edit which: list of number = []
     loop i, b in g.built:
         same = i < length(was) and was[i].all.parts is b.all.parts
@@ -102,7 +106,7 @@ define build_up(edit g: Village):
             which = append(which, g.which[i])
         else:
             if i < length(was) and g.which[i] >= 0: pull_down(edit g.ruins, edit g.who, g.which[i])
-            if b.line.kind is "road":
+            if b.line.kind is "road" or length(b.all.parts) is 0:
                 which = append(which, -1)
             else:
                 blocks = blocks_of(edit g, b)
@@ -124,7 +128,7 @@ define new_village(many: number, light: truth) -> Village:
         drawn(5, "house", [vec3(7, 0, -4), vec3(13, 0, -5)]),
         Line{..drawn(6, "wall", [vec3(-16, 0, -10), vec3(-15, 0, -20), vec3(-4, 0, -21), vec3(0, 0, -12), vec3(-7, 0, -6), vec3(-16, 0, -10)]), high: 2.2}
     ]
-    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if light then light_ruins() else new_ruins(), crowd: new_crowd(), paths: new_paths(vec3(-34, 0, -30), vec3(34, 0, 34)), lines: lines, built: [], which: [], next: 7, made: 0, flag: vec3(-8, 0, -14)}
+    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if light then light_ruins() else new_ruins(), crowd: new_crowd(), paths: new_paths(vec3(-34, 0, -30), vec3(34, 0, 34)), lines: lines, built: [], which: [], builds: false, times: 0, next: 7, made: 0, flag: vec3(-8, 0, -14)}
     # Stone by stone, and light enough to fly: a hole is a hole, and not a heap to climb.
     g.ruins.splits = 0
     g.ruins.crumbs = 900
@@ -135,7 +139,8 @@ define new_village(many: number, light: truth) -> Village:
     ground_now = hills(edit g.space, land_heights(), land_across, land_step)
     ground_id = create(edit g.who)
     put(edit g.bodies, g.who, ground_id, fixed(ground_now, vec3(0, 0, 0)))
-    build_up(edit g)
+    build_up(edit g, length(lines))
+    get_ready(edit g.ruins, g.space)
     # They come from all of the village.
     simulate(edit g.bodies, edit g.space, g.who, tick)
     survey(edit g.paths, g.bodies, g.space, g.who)
@@ -195,7 +200,8 @@ define stepped(edit g: Village, move: Move):
     if length(move.line) > 0:
         g.lines = append(g.lines, Line{..move.line[0], id: g.next})
         g.next += 1
-        build_up(edit g)
+        g.builds = true
+    if g.builds: build_up(edit g, 1)
     living = length(ids_living(g))
     if living < move.many: loop _i in 0 until min(4, move.many - living): add_figure(edit g)
     if living > move.many: _ = remove(edit g.who, ids_living(g)[living - 1])
@@ -417,8 +423,8 @@ define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
 
 forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
 
-# `stones` are those that stand, and are only put on the card again when it is others: `stand` is how many.
-type Drawn: render: Render, land: Copies, water: Copies, models: list of Model, stones: list of Given, stand: number, built: number, people: list of Model, ball: Model
+# `stones` are those that stand, and are only put on the card again when it is others: `stand` is how many, and `times` as in `Village`.
+type Drawn: render: Render, land: Copies, water: Copies, models: list of Model, stones: list of Given, stand: number, times: number, people: list of Model, ball: Model
 
 masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
 wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
@@ -433,7 +439,7 @@ define begin(_s: Screen) -> Drawn:
     corners = loop k in 0 until 4: collect Corner{at: vec3(if k % 2 is 0 then -800 else 800, 0, if k < 2 then -800 else 800), facing: vec3(0, 1, 0), on: vec2(0, 0)}
     sea = Mesh{corners: corners, faces: [Face{a: 0, b: 2, c: 1}, Face{a: 1, b: 2, c: 3}]}
     Drawn{
-        render: new_render(), models: loop f in forms: collect model(form_mesh(f)), stones: loop _f in forms: collect keep_data(nothing), stand: -1, built: -1,
+        render: new_render(), models: loop f in forms: collect model(form_mesh(f)), stones: loop _f in forms: collect keep_data(nothing), stand: -1, times: -1,
         land: Copies{..copies(model(ground), keep_data([once]), masonry), look: some(own_look(shader_of(paint_land)))},
         water: Copies{..copies(model(sea), keep_data([once]), masonry), look: some(own_look(shader_of(paint_water))), more: {"heights": keep_data(heights)}, shade: false},
         people: loop m in figure_forms(): collect model(m), ball: model(egg(1, 1, 1))}
@@ -499,9 +505,9 @@ define frame(before: Drawn, s: Screen) -> Drawn:
         sit(Seat{..seat(), late: late})
     g = play().now
     stand = all_that_stand(g)
-    if stand is not d.stand or length(g.built) is not d.built:
+    if stand is not d.stand or g.times is not d.times:
         d.stand = stand
-        d.built = length(g.built)
+        d.times = g.times
         loop i, form in forms: d.stones[i] = replace_data(d.stones[i], stones_of(g, form, true))
     edit scene = [d.land]
     loop i, form in forms:
