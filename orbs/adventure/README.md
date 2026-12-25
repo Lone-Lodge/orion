@@ -12,7 +12,7 @@ use render
 use shape
 use window
 
-type Game: a: Adventure, render: Render, blocks: Copies, models: list of Model
+type Game: a: Adventure, render: Render, blocks: Copies, models: Mannes
 
 define begin(_s: Screen) -> Game:
     floor = fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))

@@ -188,7 +188,7 @@ define step(before: Game, s: Screen) -> Game:
 
 define eye_of(g: Game, _s: Screen) -> Eye: g.walk.eye
 
-type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: Mannes
 
 define prepare(_s: Screen) -> Art:
     Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), figure: figure_models()}
@@ -254,7 +254,7 @@ define step(before: Game, s: Screen) -> Game:
         if not has(g.lit, l.path) and distance(l.at, place(g.walk)) < 1.5: g.lit = append(g.lit, l.path)
     g
 
-type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model, lantern: GlbModel
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: Mannes, lantern: GlbModel
 
 define prepare(_s: Screen) -> Art:
     Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), figure: figure_models(), lantern: on_card(model_in(embed "lantern.glb"))}
@@ -275,7 +275,7 @@ Spela in något kort och spara det som `chime.wav` bredvid spelet, eller ta det 
 ```orion
 use sound (listen_from, new_speakers, play_at, recorded, recording_in, speak)
 
-type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model, lantern: GlbModel, chime: Sound, speakers: Speakers, heard: number, ui: Ui
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: Mannes, lantern: GlbModel, chime: Sound, speakers: Speakers, heard: number, ui: Ui
 
 # `heard` är hur många tända lyktor som har hörts. Den börjar högt, så att inget ringer
 # för dem som redan är tända när spelet öppnas.
