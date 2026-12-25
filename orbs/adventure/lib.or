@@ -1,0 +1,297 @@
+# adventure - one figure to steer among solid things, with a camera, ready made.
+#
+#   Adventure  new_adventure  figure_actions
+#   go_on, once for each picture
+#   figure_copies, `eye` and `copy_of_body`, to draw it
+#   add_body  begin_again  who_goes
+#
+#   edit a = new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))], vec3(0, 0, 0))
+#   st = go_on(edit a, s)
+#   draw_scene(edit r, view(s, a.eye, day(9)), scene + figure_copies(edit a))
+#
+# It is `hero`, `steer`, `camera`, `motion` and `physics` put together as most games would,
+# and all of them lie open in it for a game that wants more. See README.md.
+
+use camera
+use gpu
+use hero
+use math
+use motion
+use physics
+use render
+use shape (Corner, Face, Mesh, new_mesh, round_at)
+use steer
+use window
+use world
+
+# A figure and its world. Yours to change:
+#   how      how one looks from behind: `on_foot()` or `over_shoulder()`
+#   inside   one looks through its eyes instead
+#   ground   how high the ground is under all others in `crowd`; `id` finds its own
+#   begins   where it is put when it has fallen out of the world, more than 40 metres
+# `eye` is the camera now, and `id` the one who is steered, in `crowd.figures` and `heroes`.
+# `late` is time that no step has been taken for yet, and `asked` what was pressed in it.
+public type Adventure: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>, id: Id, steering: Steering, camera: Camera, eye: Eye, how: Behind, inside: truth, ground: function(Vec3) -> f32, begins: Vec3, late: f32, asked: list of text, forms: list of Model
+
+# A step is a sixtieth of a second whatever the screen does.
+tick = 0.016666667
+
+flat_ground = (_p: Vec3) -> f32: 0
+
+# What the figure can do, with the words for the buttons of a telephone. Actions of your own
+# are put after them: `figure_actions() + [action("pause", ["escape", "start"])]`.
+public define figure_actions(jump: text = "Jump", take: text = "Take", throw_it: text = "Throw") -> list of Action:
+    example length(figure_actions()) is 3
+    [action("jump", ["space", "south"], jump), action("grab", ["e", "west"], take), action("throw", ["f", "r2"], throw_it)]
+
+# A figure at `at` with its feet, that looks along z, among things of `physics` that stand
+# there or lie about.
+public define new_adventure(things: list of Body, at: Vec3, actions: list of Action = figure_actions()) -> Adventure:
+    example is_some(who_goes(new_adventure([], vec3(0, 0, 0))))
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    loop b in things:
+        thing = create(edit who)
+        put(edit bodies, who, thing, b)
+    edit crowd = new_crowd()
+    edit heroes: Column<Hero> = new_column()
+    id = create(edit who)
+    put(edit crowd.figures, who, id, figure(person(1.75), at, vec3(0, 0, 1)))
+    put(edit heroes, who, id, new_hero())
+    # Behind it, and a little from above.
+    camera = Camera{..new_camera(), turned: behind_z, tilt: 0.26}
+    eye = eye_at(add(at, vec3(0, 2.8, -4.4)), add(at, vec3(0, 1.6, 0)))
+    Adventure{who: who, bodies: bodies, space: new_space(vec3(0, -9.81, 0)), crowd: crowd, heroes: heroes, id: id, steering: new_steering(actions), camera: camera, eye: eye, how: on_foot(), inside: false, ground: flat_ground, begins: at, late: 0, asked: [], forms: []}
+
+behind_z = 3.14159265
+
+# Who is steered, as it is now, or none when the game has taken it away.
+public define who_goes(a: Adventure) -> maybe Figure:
+    example is_some(who_goes(new_adventure([], vec3(1, 0, 0))))
+    if has_part(a.crowd.figures, a.who, a.id) then some(a.crowd.figures.items[a.id.slot]) else none
+
+# Puts one more thing in the world, and answers with who it is.
+# no example: changes what it is given - proven by test_it_lifts_what_was_added
+public define add_body(edit a: Adventure, b: Body) -> Id:
+    id = create(edit a.who)
+    put(edit a.bodies, a.who, id, b)
+    id
+
+# The figure is at another place, on its feet and with nothing in its hands.
+# no example: changes what it is given - proven by test_who_falls_out_of_the_world_begins_again
+public define begin_again(edit a: Adventure, at: Vec3):
+    put_hero(edit a.heroes, edit a.crowd, edit a.bodies, edit a.who, a.id, at, vec3(0, 0, 1))
+
+# Reads what is held, goes on as many steps as there is time for, and moves the camera. The
+# answer is what somebody wants, for actions of your own: `wants(st, "pause")`. Give it the
+# screen that `rest_of` in `ui` leaves, and what is pressed in a menu does not steer.
+# no example: changes what it is given - proven by test_it_goes_where_the_keys_say
+public define go_on(edit a: Adventure, s: Screen) -> Steer:
+    st = steered(edit a.steering, s)
+    # What was pressed waits for the next step, if none is due for this picture.
+    loop name in st.down:
+        if not has(a.asked, name): a.asked = append(a.asked, name)
+    a.late = min(a.late + s.step, 0.07)
+    loop _i in 0 until 4:
+        if a.late >= tick:
+            a.late -= tick
+            step_on(edit a, st)
+            a.asked = st.down
+    look_on(edit a, st, s.step)
+    st
+
+define step_on(edit a: Adventure, st: Steer):
+    ahead = sub(a.eye.at, a.eye.from)
+    level = norm(vec3(ahead.x, 0, ahead.z))
+    way = way_on_ground(edit a.camera, st.go.x, st.go.y)
+    # From behind one looks down on it, and it throws upwards from there.
+    aim = norm(add(norm(ahead), vec3(0, if a.inside then 0.2 else 0.55, 0)))
+    hands_to(edit a.heroes, a.who, a.id, Hands{
+        way: way, face: if a.inside then level else vec3(0, 0, 0), aim: aim, run: st.fast,
+        jump: has(a.asked, "jump"), grab: has(a.asked, "grab"), throws: has(a.asked, "throw")
+    })
+    move_heroes(edit a.heroes, edit a.crowd, edit a.bodies, edit a.space, edit a.who, tick)
+    lead(edit a.crowd, edit a.bodies, a.who, a.ground, tick)
+    simulate(edit a.bodies, edit a.space, a.who, tick)
+    catch_up(edit a.crowd, edit a.bodies, edit a.space, edit a.who, tick)
+    choose who_goes(a):
+        some(f) then:
+            if f.at.y < a.begins.y - 40: begin_again(edit a, a.begins)
+        none then return
+
+define look_on(edit a: Adventure, st: Steer, dt: f32):
+    choose who_goes(a):
+        some(f) then:
+            h = a.heroes.items[a.id.slot]
+            who = Actor{at: f.at, face: vec3(0, 0, 0), high: max(0.2, eyes_of(h, f).y - f.at.y), speed: f.speed}
+            if a.inside:
+                a.eye = through_eyes(edit a.camera, who, st.look.x, st.look.y, dt)
+            else:
+                bodies = a.bodies
+                space = a.space
+                world = a.who
+                clear = (from: Vec3, way: Vec3, far: f32) -> f32: clear_past(h, bodies, space, world, from, way, far)
+                a.eye = from_behind(edit a.camera, who, st.look.x, st.look.y, clear, dt, a.how)
+        none then return
+
+# --- To draw it ---
+
+# A body as something to draw: a box or a ball, where it is now and as large.
+public define copy_of_body(a: Adventure, id: Id, paint: Vec3) -> Copy:
+    example copy_of_body(new_adventure([], vec3(0, 0, 0)), Id{slot: 0, turn: 0}, vec3(1, 0, 0)).paint is vec3(1, 0, 0)
+    if not has_part(a.bodies, a.who, id): return Copy{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(0, 0, 0), paint: paint}
+    b = a.bodies.items[id.slot]
+    r = b.shape.round * 2
+    size = if r > 0 then vec3(r, r + b.shape.size.y * 2, r) else scale(b.shape.size, 2)
+    Copy{at: b.at, turned: b.turned, size: size, paint: paint}
+
+wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+
+# Everybody in `crowd`, as figures of wood in their own colours. Who looks through its eyes
+# sees its legs, and its arms when they do something.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define figure_copies(edit a: Adventure) -> list of Copies:
+    if length(a.forms) is 0: a.forms = loop m in figure_forms(): collect model(m)
+    all = skeletons(a.crowd, a.bodies, a.who)
+    edit out: list of Copies = []
+    edit eyes: list of Copy = []
+    loop k in 0 until bone_count:
+        found = seen_of(a, dressed(bones(a.crowd, a.who, all, k), k), k)
+        if k is 4: eyes = eyes_on(found)
+        if length(found) > 0: out = append(out, copies(a.forms[form_of(k)], data(found), wood))
+    if length(eyes) > 0: out = append(out, copies(a.forms[1], data(eyes), Material{..wood, rough: 0.2, grain: 0}))
+    out
+
+# The bones `k` without that of who is looked through, if it would be in the way.
+define seen_of(a: Adventure, all: list of Bone, k: number) -> list of Bone:
+    if not a.inside or not has_part(a.crowd.figures, a.who, a.id): return all
+    h = a.heroes.items[a.id.slot]
+    if k >= (if is_some(carried_by(h)) or is_climbing(h) then 5 else 11): return all
+    # They lie in the order of `crowd`.
+    edit before = 0
+    loop i in 0 until a.id.slot:
+        if a.crowd.figures.turns[i] is a.who.turns[i] and i < length(a.crowd.feet.turns) and a.crowd.feet.turns[i] is a.crowd.figures.turns[i]: before += 1
+    loop i, b in all where i is not before: collect b
+
+define eyes_on(heads: list of Bone) -> list of Copy:
+    edit out: list of Copy = []
+    loop b in heads:
+        loop side in 0 until 2:
+            at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
+            out = append(out, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), b.size.y), paint: vec3(0.05, 0.04, 0.04)})
+    out
+
+# --- Forms of wood ---
+
+# Turned about the up axis like `lathe`, but round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `high` say how full it is at each end: 0.5 is an egg,
+# less is squarer, and `foot` how wide it is there against the other end.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = pow_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+# By the square root of it as many times as it takes: the same on every machine.
+define pow_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand, tail.
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+# Bare wood but for hips, waist and chest, which have the colour of whoever it is.
+define dressed(found: list of Bone, k: number) -> list of Bone:
+    if k < 3: return found
+    edit out: list of Bone = []
+    loop b in found: out = append(out, Bone{..b, paint: mix(vec3(0.86, 0.66, 0.44), b.paint, 0.12)})
+    out
+
+# --- Tests ---
+
+define on_floor(things: list of Body) -> Adventure:
+    new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))] + things, vec3(0, 0, 0))
+
+# So many pictures of a sixtieth of a second with these keys held.
+define held_for(edit a: Adventure, keys: list of text, pictures: number):
+    s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.0166667, events: loop k in keys: collect Event{what: "key_down", key: k, x: 0, y: 0}, down: keys, mouse_x: 0, mouse_y: 0}
+    loop _i in 0 until pictures: _ = go_on(edit a, s)
+
+define place_of(a: Adventure) -> Vec3: a.crowd.figures.items[a.id.slot].at
+
+define test_it_goes_where_the_keys_say():
+    edit a = on_floor([])
+    held_for(edit a, ["w"], 90)
+    require place_of(a).z > 1.5 and abs(place_of(a).x) < 0.2 and abs(place_of(a).y) < 0.05
+    # The camera came along, behind it.
+    require a.eye.from.z < place_of(a).z - 2 and distance(a.eye.from, place_of(a)) < 7
+    edit b = on_floor([])
+    held_for(edit b, ["d"], 60)
+    # It looks along z, and x is to the left then.
+    require place_of(b).x < -0.8
+
+define test_a_wall_keeps_it_and_the_camera():
+    edit a = on_floor([fixed(box(vec3(20, 6, 1)), vec3(0, 3, 3)), fixed(box(vec3(20, 6, 1)), vec3(0, 3, -2.5))])
+    held_for(edit a, [], 90)
+    require a.eye.from.z > -2
+    held_for(edit a, ["w"], 200)
+    require place_of(a).z < 2.5
+
+define test_a_short_press_between_two_steps_is_not_lost():
+    edit a = on_floor([])
+    held_for(edit a, [], 30)
+    low = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.001, events: [], down: ["space"], mouse_x: 0, mouse_y: 0}
+    a.late = 0
+    _ = go_on(edit a, low)
+    edit top: f32 = 0
+    loop _i in 0 until 40:
+        held_for(edit a, [], 1)
+        top = max(top, place_of(a).y)
+    require top > 0.15
+
+define test_it_lifts_what_was_added():
+    edit a = on_floor([])
+    crate = add_body(edit a, Body{..body(box(vec3(0.5, 0.5, 0.5)), vec3(0, 0.25, 0.9)), mass: 12})
+    held_for(edit a, [], 20)
+    held_for(edit a, ["e"], 4)
+    held_for(edit a, [], 120)
+    require is_some(carried_by(a.heroes.items[a.id.slot]))
+    drawn = copy_of_body(a, crate, vec3(1, 1, 1))
+    require drawn.at.y > 0.6 and abs(drawn.size.x - 0.5) < 0.001
+
+define test_who_falls_out_of_the_world_begins_again():
+    edit a = new_adventure([fixed(box(vec3(4, 2, 4)), vec3(0, -1, 0))], vec3(0, 0, 0))
+    held_for(edit a, ["w"], 60)
+    begin_again(edit a, vec3(30, 0, 0))
+    held_for(edit a, [], 280)
+    require distance(place_of(a), vec3(0, 0, 0)) < 1
+
+define test_through_its_eyes():
+    edit a = on_floor([])
+    a.inside = true
+    held_for(edit a, ["w"], 60)
+    require a.eye.from.y > 1.4 and a.eye.from.y < 1.8 and distance(a.eye.from, place_of(a)) < 2
+    require place_of(a).z > 0.8
