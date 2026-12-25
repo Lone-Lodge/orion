@@ -20,7 +20,15 @@ loop e in s.events:
 - Nothing is held when another window takes the keys over.
 
 **Events**: `key_down` `key_up` `text` `mouse_down` `mouse_up` `mouse_move` `wheel`
-`resize` `focus` `blur` `close`.
+`resize` `focus` `blur` `close` `command` `paste`.
+
+**The clipboard**: `copy_text(says)` puts a text there. When the person asks for what is there,
+with ctrl and V (cmd on a Mac), it comes as the event `paste` with the text in `key`. Ctrl and
+A, C or X come as `command`, with `key` "all", "copy" or "cut".
+
+**A telephone's keyboard** comes up when a finger touches a place that was named with
+`text_field_at(x, y, width, height)` for this picture, and what is written comes as `text`.
+`text_is_written(false)` takes it away. The orb `ui` does both for its fields.
 
 **Keys** are named after where they sit on an American keyboard, so W, A, S and D are under
 the same fingers everywhere. What a key writes comes as `text`.
@@ -31,10 +39,16 @@ the same fingers everywhere. What a key writes comes as `text`.
 `bracket_right` `backslash` `semicolon` `quote` `backquote` `comma` `period` `slash` `less`
 `pad_0`-`pad_9` `pad_plus` `pad_minus` `pad_times` `pad_divide` `pad_enter` `pad_period`
 
+**A pad's buttons** are keys too, so `held(s, "south")` works as `held(s, "w")` does. They are
+named after where they sit, whatever is printed on them: `south` `east` `west` `north` `l1` `r1`
+`l2` `r2` `back` `start` `l3` `r3` `dpad_up` `dpad_down` `dpad_left` `dpad_right`, and the left
+stick as `stick_up` `stick_down` `stick_left` `stick_right`. In a page, and on Windows for
+those that speak XInput; not yet on Linux and Mac.
+
 The mouse has `mouse_left` `mouse_right` `mouse_middle` `mouse_back` `mouse_forward`.
 
 Without `gpu`: `window_open`, `window_loop(turn)`, `screen_now`, `window_title` and
-`window_close`. Pads and touch are in the orb `input`.
+`window_close`. How far a stick is pushed is in the orb `input`.
 
 The C is `runtime/window_win.c`, `window_x11.c`, `window_mac.m`, and `orion_screen.js` for
 pages. Proven by `tools/screen_test.sh`.
