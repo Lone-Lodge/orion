@@ -59,7 +59,7 @@ fetch from the card and wait for it, so they are for tests and tools.
 reads them. Cards on desks read `bc7` (colours) and `bc5` (two numbers), those in phones `astc`
 and `eac`, and all read `colour` and `plain`: ask with `takes_pixels(format)`. `fill_layer`
 takes them from a kept list, so a `work` can pack them on the card itself. The orb
-[`texture`](../texture/README.md) does all of it.
+[`material`](../material/README.md) does all of it.
 
 **Hard to do wrong.** Every draw checks that it was given as many things as the shaders ask
 for, of the right shape and size, and says which one is wrong by name. There is no layout to

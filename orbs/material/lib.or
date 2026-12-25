@@ -1,0 +1,1039 @@
+# material - any material a game needs, put together out of small parts: noise, patterns,
+# weave, wear and height become colour, bumps and gloss on the card when the game starts.
+#
+#   Grain  grain  spot_of                                      what a recipe answers
+#   grit  clouds  ridges  bent  soft_step  shades  chance      noise and colour
+#   Piece  bricks  stones  Thread  weave                       patterns
+#   over  piled                                                one on the other
+#   Source  recipe  photo  layered  Cover  cover_all           what a material is made of
+#   Materials  new_materials  load_materials  load_material  remake  recover
+#   material_bytes  forget_materials
+#   covered  covered_as  wearing  own_wearing  Wardrobe  worn_by   on things
+#
+#   define brick(at: Vec2) -> Grain:
+#       b = bricks(at, 4, 12, 0.5)
+#       laid = soft_step(0.004, 0.01, b.edge)
+#       over(grain(vec3(0.7, 0.66, 0.6), 0, 0.9), grain(vec3(0.6, 0.25, 0.16), 0.008, 0.8), laid)
+#
+#   define make_brick(i: number, edit out: list of Grain, sheet: Sheet): out[i] = brick(spot_of(i, sheet))
+#
+#   edit m = new_materials(1024, [recipe("brick", shader_of(make_brick), 1)])
+#   load_materials(edit m)
+#   wall = model(covered(box_mesh(vec3(4, 3, 0.3)), m, "brick"))
+#   draw_scene(edit r, v, [wearing(copies(wall, items, matte), m)])
+#
+# See README.md.
+
+use gpu
+use jpg
+use math
+use png
+use render
+use shader
+use shape
+
+external define stop_with(why: text) -> int
+
+# --- Packing: what the card does once for every picture ---
+
+# One pixel on its way: its colour as on a screen with how rough it is as the fourth, eight bits
+# each, the way it leans along the picture and up, 16 bits each with 32768 for not at all, and
+# how high it is and how much of a metal, 16 bits each.
+public type Texel: tint: u32, bump: u32, more: u32
+
+# One version of a picture: how many pixels wide and high, and how many items there are from
+# one row of what is written to the next. `what` is 1 where height and metal are packed and not
+# the bumps.
+public type Sheet: wide: i32, high: i32, row: i32, what: i32
+
+# Four by four pixels in 128 bits, the lowest in `a`.
+public type Block: a: u32, b: u32, c: u32, d: u32
+
+no_block = Block{a: 0, b: 0, c: 0, d: 0}
+
+# The colour from 0 to 255, and how rough.
+define tint_of(t: Texel) -> Vec4:
+    n = t.tint
+    vec4(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255)
+
+# How it leans, from -1 to 1 each way.
+define lean_of(t: Texel) -> Vec2:
+    # A `u32` goes round below 0, and a number does not.
+    along: number = t.bump & 65535
+    up: number = t.bump >> 16
+    vec2((along - 32768) / 32767, (up - 32768) / 32767)
+
+# The two numbers from -1 to 1 that are packed beside the colour.
+define two_of(t: Texel, sheet: Sheet) -> Vec2:
+    if sheet.what is 0: return lean_of(t)
+    vec2((t.more & 65535) / 32767.5 - 1, (t.more >> 16) / 32767.5 - 1)
+
+define eight(x: f32) -> number: to_whole(clamp(round(x), 0, 255))
+define sixteen(x: f32) -> number: to_whole(clamp(round(x * 32767), -32767, 32767)) + 32768
+
+define texel(tint: Vec4, lean: Vec2, more: u32) -> Texel:
+    Texel{more: more, tint: (eight(tint.x) | (eight(tint.y) << 8) | (eight(tint.z) << 16) | (eight(tint.w) << 24)) as u32, bump: (sixteen(lean.x) | (sixteen(lean.y) << 16)) as u32}
+
+# The pixel in column `x` and row `y`; outside of the picture the nearest in it.
+define texel_at(texels: list of Texel, sheet: Sheet, x: number, y: number) -> Texel:
+    texels[min(y, sheet.high - 1) * sheet.wide + min(x, sheet.wide - 1)]
+
+# What half as large a picture has in each pixel. Colours are weighed as light. Where the
+# bumps lean different ways they even out, and what is left of them is that it is rougher:
+# without that, all that is wet or worn glitters far away.
+define halve(i: number, edit small: list of Texel, texels: list of Texel, sheet: Sheet):
+    half = max(sheet.wide // 2, 1)
+    x = i % half * 2
+    y = i // half * 2
+    edit light = vec3(0, 0, 0)
+    edit rough: f32 = 0
+    edit way = vec3(0, 0, 0)
+    edit high: f32 = 0
+    edit metal: f32 = 0
+    loop k in 0 until 4:
+        t = texel_at(texels, sheet, x + k % 2, y + k // 2)
+        c = tint_of(t)
+        light = add(light, vec3(pow(c.x / 255, 2.2), pow(c.y / 255, 2.2), pow(c.z / 255, 2.2)))
+        rough += pow(c.w / 255, 4)
+        high += t.more & 65535
+        metal += t.more >> 16
+        l = lean_of(t)
+        way = add(way, vec3(l.x, l.y, sqrt(max(1 - l.x * l.x - l.y * l.y, 0))))
+    long = clamp(magnitude(way) / 4, 0.1, 1)
+    even = norm(way)
+    wider = pow(min(rough / 4 + (1 - long) / long, 1), 0.25)
+    small[i] = texel(vec4(pow(light.x / 4, 0.4545) * 255, pow(light.y / 4, 0.4545) * 255, pow(light.z / 4, 0.4545) * 255, wider * 255), vec2(even.x, even.y), pair_of(high / 262140, metal / 262140))
+
+# Two numbers from 0 to 1 as one.
+define pair_of(a: f32, b: f32) -> u32:
+    (to_whole(clamp(a, 0, 1) * 65535 + 0.5) | (to_whole(clamp(b, 0, 1) * 65535 + 0.5) << 16)) as u32
+
+# As they are, for a card that takes nothing else.
+define lay_tints(i: number, edit words: list of u32, texels: list of Texel, sheet: Sheet):
+    x = i % sheet.row
+    words[i] = if x < sheet.wide then texels[i // sheet.row * sheet.wide + x].tint else 0
+
+define lay_bumps(i: number, edit words: list of u32, texels: list of Texel, sheet: Sheet):
+    x = i % sheet.row
+    l = two_of(texels[i // sheet.row * sheet.wide + min(x, sheet.wide - 1)], sheet)
+    words[i] = (eight(l.x * 127.5 + 127.5) | (eight(l.y * 127.5 + 127.5) << 8)) as u32
+
+# The line through sixteen colours that lies closest to them, from end to end.
+type Line: from: Vec4, to: Vec4
+
+define pixel_of(texels: list of Texel, sheet: Sheet, x: number, y: number, k: number) -> Vec4:
+    tint_of(texel_at(texels, sheet, x + k % 4, y + k // 4))
+
+define line_through(texels: list of Texel, sheet: Sheet, x: number, y: number) -> Line:
+    edit middle = vec4(0, 0, 0, 0)
+    loop k in 0 until 16: middle = add4(middle, scale4(pixel_of(texels, sheet, x, y, k), 0.0625))
+    # The one farthest away says about which way they lie, and all of them say it better.
+    edit way = vec4(0, 0, 0, 0)
+    loop k in 0 until 16:
+        off = add4(pixel_of(texels, sheet, x, y, k), scale4(middle, -1))
+        if dot4(off, off) > dot4(way, way): way = off
+    if dot4(way, way) < 0.01: return Line{from: middle, to: middle}
+    loop _n in 0 until 4:
+        edit sum = vec4(0, 0, 0, 0)
+        loop k in 0 until 16:
+            off = add4(pixel_of(texels, sheet, x, y, k), scale4(middle, -1))
+            sum = add4(sum, scale4(off, dot4(off, way)))
+        way = scale4(sum, 1 / max(sqrt(dot4(sum, sum)), 0.0001))
+    edit low: f32 = 0
+    edit high: f32 = 0
+    loop k in 0 until 16:
+        far = dot4(add4(pixel_of(texels, sheet, x, y, k), scale4(middle, -1)), way)
+        low = min(low, far)
+        high = max(high, far)
+    Line{from: in_bytes(add4(middle, scale4(way, low))), to: in_bytes(add4(middle, scale4(way, high)))}
+
+define in_bytes(c: Vec4) -> Vec4:
+    vec4(clamp(c.x, 0, 255), clamp(c.y, 0, 255), clamp(c.z, 0, 255), clamp(c.w, 0, 255))
+
+# Which of `steps` steps along the line lies closest to a colour.
+define step_on(l: Line, c: Vec4, steps: number) -> number:
+    way = add4(l.to, scale4(l.from, -1))
+    long = dot4(way, way)
+    if long < 0.01 then 0 else to_whole(round(clamp(dot4(add4(c, scale4(l.from, -1)), way) / long, 0, 1) * steps))
+
+# The ends that fit best when each colour has taken its step.
+define better(l: Line, texels: list of Texel, sheet: Sheet, x: number, y: number, steps: number) -> Line:
+    edit aa: f32 = 0
+    edit ab: f32 = 0
+    edit bb: f32 = 0
+    edit p = vec4(0, 0, 0, 0)
+    edit q = vec4(0, 0, 0, 0)
+    loop k in 0 until 16:
+        c = pixel_of(texels, sheet, x, y, k)
+        b = step_on(l, c, steps) / steps
+        a = 1 - b
+        aa += a * a
+        ab += a * b
+        bb += b * b
+        p = add4(p, scale4(c, a))
+        q = add4(q, scale4(c, b))
+    whole = aa * bb - ab * ab
+    if whole < 0.001: return l
+    Line{from: in_bytes(scale4(add4(scale4(p, bb), scale4(q, 0 - ab)), 1 / whole)), to: in_bytes(scale4(add4(scale4(q, aa), scale4(p, 0 - ab)), 1 / whole))}
+
+# `b` with the lowest `count` bits of `value` from bit number `at` on.
+define with_bits(b: Block, at: number, value: number, count: number) -> Block:
+    edit out = b
+    loop k in 0 until count:
+        if ((value >> k) & 1) is 1: out = with_bit(out, at + k)
+    out
+
+define with_bit(b: Block, at: number) -> Block:
+    bit = 1 << (at % 32)
+    choose at // 32:
+        0 then Block{..b, a: (b.a | bit) as u32}
+        1 then Block{..b, b: (b.b | bit) as u32}
+        2 then Block{..b, c: (b.c | bit) as u32}
+        _ then Block{..b, d: (b.d | bit) as u32}
+
+define part4(c: Vec4, k: number) -> f32:
+    if k is 0 then c.x else if k is 1 then c.y else if k is 2 then c.z else c.w
+
+# --- For cards on desks: BC7, sort 6 ---
+
+# A colour in the 7 bits each that an end has, with one bit more that all four share.
+define near_end(c: Vec4, last: number) -> Vec4:
+    vec4(seven(c.x, last), seven(c.y, last), seven(c.z, last), seven(c.w, last))
+
+define seven(x: f32, last: number) -> f32:
+    clamp(round((x - last) / 2), 0, 127) * 2 + last
+
+define best_end(c: Vec4) -> Vec4:
+    even = near_end(c, 0)
+    odd = near_end(c, 1)
+    off_even = add4(c, scale4(even, -1))
+    off_odd = add4(c, scale4(odd, -1))
+    if dot4(off_even, off_even) <= dot4(off_odd, off_odd) then even else odd
+
+define pack_bc7(i: number, edit blocks: list of Block, texels: list of Texel, sheet: Sheet):
+    x = i % sheet.row * 4
+    y = i // sheet.row * 4
+    blocks[i] = if x < sheet.wide then bc7_block(texels, sheet, x, y) else no_block
+
+define bc7_block(texels: list of Texel, sheet: Sheet, x: number, y: number) -> Block:
+    fine = better(line_through(texels, sheet, x, y), texels, sheet, x, y, 15)
+    edit l = Line{from: best_end(fine.from), to: best_end(fine.to)}
+    # The first pixel has a bit less than the others, so it lies in the first half.
+    if step_on(l, pixel_of(texels, sheet, x, y, 0), 15) > 7: l = Line{from: l.to, to: l.from}
+    edit b = with_bits(no_block, 6, 1, 1)
+    loop k in 0 until 4:
+        b = with_bits(b, 7 + k * 14, to_whole(part4(l.from, k)) >> 1, 7)
+        b = with_bits(b, 14 + k * 14, to_whole(part4(l.to, k)) >> 1, 7)
+    b = with_bits(b, 63, to_whole(l.from.x) & 1, 1)
+    b = with_bits(b, 64, to_whole(l.to.x) & 1, 1)
+    loop k in 0 until 16:
+        b = with_bits(b, if k is 0 then 65 else 64 + k * 4, step_on(l, pixel_of(texels, sheet, x, y, k), 15), if k is 0 then 3 else 4)
+    b
+
+# Two numbers, each with two ends and six steps between: BC5.
+define pack_bc5(i: number, edit blocks: list of Block, texels: list of Texel, sheet: Sheet):
+    x = i % sheet.row * 4
+    y = i // sheet.row * 4
+    blocks[i] = if x < sheet.wide then bc5_half(bc5_half(no_block, texels, sheet, x, y, 0), texels, sheet, x, y, 1) else no_block
+
+# How much pixel `k` leans along the picture or up, 0 to 255.
+define leans(texels: list of Texel, sheet: Sheet, x: number, y: number, k: number, up: number) -> f32:
+    l = two_of(texel_at(texels, sheet, x + k % 4, y + k // 4), sheet)
+    (if up is 1 then l.y else l.x) * 127.5 + 127.5
+
+define bc5_half(b: Block, texels: list of Texel, sheet: Sheet, x: number, y: number, up: number) -> Block:
+    edit low: f32 = 255
+    edit high: f32 = 0
+    loop k in 0 until 16:
+        v = leans(texels, sheet, x, y, k, up)
+        low = min(low, v)
+        high = max(high, v)
+    from = eight(high)
+    to = eight(low)
+    edit out = with_bits(with_bits(b, up * 64, from, 8), up * 64 + 8, to, 8)
+    if from > to:
+        loop k in 0 until 16:
+            step = to_whole(round(clamp((from - leans(texels, sheet, x, y, k, up)) / (from - to), 0, 1) * 7))
+            out = with_bits(out, up * 64 + 16 + k * 3, if step is 0 then 0 else if step is 7 then 1 else step + 1, 3)
+    out
+
+# --- For cards in phones: ASTC, four by four ---
+
+# An end has numbers of 192 steps, that lie as six bits and one of three. `codes` says for each
+# number from 0 to 255 which that is and, 256 up, what it becomes; and from 256 on how five of
+# those threes lie in eight bits.
+define pack_astc(i: number, edit blocks: list of Block, texels: list of Texel, codes: list of i32, sheet: Sheet):
+    x = i % sheet.row * 4
+    y = i // sheet.row * 4
+    blocks[i] = if x < sheet.wide then astc_block(texels, codes, sheet, x, y) else no_block
+
+define becomes(codes: list of i32, x: f32) -> f32:
+    codes[eight(x)] // 256
+
+define as_coded(codes: list of i32, c: Vec4) -> Vec4:
+    vec4(becomes(codes, c.x), becomes(codes, c.y), becomes(codes, c.z), becomes(codes, c.w))
+
+define astc_block(texels: list of Texel, codes: list of i32, sheet: Sheet, x: number, y: number) -> Block:
+    fine = better(line_through(texels, sheet, x, y), texels, sheet, x, y, 7)
+    edit l = Line{from: as_coded(codes, fine.from), to: as_coded(codes, fine.to)}
+    # The brighter end comes last: the other way round means something else.
+    if l.to.x + l.to.y + l.to.z < l.from.x + l.from.y + l.from.z: l = Line{from: l.to, to: l.from}
+    # Four by four steps of three bits, one part, and ends of four numbers each.
+    edit b = with_bits(with_bits(no_block, 0, 83, 11), 13, 12, 4)
+    b = astc_five(b, 17, 5, codes, l, 0)
+    b = astc_five(b, 55, 3, codes, l, 5)
+    loop k in 0 until 16:
+        step = step_on(l, pixel_of(texels, sheet, x, y, k), 7)
+        # They lie from the other end, backwards.
+        loop n in 0 until 3:
+            if ((step >> n) & 1) is 1: b = with_bit(b, 127 - k * 3 - n)
+    b
+
+# `count` numbers of the ends from number `first` on, from bit `at`.
+define astc_five(b: Block, at: number, count: number, codes: list of i32, l: Line, first: number) -> Block:
+    edit threes = 0
+    edit worth = 1
+    loop k in 0 until count:
+        threes += (astc_code(codes, l, first + k) >> 6) * worth
+        worth = worth * 3
+    five = codes[256 + threes]
+    edit out = b
+    edit to = at
+    loop k in 0 until count:
+        out = with_bits(out, to, astc_code(codes, l, first + k), 6)
+        to += 6
+        # The eight bits are spread between the numbers, two and two and one.
+        from = if k < 3 then k * 2 else if k is 3 then 5 else 7
+        much = if k is 2 or k is 4 then 1 else 2
+        out = with_bits(out, to, five >> from, much)
+        to += much
+    out
+
+define astc_code(codes: list of i32, l: Line, k: number) -> number:
+    codes[eight(part4(if k % 2 is 0 then l.from else l.to, k // 2))] & 255
+
+define astc_codes() -> list of i32:
+    edit out: list of i32 = []
+    loop want in 0 until 256:
+        edit best = 0
+        edit is_now = 1000
+        loop code in 0 until 192:
+            v = astc_number(code)
+            if abs(v - want) < abs(is_now - want):
+                best = code
+                is_now = v
+        out = append(out, (best + is_now * 256) as i32)
+    edit fives: list of i32 = loop _i in 0 until 243: collect -1 as i32
+    loop eight_bits in 0 until 256:
+        n = astc_threes(eight_bits)
+        if fives[n] < 0: fives[n] = eight_bits as i32
+    out + fives
+
+# The number from 0 to 255 that a code of six bits and one of three stands for.
+define astc_number(code: number) -> number:
+    low = code & 1
+    ends = low * 511
+    spread = ((code >> 1) & 31) * 16 + ((code >> 5) & 1)
+    mixed = ((code >> 6) * 5 + spread) ^ ends
+    (ends & 128) | (mixed >> 2)
+
+# The five threes that eight bits stand for, as one number.
+define astc_threes(t: number) -> number:
+    odd = ((t >> 2) & 7) is 7
+    c = if odd then ((t >> 5) & 7) * 4 + (t & 3) else t & 31
+    fifth = if odd then 2 else if ((t >> 5) & 3) is 3 then 2 else (t >> 7) & 1
+    fourth = if odd then 2 else if ((t >> 5) & 3) is 3 then (t >> 7) & 1 else (t >> 5) & 3
+    b0 = c & 1
+    b1 = (c >> 1) & 1
+    b2 = (c >> 2) & 1
+    b3 = (c >> 3) & 1
+    b4 = (c >> 4) & 1
+    first_three = if (c & 3) is 3 then b3 * 2 + (b2 & (1 - b3)) + b4 * 3 + 18 else if ((c >> 2) & 3) is 3 then (c & 3) + 6 + 18 else b1 * 2 + (b0 & (1 - b1)) + ((c >> 2) & 3) * 3 + b4 * 9
+    first_three + fourth * 27 + fifth * 81
+
+# Two numbers for a phone: EAC. Each has a middle, one of sixteen ways to step from it, and how
+# far a step is. `codes` is those ways, eight steps each.
+define pack_eac(i: number, edit blocks: list of Block, texels: list of Texel, codes: list of i32, sheet: Sheet):
+    x = i % sheet.row * 4
+    y = i // sheet.row * 4
+    blocks[i] = if x < sheet.wide then eac_half(eac_half(no_block, texels, codes, sheet, x, y, 0), texels, codes, sheet, x, y, 1) else no_block
+
+type Stepped: middle: i32, far: i32, off: f32
+
+define eac_half(b: Block, texels: list of Texel, codes: list of i32, sheet: Sheet, x: number, y: number, up: number) -> Block:
+    edit low: f32 = 255
+    edit high: f32 = 0
+    loop k in 0 until 16:
+        v = leans(texels, sheet, x, y, k, up)
+        low = min(low, v)
+        high = max(high, v)
+    edit best = Stepped{middle: 128, far: 1, off: 1000000000}
+    edit way = 0
+    loop w in 0 until 16:
+        least = codes[w * 8 + 3]
+        most = codes[w * 8 + 7]
+        far = clamp(round((high - low) / (most - least)), 1, 15)
+        middle = clamp(round((high + low) / 2 - (most + least) * far / 2), 0, 255)
+        edit off: f32 = 0
+        loop k in 0 until 16:
+            v = leans(texels, sheet, x, y, k, up)
+            d = v - middle - codes[w * 8 + eac_step(codes, w, (v - middle) / far)] * far
+            off += d * d
+        if off < best.off:
+            best = Stepped{middle: to_whole(middle) as i32, far: to_whole(far) as i32, off: off}
+            way = w
+    edit out = with_byte(with_byte(b, up * 8, best.middle), up * 8 + 1, best.far * 16 + way)
+    # The steps go down column by column, and the highest bit comes first.
+    loop k in 0 until 16:
+        v = leans(texels, sheet, x, y, k % 4 * 4 + k // 4, up)
+        step = eac_step(codes, way, (v - best.middle) / best.far)
+        loop n in 0 until 3:
+            at = k * 3 + n
+            if ((step >> (2 - n)) & 1) is 1: out = with_bit(out, (up * 8 + 2 + at // 8) * 8 + 7 - at % 8)
+    out
+
+define with_byte(b: Block, at: number, value: number) -> Block: with_bits(b, at * 8, value, 8)
+
+define eac_step(codes: list of i32, way: number, want: f32) -> number:
+    edit best = 0
+    loop k in 1 until 8:
+        if abs(codes[way * 8 + k] - want) < abs(codes[way * 8 + best] - want): best = k
+    best
+
+define eac_codes() -> list of i32:
+    ways = "-3 -6 -9 -15 2 5 8 14 -3 -7 -10 -13 2 6 9 12 -2 -5 -8 -13 1 4 7 12 -2 -4 -6 -13 1 3 5 12 -3 -6 -8 -12 2 5 7 11 -3 -7 -9 -11 2 6 8 10 -4 -7 -8 -11 3 6 7 10 -3 -5 -8 -11 2 4 7 10 -2 -6 -8 -10 1 5 7 9 -2 -5 -8 -10 1 4 7 9 -2 -4 -8 -10 1 3 7 9 -2 -5 -7 -10 1 4 6 9 -3 -4 -7 -10 2 3 6 9 -1 -2 -3 -10 0 1 2 9 -4 -6 -8 -9 3 5 7 8 -3 -5 -7 -9 2 4 6 8"
+    loop word in split(ways, " "): collect to_whole(word as number) as i32
+
+# --- The parts of a recipe: noise ---
+#
+# `at` is a place on the sheet, from 0 to 1 both ways, `y` down. All of this goes round: what
+# leaves on the right comes in on the left, so the sheet can lie beside itself for ever, as long
+# as the counts are whole numbers. The same functions run on the card and on the processor.
+
+define part_of(x: f32) -> f32: x - floor(x)
+
+# A number from 0 to 1 that is always the same for the same two.
+public define chance(x: f32, y: f32) -> f32:
+    example chance(3, 7) is chance(3, 7)
+    a = part_of(x * 0.1031 + 0.137)
+    b = part_of(y * 0.1131 + 0.419)
+    more = a * (b + 33.33) + b * (a + 31.32) + a * 27.17
+    part_of((a + b + more * 2) * (a * 13.7 + b * 17.3 + more))
+
+define round_by(x: f32, count: f32) -> f32: x - floor(x / count) * count
+
+# From 0 at `low` to 1 at `high`, softly.
+public define soft_step(low: f32, high: f32, x: f32) -> f32:
+    example soft_step(0, 2, 1) is 0.5
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Which way the noise leans at a corner of its net, times how far off `x`, `y` is.
+define pull(cx: f32, cy: f32, across: f32, up: f32, x: f32, y: f32) -> f32:
+    a = chance(round_by(cx, across), round_by(cy, up)) * 6.2832
+    cos(a) * x + sin(a) * y
+
+# Soft hills from 0 to 1, `across` of them along the sheet and as many up, or `up`.
+public define grit(at: Vec2, across: f32, up: f32 = 0) -> f32:
+    example abs(grit(vec2(0, 0.3), 8) - grit(vec2(1, 0.3), 8)) < 0.001 is true
+    many = if up > 0 then up else across
+    x = at.x * across
+    y = at.y * many
+    cx = floor(x)
+    cy = floor(y)
+    fx = x - cx
+    fy = y - cy
+    u = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+    v = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+    low = pull(cx, cy, across, many, fx, fy) * (1 - u) + pull(cx + 1, cy, across, many, fx - 1, fy) * u
+    high = pull(cx, cy + 1, across, many, fx, fy - 1) * (1 - u) + pull(cx + 1, cy + 1, across, many, fx - 1, fy - 1) * u
+    clamp(0.5 + (low * (1 - v) + high * v) * 0.75, 0, 1)
+
+# Hills with smaller hills on them, five sizes: stains, clay, dirt.
+public define clouds(at: Vec2, across: f32, up: f32 = 0) -> f32:
+    example abs(clouds(vec2(0.3, 0), 4) - clouds(vec2(0.3, 1), 4)) < 0.001 is true
+    many = if up > 0 then up else across
+    edit sum: f32 = 0
+    edit share: f32 = 0.5
+    edit times_more: f32 = 1
+    loop _k in 0 until 5:
+        sum += (grit(at, across * times_more, many * times_more) - 0.5) * share
+        share = share * 0.5
+        times_more = times_more * 2
+    clamp(0.5 + sum * 1.3, 0, 1)
+
+# Sharp ridges with valleys between, 1 on the ridge: bark, veins, cracks when turned over.
+public define ridges(at: Vec2, across: f32, up: f32 = 0) -> f32:
+    example abs(ridges(vec2(0, 0.3), 4) - ridges(vec2(1, 0.3), 4)) < 0.001 is true
+    many = if up > 0 then up else across
+    edit sum: f32 = 0
+    edit share: f32 = 0.5
+    edit times_more: f32 = 1
+    loop _k in 0 until 4:
+        line = 1 - abs(grit(at, across * times_more, many * times_more) * 2 - 1) * 1.6
+        sum += line * line * share
+        share = share * 0.5
+        times_more = times_more * 2
+    clamp(sum, 0, 1)
+
+# The place pushed `far` this way and that, so that what is drawn there gets uneven: 0.01 is
+# a hand that shakes, 0.1 is smoke.
+public define bent(at: Vec2, across: f32, far: f32) -> Vec2:
+    example distance2(bent(vec2(0.5, 0.5), 4, 0), vec2(0.5, 0.5)) is 0
+    vec2(at.x + (grit(at, across) - 0.5) * 2 * far, at.y + (grit(vec2(at.x + 0.37, at.y + 0.71), across) - 0.5) * 2 * far)
+
+# The colour at `x` from 0 to 1 between three.
+public define shades(x: f32, low: Vec3, middle: Vec3, high: Vec3) -> Vec3:
+    example shades(0.5, vec3(0, 0, 0), vec3(1, 0, 0), vec3(0, 0, 1)) is vec3(1, 0, 0)
+    if x < 0.5 then mix(low, middle, clamp(x * 2, 0, 1)) else mix(middle, high, clamp(x * 2 - 1, 0, 1))
+
+# --- The parts of a recipe: patterns ---
+
+# The piece that lies at a place. `on` is where on it, from 0 to 1 along and down; `edge` how far
+# it is to the nearest edge, where the whole sheet is 1; `chance` is its own number from 0 to 1,
+# for a colour and a height of its own, and `other` another.
+public type Piece: on: Vec2, edge: f32, chance: f32, other: f32
+
+# Rows of pieces, `across` in each and `up` rows. Each other row is moved by `shift`: 0.5 for
+# bricks and planks, with an even number of rows, and 0 for tiles. `round` is how round their corners
+# are, as a part of the lower side.
+public define bricks(at: Vec2, across: f32, up: f32, shift: f32, round: f32 = 0.15) -> Piece:
+    example bricks(vec2(0.125, 0.25), 4, 2, 0).edge is 0.125
+    row = floor(at.y * up)
+    x = at.x * across + round_by(row, 2) * shift
+    on = vec2(x - floor(x), at.y * up - row)
+    col = round_by(floor(x), across)
+    r = min(0.5 / across, 0.5 / up) * round * 2
+    dx = min(on.x, 1 - on.x) / across
+    dy = min(on.y, 1 - on.y) / up
+    edge = if dx < r and dy < r then r - magnitude2(vec2(r - dx, r - dy)) else min(dx, dy)
+    y = round_by(row, up)
+    Piece{on: on, edge: edge, chance: chance(col + 0.5, y), other: chance(col, y + 0.5)}
+
+# Pieces of no shape, `many` along the sheet: cobbles, cracked mud, scales. `loose` is how uneven
+# they lie, from 0 to 1, and `round` how round their corners are: 0 is cracked glass, 0.5 pebbles.
+public define stones(at: Vec2, many: f32, loose: f32 = 0.8, round: f32 = 0) -> Piece:
+    example stones(vec2(0.2, 0.2), 5).edge >= 0 is true
+    x = at.x * many
+    y = at.y * many
+    cx = floor(x)
+    cy = floor(y)
+    edit best: f32 = 100
+    edit near = vec2(0, 0)
+    edit cell = vec2(0, 0)
+    loop k in 0 until 9:
+        c = vec2(cx + k % 3 - 1, cy + k // 3 - 1)
+        way = sub2(middle_of(c, many, loose), vec2(x, y))
+        far = dot2(way, way)
+        if far < best:
+            best = far
+            near = way
+            cell = c
+    # The edge lies half way to the neighbour.
+    edit edge: f32 = 100
+    loop k in 0 until 25:
+        c = vec2(cell.x + k % 5 - 2, cell.y + k // 5 - 2)
+        if k is not 12:
+            way = sub2(middle_of(c, many, loose), vec2(x, y))
+            side = dot2(scale2(add2(near, way), 0.5), norm2(sub2(way, near)))
+            both = if round > 0 then max(round - abs(edge - side), 0) / round else 0
+            edge = min(edge, side) - both * both * round * 0.25
+    a = round_by(cell.x, many)
+    b = round_by(cell.y, many)
+    Piece{on: vec2(clamp(0.5 - near.x * 0.5, 0, 1), clamp(0.5 - near.y * 0.5, 0, 1)), edge: max(edge, 0) / many, chance: chance(a + 0.5, b), other: chance(a, b + 0.5)}
+
+define middle_of(cell: Vec2, many: f32, loose: f32) -> Vec2:
+    a = round_by(cell.x, many)
+    b = round_by(cell.y, many)
+    vec2(cell.x + 0.5 + (chance(a + 0.25, b) - 0.5) * loose, cell.y + 0.5 + (chance(a, b + 0.25) - 0.5) * loose)
+
+# The thread that lies on top at a place: how `high` it is there from 0 to 1, whether it goes
+# `along` the sheet or up it, where on it one is, `on.x` along the thread and `on.y` over it, and
+# its own number.
+public type Thread: high: f32, along: truth, on: Vec2, chance: f32
+
+# Cloth of `across` threads up the sheet and `up` along it. Each goes over `over` and under one: 1
+# is linen, 2 is twill, 4 is satin. Both counts must be possible to divide by `over` + 1.
+public define weave(at: Vec2, across: f32, up: f32, over: number = 1) -> Thread:
+    example weave(vec2(0.25, 0.25), 2, 2).high > 0.9 is true
+    x = at.x * across
+    y = at.y * up
+    cx = floor(x)
+    cy = floor(y)
+    fx = x - cx
+    fy = y - cy
+    step = round_by(cx + cy, over + 1)
+    along = step < 0.5
+    # Where it dives under the next one it is low.
+    line = if along then fx else if over is 1 then fy else (over - step + fy) / over
+    side = if along then fy else fx
+    high = sqrt(max(1 - (side * 2 - 1) * (side * 2 - 1), 0)) * (0.45 + 0.55 * sqrt(max(sin(line * 3.14159), 0)))
+    Thread{high: high, along: along, on: vec2(line, side), chance: if along then chance(0.5, round_by(cy, up)) else chance(round_by(cx, across), 0.5)}
+
+# --- The parts of a recipe: what it answers ---
+
+# A place on a material: its colour as on a screen, how high it is in metres, how rough, and
+# how much of a metal.
+public type Grain: colour: Vec3, high: f32, rough: f32, metal: f32
+
+public define grain(colour: Vec3, high: f32, rough: f32, metal: f32 = 0) -> Grain:
+    example grain(vec3(1, 1, 1), 0, 0.5).metal is 0
+    Grain{colour: colour, high: high, rough: rough, metal: metal}
+
+# `top` painted on `low`, as much as `part` says from 0 to 1. It follows what is under it: its
+# height is how thick it is.
+public define over(low: Grain, top: Grain, part: f32) -> Grain:
+    example over(grain(vec3(0, 0, 0), 2, 0), grain(vec3(1, 1, 1), 1, 1), 0.5).high is 2.5
+    p = clamp(part, 0, 1)
+    Grain{colour: mix(low.colour, top.colour, p), high: low.high + top.high * p, rough: low.rough + (top.rough - low.rough) * p, metal: low.metal + (top.metal - low.metal) * p}
+
+# Two that lie in the same place, and the one that is higher is seen: sand between cobbles.
+# They go over into each other where they are within `soft` metres.
+public define piled(a: Grain, b: Grain, soft: f32) -> Grain:
+    example piled(grain(vec3(0, 0, 0), 2, 0), grain(vec3(1, 1, 1), 1, 1), 0.1).colour is vec3(0, 0, 0)
+    p = soft_step(0 - soft, soft, b.high - a.high)
+    Grain{colour: mix(a.colour, b.colour, p), high: max(a.high, b.high) + p * (1 - p) * soft, rough: a.rough + (b.rough - a.rough) * p, metal: a.metal + (b.metal - a.metal) * p}
+
+# Where on the sheet number `i` is, for the function that runs a recipe:
+# `define make_brick(i: number, edit out: list of Grain, sheet: Sheet): out[i] = brick(spot_of(i, sheet))`.
+public define spot_of(i: number, sheet: Sheet) -> Vec2:
+    example spot_of(5, Sheet{wide: 4, high: 4, row: 4, what: 0}) is vec2(0.375, 0.375)
+    vec2((i % sheet.wide + 0.5) / sheet.wide, (i // sheet.wide + 0.5) / sheet.high)
+
+# --- What a game has ---
+
+# Where the upper of two layers lies. `amount` goes from 0, nowhere, to 1, everywhere it can. It
+# takes only what faces more upward than `up`: -1 is all, 0.5 is roofs and ground and 0.9 only
+# what is flat. `patchy` is how uneven it lies in stains, `hollow` how much it fills
+# what is low first, and `edge` how soft it ends. `clear` is how much of the lower one is seen
+# through it: 0 for paint and moss, 1 for water.
+public type Cover: amount: f32, up: f32, patchy: f32, hollow: f32, edge: f32, clear: f32
+
+cover_all = Cover{amount: 1, up: -1, patchy: 0, hollow: 0, edge: 0.1, clear: 0}
+
+# How a material lies on things. One sheet covers `wide` metres. `deep` is how much of its bumps are
+# seen. `metal` is 1 for metal, and with `rich` 1 the recipe says it for each place, for one more
+# reading of a picture. `varied` is how much lighter and darker it gets from metre to metre, so that
+# nobody sees that it is one sheet over and over. With `still` 1 it lies still in the world and not on
+# the thing, so that pieces beside each other fit, as for ground. `coat` is clear lacquer on
+# top, and `sheen` the light in the down of cloth, from 0 to 1.
+public type Covering: wide: f32, deep: f32, metal: f32, rich: f32, varied: f32, still: f32, coat: f32, sheen: f32, sheet: i32, under: i32, top: i32, cover: Cover
+
+# One material of a game. It comes from a recipe, or from a photograph, or is two others
+# on each other.
+public type Source: name: text, from: From, covering: Covering
+
+type From: from_recipe(Recipe), from_photo(Photo), from_two(Two)
+type Recipe: made_by: Work, lists: list of Given
+type Photo: colours: text, bumps: text
+type Two: under: text, top: text
+
+define plain_covering(wide: f32) -> Covering:
+    Covering{wide: wide, deep: 1, metal: 0, rich: 0, varied: 0.2, still: 0, coat: 0, sheen: 0, sheet: 0, under: -1, top: -1, cover: cover_all}
+
+# A material by a recipe of your own: `made_by` is `shader_of(f)` with
+# `define f(i: number, edit out: list of Grain, sheet: Sheet, ...)`, and `lists` are what more it asks for,
+# made with `keep_data`. One recipe with other lists is another material.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define recipe(name: text, made_by: text, wide: f32, lists: list of Given = [], deep: f32 = 1, metal: truth = false, varied: f32 = 0.2, still: truth = false, coat: f32 = 0, sheen: f32 = 0) -> Source:
+    loop g in lists:
+        if g.id < 0: _ = stop_with("`{name}` is made when its turn comes, and what `one` and `data` give is gone then: use `keep_data([..])`")
+    Source{name: name, from: from_recipe(Recipe{made_by: work(made_by), lists: lists}), covering: Covering{..plain_covering(wide), deep: deep, rich: if metal then 1 else 0, varied: varied, still: if still then 1 else 0, coat: coat, sheen: sheen}}
+
+# A material as it was photographed, in two files, .jpg or .png: its colours, and its bumps, where red
+# and green are how it leans to the right and up, and blue how rough it is. Both go round.
+public define photo(name: text, colours: text, bumps: text, wide: f32, deep: f32 = 1, metal: f32 = 0, varied: f32 = 0.2, still: truth = false, coat: f32 = 0, sheen: f32 = 0) -> Source:
+    example photo("brick", "", "", 1.4).covering.deep is 1
+    Source{name: name, from: from_photo(Photo{colours: colours, bumps: bumps}), covering: Covering{..plain_covering(wide), deep: deep, metal: metal, varied: varied, still: if still then 1 else 0, coat: coat, sheen: sheen}}
+
+# `top` on `under`, both materials that come before it in the list, where `cover` says. `under`
+# may be layered itself: moss on rock, and snow on that.
+public define layered(name: text, under: text, top: text, cover: Cover) -> Source:
+    example layered("roof", "tiles", "moss", cover_all).name is "roof"
+    Source{name: name, from: from_two(Two{under: under, top: top}), covering: Covering{..plain_covering(1), cover: cover}}
+
+type Packer: join: Work, raise: Work, halve: Work, tints: Work, pairs: Work, tint_codes: Given, pair_codes: Given
+
+# All the materials of a game, `side` pixels wide and high each. They lie as layers in three
+# pictures, so a list of things may wear all of them and still be drawn at once.
+public type Materials: sources: list of Source, side: number, tints: Given, bumps: Given, heights: Given, coverings: Given, packer: Packer, tint_kind: text, pair_kind: text, sheets: number, loaded: number, whole: Look, holed: Look
+
+# Room for the materials; `load_material` makes them one at a time. `side` is 1024 on a
+# computer and 512 on a phone. The card says itself how it wants its pictures; `way` is `desk`,
+# `phone` or `whole` to compare with.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_materials(side: number, sources: list of Source, way = "") -> Materials:
+    require length(sources) > 0
+    if side < 4 or side % 4 > 0: _ = stop_with("the materials are {side} pixels wide, and that has to be a multiple of 4")
+    desk = (way is "" or way is "desk") and takes_pixels("bc7")
+    phone = (way is "" or way is "phone") and not desk and takes_pixels("astc") and takes_pixels("eac")
+    tint_kind = if desk then "bc7" else if phone then "astc" else "colour"
+    pair_kind = if desk then "bc5" else if phone then "eac" else "plain"
+    no_codes: list of i32 = [0 as i32]
+    packer = Packer{
+        join: work(shader_of(join_files)),
+        raise: work(shader_of(raise_grains)),
+        halve: work(shader_of(halve)),
+        tints: work(if desk then shader_of(pack_bc7) else if phone then shader_of(pack_astc) else shader_of(lay_tints)),
+        pairs: work(if desk then shader_of(pack_bc5) else if phone then shader_of(pack_eac) else shader_of(lay_bumps)),
+        tint_codes: keep_data(if phone then astc_codes() else no_codes), pair_codes: keep_data(if phone then eac_codes() else no_codes)}
+    all = numbered(sources)
+    count = max(sheets_in(all), 1)
+    Materials{sources: all, side: side, tints: layers(tint_kind, side, side, count), bumps: layers(pair_kind, side, side, count), heights: layers(pair_kind, side, side, count), coverings: keep_data(loop s in all: collect s.covering), packer: packer, tint_kind: tint_kind, pair_kind: pair_kind, sheets: count, loaded: 0, whole: own_look(shader_of(paint_worn)), holed: own_look(shader_of(paint_worn), cut: true)}
+
+define is_sheet(s: Source) -> truth:
+    choose s.from:
+        from_two(_) then false
+        _ then true
+
+define sheets_in(sources: list of Source) -> number:
+    edit count = 0
+    loop s in sources:
+        if is_sheet(s): count += 1
+    count
+
+# Each with the number of its sheet, or of the two that it lies as.
+define numbered(sources: list of Source) -> list of Source:
+    edit out: list of Source = []
+    edit sheet = 0
+    loop s in sources:
+        c = s.covering
+        choose s.from:
+            from_two(two) then:
+                top = place_of(out, two.top, "`{s.name}` lies on it and it comes later in the list, or ")
+                if out[top].covering.under >= 0: _ = stop_with("`{two.top}` is to lie on top in `{s.name}` and has layers of its own: lay them on `{two.under}` one after the other")
+                out = append(out, Source{..s, covering: Covering{..c, under: place_of(out, two.under, "`{s.name}` lies on it and it comes later in the list, or ") as i32, top: top as i32}})
+            _ then:
+                out = append(out, Source{..s, covering: Covering{..c, sheet: sheet as i32}})
+                sheet += 1
+    out
+
+define place_of(sources: list of Source, name: text, why = "") -> number:
+    loop i, s in sources:
+        if s.name is name: return i
+    _ = stop_with("there is no material `{name}`: {why}it is none of {join(loop s in sources: collect s.name, ", ")}")
+    0
+
+# Makes the next material on the card, and answers whether there are more to come. Called once
+# for every picture until it says no, the game never stands still for long; until it has come a
+# material is black. `load_materials` takes them all at once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define load_material(edit m: Materials) -> truth:
+    loop:
+        if m.loaded >= length(m.sources): return false
+        if is_sheet(m.sources[m.loaded]): break
+        m.loaded += 1
+    make_sheet(m, m.sources[m.loaded])
+    m.loaded += 1
+    m.loaded < length(m.sources)
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define load_materials(edit m: Materials):
+    loop:
+        if not load_material(edit m): break
+
+# Makes one again, when something in its lists was changed with `write_data`, while the game goes
+# on: rust that spreads, or a value that is dragged.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define remake(m: Materials, name: text):
+    n = place_of(m.sources, name)
+    if n < m.loaded: make_sheet(m, m.sources[n])
+
+# How a layered one is covered from now on: snow that falls, puddles that dry. Costs nothing.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define recover(edit m: Materials, name: text, cover: Cover):
+    n = place_of(m.sources, name)
+    m.sources[n] = Source{..m.sources[n], covering: Covering{..m.sources[n].covering, cover: cover}}
+    write_data(m.coverings, n, [m.sources[n].covering])
+
+define no_texels() -> list of Texel: [texel(vec4(0, 0, 0, 0), vec2(0, 0), 0)]
+
+define make_sheet(m: Materials, s: Source):
+    choose s.from:
+        from_photo(p) then:
+            colours = opened(p.colours, s.name)
+            bumps = opened(p.bumps, s.name)
+            side = colours.width
+            if colours.height is not side or bumps.width is not side or bumps.height is not side:
+                _ = stop_with("the two files of `{s.name}` are {colours.width} by {colours.height} pixels and {bumps.width} by {bumps.height}, and a material has both as wide as they are high and alike")
+            texels = keep_room(no_texels(), side * side)
+            compute(m.packer.join, [texels, data(colours.pixels), data(bumps.pixels)])
+            pack_sheet(m, s, texels, side)
+        from_recipe(r) then:
+            # Twice as fine as it is kept, so that its edges are smooth.
+            side = m.side * 2
+            grains = keep_room([grain(vec3(0, 0, 0), 0, 0)], side * side)
+            compute(r.made_by, [grains, one(sheet_of(side))] + r.lists)
+            texels = keep_room(no_texels(), side * side)
+            compute(m.packer.raise, [texels, grains, one(sheet_of(side)), one(s.covering.wide)])
+            forget(grains)
+            pack_sheet(m, s, texels, side)
+        from_two(_) then _ = 0
+
+define sheet_of(side: number, row: number = 0, what: number = 0) -> Sheet:
+    Sheet{wide: side as i32, high: side as i32, row: (if row is 0 then side else row) as i32, what: what as i32}
+
+define pack_sheet(m: Materials, s: Source, first: Given, wide: number):
+    edit texels = first
+    edit side = wide
+    loop:
+        if side <= m.side: break
+        texels = halved(m, texels, side)
+        side = side // 2
+    if side is not m.side: _ = stop_with("`{s.name}` is {wide} pixels wide, and that halved a number of times does not become {m.side}")
+    layer = s.covering.sheet
+    loop level in 0 until level_count(m.side, m.side):
+        pack_level(m.tints, m.tint_kind, m.packer.tints, m.packer.tint_codes, texels, layer, level, side, 0)
+        pack_level(m.bumps, m.pair_kind, m.packer.pairs, m.packer.pair_codes, texels, layer, level, side, 0)
+        pack_level(m.heights, m.pair_kind, m.packer.pairs, m.packer.pair_codes, texels, layer, level, side, 1)
+        if side > 1: texels = halved(m, texels, side)
+        side = side // 2
+    forget(texels)
+
+define opened(file: text, name: text) -> Image:
+    choose if bytes_count(file) > 0 and byte_at(file, 0) is 137 then read_png(file) else read_jpg(file):
+        ok(image) then image
+        error(why) then:
+            _ = stop_with("the photograph of `{name}` cannot be read: {why}")
+            Image{width: 0, height: 0, pixels: []}
+
+# The two files of a photograph as one list. It does not know how high it is.
+define join_files(i: number, edit texels: list of Texel, colours: list of u32, bumps: list of u32):
+    along: number = bumps[i] & 255
+    up: number = (bumps[i] >> 8) & 255
+    texels[i] = Texel{tint: (colours[i] & 16777215) | (((bumps[i] >> 16) & 255) << 24), bump: (sixteen((along - 128) / 127) | (sixteen((up - 128) / 127) << 16)) as u32, more: pair_of(0.5, 0)}
+
+# The grains of a recipe as they are kept: how high they are becomes how they lean, and what
+# lies deep gets less light. `wide` is how many metres they cover.
+define raise_grains(i: number, edit texels: list of Texel, grains: list of Grain, sheet: Sheet, wide: f32):
+    g = grains[i]
+    x = i % sheet.wide
+    y = i // sheet.wide
+    pixel = wide / sheet.wide
+    along = (high_at(grains, sheet, x + 1, y) - high_at(grains, sheet, x - 1, y)) / (pixel * 2)
+    up = (high_at(grains, sheet, x, y - 1) - high_at(grains, sheet, x, y + 1)) / (pixel * 2)
+    long = sqrt(1 + along * along + up * up)
+    # In eight ways, how much of the sky is hidden by what is higher near by, and how high it is
+    # there between the lowest and the highest.
+    edit hidden: f32 = 0
+    edit low = g.high
+    edit top = g.high
+    loop k in 0 until 8:
+        dx = cos(k * 0.7854 + 0.3)
+        dy = sin(k * 0.7854 + 0.3)
+        edit steep: f32 = 0
+        loop n in 1 until 7:
+            far = sheet.wide / 480 * n * n * 0.94
+            there = high_at(grains, sheet, x + to_whole(round(dx * far)), y + to_whole(round(dy * far)))
+            low = min(low, there)
+            top = max(top, there)
+            rise = there - g.high
+            steep = max(steep, rise / (max(far, 1) * pixel))
+        hidden += steep / sqrt(1 + steep * steep)
+    # The engine finds out itself what large things keep the light from, so this is only some of it.
+    light = pow(1 - hidden / 8 * 0.7, 0.4545) * 255
+    c = g.colour
+    texels[i] = texel(vec4(clamp(c.x, 0, 1) * light, clamp(c.y, 0, 1) * light, clamp(c.z, 0, 1) * light, clamp(g.rough, 0, 1) * 255), vec2(0 - along / long, 0 - up / long), pair_of((g.high - low + 0.0002) / (top - low + 0.0004), g.metal))
+
+define high_at(grains: list of Grain, sheet: Sheet, x: number, y: number) -> f32:
+    wide = sheet.wide
+    grains[(y + wide) % wide * wide + (x + wide) % wide].high
+
+define halved(m: Materials, texels: Given, side: number) -> Given:
+    half = max(side // 2, 1)
+    small = keep_room(no_texels(), half * half)
+    compute(m.packer.halve, [small, texels, one(sheet_of(side, half))])
+    forget(texels)
+    small
+
+define pack_level(to: Given, kind: text, how: Work, codes: Given, texels: Given, layer: number, level: number, side: number, what: number):
+    row = row_bytes(kind, side)
+    whole = kind is "colour" or kind is "plain"
+    sheet = one(sheet_of(side, if whole then row // 4 else row // 16, what))
+    no_word: list of u32 = [0 as u32]
+    written = if whole then keep_room(no_word, row // 4 * side) else keep_room([no_block], row // 16 * ((side + 3) // 4))
+    compute(how, if codes.count > 1 then [written, texels, codes, sheet] else [written, texels, sheet])
+    fill_layer(to, layer, level, written)
+    forget(written)
+
+# How many bytes all of it takes on the card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define material_bytes(m: Materials) -> number:
+    edit sum = 0
+    loop level in 0 until level_count(m.side, m.side):
+        side = max(m.side >> level, 1)
+        blocks = (side + 3) // 4
+        sum += if m.tint_kind is "colour" then side * side * 12 else blocks * blocks * 48
+    sum * m.sheets
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define forget_materials(m: Materials):
+    loop g in [m.tints, m.bumps, m.heights, m.coverings, m.packer.tint_codes, m.packer.pair_codes]: forget(g)
+
+# --- On things ---
+
+# The mesh with a material on all of it. Do it to each part before they are joined, and a house
+# has walls of brick and a roof of tiles in one model.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define covered(mesh: Mesh, m: Materials, name: text) -> Mesh:
+    covered_as(mesh, place_of(m.sources, name))
+
+# The same by its number in the list, from 0.
+public define covered_as(mesh: Mesh, n: number) -> Mesh:
+    example covered_as(box_mesh(vec3(1, 1, 1)), 2).corners[0].on is vec2(2, 0)
+    corners = loop c in mesh.corners: collect Corner{..c, on: vec2(n, 0)}
+    Mesh{..mesh, corners: corners}
+
+# `c` drawn with the materials that its model is covered with. The paint of each item colours
+# them: white is as they are.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define wearing(c: Copies, m: Materials) -> Copies:
+    own_wearing(c, m, if is_cut(c.model) then m.holed else m.whole)
+
+define is_cut(m: Model) -> truth:
+    choose m.cut:
+        some(_) then true
+        none then false
+
+# The same with a look of your own, that asks for `tints`, `bumps`, `heights` and `coverings` and
+# gives them to `worn_by`. Make the look once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define own_wearing(c: Copies, m: Materials, how: Look) -> Copies:
+    edit more = c.more
+    more["tints"] = m.tints
+    more["bumps"] = m.bumps
+    more["heights"] = m.heights
+    more["coverings"] = m.coverings
+    Copies{..c, look: some(how), more: more}
+
+# What lies at a place of one material: its colour as light with how rough it is, how it
+# leans, seen from the thing, and how high it is and how much of a metal.
+type Read: tint: Vec4, lean: Vec3, high: f32, metal: f32
+
+# What a place wears, as a `Skin` to give to `lit_with`. A sheet lies on it from the three sides it
+# faces, so a model needs no places in a picture. For one layer a wall reads two pixels of pictures, a
+# round corner four or six, and what is so far away that its bumps are gone only one. A
+# layer on top adds one and its own two, where it lies.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define worn_by(s: Surface, tints: Layers, bumps: Layers, heights: Layers, coverings: list of Covering) -> Skin:
+    n = to_whole(s.on.x + 0.5)
+    # Down to the lowest layer, and up again.
+    edit low = n
+    edit many = 0
+    loop _k in 0 until 4:
+        if coverings[low].under < 0: break
+        low = coverings[low].under
+        many += 1
+    edit at = change_of(s)
+    edit k = skin_of(s, coverings[low], at, tints, bumps, heights, many > 0)
+    edit high = k.high
+    loop step in 0 until many:
+        edit row = n
+        loop _k in 0 until many - 1 - step: row = coverings[row].under
+        cover = coverings[row].cover
+        if cover.amount > 0:
+            stain = noise(scale(s.place, 1.7)) * 0.6 + noise(scale(s.place, 6.1)) * 0.4
+            t = cover.amount * 2 - 0.5 + (stain - 0.5) * 1.6 * cover.patchy + (0.5 - high) * cover.hollow * 1.6 + min((k.skin.facing.y + s.facing.y) * 0.5 - cover.up, 0) * 4
+            part = soft_step(0.5 - cover.edge, 0.5 + cover.edge, t)
+            if part > 0:
+                top = skin_of(s, coverings[coverings[row].top], at, tints, bumps, heights, many > 1)
+                through = times(k.skin.colour, mix(vec3(1, 1, 1), top.skin.colour, 0.5))
+                colour = mix(top.skin.colour, through, cover.clear)
+                k = Seen{skin: Skin{colour: mix(k.skin.colour, colour, part), facing: norm(mix(k.skin.facing, top.skin.facing, part)), rough: k.skin.rough + (top.skin.rough - k.skin.rough) * part, metal: k.skin.metal * (1 - part) + top.skin.metal * part, glow: 0}, high: high}
+                high = high + (max(high, top.high) - high) * part
+    k.skin
+
+type Seen: skin: Skin, high: f32
+
+# A place on the thing and in the world, and how they change to the next pixel right and down.
+type Near: own: Vec3, own_right: Vec3, own_down: Vec3, place: Vec3, right: Vec3, down: Vec3
+
+define change_of(s: Surface) -> Near:
+    o = s.own
+    p = s.place
+    Near{own: o, own_right: right_of(o), own_down: down_of(o), place: p, right: right_of(p), down: down_of(p)}
+
+define right_of(p: Vec3) -> Vec3: vec3(change_across(p.x), change_across(p.y), change_across(p.z))
+define down_of(p: Vec3) -> Vec3: vec3(change_down(p.x), change_down(p.y), change_down(p.z))
+
+define skin_of(s: Surface, how: Covering, near: Near, tints: Layers, bumps: Layers, heights: Layers, layered: truth) -> Seen:
+    still = how.still > 0.5
+    facing = norm(s.facing)
+    side = if still then facing else turn(quat_back(s.turned), facing)
+    size = 1 / how.wide
+    at = scale(if still then near.place else near.own, size)
+    right = scale(if still then near.right else near.own_right, size)
+    down = scale(if still then near.down else near.own_down, size)
+    close = max(dot(right, right), dot(down, down)) < 0.0009
+    rich = layered or how.rich > 0.5
+    share = shares(side)
+    edit r = Read{tint: vec4(0, 0, 0, 0), lean: vec3(0, 0, 0), high: 0, metal: 0}
+    if share.x > 0:
+        got = read_side(tints, bumps, heights, how.sheet, vec2(at.z, 0 - at.y), vec2(right.z, 0 - right.y), vec2(down.z, 0 - down.y), close, rich)
+        r = with_side(r, got, vec3(0, got.lean.y, got.lean.x), share.x)
+    if share.y > 0:
+        got = read_side(tints, bumps, heights, how.sheet, vec2(at.x, at.z), vec2(right.x, right.z), vec2(down.x, down.z), close, rich)
+        r = with_side(r, got, vec3(got.lean.x, 0, 0 - got.lean.y), share.y)
+    if share.z > 0:
+        got = read_side(tints, bumps, heights, how.sheet, vec2(at.x, 0 - at.y), vec2(right.x, 0 - right.y), vec2(down.x, 0 - down.y), close, rich)
+        r = with_side(r, got, vec3(got.lean.x, got.lean.y, 0), share.z)
+    # A lean of 0.6 is a slope of 0.75.
+    slope = scale(r.lean, how.deep / sqrt(max(1 - dot(r.lean, r.lean), 0.1)))
+    bent_side = norm(add(side, slope))
+    edit light: f32 = 1
+    if how.varied > 0: light = 1 + (noise(scale(s.place, 0.7)) * 0.6 + noise(scale(s.place, 0.19)) * 0.4 - 0.5) * 2 * how.varied
+    colour = scale(times(vec3(r.tint.x, r.tint.y, r.tint.z), s.paint), light)
+    Seen{skin: Skin{colour: colour, facing: if still then bent_side else turn(s.turned, bent_side), rough: clamp(r.tint.w, 0.04, 1), metal: if how.rich > 0.5 then r.metal else how.metal, glow: 0}, high: if rich then r.high else 0.5}
+
+define read_side(tints: Layers, bumps: Layers, heights: Layers, sheet: number, on: Vec2, right: Vec2, down: Vec2, close: truth, rich: truth) -> Read:
+    tint = spread_at(tints, sheet, on, right, down)
+    edit lean = vec3(0, 0, 0)
+    if close:
+        b = spread_at(bumps, sheet, on, right, down)
+        lean = vec3(b.x * 2 - 1, b.y * 2 - 1, 0)
+    edit high = vec2(0, 0)
+    if rich:
+        h = spread_at(heights, sheet, on, right, down)
+        high = vec2(h.x, h.y)
+    Read{tint: tint, lean: lean, high: high.x, metal: high.y}
+
+define with_side(r: Read, got: Read, lean: Vec3, share: f32) -> Read:
+    Read{tint: add4(r.tint, scale4(got.tint, share)), lean: add(r.lean, scale(lean, share)), high: r.high + got.high * share, metal: r.metal + got.metal * share}
+
+# How much each of the three sides counts where a surface faces `side`: one alone, but for a
+# narrow band where it goes round.
+define shares(side: Vec3) -> Vec3:
+    a = vec3(max(abs(side.x) - 0.5, 0), max(abs(side.y) - 0.5, 0), max(abs(side.z) - 0.5, 0))
+    x = a.x * a.x * a.x
+    y = a.y * a.y * a.y
+    z = a.z * a.z * a.z
+    sum = x + y + z
+    # The corner of a cube faces all three alike.
+    if sum < 0.000001: return vec3(0.3333, 0.3333, 0.3334)
+    out = vec3(if x < sum * 0.02 then 0 else x, if y < sum * 0.02 then 0 else y, if z < sum * 0.02 then 0 else z)
+    scale(out, 1 / (out.x + out.y + out.z))
+
+define paint_worn(s: Surface, air: Air, material: Material, tints: Layers, bumps: Layers, heights: Layers, coverings: list of Covering, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
+    how = coverings[to_whole(s.on.x + 0.5)]
+    k = Skin{..worn_by(s, tints, bumps, heights, coverings), glow: material.glow}
+    way = norm(sub(s.place, air.eye))
+    back = sub(way, scale(k.facing, 2 * dot(k.facing, way)))
+    edit seen = sky(back, air)
+    if k.rough < 0.4: seen = mix(mirrored(s.place, back, air, depths, before, before_air, blocks), seen, clamp(k.rough * 5 - 1, 0, 1))
+    edit light = lit_with(k, s, seen, air, lamps, near_shade, far_shade, open)
+    if how.sheen > 0:
+        rim = 1 - clamp(0 - dot(k.facing, way), 0, 1)
+        light = add(light, scale(times(mix(k.colour, vec3(1, 1, 1), 0.3), light_from(k.facing, air)), how.sheen * rim * rim * rim))
+    if how.coat > 0:
+        # The lacquer is smooth where what is under it has bumps, and throws back its own light.
+        facing = norm(s.facing)
+        off = sub(way, scale(facing, 2 * dot(facing, way)))
+        rim = 1 - clamp(0 - dot(facing, way), 0, 1)
+        shine = how.coat * (0.04 + 0.96 * pow(rim, 5))
+        lacquer = Skin{colour: vec3(0, 0, 0), facing: facing, rough: 0.08, metal: 0, glow: 0}
+        light = add(scale(light, 1 - shine), scale(lit_with(lacquer, s, sky(off, air), air, lamps, near_shade, far_shade, open), how.coat))
+    finished(light, s.place, air)
+
+# About how much light comes in from the side something faces.
+define light_from(facing: Vec3, air: Air) -> Vec3:
+    add(scale(sky(facing, air), 0.6), scale(air.sunlight, max(dot(facing, air.sun), 0) * 0.3))
