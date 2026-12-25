@@ -34,6 +34,8 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
 - **It falls like everybody else** when it is hit, or lands faster than `hurts_at`; it drops
   what it holds, and gets up again.
+- **`rides`** is for when somebody else moves it, as [`ride`](../ride) does on a horse: it is left
+  alone, drops what it holds, and goes on from where it is when `rides` is false again.
 - **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `hurts_at`.
 
 | | |

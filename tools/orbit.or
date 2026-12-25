@@ -467,6 +467,10 @@ define cmd_run():
     fname_index = if has_path then 3 else 2
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
+    # What is measured is started as fast as it can be, and that is told by its arguments.
+    if length(rest) is 0: slot_set("orbit:hurry", 1)
+    # Before it is built, so that what is changed meanwhile is seen as changed.
+    slot_set("orbit:stamps", code_stamps(path))
     exit_with(__os_orbit_run(path, fname, rest, true))
 
 # --- A game that follows its code ---
@@ -486,18 +490,6 @@ define code_stamps(path: text) -> text:
     loop dir in append(dirs, path_parent(path)):
         loop file in scan_tree(dir) where ends_with(file, ".or"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
     out
-
-# The time now, as `modified_at` counts it: that of a file written now.
-define time_of_files() -> number:
-    mark = "build/live/now"
-    mkdir_all("build/live")
-    write_or_stop(mark, "")
-    now_is = modified_at(mark)
-    _ = remove_file(mark)
-    now_is
-
-define is_saved_since(stamps: text, since: number) -> truth:
-    any(split(stamps, "\n"), (line: text): line is not "" and to_whole(split(line, ":")[0] as number) >= since)
 
 # `orbit __beside <stem> file.or`: what `orbit run` starts to build a version.
 define cmd_beside():
@@ -521,6 +513,43 @@ define two_versions(ll: text, link_args: list of text) -> text:
     _ = remove_file(ll)
     stem
 
+# Nearly all the time of a first start is clang making the program fast. So it starts as the
+# quick one, `__finish` makes the other meanwhile, and that one is kept for the next time.
+define quick_first(folder: text, exe: text, note: text, made_from: text, link_args: list of text) -> text:
+    _ = remove_tree(folder)
+    mkdir_all(folder)
+    stem = "{folder}/v0"
+    quick = follow_exe(stem, "quick")
+    args = loop a in link_args: collect if a is "-O2" then "-O0" else if a is exe then quick else a
+    if run_command(nb_clang(), args) is not 0: return ""
+    # clang may live on after `__finish` is stopped. So it reads and writes files of its own,
+    # and never the program that a later start may have made.
+    ll = "{stem}.ll"
+    if move_path(link_args[0], ll) is not 0: return ""
+    good = follow_exe(stem, part(sha256_hex(made_from), 0, 12))
+    slow = loop a in link_args: collect if a is link_args[0] then ll else if a is exe then good else a
+    write_or_stop("{stem}.args", join([exe, note, made_from, good] + slow, "\n"))
+    slot_set("orbit:first", stem)
+    quick
+
+# `orbit __finish <stem>`: the program that `quick_first` left to be made.
+define cmd_finish():
+    stem = first_param()
+    said = split(read_file("{stem}.args"), "\n")
+    exe = said[0]
+    args = part(said, 4, length(said))
+    if run_command(nb_clang(), args) is not 0: exit_with(1)
+    if file_exists("{stem}.stop"): return
+    # Windows moves nothing onto a file that is there.
+    _ = remove_file(exe)
+    if move_path(said[3], exe) is not 0: exit_with(1)
+    mkdir_all(path_parent(said[1]))
+    write_or_stop(said[1], nb_note(said[2], exe))
+    _ = remove_file(args[0])
+    write_or_stop("{stem}.good", exe)
+
+define follow_folder(path: text) -> text: "build/live/" + follow_name(path)
+
 define follow_exe(stem: text, kind: text) -> text: "{stem}_{kind}{if os_kind() is 0 then ".exe" else ""}"
 
 # A program with a bridge or a window, as `cli_build` saw it, and not a script.
@@ -542,7 +571,7 @@ define follow_name(path: text) -> text:
 type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text
 
 define beside(path: text, folder: text, command: text, made: text) -> Beside:
-    Beside{path: path, folder: folder, command: command, stamps: code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: ""}
+    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: ""}
 
 # What it has begun to link it ends, and nothing more.
 define give_up(edit b: Beside):
@@ -587,15 +616,18 @@ define look_at_code(edit b: Beside):
         if code is 0 and file_exists("{b.stem}.made"): b.made = read_file("{b.stem}.made")
         if code is not 0: eprint(b.wrong)
 
-# `began` is when it began to be built: what was saved after that may not be in it.
-define run_and_follow(path: text, exe: text, args: list of text, began: number) -> number:
-    folder = "build/live/" + follow_name(path)
-    _ = remove_tree(folder)
-    mkdir_all(folder)
+define run_and_follow(path: text, exe: text, args: list of text) -> number:
+    folder = follow_folder(path)
+    is_quick = slot_has("orbit:first")
+    if not is_quick:
+        _ = remove_tree(folder)
+        mkdir_all(folder)
     edit now_is = start_version(exe, 1, folder, args)
     edit next: maybe Version = none
     edit code = beside(path, folder, "__beside", slot_get("orbit:follows"))
-    if is_saved_since(code.stamps, began): code.builds = 1
+    if is_quick:
+        code.stem = slot_get("orbit:first")
+        code.build = start_command_to_file(program_path(), ["__finish", code.stem], "{code.stem}.said")
     edit wrong = ""
     edit number = 1
     edit seen_ms = 0.0
@@ -1898,6 +1930,9 @@ define cli_build(path: text) -> text:
     note = nb_note_path(runtime, exe)
     kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
     if not kept:
+        # Only one with a bridge goes on from where it was when the fast one takes over.
+        if slot_has("orbit:hurry") and made_from is not "" and contains(said_ll, "@live_on"):
+            return quick_first(follow_folder(path), exe, note, made_from, link_args)
         if run_command(target_clang(), link_args) is not 0:
             return ""
         if made_from is not "":
@@ -1919,14 +1954,13 @@ define cli_build(path: text) -> text:
 # main stopped being true the moment you ran it through the tool. 1 stays
 # reserved for "the build itself failed".
 define __os_orbit_run(path: text, _fname: text, args: [text], is_following: truth) -> number:
-    began = if is_following then time_of_files() else 0
     exe = cli_build(path)
     if exe is "":
         return 1
     source = "\n" + read_file(path)
     if not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
         die("orbit: `" + path + "` has no `main`, so there is nothing to run")
-    if is_following and wants_to_follow() then run_and_follow(path, exe, args, began) else run_command(exe, args)
+    if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
 # each path-orb's lib.or (tests live with the code they test), and runs
@@ -2165,6 +2199,8 @@ public define main():
             cmd_debug()
         else if command is "__beside":
             cmd_beside()
+        else if command is "__finish":
+            cmd_finish()
         else if command is "__beside_page":
             cmd_beside_page()
         else if command is "ask":
