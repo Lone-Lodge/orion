@@ -47,6 +47,9 @@ define main():
   metres away it is drawn.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
+- **Light bounces** from what is lit to what is not, also from what is outside of the
+  picture, and a room without windows is dark. `render.bounce` is 2 to begin with; 1 is less
+  for the card to do, and 0 only takes light from what is in the picture.
 - **Mist** is what `render.fog` says, and it may be another for every picture:
 
   ```orion
@@ -113,6 +116,10 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
 2. How far away everything is, and from that how much sky each place sees: corners and
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.
+   With `bounce` it comes from blocks instead: the world round the eye as 64 by 32 by 64 of
+   them, each with the light that leaves it, a few layers drawn anew for every picture. Rays
+   go out from each place until they hit a block or the sky, few in one picture, and what
+   they saw is kept and added to in the next.
 3. Where the haze misses the sun, a quarter as large: the rest are beams.
 4. The picture, as light: sun, sky, lamps, mirrors, haze.
 5. The mist, when there is any: the air out to `mist.reach` metres in 32 layers of 96 by 54,
@@ -130,7 +137,9 @@ such a look is its number among those that are drawn.
 
 - Shadows from lamps, and more than some fifty lamps at once.
 - Mirrors and light from things that are not in the picture: there the sky takes over.
-- Light from thing to thing farther than five metres.
+- Light from thing to thing outside of the blocks, 32 metres across when one looks at something
+  close and more when it is far away: there it goes five metres, and only in the picture.
+- See walls thinner than a block as thin, half a metre close by: light may leak past them.
 - Leave out what is hidden behind something else.
 - Mist that shades itself or the ground, and mist farther away than `mist.reach`: there it is
   as `haze` says.
