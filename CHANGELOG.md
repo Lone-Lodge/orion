@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
+  eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
+  surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`
+  has the division of the land that does it. A look of your own takes `lamp_shade: Picture` before `open`, and
+  `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
+- **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
+  sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and

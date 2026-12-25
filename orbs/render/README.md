@@ -37,8 +37,12 @@ define main():
   own, and how uneven it is, in colour and to the light, `grain`. `matte` is stone, plaster and earth.
 - **`grass(items)`** is tufts that move in the wind: `size.y` is how high one is, `paint` its
   colour. Some tens of thousands around the eye are enough, the ground does the rest.
-- **`Lamp`** shines `reach` metres around, and throws no shadow. Every pixel asks all of
-  them, so some fifty is a good number.
+- **`Lamp`** shines `reach` metres around. Hundreds of them are fine, since every place asks only
+  those that reach it: what costs is how many reach the same place. The sixteen that matter most
+  to the picture throw shadows, eight on a telephone, and `render.shaded_lamps` may lower that.
+  What a lamp sees of things that stand still is kept, so give those with `keep_data`.
+- **`render.beams`** are lamps that do not shine all around: `spot(lamp, ahead, 0.8)` is a cone, and
+  `shining_panel(lamp, ahead, 4, 2)` a surface that shines, as a window or a sign. They throw shadows too.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
 - **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
@@ -49,6 +53,9 @@ define main():
   metres away it is drawn. What is behind other things is left out too: each picture is first
   asked by how far away things were in the one before, then again by how far away they are
   now, so nothing is missing when it comes in sight. `render.hides = false` turns that off.
+- **`within`** in `Copies` is a ball that all of a list is in. The card does not sort lists of fewer
+  than 64 items, so a large piece of ground is drawn in every picture and every shadow, unless it says where it
+  is: `Copies{..copies(ground, one, matte), within: ball_round(mesh)}`.
 - **`mixed(meshes, 44)`** makes one model of many, so that trees, stones and houses can lie in
   one list. The card goes through each list several times for every picture, so on a phone it
   is the number of lists that costs, not how much there is in them. `as_kind(mixed, n, copy)`
@@ -97,8 +104,11 @@ grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(pai
 ```
 
 It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
-`near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
+`near_shade`, `far_shade`, `lamp_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
 `examples/town` has land and water made like this.
+
+A look that adds the light of lamps in its own way goes through `lamps_at(place, lamps)`, as in
+[`lamps`](../lamps/README.md), and asks `lamp_gets_to(place, facing, its, lamp_shade)` for the shadow.
 
 **Skin** is ready made: `look: some(skin_look())`. Light goes a few millimetres into it, so
 shadows on it have a warm edge and an ear glows with the sun behind it. The same for wax, leaves and
@@ -122,11 +132,11 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `only_shadow` `matte` `grass` |
-| eye and light | `eye_at` `eye_round` `way_to` `day` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `matte` `grass` |
+| eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
@@ -168,7 +178,9 @@ such a look is its number among those that are drawn.
 
 ## What it does not do
 
-- Shadows from lamps, and more than some fifty lamps at once.
+- Shadows from more than sixteen lamps at once: the rest shine through what stands in the way.
+- Soft shadows that follow how large a panel is: it throws them from its middle.
+- Shadows from lamps that follow leaves in the wind, when nothing else in their list moves.
 - Mirrors of what is outside of the blocks and not in the picture: there the sky takes over.
 - Light from thing to thing outside of the blocks, 32 metres across when one looks at something
   close and more when it is far away: there it goes five metres, and only in the picture.
