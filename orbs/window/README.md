@@ -54,6 +54,8 @@ named after where they sit, whatever is printed on them: `south` `east` `west` `
 stick as `stick_up` `stick_down` `stick_left` `stick_right`. In a page, and on Windows for
 those that speak XInput; not yet on Linux and Mac.
 
+`is_key("space")` says whether there is one of that name.
+
 The mouse has `mouse_left` `mouse_right` `mouse_middle` `mouse_back` `mouse_forward`.
 
 Without `gpu`: `window_open`, `window_loop(turn)`, `screen_now`, `window_title` and

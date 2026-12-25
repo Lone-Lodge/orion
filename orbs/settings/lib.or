@@ -1,0 +1,197 @@
+# settings - what a game chooses of the engine, in one text file, and what the one who plays
+# has changed on top of it.
+#
+#   Settings  OnScreen  Heard  Steered
+#   settings_over
+#   show_by  set_screen  set_speakers  set_steering  wrong_keys
+#   no_settings  screen_of  sound_of  steering_of
+#
+#   made = embed "game.config" as Settings
+#   show_by(made, new_game, picture_of)
+#
+# Nothing has to be said: what is left out is as the engine has it. See README.md.
+
+use gpu
+use log (channel, warn)
+use sound
+use steer
+use window
+
+# The window. `width` and `height` are its size to begin with, in the designer's pixels, and
+# `fills` takes the whole screen.
+public type OnScreen: width: maybe number, height: maybe number, fills: maybe truth
+
+# How loud everything is, from 0 to 1, and each of the `groups` that sounds are played in.
+public type Heard: loud: maybe f32, groups: maybe table of f32
+
+# `keys` is for each action the keys and buttons that do it, as `window` names them. `mouse` and
+# `stick` are how fast they turn the view: 1 is as the engine has it, 2 twice as fast.
+public type Steered: keys: maybe table of list of text, mouse: maybe f32, stick: maybe f32, up_is_down: maybe truth
+
+public type Settings: title: maybe text, screen: maybe OnScreen, sound: maybe Heard, steering: maybe Steered
+
+says = channel("settings")
+
+# Nothing said, so all is as the engine has it.
+public define no_settings() -> Settings:
+    example no_settings().title is none
+    Settings{title: none, screen: none, sound: none, steering: none}
+
+define first_said given item (mine: maybe item, made: maybe item) -> maybe item:
+    if mine is none then made else mine
+
+# One table on top of another: `mine` changes what it names and leaves the rest.
+define laid_over given item (mine: maybe table of item, made: maybe table of item) -> maybe table of item:
+    choose made:
+        none then mine
+        some(under) then:
+            choose mine:
+                none then made
+                some(over) then:
+                    edit both = under
+                    loop name, value in over: both[name] = value
+                    some(both)
+
+# What `mine` says, and what `made` says where it is silent: the choices of the one who plays
+# on top of those of the game.
+public define settings_over(mine: Settings, made: Settings) -> Settings:
+    example settings_over(Settings{..no_settings(), title: some("b")}, Settings{..no_settings(), title: some("a")}).title is some("b")
+    a = screen_of(mine)
+    b = screen_of(made)
+    c = sound_of(mine)
+    d = sound_of(made)
+    e = steering_of(mine)
+    f = steering_of(made)
+    Settings{
+        title: first_said(mine.title, made.title),
+        screen: some(OnScreen{width: first_said(a.width, b.width), height: first_said(a.height, b.height), fills: first_said(a.fills, b.fills)}),
+        sound: some(Heard{loud: first_said(c.loud, d.loud), groups: laid_over(c.groups, d.groups)}),
+        steering: some(Steered{keys: laid_over(e.keys, f.keys), mouse: first_said(e.mouse, f.mouse), stick: first_said(e.stick, f.stick), up_is_down: first_said(e.up_is_down, f.up_is_down)})}
+
+# The parts of it, also where nothing is said about them.
+public define screen_of(s: Settings) -> OnScreen:
+    example screen_of(no_settings()).width is none
+    choose s.screen:
+        some(said) then said
+        none then OnScreen{width: none, height: none, fills: none}
+
+public define sound_of(s: Settings) -> Heard:
+    example sound_of(no_settings()).loud is none
+    choose s.sound:
+        some(said) then said
+        none then Heard{loud: none, groups: none}
+
+public define steering_of(s: Settings) -> Steered:
+    example steering_of(no_settings()).mouse is none
+    choose s.steering:
+        some(said) then said
+        none then Steered{keys: none, mouse: none, stick: none, up_is_down: none}
+
+define or_else given item (said: maybe item, usual: item) -> item:
+    choose said:
+        some(it) then it
+        none then usual
+
+# --- Put to use ---
+
+# `show` in `gpu`, with the window that the settings ask for.
+# no example: opens a window - proven by tests/screen/settings.or
+public define show_by given state (s: Settings, start: function(Screen) -> state, frame: function(state, Screen) -> state):
+    on = screen_of(s)
+    show(or_else(s.title, "Orion"), or_else(on.width, 1280), or_else(on.height, 720), (first: Screen) -> state: begun(s, start, first), frame)
+
+define begun given state (s: Settings, start: function(Screen) -> state, first: Screen) -> state:
+    set_screen(s)
+    start(first)
+
+# Again when they have changed: whether the whole screen is taken.
+# no example: needs a window - proven by tests/screen/settings.or
+public define set_screen(s: Settings):
+    window_fills_screen(or_else(screen_of(s).fills, false))
+
+# How loud everything and each group is.
+# no example: changes the speakers - proven by test_speakers_do_as_they_are_told
+public define set_speakers(edit speakers: Speakers, s: Settings):
+    said = sound_of(s)
+    speakers.louds = no_louds()
+    set_loud(edit speakers, or_else(said.loud, 1))
+    loop name, loud in or_else(said.groups, no_louds()): set_loud(edit speakers, loud, name)
+
+define no_louds() -> table of f32: {}
+
+define no_keys() -> table of list of text: {}
+
+# What one can do, with the keys that the settings give it, and how fast the view turns. An
+# action that is not named there has the keys it has in `actions`.
+# no example: changes the steering - proven by test_keys_are_changed
+public define set_steering(edit t: Steering, actions: list of Action, s: Settings):
+    loop wrong in wrong_keys(s, actions): warn(says, wrong)
+    said = steering_of(s)
+    keys = or_else(said.keys, no_keys())
+    usual = new_steering([])
+    t.actions = with_keys(actions, keys)
+    t.ways = with_keys(usual.ways, keys)
+    t.mouse_turns = usual.mouse_turns * or_else(said.mouse, 1)
+    t.stick_turns = usual.stick_turns * or_else(said.stick, 1)
+    t.up_is_down = or_else(said.up_is_down, false)
+
+define with_keys(actions: list of Action, keys: table of list of text) -> list of Action:
+    loop a in actions: collect if has(keys, a.name) then Action{..a, keys: keys[a.name]} else a
+
+# What `keys` says that cannot be: an action that the game has not, a key that nobody has.
+# `set_steering` warns of it, and a test of the game may ask that it is empty.
+public define wrong_keys(s: Settings, actions: list of Action) -> list of text:
+    example wrong_keys(no_settings(), []) is []
+    known = loop a in actions + new_steering([]).ways: collect a.name
+    edit out: list of text = []
+    loop name, keys in or_else(steering_of(s).keys, no_keys()):
+        if not has(known, name): out = append(out, "there is no action `{name}` (there is {join(known, ", ")})")
+        loop key in keys:
+            if not is_key(key): out = append(out, "there is no key `{key}`, which `{name}` is to have")
+    out
+
+# --- Tests ---
+
+define test_steered(keys: table of list of text) -> Settings:
+    Settings{..no_settings(), steering: some(Steered{keys: some(keys), mouse: some(2), stick: none, up_is_down: none})}
+
+define test_mine_lies_over_what_was_made():
+    made = Settings{..test_steered({"jump": ["space"], "take": ["e"]}), sound: some(Heard{loud: some(0.5), groups: some({"music": 0.4, "steps": 0.9})})}
+    mine = Settings{..no_settings(), sound: some(Heard{loud: none, groups: some({"music": 0})}), steering: some(Steered{keys: some({"jump": ["j"]}), mouse: none, stick: none, up_is_down: some(true)})}
+    both = settings_over(mine, made)
+    louds = or_else(sound_of(both).groups, no_louds())
+    keys = or_else(steering_of(both).keys, no_keys())
+    require sound_of(both).loud is some(0.5) and louds["music"] is 0 and louds["steps"] is test_louds(made)["steps"]
+    require keys["jump"] is ["j"] and keys["take"] is ["e"]
+    require steering_of(both).mouse is some(2) and steering_of(both).up_is_down is some(true)
+    # What was made is as it was.
+    require test_louds(made)["music"] > 0.3
+
+define test_louds(s: Settings) -> table of f32: or_else(sound_of(s).groups, no_louds())
+
+define test_speakers_do_as_they_are_told():
+    edit s = new_speakers()
+    set_speakers(edit s, Settings{..no_settings(), sound: some(Heard{loud: some(0.5), groups: some({"music": 0})})})
+    require loud_of(s) is 0.5 and loud_of(s, "music") is 0 and loud_of(s, "steps") is 1
+    # What is no longer said is as the engine has it.
+    set_speakers(edit s, no_settings())
+    require loud_of(s) is 1 and loud_of(s, "music") is 1
+
+define test_screen(down: list of text) -> Screen:
+    Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.016, events: [], down: down, mouse_x: 0, mouse_y: 0}
+
+define test_keys_are_changed():
+    actions = [action("jump", ["space"]), action("take", ["e"])]
+    edit t = new_steering([])
+    set_steering(edit t, actions, test_steered({"jump": ["j"], "ahead": ["i"]}))
+    st = steered(edit t, test_screen(["j", "i", "e"]))
+    require wants(st, "jump") and wants(st, "take") and st.go.y is 1
+    st2 = steered(edit t, test_screen(["space", "w", "d"]))
+    require not wants(st2, "jump") and st2.go.y is 0 and st2.go.x is 1
+    require abs(t.mouse_turns - 0.009) < 0.0001
+    # And back.
+    set_steering(edit t, actions, no_settings())
+    require wants(steered(edit t, test_screen(["space"])), "jump") and abs(t.mouse_turns - 0.0045) < 0.0001
+
+define test_a_wrong_key_is_told():
+    require length(wrong_keys(test_steered({"jmup": ["spce"]}), [action("jump", ["space"])])) is 2
