@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`sound` hears walls and rooms** - `hear_walls` lets a stone wall dull what is behind it, a door let it through, a
+  hall ring as it is built and a cliff answer. What rushes past changes pitch by itself. Making the sound costs a
+  third less than before. `examples/listen` is a house to walk through with the ears.
+- **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
+  and are unpacked as they are heard.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
