@@ -815,6 +815,11 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # inference can't recover the element type of an empty `[]`.
                 value_type = if has(stmt, "decl_type") then ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), current_scope) else get_value_type(current_fn, er.id)
                 refuse_other_signature(current_fn, er.id, value_type, name, stmt)
+                # `edit b: f64 = 1` keeps 1.0, and not the bits of a whole 1.
+                if is_real_ir(value_type) and is_number_ir(get_value_type(current_fn, er.id)):
+                    real = as_real(current_fn, er.id, value_type)
+                    current_fn = real.function
+                    er = ConvResult{function: current_fn, scope: current_scope, id: real.id}
                 pr_alloca = ir_fn_push(current_fn, if has(stmt, "decl_type") or get(get_map(stmt, "value"), "kind") is "Cast" then ir_declared_alloca(value_type) else ir_alloca(value_type))
                 ptr_id = pr_alloca.id
                 pr_store = ir_fn_push(pr_alloca.function, ir_store(ptr_id, er.id))
@@ -920,7 +925,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                             current_fn = pr_ann_l.function
                             bind_id = pr_ann_l.id
                         # `p: number = x` holds 64 bits also when `x` is an `f32`.
-                        if ann_type is not cur_type and is_real_ir(ann_type) and is_real_ir(cur_type):
+                        if ann_type is not cur_type and is_real_ir(ann_type) and is_number_ir(cur_type):
                             wide = as_real(current_fn, er.id, ann_type)
                             current_fn = wide.function
                             bind_id = wide.id
@@ -1414,6 +1419,22 @@ define fit_elem(prior: ConvResult, holder_id: number, elem_type: text, node: tab
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this holds `{friendly_type(elem_type)}` and cannot take a `{got}`")
     coerce_to_elem(prior, elem_type, node)
 
+# A list that nobody has said the type of, begun with a `u8`, is given a wider number.
+define refuse_wider(value: ConvResult, list_id: number, node: table):
+    held = extract_list_elem(get_value_type(value.function, list_id))
+    given = get_value_type(value.function, value.id)
+    if sized_width(held) is 0 or not is_whole_ir(given) or given is held or is_written_in(node, held) or (sized_width(given) > 0 and sized_width(given) < sized_width(held)):
+        return
+    refuse_misfit(node, held)
+    if get(node, "kind") is "Int":
+        return
+    list = value.function.instructions[list_id]
+    if list.op is not "load" or value.function.instructions[list.value].op is not "alloca" or value.function.instructions[list.value].name is "declared":
+        return
+    first = first_stored(value.function, list.value)
+    if first >= 0 and value.function.instructions[first].op is "list_lit":
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this list began with a `{held}` and cannot hold every `{friendly_type(given)}`; say what it holds where it begins, `: list of number = ...`, or `: list of {held}` to go round")
+
 # Is this value known to be a number, whole or real, or a truth?
 define is_known_number(fn_value: IRFn, id: number) -> truth:
     t = get_value_type(fn_value, id)
@@ -1436,6 +1457,27 @@ define refuse_index(fn_value: IRFn, held_id: number, key_id: number, node: table
         why = "a table is looked up by a text or a number, and this is a `{friendly_type(key)}`"
     if why is not "":
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
+
+# `xs[i] = append(xs[i], v)`, with `v` worked out: the item grows where it lies, unless
+# somebody else has it too.
+define grown_item_to_ir(given: ConvResult, key_id: number, args: [table], node: table) -> ConvResult:
+    holder = ast_expr_to_ir(given.function, given.scope, args[0])
+    key_name = "__grown_at"
+    given_name = "__grown_by"
+    edit within = scope_bind_inplace(scope_bind_inplace(holder.scope, key_name, key_id), given_name, given.id)
+    at = {"kind": "Ident", "name": key_name, "line": dfv_line(node), "col": dfv_col(node)}
+    item = ast_value_to_ir(holder.function, within, set(get_list(args[2], "args")[0], "index", at))
+    item_type = get_value_type(item.function, item.id)
+    # What cannot be appended to is told of as it always was.
+    if not is_list_type(item_type):
+        plain = set(args[2], "args", [get_list(args[2], "args")[0], set(at, "name", given_name)])
+        return ast_call_to_ir(item.function, within, set(node, "args", [args[0], at, set(plain, "callee", "push")]))
+    alone = ir_fn_push(item.function, ir_own("own_item", item.id, item_type))
+    within = scope_bind_inplace(within, "__grown", alone.id)
+    push = set(set(args[2], "callee", "__push_inplace"), "args", [set(at, "name", "__grown"), set(at, "name", given_name)])
+    grown = ast_expr_to_ir(alone.function, within, push)
+    within = scope_bind_inplace(grown.scope, "__grown", grown.id)
+    ast_call_to_ir(grown.function, within, set(node, "args", [args[0], at, set(at, "name", "__grown")]))
 
 define demote_number_index(prior: ConvResult, node: table) -> ConvResult:
     if is_real_ir(get_value_type(prior.function, prior.id)):
@@ -1673,18 +1715,39 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
     other = ir_fn_push(no.function, ir_icmp_eq(same.id, no.id))
     ConvResult{function: other.function, scope: same.scope, id: other.id}
 
-# Is this a list of whole numbers where one of reals is wanted? What nothing is
-# known of, such as an empty list, is left as it is.
+# Are there whole numbers in this where fractions are wanted, or numbers where `f32` is?
+# What nothing is known of, such as an empty list, is left as it is.
 define wants_reals(fn_value: IRFn, id: number, want: text) -> truth:
-    if id < 0 or (want is not "list:f64" and want is not "list:f32") or is_dynamic_read(fn_value, id, true):
+    if id < 0 or (not is_list_type(want) and not is_map_type(want) and not is_maybe_type(want)) or is_dynamic_read(fn_value, id, true):
         return false
-    got = get_value_type(fn_value, id)
-    (got is "list:i64" and is_sure_number(fn_value, id)) or (got is "list:f64" and want is "list:f32")
+    real_change(shape_of_reals(fn_value, id, want), want, is_sure_number(fn_value, id)) is 2
 
+define shape_of_reals(fn_value: IRFn, id: number, want: text) -> text:
+    if is_maybe_type(want) then told_type(fn_value, id) else get_value_type(fn_value, id)
+
+define is_maybe_type(t: text) -> truth: starts_text(t, "struct:Option<")
+
+# What becomes of a `got` where a `want` is asked for: 1 when it is one, 2 when it is one
+# once its numbers have been made into fractions or `f32`, else 0.
+define real_change(got: text, want: text, sure: truth) -> number:
+    if got is want or got is "_" or want is "_":
+        return 1
+    if is_real_ir(want):
+        if is_real_ir(got): return if want is "f32" then 2 else 1
+        return if is_whole_ir(got) and got is not "truth" and (sure or got is not "i64") then 2 else 0
+    if is_list_type(want) and is_list_type(got):
+        return real_change(extract_list_elem(got), extract_list_elem(want), sure)
+    if type_kind(want) is "table" and type_kind(got) is "table":
+        return real_change(extract_map_val(got), extract_map_val(want), sure)
+    held = held_types(got)
+    if is_maybe_type(want) and is_maybe_type(got) and length(held) is 1 then real_change(held[0], held_types(want)[0], true) else 0
+
+# The same with its numbers made into what `want` holds.
 define list_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
-    word = if want is "list:f32" then "f32" else "number"
-    source = "define reals(a) -> table:\n    edit out: list of {word} = []\n    loop one in a:\n        out = __push_inplace(out, one as {word})\n    out\n"
-    name = made_fn("reals", [get_value_type(fn_value, id), want], source, node)
+    got = shape_of_reals(fn_value, id, want)
+    head = "define reals(a) -> table:\n"
+    source = if is_maybe_type(want) then "{head}    choose a:\n        some(v) then some(__real(\"{held_types(want)[0]}\", v))\n        none then none\n" else if is_list_type(want) then "{head}    edit out = __none(\"{want}\")\n    loop one in a:\n        out = __push_inplace(out, __real(\"{extract_list_elem(want)}\", one))\n    out\n" else "{head}    edit out = __none(\"{want}\")\n    loop k in map_keys(a):\n        out = set(out, k, __real(\"{extract_map_val(want)}\", a[k]))\n    out\n"
+    name = made_fn("reals", [got, want], source, node)
     slot_set(otir_k1("maderet", name), want)
     ir_fn_push(fn_value, ir_call(name, [id], want))
 
@@ -1969,6 +2032,11 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
         callee_name = get(args[0], "value")
         checked = callee_name is "config_packed"
         return call_made(held, if checked then otir_mangle("config", callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" then "text" else "i64")
+    if callee is "__real":
+        want = get(args[0], "value")
+        one = ast_expr_to_ir(fn_value, scope, args[1])
+        made = if is_real_ir(want) then as_real(one.function, one.id, want) else if real_change(shape_of_reals(one.function, one.id, want), want, true) is 2 then list_as_real(one.function, one.id, want, node) else PushResult{function: one.function, id: one.id}
+        return ConvResult{function: made.function, scope: one.scope, id: made.id}
     held = ast_expr_to_ir(fn_value, scope, args[0])
     if callee is "__put":
         return put_to_ir(held, node)
@@ -2648,6 +2716,16 @@ define otir_sees(orb: text, target: text) -> truth:
             hit = true
     hit
 
+# `define f(n: number = limit)`: a default is worked out where the call is, and is what
+# `limit` is here.
+define consts_in_defaults(params: [table], seen: [table]) -> [table]:
+    names = loop one in seen: collect get(one, "name") as text
+    values = loop one in seen: collect get_map(one, "value")
+    edit out: [table] = []
+    loop p in params:
+        out = append(out, if has(p, "default") and length(names) > 0 then set(p, "default", subst_expr(get_map(p, "default"), names, values)) else p)
+    out
+
 # The `NAME = value` that `orb` reads. A name only one orb has is seen from
 # everywhere; of several, its own comes first, then those of the orbs it uses.
 define consts_seen_by(orb: text, all: [table]) -> [table]:
@@ -2722,9 +2800,16 @@ define apart_from(kind: text, name: text, orb: text) -> [text]:
                 if slot_has(otir_k3("only", orb, one, name)): asked = append(asked, one)
                 else if not slot_has(otir_k2("onlyn", orb, one)): seen = append(seen, one)
     if length(asked) > 0: return asked
-    if length(seen) > 0 or kind is "fn": return seen
+    if length(seen) > 0 or kind is "fn": return apart_public(kind, name, seen)
     # A type needs no `use`.
-    others
+    apart_public(kind, name, others)
+
+# Those that let others have `name`; all of them, where it is private everywhere.
+define apart_public(kind: text, name: text, owners: [text]) -> [text]:
+    if length(owners) < 2 or (kind is not "type" and kind is not "choice"):
+        return owners
+    given = loop one in owners where slot_has(otir_k3("apartgives", kind, name, one)): collect one
+    if length(given) > 0 then given else owners
 
 define apart_type(name: text, orb: text, at: table) -> text:
     if length(apart_owners("type", name)) < 2:
@@ -2771,7 +2856,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
     if length(from) is 0 and not apart_is_ours(name):
         return false
     loop one in kinds:
-        seen = one is orb or (slot_has(otir_k2("apartgiven", name, one)) and otir_sees(orb, one))
+        seen = one is orb or (slot_has(otir_k3("apartgives", "choice", name, one)) and otir_sees(orb, one))
         if seen and slot_get_number(otir_k2("aparttakes", name, one)) is count:
             return false
     true
@@ -2968,6 +3053,7 @@ define apart_pass(program: table) -> table:
         # What `core` has is seen everywhere, and is looked for last.
         if orb is not "core" and (kind is "Data" or kind is "Enum" or kind is "TypeAlias"):
             apart_note("type", name, orb)
+            if get_or(d, "pub", 0) is 1: slot_set(otir_k3("apartgives", "type", name, orb), 1)
             if kind is "Data":
                 loop f in get_list(d, "fields"): slot_set(otir_k2("apart", "field", get(f, "name")), 1)
             if kind is "Enum":
@@ -2978,7 +3064,7 @@ define apart_pass(program: table) -> table:
                     if length(apart_owners("const", choice)) + length(apart_owners("fn", choice)) > 0: slot_set(otir_k1("apartany", ""), 1)
                     slot_set(otir_k2("apartholder", choice, orb), name)
                     slot_set(otir_k2("aparttakes", choice, orb), if has(v, "payload") then length(get_list(v, "payload")) else 0)
-                    if get_int(d, "pub") is 1: slot_set(otir_k2("apartgiven", choice, orb), 1)
+                    if get_int(d, "pub") is 1: slot_set(otir_k3("apartgives", "choice", choice, orb), 1)
                     if apart_is_ours(choice): slot_set(otir_k1("apartany", ""), 1)
         if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
     if not slot_has(otir_k1("apartany", "")):
@@ -3308,6 +3394,17 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # is free at run time too.
                     if otir_is_caller_call(na_def):
                         na_def = {"kind": "Str", "value": otir_where(na_line, na_col)}
+                    else if slot_has(otir_k1("decl", callee_g)):
+                        na_before = part(own_param_names(slot_get(otir_k1("decl", callee_g))), 0, na_d)
+                        edit na_from: table = {}
+                        loop na_b, na_name in na_before:
+                            if own_mentions(na_def, na_name):
+                                if not is_simple_read(na_pos[na_b]):
+                                    return call_with_given(fn_value, scope, node, na_pos, na_filled, na_b)
+                                na_from[na_name] = na_pos[na_b]
+                        na_kind = get(na_def, "kind")
+                        if length(na_from) > 0 or na_kind is "Call" or na_kind is "Binary" or na_kind is "MethodCall" or na_kind is "Field" or na_kind is "Index":
+                            na_def = {"kind": "AtHome", "expr": na_def, "fn": callee_g, "from": na_from, "line": na_line, "col": na_col}
                     na_pos = set(na_pos, na_d, na_def)
                     na_filled = set(na_filled, na_d, 1)
         args = na_pos
@@ -3376,7 +3473,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if get_value_type(shown.function, shown.id) is "text":
             return call_made(shown, made_fn("text", ["text"], quoted_source(), node), [shown.id], "text")
         return ast_cast_to_text(shown, node)
-    if callee is "__take" or callee is "__none" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
+    if callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
         return data_word_to_ir(fn_value, scope, callee, args, node)
     if callee is "__joined":
         pieces = ast_expr_to_ir(fn_value, scope, args[0])
@@ -3675,6 +3772,9 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         sc_named = get(args[0], "kind") is "Ident"
         sc_first = if sc_named then ConvResult{function: fn_value, scope: scope, id: 0} else ast_expr_to_ir(fn_value, scope, args[0])
         sc_key = demote_number_index(ast_expr_to_ir(sc_first.function, sc_first.scope, args[1]), node)
+        sc_given = if sc_named then psr_grown_by(args[2], args[0], args[1]) else {}
+        if has(sc_given, "kind"):
+            return grown_item_to_ir(ast_value_to_ir(sc_key.function, sc_key.scope, sc_given), sc_key.id, args, node)
         sc_last = ast_value_to_ir(sc_key.function, sc_key.scope, args[2])
         sc_tgt = if sc_named then ast_expr_to_ir(sc_last.function, sc_last.scope, args[0]) else sc_first
         sc_val = if sc_named then ConvResult{function: sc_tgt.function, scope: sc_tgt.scope, id: sc_last.id} else sc_last
@@ -3700,6 +3800,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             pr_ms = ir_fn_push(sc_mv.function, ir_map_set_val(sc_tgt.id, sc_key.id, sc_mv.id, sc_tgt_type))
             result = ConvResult{function: pr_ms.function, scope: sc_mv.scope, id: pr_ms.id}
         if sc_is_list:
+            refuse_wider(sc_val, sc_tgt.id, args[2])
             sc_lv = if is_list_type(sc_tgt_type) then fit_elem(sc_val, sc_tgt.id, extract_list_elem(sc_tgt_type), node) else sc_val
             pr_ls = ir_fn_push(sc_lv.function, ir_placed(ir_list_set_val(sc_tgt.id, sc_key.id, sc_lv.id, sc_tgt_type), otir_place(node)))
             result = ConvResult{function: pr_ls.function, scope: sc_lv.scope, id: pr_ls.id}
@@ -3729,10 +3830,17 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         val_pre = ast_value_to_ir(list_r.function, list_r.scope, val_node)
         # The `number` boundary, element side: coerce a pushed value to
         # the list's known element class, both directions, exactly.
+        refuse_wider(val_pre, list_r.id, val_node)
         val_r = fit_elem(val_pre, list_r.id, extract_list_elem(get_value_type(val_pre.function, list_r.id)), node)
         # Carry the pushed element's type onto the result ("list:T"), so a
         # `x = append(x, v)` self-rebind can back-patch an empty list's slot.
         push_val_type = get_value_type(val_r.function, val_r.id)
+        # `x = append(x, v)`: only when the program runs is it known if somebody else
+        # has the list too.
+        if has(node, "self") and is_list_type(get_value_type(val_r.function, list_r.id)):
+            alone = ir_fn_push(val_r.function, ir_own("own_item", list_r.id, get_value_type(val_r.function, list_r.id)))
+            grown = ir_fn_push(alone.function, Inst{..ir_list_push_mut(alone.id, val_r.id), type_text: "list:{push_val_type}"})
+            return ConvResult{function: grown.function, scope: val_r.scope, id: grown.id}
         push_base = ir_list_push(list_r.id, val_r.id)
         push_typed = Inst{op: push_base.op, type_text: "list:{push_val_type}", value: push_base.value, lhs: push_base.lhs, rhs: push_base.rhs, name: if has(node, "self") then "self" else "", args: push_base.args}
         pr = ir_fn_push(val_r.function, push_typed)
@@ -3746,6 +3854,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         val_node = args[1]
         list_r = ast_expr_to_ir(fn_value, scope, list_node)
         val_pre = ast_value_to_ir(list_r.function, list_r.scope, val_node)
+        refuse_wider(val_pre, list_r.id, val_node)
         val_r = fit_elem(val_pre, list_r.id, extract_list_elem(get_value_type(val_pre.function, list_r.id)), node)
         # Carry the element type onto the result, exactly like `push` above.
         # Without this, `edit x = []` (allocated list:i64) stays list:i64 through
@@ -5433,6 +5542,11 @@ define refuse_other_signature(fn_value: IRFn, value_id: number, want: text, name
     if signatures_differ(want, get_value_type(fn_value, value_id)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{name}` is given a function whose numbers may have fractions where its type says otherwise; leave the type out")
 
+# Argument `index` as it was written; a parameter's default was not.
+define argument_at(node: table, index: number) -> table:
+    written = get_list(node, "args")
+    if index < length(written) and has(written[index], "line") then written[index] else node
+
 # Call-arg pointer-subtype guard (direct calls only - a closure
 # callee has no registered param types). Same rule as the return and
 # rebind guards: a reliably-shaped arg of one concrete pointer kind
@@ -5447,6 +5561,11 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
         return PushResult{function: fn_value, id: value_id}
     want = slot_get(want_key)
     got = get_value_type(fn_value, value_id)
+    # Without a type a parameter is a number, and the address of anything else is one.
+    given_kind = concrete_ptr_kind(got)
+    if want is "i64" and given_kind is not "" and slot_get("otir:psrc:" + callee_g + ":{index}", "") is "_" and not is_unreliable_ptr(fn_value, value_id):
+        at = argument_at(node, index)
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {index + 1} to `{spoken}` is a `{friendly_type(got)}`, and a parameter without a type is a `number`; write its type, `: {friendly_type(got)}`")
     if want is "map" and value_id >= 0:
         refuse_operand(fn_value, value_id, 77, spoken, node)
     if value_id >= 0:
@@ -5462,9 +5581,7 @@ define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: te
     if wants_reals(fn_value, value_id, want):
         return list_as_real(fn_value, value_id, want, node)
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)):
-        # A parameter's default is not among the arguments written.
-        written = get_list(node, "args")
-        arg_node = if index < length(written) then written[index] else node
+        arg_node = argument_at(node, index)
         line = if has(arg_node, "line") then get_int(arg_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
         col = if has(arg_node, "col") then get_int(arg_node, "col") else 0
         compile_error("orion: ERROR at {otir_where(line, col)} - argument {index + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`")
@@ -5724,9 +5841,48 @@ define within_instance(name: text, within: text, scope: Scope) -> text:
     slot_set("otir:tvgen", here)
     inst
 
+# May this be worked out twice, with the same answer and nothing done?
+define is_simple_read(node: table) -> truth:
+    kind = get(node, "kind")
+    if kind is "Field" then is_simple_read(get_map(node, "object")) else kind is "Ident" or kind is "Int" or kind is "Float" or kind is "Str" or kind is "Bool" or kind is "AtHome"
+
+# The call `node` once more, with argument `k` worked out and given a name, since a default
+# reads it too.
+define call_with_given(fn_value: IRFn, scope: Scope, node: table, args: [table], filled: [number], k: number) -> ConvResult:
+    given = ast_expr_to_ir(fn_value, scope, args[k])
+    name = "__given_{length(given.function.instructions)}"
+    spoken = own_param_names(slot_get(otir_k1("decl", otir_resolve(get(node, "callee")))))
+    edit out: [table] = []
+    loop i, one in args:
+        # A default before `k` is filled in again.
+        if filled[i] is 1 and get(one, "kind") is not "AtHome":
+            value = if i is k then {"kind": "Ident", "name": name, "line": dfv_line(one), "col": dfv_col(one)} else one
+            out = append(out, {"kind": "NamedArg", "name": spoken[i], "value": value})
+    ast_call_to_ir(given.function, scope_bind(given.scope, name, given.id), set(node, "args", out))
+
+# A parameter's default is what it says to the orb that wrote it. It sees the parameters
+# before it, and nothing around the call has a say in it.
+define at_home_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    callee = get(node, "fn")
+    was: text = slot_get("otir:curorb", "")
+    names = own_param_names(slot_get(otir_k1("decl", callee)))
+    edit now = fn_value
+    edit home = scope_truncate(scope, 0)
+    loop name, from in get_map(node, "from"):
+        given = ast_expr_to_ir(now, scope, from)
+        fits = fit_argument(given.function, given.id, callee, friendly_fn_name(callee), subst_find(names, name), node)
+        now = fits.function
+        home = scope_bind(home, name, fits.id)
+    slot_set("otir:curorb", slot_get(otir_k1("declorb", callee), ""))
+    made = ast_value_to_ir(now, home, get_map(node, "expr"))
+    slot_set("otir:curorb", was)
+    ConvResult{function: made.function, scope: scope, id: made.id}
+
 define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     kind = get(node, "kind")
     note_here(node)
+    if kind is "AtHome":
+        return at_home_to_ir(fn_value, scope, node)
     # `xs[i]` / `m[k]` is sugar for `xs[i]` (lists) or `get(m, k)` (maps).
     # Lower the container ONCE, then dispatch on its type and emit the accessor
     # directly - mirroring is_at / is_get's element typing. An earlier version
@@ -6484,8 +6640,53 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
         return length(inst.args) > 1 and is_sure_number(fn_value, inst.args[1])
     # A binding is as sure as the value it was born with.
     if op is "load" and fn_value.instructions[inst.value].op is "alloca":
-        return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value))
+        return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value)) or (holds_words(inst.type_text) and is_filled_with_numbers(fn_value, inst.value))
+    if not holds_words(inst.type_text):
+        return false
+    if op is "list_slice":
+        return is_sure_number(fn_value, inst.value)
+    if op is "phi" and inst.lhs < value_id and inst.rhs < value_id:
+        left = is_sure_number(fn_value, inst.lhs)
+        right = is_sure_number(fn_value, inst.rhs)
+        return (left and right) or (left and is_empty_list(fn_value, inst.rhs)) or (right and is_empty_list(fn_value, inst.lhs))
+    # A field says what it is, when its type stands for no other.
+    if op is "field_load":
+        owner = strip_struct_prefix(get_value_type(fn_value, inst.value))
+        return length(held_types(get_value_type(fn_value, inst.value))) is 0 and length(generics_of(owner)) is 0
     false
+
+# A list or table, or lists of them, whose innermost items are whole numbers or untold.
+define holds_words(t: text) -> truth:
+    if is_list_type(t): return extract_list_elem(t) is "i64" or holds_words(extract_list_elem(t))
+    starts_text(t, "map:") and (extract_map_val(t) is "i64" or holds_words(extract_map_val(t)))
+
+define is_empty_list(fn_value: IRFn, id: number) -> truth:
+    id >= 0 and fn_value.instructions[id].op is "list_lit" and length(fn_value.instructions[id].args) is 0
+
+# A name born with `[]`, or before the arms of a `choose`, holds numbers when all that
+# is stored there later does.
+define is_filled_with_numbers(fn_value: IRFn, slot_id: number) -> truth:
+    first = first_stored(fn_value, slot_id)
+    if first >= 0 and not is_empty_list(fn_value, first):
+        return false
+    # `xs = part(xs, 1, n)` asks the name about itself, and that decides nothing.
+    asking = otir_k1("asking", "{slot_id}")
+    if slot_get_number(asking) is 1:
+        return true
+    slot_set(asking, 1)
+    edit found = false
+    edit sure = true
+    loop i in slot_id + 1 until length(fn_value.instructions):
+        one = fn_value.instructions[i]
+        if one.op is "store" and one.value is slot_id and not is_empty_list(fn_value, one.lhs):
+            filled_by = fn_value.instructions[one.lhs]
+            # `append(x, v)` is as sure as `v`.
+            word = if filled_by.op is "list_push" or filled_by.op is "list_push_mut" then filled_by.lhs else one.lhs
+            sure = is_sure_number(fn_value, word)
+            found = true
+            if not sure: break
+    slot_set(asking, 0)
+    found and sure
 
 # Does value `value_id` break the promise `want`? Dynamic reads are believed.
 define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: truth) -> truth:
@@ -8225,29 +8426,20 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
 # A body that shadows a const and also wants its value gets a loud unknown-
 # identifier error, which beats a silent wrong number. (Match-arm pattern
 # binds are not collected; their names live inside the pattern encoding.)
-define note_bound(block: table, what: text, owner: text):
-    loop s in get_list(block, "stmts"):
-        kind = get(s, "kind")
-        if kind is "MutLet" or kind is "LetOrAssign":
-            slot_set(otir_k2(what, owner, get(s, "name")), 1)
-        if kind is "ForRange" or kind is "ForIn":
-            slot_set(otir_k2(what, owner, get(s, "var")), 1)
-            note_bound(get_map(s, "body"), what, owner)
-        if kind is "ForIn" and get(s, "index_var") is not "":
-            slot_set(otir_k2(what, owner, get(s, "index_var")), 1)
-        if kind is "Loop":
-            note_bound(get_map(s, "body"), what, owner)
-        if kind is "IfBlock":
-            note_bound(get_map(s, "then"), what, owner)
-            els = get_map(s, "else")
-            if get(els, "kind") is "Block":
-                note_bound(els, what, owner)
-            if get(els, "kind") is "IfBlock":
-                note_bound({"kind": "Block", "stmts": [els]}, what, owner)
-        if kind is "Match":
-            loop arm in get_list(s, "arms"):
-                if get(get_map(arm, "body"), "kind") is "Block":
-                    note_bound(get_map(arm, "body"), what, owner)
+define note_bound(node: table, what: text, owner: text):
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node):
+        return
+    if kind is "MutLet" or kind is "LetOrAssign":
+        slot_set(otir_k2(what, owner, get(node, "name")), 1)
+    if kind is "ForRange" or kind is "ForIn":
+        slot_set(otir_k2(what, owner, get(node, "var")), 1)
+    if kind is "ForIn" and get(node, "index_var") is not "":
+        slot_set(otir_k2(what, owner, get(node, "index_var")), 1)
+    if kind is "Lambda":
+        note_bound(get_map(node, "body"), what, owner)
+    loop kid in own_kids(node, "read", "read"):
+        note_bound(kid.n, what, owner)
 
 # ---- nested lambda lift (lambda in a call-arg / expression position) -----
 # The main lift handles `name = function(...)` and bare/returned lambdas. This lifts
@@ -9271,67 +9463,79 @@ define upp_is_born_in(block: table, name: text) -> truth:
         if get(s, "kind") is "MutLet" and get(s, "name") is name: return true
     false
 
-# --- a list that is copied on every append -----------------------------------
-#
-# A list only grows where it stands while the compiler can see that nobody
-# else holds it. When it cannot, every `append` copies the whole list, and a
-# loop that fills ten thousand entries does fifty million element copies
-# instead of ten thousand. Nothing says so: the program is correct, the loop
-# looks the same, and it is quadratic.
-#
-# That is exactly what happened to veil's layout - 739 milliseconds to place
-# twenty thousand children, and three attempts to reproduce it in isolation
-# all came out linear because they happened to be written slightly
-# differently. So the compiler says it now, in one line, the way it already
-# says how many slot stores have no copier.
-define slowfact_get(what: text) -> number:
-    if slot_has("upp:{what}") then slot_get_number("upp:{what}") else 0
+# `x = append(append(x, a), b)` and `x = x + [a, b]` put one after the other in `x`, when
+# `b` does not read it.
+define upp_one_by_one(block: table, names: [text]) -> table:
+    edit out: [table] = []
+    loop s in get_list(block, "stmts"):
+        kind = get(s, "kind")
+        edit one = s
+        if kind is "LetOrAssign" and upp_contains_name(names, get(s, "name")):
+            items = upp_added(get_map(s, "value"), get(s, "name"))
+            if length(items) > 1:
+                loop i in 0 until length(items) - 1: out = append(out, upp_push(s, items[i]))
+                one = upp_push(s, items[length(items) - 1])
+            else if length(items) is 1:
+                one = upp_push(s, items[0])
+        if kind is "IfBlock" or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Match": one = upp_one_in(s, names)
+        out = append(out, one)
+    set(block, "stmts", out)
 
-define slowfact_note(fn_name: text, var_name: text):
-    n = slowfact_get("copies")
-    slot_set("upp:copies", n + 1)
-    slot_set("upp:where:{n}", "{var_name} in {fn_name}")
+define upp_one_in(s: table, names: [text]) -> table:
+    edit out = s
+    loop key in ["then", "else", "body"]:
+        if has(s, key):
+            inner = get_map(s, key)
+            if get(inner, "kind") is "Block": out = set(out, key, upp_one_by_one(inner, names))
+            if get(inner, "kind") is "IfBlock": out = set(out, key, upp_one_in(inner, names))
+    if get(s, "kind") is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(s, "arms"):
+            inner = get_map(arm, "body")
+            arms = append(arms, if get(inner, "kind") is "Block" then set(arm, "body", upp_one_by_one(inner, names)) else arm)
+        out = set(out, "arms", arms)
+    out
 
-# What was counted, in one line next to the timings. Anything longer is noise
-# on a build that is fine, and noise is how a real warning gets missed.
-public define slowfacts_report():
-    n = slowfact_get("copies")
-    if n is 0:
-        return
-    first = if slot_has("upp:where:0") then slot_get("upp:where:0") else ""
-    if n is 1:
-        print_line("  speed: 1 list is copied on every append ({first})")
-    else:
-        print_line("  speed: {n} lists are copied on every append, first {first} (`orion <file> slowfacts` to list)")
+define upp_push(s: table, item: table) -> table:
+    name = {"kind": "Ident", "name": get(s, "name"), "line": dfv_line(s), "col": dfv_col(s)}
+    set(s, "value", {"kind": "Call", "callee": "append", "args": [name, item], "line": dfv_line(s), "col": dfv_col(s)})
 
-public define slowfacts_list():
-    n = slowfact_get("copies")
-    print_line("")
-    print_line("Lists copied on every append - each one is a loop that is")
-    print_line("quadratic in how much it collects. A list grows where it stands")
-    print_line("only while nothing else can be holding it, so the fix is one of:")
-    print_line("  - read it with xs[i] or at(xs, i), never hand the whole list")
-    print_line("    to another function while it is still being filled")
-    print_line("  - if something must read all of it, sum or scan in the same")
-    print_line("    loop that fills it")
-    print_line("")
-    loop i in 0 until n:
-        where = if slot_has("upp:where:{i}") then slot_get("upp:where:{i}") else ""
-        print_line("  {where}")
+# What `value` puts last in `name`, in order; [] when it is something else, or when what
+# comes later reads `name`.
+define upp_added(value: table, name: text) -> [table]:
+    edit items: [table] = []
+    if get(value, "kind") is "Binary" and get(value, "op") is "+" and upp_is_ident(get_map(value, "left"), name) and get(get_map(value, "right"), "kind") is "ListLit":
+        items = get_list(get_map(value, "right"), "items")
+    else if get(value, "kind") is "Call" and get(value, "callee") is "append" and not upp_is_self_push(value, name):
+        items = upp_appended(value, name)
+    loop i in 0 until length(items):
+        if upp_reads(items[i], name): return []
+    items
+
+define upp_appended(value: table, name: text) -> [table]:
+    if get(value, "kind") is not "Call" or get(value, "callee") is not "append" or length(get_list(value, "args")) is not 2: return []
+    args = get_list(value, "args")
+    if upp_is_ident(args[0], name): return [args[1]]
+    before = upp_appended(args[0], name)
+    if length(before) is 0 then before else append(before, args[1])
+
+define upp_reads(node: table, name: text) -> truth:
+    if get(node, "kind") is "Ident": return get(node, "name") is name
+    if get(node, "kind") is "Lambda": return true
+    if own_is_leaf(node): return false
+    loop kid in own_kids(node, "read", "read"):
+        if upp_reads(kid.n, name): return true
+    false
 
 # Per-function: keep the mut locals proven unique, rewrite their self-pushes.
-define upp_promote_fn(body: table, fn_name: text) -> table:
-    cands = upp_mut_names(body, part([""], 0, 0))
+define upp_promote_fn(given: table, fn_name: text) -> table:
+    cands = upp_mut_names(given, part([""], 0, 0))
+    body = upp_one_by_one(given, cands)
     edit uniq = part([""], 0, 0)
     loop i in 0 until length(cands):
         nm = cands[i]
         if (not upp_contains_name(uniq, nm)) and upp_safe_ordered(body, nm):
             uniq = append(uniq, nm)
-        else:
-            # It pushes to itself and could not be promoted: that is the
-            # quadratic, and it is worth a word.
-            if (not upp_contains_name(uniq, nm)) and upp_block_has_self_push(body, nm):
-                slowfact_note(fn_name, nm)
     upp_in_values(if length(uniq) is 0 then body else upp_promote_block(body, uniq), fn_name, false)
 
 # A block that stands for a value, as `xs = loop i in 0 until n: collect i` does, is
@@ -13669,6 +13873,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                     cn_params = get_list(cnd2, "params")
                     loop cpi in 0 until length(cn_params):
                         slot_set(otir_k2("constbound", "{cnj}", get_or(cn_params[cpi], "name", "")), 1)
+                    cnd2 = set(cnd2, "params", consts_in_defaults(cn_params, cn_seen))
                     note_bound(get_map(cnd2, "body"), "constbound", "{cnj}")
                     edit cn_keep_names: [text] = []
                     edit cn_keep_exprs: [table] = []

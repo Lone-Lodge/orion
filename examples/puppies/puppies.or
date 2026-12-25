@@ -1,0 +1,817 @@
+# Puppies that know nothing, in a glade with things to taste. They find out what is good and
+# what stings, listen to who praises and scolds, and make a guess at what they never met by
+# what it looks like. Each has a small neural net of its own, and the page shows inside it.
+#
+#   orbit run puppies.or           in a window: 1 praises, 2 scolds, a press lays something out
+#   orbit run puppies.or -- count  how long a step takes, and where it all ended up
+#   orbit web puppies.or           for the page, where index.html has the buttons and the brain
+#
+# What comes of what stands in glade.rules, for `ability`. `mind` sees what there is and knows
+# how to get there, and leaves it to `brain` what to go for.
+
+use ability
+use brain
+use mind
+use motion
+use physics
+use render
+use shape
+use window
+
+# `brains` has one for each puppy, in the order of `pups`.
+type Glade: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, fx: Effects, minds: Minds, at: Column<Vec3>, brains: Brains, diary: Diary, pups: list of Pup, toys: list of Toy, made: number, steps: number
+
+# `until` is when it is done with what it is at. `left` is how much it still has to think back
+# on, `bored` how much it dares since nothing happens, `tried` how many it has tasted of each kind,
+# and `dull` how tired it is of them.
+type Pup: id: Id, mood: Mood, until: number, left: number, aim: Id, seen: list of f32, bored: f32, tried: list of number, dull: list of f32
+
+type Mood: looks, goes, tastes, glad, hurt, sits
+
+type Toy: id: Id, kind: number, foot: Vec3, turned: f32
+
+# What something looks like is all a puppy has to go by.
+type Kind_of_toy: name: text, paint: Vec3, spiky: f32, big: f32
+
+kinds = [
+    Kind_of_toy{name: "bone", paint: Vec3{x: 0.9, y: 0.85, z: 0.7}, spiky: 0, big: 0.3},
+    Kind_of_toy{name: "berry", paint: Vec3{x: 0.12, y: 0.2, z: 0.75}, spiky: 0, big: 0.2},
+    Kind_of_toy{name: "ball", paint: Vec3{x: 0.95, y: 0.65, z: 0.06}, spiky: 0, big: 0.8},
+    Kind_of_toy{name: "mushroom", paint: Vec3{x: 0.85, y: 0.08, z: 0.04}, spiky: 0, big: 0.5},
+    Kind_of_toy{name: "thistle", paint: Vec3{x: 0.6, y: 0.15, z: 0.65}, spiky: 1, big: 0.5},
+    Kind_of_toy{name: "nettle", paint: Vec3{x: 0.12, y: 0.45, z: 0.08}, spiky: 1, big: 0.8},
+    Kind_of_toy{name: "cone", paint: Vec3{x: 0.4, y: 0.24, z: 0.12}, spiky: 0.5, big: 0.3},
+    Kind_of_toy{name: "apple", paint: Vec3{x: 0.8, y: 0.14, z: 0.05}, spiky: 0, big: 0.35}
+]
+
+apple = 7
+
+mind_words = "notice thing:\n    far = 40\n    forgets = 1000\nwant taste:\n    about = marked(\"thing\")\n    make = get(\"tasted\")\n    spares = [\"tasted\"]\n    hands = 1\nmind puppy:\n    sees = 40\n    around = 360\n    wants = \{\"taste\": 10\}\n"
+
+tick = 0.016666667
+glade = 5
+half_land = 22
+most_toys = 26
+
+# --- The ground ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define lot(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    (knot(i, k) * (1 - u) + knot(i + 1, k) * u) * (1 - v) + (knot(i, k + 1) * (1 - u) + knot(i + 1, k + 1) * u) * v
+
+define knot(i: f32, k: f32) -> f32: lot(to_whole(i) * 131 + to_whole(k) + 5000)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Nearly flat, with hills around it.
+define height(p: Vec3) -> f32:
+    out = magnitude(vec3(p.x, 0, p.z))
+    0.1 * bump(p.x * 0.4 + 30, p.z * 0.4) + softly(8, 17, out) * bump(p.x * 0.17 + 7, p.z * 0.17) * 3.4
+
+define on_land(x: f32, z: f32) -> Vec3: vec3(x, height(vec3(x, 0, z)), z)
+
+# --- What there is ---
+
+none_there = Id{slot: 0, turn: 0}
+
+define new_glade(book: Book, mb: MindBook, many: number) -> Glade:
+    brains = new_brains([5, 8, 1], 1, 7)
+    edit g = Glade{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), fx: new_effects(), minds: new_minds(), at: new_column(), brains: brains, diary: new_diary(brains, 40), pups: [], toys: [], made: 0, steps: 0}
+    # Nobody is at place 0, so that `none_there` is nobody.
+    _ = create(edit g.who)
+    loop kind in 0 until apple:
+        loop _i in 0 until 2: lay_out(edit g, book, kind, free_place(g, g.made))
+    as_many(edit g, book, mb, many)
+    g
+
+# Somewhere with nothing else near.
+define free_place(g: Glade, seed: number) -> Vec3:
+    edit best = on_land(0, 0)
+    edit most: f32 = -1
+    loop i in 0 until 12:
+        way = round_at(lot(seed * 40 + i * 2))
+        far = sqrt(lot(seed * 40 + i * 2 + 1)) * glade
+        p = on_land(way.x * far, way.y * far)
+        edit near: f32 = 100
+        loop t in g.toys: near = min(near, distance(t.foot, p))
+        loop pup in g.pups: near = min(near, distance(g.at.items[pup.id.slot], p))
+        if near > most:
+            most = near
+            best = p
+    best
+
+define lay_out(edit g: Glade, book: Book, kind: number, foot: Vec3):
+    if length(g.toys) >= most_toys:
+        old = g.toys[0].id
+        g.toys = part(g.toys, 1, length(g.toys))
+        _ = remove(edit g.who, old)
+    id = create(edit g.who)
+    g.made += 1
+    put(edit g.at, g.who, id, add(foot, vec3(0, 0.15, 0)))
+    take_part(edit g.fx, book, g.who, id, 0, [kinds[kind].name])
+    g.toys = append(g.toys, Toy{id: id, kind: kind, foot: foot, turned: lot(g.made) * 6.28})
+
+coats = [vec3(0.62, 0.36, 0.16), vec3(0.82, 0.68, 0.45), vec3(0.2, 0.15, 0.13), vec3(0.75, 0.72, 0.68), vec3(0.42, 0.22, 0.12), vec3(0.5, 0.47, 0.45)]
+names = ["Bamse", "Doris", "Sotis", "Molly", "Kola", "Dimma", "Tuss", "Saga", "Rufus", "Pepsi", "Zorro", "Nala"]
+
+# So many puppies, each with a brain of its own that knows nothing yet. Those there are stay.
+define as_many(edit g: Glade, book: Book, mb: MindBook, many: number):
+    count = clamp(many, 1, length(names))
+    loop:
+        if length(g.pups) <= count: break
+        _ = remove(edit g.who, g.pups[length(g.pups) - 1].id)
+        g.pups = part(g.pups, 0, length(g.pups) - 1)
+    loop i in length(g.pups) until count:
+        way = round_at(i * 0.382 + 0.2)
+        at = if i is 0 then on_land(0, 0.5) else on_land(way.x * (1.2 + i * 0.3), way.y * (1.2 + i * 0.3))
+        id = create(edit g.who)
+        built = dog(0.62 + lot(i + 3) * 0.12)
+        # Short legs, big paws and a big head.
+        puppy = Build{..built, thigh: built.thigh * 0.62, shin: built.shin * 0.62, arm: built.arm * 0.62, forearm: built.forearm * 0.62, foot: built.foot * 1.2, neck: scale(built.neck, 0.72), head: built.head * 1.55, tail: built.tail * 0.8}
+        put(edit g.crowd.figures, g.who, id, figure(puppy, at, vec3(0 - at.x, 0, 3 - at.z), coats[i % length(coats)]))
+        put(edit g.at, g.who, id, add(at, vec3(0, 0.3, 0)))
+        take_part(edit g.fx, book, g.who, id, 0, ["puppy"])
+        give_mind(edit g.minds, mb, g.who, id, "puppy")
+        g.minds.all.items[id.slot] = Mind{..g.minds.all.items[id.slot], led: true}
+        g.pups = append(g.pups, Pup{id: id, mood: Mood.looks, until: g.steps + 40 + i * 23, left: 0, aim: none_there, seen: no_look, bored: 0, tried: loop _k in kinds: collect 0, dull: loop _k in kinds: collect 0})
+    # Those who stay keep their brains, and what they remember.
+    known = if g.steps is 0 then 0 else g.brains.many
+    if known is not count:
+        old = g.brains
+        page = g.diary
+        g.brains = new_brains(old.sizes, count, 7)
+        g.diary = new_diary(g.brains, page.room)
+        loop who in known until count: be_born(edit g, who)
+        loop who in 0 until min(count, known):
+            loop i in who * old.each until (who + 1) * old.each: g.brains.weights[i] = old.weights[i]
+            loop back in 0 until min(page.room, page.written[who]):
+                at = who * page.room + (page.written[who] - min(page.room, page.written[who]) + back) % page.room
+                write_down(edit g.diary, who, part(page.seen, at * page.wide, (at + 1) * page.wide))
+                came_of_it(edit g.diary, who, page.worth[at])
+
+# It knows from birth that most things mean nothing. Without that, one thorn would make it
+# afraid of all there is.
+define be_born(edit g: Glade, who: number):
+    loop i in 0 until 10: write_down(edit g.diary, who, loop k in 0 until 5: collect lot(who * 60 + i * 5 + k + g.steps) * 1.8 - 0.8)
+
+no_look = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+# What a puppy sees of a kind of thing, as numbers for its brain.
+define look_of(kind: number) -> list of f32:
+    k = kinds[kind]
+    [k.paint.x * 1.8 - 0.7, k.paint.y * 1.8 - 0.7, k.paint.z * 1.8 - 0.7, k.spiky * 1.6 - 0.6, k.big * 1.6 - 0.8]
+
+define kind_of(g: Glade, id: Id) -> number:
+    loop t in g.toys:
+        if t.id is id: return t.kind
+    -1
+
+# --- A step of time ---
+
+define stepped(edit g: Glade, book: Book, mb: MindBook):
+    g.steps += 1
+    loop i in 0 until length(g.pups): behave(edit g, mb, book, i)
+    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height(p), tick)
+    loop pup in g.pups: g.at.items[pup.id.slot] = add(g.crowd.figures.items[pup.id.slot].at, vec3(0, 0.3, 0))
+    run_effects(edit g.fx, book, g.who, g.at, tick)
+    think(edit g.minds, mb, edit g.fx, book, g.who, g.at, (_a: Vec3, _b: Vec3) -> truth: true, tick)
+    loop i in 0 until length(g.pups): feel(edit g, book, i)
+    # What was tasted is gone in a while, and there is another one somewhere else.
+    loop h in news(g.fx):
+        if h.sort is Sort.told and book.words[h.what] is "gone":
+            loop t in g.toys:
+                if t.id is h.on:
+                    g.toys = keep(g.toys, (o: Toy) -> truth: o.id is not t.id)
+                    _ = remove(edit g.who, t.id)
+                    lay_out(edit g, book, t.kind, free_place(g, g.steps))
+
+# What it is about to do.
+define behave(edit g: Glade, mb: MindBook, book: Book, i: number):
+    edit pup = g.pups[i]
+    slot = pup.id.slot
+    f = g.crowd.figures.items[slot]
+    edit wish = no_way
+    edit face = no_way
+    mind = g.minds.all.items[slot]
+    # It learns while it stands there, a bit in every step, so that one can see it happen.
+    if pup.left > 0:
+        _ = practise(edit g.brains, g.diary, i, 1, g.steps, 0.12)
+        pup.left -= 1
+    choose pup.mood:
+        looks then
+            if g.steps >= pup.until and pup.left is 0: choose_toy(edit g, mb, book, i, edit pup)
+        sits then
+            face = vec3(0 - f.at.x, 0, 4 - f.at.z)
+            if g.steps >= pup.until: pup.mood = Mood.looks
+        goes then
+            if mind.want < 0 or not exists(g.who, pup.aim):
+                pup.mood = Mood.looks
+                pup.until = g.steps + 30
+            else:
+                to = sub(mind.goes_to, f.at)
+                flat = vec3(to.x, 0, to.z)
+                wish = scale(norm(flat), min(1.9, 0.5 + magnitude(flat)))
+        tastes then
+            here = g.at.items[pup.aim.slot]
+            face = vec3(here.x - f.at.x, 0, here.z - f.at.z)
+        glad then
+            # Round and round after its own tail.
+            way = round_at(g.steps / 38)
+            face = vec3(way.x, 0, way.y)
+            wish = scale(face, 0.25)
+            if g.steps >= pup.until: pup.mood = Mood.looks
+        hurt then
+            away = sub(f.at, g.at.items[pup.aim.slot])
+            flat = vec3(away.x + 0.01, 0, away.z)
+            if pup.until - g.steps > 60: wish = scale(norm(flat), 1.8)
+            else: face = scale(flat, -1)
+            if g.steps >= pup.until: pup.mood = Mood.looks
+    # Out of each other's way, and not into the forest.
+    if magnitude(wish) > 0:
+        loop other in g.pups:
+            if other.id is not pup.id:
+                away = sub(f.at, g.crowd.figures.items[other.id.slot].at)
+                far = magnitude(away)
+                if far < 0.8 and far > 0.001: wish = add(wish, scale(away, (0.8 - far) * 3 / far))
+        out = magnitude(vec3(f.at.x, 0, f.at.z))
+        if out > glade + 1: wish = add(wish, scale(vec3(f.at.x, 0, f.at.z), (glade + 1 - out) / out))
+    g.crowd.figures.items[slot] = Figure{..f, wish: vec3(wish.x, 0, wish.z), face: vec3(face.x, 0, face.z)}
+    g.pups[i] = pup
+
+no_way = Vec3{x: 0, y: 0, z: 0}
+
+# `mind` says what there is to choose from and how to get there, and the brain what it is
+# worth. A pinch of chance makes it try what it does not know yet.
+define choose_toy(edit g: Glade, mb: MindBook, book: Book, i: number, edit pup: Pup):
+    all = choices_of(g.minds, mb, g.fx, book, g.at, pup.id)
+    edit best = -1
+    edit most: f32 = -0.12
+    loop n, c in all:
+        kind = kind_of(g, c.about)
+        if kind >= 0:
+            dares = (lot(g.steps * 13 + i * 101 + n) - 0.5) * 0.4 + pup.bored
+            # What is new is worth a try, and the same thing over and over is dull.
+            fresh = 0.3 / (1 + pup.tried[kind]) - pup.dull[kind]
+            value = ask_brain(g.brains, i, look_of(kind))[0] + dares + fresh - c.metres * 0.015
+            if value > most:
+                most = value
+                best = n
+    if best < 0:
+        # Nothing here is worth it.
+        pup.mood = Mood.sits
+        pup.until = g.steps + 120
+        pup.bored += 0.08
+        return
+    take_up(edit g.minds, pup.id, all[best])
+    pup.mood = Mood.goes
+    pup.aim = all[best].about
+    pup.seen = look_of(kind_of(g, pup.aim))
+    write_down(edit g.diary, i, pup.seen)
+
+# What came of it.
+define feel(edit g: Glade, book: Book, i: number):
+    edit pup = g.pups[i]
+    if pup.mood is Mood.goes:
+        loop h in news(g.fx):
+            if h.sort is Sort.told and h.by is pup.id and h.on is pup.aim:
+                pup.mood = Mood.tastes
+                pup.until = g.steps + 24
+                g.pups[i] = pup
+                return
+    if pup.mood is not Mood.tastes or g.steps < pup.until: return
+    joy = amount_of(g.fx, book, pup.id, "joy")
+    alter_by(edit g.fx, book, pup.id, "joy", 0 - joy)
+    kind = kind_of(g, pup.aim)
+    if kind >= 0:
+        pup.tried[kind] = pup.tried[kind] + 1
+        loop k in 0 until length(kinds): pup.dull[k] = pup.dull[k] * 0.7 + (if k is kind then 0.6 else 0)
+    pup.bored = 0
+    came_of_it(edit g.diary, i, joy / 50)
+    after(edit g, edit pup, joy)
+    g.pups[i] = pup
+
+# It stops what it was at, and thinks about what came of it.
+define after(edit g: Glade, edit pup: Pup, how: f32):
+    pup.mood = if how > 8 then Mood.glad else if how < -8 then Mood.hurt else Mood.looks
+    pup.until = g.steps + 110
+    pup.left = 60
+    mind = g.minds.all.items[pup.id.slot]
+    g.minds.all.items[pup.id.slot] = Mind{..mind, doing: Doing.rests, want: -1, ability: -1, seeks: -1}
+
+# Somebody it trusts says that what it did last, or is about to do, was good, or bad.
+define hears_that(edit g: Glade, i: number, worth: f32):
+    if g.diary.written[i] is 0: return
+    edit pup = g.pups[i]
+    came_of_it(edit g.diary, i, worth)
+    after(edit g, edit pup, worth * 50)
+    g.pups[i] = pup
+
+# --- What the page and the window say ---
+
+# `tool` is the number of the kind that a press lays out, or -1. `chosen` is the puppy whose
+# brain is shown, and that hears what is said.
+type Seat: turned: f32, tilt: f32, far: f32, tool: number, chosen: number, fast: number
+
+type Play: glade: Glade, book: Book, mb: MindBook, kept: list of Glade, late: f32, many: number
+
+define seat() -> Seat: slot_get("seat", Seat{turned: 0.1, tilt: 0.62, far: 10, tool: -1, chosen: 0, fast: 1})
+define sit(s: Seat): slot_set("seat", s)
+define play() -> Play: slot_get("play")
+
+define typed() -> list of number:
+    none_yet: list of number = []
+    slot_get("typed", none_yet)
+
+# The page hands texts over a byte at a time.
+public define type_in(byte: number): slot_set("typed", append(typed(), byte))
+
+define taken() -> text:
+    none_left: list of number = []
+    said = text_of(typed())
+    slot_set("typed", none_left)
+    said
+
+# What was typed in are the rules from now on, if there is nothing wrong with them.
+public define take_rules():
+    slot_set("wrong", "")
+    choose read_book(taken()):
+        error(why_not) then slot_set("wrong", why_not)
+        ok(book) then
+            loop k in kinds:
+                if not has(book.state_names, k.name): slot_set("wrong", "the glade needs a state `{k.name}`")
+            loop name in ["puppy", "tasted"]:
+                if not has(book.state_names, name): slot_set("wrong", "the glade needs a state `{name}`")
+            if not has(book.number_names, "joy"): slot_set("wrong", "the glade needs a number `joy`")
+            if wrong() is "": begin_with(book)
+
+define begin_with(book: Book):
+    choose read_minds(mind_words, book):
+        error(why_not) then slot_set("wrong", why_not)
+        ok(mb) then
+            if not slot_has("play"):
+                slot_set("play", Play{glade: new_glade(book, mb, 1), book: book, mb: mb, kept: [], late: 0, many: 1})
+                return
+            edit p = play()
+            change_book(edit p.glade.fx, p.book, book)
+            change_minds(edit p.glade.minds, p.mb, mb)
+            # What was before was by other rules.
+            p.kept = []
+            p.book = book
+            p.mb = mb
+            slot_set("play", p)
+
+public define wrong() -> text: slot_get("wrong", "")
+
+public define lay_with(kind: number): sit(Seat{..seat(), tool: kind})
+public define run_fast(steps: number): sit(Seat{..seat(), fast: clamp(steps, 0, 16)})
+
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.12, 1.45), far: clamp(it.far / closer, 4, 24)})
+
+# So many puppies. Those that were there keep what they know.
+public define set_many(many: number):
+    edit p = play()
+    p.many = many
+    as_many(edit p.glade, p.book, p.mb, many)
+    p.kept = []
+    slot_set("play", p)
+    choose_pup(min(seat().chosen, length(p.glade.pups) - 1))
+
+public define choose_pup(i: number): sit(Seat{..seat(), chosen: i})
+public define chosen() -> number: seat().chosen
+
+# Praise, or a no when `worth` is below 0, to the one that is chosen.
+public define say_to(worth: f32):
+    edit p = play()
+    hears_that(edit p.glade, seat().chosen, worth)
+    slot_set("play", p)
+
+# All the others get to know what the chosen one knows.
+public define teach_others():
+    edit p = play()
+    loop who in 0 until p.glade.brains.many: copy_brain(edit p.glade.brains, seat().chosen, who)
+    slot_set("play", p)
+
+# A new brain for everybody, in the same glade.
+public define forget_all():
+    edit p = play()
+    many = p.glade.brains.many
+    p.glade.brains = new_brains(p.glade.brains.sizes, many, 7 + p.glade.steps)
+    p.glade.diary = new_diary(p.glade.brains, p.glade.diary.room)
+    loop i in 0 until many:
+        be_born(edit p.glade, i)
+        p.glade.pups[i] = Pup{..p.glade.pups[i], left: 0, bored: 0, tried: loop _k in kinds: collect 0, dull: loop _k in kinds: collect 0}
+    slot_set("play", p)
+
+public define turn_back():
+    edit p = play()
+    if length(p.kept) is 0: return
+    at = max(0, length(p.kept) - 5)
+    p.glade = p.kept[at]
+    p.kept = part(p.kept, 0, at)
+    slot_set("play", p)
+
+# All brains as text to keep, and back from what was typed in. What is wrong is in `wrong`.
+public define brains_now() -> text: brains_text(play().glade.brains)
+
+public define take_brains():
+    slot_set("wrong", "")
+    choose brains_from(taken()):
+        error(why_not) then slot_set("wrong", why_not)
+        ok(b) then
+            if b.sizes is not play().glade.brains.sizes: slot_set("wrong", "these are not brains of puppies")
+            else:
+                set_many(b.many)
+                edit p = play()
+                if b.many is p.glade.brains.many: p.glade.brains = b
+                slot_set("play", p)
+
+# For the page to draw. First a line with the name, the mood, and what it is after. Then one
+# for each kind: its name, what the puppy believes comes of it, how many it has tasted, and
+# whether there is any about. Last how strongly each cell answers, and every weight.
+public define told() -> text:
+    p = play()
+    g = p.glade
+    i = seat().chosen
+    if i >= length(g.pups): return ""
+    pup = g.pups[i]
+    aim = kind_of(g, pup.aim)
+    edit out = ["{names[i]}\t{pup.mood}\t{if aim < 0 then "" else kinds[aim].name}"]
+    loop k, kind in kinds: out = append(out, "{kind.name}\t{round(ask_brain(g.brains, i, look_of(k))[0] * 100)}\t{pup.tried[k]}")
+    out = append(out, join(loop x in inside_brain(g.brains, i, pup.seen): collect "{round(x * 100)}", " "))
+    out = append(out, join(loop k in i * g.brains.each until (i + 1) * g.brains.each: collect "{round(g.brains.weights[k] * 100)}", " "))
+    join(out, "\n")
+
+# What the puppies say and where on the screen, from 0 to 1 across and down.
+public define said_now() -> text: slot_get("said", "")
+
+define write_said(g: Glade, v: View):
+    edit out: list of text = []
+    loop i, pup in g.pups:
+        if pup.mood is Mood.glad or pup.mood is Mood.hurt or pup.mood is Mood.sits or i is seat().chosen:
+            at = on_screen(v, add(g.at.items[pup.id.slot], vec3(0, 0.75, 0)))
+            if at.z > 0: out = append(out, "{round(at.x * 1000) / 1000}\t{round(at.y * 1000) / 1000}\t{pup.mood}\t{names[i]}")
+    slot_set("said", join(out, "\n"))
+
+# Where a place is in the picture, and how far ahead.
+define on_screen(v: View, p: Vec3) -> Vec3:
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    over = cross(right, ahead)
+    to = sub(p, v.eye.from)
+    deep = dot(to, ahead)
+    if deep < 0.1: return vec3(0, 0, -1)
+    tall = sin(v.eye.fov / 2) / cos(v.eye.fov / 2) * deep
+    wide = tall * v.width / max(v.height, 1)
+    vec3(0.5 + dot(to, right) / wide / 2, 0.5 - dot(to, over) / tall / 2, deep)
+
+# --- Forms ---
+
+# Turned about the up axis, and round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide, as in examples/figures.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = root_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+define root_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = 150
+    step = half_land * 2 / count
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step - half_land
+            z = k * step - half_land
+            m.corners = append(m.corners, Corner{at: vec3(x, high(x, z), z), facing: norm(vec3(high(x - 0.2, z) - high(x + 0.2, z), 0.4, high(x, z - 0.2) - high(x, z + 0.2))), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+define high(x: f32, z: f32) -> f32: height(vec3(x, 0, z))
+
+define spike_mesh() -> Mesh: turned_mesh([vec2(0.5, 0), vec2(0.36, 0.3), vec2(0.14, 0.75), vec2(0, 1)], 10)
+
+# Half an egg with a flat underside, for a mushroom.
+define cap_mesh() -> Mesh: turned_mesh([vec2(0, 0.02), vec2(0.3, 0), vec2(0.5, 0.1), vec2(0.47, 0.35), vec2(0.36, 0.65), vec2(0.18, 0.9), vec2(0, 1)], 20)
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, land: Copies, trunks: Copies, leaves: Copies, people: list of Model, round: Model, spike: Model, cap: Model, rod: Model
+
+fur = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.3, fine: 34}
+leaf = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.35, fine: 5}
+skin = Material{rough: 0.4, metal: 0, glow: 0, grain: 0.1, fine: 20}
+glossy = Material{rough: 0.12, metal: 0, glow: 0, grain: 0, fine: 1}
+shining = Material{rough: 1, metal: 0, glow: 1.3, grain: 0, fine: 1}
+
+define begin(_s: Screen) -> Drawn:
+    sit(seat())
+    if not slot_has("play"): read_beside()
+    round = model(egg(1, 1, 1))
+    edit trunks: list of Copy = []
+    edit leaves: list of Copy = []
+    loop i in 0 until 44:
+        way = round_at(i / 44 + lot(i + 900) * 0.02)
+        far = 9 + lot(i + 1000) * 6
+        # Low bushes on the near side, or they would hide it all.
+        s = if way.y > 0.35 then 0.3 else 0.8 + lot(i + 1100) * 0.8
+        at = on_land(way.x * far, way.y * far)
+        trunks = append(trunks, copy(add(at, vec3(0, 1.1 * s, 0)), vec3(0.42 * s, 2.8 * s, 0.42 * s), vec3(0.32, 0.22, 0.15)))
+        green = mix(vec3(0.13, 0.32, 0.1), vec3(0.4, 0.46, 0.12), lot(i + 1200) * lot(i + 1300))
+        loop j in 0 until 3:
+            out = round_at(j / 3 + lot(i))
+            leaves = append(leaves, copy(add(at, vec3(out.x * 0.75 * s, (2.9 + j * 0.55) * s, out.y * 0.75 * s)), vec3(2.5 * s, 2.2 * s, 2.5 * s), scale(green, 0.85 + j * 0.12)))
+    # Small tufts, so that one sees how far it is.
+    loop i in 0 until 260:
+        way = round_at(lot(i + 2000))
+        far = 1 + sqrt(lot(i + 2300)) * 11
+        at = on_land(way.x * far, way.y * far)
+        leaves = append(leaves, Copy{at: at, turned: quat_about(vec3(0, 1, 0), i), size: vec3(0.1 + lot(i) * 0.16, 0.1 + lot(i + 7) * 0.13, 0.09), paint: mix(vec3(0.12, 0.26, 0.05), vec3(0.36, 0.42, 0.12), lot(i + 40))})
+    once = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    Drawn{render: new_render(), land: Copies{..copies(model(land_mesh()), once, leaf), look: some(own_look(shader_of(paint_land)))}, trunks: copies(round, keep_data(trunks), leaf), leaves: copies(round, keep_data(leaves), leaf), people: loop m in figure_forms(): collect model(m), round: round, spike: model(spike_mesh()), cap: model(cap_mesh()), rod: model(egg(0.4, 0.4, 1))}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    if not slot_has("play"): return before
+    edit d = before
+    it = seat()
+    away = it.far * max(1, 1.05 / sqrt(s.width / max(s.height, 1)))
+    # What the page covers at the bottom is left out of the middle.
+    wide = s.width > s.height
+    aside: Vec3 = if wide then vec3(0 - cos(it.turned) * 1.5, 0.2, sin(it.turned) * 1.5) else vec3(sin(it.turned) * 1.6, 0.2, cos(it.turned) * 1.6)
+    eye = eye_round(aside, it.turned, it.tilt, away)
+    light = Daylight{..day(10.2), reach: 24, fog: 160, bright: 1.15, haze: 0.0008}
+    v = view(s, eye, light)
+    use_hands(s, v, it)
+    edit p = play()
+    slot_set("play", 0)
+    p.late = min(p.late + s.step, tick * 3)
+    loop:
+        if p.late < tick: break
+        p.late -= tick
+        loop _i in 0 until seat().fast: one_step(edit p)
+    write_said(p.glade, v)
+    slot_set("play", p)
+    draw_scene(edit d.render, v, [d.land, d.trunks, d.leaves] + toys_now(d, p) + pups_now(d, p.glade))
+    d
+
+type Heap: round: list of Copy, spike: list of Copy, cap: list of Copy, rod: list of Copy, lit: list of Copy
+
+define toys_now(d: Drawn, p: Play) -> list of Copies:
+    edit h = Heap{round: [], spike: [], cap: [], rod: [], lit: []}
+    loop t in p.glade.toys:
+        size = if is_in(p.glade.fx, p.book, t.id, "tasted") then 0.8 else 1.5
+        toy_in(edit h, t.kind, t.foot, t.turned, size)
+    edit out: list of Copies = []
+    if length(h.round) > 0: out = append(out, copies(d.round, data(h.round), skin))
+    if length(h.spike) > 0: out = append(out, copies(d.spike, data(h.spike), leaf))
+    if length(h.cap) > 0: out = append(out, copies(d.cap, data(h.cap), skin))
+    if length(h.rod) > 0: out = append(out, copies(d.rod, data(h.rod), leaf))
+    out
+
+define toy_in(edit h: Heap, kind: number, foot: Vec3, turned: f32, size: f32):
+    k = kinds[kind]
+    q = quat_about(vec3(0, 1, 0), turned)
+    dark = scale(k.paint, 0.6)
+    green = vec3(0.13, 0.36, 0.08)
+    choose k.name:
+        "bone" then
+            flat = quat_times(q, lying)
+            h.rod = append(h.rod, Copy{at: add(foot, vec3(0, 0.07 * size, 0)), turned: flat, size: scale(vec3(0.075, 0.34, 0.075), size), paint: k.paint})
+            loop i in 0 until 4:
+                out = turn(q, scale(vec3(if i < 2 then 0.17 else -0.17, 0.07, if i % 2 is 0 then 0.045 else -0.045), size))
+                h.round = append(h.round, copy(add(foot, out), scale(vec3(0.11, 0.11, 0.11), size), k.paint))
+        "berry" then
+            loop i in 0 until 6:
+                way = round_at(i / 5 + turned)
+                out = if i is 5 then vec3(0, 0.16, 0) else vec3(way.x * 0.085, 0.065, way.y * 0.085)
+                h.round = append(h.round, copy(add(foot, scale(out, size)), scale(vec3(0.13, 0.13, 0.13), size), scale(k.paint, 0.8 + lot(i) * 0.5)))
+            h.round = append(h.round, Copy{at: add(foot, scale(vec3(0.02, 0.24, 0), size)), turned: q, size: scale(vec3(0.17, 0.02, 0.09), size), paint: green})
+        "ball" then
+            h.round = append(h.round, copy(add(foot, vec3(0, 0.17 * size, 0)), scale(vec3(0.34, 0.34, 0.34), size), k.paint))
+            h.round = append(h.round, Copy{at: add(foot, vec3(0, 0.17 * size, 0)), turned: quat_times(q, quat_about(vec3(1, 0, 0), 0.5)), size: scale(vec3(0.35, 0.07, 0.35), size), paint: vec3(0.9, 0.9, 0.85)})
+        "mushroom" then
+            h.rod = append(h.rod, copy(add(foot, vec3(0, 0.09 * size, 0)), scale(vec3(0.1, 0.2, 0.1), size), vec3(0.88, 0.84, 0.74)))
+            h.cap = append(h.cap, copy(add(foot, vec3(0, 0.16 * size, 0)), scale(vec3(0.34, 0.17, 0.34), size), k.paint))
+            loop i in 0 until 6:
+                way = round_at(i / 5 + turned)
+                out = if i is 5 then vec3(0, 0.325, 0) else vec3(way.x * 0.125, 0.265, way.y * 0.125)
+                h.round = append(h.round, copy(add(foot, scale(out, size)), scale(vec3(0.055, 0.03, 0.055), size), vec3(0.95, 0.93, 0.88)))
+        "thistle" then
+            h.rod = append(h.rod, copy(add(foot, vec3(0, 0.12 * size, 0)), scale(vec3(0.045, 0.26, 0.045), size), green))
+            loop i in 0 until 16:
+                up = 1 - i / 15 * 1.5
+                wide = sqrt(max(0, 1 - up * up))
+                way = round_at(i * 0.382)
+                to = vec3(way.x * wide, up, way.y * wide)
+                h.spike = append(h.spike, Copy{at: add(foot, scale(add(vec3(0, 0.28, 0), scale(to, 0.04)), size)), turned: from_up(to), size: scale(vec3(0.07, 0.17, 0.07), size), paint: mix(k.paint, dark, i / 24)})
+        "nettle" then
+            loop i in 0 until 13:
+                way = round_at(i * 0.382 + turned)
+                lean = 0.15 + i * 0.06
+                h.spike = append(h.spike, Copy{at: add(foot, scale(vec3(way.x * 0.02 * i / 2, 0, way.y * 0.02 * i / 2), size)), turned: from_up(norm(vec3(way.x * lean, 1, way.y * lean))), size: scale(vec3(0.085, 0.42 - i * 0.018, 0.05), size), paint: mix(k.paint, scale(k.paint, 1.7), lot(i))})
+        "cone" then
+            loop i in 0 until 22:
+                up = i / 21
+                wide = 0.085 * sqrt(max(0, 1 - pow(up * 1.7 - 0.7, 2)))
+                way = round_at(i * 0.382 + turned)
+                h.spike = append(h.spike, Copy{at: add(foot, scale(vec3(way.x * wide, 0.03 + up * 0.2, way.y * wide), size)), turned: from_up(norm(vec3(way.x, 0.7 + up, way.y))), size: scale(vec3(0.07, 0.075, 0.05), size), paint: scale(k.paint, 0.7 + lot(i) * 0.7)})
+        _ then
+            h.round = append(h.round, copy(add(foot, vec3(0, 0.12 * size, 0)), scale(vec3(0.25, 0.23, 0.25), size), k.paint))
+            h.rod = append(h.rod, copy(add(foot, vec3(0, 0.26 * size, 0)), scale(vec3(0.018, 0.09, 0.018), size), vec3(0.25, 0.15, 0.08)))
+            h.round = append(h.round, Copy{at: add(foot, scale(vec3(0.045, 0.27, 0), size)), turned: q, size: scale(vec3(0.1, 0.015, 0.05), size), paint: green})
+
+# The turn that lays what stands along y down along x.
+lying = Quat{x: 0, y: 0, z: 0.70710678, w: 0.70710678}
+
+# The turn that takes what stands along y to `way`.
+define from_up(way: Vec3) -> Quat:
+    if way.y < -0.999: return Quat{x: 1, y: 0, z: 0, w: 0}
+    quat_norm(Quat{x: way.z, y: 0, z: 0 - way.x, w: 1 + way.y})
+
+define pups_now(d: Drawn, g: Glade) -> list of Copies:
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit out: list of Copies = []
+    edit shiny: list of Copy = []
+    edit soft: list of Copy = []
+    edit marks: list of Copy = []
+    # `bones` come in the order of their places, as `pups` does.
+    loop k in 0 until bone_count:
+        found = bones(g.crowd, g.who, all, k)
+        edit coat: list of Bone = []
+        loop i, b in found:
+            pale = mix(b.paint, vec3(0.95, 0.9, 0.82), 0.65)
+            # White paws and the tip of the tail.
+            coat = append(coat, Bone{..b, paint: if k > 4 and (k - 5) % 3 is 2 then pale else b.paint})
+            if k is 4: face_in(edit shiny, edit soft, b, pale)
+        if length(coat) > 0: out = append(out, copies(d.people[form_of(k)], data(coat), fur))
+    if length(shiny) > 0: out = append(out, copies(d.round, data(shiny), glossy))
+    if length(soft) > 0: out = append(out, copies(d.round, data(soft), fur))
+    i = seat().chosen
+    if i < length(g.pups) and length(g.pups) > 1:
+        at = g.at.items[g.pups[i].id.slot]
+        loop n in 0 until 14:
+            way = round_at(n / 14 + g.steps / 600)
+            marks = append(marks, copy(on_land(at.x + way.x * 0.5, at.z + way.y * 0.5), vec3(0.07, 0.05, 0.07), vec3(1, 0.72, 0.25)))
+    if length(marks) > 0: out = append(out, Copies{..copies(d.round, data(marks), shining), shade: false})
+    out
+
+# Eyes, nose, muzzle and ears on a head.
+define face_in(edit shiny: list of Copy, edit soft: list of Copy, b: Bone, pale: Vec3):
+    black = vec3(0.02, 0.018, 0.018)
+    loop side in 0 until 2:
+        x = side * 2 - 1
+        shiny = append(shiny, on_head(b, vec3(x * 0.33, 0.17, 0.2), vec3(0.24, 0.28, 0.14), black))
+        soft = append(soft, on_head(b, vec3(x * 0.53, 0.02, -0.12), vec3(0.2, 0.85, 0.34), scale(b.paint, 0.55)))
+    shiny = append(shiny, on_head(b, vec3(0, 0.02, 0.62), vec3(0.24, 0.2, 0.12), black))
+    soft = append(soft, on_head(b, vec3(0, -0.14, 0.42), vec3(0.56, 0.48, 0.4), pale))
+
+define on_head(b: Bone, at: Vec3, size: Vec3, paint: Vec3) -> Copy:
+    Copy{at: add(b.at, turn(b.turned, times(b.size, at))), turned: b.turned, size: times(b.size, size), paint: paint}
+
+# --- What the hand does ---
+
+define do_at(eye: Vec3, way: Vec3):
+    g = play().glade
+    # On a puppy, to choose it.
+    loop i, pup in g.pups:
+        to = sub(g.at.items[pup.id.slot], eye)
+        if magnitude(sub(to, scale(way, dot(to, way)))) < 0.4:
+            choose_pup(i)
+            return
+    if way.y > -0.02 or seat().tool < 0: return
+    at = add(eye, scale(way, (0.1 - eye.y) / way.y))
+    if magnitude(vec3(at.x, 0, at.z)) > glade + 1.5: return
+    lay_at(seat().tool, at.x, at.z)
+
+define use_hands(s: Screen, v: View, it: Seat):
+    if pressed(s, "1"): say_to(1.5)
+    if pressed(s, "2"): say_to(-1.5)
+    if pressed(s, "3"): lay_with((it.tool + 1) % length(kinds))
+    if pressed(s, "4"): set_many(if play().many is 1 then 12 else 1)
+    if pressed(s, "5"): teach_others()
+    if pressed(s, "z"): turn_back()
+    if pressed(s, "mouse_left"): do_at(v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    broad = noise(scale(p, 0.35))
+    patch = noise(scale(p, 2.1))
+    grain = noise(vec3(p.x * 18, 0, p.z * 18))
+    grass = scale(mix(vec3(0.07, 0.17, 0.025), vec3(0.2, 0.27, 0.06), broad * 0.7 + patch * 0.3), 0.7 + 0.6 * grain)
+    k = Skin{colour: grass, facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Is it the same everywhere? ---
+
+# So many steps at once, with nothing drawn in between.
+public define go_on(steps: number):
+    edit p = play()
+    slot_set("play", 0)
+    loop _i in 0 until steps: one_step(edit p)
+    slot_set("play", p)
+
+define one_step(edit p: Play):
+    if p.glade.steps % 60 is 0:
+        p.kept = append(p.kept, p.glade)
+        if length(p.kept) > 30: p.kept = part(p.kept, 1, length(p.kept))
+    stepped(edit p.glade, p.book, p.mb)
+
+# Lays out something of a kind at a place, as if somebody had pressed there.
+public define lay_at(kind: number, x: f32, z: f32):
+    edit p = play()
+    lay_out(edit p.glade, p.book, kind, on_land(x, z))
+    slot_set("play", p)
+
+# A day at school. The rules have to be taken first.
+public define do_all():
+    set_many(4)
+    loop i in 0 until 6000:
+        if i is 1500: say_to(-1.5)
+        if i is 1900: lay_at(apple, 1, 1)
+        if i is 2500: say_to(1.5)
+        if i is 3000: teach_others()
+        if i is 3500: set_many(12)
+        go_on(1)
+
+public define sum() -> number:
+    g = play().glade
+    edit out = g.fx.serial
+    loop at in g.at.items: out = (out * 31 + to_whole(at.x * 65536) + to_whole(at.y * 65536) * 7 + to_whole(at.z * 65536) * 13) % 1000000007
+    loop w in g.brains.weights: out = (out * 31 + to_whole(w * 1048576)) % 1000000007
+    out
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Puppies", 1280, 800, begin, frame)
+
+# In a window the rules are the file beside this one. A page gives them by itself.
+define read_beside():
+    edit source = file_read("glade.rules")
+    if source is "": source = file_read("examples/puppies/glade.rules")
+    if source is "":
+        print_line("no glade.rules here yet")
+        return
+    slot_set("typed", bytes_of(source))
+    take_rules()
+    if wrong() is not "": print_line(wrong())
+    require wrong() is ""
+
+define count_up():
+    read_beside()
+    t = monotonic_ms()
+    do_all()
+    print_line("6000 steps, {round((monotonic_ms() - t) / 60) / 100} ms each, sum {sum()}")

@@ -6,6 +6,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`roam` and `vista` orbs** - worlds far larger than memory without a loading screen: what
+  is near is made while one walks, within the milliseconds it is given, and what one leaves
+  gives its place to what comes. Large things are made piece by piece over several pictures.
+  One sees twelve kilometres. `examples/journey` is a country
+  without an end to walk, fly and travel through, with a map.
+- **`write_data` in `gpu`** changes a part of a list on the card without sending the rest.
+- **`terrain`** has `Nature.broad` for mountains far apart, `plants_on` for what grows on a
+  square, `trees_over` for the colour of woods from far away, and tiles without plants.
+- **`adventure` orb** - one figure to steer among solid things, with a camera, ready made: a
+  game to walk around in is three calls, and all of `hero`, `steer`, `camera` and `physics`
+  lies open in it.
+- **`inspect` orb** - look inside a game while it runs. F1 shows the things of its scene as a tree
+  with their values; a thing pressed in the picture is found in the tree, it is pulled about with
+  arrows, and a value is dragged or written and seen at once. All of it lands in the scene's
+  file. `play_open` in place of `play` is all it takes. `examples/inspect` is a cove to try it on.
+- **`orbit ask undo`**, and `change_thing`, `undo_change` and `values_of` in `bridge`.
+- **`amount` in `ui`** - a number to drag sideways or write, and `show_row` for a long list.
+- **`weather`, `scenery` and `thunder` orbs** - weather that changes the world. Rain, snow, wind,
+  thunder and mist follow from the air by themselves; the ground gets wet, snow settles and
+  keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
+  it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
+  what one hears. `examples/skies` is a farm to try it on.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
@@ -13,6 +35,40 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`mimic` orb** - figures move as somebody did in a recording: many times a second each finds the
+  moment that fits best where it is going, and goes over to it without a jump, with the feet
+  still where they stand. `mime_take` does one recording to its end. `examples/mimes` has five
+  minutes of people from Carnegie Mellon University's collection, and takes files of one's own.
+- **`bvh` orb** - reads `.bvh`, the files that recorded movements are often given away in.
+- **`add_movement` in `glb`** - a movement from stances that a program has made.
+- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
+  `.wav` is dropped in the page, or given to the program when it is run.
+- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
+  models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
+  movements: thousands that stand still, or each in a stance of its own, bent by the card.
+- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
+  stereo, once or going round, at any speed.
+- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
+- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
   should hold, and it tells whether it does, the shortest way to make it go wrong, how many
   the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
@@ -39,31 +95,22 @@ versions follow [Semantic Versioning](https://semver.org/).
   whole figures of `motion`, and the others are drawn by the card from recordings of the same.
   `examples/market` is a square full of them, in a window and in a page.
 - **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
+- **`brain` orb** - small neural nets for many figures at once, that learn while the game runs:
+  from what comes of what they do, from praise, from being shown, and from one generation to
+  the next. They learn the same to the last bit in a page, and are kept as text.
+  `examples/puppies` shows the inside of a puppy's head while it learns.
 - **`mind` orb** - figures that see and hear, remember who did what, tell each other, and work
   out from the rules of `ability` what would help: fire is put out with water from the well
   because the rules say so. They share the work, hand on buckets, and can say why they do
   what they do. `examples/neighbours` is a village to light and see.
-- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
-  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
-  something happened, and the rules can change while it runs. `examples/magic` is a glade to
-  try them in.
 - **`film` orb** - scenes on a timeline, written as text: who stands where, what is said,
   heard, lit and seen. They go over into play and back, choices turn the story, and time can
   be dragged and the text changed while it is shown. `examples/stranded` is a film to play.
-- **`ui` for games with much to keep in order**: things dragged between places, windows one
-  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
-  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
-  a small strategy game with all of it.
-- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
-  `command`, and `text_field_at`.
 - **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
   ending up in a wall, from above, and cameras that are told as in a film (close-up, over
   the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
   can be the camera. In `render` an eye can lean and be out of focus. `examples/cabin` has
   them all.
-- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
-  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
-  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`hero` orb** - a figure that somebody steers: it walks, runs, jumps, climbs walls, comes up
   over edges, rides lifts, and lifts, carries and throws what is loose. `examples/tower` is a
   ruin to try it in, from behind or through its eyes.
@@ -79,6 +126,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
   walled town with gates, streets and a square, a line a village, and a line on a hillside
   a cave to walk into. `examples/realm` is a country to draw them on.
+- **`sketch` orb** - a place as a short text of named things: a village by the lake, a castle on
+  the mountain, a road between them. Things look for a good place and roads find their own way.
+  The text also says what is to be true, that one can walk there or see it, and that is tried
+  on what was built. `examples/told` builds it while it is written, by you or by Claude.
+- **`country` orb** - the ground, rivers, towns, forests and caves of a `plan`, made near the eye
+  and drawn, in a few calls. `examples/realm` is built on it.
+- **`"sea"` in `terrain`** - a coast with sea beyond it out of sight.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
 - **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
@@ -97,25 +151,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   time to the sample, `string_by` is a string, `sides` a sound for each ear, `swap_sound`
   puts one sound in the place of another without a click, and `play_on_beat` waits for the
   music.
-- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
-  `.wav` is dropped in the page, or given to the program when it is run.
-- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
-  models from Blender. Finds hips, back, arms and legs in a model by itself.
-- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
-  movements: thousands that stand still, or each in a stance of its own, bent by the card.
-- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
-  stereo, once or going round, at any speed.
-- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
-- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
+- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
+  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
   glade full of them to lead about and throw balls at.
-- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
-  for mouse, finger, keys and pads. What the person did comes back as the program's own
-  words, letters are sharp at every size, and an AI can read and press it all as text.
-  `examples/menu` is a lighthouse with the menus of a whole game.
-- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
@@ -221,6 +262,22 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A list that began with a `u8`**, and whose type nobody wrote, refuses a wider number; 300 went
+  in as 44. `list of u8` written out goes round as before.
+- **A text, a list or a record given to a parameter without a type** is refused when the program
+  is built, with the type to write. Such a parameter is a number, and got an address.
+- **`append` grows a list where it stands, wherever it lies**: in another list, a table, a field
+  or an `edit` parameter, and also as `append(append(xs, a), b)` and `xs += [a, b]`. Whether somebody
+  else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
+  `orbit slowfacts`, which listed those that copied, is gone.
+- `ask` in `bridge` is called `ask_game`, so that it can be used beside `ask` in `ui`.
+- **A step of `physics` costs a half to a quarter**, with the same answers: a bridge of 13
+  planks with ten who stand on it goes from 0.49 to 0.14 ms a step, six balls that roll among
+  700 resting boxes from 0.94 to 0.33 ms, 700 boxes that all move from 3.6 to 2.0 ms. Most of
+  it is the compiler's, so other programs gain as well: a variable of a record of numbers is
+  kept as its numbers, long functions get small ones put in place, a list that is read before
+  an `if` or written in a loop is not counted for it, and a `loop parallel` with little to do
+  takes its turns on one thread.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
@@ -251,6 +308,29 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **New names in the editor are quick again.** The server asked the compiler about every orb with a
+  field of the same name, also when it was a variable that got the new name: up to 40 seconds.
+- **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,
+  also when the file has a value of that name. That one was read, without a word.
+- **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
+  whole 1, and was read as 5e-324.
+- **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
+  gives out. A program that used both orbs was told to say which `Tile` it meant.
+- **A parameter's default is worked out by the orb that wrote it.** `use ui (new_ui)` was not enough
+  to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
+  It may read the parameters before it: `seed: number = length(t.all)` found `t` only where the
+  caller had a `t` of its own.
+- **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
+- **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
+- **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
+  as texts, `t["5"]` finds what `t[5]` does, and a key that is no number may stand among them.
+- **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
+  of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
+  Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
+- `orbit run` takes in what is saved while the first version is still being built. It was
+  missed until the code was changed again.
+- A picture that draws a great many kinds of things (more than 4,096 lists lent for one
+  picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
   is made for what that function answers, and not for a number.
 - A key that is down when a window opens is down in its first `Screen` too.

@@ -1,0 +1,192 @@
+# A cove in the evening, to look inside while it runs: press F1 or `Look inside`, then a thing.
+#
+#   orbit run cove.or                 in a window
+#   orbit run --page cove.or          in a web page
+#
+# Drag to go round, and the wheel goes closer. README.md has more to try.
+use inspect
+use option (unwrap_or)
+use render
+use shape
+
+type Shape: box, wedge, stone, cylinder, tower, cone, ball, pine
+
+type Parts: at: maybe Vec3, turn: maybe f32, shape: maybe Shape, size: maybe Vec3, paint: maybe Vec3, glows: maybe f32, light: maybe f32, reaches: maybe f32, spin: maybe f32, rolls: maybe truth, floats: maybe truth, sails: maybe f32, hour: maybe f32
+
+# `at` and `turned` are how it stands now, in what it is under. What the game does to them stands
+# until the file says something else.
+type Standing: thing: Thing<Parts>, at: Vec3, turned: f32
+
+type Game: things: list of Standing, hour: f32, time: f32, round: f32, tilt: f32, away: f32, held: Vec2
+
+define new_game() -> Game: Game{things: [], hour: 18, time: 0, round: 0.5, tilt: 0.34, away: 36, held: vec2(0, 0)}
+
+define stand(before: Game, scene: Scene<Parts>) -> Game:
+    edit g = before
+    edit old: table of number = {}
+    loop i, s in before.things: old[s.thing.path] = i
+    edit things: list of Standing = []
+    loop thing in scene.things:
+        edit now = Standing{thing: thing, at: unwrap_or(thing.has.at, vec3(0, 0, 0)), turned: unwrap_or(thing.has.turn, 0)}
+        i = get_or(old, thing.path, -1)
+        if i >= 0:
+            was = before.things[i]
+            if was.thing.has.at is thing.has.at: now.at = was.at
+            if was.thing.has.turn is thing.has.turn: now.turned = was.turned
+        things = append(things, now)
+        if thing.has.hour is not none: g.hour = unwrap_or(thing.has.hour, 18)
+    g.things = things
+    g
+
+define has_now(g: Game, path: text) -> maybe Parts:
+    loop s in g.things:
+        if s.thing.path is path:
+            has = s.thing.has
+            return some(Parts{..has, at: if has.at is none then none else some(s.at), turn: if has.turn is none then none else some(s.turned)})
+    loop i in 0 until gulls:
+        if path is "gulls.{i + 1}": return some(Parts{..nothing(), at: some(gull_at(g, i))})
+    none
+
+define nothing() -> Parts: Parts{at: none, turn: none, shape: none, size: none, paint: none, glows: none, light: none, reaches: none, spin: none, rolls: none, floats: none, sails: none, hour: none}
+
+# --- A sixtieth of a second ---
+
+define step(before: Game, s: Screen) -> Game:
+    edit g = before
+    g.time = g.time + 1 / 60
+    mouse = vec2(s.mouse_x, s.mouse_y)
+    if held(s, "mouse_left") and not pressed(s, "mouse_left"):
+        g.round = g.round - (mouse.x - g.held.x) / s.height * 3
+        g.tilt = clamp(g.tilt + (mouse.y - g.held.y) / s.height * 2, 0.06, 1.4)
+    g.held = mouse
+    loop e in s.events:
+        if e.what is "wheel": g.away = clamp(g.away * (1 - e.y * 0.08), 9, 60)
+    g.things = loop thing in g.things: collect moved(thing)
+    g
+
+define moved(s: Standing) -> Standing:
+    has = s.thing.has
+    speed = unwrap_or(has.sails, 0)
+    if speed is 0 and has.spin is none: return s
+    turned = s.turned + (unwrap_or(has.spin, 0) + speed * 5) / 60
+    ahead = turn(turned_by(turned), vec3(0, 0, -1))
+    Standing{..s, turned: if turned > 180 then turned - 360 else turned, at: add(s.at, scale(ahead, speed / 60))}
+
+define turned_by(degrees: f32) -> Quat: quat_about(vec3(0, 1, 0), 0 - degrees * 0.01745329)
+
+# --- Where everything is ---
+
+type Place: at: Vec3, turned: Quat
+
+# Those above come before those under them, so one time through is enough.
+define places_of(g: Game) -> list of Place:
+    edit out: list of Place = []
+    loop s in g.things:
+        has = s.thing.has
+        own = if unwrap_or(has.rolls, false) then quat_about(vec3(0, 0, 1), s.turned * 0.01745329) else turned_by(s.turned)
+        edit at = s.at
+        edit turned = own
+        if unwrap_or(has.floats, false):
+            at.y = at.y + 0.12 * sin(g.time * 1.3 + at.x)
+            turned = quat_times(own, quat_about(vec3(0, 0, 1), 0.05 * sin(g.time * 1.1 + at.z)))
+        out = append(out, if s.thing.under < 0 then Place{at: at, turned: turned} else within(out[s.thing.under], at, turned))
+    out
+
+define within(above: Place, at: Vec3, turned: Quat) -> Place:
+    Place{at: add(above.at, turn(above.turned, at)), turned: quat_times(above.turned, turned)}
+
+gulls = 7
+
+define gull_at(g: Game, i: number) -> Vec3:
+    a = g.time * 0.35 + i * 0.9
+    vec3(12 * cos(a) + i - 3, 9 + i * 0.5 + sin(a * 2), 9 * sin(a) - 3)
+
+# On a telephone held upright one stands farther away, to see as much from side to side.
+define eye_now(g: Game, s: Screen) -> Eye: eye_round(vec3(2, 2, 0), g.round, g.tilt, g.away * clamp(1.25 * s.height / s.width, 1, 1.9))
+
+# What the inspector asks for: the eye, and a box for each thing.
+define sights(g: Game, s: Screen) -> Sights:
+    places = places_of(g)
+    count = length(places)
+    edit under: list of list of ThingBox = loop _p in places: collect no_sights()
+    edit boxes: list of ThingBox = []
+    # From the last, so that what is in a thing has its box before the thing.
+    loop back in 0 until count:
+        i = count - 1 - back
+        thing = g.things[i].thing
+        p = places[i]
+        if thing.has.shape is none and length(under[i]) is 0: continue
+        box = if thing.has.shape is none then thing_box_round(thing.path, p.turned, under[i]) else ThingBox{path: thing.path, at: p.at, size: unwrap_or(thing.has.size, vec3(1, 1, 1)), turned: p.turned}
+        boxes = append(boxes, box)
+        if thing.under >= 0: under[thing.under] = append(under[thing.under], box)
+    loop i in 0 until gulls: boxes = append(boxes, thing_box("gulls.{i + 1}", gull_at(g, i), vec3(1.4, 0.4, 0.7)))
+    eye = eye_now(g, s)
+    Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: boxes}
+
+define no_sights() -> list of ThingBox: []
+
+# --- The picture ---
+
+type Art: render: Render, box: Model, wedge: Model, stone: Model, cylinder: Model, tower: Model, cone: Model, ball: Model, pine: Model
+
+# Turned round its own middle, one metre each way.
+define turned_mesh(profile: list of Vec2) -> Model: model(lathe(profile, 20))
+
+define prepare(_s: Screen) -> Art:
+    ball = loop i in 0 to 10: collect vec2(sin(i * 0.314159) * 0.5, 0 - cos(i * 0.314159) * 0.5)
+    pine = [vec2(0.06, -0.5), vec2(0.06, -0.36), vec2(0.5, -0.34), vec2(0.2, -0.02), vec2(0.38, 0), vec2(0.13, 0.24), vec2(0.25, 0.26), vec2(0, 0.5)]
+    Art{render: new_render(), box: model(box_mesh(vec3(1, 1, 1))), wedge: model(wedge_mesh(vec3(1, 1, 1))), stone: model(stone_mesh(vec3(1, 1, 1), 0.2)),
+        cylinder: turned_mesh([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(0, 0.5)]), tower: turned_mesh([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0.34, 0.5), vec2(0, 0.5)]),
+        cone: turned_mesh([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0, 0.5)]), ball: turned_mesh(ball), pine: turned_mesh(pine)}
+
+define model_of(art: Art, shape: Shape) -> Model:
+    choose shape:
+        box then art.box
+        wedge then art.wedge
+        stone then art.stone
+        cylinder then art.cylinder
+        tower then art.tower
+        cone then art.cone
+        ball then art.ball
+        pine then art.pine
+
+# Things of one shape that shine as much are drawn at once.
+type Heap: shape: Shape, glows: f32, copies: list of Copy
+
+define picture_of(g: Game, before: Art, s: Screen) -> Art:
+    edit art = before
+    places = places_of(g)
+    edit heaps: list of Heap = []
+    edit lamps: list of Lamp = []
+    loop i, standing in g.things:
+        has = standing.thing.has
+        p = places[i]
+        paint = unwrap_or(has.paint, vec3(0.5, 0.5, 0.5))
+        if has.shape is not none:
+            heaps = heaped(heaps, unwrap_or(has.shape, box), unwrap_or(has.glows, 0), Copy{at: p.at, turned: p.turned, size: unwrap_or(has.size, vec3(1, 1, 1)), paint: paint})
+        light = unwrap_or(has.light, 0)
+        if light > 0: lamps = append(lamps, Lamp{at: add(p.at, turn(p.turned, vec3(0, 0 - unwrap_or(has.reaches, 0) * 0.6, 0.5 + unwrap_or(has.reaches, 0)))), reach: light, colour: scale(paint, 3)})
+    loop i in 0 until gulls:
+        at = gull_at(g, i)
+        a = g.time * 0.35 + i * 0.9
+        flap = 0.5 * sin(g.time * 7 + i)
+        along = quat_about(vec3(0, 1, 0), 0 - a)
+        loop side in [-1, 1]:
+            wing = quat_times(along, quat_about(vec3(0, 0, 1), flap * side))
+            heaps = heaped(heaps, box, 0, Copy{at: add(at, turn(wing, vec3(side * 0.4, 0, 0))), turned: wing, size: vec3(0.8, 0.05, 0.25), paint: vec3(0.85, 0.85, 0.85)})
+    sea = copy(vec3(0, -0.52, 0), vec3(600, 1, 600), vec3(0.03, 0.16, 0.22))
+    edit seen = [copies(art.box, data([sea]), Material{..matte, rough: 0.42, grain: 0})]
+    loop h in heaps: seen = append(seen, copies(model_of(art, h.shape), data(h.copies), Material{..matte, glow: h.glows}))
+    draw_scene(edit art.render, view(s, eye_now(g, s), day(g.hour), lamps), seen)
+    art
+
+define heaped(heaps: list of Heap, shape: Shape, glows: f32, c: Copy) -> list of Heap:
+    edit out = heaps
+    loop i, h in heaps:
+        if h.shape is shape and h.glows is glows:
+            out[i] = Heap{..h, copies: append(h.copies, c)}
+            return out
+    append(out, Heap{shape: shape, glows: glows, copies: [c]})
+
+define main():
+    play_open(Play{title: "The cove", scene: embed "cove.scene" as Scene<Parts>, file: "cove.scene", fresh: new_game, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: picture_of}, sights)

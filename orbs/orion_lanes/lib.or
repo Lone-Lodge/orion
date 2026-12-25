@@ -23,6 +23,61 @@ define lane_ops() -> table of truth:
 # A loop: its label, the jump back that ends it, its number and where that one ends.
 type Lanes: head: number, last: number, index: number, limit: number, up_to: truth
 
+# --- Parallel loops that wait for nobody ---
+
+# What a turn may do without anybody else ever having to wait for it, or it for them:
+# reckon, make values, and read and write its own.
+define still_ops() -> table of truth:
+    edit ops = lane_ops()
+    loop op in ["param", "const_str", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "text_concat", "text_join", "text_len", "text_byte_at", "int_to_text", "truth_text", "list_lit", "map_lit", "struct_cons", "int_to_ptr", "bits_of_real", "real_of_bits", "list_push", "list_push_mut", "map_get", "map_has", "map_len", "map_set_val", "item_push", "item_push_mut", "item_lit", "var_lend", "own_given", "own_held", "field_move", "field_back", "return", "vec_dot", "lanes_ok", "list_put", "item_put", "text_hash", "text_contains", "text_cpoff", "map_keys", "map_values", "f64_to_text", "f32_to_text"]:
+        ops[op] = true
+    ops
+
+# A parallel loop whose turns only do such things may as well take them one by one when
+# there is little to do: the runtime sees how long they take. Turns that may wait for
+# each other must run at the same time however short they are.
+public define short_loops(functions: list of IRFn) -> list of IRFn:
+    if not some_run_parallel(functions): return functions
+    ops = still_ops()
+    edit places: table of number = {}
+    edit waits: list of truth = []
+    loop i, f in functions:
+        places[f.name] = i
+        waits = append(waits, length(f.instructions) is 0 or not only_does(f, ops))
+    # Who calls somebody that may wait may wait.
+    loop:
+        edit again = false
+        loop i, f in functions:
+            if not waits[i] and calls_one(f, waits, places):
+                waits[i] = true
+                again = true
+        if not again: break
+    loop f in functions: collect IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: with_short(f.instructions, waits, places)}
+
+define some_run_parallel(functions: list of IRFn) -> truth:
+    loop f in functions:
+        loop inst in f.instructions:
+            if inst.op is "call" and inst.name is "orion_par_range": return true
+    false
+
+define only_does(f: IRFn, ops: table of truth) -> truth:
+    loop inst in f.instructions:
+        if not has(ops, inst.op) and inst.op is not "call": return false
+    true
+
+define calls_one(f: IRFn, waits: list of truth, places: table of number) -> truth:
+    loop inst in f.instructions:
+        if inst.op is "call" and (not has(places, inst.name) or waits[places[inst.name]]): return true
+    false
+
+define with_short(insts: list of Inst, waits: list of truth, places: table of number) -> list of Inst:
+    edit out = insts
+    loop i, inst in insts:
+        if inst.op is "call" and inst.name is "orion_par_range":
+            turn = insts[inst.args[0]]
+            if turn.op is "make_closure" and has(places, turn.name) and not waits[places[turn.name]]: out[i] = Inst{..inst, name: "orion_par_short"}
+    out
+
 # --- Finding them ---
 
 public define lane_loops(functions: list of IRFn) -> list of IRFn:

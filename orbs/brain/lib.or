@@ -1,0 +1,366 @@
+# brain - small neural nets, for many figures at once, that learn while the game runs: from
+# what comes of what they do, from somebody who praises and scolds, from being shown, and
+# from one generation to the next.
+#
+#   Brains  new_brains  ask_brain  inside_brain  teach_brain  copy_brain
+#   Diary  new_diary  write_down  came_of_it  practise
+#   breed_brains
+#   brains_text  brains_from
+#
+#   edit b = new_brains([5, 12, 1], length(dogs), 7)       # five numbers in, one out
+#   worth = ask_brain(b, i, seen)[0]                       # what it thinks will come of it
+#   write_down(edit diary, i, seen, 0)                     # it did that
+#   came_of_it(edit diary, i, -1)                          # and it hurt
+#   practise(edit b, diary, i, 8, steps)                   # it thinks back, and knows better
+#
+# Only plus, times and divide, in 32 bits: the same answer on every machine and in a page.
+# More in README.md.
+
+use num
+
+# `many` brains of the same shape. `sizes` is how many numbers go in, how many cells each
+# layer has, and how many come out. `weights` has `each` for every brain, one after the other:
+# for each cell of a layer, one for every cell before it, and one to begin from.
+public type Brains: sizes: list of number, many: number, each: number, weights: list of f32
+
+# The same for everybody who gives the same `seed`, and different for each brain.
+public define new_brains(sizes: list of number, many: number, seed: number = 1) -> Brains:
+    example length(new_brains([2, 3, 1], 2).weights) is 26
+    require length(sizes) >= 2
+    require many >= 1
+    edit each = 0
+    loop size in sizes:
+        require size >= 1
+    loop k in 1 until length(sizes): each += (sizes[k - 1] + 1) * sizes[k]
+    edit weights: list of f32 = []
+    loop who in 0 until many:
+        loop k in 1 until length(sizes):
+            into = sizes[k - 1] + 1
+            # The last layer begins near nothing, so that a new brain believes nothing.
+            wide: f32 = if k is length(sizes) - 1 then 0.1 else 1.6
+            loop cell in 0 until sizes[k]:
+                loop i in 0 until into: weights = append(weights, (brain_chance(seed, length(weights)) - 0.5) * wide)
+    Brains{sizes: sizes, many: many, each: each, weights: weights}
+
+# From 0 up to 1, the same on every machine.
+define brain_chance(seed: number, n: number) -> f32:
+    a = wrapped((seed + 1) * 2654435761 + n * 40503 + 12345) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    c = wrapped((b // 65536 + b) * 73244475) % 4294967296
+    (c // 256 % 65536) / 65536
+
+# How strongly a cell answers: straight near 0, and never past -1 or 1.
+define brain_bend(x: f32) -> f32: x / (1 + abs(x))
+
+# What brain `who` answers to `seen`.
+public define ask_brain(b: Brains, who: number, seen: list of f32) -> list of f32:
+    example length(ask_brain(new_brains([2, 3, 4], 1), 0, [0.5, 1])) is 4
+    all = inside_brain(b, who, seen)
+    out = b.sizes[length(b.sizes) - 1]
+    part(all, length(all) - out, length(all))
+
+# How strongly every cell answers, layer after layer: first `seen`, and last the answer. To
+# show what goes on in there.
+public define inside_brain(b: Brains, who: number, seen: list of f32) -> list of f32:
+    example length(inside_brain(new_brains([2, 3, 4], 1), 0, [0.5, 1])) is 9
+    require who >= 0 and who < b.many
+    require length(seen) is b.sizes[0]
+    edit cells = 0
+    loop size in b.sizes: cells += size
+    edit all: list of f32 = loop _i in 0 until cells: collect 0
+    loop i, x in seen: all[i] = x
+    edit w = who * b.each
+    edit before = 0
+    edit next = length(seen)
+    last = length(b.sizes) - 1
+    loop k in 1 to last:
+        into = b.sizes[k - 1]
+        loop _cell in 0 until b.sizes[k]:
+            edit sum: f32 = b.weights[w + into]
+            loop i in 0 until into: sum += b.weights[w + i] * all[before + i]
+            all[next] = if k is last then sum else brain_bend(sum)
+            next += 1
+            w += into + 1
+        before += into
+    all
+
+# Shows brain `who` once what it should have answered. It moves a bit of the way, `rate`, and
+# the answer is how wrong it was before.
+# no example: changes what it is given - proven by test_it_learns_what_no_line_can_part
+public define teach_brain(edit b: Brains, who: number, seen: list of f32, wanted: list of f32, rate: f32 = 0.1) -> f32:
+    all = inside_brain(b, who, seen)
+    out = length(wanted)
+    require out is b.sizes[length(b.sizes) - 1]
+    edit off: list of f32 = []
+    edit most: f32 = 0
+    loop i in 0 until out:
+        slip = wanted[i] - all[length(all) - out + i]
+        most = max(most, abs(slip))
+        off = append(off, slip)
+    move_brain(edit b, who, all, off, rate)
+    most
+
+# The way back through the layers: every weight is moved by how much it had to do with what
+# was wrong. A surprise counts for 1 at most, so that nothing can throw a brain off.
+define move_brain(edit b: Brains, who: number, all: list of f32, off: list of f32, rate: f32):
+    edit slips: list of f32 = loop x in off: collect clamp(x, -1, 1)
+    edit w = (who + 1) * b.each
+    edit before = length(all) - length(off)
+    edit k = length(b.sizes) - 1
+    loop:
+        if k < 1: break
+        into = b.sizes[k - 1]
+        cells = b.sizes[k]
+        w -= cells * (into + 1)
+        before -= into
+        edit back: list of f32 = loop _i in 0 until into: collect 0
+        # The more that comes in, the smaller the step, or it would step over what is right.
+        edit loud: f32 = 1
+        loop i in 0 until into: loud += all[before + i] * all[before + i]
+        loop cell in 0 until cells:
+            at = w + cell * (into + 1)
+            slip = slips[cell]
+            step = rate * slip * 2 / loud
+            loop i in 0 until into:
+                back[i] = back[i] + b.weights[at + i] * slip
+                b.weights[at + i] = b.weights[at + i] + step * all[before + i]
+            b.weights[at + into] = b.weights[at + into] + step
+        loop i in 0 until into:
+            # How much more a bent cell would answer if a bit more came in.
+            flat = 1 - abs(all[before + i])
+            back[i] = back[i] * flat * flat
+        slips = back
+        k -= 1
+
+# `to` forgets all it knew, and knows what `from` knows.
+# no example: changes what it is given - proven by test_a_copy_knows_the_same
+public define copy_brain(edit b: Brains, from: number, to: number):
+    require from >= 0 and from < b.many
+    require to >= 0 and to < b.many
+    loop i in 0 until b.each: b.weights[to * b.each + i] = b.weights[from * b.each + i]
+
+# --- What came of what ---
+
+# What each brain saw when it did something, which of its answers it went by, and what came
+# of it: the last `room` times for each of `many`. `wide` is how many numbers go in.
+public type Diary: many: number, room: number, wide: number, seen: list of f32, which: list of number, worth: list of f32, written: list of number
+
+public define new_diary(b: Brains, room: number = 32) -> Diary:
+    example new_diary(new_brains([2, 1], 3), 4).wide is 2
+    require room >= 1
+    Diary{many: b.many, room: room, wide: b.sizes[0], seen: loop _i in 0 until b.many * room * b.sizes[0]: collect 0, which: loop _i in 0 until b.many * room: collect 0, worth: loop _i in 0 until b.many * room: collect 0, written: loop _i in 0 until b.many: collect 0}
+
+# `who` saw `seen`, and did what its answer `which` stands for. Nothing has come of it yet.
+# no example: changes what it is given - proven by test_praise_teaches_what_to_do
+public define write_down(edit d: Diary, who: number, seen: list of f32, which: number = 0):
+    require who >= 0 and who < d.many
+    require length(seen) is d.wide
+    at = who * d.room + d.written[who] % d.room
+    loop i in 0 until d.wide: d.seen[at * d.wide + i] = seen[i]
+    d.which[at] = which
+    d.worth[at] = 0
+    d.written[who] = d.written[who] + 1
+
+# Something good came of what `who` did last, or bad when `worth` is below 0. With `fades`
+# above 0 some of it goes to what it did before that, and less and less the longer ago.
+# no example: changes what it is given - proven by test_what_led_there_gets_its_share
+public define came_of_it(edit d: Diary, who: number, worth: f32, fades: f32 = 0):
+    require who >= 0 and who < d.many
+    edit share = worth
+    loop back in 1 to min(d.room, d.written[who]):
+        at = who * d.room + (d.written[who] - back) % d.room
+        d.worth[at] = d.worth[at] + share
+        share = share * fades
+        if abs(share) < 0.001: break
+
+# Thinks back on `times` of what it has written down, picked by chance and the newest the
+# most, and learns to expect what came of it. `seed` should be another each time, as the number of the step. The answer
+# is how surprised it was, on the whole.
+# no example: changes what it is given - proven by test_praise_teaches_what_to_do
+public define practise(edit b: Brains, d: Diary, who: number, times: number, seed: number, rate: f32 = 0.1) -> f32:
+    require who >= 0 and who < d.many
+    require d.wide is b.sizes[0]
+    kept = min(d.room, d.written[who])
+    if kept is 0 or times < 1: return 0
+    outs = b.sizes[length(b.sizes) - 1]
+    edit wrong: f32 = 0
+    loop n in 0 until times:
+        dice = brain_chance(seed * 7919 + who, n)
+        # The newest is thought of the most.
+        back = 1 + to_whole(dice * dice * kept)
+        at = who * d.room + (d.written[who] - back) % d.room
+        all = inside_brain(b, who, part(d.seen, at * d.wide, (at + 1) * d.wide))
+        edit off: list of f32 = loop _i in 0 until outs: collect 0
+        which = d.which[at]
+        off[which] = d.worth[at] - all[length(all) - outs + which]
+        wrong += abs(off[which])
+        move_brain(edit b, who, all, off, rate)
+    wrong / times
+
+# --- One generation to the next ---
+
+# When nobody can say what would have been right, only who did best: the best `keep` stay as
+# they are, and all others become a mix of two of those, with small changes of at most `much`.
+# no example: changes what it is given - proven by test_generations_get_better
+public define breed_brains(edit b: Brains, scores: list of f32, keep: number, seed: number, much: f32 = 0.6):
+    require length(scores) is b.many
+    require keep >= 1
+    edit best: list of number = []
+    edit is_best: list of truth = loop _s in scores: collect false
+    loop _n in 0 until min(keep, b.many):
+        edit at = -1
+        loop i, s in scores:
+            if not is_best[i] and (at < 0 or s > scores[at]): at = i
+        if at >= 0:
+            is_best[at] = true
+            best = append(best, at)
+    loop who in 0 until b.many:
+        if not is_best[who]:
+            dice = seed * 7919 + who
+            one = best[to_whole(brain_chance(dice, 1) * length(best))]
+            other = best[to_whole(brain_chance(dice, 2) * length(best))]
+            loop i in 0 until b.each:
+                from = if brain_chance(dice, 3 * i + 3) < 0.5 then one else other
+                # Most of it stays as it was.
+                bit: f32 = if brain_chance(dice, 3 * i + 4) < 0.3 then (brain_chance(dice, 3 * i + 5) - 0.5) * 2 * much else 0
+                b.weights[who * b.each + i] = b.weights[from * b.each + i] + bit
+
+# --- To keep ---
+
+# All of it as text, to the last bit: for a file, or to hand to somebody else.
+public define brains_text(b: Brains) -> text:
+    example starts_with(brains_text(new_brains([2, 1], 1)), "brain 2 1\nmany 1\n")
+    rows = loop who in 0 until b.many: collect join(loop i in who * b.each until (who + 1) * b.each: collect "{b.weights[i]}", " ")
+    all = join(rows, "\n")
+    sizes = join(loop s in b.sizes: collect "{s}", " ")
+    "brain {sizes}\nmany {b.many}\n{all}\n"
+
+public define brains_from(source: text) -> result Brains:
+    example is_ok(brains_from("brain 1 1\nmany 1\n0.5 2\n"))
+    lines = split(source, "\n")
+    if length(lines) < 3 or not starts_with(lines[0], "brain ") or not starts_with(lines[1], "many "): return error("this is no brain")
+    edit sizes: list of number = []
+    loop word in split(part(lines[0], 6, length(lines[0])), " "):
+        size = small_whole(word)
+        if size < 1: return error("line 1: `{word}` is no size of a layer")
+        sizes = append(sizes, size)
+    if length(sizes) < 2: return error("line 1: a brain has at least what goes in and what comes out")
+    many = small_whole(part(lines[1], 5, length(lines[1])))
+    if many < 1: return error("line 2: that is no number of brains")
+    edit each = 0
+    loop k in 1 until length(sizes): each += (sizes[k - 1] + 1) * sizes[k]
+    if length(lines) < many + 2: return error("{many} brains are promised, and there are {length(lines) - 2} lines")
+    edit weights: list of f32 = []
+    loop who in 0 until many:
+        words = split(lines[who + 2], " ")
+        if length(words) is not each: return error("line {who + 3}: a brain like this has {each} numbers, and not {length(words)}")
+        loop word in words:
+            if not is_number(word): return error("line {who + 3}: `{word}` is no number")
+            weights = append(weights, parse_float(word))
+    ok(Brains{sizes: sizes, many: many, each: each, weights: weights})
+
+# A whole number up to a hundred thousand, or -1.
+define small_whole(word: text) -> number:
+    if length(word) < 1 or length(word) > 5: return -1
+    edit out = 0
+    loop i in 0 until length(word):
+        digit = byte_at(word, i) - 48
+        if digit < 0 or digit > 9: return -1
+        out = out * 10 + digit
+    out
+
+# --- Tests ---
+
+define test_it_learns_what_no_line_can_part():
+    edit b = new_brains([2, 8, 1], 1, 3)
+    cases = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+    loop i in 0 until 6000:
+        c = cases[i % 4]
+        _ = teach_brain(edit b, 0, c, [if c[0] is c[1] then -0.8 else 0.8], 0.2)
+    loop c in cases:
+        require (ask_brain(b, 0, c)[0] > 0.4) is (c[0] is not c[1])
+    loop c in cases:
+        require abs(ask_brain(b, 0, c)[0]) > 0.4
+
+define test_a_new_brain_believes_nothing():
+    b = new_brains([4, 12, 2], 20, 9)
+    loop who in 0 until 20:
+        loop x in ask_brain(b, who, [1, 0, 0.5, -1]):
+            require abs(x) < 0.4
+
+define test_brains_do_not_disturb_each_other():
+    edit b = new_brains([2, 4, 1], 3, 5)
+    before = ask_brain(b, 0, [1, 1])
+    after = ask_brain(b, 2, [1, 1])
+    loop _i in 0 until 50: _ = teach_brain(edit b, 1, [1, 1], [1])
+    require ask_brain(b, 0, [1, 1]) is before
+    require ask_brain(b, 2, [1, 1]) is after
+    require ask_brain(b, 1, [1, 1])[0] > 0.8
+
+define test_a_copy_knows_the_same():
+    edit b = new_brains([2, 4, 1], 3, 5)
+    copy_brain(edit b, 0, 2)
+    require ask_brain(b, 2, [0.3, 1]) is ask_brain(b, 0, [0.3, 1])
+
+# Red ones hurt and blue ones are good, whatever their size: after a few of each it knows that
+# of sizes it never met.
+define test_praise_teaches_what_to_do():
+    edit b = new_brains([3, 10, 1], 1, 11)
+    edit d = new_diary(b, 24)
+    loop n in 0 until 12:
+        red = n % 2 is 0
+        write_down(edit d, 0, [if red then 1.0 else 0.0, if red then 0.0 else 1.0, brain_chance(1, n)])
+        came_of_it(edit d, 0, if red then -1 else 1)
+        _ = practise(edit b, d, 0, 12, n)
+    loop size in [0.05, 0.5, 0.95]:
+        require ask_brain(b, 0, [1.0, 0.0, size])[0] < -0.4
+        require ask_brain(b, 0, [0.0, 1.0, size])[0] > 0.4
+
+define test_what_led_there_gets_its_share():
+    b = new_brains([1, 1], 2)
+    edit d = new_diary(b, 3)
+    loop n in 0 until 5: write_down(edit d, 1, [n])
+    came_of_it(edit d, 1, 1, 0.5)
+    # Places 0 and 1 have the fourth and the fifth.
+    require d.worth is [0, 0, 0, 0.5, 1, 0.25]
+
+# Nobody tells them what is right: only how near they came to turning towards where it is.
+define test_generations_get_better():
+    edit b = new_brains([2, 6, 1], 40, 2)
+    first = best_of(turned_right(b))
+    loop n in 0 until 60: breed_brains(edit b, turned_right(b), 8, n)
+    require best_of(turned_right(b)) > first
+    require best_of(turned_right(b)) > -0.15
+
+define best_of(scores: list of f32) -> f32:
+    edit out = scores[0]
+    loop s in scores: out = max(out, s)
+    out
+
+define turned_right(b: Brains) -> list of f32:
+    loop who in 0 until b.many:
+        edit off: f32 = 0
+        loop x in [-1, -0.5, 0.5, 1]:
+            loop y in [-1, 1]: off += abs(ask_brain(b, who, [x, y])[0] - x * y)
+        collect 0 - off / 8
+
+define test_text_and_back_is_the_same():
+    edit b = new_brains([3, 5, 2], 3, 4)
+    loop i in 0 until 40: _ = teach_brain(edit b, i % 3, [1.0, 0.1 * i, -1.0], [0.3, 1 / (i + 1)])
+    choose brains_from(brains_text(b)):
+        ok(c) then
+            require c is b
+        error(why) then
+            require why is ""
+
+define why_no_brain(source: text) -> text:
+    choose brains_from(source):
+        ok(_b) then ""
+        error(why) then why
+
+define test_what_is_wrong_in_a_text_is_told():
+    require why_no_brain("hello") is "this is no brain"
+    require why_no_brain("brain 2 x\nmany 1\n0") is "line 1: `x` is no size of a layer"
+    require why_no_brain("brain 1 1\nmany 2\n1 2") is "2 brains are promised, and there are 1 lines"
+    require why_no_brain("brain 1 1\nmany 1\n1") is "line 3: a brain like this has 2 numbers, and not 1"
+    require why_no_brain("brain 1 1\nmany 1\n1 up") is "line 3: `up` is no number"

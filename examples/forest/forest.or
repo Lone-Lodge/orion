@@ -1,0 +1,273 @@
+# A forest where every leaf is a model of its own: thousands of oaks, birches, spruces and
+# bushes, close to a hundred million leaves, in the wind. Go up to one and look at a leaf, or
+# rise over the tops. `tree` grows them, and of each the card draws only what can be seen.
+#
+#   orbit run forest.or    in a window: drag to look around, the wheel or W and S go where
+#                          one looks, the arrows left and right turn the hour, up and down the
+#                          wind, and F the fog
+#   orbit web forest.or    for the page, where index.html has the sliders
+
+use detail
+use gpu
+use render
+use shape
+use tree
+use window
+
+# Where one is, which way one looks, as angles, and what has been pulled at. `goes` is the
+# way that is left to go, so that it is soft.
+type Seat: at: Vec3, turned: f32, tilt: f32, goes: f32, hour: f32, wind: f32, fog: f32, fault: f32, time: f32
+
+# `low` is a leaf that hangs low.
+type Stand: tree: Tree, places: list of Copy, low: Corner
+
+type Forest: render: Render, stands: list of Stand, ground: Copies, grass: maybe Copies, grass_at: Vec3
+
+half_wide = 620
+
+# --- The ground ---
+
+define high_at(x: f32, z: f32) -> f32:
+    hills = (noise(vec3(x * 0.008, 3, z * 0.008)) - 0.5) * 34 + (noise(vec3(x * 0.035, 9, z * 0.035)) - 0.5) * 5
+    # The path lies in a little hollow.
+    hills * soft(4, 90, sqrt(x * x + z * z) + 20) - 0.45 * soft(3.5, 0.5, off_path(x, z))
+
+define path_at(z: f32) -> f32:
+    sin(z * 0.045) * 9 + sin(z * 0.017 + 1) * 16 - 13.5
+
+define off_path(x: f32, z: f32) -> f32:
+    abs(x - path_at(z)) * 0.85
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Squares that are smaller in the middle, where one begins.
+define ground_mesh() -> Mesh:
+    n = 180
+    places: list of f32 = loop i in 0 to n:
+        u = i / n * 2 - 1
+        collect half_wide * (u * 0.16 + u * u * u * 0.84)
+    edit corners: list of Corner = []
+    loop z in places:
+        loop x in places:
+            y = high_at(x, z)
+            facing = norm(vec3(high_at(x - 0.5, z) - high_at(x + 0.5, z), 1, high_at(x, z - 0.5) - high_at(x, z + 0.5)))
+            corners = append(corners, Corner{at: vec3(x, y, z), facing: facing, on: vec2(0, 0)})
+    edit faces: list of Face = []
+    loop z in 0 until n:
+        loop x in 0 until n:
+            a = z * (n + 1) + x
+            b = a + n + 1
+            faces = append(faces, Face{a: a as u32, b: b as u32, c: (a + 1) as u32})
+            faces = append(faces, Face{a: (a + 1) as u32, b: b as u32, c: (b + 1) as u32})
+    Mesh{corners: corners, faces: faces}
+
+# Moss and old leaves, and trodden earth on the path.
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    p = s.place
+    large = noise(scale(p, 0.23))
+    small = noise(scale(p, 2.9)) * 0.5 + noise(scale(p, 9.1)) * 0.3 + noise(scale(p, 27)) * 0.2
+    litter = vec3(0.1, 0.055, 0.022)
+    moss = vec3(0.045, 0.075, 0.015)
+    earth = vec3(0.13, 0.095, 0.06)
+    trodden = soft(2.1, 0.9, off_path(p.x, p.z) + (small - 0.5) * 1.6)
+    colour = scale(mix(mix(litter, moss, soft(0.38, 0.62, large * 0.7 + small * 0.3)), earth, trodden), 0.45 + 1.1 * small)
+    k = Skin{colour: colour, facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
+    in_mist(finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air), p, air, mist_picture)
+
+# --- What grows ---
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+define stands_at(x: f32, z: f32, size: f32, i: number) -> Copy:
+    tone = 0.8 + 0.35 * chance(i, 11)
+    s = size * (0.72 + 0.5 * chance(i, 12))
+    Copy{at: vec3(x, high_at(x, z) - 0.05, z), turned: quat_about(vec3(0, 1, 0), chance(i, 13) * 6.2831853), size: vec3(s, s * (0.92 + 0.16 * chance(i, 14)), s), paint: vec3(tone * (0.9 + 0.3 * chance(i, 15)), tone, tone)}
+
+# One place for each square of the ground, somewhere in it. Spruces keep together, birches
+# stand where it is light, along the path.
+define planted(edit out: list of Stand):
+    step = 13.5
+    n = to_whole(half_wide * 2 / step)
+    edit oaks: list of Copy = []
+    edit birches: list of Copy = []
+    edit spruces: list of Copy = []
+    edit bushes: list of Copy = []
+    loop i in 0 until n * n:
+        x = (i % n + 0.1 + 0.8 * chance(i, 1)) * step - half_wide
+        z = (i // n + 0.1 + 0.8 * chance(i, 2)) * step - half_wide
+        away = off_path(x, z)
+        dark = noise(vec3(x * 0.011, 20, z * 0.011)) + 0.25 * (chance(i, 3) - 0.5)
+        # Under the trees, where there is some light.
+        if chance(i, 4) < 0.55 and off_path(x + 4, z + 3) > 2.6: bushes = append(bushes, stands_at(x + 4, z + 3, 0.8, i + 70000))
+        if away < 3.4: continue
+        if dark > 0.56: spruces = append(spruces, stands_at(x, z, 1.05, i))
+        else if away < 11 and chance(i, 5) < 0.6 or chance(i, 6) < 0.22: birches = append(birches, stands_at(x, z, 1.05, i))
+        else: oaks = append(oaks, stands_at(x, z, 1.2, i))
+    loop k, places in [oaks, birches, spruces, bushes]: out[k] = Stand{..out[k], places: places}
+
+# Tufts around the eye, thin in the dark and thick along the path.
+define tufts(eye: Vec3) -> list of Copy:
+    edit out: list of Copy = []
+    step = 0.62
+    n = 230
+    cx = to_whole(floor(eye.x / step)) - n // 2
+    cz = to_whole(floor(eye.z / step)) - n // 2
+    loop j in 0 until n:
+        loop k in 0 until n:
+            i = wrapped((cx + k + 5000) * 10007 + (cz + j + 5000))
+            c = chance(i, 21)
+            x = (cx + k + chance(i, 22)) * step
+            z = (cz + j + chance(i, 23)) * step
+            light = noise(vec3(x * 0.16, 5, z * 0.16))
+            away = off_path(x, z)
+            if away < 0.9 or c > soft(0.35, 0.75, light) * 0.8 + 0.5 * soft(5, 1.5, away): continue
+            s = 0.22 + 0.4 * chance(i, 24) * light + 0.1 * soft(4, 2, away)
+            tone = 0.75 + 0.4 * chance(i, 25)
+            out = append(out, Copy{at: vec3(x, high_at(x, z) - 0.02, z), turned: quat_about(vec3(0, 1, 0), chance(i, 26) * 6.28), size: vec3(s * 1.5, s, s * 1.5), paint: vec3(0.3 * tone, 0.42 * tone, 0.14 * tone)})
+    out
+
+# --- All of it ---
+
+define begin(_s: Screen) -> Forest:
+    z = 14
+    slot_set("seat", Seat{at: vec3(path_at(z), high_at(path_at(z), z) + 1.7, z), turned: 0.25, tilt: 0.13, goes: 0, hour: 9, wind: 0.8, fog: 0.12, fault: slot_get("fault", 0.8), time: 0})
+    edit stands: list of Stand = loop i, kind in [oak(), birch(), spruce(), bush()]: 
+        g = grow(kind, 3 + i)
+        collect Stand{tree: plant(g), places: [], low: low_leaf(g)}
+    planted(edit stands)
+    slot_set("leaf", leaf_to_see(stands))
+    here = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    ground = Copies{..copies(model(ground_mesh()), here, matte), look: some(own_look(shader_of(paint_ground)))}
+    # A softer light from thing to thing is enough among so many leaves.
+    Forest{render: Render{..new_render(), bounce: 1}, stands: stands, ground: ground, grass: none, grass_at: vec3(0, 0, 0)}
+
+define low_leaf(g: Grown) -> Corner:
+    edit best = g.leaves.corners[0]
+    edit most: f32 = -1000
+    loop c in g.leaves.corners:
+        far_out = sqrt(c.at.x * c.at.x + c.at.z * c.at.z) - abs(c.at.y - g.kind.high * 0.4) * 0.6
+        if c.on.y > 0.99 and far_out > most:
+            best = c
+            most = far_out
+    best
+
+# One of them where the sun gets at it, not far from where one begins, and where to stand to
+# look at it.
+define leaf_to_see(all: list of Stand) -> list of Vec3:
+    start = seat().at
+    sun = day(seat().hour).sun
+    flat = norm(vec3(sun.x, 0, sun.z))
+    edit best = [start, start]
+    edit most: f32 = -1000
+    loop p in all[0].places:
+        if distance(p.at, start) > 90: continue
+        leaf = add(p.at, turn(p.turned, times(all[0].low.at, p.size)))
+        out = norm(vec3(leaf.x - p.at.x, 0, leaf.z - p.at.z))
+        edit good = dot(out, flat)
+        if good < most: continue
+        # Nothing may stand between it and the sun.
+        loop t in all:
+            loop q in t.places:
+                to = vec3(q.at.x - leaf.x, 0, q.at.z - leaf.z)
+                along = dot(to, flat)
+                if along > 0 and along < 16 and magnitude(sub(to, scale(flat, along))) < 5: good -= 0.4
+        if good > most:
+            most = good
+            best = [leaf, add(leaf, scale(norm(add(out, vec3(0, 0.1, 0))), 0.6))]
+    best
+
+define ahead_of(it: Seat) -> Vec3:
+    vec3(0 - sin(it.turned) * cos(it.tilt), sin(it.tilt), 0 - cos(it.turned) * cos(it.tilt))
+
+define frame(before: Forest, s: Screen) -> Forest:
+    edit f = before
+    use_hands(s)
+    walk(s)
+    it = seat()
+    # New tufts when one has gone some way, among those that fade out far off.
+    if f.grass is none or distance(f.grass_at, it.at) > 7:
+        choose f.grass:
+            some(old) then forget(old.items)
+            none then skip()
+        f.grass = some(leafy(grass(keep_data(tufts(it.at)))))
+        f.grass_at = it.at
+    wide = clamp(0.9 * s.height / max(s.width, 1), 0.8, 1.25)
+    eye = eye_at(it.at, add(it.at, ahead_of(it)), wide)
+    wind = Wind{way: scale(vec3(0.9, 0, 0.45), it.wind), time: it.time}
+    edit all: list of Copies = [f.ground]
+    loop t in f.stands: all = all + standing(t.tree, t.places, it.at, wind)
+    choose f.grass:
+        some(g) then all = append(all, g)
+        none then skip()
+    over = it.at.y - high_at(it.at.x, it.at.z)
+    plain = day(it.hour)
+    light = Daylight{..plain, fog: 620 - 330 * it.fog, haze: 0.004 + 0.022 * it.fog * soft(60, 5, over), reach: clamp(38 + over * 2.2, 38, 190), clouds: 0.4}
+    f.render.fault = it.fault
+    f.render.fog = if it.fog > 0.02 then some(Fog{..new_fog(), mist: Mist{..new_mist(it.fog * it.fog * 0.16), sinks: 0.22, low: high_at(it.at.x, it.at.z), wind: scale(vec3(0.9, 0, 0.45), it.wind)}}) else none
+    draw_scene(edit f.render, view(s, eye, light), all)
+    f
+
+define skip(): _ = 0
+
+# --- What the page and the window do with it ---
+
+define seat() -> Seat:
+    slot_get("seat")
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+public define set_wind(wind: f32):
+    slot_set("seat", Seat{..seat(), wind: wind})
+
+public define set_fog(fog: f32):
+    slot_set("seat", Seat{..seat(), fog: fog})
+
+# How many pixels off is fine enough. Can be told before anything is there.
+public define set_fault(fault: f32):
+    slot_set("seat", Seat{..seat(), fault: fault})
+
+# To the path where one begins, to a leaf, or up over the tops.
+public define go_to(place: number):
+    it = seat()
+    leaf: list of Vec3 = slot_get("leaf")
+    z = 14
+    path = vec3(path_at(z), high_at(path_at(z), z) + 1.7, z)
+    from = if place is 1 then leaf[1] else if place is 2 then add(path, vec3(0, 44, 0)) else path
+    way = norm(sub(leaf[0], from))
+    turned = if place is 1 then atan2(0 - way.x, 0 - way.z) else 0.25
+    slot_set("seat", Seat{..it, at: from, turned: turned, tilt: if place is 1 then atan2(way.y, sqrt(1 - way.y * way.y)) else if place is 2 then -0.32 else 0.13, goes: 0})
+
+# In pixels of the designer's. `ahead` is how many metres to go.
+public define look_around(x: f32, y: f32, ahead: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned + x * 0.0038, tilt: clamp(it.tilt + y * 0.0034, -1.4, 1.4), goes: clamp(it.goes + ahead, -90, 90)})
+
+# Goes a part of the way that is left, and never into the ground.
+define walk(s: Screen):
+    it = seat()
+    step = it.goes * min(s.step * 4, 1)
+    to = add(it.at, scale(ahead_of(it), step))
+    x = clamp(to.x, 40 - half_wide, half_wide - 40)
+    z = clamp(to.z, 40 - half_wide, half_wide - 40)
+    slot_set("seat", Seat{..it, at: vec3(x, clamp(to.y, high_at(x, z) + 0.35, 130), z), goes: it.goes - step, time: it.time + min(s.step, 0.1)})
+
+define use_hands(s: Screen):
+    it = seat()
+    if held(s, "left") or held(s, "right"): set_hour(clamp(it.hour + (if held(s, "right") then 1 else -1) * s.step * 2, 0, 24))
+    if held(s, "up") or held(s, "down"): set_wind(clamp(it.wind + (if held(s, "up") then 1 else -1) * s.step * 1.5, 0, 4))
+    if held(s, "w") or held(s, "s"): look_around(0, 0, (if held(s, "w") then 1 else -1) * s.step * 14)
+    if pressed(s, "f"): set_fog(if it.fog > 0.9 then 0 else it.fog + 0.25)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 0)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, clamp(e.y, -3, 3) * 2.2)
+
+define main():
+    show("A forest where every leaf is a model", 1280, 800, begin, frame)

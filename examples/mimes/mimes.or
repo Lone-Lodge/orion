@@ -1,0 +1,443 @@
+# Figures that move as people did: nine minutes of recordings, and many times a second each
+# figure takes the moment that fits best. Three files come with it, and one learns from one's own.
+#
+#   orbit run mimes.or                     in a window
+#   orbit run mimes.or -- dance.bvh me.glb with recordings, or a body, of your own
+#   orbit web mimes.or                     for the page, index.html
+#
+# Press on the floor to lead the first one: far away it runs, and near it walks. Arrows or WASD do the
+# same. The other mouse button and the wheel look around.
+
+use assets (Assets, arrivals, asset_or, forget, new_assets, want)
+use bvh
+use glb
+use math
+use mimic
+use motion
+use puppet
+use render (Copies, Copy, Daylight, Material, Model, Render, View, copies, copy, day, draw_scene, eye_round, model, new_render, view, way_to)
+use shape
+use window
+use world
+
+# A body to wear, instead of the wooden one.
+# `legs` is how long its legs are when all of it is as tall as a man.
+type Body: model: GlbModel, rig: Rig, legs: f32
+
+# What one of the others is about to do, until `rests` is over.
+type Errand: to: Vec3, fast: f32, rests: f32
+
+type Seat: turned: f32, tilt: f32, far: f32, at: Vec3
+
+# `styles` are ways to move, person, zombie, and one's own. `lead` is where the first one is led, and
+# `idle` for how long nobody has. `path` is how far it has come on the way it goes by itself.
+type Stage: who: World, crowd: Crowd, first: Id, mimes: Mimes, styles: list of Habits, style: number, errands: list of Errand, lead: Vec3, leads: truth, idle: f32, path: f32, faces: truth, rules: truth, body: number, bodies: list of Body, mouse: Vec2, seat: Seat, files: Assets, says: text, late: f32, step_ms: f32, luck: number, grown: f32
+
+# What the card needs.
+type Room: render: Render, floor: Copies, lines: Copies, ring: Model, dot: Model, limb: Model, head: Model
+
+tick = 0.0166666667
+built_high = 1.75
+
+# The floor has one soft hill, to see feet find their way on it.
+define floor_at(p: Vec3) -> f32:
+    x = p.x + 5.5
+    z = p.z + 4.5
+    0.9 * exp(0 - (x * x + z * z) / 7)
+
+# --- What comes in ---
+
+define bring(edit it: Stage, name: text, bytes: text):
+    it.says = ""
+    if ends_with(name, ".bvh"):
+        choose read_bvh(name, bytes):
+            ok(g) then learn_own(edit it, g)
+            error(why) then:
+                it.says = why
+    else:
+        choose read_glb(bytes):
+            ok(g) then:
+                if length(movement_names(g)) > 0: learn_own(edit it, g)
+                if length(g.parts) > 0: wear(edit it, g)
+            error(why) then:
+                it.says = why
+
+# One's own go with those of a person, so that there is something for every way to go.
+define learn_own(edit it: Stage, g: Glb):
+    edit m = it.styles[0]
+    before = length(m.takes)
+    why = learn(edit m, g)
+    if length(m.takes) is before: it.says = why
+    it.styles[0] = m
+    it.style = 0
+
+define wear(edit it: Stage, g: Glb):
+    choose rig_of(g):
+        ok(rig) then:
+            it.says = ""
+            box = box_of(whole_mesh(g, at_rest(g)))
+            tall = box.high.y - box.low.y
+            it.bodies = append(it.bodies, Body{model: on_card(g), rig: rig, legs: rig.rig_high * 1.85 / max(tall, 0.0001)})
+            put_on(edit it, length(it.bodies))
+        error(why) then:
+            if it.says is "": it.says = why
+
+# Everybody gets legs as long as the body has, so that the steps are its own.
+define put_on(edit it: Stage, body: number):
+    legs = if body is 0 then leg_length(person(built_high)) else it.bodies[body - 1].legs
+    was = if it.body is 0 then leg_length(person(built_high)) else it.bodies[it.body - 1].legs
+    it.body = body
+    it.grown = it.grown * legs / was
+    loop id in ids(it.who):
+        f = it.crowd.figures.items[id.slot]
+        it.crowd.figures.items[id.slot] = Figure{..f, build: person(f.build.high * legs / was)}
+    it.mimes = new_mimes()
+
+define style_of(bytes: text) -> Habits:
+    edit m = new_habits(person(built_high))
+    choose read_glb(bytes):
+        ok(g) then:
+            why = learn(edit m, g)
+            if why is not "": print_line(why)
+        error(why) then print_line(why)
+    m
+
+# --- Where they go ---
+
+define luck_of(edit it: Stage) -> f32:
+    it.luck = (it.luck * 1103515245 + 12345) % 2147483648
+    (it.luck // 65536 % 1000) / 1000
+
+woods = [vec3(0.82, 0.63, 0.4), vec3(0.72, 0.5, 0.3), vec3(0.88, 0.72, 0.5), vec3(0.62, 0.42, 0.26), vec3(0.78, 0.56, 0.38)]
+
+define add_one(edit it: Stage) -> Id:
+    i = population(it.who)
+    far = if i is 0 then 0 else 1.6 + sqrt(i) * 0.95
+    at = vec3(sin(i * 2.39996) * far, 0, cos(i * 2.39996) * far)
+    way = luck_of(edit it) * 6.28
+    high = if i is 0 then built_high else 1.6 + luck_of(edit it) * 0.3
+    id = create(edit it.who)
+    paint = if i is 0 then vec3(0.93, 0.26, 0.14) else woods[i % 5]
+    put(edit it.crowd.figures, it.who, id, figure(person(high * it.grown), vec3(at.x, floor_at(at), at.z), vec3(sin(way), 0, cos(way)), paint))
+    it.errands = append(it.errands, Errand{to: at, fast: 1.4, rests: luck_of(edit it) * 2})
+    id
+
+define make_many(edit it: Stage, n: number):
+    loop:
+        if population(it.who) >= n: break
+        _ = add_one(edit it)
+    all = ids(it.who)
+    loop i in n until length(all):
+        _ = remove(edit it.who, all[i])
+    if length(it.errands) > n: it.errands = part(it.errands, 0, n)
+
+# The way the first one goes when nobody leads it: large bends, a hill, a stop now and then.
+define stroll_at(t: f32) -> Vec3:
+    vec3(sin(t * 0.21) * 5.2, 0, sin(t * 0.33 + 0.6) * 4.6)
+
+define wish_to(f: Figure, to: Vec3, fast: f32) -> Vec3:
+    way = vec3(to.x - f.at.x, 0, to.z - f.at.z)
+    far = magnitude(way)
+    if far < 0.25 then vec3(0, 0, 0) else scale(way, min(fast, far * 1.6) / far)
+
+define lead_first(edit it: Stage, s: Screen, seconds: f32):
+    edit f = part_or(it.crowd.figures, it.who, it.first, figure(person(1), vec3(0, 0, 0), vec3(0, 0, 1)))
+    most = it.styles[it.style].fastest * 0.8
+    x = (if held(s, "right") or held(s, "d") then 1 else 0) - (if held(s, "left") or held(s, "a") then 1 else 0)
+    z = (if held(s, "down") or held(s, "s") then 1 else 0) - (if held(s, "up") or held(s, "w") then 1 else 0)
+    shown = mime_shows(it.mimes, it.styles[it.style], it.first)
+    asked = it.leads or x is not 0 or z is not 0
+    if shown.bound and asked: mime_take(edit it.mimes, it.styles[it.style], it.first, -1, 0)
+    if shown.bound and not asked:
+        # While it does one recording to its end, it goes where that goes.
+        f = Figure{..f, at: vec3(shown.at.x, f.at.y, shown.at.z), ahead: shown.ahead, wish: vec3(0, 0, 0), speed: shown.speed}
+        it.lead = f.at
+        it.idle = 0
+    else if x is not 0 or z is not 0:
+        it.idle = 0
+        way = norm(turn(quat_about(vec3(0, 1, 0), it.seat.turned), vec3(x, 0, z)))
+        it.lead = add(f.at, scale(way, 1.2))
+        f.wish = scale(way, min(most, if held(s, "shift") then 3.6 else 1.5))
+    else if it.leads or it.idle < 3:
+        # Near it walks, and far away it runs.
+        far = distance(vec3(it.lead.x, 0, it.lead.z), vec3(f.at.x, 0, f.at.z))
+        f.wish = wish_to(f, it.lead, min(most, if far > 3 then 3.8 else 1.5))
+        if not it.leads and far < 0.4: it.idle += seconds
+    else:
+        # Every now and then it runs, and then it stands and rests.
+        beat = it.path % 22
+        it.path += seconds * (if beat < 11 then 1 else if beat < 18 then 2.4 else 0.55)
+        it.lead = stroll_at(it.path)
+        f.wish = if beat > 19.8 then vec3(0, 0, 0) else wish_to(f, it.lead, min(most, 3.8))
+    f.face = if it.faces then vec3(sin(it.seat.turned), 0, cos(it.seat.turned)) else vec3(0, 0, 0)
+    put(edit it.crowd.figures, it.who, it.first, f)
+
+define lead_others(edit it: Stage, seconds: f32):
+    all = ids(it.who)
+    wide = 4.5 + sqrt(length(all)) * 0.75
+    most = it.styles[it.style].fastest * 0.8
+    # Where everybody is, to keep out of the way.
+    room = if it.body is 0 then 0.9 else 1.4
+    places = loop id in all: collect it.crowd.figures.items[id.slot].at
+    loop i in 1 until length(all):
+        edit e = it.errands[i]
+        edit f = it.crowd.figures.items[all[i].slot]
+        near = distance(vec3(e.to.x, 0, e.to.z), vec3(f.at.x, 0, f.at.z)) < 0.5
+        if near: e.rests -= seconds
+        if e.rests < 0:
+            way = luck_of(edit it) * 6.28
+            far = sqrt(luck_of(edit it)) * wide
+            e = Errand{to: vec3(sin(way) * far, 0, cos(way) * far), fast: if luck_of(edit it) < 0.25 then 3.2 else 1.1 + luck_of(edit it) * 0.6, rests: luck_of(edit it) * 3}
+        edit wish = wish_to(f, e.to, min(most, e.fast))
+        loop k, p in places:
+            if k is not i:
+                off = vec3(f.at.x - p.x, 0, f.at.z - p.z)
+                far = magnitude(off)
+                if far < room and far > 0.01: wish = add(wish, scale(off, (room - far) * 2.5 / far))
+        f.wish = wish
+        it.errands[i] = e
+        it.crowd.figures.items[all[i].slot] = f
+
+define pass_time(edit it: Stage, s: Screen):
+    it.late += min(s.step, 0.1)
+    loop:
+        if it.late < tick: break
+        it.late -= tick
+        lead_first(edit it, s, tick)
+        lead_others(edit it, tick)
+        walk(edit it.crowd, it.who, floor_at, tick)
+        began = monotonic_ms()
+        mime(edit it.mimes, it.styles[it.style], it.crowd, it.who, floor_at, tick)
+        it.step_ms = it.step_ms * 0.97 + (monotonic_ms() - began) * 0.03
+
+# --- The hand ---
+
+define use_hands(edit it: Stage, s: Screen, v: View):
+    mouse = vec2(s.mouse_x, s.mouse_y)
+    moved = sub2(mouse, it.mouse)
+    it.mouse = mouse
+    it.leads = held(s, "mouse_left")
+    if it.leads:
+        way = way_to(v, s.mouse_x, s.mouse_y)
+        far = if way.y < -0.02 then min(0 - v.eye.from.y / way.y, 60) else 60
+        p = add(v.eye.from, scale(way, far))
+        out = max(1, magnitude(vec3(p.x, 0, p.z)) / 13)
+        it.lead = vec3(p.x / out, 0, p.z / out)
+        it.idle = 0
+    if held(s, "mouse_right"): turn_seat(edit it, moved.x / s.scale, moved.y / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": turn_seat(edit it, 0, 0, pow(1.12, e.y))
+
+define turn_seat(edit it: Stage, x: f32, y: f32, closer: f32):
+    a = it.seat
+    it.seat = Seat{..a, turned: a.turned - x * 0.006, tilt: clamp(a.tilt + y * 0.005, 0.05, 1.4), far: clamp(a.far / closer, 3, 30)}
+
+# --- The picture ---
+
+define hall_light() -> Daylight:
+    Daylight{..day(12), sun: norm(vec3(-0.5, 0.8, 0.35)), sunlight: vec3(1.75, 1.7, 1.55), above: vec3(0.5, 0.56, 0.62), horizon: vec3(0.62, 0.74, 0.72), below: vec3(0.3, 0.32, 0.26), clouds: 0, stars: 0, fog: 70, reach: 18}
+
+define floor_mesh() -> Mesh:
+    edit m = new_mesh()
+    n = 96
+    loop i in 0 to n:
+        loop k in 0 to n:
+            # Finer near the middle, where the hill is.
+            x = bent_out((i / n - 0.5) * 2)
+            z = bent_out((k / n - 0.5) * 2)
+            here = vec3(x, 0, z)
+            y = floor_at(here)
+            slope = vec3((y - floor_at(vec3(x + 0.01, 0, z))) * 100, 1, (y - floor_at(vec3(x, 0, z + 0.01))) * 100)
+            m.corners = append(m.corners, Corner{at: vec3(x, y, z), facing: norm(slope), on: vec2(x, z)})
+    loop i in 0 until n:
+        loop k in 0 until n:
+            at = i * (n + 1) + k
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: at + n + 1}), Face{a: at + 1, b: at + n + 2, c: at + n + 1})
+    m
+
+define bent_out(x: f32) -> f32: x * 12 + x * x * x * x * x * 58
+
+# Rings painted on the floor, a stripe that lies on the hill as well.
+define line_mesh() -> Mesh:
+    edit m = new_mesh()
+    loop far in [3.0, 8.0, 13.0]:
+        loop i in 0 to 160:
+            a = i / 160 * 6.2831853
+            loop w in [far - 0.03, far + 0.03]:
+                p = vec3(sin(a) * w, 0, cos(a) * w)
+                m.corners = append(m.corners, Corner{at: vec3(p.x, floor_at(p) + 0.012, p.z), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+            if i > 0:
+                c = length(m.corners) - 4
+                m.faces = append(append(m.faces, Face{a: c, b: c + 1, c: c + 2}), Face{a: c + 1, b: c + 3, c: c + 2})
+    m
+
+define ring_mesh() -> Mesh: lathe([vec2(0.82, 0), vec2(1, 0), vec2(1, 0.02), vec2(0.82, 0.02), vec2(0.82, 0)], 48)
+define dot_mesh() -> Mesh: lathe([vec2(0, 0), vec2(1, 0), vec2(1, 0.02), vec2(0, 0.02)], 24)
+
+# One high and one wide, round to the eye. `foot` is how wide it is at the bottom.
+define round_mesh(full: f32, foot: f32) -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 to 12:
+        a = (i / 12 - 0.5) * 3.14159265
+        wide = 0.5 * pow(max(cos(a), 0), full) * (1 + (foot - 1) * (0.5 - sin(a) * 0.5))
+        loop k in 0 to 16:
+            b = k / 16 * 6.2831853
+            m.corners = append(m.corners, Corner{at: vec3(cos(b) * wide, sin(a) * 0.5, 0 - sin(b) * wide), facing: norm(vec3(cos(b) * cos(a), sin(a), 0 - sin(b) * cos(a))), on: vec2(0, 0)})
+    loop i in 0 until 12:
+        loop k in 0 until 16:
+            at = i * 17 + k
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: at + 17}), Face{a: at + 1, b: at + 18, c: at + 17})
+    m
+
+define begin(_s: Screen) -> Room:
+    edit it = Stage{
+        who: new_world(), crowd: new_crowd(), first: Id{slot: 0, turn: 0}, mimes: new_mimes(), styles: [style_of(embed "person.glb"), style_of(embed "zombie.glb")], style: 0, errands: [],
+        lead: vec3(0, 0, 0), leads: false, idle: 100, path: 0, faces: false, rules: false, body: 0, bodies: [], mouse: vec2(0, 0), seat: Seat{turned: 0.5, tilt: 0.3, far: 7.5, at: vec3(0, 0.9, 0)},
+        files: new_assets(), says: "", late: 0, step_ms: 0, luck: 7, grown: 1}
+    it.first = add_one(edit it)
+    choose read_glb(embed "../models/robot.glb"):
+        ok(g) then wear(edit it, g)
+        error(why) then print_line(why)
+    put_on(edit it, 0)
+    loop name in arguments:
+        if ends_with(name, ".glb") or ends_with(name, ".bvh"): bring(edit it, name, file_read(name))
+    slot_set("stage", it)
+    here = data_here()
+    Room{render: new_render(), floor: copies(model(floor_mesh()), keep_data([Copy{..here, paint: vec3(0.52, 0.66, 0.58)}]), linoleum), lines: copies(model(line_mesh()), keep_data([Copy{..here, paint: vec3(0.95, 0.96, 0.88)}]), linoleum),
+        ring: model(ring_mesh()), dot: model(dot_mesh()), limb: model(round_mesh(0.4, 0.82)), head: model(round_mesh(0.7, 0.75))}
+
+define data_here() -> Copy: copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))
+
+linoleum = Material{rough: 0.55, metal: 0, glow: 0, grain: 0.05, fine: 2}
+varnish = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.3, fine: 9}
+shining = Material{rough: 0.9, metal: 0, glow: 0.5, grain: 0, fine: 1}
+
+define marked(p: Vec3, wide: f32, paint: Vec3) -> Copy: copy(vec3(p.x, floor_at(p) + 0.006, p.z), vec3(wide, 1, wide), paint)
+
+define frame(before: Room, s: Screen) -> Room:
+    edit room = before
+    edit it = taken()
+    loop path in arrivals(edit it.files):
+        bring(edit it, path, asset_or(it.files, path, ""))
+        forget(edit it.files, path)
+    if length(it.files.missing) > 0:
+        it.says = "the file could not be fetched"
+        it.files = new_assets()
+    pass_time(edit it, s)
+    f = it.crowd.figures.items[it.first.slot]
+    # The eye comes after, softly.
+    it.seat = Seat{..it.seat, at: mix(it.seat.at, vec3(f.at.x * 0.8, 0.85 + f.at.y * 0.8, f.at.z * 0.8), 1 - exp(-2.2 * min(s.step, 0.1)))}
+    away = it.seat.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
+    v = view(s, eye_round(it.seat.at, it.seat.turned, it.seat.tilt, away), hall_light())
+    use_hands(edit it, s, v)
+    edit held_all = skeletons(it.crowd, new_column(), it.who)
+    if not it.rules: mimed(edit held_all, it.mimes, it.crowd, it.who)
+    edit all = [room.floor, room.lines]
+    if it.body is 0:
+        loop k in 0 until bone_count:
+            found = bones(it.crowd, it.who, held_all, k)
+            if length(found) > 0: all = append(all, copies(if k is 4 then room.head else room.limb, data(found), varnish))
+    else:
+        edit actors: list of Actor = []
+        edit worn = it.bodies[it.body - 1]
+        loop id in ids(it.who): actors = append(actors, puppet(worn.rig, it.crowd.figures.items[id.slot].build, held_all.poses[id.slot]))
+        all = all + actors_of(edit worn.model, actors)
+        it.bodies[it.body - 1] = worn
+    all = all + marks(room, it, f, held_all)
+    draw_scene(edit room.render, v, all)
+    slot_set("stage", it)
+    room
+
+# Where it is led, where it thinks it will be during the next second, and the feet that stand.
+define marks(room: Room, it: Stage, f: Figure, all: Skeletons) -> list of Copies:
+    edit rings = [marked(it.lead, 0.24, vec3(0.93, 0.26, 0.14))]
+    edit dots: list of Copy = []
+    loop i in 1 to 6:
+        t = i / 6
+        dots = append(dots, marked(add(f.at, add(scale(f.wish, t), scale(sub(f.speed, f.wish), (1 - exp(-4 * t)) / 4))), 0.035 + 0.004 * i, vec3(0.93, 0.26, 0.14)))
+    if not it.rules:
+        shown = mime_shows(it.mimes, it.styles[it.style], it.first)
+        j = all.joints[it.first.slot]
+        if shown.left_stands: rings = append(rings, marked(add(j.ankle_left, scale(shown.ahead, 0.07)), 0.16, vec3(1, 1, 0.92)))
+        if shown.right_stands: rings = append(rings, marked(add(j.ankle_right, scale(shown.ahead, 0.07)), 0.16, vec3(1, 1, 0.92)))
+    [copies(room.ring, data(rings), shining), copies(room.dot, data(dots), shining)]
+
+# --- For the page: it keeps nothing itself ---
+
+define taken() -> Stage:
+    it: Stage = slot_get("stage")
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("stage", 0)
+    it
+
+define seen() -> Stage: slot_get("stage")
+
+define shown_first() -> Shown:
+    it = seen()
+    mime_shows(it.mimes, it.styles[it.style], it.first)
+
+# A file that was dropped: `kind` is "bvh" or "glb" as 0 or 1.
+public define fetch_file(n: number, kind: number):
+    edit it = taken()
+    it.says = ""
+    want(edit it.files, "dropped/{n}.{if kind is 0 then "bvh" else "glb"}")
+    slot_set("stage", it)
+
+public define is_done() -> truth: length(seen().files.coming) is 0
+public define what_is_wrong() -> text: seen().says
+
+# Every recording in the way of moving that is chosen: its name, seconds, and whether it is mirrored.
+public define takes_of() -> text:
+    it = seen()
+    join(loop t in it.styles[it.style].takes: collect "{t.name}|{t.count / 30}|{if t.mirrored then 1 else 0}", "\n")
+
+public define take_now() -> number: shown_first().take
+public define seconds_now() -> f32: shown_first().seconds
+public define speed_now() -> f32: magnitude(seen().crowd.figures.items[seen().first.slot].speed)
+public define mime_took() -> f32: seen().step_ms
+public define style_now() -> number: seen().style
+public define takes_known() -> number: length(seen().styles[seen().style].takes)
+public define body_now() -> number: seen().body
+public define bodies_known() -> number: length(seen().bodies)
+
+# The first one does recording `take` from there to its end.
+public define do_take(take: number, seconds: f32):
+    edit it = taken()
+    mime_take(edit it.mimes, it.styles[it.style], it.first, take, seconds)
+    slot_set("stage", it)
+
+public define set_style(style: number):
+    edit it = taken()
+    it.style = style
+    # Moments in one are not moments in the other.
+    it.mimes = new_mimes()
+    slot_set("stage", it)
+
+public define set_body(body: number):
+    edit it = taken()
+    put_on(edit it, body)
+    slot_set("stage", it)
+
+public define set_rules(on: truth):
+    edit it = taken()
+    it.rules = on
+    slot_set("stage", it)
+
+public define set_faces(on: truth):
+    edit it = taken()
+    it.faces = on
+    slot_set("stage", it)
+
+public define set_many(n: number):
+    edit it = taken()
+    make_many(edit it, max(n, 1))
+    slot_set("stage", it)
+
+public define look_around(x: f32, y: f32, closer: f32):
+    edit it = taken()
+    turn_seat(edit it, x, y, closer)
+    slot_set("stage", it)
+
+define main() -> number:
+    show("Orion: figures that move as people did", 1280, 760, begin, frame)
+    0

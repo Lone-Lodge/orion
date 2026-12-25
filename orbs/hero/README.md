@@ -42,6 +42,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | what it wants | `no_hands` `hands_to` |
 | a step of time, before `lead` | `move_heroes` |
 | how it is | `carried_by` `is_climbing` `is_airborne` `eyes_of` |
+| what a camera behind it sees past | `clear_past` |
 
 [`steer`](../steer) makes `Hands` out of keys, pads and fingers easy, and `examples/tower` is
 a ruin to try all of it in. A step there takes about 0.2 ms on one core.

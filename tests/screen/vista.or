@@ -1,0 +1,125 @@
+# What the orb `vista` draws, by what it should look like: ground wherever one is, the same when
+# one comes back, plants, water, and a hill that somebody drew. tools/screen_test.sh runs it.
+
+use gpu
+use render
+use roam
+use rules
+use shape
+use terrain
+use vista
+
+wide = 96
+high = 64
+room = 500
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+# How many of the pixels in the rows are blue most of all, as only the sky is here at noon.
+define blue_in(p: list of u32, low: number, top: number) -> number:
+    edit n = 0
+    loop at in low * wide until top * wide:
+        c = p[at] as number
+        if c // 65536 % 256 > c % 256 + 12: n += 1
+    n
+
+define differ(a: list of u32, b: list of u32) -> number:
+    edit sum = 0
+    loop i, c in a:
+        a_green = c // 256 % 256 as number
+        b_green = b[i] // 256 % 256 as number
+        sum += abs(a_green - b_green)
+    sum / length(a)
+
+# Stands in a place of the world until all is made.
+define stand(edit v: Vista, home: Home, at: Vec3, land: Terrain):
+    loop n in 0 until 400:
+        see(edit v, home, at, vec3(0, 0, 0), 60, (_s: Square) -> Terrain: land)
+        if n > 0 and is_settled(v): break
+
+# Light takes some pictures to settle.
+define picture_of(edit r: Render, v: Vista, eye: Eye, times: number = 12) -> list of u32:
+    light = Daylight{..day(12), clouds: 0, haze: 0}
+    loop _i in 0 until times: draw_scene(edit r, View{width: wide, height: high, time: 0, step: 0, eye: eye, light: light, lamps: []}, scenery(v) + waters(v))
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(_name) then _ = 0
+        error(why) then
+            print_line("SKIP {why}")
+            return 0
+    edit wrong = 0
+    # Dry, so that what is blue is sky.
+    land = new_terrain(5, Nature{..usual_nature(), sea: -1, high: 60})
+    home = Home{east: 0, south: 0}
+    edit v = new_vista(2500, room)
+    edit r = new_render()
+    foot = high_at(land, vec3(0, 0, 0))
+    at = vec3(0, foot + 12, 0)
+    eye = eye_at(at, vec3(0, foot + 2, -30), 0.9)
+    stand(edit v, home, at, land)
+    wrong += tell("all is made in the end", is_settled(v), "{waiting(v.ground)} {waiting(v.woods)} {waiting(v.herbs)} left")
+    here = picture_of(edit r, v, eye)
+    wrong += tell("there is ground below", blue_in(here, high * 5 // 8, high) < 30, "{blue_in(here, high * 5 // 8, high)} blue")
+    wrong += tell("and sky above", blue_in(here, 0, 6) > 200, "{blue_in(here, 0, 6)} blue")
+    stood = choose height_in(v, vec3(3, 0, 4)):
+        some(h) then h
+        none then -999
+    wrong += tell("one stands on the ground there is", abs(stood - high_at(land, vec3(3, 0, 4))) < 0.3, "{stood} on {high_at(land, vec3(3, 0, 4))}")
+
+    # A hundred and twenty kilometres away and back, by ten kilometres at a time.
+    edit holes = 0
+    loop n in 1 until 13:
+        far_home = Home{east: (n * 10240) as i32, south: 0}
+        over = high_at(land, vec3(n * 10240, 0, 0))
+        eye_there = vec3(0, over + 12, 0)
+        # One look only: what is large must be there at once.
+        loop _i in 0 until 6: see(edit v, far_home, eye_there, vec3(0, 0, 0), 40, (_s: Square) -> Terrain: land)
+        if n % 6 is 0: holes = max(holes, blue_in(picture_of(edit r, v, eye_at(eye_there, vec3(0, over - 8, -30), 0.9)), high * 3 // 4, high))
+    wrong += tell("ground is there as soon as one comes", holes < 30, "{holes} blue")
+    wrong += tell("no more is kept than there is room for", length(v.ground.things) <= room, "{length(v.ground.things)}")
+    stand(edit v, home, at, land)
+    again = picture_of(edit r, v, eye)
+    wrong += tell("it is the same when one comes back", differ(here, again) < 3, "{differ(here, again)}")
+
+    # From a home of another place the same is seen.
+    moved_home = Home{east: 256, south: -512}
+    by = moved(home, moved_home)
+    stand(edit v, moved_home, add(at, by), land)
+    move_picture(edit r, by)
+    from_there = picture_of(edit r, v, Eye{..eye, from: add(eye.from, by), at: add(eye.at, by)}, 3)
+    wrong += tell("and the same from another home", differ(here, from_there) < 5, "{differ(here, from_there)}")
+    stand(edit v, home, at, land)
+    move_picture(edit r, moved(moved_home, home))
+
+    ridge = Line{..draw_land(1, "ridge", [vec3(-60, 0, -60), vec3(60, 0, -60)]), high: 90}
+    raised = with_lines(land, [ridge])
+    changed_in(edit v, vec3(-200, 0, -200), vec3(200, 0, 200))
+    stand(edit v, home, at, raised)
+    behind = picture_of(edit r, v, eye)
+    wrong += tell("a hill somebody drew stands in the way of the sky", blue_in(behind, 0, high // 2) < blue_in(here, 0, high // 2) - 300, "{blue_in(behind, 0, high // 2)} by {blue_in(here, 0, high // 2)}")
+
+    wet = new_terrain(5, Nature{..usual_nature(), sea: 1, high: 5})
+    changed_in(edit v, vec3(-9000, 0, -9000), vec3(9000, 0, 9000))
+    stand(edit v, home, vec3(0, 12, 0), wet)
+    is_wet = choose water_in(v, vec3(0, 0, 0)):
+        some(_w) then true
+        none then false
+    wrong += tell("where the sea is there is water", is_wet, "dry")
+    _sea = picture_of(edit r, v, eye_at(vec3(0, 12, 0), vec3(0, 8, -30), 0.9))
+
+    edit s = new_stock(32)
+    block = copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))
+    held = put_things(edit s, loop _i in 0 until 70: collect block)
+    full = s.room
+    loop _i in 0 until 40:
+        more = put_things(edit s, [block, block])
+        take_things(edit s, more)
+    wrong += tell("what is taken leaves room for others", s.room is full or s.room is full * 2, "{s.room} from {full}")
+    take_things(edit s, held)
+    card_stop()
+    print_line("vista: seen")
+    if wrong > 0 then 1 else 0

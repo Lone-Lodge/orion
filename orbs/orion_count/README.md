@@ -19,7 +19,10 @@ orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
   and it is copied only then (`own_given`). A field that is written in leaves its
   record for as long as that takes (`field_move`, `field_back`).
 - A value read from a variable, list, table or record needs no count of its own
-  while nothing between the read and its last use can give anything back.
+  while nothing between the read and its last use can give anything back. For a variable
+  that goes for every way between the two, through loops and past an `if`.
+- A **write** in a list that nobody reads the answer of is not counted: who holds the list
+  still does.
 - A word that **may be a number** is counted by what it was when it came: a number can
   equal the address some value gets later, in a web page often. `orion_hold_sure`
   answers with the word when it is a value and with 0 when it is not, and that answer

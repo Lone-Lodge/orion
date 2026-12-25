@@ -114,6 +114,15 @@ sleep 4
 [ ! -f build/live/harbour/took.4 ] || wrong "a remark started the game again"
 [ "$(ask stop)" = "all boats are in" ] || wrong "the new code does not run"
 wait "$game" || wrong "orbit run did not end well"
+
+# What is saved while the first version is still being built comes in too.
+mkdir ../early; cp harbour.or harbour.scene ../early; cd ../early || exit 1
+"$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
+until [ -s out.txt ] || [ -f harbour ] || [ -f harbour.exe ] || ! kill -0 "$game" 2>/dev/null; do sleep 0.02; done
+sed -i.old 's/"all boats are in"/"every boat is in"/' harbour.or
+version_is 3 || wrong "what was saved while it was built never came into the game"
+[ "$(ask stop)" = "every boat is in" ] || wrong "what was saved while it was built is not what runs"
+wait "$game" || wrong "orbit run did not end well the second time"
 cd ..
 [ "$fail" = 0 ] && echo "  bridge: green"
 exit "$fail"

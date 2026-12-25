@@ -56,4 +56,4 @@ _ = rebuild_near(edit built, lines_to_build(p.land), ground_of(p.land), plan_rul
 - A path ends at a river: draw a road if there is to be a bridge.
 
 Five lines with a town, a forest and a river take about 15 ms to plan. `examples/realm` is
-a country to draw on.
+a country to draw on. To draw it all, use [`country`](../country).

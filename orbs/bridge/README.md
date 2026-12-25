@@ -27,7 +27,8 @@ loop:
 - **In a page too**, with `orbit run --page file.or`: code, files, pictures and `orbit ask`
   work as they do for a window. The page is served on this computer only.
 - **From the game to the file.** `save_thing(edit live, path, parts)` writes the values that
-  are other than the file says, and `add_thing` and `remove_thing` a whole thing. Every
+  are other than the file says, `change_thing(edit live, path, field, value)` one of them,
+  and `add_thing` and `remove_thing` a whole thing. Every
   other line stands as it was, comments too.
 - **From whoever asks.** `orbit ask` talks to the program that is running:
 
@@ -45,12 +46,14 @@ harbour.mole: wall.height = 5
 | | |
 |---|---|
 | look | `state` `things [path]` `see <path>` `help` |
-| change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` |
+| change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` |
 | see it | `picture [name]` |
 | time | `pause` `go` `step [n]` `back [n]` |
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
   it does not read, the answer says why, and the file is as it was.
+- **A change can be undone**, `orbit ask undo`, a hundred of them, but not over what somebody
+  has written in the file since.
 - **Time goes back** since a game is a value: `back 60` is how it was 60 steps ago. The file
   stays as it is now, so change a wall, go back, and see what would have happened.
 - **An AI can see the game.** `orbit ask picture before` answers `build/pictures/before.png`,
@@ -64,7 +67,7 @@ if picture_asked(live): give_picture(edit live, s.width, s.height, screen_pixels
   `screen_pixels` is from `gpu`. Any list of pixels does, so a game without a window can
   draw a map of itself.
 - **Questions of the game's own**: what the bridge does not know comes in `asked(live)`, and
-  `answer` answers it. `ask` and `last_answer` do the same from inside the program, for a
+  `answer` answers it. `ask_game` and `last_answer` do the same from inside the program, for a
   page or a line to type in.
 
 ## Not in what you hand over
@@ -77,8 +80,9 @@ can ask, and web pages that try are hung up on.
 | | |
 |---|---|
 | in the loop | `open_bridge` `meet` `usual_port` |
-| to the file | `save_thing` `add_thing` `remove_thing` |
-| questions | `asked` `answer` `ask` `last_answer` `ask_bridge` |
+| to the file | `save_thing` `change_thing` `add_thing` `remove_thing` `undo_change` |
+| what a thing has | `values_of` |
+| questions | `asked` `answer` `ask_game` `last_answer` `ask_bridge` |
 | pictures | `picture_asked` `give_picture` |
 | how it is | `bridge_step` `bridge_why` |
 | no file, as in a page | `give_text` `bridge_text` |

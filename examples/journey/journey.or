@@ -1,0 +1,809 @@
+# A country without an end to walk, run and fly through, with no loading: mountains, woods
+# and seas as far as one sees, a village every other kilometre, roads between them and people
+# who go about their day whether anybody looks or not.
+#
+#   orbit run journey.or           in a window: W A S D walk, shift runs, F flies, space and C
+#                                  go up and down, B lights a beacon, the mouse looks around
+#   orbit run journey.or -- count  goes a long way, says what it took, and if it is the same
+#                                  when one comes back
+#   orbit web journey.or           for the page, where index.html has the map
+
+use gpu
+use motion
+use render
+use roam
+use rules
+use shape
+use terrain
+use vista
+use window
+
+cell = 2048
+# Two to the power of this many of the smallest squares of ground to a region.
+cell_size = 6
+see_far = 12000
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+gate = 9000
+
+# --- The country, which is nothing but a number and these rules ---
+
+# A place where people have settled, or not. In whole metres of the world.
+type Hamlet: lies: truth, east: number, south: number, seed: number
+
+# Two kilometres by two of the country. `lines` are the roads and houses, and the first `drawn`
+# of them are in `land`. `plain` are the first `built` houses as they are seen from far away, counted from
+# the village.
+type Region: hamlet: Hamlet, lines: list of Line, drawn: number, land: Terrain, houses: list of Line, built: number, plain: list of list of Shown, folk: list of Walker
+
+# Somebody who goes to and fro along `way`, counted from the village: `long` metres, and
+# `rests` seconds in each end. Where they are goes by the clock, so nobody has to be counted
+# when there is no one to see them.
+type Walker: way: Spline, long: f32, pace: f32, rests: f32, late: f32, high: f32, paint: Vec3
+
+define country() -> Terrain:
+    new_terrain(11, Nature{..usual_nature(), high: 430, wide: 6400, sea: -0.2, broad: 4})
+
+define roll(seed: number, n: number) -> number:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    b ^ (b >> 13)
+
+define chance(seed: number, n: number) -> f32: (roll(seed, n) & 65535) / 65536
+
+define hamlet_at(land: Terrain, i: number, k: number) -> Hamlet:
+    seed = roll(roll(land.seed, i), k)
+    loop n in 0 until 9:
+        x = i * cell + 560 + roll(seed, n * 2) % 928
+        z = k * cell + 560 + roll(seed, n * 2 + 1) % 928
+        here = high_at(land, vec3(x, 0, z))
+        if here > 3 and here < 120:
+            edit most: f32 = 0
+            loop p in [vec3(50, 0, 0), vec3(-50, 0, 0), vec3(0, 0, 50), vec3(0, 0, -50), vec3(90, 0, 20), vec3(-90, 0, -20)]:
+                there = high_at(land, vec3(x + p.x, 0, z + p.z))
+                most = max(most, if there < 2 then 99 else abs(there - here))
+            if most < 7: return Hamlet{lies: true, east: x, south: z, seed: seed}
+    Hamlet{lies: false, east: i * cell + cell // 2, south: k * cell + cell // 2, seed: seed}
+
+first_parts = ["Björk", "Gran", "Sten", "Norr", "Ek", "Lund", "Älv", "Varg", "Räv", "Hav", "Ull", "Sol", "Ask", "Tall", "Korp", "Vinter", "Humle", "Kvarn"]
+last_parts = ["by", "torp", "hult", "vik", "näs", "ås", "stad", "bo", "mark", "inge", "rum", "sjö"]
+
+define name_for(h: Hamlet) -> text: "{first_parts[roll(h.seed, 71) % length(first_parts)]}{last_parts[roll(h.seed, 72) % length(last_parts)]}"
+
+# The road from a village to the one east or south of it, whichever of them asks, or nothing
+# where there is water in the way. It crosses the border straight across.
+define road_between(land: Terrain, a: Hamlet, b: Hamlet, i: number, k: number, east: truth) -> list of Vec3:
+    if not a.lies or not b.lies: return []
+    from = vec3(a.east, 0, a.south)
+    to = vec3(b.east, 0, b.south)
+    border = if east then vec3((i + 1) * cell, 0, (from.z + to.z) / 2) else vec3((from.x + to.x) / 2, 0, (k + 1) * cell)
+    out = if east then vec3(120, 0, 0) else vec3(0, 0, 120)
+    bend_by = (chance(a.seed, if east then 31 else 32) - 0.5) * 260
+    aside = if east then vec3(0, 0, bend_by) else vec3(bend_by, 0, 0)
+    points = [from, add(mix(from, border, 0.5), aside), sub(border, out), border, add(border, out), sub(mix(border, to, 0.5), aside), to]
+    way = spline(points, 40)
+    loop p in way.points:
+        if high_at(land, p) < 1.2: return []
+    way.points
+
+# The half of a road that lies in a region, from its village to the border.
+define half_road(road: list of Vec3, border: f32, east: truth, first: truth) -> list of Vec3:
+    edit half: list of Vec3 = []
+    loop p in road:
+        off = (if east then p.x else p.z) - border
+        if (if first then off <= 0.5 else off >= -0.5): half = append(half, p)
+    if first then half else reversed(half)
+
+# Its roads to the east, south, west and north, each a piece to make by itself.
+define road_of(land: Terrain, i: number, k: number, n: number) -> list of Vec3:
+    h = hamlet_at(land, i, k)
+    if not h.lies: return []
+    if n is 0: return half_road(road_between(land, h, hamlet_at(land, i + 1, k), i, k, true), (i + 1) * cell, true, true)
+    if n is 1: return half_road(road_between(land, h, hamlet_at(land, i, k + 1), i, k, false), (k + 1) * cell, false, true)
+    if n is 2: return half_road(road_between(land, hamlet_at(land, i - 1, k), h, i - 1, k, true), i * cell, true, false)
+    half_road(road_between(land, hamlet_at(land, i, k - 1), h, i, k - 1, false), k * cell, false, false)
+
+define region_at(land: Terrain, i: number, k: number, roads: list of list of Vec3) -> Region:
+    h = hamlet_at(land, i, k)
+    edit lines: list of Line = []
+    edit folk: list of Walker = []
+    if h.lies:
+        middle = vec3(h.east, 0, h.south)
+        loop r, road in roads:
+            # In short lines, so that a square of ground only has to ask those close to it.
+            loop n in 0 until (length(road) + 4) // 6:
+                some_of = part(road, n * 6, min(length(road), n * 6 + 7))
+                if length(some_of) > 1: lines = append(lines, Line{..draw_land(length(lines) + 1, "road", some_of), wide: 4})
+            if length(road) > 6: folk = append(folk, walker(h, loop p in road: collect sub(p, middle), 100 + r, 1.45))
+        houses = houses_round(h, roads)
+        loop n, l in houses:
+            lines = append(lines, Line{..l, id: length(lines) + 1})
+            door = sub(l.points[0], middle)
+            # From their own door to the street, along it, and to the square.
+            goal = round_at(chance(h.seed, n + 200))
+            folk = append(folk, walker(h, [scale(door, 0.92), scale(door, 0.55), vec3(goal.x * 5, 0, goal.y * 5)], n, 0.9 + chance(h.seed, n + 240) * 0.6))
+    nothing: list of Shown = []
+    none_yet = loop _f in forms: collect nothing
+    Region{hamlet: h, lines: lines, drawn: 0, land: land, houses: loop l in lines where l.kind is "house": collect l, built: 0, plain: none_yet, folk: folk}
+
+define walker(h: Hamlet, points: list of Vec3, n: number, pace: f32) -> Walker:
+    way = spline(points, 2)
+    coats = [vec3(0.7, 0.25, 0.2), vec3(0.25, 0.4, 0.65), vec3(0.85, 0.65, 0.25), vec3(0.35, 0.5, 0.3), vec3(0.6, 0.45, 0.6), vec3(0.85, 0.8, 0.7)]
+    Walker{way: way, long: spline_length(way), pace: pace, rests: 4 + chance(h.seed, n + 300) * 14, late: chance(h.seed, n + 320) * 900, high: 1.35 + chance(h.seed, n + 340) * 0.5, paint: coats[roll(h.seed, n + 360) % length(coats)]}
+
+# Houses in two rings around the square, where no road goes.
+define houses_round(h: Hamlet, roads: list of list of Vec3) -> list of Line:
+    edit out: list of Line = []
+    count = 9 + roll(h.seed, 50) % 9
+    loop n in 0 until count:
+        ring = if n % 3 is 2 then 58 else 30
+        r = round_at(n / count + (chance(h.seed, n + 60) - 0.5) * 0.04)
+        at = vec3(h.east + r.x * ring, 0, h.south + r.y * ring)
+        along = scale(vec3(0 - r.y, 0, r.x), 4 + chance(h.seed, n + 90) * 2.5)
+        edit is_free = true
+        loop road in roads:
+            loop p in road:
+                if distance(p, vec3(h.east, 0, h.south)) < 130 and distance(p, at) < 40 and near_road(road, at) < 10: is_free = false
+        if is_free: out = append(out, draw_land(0, "house", [sub(at, along), add(at, along)]))
+    out
+
+define near_road(road: list of Vec3, at: Vec3) -> f32:
+    s = straight(road)
+    distance(spline_at(s, spline_near(s, at)).at, at)
+
+# One step on the way to a finished region: some of the lines, and last the houses.
+define go_on(r: Region) -> Region:
+    if r.drawn < length(r.lines):
+        many = min(length(r.lines), r.drawn + 3)
+        return Region{..r, drawn: many, land: with_lines(r.land, part(r.lines, 0, many))}
+    middle = vec3(r.hamlet.east, 0, r.hamlet.south)
+    house = part(houses_of(r), r.built, min(r.built + 1, length(r.houses)))
+    built = build(house, ground_round(r.land, middle), plain_rules)
+    Region{..r, built: r.built + 1, plain: loop i, f in forms: collect r.plain[i] + pieces(built, f)}
+
+define is_ready(r: Region) -> truth: r.drawn >= length(r.lines) and r.built >= length(r.houses)
+
+# What is built is counted from the village, or the stones would lie a centimetre or two
+# wrong far away from the middle of the world.
+define houses_of(r: Region) -> list of Line:
+    middle = vec3(r.hamlet.east, 0, r.hamlet.south)
+    loop l in r.houses: collect Line{..l, points: loop p in l.points: collect sub(p, middle)}
+
+define ground_round(land: Terrain, middle: Vec3) -> function(Vec3) -> f32:
+    (p: Vec3) -> f32: high_at(land, add(middle, p))
+
+# --- Who goes where, by the clock ---
+
+type Stand: at: Vec3, ahead: Vec3, goes: truth
+
+define stand_of(w: Walker, time: f32) -> Stand:
+    lap = w.long / w.pace
+    all = 2 * (lap + w.rests)
+    gone = time + w.late
+    t = gone - floor(gone / all) * all
+    back = t >= lap + w.rests
+    u = if back then t - lap - w.rests else t
+    far = min(u * w.pace, w.long)
+    spot = spline_at(w.way, if back then w.long - far else far)
+    Stand{at: spot.at, ahead: if back then scale(spot.ahead, -1) else spot.ahead, goes: u < lap}
+
+# --- What is kept ---
+
+# `regions` are those near, and `mine` is the one whose village is built stone by stone.
+# `crowd` is counted from `crowd_home`, and `who` in it plays the parts in `cast`.
+type Trip: base: Terrain, home: Home, regions: Roam<Region>, regions_begun: Begun<list of Vec3>, vista: Vista, me: Vec3, speed: Vec3, me_id: Id, who: World, crowd: Crowd, crowd_home: Home, cast: list of Part_played, fine: Detail, marks: list of Mark, clock: f32, late: f32, flight: Flight, worst: number, render: Render, looks: Things
+
+type Part_played: square: Square, n: number, id: Id
+
+# The village that is built stone by stone, and its stones on the card.
+type Detail: square: Square, built: list of Built, stones: list of Given, home: Home, there: truth, count: number
+
+# A beacon that somebody has lit, in metres of the world.
+type Mark: east: number, south: number
+
+# On the way to a place far off, `gone` from 0 to 1.
+type Flight: goes: truth, from_east: number, from_south: number, to_east: number, to_south: number, high: f32, gone: f32, takes: f32
+
+type Things: forms: list of Model, bones: list of Model, ball: Model, pole: Model
+
+# What the hands and the page ask for. `ahead` and `aside` are from -1 to 1.
+type Hands: turned: f32, tilt: f32, far: f32, hour: f32, ahead: f32, aside: f32, up: f32, runs: truth, flies: truth
+
+nowhere_square = Square{size: 99, i: 0, k: 0}
+stays = Flight{goes: false, from_east: 0, from_south: 0, to_east: 0, to_south: 0, high: 0, gone: 0, takes: 1}
+
+define hands() -> Hands: slot_get("hands")
+define hold(h: Hands): slot_set("hands", h)
+
+define new_trip() -> Trip:
+    base = country()
+    # A village by the sea, to begin with.
+    h = hamlet_at(base, first_region.i, first_region.k)
+    home = Home{east: (h.east // 256 * 256) as i32, south: (h.south // 256 * 256) as i32}
+    me = vec3(h.east - home.east + 6, high_at(base, vec3(h.east + 6, 0, h.south + 34)), h.south - home.south + 34)
+    hold(Hands{turned: 0.3, tilt: 0.16, far: 7, hour: 9.5, ahead: 0, aside: 0, up: 0, runs: false, flies: false})
+    edit it = Trip{
+        base: base, home: home, regions: new_roam(cell, 1, 3400, 36), regions_begun: nothing_begun(), vista: new_vista(see_far), me: me, speed: vec3(0, 0, 0), me_id: Id{slot: 0, turn: 0},
+        who: new_world(), crowd: new_crowd(), crowd_home: home, cast: [], fine: Detail{square: nowhere_square, built: [], stones: [], home: home, there: false, count: 0},
+        marks: [], clock: 0, late: 0, flight: stays, worst: 0, render: new_render(), looks: new_things()}
+    seat_me(edit it)
+    it
+
+first_region = Square{size: 0, i: 3, k: 2}
+
+define new_things() -> Things:
+    ball = model(ball_mesh(10, 14))
+    Things{forms: loop f in forms: collect model(form_mesh(f)), bones: loop k in 0 until bone_count: collect if k < 4 then model(stone_mesh(vec3(1, 1, 1), 0.2)) else ball, ball: ball, pole: model(lathe([vec2(0.5, 0), vec2(0.35, 1)], 7))}
+
+define ball_mesh(rows: number, sides: number) -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 to rows:
+        up = round_at(i / rows * 0.5 - 0.25)
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            p = vec3(up.x * r.x, up.y, 0 - up.x * r.y)
+            m.corners = append(m.corners, Corner{at: scale(p, 0.5), facing: p, on: vec2(0, 0)})
+    loop i in 0 until rows:
+        loop k in 0 until sides:
+            a = i * (sides + 1) + k
+            b = a + sides + 1
+            m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: b}), Face{a: a + 1, b: b + 1, c: b})
+    m
+
+# --- A step of it ---
+
+define land_at(regions: Roam<Region>, base: Terrain, s: Square) -> Terrain:
+    if s.size > cell_size: return base
+    by = cell_size - s.size
+    slot = made_at(regions, Square{size: 0, i: s.i >> by, k: s.k >> by})
+    if slot < 0: return base
+    if is_ready(regions.things[slot]) then regions.things[slot].land else base
+
+define flat(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
+
+# The regions near, a piece at a time. When one is ready the ground by its lines is made anew,
+# if somebody has come so fast that it was there already.
+define settle(edit it: Trip, times: number):
+    roam_to(edit it.regions, it.home, flat(it.me), scale(it.speed, 2))
+    base = it.base
+    if waiting(it.regions) > 0:
+        _ = make_in_pieces(edit it.regions, edit it.regions_begun, 0, 4, (s: Square, n: number) -> list of Vec3: road_of(base, s.i, s.k, n), (s: Square, roads: list of list of Vec3) -> Region: region_at(base, s.i, s.k, roads))
+        roam_to(edit it.regions, it.home, flat(it.me))
+    edit left = times
+    began = monotonic_ms()
+    loop slot in nearest_first(it):
+        loop:
+            if left < 1 or is_ready(it.regions.things[slot]): break
+            r = go_on(it.regions.things[slot])
+            it.regions.things[slot] = r
+            # One is enough where they are slow.
+            left = if monotonic_ms() > began then 0 else left - 1
+            if is_ready(r):
+                loop l in r.lines: changed_by(edit it, l)
+        if left < 1: break
+
+define nearest_first(it: Trip) -> list of number:
+    slots = loop slot in it.regions.shown where not is_ready(it.regions.things[slot]): collect slot
+    if length(slots) < 2: return slots
+    offs = loop slot in 0 until length(it.regions.squares): collect far_off(it.regions, it.home, it.regions.squares[slot], flat(it.me))
+    sorted(slots, order_of{less: (a: number, b: number): offs[a] < offs[b]})
+
+define changed_by(edit it: Trip, l: Line):
+    shift = vec3(it.home.east, 0, it.home.south)
+    edit low = sub(l.points[0], shift)
+    edit top = low
+    loop q in l.points:
+        p = sub(q, shift)
+        low = vec3(min(low.x, p.x), 0, min(low.z, p.z))
+        top = vec3(max(top.x, p.x), 0, max(top.z, p.z))
+    wide = vec3(12, 0, 12)
+    changed_in(edit it.vista, sub(low, wide), add(top, wide))
+
+# Where a village is, counted from `home`.
+define middle_of(h: Hamlet, home: Home) -> Vec3: vec3(h.east - home.east, 0, h.south - home.south)
+
+define ground_under(it: Trip, p: Vec3) -> f32:
+    choose height_in(it.vista, p):
+        some(h) then h
+        none then high_at(it.base, vec3(it.home.east + p.x, 0, it.home.south + p.z))
+
+define surface_under(it: Trip, p: Vec3) -> f32:
+    ground = ground_under(it, p)
+    choose water_in(it.vista, p):
+        some(w) then max(ground, w)
+        none then ground
+
+# The one who walks is a figure among the others.
+define seat_me(edit it: Trip):
+    h = hands()
+    it.who = new_world()
+    it.crowd = new_crowd()
+    it.crowd_home = it.home
+    it.cast = []
+    id = create(edit it.who)
+    ahead = vec3(0 - sin(h.turned), 0, 0 - cos(h.turned))
+    put(edit it.crowd.figures, it.who, id, figure(person(1.78), it.me, ahead, vec3(0.75, 0.2, 0.16)))
+    it.me_id = id
+
+# Whoever is close enough to be seen plays their part, and leaves it when they are far off.
+define call_cast(edit it: Trip):
+    shift = moved(it.home, it.crowd_home)
+    edit cast: list of Part_played = []
+    loop p in it.cast:
+        slot = made_at(it.regions, p.square)
+        off = distance(flat(it.crowd.figures.items[p.id.slot].at), flat(add(it.me, shift)))
+        if slot < 0 or off > 150: _ = remove(edit it.who, p.id)
+        else: cast = append(cast, p)
+    loop slot in it.regions.shown:
+        r = it.regions.things[slot]
+        square = it.regions.squares[slot]
+        if not is_ready(r) or far_off(it.regions, it.home, square, flat(it.me)) > 130: continue
+        middle = middle_of(r.hamlet, it.home)
+        loop n, w in r.folk:
+            if length(cast) >= 40: break
+            stand = stand_of(w, it.clock)
+            at = add(middle, stand.at)
+            if distance(at, flat(it.me)) > 120: continue
+            edit is_here = false
+            loop p in cast:
+                if p.n is n and p.square is square: is_here = true
+            if not is_here:
+                id = create(edit it.who)
+                put(edit it.crowd.figures, it.who, id, figure(person(w.high), add(at, shift), stand.ahead, w.paint))
+                cast = append(cast, Part_played{square: square, n: n, id: id})
+    it.cast = cast
+
+# Each goes to where the clock says they should be, a little ahead.
+define lead_cast(edit it: Trip):
+    shift = moved(it.home, it.crowd_home)
+    loop p in it.cast:
+        slot = made_at(it.regions, p.square)
+        if slot < 0: continue
+        r = it.regions.things[slot]
+        w = r.folk[p.n]
+        stand = stand_of(w, it.clock)
+        to = add(add(middle_of(r.hamlet, it.home), stand.at), shift)
+        f = it.crowd.figures.items[p.id.slot]
+        off = sub(to, flat(f.at))
+        far = magnitude(off)
+        wish = if stand.goes then add(scale(stand.ahead, w.pace), scale(off, 0.6)) else if far > 0.6 then scale(off, 0.8) else vec3(0, 0, 0)
+        most = min(1, 3 / max(magnitude(wish), 0.01))
+        it.crowd.figures.items[p.id.slot] = Figure{..f, wish: scale(wish, most)}
+
+tick = 0.016666667
+
+define ahead_of(h: Hands) -> Vec3: vec3(0 - sin(h.turned), 0, 0 - cos(h.turned))
+
+# On foot. The water carries: it is only waded in to the waist.
+define on_foot(edit it: Trip, step: f32):
+    h = hands()
+    ahead = ahead_of(h)
+    way = add(scale(ahead, h.ahead), scale(vec3(0 - ahead.z, 0, ahead.x), h.aside))
+    long = magnitude(way)
+    f = it.crowd.figures.items[it.me_id.slot]
+    fast = if h.runs then 5.2 else 1.7
+    it.crowd.figures.items[it.me_id.slot] = Figure{..f, wish: if long > 0.05 then scale(way, fast / max(long, 1)) else vec3(0, 0, 0)}
+    it.late = min(it.late + step, 0.05)
+    shift = moved(it.crowd_home, it.home)
+    vista = it.vista
+    base = it.base
+    home = it.home
+    ground = (p: Vec3) -> f32: stood_on(vista, base, home, add(p, shift))
+    loop _i in 0 until 3:
+        if it.late >= tick:
+            it.late -= tick
+            walk(edit it.crowd, it.who, ground, tick)
+    was = it.me
+    it.me = add(it.crowd.figures.items[it.me_id.slot].at, shift)
+    if step > 0: it.speed = scale(flat(sub(it.me, was)), 1 / max(step, 0.004))
+
+define stood_on(v: Vista, base: Terrain, home: Home, p: Vec3) -> f32:
+    high = choose height_in(v, p):
+        some(h) then h
+        none then high_at(base, vec3(home.east + p.x, 0, home.south + p.z))
+    choose water_in(v, p):
+        some(w) then max(high, w - 0.95)
+        none then high
+
+define in_the_air(edit it: Trip, step: f32):
+    h = hands()
+    ahead = ahead_of(h)
+    over = max(it.me.y - surface_under(it, it.me), 0)
+    # Faster the higher up one is.
+    fast = (14 + over * 0.7) * (if h.runs then 3 else 1)
+    way = add(scale(ahead, h.ahead), scale(vec3(0 - ahead.z, 0, ahead.x), h.aside))
+    want = add(scale(way, min(fast, 900)), vec3(0, h.up * (6 + over * 0.6), 0))
+    it.speed = add(it.speed, scale(sub(want, it.speed), min(step * 2.5, 1)))
+    to = add(it.me, scale(it.speed, step))
+    it.me = vec3(to.x, clamp(to.y, surface_under(it, to) + 2.2, 3200), to.z)
+    lead_others(edit it, step)
+
+# Those on the ground go on also when one is not among them.
+define lead_others(edit it: Trip, step: f32):
+    it.late = min(it.late + step, 0.05)
+    if length(it.cast) is 0: return
+    shift = moved(it.crowd_home, it.home)
+    vista = it.vista
+    base = it.base
+    home = it.home
+    loop _i in 0 until 3:
+        if it.late >= tick:
+            it.late -= tick
+            walk(edit it.crowd, it.who, (p: Vec3) -> f32: stood_on(vista, base, home, add(p, shift)), tick)
+
+# A long way in a few seconds, high over the ground.
+define on_the_way(edit it: Trip, step: f32):
+    edit f = it.flight
+    f.gone = min(1, f.gone + step / f.takes)
+    t = f.gone * f.gone * f.gone * (f.gone * (f.gone * 6 - 15) + 10)
+    # In whole and in part, since the whole is too much for 32 bits.
+    x = f.from_east + (f.to_east - f.from_east) * t - it.home.east
+    z = f.from_south + (f.to_south - f.from_south) * t - it.home.south
+    to = vec3(x, 0, z)
+    ground = surface_under(it, to)
+    up = 4 * f.gone * (1 - f.gone)
+    was = it.me
+    it.me = vec3(to.x, max(ground + 3, blend(it.me.y, ground + 3 + f.high * up, min(1, step * 5))), to.z)
+    it.speed = scale(flat(sub(it.me, was)), 1 / max(step, 0.004))
+    it.flight = f
+    if f.gone >= 1:
+        it.flight = stays
+        it.speed = vec3(0, 0, 0)
+        hold(Hands{..hands(), flies: false})
+        it.me.y = ground
+        seat_me(edit it)
+
+define blend(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+
+define set_out(edit it: Trip, east: number, south: number):
+    from_east = to_whole(it.home.east + it.me.x)
+    from_south = to_whole(it.home.south + it.me.z)
+    off = sqrt((east - from_east) * (east - from_east) + (south - from_south) * (south - from_south))
+    it.flight = Flight{goes: true, from_east: from_east, from_south: from_south, to_east: east, to_south: south, high: clamp(off * 0.16, 30, 2600), gone: 0, takes: clamp(3 + off * 0.0011, 4, 15)}
+    hold(Hands{..hands(), turned: turned_to(east - from_east, south - from_south), tilt: 0.3})
+
+# The turn for which `ahead_of` points along (x, z).
+define turned_to(x: f32, z: f32) -> f32:
+    edit best: f32 = 0
+    edit most: f32 = -2
+    long = max(sqrt(x * x + z * z), 0.001)
+    loop i in 0 until 360:
+        a: f32 = i * 0.01745329
+        much = (0 - sin(a) * x - cos(a) * z) / long
+        if much > most:
+            most = much
+            best = a
+    best
+
+# All but the drawing. `ms` is how long making things may take in this picture.
+define trip_on(edit it: Trip, step: f32, ms: f32):
+    began = monotonic_ms()
+    it.clock += step
+    h = hands()
+    if it.flight.goes: on_the_way(edit it, step)
+    else if h.flies: in_the_air(edit it, step)
+    else: on_foot(edit it, step)
+    new = home_near(it.home, it.me)
+    if new is not it.home:
+        by = moved(it.home, new)
+        it.me = add(it.me, by)
+        it.home = new
+        move_picture(edit it.render, by)
+        away = moved(it.crowd_home, new)
+        if abs(away.x) + abs(away.z) > 6000 and not h.flies: seat_me(edit it)
+    # Villages that are passed in no time are not worth building.
+    if magnitude(it.speed) < 700: settle(edit it, 2)
+    left = ms - (monotonic_ms() - began)
+    regions = it.regions
+    base = it.base
+    see(edit it.vista, it.home, eye_now(it).from, it.speed, max(left, 1), (s: Square) -> Terrain: land_at(regions, base, s))
+    call_cast(edit it)
+    lead_cast(edit it)
+    build_near(edit it)
+    it.worst = max(it.worst, monotonic_ms() - began)
+
+# The village one is in, stone by stone, a house for each picture.
+define build_near(edit it: Trip):
+    edit best = -1
+    edit least: f32 = 260
+    loop slot in it.regions.shown:
+        r = it.regions.things[slot]
+        if is_ready(r) and r.hamlet.lies:
+            off = distance(middle_of(r.hamlet, it.home), it.me)
+            if off < least:
+                least = off
+                best = slot
+    if best < 0:
+        it.fine.there = false
+        return
+    square = it.regions.squares[best]
+    r = it.regions.things[best]
+    if it.fine.square is not square:
+        loop g in it.fine.stones: forget(g)
+        it.fine = Detail{square: square, built: [], stones: [], home: it.home, there: false, count: 0}
+    middle = vec3(r.hamlet.east, 0, r.hamlet.south)
+    me = sub(it.me, middle_of(r.hamlet, it.home))
+    edit fine = it.fine
+    new = rebuild_near(edit fine.built, houses_of(r), ground_round(r.land, middle), town_rules, plain_rules, me, 85, 1)
+    if new > 0 or fine.home is not it.home or length(fine.stones) is 0:
+        # Room for a village from the start: to grow would be to copy.
+        by = middle_of(r.hamlet, it.home)
+        edit stones = fine.stones
+        fine.count = 0
+        loop i, f in forms:
+            items = loop p in pieces(fine.built, f): collect Copy{at: add(p.at, by), turned: p.turned, size: p.size, paint: p.paint}
+            fine.count += length(items)
+            if length(stones) <= i: stones = append(stones, keep_data(items))
+            else: stones[i] = replace_data(stones[i], items)
+        fine.stones = stones
+        fine.home = it.home
+    fine.there = true
+    it.fine = fine
+
+# --- To draw it ---
+
+define eye_now(it: Trip) -> Eye:
+    h = hands()
+    if h.flies or it.flight.goes:
+        seen = eye_round(it.me, h.turned, h.tilt, 1)
+        return eye_at(it.me, add(it.me, scale(sub(it.me, seen.from), 20)), 0.95)
+    at = add(it.me, vec3(0, 1.55, 0))
+    seen = eye_round(at, h.turned, h.tilt, h.far)
+    low = surface_under(it, seen.from) + 0.35
+    eye_at(vec3(seen.from.x, max(seen.from.y, low), seen.from.z), at, 0.95)
+
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.3, fine: 4}
+cloth = Material{rough: 0.8, metal: 0, glow: 0, grain: 0.12, fine: 9}
+
+define draw_trip(edit it: Trip, s: Screen):
+    h = hands()
+    eye = eye_now(it)
+    plain = day(h.hour)
+    light = Daylight{..plain, fog: 15000, haze: 0.00007 + plain.haze * 0.1, reach: 95, clouds: 0.5}
+    dark = plain.stars
+    edit lamps: list of Lamp = []
+    edit all = scenery(it.vista)
+    # Every village there is, seen from afar as a handful of boxes.
+    loop i, f in it.looks.forms:
+        edit items: list of Copy = []
+        loop slot in it.regions.shown:
+            r = it.regions.things[slot]
+            if not is_ready(r) or it.fine.there and it.regions.squares[slot] is it.fine.square: continue
+            by = middle_of(r.hamlet, it.home)
+            loop p in r.plain[i]: items = append(items, Copy{at: add(p.at, by), turned: p.turned, size: p.size, paint: p.paint})
+        if length(items) > 0: all = append(all, seen_far(it.vista, copies(f, data(items), masonry)))
+        if it.fine.there and it.fine.stones[i].count > 0: all = append(all, copies(f, it.fine.stones[i], masonry))
+    all = all + drawn_folk(it)
+    edit poles: list of Copy = []
+    edit fires: list of Copy = []
+    loop m in it.marks:
+        x: f32 = m.east - it.home.east
+        z: f32 = m.south - it.home.south
+        off = distance(vec3(x, it.me.y, z), it.me)
+        if off > 14000: continue
+        base = ground_under(it, vec3(x, 0, z))
+        # So large that it is seen a long way.
+        size = max(1, off * 0.0035)
+        flicker = 1 + 0.15 * sin(it.clock * 11 + x)
+        poles = append(poles, copy(vec3(x, base, z), vec3(0.8, 2.6, 0.8), vec3(0.3, 0.2, 0.13)))
+        fires = append(fires, copy(vec3(x, base + 3 + size * 0.4, z), vec3(size * 0.9, size * 1.5 * flicker, size * 0.9), vec3(1, 0.36, 0.07)))
+        if off < 90: lamps = append(lamps, Lamp{at: vec3(x, base + 3.6, z), reach: 22, colour: scale(vec3(9, 4, 1.2), flicker * (0.25 + dark))})
+    if length(poles) > 0:
+        all = append(all, seen_far(it.vista, copies(it.looks.pole, data(poles), cloth)))
+        all = append(all, seen_far(it.vista, copies(it.looks.ball, data(fires), Material{rough: 1, metal: 0, glow: 1.6, grain: 0, fine: 1})))
+    v = view(s, eye, light, lamps)
+    draw_scene(edit it.render, v, all + waters(it.vista))
+
+define drawn_folk(it: Trip) -> list of Copies:
+    nobody: Column<Body> = new_column()
+    shift = moved(it.crowd_home, it.home)
+    all = skeletons(it.crowd, nobody, it.who)
+    # Who flies is not on the ground, and is seen by nobody.
+    hidden = hands().flies or it.flight.goes
+    edit out: list of Copies = []
+    loop k in 0 until bone_count:
+        edit items: list of Copy = []
+        loop n, b in bones(it.crowd, it.who, all, k):
+            if n is 0 and hidden: continue
+            paint = if k > 10 then scale(b.paint, 0.4) else if k < 3 or k > 4 and k % 3 is not 1 then b.paint else vec3(0.86, 0.66, 0.5)
+            items = append(items, Copy{at: add(b.at, shift), turned: b.turned, size: b.size, paint: paint})
+        if length(items) > 0: out = append(out, copies(it.looks.bones[k], data(items), cloth))
+    out
+
+# --- What the page and the window do with it ---
+
+define trip() -> Trip: slot_get("trip")
+
+public define look_around(x: f32, y: f32, closer: f32):
+    h = hands()
+    hold(Hands{..h, turned: h.turned - x * 0.005, tilt: clamp(h.tilt + y * 0.004, -1.2, 1.45), far: clamp(h.far / closer, 3, 40)})
+
+# From a stick on the glass, or keys: from -1 to 1.
+public define go_along(ahead: f32, aside: f32, up: f32, runs: truth): slot_set("stick", Hands{..hands(), ahead: ahead, aside: aside, up: up, runs: runs})
+
+public define set_hour(hour: f32): hold(Hands{..hands(), hour: hour})
+public define set_flies(flies: truth): slot_set("wish", if flies then "fly" else "land")
+public define is_flying() -> truth: hands().flies
+public define is_travelling() -> truth: trip().flight.goes
+# Straight there, however far it is, in metres of the world.
+public define travel(east: number, south: number):
+    slot_set("goal", Mark{east: east, south: south})
+    slot_set("wish", "travel")
+public define light_beacon(): slot_set("wish", "light")
+
+public define east_now() -> number: to_whole(trip().home.east + trip().me.x)
+public define south_now() -> number: to_whole(trip().home.south + trip().me.z)
+public define high_now() -> number: to_whole(trip().me.y)
+# Which way one looks, clockwise from north.
+public define looks_to() -> number:
+    ahead = ahead_of(hands())
+    atan2(ahead.x, 0 - ahead.z)
+public define squares_kept() -> number: length(trip().vista.ground.things) + length(trip().vista.woods.things) + length(trip().vista.herbs.things)
+public define left_to_make() -> number: waiting(trip().vista.ground) + waiting(trip().vista.woods) + waiting(trip().vista.herbs)
+public define folk_here() -> number: length(trip().cast)
+# The longest that making things and moving everybody has taken since the last time it was asked.
+public define worst_ms() -> number:
+    edit it = trip()
+    slot_set("trip", 0)
+    most = it.worst
+    it.worst = 0
+    slot_set("trip", it)
+    most
+
+# --- The map ---
+
+# A row of a map `across` pixels wide and `wide` metres, whose middle is in a place of the
+# world, each pixel as 0xAABBGGRR.
+public define map_row(east: number, south: number, wide: number, across: number, row: number) -> list of u32:
+    base = trip().base
+    step = wide / across
+    z = south - wide / 2 + (row + 0.5) * step
+    edit out: list of u32 = []
+    edit last = high_at(base, vec3(east - wide / 2 - step, 0, z))
+    loop i in 0 until across:
+        p = vec3(east - wide / 2 + (i + 0.5) * step, 0, z)
+        g = ground_at(base, p)
+        # Lit from the left.
+        lit_up = clamp(1 + (g.high - last) / step * 1.6, 0.55, 1.35)
+        last = g.high
+        c = if g.high < g.water then mix(vec3(0.24, 0.5, 0.58), vec3(0.1, 0.24, 0.38), clamp((g.water - g.high) / 18, 0, 1)) else scale(on_map(base, p), lit_up)
+        out = append(out, (4278190080 | eight(c.x) | eight(c.y) << 8 | eight(c.z) << 16) as u32)
+    out
+
+define on_map(base: Terrain, p: Vec3) -> Vec3:
+    over = trees_over(base, p)
+    mix(paint_of(base, p, 1), scale(vec3(over.x, over.y, over.z), 0.75), over.w * 0.85)
+
+define eight(x: f32) -> number: to_whole(clamp(x, 0, 1) * 255)
+
+# The village in square `i`, `k` of two kilometres, for the three after it. False is none.
+public define ask_hamlet(i: number, k: number) -> truth:
+    h = hamlet_at(trip().base, i, k)
+    slot_set("asked", h)
+    h.lies
+define asked() -> Hamlet: slot_get("asked")
+public define asked_east() -> number: asked().east
+public define asked_south() -> number: asked().south
+public define asked_name() -> text: name_for(asked())
+
+public define mark_count() -> number: length(trip().marks)
+public define mark_east(n: number) -> number: trip().marks[n].east
+public define mark_south(n: number) -> number: trip().marks[n].south
+public define put_mark(east: number, south: number):
+    edit it = trip()
+    slot_set("trip", 0)
+    it.marks = append(it.marks, Mark{east: east, south: south})
+    slot_set("trip", it)
+
+# --- A picture ---
+
+define begin(_s: Screen) -> number:
+    slot_set("trip", new_trip())
+    slot_set("wish", "")
+    slot_set("stick", hands())
+    0
+
+define use_keys(s: Screen):
+    h = hands()
+    stick: Hands = slot_get("stick")
+    on = (a: text, b: text) -> f32: if held(s, a) or held(s, b) then 1 else 0
+    ahead = clamp(stick.ahead + on("w", "up") - on("s", "down"), -1, 1)
+    aside = clamp(stick.aside + on("d", "right") - on("a", "left"), -1, 1)
+    up = clamp(stick.up + on("space", "e") - on("c", "q"), -1, 1)
+    hold(Hands{..h, ahead: ahead, aside: aside, up: up, runs: stick.runs or held(s, "shift")})
+    if pressed(s, "f"): set_flies(not h.flies)
+    if pressed(s, "b"): light_beacon()
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_left") or held(s, "mouse_right"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+define do_wish(edit it: Trip):
+    wish: text = slot_get("wish", "")
+    if wish is "": return
+    slot_set("wish", "")
+    h = hands()
+    if wish is "fly" and not h.flies:
+        hold(Hands{..h, flies: true})
+        it.me.y += 6
+        it.speed = vec3(0, 12, 0)
+    if wish is "land" and h.flies:
+        hold(Hands{..h, flies: false})
+        it.speed = vec3(0, 0, 0)
+        it.me.y = ground_under(it, it.me)
+        seat_me(edit it)
+    if wish is "travel":
+        goal: Mark = slot_get("goal")
+        set_out(edit it, goal.east, goal.south)
+    if wish is "light":
+        ahead = scale(ahead_of(h), 3)
+        it.marks = append(it.marks, Mark{east: to_whole(it.home.east + it.me.x + ahead.x), south: to_whole(it.home.south + it.me.z + ahead.z)})
+
+define frame(n: number, s: Screen) -> number:
+    use_keys(s)
+    edit it = trip()
+    slot_set("trip", 0)
+    do_wish(edit it)
+    # A third of the time a picture takes here, so that a slow card does not make the country late.
+    trip_on(edit it, min(s.step, 0.1), clamp(s.step * 300, 4, 60))
+    draw_trip(edit it, s)
+    slot_set("trip", it)
+    n + 1
+
+# --- Without a card, for the tests ---
+
+# What is kept of a square on the way, and what has been seen of the country so far.
+type Tour: ground: Roam<Tile>, regions: Roam<Region>, sum: number, most: number, made: number
+
+# Sums go round here.
+whole_turn = 1000000007
+
+public define start(): slot_set("tour", Tour{ground: new_roam(256, 3, 1800, 400), regions: new_roam(cell, 1, 3400, 36), sum: 0, most: 0, made: 0})
+
+# Twenty kilometres east, with all there is on the way.
+public define do_all():
+    loop n in 0 until 40: stop_at(n)
+
+define stop_at(n: number):
+    edit t: Tour = slot_get("tour")
+    slot_set("tour", 0)
+    base = country()
+    home = Home{east: (6144 + n * 512) as i32, south: 4096}
+    here = vec3(100, 0, 60)
+    loop:
+        roam_to(edit t.regions, home, here)
+        if waiting(t.regions) is 0: break
+        _ = make_more(edit t.regions, 1000, (s: Square) -> Region: region_at(base, s.i, s.k, loop n in 0 until 4: collect road_of(base, s.i, s.k, n)))
+    loop:
+        roam_to(edit t.ground, home, here)
+        if waiting(t.ground) is 0: break
+        t.made += length(make_more(edit t.ground, 1000, (s: Square) -> Tile: make_tile(base, Place{coarse: s.size + 3, i: s.i, k: s.k}, false)))
+    loop slot in t.ground.shown:
+        h = t.ground.things[slot].heights
+        t.sum = (t.sum + to_whole((h[0] + h[40] + h[length(h) - 1]) * 1000) + 10000000) % whole_turn
+    loop slot in t.regions.shown: t.sum = (t.sum + length(t.regions.things[slot].lines) * 7 + length(t.regions.things[slot].folk)) % whole_turn
+    t.most = max(t.most, length(t.ground.things))
+    slot_set("tour", t)
+
+public define sum() -> number:
+    t: Tour = slot_get("tour")
+    t.sum
+
+define count_up():
+    start()
+    began = monotonic_ms()
+    stop_at(0)
+    first = sum()
+    do_all()
+    t: Tour = slot_get("tour")
+    print_line("{t.made} squares made in {to_whole(monotonic_ms() - began)} ms, at most {t.most} of them kept")
+    before = sum()
+    stop_at(0)
+    again = (sum() - before + whole_turn) % whole_turn
+    start()
+    do_all()
+    print_line("sum {sum()}: {if again is first then "the same" else "NOT the same"}")
+
+define main():
+    if has(arguments, "count"): return count_up()
+    show("The country without an end", 1280, 800, begin, frame)
