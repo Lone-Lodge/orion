@@ -136,6 +136,19 @@ async function blaze() {
   if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
 }
 
+// Water tears a dam open and floods a valley the same way in a page.
+async function dam() {
+  const source = path.join(TMP, 'dam.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/dam/dam.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'dam.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const sum = String(host.start(instance).do_all());
+  if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
+}
+
 // The same lines become the same stones on the page, with nothing drawn, and going back and forth in time
 // leaves nothing behind.
 async function town() {
@@ -367,6 +380,7 @@ async function alone() {
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
+    await dam().catch((e) => wrong.push(`examples/dam  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
     await realm().catch((e) => wrong.push(`examples/realm  ${e.message}`));

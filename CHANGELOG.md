@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`water` orb** - water that runs over the ground, presses on walls, carries what floats and
+  tears down what does not hold, the same on every machine and in a page. `examples/dam` is a
+  lake above a village, and a dam to break.
+- **`press` in `fracture`** - a push from the side on what stands, from water or wind: a wall
+  holds as long as it is thick enough.
 - **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
   walled town with gates, streets and a square, a line a village, and a line on a hillside
   a cave to walk into. `examples/realm` is a country to draw them on.
@@ -157,6 +162,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+=======
 - **A whole number is no longer taken for the address of a value.** The heap let go of a word
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of
