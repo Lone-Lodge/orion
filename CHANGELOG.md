@@ -19,9 +19,44 @@ versions follow [Semantic Versioning](https://semver.org/).
   jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
   something happened, and the rules can change while it runs. `examples/magic` is a glade to
   try them in.
+- **`film` orb** - scenes on a timeline, written as text: who stands where, what is said,
+  heard, lit and seen. They go over into play and back, choices turn the story, and time can
+  be dragged and the text changed while it is shown. `examples/stranded` is a film to play.
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
+- **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
+  ending up in a wall, from above, and cameras that are told as in a film (close-up, over
+  the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
+  can be the camera. In `render` an eye can lean and be out of focus. `examples/cabin` has
+  them all.
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
+- **`hero` orb** - a figure that somebody steers: it walks, runs, jumps, climbs walls, comes up
+  over edges, rides lifts, and lifts, carries and throws what is loose. `examples/tower` is a
+  ruin to try it in, from behind or through its eyes.
+- **`steer` orb** - keys, mouse, pad and fingers as one: where to go, how to look, and which
+  actions are wanted, with a thumb stick and round buttons for a telephone.
+- **`window` tells more**: how far the sticks of a pad are pushed, several fingers at once,
+  and with `window_keep_mouse` how the mouse was moved while it is hidden.
+- **`water` orb** - water that runs over the ground, presses on walls, carries what floats and
+  tears down what does not hold, the same on every machine and in a page. `examples/dam` is a
+  lake above a village, and a dam to break.
+- **`press` in `fracture`** - a push from the side on what stands, from water or wind: a wall
+  holds as long as it is thick enough.
+- **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
+  walled town with gates, streets and a square, a line a village, and a line on a hillside
+  a cave to walk into. `examples/realm` is a country to draw them on.
+- **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
+  so that a whole town can be followed while it is drawn.
+- **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
+  is in the way, go along with what they are fastened to, tear when pulled too hard and can be
+  cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
+  of them to pull and cut in.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of
@@ -46,6 +81,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
   glade full of them to lead about and throw balls at.
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.

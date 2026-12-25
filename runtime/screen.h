@@ -30,7 +30,12 @@ static inline i64 list_length(const void *list) { return ((const i64 *)list)[1];
 static inline const void *list_items(const void *list) { return (const i64 *)list + 2; }
 
 /* What a window tells. The numbers are those of `event_names` in orbs/window. */
-enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR };
+enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR, EV_COMMAND, EV_PASTE,
+       EV_FINGER_DOWN, EV_FINGER_MOVE, EV_FINGER_UP, EV_STICK, EV_LOOK };
+
+/* What the keys for it ask for, by the system's own letters: the numbers are those of
+ * `command_names` in orbs/window. What is pasted comes as EV_PASTE. */
+enum { COMMAND_ALL = 1, COMMAND_COPY, COMMAND_CUT };
 
 /* A key is named after where it sits, as on an American keyboard, so that WASD is
  * under the same fingers everywhere. What it writes comes as EV_TEXT. The numbers are
@@ -40,7 +45,7 @@ enum {
     KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_SHIFT, KEY_CONTROL, KEY_ALT, KEY_SUPER, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
     KEY_INSERT, KEY_MINUS, KEY_EQUALS, KEY_BRACKET_LEFT, KEY_BRACKET_RIGHT, KEY_BACKSLASH, KEY_SEMICOLON, KEY_QUOTE, KEY_BACKQUOTE,
     KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_RIGHT_SHIFT, KEY_RIGHT_CONTROL, KEY_RIGHT_ALT, KEY_CAPS_LOCK, KEY_PAD_0,
-    KEY_PAD_PLUS = KEY_PAD_0 + 10, KEY_PAD_MINUS, KEY_PAD_TIMES, KEY_PAD_DIVIDE, KEY_PAD_ENTER, KEY_PAD_PERIOD, KEY_LESS, KEY_COUNT
+    KEY_PAD_PLUS = KEY_PAD_0 + 10, KEY_PAD_MINUS, KEY_PAD_TIMES, KEY_PAD_DIVIDE, KEY_PAD_ENTER, KEY_PAD_PERIOD, KEY_LESS, KEY_SOUTH, KEY_COUNT = KEY_SOUTH + 20
 };
 #define LETTER(c) (KEY_A + (c) - 'a')
 

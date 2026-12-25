@@ -41,6 +41,8 @@ define main():
   them, so some fifty is a good number.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
+- **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
+  is sharp four metres away. The orb [`camera`](../camera) has eyes for games and films.
 - **What is not seen is not drawn**, and not what is smaller than half a pixel. The card
   finds that out by itself for each list of 64 items or more, for the eye and for each
   shadow, so put a whole world in one list. `from` and `until` in `Copies` are how many
@@ -91,7 +93,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | | |
 |---|---|
 | for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
-| eye and light | `eye_round` `way_to` `day` |
+| eye and light | `eye_at` `eye_round` `way_to` `day` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
 | in a look of your own | `own_look` `own_form` `own_depth` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
 

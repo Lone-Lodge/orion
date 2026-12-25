@@ -104,7 +104,8 @@ async function swarm() {
 
 // A castle that is shot at falls the same way on all cores and on the page's only one.
 // So does a car with a trailer over hills and a hanging bridge, a town that is torn down,
-// a crowd that is led up a stair, and one that finds its way through a wall that falls.
+// a crowd that is led up a stair, one that finds its way through a wall that falls, and
+// somebody who is steered through a ruin. Thousands on a square do.
 // Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
@@ -134,6 +135,42 @@ async function blaze() {
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'blaze.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const sum = String(host.start(instance).do_all());
+  if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
+}
+
+// One line becomes the same town, forest and cave on the page as on its own, with nothing drawn.
+async function realm() {
+  const source = path.join(TMP, 'realm.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/realm/realm.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'realm.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  program.start(7n);
+  program.do_all();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  const drawn_again = () => {
+    program.go_to(0n);
+    program.do_all();
+  };
+  for (let i = 0; i < 4; i++) drawn_again();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 6; i++) drawn_again();
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when the same is drawn again');
+}
+
+// Water tears a dam open and floods a valley the same way in a page.
+async function dam() {
+  const source = path.join(TMP, 'dam.or');
+  fs.copyFileSync(path.join(ROOT, 'examples/dam/dam.or'), source);
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'dam.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
   const sum = String(host.start(instance).do_all());
   if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
 }
@@ -377,10 +414,12 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'seekers', 'market']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'tower', 'seekers', 'market']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
+    await realm().catch((e) => wrong.push(`examples/realm  ${e.message}`));
+    await dam().catch((e) => wrong.push(`examples/dam  ${e.message}`));
     await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
     await neighbours().catch((e) => wrong.push(`examples/neighbours  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));

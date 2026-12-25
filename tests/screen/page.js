@@ -15,19 +15,49 @@ server.listen(0, '127.0.0.1', async () => {
     channel: 'chromium',
     args: ['--no-sandbox', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE'],
   });
-  const page = await browser.newPage({ viewport: { width: 320, height: 200 } });
+  const context = await browser.newContext({ viewport: { width: 320, height: 200 }, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await context.newPage();
   page.on('pageerror', (e) => console.log(`FAIL ${e.message}`));
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
   const until = Date.now() + 170000;
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
+  if (name === 'window') {
+    // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const touch = (what, pointerId, x) => canvas.dispatchEvent(new PointerEvent(what, { pointerId, pointerType: 'touch', isPrimary: pointerId === 7, clientX: x, clientY: 20, bubbles: true }));
+      touch('pointerdown', 7, 20);
+      touch('pointerdown', 9, 200);
+      touch('pointermove', 9, 210);
+      touch('pointerup', 7, 20);
+      touch('pointerup', 9, 210);
+      navigator.getGamepads = () => [{ mapping: 'standard', buttons: [], axes: [0.575, 0, 0, -1] }];
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => { navigator.getGamepads = () => []; });
+    await page.waitForTimeout(100);
+  }
   await page.mouse.move(100, 50);
   await page.mouse.down();
   await page.waitForTimeout(100);
   await page.mouse.up();
   await page.keyboard.press('a');
   await page.mouse.wheel(0, -100);
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|SKIP/.test(await said())) await page.waitForTimeout(50);
+  // The clipboard, and a field that is touched as on a telephone: its keyboard says no
+  // keys, only what stands in the field.
+  await page.keyboard.press('Control+v');
+  await page.touchscreen.tap(20, 20);
+  if (name === 'window') {
+    await page.waitForTimeout(100);
+    const kind = await page.evaluate(() => document.activeElement.tagName);
+    if (kind !== 'INPUT') console.log(`FAIL a touched field brings up no keyboard (${kind})`);
+    await page.keyboard.insertText('å');
+    await page.evaluate(() => { const it = document.activeElement; it.value = it.value.slice(0, -1); it.dispatchEvent(new InputEvent('input')); });
+    await page.touchscreen.tap(300, 180);
+    await page.keyboard.press('z');
+  }
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|water: drawn|ui: drawn|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   await browser.close();
   server.close();

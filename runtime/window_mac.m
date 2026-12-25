@@ -95,6 +95,25 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     return 1;
 }
 
+/* A mouse that is kept is hidden and stays where it is, and says only how it was moved. */
+static int kept_now;
+
+i64 wnd_keep_mouse(i64 on) {
+    if (kept_now == (on != 0)) return 0;
+    kept_now = on != 0;
+    CGAssociateMouseAndMouseCursorPosition(!kept_now);
+    if (kept_now) [NSCursor hide];
+    else [NSCursor unhide];
+    return 0;
+}
+
+i64 wnd_copy(const char *text) {
+    @autoreleasepool {
+        [NSPasteboard.generalPasteboard clearContents];
+        return [NSPasteboard.generalPasteboard setString:[NSString stringWithUTF8String:text] ?: @"" forType:NSPasteboardTypeString];
+    }
+}
+
 static void read_event(NSEvent *e) {
     NSPoint p = e.locationInWindow;
     int x = (int)(p.x * scale), y = height - (int)(p.y * scale);
@@ -103,7 +122,13 @@ static void read_event(NSEvent *e) {
     switch (e.type) {
     case NSEventTypeKeyDown:
         if (!e.ARepeat) event_add(EV_KEY_DOWN, key_of(e.keyCode), x, y);
-        if (e.modifierFlags & NSEventModifierFlagCommand) break;
+        if (e.modifierFlags & NSEventModifierFlagCommand) {
+            NSString *letter = e.charactersIgnoringModifiers.lowercaseString;
+            NSString *there = [letter isEqualToString:@"v"] ? [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] : nil;
+            if (there) event_paste(there.UTF8String, strlen(there.UTF8String));
+            if (letter.length == 1) event_command([letter characterAtIndex:0] - 'a' + 1u);
+            break;
+        }
         for (NSUInteger i = 0; i < e.characters.length; i++) {
             unsigned c = [e.characters characterAtIndex:i];
             if (c >= 0xD800 && c < 0xDC00 && i + 1 < e.characters.length) c = 0x10000 + ((c - 0xD800) << 10) + ([e.characters characterAtIndex:++i] - 0xDC00);
@@ -118,7 +143,8 @@ static void read_event(NSEvent *e) {
         break;
     }
     case NSEventTypeMouseMoved: case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
-        event_add(EV_MOUSE_MOVE, 0, x, y);
+        if (kept_now) event_add(EV_LOOK, 0, (int)(e.deltaX * scale), (int)(e.deltaY * scale));
+        else event_add(EV_MOUSE_MOVE, 0, x, y);
         break;
     case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
         if (inside) event_add(EV_MOUSE_DOWN, (int)e.buttonNumber + 1, x, y);

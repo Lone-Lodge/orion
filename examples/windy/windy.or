@@ -1,0 +1,724 @@
+# A windy day by the sea: flags on poles, a banner to tear, washing on a line, people in
+# cloaks and a boat that its sail pulls. All that is cloth hangs, blows, drapes and tears by
+# the orb `cloth`.
+#
+#   orbit run windy.or           in a window: 1 to 4 choose a tool, up and down the wind,
+#                                left and right where it comes from, R mends all
+#   orbit run windy.or -- count  how long a step takes, and where every thread ended up
+#   orbit web windy.or           for the page, where index.html has the buttons
+
+use cloth
+use gpu
+use motion
+use physics
+use render
+use shape
+use window
+
+# `cloths` hang here, those of `flags` on poles, and `cloaks[i]` is worn by `people[i]`.
+type Shore: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, people: list of Id, goals: list of Vec3, cloths: Column<Cloth>, cloaks: list of Id, sail: Id, boat: Boat, balls: list of Id, near: list of Hard, steps: number, turns: number
+
+# A boat goes `ahead`, `speed` metres a second. `leg` is the mark it is on its way to.
+type Boat: at: Vec3, ahead: Vec3, speed: f32, leg: number, yard: Vec3
+
+# What the hand does with a cloth: which point of which, where it pulls it, how far from the
+# eye, and what held that point before.
+type Hand: caught: truth, cloth: Id, point: number, far: f32, to: Vec3
+
+tick = 0.016666667
+ball_wide = 0.36
+most_balls = 12
+people_count = 8
+
+red = Vec3{x: 0.72, y: 0.09, z: 0.08}
+white = Vec3{x: 0.93, y: 0.9, z: 0.82}
+blue = Vec3{x: 0.07, y: 0.22, z: 0.5}
+yellow = Vec3{x: 0.95, y: 0.68, z: 0.1}
+green = Vec3{x: 0.1, y: 0.36, z: 0.2}
+dark = Vec3{x: 0.13, y: 0.1, z: 0.12}
+violet = Vec3{x: 0.36, y: 0.12, z: 0.36}
+
+# --- The shore ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) & 4294967295
+    b = wrapped((a >> 15 ^ a) * 73244475) & 4294967295
+    c = wrapped((b >> 13 ^ b) * 2246822519) & 4294967295
+    (c >> 16) / 65536
+
+define softly(t: f32) -> f32: t * t * (3 - 2 * t)
+
+# How high the land is, with the sea at 0. It falls towards the sea, that is where z grows.
+define height(x: f32, z: f32) -> f32:
+    edge = z + 1.6 * round_at(x / 23).y + 0.7 * round_at(x / 9 + 0.3).y
+    sinks = softly(clamp((edge - 6) / 9, 0, 1))
+    inland = clamp((0 - 5 - z) / 24, 0, 1)
+    1.35 - 3.6 * sinks + inland * inland * 5 + (1 - sinks) * 0.12 * round_at(x / 11).x * round_at(z / 8).x
+
+define ground(p: Vec3) -> f32: height(p.x, p.z)
+
+# --- What stands there ---
+
+type Pole: at: Vec2, high: f32
+
+poles = [Pole{at: Vec2{x: -11, y: 2.5}, high: 6.2}, Pole{at: Vec2{x: -5.2, y: 5}, high: 7.2}, Pole{at: Vec2{x: 5.4, y: 5}, high: 7.2}, Pole{at: Vec2{x: 11.4, y: 2.8}, high: 6.2}, Pole{at: Vec2{x: 14.6, y: -0.5}, high: 5.6}]
+# Two and two of these have a beam or a line between them.
+posts = [Pole{at: Vec2{x: -1.9, y: 4.6}, high: 4.7}, Pole{at: Vec2{x: 1.9, y: 4.6}, high: 4.7}, Pole{at: Vec2{x: -9.5, y: -3}, high: 2.3}, Pole{at: Vec2{x: -4.7, y: -4.2}, high: 2.3}]
+
+define foot_of(p: Pole) -> Vec3: vec3(p.at.x, height(p.at.x, p.at.y), p.at.y)
+define top_of(p: Pole) -> Vec3: add(foot_of(p), vec3(0, p.high, 0))
+
+# Poles and posts as cloth meets them.
+define standing() -> list of Hard:
+    edit out: list of Hard = []
+    loop p in poles + posts: out = append(out, hard_bar(foot_of(p), top_of(p), 0.1))
+    out = append(out, hard_bar(top_of(posts[0]), top_of(posts[1]), 0.12))
+    append(out, hard_bar(top_of(posts[2]), top_of(posts[3]), 0.02))
+
+define flag_on(p: Pole, look: Dye, long: f32, low: f32) -> Cloth:
+    top = add(top_of(p), vec3(0.07, -0.12, 0))
+    down = vec3(0, 0 - low, 0)
+    out = vec3(long, 0, 0)
+    edit c = cloth(top, add(top, out), add(top, down), add(add(top, down), out), 0.15, Fabric{..linen, tears: 0.9}, look)
+    loop i in 0 until length(c.points):
+        if c.on[i].x is 0: hold(edit c, i, c.points[i].at)
+    c
+
+# Hangs from a bar between two places, held at every other point.
+define hung(left: Vec3, right: Vec3, long: f32, step: f32, fabric: Fabric, look: Dye) -> Cloth:
+    down = vec3(0, 0 - long, 0)
+    edit c = cloth(left, right, add(left, down), add(right, down), step, fabric, look)
+    loop i in 0 until length(c.points):
+        if c.on[i].y is 0 and (i % 2 is 0 or c.on[i].x is 1): hold(edit c, i, c.points[i].at)
+    c
+
+define hang_all(edit g: Shore):
+    loop slot in 0 until length(g.cloths.turns):
+        if g.cloths.turns[slot] is g.who.turns[slot]: _ = remove(edit g.who, Id{slot: slot, turn: g.cloths.turns[slot]})
+    looks = [dye(blue, yellow, cross_on), dye(red, white, disc, 1), dye(white, red, stripes, 5), dye(green, yellow, checks, 4), dye(yellow, dark, bands, 3)]
+    loop i, p in poles: add_cloth(edit g, flag_on(p, looks[i], 2.3 - i % 2 * 0.3, 1.35))
+    left = top_of(posts[0])
+    right = top_of(posts[1])
+    add_cloth(edit g, hung(vec3(left.x + 0.25, left.y - 0.08, left.z), vec3(right.x - 0.25, right.y - 0.08, right.z), 3.3, 0.17, Fabric{..linen, tears: 0.7}, dye(red, yellow, disc, 1, 0.05, 0.5)))
+    washing = [dye(white, white, plain, 1, 0, 0.6), dye(blue, white, stripes, 9), dye(white, red, bands, 9)]
+    loop i, look in washing:
+        from = mix(top_of(posts[2]), top_of(posts[3]), 0.07 + i * 0.31)
+        to = mix(top_of(posts[2]), top_of(posts[3]), 0.31 + i * 0.31)
+        add_cloth(edit g, hung(from, to, 1.3 - i * 0.15, 0.14, Fabric{..linen, tears: 0.8}, look))
+    edit sail = cloth(vec3(-1.7, 0, 0), vec3(1.7, 0, 0), vec3(-1.9, -3.1, 0), vec3(1.9, -3.1, 0), 0.26, canvas, dye(white, red, stripes, 7, 0, 0.5))
+    loop i in 0 until length(sail.points):
+        u = sail.on[i].x
+        v = sail.on[i].y
+        # Along the yard, and its two lower corners somewhat nearer to it than it is long.
+        if v is 0: fasten(edit sail, i, vec3(u * 3.4 - 1.7, 0, 0))
+        else if v is 1 and (u is 0 or u is 1): fasten(edit sail, i, vec3(u * 3 - 1.5, -2.75, 0))
+    g.sail = create(edit g.who)
+    put(edit g.cloths, g.who, g.sail, sail)
+    colours = [dye(red, dark, plain, 1, 0.07), dye(green, yellow, plain, 1, 0.06), dye(blue, white, plain, 1, 0.07), dye(violet, yellow, plain, 1, 0.05), dye(dark, red, plain, 1, 0.08), dye(yellow, dark, plain, 1, 0.06), dye(white, blue, plain, 1, 0.08), dye(red, yellow, plain, 1, 0.07)]
+    g.cloaks = []
+    loop i, id in g.people:
+        b = g.crowd.figures.items[id.slot].build
+        wide = b.shoulder.x * 2 + 0.085 * b.high
+        cape = cloak(wide, 0.17 * b.high, 0.68 * b.high, 0.066 * b.high, wool, colours[i % length(colours)])
+        worn = create(edit g.who)
+        put(edit g.cloths, g.who, worn, cape)
+        g.cloaks = append(g.cloaks, worn)
+
+define add_cloth(edit g: Shore, c: Cloth):
+    id = create(edit g.who)
+    put(edit g.cloths, g.who, id, c)
+
+define somewhere(n: number) -> Vec3: vec3(dice(n) * 19 - 9.5, 0, dice(n + 400) * 9.5 - 5.5)
+
+define new_shore() -> Shore:
+    nobody = Id{slot: 0, turn: 0}
+    edit g = Shore{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), people: [], goals: [], cloths: new_column(), cloaks: [], sail: nobody, boat: Boat{at: vec3(9, 0, 24), ahead: vec3(-1, 0, 0), speed: 1, leg: 0, yard: vec3(1, 0, 0)}, balls: [], near: [], steps: 0, turns: 6}
+    # The land as triangles, for balls and for those who fall.
+    side = 40
+    step = 1.25
+    edit points: list of Vec3 = []
+    edit threes: list of number = []
+    loop k in 0 to side:
+        loop i in 0 to side:
+            x = (i - side / 2) * step
+            z = (k - side / 2) * step
+            points = append(points, vec3(x, height(x, z), z))
+    loop k in 0 until side:
+        loop i in 0 until side:
+            a = k * (side + 1) + i
+            b = a + side + 1
+            threes = append(append(append(threes, a), b), a + 1)
+            threes = append(append(append(threes, a + 1), b), b + 1)
+    grounds = land(edit g.space, points, threes)
+    earth = create(edit g.who)
+    put(edit g.bodies, g.who, earth, fixed(grounds, vec3(0, 0, 0)))
+    loop p in poles + posts:
+        pole = create(edit g.who)
+        put(edit g.bodies, g.who, pole, fixed(capsule(0.06, p.high), add(foot_of(p), vec3(0, p.high / 2, 0))))
+    loop i in 0 until people_count:
+        id = create(edit g.who)
+        at = somewhere(i * 3 + 5)
+        way = round_at(dice(i + 31))
+        put(edit g.crowd.figures, g.who, id, figure(person(1.6 + dice(i) * 0.3, 0.8 + dice(i + 9) * 0.5), vec3(at.x, height(at.x, at.z), at.z), vec3(way.x, 0, way.y)))
+        g.people = append(g.people, id)
+        g.goals = append(g.goals, at)
+    hang_all(edit g)
+    g
+
+# --- A step ---
+
+# How the player has it: how hard it blows, from where, and where people are led.
+type Weather: strong: f32, from: f32, leads: truth, lead: Vec3
+
+define wind_of(w: Weather) -> Vec3:
+    way = round_at(w.from)
+    vec3(way.x * w.strong, 0, way.y * w.strong)
+
+define decide(edit g: Shore, w: Weather):
+    figures = g.crowd.figures.items
+    loop i, id in g.people:
+        f = figures[id.slot]
+        if not w.leads and (g.steps + i * 131) % 840 is 0: g.goals[i] = somewhere(g.steps + i * 7)
+        ring = round_at(i * 0.38196601)
+        far_out = 0.95 * sqrt(i)
+        goal = if w.leads then vec3(w.lead.x + ring.x * far_out, 0, w.lead.z + ring.y * far_out) else g.goals[i]
+        way = vec3(goal.x - f.at.x, 0, goal.z - f.at.z)
+        far = magnitude(way)
+        own = f.build.high * (0.6 + dice(i + 400) * 0.3)
+        fast = if w.leads then clamp(far * 0.9, own, own * 3) else own
+        edit wish = if far < 0.4 then vec3(0, 0, 0) else scale(way, min(fast, far) / far)
+        # Nobody walks into somebody else, or a pole.
+        loop other in g.people:
+            if other.slot is not id.slot: wish = add(wish, kept_from(f.at, figures[other.slot].at, 1.2))
+        loop p in poles + posts: wish = add(wish, kept_from(f.at, foot_of(p), 0.7))
+        if far < 0.4 and magnitude(wish) < 0.5: wish = vec3(0, 0, 0)
+        # Those who stand turn their backs to the wind.
+        g.crowd.figures.items[id.slot] = Figure{..f, wish: wish, face: if magnitude(wish) > 0.1 then vec3(0, 0, 0) else wind_of(w)}
+
+define kept_from(at: Vec3, other: Vec3, room: f32) -> Vec3:
+    x = at.x - other.x
+    z = at.z - other.z
+    away = sqrt(x * x + z * z) + 0.01
+    push = max(room - away, 0) * 1.7 / away
+    vec3((x - z * 0.5) * push, 0, (z + x * 0.5) * push)
+
+marks = [Vec3{x: -13, y: 0, z: 25}, Vec3{x: -9, y: 0, z: 34}, Vec3{x: 11, y: 0, z: 36}, Vec3{x: 14, y: 0, z: 26}]
+
+# The wind takes in the sail, the sail in the boat, and somebody steers.
+define sails(edit g: Shore, w: Weather):
+    b = g.boat
+    pull = g.cloths.items[g.sail.slot].pull
+    mark = marks[b.leg]
+    to = vec3(mark.x - b.at.x, 0, mark.z - b.at.z)
+    wanted = norm(to)
+    turning = clamp(cross(b.ahead, wanted).y * 0.7 + (if dot(b.ahead, wanted) < 0 then 0.5 else 0), -0.5, 0.5) * tick
+    ahead = norm(add(b.ahead, scale(cross(vec3(0, 1, 0), b.ahead), turning)))
+    # With no wind to help there are oars.
+    push = dot(pull, ahead) / 260 + max(0, 0.7 - b.speed) * 0.5
+    speed = max(0, b.speed + (push - b.speed * abs(b.speed) * 0.12) * tick)
+    at = add(b.at, scale(ahead, speed * tick))
+    # The yard stands halfway between straight across the boat and straight across the wind.
+    air = wind_of(w)
+    half = add(ahead, norm(if dot(air, ahead) < 0 then add(air, scale(ahead, magnitude(air))) else air))
+    across = norm(cross(vec3(0, 1, 0), half))
+    g.boat = Boat{at: at, ahead: ahead, speed: speed, leg: if magnitude(to) < 3 then (b.leg + 1) % 4 else b.leg, yard: norm(mix(b.yard, across, 0.02))}
+
+# How the boat lies on the waves.
+define boat_turn(g: Shore) -> Quat:
+    t = g.steps * tick
+    roll = round_at(t * 0.21).y * 0.012
+    nod = round_at(t * 0.17 + 0.2).y * 0.009
+    # `facing` turns x that way, and the boat lies along z.
+    quat_times(facing(cross(vec3(0, 1, 0), g.boat.ahead)), quat_times(part_turn(vec3(0, 0, 1), roll), part_turn(vec3(1, 0, 0), nod)))
+
+define boat_at(g: Shore) -> Vec3: vec3(g.boat.at.x, 0.1 + round_at(g.steps * tick * 0.19).x * 0.07, g.boat.at.z)
+
+mast_top = Vec3{x: 0, y: 4.3, z: 0.35}
+
+# Where the yard is, and how it is turned: x along it and z ahead.
+define yard_turn(g: Shore) -> Quat: facing(g.boat.yard)
+define yard_at(g: Shore) -> Vec3: add(boat_at(g), turn(boat_turn(g), vec3(mast_top.x, mast_top.y - 0.3, mast_top.z + 0.12)))
+
+define stepped(edit g: Shore, w: Weather, hand: Hand):
+    decide(edit g, w)
+    lead(edit g.crowd, edit g.bodies, g.who, ground, tick)
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+    sails(edit g, w)
+    edit sail = g.cloths.items[g.sail.slot]
+    # Two hold the same list until it is put back, and it would be copied.
+    carry(edit sail, yard_at(g), yard_turn(g))
+    sail.near = [hard_bar(boat_at(g), add(boat_at(g), turn(boat_turn(g), mast_top)), 0.12)]
+    sail.turns = g.turns
+    g.cloths.items[g.sail.slot] = sail
+    dress(edit g)
+    if hand.caught and exists(g.who, hand.cloth):
+        edit c = g.cloths.items[hand.cloth.slot]
+        if hand.point < length(c.points):
+            # The hand is no faster than that the threads can follow.
+            by = sub(hand.to, c.points[hand.point].at)
+            hold(edit c, hand.point, add(c.points[hand.point].at, scale(by, min(1, 0.22 / max(magnitude(by), 0.001)))))
+            g.cloths.items[hand.cloth.slot] = c
+    edit hard = standing()
+    edit round: list of Hard = []
+    loop id in g.balls: round = append(round, Hard{..hard_ball(g.bodies.items[id.slot].at, ball_wide), speed: g.bodies.items[id.slot].speed})
+    air = wind_of(w)
+    time = g.steps * tick
+    move_cloths(edit g.cloths, g.who, (p: Vec3) -> Vec3: breeze(p, time, air), ground, hard + round, tick)
+    g.steps += 1
+
+# Every cloak goes along with the shoulders it lies on, and lies against that body.
+define dress(edit g: Shore):
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit near: list of list of Hard = []
+    loop _id in g.cloaks: near = append(near, [])
+    # Hips, waist, chest, neck, both upper and lower arms, thighs and shins.
+    loop k in [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15]:
+        loop i, b in bones(g.crowd, g.who, all, k):
+            near[i] = append(near[i], hard_box(b.at, b.turned, b.size, 0.48 * min(b.size.x, b.size.z)))
+    loop i, id in g.cloaks:
+        slot = g.people[i].slot
+        high = g.crowd.figures.items[slot].build.high
+        edit c = g.cloths.items[id.slot]
+        chest = all.poses[slot].chest
+        carry(edit c, add(all.joints[slot].shoulders, turn(chest, vec3(0, 0.012 * high, 0))), chest)
+        c.near = went(near[i], c.near, tick)
+        c.turns = g.turns
+        g.cloths.items[id.slot] = c
+
+define thrown_ball(edit g: Shore, from: Vec3, way: Vec3):
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, Body{..body(ball(ball_wide / 2), from), mass: 25, speed: way, bounce: 0.4, drag: 0.15})
+    g.balls = append(g.balls, id)
+    if length(g.balls) > most_balls:
+        _ = remove(edit g.who, g.balls[0])
+        g.balls = part(g.balls, 1, length(g.balls))
+
+# Every point of every cloth in one number: one of them a hair off, and it is another.
+define sum_of(g: Shore) -> number:
+    edit sum = 0
+    loop slot, c in g.cloths.items:
+        if g.cloths.turns[slot] is g.who.turns[slot]:
+            loop p in c.points: sum = (sum * 31 + to_whole(p.at.x * 65536) + to_whole(p.at.y * 65536) * 7 + to_whole(p.at.z * 65536) * 13) % 1000000007
+    sum
+
+# --- What the page and the window do with it ---
+
+# Where one looks from, and what the finger does: 0 pulls and leads, 1 cuts, 2 throws, 3
+# looks around. `way` is where the finger pointed in the picture before, and `usual` how many
+# milliseconds a step takes.
+type Seat: turned: f32, tilt: f32, far: f32, tool: number, weather: Weather, hand: Hand, way: Vec3, late: f32, usual: f32
+
+no_hand = Hand{caught: false, cloth: Id{slot: 0, turn: 0}, point: 0, far: 0, to: Vec3{x: 0, y: 0, z: 0}}
+
+define shore() -> Shore: slot_get("shore")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define start():
+    slot_set("shore", new_shore())
+    sit(Seat{turned: 3.35, tilt: 0.13, far: 15, tool: 0, weather: Weather{strong: 5.5, from: 0.94, leads: false, lead: vec3(0, 0, 0)}, hand: no_hand, way: vec3(0, 0, 0), late: 0, usual: 4})
+
+public define step():
+    edit g = shore()
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("shore", 0)
+    stepped(edit g, seat().weather, seat().hand)
+    slot_set("shore", g)
+
+public define blow(strong: f32): sit(Seat{..seat(), weather: Weather{..seat().weather, strong: clamp(strong, 0, 20)}})
+
+# Where the wind goes, as a part of a whole turn.
+public define blow_towards(part_of_turn: f32): sit(Seat{..seat(), weather: Weather{..seat().weather, from: part_of_turn}})
+
+public define lead_to(x: f32, z: f32): sit(Seat{..seat(), weather: Weather{..seat().weather, leads: true, lead: vec3(clamp(x, -14, 14), 0, clamp(z, -9, 6))}})
+
+public define mend():
+    let_go_of()
+    edit g = shore()
+    slot_set("shore", 0)
+    hang_all(edit g)
+    slot_set("shore", g)
+
+public define take_tool(tool: number):
+    let_go_of()
+    sit(Seat{..seat(), tool: tool})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, 0.02, 1.2), far: clamp(it.far / closer, 3, 34)})
+
+# Takes hold of the cloth that is nearest along `way`. Answers whether there was one.
+public define catch(from_x: f32, from_y: f32, from_z: f32, x: f32, y: f32, z: f32) -> truth:
+    from = vec3(from_x, from_y, from_z)
+    way = vec3(x, y, z)
+    edit hand = no_hand
+    g = shore()
+    choose touched(g.cloths, g.who, from, way):
+        some(t) then:
+            hand = Hand{caught: true, cloth: t.id, point: t.point, far: t.far, to: add(from, scale(way, t.far))}
+        none then hand = no_hand
+    sit(Seat{..seat(), hand: hand})
+    hand.caught
+
+public define pull_to(x: f32, y: f32, z: f32): sit(Seat{..seat(), hand: Hand{..seat().hand, to: vec3(x, y, z)}})
+
+public define let_go_of():
+    it = seat()
+    sit(Seat{..it, hand: no_hand, weather: Weather{..it.weather, leads: false}})
+    if not it.hand.caught: return
+    edit g = shore()
+    if exists(g.who, it.hand.cloth):
+        edit c = g.cloths.items[it.hand.cloth.slot]
+        let_loose(edit c, it.hand.point)
+        g.cloths.items[it.hand.cloth.slot] = c
+        slot_set("shore", g)
+
+# A blade from one way to another cuts all that hangs there.
+define cut_between(from: Vec3, one: Vec3, other: Vec3):
+    edit g = shore()
+    slot_set("shore", 0)
+    loop slot in 0 until length(g.cloths.items):
+        if g.cloths.turns[slot] is g.who.turns[slot]:
+            edit c = g.cloths.items[slot]
+            if slash(edit c, from, one, other, 60) > 0: g.cloths.items[slot] = c
+    slot_set("shore", g)
+
+public define throw(x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32):
+    edit g = shore()
+    slot_set("shore", 0)
+    thrown_ball(edit g, vec3(x, y, z), vec3(dx, dy, dz))
+    slot_set("shore", g)
+
+public define sum() -> number: sum_of(shore())
+
+# --- Forms ---
+
+# Turned about the up axis like `lathe`, but round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `high` say how full it is at each end: 0.5 is an egg,
+# less is squarer, and `foot` how wide it is there against the other end.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = pow_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+# By the square root of it as many times as it takes: the same on every machine.
+define pow_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand, tail.
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = 110
+    loop k in 0 to count:
+        loop i in 0 to count:
+            # Closer together in the middle, where one looks.
+            a = i / count * 2 - 1
+            b = k / count * 2 - 1
+            x = a * (18 + 62 * a * a)
+            z = b * (18 + 62 * b * b) - 6
+            facing = norm(vec3(height(x - 0.3, z) - height(x + 0.3, z), 0.6, height(x, z - 0.3) - height(x, z + 0.3)))
+            m.corners = append(m.corners, Corner{at: vec3(x, height(x, z), z), facing: facing, on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# The sea is flat, and its waves are only seen.
+define sea_mesh() -> Mesh:
+    edit m = new_mesh()
+    loop c in [vec2(-1, 0), vec2(1, 0), vec2(-1, 1), vec2(1, 1)]: m.corners = append(m.corners, Corner{at: vec3(c.x * 500, 0, 4 + c.y * 700), facing: vec3(0, 1, 0), on: c})
+    m.faces = [Face{a: 0, b: 2, c: 1}, Face{a: 1, b: 2, c: 3}]
+    m
+
+# A boat with a sharp end at both ends, 4.6 metres long, with the deck in it.
+define hull_mesh() -> Mesh:
+    edit m = new_mesh()
+    long = 18
+    round_it = 10
+    loop side in [1, 0.86]:
+        first = length(m.corners)
+        loop k in 0 to long:
+            t = k / long * 2 - 1
+            wide = 0.78 * (1 - t * t * t * t) * (1 - 0.25 * t * t) * side + 0.015
+            rail = 0.42 + 0.62 * t * t * t * t
+            deep = (0.34 + 0.1 * (1 - t * t)) * side
+            loop i in 0 to round_it:
+                r = round_at(0.5 + i / round_it * 0.5)
+                # From rail to rail under the keel.
+                y = if i is 0 or i is round_it then rail else rail + (rail + deep) * r.y
+                m.corners = append(m.corners, Corner{at: vec3(r.x * wide, y, t * 2.3), facing: scale(norm(vec3(r.x, r.y * 0.9, t * 0.35)), if side is 1 then 1 else -1), on: vec2(t, y)})
+        loop k in 0 until long:
+            loop i in 0 until round_it:
+                a = first + k * (round_it + 1) + i
+                b = a + round_it + 1
+                m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: b}), Face{a: a + 1, b: b + 1, c: b})
+    # The rail between the outside and the inside.
+    inside = (long + 1) * (round_it + 1)
+    loop k in 0 until long:
+        loop end in [0, round_it]:
+            a = k * (round_it + 1) + end
+            b = a + round_it + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + inside}), Face{a: b, b: b + inside, c: a + inside})
+    m
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, still: list of Copies, forms: list of Model, round: Model, bar: Model, hull: Model, cloth: Look
+
+wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+timber = Material{rough: 0.8, metal: 0, glow: 0, grain: 0.35, fine: 14}
+
+# A bar between two places, for the model that is one high and wide.
+define bar_between(a: Vec3, b: Vec3, wide: f32, paint: Vec3) -> Copy:
+    Copy{at: mix(a, b, 0.5), turned: quat_times(hard_bar(a, b, wide).turned, part_turn(vec3(1, 0, 0), 0.25)), size: vec3(wide, distance(a, b), wide), paint: paint}
+
+pine = Vec3{x: 0.62, y: 0.44, z: 0.28}
+
+define begin(_s: Screen) -> Drawn:
+    start()
+    round = model(egg(1, 1, 1))
+    bar = model(turned_mesh([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(0, 0.5)], 14))
+    edit bars: list of Copy = []
+    edit knobs: list of Copy = []
+    loop p in poles:
+        bars = append(bars, bar_between(sub(foot_of(p), vec3(0, 0.3, 0)), top_of(p), 0.1, white))
+        knobs = append(knobs, copy(add(top_of(p), vec3(0, 0.08, 0)), vec3(0.2, 0.2, 0.2), yellow))
+    loop p in posts: bars = append(bars, bar_between(sub(foot_of(p), vec3(0, 0.3, 0)), add(top_of(p), vec3(0, 0.12, 0)), if p.high > 3 then 0.17 else 0.1, pine))
+    bars = append(bars, bar_between(add(top_of(posts[0]), vec3(-0.35, 0, 0)), add(top_of(posts[1]), vec3(0.35, 0, 0)), 0.12, pine))
+    bars = append(bars, bar_between(top_of(posts[2]), top_of(posts[3]), 0.02, white))
+    edit stones: list of Copy = []
+    loop i in 0 until 90:
+        x = dice(i + 50) * 56 - 28
+        z = 7 + dice(i + 150) * 7
+        size = 0.15 + dice(i + 250) * dice(i + 350) * 0.9
+        shade = 0.7 + dice(i + 450) * 0.5
+        stones = append(stones, Copy{at: vec3(x, height(x, z) + size * 0.1, z), turned: part_turn(vec3(0, 1, 0), dice(i + 550)), size: vec3(size * 1.4, size * 0.8, size), paint: scale(vec3(0.5, 0.48, 0.46), shade)})
+    edit tufts: list of Copy = []
+    loop i in 0 until 9000:
+        x = (dice(i + 5000) - 0.5) * 48
+        z = dice(i + 25000) * 27 - 19
+        y = height(x, z)
+        dry = noise(vec3(x * 0.2, 0, z * 0.2))
+        if y > 0.85: tufts = append(tufts, Copy{at: vec3(x, y - 0.02, z), turned: part_turn(vec3(0, 1, 0), dice(i + 45000)), size: vec3(1, 0.13 + dice(i + 65000) * 0.24, 1), paint: mix(vec3(0.42, 0.55, 0.2), vec3(0.72, 0.68, 0.32), dry)})
+    here = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    Drawn{
+        render: new_render(), round: round, bar: bar, hull: model(hull_mesh()), cloth: cloth_look(),
+        still: [
+            Copies{..copies(model(land_mesh()), here, matte), look: some(own_look(shader_of(paint_land)))},
+            Copies{..copies(model(sea_mesh()), here, matte), look: some(own_look(shader_of(paint_sea)))},
+            copies(bar, keep_data(bars), timber), copies(round, keep_data(knobs), Material{..wood, metal: 1, rough: 0.3}),
+            copies(model(stone_mesh(vec3(1, 1, 1), 0.22)), keep_data(stones), matte), grass(keep_data(tufts))],
+        forms: loop m in figure_forms(): collect model(m)}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    away = it.far * max(1, 1.3 / sqrt(s.width / max(s.height, 1)))
+    seen = eye_round(vec3(0, 3.3, 2.5), it.turned, it.tilt, away)
+    # The eye stays over the land.
+    eye = Eye{..seen, from: vec3(seen.from.x, max(seen.from.y, max(0, ground(seen.from)) + 0.7), seen.from.z)}
+    v = view(s, eye, Daylight{..day(9.4), reach: 42, clouds: 0.62, haze: 0.0015})
+    use_hands(s, v, it)
+    go_on(s.step)
+    g = shore()
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit scene: list of Copies = []
+    loop k in 0 until bone_count:
+        found = bones(g.crowd, g.who, all, k)
+        if length(found) > 0: scene = append(scene, copies(d.forms[form_of(k)], data(clothed(found, k)), if is_bare(k) then wood else matte))
+    at = boat_at(g)
+    turned = boat_turn(g)
+    yard = turn(yard_turn(g), vec3(1.85, 0, 0))
+    scene = append(scene, copies(d.hull, data([Copy{at: at, turned: turned, size: vec3(1, 1, 1), paint: vec3(0.5, 0.3, 0.17)}]), timber))
+    scene = append(scene, copies(d.bar, data([bar_between(at, add(at, turn(turned, mast_top)), 0.12, pine), bar_between(sub(yard_at(g), yard), add(yard_at(g), yard), 0.09, pine)]), timber))
+    if length(g.balls) > 0:
+        balls = loop id in g.balls:
+            b = g.bodies.items[id.slot]
+            collect Copy{at: b.at, turned: b.turned, size: vec3(ball_wide, ball_wide, ball_wide), paint: vec3(0.85, 0.3, 0.1)}
+        scene = append(scene, copies(d.round, data(balls), wood))
+    draw_scene(edit d.render, v, scene + drawn_cloths(g.cloths, g.who, d.cloth) + d.still)
+    d
+
+# Head, hands and feet are bare wood, and the rest is a shirt and trousers.
+define is_bare(k: number) -> truth: has([3, 4, 7, 10, 13, 16], k)
+
+define clothed(found: list of Bone, k: number) -> list of Bone:
+    if is_bare(k): return found
+    edit out: list of Bone = []
+    loop i, b in found:
+        shirt = [vec3(0.42, 0.38, 0.3), vec3(0.5, 0.42, 0.28), vec3(0.3, 0.34, 0.36)][i % 3]
+        out = append(out, Bone{..b, paint: if k is 1 or k is 2 or k is 5 or k is 6 or k is 8 or k is 9 then shirt else vec3(0.2, 0.17, 0.15)})
+    out
+
+# As many steps as the time asks for. When they take too long the cloth is worked out more
+# loosely, and never more than two of them in a picture.
+define go_on(passed: number):
+    edit late: f32 = min(seat().late + passed, 0.04)
+    edit took = 0
+    before = monotonic_ms()
+    loop _i in 0 until 2:
+        if late >= tick:
+            late -= tick
+            took += 1
+            step()
+    sit(Seat{..seat(), late: late})
+    if took > 0:
+        each_took = (monotonic_ms() - before) / took
+        usual: f32 = seat().usual * 0.95 + each_took * 0.05
+        sit(Seat{..seat(), usual: usual})
+        edit g = shore()
+        if g.steps % 60 is 0:
+            slot_set("shore", 0)
+            g.turns = if usual > 9 then 3 else if usual < 5 then 6 else g.turns
+            slot_set("shore", g)
+
+# Where a look from `eye` along `way` meets the ground or the sea.
+define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
+    edit far: f32 = 0
+    loop _i in 0 until 400:
+        p = add(eye, scale(way, far))
+        if p.y < max(0, ground(p)): break
+        far += 0.15
+    add(eye, scale(way, far))
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "r"): mend()
+    if pressed(s, "up"): blow(it.weather.strong + 1.5)
+    if pressed(s, "down"): blow(it.weather.strong - 1.5)
+    if pressed(s, "left"): blow_towards(it.weather.from + 0.05)
+    if pressed(s, "right"): blow_towards(it.weather.from - 0.05)
+    way = way_to(v, s.mouse_x, s.mouse_y)
+    from = v.eye.from
+    began = pressed(s, "mouse_left")
+    down = held(s, "mouse_left") or began
+    if it.tool is 0:
+        if began and not catch(from.x, from.y, from.z, way.x, way.y, way.z): lead_there(from, way)
+        else if down and seat().hand.caught:
+            to = add(from, scale(way, seat().hand.far))
+            pull_to(to.x, max(to.y, ground(to) + 0.1), to.z)
+        else if down and seat().weather.leads: lead_there(from, way)
+        if released(s, "mouse_left"): let_go_of()
+    if it.tool is 1 and down and not began and distance(way, it.way) > 0.004: cut_between(from, it.way, way)
+    if it.tool is 2 and began:
+        start_at = add(from, scale(way, 0.8))
+        to = seen_ground(from, way)
+        far = min(distance(start_at, to), 26)
+        # Straighter the nearer it is.
+        throw(start_at.x, start_at.y - 0.2, start_at.z, way.x * 19, way.y * 19 + min(far, 20) * 0.22, way.z * 19)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or it.tool is 3 and down and not began: look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    if began or it.tool is not 1 or distance(way, it.way) > 0.004: sit(Seat{..seat(), way: way})
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+define lead_there(from: Vec3, way: Vec3):
+    at = seen_ground(from, way)
+    lead_to(at.x, at.z)
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    broad = noise(scale(p, 0.22))
+    patch = noise(scale(p, 1.7))
+    grain = noise(vec3(p.x * 16, 0, p.z * 16))
+    green_one = scale(mix(vec3(0.1, 0.16, 0.035), vec3(0.24, 0.23, 0.07), broad * 0.75 + patch * 0.25), 0.72 + 0.56 * grain)
+    sand = scale(vec3(0.52, 0.43, 0.3), 0.82 + 0.3 * grain)
+    dry = clamp((p.y + (patch - 0.5) * 0.35 - 0.62) / 0.3, 0, 1)
+    wet = clamp((p.y - 0.02) / 0.14, 0, 1)
+    k = Skin{colour: scale(mix(sand, green_one, dry), 0.45 + 0.55 * wet), facing: norm(s.facing), rough: 0.55 + 0.4 * wet, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air) -> Vec4:
+    p = s.place
+    away = distance(p, air.eye)
+    calm = 1 / (1 + away * 0.012)
+    t = air.time * 0.45
+    large = noise_slope(vec3(p.x * 0.45, p.z * 0.7 + t, t * 0.6))
+    small = noise_slope(vec3(p.x * 2.2, p.z * 2.6 + t * 1.5, t * 1.7))
+    face_up = norm(vec3((large.x + small.x * 0.45) * calm * -0.16, 1, (large.y + small.y * 0.45) * calm * -0.16))
+    way = scale(sub(p, air.eye), 1 / away)
+    mirror = 0.03 + 0.97 * pow(1 - max(0 - dot(way, face_up), 0), 5)
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    deep = clamp((p.z - 9) / 16, 0, 1)
+    own = times(mix(vec3(0.07, 0.24, 0.22), vec3(0.008, 0.06, 0.1), deep), light)
+    back = sub(way, scale(face_up, 2 * dot(way, face_up)))
+    seen = mirrored(p, norm(vec3(back.x, abs(back.y), back.z)), air, depths, before, before_air)
+    glitter = scale(air.sunlight, 9 * sun * pow(max(dot(back, air.sun), 0), 420))
+    # Foam along the shore, that comes and goes.
+    reach = height_there(p.x, p.z) + 0.1 * sin(air.time * 0.7 + p.x * 0.3) + (large.w - 0.5) * 0.3
+    foam = clamp((reach + 0.22) * 5, 0, 1) * clamp(small.w * 2 - 0.4, 0, 1)
+    finished(mix(add(mix(own, seen, mirror), glitter), scale(light, 0.8), foam * 0.8), p, air)
+
+define height_there(x: f32, z: f32) -> f32: height(x, z)
+
+# --- Is it the same everywhere? ---
+
+# The wind turns and grows, a flag is pulled off its pole, a ball goes through the banner,
+# and that is cut in two.
+public define do_all():
+    loop i in 0 until 240:
+        if i is 30: _ = catch(-1.2, 4, -5, 0, 0, 1)
+        if i > 30 and i < 80: pull_to(-1.2 - (i - 30) * 0.05, 3, 4.6 - (i - 30) * 0.08)
+        if i is 80: let_go_of()
+        if i is 90: throw(0.5, 4, -4, 0, 2, 17)
+        if i is 100: lead_to(0, 0)
+        if i is 130: blow(11)
+        if i is 150: blow_towards(0.7)
+        if i is 180: cut_between(vec3(0, 5, -6), norm(vec3(-3, 0.4, 10)), norm(vec3(3, -0.4, 10)))
+        step()
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Windy day", 1280, 800, begin, frame)
+
+define count_up():
+    start()
+    edit points = 0
+    g = shore()
+    loop slot, c in g.cloths.items:
+        if g.cloths.turns[slot] is g.who.turns[slot]: points += length(c.points)
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    was = sum()
+    print_line("{points} points of cloth, {(after - t) / 240} ms a step, sum {was}")
+    start()
+    do_all()
+    print_line(if sum() is was then "once more from the beginning: the same" else "once more from the beginning: NOT the same")

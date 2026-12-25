@@ -11,12 +11,17 @@ int PAGE(window_width)(void);
 int PAGE(window_height)(void);
 double PAGE(window_scale)(void);
 void PAGE(window_run)(void);
+void PAGE(window_keep_mouse)(int on);
 void PAGE(window_close)(void);
 int PAGE(event_next)(void);
 int PAGE(event_key)(void);
 int PAGE(event_x)(void);
 int PAGE(event_y)(void);
 int PAGE(event_text)(char *out, int room);
+int PAGE(event_text_bytes)(void);
+void PAGE(window_copy)(const char *text, int n);
+void PAGE(window_field)(int x, int y, int width, int height);
+void PAGE(window_writes)(int yes);
 int PAGE(card_open)(int with_window, int width, int height);
 int PAGE(card_says)(char *out, int room);
 int PAGE(card_name)(char *out, int room);
@@ -54,6 +59,7 @@ static int items_bytes(const void *list) { return (int)(list_length(list) * list
 i64 wnd_open(const char *title, i64 width, i64 height) { return page_window_open(title, text_bytes(title)); }
 const char *wnd_says(void) { return orion_text_from_c("this page has no canvas to draw in"); }
 i64 wnd_title(const char *title) { page_window_title(title, text_bytes(title)); return 0; }
+i64 wnd_keep_mouse(i64 on) { page_window_keep_mouse(on != 0); return 0; }
 i64 wnd_width(void) { return page_window_width(); }
 i64 wnd_height(void) { return page_window_height(); }
 double wnd_scale(void) { return page_window_scale(); }
@@ -62,7 +68,18 @@ i64 wnd_next(void) { return page_event_next(); }
 i64 wnd_event_key(void) { return page_event_key(); }
 i64 wnd_event_x(void) { return page_event_x(); }
 i64 wnd_event_y(void) { return page_event_y(); }
-const char *wnd_event_text(void) { return page_text(page_event_text); }
+const char *wnd_event_text(void) {
+    int n = page_event_text_bytes();
+    if (n < 1024) return page_text(page_event_text);
+    char *said = malloc((size_t)n + 1);   /* what is pasted can be long */
+    said[page_event_text(said, n)] = 0;
+    const char *text = orion_text_from_c(said);
+    free(said);
+    return text;
+}
+i64 wnd_copy(const char *text) { page_window_copy(text, text_bytes(text)); return 1; }
+i64 wnd_field(i64 x, i64 y, i64 width, i64 height) { page_window_field((int)x, (int)y, (int)width, (int)height); return 0; }
+i64 wnd_writes(i64 yes) { page_window_writes((int)yes); return 0; }
 
 /* The browser asks for each turn, long after `main` has answered. */
 static void *turn_kept;
