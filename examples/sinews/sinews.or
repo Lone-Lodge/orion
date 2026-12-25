@@ -1,0 +1,367 @@
+# A horse of bone and muscle on a ring of sand. One sets how fast it goes, looks in under its
+# skin with a finger, and turns its muscles off to see what they do.
+#
+#   orbit run sinews.or                 in a window: 1 to 5 the pace, space the window under the
+#                                       skin, M the muscles, S slow, C the coat, drag to turn
+#   orbit run sinews.or -- count        how long a step takes
+#   orbit web sinews.or                 for the page, where index.html has the buttons
+
+use flesh
+use gpu
+use hair
+use math
+use png
+use render
+use shape
+use stallion
+use window
+use world
+
+tick = 0.016666667
+ring = 34.0
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) & 4294967295
+    b = wrapped((a >> 15 ^ a) * 73244475) & 4294967295
+    c = wrapped((b >> 13 ^ b) * 2246822519) & 4294967295
+    (c >> 16) / 65536
+
+define rise(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+even = Vec3{x: 1, y: 1, z: 1}
+
+# --- The land ---
+
+# Level where it runs, and hills beyond.
+define height(x: f32, z: f32) -> f32:
+    far = sqrt(x * x + z * z)
+    hills = 0.5 + 0.5 * sin(x * 0.031 + 1.3) * cos(z * 0.027) + 0.22 * sin(x * 0.083 + z * 0.061)
+    rise(ring + 14, ring + 90, far) * 9 * hills + 0.02 * sin(x * 0.9) * sin(z * 0.8) * rise(3, 6, abs(far - ring))
+
+define ground(p: Vec3) -> f32: height(p.x, p.z)
+
+# --- What there is ---
+
+# `mane` is in three parts, for the two bones of the neck and the head, and then the tail.
+type Yard: body: Flesh, horse: Stallion, who: World, hairs: Column<Hair>, locks: list of Id, steps: number
+
+# How the one who looks has it. `peeps` is how open the window under the skin is, and `peep` where it is on
+# the picture. `swells` is how much the muscles do, 0 or 1 and in between while it changes.
+type Seat: fast: f32, turned: f32, tilt: f32, far: f32, up: f32, along: f32, slow: f32, late: f32, peeps: truth, open: f32, peep: Vec2, muscles: truth, swells: f32, tense: f32, coat: number, share: f32, phone: truth
+
+define yard() -> Yard: slot_get("yard")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+coat_count = 4
+define coat_of(n: number) -> Coat: if n is 0 then bay else if n is 1 then black_coat else if n is 2 then chestnut else grey
+# The mane and the tail to each of them, at the root.
+locks_paint = [Vec3{x: 0.17, y: 0.14, z: 0.125}, Vec3{x: 0.13, y: 0.125, z: 0.125}, Vec3{x: 0.43, y: 0.33, z: 0.26}, Vec3{x: 0.50, y: 0.49, z: 0.48}]
+
+lock_bones = ["neck_0", "neck_1", "head", "tail_0"]
+lock_guides = [70, 80, 34, 90]
+lock_many = [9000, 11000, 4000, 11000]
+
+# How long the hair is at a place on the horse as it stands.
+define long_there(k: number, p: Vec3) -> f32:
+    if k is 3: return if p.z < -0.735 and p.y > 1.16 and p.y < 1.42 and abs(p.x) < 0.05 then 0.62 + 0.25 * rise(1.40, 1.2, p.y) else 0
+    # Along the crest, from the withers to between the ears.
+    crest = 1.60 + (p.z - 0.50) * 0.757
+    if k is 2: return if p.z > 1.055 and p.z < 1.165 and p.y > 1.93 and abs(p.x) < 0.022 then 0.30 else 0
+    if abs(p.x) > 0.020 or p.y < crest - 0.06 or p.z > 1.06: return 0
+    if k is 0: return if p.z > 0.52 and p.z <= 0.80 then 0.22 + 0.22 * rise(0.45, 0.75, p.z) else 0
+    if p.z > 0.80 then 0.50 else 0
+
+define comb(k: number, p: Vec3) -> Vec3:
+    if k is 3: return vec3(p.x * 2, -0.8, -0.35)
+    if k is 2: return vec3(p.x * 3 + 0.10, 0.10, 1)
+    # Most of it falls to the left, where one looks.
+    vec3(1, 0.05, -0.25 + 0.1 * p.x)
+
+# What the hair lies against, in the space of its bone.
+define hard_there(f: Flesh, k: number) -> list of Hard:
+    at = f.bones[bone_of(f, lock_bones[k])].at
+    bar = (a: Vec3, b: Vec3, wide: f32) -> Hard: hard_bar(sub(a, at), sub(b, at), wide)
+    if k is 0: return [bar(vec3(0, 1.44, 0.50), vec3(0, 1.58, 0.82), 0.19), bar(vec3(0, 1.30, 0.55), vec3(0, 1.46, 0.90), 0.23)]
+    if k is 1: return [bar(vec3(0, 1.56, 0.78), vec3(0, 1.84, 1.06), 0.160), bar(vec3(0, 1.42, 0.84), vec3(0, 1.70, 1.08), 0.185)]
+    if k is 2: return [bar(vec3(0, 1.90, 1.10), vec3(0, 1.66, 1.38), 0.20)]
+    [bar(vec3(0, 1.42, -0.62), vec3(0, 1.0, -0.66), 0.22)]
+
+define carried(h: Hard, b: Held) -> Hard: Hard{..h, at: add(b.at, turn(b.turned, h.at)), turned: quat_times(b.turned, h.turned)}
+
+define roots_of(f: Flesh, k: number, many: number, paint: Vec3) -> list of HairRoot:
+    at = f.bones[bone_of(f, lock_bones[k])].at
+    all = hair_roots(f.pelts[0].mesh, many, (p: Vec3) -> f32: long_there(k, p), (_p: Vec3) -> Vec3: paint)
+    # Hair grows in locks, some longer than others, and no two hairs end at the same place.
+    loop r in all:
+        lock = noise(vec3(r.at.x * 40, r.at.y * 26, r.at.z * 26))
+        collect HairRoot{..r, at: sub(r.at, at), long: r.long * (0.45 + 0.75 * lock) * (1 - 0.45 * r.chance * r.chance)}
+
+define new_yard() -> Yard:
+    f = horse_flesh()
+    edit g = Yard{body: f, horse: new_stallion(f, vec3(ring, 0, 0), vec3(0, 0, 1)), who: new_world(), hairs: new_column(), locks: [], steps: 0}
+    loop k in 0 until 4:
+        id = create(edit g.who)
+        at = f.bones[bone_of(f, lock_bones[k])].at
+        put(edit g.hairs, g.who, id, new_hair(roots_of(f, k, lock_guides[k], even), if k is 3 then 12 else 8, (p: Vec3) -> Vec3: comb(k, add(p, at)), if k is 3 then 0.03 else 0.16, hard_there(f, k)))
+        g.locks = append(g.locks, id)
+    g
+
+# --- A step ---
+
+define stepped(edit g: Yard, it: Seat, dt: f32):
+    g.steps += 1
+    h = g.horse.at
+    # Round on the sand.
+    out = norm(vec3(h.x, 0, h.z))
+    off = sqrt(h.x * h.x + h.z * h.z) - ring
+    way = norm(add(vec3(0 - out.z, 0, out.x), scale(out, 0 - off * 0.12)))
+    edit s = g.horse
+    s.tense = it.tense
+    move_stallion(edit s, g.body, Asked{way: way, fast: it.fast}, ground, dt)
+    g.horse = s
+    loop k, id in g.locks:
+        bone = bone_of(g.body, lock_bones[k])
+        b = s.held[bone]
+        edit l = g.hairs.items[id.slot]
+        carry_hair(edit l, b.at, b.turned)
+        now = loop x in hard_there(g.body, k): collect carried(x, b)
+        l.near = went(now, l.near, dt)
+        g.hairs.items[id.slot] = l
+    t = g.steps * tick
+    # The horse takes some of the air along.
+    along = scale(s.ahead, s.speed * 0.5)
+    air = (p: Vec3) -> Vec3: vec3(along.x + 0.5 * sin(t * 0.7 + p.x), 0.1 * sin(t * 1.9 + p.z * 3), along.z + 0.4 * sin(t * 0.9 + p.z))
+    move_hairs(edit g.hairs, g.who, air, [], dt)
+
+public define step():
+    edit g = yard()
+    slot_set("yard", 0)
+    it = seat()
+    stepped(edit g, it, tick * it.slow)
+    slot_set("yard", g)
+
+# --- What the page and the hands say ---
+
+public define start():
+    sit(Seat{fast: 3.8, turned: 0.27, tilt: 0.03, far: 1, up: 0, along: 0, slow: 1, late: 0, peeps: false, open: 0, peep: vec2(0, 0), muscles: true, swells: 1, tense: 0, coat: 0, share: 1, phone: false})
+    slot_set("yard", new_yard())
+
+public define go(fast: f32): sit(Seat{..seat(), fast: clamp(fast, 0, 14)})
+public define slowly(share_of_time: f32): sit(Seat{..seat(), slow: clamp(share_of_time, 0.05, 1)})
+public define peep_in(yes: number): sit(Seat{..seat(), peeps: yes is 1})
+public define with_muscles(yes: number): sit(Seat{..seat(), muscles: yes is 1})
+public define tense_up(much: f32): sit(Seat{..seat(), tense: clamp(much, 0, 1)})
+public define choose_coat(n: number): sit(Seat{..seat(), coat: clamp(n, 0, coat_count - 1)})
+# Fewer hairs and less grass, and the horse from where it fits a narrow picture.
+public define on_phone(): sit(Seat{..seat(), phone: true, share: 0.4, turned: 0.14})
+public define look_from(turned: f32, tilt: f32, far: f32, up: f32, along: f32): sit(Seat{..seat(), turned: turned, tilt: tilt, far: far, up: up, along: along})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.0011, tilt: clamp(it.tilt + y * 0.004, -0.12, 1.2), far: clamp(it.far / closer, 0.3, 2.5)})
+
+# Metres a second, for the page.
+public define pace() -> f32: yard().horse.speed
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, horses: Stallions, land: Copies, still: list of Copies, wigs: list of Wig, coat: number, hair: HairLook
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    far = sqrt(p.x * p.x + p.z * p.z)
+    broad = noise(vec3(p.x * 0.22, 0, p.z * 0.22))
+    grain = noise(vec3(p.x * 19, 0, p.z * 19))
+    fine = noise(vec3(p.x * 90, 0, p.z * 90))
+    green = scale(mix(vec3(0.075, 0.115, 0.028), vec3(0.23, 0.20, 0.07), broad), 0.7 + 0.6 * grain)
+    on_sand = 1 - rise(2.6, 3.7, abs(far - 34) + (broad - 0.5) * 1.6 + (grain - 0.5) * 0.7)
+    sand = scale(vec3(0.38, 0.29, 0.19), 0.72 + 0.28 * grain + 0.22 * fine)
+    bumps = noise_slope(vec3(p.x * 5, 0, p.z * 5))
+    small = noise_slope(vec3(p.x * 24, 0, p.z * 24))
+    n = norm(add(norm(s.facing), scale(vec3(0 - bumps.x - small.x * 0.6, 0, 0 - bumps.z - small.z * 0.6), 0.16 * on_sand)))
+    k = Skin{colour: mix(green, sand, on_sand), facing: n, rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = 110
+    spread = (i: number) -> f32: (i / count * 2 - 1) * (45 + 260 * pow(abs(i / count * 2 - 1), 3))
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = spread(i)
+            z = spread(k)
+            facing = norm(vec3(height(x - 0.5, z) - height(x + 0.5, z), 1, height(x, z - 0.5) - height(x, z + 0.5)))
+            m.corners = append(m.corners, Corner{at: vec3(x, height(x, z), z), facing: facing, on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+define tufts(from: number, many: number) -> list of Copy:
+    edit out: list of Copy = []
+    loop i in from until many:
+        a = dice(i * 4) * 6.2831853
+        far = ring + (dice(i * 4 + 1) * 2 - 1) * 21
+        x = cos(a) * far
+        z = sin(a) * far
+        if abs(far - ring) > 2.9 + dice(i * 4 + 2) * 0.8:
+            dry = noise(vec3(x * 0.3, 0, z * 0.3))
+            out = append(out, Copy{at: vec3(x, height(x, z) - 0.02, z), turned: quat_about(vec3(0, 1, 0), dice(i * 4 + 3) * 6), size: vec3(0.5, 0.10 + dice(i * 4 + 3) * 0.24, 0.5), paint: mix(vec3(0.34, 0.45, 0.16), vec3(0.64, 0.58, 0.28), dry)})
+    out
+
+# Rails round the inside of the ring.
+define fence() -> list of Copy:
+    edit out: list of Copy = []
+    posts = 56
+    wood = vec3(0.50, 0.44, 0.38)
+    loop i in 0 until posts:
+        a = i / posts * 6.2831853
+        r = ring - 5.2
+        b = (i + 0.5) / posts * 6.2831853
+        out = append(out, Copy{at: vec3(cos(a) * r, 0.62, sin(a) * r), turned: quat_about(vec3(0, 1, 0), 0 - a), size: vec3(0.13, 1.35, 0.13), paint: wood})
+        loop y in [0.62, 1.08]: out = append(out, Copy{at: vec3(cos(b) * r, y, sin(b) * r), turned: quat_about(vec3(0, 1, 0), 0 - b), size: vec3(0.05, 0.13, 6.2831853 * r / posts + 0.08), paint: scale(wood, 0.92 + 0.16 * dice(i))})
+    out
+
+mane_style = HairStyle{wide: 0.00042, clump: 0.5, frizz: 0.014, curl: 0.008, curls: 3, tip: Vec3{x: 1.3, y: 1.25, z: 1.2}}
+
+define wigs_of(n: number) -> list of Wig:
+    g = yard()
+    loop k, id in g.locks: collect wig(g.hairs.items[id.slot], roots_of(g.body, k, lock_many[k], locks_paint[n]), mane_style, if k is 3 then 12 else 9)
+
+define begin(_s: Screen) -> Drawn:
+    if not has_slot(): start()
+    it = seat()
+    here = keep_data([copy(vec3(0, 0, 0), even, even)])
+    edit r = new_render()
+    # An open field: light need not be followed in blocks.
+    r.bounce = 0
+    Drawn{
+        render: r, horses: stallions_on_card(yard().body), land: Copies{..copies(model(land_mesh()), here, matte), look: some(own_look(shader_of(paint_land)))},
+        still: [copies(model(stone_mesh(vec3(1, 1, 1), 0.02)), keep_data(fence()), matte), grass(keep_data(tufts(0, 6000))), grass(keep_data(tufts(6000, 26000)))],
+        wigs: wigs_of(it.coat), coat: it.coat, hair: hair_look()}
+
+define has_slot() -> truth: slot_get("begun", false)
+
+define eye_of(it: Seat, wide: f32) -> Eye:
+    h = yard().horse
+    narrow = max(1, 0.90 / wide)
+    turned = it.turned * 6.2831853 + atan2(h.ahead.x, h.ahead.z)
+    up = cos(it.tilt)
+    far = 4.6 * it.far * narrow
+    low = if wide < 1 then 0.45 else 0.10
+    at = add(h.at, add(vec3(0, 1.12 + it.up - low * min(it.far, 1), 0), scale(h.ahead, 0.26 * min(it.far, 1) + it.along)))
+    from = add(at, vec3(sin(turned) * far * up, far * sin(it.tilt), cos(turned) * far * up))
+    Eye{..eye_at(vec3(from.x, max(from.y, ground(from) + 0.25), from.z), at), fov: 0.55, sharp_at: far, blur: 0.25}
+
+# The sun goes with the ring, so that the light on the horse is always from before and beside it.
+define light_on(h: Stallion) -> Daylight:
+    side = norm(vec3(h.ahead.z, 0, 0 - h.ahead.x))
+    way = norm(add(add(scale(side, 0.62), scale(h.ahead, 0.55)), vec3(0, 0.72, 0)))
+    Daylight{..day(16.2), sun: way, reach: 5, clouds: 0.45, haze: 0.0015, fog: 260}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    if it.coat is not d.coat:
+        loop w in d.wigs: forget(w.strands)
+        d.wigs = wigs_of(it.coat)
+        d.coat = it.coat
+    g = yard()
+    wide = s.width / max(s.height, 1)
+    v = view(s, eye_of(it, wide), light_on(g.horse))
+    use_hands(s, v, it)
+    go_on(s.step)
+    now = yard()
+    body = living_stallion(now.horse, coat_of(it.coat), seat().swells)
+    fine = if d.render.height > 0 then d.render.height / max(s.height, 1) else 1
+    edit scene = drawn_stallion(d.horses, [body])
+    loop k, id in now.locks: scene = append(scene, drawn_hair(d.wigs[k], now.hairs.items[id.slot], v, d.hair, it.share, fine))
+    scene = append(scene, d.land) + (if it.phone then [d.still[0], d.still[1]] else d.still)
+    if it.open > 0.01:
+        peep = Peep{x: it.peep.x, y: it.peep.y, size: 0.40 * min(wide, 1) * rise(0, 1, it.open), wide_by_high: wide, edge: 0.016, much: 1}
+        scene = scene + drawn_muscles(d.horses.fleshes, body, peep)
+    draw_scene(edit d.render, v, scene)
+    d
+
+define go_on(passed: number):
+    it = seat()
+    swells = it.swells + clamp((if it.muscles then 1 else 0) - it.swells, 0 - passed * 3, passed * 3)
+    open = it.open + clamp((if it.peeps then 1 else 0) - it.open, 0 - passed * 4, passed * 4)
+    edit late: f32 = min(it.late + passed, 0.05)
+    sit(Seat{..it, swells: swells, open: open})
+    loop _i in 0 until 3:
+        if late >= tick:
+            late -= tick
+            step()
+    sit(Seat{..seat(), late: late})
+
+paces = [0.0, 1.6, 3.8, 6.0, 12.0]
+
+define use_hands(s: Screen, _v: View, it: Seat):
+    loop i, p in paces: if pressed(s, "{i + 1}"): go(p)
+    if pressed(s, "space"): peep_in(if it.peeps then 0 else 1)
+    if pressed(s, "m"): with_muscles(if it.muscles then 0 else 1)
+    if pressed(s, "s"): slowly(if it.slow < 1 then 1 else 0.2)
+    if pressed(s, "c"): choose_coat((it.coat + 1) % coat_count)
+    if it.peeps:
+        # Over a finger, which would hide what one wants to see.
+        goal = vec2(s.mouse_x / max(s.width, 1) * 2 - 1, 1 - s.mouse_y / max(s.height, 1) * 2 + (if it.phone then 0.3 else 0))
+        if s.mouse_x > 0 or s.mouse_y > 0: sit(Seat{..seat(), peep: goal})
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or held(s, "mouse_left") and not pressed(s, "mouse_left") and not it.peeps: look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.1, e.y))
+
+# --- Is it quick, and the same? ---
+
+define count_up():
+    start()
+    loop p in paces:
+        go(p)
+        loop _i in 0 until 200: step()
+        t = monotonic_ms()
+        loop _i in 0 until 300: step()
+        print_line("{p} m/s: {(monotonic_ms() - t) / 300} ms a step")
+
+# orbit run sinews.or -- still 1200 900 fast turned tilt far up along seconds peep_x peep_y muscles coat file.png [more: seconds between, pictures]
+define still() -> number:
+    n = (i: number) -> f32: arguments[i + 1] as number
+    wide = to_whole(n(1))
+    high = to_whole(n(2))
+    choose card_start(wide, high):
+        ok(name) then print_line(name)
+        error(why) then:
+            print_line("no card: {why}")
+            return 0
+    start()
+    slot_set("begun", true)
+    go(n(3))
+    choose_coat(to_whole(n(13)))
+    look_from(n(4), n(5), n(6), n(7), n(8))
+    with_muscles(to_whole(n(12)))
+    if n(10) > -2: sit(Seat{..seat(), peeps: true, open: 1, peep: vec2(n(10), n(11))})
+    sit(Seat{..seat(), swells: n(12)})
+    s = Screen{width: wide, height: high, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit now = begin(s)
+    now.render = Render{..new_render(1), bounce: 0}
+    loop _i in 0 until to_whole(n(9) * 60): step()
+    many = if length(arguments) > 16 then to_whole(n(16)) else 1
+    loop k in 0 until many:
+        loop _i in 0 until (if k > 0 then to_whole(n(15) * 60) else 0): step()
+        loop _i in 0 until (if k > 0 then 1 else 3): now = frame(now, s)
+        require file_write("{arguments[15]}{k}.png", png_of(wide, high, screen_pixels())) is 1
+    0
+
+define main() -> number:
+    if has(arguments, "count"): count_up()
+    else if has(arguments, "still"): return still()
+    else: show("Sinews", 1280, 800, begin, frame)
+    0
