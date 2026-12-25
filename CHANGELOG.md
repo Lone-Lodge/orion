@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
+  and the cave rings by its own size.
 - **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
   finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
 - **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
