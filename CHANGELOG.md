@@ -81,6 +81,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   a cave to walk into. `examples/realm` is a country to draw them on.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
+- **`face` orb** - faces that look at things, blink, feel six feelings and any mix of them, and speak.
+  Everybody is made up from a seed. A line in a `film` or a number from `mind` says what
+  they feel. `examples/faces` has one to talk to and two who quarrel.
+- **`voice` orb** - written words read aloud in Swedish or English by a voice that is worked out, and how
+  the mouth stands meanwhile, for that or for any sound file.
+- **`sculpt` orb** - lumps that melt together to a smooth mesh.
 - **`hair` orb** - hair, manes and fur of tens of thousands of strands, straight or curly, that hang,
   blow, follow the head and can be pulled, and look right against the light. `render` has
   `skin_look`: skin that light goes a little way into, so that an ear glows. `examples/mane` is a

@@ -316,7 +316,8 @@ och människor och djur som går, springer och faller i `motion`. Vägen dit de 
 Vad de kan göra med varandra, som att tända, blöta, bedöva och läka, skrivs som regler
 i en text: `ability`. Figurer som ser, minns och själva räknar ut av reglerna vad som hjälper
 ligger i `mind`. Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`,
-och hår, man och päls i `hair`.
+och hår, man och päls i `hair`. Ansikten som ser, känner och pratar gör `face`, med rösten från `voice`,
+och `sculpt` smälter ihop klumpar till en slät form.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
 `tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
 
