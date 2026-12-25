@@ -116,6 +116,24 @@ the game would have got, or with what there is to press. `carry(view, "Oil", "in
 Theme{..night(), accent: vec4(0.4, 0.8, 1, 1)}`. `with_fonts` takes other TrueType fonts; its
 own have the letters of western Europe, and a sign they lack is shown as a box.
 
+## Other languages
+
+The words come from the orb [`language`](../language), and since a menu is made anew for every picture, all of it
+changes language in the next one:
+
+```orion
+choose_language(edit g.lines, "ar")
+g.ui.mirrored = goes_left(g.lines)
+```
+
+- **`add_letters(edit ui, font)`** gives one more font, for the signs that the others lack. `python tools/font_for.py`
+  makes one with just the letters a game's lines use. Arabic letters join, and marks stand on theirs.
+- **`ui.mirrored`** is for a language written from right to left: rows, sliders, scrolling and `pinned` change sides,
+  and the arrow keys with them. What does not: pictures, icons, `layers`, and what stands `over` a place in the game.
+  An icon that means *forward* is chosen by the game, with `ui.mirrored`.
+- A line can hold both directions, as an English name in Hebrew, and a field can be written in either.
+- Chinese and Japanese break between the signs, but not before a full stop. Thai needs U+200B between its words.
+
 ## How it is drawn
 
 One draw for all of it, over what is there already. The outline of each letter lies on the
@@ -127,7 +145,7 @@ at every size and nothing is made anew when they grow. A menu over two panels,
 
 - Write on more than one line in a field.
 - Change the size of a `pane` by its corner.
-- Text from right to left, and signs that join, as in Arabic.
+- Signs that change places or join in other ways than Arabic, as in Hindi and Khmer.
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page. `examples/menu` has
 the menus of a whole game, and `examples/harbours` is a small strategy game with the rest.

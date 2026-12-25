@@ -532,15 +532,18 @@ define dressed given wish (t: Theme, p: Part<wish>) -> Part<wish>:
 type Slice: from: i32, count: i32
 type Letter: box: Vec4, step: f32, slice: f32
 
-# How far a letter moves the pen is in `step`. `index` says where in `letters` each sign
-# is, plus one.
+# How far a letter moves the pen is in `step`. `index` says where in `letters` each glyph of each font
+# is, plus one, and `glyphs` the glyph of each letter.
 type Face: font: Font, index: table of number, letters: list of Letter, glyphs: list of number, high: f32, low: f32
 
 slices = 8
 
 # A text that has been set: which letters, and where each of them stands, for a size of 1.
 # `x` has one more, the end.
-type Run: signs: list of text, letters: list of number, x: list of f32
+# A letter that is part of another, or is not seen, is -1. A mark has a width of 0 and stands `aside` from
+# where the letter `on` begins. `codes` and `levels` are what orb `typeface` turns a line by, both empty
+# when all of it goes to the right, and `left` is whether it begins from the right.
+type Run: signs: list of text, letters: list of number, x: list of f32, codes: list of number, levels: list of number, on: list of number, aside: list of Vec2, left: truth
 
 define face_of(font: Font) -> Face:
     require font.ok
@@ -571,19 +574,24 @@ define outline(font: Font, glyph: number) -> list of Vec4:
         first = last + 1
     out
 
-define letter_of(edit ui: Ui, bold: truth, sign: text) -> number:
+# The fonts a text is set in: the one of the look, and after it those that have what it lacks.
+define font_at(ui: Ui, bold: truth, n: number) -> Font:
+    if n > 0 then ui.further[n - 1] else if bold then ui.head.font else ui.body.font
+
+define letter_of(edit ui: Ui, bold: truth, n: number, glyph: number) -> number:
     edit face = if bold then ui.head else ui.body
-    if has(face.index, sign): return face.index[sign] - 1
-    glyph = glyph_id(face.font, cp_at(bytes_of(sign), 0))
-    face.letters = append(face.letters, on_card(edit ui, outline(face.font, glyph), advance_width(face.font, glyph) / face.font.upm))
+    key = "{n}/{glyph}"
+    if has(face.index, key): return face.index[key] - 1
+    font = font_at(ui, bold, n)
+    face.letters = append(face.letters, on_card(edit ui, outline(font, glyph), advance_width(font, glyph) / font.upm))
     face.glyphs = append(face.glyphs, glyph)
-    face.index[sign] = length(face.letters)
-    n = length(face.letters) - 1
+    face.index[key] = length(face.letters)
+    last = length(face.letters) - 1
     if bold:
         ui.head = face
     else:
         ui.body = face
-    n
+    last
 
 # Lays an outline on the card, cut in slices.
 define on_card(edit ui: Ui, lines: list of Vec4, step: f32) -> Letter:
@@ -784,27 +792,100 @@ define run_of(edit ui: Ui, bold: truth, says: text) -> Run:
         run = ui.runs[key]
         ui.runs_now[key] = run
         return run
-    edit signs: list of text = []
+    signs = loop i in 0 until length(set): collect part(set, i, i + 1)
+    codes = loop sign in signs: collect cp_at(bytes_of(sign), 0)
+    # Which font each sign is from. A mark goes with its letter, and a gap with what it stands in.
+    edit fonts: list of number = []
+    loop i, code in codes:
+        before = if i > 0 then fonts[i - 1] else 0
+        same = i > 0 and before > 0 and (is_mark(code) or code is 32)
+        fonts = append(fonts, if (same or before is 0) and glyph_id(font_at(ui, bold, before), code) > 0 then before else font_with(ui, bold, code))
+    left = begins_left(codes, ui.mirrored)
+    levels = directions(codes, left)
+    edit glyphs: list of number = []
+    edit from = 0
+    loop i in 1 to length(codes):
+        if i < length(codes) and fonts[i] is fonts[from] or from >= length(codes): continue
+        shown = loop k in from until i: collect if length(levels) > 0 and levels[k] % 2 is 1 then turned_sign(codes[k]) else codes[k]
+        glyphs = glyphs + joined_glyphs(font_at(ui, bold, fonts[from]), shown)
+        from = i
     edit letters: list of number = []
     edit x: list of f32 = [0]
+    edit on: list of number = []
+    edit aside: list of Vec2 = []
     edit pen: f32 = 0
     edit before = -1
-    loop i in 0 until length(set):
-        sign = part(set, i, i + 1)
-        n = if sign is "\n" then -1 else letter_of(edit ui, bold, sign)
-        face = if bold then ui.head else ui.body
-        if n >= 0:
-            if before >= 0:
-                pen += kern_cached(face.font, face.glyphs[before], face.glyphs[n]) / face.font.upm
+    edit base = -1
+    edit last = -1
+    loop i, code in codes:
+        font = font_at(ui, bold, fonts[i])
+        n = if glyphs[i] < 0 or is_unseen(code) then -1 else letter_of(edit ui, bold, fonts[i], glyphs[i])
+        marked = is_mark(code)
+        edit stands = i
+        edit off = vec2(0, 0)
+        if n >= 0 and marked and base >= 0 and fonts[base] is fonts[i]:
+            # On the mark before it, if the font says how, and else on the letter.
+            upon = if last >= 0 then mark_spot(font, glyphs[last], glyphs[i], on_mark: true) else none
+            stands = base
+            choose upon:
+                some(at) then
+                    off = add2(aside[last], vec2(at.x / font.upm, at.y / font.upm))
+                none then
+                    choose mark_spot(font, glyphs[base], glyphs[i]):
+                        some(at) then
+                            off = vec2(at.x / font.upm, at.y / font.upm)
+                        none then
+                            off = vec2(0, 0)
+            last = i
+        if n >= 0 and not marked:
+            base = i
+            last = -1
+            if before >= 0 and fonts[before] is fonts[i] and length(levels) is 0:
+                pen += kern_cached(font, glyphs[before], glyphs[i]) / font.upm
                 x[i] = pen
-            pen += face.letters[n].step + spread
-        before = n
-        signs = append(signs, sign)
+            step = if bold then ui.head.letters[n].step else ui.body.letters[n].step
+            # Letters that join are not spread, for they would come apart.
+            pen += step + (if length(levels) > 0 then 0 else spread)
+            before = i
+        if n < 0 and glyphs[i] >= 0: before = -1
         letters = append(letters, n)
+        on = append(on, stands)
+        aside = append(aside, off)
         x = append(x, pen)
-    run = Run{signs: signs, letters: letters, x: x}
+    run = Run{signs: signs, letters: letters, x: x, codes: codes, levels: levels, on: on, aside: aside, left: left}
     ui.runs_now[key] = run
     run
+
+# What is written in a text and not seen: the end of a line, and signs that say how it goes.
+define is_unseen(code: number) -> truth:
+    code < 32 or code >= 8203 and code <= 8207 or code >= 8288 and code <= 8297 or code is 65279
+
+# The first font that has the sign, or the look's own, where it is shown as a box.
+define font_with(ui: Ui, bold: truth, code: number) -> number:
+    if glyph_id(font_at(ui, bold, 0), code) > 0: return 0
+    loop i, font in ui.further:
+        if glyph_id(font, code) > 0: return i + 1
+    0
+
+# Where each letter of a line stands from its left, as it is seen, and last how wide it is.
+define seen_at(run: Run, r: Row) -> list of f32:
+    edit out = loop i in r.from until r.to: collect run.x[i] - run.x[r.from]
+    if length(run.levels) > 0:
+        edit pen: f32 = 0
+        loop i in seen_order(run.levels, run.codes, r.from, r.to, run.left):
+            out[i - r.from] = pen
+            pen += run.x[i + 1] - run.x[i]
+    append(out, run.x[r.to] - run.x[r.from])
+
+# How far from where the text of a field begins the place before letter `n` is.
+define caret_at(ui: Ui, run: Run, n: number) -> f32:
+    count = length(run.letters)
+    whole = run.x[count]
+    edit at = run.x[min(n, count)]
+    if length(run.levels) > 0:
+        if n >= count: at = if run.left then 0 else whole
+        else: at = seen_at(run, Row{from: 0, to: count})[n] + (if run.levels[n] % 2 is 1 then run.x[n + 1] - run.x[n] else 0)
+    if ui.mirrored then whole - at else at
 
 define wide_of(edit ui: Ui, bold: truth, says: text, size: f32) -> f32:
     run = run_of(edit ui, bold, says)
@@ -816,7 +897,9 @@ type Row: from: number, to: number
 define rows_of(run: Run, size: f32, room: f32) -> list of Row:
     edit out: list of Row = []
     edit from = 0
+    # Where the line can be broken, and whether there is a gap there that goes away.
     edit pause = -1
+    edit gap = 1
     count = length(run.signs)
     loop i in 0 until count:
         sign = run.signs[i]
@@ -827,11 +910,15 @@ define rows_of(run: Run, size: f32, room: f32) -> list of Row:
             continue
         if sign is " ":
             pause = i
+            gap = 1
             continue
+        if i > from and may_break(run.codes[i - 1], run.codes[i]):
+            pause = i
+            gap = 0
         if (run.x[i + 1] - run.x[from]) * size > room + 0.01 and i > from:
             to = if pause >= from then pause else i
             out = append(out, Row{from: from, to: to})
-            from = if pause >= from then pause + 1 else i
+            from = if pause >= from then pause + gap else i
             pause = -1
     append(out, Row{from: from, to: count})
 
@@ -859,13 +946,14 @@ type Spot: name: text, says: text, box: Box
 
 # `theme` is how the game looks. The rest is the player's own to choose: `size` makes everything
 # larger or smaller, `calm` takes away what moves, and `margin` keeps what is `pinned` away from
-# the edges of a television or from a telephone's round corners. `clearer(theme)` is for the one
+# the edges of a television or from a telephone's round corners. `mirrored` is for a language that is
+# written from right to left: all of it changes sides, but for pictures, maps and the game's own places. `clearer(theme)` is for the one
 # who sees badly. What follows after those is the orb's own.
-public type Ui: size: f32, theme: Theme, calm: truth, margin: f32, fonts: table of Font, dressed_as: text, icons: table of text, icon_index: table of number, icon_letters: list of Letter, hands: text, step: f32, tight: list of text, spelling: truth, hurry: truth, held_key: text, held_name: text, taken: list of text, pointed_at: text, body: Face, head: Face, lines: list of Vec4, slices: list of Slice, grew: truth, runs: table of Run, runs_now: table of Run, inks: list of Ink, batches: list of Batch, pens: list of Pens, focus: text, ringed: truth, room: Vec2, hold: text, hold_y: f32, held_from: Vec2, held_for: f32, grab: Vec2, carry: text, lifted: text, by_keys: truth, popped: Vec2, panes: list of text, pane_spots: table of f32, sweep: list of Vec2, sweep_done: truth, landing: truth, focus_at: Vec2, unit: f32, copied: list of text, write_boxes: list of Box, dragged: truth, pointing: truth, mouse: Vec2, caret: number, mark: number, typing: text, typed: text, pulled: truth, again: f32, again_key: text, warm: table of f32, warm_now: table of f32, scrolls: table of f32, menu: truth, steered: truth, writes: truth, covers: truth, spots: list of Spot, hovered: f32, tip_of: text
+public type Ui: size: f32, theme: Theme, calm: truth, margin: f32, fonts: table of Font, further: list of Font, mirrored: truth, across: f32, dressed_as: text, icons: table of text, icon_index: table of number, icon_letters: list of Letter, hands: text, step: f32, tight: list of text, spelling: truth, hurry: truth, held_key: text, held_name: text, taken: list of text, pointed_at: text, body: Face, head: Face, lines: list of Vec4, slices: list of Slice, grew: truth, runs: table of Run, runs_now: table of Run, inks: list of Ink, batches: list of Batch, pens: list of Pens, focus: text, ringed: truth, room: Vec2, hold: text, hold_y: f32, held_from: Vec2, held_for: f32, grab: Vec2, carry: text, lifted: text, by_keys: truth, popped: Vec2, panes: list of text, pane_spots: table of f32, sweep: list of Vec2, sweep_done: truth, landing: truth, focus_at: Vec2, unit: f32, copied: list of text, write_boxes: list of Box, dragged: truth, pointing: truth, mouse: Vec2, caret: number, mark: number, typing: text, typed: text, pulled: truth, again: f32, again_key: text, warm: table of f32, warm_now: table of f32, scrolls: table of f32, menu: truth, steered: truth, writes: truth, covers: truth, spots: list of Spot, hovered: f32, tip_of: text
 
 public define new_ui(size: f32 = 1, theme: Theme = night()) -> Ui:
     example place_of(new_ui(), "Play") is none
-    Ui{size: size, theme: theme, calm: false, margin: 0, fonts: {}, dressed_as: "", icons: {}, icon_index: {}, icon_letters: [], hands: "keys", step: 0, tight: [], spelling: false, hurry: false, held_key: "", held_name: "", taken: [], pointed_at: "", body: face_of(font_body()), head: face_of(font_title()), lines: [], slices: [], grew: false, runs: {}, runs_now: {}, inks: [], batches: [], pens: [], focus: "", ringed: false, room: vec2(0, 0), hold: "", hold_y: 0, held_from: vec2(0, 0), held_for: 0, grab: vec2(0, 0), carry: "", lifted: "", by_keys: false, popped: vec2(0, 0), panes: [], pane_spots: {}, sweep: [], sweep_done: false, landing: false, focus_at: vec2(0, 0), unit: 1, copied: [], write_boxes: [], dragged: false, pointing: false, mouse: vec2(0, 0), caret: 0, mark: 0, typing: "", typed: "", pulled: false, again: 0, again_key: "", warm: {}, warm_now: {}, scrolls: {}, menu: false, steered: false, writes: false, covers: false, spots: [], hovered: 0, tip_of: ""}
+    Ui{size: size, theme: theme, calm: false, margin: 0, fonts: {}, further: [], mirrored: false, across: 0, dressed_as: "", icons: {}, icon_index: {}, icon_letters: [], hands: "keys", step: 0, tight: [], spelling: false, hurry: false, held_key: "", held_name: "", taken: [], pointed_at: "", body: face_of(font_body()), head: face_of(font_title()), lines: [], slices: [], grew: false, runs: {}, runs_now: {}, inks: [], batches: [], pens: [], focus: "", ringed: false, room: vec2(0, 0), hold: "", hold_y: 0, held_from: vec2(0, 0), held_for: 0, grab: vec2(0, 0), carry: "", lifted: "", by_keys: false, popped: vec2(0, 0), panes: [], pane_spots: {}, sweep: [], sweep_done: false, landing: false, focus_at: vec2(0, 0), unit: 1, copied: [], write_boxes: [], dragged: false, pointing: false, mouse: vec2(0, 0), caret: 0, mark: 0, typing: "", typed: "", pulled: false, again: 0, again_key: "", warm: {}, warm_now: {}, scrolls: {}, menu: false, steered: false, writes: false, covers: false, spots: [], hovered: 0, tip_of: ""}
 
 # Another font than the orb's own, by the name a theme says in `letters` or `titles`: a
 # TrueType file, `add_font(edit ui, "stone", load_font_blob(embed "stone.ttf"))`.
@@ -873,6 +961,14 @@ public define add_font(edit ui: Ui, name: text, font: Font):
     # no example: changes what it is given - proven by test_other_letters
     require font.ok and name is not ""
     ui.fonts[name] = font
+    ui.dressed_as = ""
+
+# One more font, for the signs that the others lack: Arabic, Japanese or whatever is in it. The one that was
+# added first is asked first.
+public define add_letters(edit ui: Ui, font: Font):
+    # no example: changes what it is given - proven by test_letters_out_of_another_font
+    require font.ok
+    ui.further = append(ui.further, font)
     ui.dressed_as = ""
 
 # Icons for `icon`, by name: each is an outline as SVG writes one in `d`, in a square that is
@@ -889,7 +985,7 @@ public define add_icons(edit ui: Ui, icons: Icons):
 # Another look may set its letters in another way, so all of them are set anew.
 define dress(edit ui: Ui):
     t = ui.theme
-    wears = "{t.letters}/{t.titles}/{t.spread}/{t.capitals}"
+    wears = "{t.letters}/{t.titles}/{t.spread}/{t.capitals}/{ui.mirrored}"
     if ui.dressed_as is wears: return
     require t.letters is "" or has(ui.fonts, t.letters)
     require t.titles is "" or has(ui.fonts, t.titles)
@@ -1162,7 +1258,7 @@ define lay given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, box: B
                 stood = q.kind is a_place and length(q.inside) > 0
                 inner = if stood then q.inside[0] else q
                 size = size_of(edit ui, inner, box.wide)
-                lay(edit ui, edit laid, inner, Box{x: box.x + (if stood then q.low - size.x / 2 else 0), y: box.y + (if stood then q.high - size.y / 2 else 0), wide: size.x, tall: size.y}, within)
+                lay(edit ui, edit laid, inner, Box{x: box.x + (if stood then (if ui.mirrored then box.wide - q.low else q.low) - size.x / 2 else 0), y: box.y + (if stood then q.high - size.y / 2 else 0), wide: size.x, tall: size.y}, within)
         a_place then lay_alone(edit ui, edit laid, p, h)
         a_gap then return
         a_space then return
@@ -1245,7 +1341,7 @@ define lay_alone given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, 
         lay(edit ui, edit laid, q, Box{x: x, y: y, wide: size.x, tall: tall}, h)
         return
     if placed and p.on:
-        lay(edit ui, edit laid, q, Box{x: p.low / room_unit - size.x / 2, y: p.high / room_unit - tall, wide: size.x, tall: tall}, h)
+        lay(edit ui, edit laid, q, Box{x: (if ui.mirrored then room.wide - p.low / room_unit else p.low / room_unit) - size.x / 2, y: p.high / room_unit - tall, wide: size.x, tall: tall}, h)
         return
     lay(edit ui, edit laid, q, at_edge(if placed then p.edge else centre, room, vec2(size.x, tall), m), h)
 
@@ -1348,6 +1444,11 @@ define laid_out given wish (edit ui: Ui, view: Part<wish>, wide: f32, tall: f32,
 # How many pixels a point is.
 define point_size(ui: Ui, s: Screen) -> f32:
     max(0.25, s.scale * ui.size)
+
+# Where a hand is. A mirrored menu is laid out, pressed and painted as if it were not, and all of it
+# is turned where it comes in and where it goes out: here and in `inked`.
+define hand_at(ui: Ui, x: f32, y: f32) -> Vec2:
+    vec2((if ui.mirrored then ui.across - x else x) / ui.unit, y / ui.unit)
 
 # Can it be used now? Only what is in the last menu, when there is one. While something is
 # carried with keys it is the places for it that can.
@@ -1499,9 +1600,10 @@ define slide_to given wish (edit dids: list of Did<wish>, i: Placed<wish>, x: f3
     now = state_of(dids, i)
     if value is not now.value: said(edit dids, Did{..now, value: value})
 
-define point_to given wish (edit dids: list of Did<wish>, i: Placed<wish>, p: Vec2):
+define point_to given wish (ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, p: Vec2):
     now = state_of(dids, i)
-    said(edit dids, Did{..now, place: vec2(max(0, min(1, (p.x - i.box.x) / i.box.wide)), max(0, min(1, (p.y - i.box.y) / i.box.tall)))})
+    across = max(0, min(1, (p.x - i.box.x) / i.box.wide))
+    said(edit dids, Did{..now, place: vec2(if ui.mirrored then 1 - across else across, max(0, min(1, (p.y - i.box.y) / i.box.tall)))})
 
 define turned given wish (edit dids: list of Did<wish>, i: Placed<wish>, by: number):
     now = state_of(dids, i)
@@ -1626,7 +1728,9 @@ define key_in_field given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Pl
         if not has_mark: ui.mark = if key is "delete" then min(count, at_letter + 1) else max(0, at_letter - 1)
         write_in(edit ui, edit dids, i, "")
         return
-    to = choose key:
+    # In a text from the right, the way to the left is forward.
+    goes_left = run_of(edit ui, false, now.written).left
+    to = choose if goes_left and key is "left" then "right" else if goes_left and key is "right" then "left" else key:
         "left" then if has_mark and not shift then m.from else max(0, at_letter - 1)
         "right" then if has_mark and not shift then m.to else min(count, at_letter + 1)
         "home" then 0
@@ -1707,7 +1811,8 @@ define key_pressed given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: 
     if writing and laid.menus is 0 and not laid.steered:
         if key is "enter": ui.focus = ""
         return
-    way = way_of(key)
+    went = way_of(key)
+    way = vec2(if ui.mirrored then 0 - went.x else went.x, went.y)
     along = way.x is not 0
     moves = way.y is not 0 or along or key is "tab"
     if now < 0:
@@ -1791,7 +1896,7 @@ define see_hands(edit ui: Ui, s: Screen):
     loop e in s.events:
         if e.what is "key_down": ui.hands = if has(pad_buttons, e.key) then "pad" else "keys"
         if touched: ui.hands = "touch"
-        else if e.what is "mouse_down" or e.what is "mouse_move" and ui.hands is "pad" and magnitude2(sub2(scale2(vec2(e.x, e.y), 1 / ui.unit), ui.mouse)) > 4: ui.hands = "keys"
+        else if e.what is "mouse_down" or e.what is "mouse_move" and ui.hands is "pad" and magnitude2(sub2(hand_at(ui, e.x, e.y), ui.mouse)) > 4: ui.hands = "keys"
 
 # A button that is held gets fuller, and says its word when it is full.
 define hold_on given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<wish>, s: Screen):
@@ -1851,8 +1956,9 @@ public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list 
     if ui.typing is not ui.focus: ui.typing = ""
     ui.runs_now = {}
     ui.warm_now = {}
-    see_hands(edit ui, s)
     ui.unit = unit
+    ui.across = s.width
+    see_hands(edit ui, s)
     ui.step = min(s.step, 0.1)
     ui.held_for += ui.step
     ui.taken = keep(ui.taken, (key: text) -> truth: held(s, key) and not pressed(s, key))
@@ -1875,16 +1981,16 @@ public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list 
         laid.carrying = ui.by_keys
         choose e.what:
             "mouse_move" then:
-                ui.mouse = scale2(vec2(e.x, e.y), 1 / unit)
+                ui.mouse = hand_at(ui, e.x, e.y)
                 ui.pointing = true
                 moved(edit ui, edit dids, laid)
             "mouse_down" then:
                 if e.key is "mouse_left":
-                    ui.mouse = scale2(vec2(e.x, e.y), 1 / unit)
+                    ui.mouse = hand_at(ui, e.x, e.y)
                     ui.pointing = true
                     taken_hold(edit ui, edit dids, laid, held_shift)
                 if e.key is "mouse_right":
-                    ui.mouse = scale2(vec2(e.x, e.y), 1 / unit)
+                    ui.mouse = hand_at(ui, e.x, e.y)
                     if not pressed_beside(edit ui, edit dids, laid):
                         n = spot_at(laid, ui.mouse)
                         if not in_popup(laid): ui.popped = ui.mouse
@@ -1912,7 +2018,7 @@ public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list 
                     press_on(edit ui, edit dids, laid.items[n], -1, e.key)
                 else: key_pressed(edit ui, edit dids, laid, e.key, held_shift)
             "stick" then:
-                way = vec2(e.x, 0 - e.y)
+                way = vec2(if ui.mirrored then 0 - e.x else e.x, 0 - e.y)
                 if laid.wheel and magnitude2(way) > 0.5:
                     ui.ringed = true
                     ui.pointing = false
@@ -2044,7 +2150,7 @@ define taken_hold given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: L
     i = laid.items[n]
     ui.hold = i.name
     if i.p.kind is an_image or i.p.kind is a_patch:
-        point_to(edit dids, i, ui.mouse)
+        point_to(ui, edit dids, i, ui.mouse)
         return
     before = ui.focus
     focus_on(edit ui, laid, n, dids)
@@ -2086,7 +2192,7 @@ define moved given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<w
                 pull_to(edit dids, i, ui.grab.x + aside * ui.grab.y, ui.grab.y)
                 return
         if i.p.kind is an_image or i.p.kind is a_patch:
-            point_to(edit dids, i, ui.mouse)
+            point_to(ui, edit dids, i, ui.mouse)
             return
         if i.p.kind is a_field:
             ui.caret = letter_at(edit ui, i, state_of(dids, i).written, ui.mouse.x, true)
@@ -2106,14 +2212,14 @@ define moved given wish (edit ui: Ui, edit dids: list of Did<wish>, laid: Laid<w
 
 # How far the text of a field is moved to the left, so that the place one writes at is seen.
 define field_shift given wish (ui: Ui, i: Placed<wish>, run: Run) -> f32:
-    max(0, run.x[min(ui.caret, length(run.x) - 1)] * i.p.size - (written_in(i).wide - 12))
+    max(0, caret_at(ui, run, ui.caret) * i.p.size - (written_in(i).wide - 12))
 
 define letter_at given wish (edit ui: Ui, i: Placed<wish>, written: text, x: f32, focused: truth) -> number:
     run = run_of(edit ui, false, written)
     from = written_in(i).x + 10 - (if focused then field_shift(ui, i, run) else 0)
     edit best = 0
     loop n in 0 until length(run.x):
-        if abs(from + run.x[n] * i.p.size - x) < abs(from + run.x[best] * i.p.size - x): best = n
+        if abs(from + caret_at(ui, run, n) * i.p.size - x) < abs(from + caret_at(ui, run, best) * i.p.size - x): best = n
     best
 
 # Is it one of those that steer? Escape is not: with no menu it is for the game.
@@ -2150,7 +2256,10 @@ public define swept(ui: Ui) -> maybe Sweep:
     if length(ui.sweep) is 0: return none
     wide = magnitude2(sub2(ui.sweep[1], ui.sweep[0])) > 6
     if not wide and not ui.sweep_done: return none
-    some(Sweep{first: scale2(ui.sweep[0], ui.unit), last: scale2(if wide then ui.sweep[1] else ui.sweep[0], ui.unit), done: ui.sweep_done})
+    some(Sweep{first: on_screen(ui, ui.sweep[0]), last: on_screen(ui, if wide then ui.sweep[1] else ui.sweep[0]), done: ui.sweep_done})
+
+define on_screen(ui: Ui, at: Vec2) -> Vec2:
+    vec2(if ui.mirrored then ui.across - at.x * ui.unit else at.x * ui.unit, at.y * ui.unit)
 
 # ----- Painting -----
 
@@ -2170,6 +2279,13 @@ define nothing() -> Vec4:
 type Brush: clip: Box, fade: f32, down: f32, right: f32, unit: f32
 
 define inked(edit ui: Ui, ink: Ink):
+    if ui.mirrored: as_seen(edit ui, Ink{..ink, box: vec4(ui.across - ink.box.x - ink.box.z, ink.box.y, ink.box.z, ink.box.w), clip: turned_clip(ui, ink.clip)})
+    else: as_seen(edit ui, ink)
+
+define turned_clip(ui: Ui, c: Vec4) -> Vec4:
+    if ui.mirrored then vec4(ui.across - c.x - c.z, c.y, c.z, c.w) else c
+
+define as_seen(edit ui: Ui, ink: Ink):
     last = length(ui.batches) - 1
     if last < 0:
         ui.batches = append(ui.batches, Batch{from: 0, count: 1, sheet: []})
@@ -2196,14 +2312,18 @@ define set_row(edit ui: Ui, k: Brush, run: Run, r: Row, bold: truth, x: f32, y: 
     foot = round((y + k.down) * k.unit)
     big = size * k.unit
     c = faded(colour, k.fade)
-    clip = clipped(k)
+    clip = turned_clip(ui, clipped(k))
+    places = seen_at(run, r)
+    begins = (x + k.right) * k.unit
+    # The letters of a line are never turned, only where it stands.
+    first = if ui.mirrored then ui.across - begins - places[r.to - r.from] * big else begins
     loop i in r.from until r.to:
         n = run.letters[i]
         if n < 0: continue
         l = if bold then ui.head.letters[n] else ui.body.letters[n]
         if l.box.z <= l.box.x: continue
-        pen = (x + k.right) * k.unit + (run.x[i] - run.x[r.from]) * big
-        inked(edit ui, Ink{box: vec4(pen + l.box.x * big, foot - l.box.w * big, (l.box.z - l.box.x) * big, (l.box.w - l.box.y) * big), clip: clip, top: c, low: c, edge: nothing(), cut: l.box, how: vec4(1, big, l.slice, 0), skin: nothing()})
+        pen = first + ((if run.on[i] >= r.from then places[run.on[i] - r.from] else places[i - r.from]) + run.aside[i].x) * big
+        as_seen(edit ui, Ink{box: vec4(pen + l.box.x * big, foot - (l.box.w + run.aside[i].y) * big, (l.box.z - l.box.x) * big, (l.box.w - l.box.y) * big), clip: clip, top: c, low: c, edge: nothing(), cut: l.box, how: vec4(1, big, l.slice, 0), skin: nothing()})
 
 # Where a line stands when it is in the middle of a height.
 define foot_of(face: Face, size: f32, tall: f32) -> f32:
@@ -2737,10 +2857,12 @@ define paint_control given wish (edit ui: Ui, k: Brush, i: Placed<wish>, over_it
             m = marked_of(ui, length(p.hint))
             if focused and m.to > m.from:
                 see = faded(accent, 0.35)
-                fill(edit ui, inner, Box{x: left + run.x[m.from] * p.size, y: y - 11, wide: (run.x[m.to] - run.x[m.from]) * p.size, tall: 22}, see, see, 2)
+                a = caret_at(ui, run, m.from)
+                b_x = caret_at(ui, run, m.to)
+                fill(edit ui, inner, Box{x: left + min(a, b_x) * p.size, y: y - 11, wide: abs(b_x - a) * p.size, tall: 22}, see, see, 2)
             set_row(edit ui, inner, run, Row{from: 0, to: length(run.letters)}, false, left, w.y + foot_of(ui.body, p.size, w.tall), p.size, t.ink)
             if focused and time % 1 < 0.6:
-                x = left + run.x[min(ui.caret, length(run.x) - 1)] * p.size
+                x = left + caret_at(ui, run, ui.caret) * p.size
                 fill(edit ui, k, Box{x: x, y: y - 10, wide: 1.5, tall: 20}, accent, accent, 0)
         _ then return
 
@@ -2904,7 +3026,7 @@ define ink_pixel(s: Pixel, inks: list of Ink, lines: list of Vec4, slices_of: li
 public define draw_ui(edit ui: Ui, s: Screen):
     loop says in ui.copied: _ = copy_text(says)
     ui.copied = []
-    loop b in ui.write_boxes: text_field_at(b.x * ui.unit, b.y * ui.unit, b.wide * ui.unit, b.tall * ui.unit)
+    loop b in ui.write_boxes: text_field_at(if ui.mirrored then s.width - (b.x + b.wide) * ui.unit else b.x * ui.unit, b.y * ui.unit, b.wide * ui.unit, b.tall * ui.unit)
     text_is_written(ui.writes)
     if length(ui.inks) is 0: return
     if length(ui.pens) is 0:
@@ -3009,7 +3131,9 @@ public define carry given wish (view: Part<wish>, says: text, to: text) -> resul
 public define place_of(ui: Ui, says: text) -> maybe Vec2:
     example place_of(new_ui(), "Play") is none
     loop i in ui.spots:
-        if i.says is says or i.name is says: return some(middle_of(i.box))
+        if i.says is says or i.name is says:
+            at = middle_of(i.box)
+            return some(vec2(if ui.mirrored then ui.across - at.x else at.x, at.y))
     none
 
 # ----- Tests (`orbit test` runs these) -----
@@ -3246,7 +3370,7 @@ define test_an_ai_reads_and_presses():
 # The card's own functions, here on the processor: a letter covers as much as its outline.
 define test_a_letter_covers_what_it_should():
     edit ui = new_ui()
-    n = letter_of(edit ui, false, "o")
+    n = letter_of(edit ui, false, 0, glyph_id(ui.body.font, 111))
     l = ui.body.letters[n]
     size: f32 = 40
     box = vec4(5, 5, (l.box.z - l.box.x) * size, (l.box.w - l.box.y) * size)
@@ -3652,3 +3776,81 @@ define test_a_look_that_cannot_be_read_is_told():
     require theme_faults(clearer(night())) is [] and theme_faults(clearer(day_theme())) is []
     told = theme_faults(Theme{..day_theme(), on_accent: day_theme().accent, small_size: 9})
     require length(told) is 2 and contains(told[0], "on_accent")
+
+# ----- Other languages -----
+
+# As it stands on the screen, one letter after the other from the left: how far each is from the left edge.
+define ink_places(ui: Ui) -> list of f32: loop i in ui.inks where i.how.x is 1: collect i.box.x
+
+define test_a_mirrored_menu_is_pressed_where_it_is_seen():
+    edit ui = new_ui()
+    view: Part<Wish> = screen([pinned(top_left, panel([row([button("One", go_on), button("Two", leave)]), slider("Loud", 0.5, loud)]))])
+    _ = ask(edit ui, screen_of([]), view)
+    one = spot(ui, "One")
+    loud_at = spot(ui, "Loud")
+    require one.x < spot(ui, "Two").x and one.x < 400
+    ui.mirrored = true
+    _ = ask(edit ui, screen_of([]), view)
+    require abs(spot(ui, "One").x - (800 - one.x)) < 0.01 and spot(ui, "Two").x < spot(ui, "One").x
+    require names_of(ask(edit ui, click(spot(ui, "Two")), view)) is ["leave"]
+    require names_of(ask(edit ui, click(one), view)) is []
+    # More is to the left.
+    louder = ask(edit ui, screen_of([mouse("mouse_down", vec2(800 - loud_at.x - 120, loud_at.y))]), view)
+    require length(louder) is 1 and louder[0].value > 0.5
+    # What is painted is on the screen, and the panel at its right edge.
+    loop x in ink_places(ui): require x > 400 and x < 800
+
+define test_a_map_is_not_mirrored():
+    edit ui = new_ui()
+    ui.mirrored = true
+    view: Part<Wish> = screen([over(200, 300, button("Fox", go_on)), pinned(bottom, panel([pointed(patch(200, 100), on_chart)]))])
+    _ = ask(edit ui, screen_of([]), view)
+    require abs(spot(ui, "Fox").x - 200) < 0.01
+    done = ask(edit ui, click(vec2(350, 540)), view)
+    require length(done) is 1 and abs(done[0].place.x - 0.25) < 0.02
+
+define test_a_line_from_the_right():
+    edit ui = new_ui()
+    add_letters(edit ui, load_font_blob(embed "../typeface/assets/test_arabic.ttf"))
+    dress(edit ui)
+    run = run_of(edit ui, false, "سلام 12")
+    require run.left and length(run.letters) is 7 and run.letters[2] is -1
+    at = seen_at(run, Row{from: 0, to: 7})
+    # The first letter is farthest to the right, and the number is read from the left.
+    require at[0] > at[1] and at[1] > at[3] and at[3] > at[6] and at[5] < at[6] and at[5] is 0
+    require caret_at(ui, run, 0) is at[7] and caret_at(ui, run, 7) is 0
+    # A mark takes no room, and stands on its letter.
+    marked = run_of(edit ui, false, "مُ")
+    require marked.x[2] is marked.x[1] and marked.on is [0, 0] and marked.aside[1].x > 0
+    # A name in a line to the left, and a line to the left in a menu to the right.
+    require not run_of(edit ui, false, "Bo سلام").left
+
+define test_letters_out_of_another_font():
+    edit ui = new_ui()
+    box = run_of(edit ui, false, "س").letters[0]
+    require ui.body.glyphs[box] is 0
+    add_letters(edit ui, load_font_blob(embed "../typeface/assets/test_arabic.ttf"))
+    dress(edit ui)
+    n = run_of(edit ui, false, "aس").letters
+    require ui.body.glyphs[n[0]] > 0 and ui.body.glyphs[n[1]] > 0
+
+define test_a_field_from_the_right():
+    edit ui = new_ui()
+    ui.mirrored = true
+    view: Part<Wish> = menu([field("Name", "אבג", called)])
+    _ = ask(edit ui, click(spot_after(edit ui, view, "Name")), view)
+    _ = ask(edit ui, keys(["home", "left"]), view)
+    require ui.caret is 1
+    _ = ask(edit ui, keys(["right"]), view)
+    require ui.caret is 0
+
+define spot_after(edit ui: Ui, view: Part<Wish>, says: text) -> Vec2:
+    _ = ask(edit ui, screen_of([]), view)
+    spot(ui, says)
+
+define test_japanese_breaks_between_words():
+    edit ui = new_ui()
+    run = run_of(edit ui, false, "橋が燃えている。早く")
+    rows = rows_of(run, 10, run.x[8] * 10 - 1)
+    # The full stop does not begin a line.
+    require length(rows) is 2 and rows[0] is Row{from: 0, to: 6} and rows[1] is Row{from: 6, to: 10}
