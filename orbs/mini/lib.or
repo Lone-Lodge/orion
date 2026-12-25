@@ -1,0 +1,511 @@
+# mini - things that look like painted miniatures: thick forms with soft edges, colours as if laid on
+# with a brush, and small figures with joints.
+#
+#   Dye  dye  dyed  chunk  worn_in
+#   Bit  clay_bit  hard_bit  Figure  cast  posed  joints  walk_turns  walk_high
+#   Paint  new_paint  in_paint  paint_pixels  ground_look  water_look
+#   land_things  land_plain  land_ground  land_water
+#
+#   stone = dyed(chunk(vec3(1, 0.6, 0.7), 0.1), dye(vec3(0.6, 0.6, 0.65)))
+#   paint = new_paint()
+#   draw_scene(edit r, v, [in_paint(copies(model(stone), items, matte), paint)])
+#
+# The colour of each part lies in the corners of the mesh, with how worn or hollow it is there, so a
+# whole figure is one list and no pictures are needed. See README.md.
+
+use gpu
+use math
+use render
+use sculpt
+use shader
+use shape
+
+# --- Colours that lie in the corners ---
+
+# How a part takes the light. `own` has the colour it is made with; what is `tinted` has the colour of each
+# copy times its own, as the cloth of a team. `leaf` is tinted and moves in the wind.
+public type Dye: own, metal, glow, tinted, leaf, tinted_metal, tinted_glow
+
+# A colour and a kind as one number, for `on.x` of a corner: five bits for each colour, so that it is still
+# exact when a card has worked it out between three corners.
+public define dye(paint: Vec3, kind: Dye = own) -> f32:
+    example dye(vec3(0, 0, 0)) is 0.5
+    example dye(vec3(1, 1, 1), Dye.metal) is 65535.5
+    r = to_whole(clamp(paint.x, 0, 1) * 31 + 0.5)
+    g = to_whole(clamp(paint.y, 0, 1) * 31 + 0.5)
+    b = to_whole(clamp(paint.z, 0, 1) * 31 + 0.5)
+    n = choose kind:
+        own then 0
+        metal then 1
+        glow then 2
+        tinted then 3
+        leaf then 4
+        tinted_metal then 5
+        tinted_glow then 6
+    n * 32768 + r * 1024 + g * 32 + b + 0.5
+
+# All of a mesh in one colour.
+public define dyed(m: Mesh, colour: f32) -> Mesh:
+    example dyed(box_mesh(vec3(1, 1, 1)), 7.5).corners[0].on is vec2(7.5, 0)
+    Mesh{corners: loop c in m.corners: collect Corner{..c, on: vec2(colour, 0)}, faces: m.faces}
+
+# --- Forms ---
+
+# A block with soft edges, `cut` metres of them, and its top `top` times as wide as its foot. 44 triangles. The light goes
+# softly round its edges, and the paint is worn there.
+public define chunk(size: Vec3, cut: f32, top: f32 = 1) -> Mesh:
+    example length(chunk(vec3(1, 1, 1), 0.1).faces) is 44
+    half = scale(size, 0.5)
+    low = vec3(half.x - cut, half.y - cut, half.z - cut)
+    edit corners: list of Corner = []
+    loop axis in 0 until 3:
+        loop n in 0 until 8:
+            sx = if n % 2 is 0 then -1 else 1
+            sy = if n // 2 % 2 is 0 then -1 else 1
+            sz = if n // 4 is 0 then -1 else 1
+            y = sy * (if axis is 1 then half.y else low.y)
+            narrow = 1 + (top - 1) * (y / size.y + 0.5)
+            at = vec3(sx * (if axis is 0 then half.x else low.x) * narrow, y, sz * (if axis is 2 then half.z else low.z) * narrow)
+            out = vec3(if axis is 0 then sx else 0, if axis is 1 then sy else 0, if axis is 2 then sz else 0)
+            corners = append(corners, Corner{at: at, facing: out, on: vec2(0, 0)})
+    edit m = Mesh{corners: corners, faces: []}
+    steps = [1, 2, 4]
+    loop axis in 0 until 3:
+        u = steps[(axis + 1) % 3]
+        v = steps[(axis + 2) % 3]
+        loop side in 0 until 2:
+            a = axis * 8 + side * steps[axis]
+            four(edit m, a, a + u, a + u + v, a + v)
+        # The edges along this axis, between the two other sides.
+        one_side = (axis + 1) % 3 * 8
+        other = (axis + 2) % 3 * 8
+        loop n in 0 until 4:
+            foot = n % 2 * u + n // 2 * v
+            four(edit m, one_side + foot, other + foot, other + foot + steps[axis], one_side + foot + steps[axis])
+    loop n in 0 until 8: three(edit m, n, 8 + n, 16 + n)
+    m
+
+define four(edit m: Mesh, a: number, b: number, c: number, d: number):
+    three(edit m, a, b, c)
+    three(edit m, a, c, d)
+
+# Turned so that it is seen from outside of a form round 0.
+define three(edit m: Mesh, a: number, b: number, c: number):
+    p = m.corners[a].at
+    q = m.corners[b].at
+    r = m.corners[c].at
+    out = dot(cross(sub(q, p), sub(r, p)), add(p, add(q, r))) > 0
+    m.faces = append(m.faces, Face{a: a as u32, b: (if out then b else c) as u32, c: (if out then c else b) as u32})
+
+# How hollow or worn each corner is, in `on.y`: down to -1 where the `solids` leave little room round it, and up to 1
+# out on what is round and small. `size` is how large the thing is, about.
+public define worn_in(m: Mesh, solids: list of Lump, size: f32) -> Mesh:
+    example worn_in(chunk(vec3(1, 1, 1), 0.1), [], 1).corners[0].on.y is 0
+    if length(solids) is 0: return m
+    corners = loop c in m.corners:
+        edit free: f32 = 0
+        loop step in [0.05, 0.12, 0.25]:
+            p = add(c.at, scale(c.facing, step * size))
+            free += clamp(outside_of(solids, p.x, p.y, p.z) / (step * size), 0, 1) / 3
+        side = norm(if abs(c.facing.y) < 0.8 then cross(c.facing, vec3(0, 1, 0)) else cross(c.facing, vec3(1, 0, 0)))
+        over = cross(c.facing, side)
+        e = size * 0.035
+        edit bends: f32 = 0
+        loop way in [side, scale(side, -1), over, scale(over, -1)]:
+            p = add(c.at, scale(way, e))
+            bends += outside_of(solids, p.x, p.y, p.z) / (e * 4)
+        worn = clamp((bends - 0.16) * 2.4, 0, 1)
+        collect Corner{..c, on: vec2(c.on.x, clamp((free - 1) * 1.5 + worn * free, -1, 1))}
+    Mesh{corners: corners, faces: m.faces}
+
+# --- Figures ---
+
+# A part of a figure: which joint it goes with, and the lumps that keep light from what is round it.
+public type Bit: mesh: Mesh, joint: number, solids: list of Lump
+
+# What turns by itself. The head and the arms go with the body, and the legs do not.
+public type Joint: body, head, right_arm, left_arm, right_leg, left_leg
+public joints = 6
+
+# The meshes of a figure, one for each joint, and where each joint is when it stands with its arms down.
+public type Figure: meshes: list of Mesh, pivots: list of Vec3
+
+# A soft part out of lumps, with corners `cell` metres apart.
+public define clay_bit(joint: number, lumps: list of Lump, colour: f32, cell: f32) -> Bit:
+    example clay_bit(1, [lump_ball(vec3(0, 0, 0), vec3(1, 1, 1), 0.1)], 0.5, 0.3).joint is 1
+    edit low = vec3(1000, 1000, 1000)
+    edit high = scale(low, -1)
+    loop l in lumps:
+        if not l.cut:
+            wide = max(l.wide_a, l.wide_b)
+            by = add(scale(l.flat, wide), vec3(cell * 2.5, cell * 2.5, cell * 2.5))
+            loop p in [l.a, l.b]:
+                loop side in [1, if l.twice then -1 else 1]:
+                    q = vec3(p.x * side, p.y, p.z)
+                    low = vec3(min(low.x, q.x - by.x), min(low.y, q.y - by.y), min(low.z, q.z - by.z))
+                    high = vec3(max(high.x, q.x + by.x), max(high.y, q.y + by.y), max(high.z, q.z + by.z))
+    Bit{mesh: worn_in(dyed(skin_of(lumps, low, high, cell), colour), lumps, 0.4), joint: joint, solids: lumps}
+
+# A hard part, turned and put where it should be. `solid` is about how thick it is to the light, 0 for not at all.
+public define hard_bit(joint: number, m: Mesh, colour: f32, at: Vec3, turned: Quat = quat_none(), solid: f32 = 0) -> Bit:
+    example hard_bit(2, chunk(vec3(1, 1, 1), 0.1), 0.5, vec3(1, 0, 0)).mesh.corners[0].on.x is 0.5
+    Bit{mesh: place_mesh(dyed(m, colour), mat_place(at, turned, vec3(1, 1, 1))), joint: joint, solids: if solid > 0 then [lump_ball(at, vec3(solid, solid, solid), 0.01)] else []}
+
+# Puts the parts together. All of them are said where they are when the figure stands on y 0 and looks along z.
+public define cast(bits: list of Bit, pivots: list of Vec3) -> Figure:
+    example length(cast([], loop _i in 0 until joints: collect vec3(0, 0, 0)).meshes) is 6
+    require length(pivots) is joints
+    edit solids: list of Lump = []
+    loop b in bits:
+        loop l in b.solids:
+            if not l.cut: solids = append(solids, Lump{..l, soft: 0.01})
+    meshes = loop j in 0 until joints:
+        edit m = new_mesh()
+        loop b in bits:
+            if b.joint is j: join_mesh(edit m, shaded_by(b.mesh, solids))
+        collect place_mesh(m, mat_place(scale(pivots[j], -1), quat_none(), vec3(1, 1, 1)))
+    Figure{meshes: meshes, pivots: pivots}
+
+# Darker where the other parts are close.
+define shaded_by(m: Mesh, solids: list of Lump) -> Mesh:
+    corners = loop c in m.corners:
+        edit free: f32 = 0
+        loop step in [0.07, 0.18]:
+            p = add(c.at, scale(c.facing, step))
+            free += clamp(outside_of(solids, p.x, p.y, p.z) / step, 0, 1) * 0.5
+        collect Corner{..c, on: vec2(c.on.x, clamp(min(c.on.y, 0) + (free - 1) * 1.1 + max(c.on.y, 0) * free, -1, 1))}
+    Mesh{corners: corners, faces: m.faces}
+
+# A figure as copies: `first` is the number of its first mesh in `m`. `turns` is one turn for each joint, and `size` may be flatter
+# for one that has just landed. `paint` is the colour of what is tinted.
+# no example: needs a mixed model - proven by examples/tabletop
+public define posed(m: Mixed, first: number, f: Figure, at: Vec3, turned: Quat, size: Vec3, turns: list of Quat, paint: Vec3) -> list of Copy:
+    require length(turns) is joints
+    edit out: list of Copy = []
+    hip = add(at, turn(turned, times(f.pivots[0], size)))
+    trunk = quat_times(turned, turns[0])
+    loop j in 0 until joints:
+        with_trunk = j > 0 and j < 4
+        from = if with_trunk then add(hip, turn(trunk, times(sub(f.pivots[j], f.pivots[0]), size))) else add(at, turn(turned, times(f.pivots[j], size)))
+        way = if j is 0 then trunk else quat_times(if with_trunk then trunk else turned, turns[j])
+        loop c in as_kind(m, first + j, Copy{at: from, turned: way, size: size, paint: paint}): out = append(out, c)
+    out
+
+# How the joints are turned `along` a walk, where a step with both feet is 6.28, and how high up it is
+# then, 0 to 1. From how far one has gone and nothing else, so a crowd needs no more than its places.
+public define walk_turns(along: f32) -> list of Quat:
+    example length(walk_turns(1)) is 6
+    part = sin(along)
+    [quat_times(part_turn(vec3(0, 0, 1), cos(along) * 0.014), forward(0.016)), forward(cos(along * 2) * 0.006), forward(part * -0.035), forward(part * 0.035), forward(part * 0.1), forward(part * -0.1)]
+
+public define walk_high(along: f32) -> f32:
+    example walk_high(0) is 1
+    abs(cos(along))
+
+define forward(part: f32) -> Quat: part_turn(vec3(1, 0, 0), part)
+
+# --- How it looks ---
+
+# How things painted are drawn, and how they throw their shadows. Make it once and keep it: it takes
+# milliseconds, and `in_paint` nothing.
+public type Paint: look: Look, depth: Look
+
+# no example: needs a graphics card - proven by examples/tabletop
+public define new_paint() -> Paint:
+    Paint{look: own_form(shader_of(stand_painted), paint_pixels()), depth: own_depth(shader_of(stand_painted))}
+
+# Draws copies as painted, by the dyes in their corners.
+# no example: needs a graphics card - proven by examples/tabletop
+public define in_paint(c: Copies, p: Paint) -> Copies: Copies{..c, look: some(p.look), depth: some(p.depth)}
+
+# The pixels of it alone, for corners of another kind.
+# no example: runs on the card - proven by examples/tabletop
+public define paint_pixels() -> text: shader_of(paint_painted)
+
+# Ground with grass on it: the colour of the grass is that of the copy. `on.x` is how much of a path there is, 0 to 1, and `on.y` how much shore.
+# What is steep is rock.
+# no example: needs a graphics card - proven by examples/tabletop
+public define ground_look() -> Look: own_look(shader_of(paint_ground))
+
+# Water that runs along z, with foam at its edges: `on.x` is how many metres it is to the shore.
+# no example: needs a graphics card - proven by examples/tabletop
+public define water_look() -> Look: own_look(shader_of(paint_water))
+
+# --- A whole land ---
+
+# Pixels for what is seen both from the street and from high above: the strokes are about as large in the picture
+# wherever the eye is, and change size without anybody seeing it. For `far_look` and `Style` in `vista`.
+# What has dyes in its corners:
+# no example: runs on the card - proven by examples/playset
+public define land_things() -> text: shader_of(paint_land_thing)
+
+# What has only the colour of its copy.
+# no example: runs on the card - proven by examples/playset
+public define land_plain() -> text: shader_of(paint_land_plain)
+
+# The ground: its colour is that of the corners, steep rock is laid in strokes across, and there is a wet edge along
+# the shore. `on.x` is how deep it is under water, and `on.y` is 1 where the water is painted on the ground.
+# no example: runs on the card - proven by examples/playset
+public define land_ground() -> text: shader_of(paint_land_ground)
+
+# Water with foam along the shores. `on.x` is how deep it is.
+# no example: runs on the card - proven by examples/playset
+public define land_water() -> text: shader_of(paint_land_water)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Strokes from a brush. The squares that noise is made of are turned askew and bent, or they are seen.
+define strokes(p: Vec3, fine: f32) -> Vec4:
+    q = vec3((p.x * 0.8 - p.z * 0.52 + p.y * 0.3) * fine, (p.y * 0.86 + p.x * 0.31 - p.z * 0.4) * fine, (p.z * 0.74 + p.x * 0.5 + p.y * 0.41) * fine)
+    bend = noise_slope(scale(q, 0.43))
+    n = noise_slope(add(q, scale(vec3(bend.x, bend.y, bend.z), 0.42)))
+    m = noise_slope(vec3(q.z * 1.9 + 3.1, q.x * 1.9 - q.y * 0.6, q.y * 1.9 + q.x * 0.7))
+    vec4(n.x, n.y, n.z, n.w * 0.64 + m.w * 0.36)
+
+define in_light(c: Vec3) -> Vec3: vec3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2))
+
+define kind_in(code: f32) -> f32: floor(code / 32768)
+
+define colour_in(code: f32) -> Vec3:
+    n = floor(code - kind_in(code) * 32768)
+    r = floor(n / 1024)
+    g = floor((n - r * 1024) / 32)
+    in_light(vec3(r / 31, g / 31, (n - r * 1024 - g * 32) / 31))
+
+# As every other thing, but the brush strokes go with it when it moves, and leaves sway.
+define stand_painted(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
+    s = stand_whole(corner, item, corners, faces, items, air)
+    own = turn(quat_back(s.turned), sub(s.place, items[item].at))
+    if kind_in(s.on.x) is not 4 or air.mist < 0: return Surface{..s, own: own}
+    sway = max(own.y, 0) * 0.035
+    place = add(s.place, vec3(sin(air.time * 1.3 + s.place.x * 0.7 + s.place.z * 0.3) * sway, 0, cos(air.time * 1.1 + s.place.z * 0.8) * sway * 0.7))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{..s, own: own, place: place, at: at, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead) / air.far}
+
+# Shadows in paint are not only darker: they go towards violet, and what is lit goes towards the sun.
+define shaded(c: Vec3, much: f32) -> Vec3: times(c, mix(vec3(1, 1, 1), vec3(0.3, 0.2, 0.42), much))
+
+define paint_painted(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    kind = kind_in(s.on.x)
+    dye_there = colour_in(s.on.x)
+    plain = if kind < 2.5 then dye_there else times(dye_there, s.paint)
+    facing = norm(s.facing)
+    broad = strokes(vec3(s.own.x, s.own.y * 0.45, s.own.z), 5)
+    dabs = strokes(s.own, if kind is 4 then 6.5 else 13)
+    # Leaves are dabs with an edge, light on dark.
+    leaves = if kind is 4 then softly(0.46, 0.54, dabs.w) * 0.42 - 0.26 else 0
+    # Broad strokes that go down, and dabs on them.
+    stroke = (broad.w - 0.5) * 0.55 + (dabs.w - 0.5) * 0.25 + leaves
+    up = facing.y
+    edge = softly(0.02, 0.2, 1 - magnitude(s.facing))
+    worn = clamp(max(s.on.y, 0) * 0.8 + edge, 0, 1) * (0.65 + 0.7 * dabs.w)
+    hollow = clamp(0 - s.on.y, 0, 1)
+    # The light a painter lays in: lighter on what faces up, darker below.
+    laid = 1 + stroke + up * 0.16
+    base = shaded(scale(plain, laid), clamp(hollow * 0.95 + max(0 - up, 0) * 0.3, 0, 1))
+    lifted = add(scale(plain, 1.55), scale(vec3(0.09, 0.075, 0.05), 0.6 + magnitude(plain)))
+    is_metal = kind is 1 or kind is 5
+    # Metal is painted too: a dark band under the light one.
+    band = if is_metal then 0.62 + 0.75 * softly(-0.1, 0.55, up + (broad.w - 0.5) * 0.5) - 0.25 * softly(0.65, 1, up) else 1
+    colour = scale(mix(base, lifted, worn * (if is_metal then 0.95 else 0.6)), band)
+    k = Skin{colour: colour, facing: uneven(facing, turn(s.turned, vec3(dabs.x, dabs.y, dabs.z)), 0.1), rough: if is_metal then 0.36 else 0.62, metal: if is_metal then 0.45 else 0, glow: if kind is 2 or kind is 6 then 1.1 else 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, open)
+    # A rim of sky, so that what is small stands out from what is behind.
+    away = pow(1 - clamp(dot(facing, norm(sub(air.eye, s.place))), 0, 1), 3) * (0.35 + 0.65 * max(up, 0)) * (1 - hollow)
+    rim = if air.mist < 0 or kind is 4 then 0 else away * 0.5
+    finished(add(light, scale(add(times(air.horizon, vec3(0.5, 0.5, 0.5)), scale(colour, 0.9)), rim)), s.place, air)
+
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    large = noise_slope(vec3(p.x * 0.5, p.y * 0.5, p.z * 0.5))
+    broad = strokes(p, 1.7)
+    dabs = strokes(p, 4.6)
+    small = noise_slope(scale(p, 13))
+    # Grass: two greens, and dabs of lighter straw.
+    deep_green = times(s.paint, vec3(0.62, 0.8, 0.75))
+    light_green = times(s.paint, vec3(1.45, 1.22, 0.72))
+    green = mix(deep_green, light_green, softly(0.3, 0.7, large.w * 0.6 + broad.w * 0.4))
+    grass = scale(green, 0.86 + 0.22 * softly(0.5, 0.56, dabs.w) + 0.2 * (small.w - 0.5))
+    # Trodden earth with pebbles pressed into it, and a dark seam where the grass begins.
+    path = s.on.x + (broad.w - 0.5) * 0.3 + (dabs.w - 0.5) * 0.24
+    trodden = softly(0.46, 0.54, path)
+    seam = softly(0.34, 0.47, path) * (1 - softly(0.5, 0.62, path))
+    pebbles = softly(0.58, 0.63, dabs.w)
+    earth = scale(mix(vec3(0.4, 0.235, 0.115), vec3(0.56, 0.37, 0.2), softly(0.3, 0.7, broad.w)), 0.92 + 0.28 * pebbles + 0.2 * (small.w - 0.5))
+    sand = scale(vec3(0.6, 0.45, 0.25), 0.85 + 0.3 * small.w)
+    flat = mix(mix(grass, earth, trodden), sand, softly(0.4, 0.6, s.on.y + (broad.w - 0.5) * 0.4))
+    # Rock in thick layers, lighter along the upper edge of each.
+    layer = p.y * 2.6 + (broad.w - 0.5) * 1.4
+    part = layer - floor(layer)
+    rock = scale(mix(vec3(0.2, 0.17, 0.2), vec3(0.42, 0.36, 0.33), softly(0.05, 0.95, part)), 0.75 + 0.5 * dabs.w)
+    steep = 1 - softly(0.62, 0.74, facing.y + (dabs.w - 0.5) * 0.25)
+    colour = shaded(mix(flat, rock, steep), seam * 0.42 * (1 - steep))
+    slope = add(scale(vec3(dabs.x, dabs.y, dabs.z), 0.2), scale(vec3(broad.x, broad.y, broad.z), 0.2 * steep))
+    k = Skin{colour: colour, facing: uneven(facing, slope, 0.6), rough: 0.92, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+define paint_water(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    runs = vec3(p.x + air.time * 0.55, 0, p.z)
+    slow = noise_slope(vec3(runs.x * 0.8, air.time * 0.12, runs.z * 1.7))
+    fast = noise_slope(vec3(runs.x * 2.1 + air.time * 0.3, air.time * 0.25, runs.z * 4.4))
+    shore = s.on.x + (slow.w - 0.5) * 0.28
+    deep = mix(vec3(0.09, 0.5, 0.52), vec3(0.015, 0.17, 0.33), softly(0.1, 0.95, shore))
+    # Lighter shapes that drift, with an edge, as they are painted.
+    streak = softly(0.6, 0.64, fast.w * 0.6 + slow.w * 0.4)
+    ring = 1 - softly(0.03, 0.06, abs(shore - 0.34 - 0.05 * sin(air.time * 1.2)))
+    foam = clamp(1 - softly(0.1, 0.16, shore) + ring * 0.55 * softly(0.4, 0.55, fast.w), 0, 1)
+    colour = mix(mix(deep, vec3(0.2, 0.66, 0.68), streak * 0.5), vec3(0.85, 0.95, 0.95), foam)
+    k = Skin{colour: colour, facing: uneven(vec3(0, 1, 0), vec3(fast.x, 0, fast.z), 0.22), rough: 0.3 + 0.5 * foam, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# Noise that is turned askew and bent a little, cheap enough for all of a picture.
+define dab(p: Vec3, fine: f32) -> Vec4:
+    q = vec3((p.x * 0.8 - p.z * 0.52 + p.y * 0.3) * fine, (p.y * 0.86 + p.x * 0.31 - p.z * 0.4) * fine, (p.z * 0.74 + p.x * 0.5 + p.y * 0.41) * fine)
+    noise_slope(vec3(q.x + sin(q.z * 1.3 + q.y) * 0.34, q.y + sin(q.x * 1.1) * 0.3, q.z + sin(q.x * 1.4 - q.y) * 0.34))
+
+# Two sizes of strokes, the smaller half as large as the larger: `large` and `small` are how light they are, and `slope`
+# which way they lean. `many` is how many of the small there are to a metre one metre away, and `most` how many at most.
+type Strokes: large: f32, small: f32, slope: Vec3
+
+define strokes_from(p: Vec3, away: f32, many: f32, most: f32) -> Strokes:
+    size = log2(min(many / max(away, 0.1), most))
+    step = floor(size)
+    part = softly(0.2, 0.8, size - step)
+    fine = pow(2, step)
+    a = dab(p, fine * 0.5)
+    b = dab(p, fine)
+    c = dab(p, fine * 2)
+    small = mix(vec3(b.x, b.y, b.z), vec3(c.x, c.y, c.z), part)
+    Strokes{large: a.w + (b.w - a.w) * part, small: b.w + (c.w - b.w) * part, slope: small}
+
+define paint_land_thing(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    kind = kind_in(s.on.x)
+    dye_there = colour_in(s.on.x)
+    laid_on(s, kind, if kind < 2.5 then dye_there else times(dye_there, s.paint), s.on.y, air, lamps, near_shade, far_shade, open)
+
+define paint_land_plain(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    laid_on(s, 0, s.paint, 0, air, lamps, near_shade, far_shade, open)
+
+define laid_on(s: Surface, kind: f32, plain: Vec3, worn_there: f32, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    away = distance(s.place, air.eye)
+    n = strokes_from(vec3(s.own.x, s.own.y * 0.6, s.own.z), away, 110, 8)
+    facing = norm(s.facing)
+    leaf = kind > 3.5 and kind < 4.5
+    leaves = if leaf then softly(0.45, 0.55, n.small) * 0.4 - 0.22 else 0
+    up = facing.y
+    worn = clamp(worn_there, 0, 1) * (0.65 + 0.7 * n.small)
+    hollow = clamp(0 - worn_there, 0, 1)
+    laid = 1 + (n.large - 0.5) * 0.5 + (n.small - 0.5) * 0.3 + leaves + up * 0.14
+    # Leaves are cold in the shade and warm where the sun is.
+    tone = if leaf then mix(scale(vec3(0.78, 0.98, 0.95), 1), vec3(1.75, 1.6, 0.85), softly(0.15, 0.95, up * 0.55 + 0.35 + (n.large - 0.5) * 0.7)) else vec3(1, 1, 1)
+    base = shaded(scale(times(plain, tone), laid), clamp(hollow * 0.85 + max(0 - up, 0) * 0.3, 0, 1))
+    lifted = add(scale(plain, 1.5), scale(vec3(0.09, 0.075, 0.05), 0.6 + magnitude(plain)))
+    is_metal = kind is 1 or kind is 5
+    band = if is_metal then 0.62 + 0.75 * softly(-0.1, 0.55, up + (n.large - 0.5) * 0.5) - 0.25 * softly(0.65, 1, up) else 1
+    colour = scale(mix(base, lifted, worn * (if is_metal then 0.95 else 0.6)), band)
+    k = Skin{colour: colour, facing: uneven(facing, turn(s.turned, n.slope), 0.1), rough: if is_metal then 0.36 else 0.66, metal: if is_metal then 0.45 else 0, glow: if kind is 2 or kind is 6 then 1.1 else 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, open)
+    rim = if leaf or air.mist < 0 then 0 else pow(1 - clamp(dot(facing, norm(sub(air.eye, s.place))), 0, 1), 3) * (0.2 + 0.4 * max(up, 0)) * (1 - hollow) * (1 - softly(60, 300, away))
+    finished(add(light, scale(add(scale(air.horizon, 0.5), scale(colour, 0.9)), rim)), s.place, air)
+
+# How far up in its slab of rock a place is, 0 to 1, and how much it lies in the shade of the one above.
+define slab_at(high: f32, thick: f32) -> Vec2:
+    part = high / thick - floor(high / thick)
+    vec2(softly(0.05, 0.95, part), 1 - softly(0.02, 0.24, part))
+
+define paint_land_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    away = distance(s.place, air.eye)
+    if s.on.x > 0 and s.on.y > 0.5: return finished(sea_from(s.place, s.own, s.on.x, away, 1, air, lamps), s.place, air)
+    p = s.own
+    n = strokes_from(p, away, 170, 4)
+    facing = norm(s.facing)
+    # The colour goes both warmer and colder round what it is, in patches with an edge.
+    patch = softly(0.3, 0.7, n.large * 0.8 + n.small * 0.2)
+    cold = times(s.paint, vec3(0.8, 0.9, 0.92))
+    sunny = times(s.paint, vec3(1.24, 1.14, 0.84))
+    dabs = softly(0.56, 0.61, n.small)
+    flat = scale(mix(cold, sunny, patch), 0.95 + 0.13 * dabs)
+    # Rock lies in slabs across the hill, light along the upper edge of each and violet under it.
+    steep = 1 - softly(0.68, 0.8, facing.y + (n.small - 0.5) * 0.16)
+    # Large slabs always, and thinner ones in them for whoever comes closer.
+    bent = dab(p, 0.012)
+    large = slab_at(p.y + (bent.w - 0.5) * 110 + (n.large - 0.5) * 7, 34)
+    thin = slab_at(p.y + (bent.w - 0.5) * 60 + (n.large - 0.5) * 2.4, 6.5)
+    near = 1 - softly(180, 620, away)
+    under = clamp(large.y * 0.8 + thin.y * near * 0.8, 0, 1)
+    rock = shaded(scale(s.paint, (0.82 + 0.34 * large.x) * (1 + (thin.x - 0.5) * 0.4 * near) + (n.small - 0.5) * 0.4), 0.45 * under)
+    # Wet sand by the water, and a line where the last wave was.
+    shore = 1 - softly(0.1, 0.7, 0 - s.on.x)
+    wet = if s.on.x > -3 and s.on.x < 0.5 then shore * 0.45 else 0
+    colour = scale(mix(flat, rock, steep), 1 - wet)
+    slope = scale(n.slope, 0.16 + 0.2 * steep)
+    k = Skin{colour: colour, facing: uneven(facing, slope, 0.7), rough: 0.94, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+# Water as it is painted, seen from anywhere: green over sand and blue over the deep, with an edge between them, lighter strokes that drift
+# and lines of foam that come in towards the shore. `sun` is how much of the sun gets there.
+define sea_from(place: Vec3, own: Vec3, deep: f32, away: f32, sun: f32, air: Air, _lamps: list of Lamp) -> Vec3:
+    t = air.time
+    n = strokes_from(vec3(own.x + t * 0.5, t * 0.22, own.z * 1.7), away, 70, 1.2)
+    # A deep is wide from above, so its edges go with the strokes.
+    down = deep * (1 + (n.large - 0.5) * 0.7)
+    shallow = mix(vec3(0.16, 0.62, 0.56), vec3(0.035, 0.36, 0.44), softly(0.4, 5, down))
+    body = mix(mix(shallow, vec3(0.012, 0.17, 0.3), softly(4, 13, down)), vec3(0.008, 0.07, 0.17), softly(14, 60, down))
+    streak = softly(0.57, 0.62, n.small)
+    lighter = mix(body, vec3(0.17, 0.56, 0.62), streak * (0.28 - 0.19 * softly(6, 40, down)))
+    # Foam: the edge itself, and two lines that come in.
+    size = clamp(away * 0.0035, 0.07, 1.6)
+    wave = t * 0.09
+    line = wave - floor(wave)
+    out = down / size
+    edge = 1 - softly(0.6, 1, out + (n.small - 0.5) * 0.8)
+    second = 1 - softly(0.28, 0.5, abs(out - 5.2 * (1 - line) - 0.4 + (n.small - 0.5) * 1.6))
+    foam = clamp(edge + second * 0.75 * softly(0, 0.25, line) * softly(0.4, 0.52, n.large + 0.05), 0, 1)
+    way = scale(sub(place, air.eye), 1 / max(away, 0.001))
+    facing = norm(vec3(n.slope.x * -0.12, 1, n.slope.z * -0.12))
+    mirror = 0.02 + 0.6 * pow(1 - clamp(0 - dot(way, facing), 0, 1), 5)
+    light = add(scale(air.sunlight, 0.34 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    glitter = softly(0.3, 0.6, pow(max(dot(back, air.sun), 0), 160)) * 0.7 * sun
+    lit_up = times(mix(lighter, vec3(0.88, 0.95, 0.94), foam), light)
+    add(mix(lit_up, mix(air.horizon, air.above, 0.35), mirror * (1 - foam)), scale(air.sunlight, glitter * 0.6))
+
+define paint_land_water(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture) -> Vec4:
+    if s.on.x < -0.3: return vec4(0, 0, 0, 0)
+    sun = sun_at(s.place, vec3(0, 1, 0), air, near_shade, far_shade)
+    finished(sea_from(s.place, s.own, max(s.on.x, 0), distance(s.place, air.eye), sun, air, lamps), s.place, air)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_a_chunk_is_closed_and_looks_out():
+    m = chunk(vec3(2, 1, 1.5), 0.1, 0.8)
+    edit room: f32 = 0
+    loop f in m.faces:
+        a = m.corners[f.a].at
+        b = m.corners[f.b].at
+        c = m.corners[f.c].at
+        require dot(cross(sub(b, a), sub(c, a)), add(a, add(b, c))) > 0
+        room += dot(a, cross(b, c)) / 6
+    # 2 * 1 * 1.5 with a narrower top is 2.44, and the edges take a little.
+    require room > 2.25 and room < 2.44
+
+define test_a_dye_comes_back_as_it_was():
+    code = dye(vec3(1, 0.5, 0.25), Dye.leaf)
+    require kind_in(code) is 4
+    c = colour_in(code)
+    require abs(c.x - 1) < 0.001 and abs(c.y - pow(0.5, 2.2)) < 0.02 and abs(c.z - pow(0.25, 2.2)) < 0.01
+
+define test_a_corner_between_two_lumps_is_hollow():
+    lumps = [lump_ball(vec3(-0.5, 0, 0), vec3(0.5, 0.5, 0.5), 0.02), lump_ball(vec3(0.5, 0, 0), vec3(0.5, 0.5, 0.5), 0.02)]
+    m = clay_bit(0, lumps, 0.5, 0.1).mesh
+    edit between: f32 = 0
+    edit outside: f32 = 0
+    loop c in m.corners:
+        if abs(c.at.x) < 0.08: between = min(between, c.on.y)
+        if abs(c.at.x) > 0.95: outside = max(outside, c.on.y)
+    require between < -0.5
+    require outside > between + 0.5

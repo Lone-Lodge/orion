@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+  near by and one for far away. `examples/playset` is a land with towns and castles of them.
+- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
+  painted ones, with strokes that hold from the street and from far above.
 - **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
   out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
   `examples/continent` is one to draw, and to go down into.
