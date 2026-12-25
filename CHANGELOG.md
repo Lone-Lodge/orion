@@ -73,6 +73,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   whole figures of `motion`, and the others are drawn by the card from recordings of the same.
   `examples/market` is a square full of them, in a window and in a page.
 - **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
+- **`brain` orb** - small neural nets for many figures at once, that learn while the game runs:
+  from what comes of what they do, from praise, from being shown, and from one generation to
+  the next. They learn the same to the last bit in a page, and are kept as text.
+  `examples/puppies` shows the inside of a puppy's head while it learns.
 - **`mind` orb** - figures that see and hear, remember who did what, tell each other, and work
   out from the rules of `ability` what would help: fire is put out with water from the well
   because the rules say so. They share the work, hand on buckets, and can say why they do

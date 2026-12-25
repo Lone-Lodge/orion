@@ -211,6 +211,22 @@ async function neighbours() {
   if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
 }
 
+// The puppies learn the same on the page, to the last bit of every weight.
+async function puppies() {
+  const source = path.join(TMP, 'puppies.or');
+  for (const name of ['puppies.or', 'glade.rules']) fs.copyFileSync(path.join(ROOT, 'examples/puppies', name), path.join(TMP, name));
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'puppies.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  for (const byte of fs.readFileSync(path.join(TMP, 'glade.rules'))) program.type_in(BigInt(byte));
+  program.take_rules();
+  program.do_all();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+}
+
 // The same lines become the same stones on the page, with nothing drawn, and going back and forth in time
 // leaves nothing behind.
 async function town() {
@@ -468,6 +484,7 @@ async function alone() {
     await dam().catch((e) => wrong.push(`examples/dam  ${e.message}`));
     await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
     await neighbours().catch((e) => wrong.push(`examples/neighbours  ${e.message}`));
+    await puppies().catch((e) => wrong.push(`examples/puppies  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
