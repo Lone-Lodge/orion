@@ -337,6 +337,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
+  copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
   list, `xs[at + i]` and `xs[row * wide + i]`, over a list in a record, `b.weights[at + i] = v`, and with
   `abs`, `min` or `clamp` in them. On one machine in the cloud 4 to 180 times faster, and a `brain` learns in a seventh of the time.
