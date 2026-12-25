@@ -11,6 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   a cave to walk into. `examples/realm` is a country to draw them on.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
