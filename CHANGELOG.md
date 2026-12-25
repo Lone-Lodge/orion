@@ -221,6 +221,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A step of `physics` costs a half to a quarter**, with the same answers: a bridge of 13
+  planks with ten who stand on it goes from 0.49 to 0.14 ms a step, six balls that roll among
+  700 resting boxes from 0.94 to 0.33 ms, 700 boxes that all move from 3.6 to 2.0 ms. Most of
+  it is the compiler's, so other programs gain as well: a variable of a record of numbers is
+  kept as its numbers, long functions get small ones put in place, a list that is read before
+  an `if` or written in a loop is not counted for it, and a `loop parallel` with little to do
+  takes its turns on one thread.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million

@@ -18,7 +18,7 @@ packed (`orbs/orion_pack`), when it
 - has one way out, at its end: `if` and `choose` that answer are fine, an early
   `return` is not,
 - has no loop and no `edit` variable,
-- does not call itself, and is not over 600 instructions with those it calls.
+- does not call itself, and is not over 1,500 instructions with those it calls.
 
 Any other is called as before. Numbers alone travel without memory, so functions of
 those are left to LLVM. Functions that are handed over as values go the same way when
