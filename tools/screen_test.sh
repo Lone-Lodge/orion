@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render` and `ui`: the same functions on the graphics card and on the
-# processor give the same answers, pictures come out as they should, and a window opens,
-# natively and in a page. Without a card or a screen that part is skipped, and says so.
+# The orbs `window`, `gpu`, `shader`, `render`, `ui` and `vfx`: the same functions on
+# the graphics card and on the processor give the same answers, pictures come out as they
+# should, and a window opens, natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -25,7 +25,7 @@ judge() {
     grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
 }
 
-for name in card render ui window; do
+for name in card render ui vfx window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -39,6 +39,8 @@ limit 100 "$work/render" > "$work/render.txt" 2>&1
 judge render "$work/render.txt" "render: drawn"
 limit 100 "$work/ui" > "$work/ui.txt" 2>&1
 judge ui "$work/ui.txt" "ui: drawn"
+limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
+judge vfx "$work/vfx.txt" "vfx: flown"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -screen 0 800x600x24 > /dev/null 2>&1 &
@@ -55,14 +57,15 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render ui window; do
+    for name in card render ui vfx window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        limit 60 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
+    judge "page, vfx" "$work/vfx.page.txt" "vfx: flown"
     judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, mouse_down mouse_left, mouse_up mouse_left, text å, key_down backspace, key_up backspace, mouse_down mouse_left, mouse_up mouse_left, key_down z, text z, key_up z"
 fi
 [ "$fail" = 0 ] && echo "screen: ok"
