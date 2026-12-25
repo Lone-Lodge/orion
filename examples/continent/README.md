@@ -8,6 +8,7 @@ way between them and people live there. Then go down and walk among them.
 dist/orbit.exe run examples/continent/continent.or           # in a window
 dist/orbit.exe run examples/continent/continent.or -- count  # how long it takes, and is it the same
 dist/orbit.exe web examples/continent/continent.or           # for index.html
+dist/orbit.exe package examples/continent/continent.or android   # an app for a telephone
 ```
 
 - The land is a [`relief`](../../orbs/relief) that [`terrain`](../../orbs/terrain) fills in, and

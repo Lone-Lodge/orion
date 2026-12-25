@@ -1,6 +1,7 @@
 # Makes post.glb in Blender: blender -b -P post.py
 # A post of two bones that bends in "Wave" and grows in "Grow", with a picture on it, and a
-# lamp that hangs in the upper bone and is no part of the bent mesh.
+# lamp that hangs in the upper bone and is no part of the bent mesh. It has two shapes to go over
+# into: "Stout", twice as wide in its lower half, that comes and goes in "Puff", and "Slant".
 import bpy, math, os
 import bmesh
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -60,6 +61,24 @@ for name, inside in (('low', lambda z: z < 0.999), ('high', lambda z: z > 0.999)
     group = post.vertex_groups.new(name=name)
     group.add([v.index for v in post.data.vertices if inside(v.co.z)], 1, 'REPLACE')
 post.modifiers.new('Rig', 'ARMATURE').object = rig
+
+post.shape_key_add(name='Basis')
+stout, slant = post.shape_key_add(name='Stout'), post.shape_key_add(name='Slant')
+for v in post.data.vertices:
+    if v.co.z < 0.999:
+        stout.data[v.index].co = (v.co.x * 2, v.co.y * 2, v.co.z)
+    slant.data[v.index].co = (v.co.x + v.co.z * 0.5, v.co.y, v.co.z)
+stout.value = slant.value = 0
+keys = post.data.shape_keys
+keys.animation_data_create()
+keys.animation_data.action = bpy.data.actions.new('Puff')
+for frame, much in ((0, 0), (24, 1), (48, 0)):
+    stout.value = much
+    stout.keyframe_insert('value', frame=frame)
+track = keys.animation_data.nla_tracks.new()
+track.name = 'Puff'
+track.strips.new('Puff', 0, keys.animation_data.action)
+keys.animation_data.action = None
 
 bpy.ops.mesh.primitive_cube_add(size=0.2)
 lamp = bpy.context.object

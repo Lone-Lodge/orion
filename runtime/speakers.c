@@ -1,8 +1,8 @@
 /* speakers.c - hands the samples of orbs/sound to the machine's speakers.
  *
  * The program makes sound a little ahead of what is heard (`spk_wanted`, `spk_give`) and a
- * thread of the system's takes it from a ring: WASAPI on Windows, ALSA on Linux, AudioQueue
- * on Mac. A page has its own in orion_host.js. ALSA is found when the program runs, so
+ * thread of the system's takes it from a ring: WASAPI on Windows, ALSA on Linux, AAudio
+ * on Android, AudioQueue on Mac. A page has its own in orion_host.js. ALSA and AAudio are found when the program runs, so
  * nothing has to be installed to build one. Without speakers the clock takes the samples.
  */
 #ifdef _WIN32
@@ -113,6 +113,49 @@ static void begin(void) {
     if (start()) playing = 1;
     else silent = 1;
 }
+
+#elif defined(__ANDROID__)
+#include <dlfcn.h>
+static int refill(void *stream, void *nothing, void *out, int frames) {
+    (void)stream, (void)nothing;
+    take(out, (unsigned)frames);
+    return 0;
+}
+static int start(void);
+static void *again(void *nothing) {
+    if (!start()) __atomic_store_n(&silent, 1, __ATOMIC_RELEASE);
+    return nothing;
+}
+/* The headphones were pulled out. A new stream may not be opened from in here. */
+static void gone(void *stream, void *nothing, int why) {
+    (void)stream, (void)nothing, (void)why;
+    pthread_t thread;
+    __atomic_store_n(&playing, 0, __ATOMIC_RELEASE);
+    if (pthread_create(&thread, NULL, again, NULL) == 0) pthread_detach(thread);
+}
+static int start(void) {
+    void *lib = dlopen("libaaudio.so", RTLD_NOW), *how = NULL, *stream = NULL;
+    if (!lib) return 0;
+    int (*new)(void **) = dlsym(lib, "AAudio_createStreamBuilder");
+    int (*open)(void *, void **) = dlsym(lib, "AAudioStreamBuilder_openStream");
+    int (*play)(void *) = dlsym(lib, "AAudioStream_requestStart");
+    void (*asks)(void *, int (*)(void *, void *, void *, int), void *) = dlsym(lib, "AAudioStreamBuilder_setDataCallback");
+    void (*tells)(void *, void (*)(void *, void *, int), void *) = dlsym(lib, "AAudioStreamBuilder_setErrorCallback");
+    if (!new || !open || !play || !asks || !tells || new(&how) != 0) return 0;
+    /* Floats, left and right, and soon after they are made. */
+    static const struct { const char *name; int is; } wants[] = {
+        {"AAudioStreamBuilder_setFormat", 2}, {"AAudioStreamBuilder_setChannelCount", 2}, {"AAudioStreamBuilder_setSampleRate", RATE}, {"AAudioStreamBuilder_setPerformanceMode", 12}};
+    for (int i = 0; i < 4; i++) {
+        void (*set)(void *, int) = dlsym(lib, wants[i].name);
+        if (set) set(how, wants[i].is);
+    }
+    asks(how, refill, NULL);
+    tells(how, gone, NULL);
+    if (open(how, &stream) != 0 || play(stream) != 0) return 0;
+    __atomic_store_n(&playing, 1, __ATOMIC_RELEASE);
+    return 1;
+}
+static void begin(void) { if (!start()) silent = 1; }
 
 #else
 #include <dlfcn.h>
