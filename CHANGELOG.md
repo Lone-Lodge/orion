@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
+  is in the way, go along with what they are fastened to, tear when pulled too hard and can be
+  cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
+  of them to pull and cut in.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
