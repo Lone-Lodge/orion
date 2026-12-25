@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of
