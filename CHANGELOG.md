@@ -6,10 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
+  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
+  `examples/continent` is one to draw, and to go down into.
+- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
+  of one's own for what is far away. Shallow water is green a longer way out.
 - **`clay` orb** - rock to shape by hand: pull it out, dig in it, smooth it, let a cliff loose in the air. Overhangs
   and arches, only what is touched is made again, and the strokes are all there is to save. `examples/cliff`
   is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
-- **`castle_lines` and `castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
+- **`castle_lines`, `castle_rules` and `plain_castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
   turrets, and houses, where there is ground to stand on.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
