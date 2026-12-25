@@ -19,7 +19,7 @@ seen_far(vista, copies(set.far.model, far, matte), some(paint))     # farther aw
 
 - **Things** - `toys()` are all there are, `toy_room` how much ground each takes and how high it is. They are in metres, on y 0,
   with the door towards z. What is tinted takes the `paint` of its copy: roofs, cloth, banners. A `wall` goes 4 metres along x,
-  and its foot goes 1.2 metres down, so that a slope does not show under it. The `sails` of a `mill` are a thing of their own at
+  and its foot goes 1.2 metres down, so that a slope does not show under it. A `fence` goes as far, and a `wicket` is a small gate to put in it: both take only wood's own colour. The `sails` of a `mill` are a thing of their own at
   `sails_at()`: turn them round z.
 - **castle** - a ring of walls with towers and a gate, a keep and three spires, as a list of things. `ground` answers how high
   the ground is.
