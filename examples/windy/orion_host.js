@@ -1,0 +1,162 @@
+// The page's side of runtime/orion_wasm.c. `orionHost(write)` gives the
+// imports a compiled program needs; `write(text, isError)` gets what it
+// prints. `host.start(instance)` answers what the program exports; call it
+// through that. A program that ends itself throws an OrionExit with its code.
+class OrionExit extends Error {
+  constructor(code) {
+    super(`exit ${code}`);
+    this.code = code;
+  }
+}
+
+// C's `%.*g`: `precision` significant digits, ties to even, no trailing zeros.
+function realText(v, precision) {
+  if (Number.isNaN(v)) return 'nan';
+  if (!Number.isFinite(v)) return v < 0 ? '-inf' : 'inf';
+  const sign = v < 0 || Object.is(v, -0) ? '-' : '';
+  if (v === 0) return sign + '0';
+  const size = Math.abs(v), count = Math.max(precision, 1);
+  let [digits, power] = size.toExponential(count - 1).split('e');
+  const exact = size.toExponential(100).split('e')[0].replace('.', '');
+  if (/^50*$/.test(exact.slice(count)) && '02468'.includes(exact[count - 1])) {
+    digits = exact.slice(0, count);
+    power = size.toExponential(100).split('e')[1];
+  }
+  digits = digits.replace('.', '').replace(/0+$/, '');
+  power = Number(power);
+  const pointed = (whole, rest) => (rest ? `${whole}.${rest}` : whole);
+  if (power < -4 || power >= count) {
+    const e = String(Math.abs(power)).padStart(2, '0');
+    return `${sign}${pointed(digits[0], digits.slice(1))}e${power < 0 ? '-' : '+'}${e}`;
+  }
+  if (power < 0) return `${sign}0.${'0'.repeat(-power - 1)}${digits}`;
+  return sign + pointed(digits.slice(0, power + 1).padEnd(power + 1, '0'), digits.slice(power + 1));
+}
+
+function textReal(text) {
+  const word = /^\s*([+-]?)(inf|nan)/i.exec(text);
+  if (word) return (word[1] === '-' ? -1 : 1) * (word[2].toLowerCase() === 'inf' ? Infinity : NaN);
+  return parseFloat(text) || (/^\s*-/.test(text) ? -0 : 0);
+}
+
+// The function that repeats at the top of a stack that ran out, as the program
+// names it: the compiler leaves a table of those that can call themselves.
+function deepest(stack, exports) {
+  const { memory, orion_recursive: table, __indirect_function_table: functions } = exports;
+  if (!table || !functions) return '';   // built by an older orbit
+  const times = {};
+  for (const [, index] of String(stack).matchAll(/wasm-function\[(\d+)\]/g)) times[index] = (times[index] || 0) + 1;
+  const words = new Uint32Array(memory.buffer), bytes = new Uint8Array(memory.buffer);
+  let best = '', most = 1;
+  for (let at = table.value / 4; words[at + 1]; at += 2) {
+    const count = times[functions.get(words[at]).name] || 0;
+    if (count <= most) continue;
+    most = count;
+    best = new TextDecoder().decode(bytes.subarray(words[at + 1], bytes.indexOf(0, words[at + 1])));
+  }
+  return best && ` in ${best}`;
+}
+
+// The page's speakers, for orbs/sound: each piece of sound begins where the one before it
+// ends. A browser keeps them silent until somebody has touched the page; until then, and
+// where there are none, the clock takes the samples.
+function orionSpeakers() {
+  const RATE = 48000, touches = ['pointerup', 'touchend', 'keydown'];
+  let audio = null, end = 0, lead = 0.05, last = performance.now(), begun = false;
+  const wake = () => {
+    if (audio.state === 'running') touches.forEach((name) => removeEventListener(name, wake, true));
+    else audio.resume().catch(() => {});
+  };
+  return {
+    want: () => {
+      if (!begun) {
+        begun = true;
+        if (typeof AudioContext !== 'undefined') {
+          audio = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
+          touches.forEach((name) => addEventListener(name, wake, true));
+        }
+      }
+      const gone = performance.now() - last;
+      last += gone;
+      if (!audio || audio.state !== 'running') return Math.round(Math.min(gone, 100) * RATE / 1000);
+      // A page with uneven turns is kept farther ahead, so that it need not crackle.
+      if (end && end < audio.currentTime) lead = Math.min(lead + 0.01, 0.2);
+      return Math.max(0, Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE));
+    },
+    play: (samples) => {
+      if (!audio || audio.state !== 'running') return;
+      const frames = samples.length / 2, piece = audio.createBuffer(2, frames, RATE), source = audio.createBufferSource();
+      for (let ear = 0; ear < 2; ear++) {
+        const own = piece.getChannelData(ear);
+        for (let i = 0; i < frames; i++) own[i] = samples[i * 2 + ear];
+      }
+      source.buffer = piece;
+      source.connect(audio.destination);
+      end = Math.max(end, audio.currentTime + 0.005);
+      source.start(end);
+      end += frames / RATE;
+    },
+  };
+}
+
+function orionHost(write) {
+  const host = { memory: null }, speakers = orionSpeakers();
+  // Bytes, not text: a character can be split between two writes.
+  const decoders = [new TextDecoder(), new TextDecoder()];
+  const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+  host.env = {
+    host_write: (isError, at, n) => write(decoders[isError].decode(bytes(at, n), { stream: true }), !!isError),
+    host_exit: (code) => { throw new OrionExit(code); },
+    host_now_ms: () => Date.now(),
+    host_monotonic_ms: () => performance.now(),
+    // A file for orbs/assets; it is there on a later frame, or never.
+    host_fetch: (slot, at, n, room) => {
+      const path = new TextDecoder().decode(bytes(at, n));
+      fetch(path).then((answer) => (answer.ok ? answer.arrayBuffer() : null)).catch(() => null).then((file) => {
+        const place = host.functions.get(room)(slot, file ? file.byteLength : -1);
+        if (file && place) bytes(place, file.byteLength).set(new Uint8Array(file));
+      });
+    },
+    host_speakers_want: () => speakers.want(),
+    host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
+    host_real_text: (at, precision, v) => {
+      const text = realText(v, precision);
+      for (let i = 0; i < text.length; i++) bytes(at, text.length)[i] = text.charCodeAt(i);
+      return text.length;
+    },
+    host_text_real: (at, n) => textReal(new TextDecoder().decode(bytes(at, n))),
+    sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
+    atan2: Math.atan2, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow,
+    fmod: (a, b) => a % b,
+  };
+  // Too deep recursion ends a page's program as it ends a native one. The
+  // browser's stack runs out, or the one in memory, which then lies below 0.
+  // Answers what to throw.
+  host.ended = (e, exports, before) => {
+    const place = exports.__stack_pointer || { value: 0 };
+    const ranOut = e instanceof RangeError || e.name === 'InternalError' || (e instanceof WebAssembly.RuntimeError && place.value < 0);
+    place.value = before;
+    if (!ranOut) return e;
+    write(`orion: too deep recursion${deepest(e.stack, exports)} - it never ends, or needs a loop instead\n`, false);
+    return new OrionExit(70);
+  };
+  host.start = ({ exports }) => {
+    host.memory = exports.memory;
+    host.functions = exports.__indirect_function_table;
+    const place = exports.__stack_pointer || { value: 0 }, guarded = {};
+    for (const [name, it] of Object.entries(exports)) {
+      guarded[name] = typeof it !== 'function' ? it : (...args) => {
+        const before = place.value;
+        try {
+          return it(...args);
+        } catch (e) {
+          throw host.ended(e, exports, before);
+        }
+      };
+    }
+    return guarded;
+  };
+  return host;
+}
+
+if (typeof module !== 'undefined') module.exports = { orionHost, OrionExit, realText };
