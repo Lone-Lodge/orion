@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`hero` orb** - a figure that somebody steers: it walks, runs, jumps, climbs walls, comes up
+  over edges, rides lifts, and lifts, carries and throws what is loose. `examples/tower` is a
+  ruin to try it in, from behind or through its eyes.
+- **`steer` orb** - keys, mouse, pad and fingers as one: where to go, how to look, and which
+  actions are wanted, with a thumb stick and round buttons for a telephone.
+- **`window` tells more**: how far the sticks of a pad are pushed, several fingers at once,
+  and with `window_keep_mouse` how the mouse was moved while it is hidden.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
