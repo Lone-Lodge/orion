@@ -10,6 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   for mouse, finger, keys and pads. What the person did comes back as the program's own
   words, letters are sharp at every size, and an AI can read and press it all as text.
   `examples/menu` is a lighthouse with the menus of a whole game.
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
 - **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
