@@ -40,7 +40,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | shapes in space | `ball` `capsule` `box` `hull` |
 | shapes in the plane | `circle` `pill` `rect` `polygon` |
 | one shape of several | `piece` `made_of` |
-| one that stands and loses pieces | `standing` `pull_out` `beside` |
+| one that stands and loses pieces | `standing` `pull_out` `is_out` `beside` |
 | ground | `land` `hills` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
