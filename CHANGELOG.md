@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -402,6 +404,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
+  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
+  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside

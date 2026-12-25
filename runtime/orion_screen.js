@@ -236,7 +236,7 @@ function screenCard(device, adapter, canvas, canWait) {
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
-  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null;
+  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
   let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0;
   // Every buffer and picture has a number of its own, for the groups that are kept.
@@ -305,6 +305,11 @@ function screenCard(device, adapter, canvas, canWait) {
     return { kind: 2, number: ++numbers, format, width, height, texture, view: texture.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
+  const partSet = () => {
+    const it = thing(target), [x, y, w, h] = part || [0, 0, it.width, it.height];
+    pass.setViewport(x, y, w, h, 0, 1);
+    pass.setScissorRect(x, y, w, h);
+  };
   const passBegin = () => {
     if (pass && passTarget === target && !clear) return;
     passEnd();
@@ -320,6 +325,7 @@ function screenCard(device, adapter, canvas, canWait) {
     });
     passTarget = target;
     clear = null;
+    partSet();
   };
 
   // The shaders say themselves which slots they read, and which they write.
@@ -372,10 +378,12 @@ function screenCard(device, adapter, canvas, canWait) {
         screen = pictureOf(width, height);
       }
       target = 0;
+      part = null;
       clear = [0, 0, 0, 1];
     },
     show() {
       target = 0;
+      part = null;
       if (clear) passBegin();
       passEnd();
       const told = clock.end(encoder);
@@ -510,6 +518,14 @@ function screenCard(device, adapter, canvas, canWait) {
     target(id) {
       if (clear) passBegin();   // the background that was asked for is for the one before
       target = id;
+      this.part(0, 0, 0, 0);
+    },
+    // What is drawn from here on, until the next target, goes on this part of it.
+    part(x, y, width, height) {
+      if (clear) passBegin();
+      if (!width && !part) return;
+      part = width ? [x, y, width, height] : null;
+      if (pass && passTarget === target) partSet();
     },
     ready(look) {
       const it = things[look];
@@ -800,6 +816,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_give: (slot, id, n) => card.give(slot, id, n),
     card_clear: (r, g, b, a) => card.clear(r, g, b, a),
     card_target: (id) => card.target(id),
+    card_part: (x, y, width, height) => card.part(x, y, width, height),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
     card_run: (work, turns) => card.run(work, turns),
