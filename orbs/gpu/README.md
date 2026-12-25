@@ -33,6 +33,8 @@ define main():
   numbers as they are. Make it once.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
+- **`draw_counted(look, amount, given)`** draws as many as the card itself has counted: a
+  `work` writes one `Amount` in a kept list, and nothing has to come back to the program.
 - **`work(f)`** and **`compute(work, given)`** let the card count: once for every item of
   the list it writes.
 
@@ -43,6 +45,7 @@ define main():
 | `data(xs)` | a list for this picture only |
 | `one(x)` | one record for this picture only |
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it |
+| `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_screen()` goes back |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 

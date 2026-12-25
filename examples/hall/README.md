@@ -12,4 +12,4 @@ python3 -m http.server -d examples/hall 8099   # http://localhost:8099
 ```
 
 In the window the mouse turns and the wheel goes nearer, left and right turn the hour, up
-and down the haze, and W wets the floor.
+and down the haze, F lets the fog in and W wets the floor.

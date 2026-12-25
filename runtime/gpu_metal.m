@@ -155,6 +155,16 @@ i64 gpu_buffer(const void *list) {
     }
 }
 
+i64 gpu_room(i64 bytes) {
+    @autoreleasepool {
+        OrionThing *t = [OrionThing new];
+        t.kind = THING_BUFFER;
+        t.bytes = MAX((NSUInteger)bytes, 256);
+        t.buffer = [device newBufferWithLength:t.bytes options:MTLResourceStorageModeShared];
+        return keep(t);
+    }
+}
+
 i64 gpu_buffer_set(i64 id, const void *list) {
     @autoreleasepool {
         OrionThing *t = thing_at(id);
@@ -347,7 +357,7 @@ i64 gpu_target(i64 id) {
     }
 }
 
-i64 gpu_draw(i64 look, i64 corners, i64 items) {
+static void draw_ready(i64 look) {
     @autoreleasepool {
         OrionThing *t = thing_at(look);
         uint32_t sizes[SLOTS];
@@ -376,10 +386,20 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) {
                 [pass setFragmentBuffer:gifts[i].buffer offset:gifts[i].from atIndex:i];
             }
         }
-        [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(NSUInteger)corners instanceCount:(NSUInteger)items];
         gifts_done();
-        return 0;
     }
+}
+
+i64 gpu_draw(i64 look, i64 corners, i64 items) {
+    draw_ready(look);
+    [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(NSUInteger)corners instanceCount:(NSUInteger)items];
+    return 0;
+}
+
+i64 gpu_draw_counted(i64 look, i64 counted) {
+    draw_ready(look);
+    [pass drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:thing_at(counted).buffer indirectBufferOffset:0];
+    return 0;
 }
 
 i64 gpu_run(i64 work, i64 turns) {
