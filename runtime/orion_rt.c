@@ -3986,6 +3986,17 @@ double save_real(const char *from, long long at, long long width) {
     memcpy(&value, from + at, 8);
     return value;
 }
+/* What `config` packs with, under names of the orb's own. */
+long long save_begin(const char *shape) { return config_begin(shape); }
+long long save_number_put(long long word, long long width) { return config_put(word, width); }
+long long save_real_put(double value, long long width) { return config_put_real(value, width); }
+const char *save_end(void) { return config_end(); }
+/* Was the value packed for the shape, and is it as it was? */
+long long save_check(const char *packed, const char *shape) {
+    int whole = config_open(packed, shape) == 0;
+    config_done();
+    return whole;
+}
 long long save_copy(const char *from, long long at, long long n) { pack_bytes(from + at, (size_t)n); return 0; }
 
 /* ---- Streaming file IO -----------------------------------------------------
