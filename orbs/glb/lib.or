@@ -2,7 +2,7 @@
 #
 #   Glb  read_glb  model_in  whole_mesh  box_of
 #   Stance  at_rest  stance  mix_stance  held_at  movement_names  movement_length
-#           add_movement
+#           add_movement  shape_names  with_shape
 #   GlbModel  on_card  copies_of  Actor  actor  actors_of
 #
 #   fox = model_in(embed "fox.glb")
@@ -37,7 +37,15 @@ public type GlbLook: name: text, paint: Vec3, full: f32, rough: f32, metal: f32,
 public type GlbHold: a: u32, b: u32, c: u32, d: u32, much: Vec4
 
 # All that has the same look, each corner as it was before any node moved it.
-public type GlbPart: look: GlbLook, mesh: Mesh, holds: list of GlbHold
+# `nudges` are the shapes it can take, in the order of the corners they move.
+public type GlbPart: look: GlbLook, mesh: Mesh, holds: list of GlbHold, nudges: list of GlbNudge
+
+# How far shape number `shape` moves a corner, and turns the way it faces, when it is all there.
+public type GlbNudge: corner: u32, shape: u32, at: Vec3, facing: Vec3
+
+# A shape that a mesh can go over into: a smile, a raised brow, a stout belly. `rest` is how
+# much of it there is in the file, mostly 0. Two meshes may have one each of the same name.
+public type GlbShape: name: text, rest: f32
 
 # Where something is in what it hangs under.
 public type NodePlace: at: Vec3, turned: Quat, size: Vec3
@@ -49,14 +57,14 @@ public type GlbNode: name: text, under: number, rest: NodePlace
 # What corners are held by: they are first moved by `back`, and then as the node is.
 public type GlbGrip: node: number, back: Mat4
 
-# How one node is moved in one way. `values` are 3 numbers a time, or 4 for a turn, and three
-# times as many when it goes in soft bends.
-type Moves: is_at, is_turned, is_size
+# How one node is moved in one way. `values` are 3 numbers a time, 4 for a turn, and three
+# times as many when it goes in soft bends. For a shape there is one, and `node` is which shape.
+type Moves: is_at, is_turned, is_size, is_shaped
 type Goes: is_even, is_steps, is_soft
 type Track: node: number, moves: Moves, goes: Goes, times: list of f32, values: list of f32
 public type Movement: name: text, seconds: f32, tracks: list of Track
 
-public type Glb: parts: list of GlbPart, nodes: list of GlbNode, grips: list of GlbGrip, movements: list of Movement, images: list of Image
+public type Glb: parts: list of GlbPart, nodes: list of GlbNode, grips: list of GlbGrip, shapes: list of GlbShape, movements: list of Movement, images: list of Image
 
 # --- The numbers in it ---
 
@@ -111,15 +119,16 @@ define many_of(shape: text) -> number:
 # Where the numbers of accessor `which` are. Nothing outside the file is ever looked at.
 define span_of(edit s: GlbSource, which: number) -> Span:
     a = item_in(s.spans, which)
-    many = many_of(json_words(json_in(a, "type"), ""))
-    kind = whole_in(a, "componentType", 0)
+    if json_stringify(json_in(a, "sparse")) is not "null":
+        wrong(edit s, "some of its numbers are kept as changes to others (sparse), which is only read for shapes")
+        return nowhere
+    span_at(edit s, a, whole_in(a, "componentType", 0), many_of(json_words(json_in(a, "type"), "")), whole_in(a, "count", 0), json_stringify(json_in(a, "normalized")) is "true")
+
+# The same for anything that says `bufferView` and `byteOffset`.
+define span_at(edit s: GlbSource, a: Json, kind: number, many: number, count: number, is_share: truth) -> Span:
     size = bytes_of_kind(kind) * many
-    count = whole_in(a, "count", 0)
     if size is 0 or count < 1:
         wrong(edit s, "it says there are numbers where there are none")
-        return nowhere
-    if json_stringify(json_in(a, "sparse")) is not "null":
-        wrong(edit s, "some of its numbers are kept as changes to others (sparse), which is not read")
         return nowhere
     v = item_in(s.views, whole_in(a, "bufferView", -1))
     step = max(whole_in(v, "byteStride", size), size)
@@ -127,8 +136,36 @@ define span_of(edit s: GlbSource, which: number) -> Span:
     if whole_in(v, "buffer", -1) is not 0 or from < 0 or count > s.room or from + (count - 1) * step + size > s.room:
         wrong(edit s, "its numbers go on after the end of the file")
         return nowhere
-    is_share = json_stringify(json_in(a, "normalized")) is "true"
     Span{start: s.bin + from, step: step, count: count, many: many, kind: kind, is_share: is_share}
+
+# How far each of `count` corners is moved. Shapes move few of them, so most files only say
+# which, and nothing about the rest.
+define moves_in(edit s: GlbSource, which: number, count: number) -> list of Vec3:
+    edit out: list of Vec3 = loop _i in 0 until count: collect vec3(0, 0, 0)
+    a = item_in(s.spans, which)
+    if which < 0 or s.why is not "": return out
+    if many_of(json_words(json_in(a, "type"), "")) is not 3 or whole_in(a, "count", 0) < count:
+        wrong(edit s, "there are not as many numbers in a shape as corners")
+        return out
+    kind = whole_in(a, "componentType", 0)
+    is_share = json_stringify(json_in(a, "normalized")) is "true"
+    few = json_in(a, "sparse")
+    is_few = json_stringify(few) is not "null"
+    if not is_few or whole_in(a, "bufferView", -1) >= 0:
+        all = span_at(edit s, a, kind, 3, count, is_share)
+        loop i in 0 until all.count: out[i] = vec3_at(s, all, i)
+    if is_few and whole_in(few, "count", 0) > 0 and s.why is "":
+        at = json_in(few, "indices")
+        ids = span_at(edit s, at, whole_in(at, "componentType", 0), 1, whole_in(few, "count", 0), false)
+        values = span_at(edit s, json_in(few, "values"), kind, 3, whole_in(few, "count", 0), is_share)
+        if s.why is not "": return out
+        loop i in 0 until ids.count:
+            id = number_at_whole(s, ids, i)
+            if id >= count:
+                wrong(edit s, "a shape in it moves a corner that is not there")
+                return out
+            out[id] = vec3_at(s, values, i)
+    out
 
 # Number `part` of item `i`, whatever it is kept as.
 define number_at(s: GlbSource, p: Span, i: number, part: number) -> f32:
@@ -160,7 +197,7 @@ public define model_in(bytes: text, at: text = caller()) -> Glb uses console:
         ok(g) then g
         error(why) then:
             warn(channel("glb"), why, at)
-            Glb{parts: [], nodes: [], grips: [], movements: [], images: []}
+            Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}
 
 # The same for a program that decides itself what to do about a file that is wrong.
 public define read_glb(bytes: text) -> result Glb:
@@ -192,15 +229,16 @@ define refuse_packed(edit s: GlbSource, need: text):
         wrong(edit s, "its pictures are of a kind that is not read ({need}): save it with .png or .jpg")
 
 # What is gathered on the way. `went` tells for each node in the file which one it became,
-# `begins` for each skin where its grips begin, and `shown` which nodes are in the scene.
-type Gathered: glb: Glb, went: list of number, shown: list of truth, begins: list of number, held: list of number, pieces: list of Piece
+# `begins` for each skin where its grips begin, and `shown` which nodes are in the scene. `shapes`
+# tells for each node in the file where its shapes begin, or -1.
+type Gathered: glb: Glb, went: list of number, shown: list of truth, begins: list of number, held: list of number, shapes: list of number, pieces: list of Piece
 
 # What the file has in one place: a mesh, with look number `look` of the file.
-type Piece: look: number, mesh: Mesh, holds: list of GlbHold
+type Piece: look: number, mesh: Mesh, holds: list of GlbHold, nudges: list of GlbNudge
 
 define read_all(edit s: GlbSource, whole: Json) -> Glb:
-    edit g = Gathered{glb: Glb{parts: [], nodes: [], grips: [], movements: [], images: []}, went: [], shown: [], begins: [], held: [], pieces: []}
     there = json_items(json_in(whole, "nodes"))
+    edit g = Gathered{glb: Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}, went: [], shown: [], begins: [], held: [], shapes: loop _n in there: collect -1, pieces: []}
     gather_nodes(edit g, whole, there)
     looks = json_items(json_in(whole, "materials"))
     loop skin in json_items(json_in(whole, "skins")): gather_skin(edit s, edit g, skin)
@@ -208,6 +246,7 @@ define read_all(edit s: GlbSource, whole: Json) -> Glb:
     loop i, node in there:
         mesh = whole_in(node, "mesh", -1)
         if mesh >= 0 and g.shown[i] and s.why is "":
+            gather_shapes(edit g, item_in(meshes, mesh), node, i)
             loop piece in json_items(json_in(item_in(meshes, mesh), "primitives")): gather_piece(edit s, edit g, piece, i, whole_in(node, "skin", -1), looks)
     # The one after the last is for what has no look of its own.
     loop i in 0 to length(looks):
@@ -223,13 +262,30 @@ define part_of_look(pieces: list of Piece, which: number, look: GlbLook) -> GlbP
     edit corners: list of Corner = []
     edit holds: list of GlbHold = []
     edit faces: list of Face = []
+    edit nudges: list of GlbNudge = []
     loop p in pieces:
         if p.look is which:
             first = length(corners)
             loop c in p.mesh.corners: corners = append(corners, c)
             loop h in p.holds: holds = append(holds, h)
+            loop n in p.nudges: nudges = append(nudges, GlbNudge{..n, corner: first + n.corner})
             loop f in p.mesh.faces: faces = append(faces, Face{a: first + f.a, b: first + f.b, c: first + f.c})
-    GlbPart{look: look, mesh: Mesh{corners: corners, faces: faces}, holds: holds}
+    GlbPart{look: look, mesh: Mesh{corners: corners, faces: faces}, holds: holds, nudges: in_order(nudges, length(corners))}
+
+# Where the nudges of each corner begin, and last how many there are, when they are in order.
+define nudge_starts(nudges: list of GlbNudge, corners: number) -> list of number:
+    edit out: list of number = loop _c in 0 to corners: collect 0
+    loop n in nudges: out[n.corner + 1] = out[n.corner + 1] + 1
+    loop c in 0 until corners: out[c + 1] = out[c + 1] + out[c]
+    out
+
+define in_order(nudges: list of GlbNudge, corners: number) -> list of GlbNudge:
+    edit next = nudge_starts(nudges, corners)
+    edit out = nudges
+    loop n in nudges:
+        out[next[n.corner]] = n
+        next[n.corner] = next[n.corner] + 1
+    out
 
 # --- Nodes ---
 
@@ -310,6 +366,17 @@ define turn_of(x: Vec3, y: Vec3, z: Vec3) -> Quat:
 
 # --- Shapes ---
 
+# What the mesh of a node can go over into: Blender's shape keys.
+define gather_shapes(edit g: Gathered, mesh: Json, node: Json, which: number):
+    edit count = 0
+    loop piece in json_items(json_in(mesh, "primitives")): count = max(count, length(json_items(json_in(piece, "targets"))))
+    if count is 0: return
+    names = json_items(json_in(json_in(mesh, "extras"), "targetNames"))
+    own = json_in(node, "weights")
+    much = if length(json_items(own)) > 0 then own else json_in(mesh, "weights")
+    g.shapes[which] = length(g.glb.shapes)
+    loop k in 0 until count: g.glb.shapes = append(g.glb.shapes, GlbShape{name: json_words(item_in(names, k), "shape {k + 1}"), rest: real_in(much, k, 0)})
+
 define gather_skin(edit s: GlbSource, edit g: Gathered, skin: Json):
     joints = list_of_wholes(json_in(skin, "joints"))
     which = whole_in(skin, "inverseBindMatrices", -1)
@@ -377,7 +444,23 @@ define gather_piece(edit s: GlbSource, edit g: Gathered, piece: Json, node: numb
         faces = append(faces, Face{a: a, b: b, c: c})
     if facing.count is 0: corners = facing_out(corners, faces)
     look = if look_at >= 0 and look_at < length(looks) then look_at else length(looks)
-    g.pieces = append(g.pieces, Piece{look: look, mesh: Mesh{corners: corners, faces: faces}, holds: holds})
+    edit nudges: list of GlbNudge = []
+    loop k, target in json_items(json_in(piece, "targets")): nudges = nudges + nudges_of(edit s, target, g.shapes[node] + k, corners, faces)
+    g.pieces = append(g.pieces, Piece{look: look, mesh: Mesh{corners: corners, faces: faces}, holds: holds, nudges: nudges})
+
+# What one shape does to the corners of a mesh, and only to those that it moves.
+define nudges_of(edit s: GlbSource, target: Json, shape: number, corners: list of Corner, faces: list of Face) -> list of GlbNudge:
+    count = length(corners)
+    at = moves_in(edit s, whole_in(target, "POSITION", -1), count)
+    edit facing = moves_in(edit s, whole_in(target, "NORMAL", -1), count)
+    if s.why is not "": return []
+    if whole_in(target, "NORMAL", -1) < 0:
+        # The file does not say how the light on it changes, so that is worked out.
+        moved = facing_out(loop i, c in corners: collect Corner{..c, at: add(c.at, at[i])}, faces)
+        loop i, c in facing_out(corners, faces): facing[i] = sub(moved[i].facing, c.facing)
+    edit most: f32 = 0
+    loop d in at: most = max(most, magnitude(d))
+    loop i in 0 until count where magnitude(at[i]) > most * 0.0005 or magnitude(facing[i]) > 0.02: collect GlbNudge{corner: i, shape: shape, at: at[i], facing: facing[i]}
 
 # More than an `f32` can count to.
 define number_at_whole(s: GlbSource, p: Span, i: number) -> number:
@@ -491,20 +574,36 @@ define gather_movement(edit s: GlbSource, edit g: Gathered, m: Json):
         to = json_in(c, "target")
         path = json_words(json_in(to, "path"), "")
         node = get_or(g.went, whole_in(to, "node", -1), -1)
-        # What changes the shape of a face (weights) is not read.
-        if node >= 0 and path is not "weights" and s.why is "":
+        if node >= 0 and s.why is "":
             it = item_in(samplers, whole_in(c, "sampler", -1))
             how = json_words(json_in(it, "interpolation"), "LINEAR")
             goes = if how is "STEP" then is_steps else if how is "CUBICSPLINE" then is_soft else is_even
             times = all_numbers(edit s, whole_in(it, "input", -1))
             values = all_numbers(edit s, whole_in(it, "output", -1))
+            if path is "weights":
+                tracks = tracks + shape_tracks(g, whole_in(to, "node", -1), goes, times, values)
+                if length(times) > 0: seconds = max(seconds, times[length(times) - 1])
+                continue
             moves = if path is "translation" then is_at else if path is "rotation" then is_turned else is_size
             if length(times) > 0 and length(values) >= length(times) * wide_of(moves) * (if goes is is_soft then 3 else 1):
                 tracks = append(tracks, Track{node: node, moves: moves, goes: goes, times: times, values: values})
                 seconds = max(seconds, times[length(times) - 1])
     g.glb.movements = append(g.glb.movements, Movement{name: json_words(json_in(m, "name"), "movement {length(g.glb.movements) + 1}"), seconds: seconds, tracks: tracks})
 
-define wide_of(moves: Moves) -> number: if moves is is_turned then 4 else 3
+define wide_of(moves: Moves) -> number: if moves is is_turned then 4 else if moves is is_shaped then 1 else 3
+
+# A file moves all shapes of a mesh at once. Here each has a track, but those that never move.
+define shape_tracks(g: Gathered, node: number, goes: Goes, times: list of f32, values: list of f32) -> list of Track:
+    first = g.shapes[node]
+    each = length(times) * (if goes is is_soft then 3 else 1)
+    if first < 0 or each is 0: return []
+    count = min(length(values) // each, length(g.glb.shapes) - first)
+    edit out: list of Track = []
+    loop k in 0 until count:
+        own = loop i in 0 until each: collect values[i * (length(values) // each) + k]
+        rest = g.glb.shapes[first + k].rest
+        if any(own, (x: f32) -> truth: x is not 0) or rest is not 0: out = append(out, Track{node: first + k, moves: is_shaped, goes: goes, times: times, values: own})
+    out
 
 define all_numbers(edit s: GlbSource, which: number) -> list of f32:
     p = span_of(edit s, which)
@@ -515,17 +614,37 @@ define all_numbers(edit s: GlbSource, which: number) -> list of f32:
 
 # --- How it is held ---
 
-# Where every node is in what it hangs under, one for each of `nodes`. Stances are mixed,
-# kept and sent as any other value.
-public type Stance: places: list of NodePlace
+# Where every node is in what it hangs under, one for each of `nodes`, and how much there is
+# of each of `shapes`; those that are not told are as in the file. Stances are mixed, kept and
+# sent as any other value.
+public type Stance: places: list of NodePlace, shapes: list of f32
 
 # As it was made.
 public define at_rest(g: Glb) -> Stance:
-    example length(at_rest(Glb{parts: [], nodes: [], grips: [], movements: [], images: []}).places) is 0
-    Stance{places: loop n in g.nodes: collect n.rest}
+    example length(at_rest(Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}).places) is 0
+    Stance{places: loop n in g.nodes: collect n.rest, shapes: loop s in g.shapes: collect s.rest}
+
+# What the model can go over into, by the names of its shape keys in Blender, each once.
+public define shape_names(g: Glb) -> list of text:
+    example shape_names(Glb{parts: [], nodes: [], grips: [], shapes: [GlbShape{name: "Smile", rest: 0}, GlbShape{name: "Smile", rest: 0}], movements: [], images: []}) is ["Smile"]
+    unique(loop s in g.shapes: collect s.name)
+
+# The same stance with `much` of a shape: 0 is nothing of it and 1 all of it. Every mesh that
+# has one of that name takes it, so the teeth follow when the mouth smiles.
+public define with_shape(g: Glb, s: Stance, name: text, much: f32) -> Stance:
+    example with_shape(Glb{parts: [], nodes: [], grips: [], shapes: [GlbShape{name: "Smile", rest: 0}], movements: [], images: []}, Stance{places: [], shapes: []}, "Smile", 0.5).shapes is [0.5]
+    edit found = length(g.nodes) is 0
+    shapes = loop i, k in g.shapes:
+        if k.name is name: found = true
+        collect if k.name is name then much else shape_in(g, s, i)
+    if not found: _ = stop_with("there is no shape `{name}` in this model; it has {shape_names(g)}")
+    Stance{..s, shapes: shapes}
+
+define shape_in(g: Glb, s: Stance, which: number) -> f32:
+    if which < length(s.shapes) then s.shapes[which] else g.shapes[which].rest
 
 public define movement_names(g: Glb) -> list of text:
-    example movement_names(Glb{parts: [], nodes: [], grips: [], movements: [], images: []}) is []
+    example movement_names(Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}) is []
     loop m in g.movements: collect m.name
 
 define find_movement(g: Glb, name: text) -> Movement:
@@ -566,6 +685,9 @@ public define add_movement(edit g: Glb, name: text, stances: list of Stance, oft
         tracks = append(tracks, Track{node: n, moves: is_turned, goes: is_even, times: times, values: turned})
         if moves: tracks = append(tracks, Track{node: n, moves: is_at, goes: is_even, times: times, values: at})
         if grows: tracks = append(tracks, Track{node: n, moves: is_size, goes: is_even, times: times, values: size})
+    loop k, shape in g.shapes:
+        much = loop s in stances: collect shape_in(g, s, k)
+        if any(much, (x: f32) -> truth: x is not shape.rest): tracks = append(tracks, Track{node: k, moves: is_shaped, goes: is_even, times: times, values: much})
     g.movements = append(g.movements, Movement{name: name, seconds: max(length(stances) - 1, 0) / often, tracks: if length(stances) > 0 then tracks else []})
 
 # How many seconds a movement takes.
@@ -581,14 +703,19 @@ public define stance(g: Glb, name: text, seconds: f32, once = false) -> Stance:
     left = if m.seconds <= 0 then 0 else if once then clamp(seconds, 0, m.seconds) else seconds - floor(seconds / m.seconds) * m.seconds
     edit places: list of NodePlace = []
     loop n in g.nodes: places = append(places, n.rest)
+    edit shapes: list of f32 = loop k in g.shapes: collect k.rest
     loop t in m.tracks:
         v = value_at(t, left)
+        if t.moves is is_shaped:
+            shapes[t.node] = v.x
+            continue
         p = places[t.node]
         places[t.node] = choose t.moves:
             is_at then NodePlace{..p, at: axis_of(v)}
             is_turned then NodePlace{..p, turned: quat_norm(Quat{x: v.x, y: v.y, z: v.z, w: v.w})}
             is_size then NodePlace{..p, size: axis_of(v)}
-    Stance{places: places}
+            is_shaped then p
+    Stance{places: places, shapes: shapes}
 
 define value_at(t: Track, seconds: f32) -> Vec4:
     count = length(t.times)
@@ -622,18 +749,22 @@ define value_at(t: Track, seconds: f32) -> Vec4:
 define key_at(t: Track, i: number, which: number) -> Vec4:
     wide = wide_of(t.moves)
     from = if t.goes is is_soft then (i * 3 + which) * wide else i * wide
+    if wide is 1: return vec4(t.values[from], 0, 0, 0)
     vec4(t.values[from], t.values[from + 1], t.values[from + 2], if wide is 4 then t.values[from + 3] else 0)
 
 # From `a` at 0 to `b` at 1: half way from walking to running, or how one goes over into
 # the other.
 public define mix_stance(a: Stance, b: Stance, part: f32) -> Stance:
-    example length(mix_stance(Stance{places: []}, Stance{places: []}, 0.5).places) is 0
+    example length(mix_stance(Stance{places: [], shapes: []}, Stance{places: [], shapes: []}, 0.5).places) is 0
     require length(a.places) is length(b.places)
     edit out: list of NodePlace = []
     loop i, p in a.places:
         q = b.places[i]
         out = append(out, NodePlace{at: mix(p.at, q.at, part), turned: quat_mix(p.turned, q.turned, part), size: mix(p.size, q.size, part)})
-    Stance{places: out}
+    # What only one of them tells is as it says.
+    edit shapes = if length(a.shapes) >= length(b.shapes) then a.shapes else b.shapes
+    loop i in 0 until min(length(a.shapes), length(b.shapes)): shapes[i] = a.shapes[i] + (b.shapes[i] - a.shapes[i]) * part
+    Stance{places: out, shapes: shapes}
 
 # Every node's own place in the model.
 define places_in(g: Glb, s: Stance) -> list of Mat4:
@@ -685,12 +816,18 @@ define moved_corner(m: Mat4, c: Corner) -> Corner:
 public define whole_mesh(g: Glb, s: Stance) -> Mesh:
     grips = grips_in(g, s)
     edit out = new_mesh()
-    loop part in g.parts: join_mesh(edit out, held_mesh(part, grips))
+    shapes = loop i in 0 until length(g.shapes): collect shape_in(g, s, i)
+    loop part in g.parts: join_mesh(edit out, held_mesh(part, grips, shapes))
     out
 
-define held_mesh(part: GlbPart, grips: list of Mat4) -> Mesh:
+define held_mesh(part: GlbPart, grips: list of Mat4, shapes: list of f32) -> Mesh:
+    edit made = part.mesh.corners
+    loop n in part.nudges:
+        much = shapes[n.shape]
+        c = made[n.corner]
+        if much is not 0: made[n.corner] = Corner{..c, at: add(c.at, scale(n.at, much)), facing: add(c.facing, scale(n.facing, much))}
     edit corners: list of Corner = []
-    loop i, c in part.mesh.corners:
+    loop i, c in made:
         h = part.holds[i]
         corners = append(corners, moved_corner(weighed(h, grips[h.a], grips[h.b], grips[h.c], grips[h.d]), c))
     Mesh{corners: corners, faces: part.mesh.faces}
@@ -713,22 +850,24 @@ public define box_of(m: Mesh) -> Box:
 # What `paint_glb` reads of a look.
 type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f32, rough_laid: f32, glow_laid: f32
 
-# What moves a corner, as the card reads it: four grips of 16 bits, and how much of each in 8.
-type GlbWeld: low: u32, high: u32, much: u32
+# What moves a corner, as the card reads it: four grips of 16 bits, how much of each in 8,
+# and where its nudges begin. They end where those of the next corner do.
+type GlbWeld: low: u32, high: u32, much: u32, nudges: u32
 
 # One part of a model on the card, as fine as it is when it is `off` metres from what was made.
 type GlbDrawn: part: number, model: Model, off: f32, depth: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
 
 # A model with its pictures on the card, ready to be drawn as often as one likes. `parts` is
 # what bends, each part followed by its coarser ones, and `still` the same as it was made.
-# `balls` are what each of its grips holds, as made: where, and how far out.
-public type GlbModel: glb: Glb, look: Look, parts: list of GlbDrawn, still_look: Look, cut_look: Look, still: list of GlbDrawn, balls: list of Vec4
+# `balls` are what each of its grips holds, as made: where, and how far out, and `nudged` is how
+# far each of its shapes moves a corner at the most.
+public type GlbModel: glb: Glb, look: Look, parts: list of GlbDrawn, still_look: Look, cut_look: Look, still: list of GlbDrawn, balls: list of Vec4, nudged: list of f32
 
 # One that is drawn in a stance of its own. `size` is 1 for as large as it was made.
 public type Actor: at: Vec3, turned: Quat, size: f32, stance: Stance
 
 public define actor(at: Vec3, s: Stance, turned: Quat = quat_none(), size: f32 = 1) -> Actor:
-    example actor(vec3(1, 0, 0), Stance{places: []}).stance.places is []
+    example actor(vec3(1, 0, 0), Stance{places: [], shapes: []}).stance.places is []
     Actor{at: at, turned: turned, size: size, stance: s}
 
 # Once for each model, when the card is there. Coarser versions of it are made here, so it
@@ -737,12 +876,13 @@ public define actor(at: Vec3, s: Stance, turned: Quat = quat_none(), size: f32 =
 public define on_card(g: Glb) -> GlbModel:
     pictures = loop image in g.images: collect picture(image.width, image.height, image.pixels)
     white = picture(1, 1, [4294967295])
-    grips = grips_in(g, at_rest(g))
+    rest = at_rest(g)
+    grips = grips_in(g, rest)
     # What one sees through is drawn last.
     order = (loop p in g.parts where not p.look.clear: collect p) + (loop p in g.parts where p.look.clear: collect p)
     edit finer: list of list of GlbCoarse = loop _p in order: collect []
-    loop parallel i in 0 until length(order): finer[i] = coarser_of(order[i], grips)
-    bends = length(g.movements) > 0 or any(g.parts, (p: GlbPart) -> truth: is_bent(p))
+    loop parallel i in 0 until length(order): finer[i] = coarser_of(order[i], grips, rest.shapes)
+    bends = length(g.movements) > 0 or length(g.shapes) > 0 or any(g.parts, (p: GlbPart) -> truth: is_bent(p))
     depth = own_depth(shader_of(stand_glb))
     edit parts: list of GlbDrawn = []
     edit still: list of GlbDrawn = []
@@ -753,13 +893,14 @@ public define on_card(g: Glb) -> GlbModel:
         sheet = some(get_or(pictures, l.sheet, white))
         loop one_of in finer[i]:
             edit mine = more
-            mine["welds"] = keep_data(loop h in one_of.part.holds: collect weld_of(h))
+            mine["welds"] = keep_data(welds_of(one_of.part))
+            mine["nudges"] = keep_data(if length(one_of.part.nudges) > 0 then one_of.part.nudges else [GlbNudge{corner: 0, shape: 0, at: vec3(0, 0, 0), facing: vec3(0, 0, 0)}])
             parts = append(parts, GlbDrawn{part: i, model: model(one_of.part.mesh), off: one_of.off, depth: if l.clear then none else some(depth), sheet: sheet, more: mine, shade: not l.clear})
         # What never bends can be cut in pieces, and then it is as fine as each place on it needs.
-        whole = held_mesh(part, grips)
+        whole = held_mesh(part, grips, rest.shapes)
         cut = not bends and length(whole.faces) >= worth_cutting
         still = append(still, GlbDrawn{part: i, model: if cut then fine_model(in_pieces(whole)) else model(whole), off: 0, depth: none, sheet: sheet, more: more, shade: not l.clear})
-    GlbModel{glb: g, look: own_form(shader_of(stand_glb), shader_of(paint_glb)), parts: parts, still_look: own_look(shader_of(paint_glb)), cut_look: own_look(shader_of(paint_glb), cut: true), still: still, balls: held_balls(g)}
+    GlbModel{glb: g, look: own_form(shader_of(stand_glb), shader_of(paint_glb)), parts: parts, still_look: own_look(shader_of(paint_glb)), cut_look: own_look(shader_of(paint_glb), cut: true), still: still, balls: held_balls(g), nudged: nudged_by(g, grips)}
 
 # Fewer triangles than this in a part are not worth cutting in pieces.
 worth_cutting = 512
@@ -777,11 +918,14 @@ coarsest = 300
 
 # The part, and after it others with about a quarter as many triangles each time. The
 # corners that stay are bent by the same bones as before.
-define coarser_of(part: GlbPart, grips: list of Mat4) -> list of GlbCoarse:
+define coarser_of(part: GlbPart, grips: list of Mat4, shapes: list of f32) -> list of GlbCoarse:
     edit out = [GlbCoarse{part: part, off: 0}]
     if length(part.mesh.faces) <= coarsest: return out
-    edit m = held_mesh(part, grips)
-    bends = loop h in part.holds: collect Bend{held: held_way(h), moved: vec3(0, 0, 0)}
+    edit m = held_mesh(part, grips, shapes)
+    # Added up with a number of its own for each shape, so that one cannot take out another.
+    edit moved: list of Vec3 = loop _h in part.holds: collect vec3(0, 0, 0)
+    loop n in part.nudges: moved[n.corner] = add(moved[n.corner], scale(nudge_at_rest(part, grips, n), 0.6 + own_way(n.shape).y * 0.4))
+    bends = loop i, h in part.holds: collect Bend{held: held_way(h), moved: moved[i]}
     edit off: f32 = 0
     loop:
         if length(m.faces) <= coarsest: break
@@ -792,8 +936,14 @@ define coarser_of(part: GlbPart, grips: list of Mat4) -> list of GlbCoarse:
             # Faults go one way and the other.
             off = sqrt(off * off + less.off * less.off)
         if length(m.faces) * 10 > had * 6 or length(m.faces) is 0: break
-        out = append(out, GlbCoarse{part: with_faces(part, m.faces), off: off})
+        out = append(out, GlbCoarse{part: with_faces(part, m.faces, grips, off), off: off})
     out
+
+# How far a corner is moved by a shape in the model as it stands at rest.
+define nudge_at_rest(part: GlbPart, grips: list of Mat4, n: GlbNudge) -> Vec3:
+    h = part.holds[n.corner]
+    m = weighed(h, grips[h.a], grips[h.b], grips[h.c], grips[h.d])
+    sub(mat_point(m, n.at), mat_point(m, vec3(0, 0, 0)))
 
 # Every bone has a way of its own, so that corners held by different ones are far apart.
 define held_way(h: GlbHold) -> Vec3:
@@ -804,20 +954,25 @@ define own_way(grip: number) -> Vec3:
     out = sqrt(max(1 - up * up, 0))
     vec3(cos(grip * 2.39996) * out, up, sin(grip * 2.39996) * out)
 
-# The part with only these triangles, and no corners but theirs.
-define with_faces(part: GlbPart, faces: list of Face) -> GlbPart:
+# The part with only these triangles, and no corners but theirs. What a shape moves less
+# than the triangles are `off` anyhow is left as it is.
+define with_faces(part: GlbPart, faces: list of Face, grips: list of Mat4, off: f32) -> GlbPart:
     edit new_of: list of number = loop _c in part.mesh.corners: collect -1
     edit corners: list of Corner = []
     edit holds: list of GlbHold = []
+    edit nudges: list of GlbNudge = []
+    starts = nudge_starts(part.nudges, length(part.holds))
     edit out: list of Face = []
     loop f in faces:
         loop id in [f.a as number, f.b as number, f.c as number]:
             if new_of[id] < 0:
                 new_of[id] = length(corners)
+                loop k in starts[id] until starts[id + 1]:
+                    if magnitude(nudge_at_rest(part, grips, part.nudges[k])) > off * 0.5: nudges = append(nudges, GlbNudge{..part.nudges[k], corner: length(corners)})
                 corners = append(corners, part.mesh.corners[id])
                 holds = append(holds, part.holds[id])
         out = append(out, Face{a: new_of[f.a], b: new_of[f.b], c: new_of[f.c]})
-    GlbPart{..part, mesh: Mesh{corners: corners, faces: out}, holds: holds}
+    GlbPart{..part, mesh: Mesh{corners: corners, faces: out}, holds: holds, nudges: nudges}
 
 # How far off one can see that something is, for each metre away: a pixel or so.
 least_seen = 0.001
@@ -839,6 +994,12 @@ define held_balls(g: Glb) -> list of Vec4:
         middle = scale(add(low[n], high[n]), 0.5)
         # Nothing is held by it when its lowest is over its highest.
         collect vec4(middle.x, middle.y, middle.z, if low[n].x > high[n].x then -1 else distance(low[n], high[n]) / 2)
+
+define nudged_by(g: Glb, grips: list of Mat4) -> list of f32:
+    edit out: list of f32 = loop _s in g.shapes: collect 0
+    loop part in g.parts:
+        loop n in part.nudges: out[n.shape] = max(out[n.shape], magnitude(nudge_at_rest(part, grips, n)))
+    out
 
 # How far out a ball goes from the middle when it is moved by `m`.
 define ball_reach(b: Vec4, m: Mat4) -> f32:
@@ -874,16 +1035,21 @@ public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
             rows = append(rows, vec4(moved.a.y, moved.b.y, moved.c.y, moved.d.y))
             rows = append(rows, vec4(moved.a.z, moved.b.z, moved.c.z, moved.d.z))
             mine = max(mine, ball_reach(m.balls[k], moved))
+        much = loop k in 0 until length(m.glb.shapes): collect shape_in(m.glb, a.stance, k)
+        loop k in 0 until (length(much) + 3) // 4: rows = append(rows, vec4(much[k * 4], get_or(much, k * 4 + 1, 0), get_or(much, k * 4 + 2, 0), get_or(much, k * 4 + 3, 0)))
+        loop k, x in much: mine += abs(x * a.size) * m.nudged[k]
         reaches = append(reaches, mine)
         reach = max(reach, mine)
     if length(rows) is 0: return []
-    each = length(m.glb.grips) * 3
+    bones = length(m.glb.grips) * 3
+    each = bones + (length(m.glb.shapes) + 3) // 4
     lent = data(rows)
-    # Of the item the card reads where it stands, its paint, and in `turned` where its rows begin.
+    # Of the item the card reads where it stands, its paint, and in `turned` where its rows begin
+    # and where those of its shapes do.
     # How large it is only says how far it reaches.
     here = loop i, a in actors:
         far = reaches[i] / reach
-        collect Copy{at: a.at, turned: Quat{x: i * each, y: 0, z: 0, w: 0}, size: vec3(far, far, far), paint: vec3(1, 1, 1)}
+        collect Copy{at: a.at, turned: Quat{x: i * each, y: i * each + bones, z: 0, w: 0}, size: vec3(far, far, far), paint: vec3(1, 1, 1)}
     items = data(here)
     edit out: list of Copies = []
     loop i, p in m.parts:
@@ -896,22 +1062,39 @@ public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
             out = append(out, Copies{..copies(Model{..p.model, reach: reach}, items, matte), sheet: p.sheet, look: some(m.look), more: more, shade: p.shade, depth: p.depth, from: from, until: until})
     out
 
+# One for each corner, and one more that says where the last nudges end.
+define welds_of(part: GlbPart) -> list of GlbWeld:
+    starts = nudge_starts(part.nudges, length(part.holds))
+    edit out: list of GlbWeld = loop i, h in part.holds: collect GlbWeld{..weld_of(h), nudges: starts[i]}
+    append(out, GlbWeld{low: 0, high: 0, much: 0, nudges: length(part.nudges)})
+
 define weld_of(h: GlbHold) -> GlbWeld:
     # What is lost when it is made whole goes to the first, so that they are 255 together.
     y = to_whole(h.much.y * 255 + 0.5)
     z = to_whole(h.much.z * 255 + 0.5)
     w = to_whole(h.much.w * 255 + 0.5)
     x = max(255 - y - z - w, 0)
-    GlbWeld{low: h.a | h.b << 16, high: h.c | h.d << 16, much: x | y << 8 | z << 16 | w << 24}
+    GlbWeld{low: h.a | h.b << 16, high: h.c | h.d << 16, much: x | y << 8 | z << 16 | w << 24, nudges: 0}
 
-# Where a corner is when the bones have moved it.
-define stand_glb(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, welds: list of GlbWeld, rows: list of Vec4) -> Surface:
+# Where a corner is when shapes and then bones have moved it.
+define stand_glb(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, welds: list of GlbWeld, rows: list of Vec4, nudges: list of GlbNudge) -> Surface:
     face = faces[corner // 3]
     which = corner % 3
     n = if which is 0 then face.a else if which is 1 then face.b else face.c
-    c = corners[n]
+    made = corners[n]
     weld = welds[n]
     it = items[item]
+    shapes = to_whole(it.turned.y + 0.5)
+    edit at = made.at
+    edit facing = made.facing
+    loop k in to_whole(weld.nudges) until to_whole(welds[n + 1].nudges):
+        d = nudges[k]
+        four = rows[shapes + to_whole(d.shape >> 2)]
+        which_one = to_whole(d.shape & 3)
+        much = if which_one is 0 then four.x else if which_one is 1 then four.y else if which_one is 2 then four.z else four.w
+        if much is not 0:
+            at = add(at, scale(d.at, much))
+            facing = add(facing, scale(d.facing, much))
     first = to_whole(it.turned.x + 0.5)
     edit x = vec4(0, 0, 0, 0)
     edit y = vec4(0, 0, 0, 0)
@@ -923,11 +1106,11 @@ define stand_glb(corner: number, item: number, corners: list of Corner, faces: l
             x = add4(x, scale4(rows[grip], share))
             y = add4(y, scale4(rows[grip + 1], share))
             z = add4(z, scale4(rows[grip + 2], share))
-    bent = moved_corner(Mat4{a: vec4(x.x, y.x, z.x, 0), b: vec4(x.y, y.y, z.y, 0), c: vec4(x.z, y.z, z.z, 0), d: vec4(x.w, y.w, z.w, 1)}, c)
+    bent = moved_corner(Mat4{a: vec4(x.x, y.x, z.x, 0), b: vec4(x.y, y.y, z.y, 0), c: vec4(x.z, y.z, z.z, 0), d: vec4(x.w, y.w, z.w, 1)}, Corner{..made, at: at, facing: facing})
     place = add(it.at, bent.at)
     seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     # What moves is not among the blocks that light bounces between.
-    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: bent.facing, paint: it.paint, on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: quat_none()}
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: bent.facing, paint: it.paint, on: made.on, own: made.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: quat_none()}
 
 # A picture is laid again and again beside itself.
 define round_again(x: f32) -> f32:
