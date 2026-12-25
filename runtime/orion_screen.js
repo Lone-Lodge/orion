@@ -498,11 +498,7 @@ function screenCard(device, adapter, canvas) {
     ready(look) {
       const it = things[look];
       passBegin();
-      if (clock.splits(it.name)) {
-        passEnd();
-        passBegin();
-        clock.splits(it.name);
-      }
+      clock.draws(it.name);
       pass.setPipeline(it.pipeline(thing(target).format));
       pass.setBindGroup(0, giftsSet(it));
     },
@@ -557,7 +553,8 @@ function screenCard(device, adapter, canvas) {
 const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
 
 // What each kind of pass takes on the card, for `orionMeter` while it is open. One picture in
-// eight is measured, and in that one each look has a pass of its own, which costs a little.
+// eight is measured. What is counted has a pass for each kind then, which costs next to nothing;
+// what is drawn has not, for a pass that is told by the card how much to draw costs a lot.
 function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
@@ -567,7 +564,7 @@ function passClock(device) {
     // drawn in it, and `where` is what comes after that.
     pass(where) {
       if (!names || names.length === most) return undefined;
-      names.push({ name: null, where });
+      names.push({ name: null, where, all: new Set() });
       return { querySet: set, beginningOfPassWriteIndex: names.length * 2 - 2, endOfPassWriteIndex: names.length * 2 - 1 };
     },
     // Whether something else is drawn in this pass already.
@@ -576,6 +573,9 @@ function passClock(device) {
       if (!now) return false;
       now.name ??= name;
       return now.name !== name && names.length < most;
+    },
+    draws(name) {
+      names?.at(-1)?.all.add(name);
     },
     // The picture is written down. The answer is to be called when it is sent.
     end(encoder) {
@@ -604,7 +604,7 @@ function passClock(device) {
         if (to < from) return;   // a card may begin to count anew
         if (from < first) first = from;
         if (to > last) last = to;
-        const name = (it.name || 'clear') + it.where;
+        const all = [...it.all], name = (it.name || (all.length > 3 ? `${all.slice(0, 2).join(', ')} +${all.length - 2}` : all.join(', ')) || 'clear') + it.where;
         now.set(name, (now.get(name) || 0) + Number(to - from) / 1e6);
       });
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
