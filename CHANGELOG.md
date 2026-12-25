@@ -265,6 +265,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- `orbit run` takes in what is saved while the first version is still being built. It was
+  missed until the code was changed again.
 - A picture that draws a great many kinds of things (more than 4,096 lists lent for one
   picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
