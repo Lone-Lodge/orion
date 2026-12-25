@@ -8,6 +8,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
+- **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
+  fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
+  of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
+- **Hairlines in `face` are arches** - and whole locks of hair are lighter or darker, not one strand beside another.
+- **Faces in `face` move more like people** - a feeling comes to the brows before the mouth and to one half of the
+  face before the other, a blink takes the cheek along, and a face does small things by itself.
 - **`heaven` orb** - a sky: air that scatters the light, so that dusk is red and noon is blue by
   itself, clouds with volume that go with the wind, shade the land and stand in the water, beams
   of sun between them, moon and stars. The weather of `scenery` makes the clouds of it, and the
@@ -388,6 +394,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
   before it draws fewer pixels, and does not keep fewer where that made nothing faster.
+- **A program that closes its window in the middle of a picture** could end with "the graphics card
+  would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
+- **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
+  the `Kind` in `ui`, was refused with "this holds `Kind` and cannot take a `Kind`". A message about
+  two types of one name now says where each is from: `Kind in ui`. The choices of a type that an
+  orb keeps to itself are no longer in the way of anybody else's.
+- **A value named as a choice** - with `block = 28` beside a type that has a choice `block`,
+  `block` is the choice where that type is wanted, and 28 elsewhere. One went in as the other
+  without a word. A number where a choice is wanted is now an error.
+- **A page that calls into its program from the start** - it could come in half way through the
+  first picture, while the card made its shaders, and end with `exit 70`. `orionScreen` now
+  answers when the first picture is there, and later shaders are waited for between pictures.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
