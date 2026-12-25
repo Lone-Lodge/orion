@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Light from thing to thing in `render` asks one pixel in four in each picture**, another of them each time, and
+  gathers the rest from the pictures before. A mirror in water shows thin trees whole, and what is thinner than a pixel
+  no longer flickers.
 - **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
   are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
