@@ -49,6 +49,12 @@ some other item or zeros.
 Pictures: `colour_at(p, x, y)` with 0 to 1 over the picture, smoothed, and `pixel_at(p, x, y)`
 for one pixel.
 
+`Layers` are pictures of one size in one input, each with smaller versions of itself: what
+covers a surface over and over. `spread_at(p, layer, on, across, down)` goes on for ever, and
+weighs in all that lies between one pixel and the next, `across` and `down`, so that nothing
+flickers far away. A pixel can ask how much something changes to the next with
+`change_across(v)` and `change_down(v)`.
+
 The orb [`gpu`](../gpu/README.md) does the rest. For a driver of your own, `read_shader`,
 `shader_inputs` and then `shader_spirv` (Vulkan), `shader_metal` or `shader_wgsl` (pages).
 How the compiler does its half is in [`orion_shade`](../orion_shade/README.md).
