@@ -198,7 +198,7 @@ for n, (first, last) in enumerate([(25304, 25844), (25844, 26384)]):
         for share in row:
             between.append(share)
             lifts.append(np.zeros(3))
-brow_many = 460
+brow_many = 900
 for way in (1, -1):
     for hair in brow(way, brow_many):
         for share, lift in hair:
