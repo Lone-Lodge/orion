@@ -19,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   third less than before. `examples/listen` is a house to walk through with the ears.
 - **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
   and are unpacked as they are heard.
+- **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
+  and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
+- **`einar` orb** - a whole man out of a film: Einar of Blender Studio (CC-BY), with a worn jacket, sweater, trousers, boots
+  and an arm of iron, on the bones of `mannequin`. His folds, stuffs and wear are in pictures made by `tools/einar`.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`actor` in `kits/`** - a man made by hand for film: Einar, by Blender Studio (CC-BY). Skin with pores and wrinkles that
