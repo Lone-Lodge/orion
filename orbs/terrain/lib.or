@@ -2,7 +2,7 @@
 # the lines that are drawn on it.
 #
 #   ground   new_terrain  usual_nature  with_lines  with_relief  ground_at  high_at  water_at
-#            ground_of  seen_ground  paint_of
+#            footing_at  ground_of  seen_ground  paint_of
 #   lines    draw_land  spring_line
 #   biomes   usual_biomes  biome_at
 #   near     new_around  follow  make_tile  tile_strip  plants_on  trees_over  grove_over  sprouts  sprout_mesh  terrain_in
@@ -413,7 +413,9 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
     s = if does is sea then straight(around) else in_steps(if line.kind is "house" then straight(around) else spline(around, step), step)
     places = if does is river and high_near(t, s.points[0]) < high_near(t, s.points[length(s.points) - 1]) then reversed(s.points) else s.points
     count = length(places)
-    grounds = loop p in places: collect ground_here(t, t.courses, p.x, p.z, 0)
+    # Only those that are in the way of it: a town has hundreds.
+    courses = crossed_by(t.courses, places)
+    grounds = loop p in places: collect ground_here(t, courses, p.x, p.z, 0)
     # Along the line: how high, how far out, and whether it does anything there.
     edit levels: list of f32 = loop g in grounds: collect g.high
     edit halves: list of f32 = loop _g in grounds: collect line.wide * 0.5
@@ -463,6 +465,14 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
             long = magnitude2(way)
             out = append(out, Stretch{from: vec2(p.x, p.z), way: scale2(way, 1 / long), long: long, level: levels[i], next_level: levels[i + 1], half: halves[i], next_half: halves[i + 1], own: owns[i], next_own: owns[i + 1]})
     Course{id: line.id, does: does, biome: biome_number(t, line.kind), ring: ring, high: line.high, reach: reach, low: vec2(low.x - reach, low.y - reach), top: vec2(top.x + reach, top.y + reach), line: out, stamp: stir(stamp, work_number(does))}
+
+define crossed_by(courses: list of Course, places: list of Vec3) -> list of Course:
+    edit low = places[0]
+    edit top = low
+    loop p in places:
+        low = vec3(lower(low.x, p.x), 0, lower(low.z, p.z))
+        top = vec3(higher(top.x, p.x), 0, higher(top.z, p.z))
+    loop c in courses where c.low.x <= top.x and c.low.y <= top.z and c.top.x >= low.x and c.top.y >= low.z: collect c
 
 # With a place at least every `step`, on straight ways too.
 define in_steps(s: Spline, step: f32) -> Spline:
@@ -547,6 +557,15 @@ public define water_at(t: Terrain, p: Vec3) -> maybe f32:
     example water_at(with_lines(new_terrain(1), [draw_land(1, "lake", [vec3(-30, 0, -30), vec3(30, 0, -30), vec3(0, 0, 40)])]), vec3(0, 0, 0)) is not none
     g = ground_at(t, p)
     if g.high < g.water then some(g.water) else none
+
+# How high somebody stands who walks there: on the ground, or on the bridge over it.
+# no example: takes a page to write out - proven by test_a_road_goes_over_a_river
+public define footing_at(t: Terrain, p: Vec3) -> f32:
+    loop c in t.courses:
+        if c.does is level and p.x > c.low.x and p.z > c.low.y and p.x < c.top.x and p.z < c.top.y:
+            b = beside_line(c, p.x, p.z)
+            if b.own <= 0.5 and b.far < b.half: return b.level
+    high_at(t, p)
 
 # For `build` in `rules`, which wants to know how high the ground is.
 # no example: a function cannot be compared - proven by test_a_road_goes_over_a_river
@@ -1356,11 +1375,14 @@ define test_a_road_goes_over_a_river():
                 planks += 1
                 g = ground_at(t, p.at)
                 require p.at.y > g.water + 0.5
+                # Who walks there walks on the planks.
+                require abs(footing_at(t, p.at) - p.at.y) < 0.2
             if p.kind is "cobble":
                 g = ground_at(t, p.at)
                 require g.high > g.water
             if p.kind is "river": require b.all.done[i]
     require planks > 8
+    require footing_at(t, vec3(0, 0, 30)) is high_at(t, vec3(0, 0, 30))
     # From far away too there is no road in the water.
     loop b in build(lines_to_build(t), ground_of(t), plain_land_rules(t)):
         loop p in b.all.parts:
