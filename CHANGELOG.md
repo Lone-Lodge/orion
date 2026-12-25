@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   and are unpacked as they are heard.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
+- **People in `face` are pleasant to look at** - open eyes, brows and lashes that are seen from afar, milder faces, short
+  hair that lies close, and beards that thin out towards the cheeks.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
   brows, eyes and cheeks, and `act_out` plays them on the whole face.
 - **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
