@@ -1,0 +1,1189 @@
+# tune - sounds and music as a text of parts, that can be changed while it is heard.
+#
+#   Tune  read_tune  sound_in  change_tune  put_in_tune
+#   Turned  Player  Piece  Sort
+#
+#   choose read_tune(file_read("night.tune")):
+#       ok(night) then id = play(edit s, night.music)
+#       error(why) then print_line(why)
+#   swap_sound(edit s, id, changed.music)
+#
+# Everything a text says becomes a `Sound` of the orb `sound`: a list of steps, with nothing
+# in it that runs a program. How the text is written: README.md.
+
+use math
+use sound
+
+# --- What a tune is ---
+
+# What the game may turn, from `least` to `most`.
+public type Turned: name: text, start: f32, least: f32, most: f32
+
+# Somebody who plays: the notes of a `part`, and how many beats one word of them lasts.
+public type Player: name: text, notes: Notes, step: f32
+
+public type Sort: is_figures, is_name, is_call, is_sum, is_difference, is_product, is_share, is_less, is_words
+
+# Where something stands in the text, from the byte `from` until `upto`, for whoever draws
+# the tune or changes it. `under` is the piece it stands in, or -1, `name` what is called,
+# and `in_what` the block and the line of it, as `melody.notes`.
+public type Piece: sort: Sort, name: text, from: number, upto: number, under: number, in_what: text
+
+# `music` is all that plays by itself, and `sounds` what the game plays when something happens.
+public type Tune: music: Sound, sound_names: list of text, sounds: list of Sound, dials: list of Turned, players: list of Player, pieces: list of Piece, tempo: f32, bar: f32
+
+# --- Words ---
+
+type Mark: is_word, is_figure, is_quote, is_sign, is_line, is_end
+
+# `inward` is how far in the line begins, for the first word of a line.
+type Word: mark: Mark, says: text, from: number, upto: number, inward: number
+
+type Reader: source: text, words: list of Word, at: number, why: text, nodes: list of Node, depth: number
+
+# What the text says, before it is a sound: `one` and `two` are other nodes, `more` what a
+# call is given.
+type Node: sort: Sort, says: text, value: f32, more: list of number, from: number, upto: number
+
+type Named: name: text, node: number
+
+type Block: is_value, is_dial, is_sound, is_part, is_mix
+
+# `lines` are the names in a block, and `last` what it comes to.
+type Told: block: Block, name: text, lines: list of Named, last: number, least: f32, most: f32, from: number
+
+# Where a byte is, as `3:12 - `.
+define place_of(source: text, at: number) -> text:
+    edit line = 1
+    edit column = 1
+    loop i in 0 until min(at, bytes_count(source)):
+        b = byte_at(source, i)
+        if b is 10:
+            line += 1
+            column = 1
+        else if b < 128 or b >= 192: column += 1
+    "{line}:{column} - "
+
+define wrong(edit r: Reader, at: number, why: text):
+    if r.why is "": r.why = place_of(r.source, at) + why
+
+define is_letter(b: number) -> truth: (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b is 95 or b >= 128
+define is_figure_of(b: number) -> truth: b >= 48 and b <= 57
+
+define piece_of(source: text, from: number, upto: number) -> text: text_of(bytes_part(source, from, upto))
+
+define split_up(edit r: Reader):
+    size = bytes_count(r.source)
+    edit at = 0
+    edit inward = 0
+    edit begins = true
+    edit inside = 0
+    loop:
+        if at >= size or r.why is not "": break
+        b = byte_at(r.source, at)
+        if b is 10:
+            # Inside brackets a line goes on in the next.
+            if inside is 0 and not begins: r.words = append(r.words, Word{mark: is_line, says: "the end of the line", from: at, upto: at, inward: 0})
+            if inside is 0: begins = true
+            inward = 0
+            at += 1
+        else if b is 32 or b is 13 or b is 9:
+            if b is 9: wrong(edit r, at, "a line is moved in with spaces, not with a tab")
+            inward += 1
+            at += 1
+        else if b is 35:
+            loop:
+                if at >= size or byte_at(r.source, at) is 10: break
+                at += 1
+        else:
+            from = at
+            edit mark = is_sign
+            if is_letter(b):
+                mark = is_word
+                loop:
+                    if at >= size or not (is_letter(byte_at(r.source, at)) or is_figure_of(byte_at(r.source, at))): break
+                    at += 1
+            else if is_figure_of(b):
+                mark = is_figure
+                loop:
+                    if at >= size or not (is_figure_of(byte_at(r.source, at)) or byte_at(r.source, at) is 46): break
+                    at += 1
+            else if b is 34:
+                mark = is_quote
+                at += 1
+                loop:
+                    if at >= size or byte_at(r.source, at) is 10 or byte_at(r.source, at) is 34: break
+                    at += 1
+                if at >= size or byte_at(r.source, at) is 10: wrong(edit r, from, "a text ends with \" on the same line")
+                at = min(at + 1, size)
+            else:
+                at += 1
+                if b is 40: inside += 1
+                if b is 41: inside = max(inside - 1, 0)
+                # + - * / ( ) , = :
+                if not has([43, 45, 42, 47, 40, 41, 44, 61, 58], b): wrong(edit r, from, "`{piece_of(r.source, from, at)}` means nothing here")
+            says = if mark is is_quote then piece_of(r.source, from + 1, max(at - 1, from + 1)) else piece_of(r.source, from, at)
+            if mark is is_figure and not is_number(says): wrong(edit r, from, "`{says}` is not a number")
+            r.words = append(r.words, Word{mark: mark, says: says, from: from, upto: at, inward: if begins then inward else -1})
+            begins = false
+    r.words = append(r.words, Word{mark: is_line, says: "the end", from: size, upto: size, inward: 0})
+    r.words = append(r.words, Word{mark: is_end, says: "the end", from: size, upto: size, inward: 0})
+
+define now(r: Reader) -> Word: r.words[min(r.at, length(r.words) - 1)]
+
+define is_sign_now(r: Reader, sign: text) -> truth: now(r).mark is is_sign and now(r).says is sign
+
+define skip(edit r: Reader, sign: text) -> truth:
+    if not is_sign_now(r, sign): return false
+    r.at += 1
+    true
+
+define expect(edit r: Reader, sign: text):
+    if not skip(edit r, sign): wrong(edit r, now(r).from, "`{sign}` was to stand here, and not {named(now(r))}")
+
+define named(w: Word) -> text:
+    if w.mark is is_line or w.mark is is_end then w.says else "`{w.says}`"
+
+define expect_name(edit r: Reader) -> text:
+    w = now(r)
+    if w.mark is not is_word:
+        wrong(edit r, w.from, "a name was to stand here, and not {named(w)}")
+        return ""
+    r.at += 1
+    w.says
+
+define expect_line_end(edit r: Reader):
+    w = now(r)
+    if w.mark is is_line: r.at += 1
+    else: wrong(edit r, w.from, "{named(w)} does not belong on this line")
+
+# --- What a line comes to ---
+
+define node(edit r: Reader, sort: Sort, says: text, value: f32, more: list of number, from: number) -> number:
+    r.nodes = append(r.nodes, Node{sort: sort, says: says, value: value, more: more, from: from, upto: r.words[max(r.at - 1, 0)].upto})
+    length(r.nodes) - 1
+
+define read_sum(edit r: Reader) -> number:
+    from = now(r).from
+    r.depth += 1
+    edit out = 0
+    if r.depth > 60: wrong(edit r, from, "there are too many things inside each other here")
+    else: out = read_product(edit r)
+    loop:
+        if r.why is not "": break
+        if skip(edit r, "+"):
+            other = read_product(edit r)
+            out = node(edit r, Sort.is_sum, "+", 0, [out, other], from)
+        else if skip(edit r, "-"):
+            other = read_product(edit r)
+            out = node(edit r, Sort.is_difference, "-", 0, [out, other], from)
+        else: break
+    r.depth -= 1
+    out
+
+define read_product(edit r: Reader) -> number:
+    from = now(r).from
+    edit out = read_one(edit r)
+    loop:
+        if r.why is not "": break
+        if skip(edit r, "*"):
+            other = read_one(edit r)
+            out = node(edit r, Sort.is_product, "*", 0, [out, other], from)
+        else if skip(edit r, "/"):
+            other = read_one(edit r)
+            out = node(edit r, Sort.is_share, "/", 0, [out, other], from)
+        else: break
+    out
+
+define read_one(edit r: Reader) -> number:
+    w = now(r)
+    if skip(edit r, "("):
+        inner = read_sum(edit r)
+        expect(edit r, ")")
+        return inner
+    if skip(edit r, "-"):
+        after = now(r)
+        if after.mark is is_figure:
+            r.at += 1
+            return node(edit r, Sort.is_figures, "-" + after.says, 0 - (after.says as number), [], w.from)
+        r.depth += 1
+        if r.depth > 60: wrong(edit r, w.from, "there are too many things inside each other here")
+        inner = if r.why is "" then read_one(edit r) else 0
+        r.depth -= 1
+        return node(edit r, Sort.is_less, "-", 0, [inner], w.from)
+    r.at += 1
+    if w.mark is is_figure: return node(edit r, Sort.is_figures, w.says, w.says as number, [], w.from)
+    if w.mark is is_quote: return node(edit r, Sort.is_words, w.says, 0, [], w.from)
+    if w.mark is not is_word:
+        r.at -= 1
+        wrong(edit r, w.from, "a sound or a number was to stand here, and not {named(w)}")
+        return node(edit r, Sort.is_figures, "0", 0, [], w.from)
+    if not skip(edit r, "("): return node(edit r, Sort.is_name, w.says, 0, [], w.from)
+    edit more: list of number = []
+    loop:
+        if r.why is not "" or is_sign_now(r, ")"): break
+        given_one = read_sum(edit r)
+        more = append(more, given_one)
+        if not skip(edit r, ","): break
+    expect(edit r, ")")
+    node(edit r, Sort.is_call, w.says, 0, more, w.from)
+
+# The settings, that all parts have and each may say anew for itself.
+settings = ["notes", "step", "octave", "scale", "chords", "voices"]
+for_all = ["tempo", "bar", "scale", "chords", "step", "octave", "voices"]
+
+define read_number(edit r: Reader) -> f32:
+    less = skip(edit r, "-")
+    w = now(r)
+    if w.mark is not is_figure:
+        wrong(edit r, w.from, "a number was to stand here, and not {named(w)}")
+        return 0
+    r.at += 1
+    if less then 0 - (w.says as number) else w.says as number
+
+define read_dial(edit r: Reader, from: number) -> Told:
+    name = expect_name(edit r)
+    expect(edit r, "=")
+    begins = now(r).from
+    start = read_number(edit r)
+    last = node(edit r, Sort.is_figures, piece_of(r.source, begins, max(r.words[max(r.at - 1, 0)].upto, begins)), start, [], begins)
+    edit least: f32 = 0
+    edit most: f32 = 1
+    if now(r).says is "in":
+        r.at += 1
+        least = read_number(edit r)
+        if now(r).says is "to": r.at += 1
+        else: wrong(edit r, now(r).from, "a dial goes `in 0 to 1`")
+        most = read_number(edit r)
+    if r.why is "" and (start < least or start > most): wrong(edit r, begins, "the dial `{name}` goes from {least} to {most}, and begins outside that")
+    expect_line_end(edit r)
+    Told{block: is_dial, name: name, lines: [], last: last, least: least, most: most, from: from}
+
+# The lines that are moved in. Those with a `=` are names, and the last one is what it is.
+define read_block(edit r: Reader, block: Block, name: text, from: number) -> Told:
+    expect(edit r, ":")
+    edit lines: list of Named = []
+    edit last = -1
+    if now(r).mark is not is_line:
+        last = read_sum(edit r)
+        expect_line_end(edit r)
+    else:
+        r.at += 1
+        inward = now(r).inward
+        if inward <= 0 or now(r).mark is is_end: wrong(edit r, now(r).from, "what is in `{name}` is moved in under it")
+        loop:
+            w = now(r)
+            if r.why is not "" or w.mark is is_end or w.inward is 0: break
+            if w.inward is not inward: wrong(edit r, w.from, "this line is not moved in as far as the one above it")
+            if last >= 0: wrong(edit r, w.from, "the line above has no `=`, so it is what `{name}` comes to, and has to stand last")
+            following = r.words[min(r.at + 1, length(r.words) - 1)]
+            if w.mark is is_word and following.mark is is_sign and following.says is "=":
+                r.at += 2
+                loop l in lines:
+                    if l.name is w.says: wrong(edit r, w.from, "`{w.says}` is said twice in `{name}`")
+                value = read_sum(edit r)
+                lines = append(lines, Named{name: w.says, node: value})
+            else: last = read_sum(edit r)
+            expect_line_end(edit r)
+    if last < 0: wrong(edit r, from, "`{name}` does not say what it sounds like: its last line is the sound, without a `=`")
+    Told{block: block, name: name, lines: lines, last: max(last, 0), least: 0, most: 1, from: from}
+
+define read_all(edit r: Reader) -> list of Told:
+    edit out: list of Told = []
+    loop:
+        w = now(r)
+        if r.why is not "" or w.mark is is_end: break
+        if w.mark is is_line:
+            r.at += 1
+            continue
+        if w.inward > 0: wrong(edit r, w.from, "this line is moved in, but does not stand under anything")
+        word = expect_name(edit r)
+        edit told = Told{block: is_value, name: word, lines: [], last: 0, least: 0, most: 1, from: w.from}
+        if is_sign_now(r, "="):
+            r.at += 1
+            told.last = read_sum(edit r)
+            expect_line_end(edit r)
+        else if word is "dial": told = read_dial(edit r, w.from)
+        else if word is "sound" or word is "part":
+            name = expect_name(edit r)
+            told = read_block(edit r, if word is "part" then is_part else is_sound, name, w.from)
+        else if word is "mix": told = read_block(edit r, is_mix, "mix", w.from)
+        else: wrong(edit r, w.from, "a line begins with `dial`, `sound`, `part`, `mix`, or a name and `=`, and not with `{word}`")
+        loop t in out:
+            if t.name is told.name: wrong(edit r, w.from, "there is a `{told.name}` already")
+        if told.block is not is_value and (has(settings, told.name) or has(for_all, told.name) or has(own_names, told.name)): wrong(edit r, w.from, "`{told.name}` means something already, so nothing else can be called that")
+        out = append(out, told)
+    out
+
+own_names = ["pitch", "beat", "pluck", "hold"]
+
+# --- Notes ---
+
+# How high above `a` each note of a scale is, in half tones.
+define steps_of(kind_of: text) -> list of number:
+    choose kind_of:
+        "major" then [0, 2, 4, 5, 7, 9, 11]
+        "minor" then [0, 2, 3, 5, 7, 8, 10]
+        "harmonic minor" then [0, 2, 3, 5, 7, 8, 11]
+        "dorian" then [0, 2, 3, 5, 7, 9, 10]
+        "phrygian" then [0, 1, 3, 5, 7, 8, 10]
+        "lydian" then [0, 2, 4, 6, 7, 9, 11]
+        "mixolydian" then [0, 2, 4, 5, 7, 9, 10]
+        "major pentatonic" then [0, 2, 4, 7, 9]
+        "minor pentatonic" then [0, 3, 5, 7, 10]
+        "blues" then [0, 3, 5, 6, 7, 10]
+        "chromatic" then [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        _ then []
+
+scale_names = "major, minor, harmonic minor, dorian, phrygian, lydian, mixolydian, major pentatonic, minor pentatonic, blues or chromatic"
+
+# The half tones over c that a letter stands for, or -1.
+define letter_at(b: number) -> number:
+    if b >= 97 and b <= 103 then [9, 11, 0, 2, 4, 5, 7][b - 97] else -1
+
+# Half tones up from c in octave 0, as swings a second: 57 is a in octave 4, 440. Only
+# with `*`, so that it is the same on every machine.
+define pitch_at(half_tones: number) -> f32:
+    up = [16.351598, 17.323914, 18.354048, 19.445436, 20.601722, 21.826764, 23.124651, 24.499715, 25.956544, 27.5, 29.135235, 30.867706]
+    kept = clamp(half_tones, 0, 119)
+    edit out = up[kept % 12]
+    loop _i in 0 until kept // 12: out = out * 2
+    out
+
+type Scale: root: number, steps: list of number
+
+define read_scale(edit r: Reader, says: text, at: number) -> Scale:
+    size = bytes_count(says)
+    root = if size > 0 then letter_at(byte_at(says, 0)) else -1
+    edit from = 1
+    edit bent = 0
+    if size > 1 and byte_at(says, 1) is 35: bent = 1
+    if size > 1 and byte_at(says, 1) is 98: bent = -1
+    if bent is not 0: from = 2
+    steps = if root >= 0 and size > from then steps_of(piece_of(says, from + 1, size)) else []
+    if length(steps) is 0:
+        wrong(edit r, at, "a scale is written as \"a minor\" or \"f# dorian\": a note from a to g, and {scale_names}")
+        return Scale{root: 9, steps: steps_of("minor")}
+    Scale{root: root + bent, steps: steps}
+
+# The half tones of the note `degree` of a scale, 1 for its first. 8 is the first again, an
+# octave up in a scale of seven.
+define degree_at(s: Scale, degree: number, octave: number) -> number:
+    count = length(s.steps)
+    d = degree - 1
+    octaves = if d >= 0 then d // count else 0 - (count - 1 - d) // count
+    (octave + octaves) * 12 + s.root + s.steps[d - octaves * count]
+
+# A note as it was written: `degree` in the scale, or 0 when `tone_of` says the half tones.
+type Written: at: number, long: number, degree: number, tone_of: number, bend: number, octaves: number, hard: f32, often: f32
+
+type Scribe: says: text, at: number, place: number, out: list of Written, beats: number, begun: number
+
+# Everything is counted in small parts of a word, that halves, thirds and fifths of
+# halves come out even in.
+word_long = 5760
+
+define read_notes(edit r: Reader, says: text, place: number, words_a_bar: f32) -> Scribe:
+    edit s = Scribe{says: says, at: 0, place: place, out: [], beats: 0, begun: 0}
+    size = bytes_count(says)
+    loop:
+        skip_spaces(edit s)
+        if s.at >= size or r.why is not "": break
+        if byte_at(says, s.at) is 124:
+            bars = s.beats / word_long / words_a_bar
+            if s.beats is not s.begun and abs(bars - round(bars)) > 0.0001:
+                wrong(edit r, place + s.at, "this bar line stands after {(s.beats - s.begun) // word_long} words, and a bar is {words_a_bar} of them")
+            s.begun = s.beats
+            s.at += 1
+        else:
+            read_word(edit r, edit s, word_long)
+            if length(s.out) > most_notes: wrong(edit r, place, "that is more than {most_notes} notes")
+    if s.beats is 0: wrong(edit r, place, "there are no notes here")
+    s
+
+most_notes = 4000
+
+define skip_spaces(edit s: Scribe):
+    loop:
+        if s.at >= bytes_count(s.says) or byte_at(s.says, s.at) is not 32: break
+        s.at += 1
+
+define byte_or(s: Scribe) -> number:
+    if s.at < bytes_count(s.says) then byte_at(s.says, s.at) else 32
+
+# One word of a line of notes: `.` `-` `5` `c4` `x` `1+3+5` or `[1 2 3]`, and `long` small
+# parts for it.
+define read_word(edit r: Reader, edit s: Scribe, long: number):
+    b = byte_or(s)
+    if b is 91:
+        begins = s.at
+        s.at += 1
+        edit count = 0
+        edit ahead = s.at
+        edit deep = 1
+        edit between = true
+        # First how many there are, since they share the time.
+        loop:
+            if ahead >= bytes_count(s.says) or deep is 0: break
+            c = byte_at(s.says, ahead)
+            if c is 93: deep -= 1
+            else if c is 32: between = true
+            else:
+                if deep is 1 and between: count += 1
+                between = false
+                if c is 91: deep += 1
+            ahead += 1
+        if deep > 0 or count is 0 or long // max(count, 1) < 40:
+            wrong(edit r, s.place + begins, if deep > 0 then "this `[` has no `]`" else if count is 0 then "there is nothing in these `[ ]`" else "there is too much in these `[ ]`")
+            return
+        from = s.beats
+        loop _i in 0 until count:
+            skip_spaces(edit s)
+            read_word(edit r, edit s, long // count)
+            if r.why is not "": return
+        # What does not come out even is left to the last one.
+        s.beats = from + long
+        skip_spaces(edit s)
+        s.at += 1
+        return
+    if b is 46:
+        s.at += 1
+        s.beats += long
+        after_word(edit r, s)
+        return
+    if b is 45:
+        s.at += 1
+        # Whatever ended here goes on.
+        loop back in 1 to length(s.out):
+            i = length(s.out) - back
+            edit n = s.out[i]
+            if n.at + n.long is not s.beats: break
+            n.long += long
+            s.out[i] = n
+        s.beats += long
+        after_word(edit r, s)
+        return
+    first = length(s.out)
+    loop:
+        read_tone(edit r, edit s, long)
+        if r.why is not "": return
+        if byte_or(s) is not 43: break
+        s.at += 1
+    edit hard: f32 = 1
+    edit often: f32 = 1
+    edit times = 1
+    loop:
+        c = byte_or(s)
+        if c is 33: hard = hard * 1.5
+        else if c is 126: hard = hard * 0.5
+        else if c is 63: often = often * 0.5
+        else if c is 42 and s.at + 1 < bytes_count(s.says) and byte_at(s.says, s.at + 1) >= 50 and byte_at(s.says, s.at + 1) <= 57:
+            s.at += 1
+            times = byte_or(s) - 48
+        else: break
+        s.at += 1
+    struck_at = part(s.out, first, length(s.out))
+    s.out = part(s.out, 0, first)
+    loop i in 0 until times:
+        loop n in struck_at:
+            s.out = append(s.out, Written{..n, at: s.beats + long * i // times, long: long // times, hard: hard, often: often})
+    s.beats += long
+    after_word(edit r, s)
+
+define after_word(edit r: Reader, s: Scribe):
+    b = byte_or(s)
+    if b is not 32 and b is not 124 and b is not 93: wrong(edit r, s.place + s.at, "`{part(text_of(bytes_part(s.says, s.at, bytes_count(s.says))), 0, 1)}` means nothing in a note: there are 1 to 99, c4, x, . and -, with # b ' , ! ~ ? *2 after it")
+
+define read_tone(edit r: Reader, edit s: Scribe, long: number):
+    b = byte_or(s)
+    edit n = Written{at: s.beats, long: long, degree: 0, tone_of: 0, bend: 0, octaves: 0, hard: 1, often: 1}
+    letter = letter_at(b)
+    if letter >= 0:
+        s.at += 1
+        n.tone_of = letter
+        if byte_or(s) is 35 or byte_or(s) is 98:
+            n.tone_of += if byte_or(s) is 35 then 1 else -1
+            s.at += 1
+        if not is_figure_of(byte_or(s)):
+            wrong(edit r, s.place + s.at, "a note with a letter says its octave too, as c4")
+            return
+        n.tone_of += (byte_or(s) - 48) * 12
+        s.at += 1
+    else if b is 120:
+        s.at += 1
+        n.degree = 1
+        n.bend = just_a_hit
+    else if is_figure_of(b) and b > 48:
+        loop:
+            if not is_figure_of(byte_or(s)) or n.degree > 9: break
+            n.degree = n.degree * 10 + byte_or(s) - 48
+            s.at += 1
+        loop:
+            c = byte_or(s)
+            if c is 35: n.bend += 1
+            else if c is 98: n.bend -= 1
+            else if c is 39: n.octaves += 1
+            else if c is 44: n.octaves -= 1
+            else: break
+            s.at += 1
+    else:
+        after_word(edit r, s)
+        if r.why is "": wrong(edit r, s.place + s.at, "a note was to stand here")
+        return
+    s.out = append(s.out, n)
+
+# An `x` is not moved by the chords.
+just_a_hit = 1000
+
+# --- From words to sound ---
+
+# What a line comes to: a number, a sound, a sound for each ear, or a word as "a minor".
+type Value: plain(f32), one(Sound), both(Sound, Sound)
+
+type Settings: scale: Scale, chords: list of Written, chords_long: number, step: f32, octave: number, voices: number, notes: number
+
+# `made` remembers what each name came to, for each voice of each part.
+type Maker: reader: Reader, told: list of Told, count: Sound, tempo: f32, bar: f32, part_now: number, lane_now: number, lanes: list of Notes, in_block: number, made: table of number, values: list of Value, busy: list of text, turns: number, whole: Settings
+
+define fail(edit m: Maker, node_at: number, why: text) -> Value:
+    wrong(edit m.reader, m.reader.nodes[node_at].from, why)
+    plain(0)
+
+define sound_of(v: Value) -> Sound:
+    choose v:
+        plain(x) then steady(x)
+        one(s) then s
+        both(left, right) then sides(left, right)
+
+define left_of(v: Value) -> Value:
+    choose v:
+        both(left, _right) then one(left)
+        _ then v
+
+define right_of(v: Value) -> Value:
+    choose v:
+        both(_left, right) then one(right)
+        _ then v
+
+define is_both(v: Value) -> truth:
+    choose v:
+        both(_a, _b) then true
+        _ then false
+
+define add_up(a: Value, b: Value) -> Value:
+    if is_both(a) or is_both(b): return both(sound_of(add_up(left_of(a), left_of(b))), sound_of(add_up(right_of(a), right_of(b))))
+    choose a:
+        plain(x) then
+            choose b:
+                plain(y) then plain(x + y)
+                _ then one(moved(sound_of(b), 1, x))
+        _ then
+            choose b:
+                plain(y) then one(moved(sound_of(a), 1, y))
+                _ then one(blend([sound_of(a), sound_of(b)]))
+
+define multiply(a: Value, b: Value) -> Value:
+    if is_both(a) or is_both(b): return both(sound_of(multiply(left_of(a), left_of(b))), sound_of(multiply(right_of(a), right_of(b))))
+    choose a:
+        plain(x) then
+            choose b:
+                plain(y) then plain(x * y)
+                _ then one(moved(sound_of(b), x, 0))
+        _ then
+            choose b:
+                plain(y) then one(moved(sound_of(a), y, 0))
+                _ then one(shaped(sound_of(a), sound_of(b)))
+
+define worth(edit m: Maker, at: number) -> Value:
+    n = m.reader.nodes[at]
+    m.turns += 1
+    if m.turns > 20000: return fail(edit m, at, "this tune is made of too many parts")
+    if m.reader.why is not "": return plain(0)
+    choose n.sort:
+        is_figures then plain(n.value)
+        is_words then fail(edit m, at, "a text is only for `notes`, `scale` and `chords`")
+        is_name then worth_of_name(edit m, at, n.says)
+        is_call then worth_of_call(edit m, at, n)
+        is_less then multiply(worth(edit m, n.more[0]), plain(-1))
+        _ then:
+            a = worth(edit m, n.more[0])
+            b = worth(edit m, n.more[1])
+            choose n.sort:
+                is_sum then add_up(a, b)
+                is_difference then add_up(a, multiply(b, plain(-1)))
+                is_product then multiply(a, b)
+                _ then:
+                    y = plain_or(b, 0)
+                    if not is_plain(b): fail(edit m, n.more[1], "only a plain number can be divided by, not something that moves")
+                    else if y is 0: fail(edit m, n.more[1], "nothing can be divided by 0")
+                    else: multiply(a, plain(1 / y))
+
+define is_plain(v: Value) -> truth:
+    choose v:
+        plain(_x) then true
+        _ then false
+
+define plain_or(v: Value, other: f32) -> f32:
+    choose v:
+        plain(x) then x
+        _ then other
+
+define told_at(m: Maker, name: text) -> number:
+    loop i, t in m.told:
+        if t.name is name and t.block is not is_mix: return i
+    -1
+
+define line_at(t: Told, name: text) -> number:
+    loop l in t.lines:
+        if l.name is name: return l.node
+    -1
+
+define worth_of_name(edit m: Maker, at: number, name: text) -> Value:
+    if name is "pitch":
+        if m.part_now < 0: return fail(edit m, at, "`pitch` is the pitch of the notes, so it can only be used in a `part`, or in a `sound` that a part uses")
+        return one(pitch_in(m.lanes[m.lane_now], m.count))
+    if name is "beat": return plain(60 / m.tempo)
+    block = m.in_block
+    here = if block >= 0 then line_at(m.told[block], name) else -1
+    if here >= 0 and not has(settings, name): return kept(edit m, at, "{block}.{name}", here, block)
+    there = told_at(m, name)
+    if there < 0 or has(for_all, name): return fail(edit m, at, unknown(m, name))
+    t = m.told[there]
+    if t.block is is_dial: return one(dial(name, m.reader.nodes[t.last].value))
+    if t.block is is_part: return worth_of_part(edit m, at, there)
+    kept(edit m, at, "{there}", t.last, there)
+
+# What a name comes to, reckoned once for each voice it is used in.
+define kept(edit m: Maker, at: number, name: text, node_at: number, block: number) -> Value:
+    key = "{name} {m.part_now} {m.lane_now}"
+    if has(m.made, key): return m.values[m.made[key]]
+    if has(m.busy, key): return fail(edit m, at, "`{m.reader.nodes[at].says}` is made of itself")
+    m.busy = append(m.busy, key)
+    was = m.in_block
+    m.in_block = block
+    out = worth(edit m, node_at)
+    m.in_block = was
+    m.busy = part(m.busy, 0, length(m.busy) - 1)
+    # Asked while it is built, or a small text could take long to find too much.
+    if m.reader.why is "" and steps_in(sound_of(out)) > most_steps: return fail(edit m, at, too_much)
+    m.values = append(m.values, out)
+    m.made[key] = length(m.values) - 1
+    out
+
+most_steps = 1500
+too_much = "this is more than can be played: a tune is at most 1500 steps, and each voice of a part is all the steps of that part"
+
+# Every voice of a part is the whole sound of it, with notes of its own.
+define worth_of_part(edit m: Maker, at: number, which: number) -> Value:
+    key = "part {which}"
+    if has(m.made, key): return m.values[m.made[key]]
+    if m.part_now >= 0: return fail(edit m, at, "a part cannot be used in another part: put them together in `mix`")
+    lanes = notes_of(edit m, which)
+    m.part_now = which
+    m.lanes = lanes
+    edit out = plain(0)
+    loop lane in 0 until length(lanes):
+        m.lane_now = lane
+        voice = kept(edit m, at, "{which}", m.told[which].last, which)
+        out = if lane is 0 then voice else add_up(out, voice)
+    m.part_now = -1
+    m.lane_now = 0
+    m.values = append(m.values, out)
+    m.made[key] = length(m.values) - 1
+    out
+
+# --- The words a sound is made with ---
+
+type Known: name: text, takes: text
+
+# What each is given, to say so when it is wrong.
+known = [Known{name: "tone", takes: "pitch"}, Known{name: "saw", takes: "pitch"}, Known{name: "square", takes: "pitch"}, Known{name: "noise", takes: "seed"}, Known{name: "drift", takes: "seed, times a second"}, Known{name: "drops", takes: "seed, times a second"}, Known{name: "swell", takes: "rise, fall"}, Known{name: "beat", takes: "seconds, rise, fall"}, Known{name: "pluck", takes: "rise, fall"}, Known{name: "hold", takes: "rise, fall"}, Known{name: "low_pass", takes: "sound, pitch"}, Known{name: "high_pass", takes: "sound, pitch"}, Known{name: "band_pass", takes: "sound, pitch, narrow"}, Known{name: "driven", takes: "sound, much"}, Known{name: "ring", takes: "sound, pitch, seconds"}, Known{name: "string", takes: "sound, pitch, seconds, soft"}, Known{name: "echo", takes: "sound, seconds, keeps"}, Known{name: "later", takes: "sound, seconds"}, Known{name: "smooth", takes: "sound, seconds"}, Known{name: "fade", takes: "sound, from, upto"}, Known{name: "each_beats", takes: "sound, beats"}, Known{name: "aside", takes: "sound, where"}, Known{name: "sides", takes: "left, right"}, Known{name: "struck", takes: "material, long, wide, thick, speed"}, Known{name: "rubble", takes: "material, large, many, seconds"}]
+
+define takes_of(name: text) -> text:
+    loop k in known:
+        if k.name is name: return k.takes
+    ""
+
+define worth_of_call(edit m: Maker, at: number, n: Node) -> Value:
+    name = n.says
+    takes = takes_of(name)
+    if takes is "":
+        there = told_at(m, name) >= 0
+        return fail(edit m, at, if there then "`{name}` is written without `( )`" else unknown(m, name))
+    wants = length(split(takes, ", "))
+    # How soft a string is need not be said.
+    if length(n.more) is not wants and not (name is "string" and length(n.more) is 3): return fail(edit m, at, "it is written `{name}({takes})`")
+    if name is "struck" or name is "rubble": return worth_of_blow(edit m, at, n)
+    edit given_all: list of Value = []
+    edit wide = false
+    loop one_of in n.more:
+        v = worth(edit m, one_of)
+        given_all = append(given_all, v)
+        if is_both(v): wide = true
+    if m.reader.why is not "": return plain(0)
+    if name is "sides": return both(sound_of(left_of(given_all[0])), sound_of(right_of(given_all[1])))
+    if name is "aside":
+        where = plain_at(edit m, n, given_all, 1, -1, 1)
+        # As loud in all wherever it stands.
+        return both(moved(sound_of(left_of(given_all[0])), sqrt(1 - where), 0), moved(sound_of(right_of(given_all[0])), sqrt(1 + where), 0))
+    if not wide: return one(called(edit m, n, given_all))
+    lefts = loop v in given_all: collect left_of(v)
+    rights = loop v in given_all: collect right_of(v)
+    left = called(edit m, n, lefts)
+    both(left, called(edit m, n, rights))
+
+# One that has to be a plain number, and between those two.
+define plain_at(edit m: Maker, n: Node, all: list of Value, i: number, least: f32, most: f32) -> f32:
+    v = all[i]
+    word = split(takes_of(n.says), ", ")[i]
+    if not is_plain(v):
+        _ = fail(edit m, n.more[i], "`{n.says}({takes_of(n.says)})` takes a plain number as `{word}`, not something that moves")
+        return least
+    x = plain_or(v, 0)
+    if x < least or x > most:
+        _ = fail(edit m, n.more[i], "`{word}` in `{n.says}` is from {least} to {most}")
+        return least
+    x
+
+define called(edit m: Maker, n: Node, all: list of Value) -> Sound:
+    first = sound_of(all[0])
+    choose n.says:
+        "tone" then tone_by(first)
+        "saw" then saw_by(first)
+        "square" then square_by(first)
+        "noise" then noise(to_whole(plain_at(edit m, n, all, 0, 0, 65535)))
+        "drift" then drift(to_whole(plain_at(edit m, n, all, 0, 0, 65535)), plain_at(edit m, n, all, 1, 0.001, 1000))
+        "drops" then drops(to_whole(plain_at(edit m, n, all, 0, 0, 65534)), plain_at(edit m, n, all, 1, 0, 48000))
+        "swell" then swell(plain_at(edit m, n, all, 0, 0, 600), plain_at(edit m, n, all, 1, 0, 600))
+        "beat" then beat(plain_at(edit m, n, all, 0, 0.001, 600), plain_at(edit m, n, all, 1, 0, 600), plain_at(edit m, n, all, 2, 0, 600))
+        "pluck" then touched_by(edit m, n, all)
+        "hold" then touched_by(edit m, n, all)
+        "low_pass" then low_pass_by(first, sound_of(all[1]))
+        "high_pass" then high_pass_by(first, sound_of(all[1]))
+        "band_pass" then band_pass_by(first, sound_of(all[1]), plain_at(edit m, n, all, 2, 0.1, 200))
+        "driven" then driven(first, plain_at(edit m, n, all, 1, 0, 1000))
+        "ring" then ring_by(first, sound_of(all[1]), plain_at(edit m, n, all, 2, 0.001, 60))
+        "string" then string_by(first, sound_of(all[1]), plain_at(edit m, n, all, 2, 0.001, 60), if length(all) > 3 then plain_at(edit m, n, all, 3, 0, 0.5) else 0.3)
+        "echo" then echo(first, plain_at(edit m, n, all, 1, 0.001, 10), plain_at(edit m, n, all, 2, 0, 0.95))
+        "later" then later(first, plain_at(edit m, n, all, 1, 0.001, 10))
+        "smooth" then smooth(first, plain_at(edit m, n, all, 1, 0.001, 60))
+        "each_beats" then:
+            beats = plain_at(edit m, n, all, 1, 0.01, 1024)
+            each_beats(first, m.count, beats)
+        _ then:
+            from = plain_at(edit m, n, all, 1, -1000000, 1000000)
+            upto = plain_at(edit m, n, all, 2, -1000000, 1000000)
+            if from is upto:
+                _ = fail(edit m, n.more[2], "`fade` goes from one number to another")
+                return first
+            fade(first, from, upto)
+
+define touched_by(edit m: Maker, n: Node, all: list of Value) -> Sound:
+    if m.part_now < 0:
+        wrong(edit m.reader, n.from, "`{n.says}` follows the notes, so it can only be used in a `part`, or in a `sound` that a part uses. `swell` goes up and down once by itself")
+        return steady(0)
+    rise = plain_at(edit m, n, all, 0, 0, 60)
+    fall = plain_at(edit m, n, all, 1, 0, 60)
+    notes = m.lanes[m.lane_now]
+    if n.says is "pluck" then plucked(notes, m.count, rise, fall) else held_notes(notes, m.count, rise, fall)
+
+define worth_of_blow(edit m: Maker, at: number, n: Node) -> Value:
+    word = m.reader.nodes[n.more[0]]
+    what = choose word.says:
+        "stone" then stone()
+        "wood" then wood()
+        "metal" then metal()
+        "glass" then glass()
+        "earth" then earth()
+        _ then:
+            _ = fail(edit m, n.more[0], "`{word.says}` is no material: there is stone, wood, metal, glass and earth")
+            stone()
+    edit all = [plain(0)]
+    loop i in 1 until length(n.more): all = append(all, worth(edit m, n.more[i]))
+    if m.reader.why is not "": return plain(0)
+    if n.says is "struck":
+        size = vec3(plain_at(edit m, n, all, 1, 0.01, 50), plain_at(edit m, n, all, 2, 0.002, 50), plain_at(edit m, n, all, 3, 0.002, 50))
+        return one(struck(what, size, plain_at(edit m, n, all, 4, 0, 100)))
+    large = plain_at(edit m, n, all, 1, 0.01, 10)
+    one(rubble(what, vec3(large, large * 0.7, large * 0.6), to_whole(plain_at(edit m, n, all, 2, 1, 10000)), plain_at(edit m, n, all, 3, 0.05, 60), at % 1000 + 1))
+
+# --- Saying what was meant ---
+
+# How many letters one has to change, put in or take away to make one name of another.
+define letters_off(a: text, b: text) -> number:
+    wide = bytes_count(b) + 1
+    edit row: list of number = loop j in 0 until wide: collect j
+    loop i in 1 to bytes_count(a):
+        edit before = row[0]
+        row[0] = i
+        loop j in 1 until wide:
+            kept_one = row[j]
+            same = if byte_at(a, i - 1) is byte_at(b, j - 1) then 0 else 1
+            row[j] = min(min(row[j] + 1, row[j - 1] + 1), before + same)
+            before = kept_one
+    row[wide - 1]
+
+define unknown(m: Maker, name: text) -> text:
+    edit near = ""
+    edit off = 3
+    edit all = own_names
+    loop k in known: all = append(all, k.name)
+    loop t in m.told: all = append(all, t.name)
+    if m.in_block >= 0:
+        loop l in m.told[m.in_block].lines: all = append(all, l.name)
+    loop other in all:
+        far = letters_off(name, other)
+        if far < off and far < bytes_count(name):
+            off = far
+            near = other
+    if near is "" then "there is nothing called `{name}`" else "there is nothing called `{name}`; is it `{near}`?"
+
+# --- The settings of a part ---
+
+define setting_text(edit m: Maker, node_at: number, name: text) -> Node:
+    n = m.reader.nodes[node_at]
+    if n.sort is not Sort.is_words: _ = fail(edit m, node_at, "`{name}` is a text, in \" \"")
+    n
+
+define setting_number(edit m: Maker, node_at: number, name: text, least: f32, most: f32) -> f32:
+    v = worth(edit m, node_at)
+    if not is_plain(v): _ = fail(edit m, node_at, "`{name}` is a plain number")
+    x = plain_or(v, least)
+    if x < least or x > most: _ = fail(edit m, node_at, "`{name}` is from {least} to {most}")
+    clamp(x, least, most)
+
+define take_setting(edit m: Maker, edit s: Settings, name: text, node_at: number):
+    choose name:
+        "scale" then:
+            n = setting_text(edit m, node_at, name)
+            if m.reader.why is "": s.scale = read_scale(edit m.reader, n.says, n.from + 1)
+        "chords" then:
+            n = setting_text(edit m, node_at, name)
+            if m.reader.why is "":
+                read = read_notes(edit m.reader, n.says, n.from + 1, 1)
+                s.chords = read.out
+                s.chords_long = read.beats
+        "step" then:
+            s.step = setting_number(edit m, node_at, name, 0.01, 64)
+        "octave" then:
+            s.octave = to_whole(setting_number(edit m, node_at, name, 0, 9))
+        "voices" then:
+            s.voices = to_whole(setting_number(edit m, node_at, name, 1, 8))
+        "notes" then:
+            s.notes = node_at
+        _ then 0
+
+# --- The notes of a part ---
+
+# Which chord is heard at a beat, as steps up in the scale.
+define chord_at(s: Settings, bar: f32, beat: f32) -> number:
+    if length(s.chords) is 0: return 0
+    at = to_whole(floor(beat / bar * word_long + 0.5)) % s.chords_long
+    edit out = s.chords[0]
+    loop c in s.chords:
+        if c.at <= at: out = c
+    max(out.degree, 1) - 1 + out.octaves * length(s.scale.steps)
+
+define settings_of(edit m: Maker, which: number) -> Settings:
+    edit s = m.whole
+    loop l in m.told[which].lines:
+        if has(settings, l.name): take_setting(edit m, edit s, l.name, l.node)
+    if s.notes < 0: wrong(edit m.reader, m.told[which].from, "the part `{m.told[which].name}` has no `notes`")
+    s
+
+define all_notes(edit m: Maker, which: number) -> Notes:
+    edit out = Notes{notes: [], beats: 1, seed: which + 1}
+    s = settings_of(edit m, which)
+    if m.reader.why is not "": return out
+    n = setting_text(edit m, s.notes, "notes")
+    if m.reader.why is not "": return out
+    read = read_notes(edit m.reader, n.says, n.from + 1, m.bar / s.step)
+    if m.reader.why is not "": return out
+    # Round after round until the chords come out even with it.
+    small = s.step / word_long
+    once = read.beats * small
+    edit rounds = 1
+    if length(s.chords) > 0:
+        chords_last = s.chords_long * m.bar / word_long
+        loop:
+            turns = once * rounds / chords_last
+            if abs(turns - round(turns)) < 0.0001 or rounds >= 64 or (rounds + 1) * length(read.out) > most_notes: break
+            rounds += 1
+    out.beats = once * rounds
+    edit notes: list of Note = []
+    loop i in 0 until rounds:
+        loop w in read.out:
+            at = i * once + w.at * small
+            up = if w.bend is just_a_hit then 0 else chord_at(s, m.bar, at)
+            half_tones = if w.degree is 0 then w.tone_of else degree_at(s.scale, w.degree + up, s.octave + w.octaves) + (if w.bend is just_a_hit then 0 else w.bend)
+            notes = append(notes, Note{at: at, long: w.long * small, pitch: pitch_at(half_tones), hard: w.hard, often: w.often})
+    out.notes = notes
+    out
+
+# The notes shared out between as many voices as sound at once. The one that has been quiet
+# the longest takes the next, so what rings gets to ring on.
+define notes_of(edit m: Maker, which: number) -> list of Notes:
+    all = all_notes(edit m, which)
+    edit lanes: list of Notes = []
+    if m.reader.why is not "": return [all]
+    s = settings_of(edit m, which)
+    loop i in 0 until s.voices: lanes = append(lanes, Notes{notes: [], beats: all.beats, seed: all.seed * 100 + i})
+    edit free_at: list of f32 = loop _i in 0 until s.voices: collect 0 as f32
+    loop n in all.notes:
+        edit best = -1
+        loop i, free in free_at:
+            if free <= n.at + 0.001 and (best < 0 or free < free_at[best]): best = i
+        if best < 0:
+            if length(lanes) >= 12:
+                _ = fail(edit m, s.notes, "more than 12 notes at once in one part")
+                return lanes
+            best = length(lanes)
+            lanes = append(lanes, Notes{notes: [], beats: all.beats, seed: all.seed * 100 + best})
+            free_at = append(free_at, 0 as f32)
+        edit lane = lanes[best]
+        lane.notes = append(lane.notes, n)
+        lanes[best] = lane
+        free_at[best] = n.at + n.long
+    lanes
+
+# --- The whole of it ---
+
+# A tune from its text. What is wrong is told with the line and the place in it, and the
+# music that is heard can go on as it was.
+public define read_tune(source: text) -> result Tune:
+    example is_ok(read_tune("part a:\n    notes = \"1 3 5 8\"\n    tone(pitch) * pluck(0.01, 1)"))
+    example err_msg(read_tune("sound a: tone(foo)")) is "1:15 - there is nothing called `foo`"
+    edit reader = Reader{source: source, words: [], at: 0, why: "", nodes: [], depth: 0}
+    split_up(edit reader)
+    told = if reader.why is "" then read_all(edit reader) else []
+    if reader.why is not "": return error(reader.why)
+    whole = Settings{scale: Scale{root: 9, steps: steps_of("minor")}, chords: [], chords_long: 0, step: 1, octave: 4, voices: 1, notes: -1}
+    edit m = Maker{reader: reader, told: told, count: steady(0), tempo: 120, bar: 4, part_now: -1, lane_now: 0, lanes: [], in_block: -1, made: {}, values: [], busy: [], turns: 0, whole: whole}
+    count_beats(edit m)
+    edit all = m.whole
+    loop t in told:
+        if t.block is is_value and has(for_all, t.name): take_setting(edit m, edit all, t.name, t.last)
+    m.whole = all
+    edit music = plain(0)
+    edit mixed = -1
+    edit begun = false
+    edit sound_names: list of text = []
+    edit sounds: list of Sound = []
+    edit dials: list of Turned = []
+    edit players: list of Player = []
+    loop i, t in told:
+        if m.reader.why is not "": break
+        choose t.block:
+            is_dial then dials = append(dials, Turned{name: t.name, start: m.reader.nodes[t.last].value, least: t.least, most: t.most})
+            is_mix then mixed = i
+            is_part then:
+                voice = worth_of_part(edit m, t.last, i)
+                notes = all_notes(edit m, i)
+                s = settings_of(edit m, i)
+                players = append(players, Player{name: t.name, notes: notes, step: s.step})
+                music = if begun then add_up(music, voice) else voice
+                begun = true
+            is_sound then:
+                # One that needs notes is an instrument, and only heard in a part.
+                if needs_notes(m, t): try_out(edit m, i)
+                else:
+                    v = kept(edit m, t.last, "{i}", t.last, i)
+                    sound_names = append(sound_names, t.name)
+                    sounds = append(sounds, sound_of(v))
+            _ then:
+                if not has(for_all, t.name): try_out(edit m, i)
+    if mixed >= 0: music = kept(edit m, m.told[mixed].last, "{mixed}", m.told[mixed].last, mixed)
+    if m.reader.why is not "": return error(m.reader.why)
+    heard_of = sound_of(music)
+    if steps_in(heard_of) > most_steps: return error("1:1 - {too_much}")
+    ok(Tune{music: heard_of, sound_names: sound_names, sounds: sounds, dials: dials, players: players, pieces: pieces_of(m), tempo: m.tempo, bar: m.bar})
+
+# What no part uses is read as if one did, so that what is wrong in it is told.
+define try_out(edit m: Maker, which: number):
+    m.part_now = length(m.told)
+    m.lanes = [Notes{notes: [], beats: 1, seed: 0}]
+    _ = kept(edit m, m.told[which].last, "{which}", m.told[which].last, which)
+    m.part_now = -1
+
+# The tempo may be a sum with dials in it; what `beat` says is what it begins as.
+define count_beats(edit m: Maker):
+    edit tempo = plain(120)
+    loop i, t in m.told:
+        if t.block is is_value and t.name is "tempo":
+            tempo = worth(edit m, t.last)
+            m.tempo = samples_of(sound_of(tempo), 0.001)[0]
+            if m.reader.why is "" and (m.tempo < 10 or m.tempo > 1000): _ = fail(edit m, m.told[i].last, "`tempo` is from 10 to 1000 beats a minute")
+        if t.block is is_value and t.name is "bar": m.bar = setting_number(edit m, t.last, "bar", 0.25, 64)
+    m.tempo = clamp(m.tempo, 10, 1000)
+    m.count = counted(sound_of(left_of(tempo)))
+
+# Does it say `pitch`, `pluck` or `hold`, or use something that does?
+define needs_notes(m: Maker, t: Told) -> truth:
+    edit looked: list of text = [t.name]
+    edit left = [t]
+    loop:
+        if length(left) is 0: break
+        now_at = left[length(left) - 1]
+        left = part(left, 0, length(left) - 1)
+        edit nodes = [now_at.last]
+        loop l in now_at.lines: nodes = append(nodes, l.node)
+        loop:
+            if length(nodes) is 0: break
+            n = m.reader.nodes[nodes[length(nodes) - 1]]
+            nodes = part(nodes, 0, length(nodes) - 1)
+            nodes = nodes + n.more
+            if n.sort is Sort.is_name and n.says is "pitch": return true
+            if n.sort is Sort.is_call and (n.says is "pluck" or n.says is "hold"): return true
+            if n.sort is Sort.is_name and not has(looked, n.says):
+                looked = append(looked, n.says)
+                there = told_at(m, n.says)
+                if there >= 0 and m.told[there].block is not is_part: left = append(left, m.told[there])
+    false
+
+define pieces_of(m: Maker) -> list of Piece:
+    edit under: list of number = loop _n in m.reader.nodes: collect -1
+    edit names: list of text = loop _n in m.reader.nodes: collect ""
+    loop i, n in m.reader.nodes:
+        loop k in n.more: under[k] = i
+    loop t in m.told:
+        names[t.last] = t.name
+        loop l in t.lines: names[l.node] = "{t.name}.{l.name}"
+    # What something stands in always comes after it.
+    loop back in 1 to length(names):
+        i = length(names) - back
+        if names[i] is "" and under[i] >= 0: names[i] = names[under[i]]
+    loop i, n in m.reader.nodes: collect Piece{sort: n.sort, name: n.says, from: n.from, upto: n.upto, under: under[i], in_what: names[i]}
+
+# A sound that the game plays when something happens, or silence when there is none
+# called that.
+public define sound_in(tune: Tune, name: text) -> Sound:
+    example choose read_tune("sound a: tone(440)"):
+        ok(t) then lasts(sound_in(t, "b")) is 0
+        error(_why) then false
+    loop i, other in tune.sound_names:
+        if other is name: return tune.sounds[i]
+    shaped(steady(0), swell(0, 0))
+
+# The text with other words from one byte to another, as a `Piece` says them.
+public define put_in_tune(source: text, from: number, upto: number, words: text) -> text:
+    example put_in_tune("tempo = 90", 8, 10, "120") is "tempo = 120"
+    piece_of(source, 0, from) + words + piece_of(source, upto, bytes_count(source))
+
+# The text with one line of it changed: `"tempo"`, `"danger"`, `"melody.notes"`, or
+# `"melody"` for what it comes to. Everything else is left as it was, comments too, and the
+# error is there if what comes out is no tune.
+public define change_tune(source: text, what: text, words: text) -> result text:
+    example change_tune("tempo = 90  # slow\nsound a: tone(1)", "tempo", "120") is ok("tempo = 120  # slow\nsound a: tone(1)")
+    edit reader = Reader{source: source, words: [], at: 0, why: "", nodes: [], depth: 0}
+    split_up(edit reader)
+    told = if reader.why is "" then read_all(edit reader) else []
+    if reader.why is not "": return error(reader.why)
+    edit at = -1
+    loop t in told:
+        if t.name is what: at = t.last
+        loop l in t.lines:
+            if "{t.name}.{l.name}" is what: at = l.node
+    if at < 0: return error("there is no `{what}` in this tune")
+    out = put_in_tune(source, reader.nodes[at].from, reader.nodes[at].upto, words)
+    choose read_tune(out):
+        ok(_t) then ok(out)
+        error(why) then error(why)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_tune(source: text) -> Tune:
+    choose read_tune(source):
+        ok(t) then t
+        error(why) then:
+            require why is ""
+            Tune{music: steady(0), sound_names: [], sounds: [], dials: [], players: [], pieces: [], tempo: 0, bar: 0}
+
+define test_why(source: text) -> text:
+    choose read_tune(source):
+        ok(_t) then "nothing is wrong"
+        error(why) then why
+
+define test_played(settings_too: text, notes: text) -> list of Note:
+    test_tune("scale = \"a minor\"\npart a:\n    notes = \"{notes}\"\n    {settings_too}\n    tone(pitch) * pluck(0, 1)").players[0].notes.notes
+
+define test_pitches(settings_too: text, notes: text) -> list of number:
+    loop n in test_played(settings_too, notes): collect to_whole(round(n.pitch))
+
+define test_a_text_is_the_same_as_the_code():
+    said = test_tune("sound a:\n    air = low_pass(noise(1), 200 + 900 * drift(2, 0.5))\n    air * swell(0.1, 1) - 0.25").sounds[0]
+    code = moved(shaped(low_pass_by(noise(1), moved(drift(2, 0.5), 900, 200)), swell(0.1, 1)), 1, -0.25)
+    require samples_of(said, 0.5) is samples_of(code, 0.5)
+
+define test_how_notes_are_written():
+    require test_pitches("octave = 4", "1 3 5 8 8' 1, 4# 3b") is [440, 523, 659, 880, 1760, 220, 622, 494]
+    require test_pitches("octave = 4", "c4 a4 f#3 bb2 x") is [262, 440, 185, 117, 440]
+    require test_pitches("scale = \"c major pentatonic\"", "1 5 6") is [262, 440, 523]
+    # A `-` holds, `[ ]` share a word, `*3` is three of it.
+    held = test_played("step = 0.5", "1 - . [1 2] 1*2 1+3")
+    require length(held) is 7
+    require held[0].long is 1 and held[1].at is 1.5 and held[1].long is 0.25 and held[2].at is 1.75
+    require held[3].at is 2 and held[4].at is 2.25 and held[5].at is 2.5 and held[6].at is 2.5
+    strong = test_played("step = 1", "1! 1~ 1?")
+    require strong[0].hard is 1.5 and strong[1].hard is 0.5 and strong[2].often is 0.5
+
+# The notes go through the chords, round after round until both come out even.
+define test_the_chords_move_the_notes():
+    require test_pitches("chords = \"1 6,\"", "1 . x .") is [440, 440, 349, 440]
+    require length(test_played("chords = \"1 2\"", "1 1 1")) is 24
+
+# Three at once are three voices, and one that rings is let ring as long as it can.
+define test_voices_are_shared_out():
+    t = test_tune("part a:\n    notes = \"1+3+5 1 1\"\n    voices = 2\n    tone(pitch) * pluck(0, 1)")
+    require length(t.music.scores) is 3
+    require length(t.music.scores[0].notes) is 2 and length(t.music.scores[1].notes) is 2 and length(t.music.scores[2].notes) is 1
+
+define test_what_is_wrong_is_told_with_its_place():
+    require test_why("sound a:\n    tome(440)") is "2:5 - there is nothing called `tome`; is it `tone`?"
+    require test_why("sound a:\n    x = x + 1\n    x") is "2:9 - `x` is made of itself"
+    require test_why("sound a: low_pass(noise(1))") is "1:10 - it is written `low_pass(sound, pitch)`"
+    require test_why("sound a: echo(noise(1), drift(1, 1), 0.5)") is "1:25 - `echo(sound, seconds, keeps)` takes a plain number as `seconds`, not something that moves"
+    require test_why("sound a: tone(pitch) + 1") is "nothing is wrong"
+    require test_why("sound a: tone(pitch) + pith") is "1:24 - there is nothing called `pith`; is it `pitch`?"
+    require test_why("mix: tone(pitch)") is "1:11 - `pitch` is the pitch of the notes, so it can only be used in a `part`, or in a `sound` that a part uses"
+    require test_why("part a: tone(1)") is "1:1 - the part `a` has no `notes`"
+    require test_why("part ä:\n    notes = \"1 2 | 3\"\n    tone(pitch)") is "2:18 - this bar line stands after 2 words, and a bar is 4 of them"
+    require test_why("part a:\n    notes = \"1 2k\"\n    tone(pitch)") is "2:17 - `k` means nothing in a note: there are 1 to 99, c4, x, . and -, with # b ' , ! ~ ? *2 after it"
+    require test_why("scale = \"h minor\"\nsound a: tone(1)") is "1:10 - a scale is written as \"a minor\" or \"f# dorian\": a note from a to g, and {scale_names}"
+    require test_why("sound a:\n    x = 1") is "1:1 - `a` does not say what it sounds like: its last line is the sound, without a `=`"
+    require test_why("sound a: tone(1) tone(2)") is "1:18 - `tone` does not belong on this line"
+    require test_why("dial a = 3") is "1:10 - the dial `a` goes from 0 to 1, and begins outside that"
+    require test_why("sound a: 1 / 0") is "1:14 - nothing can be divided by 0"
+    require test_why("sound a: (1 + ") is "1:15 - a sound or a number was to stand here, and not the end"
+
+# A text from anybody is safe to read: what grows without end is stopped.
+define test_a_small_text_cannot_be_too_much():
+    require contains(test_why("sound a: {repeat("(", 5000)}"), "too many things inside each other")
+    edit wide = "a0 = noise(1)\n"
+    loop i in 1 until 900: wide = wide + "a{i} = low_pass(a{i - 1}, {900 + i}) + a{i - 1} * 0.5\n"
+    require contains(test_why(wide), "a tune is at most")
+
+define test_a_line_is_changed():
+    was = "# mine\npart a:\n    notes = \"1 2\"  # two\n    tone(pitch)\n"
+    require change_tune(was, "a.notes", "\"3 4\"") is ok("# mine\npart a:\n    notes = \"3 4\"  # two\n    tone(pitch)\n")
+    require change_tune(was, "a", "saw(pitch)") is ok("# mine\npart a:\n    notes = \"1 2\"  # two\n    saw(pitch)\n")
+    require is_err(change_tune(was, "b.notes", "1")) and is_err(change_tune(was, "a.notes", "7"))
+
+define test_every_piece_knows_its_place():
+    source = "part a:\n    notes = \"1 2\"\n    low_pass(saw(pitch), 300 + 2)"
+    t = test_tune(source)
+    loop p in t.pieces:
+        if p.name is "saw":
+            require part(source, p.from, p.upto) is "saw(pitch)" and p.in_what is "a" and t.pieces[p.under].name is "low_pass"
+        if p.name is "1 2": require p.in_what is "a.notes" and p.under is -1
+
+# A text that is changed while it is heard goes on from the same beat.
+define test_it_goes_on_when_it_is_changed():
+    was = "tempo = 120\ndial loud = 0.5\npart a:\n    notes = \"1 2 3 4\"\n    tone(pitch) * hold(0.01, 0.1) * loud"
+    edit s = new_speakers()
+    id = play(edit s, test_tune(was).music)
+    set_dial(edit s, id, "loud", 0.2)
+    _ = heard(edit s, 60000)
+    beat = beat_now(s, id)
+    swap_sound(edit s, id, test_tune("{was}\npart b:\n    notes = \"1\"\n    saw(pitch) * hold(0.01, 0.1) * loud").music)
+    _ = heard(edit s, 48000)
+    require abs(beat_now(s, id) - beat - 2) < 0.01 and length(s.voices) is 1
