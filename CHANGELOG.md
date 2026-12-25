@@ -118,6 +118,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
+  it is filled. Each `append` copied the list before.
+- **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
+  lookups among 16,000 keys take 5 ms, and took 4 seconds. Taking a key out no longer makes the
+  whole index again.
 - **`orbit fmt` gives code one layout**: indents, spaces, comments and blank
   lines. It checks that the result is the same program, never moves a line break,
   and goes into subfolders. The VS Code extension formats with it too.
@@ -143,6 +148,36 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A list or a table may keep functions of numbers with fractions**, and one taken out answers
+  with its own type. One in a field of lists was called with the fraction cut off.
+- **`words`** asked for an orb that is no longer there.
+- **An `if` in a shader whose branches end in assignments** was refused with "a value is `void`".
+- **`get_or` on a `table of f32`** failed in clang, and answers with what the table holds.
+- **A function kept in a field of a generic type** answers with the type the value says: `t.begins(1)`
+  in a `Trial<Game>` is a `Game`, not a number.
+- **`choose` with whole patterns works on a number with a fraction**, which failed in clang.
+- **A function without `->` answers with what its body ends in** also when that is a text with
+  one value in it, a collecting loop, a table or what a builtin or a generic function answers.
+  It gave an address before. Where the type cannot be told and the answer is used, the
+  compiler asks for `-> type`.
+- **`define half(x): x / 2` keeps the fraction of what it is given.** A parameter without a type
+  took 0.25 as 0.
+- **A fraction that is only handed over in a `require`, an `ensure` or a `defer`** was refused:
+  the lines were never asked what numbers they hold.
+- **`slot_get(key, d)` answers `d` when the slot is empty.** The second value was dropped, and
+  a list came out as "out of memory". A builtin given more than it takes is now refused.
+- **A parameter that is called goes before a choice of the same name**, `start(screen)`,
+  also when the choice is in an orb the function does not know.
+- **An `external define` may have the name of an orb's function.** A page with its own
+  `external define clear()` did not build once any orb had a `clear`.
+- **`collect` is as fast as `append`** where the loop stands for a value,
+  `xs = loop i in 0 until n: collect i`. The list was copied for every item: 32,000 records
+  took a second, and take under a millisecond.
+- **A field is its type's own.** Whether a field holds fractions went by its name over the
+  whole program, so `gpu` and `world`, which both have a `slot`, could not be used together.
+- **A `u8` no longer cuts a wider number**: `70000 + b` was 56 and is 70200. A number written
+  out still takes the type it stands beside, `b + 100`, and a name that only began as a `u8`
+  refuses a wider number instead of cutting it.
 - **`gpu` and `world` can be used in one program.** The place of a shader's input was read as a
   number with a fraction, and every field called `slot` became one with it.
 - **A change is no longer lost on the line that saves the answer**: after `c.last = grow(edit c)`

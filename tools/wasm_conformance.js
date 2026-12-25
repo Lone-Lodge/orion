@@ -117,6 +117,8 @@ async function same_fall(name) {
   const program = host.start(instance);
   program.start();
   program.do_all();
+  // The time slider hands over whole numbers, and gets them back.
+  if (program.now_at && typeof program.now_at() !== 'bigint') throw new Error('now_at does not give a whole number');
   const sum = String(program.sum());
   // As the page's time slider does it: a whole number is a BigInt there.
   if (name === 'seekers') program.turn_back(BigInt(program.now_at() - 5n));
