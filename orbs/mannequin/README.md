@@ -1,6 +1,6 @@
 # mannequin
 
-The figure that everybody in a game can be until it has clothes of its own, and that looks good
+The figure that everybody in a game can be, and that looks good
 as it is: shells of blown metal with lists of rubber between, over a knitted suit, a band of dark glass
 for eyes, and the stars of Orion on the chest. Three bodies: `ask_body()`, `embla_body()` and `bjorn_body()`.
 
@@ -28,6 +28,8 @@ getting up in `motion`, climbing and carrying in [`hero`](../hero), riding in [`
 - **Different bodies in one crowd**: put a `Stand` in the list of the body it is to have, and call
   `drawn_mannes` once for each body. `place` says who it is.
 - **Any build**: a child of a metre, long legs or `stout: 1.4`. The body is drawn out to the bones it is given.
+- **Clothes of cloth**: [`clothes`](../clothes) has the same three bodies in a sweatshirt and jeans. `mannes_with` draws a body with
+  a look of your own.
 - **A face of its own**: [`folk`](../folk) puts a head of [`face`](../face) on it. A `Stand` with `collar: true` has a collar
   where the mask was, and one with `head: false` nothing at all above its shoulders. `manne_bones` says where bone 3, the
   neck, and 4, the head, are.
