@@ -55,8 +55,9 @@ type MindWant: name: text, aim: MindAim, sign: number, least: f32, end: MindEnd,
 type MindReach: itself, aimed, nearby
 
 # One thing the rules can do to somebody: give or take a mark, by an ability or, when that
-# is -1, by being near something that is in `state`.
-type MindWay: mark: number, gives: truth, given: number, ability: number, state: number, rule: number, whom: MindReach, metres: f32
+# is -1, by being near something that is in `state`. `host` is a state that they have to be in
+# for it to come to that, or -1: water takes the fire when a rule of the fire says so.
+type MindWay: mark: number, gives: truth, given: number, host: number, ability: number, state: number, rule: number, whom: MindReach, metres: f32
 
 # An ability that hands a mark over from who uses it to another.
 type MindPass: ability: number, mark: number
@@ -232,13 +233,13 @@ define learn_ability(edit m: MindMaker, given: number, ability: number, depth: n
     loop i in (s.from as number) until (s.upto as number):
         r = m.book.rules[i]
         whom = if r.whom is WhomSort.to_me then MindReach.itself else if r.whom is WhomSort.to_them then MindReach.aimed else MindReach.nearby
-        way = MindWay{mark: -1, gives: true, given: -1, ability: given, state: -1, rule: i, whom: whom, metres: r.far}
+        way = MindWay{mark: -1, gives: true, given: -1, host: -1, ability: given, state: -1, rule: i, whom: whom, metres: r.far}
         loop j in (r.deeds.from as number) until (r.deeds.upto as number):
             act = m.book.acts[j]
             if act.sort is DeedSort.do_cast: learn_ability(edit m, given, act.what, depth + 1)
-            learn_act(edit m, way, act)
+            learn_act(edit m, way, act, 0)
 
-define learn_act(edit m: MindMaker, way: MindWay, act: Act):
+define learn_act(edit m: MindMaker, way: MindWay, act: Act, depth: number):
     if act.sort is DeedSort.do_take: m.out.ways = append(m.out.ways, MindWay{..way, mark: act.what, gives: false})
     if act.sort is DeedSort.do_give:
         state = m.book.states[act.what]
@@ -246,6 +247,19 @@ define learn_act(edit m: MindMaker, way: MindWay, act: Act):
             m.out.ways = append(m.out.ways, MindWay{..way, mark: m.book.marks[i] as number, given: act.what})
         loop i in (state.ends.from as number) until (state.ends.upto as number):
             m.out.ways = append(m.out.ways, MindWay{..way, mark: m.book.marks[i] as number, gives: false, given: act.what})
+        loop i in (state.marks.from as number) until (state.marks.upto as number): lead_on(edit m, way, Trigger.gets_mark, m.book.marks[i] as number, depth)
+    if act.sort is DeedSort.do_alter and act.amount < 0:
+        lead_on(edit m, way, Trigger.loses_number, act.what, depth)
+        lead_on(edit m, way, Trigger.runs_empty, act.what, depth)
+
+# What the states somebody is in already make of it: enough water on a fire, and it is out.
+define lead_on(edit m: MindMaker, way: MindWay, trigger: Trigger, about: number, depth: number):
+    if depth > 1: return
+    loop s, state in m.book.states:
+        loop i in (state.rules.from as number) until (state.rules.upto as number):
+            r = m.book.rules[i]
+            if r.trigger is trigger and r.about is about and r.whom is WhomSort.to_me:
+                loop j in (r.deeds.from as number) until (r.deeds.upto as number): learn_act(edit m, MindWay{..way, host: s}, m.book.acts[j], depth + 1)
 
 # What is in this state gives something to those who are near, time after time. It is
 # noticed by itself, for nobody can fetch water who has not seen where the well is.
@@ -256,7 +270,7 @@ define learn_state(edit m: MindMaker, state: number):
         r = m.book.rules[i]
         if r.trigger is Trigger.ticks and r.whom is WhomSort.to_near:
             loop j in (r.deeds.from as number) until (r.deeds.upto as number):
-                learn_act(edit m, MindWay{mark: -1, gives: true, given: -1, ability: -1, state: state, rule: i, whom: MindReach.nearby, metres: r.far}, m.book.acts[j])
+                learn_act(edit m, MindWay{mark: -1, gives: true, given: -1, host: -1, ability: -1, state: state, rule: i, whom: MindReach.nearby, metres: r.far}, m.book.acts[j], 0)
     if length(m.out.ways) is before: return
     mark = spot_in(m.book.mark_names, m.book.state_names[state])
     loop sign in m.out.signs:
@@ -641,10 +655,19 @@ define is_kept_out(fx: Effects, book: Book, id: Id, state: number) -> truth:
         walk = a.next as number
     false
 
+define is_host(fx: Effects, id: Id, state: number) -> truth:
+    if state < 0: return true
+    edit walk = fx.heads[id.slot] as number
+    loop:
+        if walk is 0: break
+        if fx.active[walk - 1].state is state + 1: return true
+        walk = fx.active[walk - 1].next as number
+    false
+
 # Would it also do to somebody what this one wants to be rid of?
-define does_harm(mb: MindBook, sort: MindSort, ability: number) -> truth:
+define does_harm(mb: MindBook, sort: MindSort, fx: Effects, them: Id, ability: number) -> truth:
     loop way in mb.ways:
-        if way.ability is ability and way.gives and has(sort.bad, way.mark): return true
+        if way.ability is ability and way.gives and has(sort.bad, way.mark) and is_host(fx, them, way.host): return true
     false
 
 define flat_far(a: Vec3, b: Vec3) -> f32:
@@ -663,7 +686,7 @@ define plan_for(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: V
     sort = mb.sorts[m.all.items[id.slot].sort]
     on_me = them is id
     loop way in mb.ways:
-        if way.mark is mark and way.gives is gives and (on_me or way.ability >= 0 and way.whom is not MindReach.itself) and not (on_me and way.ability >= 0 and way.whom is MindReach.nearby) and not is_kept_out(fx, book, them, way.given):
+        if way.mark is mark and way.gives is gives and (on_me or way.ability >= 0 and way.whom is not MindReach.itself) and not (on_me and way.ability >= 0 and way.whom is MindReach.nearby) and is_host(fx, them, way.host) and not is_kept_out(fx, book, them, way.given):
             rule = book.rules[way.rule]
             edit needs: list of MindNeed = []
             edit possible = true
@@ -673,7 +696,7 @@ define plan_for(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: V
                 needs_in(edit needs, fx, book, id, skill.unless, false)
                 needs_in(edit needs, fx, book, id, rule.needs, true)
                 needs_in(edit needs, fx, book, id, rule.unless, false)
-                if does_harm(mb, sort, way.ability): possible = false
+                if does_harm(mb, sort, fx, them, way.ability): possible = false
                 if not on_me and rule.side is not Side.anyone and (fx.sides[id.slot] is fx.sides[them.slot]) is not (rule.side is Side.friends): possible = false
             if on_me:
                 needs_in(edit needs, fx, book, id, rule.only, true)
@@ -719,7 +742,11 @@ define through(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Ve
             grows = book.counts[c.what].grows
             if short > 0 and grows <= 0: return no_plan
             if short > 0: waits = max(waits, short / grows)
-        reach = if skill.reach < 1000 then skill.reach * 0.9 else arms_length
+        # Up on a roof is farther than it looks from above.
+        up = if them is id then 0 else place.y - from.y
+        long = if skill.reach < 1000 then skill.reach * 0.9 else arms_length
+        if abs(up) >= long: return no_plan
+        reach = sqrt(long * long - up * up)
         step = MindPlan{..step, metres: waits * 1.5, doing: Doing.goes, to: them, at: if them is id then p.ends else place, within: reach, seeks: if them is id then way.mark else -1, ability: way.ability}
     metres = p.metres + step.metres + max(0, flat_far(p.ends, step.at) - step.within)
     ends = near_end(p.ends, step.at, step.within)
@@ -842,6 +869,27 @@ public define cannot_reach(edit m: Minds, id: Id, seconds: f32 = 10):
         f = m.facts[i]
         if f.sign >= 0 and f.about is mind.to: m.facts[i] = Fact{..f, shut: m.clock + seconds}
     if not mind.led: rest(edit m, id, false)
+
+# Goes over to another text about minds, or another book of rules, while the game runs. What
+# everybody knows stays, by name, and all choose anew. Call it after `change_book`.
+# no example: needs two books - proven by test_minds_can_change_while_they_run
+public define change_minds(edit m: Minds, old: MindBook, new: MindBook):
+    signs = loop s in new.signs: collect s.name
+    sorts = loop s in new.sorts: collect s.name
+    sign_is = loop s in old.signs: collect spot_in(signs, s.name)
+    loop i, f in m.facts:
+        if f.sign >= 0:
+            sign = sign_is[f.sign]
+            m.facts[i] = if sign < 0 then no_fact else Fact{..f, sign: sign}
+    loop i, d in m.deeds:
+        if d.sign >= 0:
+            sign = sign_is[d.sign]
+            m.deeds[i] = if sign < 0 then no_deed else Deed_known{..d, sign: sign}
+    loop slot, turn in m.turns:
+        if turn is not 0 and m.all.turns[slot] is turn:
+            rest(edit m, Id{slot: slot, turn: turn}, false)
+            mind = m.all.items[slot]
+            m.all.items[slot] = Mind{..mind, sort: max(0, spot_in(sorts, old.sorts[mind.sort].name))}
 
 # --- A step ---
 
@@ -1252,6 +1300,36 @@ define test_a_new_rule_is_understood():
     require t.m.all.items[alva.slot].to is pit
     run_minds(edit t, 7)
     require not on_fire(t, hay)
+
+# Water that only takes the edge off, until a rule of the fire says that it is out.
+define test_a_big_fire_takes_more_than_one():
+    edit t = mind_test()
+    more = "number heat:\n    most = 100\n" + replace(mind_test_rules, "    lasts = 500", "    lasts = 500\n    rule hot:\n        when = begins\n        do = [alter(\"heat\", 50)]\n    rule out:\n        when = empty(\"heat\")\n        do = [take(\"fire\")]")
+    t.book = book_or_stop(replace(more, "do = [give(\"wet\")]", "do = [alter(\"heat\", -20)]"))
+    t.minds_book = minds_or_stop(mind_test_minds, t.book)
+    hay = add_one(edit t, 8, 0, "hay", "")
+    _ = add_one(edit t, -4, 0, "well", "")
+    loop i in 0 until 2: _ = add_one(edit t, 0, i * 2, "person", "villager")
+    put_on(edit t.fx, t.book, t.who, hay, "burning", hay)
+    run_minds(edit t, 6)
+    require on_fire(t, hay) and amount_of(t.fx, t.book, hay, "heat") < 45
+    run_minds(edit t, 14)
+    require not on_fire(t, hay)
+
+define test_minds_can_change_while_they_run():
+    edit t = mind_test()
+    hay = add_one(edit t, 14, 0, "hay", "")
+    _ = add_one(edit t, -8, 0, "well", "")
+    alva = add_one(edit t, 0, 0, "person", "villager")
+    put_on(edit t.fx, t.book, t.who, hay, "burning", hay)
+    run_minds(edit t, 1)
+    require t.m.all.items[alva.slot].want >= 0
+    new = minds_or_stop("notice cold:\n    mark = \"wet\"\n" + replace(mind_test_minds, "\"put_out\": 50, ", ""), t.book)
+    change_minds(edit t.m, t.minds_book, new)
+    t.minds_book = new
+    require new.signs[facts_of(t.m, new, alva)[0].sign].name is "fire"
+    run_minds(edit t, 1)
+    require t.m.all.items[alva.slot].want is -1
 
 # Who sleeps sees nothing. Minds that are kept go on the same way again.
 define test_minds_can_be_turned_back():
