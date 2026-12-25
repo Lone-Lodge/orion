@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Your first game**, a guide in Swedish (`docs/FIRST_GAME.sv.md`): from an empty folder to a
   small town at dusk, a figure to steer, a lantern from Blender, a sound, saving and a finished
   file, in 140 lines. The game after every step is compiled by `tools/first_game_test.sh`.
+- **`examples/island`** - everything at once on one island: a village by a river under a dam, a
+  walled town, woods and a cave, all from a few lines. One steers a figure with bombs and a
+  bucket; those who live there put out fires, run from the flood and know who did it. There
+  are flags in the wind, music that follows the danger, weather, and it can be saved.
+- **A saved game larger than a megabyte** is kept in a page too, in the browser's database.
 - **`roam` and `vista` orbs** - worlds far larger than memory without a loading screen: what
   is near is made while one walks, within the milliseconds it is given, and what one leaves
   gives its place to what comes. Large things are made piece by piece over several pictures.

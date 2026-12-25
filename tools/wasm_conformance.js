@@ -221,6 +221,20 @@ async function magic() {
   if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
 }
 
+// All parts at once, in a page: a dam that breaks over a village is saved in the middle of
+// it, and goes on the same way when it is opened. It takes over a minute to build.
+async function island() {
+  const source = path.join(TMP, 'island.or'), folder = path.join(ROOT, 'examples/island');
+  for (const name of ['island.or', 'island.rules', 'island.minds', 'island.tune']) fs.copyFileSync(path.join(folder, name), path.join(TMP, name));
+  await run(ORBIT, ['web', source], 600000);
+  const { orionHost } = require('../runtime/orion_host.js');
+  let said = '';
+  const host = orionHost((text) => { said += text; });
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'island.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const sum = host.start(instance).do_all();
+  if (!(sum > 0n)) throw new Error(`opened again it went another way: ${said.trim().split('\n').pop()}`);
+}
+
 // Those who live there see, remember and choose the same on the page.
 async function neighbours() {
   const source = path.join(TMP, 'neighbours.or');
@@ -381,11 +395,22 @@ async function savesInPage() {
 public define open() -> number:
     choose load_game("Orion test/räv", [0], []):
         ok(kept) then
-            require kept is [kept[0], 0, 255, -1] and saved_games("Orion test") is ["Orion test/räv"]
+            require kept is [kept[0], 0, 255, -1] and has(saved_games("Orion test"), "Orion test/räv")
+            kept[0]
+        error(_why) then -1
+public define keep_large(n: number) -> number:
+    choose save_game("Orion test/varg", loop i in 0 until 200000: collect n + i):
+        ok(_done) then 1
+        error(_why) then -1
+public define large() -> number:
+    choose load_game("Orion test/varg", [0], []):
+        ok(kept) then
+            require length(kept) is 200000 and kept[199999] is kept[0] + 199999
             kept[0]
         error(_why) then -1
 public define clear():
     remove_saved_game("Orion test/räv")
+    remove_saved_game("Orion test/varg")
 define main() -> number: 0
 `);
   const built = await run(ORBIT, ['web', path.join(TMP, 'saves.or')], 60000);
@@ -410,8 +435,24 @@ define main() -> number: 0
   said.push(await visit('open'));
   put(undefined);
   said.push(await visit('keep', 1n));
+  // A large game goes in the database, and is there for the next page.
+  put(new Store());
+  const base = new Map();
+  const soon = (it) => { queueMicrotask(() => it.onsuccess && it.onsuccess({ target: it })); return it; };
+  const cursor = () => {
+    const all = [...base], it = {};
+    const next = () => { it.result = all.length ? { key: all[0][0], value: all.shift()[1], continue: next } : null; soon(it); };
+    next();
+    return it;
+  };
+  const shelf = { put: (value, name) => base.set(name, value), delete: (name) => base.delete(name), openCursor: cursor };
+  globalThis.indexedDB = { open: () => soon({ result: { transaction: () => ({ objectStore: () => shelf }) } }) };
+  said.push(await visit('keep_large', 7n), base.size, await visit('large'), await visit('keep', 5n), await visit('open'));
+  await visit('clear');
+  said.push(await visit('large'), base.size);
+  delete globalThis.indexedDB;
   if (real) Object.defineProperty(globalThis, 'localStorage', real); else delete globalThis.localStorage;
-  if (said.join() !== '-1,1,1,42,-1,-1') throw new Error(`answered ${said}`);
+  if (said.join() !== '-1,1,1,42,-1,-1,1,1,7,2,5,-1,0') throw new Error(`answered ${said}`);
 }
 
 // A page asks its own program through the bridge, and only if it was built with `--live`.
@@ -512,6 +553,7 @@ async function alone() {
     await realm().catch((e) => wrong.push(`examples/realm  ${e.message}`));
     await told().catch((e) => wrong.push(`examples/told  ${e.message}`));
     await dam().catch((e) => wrong.push(`examples/dam  ${e.message}`));
+    await island().catch((e) => wrong.push(`examples/island  ${e.message}`));
     await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
     await neighbours().catch((e) => wrong.push(`examples/neighbours  ${e.message}`));
     await puppies().catch((e) => wrong.push(`examples/puppies  ${e.message}`));
