@@ -85,6 +85,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   is in the way, go along with what they are fastened to, tear when pulled too hard and can be
   cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
   of them to pull and cut in.
+- **`soft` orb** - what gives when it is hit: jelly that wobbles, balls that flatten and jump,
+  tin that keeps its dent, a shell round a car that crumples, and mud that takes a mark. They
+  lie on each other, carry crates and push back at the bodies of `physics`.
+  `examples/dents` is a yard full of them with a car to crash.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of

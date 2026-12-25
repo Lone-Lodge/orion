@@ -4,10 +4,10 @@
 #   Soft  soft_of  Stuff  jelly  rubber  foam  tin  clay
 #   Coat  coat  glassy  metal_coat
 #   cushion_mesh  round_mesh  drum_mesh
-#   move_softs  moved_to  worn_by  shove  lighter  middle_of  dented  mended  is_quiet
+#   move_softs  moved_to  worn_by  shove  lighter  middle_of  place_in  dented  mended  is_quiet
 #   Felt  felt_along  grab  let_be
 #   Mud  new_mud  mud_height  press_mud  mark_mud
-#   Skins  soft_skins  drawn_softs  mud_mesh
+#   Skins  soft_skins  Paints  soft_paints  drawn_softs  mud_mesh
 #
 #   edit softs: Column<Soft> = new_column()
 #   id = create(edit who)
@@ -81,12 +81,13 @@ type Lattice: low: Vec3, step: Vec3, nx: number, ny: number, nz: number, rooms: 
 
 # `points` and `speed` are how it is now, `lies` where they are pulled to, from its middle,
 # and `cut` where that was when it was made. `at`, `turned` and `form` are how the whole of it
-# stands. `skin` is what others feel of it, and `corners` what is drawn. `deep` is how far
+# stands. `skin` is what others feel of it, `felt` where that is
+# in this small step, and `corners` what is drawn. `deep` is how far
 # inside the form each point was. `wearer` is a body that has it as its shell, and `skips`
 # more that it goes free from. `turns` is how many small steps a step is split in, `still`
 # for how long it has been still, `held` a place on the skin that a hand has, or -1, and
 # `touching` the bodies it lay against in the last step.
-public type Soft: points: list of Vec3, speed: list of Vec3, was: list of Vec3, lies: list of Vec3, cut: list of Vec3, links: list of Band, cells: list of Nook, skin: list of Hang, floors: list of Vec4, corners: list of Hang, leads: list of u32, on: list of f32, faces: list of Face, deep: list of f32, lattice: Lattice, at: Vec3, turned: Quat, form: Ways, spread: Spread, wide: f32, stuff: Stuff, coat: Coat, mass: f32, turns: number, wearer: Id, sits: Vec3, skips: list of Id, still: f32, hurt: truth, held: number, hand: Vec3, touching: list of Id
+public type Soft: points: list of Vec3, speed: list of Vec3, was: list of Vec3, lies: list of Vec3, cut: list of Vec3, links: list of Band, cells: list of Nook, skin: list of Hang, floors: list of Vec4, felt: list of Vec3, corners: list of Hang, leads: list of u32, on: list of f32, faces: list of Face, deep: list of f32, lattice: Lattice, at: Vec3, turned: Quat, form: Ways, spread: Spread, wide: f32, stuff: Stuff, coat: Coat, mass: f32, turns: number, wearer: Id, sits: Vec3, skips: list of Id, still: f32, hurt: truth, held: number, hand: Vec3, touching: list of Id
 
 soft_rest = 0.6
 soft_none = Id{slot: 0, turn: 0}
@@ -148,20 +149,35 @@ define is_over(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> truth:
     if whole is 0: return false
     (a.y * bc + b.y * ca + c.y * ab) / whole > p.y
 
-# How far `p` is from the form, and less than 0 inside of it.
-define depth_at(m: Mesh, p: Vec3) -> f32:
-    edit least: f32 = 1.0e30
-    edit inside = false
-    # A hair aside, so that it does not go up through an edge.
-    q = add(p, vec3(0.000137, 0, 0.000071))
+# A triangle with a ball round it, to pass by those that are far off.
+type Shard: a: Vec3, b: Vec3, c: Vec3, x: f32, y: f32, z: f32, reach: f32
+
+define shards_of(m: Mesh) -> list of Shard:
     loop f in m.faces:
         a = m.corners[f.a].at
         b = m.corners[f.b].at
         c = m.corners[f.c].at
-        d = sub(p, nearest_on(p, a, b, c))
-        least = min(least, dot(d, d))
-        if is_over(q, a, b, c): inside = not inside
-    if inside then 0 - sqrt(least) else sqrt(least)
+        middle = scale(add(a, add(b, c)), 0.33333334)
+        collect Shard{a: a, b: b, c: c, x: middle.x, y: middle.y, z: middle.z, reach: max(distance(a, middle), max(distance(b, middle), distance(c, middle))) + 0.0001}
+
+# How far `p` is from the form, and less than 0 inside of it.
+define depth_at(shards: list of Shard, p: Vec3) -> f32:
+    edit near: f32 = 1.0e15
+    edit inside = false
+    # A hair aside, so that it does not go up through an edge.
+    q = add(p, vec3(0.000137, 0, 0.000071))
+    px = p.x
+    py = p.y
+    pz = p.z
+    loop i in 0 until length(shards):
+        reach = shards[i].reach
+        x = shards[i].x - px
+        y = shards[i].y - py
+        z = shards[i].z - pz
+        beside_it = x * x + z * z
+        if beside_it < (reach + 0.001) * (reach + 0.001) and is_over(q, shards[i].a, shards[i].b, shards[i].c): inside = not inside
+        if beside_it + y * y < (near + reach) * (near + reach): near = min(near, distance(p, nearest_on(p, shards[i].a, shards[i].b, shards[i].c)))
+    if inside then 0 - near else near
 
 define rooms_for(long: f32, step: f32) -> number: clamp(to_whole(floor(long / step + 0.5)), 1, 40)
 
@@ -197,7 +213,7 @@ define is_free(taken: list of Vec3, p: Vec3, room: f32) -> truth:
         if dot(d, d) < room * room: return false
     true
 
-# A soft thing from any closed form, with its middle `at` a place, and a point about every
+# A soft thing from any closed form, with the middle of the box round it `at` a place, and a point about every
 # `step` metres in it. That is how fine it can bend, and twice as fine is eight times as slow.
 # no example: too much to write out - proven by test_a_form_hangs_in_its_lattice
 public define soft_of(m: Mesh, at: Vec3, step: f32, stuff: Stuff, look: Coat) -> Soft:
@@ -213,6 +229,7 @@ public define soft_of(m: Mesh, at: Vec3, step: f32, stuff: Stuff, look: Coat) ->
     nz = rooms_for(size.z, step)
     each = vec3(size.x / nx, size.y / ny, size.z / nz)
     edit whole = Lattice{low: low, step: each, nx: nx, ny: ny, nz: nz, rooms: []}
+    shards = shards_of(m)
     # Rooms that have something of the form in them.
     edit used: list of truth = loop _i in 0 until nx * ny * nz: collect false
     places = spread_over(m, 0.6 * min(each.x, min(each.y, each.z)))
@@ -223,7 +240,7 @@ public define soft_of(m: Mesh, at: Vec3, step: f32, stuff: Stuff, look: Coat) ->
     loop i in 0 until nx * ny * nz:
         if not used[i]:
             middle = add(low, vec3((i % nx + 0.5) * each.x, (i // nx % ny + 0.5) * each.y, (i // (nx * ny) + 0.5) * each.z))
-            if depth_at(m, middle) < 0: used[i] = true
+            if depth_at(shards, middle) < 0: used[i] = true
     # The points round those rooms, counted from 1.
     ax = nx + 1
     ay = ny + 1
@@ -245,7 +262,7 @@ public define soft_of(m: Mesh, at: Vec3, step: f32, stuff: Stuff, look: Coat) ->
             rooms[i] = length(cells)
     whole.rooms = rooms
     links = links_of(cells, lies)
-    deep = loop p in lies: collect depth_at(m, p)
+    deep = loop p in lies: collect depth_at(shards, p)
     edit middle = vec3(0, 0, 0)
     loop p in lies: middle = add(middle, p)
     middle = scale(middle, 1 / length(lies))
@@ -253,13 +270,15 @@ public define soft_of(m: Mesh, at: Vec3, step: f32, stuff: Stuff, look: Coat) ->
     edit wide: f32 = 0
     loop p in from_middle: wide = max(wide, magnitude(p))
     whole.low = sub(low, middle)
-    points = loop p in from_middle: collect add(p, at)
+    # Its own middle is where most of it is, and that may be lower than half way up.
+    stands_at = add(at, sub(middle, mix(low, high, 0.5)))
+    points = loop p in from_middle: collect add(p, stands_at)
     nothing = loop _p in lies: collect vec3(0, 0, 0)
     Soft{
         points: points, speed: nothing, was: points, lies: from_middle, cut: from_middle, links: links, cells: cells,
-        skin: loop h in hung: collect Hang{..h, cell: rooms[h.cell] - 1}, floors: loop _h in hung: collect vec4(0, 1, 0, 0),
+        skin: loop h in hung: collect Hang{..h, cell: rooms[h.cell] - 1}, floors: loop _h in hung: collect vec4(0, 1, 0, 0), felt: places,
         corners: loop h in drawn_at: collect Hang{..h, cell: rooms[h.cell] - 1}, leads: leads_of(m), on: loop c in m.corners: collect c.on.y, faces: m.faces, deep: deep, lattice: whole,
-        at: at, turned: quat_none(), form: ways_of(quat_none()), spread: spread_of(from_middle), wide: wide, stuff: stuff, coat: look,
+        at: stands_at, turned: quat_none(), form: ways_of(quat_none()), spread: spread_of(from_middle), wide: wide, stuff: stuff, coat: look,
         mass: max(room_of(m) * stuff.weight, 0.001), turns: 8, wearer: soft_none, sits: vec3(0, 0, 0), skips: [], still: 0, hurt: false, held: 0 - 1, hand: at, touching: []}
 
 # How many cubic metres there are in a closed form.
@@ -395,7 +414,7 @@ type Partner: slot: u32, turn: u32, at: Vec3, turned: Quat, speed: Vec3, spin: V
 
 # A form of a partner: `sides` flat ones from `first`, or a box of `half`, or a ball or a
 # bar when `round` is over 0.
-type Bump: of: u32, own_at: Vec3, own_turned: Quat, half: Vec3, round: f32, first: u32, sides: u32, reach: f32, at: Vec3, ways: Ways
+type Bump: of: u32, own_at: Vec3, own_turned: Quat, half: Vec3, round: f32, first: u32, sides: u32, wide: Vec3, reach: f32, at: Vec3, ways: Ways
 
 # Another soft thing as the step found it. `back` takes a place in the world to its form.
 type Other: at: Vec3, speed: Vec3, spin: Vec3, back: Ways, wide: f32, mass: f32, awake: truth, there: truth, fast: f32, deep: list of f32, cells: list of Nook, lattice: Lattice
@@ -417,7 +436,7 @@ define scale_spread(s: Spread, by: f32) -> Spread:
 define bump_of(of: number, shape: Shape, at: Vec3, turned: Quat, b: Body, space: Space) -> Bump:
     h = space.forms.hulls[if shape.round > 0 then 0 else shape.hull]
     sides = if shape.round > 0 or shape.hull is 0 then 0 else to_whole(h.sides)
-    Bump{of: of, own_at: at, own_turned: turned, half: shape.size, round: shape.round, first: h.side, sides: sides, reach: magnitude(shape.wide), at: add(b.at, turn(b.turned, at)), ways: ways_of(turned)}
+    Bump{of: of, own_at: at, own_turned: turned, half: shape.size, round: shape.round, first: h.side, sides: sides, wide: shape.wide, reach: magnitude(shape.wide), at: add(b.at, turn(b.turned, at)), ways: ways_of(turned)}
 
 define reach_now(s: Soft) -> f32:
     edit most: f32 = 0
@@ -434,6 +453,7 @@ define undone(f: Ways) -> Ways:
     Ways{x: scale(a, by), y: scale(cross(f.z, f.x), by), z: scale(cross(f.x, f.y), by)}
 
 define other_of(s: Soft, there: truth) -> Other:
+    if not there: return nobody_there()
     edit speed = vec3(0, 0, 0)
     edit fast: f32 = 0
     loop v in s.speed:
@@ -446,8 +466,8 @@ define other_of(s: Soft, there: truth) -> Other:
 type Member: slot: u32, bumps: list of u32, mates: list of u32, resting: list of u32, wears: number
 
 # Soft things that may touch each other, or the same body, go on together: `forms` is how
-# each of them stands right now.
-type Bunch: softs: list of Soft, members: list of Member, forms: list of Other, partners: list of Partner, bumps: list of Bump, slots: list of u32
+# each of them stood when the step began, and `empty` lies in for one that is taken out.
+type Bunch: empty: Soft, softs: list of Soft, members: list of Member, forms: list of Other, partners: list of Partner, bumps: list of Bump, slots: list of u32
 
 # Every soft thing goes on by `dt` seconds, against each other, the ground, whose height is
 # `ground` at a place, and the bodies of `physics`, which it pushes back. Call it right
@@ -477,10 +497,14 @@ define let_bodies_know(edit bodies: Column<Body>, bunch: Bunch, dt: f32):
             # They come to rest together.
             bodies.items[p.slot] = if rests then Body{..b, speed: vec3(0, 0, 0), spin: vec3(0, 0, 0), still: 1} else Body{..b, at: sub(p.at, scale(p.speed, dt)), turned: spun(p.turned, scale(p.spin, 0 - dt)), speed: sub(p.speed, scale(p.falls, dt)), spin: p.spin, still: 0}
 
+define nobody_there() -> Other:
+    nothing = vec3(0, 0, 0)
+    Other{at: nothing, speed: nothing, spin: nothing, back: Ways{x: nothing, y: nothing, z: nothing}, wide: 0, mass: 1, awake: false, there: false, fast: 0, deep: [], cells: [], lattice: Lattice{low: nothing, step: nothing, nx: 0, ny: 0, nz: 0, rooms: []}}
+
 define no_soft() -> Soft:
     q = quat_none()
     Soft{
-        points: [], speed: [], was: [], lies: [], cut: [], links: [], cells: [], skin: [], floors: [], corners: [], leads: [], on: [], faces: [], deep: [], lattice: Lattice{low: vec3(0, 0, 0), step: vec3(1, 1, 1), nx: 1, ny: 1, nz: 1, rooms: []},
+        points: [], speed: [], was: [], lies: [], cut: [], links: [], cells: [], skin: [], floors: [], felt: [], corners: [], leads: [], on: [], faces: [], deep: [], lattice: Lattice{low: vec3(0, 0, 0), step: vec3(1, 1, 1), nx: 1, ny: 1, nz: 1, rooms: []},
         at: vec3(0, 0, 0), turned: q, form: ways_of(q), spread: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}, wide: 0, stuff: jelly, coat: coat(vec3(1, 1, 1)), mass: 1, turns: 1, wearer: soft_none, sits: vec3(0, 0, 0), skips: [], still: 0, hurt: false, held: 0 - 1, hand: vec3(0, 0, 0), touching: []}
 
 define is_worn(s: Soft, bodies: Column<Body>, world: World) -> truth: s.wearer.turn > 0 and has_part(bodies, world, s.wearer)
@@ -531,7 +555,7 @@ define tie_together(edit first_of: list of number, a: number, b: number):
     else: first_of[one] = other
 
 define bunch_with(edit items: list of Soft, crew: list of number, others: list of Other, awake: list of truth, around: list of list of Id, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Bunch:
-    edit out = Bunch{softs: [], members: [], forms: [], partners: [], bumps: [], slots: []}
+    edit out = Bunch{empty: no_soft(), softs: [], members: [], forms: [], partners: [], bumps: [], slots: []}
     loop k, i in crew:
         o = others[i]
         room = o.wide + (o.fast + 1) * dt + 0.05
@@ -580,7 +604,7 @@ define moved(before: Bunch, others: list of Other, ground: function(Vec3) -> f32
     edit lies_on = loop _s in b.softs: collect false
     loop k in 0 until length(b.softs):
         edit s = b.softs[k]
-        b.softs[k] = no_soft()
+        b.softs[k] = b.empty
         find_floors(edit s, ground, b.forms[k].wide + (b.forms[k].fast + 1) * dt)
         b.softs[k] = s
     loop _t in 1 to turns:
@@ -594,16 +618,16 @@ define moved(before: Bunch, others: list of Other, ground: function(Vec3) -> f32
         loop k in 0 until length(b.softs):
             # Taken out while it moves, so that its lists are changed where they are.
             edit s = b.softs[k]
-            b.softs[k] = no_soft()
+            b.softs[k] = b.empty
             if small_step(edit s, edit b, k, others, space, h): lies_on[k] = true
             b.softs[k] = s
         loop k in 0 until length(b.softs):
             loop i in b.members[k].mates:
                 if i > k:
                     edit s = b.softs[k]
-                    b.softs[k] = no_soft()
+                    b.softs[k] = b.empty
                     edit o = b.softs[i]
-                    b.softs[i] = no_soft()
+                    b.softs[i] = b.empty
                     if touch_each_other(edit s, edit o):
                         lies_on[k] = true
                         lies_on[i] = true
@@ -611,13 +635,13 @@ define moved(before: Bunch, others: list of Other, ground: function(Vec3) -> f32
                     b.softs[k] = s
         loop k in 0 until length(b.softs):
             edit s = b.softs[k]
-            b.softs[k] = no_soft()
+            b.softs[k] = b.empty
             settle_speed(edit s.speed, s.points, s.was, 1 / h)
             b.softs[k] = s
     loop i in 0 until length(b.partners): b.partners[i] = went_on(b.partners[i], 0)
     loop k in 0 until length(b.softs):
         edit s = b.softs[k]
-        b.softs[k] = no_soft()
+        b.softs[k] = b.empty
         finish(edit s, edit b.partners, b.members[k], b.bumps, lies_on[k], dt)
         b.softs[k] = s
     b
@@ -653,6 +677,48 @@ define find_floors(edit s: Soft, ground: function(Vec3) -> f32, room: f32):
             s.floors[i] = vec4(n.x, n.y, n.z, n.x * p.x + n.y * high + n.z * p.z)
         else: s.floors[i] = vec4(0, 1, 0, high)
 
+# Where all of the skin is, and the room it takes up.
+define find_skin(edit felt: list of Vec3, points: list of Vec3, cells: list of Nook, skin: list of Hang) -> Cover:
+    edit lx: f32 = 1.0e30
+    edit ly: f32 = 1.0e30
+    edit lz: f32 = 1.0e30
+    edit hx: f32 = -1.0e30
+    edit hy: f32 = -1.0e30
+    edit hz: f32 = -1.0e30
+    loop i in 0 until length(skin):
+        k = skin[i]
+        c = cells[k.cell]
+        a = points[c.a]
+        b = points[c.b]
+        d = points[c.c]
+        e = points[c.d]
+        f = points[c.e]
+        g = points[c.f]
+        m = points[c.g]
+        n = points[c.h]
+        ux = 1 - k.x
+        uy = 1 - k.y
+        uz = 1 - k.z
+        wa = ux * uy * uz
+        wb = k.x * uy * uz
+        wd = ux * k.y * uz
+        we = k.x * k.y * uz
+        wf = ux * uy * k.z
+        wg = k.x * uy * k.z
+        wm = ux * k.y * k.z
+        wn = k.x * k.y * k.z
+        x = a.x * wa + b.x * wb + d.x * wd + e.x * we + f.x * wf + g.x * wg + m.x * wm + n.x * wn
+        y = a.y * wa + b.y * wb + d.y * wd + e.y * we + f.y * wf + g.y * wg + m.y * wm + n.y * wn
+        z = a.z * wa + b.z * wb + d.z * wd + e.z * we + f.z * wf + g.z * wg + m.z * wm + n.z * wn
+        felt[i] = Vec3{x: x, y: y, z: z}
+        lx = if x < lx then x else lx
+        ly = if y < ly then y else ly
+        lz = if z < lz then z else lz
+        hx = if x > hx then x else hx
+        hy = if y > hy then y else hy
+        hz = if z > hz then z else hz
+    Cover{low: Vec3{x: lx, y: ly, z: lz}, high: Vec3{x: hx, y: hy, z: hz}}
+
 define hung_at(points: list of Vec3, cells: list of Nook, h: Hang) -> Vec3:
     c = cells[h.cell]
     x = h.x
@@ -685,19 +751,22 @@ define drag_place(edit points: list of Vec3, c: Nook, h: Hang, by: Vec3):
     x = h.x
     y = h.y
     z = h.z
-    push_point(edit points, c.a, by, (1 - x) * (1 - y) * (1 - z))
-    push_point(edit points, c.b, by, x * (1 - y) * (1 - z))
-    push_point(edit points, c.c, by, (1 - x) * y * (1 - z))
-    push_point(edit points, c.d, by, x * y * (1 - z))
-    push_point(edit points, c.e, by, (1 - x) * (1 - y) * z)
-    push_point(edit points, c.f, by, x * (1 - y) * z)
-    push_point(edit points, c.g, by, (1 - x) * y * z)
-    push_point(edit points, c.h, by, x * y * z)
+    bx = by.x
+    up = by.y
+    bz = by.z
+    push_point(edit points, c.a, bx, up, bz, (1 - x) * (1 - y) * (1 - z))
+    push_point(edit points, c.b, bx, up, bz, x * (1 - y) * (1 - z))
+    push_point(edit points, c.c, bx, up, bz, (1 - x) * y * (1 - z))
+    push_point(edit points, c.d, bx, up, bz, x * y * (1 - z))
+    push_point(edit points, c.e, bx, up, bz, (1 - x) * (1 - y) * z)
+    push_point(edit points, c.f, bx, up, bz, x * (1 - y) * z)
+    push_point(edit points, c.g, bx, up, bz, (1 - x) * y * z)
+    push_point(edit points, c.h, bx, up, bz, x * y * z)
 
-define push_point(edit points: list of Vec3, i: number, by: Vec3, share: f32):
+define push_point(edit points: list of Vec3, i: number, x: f32, y: f32, z: f32, share: f32):
     if share > 0:
         p = points[i]
-        points[i] = Vec3{x: p.x + by.x * share, y: p.y + by.y * share, z: p.z + by.z * share}
+        points[i] = Vec3{x: p.x + x * share, y: p.y + y * share, z: p.z + z * share}
 
 # How much of the way back it goes in a step of `h` seconds, when it swings so many times.
 define back_by(times_a_second: f32, h: f32) -> f32:
@@ -720,10 +789,11 @@ define small_step(edit s: Soft, edit bunch: Bunch, own: number, others: list of 
             l = s.links[i]
             s.links[i] = Band{a: l.a, b: l.b, long: distance(s.lies[l.a], s.lies[l.b])}
     if s.held >= 0: pull_by_hand(edit s, h)
-    edit lies_on = touch_floors(edit s.points, edit s.was, s.cells, s.skin, s.floors, s.stuff.grip)
+    room = find_skin(edit s.felt, s.points, s.cells, s.skin)
+    edit lies_on = touch_floors(edit s.points, edit s.was, s.cells, s.skin, s.floors, s.felt, s.stuff.grip)
     loop i in m.bumps:
         b = bunch.bumps[i]
-        if touch_bump(edit s, edit bunch.partners, b, space, each, h): lies_on = true
+        if touch_bump(edit s, edit bunch.partners, b, room, space, each, h): lies_on = true
     loop i in m.resting:
         if touch_other(edit s, others[i]): lies_on = true
     lies_on
@@ -922,14 +992,16 @@ define pull_by_hand(edit s: Soft, h: f32):
 
 # Out of the ground, straight up from it. What it was too deep in from before gives it no
 # speed, so nothing is thrown out of what it was put in.
-define touch_floors(edit points: list of Vec3, edit was: list of Vec3, cells: list of Nook, skin: list of Hang, floors: list of Vec4, grip: f32) -> truth:
+define touch_floors(edit points: list of Vec3, edit was: list of Vec3, cells: list of Nook, skin: list of Hang, floors: list of Vec4, felt: list of Vec3, grip: f32) -> truth:
     edit any = false
     loop i in 0 until length(skin):
-        k = skin[i]
-        p = hung_at(points, cells, k)
         f = floors[i]
-        deep = f.w - (p.x * f.x + p.y * f.y + p.z * f.z)
-        if deep > 0:
+        at = felt[i]
+        if f.w > at.x * f.x + at.y * f.y + at.z * f.z:
+            # Those before it may have moved it.
+            k = skin[i]
+            p = hung_at(points, cells, k)
+            deep = max(f.w - (p.x * f.x + p.y * f.y + p.z * f.z), 0)
             c = cells[k.cell]
             q = hung_at(was, cells, k)
             by = 1 / share_of(k)
@@ -982,17 +1054,40 @@ define inside_of(b: Bump, at: Vec3, sides: list of Side) -> Inside:
             out = side.normal
     Inside{deep: deep, out: out}
 
+# Whether the box round a form has nothing in the room.
+define is_clear_of(b: Bump, room: Cover) -> truth:
+    w = b.ways
+    x = abs(w.x.x) * b.wide.x + abs(w.y.x) * b.wide.y + abs(w.z.x) * b.wide.z
+    y = abs(w.x.y) * b.wide.x + abs(w.y.y) * b.wide.y + abs(w.z.y) * b.wide.z
+    z = abs(w.x.z) * b.wide.x + abs(w.y.z) * b.wide.y + abs(w.z.z) * b.wide.z
+    b.at.x + x <= room.low.x or b.at.x - x >= room.high.x or b.at.y + y <= room.low.y or b.at.y - y >= room.high.y or b.at.z + z <= room.low.z or b.at.z - z >= room.high.z
+
 # Out of a form of `physics`. The two part it by how heavy they are.
-define touch_bump(edit s: Soft, edit partners: list of Partner, b: Bump, space: Space, each: f32, h: f32) -> truth:
-    if distance(b.at, s.at) > b.reach + s.wide * 2: return false
+define touch_bump(edit s: Soft, edit partners: list of Partner, b: Bump, room: Cover, space: Space, each: f32, h: f32) -> truth:
+    if is_clear_of(b, room): return false
     edit any = false
     edit m = partners[b.of]
     grip = sqrt(s.stuff.grip * m.grip)
+    w = b.ways
+    bx = b.at.x
+    by = b.at.y
+    bz = b.at.z
+    wx = b.wide.x
+    wy = b.wide.y
+    wz = b.wide.z
     loop i in 0 until length(s.skin):
-        k = s.skin[i]
-        p = hung_at(s.points, s.cells, k)
-        off = sub(p, b.at)
-        if dot(off, off) < b.reach * b.reach:
+        q = s.felt[i]
+        x = q.x - bx
+        y = q.y - by
+        z = q.z - bz
+        # Most are not in the box round it, and that is soon seen.
+        lx = x * w.x.x + y * w.x.y + z * w.x.z
+        ly = x * w.y.x + y * w.y.y + z * w.y.z
+        lz = x * w.z.x + y * w.z.y + z * w.z.z
+        if lx < wx and lx > 0 - wx and ly < wy and ly > 0 - wy and lz < wz and lz > 0 - wz:
+            k = s.skin[i]
+            p = hung_at(s.points, s.cells, k)
+            off = sub(p, b.at)
             hit = inside_of(b, along_back(b.ways, off), space.forms.sides)
             if hit.deep > 0:
                 n = along(b.ways, hit.out)
@@ -1041,13 +1136,21 @@ define places_within(s: Soft, at: Vec3, back: Ways, wide: f32, deep: list of f32
     room_x = l.nx * l.step.x
     room_y = l.ny * l.step.y
     room_z = l.nz * l.step.z
+    ax = at.x
+    ay = at.y
+    az = at.z
+    bx = back.x
+    by = back.y
+    bz = back.z
     edit hits: list of Within = []
     edit most = vec3(0, 0, 0)
     loop i in 0 until length(s.skin):
-        p = hung_at(s.points, s.cells, s.skin[i])
-        off = sub(p, at)
-        if dot(off, off) < wide * wide:
-            q = sub(along_back(back, off), l.low)
+        p = s.felt[i]
+        x = p.x - ax
+        y = p.y - ay
+        z = p.z - az
+        if x * x + y * y + z * z < wide * wide:
+            q = Vec3{x: x * bx.x + y * bx.y + z * bx.z - l.low.x, y: x * by.x + y * by.y + z * by.z - l.low.y, z: x * bz.x + y * bz.y + z * bz.z - l.low.z}
             if q.x > 0 and q.y > 0 and q.z > 0 and q.x < room_x and q.y < room_y and q.z < room_z:
                 g = hang_in(l, add(q, l.low))
                 cell = l.rooms[g.cell]
@@ -1214,6 +1317,15 @@ define calm_down(edit speed: list of Vec3, points: list of Vec3, middle: Vec3, s
 public define middle_of(s: Soft) -> Vec3:
     example middle_of(soft_of(cushion_mesh(vec3(1, 1, 1), 0, 1), vec3(0, 2, 0), 1, jelly, coat(vec3(1, 1, 1)))) is vec3(0, 2, 0)
     s.at
+
+# Where a place of the form as it was made is now, counted from the middle of the box round
+# it: for lamps on a car, or a label on a tin.
+public define place_in(s: Soft, p: Vec3) -> Vec3:
+    example place_in(soft_of(cushion_mesh(vec3(1, 1, 1), 0, 1), vec3(0, 2, 0), 1, jelly, coat(vec3(1, 1, 1))), vec3(0, 0.5, 0)) is vec3(0, 2.5, 0)
+    l = s.lattice
+    h = hang_in(l, add(p, add(l.low, vec3(l.nx * l.step.x * 0.5, l.ny * l.step.y * 0.5, l.nz * l.step.z * 0.5))))
+    cell = l.rooms[h.cell]
+    if cell > 0 then hung_at(s.points, s.cells, Hang{..h, cell: cell - 1}) else s.at
 
 public define is_quiet(s: Soft) -> truth:
     example not is_quiet(soft_of(cushion_mesh(vec3(1, 1, 1), 0, 1), vec3(0, 2, 0), 1, jelly, coat(vec3(1, 1, 1))))
@@ -1386,7 +1498,7 @@ define lowest_over(b: Bump, x: f32, z: f32, sides: list of Side) -> f32:
 type Print: first_x: number, first_z: number, across: number, along: number, lows: list of f32, bottom: f32
 
 define print_of(m: Mud, b: Body, id: Id, bodies: Column<Body>, space: Space) -> Print:
-    edit out = Bunch{softs: [], members: [], forms: [], partners: [], bumps: [], slots: []}
+    edit out = Bunch{empty: no_soft(), softs: [], members: [], forms: [], partners: [], bumps: [], slots: []}
     _ = partner_for(edit out, id, bodies, space)
     edit low = b.at
     edit high = b.at
@@ -1460,7 +1572,8 @@ public define press_mud(edit mud: Mud, edit bodies: Column<Body>, space: Space, 
             if has_one and is_resting(b): plates = append(plates, plate)
             else:
                 print = print_of(mud, b, id, bodies, space)
-                if print.bottom < 1.0e8:
+                # Those that only pass over it need nothing to stand on.
+                if print.bottom < mud.at.y + 0.12 + max(0 - b.speed.y, 0) * 0.1:
                     if has_one:
                         felt = loads[plate.id.slot]
                         # Never less than its own weight, and it changes slowly.
@@ -1543,7 +1656,7 @@ public define mark_mud(edit mud: Mud, softs: Column<Soft>, world: World, dt: f32
                 p = hung_at(s.points, s.cells, h)
                 v = hung_at(s.speed, s.cells, h)
                 if v.y < -0.6 and p.y + v.y * dt < mud_height(mud, p):
-                    deep = min(over * v.y * v.y / mud.firm, mud.deep * 0.8)
+                    deep = min(0.5 * over * v.y * v.y / mud.firm, mud.deep * 0.8)
                     press_round(edit mud, p, wide, deep)
 
 define press_round(edit m: Mud, p: Vec3, wide: f32, deep: f32):
@@ -1617,37 +1730,73 @@ define soft_corners(s: Soft, number_of: number) -> list of Corner:
         facing[c] = add(facing[c], n)
     loop i, p in places: collect Corner{at: p, facing: norm(facing[s.leads[i]]), on: vec2(number_of, s.on[i])}
 
-# How soft things are drawn. Make it once.
-# no example: needs a graphics card - proven by tools/screen_test.sh
-public define soft_look() -> Look: own_look(shader_of(paint_soft))
+# How soft things are drawn: `solid` for most, and `clear` for what one sees through, with
+# `unseen` for the shadow of it.
+public type Paints: solid: Look, clear: Look, unseen: Look
 
-# All soft things, for `draw_scene`.
+# Make it once.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define drawn_softs(softs: Column<Soft>, world: World, look: Look) -> list of Copies:
+public define soft_paints() -> Paints:
+    Paints{solid: own_look(shader_of(paint_soft)), clear: own_look(shader_of(paint_clear)), unseen: own_look(shader_of(paint_nothing))}
+
+# All soft things, for `draw_scene`. Let them come after all that is solid, for what comes
+# later is not seen through them.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_softs(softs: Column<Soft>, world: World, paints: Paints) -> list of Copies:
     sewn = soft_skins(softs, world)
     if length(sewn.faces) is 0: return []
-    m = Model{corners: data(sewn.corners), faces: data(sewn.faces), count: length(sewn.faces) * 3, reach: 0}
-    [Copies{..copies(m, data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), matte), look: some(look), more: {"coats": data(sewn.coats)}}]
+    edit solid: list of Face = []
+    edit clear: list of Face = []
+    loop f in sewn.faces:
+        if sewn.coats[to_whole(sewn.corners[f.a].on.x)].clear > 0: clear = append(clear, f)
+        else: solid = append(solid, f)
+    corners = data(sewn.corners)
+    here = data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    coats = {"coats": data(sewn.coats)}
+    edit out: list of Copies = []
+    if length(solid) > 0: out = append(out, Copies{..copies(Model{corners: corners, faces: data(solid), count: length(solid) * 3, reach: 0}, here, matte), look: some(paints.solid), more: coats})
+    if length(clear) > 0:
+        m = Model{corners: corners, faces: data(clear), count: length(clear) * 3, reach: 0}
+        out = append(out, Copies{..copies(m, here, matte), look: some(paints.unseen)})
+        out = append(out, Copies{..copies(m, here, matte), look: some(paints.clear), more: coats, shade: false})
+    out
+
+define as_seen(said: Vec3) -> Vec3: vec3(pow(max(said.x, 0), 2.2), pow(max(said.y, 0), 2.2), pow(max(said.z, 0), 2.2))
+
+define paint_nothing(_s: Surface) -> Vec4: vec4(0, 0, 0, 0)
 
 define paint_soft(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, coats: list of Coat) -> Vec4:
     c = coats[to_whole(floor(s.on.x + 0.5))]
-    second = clamp((s.on.y - 0.5) * 24 + 0.5, 0, 1)
-    said = mix(c.first, c.second, second)
-    colour = vec3(pow(max(said.x, 0), 2.2), pow(max(said.y, 0), 2.2), pow(max(said.z, 0), 2.2))
+    colour = as_seen(mix(c.first, c.second, clamp((s.on.y - 0.5) * 24 + 0.5, 0, 1)))
+    k = Skin{colour: colour, facing: norm(s.facing), rough: c.rough, metal: c.metal, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+# What is behind it is seen through it, bent, and redder the redder it is and the more of it
+# there is in the way. Light that went in comes out again all over it.
+define paint_clear(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, behind: Picture, coats: list of Coat) -> Vec4:
+    c = coats[to_whole(floor(s.on.x + 0.5))]
+    colour = as_seen(c.first)
     facing = norm(s.facing)
-    k = Skin{colour: colour, facing: facing, rough: c.rough, metal: c.metal, glow: 0}
-    edit light = lit(k, s, air, lamps, near_shade, far_shade, open)
-    if c.clear > 0:
-        # Light goes in where the sun is and out where one looks, with more of its colour
-        # the farther it went. Thin edges let most of it through.
-        way = norm(sub(s.place, air.eye))
-        thin = 1 - max(0 - dot(way, facing), 0)
-        from_behind = max(dot(way, air.sun), 0)
-        sun = sun_at(add(s.place, scale(air.sun, 0.4)), air.sun, air, near_shade, far_shade)
-        deep_in = times(colour, add(colour, vec3(0.12, 0.12, 0.12)))
-        through = add(scale(times(deep_in, air.sunlight), sun * (0.16 + 0.55 * from_behind * from_behind + 0.3 * thin * thin)), scale(times(colour, mix(air.above, air.horizon, 0.5)), 0.35 + 0.5 * thin))
-        light = add(scale(light, 1 - 0.55 * c.clear), scale(through, c.clear))
-    finished(light, s.place, air)
+    way = norm(sub(s.place, air.eye))
+    straight = max(0 - dot(way, facing), 0)
+    there = add(s.place, scale(facing, -0.3))
+    bent = behind_at(there, air, depths, behind)
+    # Nothing was drawn where only the sky is, and next to it the two are mixed.
+    a_hair = vec3(0, distance(s.place, air.eye) * 0.006, 0)
+    over = behind_at(add(there, a_hair), air, depths, behind)
+    edit back = vec3(bent.x, bent.y, bent.z)
+    if bent.x + bent.y + bent.z < 0.0001: back = sky(norm(add(way, scale(facing, -0.3))), air)
+    else if over.x + over.y + over.z < 0.0001:
+        under = behind_at(sub(there, a_hair), air, depths, behind)
+        back = vec3(under.x, under.y, under.z)
+    far = (0.35 + 0.9 * straight) / c.clear
+    let_through = vec3(pow(colour.x + 0.03, far * 0.6), pow(colour.y + 0.03, far * 0.6), pow(colour.z + 0.03, far * 0.6))
+    sun = sun_at(add(s.place, scale(air.sun, 0.5)), air.sun, air, near_shade, far_shade)
+    from_behind = max(dot(way, air.sun), 0)
+    inside = add(scale(air.sunlight, sun * (0.1 + 0.05 * facing.y + 0.5 * from_behind * from_behind)), scale(mix(air.horizon, air.above, 0.5), 0.3))
+    k = Skin{colour: scale(colour, 0.25), facing: facing, rough: c.rough, metal: 0, glow: 0}
+    shine = lit(k, s, air, lamps, near_shade, far_shade, open)
+    finished(add(shine, add(scale(times(back, let_through), 0.8), times(colour, inside))), s.place, air)
 
 # ----- Tests (`orbit test` runs these) -----
 
@@ -1719,7 +1868,6 @@ define test_a_ball_flattens_and_jumps():
         s = t.softs.items[id.slot]
         flat = min(flat, highest(s) - lowest(s))
         if i > 50: top = max(top, s.at.y)
-    print_line("flat {flat} top {top}")
     require flat < 0.8
     require top > 1.2 and top < 2.9
 
@@ -1728,12 +1876,10 @@ define test_tin_keeps_its_dent_and_jelly_does_not():
     a = add_soft(edit t, soft_of(drum_mesh(0.3, 0.9), vec3(0, 0.45, 0), 0.15, tin, white_coat()))
     b = add_soft(edit t, jelly_cube(vec3(3, 0.5, 0)))
     go_on_for(edit t, 60)
-    print_line("before {dented(t.softs.items[a.slot])} {lowest(t.softs.items[a.slot])} {highest(t.softs.items[a.slot])}")
     require dented(t.softs.items[a.slot]) < 0.02
     t.softs.items[a.slot] = shove(t.softs.items[a.slot], vec3(0.3, 0.5, 0), vec3(-14, 0, 0), 0.3)
     t.softs.items[b.slot] = shove(t.softs.items[b.slot], vec3(3.5, 0.5, 0), vec3(-14, 0, 0), 0.3)
     go_on_for(edit t, 300)
-    print_line("after {dented(t.softs.items[a.slot])} at {t.softs.items[a.slot].at}  {t.softs.items[a.slot].still} {t.softs.items[b.slot].still}")
     require dented(t.softs.items[a.slot]) > 0.05
     require dented(t.softs.items[b.slot]) is 0
     require dented(mended(t.softs.items[a.slot])) is 0
@@ -1746,12 +1892,10 @@ define test_a_crate_lies_on_jelly():
     go_on_for(edit t, 90)
     s = t.softs.items[id.slot]
     b = t.bodies.items[crate.slot]
-    print_line("jelly {s.at} high {highest(s)} crate {b.at} {b.speed}")
     require b.at.y > 1.05 and b.at.y < 1.32
     require s.at.y < 0.49
     go_on_for(edit t, 600)
     b2 = t.bodies.items[crate.slot]
-    print_line("crate {b2.at} {b2.speed} still {b2.still} {t.softs.items[id.slot].still}")
     require is_quiet(t.softs.items[id.slot]) and is_resting(b2)
     # Without the jelly it falls.
     _ = remove(edit t.who, id)
@@ -1769,7 +1913,6 @@ define test_a_ball_of_lead_is_thrown_back_and_nothing_is_gained():
     edit sum = vec3(0, 0, 0)
     loop v in s.speed: sum = add(sum, scale(v, s.mass / length(s.speed)))
     b = t.bodies.items[lead.slot]
-    print_line("push {sum} and {scale(b.speed, b.mass)}")
     whole = add(sum, scale(b.speed, b.mass))
     require abs(whole.x - 600) < 30
     require b.speed.x < 2 and sum.x > 300
@@ -1782,7 +1925,6 @@ define test_two_of_jelly_lie_on_each_other():
     go_on_for(edit t, 600)
     low = t.softs.items[a.slot]
     high = t.softs.items[b.slot]
-    print_line("{low.at} {high.at} {low.still} {high.still}")
     require high.at.y > 1.3 and high.at.y < 1.5
     require is_quiet(low) and is_quiet(high)
 
@@ -1793,14 +1935,12 @@ define test_a_shell_goes_along_and_takes_the_blow():
     core = add_body(edit t, Body{..body(box(vec3(2.4, 0.9, 1.2)), vec3(0, 0.5, 0)), mass: 900, grip: 0, speed: vec3(12, 0, 0), drag: 0})
     id = add_soft(edit t, worn_by(soft_of(cushion_mesh(vec3(4, 1.2, 1.8), 0.2, 8), vec3(0, 0.75, 0), 0.35, Stuff{..tin, weight: 25}, white_coat()), t.bodies, core))
     go_on_for(edit t, 15)
-    print_line("on its way {dented(t.softs.items[id.slot])} {t.bodies.items[core.slot].speed} {t.softs.items[id.slot].at} {t.bodies.items[core.slot].at}")
     require dented(t.softs.items[id.slot]) < 0.03
     require t.bodies.items[core.slot].speed.x > 11
     edit front: f32 = 0
     loop _i in 0 until 60:
         go_on_for(edit t, 1)
         front = max(front, t.bodies.items[core.slot].at.x + 1.2)
-    print_line("dent {dented(t.softs.items[id.slot])} core stopped {5.5 - front} from the wall, now {t.bodies.items[core.slot].speed} mass {t.softs.items[id.slot].mass}")
     require dented(t.softs.items[id.slot]) > 0.15
     require front < 5.5
 
@@ -1823,7 +1963,6 @@ define test_a_hand_takes_hold_and_pulls():
     place = f.place
     t.softs.items[id.slot] = grab(t.softs.items[id.slot], place, vec3(0, 3, 0))
     go_on_for(edit t, 120)
-    print_line("held {highest(t.softs.items[id.slot])} {lowest(t.softs.items[id.slot])}")
     require highest(t.softs.items[id.slot]) > 2.6 and lowest(t.softs.items[id.slot]) > 1
     t.softs.items[id.slot] = let_be(t.softs.items[id.slot])
     go_on_for(edit t, 200)
@@ -1883,7 +2022,6 @@ define test_mud_keeps_the_mark_of_what_was_heavy():
     muddy_steps(edit t, edit mud, 200)
     a = t.bodies.items[light.slot]
     b = t.bodies.items[heavy.slot]
-    print_line("light {a.at} heavy {b.at} {b.still} {mud_height(mud, vec3(1.5, 0, 0))} rim {mud_height(mud, vec3(1.8, 0, 0))}")
     require a.at.y > 0.25 and b.at.y < a.at.y - 0.03 and b.at.y > 0
     require is_resting(a) and is_resting(b)
     # Taken away, the mark is left, and what was under it is gone.
@@ -1898,7 +2036,6 @@ define test_the_harder_it_falls_the_deeper_it_goes():
     a = add_body(edit t, Body{..body(box(vec3(0.5, 0.5, 0.5)), vec3(-1.5, 0.5, 0)), mass: 100})
     b = add_body(edit t, Body{..body(box(vec3(0.5, 0.5, 0.5)), vec3(1.5, 4, 0)), mass: 100})
     muddy_steps(edit t, edit mud, 200)
-    print_line("{t.bodies.items[a.slot].at} {t.bodies.items[b.slot].at}")
     require t.bodies.items[b.slot].at.y < t.bodies.items[a.slot].at.y - 0.05
 
 define test_a_rolling_wheel_leaves_a_track():
@@ -1907,7 +2044,6 @@ define test_a_rolling_wheel_leaves_a_track():
     id = add_body(edit t, Body{..body(ball(0.4), vec3(-2.5, 0.4, 0)), mass: 150, speed: vec3(4, 0, 0), spin: vec3(0, 0, -10)})
     muddy_steps(edit t, edit mud, 90)
     b = t.bodies.items[id.slot]
-    print_line("rolled to {b.at}, track {mud_height(mud, vec3(-1.5, 0, 0))} {mud_height(mud, vec3(-0.5, 0, 0))}")
     require b.at.x > -0.5
     require mud_height(mud, vec3(-1.5, 0, 0)) < -0.01 and mud_height(mud, vec3(-1, 0, 0)) < -0.01
     require mud_height(mud, vec3(-1, 0, 0.8)) is 0
@@ -1920,6 +2056,5 @@ define test_jelly_leaves_a_mark_in_mud():
         mark_mud(edit mud, t.softs, t.who, 1 / 60)
         m = mud
         move_softs(edit t.softs, edit t.bodies, t.space, t.who, (p: Vec3) -> f32: mud_height(m, p), 1 / 60)
-    print_line("mark {mud_height(mud, vec3(0, 0, 0))} {mud_height(mud, vec3(0.45, 0, 0.45))}")
     require mud_height(mud, vec3(0, 0, 0)) < -0.03
     require mud_height(mud, vec3(1.5, 0, 0)) is 0
