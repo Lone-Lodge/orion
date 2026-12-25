@@ -1,0 +1,600 @@
+# A painted wooden horse in the snow, and somebody to ride it. The horse walks, trots and
+# gallops over the hills, jumps what it dares and stops short at the rest, and then the rider
+# comes off over its ears. Every hoof leaves its print where it stood.
+#
+#   orbit run saddle.or     in a window: W A S D and shift, space, E and Q, or a pad
+#   orbit web saddle.or     for the page
+
+use camera (Actor, Behind, Camera, from_behind, new_camera, on_foot, quake, way_on_ground)
+use glb (GlbModel, NodePlace, Stance, actor, actors_of, on_card, read_glb)
+use gpu (data, keep_data, show)
+use hero
+use math
+use motion
+use physics
+use render
+use ride
+use shape (Corner, Face, Mesh, box_mesh, join_mesh, new_mesh, place_mesh, round_at, stone_mesh, wedge_mesh)
+use sound (Sound, Speakers, band_pass, blend, drift, earth, listen_from, louder, low_pass, new_speakers, play_at, shaped, speak, struck, swell, wood)
+use steer
+use ui
+use window
+use world
+
+tick = 0.016666667
+course = 15.0
+edge = 96.0
+
+# --- The land ---
+
+define eased_in(x: f32) -> f32:
+    t = clamp(x, 0, 1)
+    t * t * (3 - 2 * t)
+
+# How high the ground is: nearly level where the jumps are, and hills around.
+define land_at(p: Vec3) -> f32:
+    far = sqrt(p.x * p.x + p.z * p.z)
+    out = eased_in((far - 19) / 26)
+    hills_there = 2.6 * sin(p.x * 0.058 + 1) * cos(p.z * 0.049) + 1.1 * sin(p.x * 0.13 + p.z * 0.09) + 1.2
+    hills_there * out + 0.05 * sin(p.x * 0.7) * sin(p.z * 0.6) + 5 * eased_in((far - 92) / 40)
+
+# Chance that is the same every time, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# What one jumps, across the course. `rails` lie loose on their pegs.
+type Jump: at: Vec3, turned: f32, kind: Kind
+type Kind: rails, trunk, stones
+
+define jumps() -> list of Jump:
+    kinds: list of Kind = [rails, trunk, rails, stones, rails]
+    loop i, kind in kinds:
+        part_of = i / 5 + 0.06
+        r = round_at(part_of)
+        collect Jump{at: vec3(r.x * course, 0, r.y * course), turned: 0 - part_of * 6.2831853, kind: kind}
+
+define across_of(j: Jump) -> Quat: quat_about(vec3(0, 1, 0), j.turned)
+
+type Tree: at: Vec3, high: f32, turned: f32
+
+define trees() -> list of Tree:
+    edit out: list of Tree = []
+    loop i in 0 until 330:
+        part_of = dice(i * 3)
+        r = round_at(part_of)
+        far = 31 + 88 * sqrt(dice(i * 3 + 1))
+        at = vec3(r.x * far, 0, r.y * far)
+        # Not in the yard, and in groves.
+        grove = sin(at.x * 0.09) + sin(at.z * 0.11 + 2)
+        if grove > -0.35 and distance(at, barn_at) > 15: out = append(out, Tree{at: vec3(at.x, land_at(at) - 0.15, at.z), high: 4 + 5 * dice(i * 3 + 2), turned: dice(i) * 6})
+    out
+
+barn_at = Vec3{x: -34, y: 0, z: -26}
+
+# --- What there is ---
+
+# A rail and where it belongs.
+type Rail: id: Id, at: Vec3, turned: Quat, off: f32
+type Print: at: Vec3, turned: Quat, size: Vec3
+type Puff: at: Vec3, speed: Vec3, left: f32, size: f32
+
+type Ranch: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>, steeds: Column<Steed>, riders: Column<Rider>, horse: Id, man: Id, rails: list of Rail, high: f32, comes: truth, leaves: truth, prints: list of Copy, next_print: number, puffs: list of Puff, stood: list of truth, steps: number, falls: number, lay: truth
+
+most_prints = 700
+rail_long = 4.4
+
+define add_fixed(edit g: Ranch, b: Body):
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, b)
+
+define new_ranch() -> Ranch:
+    nobody = Id{slot: 0, turn: 0}
+    edit g = Ranch{
+        who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), heroes: new_column(), steeds: new_column(), riders: new_column(), horse: nobody, man: nobody,
+        rails: [], high: 0.9, comes: true, leaves: false, prints: [], next_print: 0, puffs: [], stood: [true, true, true, true, true, true], steps: 0, falls: 0, lay: false}
+    n = 141
+    step = 260 / (n - 1)
+    heights = loop i in 0 until n * n: collect land_at(vec3((i % n - (n - 1) / 2) * step, 0, (i // n - (n - 1) / 2) * step))
+    ground = hills(edit g.space, heights, n, step)
+    add_fixed(edit g, Body{..fixed(ground, vec3(0, 0, 0)), grip: 0.9})
+    loop t in trees():
+        if magnitude(vec3(t.at.x, 0, t.at.z)) < edge + 6: add_fixed(edit g, fixed(capsule(0.05 * t.high, 3), vec3(t.at.x, t.at.y + 1.5, t.at.z)))
+    add_fixed(edit g, Body{..fixed(box(vec3(8, 6, 13)), vec3(barn_at.x, land_at(barn_at) + 2.5, barn_at.z)), turned: quat_about(vec3(0, 1, 0), 0.6)})
+    loop j in jumps():
+        turned = across_of(j)
+        y = land_at(j.at)
+        choose j.kind:
+            rails then:
+                loop side in [-1, 1]:
+                    post = add(j.at, turn(turned, vec3(side * (rail_long / 2 + 0.1), 0, 0)))
+                    add_fixed(edit g, fixed(capsule(0.07, 1.9), vec3(post.x, land_at(post) + 0.9, post.z)))
+            trunk then: add_fixed(edit g, Body{..fixed(capsule(0.3, 3.4), vec3(j.at.x, y + 0.25, j.at.z)), turned: quat_times(turned, quat_about(vec3(0, 0, 1), 1.5707963))})
+            stones then: add_fixed(edit g, Body{..fixed(box(vec3(4, 0.95, 0.5)), vec3(j.at.x, y + 0.4, j.at.z)), turned: turned})
+    g.horse = create(edit g.who)
+    begins = vec3(course, 0, -4)
+    put(edit g.crowd.figures, g.who, g.horse, figure(horse(1.6), begins, vec3(0, 0, 1), vec3(-1, 0, 0)))
+    put(edit g.steeds, g.who, g.horse, new_steed())
+    g.man = create(edit g.who)
+    put(edit g.crowd.figures, g.who, g.man, figure(person(1.72), add(begins, vec3(2.6, 0, 1.4)), vec3(-1, 0, 0)))
+    put(edit g.heroes, g.who, g.man, Hero{..new_hero(), walks: 2.2, runs: 5})
+    set_rails(edit g, 0.9)
+    g
+
+# The rails up on their pegs, the top ones `high` over the ground.
+define set_rails(edit g: Ranch, high: f32):
+    loop r in g.rails: _ = remove(edit g.who, r.id)
+    g.rails = []
+    g.high = high
+    loop j in jumps():
+        if j.kind is rails:
+            loop part_up in (if high > 0.75 then [1.0, 0.5] else [1.0]):
+                turned = quat_times(across_of(j), quat_about(vec3(0, 0, 1), 1.5707963))
+                at = vec3(j.at.x, land_at(j.at) + high * part_up - 0.05, j.at.z)
+                id = create(edit g.who)
+                g.rails = append(g.rails, Rail{id: id, at: at, turned: turned, off: 0})
+                put(edit g.bodies, g.who, id, rail_body(at, turned))
+
+# Without weight until something touches it: the pegs are too small to be bodies.
+define rail_body(at: Vec3, turned: Quat) -> Body: Body{..body(capsule(0.055, rail_long - 0.11), at), turned: turned, mass: 9, pull: 0, grip: 0.7, drag: 0.4}
+
+define look_to_rails(edit g: Ranch) -> list of Vec3:
+    h = g.crowd.figures.items[g.horse.slot].at
+    edit knocked: list of Vec3 = []
+    loop i, r in g.rails:
+        b = g.bodies.items[r.id.slot]
+        if r.off is 0:
+            if distance(b.at, r.at) > 0.02 or magnitude(b.speed) > 0.25:
+                g.rails[i] = Rail{..r, off: tick}
+                g.bodies.items[r.id.slot] = Body{..b, pull: 1}
+                knocked = append(knocked, b.at)
+        else:
+            g.rails[i] = Rail{..r, off: r.off + tick}
+            # Somebody puts it back when nobody is near.
+            if r.off > 5 and distance(h, r.at) > 7 and distance(g.crowd.figures.items[g.man.slot].at, r.at) > 4:
+                g.rails[i] = Rail{..r, off: 0}
+                put(edit g.bodies, g.who, r.id, rail_body(r.at, r.turned))
+    knocked
+
+# --- A step ---
+
+# What the one who plays wants.
+type Asked: way: Vec3, much: f32, pace: f32, jump: truth, saddle: truth
+
+# What was heard in a step.
+type Heard: hooves: list of Vec3, rails: list of Vec3, snorts: truth
+
+define is_up(g: Ranch) -> truth: is_riding(g.riders, g.who, g.man)
+
+define stepped(edit g: Ranch, a: Asked) -> Heard:
+    f = g.crowd.figures.items[g.horse.slot]
+    m = g.crowd.figures.items[g.man.slot]
+    up = is_up(g)
+    if a.saddle:
+        if up: g.leaves = true
+        else: g.comes = true
+    if up:
+        g.comes = false
+        if g.leaves: _ = get_off(edit g.riders, edit g.steeds, g.crowd, g.who, g.man)
+        else:
+            # The world ends in a wood, and it turns there.
+            out = sqrt(f.at.x * f.at.x + f.at.z * f.at.z)
+            way = if out > edge and dot(a.way, f.at) > 0 then scale(vec3(f.at.x, 0, f.at.z), -1 / out) else a.way
+            reins_to(edit g.steeds, g.who, g.horse, Reins{way: way, fast: if a.much < 0.1 then 0 else a.pace, jump: a.jump})
+    else:
+        g.leaves = false
+        to = vec3(m.at.x - f.at.x - f.ahead.x * 0.6, 0, m.at.z - f.at.z - f.ahead.z * 0.6)
+        far = magnitude(to)
+        # It comes when it is called, and else it finds something to do.
+        reins_to(edit g.steeds, g.who, g.horse, if g.comes and m.up >= 0 and far > 2.4 then Reins{way: norm(to), fast: if far > 14 then 6 else if far > 5 then 3.6 else 1.6, jump: false} else no_reins())
+        if g.comes and far < 3.4 and magnitude(f.speed) < 0.6: _ = mount(edit g.riders, edit g.steeds, g.crowd, g.who, g.horse, g.man)
+    riding = is_up(g)
+    waits = g.comes and not riding
+    g.heroes.items[g.man.slot] = Hero{..g.heroes.items[g.man.slot], rides: riding}
+    hands_to(edit g.heroes, g.who, g.man, Hands{..no_hands(), way: if waits and a.much < 0.1 then vec3(0, 0, 0) else scale(a.way, if a.much > 0 then 1 else 0), run: a.pace > 9, jump: a.jump})
+    was = g.steeds.items[g.horse.slot].doing
+    move_heroes(edit g.heroes, edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+    move_steeds(edit g.steeds, edit g.riders, edit g.crowd, edit g.bodies, edit g.space, edit g.who, land_at, tick)
+    lead(edit g.crowd, edit g.bodies, g.who, land_at, tick)
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+    g.steps += 1
+    now = g.crowd.figures.items[g.man.slot]
+    lies = now.up < 0
+    if lies and not g.lay: g.falls += 1
+    g.lay = lies
+    hooves = leave_prints(edit g, riding)
+    fly(edit g)
+    Heard{hooves: hooves, rails: look_to_rails(edit g), snorts: g.steeds.items[g.horse.slot].doing is stops_short and was is not stops_short}
+
+# A print where each foot comes down, and snow that flies when it does so fast.
+define leave_prints(edit g: Ranch, riding: truth) -> list of Vec3:
+    edit hooves: list of Vec3 = []
+    h = g.crowd.figures.items[g.horse.slot]
+    o = g.crowd.feet.items[g.horse.slot]
+    m = g.crowd.figures.items[g.man.slot]
+    p = g.crowd.feet.items[g.man.slot]
+    loop i, foot in [o.foot_left, o.foot_right, o.hand_left, o.hand_right, p.foot_left, p.foot_right]:
+        man = i > 3
+        there = foot.at.y - land_at(foot.at) < 0.06 and foot.gone >= 1 and not (man and riding) and (if man then m.up else h.up) >= 0
+        if there and not g.stood[i]:
+            turned = turned_up(foot.up, foot.ahead)
+            size = if man then vec3(0.1, 0.02, 0.26) else vec3(0.17, 0.02, 0.19)
+            mark = Copy{at: vec3(foot.at.x, land_at(foot.at) + 0.012, foot.at.z), turned: turned, size: size, paint: vec3(0.42, 0.5, 0.66)}
+            if length(g.prints) < most_prints: g.prints = append(g.prints, mark)
+            else: g.prints[g.next_print % most_prints] = mark
+            g.next_print += 1
+            fast = magnitude(h.speed)
+            if not man:
+                hooves = append(hooves, foot.at)
+                loop k in 0 until to_whole(min(5, fast * 0.6)):
+                    n = g.next_print * 7 + k
+                    away = vec3(dice(n) - 0.5, 0.25 + dice(n + 1) * 0.5, dice(n + 2) - 0.5)
+                    g.puffs = append(g.puffs, Puff{at: foot.at, speed: add(scale(away, 1.2 + fast * 0.28), scale(h.speed, 0.25)), left: 0.5 + 0.4 * dice(n + 3), size: 0.03 + 0.05 * dice(n + 4)})
+        g.stood[i] = there
+    hooves
+
+define fly(edit g: Ranch):
+    edit left: list of Puff = []
+    loop p in g.puffs:
+        if p.left > tick: left = append(left, Puff{..p, at: add(p.at, scale(p.speed, tick)), speed: vec3(p.speed.x * 0.97, p.speed.y - 7 * tick, p.speed.z * 0.97), left: p.left - tick})
+    g.puffs = left
+
+# The turn that takes y to `up` and z towards `ahead`.
+define turned_up(up: Vec3, ahead: Vec3) -> Quat:
+    flat_turn = quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z))
+    quat_times(quat_norm(Quat{x: up.z, y: 0, z: 0 - up.x, w: 1 + up.y}), flat_turn)
+
+# The turn that takes z to a way.
+define along_it(way: Vec3) -> Quat:
+    if way.z < -0.999 then Quat{x: 0, y: 1, z: 0, w: 0} else quat_norm(Quat{x: 0 - way.y, y: way.x, z: 0, w: 1 + way.z})
+
+# --- Forms ---
+
+# Turned about the up axis, and round to the eye.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `top` say how full it is at each end, and `foot` how wide
+# it is there against the other end.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 12:
+        r = round_at(i / 24 - 0.25)
+        full = fuller(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 16)
+
+define fuller(x: f32, sharp: f32) -> f32: if sharp > 0.9 then x else if sharp > 0.4 then sqrt(x) else sqrt(sqrt(x))
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand.
+define form_of(k: number) -> number:
+    if k < 5 then k else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+skin_paint = Vec3{x: 0.86, y: 0.62, z: 0.42}
+linen = Vec3{x: 0.9, y: 0.87, z: 0.78}
+yellow = Vec3{x: 0.85, y: 0.55, z: 0.1}
+blue = Vec3{x: 0.03, y: 0.1, z: 0.28}
+red = Vec3{x: 0.6, y: 0.05, z: 0.02}
+snow = Vec3{x: 0.86, y: 0.9, z: 0.97}
+
+# A Sunday dress from Dalarna: blue waistcoat, white sleeves, yellow breeches.
+define dressed(k: number) -> Vec3:
+    if k is 0 or k is 11 or k is 14 then yellow
+    else if k is 2 or k is 1 then blue
+    else if k is 3 or k is 4 or k is 7 or k is 10 then skin_paint
+    else if k is 13 or k is 16 then vec3(0.05, 0.04, 0.04)
+    else linen
+
+# A spruce one high: skirts of branches, or the snow that lies on them.
+define spruce(white: truth) -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 until 5:
+        low = 0.1 + i * 0.165
+        wide = 0.23 - i * 0.041
+        top = low + 0.3 - i * 0.02
+        skirt = if white then [vec2(wide * 0.8, low + 0.052), vec2(wide * 0.45, low + 0.145), vec2(0, top + 0.012)] else [vec2(0, low + 0.03), vec2(wide, low), vec2(wide * 0.5, low + 0.11), vec2(0, top)]
+        join_mesh(edit m, turned_mesh(skirt, 9))
+    m
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    n = 180
+    loop j in 0 to n:
+        loop i in 0 to n:
+            # Finer in the middle.
+            u = i / n * 2 - 1
+            v = j / n * 2 - 1
+            p = vec3(150 * u * (0.35 + 0.65 * u * u), 0, 150 * v * (0.35 + 0.65 * v * v))
+            y = land_at(p)
+            slope = vec3(y - land_at(add(p, vec3(0.2, 0, 0))), 0.2, y - land_at(add(p, vec3(0, 0, 0.2))))
+            m.corners = append(m.corners, Corner{at: vec3(p.x, y, p.z), facing: norm(slope), on: vec2(p.x, p.z)})
+    loop j in 0 until n:
+        loop i in 0 until n:
+            a = j * (n + 1) + i
+            m.faces = append(append(m.faces, Face{a: a, b: a + n + 1, c: a + 1}), Face{a: a + 1, b: a + n + 1, c: a + n + 2})
+    m
+
+# --- What one sees and does ---
+
+type Wish: height, saddle, by_itself, language
+
+type Seat: ranch: Ranch, render: Render, ui: Ui, steering: Steering, camera: Camera, ears: Speakers, thud: Sound, knock: Sound, snort: Sound, horse_model: GlbModel, forms: list of Model, round: Model, cap: Model, box: Model, land: Copies, still: list of Copies, itself: truth, english: truth, late: f32, asked: list of text, wishes: truth, helps: f32
+
+woodwork = Material{rough: 0.45, metal: 0, glow: 0, grain: 0.1, fine: 20}
+cloth_like = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.18, fine: 30}
+snowy = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.06, fine: 5}
+needles = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 9}
+leather = Material{rough: 0.5, metal: 0, glow: 0, grain: 0.15, fine: 14}
+
+define actions(english: truth, up: truth) -> list of Action:
+    [
+        action("jump", ["space", "south"], if english then "Jump" else "Hopp"),
+        action("saddle", ["e", "west"], if up then (if english then "Off" else "Av") else if english then "On" else "Upp"),
+        action("slow", ["q", "l2"])
+    ]
+
+define begin_seat(_s: Screen) -> Seat:
+    ranch = new_ranch()
+    horse_model = choose read_glb(embed "horse.glb"):
+        ok(g) then on_card(g)
+        error(why) then stop_with(why)
+    box_form = model(stone_mesh(vec3(1, 1, 1), 0.02))
+    Seat{
+        ranch: ranch, render: new_render(), ui: new_ui(theme: day_theme()), steering: new_steering(actions(false, true)), camera: Camera{..new_camera(), turned: 2.2, far: 7, tilt: 0.2}, ears: new_speakers(),
+        thud: low_pass(struck(earth(), vec3(0.3, 0.12, 0.3), 3), 700), knock: struck(wood(), vec3(rail_long, 0.1, 0.1), 5),
+        snort: louder(shaped(blend([band_pass(drift(3, 5000), 900, 1.5), band_pass(drift(5, 3000), 380, 2)]), swell(0.04, 0.35)), 0.8),
+        horse_model: horse_model, forms: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), cap: model(turned_mesh([vec2(0, 0), vec2(0.54, 0), vec2(0.5, 0.14), vec2(0.36, 0.42), vec2(0.16, 0.8), vec2(0, 1)], 14)), box: box_form,
+        land: copies(model(land_mesh()), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), snow)]), snowy), still: still_things(box_form),
+        itself: true, english: false, late: 0, asked: [], wishes: false, helps: 14
+    }
+
+# All that never moves: the wood, the barn, the posts, the trunk and the wall.
+define still_things(box_form: Model) -> list of Copies:
+    edit green: list of Copy = []
+    edit white: list of Copy = []
+    loop n, t in trees():
+        c = Copy{at: t.at, turned: quat_about(vec3(0, 1, 0), t.turned), size: vec3(t.high, t.high, t.high), paint: scale(vec3(0.035, 0.12, 0.085), 0.8 + 0.5 * dice(n))}
+        green = append(green, c)
+        white = append(white, Copy{..c, paint: snow})
+    edit boxes: list of Copy = []
+    edit tops: list of Copy = []
+    edit logs: list of Copy = []
+    loop j in jumps():
+        turned = across_of(j)
+        y = land_at(j.at)
+        choose j.kind:
+            rails then:
+                loop side in [-1, 1]:
+                    post = add(j.at, turn(turned, vec3(side * (rail_long / 2 + 0.12), 0, 0)))
+                    foot = land_at(post)
+                    boxes = append(boxes, Copy{at: vec3(post.x, foot + 0.95, post.z), turned: turned, size: vec3(0.14, 2.1, 0.14), paint: linen})
+                    boxes = append(boxes, Copy{at: vec3(post.x, foot + 0.35, post.z), turned: turned, size: vec3(0.15, 0.3, 0.15), paint: red})
+                    tops = append(tops, Copy{at: vec3(post.x, foot + 2.04, post.z), turned: turned, size: vec3(0.2, 0.14, 0.2), paint: snow})
+            trunk then:
+                logs = append(logs, Copy{at: vec3(j.at.x, y + 0.25, j.at.z), turned: quat_times(turned, quat_about(vec3(0, 0, 1), 1.5707963)), size: vec3(0.6, 4, 0.6), paint: vec3(0.33, 0.21, 0.13)})
+                tops = append(tops, Copy{at: vec3(j.at.x, y + 0.53, j.at.z), turned: turned, size: vec3(3.5, 0.16, 0.44), paint: snow})
+            stones then:
+                loop i in 0 until 14:
+                    at = add(j.at, turn(turned, vec3((i % 7 - 3) * 0.57, 0, 0)))
+                    boxes = append(boxes, Copy{at: vec3(at.x, y + 0.2 + (i // 7) * 0.42, at.z), turned: turned, size: vec3(0.55, 0.41, 0.5), paint: scale(vec3(0.5, 0.5, 0.52), 0.8 + 0.4 * dice(i + 60))})
+                tops = append(tops, Copy{at: vec3(j.at.x, y + 0.86, j.at.z), turned: turned, size: vec3(4.05, 0.13, 0.56), paint: snow})
+    # The barn, red with white corners.
+    barn = quat_about(vec3(0, 1, 0), 0.6)
+    low = land_at(barn_at)
+    loop row in [[0, 2.2, 0, 8, 5, 13, 0], [0, 1.6, 6.55, 3, 3, 0.1, 1], [-4, 2.2, 6.5, 0.3, 5, 0.3, 2], [4, 2.2, 6.5, 0.3, 5, 0.3, 2], [4, 2.2, -6.5, 0.3, 5, 0.3, 2], [-1.55, 1.6, 6.6, 0.15, 3.1, 0.12, 2], [1.55, 1.6, 6.6, 0.15, 3.1, 0.12, 2], [0, 3.15, 6.6, 3.25, 0.15, 0.12, 2]]:
+        at = add(vec3(barn_at.x, low, barn_at.z), turn(barn, vec3(row[0], row[1], row[2])))
+        boxes = append(boxes, Copy{at: at, turned: barn, size: vec3(row[3], row[4], row[5]), paint: if row[6] is 0 then vec3(0.36, 0.045, 0.025) else if row[6] is 1 then vec3(0.05, 0.03, 0.03) else linen})
+    edit slabs: list of Copy = []
+    loop side in [-1, 1]:
+        lean = quat_times(barn, quat_about(vec3(0, 0, 1), side * -0.62))
+        at = add(vec3(barn_at.x, low + 5.9, barn_at.z), turn(barn, vec3(side * 2.3, 0, 0)))
+        slabs = append(slabs, Copy{at: at, turned: lean, size: vec3(6, 0.35, 14), paint: snow})
+    gable = Copy{at: add(vec3(barn_at.x, low, barn_at.z), turn(barn, vec3(0, 5.2, 0))), turned: quat_times(barn, quat_about(vec3(0, 0, 1), 0.7853982)), size: vec3(5, 5, 12.9), paint: vec3(0.36, 0.045, 0.025)}
+    [
+        copies(model(spruce(false)), keep_data(green), needles), copies(model(spruce(true)), keep_data(white), snowy), copies(box_form, keep_data(append(boxes, gable)), cloth_like),
+        copies(model(egg(0.2, 0.2, 1)), keep_data(logs), needles), copies(model(egg(0.4, 0.4, 1)), keep_data(tops), snowy), copies(box_form, keep_data(slabs), snowy)
+    ]
+
+define say(it: Seat, swedish: text, english: text) -> text: if it.english then english else swedish
+
+define screen_of(it: Seat, s: Screen) -> Part<Wish>:
+    up = is_up(it.ranch)
+    small = s.width / s.scale < 620
+    dares = it.ranch.steeds.items[it.ranch.horse.slot].dares
+    bars = slider(if it.ranch.high > dares then say(it, "För högt!", "Too high!") else say(it, "Bommar", "Rails"), it.ranch.high, height, low: 0.4, high: 1.9, step: 0.05)
+    act = button(if up then say(it, "Sitt av", "Get off") else say(it, "Sitt upp", "Get on"), saddle)
+    alone = toggle(say(it, "Rider själv", "Rides by itself"), it.itself, by_itself)
+    tongue = button(if it.english then "Svenska" else "English", language)
+    edit parts: list of Part<Wish> = [pinned(top_left, panel([bars, row([act, tongue]), alone], wide: if small then 250 else 290))]
+    if it.helps > 0:
+        help = if it.steering.by is "fingers" or small then say(it, "Styr med vänster tumme. Längst ut galopperar den.", "Steer with the left thumb. All the way out it gallops.") else if it.steering.by is "pad" then say(it, "Vänster spak rider, i botten blir det galopp. A hoppar, X sitter av.", "The left stick rides, all the way is a gallop. A jumps, X gets off.") else say(it, "W A S D rider, skift galopperar, Q skrittar, E sitter av och upp. Den hoppar själv.", "W A S D rides, shift gallops, Q walks, E gets off and on. It jumps by itself.")
+        parts = append(parts, pinned(top_right, panel([words(help)], wide: if small then 0 else 330)))
+    if small and it.helps > 0: parts = part(parts, 0, 1)
+    screen(parts + thumb_parts(it.steering, s, always: small))
+
+# Around the course by itself, over all the jumps.
+define itself_asks(g: Ranch) -> Asked:
+    f = g.crowd.figures.items[g.horse.slot]
+    if not is_up(g): return Asked{way: vec3(0, 0, 0), much: 0, pace: 0, jump: false, saddle: not g.comes}
+    # Straight at the middle of the next jump, and on through it.
+    edit way = vec3(0, 0, 0)
+    edit near: f32 = 1000
+    loop j in jumps():
+        r = norm(vec3(j.at.x, 0, j.at.z))
+        on = vec3(0 - r.z, 0, r.x)
+        to = vec3(j.at.x - f.at.x, 0, j.at.z - f.at.z)
+        far = magnitude(to)
+        if dot(to, on) > -1.5 and far < near and dot(f.at, r) > 0:
+            near = far
+            way = norm(add(to, scale(on, if far > 3 then far * -0.2 else 1.5)))
+    if near > 900:
+        r = norm(vec3(f.at.x, 0, f.at.z))
+        way = norm(add(vec3(0 - r.z, 0, r.x), scale(r, clamp((course - magnitude(vec3(f.at.x, 0, f.at.z))) * 0.2, -1, 1))))
+    part_of = g.steps % 2400
+    Asked{way: way, much: 1, pace: if part_of > 2250 then 1.7 else if part_of > 700 and part_of < 1900 then 6.4 else 3.8, jump: false, saddle: false}
+
+define frame(before: Seat, s: Screen) -> Seat:
+    edit it = before
+    loop did in ask(edit it.ui, s, screen_of(it, s)):
+        choose did.what:
+            height then: set_rails(edit it.ranch, did.value)
+            saddle then:
+                it.wishes = true
+                it.itself = false
+            by_itself then:
+                it.itself = did.on
+            language then:
+                it.english = not it.english
+    up = is_up(it.ranch)
+    it.steering.actions = actions(it.english, up)
+    st = steered(edit it.steering, rest_of(it.ui, s))
+    way = way_on_ground(edit it.camera, st.go.x, st.go.y)
+    much = magnitude2(st.go)
+    if much > 0.1 or length(st.down) > 0:
+        it.itself = false
+        it.helps = min(it.helps, 5)
+    it.helps -= s.step
+    loop name in st.down:
+        if not has(it.asked, name): it.asked = append(it.asked, name)
+    it.late = min(it.late + s.step, 0.07)
+    loop _i in 0 until 4:
+        if it.late >= tick:
+            it.late -= tick
+            asks = if it.itself then itself_asks(it.ranch) else Asked{way: way, much: much, pace: if st.fast then 10.5 else if wants(st, "slow") or much < 0.6 then 1.7 else 3.8, jump: has(it.asked, "jump"), saddle: it.wishes or has(it.asked, "saddle") and not has(before.asked, "saddle")}
+            it.wishes = false
+            it.asked = st.down
+            heard = stepped(edit it.ranch, asks)
+            sounds(edit it, heard)
+    draw_ranch(edit it, s, st)
+    draw_ui(edit it.ui, s)
+    speak(edit it.ears)
+    it
+
+define sounds(edit it: Seat, heard: Heard):
+    fast = magnitude(it.ranch.crowd.figures.items[it.ranch.horse.slot].speed)
+    loop at in heard.hooves: _ = play_at(edit it.ears, it.thud, at, 0.5 + min(1.3, fast * 0.14))
+    loop at in heard.rails: _ = play_at(edit it.ears, it.knock, at, 0.8)
+    if heard.snorts: _ = play_at(edit it.ears, it.snort, it.ranch.crowd.figures.items[it.ranch.horse.slot].at, 1.2)
+
+define thin(a: Vec3, b: Vec3, thick: f32, paint: Vec3) -> Copy:
+    off = sub(b, a)
+    Copy{at: mix(a, b, 0.5), turned: along_it(norm(off)), size: vec3(thick, thick, magnitude(off)), paint: paint}
+
+define draw_ranch(edit it: Seat, s: Screen, st: Steer):
+    g = it.ranch
+    h = g.crowd.figures.items[g.horse.slot]
+    m = g.crowd.figures.items[g.man.slot]
+    steed = g.steeds.items[g.horse.slot]
+    up = is_up(g)
+    all = skeletons(g.crowd, g.bodies, g.who)
+    pose = all.poses[g.horse.slot]
+    # Whom one looks at: the one who lies there when somebody has come off.
+    seen = if up then vec3(h.at.x + h.ahead.x * 0.6, h.at.y, h.at.z + h.ahead.z * 0.6) else if m.up < 0 then vec3(all.poses[g.man.slot].at.x, land_at(all.poses[g.man.slot].at), all.poses[g.man.slot].at.z) else m.at
+    clear = (from: Vec3, way: Vec3, far: f32) -> f32: clear_way(from, way, far)
+    who = Actor{at: seen, face: h.ahead, high: if up then 2.1 else 1.6, speed: if up then h.speed else m.speed}
+    goes = min(1, magnitude(h.speed) / 11)
+    small = s.width < s.height
+    it.camera.far = it.camera.far + ((if up then 6.2 else 4.6) + goes * 1.6 + (if small then 1.2 else 0) - it.camera.far) * min(1, s.step * 2)
+    eye = from_behind(edit it.camera, who, st.look.x + (if it.itself then s.step * 0.12 else 0), st.look.y, clear, s.step, Behind{..on_foot(), over: 0.05, fov: 0.85 + 0.12 * goes, follows: 0.9})
+    listen_from(edit it.ears, eye.from, norm(vec3(eye.at.z - eye.from.z, 0, eye.from.x - eye.at.x)))
+
+    edit scene = [it.land] + it.still
+    bones_now = steed_bones(h.build, pose, steed)
+    places = loop b in bones_now: collect NodePlace{at: b.at, turned: b.turned, size: vec3(1, 1, 1)}
+    # The last node of the file is the horse itself.
+    whole = Stance{places: append(places, NodePlace{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1)})}
+    scene = scene + actors_of(edit it.horse_model, [actor(vec3(0, 0, 0), whole)])
+
+    edit straps: list of Copy = []
+    edit pads: list of Copy = []
+    back = bones_now[1]
+    on_back = (x: f32, y: f32, z: f32) -> Vec3: add(back.at, turn(back.turned, vec3(x, y, z)))
+    loop row in [[0, 0.02, 0.09, 0.36, 0.1, 0.54], [0, 0.075, -0.15, 0.33, 0.15, 0.1], [0, 0.085, 0.33, 0.17, 0.16, 0.12]]:
+        pads = append(pads, Copy{at: on_back(row[0], row[1], row[2]), turned: back.turned, size: vec3(row[3], row[4], row[5]), paint: vec3(0.14, 0.055, 0.025)})
+    j = all.joints[g.man.slot]
+    head = bones_now[3]
+    loop side in [1, -1]:
+        ankle = if side > 0 then j.ankle_left else j.ankle_right
+        plate = if up and g.riders.items[g.man.slot].doing is sits then add(ankle, vec3(h.ahead.x * 0.06, -0.085, h.ahead.z * 0.06)) else on_back(side * 0.34, -0.62, 0.1)
+        straps = append(straps, thin(on_back(side * 0.27, -0.02, 0.1), add(plate, vec3(0, 0.1, 0)), 0.025, vec3(0.12, 0.05, 0.03)))
+        straps = append(straps, Copy{at: plate, turned: back.turned, size: vec3(0.13, 0.02, 0.1), paint: vec3(0.35, 0.35, 0.36)})
+        mouth = add(head.at, turn(head.turned, vec3(side * 0.06, -0.39, 0.3)))
+        hand = if up and g.riders.items[g.man.slot].doing is sits then (if side > 0 then j.wrist_left else j.wrist_right) else on_back(side * 0.05, 0.12, 0.42)
+        straps = append(straps, thin(mouth, hand, 0.016, vec3(0.12, 0.05, 0.03)))
+    scene = append(append(scene, copies(it.round, data(pads), leather)), copies(it.box, data(straps), leather))
+
+    loop k in 0 until 17:
+        found = keep(bones(g.crowd, g.who, all, k), (b: Bone) -> truth: b.paint.x >= 0)
+        if length(found) > 0:
+            b = found[0]
+            worn = Copy{at: b.at, turned: b.turned, size: b.size, paint: dressed(k)}
+            scene = append(scene, copies(it.forms[form_of(k)], data([worn]), if k is 3 or k is 4 or k is 7 or k is 10 then woodwork else cloth_like))
+            if k is 4:
+                top = add(b.at, turn(b.turned, vec3(0, b.size.y * 0.22, b.size.z * -0.04)))
+                cap_turned = quat_times(b.turned, quat_about(vec3(1, 0, 0), -0.25 - 0.4 * goes))
+                scene = append(scene, copies(it.cap, data([Copy{at: top, turned: cap_turned, size: vec3(b.size.x * 1.12, 0.36, b.size.z * 1.12), paint: red}]), cloth_like))
+                edit eyes: list of Copy = []
+                loop side in [-1, 1]: eyes = append(eyes, Copy{at: add(b.at, turn(b.turned, times(b.size, vec3(side * 0.2, 0.02, 0.43)))), turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), b.size.y), paint: vec3(0.03, 0.03, 0.04)})
+                scene = append(scene, copies(it.round, data(eyes), woodwork))
+
+    edit rails_now: list of Copy = []
+    loop r in g.rails:
+        b = g.bodies.items[r.id.slot]
+        loop piece_at in 0 until 5:
+            y = (piece_at - 2) * rail_long / 5
+            rails_now = append(rails_now, Copy{at: add(b.at, turn(b.turned, vec3(0, y, 0))), turned: b.turned, size: vec3(0.11, rail_long / 5, 0.11), paint: if piece_at % 2 is 0 then linen else red})
+    scene = append(scene, copies(it.box, data(rails_now), woodwork))
+    if length(g.prints) > 0: scene = append(scene, Copies{..copies(it.round, data(g.prints), snowy), shade: false})
+
+    # Snow that falls around whoever looks, and snow that flies.
+    edit flakes: list of Copy = []
+    loop p in g.puffs: flakes = append(flakes, copy(p.at, scale(vec3(1, 1, 1), p.size * min(1, p.left * 3)), snow))
+    many = if small then 160 else 300
+    loop i in 0 until many:
+        x = around(dice(i * 5) * 26 + s.time * 0.5 + sin(s.time * 0.7 + i) * 0.4, eye.from.x, 26)
+        y = around(dice(i * 5 + 1) * 13 - s.time * (0.8 + 0.5 * dice(i * 5 + 3)), eye.from.y, 13)
+        z = around(dice(i * 5 + 2) * 26 + s.time * 0.3, eye.from.z, 26)
+        # Small close to the eye, or one would be a ball.
+        wide = (0.016 + 0.02 * dice(i * 5 + 4)) * min(1, distance(vec3(x, y, z), eye.from) * 0.3)
+        flakes = append(flakes, copy(vec3(x, y, z), vec3(wide, wide, wide), vec3(1, 1, 1)))
+    scene = append(scene, Copies{..copies(it.round, data(flakes), snowy), shade: false})
+    draw_scene(edit it.render, view(s, eye, winter_light()), scene)
+
+# The same place in a box that repeats, `wide` across, with `middle` in its middle.
+define around(x: f32, middle: f32, wide: f32) -> f32:
+    off = (x - middle) / wide
+    middle + (off - floor(off) - 0.5) * wide
+
+# A low sun in a cold blue sky.
+define winter_light() -> Daylight:
+    Daylight{..day(15.6), sun: norm(vec3(-0.62, 0.3, 0.5)), sunlight: vec3(3.1, 2.25, 1.45), above: vec3(0.1, 0.27, 0.72), horizon: vec3(0.66, 0.68, 0.8), below: vec3(0.42, 0.5, 0.66), clouds: 0.22, bright: 1.15, reach: 34, fog: 260, haze: 0.0022}
+
+# How far one gets before the ground is in the way.
+define clear_way(from: Vec3, way: Vec3, far: f32) -> f32:
+    edit gone: f32 = 0
+    loop:
+        if gone >= far: return far
+        p = add(from, scale(way, gone))
+        if p.y < land_at(p) + 0.25: return max(0, gone - 0.3)
+        gone += 0.3
+    far
+
+define main(): show("In the saddle", 1280, 800, begin_seat, frame)

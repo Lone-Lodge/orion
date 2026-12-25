@@ -31,6 +31,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
   it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
   what one hears. `examples/skies` is a farm to try it on.
+- **`ride` orb** - a horse and somebody on it. The horse walks, trots, canters and gallops over
+  uneven ground, jumps what it dares, goes round posts and stops short at the rest; the rider gets
+  on and off, sways with it and is thrown. `motion` has the `horse` and its gaits, a `Hero` can
+  ride, and `examples/saddle` is a painted horse in the snow.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
