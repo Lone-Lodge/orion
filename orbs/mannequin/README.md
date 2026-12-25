@@ -1,8 +1,8 @@
 # mannequin
 
 The figure that everybody in a game can be until it has clothes of its own, and that looks good
-as it is: shells over a dark suit, joints that bend, a mask for a face, and three lights in a row
-over the heart. Three bodies: `ask_body()`, `embla_body()` and `bjorn_body()`.
+as it is: shells of blown metal with lists of rubber between, over a knitted suit, a band of dark glass
+for eyes, and the stars of Orion on the chest. Three bodies: `ask_body()`, `embla_body()` and `bjorn_body()`.
 
 ```orion
 type Game: crowd: Crowd, who: World, bodies: Column<Body>, render: Render, mannes: Mannes
@@ -35,8 +35,8 @@ getting up in `motion`, climbing and carrying in [`hero`](../hero), riding in [`
 
 ## What it costs
 
-A body is 24,000 triangles close by, 6,500 from 7 metres and 1,400 from 22: `whole_until` and `plain_from`
-in `Mannes`. The card bends them. Each body makes a program about half a megabyte larger, and only those that are used.
+A body is 53,000 triangles close by, 15,000 from 5 metres and 1,600 from 22: `whole_until` and `plain_from`
+in `Mannes`. The card bends them. Each body makes a program 1.2 megabytes larger, and only those that are used.
 
 ## What it does not do
 
