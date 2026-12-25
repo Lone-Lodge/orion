@@ -468,7 +468,7 @@ static void cell_give(heap_head *cell) {
  * own chain of waiting values, so that it seldom has to stand in line for the
  * lock. All of it goes back in heap_thread_done(). */
 static ORION_TLS heap_head *own_waiting = NULL;
-static ORION_TLS struct { heap_head *first; int count; } own_cells[HEAP_CLASSES];
+static ORION_TLS struct { heap_head *first; int count, took; } own_cells[HEAP_CLASSES];
 
 static heap_head **own_next(heap_head *cell) { return (heap_head **)(cell + 1); }
 static int own_batch(int class) { int n = (int)(65536 / class_size[class]); return n > 256 ? 256 : n; }
@@ -762,8 +762,11 @@ __attribute__((noinline)) static heap_head *own_take(size_t size, size_t room) {
     }
     int class = class_of[(size + 15) / 16];
     if (!own_cells[class].first) {
+        /* A few at first, for what is not used is given back, and more for each time. */
+        int all = own_batch(class), more = own_cells[class].took ? own_cells[class].took * 2 : 8;
+        own_cells[class].took = more = more < all ? more : all;
         heap_enter();
-        for (int i = own_batch(class); i > 0; i--) own_push(class, small_take(class));
+        while (more-- > 0) own_push(class, small_take(class));
         heap_leave();
     }
     return own_pop(class);
@@ -781,8 +784,10 @@ static void heap_thread_done(void) {
     if (own_waiting) heap_tidy(&own_waiting, 0x7fffffffffffffffLL);
     for (int i = 0; i < OWN_NOTES; i++)
         if (own_notes[i].cell) note_settle(i);
-    for (int c = 0; c < class_count; c++)
+    for (int c = 0; c < class_count; c++) {
+        own_cells[c].took = 0;
         if (own_cells[c].first) own_shrink(c, 0);
+    }
 }
 
 static void heap_loop_begins(void) {
