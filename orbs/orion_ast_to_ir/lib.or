@@ -2586,6 +2586,26 @@ define otir_mangle(orb: text, name: text) -> text:
     else:
         otir_scope(orb) + "__" + apart_plain(orb, name)
 
+# A default is filled in where the call stands, which may be an orb that does not
+# see what the default names.
+define named_at_home(node: table) -> table:
+    kind = get_or(node, "kind", "")
+    if kind is "Ident": return set(node, "name", otir_resolve(get(node, "name")))
+    if kind is not "Call": return node
+    edit args: [table] = []
+    loop arg in get_list(node, "args"):
+        args = append(args, named_at_home(arg))
+    set(set(node, "callee", otir_resolve(get(node, "callee"))), "args", args)
+
+define default_of(callee: text, index: number) -> table:
+    node: table = slot_get(otir_k2("pdefault", callee, "{index}"))
+    if not slot_has(otir_k1("declorb", callee)): return node
+    here = slot_get("otir:curorb")
+    slot_set("otir:curorb", slot_get(otir_k1("declorb", callee)))
+    named = named_at_home(node)
+    slot_set("otir:curorb", here)
+    named
+
 # The name a callee resolves to FROM the orb currently being lowered: its own
 # private of that name if it has one, else the global (pub/extern/builtin) name.
 # Does `f` hand `target`'s exports onward? Follows ONLY `public use` edges, so a
@@ -3294,7 +3314,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if na_filled[na_d] is 0:
                 na_dk = otir_k2("pdefault", callee_g, "{na_d}")
                 if slot_has(na_dk):
-                    edit na_def = slot_get(na_dk)
+                    edit na_def = default_of(callee_g, na_d)
                     # `caller()` as a default means the place of THE CALL, not
                     # the place of the default. That is the whole difference
                     # from `here()`: the characters `caller()` are written in
@@ -5638,6 +5658,8 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
             its_fn = known_fn(fn_value, arg_ids[i])
             if its_fn is not "" and depth < 4:
                 known_fns = known_fns + " {i}@" + its_fn
+            # What it answers may be all that tells the type.
+            binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), got, gens, binds)
         else:
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), if is_dynamic_read(fn_value, arg_ids[i], true) then "_" else got, gens, binds)
     binds = follow_binds(gens, binds)
@@ -5676,7 +5698,8 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         want = slot_get("otir:paramtype:" + callee + ":{i}")
         if is_fn_type(want):
             given = handed_fn_type(get_value_type(fn_value, arg_ids[i]))
-            handed = if given is handed_fn_type(want) then want else given
+            answer = fn_answer(ast_type_to_ir_with_scope(get_map(params[i], "type"), scope))
+            handed = if given is not handed_fn_type(want) and answer is "" then given else (if answer is "" then want else given + "=" + answer)
             slot_set(otir_k2("instfn", inst, "{i}"), handed)
             slot_set("otir:paramtype:" + inst + ":{i}", handed)
             if known_fns is not "":
