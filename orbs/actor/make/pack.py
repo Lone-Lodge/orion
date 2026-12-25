@@ -55,6 +55,8 @@ e=np.concatenate([np.asarray(Image.open(D+'eye%s.png'%s).convert('RGB')) for s i
 h=np.load(D+'hair.npz');tex=np.asarray(Image.open('/home/user/scan/einar/textures/einar.hair.color.tif').convert('L')).astype(np.float32)/255
 dirt=np.asarray(Image.open('/home/user/scan/einar/textures/face/einar.beard.dirt.tif').convert('L')).astype(np.float32)/255
 print('tex',tex.mean(),dirt.mean())
+from scipy.ndimage import gaussian_filter
+LK=gaussian_filter(np.random.default_rng(5).random((1024,1024)).astype(np.float32),4,mode='wrap');LK=(LK-LK.mean())/LK.std()   # locks: some millimetres across
 P=10;pts=[];val=[];dr=[];kind=[];wide=[];rng=np.random.default_rng(3)
 def samp(t,uv): return t[np.clip(((1-uv[:,1])*t.shape[0]).astype(int),0,t.shape[0]-1),np.clip((uv[:,0]*t.shape[1]).astype(int),0,t.shape[1]-1)]
 for n in ['beard','beard.messy','mustache','mustache.messy','eyebrows','eyelashes','hair','hair.messy','hair_ears','hair_nose']:
@@ -65,7 +67,7 @@ for n in ['beard','beard.messy','mustache','mustache.messy','eyebrows','eyelashe
         if L_==1:q[i]=a;continue
         x=np.linspace(0,L_-1,P);j=np.minimum(x.astype(int),L_-2);f=(x-j)[None,:,None];q[i]=a[:,j]*(1-f)+a[:,j+1]*f
     len_=np.linalg.norm(np.diff(q,axis=1),axis=2).sum(1);ok=len_>.0008
-    pts.append(q[ok]);m=ok.sum();val.append(np.clip((rng.random(m)+2*samp(tex,uv[ok])-1),0,1) if n!='eyelashes' else rng.random(m));dr.append(samp(dirt,uv[ok]))
+    pts.append(q[ok]);m=ok.sum();val.append(np.clip((rng.random(m)+2*samp(tex,uv[ok])-1)-.32*np.clip(samp(LK,uv[ok])+.1,0,1),0,1) if n!='eyelashes' else rng.random(m));dr.append(samp(dirt,uv[ok]))
     kind.append(np.full(m,1 if n=='eyelashes' else 0 if 'hair' in n else 2 if 'brow' in n else 3))
     print(n,m,'len',len_[ok].mean(),'val',val[-1].mean())
 q=np.concatenate(pts);val=np.concatenate(val);dr=np.concatenate(dr);kind=np.concatenate(kind)
@@ -76,6 +78,7 @@ dens=np.zeros(dim,np.float32)
 def cell(p): return np.clip(((p-lo)/G).astype(int),0,dim-1)
 c=cell(q.reshape(-1,3));seg=np.linalg.norm(q[:,1:]-q[:,:-1],axis=2);seg=np.concatenate([seg,seg[:,-1:]],1).ravel()*.9
 np.add.at(dens,tuple(c.T),seg*1.0e-4/G**3*0.8)   # optical depth per metre: n*len*width/volume
+np.save(D+'dens.npy',dens)
 hard=np.zeros(dim,bool)
 for f in ['head']+[x for x in cloth ]:
     z=np.load(D+f+'.npz');v=ax(z['v'])-mid;t=z['lv'][z['tri']].reshape(-1,3)
