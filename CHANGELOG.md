@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
+  and **each place its own colours** that mix as one goes between them. Both can be seen in the
+  cave of `examples/island`.
 - **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
   finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
 - **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
@@ -27,6 +30,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
+- **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
+  picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.

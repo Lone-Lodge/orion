@@ -8,6 +8,7 @@
 #   for a look of your own: own_look  stand_whole  stand_cut  Cutout  own_form  own_depth  Surface  Air  Skin  lit  lit_with  mirrored
 #   lit_but_sun  lit_skin  sun_into  skin_look  behind_at  sun_at  finished  sky  noise  noise_slope  uneven
 #   Heavens  on_sky  way_on_sky  whole_sky
+#   Pupil  new_pupil  see_anew  Mood  new_mood  mix_moods  MoodPlace  mood_at
 #   Mist  new_mist  Bank  Fog  new_fog  InAir  own_mist  mist_at  in_mist  through_mist
 #
 #   edit r = new_render()
@@ -1515,14 +1516,102 @@ define see_soft(f: Flat, air: Air, depths: Picture, sharp: Picture, lens: Lens) 
         if there < away and there < lens.sharp_at: near += reaches
     vec4(sum.x / 57, sum.y / 57, sum.z / 57, clamp(max(own * 0.8 - 0.4, near / 56 * 2.5), 0, 1))
 
+# --- An eye that gets used to the light, and the colours of a place ---
+
+# How an eye gets used to the light. `evens` is how much of the difference it takes away: at
+# 1 a cave is as light as a meadow, and at 0 nothing happens. It never shows things more than
+# `opens` times twice as bright, or `closes` times half as bright. It takes `to_dark` seconds
+# to see most of what is in the dark, and `to_light` to stand the light again.
+public type Pupil: evens: f32, opens: f32, closes: f32, to_dark: f32, to_light: f32
+
+public define new_pupil(evens: f32 = 0.6) -> Pupil:
+    example new_pupil(0.5).evens is 0.5
+    Pupil{evens: evens, opens: 2.5, closes: 1.5, to_dark: 3, to_light: 0.9}
+
+# The colours a picture is given last. `darks` and `lights` are what is dark and what is
+# light multiplied by, `colourful` how strong colours are, 0 for grey, `contrast` how far dark
+# and light are from each other, and `shown` how bright it is. All of them are 1 in `new_mood`.
+public type Mood: darks: Vec3, lights: Vec3, colourful: f32, contrast: f32, shown: f32
+
+public define new_mood() -> Mood:
+    example new_mood().contrast is 1
+    Mood{darks: vec3(1, 1, 1), lights: vec3(1, 1, 1), colourful: 1, contrast: 1, shown: 1}
+
+# One mood on its way to another, 0 to 1.
+public define mix_moods(a: Mood, b: Mood, part: f32) -> Mood:
+    example mix_moods(new_mood(), Mood{..new_mood(), colourful: 0}, 0.25).colourful is 0.75
+    Mood{darks: mix(a.darks, b.darks, part), lights: mix(a.lights, b.lights, part), colourful: a.colourful + (b.colourful - a.colourful) * part, contrast: a.contrast + (b.contrast - a.contrast) * part, shown: a.shown + (b.shown - a.shown) * part}
+
+# A place with a mood of its own, all of it within `within` metres and less and less for
+# `fades` metres more.
+public type MoodPlace: at: Vec3, within: f32, fades: f32, mood: Mood
+
+# The mood where somebody is. A place later in the list lies over those before it.
+public define mood_at(everywhere: Mood, places: list of MoodPlace, eye: Vec3) -> Mood:
+    example mood_at(new_mood(), [], vec3(0, 0, 0)).shown is 1
+    edit m = everywhere
+    loop p in places:
+        away = distance(p.at, eye)
+        if away < p.within + p.fades: m = mix_moods(m, p.mood, 1 - soft_step(p.within, p.within + max(p.fades, 0.001), away))
+    m
+
+# What `see_light` is told. `at_once` is 1 when there is nothing to get used to.
+type Pupils: evens: f32, opens: f32, closes: f32, to_dark: f32, to_light: f32, step: f32, at_once: f32
+
+# How strong light is to an eye that needs no getting used to, as `on_screen` gets it: a day
+# outdoors. `middle_grey` is what looks as far from white as from black.
+calm_light = 0.42
+middle_grey = 0.18
+
+# How much brighter to show things when what one sees is `strong`, in steps of twice as bright.
+define opened(strong: f32, p: Pupils) -> f32:
+    clamp(p.evens * log2(calm_light / max(strong, 0.0001)), 0 - p.closes, p.opens)
+
+# From `was` towards `goal`. The last bit is not slower and slower, or the few digits
+# of a pixel would stop it before it is there.
+define got_used(was: f32, goal: f32, p: Pupils) -> f32:
+    part = 1 - exp(0 - p.step * 2 / (if goal > was then p.to_dark else p.to_light))
+    by = max(abs(goal - was) * part, p.step * 0.1)
+    was + clamp(goal - was, 0 - by, by)
+
+# For the only pixel of a picture: how much brighter to show the next ones. What is in the middle counts more,
+# and it is how light things look and not how much light there is that is added up,
+# or one lamp would make all the rest black.
+define see_light(_f: Flat, air: Air, smallest: Picture, was: Picture, pupils: Pupils) -> Vec4:
+    edit sum: f32 = 0
+    edit weight: f32 = 0
+    loop i in 0 until 64:
+        x = (i % 8 + 0.5) / 8
+        y = (i // 8 + 0.5) / 8
+        c = colour_at(smallest, x, y)
+        w = 1.1 - 2 * ((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5))
+        sum += w * log2(max(strength(c) * air.bright, 0.0001))
+        weight += w
+    goal = opened(pow(2, sum / weight), pupils)
+    vec4(if pupils.at_once > 0 then goal else got_used(colour_at(was, 0.5, 0.5).x, goal, pupils), 0, 0, 1)
+
+# What the colours of a place do to light that is as bright as it will be shown.
+define in_mood(light: Vec3, mood: Mood) -> Vec3:
+    c = scale(light, mood.shown)
+    strong = dot(c, vec3(0.2126, 0.7152, 0.0722))
+    # Dark and light are drawn apart round what is neither, and colours stay the colours they are.
+    apart = pow(max(strong, 0.00001) / middle_grey, mood.contrast - 1)
+    tint = scale(mix(mood.darks, mood.lights, soft_step(0, 0.7, strong * apart)), apart)
+    d = mix(vec3(strong, strong, strong), c, mood.colourful)
+    vec3(max(d.x, 0) * tint.x, max(d.y, 0) * tint.y, max(d.z, 0) * tint.z)
+
 # Light becomes the colours of a screen, with the glow in it.
-define develop(f: Flat, air: Air, drawn: Picture, glow: Picture, missing: Picture, soft: Picture) -> Vec4:
+define develop(f: Flat, air: Air, drawn: Picture, glow: Picture, missing: Picture, soft: Picture, used_to: Picture, mood: Mood) -> Vec4:
     s = colour_at(soft, f.on.x, f.on.y)
     c = mix4(colour_at(drawn, f.on.x, f.on.y), s, s.w)
     m = colour_at(missing, f.on.x, f.on.y)
     g = colour_at(glow, f.on.x, f.on.y)
     seen = vec3(max(c.x - m.x, c.x * 0.3), max(c.y - m.y, c.y * 0.3), max(c.z - m.z, c.z * 0.3))
-    on_screen(mix(seen, scale(vec3(g.x, g.y, g.z), 1 / 2.95), 0.07), air.bright)
+    light = mix(seen, scale(vec3(g.x, g.y, g.z), 1 / 2.95), 0.07)
+    # `shown` below 0 says that nobody asked for any of it.
+    if mood.shown < 0: return on_screen(light, air.bright)
+    bright = air.bright * pow(2, colour_at(used_to, 0.5, 0.5).x)
+    on_screen(in_mood(scale(light, bright), mood), 1)
 
 type Last: soften: f32
 
@@ -1879,7 +1968,7 @@ public type Heavens: shade: Given, sky: Given, wide: f32
 # one that is seen, sideways and down: 2 is the best, and 0 lets it be chosen by how large
 # the window is and how fast the card turns out to be. `fault` is how many pixels a piece of
 # a `fine_model` may be from where it should be. `hides` leaves out what is behind other things.
-public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, hold: Look, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
+public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
@@ -1903,11 +1992,11 @@ far_away = 900
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_render(fine: f32 = 0) -> Render:
     Render{
-        fine: fine, fault: 0.6, hides: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true), cutting: none, bounce: 2, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)), blank: look(shader_of(whole), shader_of(paint_black), plain: true),
+        fine: fine, fault: 0.6, hides: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true), cutting: none, bounce: 2, turned: 0, kept: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)), blank: look(shader_of(whole), shader_of(paint_black), plain: true),
         sky: look(shader_of(whole), shader_of(paint_sky), deep: true), lay: look(shader_of(in_corner), shader_of(as_it_is), plain: true), open: look(shader_of(whole), shader_of(see_open), plain: true),
         even: look(shader_of(whole), shader_of(even_out), plain: true), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true), spread: look(shader_of(whole), shader_of(spread_glow), light: true),
-        develop: look(shader_of(whole), shader_of(develop), plain: true),
+        see_light: look(shader_of(whole), shader_of(see_light), plain: true), develop: look(shader_of(whole), shader_of(develop), plain: true),
         hold: look(shader_of(whole), shader_of(gather_over), plain: true), held: [], holds: false, held_from: seen_nowhere, shifted: 0,
         last: look(shader_of(whole), shader_of(put_together)), white: picture(1, 1, [4294967295]), nothing: picture(1, 1, [0]),
         near_shade: picture(shade_pixels, shade_pixels, []), far_shade: picture(shade_pixels, shade_pixels, []),
@@ -2365,7 +2454,8 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     # `behind` has done what it was for, and is as large as what is made soft.
     blurs = v.eye.sharp_at > 0 and v.eye.blur > 0
     if blurs: draw_whole(r.see_soft, here.behind, [lent, here.depths, here.glow[0], one(Lens{sharp_at: v.eye.sharp_at, blur: v.eye.blur})])
-    draw_whole(r.develop, here.colours, [lent, here.drawn, here.glow[1], here.missing, if blurs then here.behind else r.nothing])
+    used_to = get_used(edit r, v, lent, here.glow[length(here.glow) - 1])
+    draw_whole(r.develop, here.colours, [lent, here.drawn, here.glow[1], here.missing, if blurs then here.behind else r.nothing, used_to, one(mood_shown(r))])
     if gathers(r, v):
         sum = gathered(edit r, v, lent, steady)
         draw_on_screen()
@@ -2376,6 +2466,33 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
         draw(r.last, 3, 1, [here.colours, one(Last{soften: if r.width < v.width * 1.9 then 1 else 0})])
     if r.bounce > 0: r.made = [Pictures{..here, rough_open: here.open_before, open_before: here.rough_open, depths: here.depths_before, depths_before: here.depths}]
     r.before = [air]
+
+# What `develop` is told, with `shown` below 0 when there is nothing to tell.
+define mood_shown(r: Render) -> Mood:
+    choose r.mood:
+        some(m) then m
+        none then if r.pupil is none then Mood{..new_mood(), shown: 0 - 1} else new_mood()
+
+# Lets the eye get used to the light in this picture, and answers how much it is by now.
+define get_used(edit r: Render, v: View, air: Given, smallest: Given) -> Given:
+    choose r.pupil:
+        some(p) then:
+            if length(r.used_to) is 0: r.used_to = [light_picture(1, 1), light_picture(1, 1)]
+            now = r.used_to[1]
+            was = r.used_to[0]
+            # Stills have no time between them.
+            at_once = if r.is_used and v.step > 0 then 0 else 1
+            draw_whole(r.see_light, now, [air, smallest, was, one(Pupils{evens: p.evens, opens: p.opens, closes: p.closes, to_dark: max(p.to_dark, 0.01), to_light: max(p.to_light, 0.01), step: v.step, at_once: at_once})])
+            r.used_to = [now, was]
+            r.is_used = true
+            now
+        none then r.nothing
+
+# After a cut in a film, or when somebody is somewhere else at once: the eye has been there for long.
+# no example: it changes what is drawn next - proven by tools/screen_test.sh
+public define see_anew(edit r: Render):
+    r.is_used = false
+    r.holds = false
 
 # What the sky has is laid in pictures that every look reads already: the shadows of clouds under what
 # the sun sees far away, and the sky itself under the blocks. They get larger the first time.
@@ -2756,6 +2873,37 @@ define test_many_models_lie_in_one():
             if f.a is not f.b: seen = append(seen, laid.mesh.corners[f.a].at)
     require seen is (loop f in b.faces: collect b.corners[f.a].at)
 
+define test_an_eye_gets_used_to_the_light():
+    p = Pupils{evens: 0.5, opens: 2, closes: 1, to_dark: 3, to_light: 1, step: 0.016, at_once: 0}
+    require abs(opened(calm_light, p)) < 0.001
+    require abs(opened(calm_light / 4, p) - 1) < 0.001 and opened(0, p) is 2 and opened(1000, p) is -1
+    # As far with many pictures as with few, there in the end, and faster towards the light.
+    many: f32 = after(0, 2, 180, p)
+    few: f32 = after(0, 2, 45, Pupils{..p, step: 0.064})
+    require many > 1.6 and many < 2 and abs(many - few) < 0.02
+    require after(0, 2, 1200, p) is 2 and after(2, 0, 60, p) < 0.4
+
+define after(from: f32, goal: f32, pictures: number, p: Pupils) -> f32:
+    edit x = from
+    loop _i in 0 until pictures: x = got_used(x, goal, p)
+    x
+
+define test_a_mood_lies_where_its_place_is():
+    cold = Mood{..new_mood(), colourful: 0.5, darks: vec3(0.5, 1, 2)}
+    places = [MoodPlace{at: vec3(10, 0, 0), within: 2, fades: 4, mood: cold}]
+    require mood_at(new_mood(), places, vec3(9, 0, 0)).colourful is 0.5
+    require mood_at(new_mood(), places, vec3(3, 0, 0)).colourful is 1
+    part = mood_at(new_mood(), places, vec3(6, 0, 0)).darks
+    require part.x > 0.5 and part.x < 1 and part.z > 1 and part.z < 2
+
+define test_an_even_mood_changes_nothing():
+    c = in_mood(vec3(0.3, 0.2, 0.05), new_mood())
+    require abs(c.x - 0.3) < 0.0001 and abs(c.y - 0.2) < 0.0001 and abs(c.z - 0.05) < 0.0001
+    grey = in_mood(vec3(0.3, 0.2, 0.05), Mood{..new_mood(), colourful: 0})
+    require abs(grey.x - grey.z) < 0.0001
+    harder = in_mood(vec3(0.02, 0.02, 0.02), Mood{..new_mood(), contrast: 1.3})
+    require harder.x < 0.02 and in_mood(vec3(1, 1, 1), Mood{..new_mood(), contrast: 1.3}).x > 1
+
 define test_the_day_goes_round():
     require day(9).sun.x > 0 and day(15).sun.x < 0
     require day(12).stars is 0 and day(23).stars is 1
@@ -2769,7 +2917,7 @@ define nothing_given() -> Given:
 define a_render() -> Render:
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
+    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
 
 define test_only_what_stands_the_same_is_drawn_as_deep_first():
     stands = (name: text) -> Look: Look{id: 0, name: name, inputs: []}
