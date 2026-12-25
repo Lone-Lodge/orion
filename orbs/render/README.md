@@ -41,6 +41,8 @@ define main():
   them, so some fifty is a good number.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
+- **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
+  is sharp four metres away. The orb [`camera`](../camera) has eyes for games and films.
 - **What is not seen is not drawn**, and not what is smaller than half a pixel. The card
   finds that out by itself for each list of 64 items or more, for the eye and for each
   shadow, so put a whole world in one list. `from` and `until` in `Copies` are how many
@@ -94,9 +96,9 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | | |
 |---|---|
 | for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
-| eye and light | `eye_round` `way_to` `day` |
+| eye and light | `eye_at` `eye_round` `way_to` `day` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `own_form` `own_depth` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
@@ -130,7 +132,8 @@ It is drawn with up to two pixels for each that is seen, sideways and down, and 
 when the card is late. `new_render(1.5)` settles it.
 
 A look with corners of its own may move them farther out than the model reaches: say so in
-`Model.reach`, or put 0 there and all of them are always drawn. The number of an item in
+`Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is
+such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. The number of an item in
 such a look is its number among those that are drawn.
 
 ## What it does not do

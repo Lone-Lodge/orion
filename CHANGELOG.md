@@ -13,34 +13,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
-- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
-  for mouse, finger, keys and pads. What the person did comes back as the program's own
-  words, letters are sharp at every size, and an AI can read and press it all as text.
-  `examples/menu` is a lighthouse with the menus of a whole game.
-- **`ui` for games with much to keep in order**: things dragged between places, windows one
-  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
-  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
-  a small strategy game with all of it.
-- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
-  `command`, and `text_field_at`.
-- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
-- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
-  `.wav` is dropped in the page, or given to the program when it is run.
-- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
-  models from Blender. Finds hips, back, arms and legs in a model by itself.
-- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
-  movements: thousands that stand still, or each in a stance of its own, bent by the card.
-- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
-  stereo, once or going round, at any speed.
-- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
-- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
-- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
-  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
-  something happened, and the rules can change while it runs. `examples/magic` is a glade to
-  try them in.
-- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
-  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
-  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
   should hold, and it tells whether it does, the shortest way to make it go wrong, how many
   the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
@@ -55,23 +27,95 @@ versions follow [Semantic Versioning](https://semver.org/).
   `examples/marbles` is a game to try it on, in windows and pages at once.
 - **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
   pages, a WebSocket at the same port, where the page itself is had too.
+- **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
+  over with the same step, the same places and the same window. A fault in the code leaves
+  the game as it was. It works for programs with a bridge or a window.
+- **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
+  reach the game in the browser while it runs.
+- **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
+  the above. `examples/play` is a small one.
+- **`throng` orb** - thousands of people at once: they walk to where they are going round
+  whatever stands there, keep apart, flee, and scare each other. Those close to the eye are
+  whole figures of `motion`, and the others are drawn by the card from recordings of the same.
+  `examples/market` is a square full of them, in a window and in a page.
+- **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
+- **`mind` orb** - figures that see and hear, remember who did what, tell each other, and work
+  out from the rules of `ability` what would help: fire is put out with water from the well
+  because the rules say so. They share the work, hand on buckets, and can say why they do
+  what they do. `examples/neighbours` is a village to light and see.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
+- **`film` orb** - scenes on a timeline, written as text: who stands where, what is said,
+  heard, lit and seen. They go over into play and back, choices turn the story, and time can
+  be dragged and the text changed while it is shown. `examples/stranded` is a film to play.
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
+- **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
+  ending up in a wall, from above, and cameras that are told as in a film (close-up, over
+  the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
+  can be the camera. In `render` an eye can lean and be out of focus. `examples/cabin` has
+  them all.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
+- **`hero` orb** - a figure that somebody steers: it walks, runs, jumps, climbs walls, comes up
+  over edges, rides lifts, and lifts, carries and throws what is loose. `examples/tower` is a
+  ruin to try it in, from behind or through its eyes.
+- **`steer` orb** - keys, mouse, pad and fingers as one: where to go, how to look, and which
+  actions are wanted, with a thumb stick and round buttons for a telephone.
+- **`window` tells more**: how far the sticks of a pad are pushed, several fingers at once,
+  and with `window_keep_mouse` how the mouse was moved while it is hidden.
+- **`water` orb** - water that runs over the ground, presses on walls, carries what floats and
+  tears down what does not hold, the same on every machine and in a page. `examples/dam` is a
+  lake above a village, and a dam to break.
+- **`press` in `fracture`** - a push from the side on what stands, from water or wind: a wall
+  holds as long as it is thick enough.
+- **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
+  walled town with gates, streets and a square, a line a village, and a line on a hillside
+  a cave to walk into. `examples/realm` is a country to draw them on.
+- **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
+  so that a whole town can be followed while it is drawn.
+- **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
+  is in the way, go along with what they are fastened to, tear when pulled too hard and can be
+  cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
+  of them to pull and cut in.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
-  `examples/blaze` is a village to light, put out and blow up.
+  `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of
+  `render`, and `blown` lets blasts and heat make holes in it.
+- **`tune` orb** - sounds and music as a text of parts, that a person or an AI writes and
+  changes while it is heard: voices with notes, scales and chords, sounds for what happens,
+  and dials that the game turns. What is wrong is told with line and place, and the music
+  goes on. `examples/tunes` is a camp at night to try it in.
+- **Notes in `sound`** - `counted`, `pitch_in`, `plucked`, `held_notes` and `each_beats` keep
+  time to the sample, `string_by` is a string, `sides` a sound for each ear, `swap_sound`
+  puts one sound in the place of another without a click, and `play_on_beat` waits for the
+  music.
+- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
+  `.wav` is dropped in the page, or given to the program when it is run.
+- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
+  models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
+  movements: thousands that stand still, or each in a stance of its own, bent by the card.
+- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
+  stereo, once or going round, at any speed.
+- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
+- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
   glade full of them to lead about and throw balls at.
-- **`players` orb** - several players in the same world. Only what the hands do is sent; what
-  one does is seen at once, and time is turned back where a guess about the others was
-  wrong. Works over a net that is late and loses things, and one can come and go at any time.
-  `examples/marbles` is a game to try it on, in windows and pages at once.
-- **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
-  pages, a WebSocket at the same port, where the page itself is had too.
-- **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
-  should hold, and it tells whether it does, the shortest way to make it go wrong, how many
-  the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
-  `examples/playtest` tests a bridge with people on it, and a board one can draw in.
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
@@ -80,13 +124,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
   being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
   handed over. `examples/bridge` shows it.
-- **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
-  over with the same step, the same places and the same window. A fault in the code leaves
-  the game as it was. It works for programs with a bridge or a window.
-- **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
-  reach the game in the browser while it runs.
-- **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
-  the above. `examples/play` is a small one.
 - **`orbit ask picture`** - what the running game shows, as a file in `build/pictures`, so an
   AI can look at what it changed. The game gives it with `picture_asked` and `give_picture`.
 - **`png` orb** - writes a picture as a PNG file.

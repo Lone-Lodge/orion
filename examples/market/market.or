@@ -1,0 +1,642 @@
+# A square on the evening of a feast, with thousands of people who walk about, listen to the
+# music, eat, and keep out of each other's way. Call them, scare them, put up a fence in their
+# way, or go among them. All of it can be turned back in time.
+#
+#   orbit run market.or           in a window: 1 to 5 choose a tool, Z goes a second back, up
+#                                 and down make more people or fewer
+#   orbit run market.or -- count  how long a step takes, and where everybody ended up
+#   orbit web market.or           for the page, where index.html has the buttons
+
+use gpu
+use motion
+use physics
+use render
+use shape
+use throng
+use window
+use world
+
+type Fence: from: Vec3, to: Vec3
+type Bang: at: Vec3, step: number
+
+# The square now. `party` is the number of the place where one has called them, and `lying`
+# who in the throng each figure in `crowd` is, those who were thrown and have not got up.
+type Town: people: Throng, party: number, who: World, bodies: Column<Body>, space: Space, crowd: Crowd, lying: table of number, fences: list of Fence, bangs: list of Bang, came: number, steps: number
+
+# What the player did in a step. The same square and the same moves give the same again.
+type Move: many: number, does: number, at: Vec3, to: Vec3
+
+# The square now, what was done in every step since `first`, and how it stood each second.
+type Play: now: Town, steps: number, moves: list of Move, kept: list of Town, first: number
+
+tick = 0.016666667
+between = 60
+most_kept = 40
+wide = 62.0
+deep_out = 54.0
+raised = 1.6
+nothing = Vec3{x: 0, y: 0, z: 0}
+
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# --- The square ---
+
+type House: at: Vec3, size: Vec3, paint: Vec3, turned: truth
+
+plasters = [vec3(0.86, 0.66, 0.42), vec3(0.8, 0.45, 0.3), vec3(0.85, 0.78, 0.64), vec3(0.62, 0.68, 0.66), vec3(0.78, 0.55, 0.45), vec3(0.72, 0.62, 0.36)]
+
+# Houses in rows, with streets out between them.
+define houses() -> list of House:
+    edit out: list of House = []
+    edit n = 0
+    rows = [vec4(-62, -36, -46, 0), vec4(-26, 26, -46, 0), vec4(36, 62, -46, 0), vec4(-62, -8, 46, 0), vec4(4, 40, 46, 0), vec4(50, 62, 46, 0), vec4(-34, -7, 54, 1), vec4(4, 34, 54, 1), vec4(-34, 34, -54, 1)]
+    loop r in rows:
+        edit from = r.x
+        loop:
+            if r.y - from < 5: break
+            long = min(r.y - from, 8 + dice(n + 40) * 5)
+            real_long = if r.y - from - long < 5 then r.y - from else long
+            high = 9 + dice(n + 70) * 6
+            middle = from + real_long / 2
+            paint = scale(plasters[n * 5 % 6], 0.85 + 0.2 * dice(n))
+            out = append(out, if r.w is 0 then House{at: vec3(middle, high / 2, r.z), size: vec3(real_long, high, 14), paint: paint, turned: false} else House{at: vec3(r.z, high / 2, middle), size: vec3(14, high, real_long), paint: paint, turned: true})
+            from += real_long
+            n += 1
+    out
+
+stage_at = Vec3{x: 0, y: 0, z: -33}
+well_at = Vec3{x: 0, y: 0, z: 12}
+
+type Stall: at: Vec3, turned: truth, paint: Vec3
+
+define stalls() -> list of Stall:
+    colours = [vec3(0.75, 0.13, 0.1), vec3(0.1, 0.33, 0.5), vec3(0.85, 0.52, 0.1), vec3(0.16, 0.42, 0.25)]
+    edit out: list of Stall = []
+    loop i in 0 until 6:
+        out = append(out, Stall{at: vec3(18 + i % 2 * 11, 0, -4 + i // 2 * 9), turned: true, paint: colours[i % 4]})
+        out = append(out, Stall{at: vec3(-12 - i * 5.6, 0, 30), turned: false, paint: colours[(i + 2) % 4]})
+    out
+
+# How high it is where one can walk: flat, but for the terrace to the west with its steps.
+define ground(p: Vec3) -> f32:
+    if p.x > -28 or p.z < -22 or p.z > 18: return 0
+    steps = floor((-28 - p.x) / 0.8 + 1)
+    min(raised, steps * 0.2)
+
+define is_house(p: Vec3, all: list of House) -> truth:
+    loop h in all:
+        if abs(p.x - h.at.x) < h.size.x / 2 + 0.3 and abs(p.z - h.at.z) < h.size.z / 2 + 0.3: return true
+    false
+
+# How near a line on the ground a place is.
+define off_line(p: Vec3, a: Vec3, b: Vec3) -> f32:
+    x = b.x - a.x
+    z = b.z - a.z
+    along = clamp(((p.x - a.x) * x + (p.z - a.z) * z) / max(x * x + z * z, 0.001), 0, 1)
+    dx = p.x - a.x - x * along
+    dz = p.z - a.z - z * along
+    sqrt(dx * dx + dz * dz)
+
+# The ground where one can stand, and `no_floor` in what is in the way.
+define open_ground(p: Vec3, all: list of House, booths: list of Stall, fences: list of Fence) -> f32:
+    if is_house(p, all): return no_floor
+    if abs(p.x - stage_at.x) < 8.5 and p.z < stage_at.z + 4.5: return no_floor
+    if magnitude(sub(p, well_at)) < 3.6: return no_floor
+    loop s in booths:
+        if abs(p.x - s.at.x) < (if s.turned then 1.3 else 2.1) and abs(p.z - s.at.z) < (if s.turned then 2.1 else 1.3): return no_floor
+    loop f in fences:
+        if off_line(p, f.from, f.to) < 0.6: return no_floor
+    # The sides of the terrace are walls.
+    if p.x < -30 and abs(abs(p.z + 2) - 20) < 0.6 and p.x > -48: return no_floor
+    ground(p)
+
+define new_town(many: number) -> Town:
+    all = houses()
+    booths = stalls()
+    none_yet: list of Fence = []
+    edit people = new_throng(floor_of(vec3(0 - wide, 0, 0 - deep_out), vec3(wide, 0, deep_out), 0.8, (p: Vec3) -> f32: open_ground(p, all, booths, none_yet)))
+    here = [
+        Place{..place(vec3(0, 0, -15), 14), act: cheers, looks: true, sees: vec3(0, 2, -33), stay: 70, draws: 5, shelter: false},
+        Place{..place(well_at, 8), act: looks_up, looks: true, sees: well_at, stay: 16, draws: 1.6, shelter: false},
+        Place{..place(vec3(23.5, 0, 0), 4), act: talks, stay: 9, draws: 1.2, shelter: false},
+        Place{..place(vec3(23.5, 0, 10), 4), act: talks, stay: 9, draws: 1.2, shelter: false},
+        Place{..place(vec3(-18, 0, 25), 6), act: talks, stay: 12, draws: 1, shelter: false},
+        Place{..place(vec3(-34, 0, 25), 6), act: talks, stay: 12, draws: 1, shelter: false},
+        Place{..place(vec3(-39, raised, -4), 8), act: talks, stay: 30, draws: 1.6},
+        Place{..place(vec3(-31, 0, -50), 3.6), stay: 0.5, draws: 0.9}, Place{..place(vec3(31, 0, -50), 3.6), stay: 0.5, draws: 0.9},
+        Place{..place(vec3(-2, 0, 50), 3.6), stay: 0.5, draws: 0.9}, Place{..place(vec3(45, 0, 50), 3.6), stay: 0.5, draws: 0.9},
+        Place{..place(vec3(58, 0, -1), 4), stay: 0.5, draws: 0.9}, Place{..place(vec3(56, 0, 37), 3), stay: 0.5, draws: 0.5}
+    ]
+    loop p in here: _ = add_place(edit people, p)
+    party = add_place(edit people, Place{..place(vec3(6, 0, 24), 5), act: cheers, stay: 14, draws: 0, shelter: false})
+    edit t = Town{people: people, party: party, who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), lying: {}, fences: [], bangs: [], came: 0, steps: 0}
+    floor_id = create(edit t.who)
+    put(edit t.bodies, t.who, floor_id, fixed(box(vec3(160, 2, 160)), vec3(0, -1, 0)))
+    loop h in all:
+        id = create(edit t.who)
+        put(edit t.bodies, t.who, id, fixed(box(h.size), h.at))
+    terrace = create(edit t.who)
+    put(edit t.bodies, t.who, terrace, fixed(box(vec3(18, raised, 40)), vec3(-43.4, raised / 2, -2)))
+    stage = create(edit t.who)
+    put(edit t.bodies, t.who, stage, fixed(box(vec3(17, 1.4, 9)), vec3(0, 0.7, -33)))
+    loop _i in 0 until many: come_in(edit t, true)
+    t
+
+# Somebody comes: from a street, or is there already when it all begins.
+define come_in(edit t: Town, is_there: truth):
+    n = t.came
+    t.came += 1
+    chance = dice(n * 3 + 11)
+    goal = if chance < 0.36 then 0 else 1 + to_whole(floor((chance - 0.36) / 0.64 * 11.99))
+    p = t.people.places[if is_there and dice(n * 3 + 12) < 0.55 then goal else 7 + n % 6]
+    way = round_at(dice(n * 3 + 13))
+    far = p.room * sqrt(dice(n * 5 + 14))
+    edit at = add(p.at, vec3(way.x * far, 0, way.y * far))
+    if is_there and dice(n * 3 + 12) >= 0.55: at = vec3(dice(n * 3 + 15) * 76 - 38, 0, dice(n * 7 + 16) * 60 - 28)
+    _ = enter(edit t.people, at, goal, n)
+
+define stepped(edit t: Town, m: Move):
+    t.steps += 1
+    loop _i in 0 until 40:
+        if length(t.people.all) < m.many: come_in(edit t, false)
+    if length(t.people.all) > m.many and length(t.lying) is 0: keep_first(edit t.people, max(m.many, length(t.people.all) - 60))
+    if m.does is 1: called(edit t, m.at)
+    if m.does is 2: goes_bang(edit t, m.at)
+    if m.does is 3: fenced(edit t, append(t.fences, Fence{from: m.at, to: m.to}))
+    if m.does is 4: fenced(edit t, [])
+    stroll(edit t.people, tick)
+    if length(t.lying) > 0:
+        lead(edit t.crowd, edit t.bodies, t.who, ground, tick)
+        simulate(edit t.bodies, edit t.space, t.who, tick)
+        catch_up(edit t.crowd, edit t.bodies, edit t.space, edit t.who, tick)
+        all_up(edit t)
+
+# Music somewhere else: those who are near go there.
+define called(edit t: Town, at: Vec3):
+    change_place(edit t.people, t.party, Place{..t.people.places[t.party], at: at, room: 7, looks: true, sees: at})
+    loop i in 0 until length(t.people.all):
+        o = t.people.all[i]
+        far = distance(o.at, at)
+        if o.state is not 2 and o.fear < 0.2 and far < 34 and dice(i + t.steps) < 0.85 - far * 0.014: send(edit t.people, i, t.party)
+
+# Those closest are thrown and lie there for a while, and the others run.
+define goes_bang(edit t: Town, at: Vec3):
+    t.bangs = append(if length(t.bangs) > 3 then part(t.bangs, 1, length(t.bangs)) else t.bangs, Bang{at: at, step: t.steps})
+    edit thrown = length(t.lying)
+    loop i in 0 until length(t.people.all):
+        o = t.people.all[i]
+        off = sub(o.at, at)
+        far = magnitude(off)
+        if o.state is not 2 and far < 3.2 and thrown < 14:
+            thrown += 1
+            f = as_figure(edit t.people, i)
+            id = create(edit t.who)
+            put(edit t.crowd.figures, t.who, id, f)
+            t.lying["{id.slot}"] = i
+    # They get their bodies first, and are thrown as what they are then.
+    lead(edit t.crowd, edit t.bodies, t.who, ground, tick)
+    loop slot in 0 until length(t.crowd.figures.items):
+        if t.crowd.figures.turns[slot] is t.who.turns[slot]:
+            f = t.crowd.figures.items[slot]
+            off = sub(f.at, at)
+            if f.up >= 1 and magnitude(off) < 4:
+                away = norm(vec3(off.x + 0.01, 0, off.z))
+                t.crowd.figures.items[slot] = Figure{..f, speed: vec3(away.x * 5, 3.6, away.z * 5)}
+                fall(edit t.crowd, edit t.bodies, edit t.space, edit t.who, Id{slot: slot, turn: t.who.turns[slot]})
+    scare(edit t.people, at, 11)
+
+# Who has got up goes back among the others.
+define all_up(edit t: Town):
+    loop slot in 0 until length(t.crowd.figures.items):
+        if t.crowd.figures.turns[slot] is t.who.turns[slot]:
+            f = t.crowd.figures.items[slot]
+            if f.up >= 1 and f.age > 2:
+                key = "{slot}"
+                take_back(edit t.people, t.lying[key], f)
+                t.lying = without(t.lying, key)
+                _ = remove(edit t.who, Id{slot: slot, turn: t.who.turns[slot]})
+
+define without(lying: table of number, key: text) -> table of number:
+    edit out: table of number = {}
+    loop k, v in lying:
+        if k is not key: out[k] = v
+    out
+
+define fenced(edit t: Town, fences: list of Fence):
+    all = houses()
+    booths = stalls()
+    # Around what there was, and what there is.
+    loop f in append_all(t.fences, fences):
+        low = vec3(min(f.from.x, f.to.x) - 2, 0, min(f.from.z, f.to.z) - 2)
+        high = vec3(max(f.from.x, f.to.x) + 2, 0, max(f.from.z, f.to.z) + 2)
+        floor_again(edit t.people, low, high, (p: Vec3) -> f32: open_ground(p, all, booths, fences))
+    t.fences = fences
+
+define append_all(a: list of Fence, b: list of Fence) -> list of Fence:
+    edit out = a
+    loop f in b: out = append(out, f)
+    out
+
+# --- Time ---
+
+define new_play(many: number) -> Play: Play{now: new_town(many), steps: 0, moves: [], kept: [], first: 0}
+
+define played(edit p: Play, move: Move):
+    if p.steps % between is 0:
+        p.kept = append(p.kept, p.now)
+        if length(p.kept) > most_kept:
+            p.kept = part(p.kept, 1, length(p.kept))
+            p.moves = part(p.moves, between, length(p.moves))
+            p.first += between
+    p.moves = append(p.moves, move)
+    stepped(edit p.now, move)
+    p.steps += 1
+
+# Time goes back to a step: from the second before it, with the same moves again.
+define back_to(edit p: Play, step: number):
+    if step >= p.steps or length(p.kept) is 0: return
+    kept = (step - p.first) // between
+    p.now = p.kept[kept]
+    loop i in kept * between until step - p.first: stepped(edit p.now, p.moves[i])
+    p.steps = step
+    p.moves = part(p.moves, 0, step - p.first)
+    p.kept = part(p.kept, 0, (step - p.first + between - 1) // between)
+
+# Everybody's place in one number: one of them a hair off, and it is another.
+define sum_of(t: Town) -> number:
+    edit sum = 0
+    loop o in t.people.all: sum = (sum * 31 + to_whole(o.at.x * 65536) + to_whole(o.at.y * 65536) * 7 + to_whole(o.at.z * 65536) * 13 + to_whole(o.beat * 65536) * 17) % 1000000007
+    sum
+
+# --- What the page and the window do with it ---
+
+# Where one looks from and at, and what the finger does: 0 looks, 1 calls, 2 bangs, 3 puts up
+# a fence, 4 goes with somebody, who is `with` then, or nobody when that is less than 0.
+type Seat: turned: f32, tilt: f32, far: f32, middle: Vec3, tool: number, with: number, hand: Move, runs: truth, late: f32, hour: f32
+
+still = Move{many: 3000, does: 0, at: Vec3{x: 0, y: 0, z: 0}, to: Vec3{x: 0, y: 0, z: 0}}
+
+define play() -> Play: slot_get("play")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define start():
+    slot_set("play", new_play(still.many))
+    slot_set("close", new_close())
+    sit(Seat{turned: 0.62, tilt: 0.42, far: 46, middle: vec3(0, 1, -6), tool: 0, with: -1, hand: still, runs: true, late: 0, hour: 16})
+
+define hand_does(m: Move): sit(Seat{..seat(), hand: m})
+
+public define call_to(x: f32, z: f32): hand_does(Move{..seat().hand, does: 1, at: vec3(x, ground(vec3(x, 0, z)), z)})
+
+public define bang_at(x: f32, z: f32): hand_does(Move{..seat().hand, does: 2, at: vec3(x, ground(vec3(x, 0, z)), z)})
+
+public define fence_from(x: f32, z: f32, to_x: f32, to_z: f32): hand_does(Move{..seat().hand, does: 3, at: vec3(x, 0, z), to: vec3(to_x, 0, to_z)})
+
+public define no_fences(): hand_does(Move{..seat().hand, does: 4})
+
+public define set_many(many: number): hand_does(Move{..seat().hand, many: clamp(many, 10, 20000)})
+
+public define set_hour(hour: f32): sit(Seat{..seat(), hour: hour})
+
+public define step():
+    edit p = play()
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("play", 0)
+    hand = seat().hand
+    played(edit p, hand)
+    slot_set("play", p)
+    hand_does(Move{..hand, does: 0})
+
+public define turn_back(step: number):
+    edit p = play()
+    slot_set("play", 0)
+    back_to(edit p, clamp(step, p.first, p.steps))
+    slot_set("play", p)
+    # They are somewhere else now, and so are their feet.
+    slot_set("close", new_close())
+    hand_does(Move{..seat().hand, does: 0})
+
+public define run_on(runs: truth): sit(Seat{..seat(), runs: runs, late: 0})
+
+public define now_at() -> number: play().steps
+
+public define first_step() -> number: play().first
+
+public define sum() -> number: sum_of(play().now)
+
+public define how_many() -> number: length(play().now.people.all)
+
+public define take_tool(tool: number):
+    if tool is 4:
+        # From behind, to begin with.
+        who = someone()
+        ahead = play().now.people.all[who].ahead
+        sit(Seat{..seat(), tool: tool, with: who, turned: atan2(0 - ahead.x, 0 - ahead.y), tilt: 0.3, far: 34})
+    else: sit(Seat{..seat(), tool: tool, with: -1, far: max(seat().far, 12)})
+
+# Somebody on the way to somewhere, near the middle.
+define someone() -> number:
+    edit best = 0
+    edit least: f32 = 1000
+    loop i, o in play().now.people.all:
+        far = distance(o.at, vec3(0, 0, 4))
+        if o.state is 0 and o.speed.x * o.speed.x + o.speed.y * o.speed.y > 0.8 and far < least:
+            best = i
+            least = far
+    best
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, 0.05, 1.45), far: clamp(it.far / closer, 3, 75)})
+
+# Along the ground, as if one took hold of it.
+public define move_along(x: f32, y: f32):
+    it = seat()
+    way = round_at(it.turned * 0.15915494)
+    k = it.far * 0.0014
+    dx = 0 - x * k
+    dz = 0 - y * k
+    sit(Seat{..it, middle: vec3(clamp(it.middle.x + dx * way.x + dz * way.y, -36, 36), 1, clamp(it.middle.z - dx * way.y + dz * way.x, -32, 32))})
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, still: list of Copies, water: Copies, bulbs: Copies, block: Model, post: Model, ball: Model, people: Wardrobe, bulbs_at: list of Vec3
+
+stone = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.3, fine: 5}
+wood = Material{rough: 0.8, metal: 0, glow: 0, grain: 0.4, fine: 11}
+cloth = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.12, fine: 14}
+unit = Vec3{x: 1, y: 1, z: 1}
+
+# A wire that hangs between two places, with a lamp for every metre and a half.
+define hung(a: Vec3, b: Vec3) -> list of Vec3:
+    n = to_whole(distance(a, b) / 1.5)
+    loop i in 1 until n:
+        x = i / n
+        p = mix(a, b, x)
+        collect vec3(p.x, p.y - 4 * x * (1 - x) * distance(a, b) * 0.07, p.z)
+
+poles = [vec3(-14, 0, -8), vec3(14, 0, -8), vec3(-14, 0, 6), vec3(14, 0, 20), vec3(-14, 0, 22), vec3(35, 0, 6), vec3(-26, 0, -14)]
+
+define all_bulbs() -> list of Vec3:
+    edit out: list of Vec3 = []
+    pairs = [[0, 1], [0, 2], [1, 2], [2, 3], [2, 4], [3, 4], [1, 5], [3, 5], [0, 6]]
+    loop pair in pairs:
+        loop p in hung(add(poles[pair[0]], vec3(0, 6.4, 0)), add(poles[pair[1]], vec3(0, 6.4, 0))): out = append(out, p)
+    out
+
+define begin(_s: Screen) -> Drawn:
+    start()
+    block = model(box_mesh(unit))
+    slab = model(stone_mesh(unit, 0.02))
+    post = model(lathe([vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(0, 0.5)], 10))
+    ball = model(lathe(loop i in 0 to 8: collect vec2(round_at(i / 16 - 0.25).x * 0.5, round_at(i / 16 - 0.25).y * 0.5), 12))
+    all = houses()
+    edit walls: list of Copy = []
+    edit roofs: list of Copy = []
+    loop h in all:
+        walls = append(walls, copy(h.at, h.size, h.paint))
+        ridge = 3.2 + dice(length(walls)) * 1.6
+        size = if h.turned then vec3(h.size.z + 0.5, ridge, h.size.x + 1.2) else vec3(h.size.x + 0.5, ridge, h.size.z + 1.2)
+        roofs = append(roofs, Copy{at: vec3(h.at.x, h.size.y + ridge / 2, h.at.z), turned: if h.turned then part_turn(vec3(0, 1, 0), 0.25) else quat_none(), size: size, paint: scale(vec3(0.52, 0.24, 0.15), 0.75 + 0.4 * dice(length(walls) + 9))})
+    edit slabs: list of Copy = [copy(vec3(0, 0.7, -33), vec3(17, 1.4, 9), vec3(0.26, 0.17, 0.11))]
+    # The terrace, step by step.
+    loop i in 0 until 8: slabs = append(slabs, copy(vec3(-38.4 - i * 0.4, 0.1 + i * 0.2, -2), vec3(20.8 - i * 0.8, 0.2, 40), scale(vec3(0.62, 0.57, 0.5), 0.9 + 0.1 * (i % 2))))
+    edit planks: list of Copy = []
+    edit posts: list of Copy = []
+    edit awnings: list of Copy = []
+    loop s in stalls():
+        turned = part_turn(vec3(0, 1, 0), if s.turned then 0.25 else 0)
+        planks = append(planks, Copy{at: add(s.at, vec3(0, 0.5, 0)), turned: turned, size: vec3(3.6, 1, 2), paint: vec3(0.42, 0.27, 0.16)})
+        loop i in 0 until 4: posts = append(posts, copy(add(s.at, turn(turned, vec3((i % 2 * 2 - 1) * 1.75, 1.2, (i // 2 * 2 - 1) * 1.0))), vec3(0.09, 2.4, 0.09), vec3(0.4, 0.27, 0.17)))
+        loop i in 0 until 8:
+            loop side in [-1, 1]:
+                lean = part_turn(vec3(1, 0, 0), side * 0.07)
+                awnings = append(awnings, Copy{at: add(s.at, turn(turned, vec3(i * 0.5 - 1.75, 2.62, side * 0.62))), turned: quat_times(turned, lean), size: vec3(0.5, 0.05, 1.42), paint: if i % 2 is 0 then s.paint else vec3(0.92, 0.88, 0.8)})
+        loop i in 0 until 14: awnings = append(awnings, Copy{at: add(s.at, turn(turned, vec3(i % 7 * 0.5 - 1.5, 1.08, i // 7 * 0.7 - 0.35))), turned: turned, size: vec3(0.38, 0.2, 0.5), paint: plasters[i * 5 % 6]})
+    loop p in poles: posts = append(posts, copy(add(p, vec3(0, 3.25, 0)), vec3(0.16, 6.5, 0.16), vec3(0.18, 0.15, 0.13)))
+    # What stands on the stage: a wall behind, posts, a roof and loud speakers.
+    loop side in [-1, 1]:
+        loop back in [0, 1]: posts = append(posts, copy(vec3(side * 8, 4.6, -29.2 - back * 7.4), vec3(0.28, 6.4, 0.28), vec3(0.12, 0.12, 0.13)))
+        loop i in 0 until 3: planks = append(planks, copy(vec3(side * 9.7, 1 + i * 1.7, -30), vec3(1.5, 1.6, 1.2), vec3(0.07, 0.07, 0.08)))
+    planks = append(planks, copy(vec3(0, 7.9, -33), vec3(17.6, 0.25, 9.4), vec3(0.14, 0.12, 0.13)))
+    loop i in 0 until 16: awnings = append(awnings, copy(vec3(i * 1.05 - 7.9, 4.6, -36.9 + dice(i) * 0.2), vec3(1.0, 6.2, 0.1), if i % 2 is 0 then vec3(0.5, 0.06, 0.09) else vec3(0.4, 0.045, 0.07)))
+    basin = model(lathe([vec2(3.4, 0), vec2(3.4, 0.7), vec2(3.0, 0.75), vec2(2.9, 0.4), vec2(0.7, 0.4), vec2(0.45, 1.6), vec2(1.5, 2.0), vec2(1.6, 2.2), vec2(0.3, 2.1), vec2(0.22, 3), vec2(0.6, 3.2), vec2(0, 3.5)], 40))
+    bulbs = all_bulbs()
+    Drawn{
+        render: new_render(),
+        still: [
+            Copies{..copies(block, keep_data([copy(vec3(0, -0.5, 0), vec3(240, 1, 240), unit)]), stone), look: some(own_look(shader_of(paint_ground)))},
+            Copies{..copies(block, keep_data(walls), stone), look: some(own_look(shader_of(paint_wall)))}, copies(model(wedge_mesh(unit)), keep_data(roofs), stone),
+            copies(slab, keep_data(slabs), stone), copies(block, keep_data(planks), wood), copies(post, keep_data(posts), wood), copies(block, keep_data(awnings), cloth),
+            copies(basin, keep_data([copy(well_at, unit, vec3(0.66, 0.62, 0.55))]), stone)],
+        water: copies(post, keep_data([copy(add(well_at, vec3(0, 0.55, 0)), vec3(5.9, 0.06, 5.9), vec3(0.1, 0.24, 0.28)), copy(add(well_at, vec3(0, 2.16, 0)), vec3(2.9, 0.04, 2.9), vec3(0.1, 0.24, 0.28))]), Material{rough: 0.08, metal: 0, glow: 0, grain: 0.02, fine: 3}),
+        bulbs: copies(ball, keep_data(loop p in bulbs: collect copy(p, vec3(0.13, 0.15, 0.13), vec3(1, 0.62, 0.26))), matte), bulbs_at: bulbs,
+        block: block, post: post, ball: ball, people: new_wardrobe()}
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define eye_now(s: Screen, it: Seat, t: Town) -> Eye:
+    if it.with >= 0 and it.with < length(t.people.all):
+        o = t.people.all[it.with]
+        head = vec3(o.at.x, o.at.y + 1.55 * o.tall, o.at.z)
+        kept: Vec3 = slot_get("head", head)
+        # Softly after, or every step would be felt.
+        at = if distance(kept, head) > 6 then head else mix(kept, head, min(1, s.step * 6))
+        slot_set("head", at)
+        return Eye{..eye_round(at, it.turned, clamp(it.tilt * 0.45, 0.03, 1.2), clamp(it.far * 0.1, 1.6, 7)), fov: 1.05}
+    away = it.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
+    eye_round(it.middle, it.turned, it.tilt, away)
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    eye = eye_now(s, it, play().now)
+    light = Daylight{..day(it.hour), reach: 52, fog: 420, haze: 0.0022}
+    edit v = view(s, eye, light)
+    use_hands(s, v, it)
+    if seat().runs:
+        now = seat()
+        edit late = min(now.late + s.step, 0.05)
+        loop _i in 0 until 3:
+            if late >= tick:
+                late -= tick
+                step()
+                edit c: Close = slot_get("close")
+                slot_set("close", 0)
+                come_close(edit c, play().now.people, eye.from, ground, tick)
+                slot_set("close", c)
+        sit(Seat{..seat(), late: late})
+    t = play().now
+    close: Close = slot_get("close")
+    lit_up = 1 - softly(0.12, 0.42, light.sun.y) * (if it.hour > 6 and it.hour < 18 then 1 else 0)
+    edit scene = append(d.still, d.water)
+    scene = append(scene, Copies{..d.bulbs, material: Material{..matte, glow: 0.4 + 9 * lit_up}, shade: false})
+    loop c in dressed_up(d.people, t.people, close, eye.from): scene = append(scene, c)
+    if length(t.lying) > 0:
+        loop c in dressed_figures(d.people, t.people, t.crowd, t.bodies, t.who, t.lying): scene = append(scene, c)
+    if length(t.fences) > 0: scene = append(scene, copies(d.block, data(rails(t.fences)), wood))
+    # Lights on the stage and over the square, that go with the music.
+    edit lamps: list of Lamp = []
+    beat = s.time * 2.1
+    loop i in 0 until 3:
+        on = 0.35 + 0.65 * softly(0.6, 1, round_at(beat * 0.5 + i / 3).x * 0.5 + 0.5)
+        colour = [vec3(1, 0.25, 0.4), vec3(0.3, 0.5, 1), vec3(1, 0.7, 0.2)][i]
+        lamps = append(lamps, Lamp{at: vec3(i * 6 - 6, 5.6, -30), reach: 20, colour: scale(colour, 34 * on * (0.25 + 0.75 * lit_up))})
+    if lit_up > 0.02:
+        loop i, p in poles: lamps = append(lamps, Lamp{at: add(p, vec3(0, 5.2, 0)), reach: 17, colour: scale(vec3(1, 0.6, 0.27), 15 * lit_up)})
+    edit sparks: list of Copy = []
+    loop b in t.bangs:
+        age = (t.steps - b.step) * tick
+        if age < 1.2:
+            lamps = append(lamps, Lamp{at: add(b.at, vec3(0, 1.2, 0)), reach: 24, colour: scale(vec3(1, 0.66, 0.3), 260 * softly(0.5, 0, age))})
+            loop i in 0 until 60:
+                way = norm(vec3(dice(i) - 0.5, dice(i + 90) * 0.9 + 0.1, dice(i + 180) - 0.5))
+                far = (3 + 8 * dice(i + 270)) * (1 - 1 / (1 + age * 2.4))
+                size = 0.13 * softly(1.2, 0.2, age) + 0.001
+                sparks = append(sparks, copy(add(b.at, vec3(way.x * far, 0.3 + way.y * far - 3 * age * age, way.z * far)), vec3(size, size, size), vec3(1, 0.45 + 0.4 * dice(i), 0.15)))
+    if length(sparks) > 0: scene = append(scene, Copies{..copies(d.ball, data(sparks), Material{..matte, glow: 30}), shade: false})
+    pull: Vec3 = slot_get("pull", nothing)
+    if it.tool is 3 and s.mouse_x >= 0 and magnitude(pull) > 0:
+        to = seen_ground(v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
+        scene = append(scene, copies(d.block, data(rails([Fence{from: pull, to: to}])), Material{..wood, glow: 0.6}))
+    v.lamps = lamps
+    draw_scene(edit d.render, v, scene)
+    d
+
+define rails(fences: list of Fence) -> list of Copy:
+    edit out: list of Copy = []
+    loop f in fences:
+        long = distance(f.from, f.to)
+        n = max(1, to_whole(floor(long / 1.9)))
+        along = norm(sub(f.to, f.from))
+        turned = facing(if magnitude(along) > 0 then along else vec3(0, 0, 1))
+        loop i in 0 to n:
+            p = mix(f.from, f.to, i / n)
+            at = vec3(p.x, ground(p), p.z)
+            out = append(out, Copy{at: add(at, vec3(0, 0.6, 0)), turned: turned, size: vec3(0.12, 1.2, 0.12), paint: vec3(0.5, 0.36, 0.22)})
+            if i < n:
+                q = mix(f.from, f.to, (i + 0.5) / n)
+                loop high in [0.45, 0.95]: out = append(out, Copy{at: vec3(q.x, ground(q) + high, q.z), turned: turned, size: vec3(long / n, 0.16, 0.05), paint: vec3(0.86, 0.84, 0.78)})
+    out
+
+# Where a look from `eye` along `way` meets the ground.
+define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
+    edit far: f32 = 0
+    loop _i in 0 until 600:
+        p = add(eye, scale(way, far))
+        if p.y < ground(p): break
+        far += 0.2
+    p = add(eye, scale(way, far))
+    vec3(clamp(p.x, -50, 50), 0, clamp(p.z, -46, 46))
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4", "5"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "z"): turn_back(now_at() - 60)
+    if pressed(s, "x"): no_fences()
+    if pressed(s, "up"): set_many(it.hand.many + 500)
+    if pressed(s, "down"): set_many(it.hand.many - 500)
+    way = way_to(v, s.mouse_x, s.mouse_y)
+    if pressed(s, "mouse_left"):
+        at = seen_ground(v.eye.from, way)
+        if it.tool is 1: call_to(at.x, at.z)
+        if it.tool is 2: bang_at(at.x, at.z)
+        if it.tool is 3: slot_set("pull", at)
+    if released(s, "mouse_left") and it.tool is 3:
+        pull: Vec3 = slot_get("pull", nothing)
+        at = seen_ground(v.eye.from, way)
+        if magnitude(pull) > 0 and distance(pull, at) > 1.5: fence_from(pull.x, pull.z, at.x, at.z)
+        slot_set("pull", nothing)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    x = (s.mouse_x - last.x) / s.scale
+    y = (s.mouse_y - last.y) / s.scale
+    if held(s, "mouse_right") or (it.tool is 0 or it.tool is 4) and held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around(x, y, 1)
+    if held(s, "mouse_middle"): move_along(x, y)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+# Small paving stones, worn where people walk.
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    row = floor(p.z * 2.6)
+    shifted = p.x * 1.9 + (row - 2 * floor(row / 2)) * 0.5
+    a = shifted - floor(shifted)
+    b = p.z * 2.6 - row
+    away = distance(p, air.eye)
+    # The gaps go out where they are smaller than a pixel.
+    fine = clamp(1 - away / 45, 0, 1)
+    gap = clamp(min(min(a, 1 - a) * 9, min(b, 1 - b) * 7), 0, 1)
+    tone = noise(vec3(floor(shifted) * 1.7, 0, row * 1.3))
+    broad = noise(scale(p, 0.16))
+    colour = scale(mix(vec3(0.2, 0.175, 0.15), vec3(0.32, 0.285, 0.24), blend_to(0.5, tone, fine) * 0.7 + broad * 0.3), blend_to(0.92, 0.45 + 0.55 * gap, fine))
+    k = Skin{colour: colour, facing: norm(s.facing), rough: 0.85, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+define blend_to(a: f32, b: f32, part: f32) -> f32: a + (b - a) * part
+
+# Plaster with windows in rows, some of them lit when the sun is low.
+define paint_wall(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    facing = norm(s.facing)
+    along = if abs(facing.x) > 0.5 then p.z else p.x
+    u = along / 2.4
+    w = p.y / 3.1
+    column = floor(u)
+    story = floor(w)
+    a = abs(u - column - 0.5)
+    b = w - story - 0.55
+    is_window = abs(facing.y) < 0.5 and a < 0.21 and abs(b) < 0.27
+    is_frame = abs(facing.y) < 0.5 and a < 0.26 and abs(b) < 0.32
+    bars = a < 0.012 or abs(b - 0.05) < 0.012
+    lives = noise(vec3(column * 7.3 + 0.5, story * 5.1 + 0.5, facing.x * 9 + facing.z * 4 + 20.5))
+    dark = clamp(1.25 - air.sun.y * 3, 0, 1)
+    grain = noise(scale(p, 3)) * 0.5 + noise(scale(p, 0.4)) * 0.5
+    # Dirt from the street at the foot.
+    foot = clamp(p.y / 1.2, 0, 1)
+    plaster = scale(s.paint, (0.78 + 0.34 * grain) * (0.6 + 0.4 * foot))
+    colour = if is_window and not bars then vec3(0.03, 0.04, 0.05) else if is_frame then vec3(0.62, 0.58, 0.5) else plaster
+    k = Skin{colour: colour, facing: facing, rough: if is_window then 0.25 else 0.92, metal: 0, glow: 0}
+    glow = if is_window and not bars and lives > 0.5 then dark * (0.5 + lives) else 0
+    light = add(lit(k, s, air, lamps, near_shade, far_shade, open), scale(vec3(1.5, 0.78, 0.3), glow))
+    finished(light, p, air)
+
+# --- Is it the same everywhere? ---
+
+# One calls them, frightens them, and puts a fence across the square.
+public define do_all():
+    loop i in 0 until 240:
+        if i is 20: call_to(6, 24)
+        if i is 70: bang_at(2, -12)
+        if i is 110: fence_from(-12, 2, 12, 2)
+        step()
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("The square", 1280, 800, begin, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    p = play()
+    edit scared = 0
+    loop o in p.now.people.all:
+        if o.fear > 0: scared += 1
+    print_line("{length(p.now.people.all)} people, {scared} of them scared, {length(p.now.lying)} down, {(after - t) / 240} ms a step, sum {sum()}")
+    was = sum()
+    moves = p.moves
+    edit again = p
+    back_to(edit again, 65)
+    loop i in 65 until 240: played(edit again, moves[i])
+    print_line(if sum_of(again.now) is was then "turned back and played again: the same" else "turned back and played again: NOT the same")
