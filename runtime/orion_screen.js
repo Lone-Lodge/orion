@@ -794,12 +794,16 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       });
       card = screenCard(device, adapter, canvas, canWait);
       device.onuncapturederror = (e) => {
-        if (!failed) write(`orion: the graphics card said no: ${e.error.message}\n`, true);
+        if (!failed) {
+          write(`orion: the graphics card said no: ${e.error.message}\n`, true);
+          host.fault(`the graphics card said no: ${e.error.message}`);
+        }
         failed = new OrionExit(1);
       };
       device.lost.then(({ reason, message }) => {
         if (reason === 'destroyed') return;
         write(`orion: the graphics card was lost: ${message}\n`, true);
+        host.fault(`the graphics card was lost: ${message}`);
         failed = new OrionExit(1);
       });
     }
