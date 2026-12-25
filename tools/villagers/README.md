@@ -11,8 +11,9 @@ python heads.py tiles                           # heads, hands, hair
 python wardrobe.py male cloth                   # clothes: cut, and let fall in Blender
 python sheet.py male shirt cloth tiles          # each one coarser, laid out and baked
 python props.py UAL1_Standard.glb UAL2_Standard.glb tiles   # what they hold
-python atlas.py male tiles male.glb UAL1_Standard.glb UAL2_Standard.glb
+python atlas.py male tiles male.glb UAL1_Standard.glb UAL2_Standard.glb crowd.acts
 ```
 
-The two last are Quaternius' Universal Animation Library 1 and 2, CC0. `made.py` lists the movements and `people.py` the
+The last three are Quaternius' Universal Animation Library 1 and 2, CC0, and recordings of real people from
+mocap.cs.cmu.edu, packed by the orb `mimic`. `made.py` lists the movements and `people.py` the
 faces.

@@ -120,6 +120,18 @@ def moves_of(r, libs):
     return M
 
 
+def with_recorded(M, R):
+    """those of real people take the place of what was made for the same thing"""
+    for old in ("talk", "look", "walk", "stroll", "run_", "harvest", "sit_talk", "lean"):
+        M.pop(old, None)
+    # A basket is held as it was made to be, on legs that walk.
+    for i in (1, 2):
+        legs = R.pop(f"carry_{i}")
+        R[f"carry_{i}"] = with_arms(legs, M["carry"])
+    M.pop("carry")
+    return M | R
+
+
 def local(m):
     """turns of each bone in the one it hangs from"""
     R = m.R.copy()

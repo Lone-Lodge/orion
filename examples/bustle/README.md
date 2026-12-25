@@ -14,3 +14,6 @@ they answer. "Smäll!" is a firecracker: they run, and come back.
 
 The people are [`kits/villagers`](../../kits/villagers), the square [`kits/fair`](../../kits/fair), and what they do comes from
 the spots of the square, by [`throng`](../../orbs/throng). [`extras`](../../orbs/extras) draws them.
+
+Their talking, waiting, offering, sitting and walking are recordings of real people from mocap.cs.cmu.edu; the database was
+created with funding from NSF EIA-0196217.

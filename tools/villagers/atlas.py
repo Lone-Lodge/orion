@@ -1,4 +1,4 @@
-"""Everything for one sex on one sheet, and in one .glb: python atlas.py male tiles out.glb [UAL1.glb UAL2.glb]
+"""Everything for one sex on one sheet, and in one .glb: python atlas.py male tiles out.glb [UAL1.glb UAL2.glb crowd.acts]
 
 Each part of the .glb is something to wear, with the name of its material. How far to the right on the sheet a
 corner lies says how it is dyed: 0 to 1 in the colour of the thing, 1 to 2 in that of the hair, 2 to 3 not at all.
@@ -145,7 +145,7 @@ def main():
         Image.fromarray(a[::-1]).save(b, "JPEG", quality=q, subsampling=0)
         jpg.append(b.getvalue())
     p = Body(sex).p
-    write(out, things, p, jpg, sys.argv[4:6], sex)
+    write(out, things, p, jpg, sys.argv[4:7], sex)
 
 
 def spread_normals(k, shape):
@@ -241,9 +241,12 @@ def write(path, things, p, jpg, moves, sex):
         "samplers": [{}], "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}],
     }  # fmt: skip
     if moves:
-        from made import Library, Retold, moves_of, tracks
+        from made import Library, Retold, moves_of, tracks, with_recorded
+        from recorded import recorded
 
-        whole["animations"] = tracks(moves_of(Retold(sex), [Library(m) for m in moves]), p, acc)
+        on = Retold(sex)
+        made = moves_of(on, [Library(m) for m in moves[:2]])
+        whole["animations"] = tracks(with_recorded(made, recorded(on, moves[2], made["sit"].hips.mean(0))), p, acc)
     whole |= {"accessors": accs, "bufferViews": views, "buffers": [{"byteLength": len(blob)}]}
     j = json.dumps(whole, separators=(",", ":")).encode()
     j += b" " * (-len(j) % 4)
