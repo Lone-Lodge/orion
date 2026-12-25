@@ -222,6 +222,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
+  whole 1, and was read as 5e-324.
 - **A type that an orb keeps to itself** is not in the way of one by the same name that another orb
   gives out. A program that used both orbs was told to say which `Tile` it meant.
 - **A parameter's default is worked out by the orb that wrote it.** `use ui (new_ui)` was not enough
