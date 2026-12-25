@@ -99,8 +99,12 @@ version_is() { local _i; for _i in $(seq 400); do [ -f "build/live/harbour/took.
 until_said "going" state || wrong "nobody answers under orbit run"
 ask pause > /dev/null; ask step 90 > /dev/null; until_said "standing still" state
 ask state > was.txt; ask see gull > gull.txt
+# It began as the one that is built at once; the fast one takes over, and is kept.
+version_is 2 || wrong "the fast version never took over from the quick one"
+until_said "standing still" state || wrong "the fast version does not answer"
+[ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after the fast version took over: $(ask state)"
 sed -i.old 's/"the boats are in"/"all boats are in"/' harbour.or
-version_is 3 || wrong "a change in the code never came into the game"
+version_is 4 || wrong "a change in the code never came into the game"
 until_said "standing still" state || wrong "the new version does not answer"
 [ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after the code was changed: $(ask state)"
 [ "$(ask see gull)" = "$(cat gull.txt)" ] || wrong "the boat moved when the code was changed"
@@ -111,9 +115,14 @@ sed -i.old '/^oops/d' harbour.or
 until_said "harbour.scene" state
 echo "# only a remark" >> harbour.or
 sleep 4
-[ ! -f build/live/harbour/took.4 ] || wrong "a remark started the game again"
+[ ! -f build/live/harbour/took.5 ] || wrong "a remark started the game again"
 [ "$(ask stop)" = "all boats are in" ] || wrong "the new code does not run"
 wait "$game" || wrong "orbit run did not end well"
+mv harbour.or changed.or; cp "$ROOT"/examples/bridge/harbour.or .; sed -i.old "s/usual_port()/$port/" harbour.or
+"$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
+until_said "going" state || wrong "nobody answers the second time"
+[ ! -f build/live/harbour/v0.args ] || wrong "the fast version was not kept for the next time"
+ask stop > /dev/null; wait "$game" || wrong "the second time did not end well"
 cd ..
 [ "$fail" = 0 ] && echo "  bridge: green"
 exit "$fail"

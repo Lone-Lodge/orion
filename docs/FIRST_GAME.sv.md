@@ -122,9 +122,10 @@ orbit run lyktorna.or           # i ett fönster
 orbit run --page lyktorna.or    # eller på en sida i webbläsaren
 ```
 
-Första gången tar det någon minut. Sedan följer spelet det du sparar: världen på ett
-ögonblick, och koden efter några sekunder. Står det något fel i koden så går spelet vidare som det var,
-och terminalen säger vad och på vilken rad.
+Första gången tar det en kvart minut, och spelet blir snabbare när det har varit igång en
+stund. Sedan följer det du sparar: världen på ett ögonblick, och koden efter några sekunder.
+Står det något fel i koden så går spelet vidare som det var, och terminalen säger vad och på
+vilken rad.
 
 **Prova nu.** Ändra `hour` till 9 och spara. Flytta en punkt i muren. Lägg till
 `line torn:` med `kind = "house"` och två punkter. Stigen får en port där den går genom muren,

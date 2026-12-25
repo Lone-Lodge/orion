@@ -63,6 +63,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
   over with the same step, the same places and the same window. A fault in the code leaves
   the game as it was. It works for programs with a bridge or a window.
+- **The first `orbit run` of a game is quick.** A program with a bridge starts as soon as it
+  can run, and the version that clang has made fast takes over when it is ready.
 - **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
   reach the game in the browser while it runs.
 - **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
