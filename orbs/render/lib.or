@@ -90,8 +90,9 @@ public define fine_model(d: Detail) -> Model:
 # Many models as one, so that things of all kinds lie in one list: the card sorts out what is
 # seen and draws once for each list, not for each thing in it, so ten lists cost ten times
 # as much as one. The models are cut in pieces of as many triangles each; `starts` is which
-# piece each model begins with, and last how many there are.
-public type Mixed: model: Model, starts: list of number
+# piece each model begins with, and last how many there are, `reaches` how large each piece is
+# (1024 is as large as all of it), so that a small thing is left out as one.
+public type Mixed: model: Model, starts: list of number, reaches: list of number
 
 # `each` is how many triangles a piece has. A thing is as many items as its model has pieces,
 # and the last piece is filled up with triangles that are not seen, so about as many as the
@@ -100,7 +101,7 @@ public type Mixed: model: Model, starts: list of number
 public define mixed(all: list of Mesh, each: number) -> Mixed:
     require length(all) > 0 and each > 0
     laid = laid_out(all, each)
-    Mixed{model: Model{..model(laid.mesh), count: each * 3}, starts: laid.starts}
+    Mixed{model: Model{..model(laid.mesh), count: each * 3}, starts: laid.starts, reaches: reaches_of(laid.mesh, each)}
 
 type Laid: mesh: Mesh, starts: list of number
 
@@ -113,13 +114,26 @@ define laid_out(all: list of Mesh, each: number) -> Laid:
         starts = append(starts, length(m.faces) // each)
     Laid{mesh: m, starts: starts}
 
+# How large a part of the way to the farthest corner of all that each piece reaches from its
+# middle, in steps of 1/1024 and never too little.
+define reaches_of(m: Mesh, each: number) -> list of number:
+    edit whole: f32 = 0
+    loop c in m.corners: whole = max(whole, magnitude(c.at))
+    loop n in 0 until length(m.faces) // each:
+        edit own: f32 = 0
+        loop k in n * each until (n + 1) * each:
+            f = m.faces[k]
+            # What only fills a piece up has no size.
+            if f.a is not f.b: own = max(own, max(magnitude(m.corners[f.a].at), max(magnitude(m.corners[f.b].at), magnitude(m.corners[f.c].at))))
+        collect clamp(to_whole(ceil(own / max(whole, 0.000001) * 1024)) + 1, 1, 1024)
+
 # The items that `c` is when it looks as model number `kind`. Which piece an item is lies
-# in how far under 0 the red of its paint is, and no paint is 2 or more. A look
+# in how far under 0 the red of its paint is, how far it reaches in the green, and no paint is 2 or more. A look
 # that reads `items` itself takes the colour from `own_paint`.
 # no example: needs a mixed model - proven by test_many_models_lie_in_one
 public define as_kind(m: Mixed, kind: number, c: Copy) -> list of Copy:
     each = m.model.count // 3
-    loop n in m.starts[kind] until m.starts[kind + 1]: collect Copy{..c, paint: vec3(min(c.paint.x, 1.99) - 2 * n * each, c.paint.y, c.paint.z)}
+    loop n in m.starts[kind] until m.starts[kind + 1]: collect Copy{..c, paint: vec3(min(c.paint.x, 1.99) - 2 * n * each, min(c.paint.y, 1.99) - 2 * (1024 - m.reaches[n]), c.paint.z)}
 
 # For a corner function of your own: the first triangle of the piece that an item is, 0 when
 # its model is not `mixed`, and its paint without that.
@@ -129,7 +143,11 @@ public define first_face(c: Copy) -> number:
 
 public define own_paint(c: Copy) -> Vec3:
     example own_paint(copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.5 - 24, 0, 0))).x is 0.5
-    vec3(c.paint.x - 2 * min(floor(c.paint.x / 2), 0), c.paint.y, c.paint.z)
+    vec3(c.paint.x - 2 * min(floor(c.paint.x / 2), 0), c.paint.y - 2 * min(floor(c.paint.y / 2), 0), c.paint.z)
+
+# How much of its model's reach an item has: all of it, but for a piece of what is `mixed`.
+define share_of(green: f32) -> f32:
+    1 + min(floor(green / 2), 0) / 1024
 
 public define copy(at: Vec3, size: Vec3, paint: Vec3) -> Copy:
     example copy(vec3(0, 1, 0), vec3(1, 1, 1), vec3(1, 0, 0)).turned is quat_none()
@@ -1728,7 +1746,7 @@ define largest_of(size: Vec3) -> f32:
     max(abs(size.x), max(abs(size.y), abs(size.z)))
 
 define reach_of(it: Copy, s: Sight) -> f32:
-    s.reach * largest_of(it.size)
+    s.reach * share_of(it.paint.y) * largest_of(it.size)
 
 define is_seen(it: Copy, s: Sight) -> truth: is_ball_seen(it.at, reach_of(it, s), s)
 
@@ -1815,7 +1833,7 @@ define mark_seen(i: number, edit marks: list of u32, items: list of Copy, sight:
     first = i * 32
     loop j in 0 until min(to_whole(sight.count) - first, 32):
         # Only what is needed of it: to read the rest too takes as long as to ask.
-        if is_ball_seen(items[first + j].at, sight.reach * largest_of(items[first + j].size), sight): word = word | (1 as u32 << j)
+        if is_ball_seen(items[first + j].at, sight.reach * share_of(items[first + j].paint.y) * largest_of(items[first + j].size), sight): word = word | (1 as u32 << j)
     # Then only those that were left, one after the other: a card goes on with sixty-four of
     # these turns at a time, and all wait for the slowest.
     edit left = word
@@ -1825,7 +1843,7 @@ define mark_seen(i: number, edit marks: list of u32, items: list of Copy, sight:
         lowest = left - rest
         left = rest
         j = bits_in(lowest - 1)
-        if is_hidden(items[first + j].at, sight.reach * largest_of(items[first + j].size), sight, air, squares, larger, largest): word = word - lowest
+        if is_hidden(items[first + j].at, sight.reach * share_of(items[first + j].paint.y) * largest_of(items[first + j].size), sight, air, squares, larger, largest): word = word - lowest
     marks[i] = word as u32
 
 # The same for each piece of each thing: first all of the first thing.
@@ -1951,7 +1969,9 @@ public type Heavens: shade: Given, sky: Given, wide: f32
 # one that is seen, sideways and down: 2 is the best, and 0 lets it be chosen by how large
 # the window is and how fast the card turns out to be. `fault` is how many pixels a piece of
 # a `fine_model` may be from where it should be. `hides` leaves out what is behind other things.
-public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, hold: Look, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
+# `settles` finds what is nearest in each pixel before anything is lit: then nothing is lit
+# in vain, but all that is seen is drawn twice.
+public type Render: fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, hold: Look, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
@@ -1975,7 +1995,7 @@ far_away = 900
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_render(fine: f32 = 0) -> Render:
     Render{
-        fine: fine, fault: 0.6, hides: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true), cutting: none, bounce: 2, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)), blank: look(shader_of(whole), shader_of(paint_black), plain: true),
+        fine: fine, fault: 0.6, hides: true, settles: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true), cutting: none, bounce: 2, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)), blank: look(shader_of(whole), shader_of(paint_black), plain: true),
         sky: look(shader_of(whole), shader_of(paint_sky), deep: true), lay: look(shader_of(in_corner), shader_of(as_it_is), plain: true), open: look(shader_of(whole), shader_of(see_open), plain: true),
         even: look(shader_of(whole), shader_of(even_out), plain: true), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true), spread: look(shader_of(whole), shader_of(spread_glow), light: true),
@@ -2410,10 +2430,10 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     # What is nearest is settled first, by looks that cost nearly nothing, so that light is
     # worked out once for each pixel and not for all that lies behind it too.
     loop i, c in all:
-        if known_deep(r, c):
+        if r.settles and known_deep(r, c):
             put(deep_look(r, c), c, r.rooms[i], there)
             if hides and is_sorted(c): put(deep_look(r, c), c, r.rooms[i], there, late: true)
-    draw(r.blank, 3, 1, [])
+    if r.settles: draw(r.blank, 3, 1, [])
     loop i, c in all:
         # The sky comes after what is solid and before what one sees through it.
         if not c.shade and not clear:
@@ -2837,7 +2857,7 @@ define test_many_models_lie_in_one():
     none_yet = Given{id: 0, shape: "", bytes: 0, count: 0, width: 0, height: 0}
     require laid.starts is [0, 2, 2 + (length(b.faces) + 6) // 7]
     require length(laid.mesh.faces) is laid.starts[2] * 7
-    m = Mixed{model: Model{corners: none_yet, faces: none_yet, count: 21, reach: 1, cut: none}, starts: laid.starts}
+    m = Mixed{model: Model{corners: none_yet, faces: none_yet, count: 21, reach: 1, cut: none}, starts: laid.starts, reaches: reaches_of(laid.mesh, 7)}
     edit seen: list of Vec3 = []
     loop it in as_kind(m, 1, copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 0.5, 0))):
         require own_paint(it) is vec3(1, 0.5, 0)
@@ -2845,6 +2865,23 @@ define test_many_models_lie_in_one():
             f = laid.mesh.faces[first_face(it) + n]
             if f.a is not f.b: seen = append(seen, laid.mesh.corners[f.a].at)
     require seen is (loop f in b.faces: collect b.corners[f.a].at)
+
+define test_a_small_one_among_large_ones_is_small():
+    laid = laid_out([box_mesh(vec3(40, 40, 40)), box_mesh(vec3(1, 1, 1))], 12)
+    nothing = nothing_given()
+    whole: f32 = 20 * sqrt(3)
+    m = Mixed{model: Model{corners: nothing, faces: nothing, count: 36, reach: whole, cut: none}, starts: laid.starts, reaches: reaches_of(laid.mesh, 12)}
+    s = Sight{..sight_of(mat_perspective(1, 1, 0.1, 1000), vec3(0, 0, 0), 0, 0, 0, 0), reach: whole, until: 1000}
+    # Ten metres outside the picture: the large one is still seen in its edge.
+    aside = copy(vec3(30, 0, -20), vec3(1, 1, 1), vec3(1, 0.5, 0.25))
+    large = as_kind(m, 0, aside)[0]
+    small = as_kind(m, 1, aside)[0]
+    require is_seen(large, s) and not is_seen(small, s)
+    require is_seen(as_kind(m, 1, Copy{..aside, at: vec3(0, 0, -20)})[0], s)
+    r = reach_of(small, s)
+    require r >= sqrt(3) / 2 and r < sqrt(3) / 2 + 0.1
+    require abs(reach_of(large, s) - whole) < 0.001 and reach_of(aside, s) is whole
+    require own_paint(small) is aside.paint and own_paint(large) is aside.paint
 
 define test_the_day_goes_round():
     require day(9).sun.x > 0 and day(15).sun.x < 0
@@ -2859,7 +2896,7 @@ define nothing_given() -> Given:
 define a_render() -> Render:
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
+    Render{fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
 
 define test_only_what_stands_the_same_is_drawn_as_deep_first():
     stands = (name: text) -> Look: Look{id: 0, name: name, inputs: []}

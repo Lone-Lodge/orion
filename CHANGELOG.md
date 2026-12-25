@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
+  the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
+  `Render.settles` chooses whether what is nearest is found before anything is lit.
 - **Light from thing to thing in `render` asks one pixel in four in each picture**, another of them each time, and
   gathers the rest from the pictures before. A mirror in water shows thin trees whole, and what is thinner than a pixel
   no longer flickers.
