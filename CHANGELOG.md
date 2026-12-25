@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`film` orb** - scenes on a timeline, written as text: who stands where, what is said,
+  heard, lit and seen. They go over into play and back, choices turn the story, and time can
+  be dragged and the text changed while it is shown. `examples/stranded` is a film to play.
 - **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
   ending up in a wall, from above, and cameras that are told as in a film (close-up, over
   the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
