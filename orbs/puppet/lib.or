@@ -1,0 +1,334 @@
+# puppet - between figures that move by rules and models with recorded movements.
+#
+#   rig_of      finds hips, chest, head, arms and legs in a model of somebody on two legs
+#   pose_from   a recorded movement, for a figure in `motion`
+#   pose_put    the same pose somewhere else
+#   puppet      a model that is held as a figure in `motion` is
+#
+#   rig = rig_of(soldier)                                  # a result: not all models have legs
+#   pose_from(rig, stance(soldier, "Run", t), person(1.8)) # soldier -> wooden man
+#   actors_of(edit soldiers, [puppet(rig, build, pose)])   # rules -> soldier
+#
+# A `Pose` says how each bone is turned from hanging straight down, and a `Stance` how each node
+# of one model is turned in the one it hangs under. What lies between them is how that model
+# stood when it was made. See README.md.
+
+use glb
+use math
+use motion
+
+# An arm or a leg in the model: which nodes, -1 for a hand or foot there is none of, and
+# how each part has to turn from how it was made to hang straight down.
+type RigLimb: node_upper: number, node_lower: number, node_tip: number, hang_upper: Quat, hang_lower: Quat, hang_tip: Quat
+
+# Where a node is in the whole model.
+type RigPlace: at: Vec3, turned: Quat, size: Vec3
+
+# What is where in a model on two legs. `rig_faces` turns it to look along z, `rig_high` is how high its
+# hips are, and `rig_made` how every node was when it was made, looking that way. `rig_spine` and
+# `rig_neck` are the nodes from the hips to the chest and from there to the head.
+public type Rig: rig_nodes: list of GlbNode, rig_faces: Quat, rig_high: f32, rig_hips: number, rig_chest: number, rig_head: number, rig_spine: list of number, rig_neck: list of number, rig_limbs: list of RigLimb, rig_made: list of RigPlace
+
+# --- Finding the bones ---
+
+# Finds them by where they hang and what they are called: `LeftUpLeg`, `thigh.L`, `upperarm_l`
+# and `leg_joint_L_1` are all understood. The error says what is missing.
+public define rig_of(g: Glb) -> result Rig:
+    example err_msg(rig_of(Glb{parts: [], nodes: [], grips: [], movements: [], images: []})) is "no left leg was found in this model"
+    nodes = g.nodes
+    edit limbs: list of RigLimb = []
+    loop name in ["left arm", "right arm", "left leg", "right leg"]:
+        found = limb_in(nodes, name)
+        limbs = append(limbs, found)
+    loop i in [2, 3, 0, 1]:
+        if limbs[i].node_lower < 0: return error("no {["left arm", "right arm", "left leg", "right leg"][i]} was found in this model")
+    hips = meet_at(nodes, limbs[2].node_upper, limbs[3].node_upper)
+    chest = meet_at(nodes, limbs[0].node_upper, limbs[1].node_upper)
+    head = head_in(nodes, chest)
+    if hips < 0 or chest < 0 or head < 0: return error("the arms, legs and head of this model do not hang together")
+    here = places_from(nodes, at_rest(g).places, quat_none())
+    # Its left tells which way it looks.
+    left = sub(here[limbs[2].node_upper].at, here[limbs[3].node_upper].at)
+    faces = quat_about(vec3(0, 1, 0), atan2(left.z, left.x))
+    made = places_from(nodes, at_rest(g).places, faces)
+    loop i in 0 until 4: limbs[i] = hung(limbs[i], made, i >= 2)
+    # The ground is where the feet are.
+    sole = min(foot_low(limbs[2], made), foot_low(limbs[3], made))
+    high = (made[limbs[2].node_upper].at.y + made[limbs[3].node_upper].at.y) * 0.5 - min(sole, 0)
+    if high <= 0: return error("the legs of this model do not go down")
+    ok(Rig{rig_nodes: nodes, rig_faces: faces, rig_high: high, rig_hips: hips, rig_chest: chest, rig_head: head, rig_spine: between_them(nodes, hips, chest), rig_neck: between_them(nodes, chest, head), rig_limbs: limbs, rig_made: made})
+
+define foot_low(l: RigLimb, made: list of RigPlace) -> f32:
+    made[if l.node_tip < 0 then l.node_lower else l.node_tip].at.y
+
+# The words of a name in small letters: `mixamorig:LeftUpLeg` is `mixamorig left up leg`.
+define words_of(name: text) -> list of text:
+    edit out: list of text = []
+    edit word: list of u8 = []
+    edit was_small = false
+    loop i in 0 until bytes_count(name):
+        c = byte_at(name, i)
+        large = c >= 65 and c <= 90
+        small = c >= 97 and c <= 122
+        if length(word) > 0 and (not large and not small or large and was_small):
+            out = append(out, text_of(word))
+            word = []
+        if large or small: word = append(word, (if large then c + 32 else c) as u8)
+        was_small = small
+    if length(word) > 0: out = append(out, text_of(word))
+    out
+
+define has_part(words: list of text, parts: list of text) -> truth:
+    loop w in words:
+        loop p in parts:
+            if contains(w, p) and w is not "armature": return true
+    false
+
+leg_words = ["leg", "thigh", "shin", "calf", "knee"]
+arm_words = ["arm", "elbow"]
+low_words = ["low", "fore", "shin", "calf", "knee", "elbow"]
+foot_words = ["foot", "ankle"]
+hand_words = ["hand", "wrist"]
+
+define limb_in(nodes: list of GlbNode, name: text) -> RigLimb:
+    left = starts_with(name, "left")
+    leg = ends_with(name, "leg")
+    edit chain: list of number = []
+    edit lower = -1
+    edit tip = -1
+    loop i, n in nodes:
+        words = words_of(n.name)
+        if not has(words, if left then "left" else "right") and not has(words, if left then "l" else "r"): continue
+        if tip < 0 and has_part(words, if leg then foot_words else hand_words): tip = i
+        # A leaf is a mesh, or the end of a bone.
+        if is_leaf(nodes, i) or not has_part(words, if leg then leg_words else arm_words): continue
+        if length(chain) is 0:
+            chain = append(chain, i)
+        else if hangs_in(nodes, i, chain[0]):
+            chain = append(chain, i)
+            if lower < 0 and has_part(words, low_words): lower = i
+    if lower < 0 and length(chain) > 1: lower = chain[1]
+    # Where there is no hand or foot with a name, it is what hangs in the lower part.
+    if tip < 0 and lower >= 0:
+        loop i, n in nodes:
+            if tip < 0 and n.under is lower: tip = i
+    RigLimb{node_upper: if length(chain) > 0 then chain[0] else -1, node_lower: lower, node_tip: tip, hang_upper: quat_none(), hang_lower: quat_none(), hang_tip: quat_none()}
+
+define is_leaf(nodes: list of GlbNode, which: number) -> truth:
+    loop i in which + 1 until length(nodes):
+        if nodes[i].under is which: return false
+    true
+
+define hangs_in(nodes: list of GlbNode, which: number, top: number) -> truth:
+    edit at = which
+    loop:
+        if at < 0 or at is top: break
+        at = nodes[at].under
+    at is top
+
+# The lowest that both hang in.
+define meet_at(nodes: list of GlbNode, a: number, b: number) -> number:
+    edit at = nodes[a].under
+    loop:
+        if at < 0 or hangs_in(nodes, b, at): break
+        at = nodes[at].under
+    at
+
+define head_in(nodes: list of GlbNode, chest: number) -> number:
+    if chest < 0: return -1
+    edit neck = -1
+    loop i, n in nodes:
+        words = words_of(n.name)
+        if hangs_in(nodes, i, chest):
+            if has_part(words, ["head"]): return i
+            if has_part(words, ["neck"]): neck = i
+    neck
+
+# From the one nearest `top` to the one that `bottom` hangs in.
+define between_them(nodes: list of GlbNode, top: number, bottom: number) -> list of number:
+    edit out: list of number = []
+    if not hangs_in(nodes, bottom, top): return out
+    edit at = nodes[bottom].under
+    loop:
+        if at < 0 or at is top or bottom is top: break
+        out = [at] + out
+        at = nodes[at].under
+    out
+
+# --- Places ---
+
+define place_under(up: RigPlace, p: NodePlace) -> RigPlace:
+    RigPlace{at: add(up.at, turn(up.turned, times3(up.size, p.at))), turned: quat_norm(quat_times(up.turned, p.turned)), size: times3(up.size, p.size)}
+
+define times3(a: Vec3, b: Vec3) -> Vec3: vec3(a.x * b.x, a.y * b.y, a.z * b.z)
+
+define root_of(faces: Quat) -> RigPlace: RigPlace{at: vec3(0, 0, 0), turned: faces, size: vec3(1, 1, 1)}
+
+define places_from(nodes: list of GlbNode, held: list of NodePlace, faces: Quat) -> list of RigPlace:
+    require length(held) is length(nodes)
+    edit out: list of RigPlace = []
+    loop i, n in nodes:
+        out = append(out, place_under(if n.under < 0 then root_of(faces) else out[n.under], held[i]))
+    out
+
+# The shortest turn from a way to straight down.
+define to_down(way: Vec3) -> Quat:
+    w = norm(way)
+    # Straight up there is no shortest: around x.
+    if w.y > 0.9999: return Quat{x: 1, y: 0, z: 0, w: 0}
+    around = cross(w, vec3(0, -1, 0))
+    quat_norm(Quat{x: around.x, y: around.y, z: around.z, w: 1 - w.y})
+
+define hung(l: RigLimb, made: list of RigPlace, is_leg: truth) -> RigLimb:
+    upper = to_down(sub(made[l.node_lower].at, made[l.node_upper].at))
+    lower = if l.node_tip < 0 then upper else to_down(sub(made[l.node_tip].at, made[l.node_lower].at))
+    # A foot stands flat as it was made; a hand goes on from its arm.
+    RigLimb{..l, hang_upper: upper, hang_lower: lower, hang_tip: if is_leg then quat_none() else lower}
+
+# --- From a recording to a figure ---
+
+# How much a node is turned from how it was made.
+define turned_by(r: Rig, now: list of RigPlace, i: number) -> Quat:
+    quat_norm(quat_times(now[i].turned, quat_back(r.rig_made[i].turned)))
+
+# A recorded stance as a `Pose` for somebody built like `b`, who stands at 0 and looks along z.
+# The hips move as recorded, in the measure of the legs. `pose_put` takes it where it should be.
+# no example: wants a model with legs - proven by test_a_stance_goes_there_and_back
+public define pose_from(r: Rig, s: Stance, b: Build) -> Pose:
+    now = places_from(r.rig_nodes, s.places, r.rig_faces)
+    share = leg_length(b) / r.rig_high
+    hips = turned_by(r, now, r.rig_hips)
+    middle = scale(add(now[r.rig_limbs[2].node_upper].at, now[r.rig_limbs[3].node_upper].at), 0.5)
+    made = scale(add(r.rig_made[r.rig_limbs[2].node_upper].at, r.rig_made[r.rig_limbs[3].node_upper].at), 0.5)
+    at = add(scale(sub(middle, made), share), vec3(0, leg_length(b), 0))
+    Pose{
+        at: at, hips: hips, chest: turned_by(r, now, r.rig_chest), head: turned_by(r, now, r.rig_head), wag: 0,
+        arm_left: limb_from(r, now, 0), arm_right: limb_from(r, now, 1), leg_left: limb_from(r, now, 2), leg_right: limb_from(r, now, 3)}
+
+define limb_from(r: Rig, now: list of RigPlace, which: number) -> Limb:
+    l = r.rig_limbs[which]
+    lower = quat_times(turned_by(r, now, l.node_lower), quat_back(l.hang_lower))
+    Limb{
+        upper: quat_times(turned_by(r, now, l.node_upper), quat_back(l.hang_upper)), lower: lower,
+        tip: if l.node_tip < 0 then lower else quat_times(turned_by(r, now, l.node_tip), quat_back(l.hang_tip))}
+
+# The same pose turned, and then moved.
+public define pose_put(p: Pose, at: Vec3, turned: Quat) -> Pose:
+    example pose_put(rest_pose(vec3(0, 1, 0)), vec3(2, 0, 0), quat_none()).at is vec3(2, 1, 0)
+    Pose{
+        at: add(at, turn(turned, p.at)), hips: quat_times(turned, p.hips), chest: quat_times(turned, p.chest), head: quat_times(turned, p.head), wag: p.wag,
+        arm_left: limb_put(p.arm_left, turned), arm_right: limb_put(p.arm_right, turned), leg_left: limb_put(p.leg_left, turned), leg_right: limb_put(p.leg_right, turned)}
+
+define limb_put(l: Limb, turned: Quat) -> Limb:
+    Limb{upper: quat_times(turned, l.upper), lower: quat_times(turned, l.lower), tip: quat_times(turned, l.tip)}
+
+# --- From a figure to a model ---
+
+# The model held as the pose says, where it says, and as large as `b`: `pose_of` a figure that
+# walks by rules, `skeletons` with those who fall, or a recording of another model.
+# no example: wants a model with legs - proven by test_a_stance_goes_there_and_back
+public define puppet(r: Rig, b: Build, p: Pose) -> Actor:
+    share = leg_length(b) / r.rig_high
+    Actor{at: vec3(p.at.x, p.at.y - leg_length(b), p.at.z), turned: r.rig_faces, size: share, stance: stance_as(r, p)}
+
+# Which turn from how it was made each node should have; all 0 where it just follows.
+define wanted_turns(r: Rig, p: Pose) -> list of Quat:
+    edit want: list of Quat = []
+    loop _n in r.rig_nodes: want = append(want, Quat{x: 0, y: 0, z: 0, w: 0})
+    # In a model with no back the hips are the chest too.
+    want[r.rig_chest] = p.chest
+    want[r.rig_hips] = p.hips
+    loop i, node in r.rig_spine: want[node] = quat_mix(p.hips, p.chest, (i + 1) / (length(r.rig_spine) + 1))
+    loop i, node in r.rig_neck: want[node] = quat_mix(p.chest, p.head, (i + 1) / (length(r.rig_neck) + 1))
+    want[r.rig_head] = p.head
+    wanted_in(edit want, r.rig_limbs[0], p.arm_left)
+    wanted_in(edit want, r.rig_limbs[1], p.arm_right)
+    wanted_in(edit want, r.rig_limbs[2], p.leg_left)
+    wanted_in(edit want, r.rig_limbs[3], p.leg_right)
+    want
+
+define wanted_in(edit want: list of Quat, l: RigLimb, held: Limb):
+    want[l.node_upper] = quat_times(held.upper, l.hang_upper)
+    want[l.node_lower] = quat_times(held.lower, l.hang_lower)
+    if l.node_tip >= 0: want[l.node_tip] = quat_times(held.tip, l.hang_tip)
+
+define stance_as(r: Rig, p: Pose) -> Stance:
+    want = wanted_turns(r, p)
+    legs = r.rig_limbs
+    # The middle between the legs is over where the actor stands, as high as it was made.
+    middle = scale(add(r.rig_made[legs[2].node_upper].at, r.rig_made[legs[3].node_upper].at), 0.5)
+    off = turn(p.hips, sub(r.rig_made[r.rig_hips].at, middle))
+    hips = add(vec3(0, r.rig_high, 0), off)
+    edit places: list of NodePlace = []
+    edit now: list of RigPlace = []
+    loop i, n in r.rig_nodes:
+        up = if n.under < 0 then root_of(r.rig_faces) else now[n.under]
+        edit own = n.rest
+        w = want[i]
+        if w.x * w.x + w.y * w.y + w.z * w.z + w.w * w.w > 0.5:
+            own = NodePlace{..own, turned: quat_norm(quat_times(quat_back(up.turned), quat_times(w, r.rig_made[i].turned)))}
+        if i is r.rig_hips: own = NodePlace{..own, at: into(up, hips)}
+        places = append(places, own)
+        now = append(now, place_under(up, own))
+    # Feet that hang loose from their legs, as where the foot led the leg in Blender.
+    loop l in legs:
+        if l.node_tip >= 0 and not hangs_in(r.rig_nodes, l.node_tip, l.node_lower):
+            was = r.rig_made[l.node_lower]
+            along = turn(quat_back(was.turned), sub(r.rig_made[l.node_tip].at, was.at))
+            under = r.rig_nodes[l.node_tip].under
+            up = if under < 0 then root_of(r.rig_faces) else now[under]
+            places[l.node_tip] = NodePlace{..places[l.node_tip], at: into(up, add(now[l.node_lower].at, turn(now[l.node_lower].turned, along)))}
+    Stance{places: places}
+
+# A place in the whole model as seen from inside `up`.
+define into(up: RigPlace, at: Vec3) -> Vec3:
+    v = turn(quat_back(up.turned), sub(at, up.at))
+    vec3(v.x / up.size.x, v.y / up.size.y, v.z / up.size.z)
+
+# --- Tests ---
+
+# Somebody with arms straight out, who looks towards -z and has names as in Mixamo.
+define made_up() -> Glb:
+    edit nodes: list of GlbNode = []
+    loop row in [
+        ["Hips", "-1", "0 1 0"], ["Spine", "0", "0 0.1 0"], ["Chest", "1", "0 0.2 0"], ["Neck", "2", "0 0.2 0"], ["Head", "3", "0 0.1 0"], ["HeadEnd", "4", "0 0.2 0"],
+        ["LeftArm", "2", "-0.2 0.1 0"], ["LeftForeArm", "6", "-0.3 0 0"], ["LeftHand", "7", "-0.3 0 0"], ["RightArm", "2", "0.2 0.1 0"], ["RightForeArm", "9", "0.3 0 0"], ["RightHand", "10", "0.3 0 0"],
+        ["LeftUpLeg", "0", "-0.1 0 0"], ["LeftLeg", "12", "0 -0.45 0"], ["LeftFoot", "13", "0 -0.45 0"], ["RightUpLeg", "0", "0.1 0 0"], ["RightLeg", "15", "0 -0.45 0"], ["RightFoot", "16", "0 -0.45 0"]]:
+        n = split(row[2], " ")
+        nodes = append(nodes, GlbNode{name: "mixamorig:{row[0]}", under: to_whole(row[1] as number), rest: NodePlace{at: vec3(n[0] as number, n[1] as number, n[2] as number), turned: quat_none(), size: vec3(1, 1, 1)}})
+    Glb{parts: [], nodes: nodes, grips: [], movements: [], images: []}
+
+define near_turn(a: Quat, b: Quat) -> truth:
+    abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) > 0.9999
+
+define test_a_model_at_rest_has_its_arms_out():
+    choose rig_of(made_up()):
+        error(why) then:
+            require why is ""
+        ok(r) then:
+            p = pose_from(r, at_rest(made_up()), person(1.8))
+            require near_turn(p.hips, quat_none()) and near_turn(p.chest, quat_none()) and near_turn(p.leg_left.lower, quat_none()) and near_turn(p.leg_left.tip, quat_none())
+            # Its left hand is out to the left, which is x for who looks along z.
+            j = joints_of(person(1.8), p)
+            require j.wrist_left.x - j.arm_left.x > 0.5 and abs(j.wrist_left.y - j.arm_left.y) < 0.001
+            require abs(p.at.y - leg_length(person(1.8))) < 0.001
+
+define test_a_stance_goes_there_and_back():
+    choose rig_of(made_up()):
+        error(why) then:
+            require why is ""
+        ok(r) then:
+            b = person(1.8)
+            f = Figure{..figure(b, vec3(0, 0, 0), vec3(0, 0, 1)), speed: vec3(0, 0, 3), goes: true, beat: 0.3}
+            p = pose_of(f, feet_of(f))
+            a = puppet(r, b, p)
+            q = pose_from(r, a.stance, b)
+            loop pair in [[p.hips, q.hips], [p.chest, q.chest], [p.head, q.head], [p.arm_left.lower, q.arm_left.lower], [p.arm_right.upper, q.arm_right.upper], [p.leg_left.upper, q.leg_left.upper], [p.leg_right.lower, q.leg_right.lower], [p.leg_right.tip, q.leg_right.tip]]:
+                require near_turn(pair[0], pair[1])
+            # The hips are where the pose has them.
+            require abs(a.at.y + leg_length(b) - p.at.y) < 0.001 and abs(q.at.y - leg_length(b)) < 0.001
+
+define test_names_in_many_ways():
+    require words_of("mixamorig:LeftUpLeg") is ["mixamorig", "left", "up", "leg"]
+    require words_of("thigh.L") is ["thigh", "l"]
+    require words_of("leg_joint_R_2") is ["leg", "joint", "r"]

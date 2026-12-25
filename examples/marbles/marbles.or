@@ -1,0 +1,333 @@
+# Marbles on a round table in the air. Push the blocks about, and each other over the
+# edge. Everybody plays in the same world, each on a screen of their own.
+#
+#   orbit web marbles.or            the page, for those who come with a browser
+#   orbit run marbles.or            a window, and a game that others can come to: a page at
+#                                   http://<this computer>:4200/, or a window with
+#   orbit run marbles.or -- join 192.168.1.20
+#   orbit run marbles.or -- serve   a game with no window, that nobody at it plays
+#   orbit run marbles.or -- count   that all of them have the same world, and what it costs
+#
+# The arrows or W, A, S and D roll the marble, and space hops.
+
+use gpu
+use physics (Body, Space, body, box, ball, hull, fixed, new_space, ray, simulate)
+use players
+use render
+use wire (Wire, open_wire, wire_to, wire_by_page, wire_wait, close_wire)
+use window
+use world (World, Column, Id, new_world, new_column, create, remove, exists, put)
+
+# What a finger or the keys ask for: a way to roll, no longer than 1, and to hop.
+type Push: x: f32, z: f32, hops: truth
+
+# `homes` is where each block came from; the marbles have none. Seat number i has the
+# marble `marbles[i]`, and has pushed `points[i]` others over the edge.
+type Table: who: World, bodies: Column<Body>, space: Space, homes: Column<Vec3>, paints: Column<number>, marbles: list of Id, points: list of number, pushed_by: list of number
+
+tick = 0.016666667
+wide = 11
+round_size = 0.9
+seats = 6
+still = Push{x: 0, z: 0, hops: false}
+nobody = Id{slot: 0, turn: 0}
+
+define add_block(edit t: Table, at: Vec3, size: Vec3, paint: number):
+    id = create(edit t.who)
+    put(edit t.bodies, t.who, id, Body{..body(box(size), at), mass: size.x * size.y * size.z * 40, grip: 0.6})
+    put(edit t.homes, t.who, id, at)
+    put(edit t.paints, t.who, id, paint)
+
+# A twelfth of a turn, written out: sin and cos are not the same on every machine.
+twelfth = Quat{x: 0, y: 0.25881904, z: 0, w: 0.9659258}
+
+define new_table() -> Table:
+    edit t = Table{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -14, 0)), homes: new_column(), paints: new_column(), marbles: loop _i in 0 until seats: collect nobody, points: loop _i in 0 until seats: collect 0, pushed_by: loop _i in 0 until seats: collect -1}
+    edit rim: list of Vec3 = []
+    edit way = vec3(wide, 0, 0)
+    loop _i in 0 until 12:
+        rim = append(append(rim, way), vec3(way.x, -1, way.z))
+        way = turn(twelfth, way)
+    top = choose hull(edit t.space, rim):
+        some(shape) then shape
+        none then box(vec3(wide * 2, 1, wide * 2))
+    floor = create(edit t.who)
+    put(edit t.bodies, t.who, floor, Body{..fixed(top, vec3(0, 0, 0)), grip: 0.9})
+    # A castle in the middle, and a small tower in each of four corners.
+    loop row in 0 until 4:
+        loop i in 0 until 4 - row:
+            loop k in 0 until 4 - row:
+                add_block(edit t, vec3((i * 2 - 3 + row) * 0.62, 0.61 + row * 1.21, (k * 2 - 3 + row) * 0.62), vec3(1.2, 1.2, 1.2), row)
+    loop i in 0 until 4:
+        loop row in 0 until 3:
+            add_block(edit t, vec3((if i % 2 is 0 then -6 else 6), 0.76 + row * 1.51, (if i < 2 then -4.4 else 4.4)), vec3(0.9, 1.5, 0.9), 4 + row % 2)
+    t
+
+define start_of(seat: number) -> Vec3:
+    places = [vec3(-8.4, 1, 0), vec3(8.4, 1, 0), vec3(0, 1, 8.4), vec3(0, 1, -8.4), vec3(-3, 1, 8), vec3(3, 1, -8)]
+    places[seat % length(places)]
+
+# What comes over the net may be anything, so it is made into something that can be done.
+define tamed(p: Push) -> Vec3:
+    x = if p.x >= -1 and p.x <= 1 then p.x else 0
+    z = if p.z >= -1 and p.z <= 1 then p.z else 0
+    way = vec3(x, 0, z)
+    long = magnitude(way)
+    if long > 1 then scale(way, 1 / long) else way
+
+# One step of the world: out of the world before it and what everybody did, and no more.
+define stepped(before: Table, moves: list of Move<Push>) -> Table:
+    edit t = before
+    loop m in moves:
+        if m.came:
+            id = create(edit t.who)
+            put(edit t.bodies, t.who, id, Body{..body(ball(round_size), start_of(m.seat)), mass: 700, grip: 0.9, drag: 0.35, bounce: 0.35})
+            put(edit t.paints, t.who, id, 100 + m.seat)
+            t.marbles[m.seat] = id
+            t.points[m.seat] = 0
+            t.pushed_by[m.seat] = -1
+        if m.left:
+            _ = remove(edit t.who, t.marbles[m.seat])
+            t.marbles[m.seat] = nobody
+        else: roll(edit t, m)
+    simulate(edit t.bodies, edit t.space, t.who, tick)
+    who_pushed(edit t)
+    loop slot in 0 until length(t.bodies.items):
+        if t.bodies.items[slot].at.y < -16: put_back(edit t, slot)
+    t
+
+define roll(edit t: Table, m: Move<Push>):
+    id = t.marbles[m.seat]
+    b = t.bodies.items[id.slot]
+    way = tamed(m.hand)
+    edit speed = add(b.speed, scale(way, 22 * tick))
+    if m.hand.hops and not m.was.hops:
+        choose ray(t.bodies, t.space, t.who, sub(b.at, vec3(0, round_size + 0.02, 0)), vec3(0, -1, 0), 0.3):
+            some(_hit) then speed = vec3(speed.x, 7, speed.z)
+            none then speed = speed
+    if magnitude(way) > 0 or m.hand.hops: t.bodies.items[id.slot] = Body{..b, speed: speed, still: 0}
+
+# Who was last hit by whom, for the points.
+define who_pushed(edit t: Table):
+    loop i, a in t.marbles:
+        loop k, b in t.marbles:
+            if i is not k and exists(t.who, a) and exists(t.who, b) and distance(t.bodies.items[a.slot].at, t.bodies.items[b.slot].at) < round_size * 2 + 0.06: t.pushed_by[i] = k
+
+# What fell off comes down from above, a block where it stood first.
+define put_back(edit t: Table, slot: number):
+    paint = t.paints.items[slot]
+    seat = paint - 100
+    edit home = vec3(0, 0, 0)
+    if seat >= 0:
+        home = start_of(seat)
+        by = t.pushed_by[seat]
+        if by >= 0: t.points[by] = t.points[by] + 1
+        t.pushed_by[seat] = -1
+    else: home = t.homes.items[slot]
+    if t.who.turns[slot] % 2 is 1:
+        t.bodies.items[slot] = Body{..t.bodies.items[slot], at: add(home, vec3(0, 7, 0)), turned: quat_none(), speed: vec3(0, 0, 0), spin: vec3(0, 0, 0), still: 0}
+
+# --- The game that is played, and how letters are carried ---
+
+name_of_game = "marbles 1"
+usual_port = 4200
+
+# `off` is how far from its place each body is drawn. When a guess was wrong a body is
+# suddenly somewhere else, and it slides there instead of jumping.
+type Seen: at: Vec3, off: Vec3
+
+type Play: game: Together<Table, Push>, wire: Wire, seen: list of Seen, eye: Vec3
+
+define new_play(joins: truth, wire: Wire) -> Play:
+    game = if joins then join_game(name_of_game, new_table(), still) else host_game(name_of_game, new_table(), still, most: seats)
+    Play{game: game, wire: wire, seen: [], eye: vec3(0, 0, 0)}
+
+define played(edit p: Play, seconds: number, mine: Push):
+    before = p.game.rewound
+    carry(edit p.wire, edit p.game)
+    play_on(edit p.game, seconds, mine, stepped)
+    slides = p.game.rewound is not before
+    edit seen: list of Seen = []
+    loop slot, b in p.game.now.bodies.items:
+        edit off = vec3(0, 0, 0)
+        if slot < length(p.seen):
+            was = p.seen[slot]
+            off = if slides then sub(add(was.at, scale(b.speed, seconds)), b.at) else was.off
+            # Further than this it was put somewhere else.
+            off = if magnitude(off) > 3 then vec3(0, 0, 0) else scale(off, max(0, 1 - seconds * 9))
+        seen = append(seen, Seen{at: add(b.at, off), off: off})
+    p.seen = seen
+
+# --- For the page, which says how it wants to play and what the finger does ---
+
+# 0 is alone, 1 hosts and 2 joins with letters that the page carries, and 3 joins the
+# host that the page came from.
+public define take_part(how: number): slot_set("how", how)
+
+# To send only every so many turns, in parts of so many bytes, for a net with a limit.
+public define send_seldom(turns: number, part: number):
+    slot_set("seldom", turns)
+    slot_set("part", part)
+
+public define finger(x: f32, z: f32, hops: truth): slot_set("finger", Push{x: x, z: z, hops: hops})
+
+define at_play() -> Play:
+    slot_get("play")
+
+define count_of(what: number) -> number:
+    g = at_play().game
+    if what is 0: return g.seat
+    if what is 1: return if g.is_in then 1 else 0
+    if what is 2: return if is_waiting(g) then 1 else 0
+    if what is 3: return to_whole(g.round_ms)
+    if what is 4: return g.rewound
+    if what is 5: return g.strayed
+    if what is 6: return g.turn
+    if what is 7: return length(who_plays(g))
+    if what is 8: return if length(g.marks) is 0 then 0 else g.marks[length(g.marks) - 1].marked_step
+    if what is 9: return if g.is_over then 1 else 0
+    0
+
+# The page asks for one number at a time, as `count_of` has them.
+public define told(what: number) -> number: count_of(what)
+public define why() -> text: at_play().game.why
+public define points_of(seat: number) -> number: at_play().game.now.points[seat]
+public define plays(seat: number) -> truth: has(who_plays(at_play().game), seat)
+
+# What the whole world came to at a step, or 0 if that is long ago or not yet.
+public define mark_at(step: number) -> number:
+    loop k in at_play().game.marks:
+        if k.marked_step is step: return k.mark
+    0
+
+define begin_as(how: number):
+    edit play = at_play()
+    leave_game(edit play.game)
+    carry(edit play.wire, edit play.game)
+    close_wire(edit play.wire)
+    wire = if how is 3 then wire_to("") else if how is 0 then nobody_comes() else wire_by_page()
+    edit new = new_play(how >= 2, wire)
+    if slot_get_number("seldom") > 0:
+        new.game.mail_every = slot_get_number("seldom")
+        new.game.part_bytes = slot_get_number("part")
+        new.game.parts_a_mail = 1
+    slot_set("play", new)
+
+define nobody_comes() -> Wire: Wire{why: "", socket: -1, door: -1, folder: "", lines: [], address: "", port: 0, page: -1, tried_ms: 0}
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, block: Model, marble: Model, top: Model, stem: Model, still: Given
+
+define paint_of(kind: number) -> Vec3:
+    paints = [vec3(0.62, 0.36, 0.17), vec3(0.72, 0.45, 0.22), vec3(0.8, 0.55, 0.3), vec3(0.85, 0.65, 0.4), vec3(0.16, 0.36, 0.4), vec3(0.75, 0.62, 0.42)]
+    marbles = [vec3(0.9, 0.1, 0.06), vec3(0.04, 0.22, 0.85), vec3(0.95, 0.6, 0.03), vec3(0.05, 0.55, 0.2), vec3(0.5, 0.1, 0.65), vec3(0.85, 0.85, 0.85)]
+    if kind >= 100 then marbles[(kind - 100) % 6] else paints[kind % 6]
+
+define begin(_s: Screen) -> Drawn:
+    edit round: list of Vec2 = []
+    loop i in 0 to 16: round = append(round, vec2(sin(i * pi / 16) * round_size, 0 - cos(i * pi / 16) * round_size))
+    here = copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.72, 0.66, 0.55))
+    Drawn{
+        render: new_render(), block: model(stone_mesh(vec3(1, 1, 1), 0.06)), marble: model(lathe(round, 32)),
+        top: model(lathe([vec2(0, -1), vec2(wide * 0.93, -1), vec2(wide, -0.8), vec2(wide, -0.06), vec2(wide - 0.06, 0), vec2(0, 0)], 12)),
+        stem: model(lathe([vec2(5, -34), vec2(2.4, -20), vec2(2, -8), vec2(4.5, -3), vec2(8, -1), vec2(0, -1)], 24)), still: keep_data([here])}
+
+define keys(s: Screen) -> Push:
+    across = (if held(s, "d") or held(s, "right") then 1 else 0) - (if held(s, "a") or held(s, "left") then 1 else 0)
+    along = (if held(s, "s") or held(s, "down") then 1 else 0) - (if held(s, "w") or held(s, "up") then 1 else 0)
+    asked: Push = slot_get("finger", still)
+    if across is 0 and along is 0 and not held(s, "space"): return asked
+    Push{x: across, z: along, hops: held(s, "space")}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    how = slot_get_number("how")
+    if how >= 0:
+        slot_set("how", -1)
+        begin_as(how)
+    edit p = at_play()
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("play", 0)
+    played(edit p, min(s.step, 0.25), keys(s))
+    t = p.game.now
+    edit blocks: list of Copy = []
+    edit marbles: list of Copy = []
+    edit mine = vec3(0, 0, 0)
+    loop slot, b in t.bodies.items:
+        if slot > 0 and t.who.turns[slot] % 2 is 1:
+            kind = t.paints.items[slot]
+            at = p.seen[slot].at
+            if kind >= 100:
+                marbles = append(marbles, Copy{at: at, turned: b.turned, size: vec3(1, 1, 1), paint: paint_of(kind)})
+                if kind - 100 is p.game.seat: mine = at
+            else: blocks = append(blocks, Copy{at: at, turned: b.turned, size: scale(b.shape.size, 2), paint: paint_of(kind)})
+    # The eye goes along with the marble, but not all the way and not down with it.
+    p.eye = mix(p.eye, vec3(mine.x * 0.35, 0, mine.z * 0.35), min(1, s.step * 4))
+    slot_set("play", p)
+    away = 23 * max(1, 1.2 / sqrt(s.width / max(s.height, 1)))
+    v = view(s, eye_round(p.eye, 0, 0.78, away), Daylight{..day(9.2), below: vec3(0.36, 0.5, 0.62), fog: 500, reach: 45})
+    wood = Material{rough: 0.75, metal: 0, glow: 0, grain: 0.22, fine: 5}
+    glass = Material{rough: 0.12, metal: 0, glow: 0.05, grain: 0.35, fine: 2.2}
+    draw_scene(edit d.render, v, [copies(d.top, d.still, matte), copies(d.stem, d.still, matte), copies(d.block, data(blocks), wood), copies(d.marble, data(marbles), glass)])
+    d
+
+# --- The program ---
+
+define main():
+    slot_set("how", -1)
+    if has(arguments, "count"):
+        count_up()
+        return
+    if has(arguments, "serve"):
+        serve()
+        return
+    at = if length(arguments) > 1 and arguments[length(arguments) - 2] is "join" then arguments[length(arguments) - 1] else ""
+    # A page is told how to play when it has begun.
+    wire = if at is not "" then wire_to(if contains(at, ":") then at else "{at}:{usual_port}") else open_wire(usual_port, ".")
+    if wire.why is "" and at is "": print_line("others can join at http://<this computer>:{usual_port}/")
+    slot_set("play", new_play(at is not "", wire))
+    show("Marbles", 1280, 800, begin, frame)
+
+define serve():
+    edit game = host_game(name_of_game, new_table(), still, most: seats, plays: false)
+    edit wire = open_wire(usual_port, ".")
+    if wire.why is not "":
+        print_line(wire.why)
+        return
+    print_line("anybody can join at http://<this computer>:{usual_port}/")
+    edit last = monotonic_ms()
+    loop:
+        now_ms = monotonic_ms()
+        carry(edit wire, edit game)
+        play_on(edit game, (now_ms - last) / 1000, still, stepped)
+        last = now_ms
+        wire_wait(wire, 4)
+
+# Four that play by themselves, with a tenth of a second between them, and what it costs.
+define count_up():
+    edit all = [host_game(name_of_game, new_table(), still, most: seats)]
+    loop _i in 0 until 3: all = append(all, join_game(name_of_game, new_table(), still))
+    edit late: list of list of Letter = loop _i in 0 until 4: collect []
+    edit post: list of list of list of Letter = [late, late, late]
+    edit sent = 0
+    edit took = 0.0
+    loop turn in 0 until 900:
+        loop i in 0 until 4:
+            edit t = all[i]
+            loop l in post[0][i]: letter_in(edit t, l.place, l.bytes)
+            at = monotonic_ms()
+            play_on(edit t, 1 / 60, Push{x: ((turn // 40 + i * 3) % 5 - 2) / 2, z: ((turn // 30 + i) % 3 - 1), hops: turn % 90 is i * 9}, stepped)
+            took += monotonic_ms() - at
+            all[i] = t
+        edit now_out = late
+        loop i in 0 until 4:
+            edit t = all[i]
+            loop l in letters_out(edit t):
+                if turn > 300: sent += bytes_count(l.bytes)
+                now_out[l.place] = append(now_out[l.place], Letter{place: i, bytes: l.bytes})
+            all[i] = t
+        post = [post[1], post[2], now_out]
+    print_line("{length(all[0].now.bodies.items)} bodies, world of {bytes_count(pack(all[0].now))} bytes")
+    loop i, t in all: print_line("player {i}: step {t.turn}, {t.rewound} steps taken again, strayed {t.strayed}, last mark {t.marks[length(t.marks) - 1]}")
+    print_line("{round(took / 36) / 100} ms a turn for each, and {sent // 10 // 1000} kB a second between all four")

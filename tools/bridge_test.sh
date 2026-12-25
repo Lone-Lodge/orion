@@ -89,5 +89,31 @@ define main():
     show("Shown", 64, 48, begin, frame)
 END
 "$ORBIT" build shown.or --live > shown.txt 2>&1 || { grep ERROR shown.txt; wrong "a window, a world and the bridge do not build together"; }
+
+# The code is followed too: a new version takes over where the one before it was.
+mkdir code; cp "$ROOT"/examples/bridge/harbour.* code; cd code || exit 1
+sed -i.old "s/usual_port()/$port/" harbour.or
+kill "$game" 2>/dev/null
+"$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
+version_is() { local _i; for _i in $(seq 400); do [ -f "build/live/harbour/took.$1" ] && return 0; sleep 0.1; done; return 1; }
+until_said "going" state || wrong "nobody answers under orbit run"
+ask pause > /dev/null; ask step 90 > /dev/null; until_said "standing still" state
+ask state > was.txt; ask see gull > gull.txt
+sed -i.old 's/"the boats are in"/"all boats are in"/' harbour.or
+version_is 3 || wrong "a change in the code never came into the game"
+until_said "standing still" state || wrong "the new version does not answer"
+[ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after the code was changed: $(ask state)"
+[ "$(ask see gull)" = "$(cat gull.txt)" ] || wrong "the boat moved when the code was changed"
+ask back 30 > /dev/null || wrong "no way back to before the code was changed"
+echo "oops oops" >> harbour.or
+until_said "wrong in the code" state || wrong "a fault in the code is not told"
+sed -i.old '/^oops/d' harbour.or
+until_said "harbour.scene" state
+echo "# only a remark" >> harbour.or
+sleep 4
+[ ! -f build/live/harbour/took.4 ] || wrong "a remark started the game again"
+[ "$(ask stop)" = "all boats are in" ] || wrong "the new code does not run"
+wait "$game" || wrong "orbit run did not end well"
+cd ..
 [ "$fail" = 0 ] && echo "  bridge: green"
 exit "$fail"

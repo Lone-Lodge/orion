@@ -1,0 +1,822 @@
+# players - several players in the same world, over a net that is late and loses things.
+#
+#   host_game  join_game  play_on  leave_game  Together  Move
+#   who_plays  is_waiting  carry  letters_out  letter_in
+#
+#   edit t = host_game("harbour 1", new_harbour(), Hand{x: 0, y: 0, jumps: false})
+#   loop: play_on(edit t, s.step, hand_now(s), stepped)
+#
+# Everybody works out the whole world. Only what the hands do is sent, and the one who
+# hosts settles what they did in each step. Until that is known a step is taken on a
+# guess, that everybody goes on as they did; where the guess was wrong the world is
+# turned back to there and the steps are taken again. See README.md.
+
+use wire (Wire, Letter, wire_take, wire_send)
+
+# What one player does in a step. `was` is what the hand did in the step before, so what
+# was pressed just now is `hand.jumps and not was.jumps`. The one who has `left` is told
+# of once, with a hand that does nothing.
+public type Move given hand: seat: number, hand: hand, was: hand, came: truth, left: truth
+
+# Somebody the host sends to. `seen_to` is how far they have the settled steps, and
+# `heard_to` how far their own hand is heard. `first_in` is the first step they are in, or
+# -1 before that, and `parts` the world on its way to them.
+type PlayersPeer: place: number, secret: number, seat: number, has_world: truth, first_in: number, seen_to: number, heard_to: number, silent: number, last_stamp: number, stamp_age: number, world_step: number, parts: list of text, got: number, next_part: number
+
+type PlayersMark: marked_step: number, mark: number
+
+# `now` is the world to draw, `turn` how many steps it has taken, and `seat` which player
+# this is, -1 for one who only looks on.
+#
+# Steps before `settled` are the same for everybody and never change. `kept` is the world
+# before each step from `kept_from` up to `turn`. Of row number i, for the step
+# `row_from` + i, `here` says who is in the game, `heard` whose hand is known, and `hands`
+# holds a hand for each of the `most` seats, a guessed one where it is not known.
+public type Together given game, hand: now: game, turn: number, seat: number, is_in: truth, is_over: truth, why: text, round_ms: number, rewound: number, strayed: number, delay: number, patience: number, most_ahead: number, mail_every: number, part_bytes: number, parts_a_mail: number, is_host: truth, plays: truth, most: number, title: number, idle: hand, settled: number, kept_from: number, kept: list of game, row_from: number, here: list of u32, heard: list of u32, hands: list of hand, wrong_from: number, owed: number, said_to: number, speaks: truth, host_turn: number, way: number, shake: number, clock_ms: number, silent: number, turns: number, asked_ms: number, secret: number, host_seen: number, last_stamp: number, stamp_age: number, world_step: number, parts: list of text, got: number, peers: list of PlayersPeer, marks: list of PlayersMark, out: list of Letter
+
+# All that is ever sent. `stamp` is the sender's clock and `echo` the other's, as it
+# would be now, which gives the time there and back. A hand that is as in the row before
+# is not in `hands`: `fresh` says which are.
+type PlayersMail given hand: what: u8, title: u32, secret: number, seat: i32, turn: u32, stamp: u32, echo: u32, seen_to: u32, settled: u32, first_row: u32, here: list of u32, heard: list of u32, fresh: list of u32, hands: list of hand, marked_step: u32, mark: number, world_step: u32, part_at: u32, part_count: u32, bytes: text
+
+mail_ask = 1
+mail_world = 2
+mail_rows = 3
+mail_bye = 4
+mail_no = 5
+
+steps_a_second = 60
+mark_every = 120
+rows_kept = 600
+rows_a_mail = 48
+silent_too_long = 5
+nowhere_wrong = 1000000000000
+all_seats = 4294967295
+
+# --- To begin and to end ---
+
+# A game that others can join. `title` names the game and its version: who has another
+# is told so. `idle` is a hand that does nothing. With `plays: false` it only hosts.
+# no example: says its types where it is made - proven by test_everybody_has_the_same_world
+public define host_game given game, hand (title: text, world: game, idle: hand, most = 8, plays = true) -> Together<game, hand>:
+    require most > 0 and most <= 32
+    edit t = new_together(title, world, idle, most)
+    t.is_host = true
+    t.is_in = true
+    t.speaks = true
+    t.plays = plays
+    t.seat = if plays then 0 else -1
+    t
+
+# A game somebody else hosts. `world` is what is seen until theirs has come.
+# no example: says its types where it is made - proven by test_everybody_has_the_same_world
+public define join_game given game, hand (title: text, world: game, idle: hand) -> Together<game, hand> uses random:
+    edit secret = 0
+    loop b in secure_bytes(7): secret = secret * 256 + b
+    edit t = new_together(title, world, idle, 1)
+    t.secret = secret + 1
+    t
+
+# The step before the first one is a row where nobody is, so there is always one before.
+define new_together given game, hand (title: text, world: game, idle: hand, most: number) -> Together<game, hand>:
+    Together{now: world, turn: 1, seat: -1, is_in: false, is_over: false, why: "", round_ms: 0, rewound: 0, strayed: 0, delay: 2, patience: 12, most_ahead: 32, mail_every: 1, part_bytes: 1000, parts_a_mail: 8, is_host: false, plays: true, most: most, title: number_of(title), idle: idle, settled: 1, kept_from: 1, kept: [], row_from: 0, here: [0], heard: [all_seats], hands: loop _i in 0 until most: collect idle, wrong_from: nowhere_wrong, owed: 0, said_to: 1, speaks: false, host_turn: 0, way: 0, shake: 0, clock_ms: 1, silent: 0, turns: 0, asked_ms: -1000, secret: 0, host_seen: 0, last_stamp: 0, stamp_age: 0, world_step: 0, parts: [], got: 0, peers: [], marks: [], out: []}
+
+define number_of(t: text) -> number:
+    edit h = 5381
+    loop i in 0 until bytes_count(t): h = (h * 33 + byte_at(t, i)) % 4294967291
+    h
+
+# Tells the others, who then need not wait to see that nobody is there. Send what is in
+# `letters_out` after it, or `carry` once more.
+# no example: changes what it is given - proven by test_who_leaves_is_gone
+public define leave_game given game, hand (edit t: Together<game, hand>):
+    if t.is_over: return
+    if t.is_host:
+        loop p in t.peers: post(edit t, p.place, PlayersMail{..blank_mail(t, mail_no), secret: p.secret, bytes: "the game was closed"})
+    else:
+        post(edit t, 0, blank_mail(t, mail_bye))
+    t.is_over = true
+    t.why = "the game was left"
+
+# The seats that somebody has, as the host has settled it.
+# no example: needs a game of a type - proven by test_who_leaves_is_gone
+public define who_plays given game, hand (t: Together<game, hand>) -> list of number:
+    # Who has just been given the world has not heard who is in it.
+    row = t.settled - 1 - t.row_from
+    bits = if row < 0 then 0 else t.here[row]
+    loop seat in 0 until t.most where bits & 1 << seat > 0: collect seat
+
+# Is time standing still, since nothing is heard from the host?
+# no example: needs a game of a type - proven by test_a_cut_cable_is_mended
+public define is_waiting given game, hand (t: Together<game, hand>) -> truth:
+    not t.is_over and (not t.is_in or not t.is_host and t.turn - t.settled >= t.most_ahead)
+
+# --- A turn of the program's loop ---
+
+# Brings the game `seconds` further on, with what this player's hand does now. `step`
+# gives the world after a step out of the world before it and what everybody did in it,
+# and nothing else: not a clock, not chance of its own.
+# no example: changes what it is given - proven by test_everybody_has_the_same_world
+public define play_on given game, hand (edit t: Together<game, hand>, seconds: number, mine: hand, step: function(game, list of Move<hand>) -> game):
+    if t.is_over: return
+    t.clock_ms += seconds * 1000
+    t.turns += 1
+    if t.is_host: forget_silent(edit t, seconds)
+    else:
+        t.silent += seconds
+        t.host_turn += seconds * steps_a_second
+        if t.silent > silent_too_long and t.is_in:
+            # The host has let go of us by now, so ask to come in again.
+            t.is_in = false
+            t.world_step = 0
+            t.why = "nobody answers"
+    if not t.is_in:
+        if t.world_step > 0 and t.got is length(t.parts): post_rows(edit t, 0)
+        else if t.clock_ms - t.asked_ms > (if t.world_step > 0 then 30 else 250):
+            t.asked_ms = t.clock_ms
+            post(edit t, 0, blank_mail(t, mail_ask))
+        return
+    target = t.turn + steps_now(edit t, seconds)
+    if t.speaks and t.plays: say(edit t, target + t.delay, mine)
+    if t.is_host: settle(edit t, target)
+    run_to(edit t, target, step)
+    mark_world(edit t)
+    forget_old(edit t)
+    if t.turns % t.mail_every is 0: post_all(edit t)
+
+# How many steps to take. Who is behind the host hurries and who is ahead takes it easy,
+# too little for the eye to see, but for one who has much to catch up with.
+define steps_now given game, hand (edit t: Together<game, hand>, seconds: number) -> number:
+    edit pace: number = 1.0
+    if not t.is_host:
+        # What the hand does has to be with the host before it stops waiting for it.
+        lead = max(0.0, t.way + t.shake * 2 + 4 - t.delay - t.patience)
+        off = t.turn - t.host_turn - lead
+        if not t.speaks and off > -3.0:
+            t.speaks = true
+            t.said_to = t.turn + t.delay
+        pace = clamp(1 - off * 0.03, 0.8, 1.25)
+        if off > 15.0: pace = 0.0
+        if off < -15.0: return clamp(to_whole(0 - off), 0, min(8, room_ahead(t)))
+    t.owed += seconds * steps_a_second * pace
+    # A program that was away does not run after what it missed.
+    whole = to_whole(floor(t.owed + 0.0001))
+    t.owed = t.owed - whole
+    clamp(whole, 0, min(8, room_ahead(t)))
+
+define room_ahead given game, hand (t: Together<game, hand>) -> number:
+    if t.is_host then 8 else max(0, t.settled + t.most_ahead - t.turn)
+
+# --- What everybody did in each step ---
+
+define row_end given game, hand (t: Together<game, hand>) -> number: t.row_from + length(t.here)
+
+define rows_to given game, hand (edit t: Together<game, hand>, end: number):
+    loop _s in row_end(t) until end:
+        t.here = append(t.here, 0 as u32)
+        t.heard = append(t.heard, 0 as u32)
+        loop _i in 0 until t.most: t.hands = append(t.hands, t.idle)
+
+# This player's hand, for every step up to `end`.
+define say given game, hand (edit t: Together<game, hand>, end: number, mine: hand):
+    rows_to(edit t, end)
+    loop s in max(t.said_to, t.settled) until end: hear(edit t, s, t.seat, mine)
+    t.said_to = max(t.said_to, end)
+
+# What the one in `seat` did in the step `s`, which is not settled.
+define hear given game, hand (edit t: Together<game, hand>, s: number, seat: number, said: hand):
+    i = s - t.row_from
+    if t.heard[i] & 1 << seat > 0: return
+    at = i * t.most + seat
+    if s < t.turn and t.hands[at] is not said: t.wrong_from = min(t.wrong_from, s)
+    t.hands[at] = said
+    t.heard[i] = t.heard[i] | 1 << seat
+
+# Who is not heard is thought to go on as in the step before.
+define guess given game, hand (edit t: Together<game, hand>, s: number):
+    i = s - t.row_from
+    loop seat in 0 until t.most:
+        if t.heard[i] & 1 << seat is 0: t.hands[i * t.most + seat] = t.hands[(i - 1) * t.most + seat]
+    if s >= t.settled: t.here[i] = if t.is_host then who_is_in(t, s) else t.here[i - 1]
+
+define who_is_in given game, hand (t: Together<game, hand>, s: number) -> number:
+    edit bits = if t.plays then 1 else 0
+    loop p in t.peers:
+        if p.first_in >= 0 and p.first_in <= s: bits = bits | 1 << p.seat
+    bits
+
+# The host settles a step when everybody is heard, or when it has waited long enough:
+# then the guess stands, and nobody has to wait for the slowest.
+define settle given game, hand (edit t: Together<game, hand>, target: number):
+    loop:
+        s = t.settled
+        if s >= target + t.delay: break
+        rows_to(edit t, s + 1)
+        i = s - t.row_from
+        need = who_is_in(t, s)
+        if t.heard[i] & need is not need and target - s < t.patience: break
+        was_here = t.here[i]
+        guess(edit t, s)
+        edit changed = was_here is not need
+        loop seat in 0 until t.most:
+            if need & 1 << seat is 0 and t.hands[i * t.most + seat] is not t.idle:
+                t.hands[i * t.most + seat] = t.idle
+                changed = true
+        if changed and s < t.turn: t.wrong_from = min(t.wrong_from, s)
+        t.heard[i] = all_seats
+        t.settled += 1
+
+define moves_in given game, hand (t: Together<game, hand>, s: number) -> list of Move<hand>:
+    i = s - t.row_from
+    bits = t.here[i]
+    before = t.here[i - 1]
+    edit out: list of Move<hand> = []
+    loop seat in 0 until t.most:
+        is_here = bits & 1 << seat > 0
+        was_here = before & 1 << seat > 0
+        if is_here or was_here:
+            out = append(out, Move{seat: seat, hand: if is_here then t.hands[i * t.most + seat] else t.idle, was: if was_here then t.hands[(i - 1) * t.most + seat] else t.idle, came: is_here and not was_here, left: was_here and not is_here})
+    out
+
+# Takes the steps up to `target`, and first those again that were taken on a wrong guess.
+define run_to given game, hand (edit t: Together<game, hand>, target: number, step: function(game, list of Move<hand>) -> game):
+    from = max(t.kept_from, min(t.wrong_from, t.turn))
+    t.wrong_from = nowhere_wrong
+    if from < t.turn:
+        t.now = t.kept[from - t.kept_from]
+        t.kept = part(t.kept, 0, from - t.kept_from)
+        t.rewound += t.turn - from
+    rows_to(edit t, target)
+    loop s in from until target:
+        guess(edit t, s)
+        t.kept = append(t.kept, t.now)
+        t.now = step(t.now, moves_in(t, s))
+    t.turn = target
+
+# The newest step that can never change, and that this one has come to.
+define sure_step given game, hand (t: Together<game, hand>) -> number: min(t.settled, t.turn)
+
+define world_at given game, hand (t: Together<game, hand>, s: number) -> game:
+    if s is t.turn then t.now else t.kept[s - t.kept_from]
+
+define forget_old given game, hand (edit t: Together<game, hand>):
+    sure = sure_step(t)
+    if sure > t.kept_from:
+        t.kept = part(t.kept, sure - t.kept_from, length(t.kept))
+        t.kept_from = sure
+    edit first = sure - 1
+    loop p in t.peers:
+        if p.world_step > 0: first = min(first, p.seen_to)
+    # Who is this far behind gets the world anew.
+    first = max(first, sure - rows_kept)
+    # A few at a time, or every turn would copy the rows.
+    drop = first - t.row_from
+    if drop < 32: return
+    t.here = part(t.here, drop, length(t.here))
+    t.heard = part(t.heard, drop, length(t.heard))
+    t.hands = part(t.hands, drop * t.most, length(t.hands))
+    t.row_from = first
+
+# --- Is it the same world? ---
+
+# Every other second each one makes a number of its whole world. If somebody's is not the
+# host's, it gets the host's world.
+define mark_world given game, hand (edit t: Together<game, hand>):
+    s = sure_step(t) // mark_every * mark_every
+    last = if length(t.marks) is 0 then 0 else t.marks[length(t.marks) - 1].marked_step
+    if s <= last or s < t.kept_from: return
+    t.marks = append(part(t.marks, max(0, length(t.marks) - 7), length(t.marks)), PlayersMark{marked_step: s, mark: mark_of(pack(world_at(t, s)))})
+
+# A packed value has a hash of itself in the bytes 16 to 23.
+define mark_of(packed: text) -> number:
+    edit mark = 0
+    loop i in 17 until 24: mark = mark * 256 + byte_at(packed, i)
+    mark
+
+# --- The post ---
+
+define blank_mail given game, hand (t: Together<game, hand>, what: number) -> PlayersMail<hand>:
+    last = if length(t.marks) is 0 then PlayersMark{marked_step: 0, mark: 0} else t.marks[length(t.marks) - 1]
+    PlayersMail{what: what, title: t.title, secret: t.secret, seat: t.seat, turn: t.turn, stamp: to_whole(t.clock_ms), echo: echo_now(t.last_stamp, t.clock_ms - t.stamp_age), seen_to: t.settled, settled: t.settled, first_row: 0, here: [], heard: [], fresh: [], hands: [], marked_step: last.marked_step, mark: last.mark, world_step: t.world_step, part_at: t.got, part_count: 0, bytes: ""}
+
+# The other's clock as it is now, by when it was last heard; 0 if it never was.
+define echo_now(last_stamp: number, age: number) -> number:
+    if last_stamp is 0 then 0 else last_stamp + to_whole(age)
+
+define post given game, hand (edit t: Together<game, hand>, place: number, m: PlayersMail<hand>):
+    t.out = append(t.out, Letter{place: place, bytes: pack(m)})
+
+# What is to be sent, and is then taken out. `place` is what `letter_in` was given.
+# no example: changes what it is given - proven by test_everybody_has_the_same_world
+public define letters_out given game, hand (edit t: Together<game, hand>) -> list of Letter:
+    out = t.out
+    t.out = []
+    out
+
+# Sends and takes what there is on the wire. Once a turn, before `play_on`.
+# no example: needs a wire - proven by tools/wire_test.sh
+public define carry given game, hand (edit w: Wire, edit t: Together<game, hand>) uses net, clock, files:
+    loop letter in wire_take(edit w): letter_in(edit t, letter.place, letter.bytes)
+    loop letter in letters_out(edit t): wire_send(edit w, letter)
+
+define post_all given game, hand (edit t: Together<game, hand>):
+    if not t.is_host:
+        post_rows(edit t, 0)
+        return
+    loop i in 0 until length(t.peers):
+        if t.peers[i].has_world and t.peers[i].seen_to < t.row_from: t.peers[i] = PlayersPeer{..t.peers[i], has_world: false, world_step: 0}
+        if t.peers[i].has_world: post_rows(edit t, i)
+        else: post_world(edit t, i)
+
+# The rows that the other may not have, as a row and what is changed in the next.
+define post_rows given game, hand (edit t: Together<game, hand>, who: number):
+    edit m = blank_mail(t, mail_rows)
+    edit first = max(t.host_seen, t.settled)
+    edit end = if t.speaks then t.said_to else first
+    edit mine = if t.seat < 0 then 0 else 1 << t.seat
+    edit place = 0
+    if t.is_host:
+        p = t.peers[who]
+        place = p.place
+        m.secret = p.secret
+        m.seat = p.seat
+        m.echo = echo_now(p.last_stamp, t.clock_ms - p.stamp_age)
+        m.seen_to = max(0, p.heard_to)
+        m.world_step = p.world_step
+        first = p.seen_to
+        end = row_end(t)
+        mine = all_seats
+    m.first_row = first
+    edit last = loop _i in 0 until t.most: collect t.idle
+    edit known = 0
+    loop s in first until min(end, first + rows_a_mail):
+        i = s - t.row_from
+        bits = t.heard[i] & mine & (if t.is_host and s < t.settled then t.here[i] else all_seats)
+        edit fresh = 0
+        loop seat in 0 until t.most:
+            if bits & 1 << seat > 0:
+                h = t.hands[i * t.most + seat]
+                if known & 1 << seat is 0 or h is not last[seat]:
+                    fresh = fresh | 1 << seat
+                    known = known | 1 << seat
+                    last[seat] = h
+                    m.hands = append(m.hands, h)
+        m.here = append(m.here, t.here[i])
+        m.heard = append(m.heard, bits as u32)
+        m.fresh = append(m.fresh, fresh as u32)
+    post(edit t, place, m)
+
+# The world as it is sure to be, in parts small enough not to be cut up on the way.
+define post_world given game, hand (edit t: Together<game, hand>, who: number):
+    edit p = t.peers[who]
+    if p.world_step is 0:
+        p.world_step = sure_step(t)
+        p.seen_to = p.world_step - 1
+        p.first_in = -1
+        p.heard_to = -1
+        p.parts = parts_of(pack(world_at(t, p.world_step)), t.part_bytes)
+        p.got = 0
+        p.next_part = 0
+    count = length(p.parts)
+    loop _i in 0 until min(t.parts_a_mail, count - p.got):
+        # Round and round among those that are not known to have come.
+        if p.next_part >= min(count, p.got + 128) or p.next_part < p.got: p.next_part = p.got
+        post(edit t, p.place, PlayersMail{..blank_mail(t, mail_world), secret: p.secret, seat: p.seat, echo: echo_now(p.last_stamp, t.clock_ms - p.stamp_age), world_step: p.world_step, seen_to: t.most, part_at: p.next_part, part_count: count, bytes: p.parts[p.next_part]})
+        p.next_part += 1
+    t.peers[who] = p
+
+define parts_of(whole: text, size: number) -> list of text:
+    count = bytes_count(whole)
+    edit out: list of text = []
+    edit from = 0
+    loop:
+        if from >= count: break
+        out = append(out, text_of(bytes_part(whole, from, min(count, from + size))))
+        from += size
+    out
+
+# What came from `place`, whoever and wherever that is. It may be late, come twice, or be
+# anything at all.
+# no example: changes what it is given - proven by test_rubbish_does_nothing
+public define letter_in given game, hand (edit t: Together<game, hand>, place: number, bytes: text):
+    if t.is_over or bytes_count(bytes) < 24 or byte_at(bytes, 0) is not 2: return
+    choose bytes as result PlayersMail<hand>:
+        error(_why) then return
+        ok(m) then
+            if t.is_host: host_reads(edit t, place, m)
+            else if m.secret is t.secret: guest_reads(edit t, m)
+
+# --- The host reads ---
+
+define peer_with given game, hand (t: Together<game, hand>, secret: number) -> number:
+    loop i, p in t.peers:
+        if p.secret is secret: return i
+    -1
+
+define host_reads given game, hand (edit t: Together<game, hand>, place: number, m: PlayersMail<hand>):
+    edit who = peer_with(t, m.secret)
+    if who < 0:
+        if m.what is not mail_ask: return
+        who = let_in(edit t, place, m)
+        if who < 0: return
+    edit p = t.peers[who]
+    is_new = m.stamp > p.last_stamp
+    p.silent = 0
+    if is_new:
+        # The secret is the player: an address may change on the way.
+        p.place = place
+        p.last_stamp = m.stamp
+        p.stamp_age = t.clock_ms
+    t.peers[who] = p
+    if m.what is mail_bye:
+        t.peers = loop i, other in t.peers where i is not who: collect other
+    if m.what is mail_ask and is_new:
+        if m.world_step is 0 and p.world_step > 0 and p.has_world: t.peers[who] = PlayersPeer{..p, has_world: false, world_step: 0}
+        else if m.world_step is p.world_step: t.peers[who] = PlayersPeer{..p, got: clamp(m.part_at, p.got, length(p.parts))}
+    if m.what is mail_rows and p.world_step > 0 and m.world_step is p.world_step: host_reads_rows(edit t, who, m)
+
+define let_in given game, hand (edit t: Together<game, hand>, place: number, m: PlayersMail<hand>) -> number:
+    edit why = ""
+    if m.title is not t.title: why = "they play another version of the game"
+    seat = free_seat(t)
+    if seat < 0 and why is "": why = "the game is full"
+    if m.secret is 0 or why is not "":
+        post(edit t, place, PlayersMail{..blank_mail(t, mail_no), secret: m.secret, bytes: why})
+        return -1
+    t.peers = append(t.peers, PlayersPeer{place: place, secret: m.secret, seat: seat, has_world: false, first_in: -1, seen_to: 0, heard_to: -1, silent: 0, last_stamp: 0, stamp_age: 0, world_step: 0, parts: [], got: 0, next_part: 0})
+    length(t.peers) - 1
+
+# One that somebody has just left is not free until all have been told.
+define free_seat given game, hand (t: Together<game, hand>) -> number:
+    edit taken: number = t.here[t.settled - 1 - t.row_from]
+    if t.plays: taken = taken | 1
+    loop p in t.peers: taken = taken | 1 << p.seat
+    loop seat in 0 until t.most:
+        if taken & 1 << seat is 0: return seat
+    -1
+
+define host_reads_rows given game, hand (edit t: Together<game, hand>, who: number, m: PlayersMail<hand>):
+    edit p = t.peers[who]
+    p.has_world = true
+    p.parts = []
+    p.seen_to = clamp(m.seen_to, p.seen_to, t.settled)
+    count = length(m.heard)
+    # Nobody knows what they will do long from now.
+    end = min(m.first_row + count, t.turn + rows_a_mail * 4)
+    if count > 0 and p.first_in < 0:
+        p.first_in = max(m.first_row, t.settled)
+        p.heard_to = m.first_row
+    if m.first_row <= p.heard_to and end > p.heard_to: p.heard_to = end
+    t.peers[who] = p
+    if m.marked_step > 0:
+        loop k in t.marks:
+            if k.marked_step is m.marked_step and k.mark is not m.mark:
+                t.strayed += 1
+                t.peers[who] = PlayersPeer{..p, has_world: false, world_step: 0}
+                return
+    if count is 0 or count > rows_a_mail or length(m.fresh) is not count: return
+    rows_to(edit t, end)
+    edit used = 0
+    edit last = t.idle
+    loop k in 0 until count:
+        if m.fresh[k] > 0:
+            if used >= length(m.hands): return
+            last = m.hands[used]
+            used += 1
+        s = m.first_row + k
+        if used > 0 and s >= t.settled and s < end: hear(edit t, s, p.seat, last)
+
+define forget_silent given game, hand (edit t: Together<game, hand>, seconds: number):
+    loop i in 0 until length(t.peers): t.peers[i] = PlayersPeer{..t.peers[i], silent: t.peers[i].silent + seconds}
+    if any_silent(t): t.peers = loop p in t.peers where p.silent <= silent_too_long: collect p
+
+define any_silent given game, hand (t: Together<game, hand>) -> truth:
+    loop p in t.peers:
+        if p.silent > silent_too_long: return true
+    false
+
+# --- A guest reads ---
+
+define guest_reads given game, hand (edit t: Together<game, hand>, m: PlayersMail<hand>):
+    if m.what is mail_no:
+        t.is_over = true
+        t.why = m.bytes
+        return
+    t.silent = 0
+    if m.stamp > t.last_stamp:
+        t.last_stamp = m.stamp
+        t.stamp_age = t.clock_ms
+        learn_time(edit t, m)
+    if m.what is mail_world: take_part(edit t, m)
+    if m.what is mail_rows and m.world_step is t.world_step and t.got is length(t.parts): guest_reads_rows(edit t, m)
+
+# How long the way is, and from that which step the host is at now.
+define learn_time given game, hand (edit t: Together<game, hand>, m: PlayersMail<hand>):
+    if m.echo is 0: return
+    round_ms = clamp(t.clock_ms - m.echo, 0, 5000)
+    way = round_ms * steps_a_second / 2000
+    is_first = t.round_ms is 0
+    t.round_ms = if is_first then max(1, round_ms) else t.round_ms + (round_ms - t.round_ms) * 0.1
+    t.shake = if is_first then 0 else t.shake + (abs(way - t.way) - t.shake) * 0.1
+    t.way = if is_first then way else t.way + (way - t.way) * 0.1
+    off = m.turn + t.way - t.host_turn
+    t.host_turn += if abs(off) > 15 then off else off * 0.1
+
+define take_part given game, hand (edit t: Together<game, hand>, m: PlayersMail<hand>):
+    if m.world_step < t.world_step or m.part_count is 0 or m.part_at >= m.part_count or m.bytes is "": return
+    if m.world_step > t.world_step:
+        if t.is_in: t.strayed += 1
+        t.world_step = m.world_step
+        t.parts = loop _i in 0 until m.part_count: collect ""
+        t.got = 0
+        t.is_in = false
+        t.speaks = false
+        t.seat = m.seat
+        t.most = clamp(m.seen_to, 1, 32)
+    if m.part_at >= length(t.parts) or t.got is length(t.parts): return
+    t.parts[m.part_at] = m.bytes
+    loop:
+        if t.got >= length(t.parts) or t.parts[t.got] is "": break
+        t.got += 1
+    if t.got < length(t.parts): return
+    choose join(t.parts, "") as result game:
+        error(why) then
+            t.is_over = true
+            t.why = "their world cannot be read: {why}"
+        ok(world) then
+            t.now = world
+            t.turn = t.world_step
+            t.kept_from = t.world_step
+            t.kept = []
+            t.row_from = t.world_step - 1
+            t.settled = t.world_step - 1
+            t.here = []
+            t.heard = []
+            t.hands = []
+            t.marks = []
+            t.wrong_from = nowhere_wrong
+            t.host_seen = 0
+            t.why = ""
+
+define guest_reads_rows given game, hand (edit t: Together<game, hand>, m: PlayersMail<hand>):
+    count = length(m.heard)
+    if m.first_row > t.settled or count is 0 or count > rows_a_mail or length(m.fresh) is not count or length(m.here) is not count: return
+    t.host_seen = max(t.host_seen, m.seen_to)
+    rows_to(edit t, m.first_row + count)
+    edit last = loop _i in 0 until t.most: collect t.idle
+    edit used = 0
+    loop k in 0 until count:
+        s = m.first_row + k
+        i = s - t.row_from
+        is_settled = s < m.settled
+        edit changed = false
+        loop seat in 0 until t.most:
+            bit = 1 << seat
+            if m.fresh[k] & bit > 0:
+                if used >= length(m.hands): return
+                last[seat] = m.hands[used]
+                used += 1
+            if s >= t.settled:
+                said = if m.heard[k] & bit > 0 then last[seat] else t.idle
+                if is_settled:
+                    if t.hands[i * t.most + seat] is not said: changed = true
+                    t.hands[i * t.most + seat] = said
+                else if m.heard[k] & bit > 0 and seat is not t.seat:
+                    hear(edit t, s, seat, said)
+        if s >= t.settled and is_settled:
+            if t.here[i] is not m.here[k]: changed = true
+            t.here[i] = m.here[k]
+            t.heard[i] = all_seats
+            if changed and s < t.turn: t.wrong_from = min(t.wrong_from, s)
+            t.settled = s + 1
+    t.is_in = true
+
+# --- Tests ---
+
+# A small world where every wrong step is seen for ever after: each one has a place and a
+# number of jumps, and all of it is stirred into `sum`.
+type PlayersTestHand: across: number, jumps: truth
+type PlayersTestWorld: places: list of number, jumped: list of number, came: number, went: number, sum: number
+
+still_hand = PlayersTestHand{across: 0, jumps: false}
+
+define little_world() -> PlayersTestWorld: PlayersTestWorld{places: [0, 0, 0, 0], jumped: [0, 0, 0, 0], came: 0, went: 0, sum: 1}
+
+define little_step(before: PlayersTestWorld, moves: list of Move<PlayersTestHand>) -> PlayersTestWorld:
+    edit w = before
+    loop m in moves:
+        w.places[m.seat] = w.places[m.seat] + m.hand.across
+        if m.hand.jumps and not m.was.jumps: w.jumped[m.seat] = w.jumped[m.seat] + 1
+        if m.came: w.came += 1
+        if m.left: w.went += 1
+        w.sum = (w.sum * 31 + m.seat * 7 + w.places[m.seat]) % 1000000007
+    w
+
+# A bad net between number 0, who hosts, and the others: a letter takes `slow` turns and
+# up to `uneven` more, so that some pass others, and of a hundred `lost` never come.
+type PlayersTestNet: turn: number, dice: number, slow: number, uneven: number, lost: number, due: list of number, to: list of number, from: list of number, letters: list of text, cut: number
+
+define little_net(slow: number, uneven: number, lost: number) -> PlayersTestNet:
+    PlayersTestNet{turn: 0, dice: 7, slow: slow, uneven: uneven, lost: lost, due: [], to: [], from: [], letters: [], cut: -1}
+
+define little_dice(edit n: PlayersTestNet, below: number) -> number:
+    n.dice = (n.dice * 48271) % 2147483647
+    n.dice % max(1, below)
+
+# What number `i` does in a turn: it goes one way for a while, and jumps now and then.
+define little_hand(i: number, turn: number) -> PlayersTestHand:
+    PlayersTestHand{across: (turn // 17 + i * 3) % 5 - 2, jumps: (turn + i * 11) % 23 < 6}
+
+define little_turn(edit n: PlayersTestNet, edit all: list of Together<PlayersTestWorld, PlayersTestHand>, quiet: truth):
+    n.turn += 1
+    edit due: list of number = []
+    edit to: list of number = []
+    edit from: list of number = []
+    edit letters: list of text = []
+    loop k in 0 until length(n.due):
+        if n.due[k] > n.turn:
+            due = append(due, n.due[k])
+            to = append(to, n.to[k])
+            from = append(from, n.from[k])
+            letters = append(letters, n.letters[k])
+        else if n.to[k] < length(all):
+            edit t = all[n.to[k]]
+            letter_in(edit t, n.from[k], n.letters[k])
+            all[n.to[k]] = t
+    n.due = due
+    n.to = to
+    n.from = from
+    n.letters = letters
+    loop i in 0 until length(all):
+        edit t = all[i]
+        play_on(edit t, 1 / 60, if quiet then still_hand else little_hand(i, n.turn), little_step)
+        loop l in letters_out(edit t):
+            is_lost = little_dice(edit n, 100) < n.lost
+            if not is_lost and n.cut is not i and n.cut is not l.place:
+                n.due = append(n.due, n.turn + n.slow + little_dice(edit n, n.uneven + 1))
+                n.to = append(n.to, l.place)
+                n.from = append(n.from, i)
+                n.letters = append(n.letters, l.bytes)
+        all[i] = t
+
+# What `t` has to say to number `to`, straight there.
+define little_hand_over(edit all: list of Together<PlayersTestWorld, PlayersTestHand>, edit t: Together<PlayersTestWorld, PlayersTestHand>, to: number, from: number):
+    edit other = all[to]
+    loop l in letters_out(edit t): letter_in(edit other, from, l.bytes)
+    all[to] = other
+
+define little_together(guests: number) -> list of Together<PlayersTestWorld, PlayersTestHand>:
+    edit all = [host_game("test 1", little_world(), still_hand, most: 4)]
+    loop _i in 0 until guests: all = append(all, join_game("test 1", little_world(), still_hand))
+    all
+
+# Everybody has made the same number of the same steps.
+define little_same(all: list of Together<PlayersTestWorld, PlayersTestHand>):
+    loop i, t in all:
+        require t.is_in and not t.is_over and t.strayed is 0
+        edit alike = 0
+        loop k in t.marks:
+            loop k0 in all[0].marks:
+                if k0.marked_step is k.marked_step:
+                    require k0.mark is k.mark
+                    alike += 1
+        require alike >= 3
+
+define test_everybody_has_the_same_world():
+    edit all = little_together(3)
+    edit n = little_net(3, 0, 0)
+    loop _i in 0 until 600: little_turn(edit n, edit all, false)
+    little_same(all)
+    w = all[0].now
+    require w.came is 4 and w.went is 0 and length(who_plays(all[2])) is 4
+    # A jump that is held is one jump, and one that was guessed wrong is none.
+    require w.jumped[0] >= 26 and w.jumped[0] <= 27 and w.jumped[1] >= 23 and w.jumped[1] <= 26
+
+# Between the world and the first row the one who comes in knows of nobody.
+define test_who_plays_can_be_asked_at_any_time():
+    edit all = little_together(1)
+    edit n = little_net(6, 0, 0)
+    edit waited = 0
+    loop _i in 0 until 100:
+        little_turn(edit n, edit all, false)
+        if all[1].world_step > 0 and not all[1].is_in and who_plays(all[1]) is []: waited += 1
+    require waited > 0 and who_plays(all[1]) is [0, 1]
+
+define test_a_net_that_is_late_and_loses_things():
+    edit all = little_together(3)
+    # A tenth of a second each way, some letters pass others, and a fifth never comes.
+    edit n = little_net(6, 5, 20)
+    loop _i in 0 until 900: little_turn(edit n, edit all, false)
+    little_same(all)
+    # Whoever plays is seen to do it: 900 turns are 39 jumps.
+    require all[1].now.jumped[1] >= 33 and all[1].now.jumped[1] <= 39
+    require all[1].rewound > 0
+    require all[1].round_ms > 150 and all[1].round_ms < 330
+
+define test_everybody_keeps_time():
+    edit all = little_together(2)
+    edit n = little_net(6, 0, 0)
+    loop _i in 0 until 600: little_turn(edit n, edit all, false)
+    # A guest is at the step where the host is, though it hears of it late.
+    require abs(all[1].turn - all[0].turn) <= 2 and abs(all[2].turn - all[0].turn) <= 2
+
+define test_one_far_away_still_gets_its_hand_in():
+    edit all = little_together(1)
+    # Half a second there and back is longer than the host waits.
+    edit n = little_net(16, 2, 0)
+    loop _i in 0 until 900: little_turn(edit n, edit all, false)
+    little_same(all)
+    require all[0].now.jumped[1] >= 30 and all[0].now.jumped[1] <= 39
+
+define test_a_cut_cable_is_mended():
+    edit all = little_together(2)
+    edit n = little_net(2, 1, 5)
+    loop _i in 0 until 200: little_turn(edit n, edit all, false)
+    # Two seconds: the world waits, and goes on.
+    n.cut = 1
+    loop _i in 0 until 120: little_turn(edit n, edit all, false)
+    require is_waiting(all[1]) and not is_waiting(all[2]) and all[0].turn > 300
+    n.cut = -1
+    loop _i in 0 until 200: little_turn(edit n, edit all, false)
+    require not is_waiting(all[1]) and all[0].now.went is 0 and abs(all[1].turn - all[0].turn) <= 2
+    # Ten seconds: the host lets go, and it comes in again by itself.
+    n.cut = 1
+    loop _i in 0 until 600: little_turn(edit n, edit all, false)
+    require all[0].now.went is 1 and length(who_plays(all[0])) is 2 and is_waiting(all[1])
+    n.cut = -1
+    loop _i in 0 until 500: little_turn(edit n, edit all, false)
+    require all[0].now.came is 4
+    little_same(all)
+
+define test_who_leaves_is_gone():
+    edit all = little_together(2)
+    edit n = little_net(2, 1, 0)
+    loop _i in 0 until 200: little_turn(edit n, edit all, false)
+    edit t = all[2]
+    leave_game(edit t)
+    little_hand_over(edit all, edit t, 0, 2)
+    all[2] = t
+    loop _i in 0 until 400: little_turn(edit n, edit all, false)
+    require all[0].now.went is 1 and who_plays(all[1]) is [0, 1]
+    little_same([all[0], all[1]])
+    edit host = all[0]
+    leave_game(edit host)
+    all[0] = host
+    little_hand_over(edit all, edit host, 1, 0)
+    require all[1].is_over and all[1].why is "the game was closed"
+
+define test_the_wrong_game_and_a_full_one_say_so():
+    edit all = little_together(3)
+    all = append(all, join_game("test 1", little_world(), still_hand))
+    all = append(all, join_game("test 2", little_world(), still_hand))
+    edit n = little_net(1, 0, 0)
+    loop _i in 0 until 60: little_turn(edit n, edit all, false)
+    require all[4].why is "the game is full" and all[5].why is "they play another version of the game"
+
+# A world that is worked out in another way at one of them.
+define test_who_strays_is_brought_back():
+    edit all = little_together(1)
+    edit n = little_net(2, 0, 0)
+    loop _i in 0 until 200: little_turn(edit n, edit all, false)
+    edit t = all[1]
+    t.now.sum = 5
+    t.kept = loop w in t.kept: collect PlayersTestWorld{..w, sum: 5}
+    all[1] = t
+    loop _i in 0 until 700: little_turn(edit n, edit all, false)
+    require all[0].strayed is 1 and all[1].strayed is 1
+    require all[1].marks[length(all[1].marks) - 1] is all[0].marks[length(all[0].marks) - 1]
+
+define test_a_host_that_does_not_play():
+    edit all = [host_game("test 1", little_world(), still_hand, most: 4, plays: false), join_game("test 1", little_world(), still_hand)]
+    edit n = little_net(2, 0, 0)
+    loop _i in 0 until 500: little_turn(edit n, edit all, false)
+    little_same(all)
+    require all[0].seat is -1 and who_plays(all[0]) is [0] and all[1].seat is 0
+
+# Letters with bytes changed, cut short, and with numbers nobody would write.
+define test_rubbish_does_nothing():
+    edit all = little_together(1)
+    edit n = little_net(1, 0, 0)
+    loop _i in 0 until 100: little_turn(edit n, edit all, false)
+    edit host = all[0]
+    edit guest = all[1]
+    good = PlayersMail{..blank_mail(guest, mail_rows), secret: guest.secret, world_step: guest.world_step}
+    many = loop _i in 0 until 40: collect 4294967295 as u32
+    loop what in 0 to 6:
+        loop big in [0, 1, 200, 4294967295]:
+            loop has in [0, 1]:
+                rows = if has is 1 then many else part(many, 0, 0)
+                m = PlayersMail{..good, what: what, seat: -5, turn: big, stamp: big, echo: big, seen_to: big, settled: big, first_row: big, here: rows, heard: rows, fresh: rows, marked_step: big, part_at: big, part_count: min(big, 1000), bytes: "x"}
+                letter_in(edit host, 1, pack(m))
+                letter_in(edit guest, 0, pack(PlayersMail{..m, world_step: big}))
+                play_on(edit host, 1 / 60, still_hand, little_step)
+                play_on(edit guest, 1 / 60, still_hand, little_step)
+    whole = pack(good)
+    loop i in 0 until bytes_count(whole):
+        letter_in(edit host, 1, text_of(bytes_part(whole, 0, i)))
+        edit bytes = bytes_of(whole)
+        bytes[i] = (bytes[i] + 1) % 256
+        letter_in(edit host, 1, text_of(bytes))
+        letter_in(edit guest, 1, "key = {i}")
+    play_on(edit host, 1 / 60, still_hand, little_step)
+    require host.turn > 150

@@ -1064,6 +1064,8 @@ long long orion_trail_note_trap(void) {
 #pragma comment(lib, "ws2_32.lib")
 #include <windows.h>
 #endif
+/* For who has to know that the program stops where no exit() is: shipped.c. */
+void (*orion_stopping)(void) = NULL;
 #include "orion_stack.c"
 #endif
 
@@ -1393,6 +1395,7 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
             }
         }
     }
+    if (orion_stopping) orion_stopping();
     return EXCEPTION_CONTINUE_SEARCH; /* still crash, still WER */
 }
 
@@ -2131,8 +2134,7 @@ const char *load_take(long long at) {
 /* A number that is another when the file has been written, 0 when there is none. */
 long long file_stamp(const char *path) {
 #if defined(__wasm__)
-    (void)path;
-    return 0;
+    return page_stamp(path);
 #elif defined(_WIN32)
     WIN32_FILE_ATTRIBUTE_DATA is;
     if (!GetFileAttributesExA(path, GetFileExInfoStandard, &is)) return 0;
@@ -2152,7 +2154,12 @@ long long file_stamp(const char *path) {
 /* --- The door into a running program, for orbs/bridge ---
  * Shut here. live.c opens it, and is linked only while a program is being worked on. */
 __attribute__((weak)) long long live_on(void) { return 0; }
+__attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
+__attribute__((weak)) long long live_shut(void) { return 0; }
+__attribute__((weak)) long long live_hand(const char *path, const char *bytes) { (void)path; (void)bytes; return 0; }
+__attribute__((weak)) long long live_wait(void) { return 0; }
+__attribute__((weak)) long long live_leave(void) { return 0; }
 __attribute__((weak)) long long live_next(void) { return -1; }
 __attribute__((weak)) const char *live_question(long long who) { (void)who; return orion_text_from_c(""); }
 __attribute__((weak)) long long live_answer(long long who, const char *said) { (void)who; (void)said; return -1; }
@@ -3577,7 +3584,7 @@ static void orion_sock_nonblock(orion_sock_t s, int on) {
 }
 #endif
 
-long long tcp_listen(long long port) {
+static long long tcp_listen_at(long long port, unsigned long from) {
     orion_net_init();
     orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == ORION_BADSOCK) return -1;
@@ -3586,7 +3593,7 @@ long long tcp_listen(long long port) {
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = htonl(from);
     a.sin_port = htons((unsigned short)port);
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) { orion_closesock(s); return -1; }
     /* Backlog 8 deadlocked a single-process demo the moment ten clients
@@ -3596,6 +3603,7 @@ long long tcp_listen(long long port) {
     if (listen(s, 128) != 0) { orion_closesock(s); return -1; }
     return (long long)s;
 }
+long long tcp_listen(long long port) { return tcp_listen_at(port, INADDR_LOOPBACK); }
 
 long long tcp_accept(long long listener) {
     orion_sock_t c = accept((orion_sock_t)listener, NULL, NULL);
@@ -3713,8 +3721,8 @@ long long tcp_close(long long h) {
 
 /* ---- UDP: the datagram floor a game's netcode stands on --------------------
  * Connectionless: one socket per side, no accept. A UDP socket is a socket -
- * sock_wait_ready parks a task on it exactly like TCP. Datagrams carry TEXT
- * like the tcp_* family; a binary protocol rides bytes/base64 on top. */
+ * sock_wait_ready parks a task on it exactly like TCP. A datagram is a text of
+ * any bytes, zeros too. */
 
 /* udp_open(port) -> a bound UDP socket, or -1. Port 0 picks an ephemeral
  * one (read it back with sock_local_port). */
@@ -3738,7 +3746,7 @@ long long udp_send_to(long long sock, const char *host, long long port, const ch
     a.sin_family = AF_INET;
     a.sin_port = htons((unsigned short)port);
     if (inet_pton(AF_INET, host, &a.sin_addr) != 1) return -1;
-    size_t n = strlen(data);
+    size_t n = (size_t)orion_tlen_c(data);
     return (long long)sendto((orion_sock_t)sock, data, (int)n, 0,
                              (struct sockaddr *)&a, sizeof a);
 }
@@ -3779,6 +3787,28 @@ long long sock_local_port(long long sock) {
     if (getsockname((orion_sock_t)sock, (struct sockaddr *)&a, &len) != 0) return -1;
     return (long long)ntohs(a.sin_port);
 }
+
+/* What orbs/wire stands on. A page has these too, there with nothing behind the sockets,
+ * while a program that uses `net` is refused when it is built for one. `wire_door` is for
+ * whoever can reach this computer. */
+long long tcp_set_timeout(long long sock, long long ms);
+long long wire_door(long long port) { return tcp_listen_at(port, INADDR_ANY); }
+long long wire_accept(long long door) { return tcp_accept(door); }
+long long wire_say(long long sock, const char *data) { return tcp_send_len(sock, data); }
+const char *wire_hear(long long sock, long long most) { return tcp_recv(sock, most); }
+long long wire_close(long long sock) { return tcp_close(sock); }
+long long wire_patience(long long sock, long long ms) { return tcp_set_timeout(sock, ms); }
+long long wire_ready(long long sock, long long ms, long long to_send) { return sock_wait_ready(sock, ms, to_send); }
+long long wire_open(long long port) { return udp_open(port); }
+long long wire_post(long long sock, const char *host, long long port, const char *data) { return udp_send_to(sock, host, port, data); }
+const char *wire_next(long long sock, long long most) { return udp_recv_from(sock, most); }
+const char *wire_sender(void) { return udp_last_sender(); }
+long long wire_port(long long sock) { return sock_local_port(sock); }
+long long page_wire_open(const char *address) { (void)address; return -1; }
+long long page_wire_state(long long line) { (void)line; return 2; }
+long long page_wire_send(long long line, long long place, const char *data) { (void)line; (void)place; (void)data; return -1; }
+long long page_wire_from(long long line) { (void)line; return 0; }
+const char *page_wire_next(long long line) { (void)line; return orion_text_empty(); }
 
 #endif
 
@@ -3914,6 +3944,141 @@ long long config_done(void) {
     pack_let_go();
     return !unpacking.broken && unpacking.at == unpacking.end;
 }
+
+/* ---- Saved games (orbs/save) -------------------------------------------------
+ * A name is `game/save`, already without anything a file system minds. It is a file in
+ * the folder the system keeps for such things, or in ORION_SAVES, and in a page what the
+ * browser keeps for it. A file is written beside the old one and then takes its place,
+ * so that there is always a whole one, whenever the power goes. */
+#if defined(__wasm__)
+#define PAGE(answer, name, params) __attribute__((import_module("env"), import_name(#name))) answer name params;
+PAGE(int, host_save_put, (const char *name, int n, const char *bytes, int size))
+PAGE(int, host_save_size, (const char *name, int n))
+PAGE(void, host_save_get, (char *to))
+PAGE(int, host_save_names, (const char *game, int n))
+PAGE(void, host_save_drop, (const char *name, int n))
+#undef PAGE
+long long save_put(const char *name, const char *bytes) {
+    return host_save_put(name, (int)strlen(name), bytes, (int)orion_tlen_c(bytes));
+}
+long long save_has(const char *name) { return host_save_size(name, (int)strlen(name)) >= 0; }
+/* The page holds what it was asked the size of until it is fetched. */
+static const char *save_fetch(int size) {
+    char *out = orion_text_alloc(size > 0 ? size : 0);
+    if (size > 0) host_save_get(out);
+    out[size > 0 ? size : 0] = 0;
+    return out;
+}
+const char *save_get(const char *name) { return save_fetch(host_save_size(name, (int)strlen(name))); }
+const char *save_names(const char *game) { return save_fetch(host_save_names(game, (int)strlen(game))); }
+long long save_drop(const char *name) { host_save_drop(name, (int)strlen(name)); return 0; }
+const char *save_folder(void) { return orion_text_empty(); }
+#else
+#if defined(_WIN32)
+#include <direct.h>
+#define save_mkdir(path) _mkdir(path)
+#define save_sync(file) _commit(_fileno(file))
+#define save_replace(from, to) MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+#else
+#define save_mkdir(path) mkdir(path, 0755)
+#define save_sync(file) fsync(fileno(file))
+#define save_replace(from, to) (rename(from, to) == 0)
+#endif
+#define SAVE_PATH 4096
+
+static const char *save_env(const char *name) { const char *v = getenv(name); return v && v[0] ? v : NULL; }
+static void save_root(char *out) {
+    const char *said = save_env("ORION_SAVES"), *home = save_env("HOME");
+    if (said) { snprintf(out, SAVE_PATH, "%s", said); return; }
+#if defined(_WIN32)
+    const char *data = save_env("APPDATA");
+    (void)home;
+    snprintf(out, SAVE_PATH, "%s", data ? data : ".");
+#elif defined(__APPLE__)
+    snprintf(out, SAVE_PATH, "%s/Library/Application Support", home ? home : ".");
+#else
+    const char *data = save_env("XDG_DATA_HOME");
+    if (data) snprintf(out, SAVE_PATH, "%s", data);
+    else snprintf(out, SAVE_PATH, "%s/.local/share", home ? home : ".");
+#endif
+}
+/* 0 when the path is too long to be one. */
+static int save_path(char *out, const char *name, const char *end) {
+    char root[SAVE_PATH];
+    save_root(root);
+    int n = snprintf(out, SAVE_PATH, "%s/%s%s", root, name, end);
+    return n > 0 && n < SAVE_PATH;
+}
+long long save_put(const char *name, const char *bytes) {
+    char path[SAVE_PATH], fresh[SAVE_PATH];
+    if (orion_fx_replaying()) return 1;
+    if (!save_path(path, name, ".save") || !save_path(fresh, name, ".new")) return 0;
+    for (char *p = path + 1; *p; p++)
+        if (*p == '/' || *p == '\\') { char was = *p; *p = 0; (void)save_mkdir(path); *p = was; }
+    FILE *file = fopen(fresh, "wb");
+    if (!file) return 0;
+    size_t size = (size_t)orion_tlen_c(bytes);
+    int whole = fwrite(bytes, 1, size, file) == size && fflush(file) == 0 && save_sync(file) == 0;
+    whole = fclose(file) == 0 && whole;
+    if (whole && save_replace(fresh, path)) return 1;
+    remove(fresh);
+    return 0;
+}
+long long save_has(const char *name) {
+    char path[SAVE_PATH];
+    FILE *file = !orion_fx_replaying() && save_path(path, name, ".save") ? fopen(path, "rb") : NULL;
+    if (file) fclose(file);
+    return orion_fx_i64("sh", file != NULL);
+}
+static const char *save_get_live(const char *name) {
+    char path[SAVE_PATH];
+    return save_path(path, name, ".save") ? orion_file_read_live(path) : orion_text_empty();
+}
+const char *save_get(const char *name) { return orion_fx_text("sg", save_get_live, name); }
+static const char *save_names_live(const char *game) {
+    char path[SAVE_PATH];
+    return save_path(path, game, "") ? orion_dir_list(path) : orion_text_empty();
+}
+const char *save_names(const char *game) { return orion_fx_text("sn", save_names_live, game); }
+long long save_drop(const char *name) {
+    char path[SAVE_PATH];
+    if (!orion_fx_replaying() && save_path(path, name, ".save")) remove(path);
+    return 0;
+}
+const char *save_folder(void) {
+    char root[SAVE_PATH];
+    save_root(root);
+    return orion_text_from_c(root);
+}
+#endif
+
+/* Numbers and bytes at a place in a text, for a value that is moved from one shape to
+ * another. The orb has seen to it that they are there. */
+long long save_whole(const char *from, long long at, long long width) {
+    long long word = 0, bytes = width < 0 ? -width : width;
+    memcpy(&word, from + at, (size_t)bytes);
+    if (width < 0 && bytes < 8 && word >> (bytes * 8 - 1)) word -= 1LL << (bytes * 8);
+    return word;
+}
+double save_real(const char *from, long long at, long long width) {
+    float narrow;
+    double value;
+    if (width == 4) { memcpy(&narrow, from + at, 4); return narrow; }
+    memcpy(&value, from + at, 8);
+    return value;
+}
+/* What `config` packs with, under names of the orb's own. */
+long long save_begin(const char *shape) { return config_begin(shape); }
+long long save_number_put(long long word, long long width) { return config_put(word, width); }
+long long save_real_put(double value, long long width) { return config_put_real(value, width); }
+const char *save_end(void) { return config_end(); }
+/* Was the value packed for the shape, and is it as it was? */
+long long save_check(const char *packed, const char *shape) {
+    int whole = config_open(packed, shape) == 0;
+    config_done();
+    return whole;
+}
+long long save_copy(const char *from, long long at, long long n) { pack_bytes(from + at, (size_t)n); return 0; }
 
 /* ---- Streaming file IO -----------------------------------------------------
  * Whole-file read/write cannot process anything larger than memory, and a
