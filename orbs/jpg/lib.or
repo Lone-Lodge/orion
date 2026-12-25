@@ -1,0 +1,577 @@
+# jpg - the picture in the bytes of a .jpg file.
+#
+#   read_jpg
+#
+#   read_jpg(file_read("bark.jpg"))
+#
+# A .jpg is squares of 8 by 8 pixels, each told as how much there is of 64 patterns, from
+# the flattest to the finest. Most files tell one square after another, and are read straight
+# into pixels. Some tell all squares roughly first and then finer and finer (progressive), and
+# there the patterns are gathered in `waves` until the end. See README.md.
+
+use png (Image)
+
+# Which of the 64 patterns comes next: from the flattest corner across.
+zigzag = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]
+
+# What `to_pixels` leaves out of its sums and is put in here (Arai, Agui and Nakajima).
+wave_sizes = [1, 1.387039845, 1.306562965, 1.175875602, 1, 0.785694958, 0.541196100, 0.275899379]
+
+# One of brightness, blue and red: `across` and `down` are how many squares of it there are
+# where the coarsest has one. Its pixels lie from `first` on, `row` to a row.
+type JpgPart: name: number, across: number, down: number, strengths: number, flat_ways: number, fine_ways: number, first: number, row: number
+
+# What the file has said so far. `ways` are four lists after one another, two for how a
+# square begins and two for the rest: for the next 16 bits which letter they begin with, and
+# how many of them it takes in the five lowest. `strengths` are four times 64.
+type JpgHead: width: number, height: number, parts: list of JpgPart, strengths: list of f32, ways: list of u32, again: number, is_plain: truth, is_gradual: truth, waves: list of i16
+
+# The picture in the bytes of a .jpg file.
+public define read_jpg(bytes: text) -> result Image:
+    example err_msg(read_jpg("GIF89a")) is "this is not a .jpg file"
+    size = bytes_count(bytes)
+    if size < 4 or two_at(bytes, 0) is not 65496: return error("this is not a .jpg file")
+    edit head = JpgHead{width: 0, height: 0, parts: [], strengths: [], ways: [], again: 0, is_plain: false, is_gradual: false, waves: []}
+    loop _i in 0 until 256: head.strengths = append(head.strengths, 0)
+    loop _i in 0 until 4 * 65536: head.ways = append(head.ways, 0)
+    edit at = 2
+    loop:
+        if at + 4 > size: break
+        mark = two_at(bytes, at)
+        long = two_at(bytes, at + 2)
+        from = at + 4
+        edit end = at + 2 + long
+        if mark < 65280 or long < 2 or end > size: break
+        if mark is 65535:
+            at += 1
+        else:
+            if mark is 65499:
+                take_strengths(edit head, bytes, from, end)
+            else if mark is 65476:
+                if not take_ways(edit head, bytes, from, end): break
+            else if mark is 65501 and long >= 4:
+                head.again = two_at(bytes, from)
+            else if mark is 65518 and long >= 14:
+                # Colours as they are, or four of them for a printer.
+                if byte_at(bytes, from) is 65: head.is_plain = byte_at(bytes, from + 11) is 0
+            else if mark >= 65472 and mark <= 65474:
+                why = take_size(edit head, bytes, from, end)
+                if why is not "": return error(why)
+                head.is_gradual = mark is 65474
+            else if mark >= 65475 and mark <= 65487 and mark is not 65480 and mark is not 65484:
+                return error("this .jpg file is of a kind that hardly anyone uses: save it anew")
+            else if mark is 65498:
+                if length(head.parts) is 0: break
+                if not head.is_gradual and byte_at(bytes, from) is length(head.parts):
+                    if not lay_out(edit head, bytes, from, end): break
+                    return ok(Image{width: head.width, height: head.height, pixels: coloured(head, take_squares(head, bytes, end))})
+                if not take_pass(edit head, bytes, from, end): break
+                end = next_mark(bytes, end)
+            at = end
+    if length(head.waves) is 0: return error("this .jpg file is broken")
+    ok(Image{width: head.width, height: head.height, pixels: coloured(head, waves_to_squares(head))})
+
+define two_at(bytes: text, at: number) -> number: byte_at(bytes, at) << 8 | byte_at(bytes, at + 1)
+
+define take_strengths(edit head: JpgHead, bytes: text, from: number, end: number):
+    edit at = from
+    loop:
+        if at >= end: break
+        which = byte_at(bytes, at)
+        wide = 1 + (which >> 4 & 1)
+        if at + 1 + 64 * wide > end: break
+        loop i in 0 until 64:
+            place = zigzag[i]
+            strong = if wide is 2 then two_at(bytes, at + 1 + i * 2) else byte_at(bytes, at + 1 + i)
+            head.strengths[(which & 3) * 64 + place] = strong * wave_sizes[place // 8] * wave_sizes[place % 8] / 8
+        at += 1 + 64 * wide
+
+define take_ways(edit head: JpgHead, bytes: text, from: number, end: number) -> truth:
+    edit at = from
+    loop:
+        if at + 17 > end: break
+        which = byte_at(bytes, at)
+        base = ((which >> 4 & 1) * 2 + (which & 1)) * 65536
+        edit letter = at + 17
+        edit next = 0
+        loop count in 1 to 16:
+            loop _i in 0 until byte_at(bytes, at + count):
+                room = 1 << 16 - count
+                if letter >= end or next + room > 65536: return false
+                loop k in next until next + room: head.ways[base + k] = byte_at(bytes, letter) << 5 | count
+                next += room
+                letter += 1
+        loop k in next until 65536: head.ways[base + k] = 0
+        at = letter
+    true
+
+# What is wrong with it, or nothing.
+define take_size(edit head: JpgHead, bytes: text, from: number, end: number) -> text:
+    if end - from < 6: return "this .jpg file is broken"
+    count = byte_at(bytes, from + 5)
+    head.height = two_at(bytes, from + 1)
+    head.width = two_at(bytes, from + 3)
+    if byte_at(bytes, from) is not 8 or (count is not 1 and count is not 3): return "this .jpg file has colours of a kind that is not read: save it as RGB with 8 bits"
+    if head.width < 1 or head.height < 1 or end - from < 6 + count * 3: return "this .jpg file is broken"
+    edit parts: list of JpgPart = []
+    loop i in 0 until count:
+        at = from + 6 + i * 3
+        # Alone there is one square at a time, whatever it says.
+        across = if count is 1 then 1 else byte_at(bytes, at + 1) >> 4
+        down = if count is 1 then 1 else byte_at(bytes, at + 1) & 15
+        if across < 1 or across > 4 or down < 1 or down > 4: return "this .jpg file is broken"
+        parts = append(parts, JpgPart{name: byte_at(bytes, at), across: across, down: down, strengths: (byte_at(bytes, at + 2) & 3) * 64, flat_ways: 0, fine_ways: 0, first: 0, row: 0})
+    head.parts = parts
+    ""
+
+define most_of(parts: list of JpgPart, is_across: truth) -> number:
+    edit out = 1
+    loop p in parts: out = max(out, if is_across then p.across else p.down)
+    out
+
+# How many of the largest squares there are across, or down.
+define squares_in(head: JpgHead, is_across: truth) -> number:
+    wide = most_of(head.parts, is_across) * 8
+    (if is_across then head.width + wide - 1 else head.height + wide - 1) // wide
+
+# How many rows of pixels there are of a part, the ones past the edge with them.
+define tall_of(head: JpgHead, p: JpgPart) -> number:
+    squares_in(head, false) * p.down * 8
+
+# Where the pixels of each part go, and in what code its squares are.
+define lay_out(edit head: JpgHead, bytes: text, from: number, end: number) -> truth:
+    count = length(head.parts)
+    if end - from < 1 + count * 2 or byte_at(bytes, from) is not count: return false
+    edit parts: list of JpgPart = []
+    edit first = 0
+    loop i, there in head.parts:
+        which = byte_at(bytes, from + 2 + i * 2)
+        row = squares_in(head, true) * there.across * 8
+        parts = append(parts, JpgPart{..there, flat_ways: (which >> 4 & 1) * 65536, fine_ways: (2 + (which & 1)) * 65536, first: first, row: row})
+        first += row * tall_of(head, there)
+    head.parts = parts
+    true
+
+# The pixels of all parts after one another. Where the bytes end too early or make no sense
+# the rest is grey, as in most programs.
+define take_squares(head: JpgHead, bytes: text, from: number) -> list of u8:
+    columns = squares_in(head, true)
+    rows = squares_in(head, false)
+    parts = head.parts
+    ways = head.ways
+    strengths = head.strengths
+    size = bytes_count(bytes)
+    edit out: list of u8 = []
+    loop p in parts:
+        loop _i in 0 until p.row * rows * p.down * 8: out = append(out, 128)
+    edit square: list of f32 = []
+    loop _i in 0 until 64: square = append(square, 0)
+    edit flats = [0, 0, 0]
+    # The next bits, the first of them highest among the `count` lowest in `loose`.
+    edit at = from
+    edit loose = 0
+    edit count = 0
+    edit fine = true
+    loop turn in 0 until columns * rows:
+        if not fine: break
+        if head.again > 0 and turn > 0 and turn % head.again is 0:
+            # Here it begins anew, after a mark: FF and D0 to D7.
+            loose = 0
+            count = 0
+            flats = [0, 0, 0]
+            at = after_again(bytes, at)
+        loop i, p in parts:
+            loop k in 0 until p.across * p.down:
+                # The pattern that is flat comes first, told as what it is more than last time.
+                edit place = 0
+                edit last = 0
+                loop:
+                    if place > 63: break
+                    # 16 bits for a letter and 15 for what it says.
+                    loop:
+                        if count > 40: break
+                        byte = if at < size then byte_at(bytes, at) else 0
+                        if byte is 255 and (if at + 1 < size then byte_at(bytes, at + 1) else 1) is not 0:
+                            # A mark, and what stands after it is not ours yet.
+                            loose = loose << 8
+                        else:
+                            loose = loose << 8 | byte
+                            at += if byte is 255 then 2 else 1
+                        count += 8
+                    found = whole_of(ways[(if place is 0 then p.flat_ways else p.fine_ways) + (loose >> count - 16 & 65535)])
+                    if found is 0:
+                        fine = false
+                        break
+                    count -= found & 31
+                    letter = found >> 5
+                    bits = letter & 15
+                    count -= bits
+                    raw = loose >> count & (1 << bits) - 1
+                    loose = loose & (1 << count) - 1
+                    value = if bits > 0 and raw < 1 << bits - 1 then raw - (1 << bits) + 1 else raw
+                    if place is 0:
+                        flats[i] = flats[i] + value
+                        square[0] = flats[i] * strengths[p.strengths]
+                        place = 1
+                    else if letter is 0:
+                        place = 64
+                    else:
+                        place += letter >> 4
+                        if place < 64 and bits > 0:
+                            to = zigzag[place]
+                            square[to] = value * strengths[p.strengths + to]
+                            last = place
+                        place += 1
+                if not fine: break
+                x = (turn % columns * p.across + k % p.across) * 8
+                y = (turn // columns * p.down + k // p.across) * 8
+                to_pixels(edit square, last is 0, edit out, p.first + y * p.row + x, p.row)
+    out
+
+# --- A little at a time ---
+
+# The next bits, and how many squares there are still to pass over.
+type JpgBits: jpg_at: number, jpg_loose: number, jpg_count: number, jpg_over: number
+
+define take_bits(edit r: JpgBits, bytes: text, many: number) -> number:
+    fill_up(edit r, bytes, many)
+    r.jpg_count -= many
+    out = r.jpg_loose >> r.jpg_count
+    r.jpg_loose = r.jpg_loose & (1 << r.jpg_count) - 1
+    out
+
+define fill_up(edit r: JpgBits, bytes: text, many: number):
+    loop:
+        if r.jpg_count >= many: break
+        byte = if r.jpg_at < bytes_count(bytes) then byte_at(bytes, r.jpg_at) else 0
+        if byte is 255 and (if r.jpg_at + 1 < bytes_count(bytes) then byte_at(bytes, r.jpg_at + 1) else 1) is not 0:
+            r.jpg_loose = r.jpg_loose << 8
+        else:
+            r.jpg_loose = r.jpg_loose << 8 | byte
+            r.jpg_at += if byte is 255 then 2 else 1
+        r.jpg_count += 8
+
+# The next letter, or -1.
+define take_letter(edit r: JpgBits, bytes: text, ways: list of u32, base: number) -> number:
+    fill_up(edit r, bytes, 16)
+    found = whole_of(ways[base + (r.jpg_loose >> r.jpg_count - 16)])
+    if found is 0: return -1
+    r.jpg_count -= found & 31
+    r.jpg_loose = r.jpg_loose & (1 << r.jpg_count) - 1
+    found >> 5
+
+# So many bits as a number that may be below zero.
+define take_value(edit r: JpgBits, bytes: text, bits: number) -> number:
+    if bits is 0: return 0
+    raw = take_bits(edit r, bytes, bits)
+    if raw < 1 << bits - 1 then raw - (1 << bits) + 1 else raw
+
+# Which patterns a pass tells of, and to which bit: `had` is the bit that it was told to
+# before, or 0.
+type JpgPass: first_wave: number, last_wave: number, had: number, bit: number
+
+# Where the next thing begins that is not squares.
+define next_mark(bytes: text, from: number) -> number:
+    edit at = from
+    loop:
+        if at + 1 >= bytes_count(bytes): return bytes_count(bytes)
+        if byte_at(bytes, at) is 255:
+            next = byte_at(bytes, at + 1)
+            if next is not 0 and next is not 255 and next & 248 is not 208: break
+        at += 1
+    at
+
+define take_pass(edit head: JpgHead, bytes: text, from: number, end: number) -> truth:
+    count = byte_at(bytes, from)
+    if count < 1 or count > length(head.parts) or end - from < 4 + count * 2: return false
+    if length(head.waves) is 0:
+        edit first = 0
+        edit parts: list of JpgPart = []
+        loop p in head.parts:
+            row = squares_in(head, true) * p.across * 8
+            parts = append(parts, JpgPart{..p, first: first, row: row})
+            first += row * tall_of(head, p)
+        head.parts = parts
+        edit waves: list of i16 = []
+        loop _i in 0 until first: waves = append(waves, 0)
+        head.waves = waves
+    edit told: list of number = []
+    loop i in 0 until count:
+        loop k in 0 until length(head.parts):
+            if head.parts[k].name is byte_at(bytes, from + 1 + i * 2):
+                which = byte_at(bytes, from + 2 + i * 2)
+                head.parts[k] = JpgPart{..head.parts[k], flat_ways: (which >> 4 & 1) * 65536, fine_ways: (2 + (which & 1)) * 65536}
+                told = append(told, k)
+    if length(told) is not count: return false
+    at = from + 1 + count * 2
+    bits = byte_at(bytes, at + 2)
+    pass = if head.is_gradual then JpgPass{first_wave: byte_at(bytes, at), last_wave: byte_at(bytes, at + 1), had: bits >> 4, bit: bits & 15} else JpgPass{first_wave: 0, last_wave: 63, had: 0, bit: 0}
+    if pass.first_wave > pass.last_wave or pass.last_wave > 63 or pass.bit > 13: return false
+    edit waves = head.waves
+    head.waves = []
+    walk_pass(edit waves, head, told, pass, bytes, end)
+    head.waves = waves
+    true
+
+# Every square that a pass tells of, in its order. Where it makes no sense it ends, and what
+# there is stays.
+define walk_pass(edit waves: list of i16, head: JpgHead, told: list of number, pass: JpgPass, bytes: text, from: number):
+    alone = length(told) is 1
+    p0 = head.parts[told[0]]
+    # One part on its own has only the squares that are seen.
+    seen_across = (head.width * p0.across + most_of(head.parts, true) * 8 - 1) // (most_of(head.parts, true) * 8)
+    seen_down = (head.height * p0.down + most_of(head.parts, false) * 8 - 1) // (most_of(head.parts, false) * 8)
+    columns = if alone then seen_across else squares_in(head, true)
+    rows = if alone then seen_down else squares_in(head, false)
+    edit flats = [0, 0, 0]
+    edit r = JpgBits{jpg_at: from, jpg_loose: 0, jpg_count: 0, jpg_over: 0}
+    edit fine = true
+    loop turn in 0 until columns * rows:
+        if head.again > 0 and turn > 0 and turn % head.again is 0:
+            r = JpgBits{jpg_at: after_again(bytes, r.jpg_at), jpg_loose: 0, jpg_count: 0, jpg_over: 0}
+            flats = [0, 0, 0]
+        loop k in told:
+            p = head.parts[k]
+            loop n in 0 until (if alone then 1 else p.across * p.down):
+                x = if alone then turn % columns else turn % columns * p.across + n % p.across
+                y = if alone then turn // columns else turn // columns * p.down + n // p.across
+                # The 64 patterns of a square lie where 64 of its part's pixels do.
+                square = p.first + (y * (p.row // 8) + x) * 64
+                if pass.first_wave is 0:
+                    if pass.had is 0:
+                        bits = take_letter(edit r, bytes, head.ways, p.flat_ways)
+                        fine = bits >= 0 and bits < 16
+                        if fine:
+                            flats[k] = flats[k] + take_value(edit r, bytes, bits)
+                            waves[square] = flats[k] << pass.bit
+                    else if take_bits(edit r, bytes, 1) is 1:
+                        waves[square] = whole_wave(waves[square]) | 1 << pass.bit
+                if fine and pass.last_wave > 0:
+                    fine = if pass.had is 0 then first_fine(edit waves, edit r, bytes, head.ways, p.fine_ways, square, pass) else more_fine(edit waves, edit r, bytes, head.ways, p.fine_ways, square, pass)
+                if not fine: break
+            if not fine: break
+        if not fine: break
+
+define after_again(bytes: text, from: number) -> number:
+    edit at = from
+    loop:
+        if at + 1 >= bytes_count(bytes): break
+        if byte_at(bytes, at) is 255 and byte_at(bytes, at + 1) & 248 is 208: break
+        at += 1
+    at + 2
+
+define first_fine(edit waves: list of i16, edit r: JpgBits, bytes: text, ways: list of u32, base: number, square: number, pass: JpgPass) -> truth:
+    if r.jpg_over > 0:
+        r.jpg_over -= 1
+        return true
+    edit k = max(pass.first_wave, 1)
+    loop:
+        if k > pass.last_wave: break
+        letter = take_letter(edit r, bytes, ways, base)
+        if letter < 0: return false
+        jump = letter >> 4
+        bits = letter & 15
+        if bits is 0 and jump < 15:
+            r.jpg_over = (1 << jump) - 1 + take_bits(edit r, bytes, jump)
+            break
+        k += jump
+        if bits > 0 and k < 64: waves[square + zigzag[k]] = take_value(edit r, bytes, bits) << pass.bit
+        k += 1
+    true
+
+# One bit more of what is there already, and what is new in between.
+define more_fine(edit waves: list of i16, edit r: JpgBits, bytes: text, ways: list of u32, base: number, square: number, pass: JpgPass) -> truth:
+    one = 1 << pass.bit
+    edit k = pass.first_wave
+    if r.jpg_over is 0:
+        loop:
+            if k > pass.last_wave: break
+            letter = take_letter(edit r, bytes, ways, base)
+            if letter < 0: return false
+            edit jump = letter >> 4
+            edit new = 0
+            if letter & 15 is 0:
+                if jump < 15:
+                    r.jpg_over = (1 << jump) + take_bits(edit r, bytes, jump)
+                    break
+            else:
+                new = if take_bits(edit r, bytes, 1) is 1 then one else 0 - one
+            loop:
+                if k > pass.last_wave: break
+                to = square + zigzag[k]
+                k += 1
+                if waves[to] is not 0:
+                    sharpen(edit waves, edit r, bytes, to, one)
+                else if jump is 0:
+                    if new is not 0: waves[to] = new
+                    break
+                else:
+                    jump -= 1
+    if r.jpg_over > 0:
+        loop i in k to pass.last_wave:
+            to = square + zigzag[i]
+            if waves[to] is not 0: sharpen(edit waves, edit r, bytes, to, one)
+        r.jpg_over -= 1
+    true
+
+define sharpen(edit waves: list of i16, edit r: JpgBits, bytes: text, to: number, one: number):
+    if take_bits(edit r, bytes, 1) is 1:
+        was = whole_wave(waves[to])
+        if abs(was) & one is 0: waves[to] = if was > 0 then was + one else was - one
+
+define whole_wave(x: i16) -> number: to_whole(x as number)
+
+define waves_to_squares(head: JpgHead) -> list of u8:
+    waves = head.waves
+    strengths = head.strengths
+    edit out: list of u8 = []
+    loop _i in 0 until length(waves): out = append(out, 128)
+    edit square: list of f32 = []
+    loop _i in 0 until 64: square = append(square, 0)
+    loop p in head.parts:
+        wide = p.row // 8
+        loop n in 0 until wide * (tall_of(head, p) // 8):
+            from = p.first + n * 64
+            edit is_flat = true
+            loop i in 0 until 64:
+                w = waves[from + i]
+                if w is not 0:
+                    square[i] = w * strengths[p.strengths + i]
+                    if i > 0: is_flat = false
+            to_pixels(edit square, is_flat, edit out, p.first + (n // wide * p.row + n % wide) * 8, p.row)
+    out
+
+define whole_of(x: u32) -> number: to_whole(x as number)
+
+# How much there is of each pattern made into 64 pixels, and the square emptied again.
+define to_pixels(edit s: list of f32, is_flat: truth, edit out: list of u8, first: number, row: number):
+    if is_flat:
+        # One colour all over, as much of a picture is.
+        v = pixel_of(s[0])
+        s[0] = 0
+        loop y in 0 until 8:
+            loop x in 0 until 8: out[first + y * row + x] = v
+    else:
+        loop i in 0 until 8: bend(edit s, i, 8)
+        loop i in 0 until 8: bend(edit s, i * 8, 1)
+        loop y in 0 until 8:
+            loop x in 0 until 8:
+                out[first + y * row + x] = pixel_of(s[y * 8 + x])
+                s[y * 8 + x] = 0
+
+define pixel_of(x: f32) -> number:
+    clamp(to_whole(floor(x + 128.5)), 0, 255)
+
+# Eight in a line, `step` apart, from how much of each wave to what they add up to.
+define bend(edit s: list of f32, i: number, step: number):
+    a = s[i] + s[i + step * 4]
+    b = s[i] - s[i + step * 4]
+    c = s[i + step * 2] + s[i + step * 6]
+    d = (s[i + step * 2] - s[i + step * 6]) * 1.414213562 - c
+    e0 = a + c
+    e3 = a - c
+    e1 = b + d
+    e2 = b - d
+    f = s[i + step * 5] + s[i + step * 3]
+    g = s[i + step * 5] - s[i + step * 3]
+    h = s[i + step] + s[i + step * 7]
+    k = s[i + step] - s[i + step * 7]
+    o7 = h + f
+    m = (g + k) * 1.847759065
+    o6 = m - g * 2.613125930 - o7
+    o5 = (h - f) * 1.414213562 - o6
+    o4 = m - k * 1.082392200 - o5
+    s[i] = e0 + o7
+    s[i + step * 7] = e0 - o7
+    s[i + step] = e1 + o6
+    s[i + step * 6] = e1 - o6
+    s[i + step * 2] = e2 + o5
+    s[i + step * 5] = e2 - o5
+    s[i + step * 3] = e3 + o4
+    s[i + step * 4] = e3 - o4
+
+define coloured(head: JpgHead, squares: list of u8) -> list of u32:
+    parts = head.parts
+    wide = most_of(parts, true)
+    high = most_of(parts, false)
+    edit out: list of u32 = []
+    light = parts[0]
+    loop y in 0 until head.height:
+        if length(parts) is 1:
+            loop x in 0 until head.width: out = append(out, whole_byte(squares[y * light.row + x]) * 65793 | 4278190080)
+        else:
+            first = y * light.down // high * light.row
+            blues = parts[1].first + y * parts[1].down // high * parts[1].row
+            reds = parts[2].first + y * parts[2].down // high * parts[2].row
+            loop x in 0 until head.width:
+                a = whole_byte(squares[first + x * light.across // wide])
+                b = whole_byte(squares[blues + x * parts[1].across // wide])
+                c = whole_byte(squares[reds + x * parts[2].across // wide])
+                if head.is_plain:
+                    out = append(out, a | b << 8 | c << 16 | 4278190080)
+                else:
+                    # In whole numbers, of which 65536 are one.
+                    red = a * 65536 + 91881 * (c - 128) + 32768 >> 16
+                    green = a * 65536 - 22554 * (b - 128) - 46802 * (c - 128) + 32768 >> 16
+                    blue = a * 65536 + 116130 * (b - 128) + 32768 >> 16
+                    out = append(out, clamp(red, 0, 255) | clamp(green, 0, 255) << 8 | clamp(blue, 0, 255) << 16 | 4278190080)
+    out
+
+define whole_byte(x: u8) -> number: to_whole(x as number)
+
+# ----- Tests (`orbit test` runs these) -----
+
+# Three squares of 16 by 16 pixels, with colours at half the size and a mark between them.
+define plain_file() -> list of number:
+    [255, 216, 255, 219, 0, 67, 0, 8, 6, 6, 7, 6, 5, 8, 7, 7, 7, 9, 9, 8, 10, 12, 20, 13, 12, 11, 11, 12, 25, 18, 19, 15,
+        20, 29, 26, 31, 30, 29, 26, 28, 28, 32, 36, 46, 39, 32, 34, 44, 35, 28, 28, 40, 55, 41, 44, 48, 49, 52, 52, 52, 31, 39, 57, 61,
+        56, 50, 60, 46, 51, 52, 50, 255, 219, 0, 67, 1, 9, 9, 9, 12, 11, 12, 24, 13, 13, 24, 50, 33, 28, 33, 50, 50, 50, 50, 50, 50,
+        50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50,
+        50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 255, 192, 0, 17, 8, 0, 16, 0, 24, 3, 1, 34, 0, 2, 17, 1, 3, 17, 1, 255,
+        196, 0, 22, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 8, 255, 196, 0, 20, 16, 1, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 196, 0, 22, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 6, 5, 7, 255, 196, 0, 33, 17, 0, 2, 0, 3, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17, 1, 3, 5, 18,
+        19, 20, 33, 34, 49, 65, 81, 97, 255, 221, 0, 4, 0, 1, 255, 218, 0, 12, 3, 1, 0, 2, 17, 3, 17, 0, 63, 0, 150, 26, 101, 153,
+        146, 167, 73, 186, 89, 182, 54, 167, 212, 49, 150, 180, 164, 185, 123, 191, 33, 209, 255, 208, 147, 1, 162, 5, 143, 255, 217]
+
+# The same, told a little at a time.
+define gradual_file() -> list of number:
+    [255, 216, 255, 219, 0, 67, 0, 8, 6, 6, 7, 6, 5, 8, 7, 7, 7, 9, 9, 8, 10, 12, 20, 13, 12, 11, 11, 12, 25, 18, 19, 15,
+        20, 29, 26, 31, 30, 29, 26, 28, 28, 32, 36, 46, 39, 32, 34, 44, 35, 28, 28, 40, 55, 41, 44, 48, 49, 52, 52, 52, 31, 39, 57, 61,
+        56, 50, 60, 46, 51, 52, 50, 255, 219, 0, 67, 1, 9, 9, 9, 12, 11, 12, 24, 13, 13, 24, 50, 33, 28, 33, 50, 50, 50, 50, 50, 50,
+        50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50,
+        50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 255, 194, 0, 17, 8, 0, 16, 0, 24, 3, 1, 34, 0, 2, 17, 1, 3, 17, 1, 255,
+        196, 0, 23, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 1, 5, 255, 196, 0, 22, 1, 1, 1, 1,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 4, 5, 255, 218, 0, 12, 3, 1, 0, 2, 16, 3, 16, 0, 0, 1, 229, 41,
+        179, 41, 54, 240, 45, 31, 255, 196, 0, 20, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 255, 218, 0, 8,
+        1, 1, 0, 1, 5, 2, 95, 255, 196, 0, 24, 17, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 16, 17, 19,
+        33, 255, 218, 0, 8, 1, 3, 1, 1, 63, 1, 28, 139, 167, 23, 255, 196, 0, 22, 17, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 2, 16, 18, 255, 218, 0, 8, 1, 2, 1, 1, 63, 1, 99, 51, 255, 196, 0, 20, 16, 1, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 32, 255, 218, 0, 8, 1, 1, 0, 6, 63, 2, 95, 255, 196, 0, 20, 16, 1, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 255, 218, 0, 8, 1, 1, 0, 1, 63, 33, 95, 255, 218, 0, 12, 3, 1, 0, 2, 0, 3, 0,
+        0, 0, 16, 216, 31, 255, 196, 0, 26, 17, 1, 0, 1, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17, 81, 1, 16, 49, 65,
+        97, 255, 218, 0, 8, 1, 3, 1, 1, 63, 16, 128, 6, 220, 188, 164, 91, 255, 196, 0, 22, 17, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 17, 33, 16, 255, 218, 0, 8, 1, 2, 1, 1, 63, 16, 134, 174, 127, 255, 196, 0, 20, 16, 1, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 255, 218, 0, 8, 1, 1, 0, 1, 63, 16, 95, 255, 217]
+
+define near_colour(colour: number, red: number, green: number, blue: number) -> truth:
+    abs((colour & 255) - red) < 14 and abs((colour >> 8 & 255) - green) < 14 and abs((colour >> 16 & 255) - blue) < 14
+
+define test_a_picture_is_read():
+    loop file in [plain_file(), gradual_file()]:
+        choose read_jpg(text_of(file)):
+            ok(image) then:
+                require image.width is 24 and image.height is 16
+                require near_colour(whole_of(image.pixels[4 * 24 + 4]), 200, 40, 30) and near_colour(whole_of(image.pixels[4 * 24 + 20]), 20, 90, 220)
+            error(_why) then:
+                require false
+
+# Wherever a file is cut off or wrong it says so, or the rest is grey, and nothing stops.
+define test_a_broken_file_stops_nothing():
+    loop whole in [plain_file(), gradual_file()]:
+        loop i in 0 until length(whole):
+            _ = read_jpg(text_of(part(whole, 0, i)))
+            edit wrong = whole
+            wrong[i] = 255 - wrong[i]
+            # A size that is wrong may be a very large one.
+            if i % 5 is 0 and (i < 130 or i > 160): _ = read_jpg(text_of(wrong))
