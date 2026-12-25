@@ -269,7 +269,8 @@ define grown(p: People, l: Likeness) -> Grown:
     loop part in 0 until 2:
         loop f in p.faces[part]:
             a = corners[f.a].at
-            n = cross(sub(corners[f.b].at, a), sub(corners[f.c].at, a))
+            # Large, for what is close to 0 has no way for `norm`.
+            n = scale(cross(sub(corners[f.b].at, a), sub(corners[f.c].at, a)), 1000000)
             sums[f.a] = add(sums[f.a], n)
             sums[f.b] = add(sums[f.b], n)
             sums[f.c] = add(sums[f.c], n)
@@ -279,12 +280,14 @@ define grown(p: People, l: Likeness) -> Grown:
 type Grown: corners: list of Corner, balls: list of Ball
 
 # `fine` below 1 leaves out some of the lashes and brows, for a phone or for many.
+# `neck` is how far down the neck and the shoulders are kept, for clothes or a body from there.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define new_head(l: Likeness, fine: f32 = 1) -> HeadForm:
+public define new_head(l: Likeness, fine: f32 = 1, neck: f32 = 1) -> HeadForm:
     p = people()
     g = grown(p, l)
     # The outside of the head, without mouth and eye sockets.
     outside = loop f in p.faces[0]: if p.marks[f.a].inside < 0.2: collect f
+    kept = loop f in p.faces[0]: if g.corners[f.a].at.y > 0 - neck: collect f
     mesh = Mesh{corners: loop i in 0 until p.skins: collect g.corners[i], faces: outside}
     edit marks = p.marks
     loop i, m in marks: marks[i] = Mark{..m, rest: g.corners[i].at}
@@ -301,7 +304,7 @@ public define new_head(l: Likeness, fine: f32 = 1) -> HeadForm:
         # One from each side by turns, the middle ones first.
         k = i // 2 + i % 2 * half
         brows = append(brows, Line{first: first + k * p.brow_points, points: p.brow_points, wide: 0.00009, chance: next_part(edit c), paint: scale(l.hair, 0.85), long: 1})
-    HeadForm{likeness: l, corners: g.corners, balls: g.balls, mesh: mesh, skin: form(p.faces[0]), inner: form(p.faces[1]), marks: keep_data(marks), ball: model(eye_mesh()), lash: Model{..form(ribbon_faces(p.lash_points)), reach: 0}, lashes: keep_data(lashes), lash_many: to_whole(p.lash_many * clamp(fine, 0.3, 1)), brow: Model{..form(ribbon_faces(p.brow_points)), reach: 0}, brows: keep_data(brows), brow_many: to_whole(p.brow_many * clamp(0.72 * l.brow_hair, 0.2, 1) * clamp(fine, 0.4, 1))}
+    HeadForm{likeness: l, corners: g.corners, balls: g.balls, mesh: mesh, skin: form(kept), inner: form(p.faces[1]), marks: keep_data(marks), ball: model(eye_mesh()), lash: Model{..form(ribbon_faces(p.lash_points)), reach: 0}, lashes: keep_data(lashes), lash_many: to_whole(p.lash_many * clamp(fine, 0.3, 1)), brow: Model{..form(ribbon_faces(p.brow_points)), reach: 0}, brows: keep_data(brows), brow_many: to_whole(p.brow_many * clamp(0.72 * l.brow_hair, 0.2, 1) * clamp(fine, 0.4, 1))}
 
 # A ribbon along the points of a hair: a corner is its point times two and its side.
 define ribbon_faces(points: number) -> list of Face:
@@ -313,9 +316,9 @@ define ribbon_faces(points: number) -> list of Face:
     out
 
 # The head as the muscles pull it.
-define pulled(form: HeadForm, pulls: list of f32) -> list of Corner:
+define pulled(corners: list of Corner, pulls: list of f32) -> list of Corner:
     p = people()
-    edit out = form.corners
+    edit out = corners
     loop k in 0 until pull_count:
         much = pulls[k]
         if abs(much) < 0.002: continue
@@ -383,7 +386,7 @@ public curly_cut = Haircut{long: 0.06, sides: 0.03, lift: 0.034, part: 0, parted
 
 # Hair that is cut and combed, for `drawn_haircut`. It goes with the head, and its ends swing a little
 # after it. For hair to pull and blow in, grow it from `form.mesh` with the orb `hair`.
-public type Hairdo: model: Model, points: Given, strands: Given, many: number, wide: f32
+public type Hairdo: model: Model, points: Given, strands: Given, many: number, wide: f32, long: f32
 
 type Strand1: first: u32, chance: f32, paint: Vec3
 
@@ -510,7 +513,7 @@ public define cut_hair(form: HeadForm, c: Haircut, many: number = 14000) -> Hair
             way = norm(add(scale(norm(want), 1 - hang * 0.93), vec3(0, 0 - hang * 1.1, 0)))
             next = add(p, scale(way, seg))
             p = kept_out(next, skull, c, (k + 1) / (strand_points - 1), layer * (0.25 + 0.75 * top) * r.long)
-    Hairdo{model: Model{corners: form.skin.corners, faces: keep_data(ribbon_faces(strand_points)), count: (strand_points - 1) * 6, reach: 0, cut: none}, points: keep_data(points), strands: keep_data(strands), many: count, wide: c.wide}
+    Hairdo{model: Model{corners: form.skin.corners, faces: keep_data(ribbon_faces(strand_points)), count: (strand_points - 1) * 6, reach: 0, cut: none}, points: keep_data(points), strands: keep_data(strands), many: count, wide: c.wide, long: c.long}
 
 type HeadSize: wide: f32, high: f32, ahead: f32, behind: f32
 
@@ -557,8 +560,13 @@ define kept_out(p: Vec3, s: Skull, c: Haircut, t: f32, layer: f32) -> Vec3:
 public define drawn_haircut(h: Hairdo, f: LivingFace, head: Copy, v: View, look: FaceLook, share: f32 = 1, fine: f32 = 1) -> Copies:
     shown = max(to_whole(h.many * clamp(share, 0.05, 1)), 1)
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1)
-    tuft = Tuft{at: head.at, big: head.size.x, turned: head.turned, lag: scale(vec3(f.leaning.x, f.leaning.y, 0), -0.02), least: least, eye: v.eye.from, wide: h.wide * sqrt(h.many / shown)}
+    tuft = Tuft{at: head.at, big: head.size.x, turned: head.turned, lag: scale(lagging(f.leaning), min(h.long / 0.3, 1)), least: least, eye: v.eye.from, wide: h.wide * sqrt(h.many / shown)}
     Copies{..copies(Model{..h.model, reach: 0}, Given{..h.strands, count: shown}, matte), look: some(look.strand), depth: some(look.strand_deep), more: {"points": h.points, "tuft": one(tuft)}}
+
+# How far the ends of the hair are behind the head, which is never much.
+define lagging(turns: Vec3) -> Vec3:
+    fast = magnitude(turns)
+    scale(vec3(turns.x, 0, turns.z), 0 - 0.012 / (1 + fast))
 
 type Tuft: at: Vec3, big: f32, turned: Quat, lag: Vec3, least: f32, eye: Vec3, wide: f32
 
@@ -655,7 +663,7 @@ public define blink_now(edit f: LivingFace):
 # How each feeling pulls, in the order of `pull_names`.
 glad_pulls = [0.02, 0, 0.02, 0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.72, 0.72, 0, 0, 0.16, 0.16, 0, 0, 0, 0, 0.06, 0.06, 0.1, 0.1, 0, 0, 0, 0, 0.36, 0.36, 0, 0, 0, 0, 0.06, 0.06, 0, 0, 0.05, 0.05, 0, 0, 0, 0, 0, 0]
 sad_pulls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.06, 0, 0.28, 0, 0, 0, 0.42, 0.42, 0, 0, 0, 0, 0.12, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.1, 0.1, 0.8, 0.8, 0, 0, 0, 0, 0.12, 0.12, 0, 0, 0, 0, 0, 0]
-angry_pulls = [0, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2, 0.2, 0, 0, 0, 0, 0.42, 0.42, 0, 0, 0.05, 0.05, 0.24, 0.24, 0, 0, 0, 0, 1.5, 1.5, 0, 0, 0.1, 0.1, 0, 0, 0.3, 0.3, 0, 0, 0, 0, 0, 0]
+angry_pulls = [0, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.06, 0.06, 0, 0, 0, 0, 0.4, 0.4, 0, 0, 0, 0, 0.2, 0.2, 0, 0, 0, 0, 1.2, 1.2, -0.75, -0.75, 0.15, 0.15, 0, 0, 0.3, 0.3, 0, 0, 0, 0, 0, 0]
 afraid_pulls = [0.13, 0, 0.13, 0.13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.42, 0.42, 0, 0, 0.22, 0.22, 0.06, 0.06, 0, 0, 0, 0, 0, 0, 0.22, 0.22, 0.85, 0.85, 0.35, 0.35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 amazed_pulls = [0.3, 0, 0.3, 0.3, 0, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.04, 0.04, 0, 0, 0, 0, 0, 0, 0, 0, 0.65, 0.65, 0.8, 0.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 disgusted_pulls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.22, 0, 0, 0, 0.28, 0.28, 0, 0, 0, 0, 0, 0, 0.08, 0.08, 0.32, 0.32, 0.75, 0.75, 0, 0, 0.3, 0.3, 0.42, 0.42, 0, 0, 0, 0, 0, 0, 0.42, 0.42, 0, 0, 0, 0, 0, 0]
@@ -664,7 +672,7 @@ define pulls_of(f: Feelings) -> list of f32:
     edit out: list of f32 = []
     loop k in 0 until pull_count:
         all: f32 = f.glad * glad_pulls[k] + f.sad * sad_pulls[k] + f.angry * angry_pulls[k] + f.afraid * afraid_pulls[k] + f.amazed * amazed_pulls[k] + f.disgusted * disgusted_pulls[k]
-        out = append(out, clamp(all, -0.5, 1.6))
+        out = append(out, clamp(all, -0.8, 1.6))
     out
 
 # How open the eyes stand by what is felt. 1 is at rest.
@@ -723,6 +731,9 @@ public define live(edit f: LivingFace, at: Vec3, body: Quat, dt: f32):
     # At rest the corners of a mouth lie a little higher than on a scan of one that is told to.
     rests = clamp(1 - f.feels.sad - f.feels.angry - f.feels.afraid - f.feels.disgusted, 0, 1)
     each_side(edit to, smile_left, 0.1 * rests)
+    # Lips that touch, until something parts them.
+    parted = clamp(talks + to[jaw] * 8 + f.feels.glad * 1.5 + f.feels.disgusted + f.feels.afraid, 0, 1)
+    to[lips_shut] = to[lips_shut] + 0.07 * (1 - parted)
     # The lids go along with the eyes, and are what shuts them.
     up = max(f.gaze.y, 0) * 1.7
     down = max(0 - f.gaze.y, 0) * 1.9
@@ -857,7 +868,7 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
     l = form.likeness
     p = f.pulls
     big = head.size.x
-    now = pulled(form, p)
+    now = pulled(form.corners, p)
     corners = data(now)
     here = data([head])
     both = (k: number) -> f32: (max(p[k], 0) + max(p[k + 1], 0)) * 0.5
@@ -1159,3 +1170,127 @@ define lamp_glints(k: Skin, s: Surface, back: Vec3, air: Air, lamps: list of Lam
             half = norm(add(scale(to, 1 / max(away, 0.001)), back))
             sum = add(sum, scale(lamps[i].colour, pow(max(dot(half, k.facing), 0), 1400) * 3 / (away * away + 0.25)))
     sum
+
+# --- Tests ---
+
+define with_pull(k: number, much: f32) -> list of f32:
+    edit out = at_rest()
+    out[k] = much
+    out
+
+# The inner corner of a brow, and the corners of the mouth, are where the muscles move the most.
+define moved_most(pulls: list of f32) -> number:
+    still = grown(people(), some_likeness()).corners
+    bent = pulled(still, pulls)
+    edit best = 0
+    loop i in 0 until people().skins:
+        if distance(bent[i].at, still[i].at) > distance(bent[best].at, still[best].at): best = i
+    best
+
+define test_everybody_has_a_head_of_a_size():
+    p = people()
+    loop seed in 1 until 9:
+        g = grown(p, made_up(seed))
+        size = size_of_head(g.corners, p.skins)
+        require size.wide > 0.06 and size.wide < 0.1 and size.high > 0.1 and size.high < 0.17
+        loop k in 0 until 2: require g.balls[k].wide > 0.013 and g.balls[k].wide < 0.018
+        loop f in p.faces[0]: require abs(magnitude(g.corners[f.a].facing) - 1) < 0.001
+
+define test_a_smile_lifts_the_corners_and_grief_lowers_them():
+    still = grown(people(), some_likeness()).corners
+    left = moved_most(with_pull(smile_left, 1))
+    require still[left].at.x > 0.01 and still[left].at.y < -0.01
+    require pulled(still, pulls_of(Feelings{..calm, glad: 1}))[left].at.y > still[left].at.y + 0.003
+    require pulled(still, pulls_of(Feelings{..calm, sad: 1}))[left].at.y < still[left].at.y - 0.001
+    brow = moved_most(with_pull(brow_in_left, 1))
+    require still[brow].at.x > 0 and still[brow].at.y > 0.03
+    require pulled(still, pulls_of(Feelings{..calm, amazed: 1}))[brow].at.y > still[brow].at.y + 0.003
+    require pulled(still, pulls_of(Feelings{..calm, angry: 1}))[brow].at.y < still[brow].at.y - 0.003
+
+define test_one_side_may_smile_alone():
+    still = grown(people(), some_likeness()).corners
+    bent = pulled(still, with_pull(smile_left, 1))
+    right = moved_most(with_pull(smile_right, 1))
+    require distance(bent[right].at, still[right].at) < 0.0005
+
+define test_lids_cover_the_eyes_when_they_close():
+    p = people()
+    loop seed in 1 until 6:
+        still = grown(p, made_up(seed)).corners
+        shut = pulled(still, with_pull(blink_left, 1))
+        opened = still[lid_corners[1]].at.y - still[lid_corners[5]].at.y
+        require opened > 0.005
+        require shut[lid_corners[1]].at.y - shut[lid_corners[5]].at.y < opened * 0.25
+    f = LivingFace{..new_face(1), blink: 0}
+    require lid_open(f, true) is 0 and lid_open(LivingFace{..f, blink: 1}, true) is 1
+    require lid_open(LivingFace{..f, blink: 1, winks: 1}, true) is 0 and lid_open(LivingFace{..f, blink: 1, winks: 1}, false) is 1
+
+define test_hair_lies_on_the_head_and_not_in_it():
+    g = grown(people(), made_up(3))
+    mesh = Mesh{corners: loop i in 0 until people().skins: collect g.corners[i], faces: people().faces[0]}
+    skull = skull_of(mesh)
+    # A place in the head comes out of it, and one that is outside stays.
+    loop i in 0 until 40:
+        at = add(skull_middle, scale(norm(vec3(sin(i * 1.7), 0.6, cos(i * 1.7))), 0.05))
+        out = kept_out(at, skull, short_cut, 1, 1)
+        require distance(out, skull_middle) > 0.07 and distance(out, skull_middle) < 0.16
+    require distance(kept_out(vec3(0, 0.05, 0.4), skull, Haircut{..long_cut, falls: 1}, 1, 1), skull_middle) > 0.05
+
+define lived_for(before: LivingFace, seconds: f32) -> LivingFace:
+    edit f = before
+    loop _i in 0 until to_whole(seconds * 60): live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+    f
+
+define test_the_eyes_and_the_head_come_to_what_is_looked_at():
+    edit f = new_face(4)
+    place = vec3(1.4, 1.9, 1.5)
+    look_to(edit f, place)
+    f = lived_for(f, 1.5)
+    head = head_turn(f, quat_none())
+    sees = turn(head, norm(vec3(f.gaze.x, f.gaze.y, 1)))
+    require dot(sees, norm(sub(place, vec3(0, 1.6, 0)))) > 0.985
+    # The head has gone for a good part of the way.
+    require f.leans.x > 0.3
+
+define test_a_face_blinks_and_never_jumps():
+    edit f = new_face(9)
+    feel(edit f, Feelings{..calm, afraid: 1})
+    edit blinks = 0
+    edit shut = false
+    loop i in 0 until 1800:
+        if i is 600: feel(edit f, Feelings{..calm, glad: 1})
+        before = f.pulls
+        live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+        loop k in 0 until pull_count: require abs(f.pulls[k] - before[k]) < 0.5
+        if f.blink < 0.2 and not shut: blinks += 1
+        shut = f.blink < 0.2
+    require blinks >= 5 and blinks <= 25
+
+define test_a_feeling_goes_over_into_another():
+    edit f = new_face(2)
+    feel(edit f, Feelings{..calm, sad: 1})
+    f = lived_for(f, 3)
+    require f.feels.sad > 0.95
+    feel(edit f, Feelings{..calm, glad: 1})
+    f = lived_for(f, 0.25)
+    require f.feels.sad > 0.1 and f.feels.glad > 0.1
+    f = lived_for(f, 3)
+    require f.feels.glad > 0.95 and f.feels.sad < 0.05
+
+define test_the_mouth_follows_what_is_said():
+    s = spoken("mamma", a_talker())
+    edit f = new_face(3)
+    edit widest: f32 = 0
+    edit closed = 0
+    loop i in 0 until to_whole(s.long * 60) + 12:
+        shape_mouth(edit f, mouth_at(s, i / 60))
+        live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+        widest = max(widest, f.pulls[jaw])
+        # Shut between the two that are open.
+        if widest > 0.15 and f.pulls[jaw] < widest * 0.6 and f.pulls[press_left] > 0.12: closed += 1
+    require widest > 0.15 and closed > 0
+
+define test_the_same_every_time():
+    edit f = new_face(11)
+    look_to(edit f, vec3(0.5, 1.5, 1))
+    require lived_for(f, 2) is lived_for(f, 2)

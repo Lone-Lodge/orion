@@ -171,7 +171,7 @@ def brow(way, many):
         off = np.clip(rng.normal(0, 0.55), -1.15, 1.15)
         root = c[:2] + np.array([-tangent[1], tangent[0]]) * off * c[2]
         # Up at the nose, out along the brow further on, those above down and those below up.
-        steep = np.interp(t, [0, 0.12, 0.35, 0.7, 1], [1.25, 0.95, 0.5, 0.12, -0.05]) - off * np.interp(t, [0, 0.3, 1], [0.15, 0.5, 0.35]) + rng.normal(0, 0.1)
+        steep = np.interp(t, [0, 0.12, 0.35, 0.7, 1], [1.0, 0.8, 0.45, 0.12, -0.05]) - off * np.interp(t, [0, 0.3, 1], [0.15, 0.5, 0.35]) + rng.normal(0, 0.1)
         go = np.array([tangent[0] * np.cos(steep) - tangent[1] * np.sin(steep), tangent[0] * np.sin(steep) + tangent[1] * np.cos(steep)])
         long = np.interp(t, [0, 0.2, 0.6, 1], [0.0062, 0.0082, 0.0078, 0.005]) * rng.uniform(0.7, 1.1)
         turnback = np.interp(t, [0, 0.4, 1], [-0.5, -0.35, -0.1])
