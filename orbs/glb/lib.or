@@ -643,10 +643,11 @@ public define shape_names(g: Glb) -> list of text:
 # has one of that name takes it, so the teeth follow when the mouth smiles.
 public define with_shape(g: Glb, s: Stance, name: text, much: f32) -> Stance:
     example with_shape(Glb{parts: [], nodes: [], grips: [], shapes: [GlbShape{name: "Smile", rest: 0}], movements: [], images: []}, Stance{places: [], shapes: []}, "Smile", 0.5).shapes is [0.5]
+    edit shapes = if length(s.shapes) is length(g.shapes) then s.shapes else (loop i in 0 until length(g.shapes): collect shape_in(g, s, i))
     edit found = length(g.nodes) is 0
-    shapes = loop i, k in g.shapes:
-        if k.name is name: found = true
-        collect if k.name is name then much else shape_in(g, s, i)
+    loop i, k in g.shapes where k.name is name:
+        shapes[i] = much
+        found = true
     if not found: _ = stop_with("there is no shape `{name}` in this model; it has {shape_names(g)}")
     Stance{..s, shapes: shapes}
 
@@ -1051,35 +1052,42 @@ public define copies_of(m: GlbModel, items: Given) -> list of Copies:
 public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
     if length(actors) is 0: return []
     edit rows: list of Vec4 = []
+    edit begins: list of number = []
+    edit owns: list of number = []
     edit reaches: list of f32 = []
     edit reach: f32 = 0.0001
     edit size: f32 = 0
-    loop a in actors:
+    edit first = 0
+    edit far: f32 = 0
+    loop i, a in actors:
         size = max(size, abs(a.size))
-        # Bent round its own middle, so that how far it reaches says where it can be seen.
-        place = mat_place(vec3(0, 0, 0), a.turned, vec3(a.size, a.size, a.size))
-        edit mine: f32 = 0
-        loop k, grip in grips_in(m.glb, a.stance):
-            moved = mat_times(place, grip)
-            rows = append(rows, vec4(moved.a.x, moved.b.x, moved.c.x, moved.d.x))
-            rows = append(rows, vec4(moved.a.y, moved.b.y, moved.c.y, moved.d.y))
-            rows = append(rows, vec4(moved.a.z, moved.b.z, moved.c.z, moved.d.z))
-            mine = max(mine, ball_reach(m.balls[k], moved))
+        # Those who follow one another and are held alike share their bones.
+        if i is 0 or not held_alike(a.stance.places, actors[i - 1].stance.places):
+            first = length(rows)
+            far = 0
+            loop k, grip in grips_in(m.glb, a.stance):
+                rows = append(rows, vec4(grip.a.x, grip.b.x, grip.c.x, grip.d.x))
+                rows = append(rows, vec4(grip.a.y, grip.b.y, grip.c.y, grip.d.y))
+                rows = append(rows, vec4(grip.a.z, grip.b.z, grip.c.z, grip.d.z))
+                # Bent round its own middle, so that how far it reaches says where it can be seen.
+                far = max(far, ball_reach(m.balls[k], grip))
+        begins = append(begins, first)
+        owns = append(owns, length(rows))
+        rows = append(rows, vec4(a.turned.x, a.turned.y, a.turned.z, a.turned.w))
         much = loop k in 0 until length(m.glb.shapes): collect shape_in(m.glb, a.stance, k)
         loop k in 0 until (length(much) + 3) // 4: rows = append(rows, vec4(much[k * 4], get_or(much, k * 4 + 1, 0), get_or(much, k * 4 + 2, 0), get_or(much, k * 4 + 3, 0)))
-        loop k, x in much: mine += abs(x * a.size) * m.nudged[k]
-        reaches = append(reaches, mine)
-        reach = max(reach, mine)
-    if length(rows) is 0: return []
-    bones = length(m.glb.grips) * 3
-    each = bones + (length(m.glb.shapes) + 3) // 4
+        edit mine = far
+        loop k, x in much: mine += abs(x) * m.nudged[k]
+        reaches = append(reaches, mine * abs(a.size))
+        reach = max(reach, mine * abs(a.size))
+    if length(m.glb.grips) is 0: return []
     lent = data(rows)
-    # Of the item the card reads where it stands, its paint, and in `turned` where its rows begin
-    # and where those of its shapes do.
-    # How large it is only says how far it reaches.
+    # Of the item the card reads where it stands, its paint, and in `turned` where the rows of its
+    # bones begin, where its own do, which are how it is turned and its shapes, and how large it is.
+    # Its `size` only says how far it reaches.
     here = loop i, a in actors:
-        far = reaches[i] / reach
-        collect Copy{at: a.at, turned: Quat{x: i * each, y: i * each + bones, z: 0, w: 0}, size: vec3(far, far, far), paint: a.paint}
+        part = reaches[i] / reach
+        collect Copy{at: a.at, turned: Quat{x: begins[i], y: owns[i], z: a.size, w: 0}, size: vec3(part, part, part), paint: a.paint}
     items = data(here)
     edit out: list of Copies = []
     loop i, p in m.parts:
@@ -1091,6 +1099,16 @@ public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
             more["rows"] = lent
             out = append(out, not_in_blocks(Copies{..copies(Model{..p.model, reach: reach}, items, matte), sheet: p.sheet, look: some(p.look), more: more, shade: p.shade, depth: p.depth, from: from, until: until}))
     out
+
+# `is` says the same, and takes many times as long.
+define held_alike(a: list of NodePlace, b: list of NodePlace) -> truth:
+    if length(a) is not length(b): return false
+    loop i, p in a:
+        q = b[i]
+        if p.turned.x is not q.turned.x or p.turned.y is not q.turned.y or p.turned.z is not q.turned.z or p.turned.w is not q.turned.w: return false
+        if p.at.x is not q.at.x or p.at.y is not q.at.y or p.at.z is not q.at.z: return false
+        if p.size.x is not q.size.x or p.size.y is not q.size.y or p.size.z is not q.size.z: return false
+    true
 
 # One for each corner, and one more that says where the last nudges end.
 define welds_of(part: GlbPart) -> list of GlbWeld:
@@ -1153,12 +1171,14 @@ define stand_glb(corner: number, item: number, corners: list of Corner, faces: l
     made = corners[n]
     weld = welds[n]
     it = items[item]
-    shapes = to_whole(it.turned.y + 0.5)
+    own = to_whole(it.turned.y + 0.5)
+    way = rows[own]
+    turned = Quat{x: way.x, y: way.y, z: way.z, w: way.w}
     edit at = made.at
     edit facing = made.facing
     loop k in to_whole(weld.nudges) until to_whole(welds[n + 1].nudges):
         d = nudges[k]
-        four = rows[shapes + to_whole(d.shape >> 2)]
+        four = rows[own + 1 + to_whole(d.shape >> 2)]
         which_one = to_whole(d.shape & 3)
         much = if which_one is 0 then four.x else if which_one is 1 then four.y else if which_one is 2 then four.z else four.w
         if much is not 0:
@@ -1177,12 +1197,13 @@ define stand_glb(corner: number, item: number, corners: list of Corner, faces: l
             z = add4(z, scale4(rows[grip + 2], share))
     m = Mat4{a: vec4(x.x, y.x, z.x, 0), b: vec4(x.y, y.y, z.y, 0), c: vec4(x.z, y.z, z.z, 0), d: vec4(x.w, y.w, z.w, 1)}
     side = side_from(weld.side)
-    along = sub(mat_point(m, side), mat_point(m, vec3(0, 0, 0)))
+    along = turn(turned, scale(sub(mat_point(m, side), mat_point(m, vec3(0, 0, 0))), it.turned.z))
     bent = moved_corner(m, Corner{..made, at: at, facing: facing})
-    place = add(it.at, bent.at)
+    place = add(it.at, turn(turned, scale(bent.at, it.turned.z)))
+    faces_to = turn(turned, scale(bent.facing, if it.turned.z < 0 then -1 else 1))
     seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     # What moves is not among the blocks that light bounces between.
-    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: bent.facing, paint: times(light_of(it.paint), paint_from(weld.paint)), on: made.on, own: made.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: laid_along(along, weld)}
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: faces_to, paint: times(light_of(it.paint), paint_from(weld.paint)), on: made.on, own: made.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: laid_along(along, weld)}
 
 # `turned` of a `Surface` says for `paint_glb` which way the picture goes to the right.
 define laid_along(along: Vec3, weld: GlbWeld) -> Quat:

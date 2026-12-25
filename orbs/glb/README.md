@@ -69,6 +69,7 @@ things face; movements of place, turn, size and shape keys, straight, in steps o
 A figure of 7,000 corners with a picture of 1024 x 1024 takes about half a second to read, and
 nearly all of that is the picture. One of 47,000 triangles takes half a second more for its coarser
 versions. In [`examples/gnomes`](../../examples/gnomes) 396 of them dance: 1.9 million triangles
-to draw instead of 18.7, and 3 milliseconds for the processor.
+to draw instead of 18.7. A thousand take the processor a millisecond and a half: those who follow
+one another in the list and are held alike share their bones, so put them together.
 
 `tools/screen_test.sh` reads and draws a model that Blender made, natively and in a page.
