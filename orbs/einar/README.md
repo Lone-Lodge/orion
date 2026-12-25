@@ -5,7 +5,7 @@ trousers with patches and tape, boots, a glove without fingertips, and a left ar
 by the bones of `mannequin`, so whoever walks can be him.
 
 ```orion
-it = einar_on_card(einar())                                   # once
+it = einar_on_card(einar_body())                                   # once
 put(.., figure(einar_build(it.einar, 1.84), at, ahead, paint))
 draw_scene(edit r, v, scene + drawn_einars(it, crowd_stands(crowd, who, skeletons(crowd, bodies, who))))
 ```

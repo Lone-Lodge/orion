@@ -1,0 +1,190 @@
+# Einar, a man out of a film, in a yard: turn round him, come close, or steer him.
+#
+#   orbit run man.or                in a window: W A S D, shift, space, E and F, or a pad
+#   orbit run man.or -- shots <to>  pictures of him in <to>, without a window
+#   orbit web man.or                for the page
+#
+# Einar Rig (CC-BY) Blender Foundation | studio.blender.org
+
+use actor (Actor, ActorFace, ActorLook, actor_look, as_pulled, drawn_actor, einar, on_body)
+use adventure
+use camera
+use einar (Einar, Einars, drawn_einars, einar_body, einar_build, einar_on_card, neck_of)
+use face
+use gpu (card_start, data, gpu_begin, keep_data, screen_pixels, show)
+use hero
+use mannequin (Stand, crowd_stands)
+use math
+use motion
+use physics
+use png (png_of)
+use render
+use shape (box_mesh, stone_mesh)
+use steer
+use ui
+use window
+use world
+
+high = 1.84
+
+# --- The yard ---
+
+rust = Vec3{x: 0.42, y: 0.2, z: 0.12}
+slate = Vec3{x: 0.2, y: 0.25, z: 0.28}
+stone = Vec3{x: 0.45, y: 0.44, z: 0.42}
+
+type Block: at: Vec3, size: Vec3, paint: Vec3
+
+define blocks() -> list of Block:
+    edit out: list of Block = []
+    # Freight boxes round a yard of concrete, with a stair up on one of them.
+    loop i in 0 until 5: out = append(out, Block{at: vec3(-10 + i * 5.1, 1.3, -9), size: vec3(4.9, 2.6, 2.4), paint: if i % 2 is 0 then rust else slate})
+    loop i in 0 until 3: out = append(out, Block{at: vec3(-11.5, 1.3, -5 + i * 5.1), size: vec3(2.4, 2.6, 4.9), paint: if i % 2 is 0 then slate else rust})
+    out = append(out, Block{at: vec3(-5, 3.9, -9), size: vec3(4.9, 2.6, 2.4), paint: slate})
+    out = append(out, Block{at: vec3(9.5, 0.65, 2), size: vec3(5, 1.3, 5), paint: stone})
+    loop i in 0 until 6: out = append(out, Block{at: vec3(6.8 - i * 0.36, 0.1 * (6 - i), 2), size: vec3(0.36, 0.2 * (6 - i), 2.2), paint: stone})
+    out
+
+crates = [vec3(2.4, 0.25, 1.2), vec3(3, 0.25, 1.4), vec3(2.7, 0.75, 1.3), vec3(-3.4, 0.25, -1)]
+
+define ground_at(_p: Vec3) -> f32: 0
+
+# --- He in it ---
+
+type Wish: look_near, steer_him, look_round, later
+
+type Seat: a: Adventure, crates: list of Id, him: Einars, head: Actor, looks: ActorLook, face: LivingFace, render: Render, ui: Ui, blocks: Copies, floor: Copies, box: Model, steered: truth, near: truth, turned: f32, tilt: f32, still: f32, hour: f32, light: truth
+
+define new_yard(e: Einar) -> Adventure:
+    things = [fixed(box(vec3(80, 2, 80)), vec3(0, -1, 0))] + (loop b in blocks(): collect fixed(box(b.size), b.at))
+    edit a = new_adventure(things, vec3(0, 0, 0))
+    a.how = Behind{..on_foot(), over: -0.5, fov: 1}
+    slot = a.id.slot
+    f = a.crowd.figures.items[slot]
+    a.crowd.figures.items[slot] = Figure{..f, build: einar_build(e, high)}
+    a
+
+concrete = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.3, fine: 0.8}
+sheet = Material{rough: 0.6, metal: 0.1, glow: 0, grain: 0.3, fine: 2}
+plank = Material{rough: 0.7, metal: 0, glow: 0, grain: 0.35, fine: 7}
+
+define begin_seat(_s: Screen) -> Seat:
+    e = einar_body()
+    edit a = new_yard(e)
+    ids = loop c in crates: collect add_body(edit a, Body{..body(box(vec3(0.5, 0.5, 0.5)), c), mass: 12})
+    Seat{
+        a: a, crates: ids, him: einar_on_card(e), head: einar(false), looks: actor_look(), face: new_face(7), render: new_render(), ui: new_ui(),
+        blocks: copies(model(stone_mesh(vec3(1, 1, 1), 0.01)), keep_data(loop b in blocks(): collect copy(b.at, b.size, b.paint)), sheet),
+        floor: copies(model(box_mesh(vec3(1, 1, 1))), keep_data([copy(vec3(0, -1, 0), vec3(80, 2, 80), vec3(0.36, 0.355, 0.34))]), concrete),
+        box: model(stone_mesh(vec3(1, 1, 1), 0.03)), steered: false, near: false, turned: 0.45, tilt: 0.06, still: 0, hour: 9, light: false
+    }
+
+define is_wide(s: Screen) -> truth: s.width > s.height
+
+define draw_yard(edit it: Seat, s: Screen):
+    all = skeletons(it.a.crowd, it.a.bodies, it.a.who)
+    j = all.joints[it.a.id.slot]
+    middle = add(j.waist, vec3(0, -0.12, 0))
+    eye = if it.steered then it.a.eye
+        else if it.near then eye_round(add(j.waist, vec3(0, 0.36, 0)), it.turned, it.tilt, if is_wide(s) then 1.25 else 1.7)
+        else eye_round(middle, it.turned, it.tilt, if is_wide(s) then 3.1 else 4.2)
+    light = Daylight{..day(it.hour), clouds: 0.35, reach: if it.steered then 12 else if it.near then 1.3 else 2.2, fog: 90}
+    v = view(s, eye, light)
+    scene = [it.floor, it.blocks, copies(it.box, data(loop c in it.crates: collect copy_of_body(it.a, c, vec3(0.62, 0.42, 0.24))), plank)]
+    stands = crowd_stands(it.a.crowd, it.a.who, all)
+    edit heads: list of Copies = []
+    loop w in stands:
+        neck = neck_of(it.him.einar, w)
+        # He looks at who looks at him, as far as his neck lets him.
+        head = add(neck.at, turn(w.pose.head, vec3(0, 0.12, 0.05)))
+        to = sub(eye.from, head)
+        if dot(norm(to), turn(w.pose.head, vec3(0, 0, 1))) > 0.25 and not it.steered: look_to(edit it.face, eye.from)
+        else: look_away(edit it.face)
+        live(edit it.face, head, w.pose.head, min(s.step, 0.05))
+        share = clamp((if it.light then 0.5 else 1.1) / distance(eye.from, head), 0.1, if it.light then 0.5 else 1)
+        heads = heads + drawn_actor(it.head, on_body(neck.at, neck.turned, neck.size.x), v, it.looks, share, some(his_face(it.face, neck.turned, w.pose.head)))
+    draw_scene(edit it.render, v, scene + drawn_einars(it.him, stands) + heads)
+
+define his_face(f: LivingFace, chest: Quat, head: Quat) -> ActorFace:
+    ahead = max(f.gaze.z, 0.1)
+    as_pulled(pull_names, f.pulls, atan2(f.gaze.x, ahead), atan2(f.gaze.y, ahead), quat_times(quat_back(chest), head_turn(f, head)))
+
+# --- What one sees and does ---
+
+define actions(it: Seat) -> list of Action:
+    h = it.a.heroes.items[it.a.id.slot]
+    grab = if is_some(carried_by(h)) or is_climbing(h) then "Släpp" else "Ta"
+    figure_actions("Hopp", grab, if is_some(carried_by(h)) then "Kast" else "") + [action("menu", ["escape", "start"])]
+
+define screen_of(it: Seat, s: Screen) -> Part<Wish>:
+    if it.steered: return screen([pinned(top_left, row([button("Titta på honom", look_round)]))] + thumb_parts(it.a.steering, s))
+    screen([pinned(bottom, row([button("Styr honom", steer_him, main: true), button(if it.near then "Hela honom" else "Närbild", look_near), button("Annat ljus", later)]))])
+
+hours = [9 as f32, 12.5, 17.2, 7]
+
+define heed(edit it: Seat, what: Wish):
+    choose what:
+        look_near then:
+            it.near = not it.near
+            it.still = 0
+        steer_him then:
+            it.steered = true
+        look_round then:
+            it.steered = false
+            it.near = false
+            f = it.a.crowd.figures.items[it.a.id.slot]
+            it.turned = atan2(f.ahead.x, f.ahead.z) + 0.45
+        later then:
+            edit next = 0
+            loop i, h in hours:
+                if h is it.hour: next = (i + 1) % length(hours)
+            it.hour = hours[next]
+
+define frame(before: Seat, s: Screen) -> Seat:
+    edit it = before
+    if slot_get_number("light") is 1 and not it.light:
+        it.light = true
+        it.render.bounce = 1
+        it.him = Einars{..it.him, whole_until: 2, plain_from: 12}
+    loop did in ask(edit it.ui, s, screen_of(it, s)): heed(edit it, did.what)
+    it.a.steering.actions = actions(it)
+    left = rest_of(it.ui, s)
+    if it.steered:
+        st = go_on(edit it.a, left, ground_at)
+        if wants(st, "menu"): heed(edit it, look_round)
+    else:
+        st = steered(edit it.a.steering, left)
+        it.turned = it.turned - st.look.x
+        it.tilt = clamp(it.tilt - st.look.y, -0.12, 1.2)
+        it.still = if magnitude2(st.look) > 0.0001 then 0 else it.still + s.step
+        if it.still > 2.5: it.turned += s.step * 0.18
+        _ = go_on(edit it.a, Screen{..left, events: [], down: []}, ground_at)
+    draw_yard(edit it, s)
+    draw_ui(edit it.ui, s)
+    it
+
+# For a phone: simpler light, and all of his corners only close by.
+public define go_light(): slot_set("light", 1)
+
+# --- Pictures without a window ---
+
+define shots(to: text):
+    choose card_start(1200, 1000):
+        ok(name) then print_line("card: {name}")
+        error(why) then: _ = stop_with(why)
+    s = Screen{width: 1200, height: 1000, scale: 1, time: 0, step: 0.0166667, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit it = begin_seat(s)
+    loop _i in 0 until 90: _ = go_on(edit it.a, s, ground_at)
+    loop k in 0 until 4:
+        it.near = k is 1
+        it.hour = hours[k]
+        it.turned = 0.45 - k * 0.5
+        loop i in 0 until 6:
+            gpu_begin(1200, 1000)
+            draw_yard(edit it, s)
+            px = screen_pixels()
+            if i is 5: _ = file_write("{to}/{k}.png", png_of(1200, 1000, px))
+
+define main():
+    if has(arguments, "shots"): shots(arguments[length(arguments) - 1])
+    else: show("Einar", 1280, 800, begin_seat, frame)
