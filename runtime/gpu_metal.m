@@ -49,6 +49,7 @@ static NSMutableArray<OrionThing *> *things;
 static NSMutableArray<OrionGift *> *lent;
 static OrionGift *gifts[SLOTS];
 static OrionThing *screen, *target, *pass_target;
+static int part[4];               /* where on it: x, y down from the top, width and height; no width is all */
 static MTLClearColor clear_colour;
 static int clear_wanted;
 static char says[1024];
@@ -207,6 +208,12 @@ static OrionThing *picture_make(NSUInteger w, NSUInteger h, MTLPixelFormat kind)
     return t;
 }
 
+static void part_set(void) {
+    int w = part[2] ? part[2] : (int)target.picture.width, h = part[2] ? part[3] : (int)target.picture.height;
+    [pass setViewport:(MTLViewport){part[0], part[1], w, h, 0, 1}];
+    [pass setScissorRect:(MTLScissorRect){(NSUInteger)part[0], (NSUInteger)part[1], (NSUInteger)w, (NSUInteger)h}];
+}
+
 /* Draws go to the target from here on, on a clean one when that was asked for. */
 static void pass_begin(void) {
     if (pass && pass_target == target && !clear_wanted) return;
@@ -230,6 +237,7 @@ static void pass_begin(void) {
     pass = [written() renderCommandEncoderWithDescriptor:how];
     pass_target = target;
     clear_wanted = 0;
+    part_set();
 }
 
 static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
@@ -257,6 +265,49 @@ static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
 
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pixels, COLOUR); }
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
+
+static const MTLPixelFormat layer_formats[PIXELS_COUNT] = {MTLPixelFormatRGBA8Unorm_sRGB, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBC7_RGBAUnorm_sRGB,
+                                                            MTLPixelFormatBC5_RGUnorm, MTLPixelFormatASTC_4x4_sRGB, MTLPixelFormatEAC_RG11Unorm};
+
+i64 gpu_takes(i64 format) {
+    if (format < PIXELS_BC7) return 1;
+    if (format < PIXELS_ASTC) return [device supportsFamily:MTLGPUFamilyMac2];
+    return [device supportsFamily:MTLGPUFamilyApple2];
+}
+
+i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
+    @autoreleasepool {
+        if (w > 16384 || h > 16384 || layers > 2048) return fail(@"this card takes up to 2048 layers of pictures, up to 16384 pixels wide and high");
+        OrionThing *t = [OrionThing new];
+        MTLTextureDescriptor *d = [MTLTextureDescriptor new];
+        d.textureType = MTLTextureType2DArray;
+        d.pixelFormat = layer_formats[format];
+        d.width = (NSUInteger)w;
+        d.height = (NSUInteger)h;
+        d.arrayLength = (NSUInteger)layers;
+        d.mipmapLevelCount = (NSUInteger)levels;
+        d.usage = MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        t.kind = THING_PICTURE;
+        t.picture = [device newTextureWithDescriptor:d];
+        return keep(t);
+    }
+}
+
+/* One of the smaller versions of one layer, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+    @autoreleasepool {
+        id<MTLTexture> to = thing_at(id).picture;
+        NSUInteger w = MAX(to.width >> level, 1), h = MAX(to.height >> level, 1), side = (NSUInteger)pixels_side(format);
+        pass_end();
+        id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+        [copy copyFromBuffer:thing_at(from).buffer sourceOffset:(NSUInteger)at sourceBytesPerRow:(NSUInteger)row
+             sourceBytesPerImage:(NSUInteger)row * ((h + side - 1) / side) sourceSize:MTLSizeMake(w, h, 1)
+                   toTexture:to destinationSlice:(NSUInteger)layer destinationLevel:(NSUInteger)level destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [copy endEncoding];
+        return 0;
+    }
+}
 
 /* The pixels of a picture, or of the screen for 0, as `list of u32`. */
 void *gpu_pixels(i64 which) {
@@ -362,11 +413,22 @@ i64 gpu_clear(double r, double g, double b, double a) {
     }
 }
 
+/* What is drawn from here on, until the next target, goes on this part of it. */
+i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
+    @autoreleasepool {
+        if (clear_wanted) pass_begin();
+        part[0] = (int)x, part[1] = (int)y, part[2] = (int)w, part[3] = (int)h;
+        if (pass && pass_target == target) part_set();
+        return 0;
+    }
+}
+
 i64 gpu_target(i64 id) {
     @autoreleasepool {
         /* The background that was asked for is for the one before. */
         if (clear_wanted) pass_begin();
         target = id ? thing_at(id) : screen;
+        gpu_part(0, 0, 0, 0);
         return 0;
     }
 }
@@ -450,6 +512,7 @@ i64 gpu_forget(i64 id) {
     }
 }
 i64 gpu_there(i64 id) { return id > 0 && (NSUInteger)id < things.count ? thing_at(id).kind : 0; }
+i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- Beginning and end ---- */
 i64 gpu_begin(i64 w, i64 h) {
@@ -459,6 +522,7 @@ i64 gpu_begin(i64 w, i64 h) {
             screen = picture_make((NSUInteger)w, (NSUInteger)h, COLOUR);
         }
         target = screen;
+        part[2] = 0, part[0] = part[1] = 0;
         clear_colour = MTLClearColorMake(0, 0, 0, 1);
         clear_wanted = 1;
         return 0;
@@ -468,6 +532,7 @@ i64 gpu_begin(i64 w, i64 h) {
 i64 gpu_show(void) {
     @autoreleasepool {
         target = screen;
+        part[2] = 0, part[0] = part[1] = 0;
         if (clear_wanted) pass_begin();
         pass_end();
         id<CAMetalDrawable> to = layer ? [layer nextDrawable] : nil;
