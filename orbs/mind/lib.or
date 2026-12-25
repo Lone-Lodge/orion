@@ -273,8 +273,9 @@ define learn_state(edit m: MindMaker, state: number):
                 learn_act(edit m, MindWay{mark: -1, gives: true, given: -1, host: -1, ability: -1, state: state, rule: i, whom: MindReach.nearby, metres: r.far}, m.book.acts[j], 0)
     if length(m.out.ways) is before: return
     mark = spot_in(m.book.mark_names, m.book.state_names[state])
+    # The text tells of it already, by this name or by another mark that it has.
     loop sign in m.out.signs:
-        if sign.mark is mark: return
+        if sign.named and span_has_mark(m.book, m.book.states[state], sign.mark): return
     m.out.signs = append(m.out.signs, MindSign{name: m.book.state_names[state], mark: mark, far: 0, blame: 0, thanks: 0, forgets: never, named: false})
 
 define learn_passes(edit m: MindMaker):
@@ -680,8 +681,9 @@ define near_end(from: Vec3, to: Vec3, within: f32) -> Vec3:
     far = flat_far(from, to)
     if far <= within then from else mix(from, to, (far - within) / far)
 
-# The best way for `id`, standing at `from`, to have `them` get a mark or be rid of it.
-define plan_for(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Vec3, them: Id, place: Vec3, mark: number, gives: truth, depth: number) -> MindPlan:
+# The best way for `id`, standing at `from`, to have `them` get a mark or be rid of it, as a
+# step on the way to all that is `sought`.
+define plan_for(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Vec3, them: Id, place: Vec3, mark: number, gives: truth, sought: list of MindNeed) -> MindPlan:
     edit best = no_plan
     sort = mb.sorts[m.all.items[id.slot].sort]
     on_me = them is id
@@ -706,17 +708,20 @@ define plan_for(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: V
                 needs_in(edit lacks, fx, book, them, rule.only, true)
                 needs_in(edit lacks, fx, book, them, rule.spares, false)
                 if length(lacks) > 0: possible = false
-            if length(needs) > 0 and depth >= thinks_ahead: possible = false
+            if length(needs) > 0 and length(sought) >= thinks_ahead: possible = false
+            # What is lacking is not got by means of itself.
+            loop need in needs:
+                if has(sought, need): possible = false
             if possible:
-                p = through(m, mb, fx, book, id, from, them, place, way, needs, depth)
+                p = through(m, mb, fx, book, id, from, them, place, way, needs, sought)
                 if p.found and (not best.found or p.metres < best.metres): best = p
     best
 
 # This way, with all that has to be true first.
-define through(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Vec3, them: Id, place: Vec3, way: MindWay, needs: list of MindNeed, depth: number) -> MindPlan:
+define through(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Vec3, them: Id, place: Vec3, way: MindWay, needs: list of MindNeed, sought: list of MindNeed) -> MindPlan:
     edit p = MindPlan{..no_plan, found: true, ends: from}
     loop need in needs:
-        q = plan_for(m, mb, fx, book, id, p.ends, id, p.ends, need.mark, need.gives, depth + 1)
+        q = plan_for(m, mb, fx, book, id, p.ends, id, p.ends, need.mark, need.gives, append(sought, need))
         if not q.found: return no_plan
         metres = p.metres + q.metres + 1
         # The first thing that is lacking is seen to first.
@@ -725,14 +730,17 @@ define through(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Ve
     if way.ability < 0:
         # The nearest one that it knows of.
         edit nearest: f32 = 0
+        edit best = -1
         loop i in id.slot * facts_each until (id.slot + 1) * facts_each:
-            f = m.facts[i]
-            if f.sign >= 0 and f.holds and f.shut <= m.clock and remembered_still(m, mb, f) and span_is(book, way.state, mb.signs[f.sign].mark) and has_place(fx, f.about):
+            sign = m.facts[i].sign
+            if sign >= 0 and m.facts[i].holds and span_has_mark(book, book.states[way.state], mb.signs[sign].mark):
+                f = m.facts[i]
                 far = flat_far(p.ends, f.at)
-                if step.doing is Doing.rests or far < nearest:
+                if f.shut <= m.clock and remembered_still(m, mb, f) and has_place(fx, f.about) and (best < 0 or far < nearest):
                     nearest = far
-                    step = MindPlan{..step, doing: Doing.goes, to: f.about, at: f.at, within: way.metres * 0.7, seeks: way.mark}
-        if step.doing is Doing.rests: return no_plan
+                    best = i
+        if best < 0: return no_plan
+        step = MindPlan{..step, doing: Doing.goes, to: m.facts[best].about, at: m.facts[best].at, within: way.metres * 0.7, seeks: way.mark}
     else:
         skill = book.skills[way.ability]
         edit waits: f32 = max(0, fx.ready_at[id.slot * fx.skills + way.ability] - fx.clock)
@@ -752,8 +760,6 @@ define through(m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, from: Ve
     ends = near_end(p.ends, step.at, step.within)
     if p.doing is Doing.rests then MindPlan{..step, metres: metres, ends: ends} else MindPlan{..p, metres: metres, ends: ends, tool: step.tool}
 
-define span_is(book: Book, state: number, mark: number) -> truth: book.mark_names[mark] is book.state_names[state]
-
 # One that is gone may still be believed in, so only its place in the lists is asked for.
 define has_place(fx: Effects, id: Id) -> truth: id.slot < length(fx.turns)
 
@@ -769,20 +775,36 @@ type MindChoices: all: list of Choice, puzzled: truth
 # All there is for somebody to do that it knows of.
 # no example: needs a world - proven by test_the_work_is_shared
 public define choices_of(m: Minds, mb: MindBook, fx: Effects, book: Book, at: Column<Vec3>, id: Id) -> list of Choice:
-    weighed(m, mb, fx, book, at, id).all
+    edit busy = busy_now(m, mb, fx)
+    count_in(edit busy, m, length(fx.turns), id.slot, -1)
+    weighed(m, mb, busy, fx, book, at, id).all
 
-define weighed(m: Minds, mb: MindBook, fx: Effects, book: Book, at: Column<Vec3>, id: Id) -> MindChoices:
+# How many follow each want about each one, so that nobody has to go through all the others.
+define busy_now(m: Minds, mb: MindBook, fx: Effects) -> list of number:
+    wide = length(fx.turns)
+    edit busy = loop _i in 0 until length(mb.wants) * wide: collect 0
+    loop slot, turn in m.turns:
+        if turn is not 0 and m.all.turns[slot] is turn: count_in(edit busy, m, wide, slot, 1)
+    busy
+
+define count_in(edit busy: list of number, m: Minds, wide: number, slot: number, more: number):
+    want = m.all.items[slot].want
+    if want < 0: return
+    i = want * wide + m.all.items[slot].about.slot
+    busy[i] = busy[i] + more
+
+define weighed(m: Minds, mb: MindBook, busy: list of number, fx: Effects, book: Book, at: Column<Vec3>, id: Id) -> MindChoices:
     edit out = MindChoices{all: [], puzzled: false}
     mind = m.all.items[id.slot]
     here = at.items[id.slot]
     loop wish in mb.sorts[mind.sort].wishes:
         want = mb.wants[wish.want]
         choose want.aim:
-            at_self then consider(edit out, m, mb, fx, book, id, here, wish, id, here)
+            at_self then consider(edit out, m, mb, busy, fx, book, id, here, wish, id, here)
             at_marked then
                 loop i in id.slot * facts_each until (id.slot + 1) * facts_each:
                     f = m.facts[i]
-                    if f.sign is want.sign and f.holds and f.shut <= m.clock and remembered_still(m, mb, f) and f.about is not id: consider(edit out, m, mb, fx, book, id, here, wish, f.about, f.at)
+                    if f.sign is want.sign and f.holds and f.shut <= m.clock and remembered_still(m, mb, f) and f.about is not id: consider(edit out, m, mb, busy, fx, book, id, here, wish, f.about, f.at)
             _ then
                 edit met: list of Id = []
                 loop i in id.slot * deeds_each until (id.slot + 1) * deeds_each:
@@ -790,13 +812,18 @@ define weighed(m: Minds, mb: MindBook, fx: Effects, book: Book, at: Column<Vec3>
                     if d.sign >= 0 and d.who is not id and not has(met, d.who):
                         met = append(met, d.who)
                         feels = feeling_for(m, mb, id, d.who)
-                        if (if want.aim is MindAim.at_liked then feels >= want.least else feels <= 0 - want.least): consider(edit out, m, mb, fx, book, id, here, wish, d.who, d.at)
+                        if (if want.aim is MindAim.at_liked then feels >= want.least else feels <= 0 - want.least): consider(edit out, m, mb, busy, fx, book, id, here, wish, d.who, d.at)
     out
 
-define consider(edit out: MindChoices, m: Minds, mb: MindBook, fx: Effects, book: Book, id: Id, here: Vec3, wish: MindWish, them: Id, place: Vec3):
+# `busy` counts all but this one.
+define consider(edit out: MindChoices, m: Minds, mb: MindBook, busy: list of number, fx: Effects, book: Book, id: Id, here: Vec3, wish: MindWish, them: Id, place: Vec3):
     want = mb.wants[wish.want]
     if not has_place(fx, them): return
     if any_of(fx, book, them, want.spares) or not all_of_them(fx, book, them, want.only): return
+    others = busy[wish.want * length(fx.turns) + them.slot]
+    mind = m.all.items[id.slot]
+    mine = mind.want is wish.want and mind.about is them
+    if others >= want.hands and not mine: return
     far = flat_far(here, place)
     edit plan = no_plan
     edit weight = wish.weight
@@ -813,18 +840,10 @@ define consider(edit out: MindChoices, m: Minds, mb: MindBook, fx: Effects, book
             # What it knows of the other is what it goes by, right or wrong.
             believed = not gets and want.sign >= 0 and mb.signs[want.sign].mark is want.mark
             if not believed and carries(fx, book, them, want.mark) is gets: return
-            plan = plan_for(m, mb, fx, book, id, here, them, place, want.mark, gets, 0)
+            plan = plan_for(m, mb, fx, book, id, here, them, place, want.mark, gets, [])
     if not plan.found:
         out.puzzled = true
         return
-    edit others = 0
-    loop slot, turn in m.turns:
-        if slot is not id.slot and turn is not 0 and m.all.turns[slot] is turn:
-            o = m.all.items[slot]
-            if o.want is wish.want and o.about is them: others += 1
-    mind = m.all.items[id.slot]
-    mine = mind.want is wish.want and mind.about is them
-    if others >= want.hands and not mine: return
     feeling = feeling_for(m, mb, id, them)
     edit value: f32 = weight * 20 / (20 + plan.metres)
     # Hard to help somebody one is angry with.
@@ -845,9 +864,14 @@ define rest(edit m: Minds, id: Id, puzzled: truth):
     mind = m.all.items[id.slot]
     m.all.items[id.slot] = Mind{..mind, doing: Doing.rests, want: -1, about: none_such, to: none_such, seeks: -1, ability: -1, tool: -1, puzzled: puzzled, since: if mind.want < 0 then mind.since else m.clock}
 
-define make_choice(edit m: Minds, mb: MindBook, fx: Effects, book: Book, at: Column<Vec3>, id: Id):
+define make_choice(edit m: Minds, mb: MindBook, edit busy: list of number, fx: Effects, book: Book, at: Column<Vec3>, id: Id):
     if m.all.items[id.slot].led: return
-    all = weighed(m, mb, fx, book, at, id)
+    wide = length(fx.turns)
+    count_in(edit busy, m, wide, id.slot, -1)
+    choose_best(edit m, id, weighed(m, mb, busy, fx, book, at, id))
+    count_in(edit busy, m, wide, id.slot, 1)
+
+define choose_best(edit m: Minds, id: Id, all: MindChoices):
     edit best = -1
     loop i, c in all.all:
         if best < 0 or c.value > all.all[best].value: best = i
@@ -903,25 +927,28 @@ public define think(edit m: Minds, mb: MindBook, edit fx: Effects, book: Book, w
     m.said = []
     witness(edit m, mb, fx, book, world, at, clear)
     signs = signs_now(mb, fx, book, world)
+    edit busy = busy_now(m, mb, fx)
     loop slot, turn in m.turns:
         id = Id{slot: slot, turn: turn}
         if turn is not 0 and has_mind(m, world, id) and has_part(at, world, id) and taking_part(fx, world, id):
             if not awake(m, mb, fx, book, id):
-                if m.all.items[slot].want >= 0: rest(edit m, id, false)
+                if m.all.items[slot].want >= 0:
+                    count_in(edit busy, m, length(fx.turns), slot, -1)
+                    rest(edit m, id, false)
             else:
                 turn_now = m.steps + slot * 7
                 if turn_now % look_every is 0: look(edit m, mb, fx, book, world, at, signs, id, clear)
                 if turn_now % talk_every is 0: talk(edit m, mb, fx, book, world, at, id)
-                if turn_now % choose_every is 1: make_choice(edit m, mb, fx, book, at, id)
-                carry_on(edit m, mb, edit fx, book, world, at, id)
+                if turn_now % choose_every is 1: make_choice(edit m, mb, edit busy, fx, book, at, id)
+                carry_on(edit m, mb, edit busy, edit fx, book, world, at, id)
                 pass_on(edit m, mb, edit fx, book, world, at, id)
 
-define carry_on(edit m: Minds, mb: MindBook, edit fx: Effects, book: Book, world: World, at: Column<Vec3>, id: Id):
+define carry_on(edit m: Minds, mb: MindBook, edit busy: list of number, edit fx: Effects, book: Book, world: World, at: Column<Vec3>, id: Id):
     if m.all.items[id.slot].doing is Doing.rests: return
     here = at.items[id.slot]
     # It has got what it came for, so it is time for the next thing.
     before = m.all.items[id.slot]
-    if before.seeks >= 0 and carries(fx, book, id, before.seeks): make_choice(edit m, mb, fx, book, at, id)
+    if before.seeks >= 0 and carries(fx, book, id, before.seeks): make_choice(edit m, mb, edit busy, fx, book, at, id)
     edit mind = m.all.items[id.slot]
     if mind.doing is Doing.rests: return
     # Whom it goes to may walk about.

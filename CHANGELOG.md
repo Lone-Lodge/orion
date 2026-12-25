@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`mind` orb** - figures that see and hear, remember who did what, tell each other, and work
+  out from the rules of `ability` what would help: fire is put out with water from the well
+  because the rules say so. They share the work, hand on buckets, and can say why they do
+  what they do. `examples/neighbours` is a village to light and see.
 - **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
   jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
   something happened, and the rules can change while it runs. `examples/magic` is a glade to
