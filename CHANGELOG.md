@@ -148,6 +148,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
+  as texts, `t["5"]` finds what `t[5]` does, and a key that is no number may stand among them.
 - **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
   of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
   Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.

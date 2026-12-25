@@ -1426,9 +1426,50 @@ static inline int same_text(const char *a, const char *b) {
     return 1;
 }
 
+/* A key that is a whole number reads as text where texts are asked for: what walks a
+ * table gets "5", and `t["5"]` is `t[5]`. */
+static int number_key_digits(long long key, char *out) {
+    char digits[24];
+    int n = 0;
+    unsigned long long left = key < 0 ? 0ULL - (unsigned long long)key : (unsigned long long)key;
+    do digits[n++] = (char)('0' + left % 10); while (left /= 10);
+    if (key < 0) digits[n++] = '-';
+    for (int i = 0; i < n; i++) out[i] = digits[n - 1 - i];
+    out[n] = 0;
+    return n;
+}
+char *orion_text_alloc(long long len);
+static char *number_key_text(long long key) {
+    char digits[24];
+    int n = number_key_digits(key, digits);
+    char *text = orion_text_alloc(n);
+    memcpy(text, digits, (size_t)n + 1);
+    return text;
+}
+
+/* Is `text` just what `number_key_text` writes for some number? */
+static int text_is_number_key(const char *text, long long *key) {
+    long long n = ((const long long *)text)[-1], at = n > 1 && text[0] == '-', first = at;
+    unsigned long long sum = 0, most = 0x7fffffffffffffffULL + (unsigned long long)first;
+    if (n == first || n > 20 || (text[first] == '0' && n > 1)) return 0;
+    for (; at < n; at++) {
+        unsigned digit = (unsigned)(text[at] - '0');
+        if (digit > 9 || sum > (most - digit) / 10) return 0;
+        sum = sum * 10 + digit;
+    }
+    *key = (long long)(first ? 0ULL - sum : sum);
+    return 1;
+}
+
+long long orion_table_find_number(const void *map, long long key);
+
 /* The place of a text key among the entries, or -1. */
 long long orion_table_find(void *map, const char *key) {
     long long *table = (long long *)map, *entries = table_entries(table);
+    if (table[7]) {
+        long long number;
+        return table[2] && text_is_number_key(key, &number) ? orion_table_find_number(table, number) : -1;
+    }
     long long hash = orion_text_hash(key), found = table[6];
     if (found >> 32 == hash && found && same_text((const char *)(uintptr_t)entries[((found & 0xffffffff) - 1) * 2], key))
         return (found & 0xffffffff) - 1;
@@ -1489,10 +1530,30 @@ static void table_index_added(long long *table) {
     else table_index_place(table, table_entries(table)[(table[2] - 1) * 2], table[2]);
 }
 
+/* The keys of a table of whole numbers turn into texts, since one that is none came. */
+static void table_keys_to_text(long long *table) {
+    for (long long i = 0; i < table[2]; i++) {
+        long long key = (long long)(uintptr_t)number_key_text(table_entries(table)[i * 2]);
+        table_entries(table)[i * 2] = key;
+        table_keep(table, i * 2, key, 1);
+    }
+    table[7] = 0;
+    if (table[3]) table_index(table);
+}
+
+void orion_table_put_number(void *map, long long key, long long word, long long counted);
+
 void orion_table_put(void *map, const char *key, long long word, long long counted) {
-    long long *table = (long long *)map;
+    long long *table = (long long *)map, number;
     table_forget(table);
     if (!table[2]) table[7] = 0;
+    if (table[7]) {
+        if (text_is_number_key(key, &number)) {
+            orion_table_put_number(map, number, word, counted);
+            return;
+        }
+        table_keys_to_text(table);
+    }
     if (table[2] >= 8 && !table[3]) table_index(table);
     long long at = orion_table_find(table, key);
     if (at >= 0) {
@@ -1508,6 +1569,12 @@ void orion_table_set(void *map, const char *key, long long word) { orion_table_p
 long long orion_table_find_number(const void *map, long long key) {
     const long long *table = (const long long *)map, *entries = table_entries(table);
     const long long *index = (const long long *)(uintptr_t)table[3];
+    if (!table[7]) {
+        if (!table[2]) return -1;
+        long long text[5] = {0};
+        text[1] = number_key_digits(key, (char *)(text + 2));
+        return orion_table_find((void *)(uintptr_t)map, (const char *)(text + 2));
+    }
     if (!index) {
         for (long long i = 0; i < table[2]; i++)
             if (entries[i * 2] == key) return i;
@@ -1523,6 +1590,12 @@ void orion_table_put_number(void *map, long long key, long long word, long long 
     long long *table = (long long *)map;
     table_forget(table);
     if (!table[2]) table[7] = 1;
+    if (!table[7]) {
+        long long there = orion_table_find_number(table, key);
+        if (there >= 0) table_replace(table, there, word, (int)counted & 1);
+        else orion_table_put(map, number_key_text(key), word, counted);
+        return;
+    }
     if (table[2] >= 8 && !table[3]) table_index(table);
     long long at = orion_table_find_number(table, key);
     if (at >= 0) {
@@ -1575,6 +1648,13 @@ void *orion_table_list(const void *map, long long which) {
     const long long *table = (const long long *)map;
     long long n = table[2];
     long long *list = (long long *)orion_list_make(n), held = 0;
+    if (!which && table[7]) {
+        for (long long i = 0; i < n; i++) {
+            list[i + 2] = (long long)(uintptr_t)number_key_text(table_entries(table)[i * 2]);
+            orion_keep(list, list[i + 2]);
+        }
+        return list;
+    }
     for (long long i = 0; i < n; i++) {
         list[i + 2] = table_entries(table)[i * 2 + (which > 0)];
         if (which == 2 && !list[i + 2]) list[i + 2] = (long long)(uintptr_t)(no_text + 2);
