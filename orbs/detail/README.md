@@ -15,7 +15,7 @@ choice on the processor.
 
 | | |
 |---|---|
-| cut | `in_pieces` |
+| cut | `in_pieces` `for_afar` |
 | choose | `pieces_for` `is_fine_for` |
 
 ## How it works
@@ -38,7 +38,10 @@ of the next step, so all choose alike, without asking each other.
 - **Hard edges and seams** are taken last, so a model of only sharp faces gets coarser later
   than a soft one.
 
+- **Leaves** hang together with nothing, so no surface can be made simpler. When that is all
+  that is left, one is taken away of two that are close to each other, and the other grows as
+  much. A crown stays as thick as it was from any distance, with fewer and larger leaves.
+
 ## What it does not do
 
 - Models that bend: the balls are counted once.
-- Leaves and hair: many loose bits that are smaller than a pixel each do not become one.
