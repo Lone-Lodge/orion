@@ -38,7 +38,8 @@ crumble(edit ruins, edit bodies, edit space, edit who, 1 / 60)
 | to see it | `new_water_view` `draw_water` |
 
 `falls` says where water drops, for spray and noise. `draw_water` gives a look for `draw_scene`,
-to be put last since one sees through it, and `clear` is how many metres down one sees.
+to be put last since one sees through it: the bottom is bent by the waves, and what stands by
+the water is mirrored in it. `clear` is how many metres down one sees.
 
 `holds_back` in a `Water` is how much the ground slows it, `heavy` how many kilos a cubic metre
 weighs, `tires` how fast sloshing dies away and `dries` how fast thin puddles go.

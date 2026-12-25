@@ -35,7 +35,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   lake above a village, and a dam to break.
 - **`press` in `fracture`** - a push from the side on what stands, from water or wind: a wall
   holds as long as it is thick enough.
-- **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
+>>- **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
   walled town with gates, streets and a square, a line a village, and a line on a hillside
   a cave to walk into. `examples/realm` is a country to draw them on.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
@@ -44,6 +44,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   is in the way, go along with what they are fastened to, tear when pulled too hard and can be
   cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
   of them to pull and cut in.
+=======
+>>>>>>> origin/claude/project-thread-vo93kt
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
