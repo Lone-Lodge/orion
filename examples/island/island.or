@@ -23,14 +23,17 @@ use plan
 use render
 use rules (Built, Form, Line, Shown, build, form_mesh, pieces)
 use save
+use scenery (Now, Scenery, flash_lamps, ground_there, new_scenery, outside, show_weather, sky_fog, sky_light, weathered)
 use shape
 use sound (Speakers, listen_from, new_speakers, play, play_at, set_dial, set_room, speak)
 use steer
 use terrain
+use thunder (WeatherVoices, hear_weather, new_voices)
 use tune (Tune, read_tune, sound_in)
 use ui (Edge, Part, Ui, ask, button, choice, draw_ui, menu, new_ui, night, off, over, panel, pinned, rest_of, row, screen, title, words)
 use vfx
 use water
+use weather (Land, Patch, Sky, Strike, Weather, bring, new_land, new_sky, patch_at, rain_at, weather_on, wind_at)
 use window
 use world
 
@@ -45,7 +48,7 @@ type Fuse: id: Id, left: number
 
 # All that a step changes, and nothing else, so it can be kept, gone back to and saved.
 # `looks` is how the blocks of each ruin are drawn, and `dams` the ruin that is the dam.
-type Isle: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, water: Water, crowd: Crowd, heroes: Column<Hero>, id: Id, folk: list of Id, loose: list of Loose, fuses: list of Fuse, looks: list of list of Looks, areas: list of number, dam: number, dry: Vec3, chance: number, steps: number, fx: Effects, minds: Minds, paths: Paths, at: Column<Vec3>, walks: Column<Stroll>, burnt: Column<f32>, things: list of Thing, low_places: list of Id, high_places: list of Vec3, saying: list of Saying, guilty: Id, cloths: Column<Cloth>, flags: list of Flag
+type Isle: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, water: Water, crowd: Crowd, heroes: Column<Hero>, id: Id, folk: list of Id, loose: list of Loose, fuses: list of Fuse, looks: list of list of Looks, areas: list of number, dam: number, dry: Vec3, chance: number, steps: number, fx: Effects, minds: Minds, paths: Paths, at: Column<Vec3>, walks: Column<Stroll>, burnt: Column<f32>, things: list of Thing, low_places: list of Id, high_places: list of Vec3, saying: list of Saying, guilty: Id, cloths: Column<Cloth>, flags: list of Flag, sky: Sky, fields: Land, strikes: list of Strike
 
 # A flag, and the block that its pole stands on. The pole goes where the block goes.
 type Flag: id: Id, ruin: number, block: number, foot: Vec3, high: f32
@@ -230,10 +233,19 @@ define form_in(edit space: Space, form: Form, size: Vec3) -> Shape:
 
 nobody = Id{slot: 0, turn: 0}
 
+# Where it rains and snows on something that remembers it: round the lake and the village.
+fields_across = 128
+
+define fields_of(land: Terrain) -> Land:
+    half = (fields_across - 1) / 2
+    new_land(loop i in 0 until fields_across * fields_across: collect high_at(land, vec3(i % fields_across - half, 0, i // fields_across - half)), fields_across, 1)
+
 define new_isle(place: Place) -> Isle:
     land = place.land
     edit g = Isle{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if slot_get_number("light") is 1 then light_ruins() else new_ruins(), water: new_water(vec3(-57, 0, -31), 272, 104, 0.6, ground_of(land)), crowd: new_crowd(), heroes: new_column(), id: nobody, folk: [], loose: [], fuses: [], looks: [], areas: [], dam: 0, dry: begins_at, chance: 7, steps: 0,
-        fx: new_effects(), minds: new_minds(), paths: new_paths(vec3(-4, 0, 3), vec3(50, 0, 30)), at: new_column(), walks: new_column(), burnt: new_column(), things: [], low_places: [], high_places: [], saying: [], guilty: nobody, cloths: new_column(), flags: []}
+        fx: new_effects(), minds: new_minds(), paths: new_paths(vec3(-4, 0, 3), vec3(50, 0, 30)), at: new_column(), walks: new_column(), burnt: new_column(), things: [], low_places: [], high_places: [], saying: [], guilty: nobody, cloths: new_column(), flags: [], sky: new_sky(3), fields: fields_of(land), strikes: []}
+    # It is as it is until somebody asks for another.
+    g.sky.by_itself = false
     # Smaller pieces than usual, so that the water can carry them, and dust for shards.
     g.ruins.splits = 0
     g.ruins.chunk = 8
@@ -592,6 +604,33 @@ define set_down(edit g: Isle, id: Id, at: Vec3):
     put(edit g.crowd.feet, g.who, id, feet_of(now))
     take_out(edit g.bodies, id)
 
+# --- Weather ---
+
+# Thirty times a second is enough for it. Rain puts out what burns, lightning takes the tallest
+# roof and lights it, and so does grass that burns beside something dry.
+define let_weather(edit g: Isle, place: Place):
+    if g.steps % 2 is not 0: return
+    tall = loop t in g.things where t.sort is not Sort_of.well: collect add(g.at.items[t.id.slot], vec3(0, 0.5, 0))
+    hits = weather_on(edit g.sky, edit g.fields, tall, 0.5, tick * 2)
+    g.strikes = g.strikes + hits
+    edit lit: list of Id = []
+    edit soaked: list of Id = []
+    edit n = 0
+    loop t in g.things:
+        if t.sort is not Sort_of.well:
+            loop h in hits: if h.on is n: lit = append(lit, t.id)
+            n += 1
+            if g.steps % 30 is 0:
+                at = g.at.items[t.id.slot]
+                rain = rain_at(g.sky, g.fields, at)
+                if is_in(g.fx, place.book, t.id, "fire"):
+                    if lot(g.steps + t.id.slot) < rain * 0.06: soaked = append(soaked, t.id)
+                else if patch_at(g.fields, at).fire > 0.2 and at.y - high_at(place.land, at) < 1.5: lit = append(lit, t.id)
+    loop id in lit: put_on(edit g.fx, place.book, g.who, id, "burning", nobody)
+    loop id in soaked: put_on(edit g.fx, place.book, g.who, id, "damp", nobody)
+    # The river swells.
+    g.water.springs = [spring_at(vec3(-3, 0, 0.6), 2.5, 2 + 2.5 * g.sky.falls * (1 - g.sky.on_snow))]
+
 # --- Flags ---
 
 # On the dam, on the towers of the town and on every other house in the village.
@@ -628,7 +667,7 @@ define add_flag(edit g: Isle, ruin: number, look: Dye, long: f32):
     put(edit g.cloths, g.who, f.id, c)
     g.flags = append(g.flags, f)
 
-define air_there(g: Isle, p: Vec3) -> Vec3: breeze(p, g.steps * tick, vec3(9, 0, 4))
+define air_there(g: Isle, p: Vec3) -> Vec3: add(breeze(p, g.steps * tick, vec3(7, 0, 3)), scale(wind_at(g.sky, p), 0.8))
 
 define wave_flags(edit g: Isle, land: Terrain):
     edit left: list of Flag = []
@@ -739,6 +778,7 @@ define stepped(edit g: Isle, place: Place, m: Moves) -> list of Seen:
     who = g.who
     think(edit g.minds, place.minds, edit g.fx, place.book, g.who, g.at, (a: Vec3, b: Vec3) -> truth: sees_through(bodies, space, who, a, b), tick)
     seen = seen + follow_news(edit g, place)
+    let_weather(edit g, place)
     wave_flags(edit g, land)
     g.steps += 1
     loop slot, b in g.bodies.items:
@@ -811,11 +851,11 @@ define stack_mesh() -> Mesh:
 
 # --- What one sees and does ---
 
-type Wish: begin, again, pause, language, mend, keep_it, open_it
+type Wish: begin, again, pause, language, new_weather, mend, keep_it, open_it
 
 # What the graphics card has, and what the one who plays has chosen. `areas` are the blocks
 # that stand, form by form, for the village, the town and the dam.
-type Drawn: isle: Isle, place: Place, near: Around, render: Render, fx: Vfx, sheet: WaterView, ui: Ui, steering: Steering, camera: Camera, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, steering_down: list of text, still: Given, ground: Look, cover: Look, squares: list of Square, plants: list of Given, plant_models: list of Model, shapes: list of Model, standing: list of Given, stood: list of number, panes: list of Given, paved: list of Given, tumbled: list of Given, people: list of Model, round: Model, stack: Model, turned: number, eye: Eye, scorched: f32, cloth: Look, ears: Speakers, tune: Tune, music: number, danger: f32, told: text, inside_look: Look, walls: list of Copies, mouths: Given, cave_things: list of Copies, eye_day: f32
+type Drawn: isle: Isle, place: Place, near: Around, render: Render, fx: Vfx, sheet: WaterView, ui: Ui, steering: Steering, camera: Camera, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, steering_down: list of text, still: Given, ground: Look, cover: Look, squares: list of Square, plants: list of Given, plant_models: list of Model, shapes: list of Model, standing: list of Given, stood: list of number, panes: list of Given, paved: list of Given, tumbled: list of Given, people: list of Model, round: Model, stack: Model, turned: number, eye: Eye, scorched: f32, cloth: Look, ears: Speakers, tune: Tune, music: number, danger: f32, told: text, inside_look: Look, walls: list of Copies, mouths: Given, cave_things: list of Copies, eye_day: f32, scenery: Scenery, voices: WeatherVoices, wanted: number
 
 # A square of ground on the card. `key` is another as soon as the ground is.
 type Square: key: text, land: Copies, water: list of Copies, grows: list of list of Shown
@@ -858,6 +898,8 @@ define first_picture(_s: Screen) -> Drawn:
     isle = new_isle(place)
     nothing: list of Shown = []
     edit fx = new_vfx(0.8, 64, 28)
+    edit scenery = new_scenery(edit fx, isle.fields)
+    if slot_get_number("light") is 1: scenery.drops = 2500
     on_ground(edit fx, land_heights(place.land), land_across, 1)
     shapes = loop f in forms: collect model(form_mesh(f))
     edit camera = new_camera()
@@ -868,6 +910,7 @@ define first_picture(_s: Screen) -> Drawn:
     edit ears = new_speakers()
     set_room(edit ears, 1.6, 0.12)
     music = play(edit ears, tune.music, 0.5)
+    voices = new_voices(edit ears)
     laid = loop b in place.paved where not can_break(b.line.kind): collect b
     Drawn{
         isle: isle, place: place, near: new_around(see_far), render: new_render(), fx: fx, sheet: new_water_view(isle.water), ui: new_ui(), steering: new_steering(actions(false, false, false, false)), camera: camera,
@@ -876,7 +919,7 @@ define first_picture(_s: Screen) -> Drawn:
         squares: [], plants: loop _p in all_sprouts: collect keep_data(nothing), plant_models: loop p in all_sprouts: collect model(sprout_mesh(p)),
         shapes: shapes, standing: loop _k in 0 until 3 * length(forms): collect keep_data(nothing), stood: [-1, -1, -1], panes: loop _k in 0 until 3: collect keep_data(nothing),
         paved: loop f in forms: collect keep_data(pieces(laid, f)), tumbled: loop _f in forms: collect keep_data(nothing),
-        people: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), stack: model(stack_mesh()), turned: 0, eye: camera.eye, scorched: 0, cloth: cloth_look(), ears: ears, tune: tune, music: music, danger: 0, told: "", inside_look: own_look(shader_of(paint_inside)), walls: [], mouths: keep_data(mouths_of(place)), cave_things: [], eye_day: 1}
+        people: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), stack: model(stack_mesh()), turned: 0, eye: camera.eye, scorched: 0, cloth: cloth_look(), ears: ears, tune: tune, music: music, danger: 0, told: "", inside_look: own_look(shader_of(paint_inside)), walls: [], mouths: keep_data(mouths_of(place)), cave_things: [], eye_day: 1, scenery: scenery, voices: voices, wanted: 0}
 
 define say(d: Drawn, swedish: text, english: text) -> text: if d.english then english else swedish
 
@@ -924,11 +967,12 @@ define screen_of(d: Drawn, s: Screen) -> Part<Wish>:
     help = if d.steering.by is "pad" then [pad] else if d.steering.by is "fingers" then [fingers] else [keys]
     screen([menu([
         title(say(d, "Ön", "The island")),
-        words(say(d, "Allt i motorn på en ö. De som bor i byn förstår vad som händer. Kasta en bomb vid ett hus, eller på dammen ovanför byn. Hinken fylls vid brunnen och floden.", "All of the engine on one island. Those who live in the village understand what happens. Throw a bomb by a house, or at the dam above the village. The bucket fills at the well and the river.")),
-        button(say(d, "Gå ut", "Go out"), begin, main: true)
+        button(say(d, "Gå ut", "Go out"), begin, main: true),
+        words(say(d, "Allt i motorn på en ö. De som bor i byn förstår vad som händer. Kasta en bomb vid ett hus, eller på dammen ovanför byn. Hinken fylls vid brunnen och floden. I slutet av bygatan går en grotta in under berget.", "All of the engine on one island. Those who live in the village understand what happens. Throw a bomb by a house, or at the dam above the village. The bucket fills at the well and the river. At the end of the village street a cave goes in under the hill."))
     ] + (if d.told is "" then [] else [words(d.told)]) + help + [
         row([button(say(d, "Bygg upp dammen", "Build the dam again"), mend), button(say(d, "Börja om", "Start again"), again)]),
         row([button(say(d, "Spara", "Save"), keep_it), off(button(say(d, "Öppna sparad", "Open saved"), open_it), not has_saved_game(kept_as))]),
+        choice(say(d, "Väder", "Weather"), if d.english then ["Clear", "Rain", "Thunder", "Snow", "Mist"] else ["Klart", "Regn", "Åska", "Snö", "Dimma"], d.wanted, new_weather),
         choice("", ["Svenska", "English"], if d.english then 1 else 0, language)
     ], back: [begin], wide: 480)])
 
@@ -977,6 +1021,9 @@ define frame(before: Drawn, s: Screen) -> Drawn:
                         d.paused = false
                     error(why_not) then:
                         d.told = why_not
+            new_weather then:
+                d.wanted = did.pick
+                bring(edit d.isle.sky, [Weather.clear, Weather.rainy, Weather.stormy, Weather.snowy, Weather.foggy][d.wanted], 600)
             language then:
                 d.english = did.pick is 1
     h = d.isle.heroes.items[d.isle.id.slot]
@@ -1284,6 +1331,12 @@ define let_sound(edit d: Drawn, eye: Eye, seen: list of Seen, step: f32):
             many += 1
     speak(edit d.ears)
 
+define with_weather(d: Drawn, c: Copies, now: Given) -> Copies:
+    edit more = c.more
+    more["patches"] = d.scenery.patches
+    more["now"] = now
+    Copies{..c, more: more}
+
 define draw_isle(edit d: Drawn, s: Screen, eye: Eye, seen: list of Seen):
     if follow(edit d.near, d.place.land, eye.from, if length(d.squares) is 0 then 1000 else 1): show_ground(edit d)
     if length(d.walls) is 0: show_cave(edit d)
@@ -1300,21 +1353,34 @@ define draw_isle(edit d: Drawn, s: Screen, eye: Eye, seen: list of Seen):
             around(edit d.fx, blocks)
     plain = day(hour)
     light = Daylight{..plain, fog: 760, haze: 0.0011 * d.eye_day, reach: 85, clouds: 0.45, bright: plain.bright * (1 + 0.9 * (1 - d.eye_day))}
-    v = view(s, eye, light, lights(d.fx) + cave_lamps(d, eye))
+    sky = d.isle.sky
+    under = sky_light(light, sky, d.scenery)
+    v = view(s, eye, if d.eye_day > 0.5 then under else light, lights(d.fx) + cave_lamps(d, eye) + flash_lamps(d.scenery))
+    hits = d.isle.strikes
+    d.isle.strikes = []
+    flying = show_weather(edit d.scenery, edit d.fx, sky, d.isle.fields, hits, v)
+    d.render.fog = if d.eye_day > 0.5 then sky_fog(sky) else none
+    # Down in the cave one hears nothing of it.
+    hear_weather(edit d.voices, edit d.ears, if d.eye_day > 0.5 then sky else Sky{..sky, falls: 0, wind: vec3(0, 0, 0)}, hits)
+    changed = sky.on_wet > 0.01 or sky.on_snow > 0.0005
     glow = Material{rough: 0.2, metal: 0, glow: 0.35, grain: 0.1, fine: 3}
     edit all: list of Copies = []
-    loop q in d.squares: all = append(all, q.land)
-    all = all + d.walls + d.cave_things
-    loop i, m in d.plant_models: all = append(all, Copies{..copies(m, d.plants[i], if i is 0 or i is 4 or i is 6 then masonry else leaves), shade: i < with_shade})
+    now = one(d.scenery.now)
+    loop q in d.squares: all = append(all, with_weather(d, q.land, now))
+    loop w in d.walls: all = append(all, with_weather(d, w, now))
+    all = all + d.cave_things
+    edit out: list of Copies = []
+    loop i, m in d.plant_models: out = append(out, Copies{..copies(m, d.plants[i], if i is 0 or i is 4 or i is 6 then masonry else leaves), shade: i < with_shade})
     loop i, m in d.shapes:
-        all = append(all, copies(m, d.paved[i], masonry))
-        all = append(all, copies(m, d.tumbled[i], masonry))
-        loop area in 0 until 3: all = append(all, copies(m, d.standing[area * length(forms) + i], masonry))
+        out = append(out, copies(m, d.paved[i], masonry))
+        out = append(out, copies(m, d.tumbled[i], masonry))
+        loop area in 0 until 3: out = append(out, copies(m, d.standing[area * length(forms) + i], masonry))
+    loop c in out: all = append(all, if changed then outside(d.scenery, c) else c)
     loop p in d.panes: all = append(all, copies(d.shapes[0], p, glow))
     all = all + things_now(d) + people_now(d) + poles_now(d) + drawn_cloths(d.isle.cloths, d.isle.who, d.cloth)
     loop q in d.squares: all = all + q.water
     all = append(all, draw_water(edit d.sheet, d.isle.water))
-    draw_scene(edit d.render, v, all + stir(edit d.fx, v))
+    draw_scene(edit d.render, v, all + flying + stir(edit d.fx, v))
 
 # The turn that lays what stands along y down along x.
 lying = Quat{x: 0, y: 0, z: 0.70710678, w: 0.70710678}
@@ -1447,7 +1513,7 @@ define paint_inside(s: Surface, air: Air, material: Material, lamps: list of Lam
     here = in_there(air, much)
     finished(lit(k, s, here, lamps, near_shade, far_shade, open), s.place, here)
 
-define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, patches: list of Patch, now: Now) -> Vec4:
     p = s.place
     near = 1 - softly(25, 120, distance(p, air.eye))
     large = noise_slope(scale(p, 0.9))
@@ -1459,8 +1525,12 @@ define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictu
     much = s.on.x
     damp = (1 - much) * softly(0.45, 0.7, large.w)
     k = Skin{colour: scale(paint, grain * (1 - damp * 0.35)), facing: uneven(norm(s.facing), slope, 1 + (1 - much) * 2.6), rough: 0.95 - damp * 0.45, metal: 0, glow: 0}
+    # Rain and snow, where they get in, and what has burnt.
+    g = ground_there(p, patches, now)
+    ash = clamp((g.most - g.fuel) * 1.6, 0, 1) * much * softly(0.5, 0.8, k.facing.y)
+    burnt = Skin{..k, colour: mix(k.colour, vec3(0.02, 0.018, 0.016), ash * 0.85)}
     here = in_there(air, much)
-    finished(lit(k, s, here, lamps, near_shade, far_shade, open), p, here)
+    finished(lit(weathered(burnt, max(g.wet, softly(0.1, 0.6, g.pool)) * much, (g.snow + g.packed) * softly(0.7, 0.95, much), large.w), s, here, lamps, near_shade, far_shade, open), p, here)
 
 define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, behind: Picture) -> Vec4:
     p = s.place
