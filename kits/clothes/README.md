@@ -12,7 +12,7 @@ look = face_look()
 edit f = new_face(4)
 
 # a picture, `s` being the `Stand` of that body now
-worn = wearing(s, vec3(0.42, 0.5, 0.47), vec3(0.15, 0.19, 0.25), who.skin)
+worn = dressed_in(s, vec3(0.42, 0.5, 0.47), vec3(0.15, 0.19, 0.25), who.skin)
 draw_scene(edit r, v, scene + drawn_mannes(body, [worn]) + drawn_head(head, f, s, v, look))
 ```
 
@@ -21,7 +21,7 @@ draw_scene(edit r, v, scene + drawn_mannes(body, [worn]) + drawn_head(head, f, s
   body of `mannequin` moves these.
 - **They are built as people** and not as heroes, with narrower shoulders than the mannequins: make their `Figure` with
   `manne_build(ask_in_clothes(), 1.8)`, and not with the build of `ask_body()`.
-- **`wearing(stand, top, trousers, skin)`** gives a `Stand` its colours. The hands take the skin's, and arms that hang are
+- **`dressed_in(stand, top, trousers, skin)`** gives a `Stand` its colours. The hands take the skin's, and arms that hang are
   held out from the trousers.
 - **The head** is one of [`folk`](../../orbs/folk), made with `open: true`: its throat goes down in the collar.
 
