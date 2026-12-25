@@ -1,0 +1,124 @@
+# What the orb `scenery` makes of the weather, by what it should look like: rain is seen in
+# the open and not under a roof, snow makes the land white, feet leave marks in it, burnt
+# grass is black, a flash lights the sky, and a rainbow stands opposite the sun.
+# tools/screen_test.sh runs it.
+
+use gpu
+use math
+use render
+use scenery
+use shape
+use vfx
+use weather
+
+wide = 96
+high = 64
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+type Box: left: number, right: number, top: number, bottom: number
+
+# One of the three colours on average in a part of a picture, 0 to 255, or all three as -1.
+define shine(p: list of u32, b: Box, which: number) -> number:
+    edit sum = 0
+    loop y in b.top until b.bottom:
+        loop x in b.left until b.right:
+            c = p[y * wide + x] as number
+            red = c % 256
+            green = c // 256 % 256
+            blue = c // 65536 % 256
+            sum += if which is 0 then red else if which is 1 then green else if which is 2 then blue else (red + green + blue) / 3
+    sum / ((b.right - b.left) * (b.bottom - b.top))
+
+define changed(a: list of u32, b: list of u32, in_it: Box) -> number:
+    edit sum = 0
+    loop y in in_it.top until in_it.bottom:
+        loop x in in_it.left until in_it.right:
+            p = a[y * wide + x] as number
+            q = b[y * wide + x] as number
+            sum += abs(p % 256 - q % 256) + abs(p // 65536 % 256 - q // 65536 % 256)
+    sum / ((in_it.right - in_it.left) * (in_it.bottom - in_it.top))
+
+type Stage: r: Render, fx: Vfx, seen: Scenery, land: Land, sky: Sky, ground: Copies, box: Model, roof: Given, eye: Eye
+
+define looks(edit s: Stage, step: number, hits: list of Strike) -> list of u32:
+    light = Daylight{..day(16.6), clouds: 0, stars: 0}
+    edit v = View{width: wide, height: high, time: 0, step: step, eye: s.eye, light: light, lamps: []}
+    weather = show_weather(edit s.seen, edit s.fx, s.sky, s.land, hits, v)
+    v = View{..v, light: Daylight{..sky_light(light, s.sky, s.seen), clouds: 0}, lamps: flash_lamps(s.seen)}
+    draw_scene(edit s.r, v, [ground_copies(s.seen, s.ground), outside(s.seen, copies(s.box, s.roof, matte))] + weather + stir(edit s.fx, v))
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit flat: list of f32 = []
+    loop _i in 0 until 32 * 32: flat = append(flat, 0)
+    land = new_land(flat, 32, 0.5)
+    edit fx = new_vfx(0.5, 32, 16)
+    seen = new_scenery(edit fx, land)
+    # A wide roof to the right, right above what is looked at there.
+    roof = keep_data([copy(vec3(4.6, 3.6, 0), vec3(7, 0.6, 18), vec3(0.4, 0.4, 0.4))])
+    around(edit fx, [stands(roof)])
+    calm = Sky{..new_sky(), wind: vec3(0, 0, 0), cloud: 0, by_itself: false}
+    edit s = Stage{r: new_render(1), fx: fx, seen: seen, land: land, sky: calm, ground: copies(model(ground_mesh(land)), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), matte),
+        box: model(box_mesh(vec3(1, 1, 1))), roof: roof, eye: Eye{from: vec3(0, 1.6, 8), at: vec3(0, 1.4, 0), fov: 0.7}}
+    edit wrong = 0
+    open = Box{left: 4, right: 40, top: 14, bottom: 60}
+    under = Box{left: 62, right: 92, top: 26, bottom: 46}
+    ground = Box{left: 8, right: 40, top: 46, bottom: 62}
+    sky_part = Box{left: 4, right: 40, top: 0, bottom: 10}
+
+    _ = looks(edit s, 0.03, [])
+    green = looks(edit s, 0, [])
+    wrong += tell("grass is green", shine(green, ground, 1) > shine(green, ground, 2) * 1.2, "{shine(green, ground, 1)} and {shine(green, ground, 2)}")
+
+    s.sky = Sky{..calm, falls: 1}
+    loop _i in 0 until 50: _ = looks(edit s, 0.03, [])
+    rains = looks(edit s, 0.03, [])
+    after = looks(edit s, 0.03, [])
+    falls_open = changed(rains, after, open)
+    falls_under = changed(rains, after, under)
+    wrong += tell("rain falls in the open and not under a roof", falls_open > 1 and falls_under < falls_open * 0.4, "{falls_open} and {falls_under}")
+
+    clear_air(edit s.fx)
+    s.sky = calm
+    loop i, p in s.land.patches: s.land.patches[i] = Patch{..p, snow: 0.2}
+    _ = looks(edit s, 0.03, [])
+    white = looks(edit s, 0, [])
+    wrong += tell("snow is white", shine(white, ground, -1) > shine(green, ground, -1) * 1.5 and abs(shine(white, ground, 0) - shine(white, ground, 2)) < 45, "{shine(white, ground, -1)} against {shine(green, ground, -1)}")
+    loop i in 0 until 7: tread(edit s.land, vec3(-2.5, 0, i * 0.8), 0.7, 2)
+    trodden = looks(edit s, 0, [])
+    wrong += tell("feet leave marks in it", changed(white, trodden, ground) > 3, "{changed(white, trodden, ground)}")
+
+    loop i, p in s.land.patches: s.land.patches[i] = Patch{..p, snow: 0, packed: 0, fuel: 0}
+    _ = looks(edit s, 0, [])
+    ash = looks(edit s, 0, [])
+    wrong += tell("burnt grass is dark", shine(ash, ground, -1) < shine(green, ground, -1) * 0.75, "{shine(ash, ground, -1)} against {shine(green, ground, -1)}")
+
+    _ = looks(edit s, 0, [Strike{at: vec3(-2, 0, -4), on: -1}])
+    lit = looks(edit s, 0, [])
+    wrong += tell("a flash lights the sky", shine(lit, sky_part, -1) > shine(ash, sky_part, -1) + 15, "{shine(lit, sky_part, -1)} against {shine(ash, sky_part, -1)}")
+
+    # Straight away from the sun, and up to where the bow stands.
+    sun = day(16.6).sun
+    from = vec3(0, 12, 0)
+    s.eye = Eye{from: from, at: add(from, vec3(0 - sun.x, 0.28, 0 - sun.z)), fov: 0.9}
+    s.seen.bolts = []
+    s.seen.bow = 0
+    loop _i in 0 until 3: _ = looks(edit s, 0.0334, [])
+    bare = looks(edit s, 0, [])
+    s.sky = Sky{..calm, falls: 1}
+    _ = looks(edit s, 0.001, [])
+    s.sky = calm
+    bow = looks(edit s, 0, [])
+    middle = Box{left: 42, right: 54, top: 14, bottom: 32}
+    wrong += tell("a rainbow stands opposite the sun", changed(bare, bow, middle) > 1, "{changed(bare, bow, middle)}")
+    card_stop()
+    print_line("scenery: shown")
+    if wrong > 0 then 1 else 0
