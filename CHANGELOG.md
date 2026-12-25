@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`film` orb** - scenes on a timeline, written as text: who stands where, what is said,
+  heard, lit and seen. They go over into play and back, choices turn the story, and time can
+  be dragged and the text changed while it is shown. `examples/stranded` is a film to play.
 - **`ui` for games with much to keep in order**: things dragged between places, windows one
   moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
   rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
