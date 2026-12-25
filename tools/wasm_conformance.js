@@ -140,6 +140,25 @@ async function blaze() {
   if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
 }
 
+// A place told in words is the same on the page as on its own, and so is whether its wishes hold.
+async function told() {
+  const folder = path.join(TMP, 'told');
+  fs.cpSync(path.join(ROOT, 'examples/told'), folder, { recursive: true });
+  const source = path.join(folder, 'told.or');
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(folder, 'told.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  program.do_all();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+  for (let i = 0; i < 2; i++) program.do_all();
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 4; i++) program.do_all();
+  if (host.memory.buffer.byteLength > before) throw new Error('grows when the same is told again');
+}
+
 // One line becomes the same town, forest and cave on the page as on its own, with nothing drawn.
 async function realm() {
   const source = path.join(TMP, 'realm.or');
@@ -481,6 +500,7 @@ async function alone() {
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
     await realm().catch((e) => wrong.push(`examples/realm  ${e.message}`));
+    await told().catch((e) => wrong.push(`examples/told  ${e.message}`));
     await dam().catch((e) => wrong.push(`examples/dam  ${e.message}`));
     await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
     await neighbours().catch((e) => wrong.push(`examples/neighbours  ${e.message}`));
