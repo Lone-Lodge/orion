@@ -31,6 +31,175 @@ define red_over_blue(p: list of u32, x: number, y: number) -> number:
 define paint_plain(_s: Surface, tint: Vec4) -> Vec4:
     tint
 
+define paint_water(s: Surface, air: Air, depths: Picture, behind: Picture) -> Vec4:
+    under = behind_at(s.place, air, depths, behind)
+    # Blue for each metre there is down to what is behind it.
+    vec4(under.x, 0, under.w * 0.1, 1)
+
+# What takes more than one step to show: light from thing to thing, mirrors, haze, glow, and
+# what lies behind what one sees through.
+define light_goes_on(edit r: Render, box: Model, floor: Copy) -> number:
+    edit wrong = 0
+    smooth = Material{..matte, grain: 0}
+    eye = Eye{from: vec3(0, 5, 14), at: vec3(0, 1.5, 0), fov: 0.8}
+    light = Daylight{..day(12), sun: norm(vec3(0, 1, 1)), clouds: 0, haze: 0}
+    v = View{width: wide, height: high, time: 0, step: 0, eye: eye, light: light, lamps: []}
+    wall = copy(vec3(0, 2, -1), vec3(8, 4, 1), vec3(0.9, 0.05, 0.05))
+    # A little below the foot of the wall in the picture.
+    foot = 41
+    # The sun stands low, so that the wall gets more of it than the floor.
+    low = View{..v, light: Daylight{..light, sun: norm(vec3(0, 0.25, 1))}}
+    # Black, so that there is no light in the picture before.
+    draw_scene(edit r, View{..v, light: Daylight{..light, sunlight: vec3(0, 0, 0), above: vec3(0, 0, 0), horizon: vec3(0, 0, 0), below: vec3(0, 0, 0)}}, [])
+    draw_scene(edit r, low, [copies(box, data([floor, wall]), smooth)])
+    first = red_over_blue(screen_pixels(), wide // 2, foot)
+    draw_scene(edit r, low, [copies(box, data([floor, wall]), smooth)])
+    second = red_over_blue(screen_pixels(), wide // 2, foot)
+    wrong += tell("a red wall makes the floor before it red", second > first + 4, "{second} after {first}")
+    mirror = Material{..smooth, rough: 0.04, metal: 1}
+    loop _i in 0 until 2: draw_scene(edit r, v, [copies(box, data([floor]), mirror), copies(box, data([wall]), smooth)])
+    wrong += tell("a floor of metal shows the wall", red_over_blue(screen_pixels(), wide // 2, foot) > 60, "{red_over_blue(screen_pixels(), wide // 2, foot)}")
+
+    # The sun comes from the right, and a slab high up keeps it from the air to the left.
+    hazy = View{..v, light: Daylight{..light, sun: norm(vec3(1, 1, 0)), haze: 0.05}}
+    high_up = copy(vec3(4, 12, 0), vec3(12, 0.2, 30), vec3(0.6, 0.6, 0.6))
+    draw_scene(edit r, hazy, [copies(box, data([floor]), smooth)])
+    free = bright_at(screen_pixels(), wide // 4, 6)
+    draw_scene(edit r, hazy, [copies(box, data([floor, high_up]), smooth)])
+    kept_out = bright_at(screen_pixels(), wide // 4, 6)
+    wrong += tell("the haze is darker where the sun does not get", kept_out < free - 5, "{kept_out} by {free}")
+
+    night = View{..v, light: Daylight{..day(0), clouds: 0, stars: 0, haze: 0}}
+    shining = copy(vec3(0, 3, 0), vec3(1.4, 1.4, 1.4), vec3(1, 0.3, 0.1))
+    draw_scene(edit r, night, [copies(box, data([shining]), smooth)])
+    calm = red_over_blue(screen_pixels(), wide // 2 + 9, 24)
+    draw_scene(edit r, night, [copies(box, data([shining]), Material{..smooth, glow: 60})])
+    wrong += tell("what is very bright glows around itself", red_over_blue(screen_pixels(), wide // 2 + 9, 24) > calm + 10, "{red_over_blue(screen_pixels(), wide // 2 + 9, 24)} by {calm}")
+
+    sea = Copies{..copies(box, data([copy(vec3(0, 6, 0), vec3(60, 0.01, 60), vec3(1, 1, 1))]), smooth), look: some(own_look(shader_of(paint_water))), shade: false}
+    down = View{..v, eye: Eye{from: vec3(0, 20, 0.01), at: vec3(0, 0, 0), fov: 0.8}}
+    draw_scene(edit r, down, [copies(box, data([Copy{..floor, paint: vec3(0.9, 0.05, 0.05)}]), smooth), sea])
+    c = screen_pixels()[high // 2 * wide + wide // 2] as number
+    wrong += tell("one sees what is behind, and how far down it is", c % 256 > 60 and c // 256 % 256 < 90 and c // 65536 % 256 > 120, "{c % 256} {c // 256 % 256} {c // 65536 % 256}")
+
+    blades = loop i in 0 until 400: collect copy(vec3(i % 20 * 0.4 - 4, 0, i // 20 * 0.4 - 4), vec3(2, 1.5, 2), vec3(0.2, 0.9, 0.1))
+    draw_scene(edit r, v, [copies(box, data([floor]), smooth)])
+    bare = screen_pixels()[high * 5 // 8 * wide + wide // 2] as number
+    draw_scene(edit r, v, [copies(box, data([floor]), smooth), grass(data(blades))])
+    grown = screen_pixels()[high * 5 // 8 * wide + wide // 2] as number
+    wrong += tell("grass grows and is green", grown // 256 % 256 - grown % 256 > bare // 256 % 256 - bare % 256 + 20, "{grown} on {bare}")
+    wrong
+
+# Mist by a function of one's own: a wall of red at the left, and none elsewhere.
+define red_wall(s: InAir, mist: Mist) -> Vec4:
+    vec4(1, 0, 0, if s.place.x < -4 then mist.thick else 0)
+
+define paint_glass(s: Surface, air: Air, mist_picture: Picture) -> Vec4:
+    in_mist(vec4(0, 0, 0, 1), s.place, air, mist_picture)
+
+# How much comes through, as how red it is.
+define paint_through(s: Surface, air: Air, mist_picture: Picture) -> Vec4:
+    vec4(through_mist(s.place, air, mist_picture), 0, 0, 1)
+
+define mist_lies(edit r: Render, box: Model, floor: Copy) -> number:
+    edit wrong = 0
+    smooth = Material{..matte, grain: 0}
+    light = Daylight{..day(12), sun: norm(vec3(0, 1, 0.2)), clouds: 0, haze: 0}
+    v = View{width: wide, height: high, time: 0, step: 0, eye: Eye{from: vec3(0, 3, 10), at: vec3(0, 1.5, 0), fov: 0.8}, light: light, lamps: []}
+    dark = vec3(0.02, 0.02, 0.02)
+    # One box near and one far away, both black, so what is seen on them is mist.
+    # Kept, since `data` lends for one picture only.
+    boxes = copies(box, keep_data([Copy{..floor, paint: dark}, copy(vec3(-2, 2, 2), vec3(2, 4, 1), dark), copy(vec3(9, 4, -30), vec3(12, 9, 1), dark)]), smooth)
+    even_mist = Mist{..new_mist(0.03), uneven: 0, sinks: 0}
+    r.fog = none
+    draw_scene(edit r, v, [boxes])
+    clear = screen_pixels()
+    r.fog = some(Fog{..new_fog(), mist: even_mist})
+    draw_scene(edit r, v, [boxes])
+    misty = screen_pixels()
+    near_by = bright_at(misty, 33, 28) - bright_at(clear, 33, 28)
+    far_off = bright_at(misty, 64, 26) - bright_at(clear, 64, 26)
+    wrong += tell("mist covers what is far more than what is near", near_by > 3 and far_off > near_by + 25, "{near_by} near, {far_off} far")
+    # A bank that takes away more than there is.
+    r.fog = some(Fog{..new_fog(), mist: even_mist, banks: [Bank{at: vec3(0, 0, 0), wide: 90, high: 90, thick: -1}]})
+    draw_scene(edit r, v, [boxes])
+    hole = bright_at(screen_pixels(), 64, 26) - bright_at(clear, 64, 26)
+    wrong += tell("and a bank below 0 makes a hole in it", hole < far_off / 4, "{hole} by {far_off}")
+    r.fog = some(Fog{..new_fog(0.5), look: some(own_mist(shader_of(red_wall)))})
+    draw_scene(edit r, v, [boxes])
+    own = screen_pixels()
+    wrong += tell("mist by a function of one's own lies where that says", red_over_blue(own, 6, 40) > 60 and abs(red_over_blue(own, 80, 40) - red_over_blue(clear, 80, 40)) < 12, "{red_over_blue(own, 6, 40)} and {red_over_blue(own, 80, 40)}")
+    # Black glass right before the far box takes the mist that is before the box.
+    r.fog = some(Fog{..new_fog(), mist: even_mist})
+    glass = Copies{..copies(box, keep_data([copy(vec3(9, 4, -29), vec3(12, 9, 0.1), dark)]), smooth), look: some(own_look(shader_of(paint_glass))), shade: false}
+    draw_scene(edit r, v, [boxes, glass])
+    through = bright_at(screen_pixels(), 64, 26)
+    wrong += tell("what one sees through has as much mist before it", abs(through - bright_at(misty, 64, 26)) < 12, "{through} by {bright_at(misty, 64, 26)}")
+    lamp_far = Copies{..glass, look: some(own_look(shader_of(paint_through)))}
+    draw_scene(edit r, v, [boxes, lamp_far])
+    dimmed = red_over_blue(screen_pixels(), 64, 26)
+    r.fog = none
+    draw_scene(edit r, v, [boxes, lamp_far])
+    undimmed = red_over_blue(screen_pixels(), 64, 26)
+    wrong += tell("light is dimmed on its way through the mist", dimmed > 10 and dimmed < undimmed - 40, "{dimmed} by {undimmed}")
+    # A roof keeps the sun from the mist under it.
+    r.fog = some(Fog{..new_fog(), mist: Mist{..even_mist, thick: 0.1}})
+    roof = copies(box, keep_data([copy(vec3(0, 12, 0), vec3(60, 0.2, 60), dark)]), smooth)
+    draw_scene(edit r, v, [boxes])
+    sunny = bright_at(screen_pixels(), 80, 40)
+    draw_scene(edit r, v, [boxes, roof])
+    under = bright_at(screen_pixels(), 80, 40)
+    wrong += tell("the sun shines in the mist, but not where it is shaded", under < sunny - 5, "{under} by {sunny}")
+    r.fog = none
+    wrong
+
+# How much two pixels differ in the colour where they differ the most.
+define apart(p: u32, q: u32) -> number:
+    a = p as number
+    b = q as number
+    max(abs(a % 256 - b % 256), max(abs(a // 256 % 256 - b // 256 % 256), abs(a // 65536 % 256 - b // 65536 % 256)))
+
+# What the card leaves out must not be missed: many boxes round the eye, most of them not in
+# the picture and some of them only there by their shadows, drawn with and without.
+define left_out(edit r: Render, box: Model, floor: Copy) -> number:
+    edit wrong = 0
+    smooth = Material{..matte, grain: 0}
+    light = Daylight{..day(12), sun: norm(vec3(1, 0.7, -0.4)), clouds: 0}
+    v = View{width: wide, height: high, time: 0, step: 0, eye: Eye{from: vec3(0, 3, 0), at: vec3(0, 1, -10), fov: 0.8}, light: light, lamps: []}
+    many = loop i in 0 until 1600: collect copy(vec3(i % 40 * 3 - 60, i % 7 * 0.5, i // 40 * 3 - 60), vec3(1, 1 + i % 5, 1), vec3(i % 3 * 0.4, 0.4, i % 4 * 0.3))
+    items = keep_data(many)
+    ground = copies(box, data([floor]), smooth)
+    all_of_them = Model{..box, reach: 0}
+    # Several times, since the light also comes from the picture before.
+    loop _i in 0 until 4: draw_scene(edit r, v, [ground, copies(all_of_them, items, smooth)])
+    whole = screen_pixels()
+    loop _i in 0 until 4: draw_scene(edit r, v, [ground, copies(box, items, smooth)])
+    seen = screen_pixels()
+    edit other = 0
+    loop i, p in whole:
+        if apart(p, seen[i]) > 4: other += 1
+    wrong += tell("what is left out is not missed", other is 0, "{other} pixels are not the same")
+    draw_scene(edit r, v, [ground])
+    empty = screen_pixels()
+    edit filled = 0
+    loop i, p in empty:
+        if apart(p, seen[i]) > 4: filled += 1
+    wrong += tell("and there was something to see", filled > wide * high // 4, "{filled} pixels")
+    # Red near the eye and blue far away, of the same things.
+    near_one = Copies{..copies(box, items, smooth), look: some(own_look(shader_of(paint_plain))), more: {"tint": one(vec4(1, 0, 0, 1))}}
+    parts = coarser(near_one, model(box_mesh(vec3(1, 1, 1))), 20)
+    draw_scene(edit r, v, [parts[0], Copies{..parts[1], more: {"tint": one(vec4(0, 0, 1, 1))}}])
+    split = screen_pixels()
+    edit reds = 0
+    edit blues = 0
+    loop i in 0 until length(split):
+        c = red_over_blue(split, i % wide, i // wide)
+        if c > 150: reds += 1
+        if c < -150: blues += 1
+    wrong += tell("far away the coarser ones are drawn", reds > 100 and blues > 20, "{reds} red, {blues} blue")
+    forget(items)
+    wrong
+
 define main() -> number:
     choose card_start(wide, high):
         ok(name) then print_line("card: {name}")
@@ -84,6 +253,11 @@ define main() -> number:
     a = red_over_blue(laid, 8, high // 2)
     b = red_over_blue(laid, wide - 8, high // 2)
     wrong += tell("a picture is laid on it", a > 40 and b < -40 or a < -40 and b > 40, "{a} and {b}")
+
+    wrong += light_goes_on(edit r, box, floor)
+
+    wrong += left_out(edit r, box, floor)
+    wrong += mist_lies(edit r, box, floor)
 
     nobody: list of Copy = []
     draw_scene(edit r, v, [])

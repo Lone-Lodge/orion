@@ -81,7 +81,8 @@ define form_in(edit space: Space, form: Form, size: Vec3) -> Shape:
         some(shape) then shape
         none then box(size)
 
-define new_village() -> Village:
+# `light` is for a phone: less flies about when something bursts.
+define new_village(light: truth) -> Village:
     lines = [
         drawn(1, "road", [vec3(2, 0, 17), vec3(1, 0, 6), vec3(-1, 0, -3), vec3(-2, 0, -15)]),
         drawn(2, "house", [vec3(-9, 0, 4), vec3(-4, 0, 5)]),
@@ -89,7 +90,7 @@ define new_village() -> Village:
         drawn(4, "house", [vec3(-8.5, 0, -6), vec3(-4.5, 0, -7)]),
         Line{..drawn(5, "wall", [vec3(-10, 0, -11.5), vec3(-2, 0, -12.5), vec3(8, 0, -9.5)]), high: 2.6}
     ]
-    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: new_ruins(), built: build(lines, height, town_rules), which: [], woods: [], fires: [], burnt: [], chance: 7, steps: 0}
+    edit g = Village{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if light then light_ruins() else new_ruins(), built: build(lines, height, town_rules), which: [], woods: [], fires: [], burnt: [], chance: 7, steps: 0}
     # What breaks is dust, so nothing has to be made for its shards.
     g.ruins.splits = 0
     ground = hills(edit g.space, land_heights(), land_across, land_step)
@@ -207,7 +208,7 @@ define step_on(edit g: Village) -> list of Thud:
 # --- What the page and the window say ---
 
 # `tool` is what the finger does: 0 fire, 1 water, 2 bomb, 3 look.
-type Seat: turned: f32, tilt: f32, far: f32, hour: f32, wind: f32, tool: number, again: truth
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, wind: f32, tool: number, again: truth, light: truth
 
 define seat() -> Seat:
     slot_get("seat")
@@ -224,6 +225,10 @@ public define set_wind(wind: f32):
 public define from_the_start():
     slot_set("seat", Seat{..seat(), again: true})
 
+# For a phone: the village from the start, with less that flies about.
+public define start_light():
+    slot_set("seat", Seat{..seat(), light: true, again: true})
+
 public define look_around(x: f32, y: f32, closer: f32):
     it = seat()
     slot_set("seat", Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.08, 1.4), far: clamp(it.far / closer, 7, 60)})
@@ -238,7 +243,7 @@ form_names = ["box", "box", "wedge", "round", "cone"]
 masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
 
 # `still` and `loose` are the pieces of each form that stand and that have moved.
-type Shown_all: village: Village, render: Render, fx: Vfx, models: list of Model, still: list of Given, loose: list of Given, panes: Given, land: Copies, scars: list of Vec4, moved: number, late: number, turned: number
+type Shown_all: village: Village, render: Render, fx: Vfx, models: list of Model, still: list of Given, loose: list of Given, panes: Given, land: Copies, scars: list of Vec4, moved: number, late: number, turned: number, fallen: number, placed: list of Placed
 
 define land_mesh() -> Mesh:
     count = 120
@@ -269,15 +274,16 @@ define land_mesh() -> Mesh:
     m
 
 define begin(_s: Screen) -> Shown_all:
-    slot_set("seat", Seat{turned: 0.42, tilt: 0.24, far: 25, hour: 18.4, wind: 1.2, tool: 0, again: false})
+    slot_set("seat", Seat{turned: 0.42, tilt: 0.24, far: 25, hour: 18.4, wind: 1.2, tool: 0, again: false, light: false})
     slot_set("fires", 0)
     nothing: list of Shown = []
     still_there = Shown{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
     edit fx = new_vfx(0.7, 64, 28)
     on_ground(edit fx, land_heights(), land_across, land_step)
-    edit d = Shown_all{village: new_village(), render: new_render(), fx: fx, models: loop f in forms: collect model(form_mesh(f)),
+    edit d = Shown_all{village: new_village(false), render: new_render(), fx: fx, models: loop f in forms: collect model(form_mesh(f)),
         still: loop _f in forms: collect keep_data(nothing), loose: loop _f in forms: collect keep_data(nothing), panes: keep_data(nothing),
-        land: Copies{..copies(model(land_mesh()), keep_data([still_there]), masonry), look: some(own_look(shader_of(paint_land)))}, scars: [], moved: 1, late: 0, turned: 0}
+        land: Copies{..copies(model(land_mesh()), keep_data([still_there]), masonry), look: some(own_look(shader_of(paint_land)))}, scars: [], moved: 1, late: 0, turned: 0, fallen: -1, placed: []}
+    d.placed = placed_in(d.village)
     start_fires(edit d.village)
     d
 
@@ -286,37 +292,73 @@ define start_fires(edit g: Village):
     kindle(edit g, -1, 0, vec3(0.6, height(vec3(0.6, 0, 1)), 1))
     _ = set_alight(edit g, vec3(7, 4.2, 1.5), 4)
 
-# Every piece where it is now, those that have moved by themselves.
-define renew(edit d: Shown_all, all_of_it: truth):
-    g = d.village
-    edit still: list of list of Shown = [[], [], [], [], []]
-    edit loose: list of list of Shown = [[], [], [], [], []]
-    edit panes: list of Shown = []
+define form_number(form: Form) -> number:
+    choose form:
+        block then 0
+        stone then 1
+        wedge then 2
+        pillar then 3
+        cone then 4
+
+# A piece to draw: block `block` of ruin `ruin`, -1 for what cannot fall, as it was built.
+type Placed: ruin: i32, block: i32, form: i32, built: Shown
+
+define placed_in(g: Village) -> list of Placed:
+    edit out: list of Placed = []
     loop k, b in g.built:
-        which = g.which[k]
         edit number = 0
         loop i, p in b.all.parts:
             if not b.all.done[i]:
-                form = choose p.form:
-                    block then 0
-                    stone then 1
-                    wedge then 2
-                    pillar then 3
-                    cone then 4
-                edit it = Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint}
-                if which >= 0 and g.ruins.all[which].holder[number].turn is not 0:
-                    w = where_is(g.ruins, g.bodies, g.who, which, number)
-                    if w.there: loose[form] = append(loose[form], Shown{..it, at: w.at, turned: w.turned})
-                else if all_of_it:
-                    if p.paint.x > 0.99:
-                        panes = append(panes, it)
-                    else:
-                        still[form] = append(still[form], it)
+                out = append(out, Placed{ruin: g.which[k] as i32, block: number as i32, form: form_number(p.form) as i32, built: Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint}})
                 number += 1
-    loop i, items in loose: d.loose[i] = replace_data(d.loose[i], items)
-    if all_of_it:
-        loop i, items in still: d.still[i] = replace_data(d.still[i], items)
-        d.panes = replace_data(d.panes, panes)
+    out
+
+# All of one form in a list for each: the lists are named one by one, since a list in a list
+# is copied for every piece that is put in it.
+define by_form(all: list of Placed) -> list of list of Shown:
+    edit blocks: list of Shown = []
+    edit stones: list of Shown = []
+    edit wedges: list of Shown = []
+    edit pillars: list of Shown = []
+    edit cones: list of Shown = []
+    loop p in all:
+        if p.form is 0:
+            blocks = append(blocks, p.built)
+        else if p.form is 1:
+            stones = append(stones, p.built)
+        else if p.form is 2:
+            wedges = append(wedges, p.built)
+        else if p.form is 3:
+            pillars = append(pillars, p.built)
+        else:
+            cones = append(cones, p.built)
+    [blocks, stones, wedges, pillars, cones]
+
+# Says where all is that has moved, and what stands when that is less than the last time,
+# which is the answer.
+define renew(edit d: Shown_all) -> truth:
+    g = d.village
+    edit moved: list of Placed = []
+    edit there: list of Placed = []
+    loop p in d.placed:
+        if p.ruin >= 0 and g.ruins.all[p.ruin].holder[p.block].turn is not 0: moved = append(moved, p)
+    loop p in moved:
+        w = where_is(g.ruins, g.bodies, g.who, p.ruin, p.block)
+        if w.there: there = append(there, Placed{..p, built: Shown{..p.built, at: w.at, turned: w.turned}})
+    loop i, items in by_form(there): d.loose[i] = replace_data(d.loose[i], items)
+    if length(moved) is d.fallen: return false
+    d.fallen = length(moved)
+    edit stands_still: list of Placed = []
+    edit panes: list of Shown = []
+    loop p in d.placed:
+        if p.ruin < 0 or g.ruins.all[p.ruin].holder[p.block].turn is 0:
+            if p.built.paint.x > 0.99:
+                panes = append(panes, p.built)
+            else:
+                stands_still = append(stands_still, p)
+    loop i, items in by_form(stands_still): d.still[i] = replace_data(d.still[i], items)
+    d.panes = replace_data(d.panes, panes)
+    true
 
 define ground_seen(eye: Vec3, way: Vec3) -> Vec3:
     edit near: f32 = 0
@@ -368,7 +410,8 @@ define use_hands(edit d: Shown_all, s: Screen, v: View, it: Seat):
         look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
     loop e in s.events:
         if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
-    if it.tool is 3 or not held(s, "mouse_left"): return
+    # A quick tap is over before the picture is made, so what was pressed counts too.
+    if it.tool is 3 or not (held(s, "mouse_left") or pressed(s, "mouse_left")): return
     at = pointed_at(d.village, v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
     if it.tool is 0:
         # Dragged along, it leaves a fire every so often.
@@ -401,9 +444,10 @@ define frame(before: Shown_all, s: Screen) -> Shown_all:
     edit d = before
     if seat().again:
         slot_set("seat", Seat{..seat(), again: false})
-        d.village = new_village()
+        d.village = new_village(seat().light)
         d.scars = []
         d.moved = 2
+        d.fallen = -1
         clear_air(edit d.fx)
         start_fires(edit d.village)
     it = seat()
@@ -427,10 +471,9 @@ define frame(before: Shown_all, s: Screen) -> Shown_all:
     if stirs: d.moved = 2
     if d.moved > 0:
         d.turned += 1
-        # What stands changes only when something comes loose, and that is seen by asking now and then.
-        whole = d.moved is 1 or d.turned % 6 is 0 or length(thuds) > 0 or pressed(s, "mouse_left")
-        renew(edit d, whole)
-        if whole:
+        fewer = renew(edit d)
+        # The air is told a few times a second where the rubble is, and when all lies still.
+        if d.turned is 1 or d.turned % 8 is 0 or fewer and d.turned % 3 is 0 or d.moved is 1:
             edit blocks: list of Stands = []
             loop i, name in form_names:
                 blocks = append(blocks, stands(d.still[i], name))
@@ -464,7 +507,7 @@ define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture
 
 # Three bombs and a fire that spreads, without anything drawn.
 public define do_all() -> number:
-    edit g = new_village()
+    edit g = new_village(false)
     start_fires(edit g)
     loop i in 0 until 1500:
         if i % 400 is 300: blow_up(edit g, vec3(-6, 1.5, i / 100 - 8), 300000, 5)
