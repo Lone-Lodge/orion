@@ -34,6 +34,10 @@ MATHS(log10, (double x), (x))
 MATHS(atan2, (double y, double x), (y, x))
 MATHS(pow, (double x, double y), (x, y))
 MATHS(fmod, (double x, double y), (x, y))
+/* What clang makes of `pow` when the first number is known: 2, a half, 10. */
+MATHS(exp2, (double x), (x))
+MATHS(exp10, (double x), (x))
+double ldexp(double x, int n) { return x * page_exp2(n); }
 
 /* Every compiled program defines this one; a page calls it without arguments. */
 int program_main(int argc, char **argv) __asm__("main");
