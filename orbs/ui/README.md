@@ -133,7 +133,7 @@ add_icons(edit ui, embed "game.icons" as Icons)                   # icon("sword"
 |---|---|
 | colours | `panel` `control` `track` `ink` `faint` `accent` `on_accent` `good` `bad` `warning` `veil` `ranks`; `_low` is the same at its lower edge |
 | shape | `corners` rounded, sliced or notched, `corner` `control_corner` `line`, `frame` plain, double, bracket or lip |
-| surface | `finish` smooth, stone, paper or scan_lines, and `finish_much`; `shadow` `glow` |
+| surface | `finish` smooth_finish, stone_finish, paper_finish or line_finish (as a screen), and `finish_much`; `shadow` `glow` |
 | room | `gap` `pad` `control_high` `bar_high` `parts` (a bar in so many pieces) |
 | letters | `letters` `titles` `text_size` `title_size` `small_size` `spread` `capitals` `centred_titles` |
 | movement | `arrival` appears, rises, slides, unfolds or pops, `quick` and `bounce` |
