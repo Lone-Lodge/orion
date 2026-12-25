@@ -36,3 +36,8 @@ rip(edit ground, n)                               # its place is free for the ne
   faces beside a hundred with ten.
 - Light that bounces does not see steep sides of a patch.
 - Many that ARE alike belong in `copies` of `render`.
+
+`cut_model(mesh)` is for one large mesh that stays as it is, such as the ground of a small game: the
+card draws only the pieces that are seen, by the eye, the shadows and the blocks of light. It takes
+the usual look, or `own_look(.., cut: true)`. `fine_model` from `render` also makes what is far away
+coarser, but takes a second or more to cut a large mesh in a page.

@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
   and **each place its own colours** that mix as one goes between them. Both can be seen in the
   cave of `examples/island`.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
