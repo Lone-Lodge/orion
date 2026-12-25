@@ -362,7 +362,8 @@ define ribbon(pieces: number) -> Model:
 public define wig(h: Hair, roots: list of HairRoot, style: HairStyle, pieces: number = 14) -> Wig:
     # Any part of the list is spread over all of the head, so fewer can be drawn.
     strands = loop r in mixed(roots): collect strand_between(h, r)
-    Wig{ribbon: ribbon(pieces), strands: keep_data(strands), many: length(strands), style: style}
+    # A turn of a curl takes ten straight pieces to look round.
+    Wig{ribbon: ribbon(max(pieces, to_whole(style.curls * longest(h) * 10))), strands: keep_data(strands), many: length(strands), style: style}
 
 # In another order, lock by lock.
 define mixed(roots: list of HairRoot) -> list of HairRoot:
@@ -576,7 +577,7 @@ define drawn_at(place: Vec3, way: Vec3, facing: Vec3, on: Vec2, s: Strand, t: f3
     light = vec3(pow(max(paint.x, 0), 2.2), pow(max(paint.y, 0), 2.2), pow(max(paint.z, 0), 2.2))
     # Not in the blocks that light bounces in: there a strand would count as a wall.
     seen = if air.mist < 0 then vec4(0, 0, -1, 1) else at
-    Surface{at: seen, place: at_edge, facing: facing, paint: light, on: vec2(on.x, on.y), own: way, deep: dot(sub(at_edge, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: tress.turned}
+    Surface{at: seen, place: at_edge, facing: facing, paint: light, on: vec2(s.chance, 0.25 + 0.75 * clamp(on.y * 2.2, 0, 1)), own: way, deep: dot(sub(at_edge, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: tress.turned}
 
 define stand_fur(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Strand, air: Air, bones: list of Copy, sways: list of Sway, tress: Tress) -> Surface:
     face = faces[corner // 3]
@@ -603,46 +604,57 @@ define stand_fur(corner: number, item: number, corners: list of Corner, faces: l
     near = if same then scale(sub(lead, root), tress.clump * t * t * clamp(1 - distance(lead, root) / (long + 0.001), 0, 1)) else vec3(0, 0, 0)
     drawn_at(add(add(place, near), strayed(s, leader, way, t, t * 3, tress)), way, out, on, s, t, tress, air)
 
-# Hair is not lit as a surface: it throws light back in a ring round each strand, once from
-# the outside, in the colour of the light, and once from the inside, in its own. Against the
-# light it glows.
-# How a strand is lit, for a corner function of your own: `own` is the way it goes and `on.y` how far
-# out along it.
+# Hair is not lit as a surface: it throws light back in a ring round each strand. What it throws back of a light: from its outside in the colour of the light, moved towards
+# the root, from its inside in its own colour, moved towards the tip, and through it from behind.
+define off_a_hair(way: Vec3, out: Vec3, to: Vec3, back: Vec3, colour: Vec3, lot: f32) -> Vec3:
+    half = norm(add(to, back))
+    moved = (lot - 0.5) * 0.07
+    first = shines(add(way, scale(out, 0.07 + moved)), half, 90)
+    second = shines(sub(way, scale(out, 0.13 - moved)), half, 18)
+    along = dot(way, to)
+    beside = sqrt(max(1 - along * along, 0))
+    front = clamp(dot(out, to) * 1.6 + 0.55, 0, 1)
+    glints = 0.35 + 1.3 * lot
+    against = pow(max(0 - dot(back, to), 0), 6) * beside
+    soft = beside * (0.16 + 0.62 * clamp(dot(out, to) * 0.65 + 0.35, 0, 1))
+    inner = vec3(sqrt(colour.x), sqrt(colour.y), sqrt(colour.z))
+    add(add(scale(colour, soft + against * 2.4), scale(times(colour, inner), second * 1.5 * front * glints)), scale(vec3(1, 1, 1), first * 0.085 * front * glints))
+
+define shines(way: Vec3, half: Vec3, sharp: f32) -> f32:
+    a = dot(norm(way), half)
+    pow(max(1 - a * a, 0.0001), sharp * 0.5)
+
+# How a strand is lit, also for a corner function of your own: `own` is the way it goes, `facing` out
+# from what it grows on, `on.x` a chance of its own, and `on.y` how much light gets to it between the others, from 0 to 1.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define paint_strand(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
     way = norm(s.own)
     out = norm(s.facing)
     back = norm(sub(air.eye, s.place))
+    lot = s.on.x - floor(s.on.x)
+    under = clamp(s.on.y, 0, 1)
     colour = s.paint
-    # The light goes some centimetres in, farther in fair hair.
-    lets = vec3(0.014 + colour.x * 0.04, 0.013 + colour.y * 0.04, 0.012 + colour.z * 0.04)
+    # Light goes some way in between the hairs, and farther when they are fair.
+    lets = vec3(0.007 + colour.x * 0.03, 0.0062 + colour.y * 0.03, 0.0055 + colour.z * 0.03)
     got = sun_into(s.place, air, lets, near_shade, far_shade)
-    along = dot(way, air.sun)
-    beside = sqrt(max(1 - along * along, 0))
-    round = clamp(dot(out, air.sun) * 0.6 + 0.4, 0, 1)
-    soft = scale(colour, beside * (0.25 + 0.75 * round) * 0.55)
-    half = norm(add(air.sun, back))
-    # The outer ring is moved towards the root, and the inner towards the tip.
-    first = ring(add(way, scale(out, 0.09)), half, 190)
-    second = ring(sub(way, scale(out, 0.16)), half, 26)
-    against = pow(max(0 - dot(back, air.sun), 0), 5)
-    # What has gone through many strands has lost some of its colour.
-    pale = (colour.x + colour.y + colour.z) * 0.33
-    glow = scale(mix(colour, vec3(pale, pale, pale), 0.25), against * beside * 2.6)
-    front = clamp(dot(out, air.sun) * 2 + 0.6, 0, 1)
-    shine = add(vec3(first * 0.08 * front, first * 0.08 * front, first * 0.08 * front), scale(colour, second * 0.3 * front))
-    sun = times(times(add(add(soft, glow), shine), got), air.sunlight)
-    # Darker at the root, under all the others.
-    under = 0.4 + 0.6 * clamp(s.on.y * 2.2, 0, 1)
-    k = Skin{colour: scale(colour, under), facing: norm(add(out, scale(back, 0.35))), rough: 0.75, metal: 0, glow: 0}
-    rest = lit_but_sun(k, s, air.horizon, air, lamps, open)
-    in_mist(finished(add(sun, rest), s.place, air), s.place, air, mist_picture)
-
-# How much is thrown back by a strand that goes `way`, for a light and an eye with `half`
-# between them.
-define ring(way: Vec3, half: Vec3, sharp: f32) -> f32:
-    a = dot(norm(way), half)
-    pow(max(1 - a * a, 0.0001), sharp * 0.5)
+    edit sum = times(times(scale(off_a_hair(way, out, air.sun, back, colour, lot), 0.35 + 0.65 * under), got), air.sunlight)
+    around_it = colour_at(open, s.across.x / s.across.z * 0.5 + 0.5, 0.5 - s.across.y / s.across.z * 0.5)
+    up = out.y * 0.5 + 0.5
+    sky_light = mix(air.below, mix(air.horizon, air.above, 0.55), up)
+    sum = add(sum, scale(times(colour, sky_light), 0.75 * under * under * around_it.w))
+    # The sky is a large light too, and gives the ring where the hair bends.
+    bent = shines(sub(way, scale(out, 0.1)), norm(add(back, vec3(0, 1, 0))), 14)
+    sum = add(sum, scale(times(sky_light, add(colour, vec3(0.02, 0.02, 0.02))), bent * under * around_it.w * 0.9))
+    loop i in 0 until air.lamp_count:
+        l = lamps[i]
+        to = sub(l.at, s.place)
+        away = magnitude(to)
+        if away < l.reach:
+            fade = 1 - pow(away / l.reach, 4)
+            # Not through the head: only what faces the lamp, or lies at the rim.
+            there = clamp(dot(out, scale(to, 1 / max(away, 0.001))) * 1.5 + 0.5, 0, 1)
+            sum = add(sum, scale(times(off_a_hair(way, out, scale(to, 1 / max(away, 0.001)), back, colour, lot), l.colour), 3.14159 * 0.5 * fade * fade / (away * away + 0.25) * there * under))
+    in_mist(finished(sum, s.place, air), s.place, air, mist_picture)
 
 # ----- Tests (`orbit test` runs these) -----
 

@@ -116,10 +116,10 @@ def add_lashes(first, last, upper, lower):
         up = np.mean([base[grid[(i, len(vs) - 1)]][1] - base[grid[(i, 1)]][1] for i in columns]) > -0.0005
         many = upper if up else lower
         for k in range(many):
-            u = (k + 0.5 + rng.uniform(-0.35, 0.35)) / many * (len(columns) - 1)
-            lean = rng.normal(0, 0.3) if up else rng.normal(0, 0.25)
+            u = (k + 0.5 + rng.uniform(-0.6, 0.6)) / many * (len(columns) - 1)
+            lean = rng.normal(0, 0.3) if up else rng.normal(0, 0.45)
             # As the cards bend, but shorter, and shortest at the ends of the lid.
-            long = (0.66 if up else 0.55) * rng.uniform(0.75, 1.05) * (1 - 0.3 * abs(2 * (k + 0.5) / many - 1) ** 3)
+            long = (0.7 if up else 0.45) * rng.uniform(0.75, 1.05) * (1 - 0.3 * abs(2 * (k + 0.5) / many - 1) ** 3)
             row = []
             for j in range(lash_points):
                 t = j / (lash_points - 1)
@@ -198,7 +198,7 @@ for n, (first, last) in enumerate([(25304, 25844), (25844, 26384)]):
         for share in row:
             between.append(share)
             lifts.append(np.zeros(3))
-brow_many = 340
+brow_many = 460
 for way in (1, -1):
     for hair in brow(way, brow_many):
         for share, lift in hair:
