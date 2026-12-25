@@ -68,6 +68,16 @@ define main():
 - **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
+- **A game pays for what it wants.** `new_render(effort: simple())` is for a small and plain game: sun, sky, lamps and
+  shadows close by, and nothing more. `middle()` adds shadows all the way out, dark corners, beams and glow, and `full()`,
+  the usual, light that bounces and mirrors of what is in the picture. `by_device()` is `middle` on a telephone and `full` on
+  others, and goes down where that is what makes it too slow. Any switch can be another: `Effort{..simple(), glow: true}`.
+  `use_effort` changes it while the game goes on. What is switched off is neither made nor given room on the card.
+
+  | on a telephone, `examples/apples` | `simple` | `middle` | `full` |
+  |---|---|---|---|
+  | drawings in a picture | 18 | 34 | 45 |
+  | pictures drawn on | 7.5 | 22 | 26 |
 - **Light bounces** from what is lit to what is not, also from what is outside of the
   picture, and a room without windows is dark. `render.bounce` is 2 to begin with; 1 is less
   for the card to do, and 0 only takes light from what is in the picture.
@@ -125,7 +135,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `matte` `grass` |
+| for a program | `new_render` `simple` `middle` `full` `by_device` `use_effort` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
