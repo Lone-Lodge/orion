@@ -10,6 +10,12 @@
  */
 long long live_on(void) { return 1; }
 
+#if !defined(__wasm__)
+extern const char *env_get(const char *name);
+/* `<folder>|<version>` when `orbit run` follows the code of this program, or "". */
+const char *live_follow(void) { return env_get("ORION_FOLLOW"); }
+#endif
+
 #if !defined(__wasm__) /* a page asks its own program */
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +56,14 @@ long long live_open(long long port) {
 #endif
     door = tcp_listen(port);
     return door < 0 ? -1 : 0;
+}
+
+/* Another version of the program answers from now on. */
+long long live_shut(void) {
+    for (int i = 0; i < CALLERS; i++) if (callers[i].used) hang_up(&callers[i]);
+    if (door >= 0) tcp_close(door);
+    door = -1;
+    return 0;
 }
 
 /* Takes what has come, and answers 0 if the caller should be hung up on. */

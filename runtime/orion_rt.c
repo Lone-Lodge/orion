@@ -2151,7 +2151,9 @@ long long file_stamp(const char *path) {
 /* --- The door into a running program, for orbs/bridge ---
  * Shut here. live.c opens it, and is linked only while a program is being worked on. */
 __attribute__((weak)) long long live_on(void) { return 0; }
+__attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
+__attribute__((weak)) long long live_shut(void) { return 0; }
 __attribute__((weak)) long long live_next(void) { return -1; }
 __attribute__((weak)) const char *live_question(long long who) { (void)who; return orion_text_from_c(""); }
 __attribute__((weak)) long long live_answer(long long who, const char *said) { (void)who; (void)said; return -1; }
