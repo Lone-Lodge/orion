@@ -67,22 +67,18 @@ SHELL = """<!DOCTYPE html>
 
 
 def inline(text):
-    """Markdown spans: code, bold, links. Escaped first so code stays literal."""
-    out, i, parts = '', 0, []
-    for m in re.finditer(r'`([^`]+)`', text):
-        parts.append(('t', text[i:m.start()]))
-        parts.append(('c', m.group(1)))
-        i = m.end()
-    parts.append(('t', text[i:]))
-    for kind, chunk in parts:
-        if kind == 'c':
-            out += '<code>' + html.escape(chunk) + '</code>'
-            continue
-        chunk = html.escape(chunk)
-        chunk = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', chunk)
-        chunk = re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', chunk)
-        out += chunk
-    return out
+    """Markdown spans: code, bold, slanted, links. Code is set aside first, so it stays literal."""
+    codes = []
+
+    def aside(m):
+        codes.append('<code>' + html.escape(m.group(1)) + '</code>')
+        return '\0' + str(len(codes) - 1) + '\0'
+
+    out = html.escape(re.sub(r'`([^`]+)`', aside, text))
+    out = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', out)
+    out = re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', out)
+    out = re.sub(r'\*([^*\s][^*]*)\*', r'<i>\1</i>', out)
+    return re.sub(r'\0(\d+)\0', lambda m: codes[int(m.group(1))], out)
 
 
 def slug(text):
