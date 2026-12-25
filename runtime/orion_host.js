@@ -199,7 +199,7 @@ function orionHost(write, carrier, version = 0) {
     host_text_real: (at, n) => textReal(new TextDecoder().decode(bytes(at, n))),
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
     atan2: Math.atan2, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow,
-    fmod: (a, b) => a % b,
+    fmod: (a, b) => a % b, exp2: (x) => 2 ** x, exp10: (x) => 10 ** x,
     // For a page that is worked on: orion_live.js has them, and without it nobody asks.
     host_live_version: () => 0, host_live_stamp: () => -1, host_live_read: () => {}, host_live_wrote: () => {},
     host_live_open: () => -1, host_live_next: () => -1, host_live_question: () => {}, host_live_answer: () => {},
