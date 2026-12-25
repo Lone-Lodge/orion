@@ -14,21 +14,26 @@ draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time
 | | |
 |---|---|
 | kinds | `TreeKind` `oak` `birch` `spruce` `bush` |
-| grow | `grow` `Grown` |
+| grow | `grow` `Grown` `TreePart` `Limb` `put_together` `flecks_of` |
 | draw | `plant` `Tree` `grove` `Grove` `standing` `forget_grove` `Wind` |
 
 - **The same number gives the same tree**, everywhere. `grow` needs no graphics card, and what
-  it answers has the bark as meshes and the leaves as one.
+  it answers has a trunk, 4 to 8 shapes of limb with twigs and leaves, and where each limb holds
+  on. The same shapes are used again and again, turned and of different size.
 - **A kind is a record**, so `TreeKind{..oak(), high: 20, leaves: 12}` is a kind of your own.
-- **No pictures of trees.** [`detail`](../detail/README.md) cuts the leaves in pieces, and far
-  away there are fewer and larger ones, so that the crown is as thick as before. The bark has
-  four meshes, from every twig to only trunk and limbs, for four rings around the eye.
+- **Close by it is cut in pieces.** [`detail`](../detail/README.md) cuts each shape of limb, not each
+  tree, so `plant` is quick. The card picks the pieces: every leaf and twig near the eye, and
+  larger and fewer leaves on bare limbs farther away.
+- **Far away it is a cloud of flecks**, as voxels are in Unreal's foliage: one triangle that turns to
+  the eye for each block of the crown, as large as the leaves in it. There are three clouds, of
+  some 3,000, 500 and 70 flecks for a large tree. `standing(.., near: 80)` says where they begin.
 - **The wind** is a direction, as strong as it is long: 1 is a breeze and 4 a gale. Gusts come
-  over the forest, limbs sway and twigs tremble. Shadows go with it.
+  over the forest, limbs sway and twigs tremble. Farther than 60 m only the whole tree
+  sways, and beyond 220 m none does. Shadows go with it.
 - **Leaves let light by**, from the sun when one looks towards it, and in part the light that
   goes from thing to thing (`leafy` in [`render`](../render/README.md)).
 - **A grove lies on the card**, and is sent there again only when the eye has gone some metres.
-- `plant` takes up to about a second for the largest, so do it once for each and let
-  many copies share it. Four of each kind, turned and of different size, are a forest.
+- Do `plant` once for each tree and let many copies share it. Four of each kind, turned and of
+  different size, are a forest.
 
 `examples/forest` is one with 300 million leaves.
