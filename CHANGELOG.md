@@ -36,6 +36,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
 - **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
+- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
+  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
