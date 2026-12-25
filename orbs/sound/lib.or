@@ -4,7 +4,7 @@
 #           drift  drops  swell  beat
 #           low_pass  low_pass_by  high_pass  high_pass_by  band_pass  band_pass_by
 #           blend  shaped  louder  within  moved  driven  ring  echo  later  lasts
-#   Recording  read_wav  recording_in  recorded  looped  looped_by
+#   Recording  read_wav  read_squeezed  recording_in  recorded  looped  looped_by
 #   Note  Notes  counted  pitch_in  plucked  held_notes  each_beats
 #   string_by  ring_by  fade  smooth  sides
 #   Material  stone  wood  metal  glass  earth  struck  rubble  dragged
@@ -18,6 +18,7 @@
 # See README.md.
 
 use log (channel, warn)
+use ogg (Ogg, Unpacking, read_ogg, unpack, unpacking)
 
 external define spk_wanted() -> int
 external define spk_give(samples: list of f32)
@@ -35,8 +36,9 @@ type Does: is_steady, is_dial, is_tone, is_saw, is_square, is_noise, is_drift, i
 type Making: does: Does, one: number, two: number, by_x: f32, by_y: f32, by_z: f32
 
 # What a microphone heard, `rate` samples a second. `right` is empty when both ears hear
-# the same.
-public type Recording: left: list of i16, right: list of i16, rate: number
+# the same. One that is long and came squeezed stays so in `packed`, and is unpacked as it is
+# heard.
+public type Recording: left: list of i16, right: list of i16, rate: number, packed: list of Ogg
 
 # A note begins at the beat `at` and is held for `long` beats. `hard` is 1 for an ordinary
 # one, and `often` how often it is played at all: 0.5 is every other round, at chance.
@@ -189,43 +191,72 @@ public define beat(seconds: f32, rise: f32, fall: f32) -> Sound:
 
 # Plays it once. `speed` 2 is twice as fast and an octave up.
 public define recorded(take: Recording, speed: f32 = 1) -> Sound:
-    example lasts(recorded(Recording{left: [0, 9, 0, 9], right: [], rate: 8}, 2)) is 0.25
+    example lasts(recorded(Recording{left: [0, 9, 0, 9], right: [], rate: 8, packed: []}, 2)) is 0.25
     require speed > 0
-    seconds = length(take.left) / (take.rate * speed)
+    seconds = count_in_take(take) / (take.rate * speed)
     taken(take, steady(speed), seconds)
 
 # Plays it again and again without a gap: an engine, rain, music in a menu.
 public define looped(take: Recording) -> Sound:
-    example lasts(looped(Recording{left: [0, 9], right: [], rate: 8})) is -1
+    example lasts(looped(Recording{left: [0, 9], right: [], rate: 8, packed: []})) is -1
     looped_by(take, steady(1))
 
 # The same with a speed that another sound moves: `looped_by(engine, dial("speed", 1))`.
 public define looped_by(take: Recording, speed: Sound) -> Sound:
-    example lasts(looped_by(Recording{left: [0, 9], right: [], rate: 8}, steady(2))) is -1
+    example lasts(looped_by(Recording{left: [0, 9], right: [], rate: 8, packed: []}, steady(2))) is -1
     taken(take, speed, 0)
 
 # `seconds` is 0 for what never ends.
 define taken(take: Recording, speed: Sound, seconds: f32) -> Sound:
-    if length(take.left) is 0: return shaped(steady(0), swell(0, 0))
+    if count_in_take(take) is 0: return shaped(steady(0), swell(0, 0))
     edit out = speed
     out.takes = append(out.takes, take)
     out.makings = append(out.makings, Making{does: is_take, one: length(out.takes) - 1, two: last_of(speed), by_x: seconds, by_y: take.rate / rate_of_sound, by_z: both_ears})
     out
+
+define count_in_take(take: Recording) -> number:
+    if length(take.packed) > 0 then take.packed[0].count else length(take.left)
 
 # Which side of a recording a step reads.
 both_ears = 0
 left_ear = 1
 right_ear = 2
 
-# The recording in the bytes of a .wav file. One that is wrong is told in the log, with the
+# The recording in the bytes of a .wav or an .ogg file. One that is wrong is told in the log, with the
 # line that asked for it, and is silent.
 public define recording_in(bytes: text, at: text = caller()) -> Recording uses console:
     example lasts(recorded(recording_in(""))) is 0
-    choose read_wav(bytes):
+    is_ogg = bytes_count(bytes) > 4 and byte_at(bytes, 0) is 79 and byte_at(bytes, 1) is 103
+    choose if is_ogg then read_squeezed(bytes) else read_wav(bytes):
         ok(take) then take
         error(why) then:
             warn(channel("sound"), why, at)
-            Recording{left: [], right: [], rate: rate_of_sound}
+            Recording{left: [], right: [], rate: rate_of_sound, packed: []}
+
+# Longer than this, in seconds, a squeezed recording is unpacked while it is heard: a song
+# takes a tenth of the room then, and nobody waits for it. A short one is often heard many
+# times at once, and is unpacked here.
+long_take = 10
+
+# The same as `read_wav`, for an .ogg file (Vorbis).
+public define read_squeezed(bytes: text) -> result Recording:
+    example err_msg(read_squeezed("RIFF")) is "this is not a .ogg file"
+    choose read_ogg(bytes):
+        error(why) then error(why)
+        ok(o) then:
+            if o.count > o.rate * long_take: return ok(Recording{left: [], right: [], rate: o.rate, packed: [o]})
+            edit left: list of i16 = []
+            edit right: list of i16 = []
+            edit u = unpacking(o)
+            loop:
+                many = unpack(edit u, o)
+                if many is 0: break
+                loop i in 0 until many: left = append(left, in_16(u.left[i]) as i16)
+                if o.ears > 1:
+                    loop i in 0 until many: right = append(right, in_16(u.right[i]) as i16)
+            ok(Recording{left: left, right: right, rate: o.rate, packed: []})
+
+define in_16(x: f32) -> number: to_whole(round(clamp(x, -1, 1) * 32767))
 
 # The same for a program that decides itself what to do about a file that is wrong. It takes
 # the bytes as `file_read` or `assets` gives them: 8, 16, 24 or 32 bits,
@@ -258,7 +289,7 @@ public define read_wav(bytes: text) -> result Recording:
             count = long // (wide * ears)
             left = one_ear(bytes, from, wide * ears, wide, kind is 3, count)
             right: list of i16 = if ears > 1 then one_ear(bytes, from + wide, wide * ears, wide, kind is 3, count) else []
-            return ok(Recording{left: left, right: right, rate: rate})
+            return ok(Recording{left: left, right: right, rate: rate, packed: []})
         at = from + long + long % 2
     error("there is no sound in this .wav file")
 
@@ -514,10 +545,15 @@ define chance(seed: number, turn: number) -> number:
 
 # --- One sound as it is played ---
 
+# A squeezed recording that a voice plays: how far it is unpacked, and the last of it in two
+# rings.
+type Flow: song: Unpacking, left: list of f32, right: list of f32, made: number
+flow_long = 16384
+
 # `kept` is four numbers a step that it remembers, `lines` what the echoes hold, with
-# `line_at` telling where each one's begins. The ears hear the steps `left_from` and
+# `line_at` telling where each one's begins, or which of the `flows` it is. The ears hear the steps `left_from` and
 # `right_from`.
-type Voice: number_of: number, makings: list of Making, dials: list of text, takes: list of Recording, scores: list of Notes, left_from: number, right_from: number, now_at: list of f32, goal_at: list of f32, kept: list of f32, lines: list of f32, line_at: list of number, clock: number, ending: number, waits: number, placed: truth, place: Vec3, loud: f32, ear_left: f32, ear_right: f32, begun: truth, dulled: f32, hushed: f32, hush_by: f32, heard_last: f32
+type Voice: number_of: number, makings: list of Making, dials: list of text, takes: list of Recording, scores: list of Notes, left_from: number, right_from: number, now_at: list of f32, goal_at: list of f32, kept: list of f32, lines: list of f32, line_at: list of number, flows: list of Flow, clock: number, ending: number, waits: number, placed: truth, place: Vec3, loud: f32, ear_left: f32, ear_right: f32, begun: truth, dulled: f32, hushed: f32, hush_by: f32, heard_last: f32
 
 define line_length(m: Making) -> number:
     if m.does is is_string: return string_line
@@ -542,7 +578,7 @@ define for_two_ears(s: Sound) -> Sound:
 
 define is_wide(s: Sound) -> truth:
     loop t in s.takes:
-        if length(t.right) > 0: return true
+        if length(t.right) > 0 or (length(t.packed) > 0 and t.packed[0].ears > 1): return true
     false
 
 define new_voice(s: Sound, number_of: number, loud: f32) -> Voice:
@@ -551,15 +587,20 @@ define new_voice(s: Sound, number_of: number, loud: f32) -> Voice:
     edit now_at: list of f32 = []
     edit lines: list of f32 = []
     edit filled = 0
+    edit flows: list of Flow = []
     loop _d in s.dials: now_at = append(now_at, 0)
-    loop m in s.makings:
+    loop i, m in s.makings:
         loop _i in 0 until 4: kept = append(kept, 0)
-        line_at = append(line_at, filled)
+        flows_by = m.does is is_take and length(s.takes[m.one].packed) > 0
+        # The right ear's step reads what the left one's unpacked.
+        shares = flows_by and m.by_z is right_ear
+        line_at = append(line_at, if shares then line_at[i - length(s.makings) // 2] else if flows_by then length(flows) else filled)
+        if flows_by and not shares: flows = append(flows, Flow{song: unpacking(s.takes[m.one].packed[0]), left: quiet_for(flow_long), right: quiet_for(flow_long), made: 0})
         filled += line_length(m)
         if m.does is is_dial: now_at[m.one] = m.by_x
     loop _i in 0 until filled: lines = append(lines, 0)
     end = lasts(s)
-    Voice{number_of: number_of, makings: s.makings, dials: s.dials, takes: s.takes, scores: s.scores, left_from: last_of(s), right_from: last_of(s), now_at: now_at, goal_at: now_at, kept: kept, lines: lines, line_at: line_at, clock: 0, ending: if end < 0 then -1 else to_whole(ceil(end * rate_of_sound)) + 1, waits: 0, placed: false, place: vec3(0, 0, 0), loud: loud, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 1, hush_by: 0, heard_last: loud}
+    Voice{number_of: number_of, makings: s.makings, dials: s.dials, takes: s.takes, scores: s.scores, left_from: last_of(s), right_from: last_of(s), now_at: now_at, goal_at: now_at, kept: kept, lines: lines, line_at: line_at, flows: flows, clock: 0, ending: if end < 0 then -1 else to_whole(ceil(end * rate_of_sound)) + 1, waits: 0, placed: false, place: vec3(0, 0, 0), loud: loud, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 1, hush_by: 0, heard_last: loud}
 
 # What does not move during a block: a number, a dial nobody turns, and what is made of
 # those. `moves` where that is not so. Most of a piece of music that waits is of this kind.
@@ -647,9 +688,11 @@ define room_for(steps: number) -> list of list of f32:
     quiet = no_sound()
     loop _s in 0 until steps: collect quiet
 
-define no_sound() -> list of f32:
+define no_sound() -> list of f32: quiet_for(block_length)
+
+define quiet_for(samples: number) -> list of f32:
     edit out: list of f32 = []
-    loop _i in 0 until block_length: out = append(out, 0)
+    loop _i in 0 until samples: out = append(out, 0)
     out
 
 # The next block of a voice. Every step writes its own list of `block_length` in `work`,
@@ -743,7 +786,14 @@ define make_block(edit v: Voice, edit work: list of list of f32):
                 v.kept[s * 4 + 1] = still(y)
             is_echo then echo_on(edit out, work[m.one], edit v.lines, v.line_at[s], v.clock % line_length(m), line_length(m), m.by_y)
             is_later then later_on(edit out, work[m.one], edit v.lines, v.line_at[s], v.clock % line_length(m), line_length(m))
-            is_take then take_on(edit out, work[m.two], edit v.kept, s, m, v.takes[m.one])
+            is_take then:
+                if length(v.takes[m.one].packed) > 0:
+                    which = v.line_at[s]
+                    edit flow = v.flows[which]
+                    v.flows[which] = no_flow()
+                    flow_on(edit out, work[m.two], edit v.kept, s, m, v.takes[m.one], edit flow)
+                    v.flows[which] = flow
+                else: take_on(edit out, work[m.two], edit v.kept, s, m, v.takes[m.one])
             is_count then count_on(edit out, work[m.one], edit v.kept, s)
             is_pitch then note_on(edit out, work[m.two], edit v.kept, s, m, v.scores[m.one])
             is_pluck then note_on(edit out, work[m.two], edit v.kept, s, m, v.scores[m.one])
@@ -1016,6 +1066,53 @@ define take_at(take: Recording, at: number, m: Making) -> f32:
     if m.by_z is left_ear or length(take.right) is 0: return take.left[i] / 32768
     if m.by_z is right_ear then take.right[i] / 32768 else (take.left[i] + to_whole(take.right[i])) / 65536
 
+define no_flow() -> Flow:
+    Flow{song: Unpacking{next: 0, many: 0, made: 0, left: [], right: [], before: [], before_half: 0, now: [], line: [], work_x: [], work_y: []}, left: [], right: [], made: 0}
+
+# The same for one that is squeezed. Its place is counted on past the end when it goes round.
+define flow_on(edit out: list of f32, speed: list of f32, edit kept: list of f32, s: number, m: Making, take: Recording, edit flow: Flow):
+    edit whole = to_whole(kept[s * 4]) * 65536 + to_whole(kept[s * 4 + 1])
+    edit past: f32 = kept[s * 4 + 2]
+    loop i in 0 until block_length:
+        loop:
+            if flow.made > whole + 2: break
+            flow_further(edit flow, take.packed[0], m.by_x is 0)
+        p0 = flow_at(flow, whole - 1, m)
+        p1 = flow_at(flow, whole, m)
+        p2 = flow_at(flow, whole + 1, m)
+        p3 = flow_at(flow, whole + 2, m)
+        out[i] = p1 + past * 0.5 * (p2 - p0 + past * (2 * p0 - 5 * p1 + 4 * p2 - p3 + past * (3 * (p1 - p2) + p3 - p0)))
+        past += clamp(speed[i], 0, 16) * m.by_y
+        steps = to_whole(floor(past))
+        past -= steps
+        whole += steps
+    kept[s * 4] = whole // 65536
+    kept[s * 4 + 1] = whole % 65536
+    kept[s * 4 + 2] = past
+
+define flow_at(flow: Flow, at: number, m: Making) -> f32:
+    if at < 0: return 0
+    i = at & flow_long - 1
+    if m.by_z is left_ear or length(flow.song.right) is 0: return flow.left[i]
+    if m.by_z is right_ear then flow.right[i] else (flow.left[i] + flow.right[i]) * 0.5
+
+# One packet more, from the beginning again when it goes round, and silence after the end.
+define flow_further(edit flow: Flow, o: Ogg, goes_round: truth):
+    edit many = unpack(edit flow.song, o)
+    if many is 0 and goes_round:
+        flow.song = unpacking(o)
+        many = unpack(edit flow.song, o)
+    if many is 0:
+        loop i in 0 until 1024:
+            flow.left[flow.made + i & flow_long - 1] = 0
+            flow.right[flow.made + i & flow_long - 1] = 0
+        many = 1024
+    else:
+        loop i in 0 until many: flow.left[flow.made + i & flow_long - 1] = flow.song.left[i]
+        if o.ears > 1:
+            loop i in 0 until many: flow.right[flow.made + i & flow_long - 1] = flow.song.right[i]
+    flow.made += many
+
 # So small that nobody hears it is nothing: the smallest numbers of all are slow to
 # reckon with.
 define still(x: f32) -> f32:
@@ -1211,6 +1308,13 @@ define go_on_from(edit now: Voice, was: Voice):
         if i >= high or j >= wide - 1: break
         if now.makings[i].does is was.makings[j].does:
             loop k in 0 until 4: now.kept[i * 4 + k] = was.kept[j * 4 + k]
+            if now.makings[i].does is is_take:
+                one = now.takes[now.makings[i].one]
+                other = was.takes[was.makings[j].one]
+                if length(one.packed) > 0 and length(other.packed) > 0 and one.packed[0].starts is other.packed[0].starts: now.flows[now.line_at[i]] = was.flows[was.line_at[j]]
+                # Another song begins where it begins.
+                else if length(one.packed) + length(other.packed) > 0:
+                    loop k in 0 until 4: now.kept[i * 4 + k] = 0
             long = line_length(now.makings[i])
             if long > 0 and long is line_length(was.makings[j]):
                 loop k in 0 until long: now.lines[now.line_at[i] + k] = was.lines[was.line_at[j] + k]
@@ -1305,7 +1409,7 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
     out
 
 define nobody_heard() -> Voice:
-    Voice{number_of: 0, makings: [], dials: [], takes: [], scores: [], left_from: 0, right_from: 0, now_at: [], goal_at: [], kept: [], lines: [], line_at: [], clock: 0, ending: 0, waits: 0, placed: false, place: vec3(0, 0, 0), loud: 0, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 0, hush_by: 0, heard_last: 0}
+    Voice{number_of: 0, makings: [], dials: [], takes: [], scores: [], left_from: 0, right_from: 0, now_at: [], goal_at: [], kept: [], lines: [], line_at: [], flows: [], clock: 0, ending: 0, waits: 0, placed: false, place: vec3(0, 0, 0), loud: 0, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 0, hush_by: 0, heard_last: 0}
 
 # One block of one voice, into both ears and out in the room.
 define hear_voice(edit v: Voice, edit work: list of list of f32, edit out: list of f32, edit sent: list of f32, at: number, ear: Vec3, ear_side: Vec3):
@@ -1690,7 +1794,7 @@ define test_the_same_again():
 define test_take(bytes: text) -> Recording:
     choose read_wav(bytes):
         ok(take) then take
-        error(_why) then Recording{left: [], right: [], rate: 1}
+        error(_why) then Recording{left: [], right: [], rate: 1, packed: []}
 
 # A recording at the speakers' own rate comes out as it went in, and another rate keeps
 # its pitch.
@@ -1833,3 +1937,36 @@ define test_a_side_for_each_ear():
     _ = play(edit s, sides(steady(0.5), steady(0.25)))
     out = heard(edit s, 2560)
     require out[4000] is 0.5 and out[4001] is 0.25
+
+# A song that stays squeezed sounds as one that is unpacked, and goes round without a gap.
+define test_a_squeezed_recording():
+    file = embed "../ogg/hum.ogg"
+    out = recording_in(file)
+    require length(out.packed) is 0 and length(out.left) is 13230 and length(out.right) is 13230
+    squeezed = choose read_ogg(file):
+        ok(o) then Recording{left: [], right: [], rate: o.rate, packed: [o]}
+        error(_why) then out
+    require lasts(recorded(squeezed)) is lasts(recorded(out))
+    loop pace in [1.0, 1.3]:
+        edit one = new_speakers()
+        edit two = new_speakers()
+        _ = play(edit one, looped_by(squeezed, steady(pace)))
+        _ = play(edit two, looped_by(out, steady(pace)))
+        theirs = heard(edit two, 72000)
+        loop i, x in heard(edit one, 72000): require near_to(x, theirs[i], 0.0002) or i < 300
+    once = samples_of(recorded(squeezed), 0.7)
+    require loudest(part(once, 0, 28000)) > 0.2 and loudest(part(once, 29000, 33600)) is 0
+
+define test_a_squeezed_song_goes_on_when_it_is_swapped():
+    song = choose read_ogg(embed "../ogg/hum.ogg"):
+        ok(o) then looped(Recording{left: [], right: [], rate: o.rate, packed: [o]})
+        error(_why) then noise(1)
+    edit s = new_speakers()
+    id = play(edit s, song)
+    _ = heard(edit s, 9600)
+    edit kept_on = s
+    swap_sound(edit s, id, song)
+    _ = heard(edit s, 9600)
+    _ = heard(edit kept_on, 9600)
+    was = heard(edit kept_on, 4800)
+    loop i, x in heard(edit s, 4800): require near_to(x, was[i], 0.0001)
