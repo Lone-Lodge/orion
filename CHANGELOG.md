@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`marks` orb and `Render.marks`** - what is left on surfaces: bullet holes, blood, paint, mud, moss, soot and cracks,
+  on whatever is there and with no change to it. They have height, shine and drops of their own, moss grows with
+  `much`, and each place asks only the marks that reach it. `examples/marks` is a yard to shoot, splash and overgrow.
 - **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
   eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
   surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`

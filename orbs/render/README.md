@@ -43,6 +43,9 @@ define main():
   What a lamp sees of things that stand still is kept, so give those with `keep_data`.
 - **`render.beams`** are lamps that do not shine all around: `spot(lamp, ahead, 0.8)` is a cone, and
   `shining_panel(lamp, ahead, 4, 2)` a surface that shines, as a window or a sign. They throw shadows too.
+- **`render.marks`** are what has been left on things, from the orb [`marks`](../marks): bullet holes, blood, mud, moss,
+  soot and cracks. They lie on whatever is there, and `leave(edit r.marks, bullet_hole(at, facing))` adds one. Looks that
+  use `lit` or `lit_with` get them by themselves; one that lights itself asks `with_marks` first.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
 - **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
