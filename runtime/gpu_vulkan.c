@@ -1089,7 +1089,8 @@ static void show_picture(void) {
     target = screen_picture;
     if (clear_wanted) pass_begin();
     pass_end();
-    if (!surface) {
+    /* A program may close its window in the middle of a picture. */
+    if (!surface || !wnd_handle(1)) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
         return;
     }
