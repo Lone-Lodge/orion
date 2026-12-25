@@ -142,14 +142,10 @@ the picture is made into the colours of a screen when all is drawn. For water an
 - `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
   light without more corners.
 
-When fewer pixels are drawn than the window has, a picture is gathered from the ones before it.
-Say each picture what the eye follows, `keep_on(edit r, place, reach)`, or its edges and its coat crawl:
-what moves is else held to have stood still.
-
 | | |
 |---|---|
 | for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
-| eye and light | `eye_at` `eye_round` `way_to` `day` `keep_on` `stands_still` |
+| eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
