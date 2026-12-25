@@ -322,13 +322,14 @@ function screenCard(device, adapter, canvas, canWait) {
     clear = null;
   };
 
-  // The shaders say themselves which slots they read, and which they write.
-  const layoutOf = (texts, visibility) => {
+  // The shaders say themselves which slots they read, and which they write. Each stage is counted
+  // by itself: a card may have room for no more than eight lists in one.
+  const layoutOf = (stages) => {
     const entries = {};
-    for (const text of texts) {
+    for (const [text, visibility] of stages) {
       for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>)? /g)) {
         const binding = Number(slot), sampler = new RegExp(`@binding\\(${slot}\\) var smooth_`).test(text);
-        entries[binding] = { binding, visibility };
+        entries[binding] = { binding, visibility: visibility | (entries[binding]?.visibility || 0) };
         if (what) entries[binding].buffer = { type: what.includes('write') ? 'storage' : 'read-only-storage' };
         else if (sampler) entries[binding].sampler = {};
         else entries[binding].texture = {};
@@ -466,7 +467,7 @@ function screenCard(device, adapter, canvas, canWait) {
     // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
-      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
+      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]) };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
@@ -485,7 +486,7 @@ function screenCard(device, adapter, canvas, canWait) {
       return keep(it);
     },
     work(turns) {
-      const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([turns], GPUShaderStage.COMPUTE) };
+      const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([[turns, GPUShaderStage.COMPUTE]]) };
       const plan = { layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } };
       let made = null;
       it.pipeline = () => (made ||= device.createComputePipeline(plan));

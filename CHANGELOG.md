@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
+  colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
+  program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
+- **`halved` in `detail`** - half as many triangles for a mesh that bends.
+- **Looks with holes** - `look(.., holes: true)` in `gpu`: pixels without colour throw no shadow and hide nothing.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
