@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
+  lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
+  lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
+  `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.

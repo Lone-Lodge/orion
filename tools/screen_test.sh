@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 work=dist/.screen_test
 mkdir -p "$work"
-cp tests/screen/*.or tests/screen/*.glb "$work"
+cp tests/screen/*.or tests/screen/*.glb tests/screen/*.effects "$work"
 fail=0
 x=""
 trap '[ -z "$x" ] || kill "$x" 2>/dev/null' EXIT
