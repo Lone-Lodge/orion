@@ -14,6 +14,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   a terminal: `orbit ask see gull`, `orbit ask back 60`. It is linked in while a program is
   being worked on (`orbit run`, or `--live` to `build` and `web`), and never in one that is
   handed over. `examples/bridge` shows it.
+- **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
+  over with the same step, the same places and the same window. A fault in the code leaves
+  the game as it was. It works for programs with a bridge or a window.
 - **`orbit ask picture`** - what the running game shows, as a file in `build/pictures`, so an
   AI can look at what it changed. The game gives it with `picture_asked` and `give_picture`.
 - **`png` orb** - writes a picture as a PNG file.
