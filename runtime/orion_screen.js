@@ -143,7 +143,7 @@ function screenWindow(canvas) {
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
 function screenCard(device, adapter, canvas) {
-  const things = [null], FORMAT = 'rgba8unorm', DEPTH = 'depth32float';
+  const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
@@ -166,7 +166,7 @@ function screenCard(device, adapter, canvas) {
   const put = (buffer, from, items) => {
     if (items.length) device.queue.writeBuffer(buffer, from, items);
   };
-  const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+  const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
   const lend = (items) => {
     const bytes = items.length || 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
@@ -181,9 +181,9 @@ function screenCard(device, adapter, canvas) {
     return -lent.length;
   };
 
-  const pictureOf = (width, height) => {
-    const texture = device.createTexture({ size: [width, height], format: FORMAT, usage: all });
-    return { kind: 2, width, height, texture, view: texture.createView() };
+  const pictureOf = (width, height, format = FORMAT) => {
+    const texture = device.createTexture({ size: [width, height], format, usage: all });
+    return { kind: 2, format, width, height, texture, view: texture.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
   const passBegin = () => {
@@ -264,6 +264,10 @@ function screenCard(device, adapter, canvas) {
       put(it.buffer, 0, items);
       return keep(it);
     },
+    room(size) {
+      const most = Math.max(size, 256);
+      return keep({ kind: 1, buffer: bufferOf(most), bytes: most });
+    },
     bufferSet(id, items) {
       const it = things[id], bytes = items.length || 256;
       send();   // what is written down already reads the old ones
@@ -274,13 +278,14 @@ function screenCard(device, adapter, canvas) {
       put(it.buffer, 0, items.length ? items : new Uint8Array(256));
       it.bytes = bytes;
     },
-    picture(width, height, pixels) {
+    picture(width, height, pixels, format = FORMAT) {
       const most = device.limits.maxTextureDimension2D;
       if (width > most || height > most) return `this card takes pictures up to ${most} pixels wide and high`;
-      const it = pictureOf(width, height);
+      const it = pictureOf(width, height, format);
       if (pixels) device.queue.writeTexture({ texture: it.texture }, pixels, { bytesPerRow: width * 4 }, [width, height]);
       return keep(it);
     },
+    lightPicture(width, height) { return this.picture(width, height, null, LIGHT); },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
       const it = thing(id), row = Math.ceil(it.width * 4 / 256) * 256;
@@ -299,21 +304,23 @@ function screenCard(device, adapter, canvas) {
       copy.destroy();
       return out;
     },
-    // `how` is LOOK_DEEP and LOOK_LIGHT of runtime/screen.h.
+    // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
       const it = { kind: 3, ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
-      it.pipeline = device.createRenderPipeline({
+      const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
+      const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
+      // A pipeline is for one kind of picture; that for light is made when it is needed.
+      const made = {};
+      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline({
         layout: it.layout,
-        vertex: { module: device.createShaderModule({ code: corners }) },
-        fragment: {
-          module: device.createShaderModule({ code: pixels }),
-          targets: [{ format: FORMAT, blend: { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over } }],
-        },
+        vertex,
+        fragment: { module, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
         depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
-      });
+      }));
+      it.pipeline(FORMAT);
       return keep(it);
     },
     work(turns) {
@@ -333,12 +340,19 @@ function screenCard(device, adapter, canvas) {
       if (clear) passBegin();   // the background that was asked for is for the one before
       target = id;
     },
-    draw(look, corners, items) {
+    ready(look) {
       const it = things[look];
       passBegin();
-      pass.setPipeline(it.pipeline);
+      pass.setPipeline(it.pipeline(thing(target).format));
       pass.setBindGroup(0, giftsSet(it));
+    },
+    draw(look, corners, items) {
+      this.ready(look);
       pass.draw(corners, items);
+    },
+    drawCounted(look, counted) {
+      this.ready(look);
+      pass.drawIndirect(things[counted].buffer, 0);
     },
     run(work, turns) {
       const it = things[work], groups = Math.ceil(turns / 64);
@@ -425,6 +439,7 @@ async function orionScreen(canvas, wasm, write) {
     card_show: () => card.show(),
     card_lend: (at, n) => card.lend(bytes(at, n)),
     card_buffer: (at, n) => card.buffer(bytes(at, n)),
+    card_room: (n) => card.room(n),
     card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
     card_read: canWait ? new WebAssembly.Suspending(read) : () => {
       write('orion: this browser cannot wait for the graphics card, so nothing can be read back from it here\n', true);
@@ -436,6 +451,12 @@ async function orionScreen(canvas, wasm, write) {
       says = id;
       return 0;
     },
+    card_light_picture: (width, height) => {
+      const id = card.lightPicture(width, height);
+      if (typeof id !== 'string') return id;
+      says = id;
+      return 0;
+    },
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),
@@ -443,6 +464,7 @@ async function orionScreen(canvas, wasm, write) {
     card_clear: (r, g, b, a) => card.clear(r, g, b, a),
     card_target: (id) => card.target(id),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
+    card_draw_counted: (look, counted) => card.drawCounted(look, counted),
     card_run: (work, turns) => card.run(work, turns),
     card_forget: (id) => card.forget(id),
     card_there: (id) => card.there(id),
