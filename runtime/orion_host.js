@@ -105,6 +105,8 @@ function orionSpeakers() {
 // What the browser keeps for the page, for orbs/save. It keeps text, so fifteen bits go
 // in a letter, all of them letters that are whole on their own. A page that may not keep
 // anything, or has no room left, is told so when it saves.
+// There is room for some megabytes there. A large game goes in the browser's database, which
+// answers later than a program can wait: what is in it is read when the page starts.
 function orionSaves() {
   const kept = () => { try { return globalThis.localStorage || null; } catch { return null; } };
   const letters = (bytes) => {
@@ -129,13 +131,49 @@ function orionSaves() {
     }
     return out;
   };
+  const large = 1 << 20, shelf = new Map();
+  let base = null;
+  const later = (what) => {
+    if (!base) return;
+    try {
+      const deal = base.transaction('saves', 'readwrite');
+      deal.onabort = () => console.warn(`orion: a saved game was not kept: ${deal.error}`);
+      what(deal.objectStore('saves'));
+    } catch (why) { console.warn(`orion: a saved game was not kept: ${why}`); }
+  };
+  try {
+    const asked = globalThis.indexedDB.open('orion', 1);
+    asked.onupgradeneeded = () => asked.result.createObjectStore('saves');
+    asked.onsuccess = () => {
+      base = asked.result;
+      base.transaction('saves').objectStore('saves').openCursor().onsuccess = ({ target }) => {
+        if (!target.result) return;
+        if (!shelf.has(target.result.key)) shelf.set(target.result.key, target.result.value);
+        target.result.continue();
+      };
+    };
+    asked.onerror = () => {};
+  } catch { /* A page without one keeps what there is room for. */ }
+  const forget = (name) => { if (shelf.delete(name)) later((saves) => saves.delete(name)); };
   const guarded = (what, other) => (...given) => { try { return what(kept(), ...given); } catch { return other; } };
   return {
-    put: guarded((store, name, bytes) => { store.setItem(`orion:${name}`, letters(bytes)); return 1; }, 0),
-    get: guarded((store, name) => { const text = store.getItem(`orion:${name}`); return text === null ? null : read(text); }, null),
-    drop: guarded((store, name) => store.removeItem(`orion:${name}`)),
-    names: guarded((store, game) => Object.keys(store).filter((key) => key.startsWith(`orion:${game}/`))
-      .map((key) => `${key.slice(game.length + 7)}.save`), []),
+    put: guarded((store, name, bytes) => {
+      if (base && bytes.length > large) {
+        // Its own copy: these bytes are the program's memory, and it goes on using that.
+        const own = bytes.slice();
+        shelf.set(name, own);
+        later((saves) => saves.put(own, name));
+        if (store) store.removeItem(`orion:${name}`);
+        return 1;
+      }
+      store.setItem(`orion:${name}`, letters(bytes));
+      forget(name);
+      return 1;
+    }, 0),
+    get: guarded((store, name) => { if (shelf.has(name)) return shelf.get(name); const text = store.getItem(`orion:${name}`); return text === null ? null : read(text); }, null),
+    drop: guarded((store, name) => { forget(name); store.removeItem(`orion:${name}`); }),
+    names: guarded((store, game) => [...Object.keys(store || {}), ...[...shelf.keys()].map((name) => `orion:${name}`)]
+      .filter((key) => key.startsWith(`orion:${game}/`)).map((key) => `${key.slice(game.length + 7)}.save`), []),
   };
 }
 
