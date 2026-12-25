@@ -11,6 +11,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   whole figures of `motion`, and the others are drawn by the card from recordings of the same.
   `examples/market` is a square full of them, in a window and in a page.
 - **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
