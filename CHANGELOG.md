@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
+  fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
+  of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
 - **`heaven` orb** - a sky: air that scatters the light, so that dusk is red and noon is blue by
   itself, clouds with volume that go with the wind, shade the land and stand in the water, beams
   of sun between them, moon and stars. The weather of `scenery` makes the clouds of it, and the
