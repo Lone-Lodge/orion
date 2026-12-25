@@ -234,6 +234,48 @@ define main() -> number: 0
   if (Number(before) !== 0 || Number(after) !== 7) throw new Error(`answered ${before} and then ${after}`);
 }
 
+// The browser keeps a saved game until the next visit, and a page that may keep nothing is told.
+async function savesInPage() {
+  fs.writeFileSync(path.join(TMP, 'saves.or'), `public define keep(day: number) -> number:
+    choose save_game("Orion test/räv", [day, 0, 255, -1]):
+        ok(_done) then length(saved_games("Orion test"))
+        error(_why) then -1
+public define open() -> number:
+    choose load_game("Orion test/räv", [0], []):
+        ok(kept) then
+            require kept is [kept[0], 0, 255, -1] and saved_games("Orion test") is ["Orion test/räv"]
+            kept[0]
+        error(_why) then -1
+public define clear():
+    remove_saved_game("Orion test/räv")
+define main() -> number: 0
+`);
+  const built = await run(ORBIT, ['web', path.join(TMP, 'saves.or')], 60000);
+  if (built.err) throw new Error(`not built: ${built.log.trim().slice(0, 300)}`);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const visit = async (what, ...given) => {
+    const host = orionHost(() => {});
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'saves.wasm')), { env: host.env });
+    return Number(host.start(instance)[what](...given) ?? 0);
+  };
+  // Only what is set can be listed, as in a browser.
+  const Store = class {
+    getItem(key) { return Object.hasOwn(this, key) ? this[key] : null; }
+    setItem(key, text) { this[key] = String(text); }
+    removeItem(key) { delete this[key]; }
+  };
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const put = (value) => Object.defineProperty(globalThis, 'localStorage', { value, configurable: true, writable: true });
+  put(new Store());
+  const said = [await visit('open'), await visit('keep', 41n), await visit('keep', 42n), await visit('open')];
+  await visit('clear');
+  said.push(await visit('open'));
+  put(undefined);
+  said.push(await visit('keep', 1n));
+  if (real) Object.defineProperty(globalThis, 'localStorage', real); else delete globalThis.localStorage;
+  if (said.join() !== '-1,1,1,42,-1,-1') throw new Error(`answered ${said}`);
+}
+
 // A page asks its own program through the bridge, and only if it was built with `--live`.
 async function bridgeInPage() {
   const source = path.join(TMP, 'bridged.or');
@@ -326,6 +368,7 @@ async function alone() {
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
     for (const name of ['castle', 'drive', 'ruins', 'chimes']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
+    await savesInPage().catch((e) => wrong.push(`saved games in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));

@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
+  browser, and `load_game` opens it in later versions too: fields are found by name, and what is
+  new is told rather than guessed.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
