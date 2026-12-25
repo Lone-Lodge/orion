@@ -7,12 +7,15 @@
 #   orbit run island.or -- count  how long a step takes, and where everything ended up
 #   orbit web island.or           for the page
 
+use ability
 use camera
 use fracture
 use gpu
 use hero
 use math
+use mind (Mind, MindBook, Minds, Doing, cannot_reach, give_mind, new_minds, read_minds, think)
 use motion
+use path (Paths, Walker, can_reach, guide, height_at, new_paths, survey, walker)
 use physics
 use plan
 use render
@@ -20,7 +23,7 @@ use rules (Built, Form, Line, Shown, build, form_mesh, pieces)
 use shape
 use steer
 use terrain
-use ui (Edge, Part, Ui, ask, button, choice, draw_ui, menu, new_ui, night, pinned, rest_of, row, screen, title, words)
+use ui (Edge, Part, Ui, ask, button, choice, draw_ui, menu, new_ui, night, over, panel, pinned, rest_of, row, screen, title, words)
 use vfx
 use water
 use window
@@ -37,23 +40,226 @@ type Fuse: id: Id, left: number
 
 # All that a step changes, and nothing else, so it can be kept, gone back to and saved.
 # `looks` is how the blocks of each ruin are drawn, and `dams` the ruin that is the dam.
-type Isle: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, water: Water, crowd: Crowd, heroes: Column<Hero>, id: Id, folk: list of Id, loose: list of Loose, fuses: list of Fuse, looks: list of list of Looks, areas: list of number, dam: number, dry: Vec3, chance: number, steps: number
+type Isle: who: World, bodies: Column<Body>, space: Space, ruins: Ruins, water: Water, crowd: Crowd, heroes: Column<Hero>, id: Id, folk: list of Id, loose: list of Loose, fuses: list of Fuse, looks: list of list of Looks, areas: list of number, dam: number, dry: Vec3, chance: number, steps: number, fx: Effects, minds: Minds, paths: Paths, at: Column<Vec3>, walks: Column<Stroll>, burnt: Column<f32>, things: list of Thing, low_places: list of Id, high_places: list of Vec3, saying: list of Saying, guilty: Id
+
+# What can burn or give water. A roof goes with one of the blocks of its house.
+type Thing: id: Id, sort: Sort_of, foot: Vec3, ruin: number, block: number
+
+type Sort_of: hay, wood, thatch, well
+
+# Where somebody strolls when it wants nothing, until when, and how long it has been stuck.
+type Stroll: to: Vec3, until: number, stuck: number
+
+# What somebody says, and for how many steps more.
+type Saying: who: Id, word: text, left: number
 
 # What is to be seen of a step.
-type Seen: what: Sight, at: Vec3, wide: f32
+type Seen: what: Sight, at: Vec3, wide: f32, from: Vec3
 
-type Sight: boom, thud, plump
+define seen_at(what: Sight, at: Vec3, wide: f32) -> Seen: Seen{what: what, at: at, wide: wide, from: at}
+
+type Sight: boom, thud, plump, throw_water, steam, falls_in
 
 # What never changes: the ground, and what is built on it that nobody can break.
-type Place: land: Terrain, paved: list of Built
+type Place: land: Terrain, paved: list of Built, book: Book, minds: MindBook
 
 tick = 0.016666667
 dam_at = -9.6
-crest = 17.6
-lake_high = 16.9
-begins_at = Vec3{x: 1, y: 0, z: 15}
+crest = 19
+lake_high = 18.2
+begins_at = Vec3{x: 12.5, y: 0, z: 10}
 land_across = 241
 land_low = Vec3{x: -100, y: 0, z: -120}
+
+# --- What there is, and what comes of what ---
+
+# Nothing here says how a fire is put out, or who is to do it. A bomb sets fire to what is
+# dry, water takes fire, a well and a river fill a bucket: the minds go by these rules.
+island_rules = join([
+    "number heat:",
+    "    most = 100",
+    "number left:",
+    "    start = 100",
+    "    most = 100",
+    "number speed:",
+    "    start = 1",
+    "state person:",
+    "    marks = [\"flesh\"]",
+    "state hay:",
+    "    marks = [\"dry\"]",
+    "    rule gone:",
+    "        when = empty(\"left\")",
+    "        do = [give(\"ash\"), tell(\"gone\")]",
+    "state wood:",
+    "    marks = [\"dry\"]",
+    "    rule gone:",
+    "        when = empty(\"left\")",
+    "        do = [give(\"ash\"), tell(\"gone\")]",
+    "state thatch:",
+    "    marks = [\"dry\"]",
+    "    rule gone:",
+    "        when = empty(\"left\")",
+    "        do = [give(\"ash\"), tell(\"gone\")]",
+    "state well:",
+    "    rule fills:",
+    "        when = every(0.4)",
+    "        who = near(3.2)",
+    "        only = [\"flesh\"]",
+    "        spares = [\"full\"]",
+    "        do = [give(\"full\")]",
+    "state burning:",
+    "    marks = [\"fire\"]",
+    "    rule catches:",
+    "        when = begins",
+    "        do = [alter(\"heat\", 55)]",
+    "    rule grows:",
+    "        when = every(1)",
+    "        do = [alter(\"heat\", 6)]",
+    "    rule eats:",
+    "        when = every(1)",
+    "        do = [alter(\"left\", -1.3)]",
+    "    rule spreads:",
+    "        when = every(2)",
+    "        who = near(5)",
+    "        only = [\"dry\"]",
+    "        spares = [\"fire\", \"damp\", \"ash\"]",
+    "        chance = 0.1",
+    "        do = [give(\"burning\")]",
+    "    rule licks:",
+    "        when = every(0.5)",
+    "        who = near(1.6)",
+    "        only = [\"flesh\"]",
+    "        spares = [\"alight\", \"wet\"]",
+    "        chance = 0.1",
+    "        do = [give(\"alight\")]",
+    "    rule out:",
+    "        when = empty(\"heat\")",
+    "        do = [take(\"fire\"), give(\"damp\"), tell(\"out\")]",
+    "state alight:",
+    "    lasts = 9",
+    "    times = \{\"speed\": 1.4\}",
+    "state wet:",
+    "    lasts = 6",
+    "    ends = [\"alight\"]",
+    "    blocks = [\"alight\"]",
+    "state damp:",
+    "    lasts = 25",
+    "    ends = [\"fire\"]",
+    "    blocks = [\"fire\"]",
+    "state ash:",
+    "    ends = [\"fire\"]",
+    "    blocks = [\"fire\"]",
+    "state full:",
+    "    lasts = 20",
+    "    times = \{\"speed\": 0.85\}",
+    "state ashamed:",
+    "    lasts = 45",
+    "state glad:",
+    "    lasts = 30",
+    "state flooded:",
+    "    marks = [\"flood\"]",
+    "state lit:",
+    "    marks = [\"danger\"]",
+    "state hurt:",
+    "    lasts = 20",
+    "ability splash:",
+    "    needs = [\"full\"]",
+    "    reach = 12",
+    "    do = [alter(\"heat\", -13), give(\"wet\"), tell(\"splash\")]",
+    "    rule empties:",
+    "        who = me",
+    "        do = [take(\"full\")]",
+    "ability pass:",
+    "    needs = [\"full\"]",
+    "    reach = 1.7",
+    "    only = [\"flesh\"]",
+    "    spares = [\"full\"]",
+    "    do = [give(\"full\"), tell(\"pass\")]",
+    "    rule empties:",
+    "        who = me",
+    "        do = [take(\"full\")]",
+    "ability raise:",
+    "    wait = 4",
+    "    reach = 2",
+    "    only = [\"hurt\"]",
+    "    do = [take(\"hurt\"), tell(\"raised\")]",
+    "ability scold:",
+    "    wait = 12",
+    "    reach = 2.5",
+    "    only = [\"flesh\"]",
+    "    do = [give(\"ashamed\"), tell(\"shame\")]",
+    "ability thank:",
+    "    wait = 12",
+    "    reach = 2.5",
+    "    only = [\"flesh\"]",
+    "    do = [give(\"glad\"), tell(\"thanks\")]",
+    "ability blaze:",
+    "    who = near(4.5)",
+    "    only = [\"dry\"]",
+    "    spares = [\"damp\", \"ash\"]",
+    "    do = [give(\"burning\")]"
+], "\n")
+
+# What those who live here see, want and care about, and how much.
+island_minds = join([
+    "notice fire:",
+    "    far = 45",
+    "    blame = 60",
+    "    thanks = 15",
+    "    forgets = 200",
+    "notice flood:",
+    "    far = 30",
+    "    blame = 60",
+    "    forgets = 60",
+    "notice danger:",
+    "    far = 30",
+    "    forgets = 5",
+    "notice alight:",
+    "    far = 30",
+    "    forgets = 12",
+    "notice hurt:",
+    "    far = 25",
+    "    thanks = 12",
+    "    forgets = 15",
+    "want run_from_bomb:",
+    "    about = marked(\"danger\")",
+    "    make = away(11)",
+    "want run_from_water:",
+    "    about = marked(\"flood\")",
+    "    make = away(16)",
+    "want save_oneself:",
+    "    about = me",
+    "    make = rid(\"alight\")",
+    "want help:",
+    "    about = marked(\"alight\")",
+    "    make = rid(\"alight\")",
+    "    hands = 2",
+    "want lift_up:",
+    "    about = marked(\"hurt\")",
+    "    make = rid(\"hurt\")",
+    "    hands = 1",
+    "want put_out:",
+    "    about = marked(\"fire\")",
+    "    make = rid(\"fire\")",
+    "    hands = 8",
+    "want keep_off:",
+    "    about = marked(\"fire\")",
+    "    make = away(1.9)",
+    "want scold:",
+    "    about = disliked(40)",
+    "    make = get(\"ashamed\")",
+    "    hands = 2",
+    "want thank:",
+    "    about = liked(20)",
+    "    make = get(\"glad\")",
+    "    hands = 1",
+    "mind villager:",
+    "    sees = 26",
+    "    around = 220",
+    "    hears = 9",
+    "    unless = [\"hurt\"]",
+    "    wants = \{\"run_from_bomb\": 900, \"run_from_water\": 500, \"save_oneself\": 400, \"help\": 150, \"lift_up\": 130, \"keep_off\": 120, \"put_out\": 100, \"scold\": 14, \"thank\": 9\}"
+], "\n")
 
 # --- The island ---
 
@@ -78,7 +284,8 @@ define island_lines() -> list of Line:
         draw_plan(7, "forest", ring_from(vec3(40, 0, -56), 44, 26))
     ]
 
-river = [vec3(-34, 0, 0), vec3(-20, 0, 1), vec3(-10, 0, 0), vec3(4, 0, 1), vec3(16, 0, -4), vec3(28, 0, 2), vec3(44, 0, 4), vec3(70, 0, 0), vec3(100, 0, -4), vec3(140, 0, -4)]
+# It begins in the ridge, which it cuts through: from the lake bed it would run deep below the village.
+river = [vec3(-20, 0, 0), vec3(-6, 0, 0.5), vec3(4, 0, 1), vec3(16, 0, -4), vec3(28, 0, 2), vec3(44, 0, 4), vec3(70, 0, 0), vec3(100, 0, -4), vec3(140, 0, -4)]
 
 # How far north the river runs there.
 define river_at(x: f32) -> f32:
@@ -93,9 +300,24 @@ define new_plan_of() -> Plan:
 
 define can_break(kind: text) -> truth: kind is not "road" and kind is not "path" and kind is not "square"
 
+define book_of_island() -> Book:
+    choose read_book(island_rules):
+        ok(book) then book
+        error(why_not) then
+            require why_not is ""
+            book_of_island()
+
+define minds_of_island(book: Book) -> MindBook:
+    choose read_minds(island_minds, book):
+        ok(minds) then minds
+        error(why_not) then
+            require why_not is ""
+            minds_of_island(book)
+
 define new_place() -> Place:
     p = new_plan_of()
-    Place{land: p.land, paved: build(lines_to_build(p.land), ground_of(p.land), plan_rules(p))}
+    book = book_of_island()
+    Place{land: p.land, paved: build(lines_to_build(p.land), ground_of(p.land), plan_rules(p)), book: book, minds: minds_of_island(book)}
 
 define land_heights(land: Terrain) -> list of f32:
     loop i in 0 until land_across * land_across:
@@ -137,7 +359,8 @@ nobody = Id{slot: 0, turn: 0}
 
 define new_isle(place: Place) -> Isle:
     land = place.land
-    edit g = Isle{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if slot_get_number("light") is 1 then light_ruins() else new_ruins(), water: new_water(vec3(-57, 0, -31), 272, 104, 0.6, ground_of(land)), crowd: new_crowd(), heroes: new_column(), id: nobody, folk: [], loose: [], fuses: [], looks: [], areas: [], dam: 0, dry: begins_at, chance: 7, steps: 0}
+    edit g = Isle{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: if slot_get_number("light") is 1 then light_ruins() else new_ruins(), water: new_water(vec3(-57, 0, -31), 272, 104, 0.6, ground_of(land)), crowd: new_crowd(), heroes: new_column(), id: nobody, folk: [], loose: [], fuses: [], looks: [], areas: [], dam: 0, dry: begins_at, chance: 7, steps: 0,
+        fx: new_effects(), minds: new_minds(), paths: new_paths(vec3(-4, 0, 3), vec3(50, 0, 30)), at: new_column(), walks: new_column(), burnt: new_column(), things: [], low_places: [], high_places: [], saying: [], guilty: nobody}
     # Smaller pieces than usual, so that the water can carry them, and dust for shards.
     g.ruins.splits = 0
     g.ruins.chunk = 8
@@ -149,7 +372,7 @@ define new_isle(place: Place) -> Isle:
     loop b in place.paved:
         if can_break(b.line.kind): raise_up(edit g, land, b)
     build_dam(edit g, land)
-    add_hero(edit g, land)
+    add_hero(edit g, place)
     loop i in 0 until 9: add_loose(edit g, vec3(2 + i % 3 * 0.48 + i // 3 * 0.05, high_at(land, vec3(2.5, 0, 6.5)) + 0.3 + i // 3 * 0.46, 6.5), vec3(0.42, 0.42, 2.6), false, vec3(0.5, 0.34, 0.2), 275)
     loop i in 0 until 5: add_loose(edit g, vec3(4 + i * 0.9, high_at(land, vec3(4 + i * 0.9, 0, 17)) + 0.32, 17 + i % 2 * 0.6), vec3(0.6, 0.6, 0.6), false, vec3(0.62, 0.42, 0.24), 14)
     loop i in 0 until 3: add_loose(edit g, vec3(-1 - i * 0.7, high_at(land, vec3(-1 - i * 0.7, 0, 13)) + 0.25, 13), vec3(0.4, 0.4, 0.4), true, [vec3(0.86, 0.6, 0.18), vec3(0.14, 0.42, 0.55), vec3(0.8, 0.26, 0.16)][i], 5)
@@ -161,6 +384,9 @@ define new_isle(place: Place) -> Isle:
         x = -4 + i * 3
         pour(edit g.water, vec3(x, 0, river_at(x)), 7, 2.6)
     g.water.springs = [spring_at(vec3(-3, 0, 0.6), 2.5, 2)]
+    add_people(edit g, place)
+    # The river has found its way, and everybody stands on the ground, before anybody looks.
+    loop _i in 0 until 90: _ = stepped(edit g, place, still_hands())
     g
 
 define raise_up(edit g: Isle, land: Terrain, b: Built):
@@ -186,11 +412,11 @@ define build_dam(edit g: Isle, land: Terrain):
     size = vec3(0.82, 0.6, 1.2)
     edit blocks: list of Block = []
     edit looks: list of Looks = []
-    loop row in 0 until 9:
-        y = crest - 0.3 - (8 - row) * size.y
+    loop row in 0 until 13:
+        y = crest - 0.3 - (12 - row) * size.y
         loop thick in 0 until 3:
-            loop i in 0 to 22:
-                at = vec3(dam_at + (thick - 1) * size.x, y, (i - 11 + (row + thick) % 2 * 0.5) * size.z)
+            loop i in 0 to 25:
+                at = vec3(dam_at + (thick - 1) * size.x, y, (i - 11.5 + (row + thick) % 2 * 0.5) * size.z)
                 if high_at(land, at) < y + 0.3:
                     tone = 0.8 + roll(edit g) * 0.35
                     blocks = append(blocks, block_of(box(size), at, quat_none(), 2000, 900))
@@ -204,22 +430,303 @@ define add_loose(edit g: Isle, at: Vec3, size: Vec3, round: truth, paint: Vec3, 
     put(edit g.bodies, g.who, id, Body{..body(if round then ball(size.x / 2) else box(size), at), mass: mass, wakes_at: 0.2, drag: if round then 0.25 else 0})
     g.loose = append(g.loose, Loose{id: id, size: size, round: round, paint: scale(paint, 0.85 + roll(edit g) * 0.3)})
 
-define add_hero(edit g: Isle, land: Terrain):
+define add_hero(edit g: Isle, place: Place):
+    land = place.land
     id = create(edit g.who)
     g.id = id
     g.folk = [id]
     g.dry = vec3(begins_at.x, high_at(land, begins_at), begins_at.z)
-    put(edit g.crowd.figures, g.who, id, figure(person(1.75), g.dry, vec3(-0.6, 0, -0.8), vec3(0.78, 0.24, 0.16)))
+    put(edit g.crowd.figures, g.who, id, figure(person(1.75), g.dry, vec3(1, 0, -0.2), vec3(0.78, 0.24, 0.16)))
     put(edit g.heroes, g.who, id, Hero{..new_hero(), walks: 2.6, runs: 6.4})
+    put(edit g.at, g.who, id, add(g.dry, vec3(0, 1, 0)))
+    take_part(edit g.fx, place.book, g.who, id, 1, ["person"])
+
+# --- Those who live there ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define lot(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+define on_land(land: Terrain, x: f32, z: f32) -> Vec3: vec3(x, high_at(land, vec3(x, 0, z)), z)
+
+define turned_by(angle: f32) -> Quat: quat_about(vec3(0, 1, 0), angle)
+
+# In the middle of the village, where everybody can get to.
+square_at = Vec3{x: 25, y: 0, z: 10.5}
+
+# Whether there is room to stand, and no wall right beside.
+define is_open(g: Isle, p: Vec3) -> truth:
+    loop beside in [vec3(0, 0, 0), vec3(0.6, 0, 0), vec3(-0.6, 0, 0), vec3(0, 0, 0.6), vec3(0, 0, -0.6)]:
+        if abs(height_at(g.paths, add(p, beside), -9) - p.y) > 0.3: return false
+    true
+
+# Somewhere dry in the village where one can stand.
+define somewhere(g: Isle, land: Terrain, seed: number) -> Vec3:
+    middle = on_land(land, square_at.x, square_at.z)
+    loop i in 0 until 30:
+        p = on_land(land, 1 + lot(seed * 60 + i * 2) * 43, 7.5 + lot(seed * 60 + i * 2 + 1) * (if seed % 3 is 0 then 20 else 6.5))
+        if is_open(g, p) and can_reach(g.paths, p, middle) and deep_at(g.water, p) < 0.05: return p
+    middle
+
+define add_thing(edit g: Isle, book: Book, sort: Sort_of, foot: Vec3, up: f32, turned: f32) -> Id:
+    id = create(edit g.who)
+    at = add(foot, vec3(0, up, 0))
+    # Hay and wood are light enough for the water to take along. A roof is part of its house.
+    choose sort:
+        hay then put(edit g.bodies, g.who, id, Body{..body(box(vec3(1.7, 1.5, 1.7)), at), turned: turned_by(turned), mass: 900, drag: 0.9})
+        wood then put(edit g.bodies, g.who, id, Body{..body(box(vec3(2, 1.1, 1)), at), turned: turned_by(turned), mass: 1400, drag: 0.6})
+        well then if up > 0.9: put(edit g.bodies, g.who, id, fixed(box(vec3(1.4, 2, 1.4)), at))
+        thatch then 0
+    put(edit g.at, g.who, id, at)
+    put(edit g.burnt, g.who, id, 0)
+    take_part(edit g.fx, book, g.who, id, 0, ["{sort}"])
+    g.things = append(g.things, Thing{id: id, sort: sort, foot: foot, ruin: -1, block: 0})
+    id
+
+# Three places along the roof of a house, each at the block that is nearest.
+define add_roofs(edit g: Isle, book: Book):
+    loop k in 0 until length(g.ruins.all):
+        r = g.ruins.all[k]
+        if g.areas[k] is village and length(r.blocks) > 100:
+            loop i in 0 until 3:
+                spot = vec3(r.low.x + (r.high.x - r.low.x) * (0.22 + i * 0.28), r.high.y - 2.4, (r.low.z + r.high.z) * 0.5 + (i % 2 * 2 - 1) * 0.8)
+                edit best: f32 = 1000
+                edit at = 0
+                loop n, b in r.blocks:
+                    far = distance(b.at, spot)
+                    if far < best and b.tough > 5000:
+                        best = far
+                        at = n
+                place = r.blocks[at].at
+                _ = add_thing(edit g, book, Sort_of.thatch, place, 0, 0)
+                last = length(g.things) - 1
+                g.things[last] = Thing{..g.things[last], ruin: k, block: at}
+
+define add_people(edit g: Isle, place: Place):
+    land = place.land
+    book = place.book
+    add_roofs(edit g, book)
+    loop p in [vec3(4.5, 0, 9.4), vec3(18.6, 0, 9), vec3(35.5, 0, 11), vec3(29.4, 0, 25), vec3(44.5, 0, 24)]: _ = add_thing(edit g, book, Sort_of.hay, on_land(land, p.x, p.z), 0.8, p.x)
+    loop p in [vec3(15.4, 0, 21), vec3(34.8, 0, 13)]: _ = add_thing(edit g, book, Sort_of.wood, on_land(land, p.x, p.z), 0.6, p.x)
+    _ = add_thing(edit g, book, Sort_of.well, on_land(land, 22.5, 11), 1, 0)
+    # Under this it is river, and nobody walks there.
+    g.paths.lowest = 13.7
+    # Down by the river there is water too, wherever one can stand near it.
+    loop i in 0 until 5:
+        x = 8 + i * 8
+        edit z = river_at(x)
+        loop _n in 0 until 30:
+            if high_at(land, vec3(x, 0, z)) > g.paths.lowest + 0.1: break
+            z += 0.4
+        _ = add_thing(edit g, book, Sort_of.well, on_land(land, x, z), 0, 0)
+    g.paths.climb = 0.4
+    g.paths.minds = 4294967293
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    survey(edit g.paths, g.bodies, g.space, g.who)
+    # What the minds know of a flood is that it is at one of these places.
+    loop i in 0 until 24:
+        p = on_land(land, 2 + i % 8 * 6, 8 + i // 8 * 7)
+        id = create(edit g.who)
+        put(edit g.at, g.who, id, add(p, vec3(0, 0.5, 0)))
+        take_part(edit g.fx, book, g.who, id, 0, [])
+        g.low_places = append(g.low_places, id)
+    loop i in 0 until 30: g.high_places = append(g.high_places, somewhere(g, land, 700 + i))
+    loop n in 0 until if slot_get_number("light") is 1 then 8 else 16:
+        id = create(edit g.who)
+        at = somewhere(g, land, n)
+        look = round_at(lot(n + 31))
+        put(edit g.crowd.figures, g.who, id, figure(person(if n % 6 is 4 then 1.25 else 1.55 + lot(n) * 0.3, 0.8 + lot(n + 9) * 0.45), at, vec3(look.x, 0, look.y), scale(clothes[n % length(clothes)], 0.8 + lot(n + 5) * 0.4)))
+        put(edit g.paths.walkers, g.who, id, walker(at, at))
+        put(edit g.at, g.who, id, add(at, vec3(0, 1, 0)))
+        put(edit g.walks, g.who, id, Stroll{to: at, until: n * 17 % 200, stuck: 0})
+        take_part(edit g.fx, book, g.who, id, 1, ["person"])
+        give_mind(edit g.minds, place.minds, g.who, id, "villager")
+        g.folk = append(g.folk, id)
+
+clothes = [vec3(0.12, 0.32, 0.55), vec3(0.2, 0.42, 0.24), vec3(0.78, 0.55, 0.16), vec3(0.5, 0.26, 0.4), vec3(0.82, 0.76, 0.62), vec3(0.14, 0.42, 0.44)]
+
+# Whoever has fallen is where its hips are.
+define place_of(g: Isle, id: Id) -> Vec3:
+    f = g.crowd.figures.items[id.slot]
+    if f.up < 0 and has_part(g.crowd.downs, g.who, id) then sub(g.bodies.items[g.crowd.downs.items[id.slot].hips.slot].at, vec3(0, 0.2, 0)) else f.at
+
+# Can one see from here to there? What is looked at does not stand in its own way.
+define sees_through(bodies: Column<Body>, space: Space, world: World, a: Vec3, b: Vec3) -> truth:
+    from = add(a, vec3(0, 0.6, 0))
+    way = sub(b, from)
+    far = magnitude(way)
+    if far < 2.4: return true
+    choose ray(bodies, space, world, from, scale(way, 1 / far), far - 2.2):
+        some(_hit) then false
+        none then true
+
+# Away from the water means up to where it is dry, and rather higher than nearer.
+define safest(g: Isle, from: Vec3) -> Vec3:
+    edit best: f32 = 1000
+    edit out = from
+    loop p in g.high_places:
+        worth = distance(p, from) - 14 * (p.y - from.y)
+        if worth < best and deep_at(g.water, p) < 0.03:
+            best = worth
+            out = p
+    out
+
+# Where everybody goes: what the mind says, or a stroll.
+define decide(edit g: Isle, place: Place):
+    land = place.land
+    middle = on_land(land, square_at.x, square_at.z)
+    loop k in 1 until length(g.folk):
+        id = g.folk[k]
+        slot = id.slot
+        mind = g.minds.all.items[slot]
+        f = g.crowd.figures.items[slot]
+        w = g.paths.walkers.items[slot]
+        edit goal = w.goal
+        edit fast = f.build.high * 0.62
+        edit face = vec3(0, 0, 0)
+        edit stroll = g.walks.items[slot]
+        if mind.want >= 0:
+            from_water = place.minds.wants[mind.want].name is "run_from_water"
+            goal = if from_water then safest(g, f.at) else if mind.doing is Doing.does then f.at else on_land(land, mind.goes_to.x, mind.goes_to.z)
+            fast = f.build.high * (1.75 + lot(slot) * 0.35)
+            if mind.doing is Doing.does: face = sub(mind.goes_to, f.at)
+            # It has come as far as it can, and that is not near enough.
+            stroll.stuck = if mind.doing is Doing.goes and w.there and not from_water then stroll.stuck + 1 else 0
+            if stroll.stuck > 45:
+                cannot_reach(edit g.minds, id)
+                stroll.stuck = 0
+        else:
+            if g.steps >= stroll.until or deep_at(g.water, stroll.to) > 0.1:
+                stroll.to = somewhere(g, land, g.steps * 3 + slot)
+                stroll.until = g.steps + 420 + to_whole(lot(g.steps + slot) * 700)
+            goal = stroll.to
+            if w.there: face = sub(middle, f.at)
+        if distance(goal, w.goal) > 0.25: g.paths.walkers.items[slot] = Walker{..w, goal: goal, there: false}
+        now = g.paths.walkers.items[slot]
+        g.paths.walkers.items[slot] = Walker{..now, fast: max(0.1, fast * amount_of(g.fx, place.book, id, "speed")), at: f.at, speed: f.speed}
+        g.crowd.figures.items[slot] = Figure{..f, face: vec3(face.x, 0, face.z)}
+        g.walks.items[slot] = stroll
+        g.minds.all.items[slot] = Mind{..g.minds.all.items[slot], facing: f.look}
+
+# What has happened to things and people, for the rules to go by.
+define tell_rules(edit g: Isle, place: Place):
+    book = place.book
+    edit things: list of Thing = []
+    loop t in g.things:
+        edit stays = true
+        if t.ruin >= 0:
+            w = where_is(g.ruins, g.bodies, g.who, t.ruin, t.block)
+            stays = w.there
+            g.at.items[t.id.slot] = w.at
+        else if t.sort is not Sort_of.well: g.at.items[t.id.slot] = g.bodies.items[t.id.slot].at
+        at = g.at.items[t.id.slot]
+        if t.sort is not Sort_of.well and is_in(g.fx, book, t.id, "fire"):
+            g.burnt.items[t.id.slot] = min(1, g.burnt.items[t.id.slot] + tick * 0.05)
+            # Water that has risen to it puts it out like any other.
+            choose surface_at(g.water, at):
+                some(top) then if top > at.y - 0.4: put_on(edit g.fx, book, g.who, t.id, "damp", t.id)
+                none then 0
+        if stays: things = append(things, t)
+        else: _ = remove(edit g.who, t.id)
+    g.things = things
+    loop id in g.folk:
+        at = place_of(g, id)
+        g.at.items[id.slot] = add(at, vec3(0, 1, 0))
+        down = g.crowd.figures.items[id.slot].up < 0
+        if down is not is_in(g.fx, book, id, "hurt"):
+            if not down: take_off(edit g.fx, book, id, "hurt")
+            else if g.crowd.downs.items[id.slot].since < 0.1: put_on(edit g.fx, book, g.who, id, "hurt", id)
+        if deep_at(g.water, at) > 0.3 and g.steps % 20 is 0: put_on(edit g.fx, book, g.who, id, "wet", id)
+    if g.steps % 10 is 0:
+        loop id in g.low_places:
+            deep = deep_at(g.water, sub(g.at.items[id.slot], vec3(0, 0.5, 0)))
+            wet_now = deep > 0.1
+            if wet_now is not is_in(g.fx, book, id, "flood"):
+                if wet_now: put_on(edit g.fx, book, g.who, id, "flooded", if g.guilty is nobody then id else g.guilty)
+                else: take_off(edit g.fx, book, id, "flood")
+    loop f in g.fuses: g.at.items[f.id.slot] = g.bodies.items[f.id.slot].at
+
+# Steps that something said is there to read.
+said_for = 150
+
+define speak(edit g: Isle, who: Id, word: text):
+    # One says one thing at a time, and nobody what somebody else just said.
+    loop o in g.saying: if o.word is word and o.who is not who: return
+    others = keep(g.saying, (o: Saying) -> truth: o.who is not who)
+    g.saying = if length(others) < 5 then append(others, Saying{who: who, word: word, left: said_for}) else others
+
+define follow_news(edit g: Isle, place: Place) -> list of Seen:
+    book = place.book
+    edit seen: list of Seen = []
+    g.saying = loop o in g.saying where o.left > 1: collect Saying{..o, left: o.left - 1}
+    loop said in g.minds.said:
+        sign = place.minds.signs[said.sign]
+        if said.who.turn is not 0 and said.who is not said.teller:
+            if said.holds and said.who is g.id: speak(edit g, said.teller, "blames")
+        else if sign.named: speak(edit g, said.teller, if said.holds then sign.name else "{sign.name} over")
+    edit fallen: list of Id = []
+    loop h in news(g.fx):
+        if h.sort is Sort.told:
+            from = if has_part(g.at, g.who, h.by) then g.at.items[h.by.slot] else h.at
+            choose book.words[h.what]:
+                "splash" then seen = append(seen, Seen{what: Sight.throw_water, at: h.at, wide: 1, from: from})
+                "out" then seen = append(seen, seen_at(Sight.steam, h.at, 1))
+                "gone" then
+                    seen = append(seen, seen_at(Sight.falls_in, h.at, 1.4))
+                    fallen = append(fallen, h.on)
+                "shame" then speak(edit g, h.by, "shame")
+                "thanks" then speak(edit g, h.by, "thanks")
+                "raised" then speak(edit g, h.by, "raised")
+                _ then 0
+    # A roof that has burnt through comes down.
+    loop id in fallen:
+        loop t in g.things:
+            if t.id is id and t.ruin >= 0: blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, g.at.items[id.slot], 60000, 2)
+    seen
+
+# The bucket of the one who is steered: at whatever burns and is nearest to where it looks.
+define throw_water(edit g: Isle, place: Place, aim: Vec3) -> list of Seen:
+    from = g.at.items[g.id.slot]
+    edit best: f32 = 3.5
+    edit found = nobody
+    burning = (loop t in g.things: collect t.id) + g.folk
+    loop id in burning:
+        to = sub(g.at.items[id.slot], from)
+        along = dot(to, aim)
+        if id is not g.id and along > 0 and along < 12 and (is_in(g.fx, place.book, id, "fire") or is_in(g.fx, place.book, id, "alight")):
+            off = magnitude(sub(to, scale(aim, along)))
+            if off < best:
+                best = off
+                found = id
+    if found is not nobody:
+        _ = use_ability(edit g.fx, place.book, g.who, g.at, g.id, "splash", at_one(found))
+        return []
+    take_off(edit g.fx, place.book, g.id, "full")
+    [Seen{what: Sight.throw_water, at: add(from, add(scale(vec3(aim.x, 0, aim.z), 6), vec3(0, -1, 0))), wide: 1, from: from}]
+
+# Somebody is on its feet again somewhere else.
+define set_down(edit g: Isle, id: Id, at: Vec3):
+    if has_part(g.crowd.downs, g.who, id):
+        _ = remove(edit g.who, g.crowd.downs.items[id.slot].hold)
+        take_out(edit g.crowd.downs, id)
+    f = g.crowd.figures.items[id.slot]
+    now = Figure{..figure(f.build, at, f.ahead, f.paint), age: 0.001}
+    g.crowd.figures.items[id.slot] = now
+    put(edit g.crowd.feet, g.who, id, feet_of(now))
+    take_out(edit g.bodies, id)
 
 # --- A step ---
 
-# `throws_bomb` is one more button than the hands of `hero` have.
-type Moves: hands: Hands, throws_bomb: truth
+# A bomb and a bucket are two more buttons than the hands of `hero` have.
+type Moves: hands: Hands, throws_bomb: truth, throws_water: truth
+
+define still_hands() -> Moves: Moves{hands: no_hands(), throws_bomb: false, throws_water: false}
 
 bomb_wide = 0.36
 
-define throw_bomb(edit g: Isle, aim: Vec3):
+define throw_bomb(edit g: Isle, place: Place, aim: Vec3):
     h = g.heroes.items[g.id.slot]
     f = g.crowd.figures.items[g.id.slot]
     if length(g.fuses) >= 5 or is_some(carried_by(h)) or has_part(g.crowd.downs, g.who, g.id): return
@@ -227,8 +734,14 @@ define throw_bomb(edit g: Isle, aim: Vec3):
     from = add(eyes_of(h, f), add(scale(aim, 0.75), vec3(0, 0.1, 0)))
     put(edit g.bodies, g.who, id, Body{..body(ball(bomb_wide / 2), from), mass: 6, bounce: 0.25, drag: 0.1, speed: add(scale(aim, 13), add(vec3(0, 2.5, 0), f.speed))})
     g.fuses = append(g.fuses, Fuse{id: id, left: 130})
+    put(edit g.at, g.who, id, from)
+    take_part(edit g.fx, place.book, g.who, id, 0, [])
+    put_on(edit g.fx, place.book, g.who, id, "lit", g.id)
 
-define go_off(edit g: Isle, at: Vec3):
+define go_off(edit g: Isle, place: Place, at: Vec3):
+    # What burns now, and the flood if this was at the dam, is by the one who threw it.
+    _ = use_ability(edit g.fx, place.book, g.who, g.at, g.id, "blaze", at_place(at))
+    if distance(at, vec3(dam_at, at.y, clamp(at.z, -9, 12))) < 5: g.guilty = g.id
     blast(edit g.ruins, edit g.bodies, edit g.space, edit g.who, at, 1500000, 4.2)
     # Whoever stands near is thrown over.
     loop id in g.folk:
@@ -241,7 +754,7 @@ define topple(edit g: Isle, id: Id, speed: Vec3):
     g.crowd.figures.items[id.slot] = Figure{..f, speed: add(f.speed, speed)}
     fall(edit g.crowd, edit g.bodies, edit g.space, edit g.who, id)
 
-define burn_down(edit g: Isle) -> list of Seen:
+define burn_down(edit g: Isle, place: Place) -> list of Seen:
     edit seen: list of Seen = []
     edit left: list of Fuse = []
     edit bangs: list of Id = []
@@ -252,45 +765,63 @@ define burn_down(edit g: Isle) -> list of Seen:
     loop id in bangs:
         at = g.bodies.items[id.slot].at
         _ = remove(edit g.who, id)
-        go_off(edit g, at)
-        seen = append(seen, Seen{what: Sight.boom, at: at, wide: 1})
+        go_off(edit g, place, at)
+        seen = append(seen, seen_at(Sight.boom, at, 1))
     seen
 
 # Water that is deep, or that runs hard against the legs, takes anybody along.
 define carried_off(edit g: Isle, land: Terrain):
     loop id in g.folk:
-        at = g.crowd.figures.items[id.slot].at
+        at = place_of(g, id)
         deep = deep_at(g.water, at)
         if deep > 0.45:
             runs = speed_at(g.water, at)
             if deep > 1.35 or deep * magnitude(runs) > 1.6: topple(edit g, id, runs)
+        # Nobody swims: from out in the sea one comes back to where it was dry.
+        if at.y < -1.3:
+            if id is g.id: put_hero(edit g.heroes, edit g.crowd, edit g.bodies, edit g.who, g.id, g.dry, norm(vec3(g.dry.x - at.x, 0, g.dry.z - at.z)))
+            else: set_down(edit g, id, somewhere(g, land, g.steps + id.slot))
     at = g.crowd.figures.items[g.id.slot].at
     if g.steps % 20 is 0 and deep_at(g.water, at) < 0.1 and high_at(land, at) > 0.1 and not has_part(g.crowd.downs, g.who, g.id): g.dry = at
-    # Nobody swims: from out in the sea one comes back to where it was dry.
-    if at.y < -1.3: put_hero(edit g.heroes, edit g.crowd, edit g.bodies, edit g.who, g.id, g.dry, scale(vec3(at.x - g.dry.x, 0, at.z - g.dry.z), -1))
 
-define stepped(edit g: Isle, land: Terrain, m: Moves) -> list of Seen:
+define stepped(edit g: Isle, place: Place, m: Moves) -> list of Seen:
+    land = place.land
     edit before: list of Vec3 = []
     loop b in g.bodies.items: before = append(before, b.speed)
-    if m.throws_bomb: throw_bomb(edit g, m.hands.aim)
+    edit seen: list of Seen = []
+    if m.throws_bomb: throw_bomb(edit g, place, m.hands.aim)
+    if m.throws_water and is_in(g.fx, place.book, g.id, "full"): seen = throw_water(edit g, place, m.hands.aim)
+    survey(edit g.paths, g.bodies, g.space, g.who)
+    decide(edit g, place)
+    guide(edit g.paths, g.who)
+    update_with(edit g.crowd.figures, g.paths.walkers, g.who, (f: Figure, w: Walker) -> Figure: Figure{..f, wish: w.wish})
     hands_to(edit g.heroes, g.who, g.id, m.hands)
     move_heroes(edit g.heroes, edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
-    lead(edit g.crowd, edit g.bodies, g.who, ground_of(land), tick)
+    paths = g.paths
+    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, high_at(land, p)), tick)
     wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
     crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
     catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
     carried_off(edit g, land)
-    edit seen = burn_down(edit g)
+    seen = seen + burn_down(edit g, place)
+    tell_rules(edit g, place)
+    run_effects(edit g.fx, place.book, g.who, g.at, tick)
+    bodies = g.bodies
+    space = g.space
+    who = g.who
+    think(edit g.minds, place.minds, edit g.fx, place.book, g.who, g.at, (a: Vec3, b: Vec3) -> truth: sees_through(bodies, space, who, a, b), tick)
+    seen = seen + follow_news(edit g, place)
     g.steps += 1
     loop slot, b in g.bodies.items:
         if slot < length(before) and b.mass > 60 and length(seen) < 6:
             lost = magnitude(sub(before[slot], b.speed))
-            if lost > 1.6: seen = append(seen, Seen{what: if deep_at(g.water, sub(b.at, vec3(0, 0.6, 0))) > 0.1 then Sight.plump else Sight.thud, at: b.at, wide: clamp(pow(b.mass * lost, 0.3333) * 0.045, 0.3, 1.6)})
+            if lost > 1.6: seen = append(seen, seen_at(if deep_at(g.water, sub(b.at, vec3(0, 0.6, 0))) > 0.1 then Sight.plump else Sight.thud, b.at, clamp(pow(b.mass * lost, 0.3333) * 0.045, 0.3, 1.6)))
     seen
 
 # A new dam where the last one was, with a full lake behind it.
 define new_dam(edit g: Isle, land: Terrain):
     pull_down(edit g.ruins, edit g.who, g.dam)
+    g.guilty = nobody
     drain(edit g.water)
     build_dam(edit g, land)
     wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
@@ -345,13 +876,17 @@ define dressed(found: list of Bone, k: number) -> list of Bone:
     loop b in found: out = append(out, Bone{..b, paint: mix(vec3(0.86, 0.66, 0.44), b.paint, 0.12)})
     out
 
+# Hay that is raked together around a pole.
+define stack_mesh() -> Mesh:
+    turned_mesh([vec2(0, 0), vec2(0.42, 0), vec2(0.5, 0.1), vec2(0.49, 0.3), vec2(0.42, 0.55), vec2(0.28, 0.78), vec2(0.12, 0.93), vec2(0, 1)], 20)
+
 # --- What one sees and does ---
 
 type Wish: begin, again, pause, language, mend
 
 # What the graphics card has, and what the one who plays has chosen. `areas` are the blocks
 # that stand, form by form, for the village, the town and the dam.
-type Drawn: isle: Isle, place: Place, near: Around, render: Render, fx: Vfx, sheet: WaterView, ui: Ui, steering: Steering, camera: Camera, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, steering_down: list of text, still: Given, ground: Look, cover: Look, squares: list of Square, plants: list of Given, plant_models: list of Model, shapes: list of Model, standing: list of Given, stood: list of number, panes: list of Given, paved: list of Given, tumbled: list of Given, people: list of Model, round: Model, turned: number
+type Drawn: isle: Isle, place: Place, near: Around, render: Render, fx: Vfx, sheet: WaterView, ui: Ui, steering: Steering, camera: Camera, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, steering_down: list of text, still: Given, ground: Look, cover: Look, squares: list of Square, plants: list of Given, plant_models: list of Model, shapes: list of Model, standing: list of Given, stood: list of number, panes: list of Given, paved: list of Given, tumbled: list of Given, people: list of Model, round: Model, stack: Model, turned: number, eye: Eye, scorched: f32
 
 # A square of ground on the card. `key` is another as soon as the ground is.
 type Square: key: text, land: Copies, water: list of Copies, grows: list of list of Shown
@@ -362,18 +897,21 @@ with_shade = 7
 see_far = 620
 masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.3, fine: 7}
 leaves = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.55, fine: 2.2}
-wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+polished = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
 plank = Material{rough: 0.75, metal: 0, glow: 0, grain: 0.4, fine: 7}
+timber = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.45, fine: 16}
+straw = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 30}
+wet = Material{rough: 0.06, metal: 0, glow: 0.2, grain: 0, fine: 1}
 iron = Material{rough: 0.35, metal: 0.6, glow: 0, grain: 0.1, fine: 12}
 white = vec3(1, 1, 1)
 hour = 16.2
 
-define actions(english: truth, holds: truth, climbs: truth) -> list of Action:
+define actions(english: truth, holds: truth, climbs: truth, water: truth) -> list of Action:
     grab = if holds or climbs then (if english then "Let go" else "Släpp") else if english then "Take" else "Ta"
     [
         action("jump", ["space", "south"], if english then "Jump" else "Hopp"),
         action("grab", ["e", "west", "east"], grab),
-        action("throw", ["f", "r2"], if holds then (if english then "Throw" else "Kast") else ""),
+        action("throw", ["f", "r2"], if holds then (if english then "Throw" else "Kast") else if water then (if english then "Water" else "Vatten") else ""),
         action("bomb", ["q", "l2", "r1"], if holds then "" else if english then "Bomb" else "Bomb"),
         action("eyes", ["c", "north"]),
         action("pause", ["escape", "start"])
@@ -389,38 +927,82 @@ define first_picture(_s: Screen) -> Drawn:
     edit camera = new_camera()
     camera.far = 6
     camera.tilt = 0.2
-    camera.turned = 0.62
+    camera.turned = -1.4
     laid = loop b in place.paved where not can_break(b.line.kind): collect b
     Drawn{
-        isle: isle, place: place, near: new_around(see_far), render: new_render(), fx: fx, sheet: new_water_view(isle.water), ui: new_ui(), steering: new_steering(actions(false, false, false)), camera: camera,
+        isle: isle, place: place, near: new_around(see_far), render: new_render(), fx: fx, sheet: new_water_view(isle.water), ui: new_ui(), steering: new_steering(actions(false, false, false, false)), camera: camera,
         inside: false, paused: true, english: false, late: 0, asked: [], steering_down: [], still: keep_data([copy(vec3(0, 0, 0), white, white)]),
         ground: look(shader_of(stand_painted), shader_of(paint_ground), deep: true), cover: look(shader_of(stand_painted), shader_of(paint_sea), deep: true),
         squares: [], plants: loop _p in all_sprouts: collect keep_data(nothing), plant_models: loop p in all_sprouts: collect model(sprout_mesh(p)),
         shapes: shapes, standing: loop _k in 0 until 3 * length(forms): collect keep_data(nothing), stood: [-1, -1, -1], panes: loop _k in 0 until 3: collect keep_data(nothing),
         paved: loop f in forms: collect keep_data(pieces(laid, f)), tumbled: loop _f in forms: collect keep_data(nothing),
-        people: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), turned: 0}
+        people: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), stack: model(stack_mesh()), turned: 0, eye: camera.eye, scorched: 0}
 
 define say(d: Drawn, swedish: text, english: text) -> text: if d.english then english else swedish
 
+# Where a place is in the window, and how far ahead of the eye.
+define on_screen(eye: Eye, s: Screen, p: Vec3) -> Vec3:
+    ahead = norm(sub(eye.at, eye.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    to = sub(p, eye.from)
+    deep = dot(to, ahead)
+    if deep < 0.5: return vec3(0, 0, -1)
+    half = s.height * 0.5 / (sin(eye.fov / 2) / cos(eye.fov / 2) * deep)
+    vec3(s.width * 0.5 + dot(to, right) * half, s.height * 0.5 - dot(to, cross(right, ahead)) * half, deep)
+
+# What those who live here say, over their heads.
+define bubbles(d: Drawn, s: Screen) -> list of Part<Wish>:
+    g = d.isle
+    edit out: list of Part<Wish> = []
+    loop o in g.saying:
+        at = on_screen(d.eye, s, add(g.at.items[o.who.slot], vec3(0, 1.3, 0)))
+        if at.z > 0 and at.z < 45 and at.x > 0 and at.x < s.width and at.y > 0 and at.y < s.height: out = append(out, over(at.x, at.y, panel([words(said_as(d, o.word))])))
+    out
+
+define said_as(d: Drawn, word: text) -> text:
+    choose word:
+        "fire" then say(d, "Det brinner!", "Fire!")
+        "fire over" then say(d, "Det är släckt!", "The fire is out!")
+        "flood" then say(d, "Vattnet kommer, spring!", "The water is coming, run!")
+        "flood over" then say(d, "Vattnet har sjunkit.", "The water has gone down.")
+        "danger" then say(d, "En bomb! Bort härifrån!", "A bomb! Get away!")
+        "danger over" then say(d, "Den är borta.", "It is gone.")
+        "alight" then say(d, "Någon brinner!", "Somebody is on fire!")
+        "hurt" then say(d, "Någon ligger där!", "Somebody is lying there!")
+        "blames" then say(d, "Det var du som gjorde det!", "It was you who did it!")
+        "shame" then say(d, "Skäms på dig!", "Shame on you!")
+        "thanks" then say(d, "Tack för hjälpen!", "Thank you for helping!")
+        "raised" then say(d, "Upp med dig!", "Up you get!")
+        _ then say(d, "Bra, det är över.", "Good, that is over.")
+
 define screen_of(d: Drawn, s: Screen) -> Part<Wish>:
     top = pinned(Edge.top_left, button(say(d, "Paus och hjälp", "Pause and help"), pause))
-    if not d.paused: return screen([top] + thumb_parts(d.steering, s))
-    keys = words(say(d, "W A S D går, skift springer, mellanslag hoppar. Q kastar en bomb, E tar och släpper, F kastar det du bär, C ser med figurens ögon. Dra med musen för att titta.", "W A S D walk, shift runs, space jumps. Q throws a bomb, E takes and lets go, F throws what you carry, C sees with its eyes. Drag the mouse to look."))
+    if not d.paused: return screen([top] + thumb_parts(d.steering, s) + bubbles(d, s))
+    keys = words(say(d, "W A S D går, skift springer, mellanslag hoppar. Q kastar en bomb, E tar och släpper, F kastar det du bär eller vattnet i hinken, C ser med figurens ögon. Dra med musen för att titta.", "W A S D walk, shift runs, space jumps. Q throws a bomb, E takes and lets go, F throws what you carry or the water in your bucket, C sees with its eyes. Drag the mouse to look."))
     pad = words(say(d, "Handkontroll: spakarna går och tittar, A hoppar, X tar, R1 kastar en bomb, R2 kastar det du bär, Y byter blick.", "Pad: the sticks walk and look, A jumps, X takes, R1 throws a bomb, R2 what you carry, Y changes the view."))
     fingers = words(say(d, "Fingrar: vänster tumme går, höger tittar, och knapparna gör resten.", "Fingers: the left thumb walks, the right one looks, and the buttons do the rest."))
     help = if d.steering.by is "pad" then [pad] else if d.steering.by is "fingers" then [fingers] else [keys]
     screen([menu([
         title(say(d, "Ön", "The island")),
-        words(say(d, "Allt i motorn på en ö. Gå upp till dammen ovanför byn och kasta en bomb på den.", "All of the engine on one island. Go up to the dam above the village and throw a bomb at it.")),
+        words(say(d, "Allt i motorn på en ö. De som bor i byn förstår vad som händer. Kasta en bomb vid ett hus, eller på dammen ovanför byn. Hinken fylls vid brunnen och floden.", "All of the engine on one island. Those who live in the village understand what happens. Throw a bomb by a house, or at the dam above the village. The bucket fills at the well and the river.")),
         button(say(d, "Gå ut", "Go out"), begin, main: true)
     ] + help + [
         row([button(say(d, "Bygg upp dammen", "Build the dam again"), mend), button(say(d, "Börja om", "Start again"), again)]),
         choice("", ["Svenska", "English"], if d.english then 1 else 0, language)
     ], back: [begin], wide: 480)])
 
+define begin_again(edit d: Drawn):
+    d.isle = new_isle(d.place)
+    d.stood = [-1, -1, -1]
+    d.scorched = 0
+    clear_air(edit d.fx)
+
 define frame(before: Drawn, s: Screen) -> Drawn:
     edit d = before
-    land = d.place.land
+    if slot_get_number("lighten") is 1:
+        slot_set("lighten", 0)
+        d.render.bounce = 1
+        begin_again(edit d)
     loop did in ask(edit d.ui, s, screen_of(d, s)):
         choose did.what:
             begin then:
@@ -428,17 +1010,15 @@ define frame(before: Drawn, s: Screen) -> Drawn:
             pause then:
                 d.paused = true
             again then:
-                d.isle = new_isle(d.place)
-                d.stood = [-1, -1, -1]
-                clear_air(edit d.fx)
+                begin_again(edit d)
                 d.paused = false
             mend then:
-                new_dam(edit d.isle, land)
+                new_dam(edit d.isle, d.place.land)
                 d.paused = false
             language then:
                 d.english = did.pick is 1
     h = d.isle.heroes.items[d.isle.id.slot]
-    d.steering.actions = actions(d.english, is_some(carried_by(h)), is_climbing(h))
+    d.steering.actions = actions(d.english, is_some(carried_by(h)), is_climbing(h), is_in(d.isle.fx, d.place.book, d.isle.id, "full"))
     st = steered(edit d.steering, rest_of(d.ui, s))
     playing = not before.paused and not d.paused
     edit seen: list of Seen = []
@@ -457,17 +1037,18 @@ define frame(before: Drawn, s: Screen) -> Drawn:
         loop:
             if d.late < tick: break
             d.late -= tick
-            seen = seen + stepped(edit d.isle, land, moves_of(d, st, way))
+            seen = seen + stepped(edit d.isle, d.place, moves_of(d, st, way))
             d.asked = []
     bombs: list of Vec3 = slot_get("bombs", no_places())
     loop at in bombs:
-        go_off(edit d.isle, at)
-        seen = append(seen, Seen{what: Sight.boom, at: at, wide: 1})
+        go_off(edit d.isle, d.place, at)
+        seen = append(seen, seen_at(Sight.boom, at, 1))
     slot_set("bombs", no_places())
-    loop _i in 0 until slot_get_number("ahead"): seen = stepped(edit d.isle, land, Moves{hands: no_hands(), throws_bomb: false})
+    loop _i in 0 until slot_get_number("ahead"): seen = stepped(edit d.isle, d.place, still_hands())
     slot_set("ahead", 0)
     behind = eye_now(edit d, if playing then st.look else vec2(0, 0), s.step)
     eye: Eye = if slot_get_number("watched") is 1 then slot_get("from") else behind
+    d.eye = eye
     draw_isle(edit d, s, eye, seen)
     draw_ui(edit d.ui, s)
     d
@@ -479,13 +1060,12 @@ define moves_of(d: Drawn, st: Steer, way: Vec3) -> Moves:
     Moves{hands: Hands{
         way: way, face: if d.inside then vec3(ahead.x, 0, ahead.z) else vec3(0, 0, 0), aim: aim, run: st.fast,
         jump: has(down, "jump") or has(d.asked, "jump"), grab: has(down, "grab") or has(d.asked, "grab"), throws: has(down, "throw") or has(d.asked, "throw")
-    }, throws_bomb: has(d.asked, "bomb")}
+    }, throws_bomb: has(d.asked, "bomb"), throws_water: has(d.asked, "throw") and not is_some(carried_by(d.isle.heroes.items[d.isle.id.slot]))}
 
 define eye_now(edit d: Drawn, turns: Vec2, step: f32) -> Eye:
     g = d.isle
     f = g.crowd.figures.items[g.id.slot]
-    # Whoever has fallen is where their hips are.
-    at = if has_part(g.crowd.downs, g.who, g.id) then sub(g.bodies.items[g.crowd.downs.items[g.id.slot].hips.slot].at, vec3(0, 0.3, 0)) else f.at
+    at = place_of(g, g.id)
     who = Actor{at: at, face: f.look, high: 1.62, speed: f.speed}
     land = d.place.land
     if d.inside: return through_eyes(edit d.camera, who, turns.x, turns.y, step, 0.4, 1.15)
@@ -563,6 +1143,11 @@ define show_blocks(edit d: Drawn) -> truth:
                 if w.there: tumbled[l.form] = append(tumbled[l.form], Shown{at: w.at, turned: w.turned, size: l.size, paint: l.paint})
         stand[g.areas[k]] = stand[g.areas[k]] + n
     loop i, items in tumbled: d.tumbled[i] = replace_data(d.tumbled[i], items)
+    edit scorched: f32 = 0
+    loop t in g.things: if t.ruin >= 0: scorched += g.burnt.items[t.id.slot]
+    if abs(scorched - d.scorched) > 0.15:
+        d.scorched = scorched
+        d.stood[village] = -1
     edit changed = false
     loop area in 0 until 3:
         if stand[area] is not d.stood[area]:
@@ -570,6 +1155,16 @@ define show_blocks(edit d: Drawn) -> truth:
             changed = true
             show_area(edit d, area)
     changed
+
+soot = Vec3{x: 0.025, y: 0.022, z: 0.02}
+
+# How burnt a place in a house is, by the part of the roof that is nearest.
+define burnt_at(g: Isle, at: Vec3) -> f32:
+    edit out: f32 = 0
+    loop t in g.things:
+        burnt = g.burnt.items[t.id.slot]
+        if t.ruin >= 0 and burnt > 0: out = max(out, burnt * (1 - softly(1.2, 3.4, distance(g.at.items[t.id.slot], at))))
+    out
 
 define show_area(edit d: Drawn, area: number):
     g = d.isle
@@ -581,7 +1176,7 @@ define show_area(edit d: Drawn, area: number):
             loop i, b in r.blocks:
                 if r.holder[i].turn is 0:
                     l = looks[i]
-                    it = Shown{at: b.at, turned: b.turned, size: l.size, paint: l.paint}
+                    it = Shown{at: b.at, turned: b.turned, size: l.size, paint: if area is village then mix(l.paint, soot, burnt_at(g, b.at) * 0.94) else l.paint}
                     if l.pane: panes = append(panes, it)
                     else: still[l.form] = append(still[l.form], it)
     loop i, items in still:
@@ -602,6 +1197,9 @@ define let_fly(edit d: Drawn, seen: list of Seen):
     loop t in seen:
         choose t.what:
             thud then dust(edit d.fx, t.at, t.wide)
+            throw_water then bucketful(edit d, t.from, t.at)
+            steam then emit(edit d.fx, clouds_there, Birth{..birth(t.at, 20), wide: 0.9, go: vec3(0, 1.4, 0), spread: 0.6, size: 0.5, life: 3.4, paint: vec3(0.75, 0.77, 0.8)})
+            falls_in then dust(edit d.fx, t.at, t.wide, vec3(0.1, 0.09, 0.08))
             plump then splash(edit d.fx, add(t.at, vec3(0, 0.4, 0)), t.wide, 4)
             boom then:
                 burst(edit d.fx, t.at, 4)
@@ -618,10 +1216,32 @@ define let_fly(edit d: Drawn, seen: list of Seen):
     loop f in d.isle.fuses:
         if (f.left + d.turned) % 3 is 0: sparks(edit d.fx, add(d.isle.bodies.items[f.id.slot].at, vec3(0, 0.2, 0)), vec3(0, 1.2, 0), 4)
 
+# What burns and what smokes, by those who take part.
+define let_burn(edit d: Drawn):
+    g = d.isle
+    book = d.place.book
+    loop t in g.things:
+        if t.sort is not Sort_of.well:
+            at = g.at.items[t.id.slot]
+            if is_in(g.fx, book, t.id, "fire"): fire(edit d.fx, add(at, vec3(0, 0.3, 0)), 0.5 + amount_of(g.fx, book, t.id, "heat") / 100 * 1.3)
+            else if is_in(g.fx, book, t.id, "damp") and lot(d.turned * 31 + t.id.slot) < 0.12: smoke(edit d.fx, at, 0.4, vec3(0.6, 0.6, 0.62))
+    loop id in g.folk:
+        if is_in(g.fx, book, id, "alight"): fire(edit d.fx, add(g.at.items[id.slot], vec3(0, -0.2, 0)), 0.42)
+
+# A bucketful, thrown so that it comes down where it should.
+define bucketful(edit d: Drawn, from: Vec3, to: Vec3):
+    long = 0.55
+    start = add(from, vec3(0, 0.3, 0))
+    way = sub(to, start)
+    go = vec3(way.x / long, way.y / long + 4.905 * long, way.z / long)
+    emit(edit d.fx, drops_there, Birth{..birth(start, 130), wide: 0.12, go: go, spread: 0.8, size: 0.024, life: 1, paint: vec3(0.5, 0.68, 0.85)})
+    emit(edit d.fx, clouds_there, Birth{..birth(to, 5), wide: 0.7, go: vec3(0, 0.8, 0), spread: 0.5, size: 0.45, life: 2, paint: vec3(0.8, 0.82, 0.85)})
+
 define draw_isle(edit d: Drawn, s: Screen, eye: Eye, seen: list of Seen):
     if follow(edit d.near, d.place.land, eye.from, if length(d.squares) is 0 then 1000 else 1): show_ground(edit d)
     d.turned += 1
     let_fly(edit d, seen)
+    let_burn(edit d)
     stirs = d.stood[0] < 0 or length(seen) > 0 or not is_calm(d.isle.ruins, d.isle.bodies, d.isle.who)
     if stirs or d.turned % 30 is 0:
         if show_blocks(edit d) and (d.turned % 12 is 0 or d.turned < 3):
@@ -645,6 +1265,9 @@ define draw_isle(edit d: Drawn, s: Screen, eye: Eye, seen: list of Seen):
     all = append(all, draw_water(edit d.sheet, d.isle.water))
     draw_scene(edit d.render, v, all + stir(edit d.fx, v))
 
+# The turn that lays what stands along y down along x.
+lying = Quat{x: 0, y: 0, z: 0.70710678, w: 0.70710678}
+
 define things_now(d: Drawn) -> list of Copies:
     g = d.isle
     edit crates: list of Copy = []
@@ -654,12 +1277,50 @@ define things_now(d: Drawn) -> list of Copies:
         c = Copy{at: b.at, turned: b.turned, size: l.size, paint: l.paint}
         if l.round: balls = append(balls, c)
         else: crates = append(crates, c)
-    edit out = [copies(d.shapes[0], data(crates), plank), copies(d.round, data(balls), wood)]
+    edit stacks: list of Copy = []
+    edit logs: list of Copy = []
+    edit stones: list of Copy = []
+    edit pools: list of Copy = []
+    edit roofs: list of Copy = []
+    loop t in g.things:
+        dark = g.burnt.items[t.id.slot] * 0.95
+        if t.sort is Sort_of.hay:
+            b = g.bodies.items[t.id.slot]
+            # What has burnt has sunk together.
+            tall = 2.1 * (1 - 0.6 * softly(0.6, 1, dark))
+            foot = sub(b.at, turn(b.turned, vec3(0, 0.75, 0)))
+            stacks = append(stacks, Copy{at: foot, turned: b.turned, size: vec3(2.1, tall, 2.1), paint: mix(vec3(0.8, 0.62, 0.3), soot, dark)})
+        if t.sort is Sort_of.wood:
+            b = g.bodies.items[t.id.slot]
+            loop row in 0 until 3:
+                loop k in 0 until 5 - row:
+                    at = add(b.at, turn(b.turned, vec3(0, row * 0.27 - 0.38, (k - (4 - row) / 2) * 0.31)))
+                    logs = append(logs, Copy{at: at, turned: quat_times(b.turned, lying), size: vec3(0.3, 1.9 - lot(row * 7 + k) * 0.2, 0.3), paint: mix(scale(vec3(0.42, 0.27, 0.15), 0.75 + lot(row * 5 + k) * 0.5), soot, dark)})
+        # The well in the village. Those by the river are only the river.
+        if t.sort is Sort_of.well and has_part(g.bodies, g.who, t.id):
+            loop row in 0 until 3:
+                loop k in 0 until 11:
+                    way = round_at((k + row * 0.5) / 11)
+                    stones = append(stones, Copy{at: add(t.foot, vec3(way.x * 0.68, 0.14 + row * 0.27, way.y * 0.68)), turned: turned_by(1.5707963 - (k + row * 0.5) / 11 * 6.2831853), size: vec3(0.41, 0.26, 0.27), paint: scale(vec3(0.42, 0.4, 0.37), 0.75 + lot(row * 11 + k) * 0.45)})
+            pools = append(pools, copy(add(t.foot, vec3(0, 0.55, 0)), vec3(1.15, 0.03, 1.15), vec3(0.03, 0.07, 0.1)))
+            loop side in 0 until 2: crates = append(crates, copy(add(t.foot, vec3(side * 1.5 - 0.75, 1.1, 0)), vec3(0.13, 2.2, 0.13), vec3(0.3, 0.2, 0.13)))
+            crates = append(crates, copy(add(t.foot, vec3(0, 1.75, 0)), vec3(1.5, 0.1, 0.1), vec3(0.3, 0.2, 0.13)))
+            roofs = append(roofs, copy(add(t.foot, vec3(0, 2.4, 0)), vec3(1.95, 0.6, 1.5), vec3(0.5, 0.2, 0.12)))
+    edit out = [copies(d.shapes[0], data(crates), plank), copies(d.round, data(balls), polished)]
+    if length(stacks) > 0: out = append(out, copies(d.stack, data(stacks), straw))
+    if length(logs) > 0: out = append(out, copies(d.shapes[3], data(logs), timber))
+    if length(stones) > 0: out = out + [copies(d.shapes[1], data(stones), masonry), copies(d.shapes[2], data(roofs), masonry), Copies{..copies(d.round, data(pools), wet), shade: false}]
     bombs = loop f in g.fuses:
         b = g.bodies.items[f.id.slot]
         collect Copy{at: b.at, turned: b.turned, size: vec3(bomb_wide, bomb_wide, bomb_wide), paint: vec3(0.05, 0.05, 0.06)}
     if length(bombs) > 0: out = append(out, copies(d.round, data(bombs), iron))
     out
+
+# One who is on the way to water has a bucket along.
+define fetches(d: Drawn, id: Id) -> truth:
+    if id is d.isle.id: return false
+    seeks = d.isle.minds.all.items[id.slot].seeks
+    seeks >= 0 and d.place.book.mark_names[max(seeks, 0)] is "full"
 
 define people_now(d: Drawn) -> list of Copies:
     g = d.isle
@@ -669,6 +1330,8 @@ define people_now(d: Drawn) -> list of Copies:
     first = if not d.inside then 0 else if is_some(carried_by(h)) or is_climbing(h) then 5 else 11
     edit out: list of Copies = []
     edit eyes: list of Copy = []
+    edit buckets: list of Copy = []
+    edit water: list of Copy = []
     loop k in 0 until bone_count:
         found = loop b, one in bones(g.crowd, g.who, all, k) where k >= first or g.folk[b] is not g.id: collect one
         if k is 4:
@@ -676,8 +1339,19 @@ define people_now(d: Drawn) -> list of Copies:
                 loop side in 0 until 2:
                     at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
                     eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), b.size.y), paint: vec3(0.05, 0.04, 0.04)})
-        if length(found) > 0: out = append(out, copies(d.people[form_of(k)], data(dressed(found, k)), wood))
-    if length(eyes) > 0: out = append(out, copies(d.round, data(eyes), Material{..wood, rough: 0.2, grain: 0}))
+        # A hand with a bucket in it, full or on the way to be filled.
+        if k is 10 and length(found) is length(g.folk):
+            loop b, one in found:
+                id = g.folk[b]
+                full = is_in(g.fx, d.place.book, id, "full")
+                if full or fetches(d, id):
+                    middle = add(one.at, vec3(0, -0.22, 0))
+                    buckets = append(buckets, copy(middle, vec3(0.3, 0.28, 0.3), vec3(0.36, 0.24, 0.14)))
+                    if full: water = append(water, copy(add(middle, vec3(0, 0.135, 0)), vec3(0.27, 0.05, 0.27), vec3(0.1, 0.3, 0.5)))
+        if length(found) > 0: out = append(out, copies(d.people[form_of(k)], data(dressed(found, k)), polished))
+    if length(buckets) > 0: out = append(out, copies(d.shapes[3], data(buckets), timber))
+    if length(water) > 0: out = append(out, Copies{..copies(d.round, data(water), wet), shade: false})
+    if length(eyes) > 0: out = append(out, copies(d.round, data(eyes), Material{..polished, rough: 0.2, grain: 0}))
     out
 
 # --- On the card ---
@@ -736,7 +1410,12 @@ define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, 
     foam = clamp(1 - softly(0.02, 0.14, edge), 0, 1)
     finished(mix(add(mix(body, seen, mirror), glitter), scale(light, 0.8), foam * 0.7), p, air)
 
-# --- For a test, or whoever wants to see it all from above ---
+# --- For the page, a test, or whoever wants to see it all from above ---
+
+# For a phone: fewer who live there, fewer stones on the move, and simpler light.
+public define go_light():
+    slot_set("light", 1)
+    slot_set("lighten", 1)
 
 # From here on it is seen from `x` `y` `z`, towards the second place.
 public define look_from(x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32):
@@ -771,7 +1450,7 @@ define count_up():
         edit worst = 0.0
         loop i in 0 until 60:
             u = monotonic_ms()
-            _ = stepped(edit g, place.land, hands_at(second * 60 + i))
+            _ = stepped(edit g, place, hands_at(second * 60 + i))
             worst = max(worst, monotonic_ms() - u)
         print_line("second {second}: {(monotonic_ms() - t) / 60} ms a step, at most {worst}")
     print_line("sum {sum_of(g)}, hero at {g.crowd.figures.items[g.id.slot].at}")
@@ -779,7 +1458,7 @@ define count_up():
 # Up to the dam, a bomb at it, and back again.
 define hands_at(step: number) -> Moves:
     way = if step < 60 then vec3(-0.6, 0, -0.8) else vec3(0, 0, 0)
-    Moves{hands: Hands{..no_hands(), way: way, run: true, aim: norm(vec3(-0.8, 0.35, -0.75))}, throws_bomb: step is 70}
+    Moves{hands: Hands{..no_hands(), way: way, run: true, aim: norm(vec3(-0.8, 0.35, -0.75))}, throws_bomb: step is 70, throws_water: false}
 
 define main():
     if has(arguments, "count"): count_up()
