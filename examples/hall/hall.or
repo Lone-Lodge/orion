@@ -8,13 +8,25 @@
 
 use gpu
 use render
+use save
+use settings
 use shape
+use sound (Sound, Speakers, band_pass, blend, dial, drift, drops, listen_from, loud_of, louder, low_pass, low_pass_by, new_speakers, play, play_at, set_dial, shaped, speak, within)
+use steer
+use ui
 use window
 
 # How one looks and what has been pulled at. `wet`, `haze` and `fog` are from 0 to 1.
 type Seat: turned: f32, tilt: f32, far: f32, hour: f32, haze: f32, wet: f32, fog: f32
 
-type Hall: render: Render, land: Copies, grass: Copies, things: list of Copies, floor: Copies, fires: Copies, lamps: list of Lamp
+type Hall: render: Render, land: Copies, grass: Copies, things: list of Copies, floor: Copies, fires: Copies, lamps: list of Lamp, desk: Desk
+
+# What was chosen, and how: `made` is what the file says, `mine` what somebody has changed, `tab`
+# which page of the menu is open, or -1, and `asks` the action that waits for a new key.
+type Desk: made: Settings, mine: Settings, tab: number, asks: text, ui: Ui, speakers: Speakers, fires: list of number, steering: Steering, down: list of text
+
+# All one can wish for in the menu.
+type Wish: open_menu, close_menu, turn_to, pick_level, pick_shadows, set_mirrors, set_bounce, set_beams, set_glow, set_open, all_loud, loud_in(text), fill_screen, new_key(text), as_made
 
 long = 34
 wide = 18
@@ -165,7 +177,7 @@ define begin(_s: Screen) -> Hall:
         copy(vec3(-1.4, 0.3, -2.9), vec3(0.3, 0.3, 0.3), vec3(0.95, 0.68, 0.1))]
     polished = Material{rough: 0.16, metal: 0, glow: 0, grain: 0.02, fine: 4}
     Hall{
-        render: new_render(),
+        render: render_by(settings_over(kept_choices(), made_so())),
         land: Copies{..copies(model(land_mesh()), keep_data([copy(vec3(0, 0, 0), white, white)]), matte), look: some(own_look(shader_of(paint_land)))},
         grass: grass(keep_data(tufts())),
         things: [
@@ -175,11 +187,14 @@ define begin(_s: Screen) -> Hall:
             copies(bowl, keep_data(loop p in bowls: collect copy(p, white, vec3(0.5, 0.36, 0.22))), Material{rough: 0.35, metal: 1, glow: 0, grain: 0.15, fine: 9})],
         floor: copies(block, keep_data(floor_slabs()), stone),
         fires: copies(ball, keep_data(loop p in bowls: collect copy(add(p, vec3(0, 1.42, 0)), vec3(0.3, 0.22, 0.3), vec3(1, 0.5, 0.16))), stone),
-        lamps: loop p in bowls: collect Lamp{at: add(p, vec3(0, 1.9, 0)), reach: 11, colour: vec3(7, 3, 0.9)}}
+        lamps: loop p in bowls: collect Lamp{at: add(p, vec3(0, 1.9, 0)), reach: 11, colour: vec3(7, 3, 0.9)},
+        desk: new_desk(bowls)}
 
 define frame(before: Hall, s: Screen) -> Hall:
     edit d = before
-    use_hands(s)
+    use_menu(edit d, s)
+    use_hands(d.desk, rest_of(d.desk.ui, s))
+    steer_with_keys(edit d.desk, rest_of(d.desk.ui, s))
     it = seat()
     # A tall window sees farther up and down, since stepping back would end behind a column.
     eye = Eye{..eye_round(vec3(0, 2.1, 0), it.turned, it.tilt, it.far), fov: clamp(1.15 * s.height / max(s.width, 1), 0.9, 1.35)}
@@ -194,6 +209,9 @@ define frame(before: Hall, s: Screen) -> Hall:
     # It comes in over the grass, and is thicker and higher the more of it there is.
     d.render.fog = if it.fog > 0 then some(Fog{..new_fog(), mist: Mist{..new_mist(it.fog * it.fog * 0.2), sinks: 0.7 - it.fog * 0.5, wind: vec3(0.9, 0, 0.35)}}) else none
     draw_scene(edit d.render, view(s, eye, light, if burns > 0 then lamps else []), append(solid, d.grass))
+    be_heard(edit d.desk, eye, it, burns)
+    slot_set("menu", if d.desk.tab >= 0 then 1 else 0)
+    draw_ui(edit d.desk.ui, s)
     d
 
 define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
@@ -232,17 +250,213 @@ public define look_around(x: f32, y: f32, closer: f32):
     it = seat()
     slot_set("seat", Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, -0.08, 1.3), far: clamp(it.far / closer, 3, 45)})
 
-define use_hands(s: Screen):
+define use_hands(k: Desk, s: Screen):
+    if k.tab >= 0: return
     it = seat()
     if held(s, "left") or held(s, "right"): set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 2 + 24) % 24)
     if held(s, "up") or held(s, "down"): set_haze(clamp(it.haze + (if held(s, "up") then 1 else -1) * s.step * 0.5, 0, 1))
-    if pressed(s, "f"): set_fog(if it.fog > 0.9 then 0 else it.fog + 0.25)
-    if pressed(s, "w"): set_wet(if it.wet > 0.5 then 0 else 0.9)
     last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
     slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
     if held(s, "mouse_left") or held(s, "mouse_right"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
     loop e in s.events:
         if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
 
+# --- What one chooses ---
+
+define made_so() -> Settings: embed "hall.config" as Settings
+
+define kept_choices() -> Settings:
+    choose load_game("Hall/settings", no_settings(), []):
+        ok(kept) then kept
+        error(_why) then no_settings()
+
+define what_one_does() -> list of Action: [action("fog", ["f"]), action("wet", ["w"])]
+
+define now_so(k: Desk) -> Settings: settings_over(k.mine, k.made)
+
+# Wind through the columns, and a fire in each bowl.
+define new_desk(bowls: list of Vec3) -> Desk:
+    edit speakers = new_speakers()
+    gusts = within(drift(3, 0.35), 160, 620)
+    _ = play(edit speakers, shaped(low_pass_by(drift(1, 24000), gusts), within(drift(5, 0.3), 0.15, 0.6)), 0.7, "wind")
+    fires = loop i, p in bowls:
+        crackle = blend([louder(band_pass(drops(i * 7 + 2, 9), 1900, 1.2), 1.6), louder(low_pass(drift(i + 20, 12000), 240), 0.5)])
+        collect play_at(edit speakers, shaped(crackle, dial("burns", 0)), add(p, vec3(0, 1.4, 0)), 1.2, "fires")
+    edit k = Desk{made: made_so(), mine: kept_choices(), tab: -1, asks: "", ui: new_ui(), speakers: speakers, fires: fires, steering: new_steering([]), down: []}
+    use_choices(edit k)
+    k
+
+define use_choices(edit k: Desk):
+    now = now_so(k)
+    set_speakers(edit k.speakers, now)
+    set_steering(edit k.steering, what_one_does(), now)
+
+define be_heard(edit k: Desk, eye: Eye, it: Seat, burns: f32):
+    listen_from(edit k.speakers, eye.from, vec3(cos(it.turned), 0, 0 - sin(it.turned)))
+    loop id in k.fires: set_dial(edit k.speakers, id, "burns", burns)
+    speak(edit k.speakers)
+
+define steer_with_keys(edit k: Desk, s: Screen):
+    st = steered(edit k.steering, s)
+    it = seat()
+    if k.tab < 0:
+        if wants(st, "fog") and not has(k.down, "fog"): set_fog(if it.fog > 0.9 then 0 else it.fog + 0.25)
+        if wants(st, "wet") and not has(k.down, "wet"): set_wet(if it.wet > 0.5 then 0 else 0.9)
+    k.down = st.down
+
+define speaks_swedish(k: Desk) -> truth:
+    choose now_so(k).language:
+        some(it) then starts_with(it, "sv")
+        none then slot_get_number("swedish") is 1
+
+# The page knows which language the browser has.
+public define set_swedish(yes: number):
+    slot_set("swedish", yes)
+
+public define menu_is_open() -> number: slot_get_number("menu")
+
+define loud_said(k: Desk, group: text) -> f32: loud_of(k.speakers, group)
+
+define key_of(k: Desk, name: text) -> text:
+    loop a in k.steering.actions:
+        if a.name is name: return if k.asks is name then "..." else join(a.keys, ", ")
+    ""
+
+define level_at(k: Desk) -> number:
+    choose picture_said(now_so(k)).level:
+        some(level) then max(index_in(levels_there_are(), level), 0)
+        none then 2
+
+define index_in(all: list of text, one: text) -> number:
+    loop i, it in all:
+        if it is one: return i
+    -1
+
+define levels_there_are() -> list of text: ["simple", "middle", "full", "by_device"]
+
+define menu_of(k: Desk) -> Part<Wish>:
+    sv = speaks_swedish(k)
+    say = (a: text, b: text) -> text: if sv then a else b
+    if k.tab < 0: return screen([pinned(top_right, button(say("Inställningar", "Settings"), open_menu))])
+    e = effort_of(now_so(k))
+    row_of_tabs = tabs([say("Bild", "Picture"), say("Ljud", "Sound"), say("Tangenter", "Keys")], k.tab, turn_to)
+    edit rows: list of Part<Wish> = [row_of_tabs]
+    if k.tab is 0:
+        rows = rows + [
+            choice(say("Nivå", "Level"), [say("Enkel", "Simple"), say("Mellan", "Middle"), "Full", say("Efter enheten", "By device")], level_at(k), pick_level),
+            choice(say("Skuggor", "Shadows"), [say("Inga", "None"), say("Nära", "Near"), say("Alla", "All")], e.shadows, pick_shadows),
+            toggle(say("Ljus som studsar", "Light that bounces"), e.bounce > 0, set_bounce),
+            toggle(say("Speglingar", "Mirrors"), e.mirrors, set_mirrors),
+            toggle(say("Mörka hörn", "Dark corners"), e.open, set_open),
+            toggle(say("Strålar i diset", "Beams in the haze"), e.beams, set_beams),
+            toggle(say("Sken", "Glow"), e.glow, set_glow),
+            toggle(say("Hela skärmen", "Whole screen"), fills_now(k), fill_screen)]
+    if k.tab is 1:
+        rows = rows + [slider(say("Allt", "All"), loud_said(k, ""), all_loud), slider(say("Vind", "Wind"), loud_said(k, "wind"), loud_in("wind")), slider(say("Eldar (när det är mörkt)", "Fires (after dark)"), loud_said(k, "fires"), loud_in("fires"))]
+    if k.tab is 2:
+        rows = rows + [
+            words(say("Tryck på en knapp här, och sedan på den tangent du vill ha.", "Press a button here, and then the key you want.")),
+            button("{say("Mer dimma", "More fog")}: {key_of(k, "fog")}", new_key("fog")), button("{say("Blött golv", "Wet floor")}: {key_of(k, "wet")}", new_key("wet"))]
+    changed = said_lines(k.mine)
+    if changed is not "": rows = rows + [divider(), sized(tinted(words(changed), k.ui.theme.accent), 13)]
+    rows = rows + [row([button(say("Som spelet vill", "As made"), as_made), space(), button(say("Klar", "Done"), close_menu, main: true)])]
+    # To the left, where it hides least of what one changes.
+    screen([pinned(left, menu(rows, back: [close_menu], wide: 400, dim: 0))])
+
+define fills_now(k: Desk) -> truth:
+    choose screen_of(now_so(k)).fills:
+        some(yes) then yes
+        none then false
+
+# What was changed, as it would stand in a file.
+define said_lines(s: Settings) -> text:
+    if s is no_settings(): return ""
+    lines = keep(split(write_config(s), "\n"), (l: text) -> truth: not ends_with(l, "none") and trim(l) is not "")
+    join(keep_said(lines), "\n")
+
+# A block with nothing left in it is not worth a line.
+define keep_said(lines: list of text) -> list of text:
+    loop i, l in lines where not ends_with(l, ":") or (i + 1 < length(lines) and starts_with(lines[i + 1], " ")): collect l
+
+define use_menu(edit d: Hall, s: Screen):
+    edit k = d.desk
+    if k.asks is not "":
+        loop e in s.events:
+            if e.what is "key_down" and k.asks is not "":
+                if e.key is not "escape": change_key(edit k, k.asks, e.key)
+                k.asks = ""
+                use_choices(edit k)
+        view_now = menu_of(k)
+        _ = ask(edit k.ui, Screen{..s, events: keep(s.events, (e: Event) -> truth: not starts_with(e.what, "key"))}, view_now)
+        d.desk = k
+        return
+    dids = ask(edit k.ui, s, menu_of(k))
+    loop did in dids: heed(edit k, did)
+    if length(dids) > 0 and k.tab >= 0:
+        use_choices(edit k)
+        set_render(edit d.render, now_so(k))
+        _ = save_game("Hall/settings", k.mine)
+    d.desk = k
+
+define change_key(edit k: Desk, name: text, key: text):
+    said = steering_of(k.mine)
+    edit keys: table of list of text = {}
+    choose said.keys:
+        some(before) then:
+            loop other, those in before: keys[other] = those
+        none then:
+            keys[name] = [key]
+    keys[name] = [key]
+    k.mine = Settings{..k.mine, steering: some(Steered{..said, keys: some(keys)})}
+    _ = save_game("Hall/settings", k.mine)
+
+define change_loud(edit k: Desk, group: text, loud: f32):
+    said = sound_of(k.mine)
+    edit groups: table of f32 = {}
+    choose said.groups:
+        some(before) then:
+            loop other, much in before: groups[other] = much
+        none then:
+            groups[group] = loud
+    groups[group] = loud
+    k.mine = Settings{..k.mine, sound: some(Heard{..said, groups: some(groups)})}
+
+define heed(edit k: Desk, did: Did<Wish>):
+    p = picture_said(k.mine)
+    choose did.what:
+        open_menu then:
+            k.tab = 0
+        close_menu then:
+            k.tab = -1
+        turn_to then:
+            k.tab = did.pick
+        # A level is all of its own switches, so what was changed one by one goes.
+        pick_level then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..picture_said(no_settings()), level: some(levels_there_are()[did.pick])})}
+        pick_shadows then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..p, shadows: some(did.pick)})}
+        set_bounce then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..p, bounce: some(if did.on then 2 else 0)})}
+        set_mirrors then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..p, mirrors: some(did.on)})}
+        set_open then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..p, open: some(did.on)})}
+        set_beams then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..p, beams: some(did.on)})}
+        set_glow then:
+            k.mine = Settings{..k.mine, picture: some(Drawn{..p, glow: some(did.on)})}
+        fill_screen then:
+            k.mine = Settings{..k.mine, screen: some(OnScreen{..screen_of(k.mine), fills: some(did.on)})}
+            set_screen(k.mine)
+        all_loud then:
+            k.mine = Settings{..k.mine, sound: some(Heard{..sound_of(k.mine), loud: some(did.value)})}
+        loud_in(group) then:
+            change_loud(edit k, group, did.value)
+        new_key(name) then:
+            k.asks = name
+        as_made then:
+            k.mine = no_settings()
+            set_screen(now_so(k))
+
 define main():
-    show("A hall of light", 1280, 800, begin, frame)
+    show_by(settings_over(kept_choices(), made_so()), begin, frame)
