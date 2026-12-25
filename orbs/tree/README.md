@@ -24,6 +24,7 @@ draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time
 - **Close by it is cut in pieces.** [`detail`](../detail/README.md) cuts each shape of limb, not each
   tree, so `plant` is quick. The card picks the pieces: every leaf and twig near the eye, and
   larger and fewer leaves on bare limbs farther away.
+- **From 45 metres** only the coarser pieces are there for the card to choose from.
 - **Far away it is a cloud of flecks**, as voxels are in Unreal's foliage: one triangle that turns to
   the eye for each block of the crown, as large as the leaves in it. There are three clouds, of
   some 2,000, 400 and 90 flecks for a large tree. `standing(.., near: 80)` says where they begin.

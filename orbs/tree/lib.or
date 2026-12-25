@@ -243,7 +243,7 @@ only_limbs = 0.05
 
 # How much of that one sees: nobody can follow a leaf or a twig among thousands, only how thick
 # the crown is, and that stays the same.
-seen_of_it = 0.25
+seen_of_it = 0.45
 
 define set_on(l: Limb, p: Vec3) -> Vec3: add(l.at, turn(l.turned, scale(p, l.size)))
 
@@ -353,6 +353,7 @@ public define flecks_of(g: Grown, across: number) -> Mesh:
     trunk = g.trunk[1]
     loop c in trunk.corners: out.corners = append(out.corners, Corner{..c, on: vec2(-1, 0)})
     loop f in trunk.faces: out.faces = append(out.faces, f)
+    edit l = Luck{at: 7}
     loop c in all:
         much = c.leaf + c.bark
         # Half of what lies any which way is seen from one side, and some of it is behind the rest.
@@ -362,7 +363,9 @@ public define flecks_of(g: Grown, across: number) -> Mesh:
         size = cell * sqrt(covers * 0.6 / 1.299)
         if size < cell * 0.09: continue
         facing = if magnitude(c.facing) > 0.0001 then norm(c.facing) else vec3(0, 1, 0)
-        corner = Corner{at: scale(c.at, 1 / much), facing: facing, on: vec2(if c.bark > c.leaf then -1 else c.own, size)}
+        # A little to the side, or they would be seen to lie in rows.
+        aside = scale(any_way(edit l), cell * 0.4)
+        corner = Corner{at: add(scale(c.at, 1 / much), aside), facing: facing, on: vec2(if c.bark > c.leaf then -1 else c.own, size)}
         first = length(out.corners)
         loop _k in 0 until 3: out.corners = append(out.corners, corner)
         out.faces = append(out.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
@@ -394,9 +397,10 @@ define gather_in(edit all: list of Clump, edit at: list of i32, m: Mesh, limb: L
 
 # --- On the card ---
 
-# `near` is cut in pieces, from every leaf and twig to a crown of large ones, and `far` is flecks,
+# `near` is cut in pieces, from every leaf and twig to a crown of large ones, `middle` has only the
+# coarser ones of them, so that the card has fewer to choose from, and `far` is flecks,
 # fewer and larger ones for each of the distances in `farther`.
-public type Tree: kind: TreeKind, near: Model, far: list of Model, looks: TreeLooks
+public type Tree: kind: TreeKind, near: Model, middle: Model, far: list of Model, looks: TreeLooks
 
 public type TreeLooks: near: Look, near_depth: Look, far: Look, far_depth: Look
 
@@ -414,6 +418,8 @@ define as_light(c: Vec3) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.
 # there are between the flecks.
 farther = [1, 2, 4.5]
 flecks_apart = [0.6, 1.2, 2.4]
+# Farther away than this nobody sees a leaf by itself.
+leaf_by_leaf = 45
 # So many metres away the wind is no longer seen.
 wind_until = 220
 
@@ -423,14 +429,16 @@ public define plant(g: Grown) -> Tree:
     far = loop apart in flecks_apart:
         m = model(flecks_of(g, max(to_whole(round(g.kind.high / apart)), 3)))
         collect Model{..m, reach: m.reach * 1.1}
-    near = fine_model(put_together(g))
+    whole = put_together(g)
+    near = fine_model(whole)
+    middle = fine_model(for_afar(whole, leaf_by_leaf * 0.00045))
     # The wind may take it a little farther than it reaches.
-    Tree{kind: g.kind, near: Model{..near, reach: near.reach * 1.1}, far: far,
+    Tree{kind: g.kind, near: Model{..near, reach: near.reach * 1.1}, middle: Model{..middle, reach: middle.reach * 1.1}, far: far,
         looks: TreeLooks{near: own_form(shader_of(stand_near), shader_of(paint_near)), near_depth: own_depth(shader_of(stand_near)), far: own_form(shader_of(stand_far), shader_of(paint_far)), far_depth: own_depth(shader_of(stand_far))}}
 
 # A tree that stands in many places. `everywhere` is all of them on the card, and `close` those
-# around `eye`, which is sorted out anew when the eye has moved some way.
-public type Grove: tree: Tree, places: list of Copy, everywhere: Given, close: Given, eye: Vec3, near: f32
+# around `eye`, those nearest in `closest`, which is sorted out anew when the eye has moved some way.
+public type Grove: tree: Tree, places: list of Copy, everywhere: Given, close: Given, closest: Given, eye: Vec3, near: f32
 
 # So many metres the eye goes before that.
 sorts_after = 4
@@ -438,7 +446,7 @@ sorts_after = 4
 # The colour of each copy is laid over that of the kind, and white leaves it as it is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define grove(t: Tree, places: list of Copy) -> Grove:
-    Grove{tree: t, places: places, everywhere: if length(places) is 0 then nobody() else keep_data(places), close: nobody(), eye: vec3(0, 0, 0), near: 0}
+    Grove{tree: t, places: places, everywhere: if length(places) is 0 then nobody() else keep_data(places), close: nobody(), closest: nobody(), eye: vec3(0, 0, 0), near: 0}
 
 define nobody() -> Given: Given{id: 0, shape: "list", bytes: 52, count: 0, width: 0, height: 0}
 
@@ -446,30 +454,39 @@ define nobody() -> Given: Given{id: 0, shape: "list", bytes: 52, count: 0, width
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget_grove(edit g: Grove):
     if g.close.count > 0: forget(g.close)
+    if g.closest.count > 0: forget(g.closest)
     if g.everywhere.count > 0: forget(g.everywhere)
     g.close = nobody()
+    g.closest = nobody()
     g.everywhere = nobody()
 
 # What to draw of it for this picture. Those closer than `near` metres are drawn leaf by leaf, as
 # fine as can be seen, and the others as flecks.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define standing(edit g: Grove, eye: Vec3, wind: Wind, near: f32 = 110) -> list of Copies:
+    by_leaf = min(near, leaf_by_leaf)
     if g.near is not near or distance(eye, g.eye) > sorts_after:
-        if g.close.count > 0: forget(g.close)
-        here: list of Copy = loop p in g.places where distance(p.at, eye) < near + sorts_after: collect p
-        g.close = if length(here) is 0 then nobody() else keep_data(here)
+        loop old in [g.close, g.closest]:
+            if old.count > 0: forget(old)
+        g.closest = those_between(g.places, eye, 0, by_leaf + sorts_after)
+        g.close = those_between(g.places, eye, by_leaf - sorts_after, near + sorts_after)
         g.eye = eye
         g.near = near
     t = g.tree
     more: table of Given = {"blown": one(Blown{way: wind.way, time: wind.time, hue: as_light(t.kind.hue), high: t.kind.high, bark: as_light(t.kind.bark), still: wind_until, eye: eye})}
     plain = Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}
     edit out: list of Copies = []
-    if g.close.count > 0:
-        out = append(out, leafy(Copies{..copies(t.near, g.close, plain), look: some(t.looks.near), depth: some(t.looks.near_depth), more: more, until: near}))
+    detailed = (m: Model, items: Given) -> Copies: leafy(Copies{..copies(m, items, plain), look: some(t.looks.near), depth: some(t.looks.near_depth), more: more})
+    if g.closest.count > 0: out = append(out, Copies{..detailed(t.near, g.closest), until: by_leaf})
+    if g.close.count > 0 and by_leaf < near: out = append(out, Copies{..detailed(t.middle, g.close), from: by_leaf, until: near})
     if g.everywhere.count > 0:
         loop i, m in t.far:
             out = append(out, Copies{..copies(m, g.everywhere, plain), look: some(t.looks.far), depth: some(t.looks.far_depth), more: more, from: near * farther[i], until: if i + 1 < length(farther) then near * farther[i + 1] else 1000000})
     in_steps(out)
+
+define those_between(places: list of Copy, eye: Vec3, from: f32, until: f32) -> Given:
+    here: list of Copy = loop p in places where distance(p.at, eye) >= from and distance(p.at, eye) < until: collect p
+    if length(here) is 0 then nobody() else keep_data(here)
 
 # How far the wind takes a place on a tree. It goes by where the place is, so that a leaf
 # goes with its twig and the twig with its limb. A trunk far away stands still.
