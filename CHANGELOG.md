@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
+  and the far shadows always take the simple one, also of `coarser`.
 - **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
   the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
   `Render.settles` chooses whether what is nearest is found before anything is lit.

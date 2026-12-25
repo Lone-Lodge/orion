@@ -56,6 +56,9 @@ define main():
   larger mesh becomes several items, a smaller one is filled up.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
+- **`near_and_far(near, far, 80)`** is the same for two lists with their own items, as when a
+  simpler `mixed` house is other pieces. The light between things and the far shadows take the
+  simple form at all distances, also with `coarser`.
 - **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
   the orb [`detail`](../detail/README.md) cuts it in pieces that get coarser step by step, and
   of each copy the card draws the pieces that are fine enough where it stands: a hundred
@@ -122,7 +125,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `only_shadow` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `near_and_far` `leafy` `only_shadow` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
