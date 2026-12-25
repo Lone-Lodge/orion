@@ -1853,9 +1853,22 @@ public define next_step(late: f32, tick: f32) -> f32:
     example next_step(1.75, 0.5) is 1
     if late < tick then 0 else if late < tick * 2 then tick else tick * 2
 
-# Whose each place is, and 0 where nobody has a body.
+# Whose each place is, and 0 where nobody has a body that can be reckoned with.
 define turns_of(bodies: Column<Body>, world: World) -> list of u32:
-    loop slot in 0 until length(bodies.items): collect if bodies.turns[slot] is world.turns[slot] then bodies.turns[slot] else 0 as u32
+    loop slot in 0 until length(bodies.items): collect if bodies.turns[slot] is world.turns[slot] and can_be(bodies.items[slot]) then bodies.turns[slot] else 0 as u32
+
+# Can the body be reckoned with? One whose numbers are no numbers, have no end, or are
+# below 0 where they cannot be stands where it is, meets nobody, and is back when it is
+# put right. Without that one of them would take all it touches with it.
+public define can_be(b: Body) -> truth:
+    example can_be(body(ball(1), vec3(0, 5, 0)))
+    example not can_be(body(ball(-1), vec3(0, 5, 0)))
+    is_within(b.at) and is_within(b.speed) and is_within(b.spin) and is_within(b.shape.wide) and b.mass >= 0 and b.mass < beyond_all and b.shape.size.x >= 0 and b.shape.size.y >= 0 and b.shape.size.z >= 0 and b.shape.round >= 0 and abs(b.turned.x) + abs(b.turned.y) + abs(b.turned.z) + abs(b.turned.w) < beyond_all
+
+# Squared it still fits in an `f32`. What is no number is not within anything.
+beyond_all = 1000000000000000.0
+
+define is_within(v: Vec3) -> truth: abs(v.x) + abs(v.y) + abs(v.z) < beyond_all
 
 define seen_of(b: Body, turn: number) -> Seen:
     Seen{turn: turn, at: b.at, turned: b.turned, size: b.shape.size, round: b.shape.round, hull: b.shape.hull, parts: b.shape.parts, mass: b.mass, group: b.group, meets: b.meets}
@@ -2270,7 +2283,9 @@ define move_all(edit bodies: list of Body, edit space: Space, turns: list of u32
         if awake[slot]:
             j = all.job_of[slot]
             k = all.number_of[slot] - 1
-            bodies[slot] = settled(bodies[slot], done[j].paces[k], true, dt)
+            now = settled(bodies[slot], done[j].paces[k], true, dt)
+            # More than can be reckoned with, as when what weighs nothing carries a mountain.
+            bodies[slot] = if can_be(now) then now else Body{..bodies[slot], speed: zero, spin: zero}
         else if turns[slot] is not 0 and bodies[slot].mass <= 0 and is_moving(bodies[slot]):
             bodies[slot] = settled(bodies[slot], Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: scale(bodies[slot].speed, dt), swung: scale(bodies[slot].spin, dt)}, false, dt)
     # Who has nobody near is not stopped by anybody, if it did not leave the room it had.
@@ -2361,6 +2376,8 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
         pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, false)
         press(edit pushes, edit paces, holds, eases, 1 / h, no_soft, no_soft)
     if bounces: throw_back(edit pushes, edit paces, holds, eases)
+    # The last look can give more than the most there is, and the next step begins with it.
+    loop k in 0 until n: if dot(paces[k].v, paces[k].v) > most_speed * most_speed: paces[k] = held_back(paces[k], h)
     Done{paces: paces, pushes: pushes, pulls: pulls}
 
 # What a joint or a touch asks for is counted from how the two stand now. Who turns further
@@ -3090,6 +3107,34 @@ define test_a_lift_carries_and_a_change_wakes():
     s.space.gravity = vec3(0, 1, 0)
     run_for(edit s, 60)
     require now_is(s, a).speed.y > 1
+
+define test_a_body_without_numbers_takes_nobody_with_it():
+    zero_now: f32 = length(new_world().turns)
+    odd = [zero_now / zero_now, 1 / zero_now, -1 / zero_now, 1e30, -1]
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    edit space = new_space(vec3(0, -10, 0))
+    floor = create(edit who)
+    put(edit bodies, who, floor, fixed(box(vec3(20, 1, 20)), vec3(0, -0.5, 0)))
+    good = create(edit who)
+    put(edit bodies, who, good, body(box(vec3(1, 1, 1)), vec3(0, 0.5, 0)))
+    loop x in odd:
+        id = create(edit who)
+        put(edit bodies, who, id, Body{..body(ball(0.5), vec3(0, 1, 0)), mass: x})
+        if x is not -1:
+            other = create(edit who)
+            put(edit bodies, who, other, body(ball(0.5), vec3(0, x, 0)))
+            last = create(edit who)
+            put(edit bodies, who, last, Body{..body(ball(0.5), vec3(0, 1.5, 0)), speed: vec3(x, 0, 0)})
+    lost = create(edit who)
+    put(edit bodies, who, lost, body(ball(0 / zero_now), vec3(0, 1, 0)))
+    loop _i in 0 until 120: simulate(edit bodies, edit space, who, 1 / 60)
+    b = part_or(bodies, who, good, body(ball(1), vec3(0, 0, 0)))
+    require distance(b.at, vec3(0, 0.5, 0)) < 0.02
+    # Put right, it is one of them again.
+    put(edit bodies, who, lost, body(ball(0.5), vec3(5, 3, 0)))
+    loop _i in 0 until 120: simulate(edit bodies, edit space, who, 1 / 60)
+    require abs(part_or(bodies, who, lost, b).at.y - 0.5) < 0.02
 
 define test_a_ray_finds_the_first():
     edit s = scene()
