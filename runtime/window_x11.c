@@ -284,5 +284,6 @@ i64 wnd_close(void) {
     pXDestroyWindow(display, window);
     pXCloseDisplay(display);
     display = NULL;
+    window = 0;
     return 0;
 }

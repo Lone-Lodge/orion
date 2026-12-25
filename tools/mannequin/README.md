@@ -4,7 +4,8 @@
 
 ```sh
 python3 -m venv /tmp/v && /tmp/v/bin/pip install bpy scipy
-/tmp/v/bin/python tools/mannequin/make.py <folder>    # a minute and a half
+/tmp/v/bin/python tools/mannequin/make.py <folder>            # a minute and a half
+/tmp/v/bin/python tools/mannequin/make.py <folder> clothes    # orbs/clothes/*.manne, two minutes
 ```
 
 `<folder>` holds files from `makehuman/data` in
@@ -19,3 +20,6 @@ MakeHuman's own LICENSE.md. No code of MakeHuman's is used, and nothing of anybo
 5. `cut.py` cuts the skin along their rims, lifts them, lays a list of rubber round each and digs the seams.
 6. `rig.py` binds each corner to four bones at the most: what is hard follows one, and what lies between is
    filled in as heat spreads. `mark` puts the stars on the chest. Then it is made coarser twice, and the shade in every fold is worked out.
+
+`clothes.py` cuts a jersey and trousers out of the same body, draws them wide, and lets Blender's cloth fall on it. Then
+the seams are sewn, and all of it gets the weights of the skin that is nearest.
