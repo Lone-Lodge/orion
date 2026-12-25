@@ -379,9 +379,10 @@ define counted(s: Shader, corner: text, item: text) -> text:
         if words[0] is "function" and words[1] as number is s.entry: n = length(words) - 3
     if n is 0 then "" else if n is 1 then corner else "{corner}, {item}"
 
-# The shader for a page. `all` is what `shader_inputs` answered for the whole draw.
+# The shader for a page. `all` is what `shader_inputs` answered for the whole draw. With `holes` a
+# pixel whose fourth number is 0 is not there at all, and hides nothing behind it.
 # no example: a whole program - proven by tools/shader_test.sh
-public define shader_wgsl(s: Shader, all: list of ShaderInput) -> text:
+public define shader_wgsl(s: Shader, all: list of ShaderInput, holes = false) -> text:
     # By its name the page says what it spends its time on.
     edit out = "// {s.name}\n{records_text(s, false)}{fours_text(s, false)}"
     edit pictures = false
@@ -401,11 +402,12 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput) -> text:
     out = "{out}{spot_text(p, false)}"
     if s.stage is "vertex":
         return "{out}@vertex fn main(@builtin(vertex_index) corner: u32, @builtin(instance_index) item: u32) -> Spot \{\nlet o = o{s.entry}({counted(s, "i32(corner)", "i32(item)")});\nvar s: Spot;\n{send_text(p, false)}return s;\n\}\n"
-    "{out}@fragment fn main(s: Spot) -> @location(0) vec4f \{\nvar o: {spot_kind(s)};\n{receive_text(p)}let c = o{s.entry}(o);\nreturn vec4f(c.f0, c.f1, c.f2, c.f3);\n\}\n"
+    gone = if holes then "if (c.f3 <= 0.0) \{ discard; \}\n" else ""
+    "{out}@fragment fn main(s: Spot) -> @location(0) vec4f \{\nvar o: {spot_kind(s)};\n{receive_text(p)}let c = o{s.entry}(o);\n{gone}return vec4f(c.f0, c.f1, c.f2, c.f3);\n\}\n"
 
 # The shader for a Mac. The function is called `corners`, `pixels` or `turns`.
 # no example: a whole program - proven by tools/shader_test.sh
-public define shader_metal(s: Shader, all: list of ShaderInput) -> text:
+public define shader_metal(s: Shader, all: list of ShaderInput, holes = false) -> text:
     edit out = "#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler o_smooth(filter::linear, address::clamp_to_edge);\n{records_text(s, true)}{fours_text(s, true)}"
     edit holds = "struct In \{ constant uint* sizes;"
     edit params = "constant uint* sizes [[buffer(30)]]"
@@ -425,7 +427,8 @@ public define shader_metal(s: Shader, all: list of ShaderInput) -> text:
     if s.stage is "vertex":
         given = counted(s, "int(corner)", "int(item)")
         return "{out}vertex Spot corners({params}, uint corner [[vertex_id]], uint item [[instance_id]]) \{\n{gives}\nauto o = o{s.entry}(in{if given is "" then "" else ", {given}"});\nSpot s;\n{send_text(p, true)}return s;\n\}\n"
-    "{out}fragment float4 pixels(Spot s [[stage_in]], {params}) \{\n{gives}\n{spot_kind(s)} o;\n{receive_text(p)}auto c = o{s.entry}(in, o);\nreturn float4(c.f0, c.f1, c.f2, c.f3);\n\}\n"
+    gone = if holes then "if (c.f3 <= 0) discard_fragment();\n" else ""
+    "{out}fragment float4 pixels(Spot s [[stage_in]], {params}) \{\n{gives}\n{spot_kind(s)} o;\n{receive_text(p)}auto c = o{s.entry}(in, o);\n{gone}return float4(c.f0, c.f1, c.f2, c.f3);\n\}\n"
 
 # --- SPIR-V for Vulkan ---
 
@@ -877,7 +880,7 @@ define built(edit z: Spirv, s: Shader, kind: text, way: text, leaves: table of u
 
 # The shader for Vulkan, in the words of SPIR-V 1.3. The function is called `main`.
 # no example: a whole program - proven by tools/shader_test.sh
-public define shader_spirv(s: Shader, all: list of ShaderInput) -> list of u32:
+public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -> list of u32:
     # 1 is the maths every card has.
     edit z = Spirv{next: 2, known: {}, places: [], globals: [], code: [], ids: {}, kinds: {}, vars: {}, ended: false, blocks: [], loops: []}
     loop input in s.inputs:
@@ -992,6 +995,15 @@ public define shader_spirv(s: Shader, all: list of ShaderInput) -> list of u32:
             colour = spot_answer(s)
             answer = value_op(edit z, s, 57, colour, [z.known["function {s.entry}"], given])
             four = [value_op(edit z, s, 81, "real", [answer, 0]), value_op(edit z, s, 81, "real", [answer, 1]), value_op(edit z, s, 81, "real", [answer, 2]), value_op(edit z, s, 81, "real", [answer, 3])]
+            if holes:
+                none_of_it = value_op(edit z, s, 188, "truth", [four[3], real_id(edit z, s, 0)])
+                gone = fresh(edit z)
+                there = fresh(edit z)
+                code_op(edit z, 247, [there, 0])
+                code_op(edit z, 250, [none_of_it, gone, there])
+                begin_block(edit z, gone)
+                code_op(edit z, 252, [])
+                begin_block(edit z, there)
             code_op(edit z, 62, [out, value_op(edit z, s, 80, "real4", four)])
     code_op(edit z, 253, [])
     code_op(edit z, 56, [])

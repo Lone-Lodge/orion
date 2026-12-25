@@ -855,13 +855,13 @@ type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f
 type GlbWeld: low: u32, high: u32, much: u32, nudges: u32
 
 # One part of a model on the card, as fine as it is when it is `off` metres from what was made.
-type GlbDrawn: part: number, model: Model, off: f32, depth: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
+type GlbDrawn: part: number, model: Model, off: f32, look: Look, depth: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
 
 # A model with its pictures on the card, ready to be drawn as often as one likes. `parts` is
 # what bends, each part followed by its coarser ones, and `still` the same as it was made.
 # `balls` are what each of its grips holds, as made: where, and how far out, and `nudged` is how
 # far each of its shapes moves a corner at the most.
-public type GlbModel: glb: Glb, look: Look, parts: list of GlbDrawn, still_look: Look, cut_look: Look, still: list of GlbDrawn, balls: list of Vec4, nudged: list of f32
+public type GlbModel: glb: Glb, parts: list of GlbDrawn, still: list of GlbDrawn, balls: list of Vec4, nudged: list of f32
 
 # One that is drawn in a stance of its own. `size` is 1 for as large as it was made.
 public type Actor: at: Vec3, turned: Quat, size: f32, stance: Stance
@@ -883,7 +883,8 @@ public define on_card(g: Glb) -> GlbModel:
     edit finer: list of list of GlbCoarse = loop _p in order: collect []
     loop parallel i in 0 until length(order): finer[i] = coarser_of(order[i], grips, rest.shapes)
     bends = length(g.movements) > 0 or length(g.shapes) > 0 or any(g.parts, (p: GlbPart) -> truth: is_bent(p))
-    depth = own_depth(shader_of(stand_glb))
+    # The looks each part may take, made when the first one does.
+    edit looks: table of Look = {}
     edit parts: list of GlbDrawn = []
     edit still: list of GlbDrawn = []
     loop i, part in order:
@@ -895,12 +896,26 @@ public define on_card(g: Glb) -> GlbModel:
             edit mine = more
             mine["welds"] = keep_data(welds_of(one_of.part))
             mine["nudges"] = keep_data(if length(one_of.part.nudges) > 0 then one_of.part.nudges else [GlbNudge{corner: 0, shape: 0, at: vec3(0, 0, 0), facing: vec3(0, 0, 0)}])
-            parts = append(parts, GlbDrawn{part: i, model: model(one_of.part.mesh), off: one_of.off, depth: if l.clear then none else some(depth), sheet: sheet, more: mine, shade: not l.clear})
+            parts = append(parts, GlbDrawn{part: i, model: model(one_of.part.mesh), off: one_of.off, look: seen_as(edit looks, "bent", l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, "bent", l.cut > 0)), sheet: sheet, more: mine, shade: not l.clear})
         # What never bends can be cut in pieces, and then it is as fine as each place on it needs.
         whole = held_mesh(part, grips, rest.shapes)
         cut = not bends and length(whole.faces) >= worth_cutting
-        still = append(still, GlbDrawn{part: i, model: if cut then fine_model(in_pieces(whole)) else model(whole), off: 0, depth: none, sheet: sheet, more: more, shade: not l.clear})
-    GlbModel{glb: g, look: own_form(shader_of(stand_glb), shader_of(paint_glb)), parts: parts, still_look: own_look(shader_of(paint_glb)), cut_look: own_look(shader_of(paint_glb), cut: true), still: still, balls: held_balls(g), nudged: nudged_by(g, grips)}
+        stands = if cut then "cut" else "whole"
+        still = append(still, GlbDrawn{part: i, model: if cut then fine_model(in_pieces(whole)) else model(whole), off: 0, look: seen_as(edit looks, stands, l.cut > 0), depth: if l.cut > 0 then some(deep_as(edit looks, stands, true)) else none, sheet: sheet, more: more, shade: not l.clear})
+    GlbModel{glb: g, parts: parts, still: still, balls: held_balls(g), nudged: nudged_by(g, grips)}
+
+define corners_as(stands: text) -> text:
+    if stands is "bent" then shader_of(stand_glb) else if stands is "cut" then shader_of(stand_cut) else shader_of(stand_whole)
+
+define seen_as(edit looks: table of Look, stands: text, holes: truth) -> Look:
+    key = "{stands} {holes}"
+    if not has(looks, key): looks[key] = look(corners_as(stands), shader_of(paint_glb), deep: true, holes: holes)
+    looks[key]
+
+define deep_as(edit looks: table of Look, stands: text, holes: truth) -> Look:
+    key = "deep {stands} {holes}"
+    if not has(looks, key): looks[key] = look(corners_as(stands), if holes then shader_of(deep_glb) else shader_of(write_deep), deep: true, holes: holes)
+    looks[key]
 
 # Fewer triangles than this in a part are not worth cutting in pieces.
 worth_cutting = 512
@@ -1010,9 +1025,7 @@ define ball_reach(b: Vec4, m: Mat4) -> f32:
 # `copies`, and their colour is laid over its own: white leaves it as it is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define copies_of(m: GlbModel, items: Given) -> list of Copies:
-    loop p in m.still:
-        look = if p.model.cut is none then m.still_look else m.cut_look
-        collect Copies{..copies(p.model, items, matte), sheet: p.sheet, look: some(look), more: p.more, shade: p.shade}
+    loop p in m.still: collect Copies{..copies(p.model, items, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade, depth: p.depth}
 
 # Each in its own stance. The card bends the corners while it draws them, so what a figure
 # costs here is only its bones. Those that nobody sees are left out when there are many, and
@@ -1059,7 +1072,7 @@ public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
         if until > from:
             edit more = p.more
             more["rows"] = lent
-            out = append(out, Copies{..copies(Model{..p.model, reach: reach}, items, matte), sheet: p.sheet, look: some(m.look), more: more, shade: p.shade, depth: p.depth, from: from, until: until})
+            out = append(out, Copies{..copies(Model{..p.model, reach: reach}, items, matte), sheet: p.sheet, look: some(p.look), more: more, shade: p.shade, depth: p.depth, from: from, until: until})
     out
 
 # One for each corner, and one more that says where the last nudges end.
@@ -1133,6 +1146,12 @@ define paint_glb(s: Surface, air: Air, sheet: Picture, skins: list of GlbSkin, r
     c = finished(add(lit(k, s, air, lamps, near_shade, far_shade, open), shines), s.place, air)
     full = laid.w * skin.full
     vec4(c.x, c.y, c.z, if skin.cut > 0 then (if full < skin.cut then 0 else 1) else full)
+
+# How far away it is, and nothing where its picture has a hole.
+define deep_glb(s: Surface, sheet: Picture, skins: list of GlbSkin) -> Vec4:
+    full = colour_at(sheet, round_again(s.on.x), round_again(s.on.y)).w * skins[0].full
+    deep = write_deep(s)
+    vec4(deep.x, deep.y, deep.z, if full < skins[0].cut then 0 else 1)
 
 define light_of(c: Vec3) -> Vec3:
     vec3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2))
