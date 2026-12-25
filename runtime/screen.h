@@ -1,7 +1,7 @@
 /* screen.h - what the window and graphics backends share.
  *
  * One window and one graphics card a program. A backend is a file of its own for
- * each system: window_win.c, window_x11.c and window_mac.m open the window,
+ * each system: window_win.c, window_x11.c, window_android.c and window_mac.m open the window,
  * gpu_vulkan.c and gpu_metal.m draw in it, and in a page screen_web.c hands all of
  * it to orion_screen.js. The functions are those that orbs/window and orbs/gpu
  * declare. `orbit` links the files in when a program uses them.
@@ -85,6 +85,14 @@ static inline int key_of_scan(int scan) {
     return scan >= 0 && scan < (int)sizeof keys ? keys[scan] : 0;
 }
 
+/* The same for Linux and Android, where the ones a PC got later have numbers of their own. */
+static inline int key_of_evdev(int scan) {
+    static const unsigned char later[] = {KEY_PAD_ENTER, KEY_RIGHT_CONTROL, KEY_PAD_DIVIDE, 0, KEY_RIGHT_ALT, 0, KEY_HOME, KEY_UP, KEY_PAGE_UP,
+                                          KEY_LEFT, KEY_RIGHT, KEY_END, KEY_DOWN, KEY_PAGE_DOWN, KEY_INSERT, KEY_DELETE};
+    if (scan >= 96 && scan < 96 + (int)sizeof later) return later[scan - 96];
+    return scan == 125 || scan == 126 ? KEY_SUPER : key_of_scan(scan);
+}
+
 /* The events nobody has asked for yet. When they are too many the oldest go. */
 typedef struct { int kind, key, x, y; char text[8]; } screen_event;
 
@@ -95,5 +103,8 @@ enum { LOOK_DEEP = 1, LOOK_LIGHT = 2, LOOK_PLAIN = 4 };
 /* The window's own handles, for the card: the window, and what it belongs to. */
 extern void *wnd_handle(int which);
 extern i64 wnd_width(void), wnd_height(void);
+#ifdef __ANDROID__
+extern void wnd_worked(double ms); /* on a picture */
+#endif
 
 #endif

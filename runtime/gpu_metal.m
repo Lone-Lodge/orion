@@ -57,6 +57,7 @@ static char says[1024];
 const char *gpu_says(void) { return orion_text_from_c(says); }
 const char *gpu_name(void) { return orion_text_from_c(device ? device.name.UTF8String : ""); }
 i64 gpu_language(void) { return 2; }
+const char *gpu_told(i64 closely) { (void)closely; return orion_text_from_c(""); }
 
 static i64 fail(NSString *why) {
     snprintf(says, sizeof says, "%s", why.UTF8String);
@@ -295,9 +296,9 @@ i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
 }
 
 /* One of the smaller versions of one layer, out of the kept list `from`. */
-i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+i64 gpu_layers_fill(i64 which, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
     @autoreleasepool {
-        id<MTLTexture> to = thing_at(id).picture;
+        id<MTLTexture> to = thing_at(which).picture;
         NSUInteger w = MAX(to.width >> level, 1), h = MAX(to.height >> level, 1), side = (NSUInteger)pixels_side(format);
         pass_end();
         id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];

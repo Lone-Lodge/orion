@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
   before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur and people do it too.
+- **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
+  colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
+  program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
+- **`halved` in `detail`** - half as many triangles for a mesh that bends.
+- **Looks with holes** - `look(.., holes: true)` in `gpu`: pixels without colour throw no shadow and hide nothing.
 - **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
   picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
 - **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
@@ -38,10 +43,60 @@ versions follow [Semantic Versioning](https://semver.org/).
   third less than before. `examples/listen` is a house to walk through with the ears.
 - **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
   and are unpacked as they are heard.
+- **`trail` orb** - what fast things leave behind them: light along a sword, smoke after a rocket, and air that
+  bends what is seen through it. A stroke of four pictures is still an arc.
+- **`glass` orb** - glass that bends what is behind it, clear, coloured or frosted, in panes, blocks, balls and
+  bottles. `render` has `through` and `seen_through` for looks of one's own, and a game without glass pays nothing.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
+- **`--times`** - what each picture's time goes to, by orb and function in the program and by shader on the card:
+  `orbit run --times` keeps it as text, and the meter of a page built with `orbit web --times` shows it with a strip of
+  the last pictures. A press on one of them tells of that picture.
+- **`examples/stress`** - how much the engine manages in sixty pictures a second: one thing at a
+  time is turned up, stones, blocks, grass, trees, people, falling bodies, water and lamps, until
+  pictures come late, and the page tells how many it was and whether the program or the card
+  held it back. `tools/speed_test.sh` counts a small scene of each.
+- **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
+  water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
+  (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
+- **`hero` swims and dives** - up with jump, down with grab, and out of the water on a beach, a quay or a boat. `water_at`
+  in `adventure` tells it how high the water stands.
+- **`orbit package android`** - a game as an .apk that a phone installs: native code on all cores, Vulkan, fingers and
+  pads. Written and signed by `orbit` itself; Google's NDK is needed to compile the C, and nothing of Java.
+- **`meter` orb** and `speed` in `gpu` - how fast a game goes in a window or an app, and which passes the card works the
+  longest with: the same as the meter of a page.
+- **`continent`** has buttons of its own in a window and as an app.
+- **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+  near by and one for far away. `examples/playset` is a land with towns and castles of them.
+- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
+  painted ones, with strokes that hold from the street and from far above.
+- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
+  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
+  `examples/continent` is one to draw, and to go down into.
+- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
+  of one's own for what is far away. Shallow water is green a longer way out.
+- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
+- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
+  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
+  in `terrain` says how high one stands on a bridge.
+- **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
+  eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
+  surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`
+  has the division of the land that does it. A look of your own takes `lamp_shade: Picture` before `open`, and
+  `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
+- **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
+  sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
+- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
+  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
   brows, eyes and cheeks, and `act_out` plays them on the whole face.
+- **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
+  and **each place its own colours** that mix as one goes between them. Both can be seen in the
+  cave of `examples/island`.
 - **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
   are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
@@ -64,7 +119,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`clay` orb** - rock to shape by hand: pull it out, dig in it, smooth it, let a cliff loose in the air. Overhangs
   and arches, only what is touched is made again, and the strokes are all there is to save. `examples/cliff`
   is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
-- **`castle_lines` and `castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
+- **`castle_lines`, `castle_rules` and `plain_castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
   turrets, and houses, where there is ground to stand on.
 - **`look_around` in `fracture`** - a game that waits behind a menu finds out meanwhile what holds
   up what in its buildings.
@@ -266,8 +321,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   time to the sample, `string_by` is a string, `sides` a sound for each ear, `swap_sound`
   puts one sound in the place of another without a click, and `play_on_beat` waits for the
   music.
-- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
-  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
@@ -377,6 +430,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
+  copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
+- **More loops over numbers run several items at a time**, natively and in a page: over a part of a
+  list, `xs[at + i]` and `xs[row * wide + i]`, over a list in a record, `b.weights[at + i] = v`, and with
+  `abs`, `min` or `clamp` in them. On one machine in the cloud 4 to 180 times faster, and a `brain` learns in a seventh of the time.
 - **A game is compiled faster.** `orbit run`, `build` and `web` compile only what a program
   uses of the orbs that came with Orion, and what a number may hold is worked out by going
   again only through the functions it matters to. `orbit check` and `orbit test` still go
@@ -430,14 +488,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
+- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
+  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
+  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
 - **Clouds seen from below** were one even grey. They now hang lower in some places, let light
   through where they are thin, and are darker under each lump.
 - **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
   smaller than a pixel now draw the mirror out instead.
 - **A beard in `face` has fewer strands farther away**, as the hair has: each was drawn from any distance.
-- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
-  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
-  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
@@ -450,6 +508,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page that calls into its program from the start** - it could come in half way through the
   first picture, while the card made its shaders, and end with `exit 70`. `orionScreen` now
   answers when the first picture is there, and later shaders are waited for between pictures.
+- **`render` on a telephone** - pictures that were late while a land was laid out made it coarse for good. It gets its
+  pixels back, holds 60 pictures a second and gives what is left to finer pixels.
+- **`render` with few pixels** - a picture made more than twice as large no longer has hairs along its
+  edges.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.

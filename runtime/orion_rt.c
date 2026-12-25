@@ -514,6 +514,13 @@ __attribute__((weak)) long long orion_audio_debug_plays(void) {
 }
 __attribute__((weak)) void orion_audio_shutdown(void) {}
 
+/* Without `--times` nobody asks what a picture's time goes to: see times.c. */
+__attribute__((weak)) long long orion_times_on(void) { return 0; }
+__attribute__((weak)) void orion_time_in(const char *name) { (void)name; }
+__attribute__((weak)) void orion_time_out(void) {}
+__attribute__((weak)) void orion_time_pass(const char *name, double ms) { (void)name; (void)ms; }
+__attribute__((weak)) void orion_time_card(double ms) { (void)ms; }
+
 /* Mic null backend: a device that is always there and always silent.
  * open() succeeds so the whole listen path RUNS on a build machine with
  * no sound card; level() is 0 forever, so anything gated on "someone is
@@ -3101,9 +3108,9 @@ static void orion_task_release(int idx) {
 }
 
 #else
-#include <ucontext.h>
-static ucontext_t orion_sched_ctx;
-static ucontext_t orion_task_ctx[ORION_MAX_TASKS];
+#include "orion_switch.c"
+static task_place orion_sched_ctx;
+static task_place orion_task_ctx[ORION_MAX_TASKS];
 static char *orion_task_stack[ORION_MAX_TASKS];
 
 /* The index arrives as makecontext's argument, the way CreateFiber passes it
@@ -3118,7 +3125,7 @@ static void orion_task_entry(int idx) {
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
     orion_tasks[idx].result_held = orion_held(orion_tasks[idx].result);
     orion_tasks[idx].state = 3;
-    swapcontext(&orion_task_ctx[idx], &orion_sched_ctx);
+    task_switch(&orion_task_ctx[idx], &orion_sched_ctx);
 }
 
 long long orion_task_spawn(void *clos, long long arg) {
@@ -3129,13 +3136,7 @@ long long orion_task_spawn(void *clos, long long arg) {
         orion_task_clear(idx);
         return -1;
     }
-    getcontext(&orion_task_ctx[idx]);
-    /* Only the high end is named, where the task begins: a Mac writes zeros over
-     * all it is told of, which is 64 MB, and the page that may not be touched. */
-    orion_task_ctx[idx].uc_stack.ss_sp = orion_task_stack[idx] + ORION_TASK_STACK - TASK_STACK_TOP;
-    orion_task_ctx[idx].uc_stack.ss_size = TASK_STACK_TOP;
-    orion_task_ctx[idx].uc_link = &orion_sched_ctx;
-    makecontext(&orion_task_ctx[idx], (void (*)(void))orion_task_entry, 1, idx);
+    task_ready(&orion_task_ctx[idx], orion_task_stack[idx] + ORION_TASK_STACK, TASK_STACK_TOP, orion_task_entry, idx);
     return idx;
 }
 
@@ -3143,7 +3144,7 @@ long long orion_task_yield(void) {
     int me = task_here();
     if (me < 0) return 0;
     orion_tasks[me].state = 1;
-    swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
+    task_switch(&orion_task_ctx[me], &orion_sched_ctx);
     return 1;
 }
 
@@ -3173,7 +3174,7 @@ static long long orion_sched_drive(int until_idx) {
             if (orion_tasks[i].state != 1) continue;
             orion_task_current = i;
             orion_tasks[i].state = 2;
-            swapcontext(&orion_sched_ctx, &orion_task_ctx[i]);
+            task_switch(&orion_sched_ctx, &orion_task_ctx[i]);
             orion_task_current = -1;
             ran = 1;
             switches++;
@@ -3214,7 +3215,7 @@ long long orion_task_sleep(long long ms) {
     }
     orion_tasks[me].wake_ms = __orion_monotonic_ms() + (ms > 0 ? ms : 0);
     orion_tasks[me].state = 4;
-    swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
+    task_switch(&orion_task_ctx[me], &orion_sched_ctx);
     return 1;
 }
 
@@ -3228,7 +3229,7 @@ long long sock_wait_ready(long long fd, long long ms, long long want_write) {
     orion_tasks[me].wake_ms = __orion_monotonic_ms() + (ms > 0 ? ms : 0);
     orion_tasks[me].wait_ok = 0;
     orion_tasks[me].state = 5;
-    swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
+    task_switch(&orion_task_ctx[me], &orion_sched_ctx);
     return orion_tasks[me].wait_ok;
 }
 
@@ -3241,7 +3242,7 @@ long long proc_wait_ready(long long id, long long ms) {
     orion_tasks[me].wake_ms = __orion_monotonic_ms() + (ms > 0 ? ms : 0);
     orion_tasks[me].wait_ok = 0;
     orion_tasks[me].state = 6;
-    swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
+    task_switch(&orion_task_ctx[me], &orion_sched_ctx);
     return orion_tasks[me].wait_ok;
 }
 
@@ -3270,7 +3271,7 @@ long long orion_task_await(long long id) {
 #ifdef _WIN32
         SwitchToFiber(orion_sched_fiber);
 #else
-        swapcontext(&orion_task_ctx[me], &orion_sched_ctx);
+        task_switch(&orion_task_ctx[me], &orion_sched_ctx);
 #endif
     }
     if (orion_tasks[idx].state != 3) orion_task_stuck("this task can never finish: the tasks left all wait for each other");
@@ -3316,7 +3317,7 @@ long long orion_task_pump(void) {
         SwitchToFiber(orion_tasks[i].stack_ctx);
         orion_trace_task(-1);
 #else
-        swapcontext(&orion_sched_ctx, &orion_task_ctx[i]);
+        task_switch(&orion_sched_ctx, &orion_task_ctx[i]);
 #endif
         orion_task_current = -1;
         ran++;

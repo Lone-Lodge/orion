@@ -1,7 +1,7 @@
 # gpu
 
-Drawing and counting on the graphics card, with shaders written in Orion: Vulkan on Windows
-and Linux, Metal on Mac, WebGPU in a page. The same program runs on all of them.
+Drawing and counting on the graphics card, with shaders written in Orion: Vulkan on Windows,
+Linux and Android, Metal on Mac, WebGPU in a page. The same program runs on all of them.
 
 ```orion
 use gpu
@@ -30,7 +30,8 @@ define main():
   first state, `frame` draws one picture and answers with the state for the next.
 - **`look(corners, pixels)`** is how something is drawn. `deep: true` lets what is near hide
   what is far, `light: true` adds its colours to what is behind, `plain: true` puts its four
-  numbers as they are. Make it once.
+  numbers as they are, `holes: true` leaves out what is empty in a `deep` look: it hides nothing
+  and throws no shadow. Make it once.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
 - **`draw_counted(look, amount, given)`** draws as many as the card itself has counted: a
