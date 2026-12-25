@@ -801,8 +801,11 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
     vec4(c.x, c.y, c.z, mix_one(near.w, open, within))
 
 # There are few rays in one picture, and other ones in the next, so what was seen of the same
-# place in the pictures before is kept, and this one only adds to it.
-define settle(f: Flat, air: Air, before_air: Air, depths: Picture, depths_before: Picture, open: Picture, open_before: Picture) -> Vec4:
+# place in the pictures before is kept, and this one only adds to it. `part` is how much is
+# kept: less in the first ones, so that each of them counts as much as the others.
+type Kept: part: f32
+
+define settle(f: Flat, air: Air, before_air: Air, kept: Kept, depths: Picture, depths_before: Picture, open: Picture, open_before: Picture) -> Vec4:
     now = pixel_at(open, to_whole(floor(f.on.x * open.width)), to_whole(floor(f.on.y * open.height)))
     away = away_at(depths, f.on, air)
     if away > air.far * 0.9: return now
@@ -811,7 +814,7 @@ define settle(f: Flat, air: Air, before_air: Air, depths: Picture, depths_before
     if at.w < 0.1 or abs(at.x) >= at.w or abs(at.y) >= at.w: return now
     on = vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
     if abs(away_at(depths_before, on, before_air) - at.w) > 0.05 + at.w * 0.02: return now
-    mix4(now, colour_at(open_before, on.x, on.y), 0.94)
+    mix4(now, colour_at(open_before, on.x, on.y), kept.part)
 
 define mix4(a: Vec4, b: Vec4, part: f32) -> Vec4:
     add4(scale4(a, 1 - part), scale4(b, part))
@@ -1245,7 +1248,7 @@ type Misting: look: Look, light: Look, gather: Look, cover: Look, thick: Given, 
 # 0 only takes light from what is in the picture. `fine` is how many pixels are drawn for each
 # one that is seen, sideways and down: 2 is the best, and 0 lets it be chosen by how large
 # the window is and how fast the card turns out to be.
-public type Render: fine: f32, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, sky: Look, open: Look, even: Look, see_missing: Look, smaller: Look, spread: Look, develop: Look, last: Look, white: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, slow: number, turns: number
+public type Render: fine: f32, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, sky: Look, open: Look, even: Look, see_missing: Look, smaller: Look, spread: Look, develop: Look, last: Look, white: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, slow: number, turns: number
 
 shade_pixels = 2048
 levels = [0.6, 0.8, 1, 1.5, 2]
@@ -1255,7 +1258,7 @@ far_away = 900
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_render(fine: f32 = 0) -> Render:
     Render{
-        fine: fine, bounce: 2, turned: 0, round: none, fog: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)),
+        fine: fine, bounce: 2, turned: 0, kept: 0, round: none, fog: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)),
         sky: look(shader_of(whole), shader_of(paint_sky), deep: true), open: look(shader_of(whole), shader_of(see_open), plain: true),
         even: look(shader_of(whole), shader_of(even_out), plain: true), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true), spread: look(shader_of(whole), shader_of(spread_glow), light: true),
@@ -1297,6 +1300,7 @@ define fit(edit r: Render, v: View):
         drawn: light_picture(width, height), behind: light_picture(width // 2, height // 2), glow: glow, colours: picture(width, height, [])}]
     r.width = width
     r.height = height
+    r.kept = 0
 
 # How far one follows the light, half of it towards the sun: what throws shadows from
 # farther up is not seen by it.
@@ -1425,7 +1429,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     before_air = one(if length(r.before) > 0 then r.before[0] else air)
     see_all_round(r, [lent, here.depths, before, before_air])
     draw_whole(r.even, here.open, [here.rough_open, here.depths])
-    if r.bounce > 0: settle_light(r, lent, before_air)
+    if r.bounce > 0: settle_light(edit r, lent, before_air)
     draw_whole(r.see_missing, here.rough_missing, [lent, here.depths, r.near_shade, r.far_shade])
     draw_whole(r.even, here.missing, [here.rough_missing, here.depths])
     mist_picture = make_mist(edit r, v, lent)
@@ -1504,13 +1508,14 @@ define see_all_round(r: Render, near: list of Given):
     else: draw_whole(w.open, out, near + [data(w.slabs), w.facings, w.lights, one(Rays{middle: w.middle, rays: if follows_well(r) then 2 else 1, turn: r.turned as i32})])
 
 # What was settled goes on to the next picture too, so `rough_open` is used again for it.
-define settle_light(r: Render, air: Given, before_air: Given):
+define settle_light(edit r: Render, air: Given, before_air: Given):
     here = r.made[0]
     choose r.round:
         some(w) then:
-            draw_whole(w.settle, here.rough_open, [air, before_air, here.depths, here.depths_before, here.open, here.open_before])
+            draw_whole(w.settle, here.rough_open, [air, before_air, one(Kept{part: min(r.kept / (r.kept + 1), 0.94)}), here.depths, here.depths_before, here.open, here.open_before])
             draw_whole(w.keep, here.open_before, [here.rough_open])
             draw_whole(w.keep, here.depths_before, [here.depths])
+            r.kept += 1
         none then return
 
 # Draws the next `count` layers of blocks: which way they face, the light that comes to them
@@ -1698,7 +1703,7 @@ define nothing_given() -> Given:
 define test_a_slow_card_gets_fewer_pixels():
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    edit r = Render{fine: 0, bounce: 0, turned: 0, round: none, fog: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, sky: nothing, open: nothing, even: nothing, see_missing: nothing, smaller: nothing, spread: nothing, develop: nothing, last: nothing, white: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, sum: none_yet, before: none_yet, tell: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, slow: 0, turns: 0}
+    edit r = Render{fine: 0, bounce: 0, turned: 0, kept: 0, round: none, fog: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, sky: nothing, open: nothing, even: nothing, see_missing: nothing, smaller: nothing, spread: nothing, develop: nothing, last: nothing, white: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, sum: none_yet, before: none_yet, tell: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, slow: 0, turns: 0}
     v = View{..morning(), width: 1280, height: 800, step: 0.016}
     loop _i in 0 until 100: choose_level(edit r, v)
     require levels[r.level] is 2
