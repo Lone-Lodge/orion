@@ -1,0 +1,1200 @@
+# A battle on a table: painted miniatures that are dropped on a board, walk along its two paths and fight
+# for a crystal at each end. All of it, from the badger to the grass, is made of forms and dyes in the
+# orb `mini`, without a picture or a model from anywhere else.
+#
+#   orbit run tabletop.or           in a window: 1 to 5 choose who, a press on the board drops them,
+#                                   a pull turns the board and the wheel goes nearer
+#   orbit run tabletop.or -- count  how large it all is, and a battle without pictures
+#   orbit web tabletop.or           for the page, where index.html has the cards
+
+use gpu
+use mini
+use png
+use render
+use rules (dice, new_part, numbered)
+use sculpt
+use window
+
+# --- Who there are ---
+
+type Kind: badger, fox, boar, owl, golem
+kinds = 5
+# For each of them: how much they stand, how hard they hit, how far, how fast they walk, how long there is between
+# two hits, what they cost, and how large they are.
+type Might: hp: f32, hit: f32, reach: f32, speed: f32, beat: f32, cost: number, size: f32
+mights = [
+    Might{hp: 11, hit: 2.2, reach: 1.4, speed: 1.0, beat: 1.25, cost: 3, size: 1.36},
+    Might{hp: 5, hit: 1.5, reach: 4.4, speed: 1.15, beat: 1.2, cost: 2, size: 1.3},
+    Might{hp: 13, hit: 3.1, reach: 1.45, speed: 1.35, beat: 1.4, cost: 4, size: 1.4},
+    Might{hp: 6, hit: 2.6, reach: 4.0, speed: 0.95, beat: 1.7, cost: 4, size: 1.36},
+    Might{hp: 26, hit: 4.2, reach: 1.6, speed: 0.72, beat: 2, cost: 6, size: 1.78}]
+
+team_paints = [vec3(0.13, 0.42, 0.92), vec3(0.9, 0.17, 0.12)]
+
+fur_grey = vec3(0.5, 0.51, 0.57)
+ink = vec3(0.13, 0.12, 0.17)
+cream = vec3(0.97, 0.93, 0.84)
+gold = vec3(1, 0.74, 0.22)
+iron = vec3(0.66, 0.7, 0.78)
+leather = vec3(0.5, 0.29, 0.15)
+wood = vec3(0.6, 0.38, 0.2)
+
+define ball(x: f32, y: f32, z: f32, wide: f32, high: f32, deep: f32, soft: f32 = 0.04) -> Lump: lump_ball(vec3(x, y, z), vec3(wide, high, deep), soft)
+# One on each side.
+define balls(x: f32, y: f32, z: f32, wide: f32, high: f32, deep: f32, soft: f32 = 0.03) -> Lump: lump_ball(vec3(x, y, z), vec3(wide, high, deep), soft, twice: true)
+define rod(a: Vec3, b: Vec3, wide: f32, then_wide: f32, soft: f32 = 0.04) -> Lump: lump_rod(a, b, wide, then_wide, soft)
+define rods(a: Vec3, b: Vec3, wide: f32, then_wide: f32, soft: f32 = 0.03) -> Lump: lump_rod(a, b, wide, then_wide, soft, twice: true)
+
+# Corners as close as the smallest lump needs, and no closer.
+define form(joint: number, lumps: list of Lump, colour: f32) -> Bit:
+    edit least: f32 = 1
+    loop l in lumps: least = min(least, max(l.wide_a, l.wide_b) * min(l.flat.x, min(l.flat.y, l.flat.z)))
+    clay_bit(joint, lumps, colour, clamp(least * 0.5, 0.018, 0.055))
+
+# A round plate that lies down, with a soft edge.
+define plate(wide: f32, high: f32, sides: number = 22) -> Mesh:
+    h = high * 0.5
+    lathe([vec2(0, 0 - h), vec2(wide - h * 0.7, 0 - h), vec2(wide, 0 - h * 0.35), vec2(wide, h * 0.35), vec2(wide - h * 0.7, h), vec2(0, h)], sides)
+
+define tipped(x: f32, y: f32, z: f32) -> Quat: quat_times(part_turn(vec3(0, 1, 0), y), quat_times(part_turn(vec3(1, 0, 0), x), part_turn(vec3(0, 0, 1), z)))
+
+# A block in a figure.
+define block(joint: number, x: f32, y: f32, z: f32, size: Vec3, colour: f32, turned: Quat = quat_none(), top: f32 = 1) -> Bit:
+    least = min(size.x, min(size.y, size.z))
+    hard_bit(joint, chunk(size, least * 0.22, top), colour, vec3(x, y, z), turned, least * 0.5)
+
+pivots_of_a_man = [vec3(0, 0.34, 0), vec3(0, 0.76, 0.02), vec3(-0.27, 0.7, 0), vec3(0.27, 0.7, 0), vec3(-0.14, 0.33, 0), vec3(0.14, 0.33, 0)]
+
+define both_legs(trousers: f32, boots: f32, wide: f32) -> list of Bit:
+    edit out: list of Bit = []
+    loop side in [-1, 1]:
+        j = if side < 0 then 4 else 5
+        x = side * wide
+        out = out + [
+            form(j, [rod(vec3(x, 0.36, 0), vec3(x * 1.08, 0.17, 0.01), 0.125, 0.1)], trousers),
+            form(j, [ball(x * 1.1, 0.1, 0.05, 0.12, 0.095, 0.16, 0.05), ball(x * 1.1, 0.15, -0.01, 0.115, 0.08, 0.115, 0.04)], boots),
+            block(j, x * 1.1, 0.03, 0.055, vec3(0.25, 0.055, 0.37), dye(ink))]
+    out
+
+# An arm that is bent with its fist before it, and a shoulder of plate over it.
+define an_arm(side: number, sleeve: f32, fist: f32, thick: f32) -> list of Bit:
+    j = if side < 0 then 2 else 3
+    [
+        form(j, [rod(vec3(side * 0.34, 0.68, 0), vec3(side * 0.42, 0.52, 0.12), 0.095 * thick, 0.085 * thick), rod(vec3(side * 0.42, 0.52, 0.12), vec3(side * 0.41, 0.53, 0.24), 0.085 * thick, 0.09 * thick)], sleeve),
+        form(j, [rod(vec3(side * 0.41, 0.53, 0.18), vec3(side * 0.41, 0.53, 0.27), 0.105 * thick, 0.125 * thick, 0.02)], dye(leather)),
+        form(j, [ball(side * 0.41, 0.53, 0.35, 0.115 * thick, 0.11 * thick, 0.11 * thick)], fist)]
+
+define shoulder(side: number) -> list of Bit:
+    j = if side < 0 then 2 else 3
+    [
+        form(j, [ball(side * 0.36, 0.76, 0, 0.2, 0.155, 0.215)], dye(vec3(1, 1, 1), Dye.tinted_metal)),
+        hard_bit(j, plate(0.215, 0.06), dye(gold, Dye.metal), vec3(side * 0.375, 0.715, 0), tipped(0, 0, side * -0.05)),
+        form(j, [ball(side * 0.4, 0.9, 0, 0.05, 0.06, 0.05)], dye(gold, Dye.metal))]
+
+define a_badger() -> Figure:
+    fur = dye(fur_grey)
+    dark = dye(ink)
+    cast(both_legs(dye(vec3(0.33, 0.27, 0.36)), dye(leather), 0.15) + an_arm(-1, fur, dark, 1.08) + an_arm(1, fur, dark, 1.08) + shoulder(-1) + shoulder(1) + [
+        form(0, [ball(0, 0.5, 0, 0.28, 0.24, 0.23, 0.08), ball(0, 0.67, 0, 0.26, 0.17, 0.19, 0.08)], fur),
+        form(0, [ball(0, 0.49, 0.045, 0.26, 0.245, 0.22, 0.05), ball(0, 0.33, 0.03, 0.27, 0.12, 0.23, 0.05)], dye(vec3(0.95, 0.95, 0.95), Dye.tinted)),
+        hard_bit(0, plate(0.295, 0.085), dye(leather), vec3(0, 0.42, 0.005), quat_none()),
+        block(0, 0, 0.425, 0.285, vec3(0.15, 0.13, 0.05), dye(gold, Dye.metal)),
+        form(0, [ball(0, 0.78, 0.03, 0.2, 0.07, 0.18), balls(0.08, 0.74, 0.12, 0.09, 0.07, 0.08, 0.05)], dye(cream)),
+        form(1, [ball(0, 0.93, 0.06, 0.22, 0.185, 0.2, 0.05), balls(0.12, 0.87, 0.1, 0.1, 0.09, 0.1, 0.06), rod(vec3(0, 0.88, 0.2), vec3(0, 0.865, 0.36), 0.1, 0.065, 0.07)], dye(cream)),
+        form(1, [balls(0.115, 0.95, 0.16, 0.068, 0.12, 0.13), rods(vec3(0.1, 0.92, 0.26), vec3(0.055, 0.885, 0.36), 0.05, 0.022)], dark),
+        form(1, [ball(0, 0.9, 0.425, 0.05, 0.042, 0.04)], dark),
+        form(1, [balls(0.108, 0.955, 0.285, 0.03, 0.034, 0.02)], dye(vec3(1, 0.8, 0.3), Dye.glow)),
+        form(1, [balls(0.19, 1.05, 0.02, 0.07, 0.085, 0.045)], dark),
+        form(1, [ball(0, 1.05, 0.02, 0.2, 0.13, 0.2)], dye(iron, Dye.metal)),
+        hard_bit(1, plate(0.225, 0.055), dye(gold, Dye.metal), vec3(0, 1.055, 0.035), tipped(0.02, 0, 0)),
+        block(1, 0, 1.12, 0.04, vec3(0.06, 0.16, 0.36), dye(gold, Dye.metal)),
+        # The hammer.
+        form(2, [rod(vec3(-0.41, 0.26, 0.31), vec3(-0.41, 1.12, 0.41), 0.034, 0.034)], dye(wood)),
+        block(2, -0.41, 1.14, 0.41, vec3(0.25, 0.25, 0.5), dye(iron, Dye.metal), tipped(-0.02, 0, 0)),
+        block(2, -0.41, 1.12, 0.57, vec3(0.3, 0.3, 0.1), dye(gold, Dye.metal), tipped(-0.02, 0, 0)),
+        block(2, -0.41, 1.16, 0.25, vec3(0.3, 0.3, 0.1), dye(gold, Dye.metal), tipped(-0.02, 0, 0)),
+        form(2, [ball(-0.41, 0.24, 0.305, 0.055, 0.055, 0.055)], dye(gold, Dye.metal)),
+        # The shield.
+        hard_bit(3, plate(0.33, 0.07), dye(iron, Dye.metal), vec3(0.42, 0.55, 0.47), tipped(0.25, 0, 0), 0.05),
+        hard_bit(3, plate(0.27, 0.07), dye(vec3(1, 1, 1), Dye.tinted), vec3(0.42, 0.55, 0.495), tipped(0.25, 0, 0)),
+        form(3, [ball(0.42, 0.55, 0.53, 0.1, 0.1, 0.07)], dye(gold, Dye.metal))], pivots_of_a_man)
+
+define a_fox() -> Figure:
+    fur = dye(vec3(0.97, 0.47, 0.13))
+    white = dye(cream)
+    cloth = dye(vec3(0.95, 0.95, 0.95), Dye.tinted)
+    dark = dye(vec3(0.24, 0.13, 0.12))
+    bow = loop n in 0 to 6:
+        up = (n - 3) / 3
+        collect vec3(0.37, 0.58 + up * 0.56, 0.58 - up * up * 0.24 + (if abs(up) > 0.9 then 0.05 else 0))
+    wood_rods = loop n in 0 until 6: collect rod(bow[n], bow[n + 1], 0.036 - abs(n - 2.5) * 0.004, 0.036 - abs(n - 1.5) * 0.004, 0.02)
+    cast(both_legs(dye(vec3(0.42, 0.3, 0.2)), dark, 0.115) + [
+        form(0, [rod(vec3(0, 0.44, 0), vec3(0, 0.68, 0), 0.19, 0.17, 0.06)], fur),
+        form(0, [ball(0, 0.52, 0.02, 0.205, 0.2, 0.185, 0.05), ball(0, 0.35, 0.01, 0.25, 0.1, 0.23, 0.07)], cloth),
+        form(0, [ball(0, 0.68, 0.11, 0.12, 0.12, 0.1)], white),
+        hard_bit(0, plate(0.225, 0.07), dye(leather), vec3(0, 0.45, 0.01)),
+        block(0, 0, 0.45, 0.225, vec3(0.1, 0.1, 0.04), dye(gold, Dye.metal)),
+        form(0, [ball(0, 0.76, 0, 0.25, 0.1, 0.22), ball(0, 0.68, -0.13, 0.17, 0.17, 0.08)], cloth),
+        # The tail.
+        form(0, [rod(vec3(0, 0.4, -0.18), vec3(0.03, 0.42, -0.42), 0.07, 0.15, 0.06), rod(vec3(0.03, 0.42, -0.42), vec3(0.06, 0.66, -0.52), 0.15, 0.12, 0.06)], fur),
+        form(0, [rod(vec3(0.06, 0.7, -0.525), vec3(0.07, 0.9, -0.46), 0.118, 0.03, 0.04)], white),
+        # The quiver.
+        form(0, [rod(vec3(0.1, 0.5, -0.24), vec3(-0.12, 0.86, -0.24), 0.075, 0.09, 0.02)], dye(leather)),
+        form(0, [rod(vec3(-0.12, 0.88, -0.2), vec3(-0.17, 1.02, -0.22), 0.035, 0.04), rod(vec3(-0.12, 0.88, -0.28), vec3(-0.21, 0.99, -0.27), 0.035, 0.04)], white),
+        form(1, [ball(0, 0.91, 0.05, 0.2, 0.17, 0.185, 0.05), rod(vec3(0, 0.875, 0.17), vec3(0, 0.845, 0.4), 0.085, 0.032, 0.06)], fur),
+        form(1, [balls(0.115, 0.85, 0.12, 0.1, 0.075, 0.11, 0.04), rod(vec3(0, 0.835, 0.2), vec3(0, 0.82, 0.37), 0.06, 0.028, 0.05)], white),
+        form(1, [ball(0, 0.853, 0.435, 0.036, 0.032, 0.03)], dye(ink)),
+        form(1, [balls(0.093, 0.93, 0.212, 0.03, 0.036, 0.022)], dye(ink)),
+        form(1, [rods(vec3(0.115, 1.02, 0.02), vec3(0.18, 1.27, -0.02), 0.085, 0.018)], fur),
+        form(1, [rods(vec3(0.118, 1.05, 0.065), vec3(0.17, 1.2, 0.022), 0.045, 0.012)], dark),
+        form(2, [rod(vec3(-0.23, 0.7, 0), vec3(-0.32, 0.58, 0.14), 0.085, 0.07), rod(vec3(-0.32, 0.58, 0.14), vec3(-0.14, 0.62, 0.32), 0.07, 0.065)], fur),
+        form(2, [ball(-0.12, 0.62, 0.34, 0.08, 0.08, 0.08)], dark),
+        form(2, [ball(-0.27, 0.73, 0, 0.14, 0.11, 0.15)], cloth),
+        form(3, [rod(vec3(0.23, 0.7, 0), vec3(0.36, 0.6, 0.3), 0.085, 0.07)], fur),
+        form(3, [rod(vec3(0.33, 0.62, 0.24), vec3(0.365, 0.59, 0.41), 0.085, 0.1, 0.02)], dye(leather)),
+        form(3, [ball(0.37, 0.58, 0.53, 0.09, 0.09, 0.085)], dark),
+        form(3, [ball(0.27, 0.73, 0, 0.14, 0.11, 0.15)], cloth),
+        form(3, wood_rods, dye(vec3(0.7, 0.43, 0.2))),
+        form(3, [ball(0.37, 0.58, 0.575, 0.048, 0.09, 0.05)], dye(gold, Dye.metal)),
+        form(3, [rod(bow[0], bow[6], 0.012, 0.012, 0.005)], white)], pivots_of_a_man)
+
+define a_boar() -> Figure:
+    fur = dye(vec3(0.5, 0.29, 0.21))
+    mane = dye(vec3(0.25, 0.13, 0.15))
+    ivory = dye(vec3(1, 0.93, 0.75))
+    tufts = loop n in 0 until 6:
+        z = 0.2 - n * 0.09
+        y = 1.0 - n * n * 0.012
+        collect rod(vec3(0, y - 0.08, z), vec3(0, y + 0.13, z - 0.1), 0.085, 0.015, 0.03)
+    # The head is low, before the hump.
+    pivots = [pivots_of_a_man[0], vec3(0, 0.8, 0.12), vec3(-0.33, 0.76, 0), vec3(0.33, 0.76, 0), vec3(-0.17, 0.33, 0), vec3(0.17, 0.33, 0)]
+    grown = loop b in an_arm(-1, fur, mane, 1.4) + an_arm(1, fur, mane, 1.4):
+        collect Bit{..b, mesh: place_mesh(b.mesh, mat_place(vec3(if b.joint is 2 then -0.07 else 0.07, 0.02, 0.03), quat_none(), vec3(1, 1, 1)))}
+    cast(both_legs(dye(vec3(0.36, 0.22, 0.19)), dye(ink), 0.17) + grown + [
+        form(0, [ball(0, 0.5, 0, 0.31, 0.24, 0.26, 0.1), ball(0, 0.74, -0.03, 0.38, 0.25, 0.27, 0.1)], fur),
+        form(0, [ball(0, 0.58, 0.16, 0.22, 0.2, 0.13, 0.05)], dye(vec3(0.78, 0.55, 0.4))),
+        form(0, tufts, mane),
+        form(0, [ball(0, 0.35, 0.01, 0.33, 0.12, 0.28, 0.05)], dye(vec3(0.95, 0.95, 0.95), Dye.tinted)),
+        hard_bit(0, plate(0.33, 0.09), dye(leather), vec3(0, 0.42, 0)),
+        form(0, [ball(0, 0.42, 0.315, 0.1, 0.095, 0.05)], dye(gold, Dye.metal)),
+        form(0, [rod(vec3(-0.27, 0.86, 0.13), vec3(0.24, 0.5, 0.27), 0.05, 0.05), rod(vec3(-0.3, 0.88, -0.1), vec3(-0.27, 0.86, 0.13), 0.05, 0.05)], dye(leather)),
+        # The colour of the team on his back too, for he is mostly seen from there.
+        form(0, [ball(0, 0.66, -0.17, 0.3, 0.25, 0.16, 0.05), ball(0, 0.42, -0.2, 0.22, 0.2, 0.11, 0.05)], dye(vec3(0.95, 0.95, 0.95), Dye.tinted)),
+        form(1, [ball(0, 0.83, 0.26, 0.21, 0.19, 0.2, 0.06), balls(0.12, 0.77, 0.32, 0.1, 0.1, 0.11, 0.05), rod(vec3(0, 0.78, 0.4), vec3(0, 0.755, 0.55), 0.13, 0.1, 0.06)], fur),
+        form(1, [ball(0, 0.757, 0.63, 0.115, 0.095, 0.05)], dye(vec3(0.93, 0.6, 0.52))),
+        form(1, [balls(0.042, 0.76, 0.677, 0.022, 0.03, 0.014)], dye(ink)),
+        form(1, [rods(vec3(0.1, 0.7, 0.52), vec3(0.19, 0.76, 0.6), 0.045, 0.036), rods(vec3(0.19, 0.76, 0.6), vec3(0.19, 0.9, 0.6), 0.036, 0.01)], ivory),
+        form(1, [balls(0.11, 0.875, 0.425, 0.03, 0.026, 0.022)], dye(vec3(1, 0.75, 0.2), Dye.glow)),
+        form(1, [rods(vec3(0.05, 0.9, 0.44), vec3(0.17, 0.945, 0.38), 0.032, 0.036)], mane),
+        form(1, [rods(vec3(0.17, 0.96, 0.2), vec3(0.29, 1.08, 0.16), 0.075, 0.022)], fur),
+        form(3, [ball(0.42, 0.84, 0, 0.2, 0.14, 0.21)], dye(vec3(1, 1, 1), Dye.tinted_metal)),
+        hard_bit(3, plate(0.215, 0.06), dye(gold, Dye.metal), vec3(0.43, 0.8, 0), tipped(0, 0, -0.05)),
+        form(3, [rod(vec3(0.44, 0.94, 0), vec3(0.52, 1.14, 0), 0.06, 0.01)], ivory),
+        form(3, [rod(vec3(0.54, 0.88, 0.03), vec3(0.7, 1.0, 0.03), 0.055, 0.01)], ivory),
+        # A cleaver as large as himself.
+        form(2, [rod(vec3(-0.48, 0.3, 0.33), vec3(-0.48, 0.98, 0.44), 0.042, 0.042)], dye(wood)),
+        block(2, -0.48, 1.16, 0.53, vec3(0.1, 0.56, 0.42), dye(iron, Dye.metal), tipped(0.02, 0, 0), 1.3),
+        block(2, -0.48, 1.18, 0.75, vec3(0.05, 0.56, 0.14), dye(vec3(0.92, 0.95, 1), Dye.metal), tipped(0.05, 0, 0), 1.15),
+        block(2, -0.48, 0.9, 0.44, vec3(0.15, 0.1, 0.3), dye(gold, Dye.metal), tipped(0.02, 0, 0))], pivots)
+
+define an_owl() -> Figure:
+    feather = dye(vec3(0.57, 0.38, 0.28))
+    cloth = dye(vec3(0.95, 0.95, 0.95), Dye.tinted)
+    trim = dye(gold, Dye.metal)
+    yellow = dye(vec3(1, 0.68, 0.15))
+    edit legs: list of Bit = []
+    loop side in [-1, 1]: legs = legs + [form(if side < 0 then 4 else 5, [ball(side * 0.12, 0.05, 0.1, 0.09, 0.05, 0.13), rod(vec3(side * 0.12, 0.06, 0.1), vec3(side * 0.12, 0.2, 0), 0.05, 0.06)], yellow)]
+    cast(legs + [
+        form(0, [rod(vec3(0, 0.22, 0), vec3(0, 0.62, 0), 0.29, 0.2, 0.07)], cloth),
+        hard_bit(0, plate(0.315, 0.06), trim, vec3(0, 0.15, 0)),
+        form(0, [ball(0, 0.5, 0.13, 0.17, 0.24, 0.14, 0.05)], dye(vec3(0.95, 0.84, 0.66))),
+        form(0, [ball(0, 0.72, 0, 0.26, 0.1, 0.23, 0.05), ball(0, 0.5, -0.12, 0.25, 0.3, 0.16, 0.05)], dye(vec3(0.72, 0.72, 0.78), Dye.tinted)),
+        form(0, [ball(0, 0.71, 0.2, 0.06, 0.06, 0.05)], trim),
+        form(1, [ball(0, 0.93, 0.02, 0.27, 0.21, 0.235, 0.06)], feather),
+        form(1, [balls(0.108, 0.92, 0.185, 0.115, 0.125, 0.07, 0.02)], dye(cream)),
+        form(1, [balls(0.105, 0.925, 0.245, 0.062, 0.068, 0.034, 0.005)], dye(vec3(1, 0.7, 0.12), Dye.glow)),
+        form(1, [balls(0.102, 0.925, 0.275, 0.027, 0.034, 0.018, 0.005)], dye(ink)),
+        form(1, [rod(vec3(0, 0.9, 0.25), vec3(0, 0.82, 0.32), 0.045, 0.012)], yellow),
+        form(1, [rods(vec3(0.05, 0.99, 0.22), vec3(0.27, 1.12, 0.1), 0.045, 0.014)], dye(vec3(0.36, 0.22, 0.2))),
+        # The hat has a bend in it.
+        hard_bit(1, plate(0.37, 0.05), cloth, vec3(0, 1.075, -0.01), tipped(-0.025, 0, 0)),
+        form(1, [rod(vec3(0, 1.09, -0.01), vec3(0.01, 1.32, -0.06), 0.2, 0.115, 0.04), rod(vec3(0.01, 1.32, -0.06), vec3(0.09, 1.46, -0.2), 0.115, 0.05, 0.04), rod(vec3(0.09, 1.46, -0.2), vec3(0.18, 1.43, -0.32), 0.05, 0.012, 0.04)], cloth),
+        hard_bit(1, plate(0.212, 0.07), trim, vec3(0, 1.12, -0.012), tipped(-0.025, 0, 0)),
+        block(1, 0, 1.13, 0.2, vec3(0.1, 0.1, 0.05), dye(vec3(0.5, 1, 0.95), Dye.glow), tipped(0, 0, 0.125)),
+        # Wings, of which one holds a staff.
+        form(2, [rod(vec3(-0.25, 0.68, 0), vec3(-0.4, 0.5, 0.12), 0.1, 0.1), ball(-0.41, 0.5, 0.24, 0.1, 0.1, 0.14, 0.06), rod(vec3(-0.4, 0.46, 0.06), vec3(-0.44, 0.26, -0.06), 0.09, 0.02, 0.06)], feather),
+        form(3, [rod(vec3(0.25, 0.68, 0), vec3(0.41, 0.48, 0.08), 0.1, 0.11), rod(vec3(0.41, 0.48, 0.08), vec3(0.43, 0.56, 0.3), 0.1, 0.05, 0.05), rod(vec3(0.41, 0.46, 0.04), vec3(0.45, 0.25, -0.08), 0.09, 0.02, 0.06)], feather),
+        form(2, [rod(vec3(-0.42, 0.06, 0.32), vec3(-0.42, 1.08, 0.36), 0.033, 0.033)], dye(wood)),
+        hard_bit(2, plate(0.13, 0.05, 10), trim, vec3(-0.42, 1.09, 0.36), tipped(0, 0, 0)),
+        form(2, [ball(-0.42, 1.22, 0.36, 0.1, 0.115, 0.1)], dye(vec3(0.45, 1, 0.9), Dye.glow)),
+        form(2, [rod(vec3(-0.42, 1.09, 0.25), vec3(-0.42, 1.33, 0.27), 0.024, 0.02), rod(vec3(-0.42, 1.09, 0.47), vec3(-0.42, 1.33, 0.45), 0.024, 0.02), rod(vec3(-0.53, 1.09, 0.36), vec3(-0.51, 1.33, 0.36), 0.024, 0.02), rod(vec3(-0.31, 1.09, 0.36), vec3(-0.33, 1.33, 0.36), 0.024, 0.02)], trim),
+        hard_bit(2, plate(0.12, 0.05, 10), trim, vec3(-0.42, 1.35, 0.36)),
+        form(2, [rod(vec3(-0.42, 1.37, 0.36), vec3(-0.42, 1.47, 0.36), 0.05, 0.012)], trim)], pivots_of_a_man)
+
+define a_golem() -> Figure:
+    rock = dye(vec3(0.5, 0.52, 0.62))
+    rock_dark = dye(vec3(0.34, 0.34, 0.45))
+    moss = dye(vec3(0.42, 0.66, 0.16))
+    rune = dye(vec3(1, 1, 1), Dye.tinted_glow)
+    pivots = [vec3(0, 0.34, 0), vec3(0, 0.84, 0.12), vec3(-0.38, 0.8, 0.02), vec3(0.38, 0.8, 0.02), vec3(-0.18, 0.32, 0), vec3(0.18, 0.32, 0)]
+    edit bits = [
+        block(0, 0, 0.45, 0, vec3(0.46, 0.26, 0.36), rock_dark),
+        block(0, 0, 0.72, 0, vec3(0.6, 0.44, 0.46), rock, tipped(0.02, 0.01, 0.01), 1.28),
+        block(0, 0.02, 0.7, 0.27, vec3(0.13, 0.2, 0.08), rune, tipped(0, 0, 0.125)),
+        form(0, [ball(0.16, 0.97, -0.08, 0.2, 0.06, 0.17, 0.05), ball(0.03, 0.96, -0.14, 0.18, 0.06, 0.13, 0.05), ball(0.26, 0.9, -0.12, 0.09, 0.1, 0.13, 0.05)], moss),
+        block(1, 0, 0.93, 0.22, vec3(0.3, 0.24, 0.27), rock, tipped(0.01, 0, -0.01), 1.1),
+        block(1, 0, 1.0, 0.31, vec3(0.34, 0.08, 0.16), rock_dark, tipped(0.03, 0, -0.01)),
+        block(1, -0.075, 0.935, 0.355, vec3(0.075, 0.05, 0.04), rune),
+        block(1, 0.075, 0.935, 0.355, vec3(0.075, 0.05, 0.04), rune),
+        form(1, [ball(0.02, 1.06, 0.2, 0.13, 0.045, 0.12, 0.04)], moss),
+        form(0, [rod(vec3(-0.17, 0.95, -0.12), vec3(-0.19, 1.1, -0.13), 0.035, 0.03)], dye(cream)),
+        form(0, [ball(-0.19, 1.13, -0.13, 0.1, 0.06, 0.1)], dye(vec3(0.93, 0.33, 0.2)))]
+    loop side in [-1, 1]:
+        j = if side < 0 then 2 else 3
+        bits = bits + [
+            block(j, side * 0.5, 0.82, 0.02, vec3(0.3, 0.32, 0.34), rock, tipped(0.02 * side, 0.03, 0.03 * side)),
+            block(j, side * 0.56, 0.58, 0.09, vec3(0.2, 0.22, 0.22), rock_dark, tipped(-0.06, 0, 0.02 * side)),
+            block(j, side * 0.57, 0.35, 0.18, vec3(0.32, 0.36, 0.36), rock, tipped(-0.05, 0.02 * side, 0), 0.84),
+            block(j, side * 0.57, 0.42, 0.375, vec3(0.06, 0.18, 0.05), rune, tipped(-0.05, 0, 0.04)),
+            form(j, [ball(side * 0.52, 0.985, 0, 0.14, 0.05, 0.15, 0.04)], if side < 0 then moss else rock_dark),
+            block(j + 2, side * 0.19, 0.25, 0, vec3(0.2, 0.2, 0.22), rock_dark),
+            block(j + 2, side * 0.2, 0.1, 0.03, vec3(0.28, 0.2, 0.36), rock, quat_none(), 0.84)]
+    cast(bits, pivots)
+
+# --- What else there is on the board ---
+
+type Prop: stone, oak, fir, mushroom, boulder, tuft, flower, crystal, banner, ball, arrow, spark, trunk
+all_props = [Prop.stone, Prop.oak, Prop.fir, Prop.mushroom, Prop.boulder, Prop.tuft, Prop.flower, Prop.crystal, Prop.banner, Prop.ball, Prop.arrow, Prop.spark, Prop.trunk]
+
+define joined(bits: list of Bit) -> Mesh: cast(bits, loop _i in 0 until joints: collect vec3(0, 0, 0)).meshes[0]
+
+define prop_mesh(p: Prop) -> Mesh:
+    leaf = dye(vec3(1, 1, 1), Dye.leaf)
+    bark = dye(vec3(0.42, 0.26, 0.17))
+    choose p:
+        stone then dyed(chunk(vec3(1, 1, 1), 0.1), dye(vec3(1, 1, 1), Dye.tinted))
+        oak then joined([
+            form(0, [rod(vec3(0, -0.1, 0), vec3(0.05, 0.5, 0.02), 0.17, 0.11, 0.06), rod(vec3(0.05, 0.5, 0.02), vec3(-0.03, 1.0, 0), 0.11, 0.13, 0.06), rod(vec3(0, 0.05, 0), vec3(0.28, -0.08, 0.1), 0.1, 0.04, 0.08), rod(vec3(0, 0.05, 0), vec3(-0.22, -0.08, 0.18), 0.1, 0.04, 0.08), rod(vec3(0, 0.05, 0), vec3(-0.08, -0.08, -0.27), 0.1, 0.04, 0.08)], bark),
+            clay_bit(0, crown_lumps(), leaf, 0.07)])
+        fir then joined([
+            form(0, [rod(vec3(0, -0.1, 0), vec3(0, 0.5, 0), 0.14, 0.1)], bark),
+            clay_bit(0, fir_lumps(), leaf, 0.075)])
+        mushroom then joined([
+            form(0, [rod(vec3(0, -0.05, 0), vec3(0.03, 0.4, 0), 0.11, 0.075, 0.05)], dye(cream)),
+            clay_bit(0, [ball(0.03, 0.45, 0, 0.32, 0.2, 0.32, 0.02), hollow(ball(0.03, 0.27, 0, 0.36, 0.13, 0.36, 0.05))], dye(vec3(1, 1, 1), Dye.tinted), 0.045),
+            form(0, [ball(0.12, 0.62, 0.1, 0.06, 0.035, 0.06), ball(-0.12, 0.6, 0.11, 0.05, 0.035, 0.05), ball(0, 0.59, 0.24, 0.045, 0.045, 0.035), ball(-0.03, 0.645, -0.08, 0.05, 0.025, 0.05), ball(0.26, 0.52, -0.02, 0.035, 0.045, 0.05)], dye(cream))])
+        boulder then joined([
+            block(0, 0, 0.3, 0, vec3(0.9, 0.8, 0.8), dye(vec3(1, 1, 1), Dye.tinted), tipped(0.03, 0.06, 0.04), 0.7),
+            block(0, 0.5, 0.15, 0.15, vec3(0.5, 0.45, 0.55), dye(vec3(0.9, 0.9, 0.95), Dye.tinted), tipped(0.05, 0.2, -0.04), 0.75),
+            block(0, -0.4, 0.1, 0.3, vec3(0.4, 0.32, 0.4), dye(vec3(0.95, 0.9, 0.9), Dye.tinted), tipped(-0.03, 0.1, 0.05), 0.8)])
+        tuft then:
+            blades = loop n in 0 until 6:
+                r = round_at(n / 6 + 0.04)
+                collect hard_bit(0, chunk(vec3(0.085, 0.36 + n % 2 * 0.12, 0.04), 0.012, 0.15), leaf, vec3(r.x * 0.09, 0.16, r.y * 0.09), quat_times(part_turn(vec3(0, 1, 0), 0.21 - n / 6), part_turn(vec3(1, 0, 0), 0.055)))
+            joined(blades)
+        flower then joined([
+            hard_bit(0, chunk(vec3(0.03, 0.26, 0.03), 0.006), dye(vec3(0.36, 0.6, 0.2)), vec3(0, 0.11, 0)),
+            hard_bit(0, plate(0.1, 0.05, 6), dye(vec3(1, 1, 1), Dye.tinted), vec3(0, 0.25, 0), tipped(0.05, 0, 0)),
+            hard_bit(0, plate(0.045, 0.05, 6), dye(vec3(1, 0.8, 0.25)), vec3(0, 0.272, 0.008), tipped(0.05, 0, 0))])
+        crystal then dyed(chunk(vec3(0.5, 1, 0.5), 0.1, 0.35), dye(vec3(1, 1, 1), Dye.tinted_glow))
+        banner then banner_mesh()
+        ball then dyed(skin_of([ball(0, 0, 0, 0.8, 0.8, 0.8, 0.1), ball(0.45, 0.2, 0.2, 0.55, 0.55, 0.55, 0.1), ball(-0.4, 0.15, 0.35, 0.5, 0.5, 0.5, 0.1), ball(0, 0.45, -0.3, 0.55, 0.5, 0.5, 0.1)], vec3(-1.3, -1.2, -1.3), vec3(1.4, 1.4, 1.3), 0.24), dye(vec3(1, 1, 1), Dye.tinted))
+        arrow then joined([
+            hard_bit(0, chunk(vec3(0.035, 0.035, 0.6), 0.008), dye(wood), vec3(0, 0, 0)),
+            hard_bit(0, chunk(vec3(0.1, 0.16, 0.05), 0.012, 0.1), dye(iron, Dye.metal), vec3(0, 0, 0.36), tipped(0.25, 0, 0)),
+            hard_bit(0, chunk(vec3(0.13, 0.03, 0.15), 0.008), dye(vec3(1, 1, 1), Dye.tinted), vec3(0, 0, -0.26))])
+        spark then dyed(chunk(vec3(1, 1, 1), 0.2), dye(vec3(1, 1, 1), Dye.tinted_glow))
+        trunk then dyed(chunk(vec3(1, 1, 1), 0.06, 0.85), dye(vec3(1, 1, 1), Dye.tinted))
+
+# A few large rounds, and bunches of leaves that point out and down from them.
+define crown_lumps() -> list of Lump:
+    edit out = [ball(0, 1.6, 0, 0.66, 0.55, 0.66, 0.1), ball(0.3, 1.35, 0.25, 0.45, 0.34, 0.45, 0.1), ball(-0.35, 1.38, -0.1, 0.42, 0.34, 0.45, 0.1), ball(0.05, 1.95, -0.05, 0.42, 0.36, 0.42, 0.1)]
+    loop n in 0 until 58:
+        r = round_at(n * 0.381966)
+        up = 0.97 - n * 0.027
+        side = sqrt(1 - up * up)
+        wide = 0.7 + luck(n + 50) * 0.16
+        from = vec3(r.x * side * wide * 0.72, 1.6 + up * 0.6, r.y * side * wide * 0.72)
+        to = vec3(r.x * (side * wide + 0.17), 1.49 + up * 0.66 + luck(n + 90) * 0.06, r.y * (side * wide + 0.17))
+        out = append(out, rod(from, to, 0.19, 0.06, 0.025))
+    out
+
+# Skirts on skirts, each with points that hang.
+define fir_lumps() -> list of Lump:
+    edit out: list of Lump = []
+    loop level in 0 until 4:
+        y = 0.55 + level * 0.52
+        wide = 0.74 - level * 0.16
+        out = append(out, rod(vec3(0, y + 0.12, 0), vec3(0, y + 0.68, 0), wide * 0.66, 0.06, 0.04))
+        loop n in 0 until 7:
+            r = round_at(n / 7 + level * 0.07)
+            out = append(out, rod(vec3(r.x * wide * 0.4, y + 0.24, r.y * wide * 0.4), vec3(r.x * wide, y, r.y * wide), 0.17 - level * 0.02, 0.05, 0.05))
+    out
+
+# Cloth on a pole, that hangs with a wave in it.
+define banner_mesh() -> Mesh:
+    edit cloth = new_mesh()
+    loop front in [1, -1]:
+        first = length(cloth.corners)
+        loop j in 0 to 7:
+            loop i in 0 to 5:
+                u = i / 5
+                w = j / 7
+                bend = sin(w * 4 + u * 2.5) * 0.07 * w
+                low = 1.95 - w * 1.05 + (if j is 7 then abs(u - 0.5) * -0.36 else 0)
+                cloth.corners = append(cloth.corners, Corner{at: vec3((u - 0.5) * 0.72, low, 0.1 + bend + front * 0.012), facing: norm(vec3(cos(w * 4 + u * 2.5) * -0.2 * w * front, 0.12, front)), on: vec2(0, 0)})
+        loop j in 0 until 7:
+            loop i in 0 until 5:
+                a = first + j * 6 + i
+                if front > 0:
+                    cloth.faces = append(cloth.faces, Face{a: a as u32, b: (a + 6) as u32, c: (a + 7) as u32})
+                    cloth.faces = append(cloth.faces, Face{a: a as u32, b: (a + 7) as u32, c: (a + 1) as u32})
+                else:
+                    cloth.faces = append(cloth.faces, Face{a: a as u32, b: (a + 7) as u32, c: (a + 6) as u32})
+                    cloth.faces = append(cloth.faces, Face{a: a as u32, b: (a + 1) as u32, c: (a + 7) as u32})
+    joined([
+        hard_bit(0, chunk(vec3(0.09, 2.3, 0.09), 0.02), dye(wood), vec3(0, 1.05, 0)),
+        hard_bit(0, chunk(vec3(0.94, 0.08, 0.08), 0.02), dye(wood), vec3(0, 1.98, 0.08)),
+        form(0, [rod(vec3(0, 2.2, 0), vec3(0, 2.4, 0), 0.08, 0.02)], dye(gold, Dye.metal)),
+        hard_bit(0, cloth, dye(vec3(1, 1, 1), Dye.tinted), vec3(0, 0, 0)),
+        # A sun on it, and its rays.
+        hard_bit(0, plate(0.13, 0.03, 14), dye(gold, Dye.metal), vec3(0, 1.52, 0.135), tipped(0.25, 0, 0)),
+        hard_bit(0, chunk(vec3(0.42, 0.04, 0.02), 0.006), dye(gold, Dye.metal), vec3(0, 1.52, 0.125)),
+        hard_bit(0, chunk(vec3(0.04, 0.42, 0.02), 0.006), dye(gold, Dye.metal), vec3(0, 1.52, 0.125))])
+
+# --- The board ---
+
+half_wide = 6.5
+half_long = 12.6
+lane = 3.05
+heart_far = 10.2
+water_high = -0.3
+arcs = 12
+
+define luck(n: number) -> f32: dice(numbered(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), n), 1)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define to_piece(x: f32, z: f32, ax: f32, az: f32, bx: f32, bz: f32) -> f32:
+    dx = bx - ax
+    dz = bz - az
+    t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1)
+    ex = x - ax - dx * t
+    ez = z - az - dz * t
+    sqrt(ex * ex + ez * ez)
+
+# How far it is to the middle of the nearest path. Both halves are alike.
+define to_path(x: f32, z: f32) -> f32:
+    a = abs(x)
+    b = abs(z)
+    wave = sin(z * 0.8 + x) * 0.16
+    min(to_piece(a + wave, b, lane, 0, lane, 6.6), min(to_piece(a, b, lane, 6.6, 0.4, heart_far), max(sqrt(a * a + (b - heart_far) * (b - heart_far)) - 1.5, 0)))
+
+define to_river(x: f32, z: f32) -> f32: abs(z - sin(x * 0.55) * 0.35)
+
+define tower_places() -> list of Vec3: [vec3(-5.1, 0, 5.4), vec3(5.1, 0, 5.4), vec3(-5.1, 0, -5.4), vec3(5.1, 0, -5.4)]
+
+define high_at(x: f32, z: f32) -> f32:
+    path = to_path(x, z)
+    b = abs(z)
+    wobble = sin(x * 2.1 + z * 0.7) * 0.22 + sin(z * 1.9 - x) * 0.2
+    middle = 0.95 * (1 - softly(1.15, 1.6, sqrt(x * x * 0.9 + (b - 5) * (b - 5) * 0.42) + wobble * 0.7))
+    bumps = (sin(x * 1.3 + 1) * sin(z * 1.1) * 0.05 + 0.02) * softly(0.7, 1.4, path)
+    ground = middle + bumps
+    river = to_river(x, z)
+    ground * softly(1.2, 1.6, river) - 0.85 * (1 - softly(0.78, 1.22, river + wobble * 0.12))
+
+define board_mesh() -> Mesh:
+    cell = 0.19
+    nx = to_whole(half_wide * 2 / cell) + 1
+    nz = to_whole(half_long * 2 / cell) + 1
+    corners = loop n in 0 until nx * nz:
+        x = (n % nx) * (half_wide * 2 / (nx - 1)) - half_wide
+        z = (n // nx) * (half_long * 2 / (nz - 1)) - half_long
+        e = 0.08
+        slope = norm(vec3(high_at(x - e, z) - high_at(x + e, z), 2 * e, high_at(x, z - e) - high_at(x, z + e)))
+        path = to_path(x, z)
+        edit most = 1 - softly(0.35, 1.25, path)
+        loop t in tower_places(): most = max(most, 0.85 * (1 - softly(0.9, 1.6, distance(vec3(x, 0, z), t))))
+        collect Corner{at: vec3(x, high_at(x, z), z), facing: slope, on: vec2(most, 1 - softly(1.0, 1.5, to_river(x, z)))}
+    Mesh{corners: corners, faces: squares(nx, nz)}
+
+define squares(nx: number, nz: number) -> list of Face:
+    edit out: list of Face = []
+    loop j in 0 until nz - 1:
+        loop i in 0 until nx - 1:
+            a = j * nx + i
+            out = append(out, Face{a: a as u32, b: (a + nx) as u32, c: (a + 1) as u32})
+            out = append(out, Face{a: (a + 1) as u32, b: (a + nx) as u32, c: (a + nx + 1) as u32})
+    out
+
+define river_mesh() -> Mesh:
+    nx = 60
+    nz = 16
+    corners = loop n in 0 until nx * nz:
+        x = (n % nx) / (nx - 1) * half_wide * 2 - half_wide
+        z = (n // nx) / (nz - 1) * 3.6 - 1.8
+        collect Corner{at: vec3(x, water_high, z), facing: vec3(0, 1, 0), on: vec2((water_high - high_at(x, z)) * 1.9, 0)}
+    Mesh{corners: corners, faces: squares(nx, nz)}
+
+type Things: props: Mixed, folk: Mixed, figures: list of Figure
+
+define put(edit out: list of Copy, t: Things, p: Prop, at: Vec3, turned: Quat, size: Vec3, paint: Vec3):
+    # A prop's number is its place among them.
+    loop i, q in all_props:
+        if q is p:
+            loop c in as_kind(t.props, i, Copy{at: at, turned: turned, size: size, paint: paint}): out = append(out, c)
+
+define uneven_paint(paint: Vec3, n: number) -> Vec3: scale(paint, 0.88 + luck(n) * 0.24)
+
+# The stones of a tower, from its foot up, where they belong when it stands at 0.
+type Part: prop: Prop, at: Vec3, turned: Quat, size: Vec3, paint: Vec3, team: truth
+
+define tower_parts() -> list of Part:
+    edit out: list of Part = []
+    grey = vec3(0.7, 0.66, 0.66)
+    loop level in 0 until 6:
+        around = 9
+        wide = (if level is 0 then 0.8 else 0.68 - level * 0.022) + (if level is 5 then 0.1 else 0)
+        loop n in 0 until around:
+            part_round = (n + level % 2 * 0.5) / around
+            r = round_at(part_round)
+            size = vec3(0.24, 0.37, wide * 0.72)
+            out = append(out, Part{prop: Prop.stone, at: vec3(r.x * wide * 0.86, 0.12 + level * 0.35, r.y * wide * 0.86), turned: part_turn(vec3(0, 1, 0), -part_round + (luck(level * 20 + n) - 0.5) * 0.025), size: scale(size, 0.96 + luck(level * 30 + n) * 0.1), paint: uneven_paint(grey, level * 40 + n), team: false})
+    loop n in 0 until 6:
+        r = round_at(n / 6)
+        out = append(out, Part{prop: Prop.stone, at: vec3(r.x * 0.66, 2.3, r.y * 0.66), turned: part_turn(vec3(0, 1, 0), -n / 6), size: vec3(0.24, 0.4, 0.36), paint: uneven_paint(grey, n + 700), team: false})
+    # A roof of shingles on it, held up by a post.
+    out = append(out, Part{prop: Prop.trunk, at: vec3(0, 2.6, 0), turned: quat_none(), size: vec3(0.2, 1.2, 0.2), paint: wood, team: false})
+    loop level in 0 until 4:
+        around = 11 - level * 2
+        wide = 0.92 - level * 0.235
+        loop n in 0 until around:
+            part_round = (n + level % 2 * 0.5) / around
+            r = round_at(part_round)
+            out = append(out, Part{prop: Prop.stone, at: vec3(r.x * wide * 0.82, 2.92 + level * 0.3, r.y * wide * 0.82), turned: quat_times(part_turn(vec3(0, 1, 0), -part_round), part_turn(vec3(0, 0, 1), -0.135)), size: vec3(0.52, 0.12, 0.6 - level * 0.05), paint: vec3(0.85 + luck(n + level * 9) * 0.3, 0, 0), team: true})
+    append(out, Part{prop: Prop.crystal, at: vec3(0, 4.25, 0), turned: quat_none(), size: vec3(0.3, 0.55, 0.3), paint: gold, team: false})
+
+define stand_part(edit out: list of Copy, t: Things, p: Part, at: Vec3, side: number):
+    put(edit out, t, p.prop, add(at, p.at), p.turned, p.size, if p.team then scale(team_paints[side], p.paint.x) else p.paint)
+
+# What never moves.
+define still_life(t: Things) -> list of Copy:
+    edit out: list of Copy = []
+    # The frame of the board.
+    beam = vec3(0.46, 0.27, 0.16)
+    loop side in [-1, 1]:
+        loop n in 0 until 5:
+            put(edit out, t, Prop.trunk, vec3(side * (half_wide + 0.22), -0.42, (n - 2) * half_long * 0.4), quat_none(), vec3(0.6, 1.5, half_long * 0.398), uneven_paint(beam, n + 40 + side))
+        loop n in 0 until 3:
+            put(edit out, t, Prop.trunk, vec3((n - 1) * half_wide * 0.667, -0.42, side * (half_long + 0.22)), quat_none(), vec3(half_wide * 0.664, 1.5, 0.6), uneven_paint(beam, n + 60 + side))
+        loop other in [-1, 1]:
+            put(edit out, t, Prop.stone, vec3(side * (half_wide + 0.25), -0.35, other * (half_long + 0.25)), quat_none(), vec3(1.05, 1.75, 1.05), vec3(0.86, 0.62, 0.24))
+            put(edit out, t, Prop.crystal, vec3(side * (half_wide + 0.25), 0.75, other * (half_long + 0.25)), quat_none(), vec3(0.7, 0.6, 0.7), scale(team_paints[if other > 0 then 0 else 1], 0.8))
+    # The table under it.
+    loop n in 0 until 15:
+        put(edit out, t, Prop.trunk, vec3((n - 7) * 4.1, -2, 0), quat_none(), vec3(4.05, 1.6, 90), uneven_paint(vec3(0.33, 0.2, 0.15), n + 80))
+    loop side in [-1, 1]: bridge(edit out, t, side * lane)
+    loop z in [-1, 1]:
+        # Round the heart: a ring of flat stones, with two banners.
+        loop n in 0 until 14:
+            r = round_at((n + 0.5) / 14)
+            put(edit out, t, Prop.stone, vec3(r.x * 1.35, 0.04, z * heart_far + r.y * 1.35), part_turn(vec3(0, 1, 0), -(n + 0.5) / 14), vec3(0.42, 0.2, 0.54), uneven_paint(vec3(0.72, 0.67, 0.64), n + 100))
+        loop n in 0 until 8:
+            r = round_at(n / 8)
+            put(edit out, t, Prop.stone, vec3(r.x * 0.62, 0.16, z * heart_far + r.y * 0.62), part_turn(vec3(0, 1, 0), -n / 8), vec3(0.5, 0.34, 0.5), uneven_paint(vec3(0.62, 0.58, 0.6), n + 120))
+        loop x in [-1, 1]:
+            put(edit out, t, Prop.banner, vec3(x * 2.05, high_at(x * 2.05, z * 10.9), z * 10.9), part_turn(vec3(0, 1, 0), x * 0.03), vec3(1, 1, 1), team_paints[if z > 0 then 0 else 1])
+        loop x in [-1, 1]:
+            put(edit out, t, Prop.banner, vec3(x * 1.85, 0, z * 2.0), part_turn(vec3(0, 1, 0), x * -0.04), vec3(0.8, 0.8, 0.8), team_paints[if z > 0 then 0 else 1])
+    loop z in [-1, 1]:
+        edge_stones(edit out, t, z)
+        # A vein of crystal, and what grows by it.
+        loop n in 0 until 7:
+            r = round_at(n / 6 + 0.05)
+            far = if n is 6 then 0 else 0.34 + luck(n + 400) * 0.1
+            tall = if n is 6 then 1.7 else 0.65 + luck(n + 410) * 0.55
+            lean = quat_times(part_turn(vec3(r.y, 0, 0 - r.x), if n is 6 then 0.01 else 0.055 + luck(n + 420) * 0.04), part_turn(vec3(0, 1, 0), luck(n + 430)))
+            put(edit out, t, Prop.crystal, vec3(r.x * far, 0.95 + tall * 0.42, z * 5 + r.y * far), lean, vec3(0.7, tall, 0.7), mix(vec3(0.6, 0.28, 0.95), vec3(0.85, 0.4, 0.95), luck(n + 440)))
+        loop n in 0 until 5:
+            r = round_at(n / 5 + 0.12)
+            put(edit out, t, Prop.boulder, vec3(r.x * 0.62, 0.9, z * 5 + r.y * 0.62), part_turn(vec3(0, 1, 0), luck(n + 450)), vec3(0.42, 0.42, 0.42), vec3(0.5, 0.45, 0.58))
+    plants(edit out, t)
+    out
+
+# Large stones that hold up the middle of each half.
+define edge_stones(edit out: list of Copy, t: Things, side: number):
+    many = 21
+    loop n in 0 until many:
+        r = round_at(n / many)
+        edit far: f32 = 0.5
+        loop _k in 0 until 60:
+            if high_at(r.x * far, side * (5 + r.y * far)) > 0.5: far += 0.05
+        a = luck(n * 3 + side * 50 + 300)
+        size = vec3(0.42 + a * 0.18, 0.85 + luck(n * 3 + side * 50 + 301) * 0.42, 0.62 + a * 0.3)
+        put(edit out, t, Prop.trunk, vec3(r.x * far, 0.42, side * (5 + r.y * far)), quat_times(part_turn(vec3(0, 1, 0), -(n / many) * 1 + (a - 0.5) * 0.09), part_turn(vec3(0, 0, 1), 0.02 + a * 0.02)), size, uneven_paint(vec3(0.62, 0.55, 0.56), n + 340))
+
+define bridge(edit out: list of Copy, t: Things, x: f32):
+    middle = sin(x * 0.55) * 0.35
+    loop n in 0 until 11:
+        z = middle + (n - 5) * 0.29
+        up = 0.1 + 0.24 * (1 - (n - 5) * (n - 5) / 25)
+        put(edit out, t, Prop.trunk, vec3(x + (luck(n) - 0.5) * 0.1, up, z), tipped((n - 5) * 0.011, (luck(n + 9) - 0.5) * 0.02, 0), vec3(1.85, 0.13, 0.27), uneven_paint(vec3(0.66, 0.44, 0.25), n + 20))
+    loop side in [-1, 1]:
+        loop n in 0 until 4:
+            z = middle + (n - 1.5) * 0.92
+            up = 0.35 + 0.22 * (1 - (n - 1.5) * (n - 1.5) / 2.3)
+            put(edit out, t, Prop.trunk, vec3(x + side * 0.95, up, z), tipped(0, luck(n) * 0.1, side * -0.012), vec3(0.2, 0.75, 0.2), vec3(0.5, 0.31, 0.18))
+            if n < 3:
+                next = 0.35 + 0.22 * (1 - (n - 0.5) * (n - 0.5) / 2.3)
+                put(edit out, t, Prop.trunk, vec3(x + side * 0.97, (up + next) * 0.5 + 0.2, z + 0.46), tipped((up - next) * 0.17, 0, 0), vec3(0.1, 0.12, 0.98), vec3(0.6, 0.39, 0.22))
+
+# Trees and stones where no one walks, thick along the edges.
+define plants(edit out: list of Copy, t: Things):
+    edit there: list of Vec3 = [vec3(0, 1, 5), vec3(0, 1, -5)]
+    loop n in 0 until 900:
+        x = (luck(n * 5 + 1000) - 0.5) * 2 * (half_wide - 0.55)
+        z = (luck(n * 5 + 1001) - 0.5) * 2 * (half_long - 0.55)
+        a = luck(n * 5 + 1002)
+        b = luck(n * 5 + 1003)
+        path = to_path(x, z)
+        flat = abs(high_at(x + 0.25, z) - high_at(x - 0.25, z)) + abs(high_at(x, z + 0.25) - high_at(x, z - 0.25)) < 0.16
+        edit room: f32 = 100
+        loop p in there: room = min(room, distance(vec3(p.x, 0, p.z), vec3(x, 0, z)) - p.y)
+        loop p in tower_places(): room = min(room, distance(p, vec3(x, 0, z)) - 1.3)
+        loop side in [-1, 1]:
+            room = min(room, distance(vec3(side * 2.05, 0, 10.9), vec3(x, 0, abs(z))) - 0.7)
+            room = min(room, distance(vec3(side * 1.85, 0, 2), vec3(x, 0, abs(z))) - 0.6)
+        at = vec3(x, high_at(x, z) - 0.03, z)
+        turned = part_turn(vec3(0, 1, 0), b)
+        green = mix(vec3(0.36, 0.62, 0.17), vec3(0.62, 0.74, 0.2), a)
+        dry = flat and to_river(x, z) > 1.55
+        # What is tall stands at the sides and at the back, where it hides nobody.
+        aside = abs(x) > 4.6 or abs(z) > 11.3
+        if n < 330 and dry and path > 1.45 and room > 0.62 and (aside or a > 0.8):
+            size = 0.72 + b * 0.38
+            if aside and z < 9.6:
+                put(edit out, t, if a < 0.55 then Prop.oak else Prop.fir, at, turned, vec3(size, size * (0.95 + a * 0.15), size), if a < 0.55 then (if b > 0.8 then vec3(0.95, 0.55, 0.16) else green) else vec3(0.16 + b * 0.08, 0.5, 0.36))
+                there = append(there, vec3(x, 0.55, z))
+            else:
+                put(edit out, t, Prop.mushroom, at, turned, scale(vec3(1, 1, 1), 0.75 + b * 0.7), if b > 0.5 then vec3(0.92, 0.25, 0.18) else vec3(0.62, 0.32, 0.8))
+                there = append(there, vec3(x, 0.3, z))
+        else if n >= 330 and n < 400 and flat and path > 1.35 and room > 0.45:
+            size = 0.4 + b * 0.55
+            put(edit out, t, Prop.boulder, at, turned, vec3(size, size, size), mix(vec3(0.58, 0.55, 0.6), vec3(0.7, 0.62, 0.56), a))
+            there = append(there, vec3(x, 0.4, z))
+        else if n >= 400 and dry and path > 1.05 and room > 0.1:
+            if a < 0.72: put(edit out, t, Prop.tuft, at, turned, scale(vec3(1, 1, 1), 0.75 + b * 0.6), mix(vec3(0.42, 0.68, 0.18), vec3(0.72, 0.8, 0.26), b))
+            else: put(edit out, t, Prop.flower, at, turned, scale(vec3(1, 1, 1), 0.9 + b * 0.5), if b < 0.35 then vec3(1, 0.98, 0.95) else if b < 0.7 then vec3(0.98, 0.5, 0.68) else vec3(0.62, 0.55, 1))
+
+# --- The battle ---
+
+# What one is doing, and `since` how many seconds.
+type Doing: dropped, walking, fighting, falling
+type Fighter: kind: number, side: number, at: Vec3, way: Vec3, hp: f32, doing: Doing, since: f32, stride: f32, struck: truth, hurt: f32, seed: number
+type Tower: side: number, at: Vec3, hp: f32, most: f32, fell: f32, heart: truth, since: f32, hurt: f32
+type Shot: from: Vec3, to: Vec3, part: f32, quick: f32, side: number, magic: truth, hit: f32
+type Puff: at: Vec3, go: Vec3, age: f32, life: f32, size: f32, paint: Vec3, prop: Prop
+type Battle: folk: list of Fighter, towers: list of Tower, shots: list of Shot, puffs: list of Puff, coins: list of f32, time: f32, next: number, asked: list of Asked, own_until: f32, over: f32, wins: list of number, plans: list of number, shook: f32
+type Asked: kind: number, at: Vec3
+
+most_coins = 10
+
+define new_battle(wins: list of number) -> Battle:
+    edit towers = loop p in tower_places(): collect Tower{side: if p.z > 0 then 0 else 1, at: vec3(p.x, high_at(p.x, p.z), p.z), hp: 24, most: 24, fell: -1, heart: false, since: 0, hurt: 9}
+    loop side in [0, 1]:
+        towers = append(towers, Tower{side: side, at: vec3(0, 0.1, if side is 0 then heart_far else 0 - heart_far), hp: 40, most: 40, fell: -1, heart: true, since: 0, hurt: 9})
+    Battle{folk: [], towers: towers, shots: [], puffs: [], coins: [7, 7, 7], time: 0, next: 1 + (wins[0] * 7 + wins[1] * 11) * 101, asked: [], own_until: 0, over: 0, wins: wins, plans: [0, 2], shook: 9}
+
+define drop(edit b: Battle, kind: number, side: number, at: Vec3):
+    ahead = if side is 0 then vec3(0, 0, -1) else vec3(0, 0, 1)
+    b.folk = append(b.folk, Fighter{kind: kind, side: side, at: vec3(at.x, high_at(at.x, at.z), at.z), way: ahead, hp: mights[kind].hp, doing: Doing.dropped, since: 0, stride: 0, struck: false, hurt: 9, seed: b.next})
+    b.next += 1
+
+# The nearest place where one's own may land.
+define landing(at: Vec3, side: number) -> Vec3:
+    far = if side is 0 then 1 else -1
+    vec3((if at.x < 0 then -1 else 1) * clamp(abs(at.x), lane - 0.8, lane + 0.8), 0, far * clamp(at.z * far, 2.1, 8.6))
+
+define puff(edit b: Battle, at: Vec3, many: number, speed: f32, size: f32, life: f32, paint: Vec3, prop: Prop):
+    loop n in 0 until many:
+        r = round_at(n / many + luck(b.next * 13 + n) * 0.1)
+        up = 0.25 + luck(b.next * 17 + n) * (if prop is Prop.spark then 1.3 else 0.35)
+        go = scale(vec3(r.x, up, r.y), speed * (0.7 + 0.6 * luck(b.next * 19 + n)))
+        b.puffs = append(b.puffs, Puff{at: add(at, scale(go, 0.08)), go: go, age: 0, life: life * (0.7 + 0.6 * luck(b.next * 23 + n)), size: size * (0.7 + 0.6 * luck(b.next * 29 + n)), paint: paint, prop: prop})
+    b.next += 1
+
+dusty = vec3(0.86, 0.77, 0.62)
+
+define has_landed(f: Fighter) -> truth: f.doing is not Doing.falling and (f.doing is not Doing.dropped or f.since > 0.4)
+
+define step(edit b: Battle, dt: f32):
+    b.time += dt
+    b.shook += dt
+    if b.over > 0:
+        b.over += dt
+        if b.over > 7:
+            b = new_battle(b.wins)
+            return
+    plan(edit b, dt)
+    # Where everybody is before anybody moves, so that nobody goes first.
+    before = b.folk
+    towers = b.towers
+    edit left: list of Fighter = []
+    loop i, was in before:
+        edit f = was
+        # Another may have been hit since.
+        f.hp = b.folk[i].hp
+        f.hurt = b.folk[i].hurt + dt
+        f.since += dt
+        go_on(edit b, edit f, i, before, towers, dt)
+        if f.doing is not Doing.falling or f.since < 1.5: left = append(left, f)
+        else: puff(edit b, f.at, 5, 0.8, 0.2, 0.5, dusty, Prop.ball)
+        b.folk[i] = f
+    # Those that were hit after they had their turn.
+    b.folk = loop f in left:
+        edit g = f
+        loop q in b.folk:
+            if q.seed is f.seed: g = q
+        collect g
+    fly(edit b, dt)
+    loop i, was in b.towers:
+        edit t = was
+        t.hurt += dt
+        t.since += dt
+        if t.fell >= 0: t.fell += dt
+        else if not t.heart and t.since > 1.9 and b.over is 0: shoot_from(edit b, edit t)
+        if t.hp <= 0 and t.fell < 0:
+            t.fell = 0
+            b.shook = 0
+            puff(edit b, add(t.at, vec3(0, 0.3, 0)), 16, 2.6, 0.62, 1.1, dusty, Prop.ball)
+            if t.heart:
+                puff(edit b, add(t.at, vec3(0, 1.3, 0)), 26, 5, 0.17, 1.4, team_paints[t.side], Prop.spark)
+                if b.over is 0:
+                    b.over = 0.001
+                    b.wins[1 - t.side] = b.wins[1 - t.side] + 1
+        b.towers[i] = t
+    b.puffs = loop p in b.puffs where p.age + dt < p.life:
+        light = p.prop is Prop.spark
+        drag = if light then 1 - dt * 0.8 else 1 - dt * 3.2
+        go = vec3(p.go.x * drag, p.go.y * drag - (if light then 7 * dt else 0), p.go.z * drag)
+        at = add(p.at, scale(go, dt))
+        collect Puff{..p, at: vec3(at.x, max(at.y, high_at(at.x, at.z) + p.size * 0.3), at.z), go: go, age: p.age + dt}
+
+# Both sides get a coin now and then. Blue plays by itself when nobody does it, out of a purse of its own, so
+# that there is always something to play for.
+define plan(edit b: Battle, dt: f32):
+    loop n in 0 until 3: b.coins[n] = min(b.coins[n] + dt * 0.75, most_coins)
+    loop side in [0, 1]:
+        purse = if side is 0 then 2 else 1
+        kind = b.plans[side]
+        by_hand = side is 0 and b.time < b.own_until
+        if not by_hand and b.over is 0 and b.coins[purse] >= mights[kind].cost + 1 and length(b.folk) < 34:
+            x = if luck(b.next * 3) < 0.5 then 0 - lane else lane
+            drop(edit b, kind, side, landing(vec3(x + luck(b.next * 7) - 0.5, 0, (if side is 0 then 1 else -1) * (3 + luck(b.next * 5) * 4)), side))
+            b.coins[purse] = b.coins[purse] - mights[kind].cost
+            b.plans[side] = to_whole(luck(b.next * 11) * 4.999)
+    loop a in b.asked:
+        b.own_until = b.time + 14
+        if b.coins[0] >= mights[a.kind].cost and b.over is 0:
+            drop(edit b, a.kind, 0, landing(a.at, 0))
+            b.coins[0] = b.coins[0] - mights[a.kind].cost
+    b.asked = []
+
+define go_on(edit b: Battle, edit f: Fighter, me: number, all: list of Fighter, towers: list of Tower, dt: f32):
+    might = mights[f.kind]
+    if f.doing is Doing.falling: return
+    if f.hp <= 0:
+        f.doing = Doing.falling
+        f.since = 0
+        return
+    if f.doing is Doing.dropped:
+        if f.since >= 0.4 and not f.struck:
+            f.struck = true
+            puff(edit b, f.at, if f.kind is 4 then 14 else 9, if f.kind is 4 then 3 else 2.1, if f.kind is 4 then 0.4 else 0.27, 0.6, dusty, Prop.ball)
+            if f.kind is 4: b.shook = 0
+        if f.since < 0.85: return
+        f.doing = Doing.walking
+        f.since = 0
+    # Who is nearest: a fighter, or a tower that stands.
+    edit near: f32 = 1000
+    edit foe = f.at
+    edit one = -1
+    edit tower = -1
+    loop i, o in all:
+        if o.side is not f.side and has_landed(o) and o.hp > 0:
+            d = distance(o.at, f.at) - mights[o.kind].size * 0.3
+            if d < near:
+                near = d
+                foe = o.at
+                one = i
+    loop i, t in towers:
+        d = distance(vec3(t.at.x, f.at.y, t.at.z), f.at) - 0.75
+        if t.side is not f.side and t.fell < 0 and d < near:
+            near = d
+            foe = t.at
+            one = -1
+            tower = i
+    if f.doing is Doing.fighting:
+        if near < 100: f.way = turned_to(f.way, sub(foe, f.at), dt * 9)
+        if f.since > might.beat * 0.45 and not f.struck:
+            f.struck = true
+            if near < might.reach + 0.6: strike(edit b, f, one, tower, foe)
+        if f.since > might.beat:
+            f.doing = Doing.walking
+            f.since = 0
+        return
+    if near < might.reach:
+        f.doing = Doing.fighting
+        f.since = 0
+        f.struck = false
+        return
+    ahead = if f.side is 0 then -1 else 1
+    # How far it has come: from -10 at its own heart to 10 at the other.
+    come = f.at.z * ahead
+    x = if f.at.x < 0 then 0 - lane else lane
+    goal = if near < 3 then foe else if come < 6.4 then vec3(x + luck(f.seed) * 0.9 - 0.45, 0, f.at.z + ahead * 1.6) else vec3(0, 0, ahead * heart_far)
+    edit way = norm(vec3(goal.x - f.at.x, 0, goal.z - f.at.z))
+    # On the bridge one keeps to it.
+    if abs(f.at.z) < 1.9: way = norm(add(way, vec3((x - f.at.x) * (if abs(f.at.x - x) > 0.5 then 2.5 else 0), 0, 0)))
+    loop i, o in all:
+        if i is not me and o.doing is not Doing.falling:
+            apart = vec3(f.at.x - o.at.x, 0, f.at.z - o.at.z)
+            d = magnitude(apart)
+            room = (might.size + mights[o.kind].size) * 0.52
+            if d < room and d > 0.001: way = add(way, scale(apart, (room - d) * 3.2 / d))
+    if b.over > 0: return
+    pace = scale(norm(way), min(magnitude(way), 1.4) * might.speed * dt)
+    x_new = clamp(f.at.x + pace.x, 0.6 - half_wide, half_wide - 0.6)
+    z_new = clamp(f.at.z + pace.z, 0.6 - half_long, half_long - 0.6)
+    f.at = vec3(x_new, floor_high(x_new, z_new), z_new)
+    f.way = turned_to(f.way, way, dt * 6)
+    f.stride += dt * might.speed
+
+# The ground, or the bridge over the river.
+define floor_high(x: f32, z: f32) -> f32:
+    off = z - sin(lane * 0.55) * 0.35 * (if x < 0 then -1 else 1)
+    if abs(off) < 1.7 and abs(abs(x) - lane) < 1.2 then max(0.17 + 0.24 * (1 - off * off / 2.1), 0) else high_at(x, z)
+
+define turned_to(way: Vec3, to: Vec3, much: f32) -> Vec3:
+    wanted = norm(vec3(to.x, 0, to.z))
+    if magnitude(wanted) < 0.5: return way
+    sum = add(way, scale(sub(wanted, way), min(much, 1)))
+    if magnitude(sum) < 0.05 then vec3(way.z, 0, 0 - way.x) else norm(sum)
+
+define strike(edit b: Battle, f: Fighter, one: number, tower: number, foe: Vec3):
+    might = mights[f.kind]
+    if might.reach > 2:
+        up = if f.kind is 3 then 1.35 else 0.75
+        from = add(f.at, add(scale(f.way, 0.6), vec3(0, up, 0)))
+        to = add(foe, vec3(0, if tower >= 0 then 1.1 else 0.6, 0))
+        b.shots = append(b.shots, Shot{from: from, to: to, part: 0, quick: (if f.kind is 3 then 6 else 9) / max(distance(from, to), 0.5), side: f.side, magic: f.kind is 3, hit: might.hit})
+        return
+    there = add(f.at, scale(f.way, 0.95))
+    if f.kind is 4:
+        # The golem hits everybody before it.
+        b.shook = min(b.shook, 0.1)
+        puff(edit b, vec3(there.x, f.at.y, there.z), 9, 2, 0.26, 0.5, dusty, Prop.ball)
+        hurt_near(edit b, there, 1.2, f.side, might.hit)
+    else:
+        puff(edit b, add(there, vec3(0, 0.6, 0)), 5, 2.4, 0.07, 0.35, vec3(1, 0.8, 0.35), Prop.spark)
+        if one >= 0: hurt_one(edit b, one, might.hit)
+        if tower >= 0: hurt_tower(edit b, tower, might.hit)
+
+define hurt_one(edit b: Battle, i: number, hit: f32):
+    if i >= length(b.folk): return
+    edit o = b.folk[i]
+    o.hp -= hit
+    o.hurt = 0
+    b.folk[i] = o
+
+define hurt_tower(edit b: Battle, i: number, hit: f32):
+    edit t = b.towers[i]
+    if b.over > 0: return
+    t.hp -= hit
+    t.hurt = 0
+    b.towers[i] = t
+
+define hurt_near(edit b: Battle, at: Vec3, wide: f32, side: number, hit: f32):
+    loop i in 0 until length(b.folk):
+        o = b.folk[i]
+        if o.side is not side and has_landed(o) and distance(vec3(o.at.x, at.y, o.at.z), at) < wide + mights[o.kind].size * 0.3: hurt_one(edit b, i, hit)
+    loop i in 0 until length(b.towers):
+        t = b.towers[i]
+        if t.side is not side and t.fell < 0 and distance(vec3(t.at.x, at.y, t.at.z), at) < wide + 0.9: hurt_tower(edit b, i, hit)
+
+define shoot_from(edit b: Battle, edit t: Tower):
+    edit near: f32 = 5
+    edit foe = t.at
+    loop o in b.folk:
+        d = distance(o.at, t.at)
+        if o.side is not t.side and has_landed(o) and o.hp > 0 and d < near:
+            near = d
+            foe = o.at
+    if near < 5:
+        t.since = 0
+        from = add(t.at, vec3(0, 2.5, 0))
+        b.shots = append(b.shots, Shot{from: from, to: add(foe, vec3(0, 0.5, 0)), part: 0, quick: 9 / max(distance(from, foe), 1), side: t.side, magic: false, hit: 1.1})
+
+define fly(edit b: Battle, dt: f32):
+    edit left: list of Shot = []
+    loop s in b.shots:
+        part_way = s.part + dt * s.quick
+        if part_way < 1: left = append(left, Shot{..s, part: part_way})
+        else:
+            hurt_near(edit b, s.to, if s.magic then 0.85 else 0.45, s.side, s.hit)
+            if s.magic:
+                puff(edit b, s.to, 10, 2.8, 0.13, 0.5, vec3(0.45, 1, 0.9), Prop.spark)
+                puff(edit b, s.to, 5, 1.3, 0.25, 0.45, vec3(0.75, 0.95, 0.95), Prop.ball)
+            else: puff(edit b, s.to, 3, 1.2, 0.09, 0.3, dusty, Prop.ball)
+    b.shots = left
+
+# --- How they stand and move ---
+
+define swing(part: f32) -> Quat: part_turn(vec3(1, 0, 0), part)
+
+# How far along a blow is: drawn back to -1, struck to 1, and home to 0.
+define blow(u: f32) -> f32:
+    if u < 0.32 then 0 - softly(0, 0.3, u) else if u < 0.46 then softly(0.32, 0.45, u) * 2 - 1 else 1 - softly(0.55, 0.95, u)
+
+define folk_now(edit out: list of Copy, t: Things, f: Fighter, time: f32):
+    might = mights[f.kind]
+    paint = team_paints[f.side]
+    # They look along z when they are made.
+    edit turned = quat_times(facing(f.way), part_turn(vec3(0, 1, 0), 0.25))
+    edit at = f.at
+    edit size = vec3(might.size, might.size, might.size)
+    calm = sin(time * 2.6 + f.seed * 1.7)
+    edit body = swing(calm * 0.004)
+    edit head = quat_times(part_turn(vec3(0, 1, 0), sin(time * 0.9 + f.seed) * 0.05), swing(calm * 0.006))
+    edit right = swing(calm * 0.012)
+    edit left = swing(calm * -0.012)
+    edit legs = [quat_none(), quat_none()]
+    choose f.doing:
+        dropped then:
+            # Falls, lands flat, springs up and settles.
+            fall = clamp(f.since / 0.4, 0, 1)
+            at = add(at, vec3(0, 7 * (1 - fall * fall), 0))
+            after = f.since - 0.4
+            flat = if after < 0 then 0.12 else 0 - 0.42 * exp(after * -7) * cos(after * 19)
+            size = scale(vec3(1 - flat * 0.5, 1 + flat, 1 - flat * 0.5), might.size)
+            if after < 0:
+                right = swing(-0.12)
+                left = swing(-0.12)
+        walking then:
+            s = f.stride * 6.8
+            turns = walk_turns(s)
+            body = turns[0]
+            right = turns[2]
+            left = turns[3]
+            legs = [turns[4], turns[5]]
+            at = add(at, vec3(0, walk_high(s) * 0.07, 0))
+        fighting then:
+            u = f.since / might.beat
+            hit = blow(u)
+            if f.kind is 1:
+                right = quat_times(part_turn(vec3(0, 1, 0), 0 - 0.06 * max(0 - hit, 0)), swing(0.02 * hit))
+                body = quat_times(part_turn(vec3(0, 1, 0), 0.03), swing(if u > 0.45 then -0.02 * hit else 0))
+            else if f.kind is 3:
+                right = swing(0 - 0.09 + 0.07 * hit)
+                left = swing(-0.12 - 0.05 * hit)
+                body = swing(0.02 * hit)
+            else:
+                right = swing(if hit < 0 then hit * 0.19 else hit * 0.17)
+                left = if f.kind is 4 then right else swing(-0.03 * hit)
+                body = quat_times(part_turn(vec3(0, 1, 0), if f.kind is 4 then 0 else 0 - 0.035 * hit), swing(if hit < 0 then hit * 0.03 else hit * 0.055))
+                head = swing(0 - 0.03 * hit)
+                at = add(at, scale(f.way, 0.16 * max(hit, 0)))
+        falling then:
+            # Topples over as the piece it is.
+            over = min(f.since * f.since * 5, 1)
+            back = 0 - 0.25 * over + (if over is 1 then exp((f.since - 0.45) * -6) * 0.03 * abs(sin((f.since - 0.45) * 16)) else 0)
+            turned = quat_times(turned, swing(back))
+            at = add(at, vec3(0, 0.14 * over - max(f.since - 1.1, 0) * 0.4, 0))
+            small = might.size * (1 - softly(1.2, 1.5, f.since) * 0.9)
+            size = vec3(small, small, small)
+            right = swing(-0.14)
+            left = swing(-0.1)
+    # One that is hit shrinks back for a moment.
+    if f.hurt < 0.22 and f.doing is not Doing.dropped:
+        much = 1 - f.hurt / 0.22
+        turned = quat_times(turned, swing(-0.03 * much))
+        size = times(size, vec3(1 + 0.12 * much, 1 - 0.13 * much, 1 + 0.12 * much))
+    foot = quat_times(facing(f.way), part_turn(vec3(0, 1, 0), 0.25))
+    base_turned = if f.doing is Doing.falling then turned else foot
+    base = vec3(might.size, might.size, might.size)
+    out = out + as_kind(t.folk, 0, Copy{at: vec3(at.x, if f.doing is Doing.dropped or f.doing is Doing.falling then at.y else f.at.y, at.z), turned: base_turned, size: if f.doing is Doing.falling then size else base, paint: scale(paint, 0.8)})
+    on_top = add(at, turn(base_turned, vec3(0, 0.1 * size.y, 0)))
+    out = out + posed(t.folk, 1 + arcs + f.kind * joints, t.figures[f.kind], on_top, turned, size, [body, head, right, left, legs[0], legs[1]], paint)
+    if f.doing is not Doing.falling and f.hp > 0:
+        out = out + as_kind(t.folk, arc_of(f.hp / might.hp), Copy{at: vec3(at.x, (if f.doing is Doing.dropped then at.y else f.at.y) + 0.005, at.z), turned: quat_none(), size: base, paint: if f.hurt < 0.12 then vec3(1, 1, 1) else mix(paint, vec3(1, 1, 1), 0.12)})
+
+# Which of the arcs shows that so much is left.
+define arc_of(part_left: f32) -> number: clamp(to_whole(ceil(part_left * arcs)), 1, arcs)
+
+# The foot of a miniature: a thick plate in the colour of the team, with a bit of ground on it.
+define base_mesh() -> Mesh:
+    joined([
+        hard_bit(0, plate(0.46, 0.1), dye(vec3(1, 1, 1), Dye.tinted), vec3(0, 0.05, 0)),
+        hard_bit(0, plate(0.4, 0.05), dye(vec3(0.4, 0.3, 0.2)), vec3(0, 0.09, 0)),
+        hard_bit(0, chunk(vec3(0.12, 0.08, 0.1), 0.02), dye(vec3(0.6, 0.58, 0.6)), vec3(0.28, 0.12, -0.18), tipped(0, 0.1, 0)),
+        form(0, [ball(-0.27, 0.11, -0.16, 0.1, 0.05, 0.09)], dye(vec3(0.45, 0.68, 0.2)))])
+
+# A part of a ring that lies round the foot: how much is left. It begins at the back.
+define arc_mesh(n: number) -> Mesh:
+    edit m = new_mesh()
+    steps = n * 3
+    inner = 0.485
+    outer = 0.575
+    loop i in 0 to steps:
+        r = round_at(0.25 - n / arcs / 2 + i / (arcs * 3))
+        m.corners = append(m.corners, Corner{at: vec3(r.x * inner, 0.07, r.y * inner), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        m.corners = append(m.corners, Corner{at: vec3(r.x * outer, 0.07, r.y * outer), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        m.corners = append(m.corners, Corner{at: vec3(r.x * (outer + 0.02), 0, r.y * (outer + 0.02)), facing: vec3(r.x, 0.3, r.y), on: vec2(0, 0)})
+    loop i in 0 until steps:
+        a = i * 3
+        loop k in 0 until 2:
+            m.faces = append(m.faces, Face{a: (a + k) as u32, b: (a + k + 4) as u32, c: (a + k + 1) as u32})
+            m.faces = append(m.faces, Face{a: (a + k) as u32, b: (a + k + 3) as u32, c: (a + k + 4) as u32})
+    dyed(m, dye(vec3(1, 1, 1), Dye.tinted))
+
+# Where a stone of a tower is `t` seconds after it began to fall.
+define fallen(p: Part, n: number, t: f32) -> Part:
+    r = round_at(luck(n * 3 + 5000))
+    go = vec3(r.x * (0.6 + luck(n * 3 + 5001) * 1.6) + p.at.x * 1.2, 1.2 + luck(n * 3 + 5002) * 2.4, r.y * (0.6 + luck(n * 3 + 5001) * 1.6) + p.at.z * 1.2)
+    rest = 0.12 + luck(n) * 0.12
+    # When it reaches the ground.
+    lands = (go.y + sqrt(go.y * go.y + 2 * 11 * max(p.at.y - rest, 0))) / 11
+    then_t = min(t, lands)
+    at = add(p.at, vec3(go.x * then_t, go.y * then_t - 5.5 * then_t * then_t, go.z * then_t))
+    small = 1 - softly(3 + luck(n + 9), 4 + luck(n + 9), t)
+    Part{..p, at: vec3(at.x, max(at.y, rest) - (1 - small) * 0.3, at.z), turned: quat_times(part_turn(vec3(r.y, 0.4, r.x), then_t * (0.3 + luck(n * 7))), p.turned), size: scale(p.size, max(small, 0.02))}
+
+# --- The program ---
+
+type Seat: turned: f32, tilt: f32, near: f32, slid: f32, up: f32
+type State: render: Render, paint: Paint, things: Things, ground: Copies, water: Copies, still: Given, towers: list of Part, battle: Battle, shown: list of truth, standing: Given
+
+define seat() -> Seat: slot_get("seat", Seat{turned: 0, tilt: 0.98, near: 1, slid: 0, up: 0.2})
+
+define things_now() -> Things:
+    figures = [a_badger(), a_fox(), a_boar(), an_owl(), a_golem()]
+    edit meshes = [base_mesh()]
+    loop n in 1 to arcs: meshes = append(meshes, arc_mesh(n))
+    loop f in figures: meshes = meshes + f.meshes
+    Things{props: mixed(loop p in all_props: collect prop_mesh(p), 44), folk: mixed(meshes, 192), figures: figures}
+
+grass_paint = vec3(0.42, 0.6, 0.18)
+
+define begin(_s: Screen) -> State:
+    t = things_now()
+    nothing: list of Copy = []
+    one_there = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), grass_paint)])
+    State{
+        render: new_render(), paint: new_paint(), things: t,
+        ground: Copies{..copies(model(board_mesh()), one_there, matte), look: some(ground_look())},
+        water: Copies{..copies(model(river_mesh()), one_there, matte), look: some(water_look())},
+        still: keep_data(still_life(t)), towers: tower_parts(), battle: new_battle([0, 0]), shown: [], standing: keep_data(nothing)}
+
+define light_now() -> Daylight:
+    # A lamp over the table: warm from the side, with a cool room round it.
+    Daylight{..day(12), sun: norm(vec3(-0.52, 0.78, 0.42)), sunlight: vec3(3.1, 2.4, 1.5), above: vec3(0.2, 0.32, 0.62), horizon: vec3(0.32, 0.36, 0.52), below: vec3(0.24, 0.17, 0.13), clouds: 0, stars: 0, fog: 400, haze: 0, reach: 17, bright: 1}
+
+define eye_now(it: Seat, s: Screen, shook: f32) -> Eye:
+    shape_of = s.width / max(s.height, 1)
+    shake = 0.12 * max(1 - shook * 2.6, 0)
+    x = sin(shook * 70) * shake
+    y = it.up + cos(shook * 57) * shake
+    # So far away that all of the board is seen. A wide screen sees it from the side, and what is at the bottom of
+    # the picture is left free for the cards.
+    across = shape_of > 1.15
+    at = if across then vec3(it.slid + 1.5, y, x) else vec3(x, y, it.slid + (if shape_of < 0.8 then 2.1 else 0.2))
+    e = eye_round(at, it.turned + (if across then 1.5708 else 0), it.tilt, (if across then max(48 / shape_of, 27) else max(22.4 / shape_of, 31)) * it.near)
+    Eye{..e, fov: 0.62, sharp_at: distance(e.from, at), blur: 0.16}
+
+define frame(before: State, s: Screen) -> State:
+    edit now = before
+    it = seat()
+    hands(edit now, s, it)
+    edit left = min(s.step, 0.1)
+    loop _n in 0 until 6:
+        if left > 0.001:
+            step(edit now.battle, min(left, 0.0334))
+            left -= 0.0334
+    tell_page(now.battle)
+    draw_scene(edit now.render, view(s, eye_now(seat(), s, now.battle.shook), light_now(), lamps_now(now.battle)), all_now(edit now))
+    now
+
+define lamps_now(b: Battle) -> list of Lamp:
+    edit out: list of Lamp = []
+    loop t in b.towers:
+        if t.heart and t.fell < 0: out = append(out, Lamp{at: add(t.at, vec3(0, 1.4, 0)), reach: 4.5, colour: scale(in_sun(team_paints[t.side]), 2.4)})
+    loop o in b.shots:
+        if o.magic: out = append(out, Lamp{at: shot_at(o), reach: 2.6, colour: vec3(0.5, 1.9, 1.6)})
+    out
+
+define in_sun(c: Vec3) -> Vec3: vec3(c.x * c.x, c.y * c.y, c.z * c.z)
+
+define shot_at(o: Shot) -> Vec3:
+    p = mix(o.from, o.to, o.part)
+    arch = (if o.magic then 0.5 else 1.1) * 4 * o.part * (1 - o.part)
+    vec3(p.x, p.y + arch * distance(o.from, o.to) * 0.16, p.z)
+
+define all_now(edit now: State) -> list of Copies:
+    b = now.battle
+    t = now.things
+    # Towers that stand are given to the card once, and again when one falls.
+    standing = loop w in b.towers: collect w.fell < 0
+    if standing is not now.shown:
+        edit stones: list of Copy = []
+        loop w in b.towers:
+            if not w.heart and w.fell < 0:
+                loop p in now.towers: stand_part(edit stones, t, p, w.at, w.side)
+        now.standing = replace_data(now.standing, stones)
+        now.shown = standing
+    edit loose: list of Copy = []
+    edit folk: list of Copy = []
+    loop w in b.towers:
+        if w.heart: heart(edit loose, t, w, b.time)
+        else if w.fell >= 0 and w.fell < 5:
+            loop n, p in now.towers: stand_part(edit loose, t, fallen(p, n, w.fell), w.at, w.side)
+        if w.fell < 0:
+            wide = if w.heart then 2.9 else 1.95
+            folk = folk + as_kind(t.folk, arc_of(w.hp / w.most), Copy{at: vec3(w.at.x, w.at.y + 0.02, w.at.z), turned: quat_none(), size: vec3(wide, 1.3, wide), paint: if w.hurt < 0.12 then vec3(1, 1, 1) else mix(team_paints[w.side], vec3(1, 1, 1), 0.12)})
+    loop p in b.puffs:
+        grown = p.age / p.life
+        size = p.size * (if p.prop is Prop.spark then 1 - grown else softly(0, 0.2, grown) * (1 - softly(0.45, 1, grown)) + 0.02)
+        put(edit loose, t, p.prop, p.at, part_turn(vec3(p.go.z, 1, p.go.x), p.age * 1.4 + p.life), vec3(size, size, size), p.paint)
+    loop o in b.shots:
+        at = shot_at(o)
+        ahead = norm(sub(shot_at(Shot{..o, part: o.part + 0.05}), at))
+        if o.magic:
+            put(edit loose, t, Prop.spark, at, part_turn(vec3(1, 2, 0.5), b.time * 1.7), vec3(0.24, 0.24, 0.24), vec3(0.45, 1, 0.9))
+            loop n in 1 to 4: put(edit loose, t, Prop.spark, shot_at(Shot{..o, part: max(o.part - n * 0.045, 0)}), part_turn(vec3(1, 2, 0.5), b.time + n), scale(vec3(0.16, 0.16, 0.16), 1 - n * 0.18), vec3(0.3, 0.85, 0.85))
+        else:
+            up = asin_part(ahead.y)
+            put(edit loose, t, Prop.arrow, at, quat_times(quat_times(facing(ahead), part_turn(vec3(0, 1, 0), 0.25)), swing(0 - up)), vec3(1.2, 1.2, 1.2), team_paints[o.side])
+    loop f in b.folk: folk_now(edit folk, t, f, b.time)
+    if length(loose) is 0: loose = append(loose, copy(vec3(0, -9, 0), vec3(0.01, 0.01, 0.01), vec3(0, 0, 0)))
+    [now.ground, now.water, in_paint(copies(t.props.model, now.still, matte), now.paint), in_paint(copies(t.props.model, now.standing, matte), now.paint), in_paint(copies(t.props.model, data(loose), matte), now.paint), in_paint(copies(t.folk.model, data(folk), matte), now.paint)]
+
+# How much of a turn that leans so far up. Close enough for an arrow.
+define asin_part(y: f32) -> f32: (y + y * y * y * 0.2) * 0.159
+
+define heart(edit out: list of Copy, t: Things, w: Tower, time: f32):
+    if w.fell >= 0: return
+    paint = scale(team_paints[w.side], if w.hurt < 0.1 then 1.6 else 0.85)
+    up = 1.35 + sin(time * 1.6) * 0.08
+    turned = part_turn(vec3(0, 1, 0), time * 0.06)
+    put(edit out, t, Prop.crystal, add(w.at, vec3(0, up + 0.42, 0)), turned, vec3(1.25, 0.95, 1.25), paint)
+    put(edit out, t, Prop.crystal, add(w.at, vec3(0, up - 0.28, 0)), quat_times(turned, part_turn(vec3(1, 0, 0), 0.5)), vec3(1.25, 0.5, 1.25), paint)
+    loop n in 0 until 4:
+        r = round_at(n / 4 - time * 0.09)
+        put(edit out, t, Prop.crystal, add(w.at, vec3(r.x * 0.72, up + sin(time * 2 + n * 1.6) * 0.12, r.y * 0.72)), turned, vec3(0.28, 0.32, 0.28), scale(gold, 0.9))
+
+# --- Hands and the page ---
+
+public define choose_kind(kind: number): slot_set("kind", clamp(kind, 0, kinds - 1))
+
+public define turn_board(x: f32, y: f32, closer: f32):
+    it = seat()
+    slot_set("seat", Seat{turned: clamp(it.turned - x * 0.005, -0.9, 0.9), tilt: clamp(it.tilt + y * 0.004, 0.3, 1.35), near: clamp(it.near / closer, 0.14, 1.15), slid: it.slid, up: it.up})
+
+public define slide(y: f32): slot_set("seat", Seat{..seat(), slid: clamp(seat().slid - y * 0.03 * seat().near, -9, 9)})
+
+# Two fingers turn the board, so what the first of them began was not a press.
+public define let_go(): slot_set("pressed", 0)
+
+public define coins() -> f32: slot_get("coins", 0 as f32)
+public define cost_of(kind: number) -> number: mights[clamp(kind, 0, kinds - 1)].cost
+public define won(side: number) -> number: slot_get("won {side}", 0)
+# 0 while it goes on, 1 when blue has won and 2 when red has.
+public define ended() -> number: slot_get("ended", 0)
+
+define tell_page(b: Battle):
+    slot_set("coins", b.coins[0])
+    slot_set("won 0", b.wins[0])
+    slot_set("won 1", b.wins[1])
+    edit how = 0
+    if b.over > 0:
+        loop t in b.towers:
+            if t.heart and t.fell >= 0: how = 2 - t.side
+    # The side whose heart fell has lost.
+    slot_set("ended", if how is 0 then 0 else 3 - how)
+
+define hands(edit now: State, s: Screen, it: Seat):
+    loop i, key in ["1", "2", "3", "4", "5"]:
+        if pressed(s, key): choose_kind(i)
+    loop e in s.events:
+        if e.what is "mouse_down" and e.key is "mouse_left":
+            slot_set("pressed", 1)
+            slot_set("from", vec2(e.x, e.y))
+        if e.what is "mouse_up" and e.key is "mouse_left" and slot_get("pressed", 0) is 1:
+            slot_set("pressed", 0)
+            way = way_to(view(s, eye_now(it, s, 9), light_now()), e.x, e.y)
+            from = eye_now(it, s, 9).from
+            if way.y < -0.05: now.battle.asked = append(now.battle.asked, Asked{kind: slot_get("kind", 0), at: add(from, scale(way, from.y / (0 - way.y)))})
+        if e.what is "wheel": turn_board(0, 0, pow(1.1, e.y))
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_left"):
+        from: Vec2 = slot_get("from", last)
+        if slot_get("pressed", 0) is 1 and distance2(from, vec2(s.mouse_x, s.mouse_y)) > 9 * s.scale: slot_set("pressed", 2)
+        if slot_get("pressed", 0) is 2: turn_board((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+
+# --- Without a window ---
+
+define main():
+    if has(arguments, "count"): count_up()
+    else if has(arguments, "still"): _ = still()
+    else: show("Tabletop", 1280, 800, begin, frame)
+
+define count_up():
+    a = monotonic_ms()
+    names = ["badger", "fox", "boar", "owl", "golem"]
+    loop i, f in [a_badger(), a_fox(), a_boar(), an_owl(), a_golem()]:
+        edit faces = 0
+        loop m in f.meshes: faces += length(m.faces)
+        print_line("{names[i]}: {faces} triangles")
+    loop i, p in all_props: print_line("prop {i}: {length(prop_mesh(p).faces)} triangles")
+    b = monotonic_ms()
+    print_line("board: {length(board_mesh().faces)} triangles, tower: {length(tower_parts())} parts, all made in {b - a} ms")
+    edit battle = new_battle([0, 0])
+    edit most = 0
+    loop _i in 0 until 60 * 1800:
+        step(edit battle, 1 / 60)
+        most = max(most, length(battle.folk))
+    print_line("half an hour of battle in {monotonic_ms() - b} ms, at most {most} on the board, won {battle.wins}, {battle.next} seen to")
+
+# orbit run tabletop.or -- still 1200 900 turned tilt near slid seconds file.png
+define still() -> number:
+    n = (i: number) -> number: arguments[i + 1] as number
+    wide = to_whole(n(1))
+    high = to_whole(n(2))
+    choose card_start(wide, high):
+        ok(name) then print_line(name)
+        error(why) then:
+            print_line("no card: {why}")
+            return 0
+    s = Screen{width: wide, height: high, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit now = begin(s)
+    now.render = new_render(1)
+    slot_set("seat", Seat{turned: n(3), tilt: n(4), near: n(5), slid: n(6), up: if n(7) < -5 then 1.12 else 0.2})
+    if n(7) < 0:
+        # All of them in a row, as for a photograph, with nothing before them.
+        loop i, w in now.battle.towers: now.battle.towers[i] = Tower{..w, fell: 9}
+        # -10 is only the first of them, -11 the second, for the cards of the page.
+        loop k in 0 until kinds:
+            if n(7) > -5 or k is -10 - to_whole(n(7)): drop(edit now.battle, k, 0, vec3(0, 0, 0))
+        many = length(now.battle.folk)
+        now.battle.folk = loop i, f in now.battle.folk:
+            x = (i - (many - 1) / 2) * 1.5
+            collect Fighter{..f, at: vec3(x, high_at(x, 8.2), 8.2), way: norm(vec3(if many is 1 then -0.5 else 0, 0, 1)), doing: Doing.fighting, since: 0, struck: true}
+    else:
+        loop _i in 0 until to_whole(n(7) * 30): step(edit now.battle, 1 / 30)
+    loop _i in 0 until 6:
+        now = frame(now, s)
+    require file_write(arguments[9], png_of(wide, high, screen_pixels())) is 1
+    0

@@ -27,7 +27,9 @@ crumble(edit ruins, edit bodies, edit space, edit who, 1 / 60)
   lies in it lifts the surface.
 - **The same every time, everywhere**: only `+ - * /`, `sqrt` and `floor` in 32 bits.
 - **Calm water costs nothing**: it sleeps until something wakes it, and only the wet part of
-  the ground is gone through.
+  the ground is gone through. Water that runs slowly costs half as much as fast water, what
+  floats comes to rest, and stones that the water gets nowhere with are tried more and more
+  seldom.
 
 | | |
 |---|---|

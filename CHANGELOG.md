@@ -11,11 +11,24 @@ versions follow [Semantic Versioning](https://semver.org/).
   `examples/continent` is one to draw, and to go down into.
 - **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
   of one's own for what is far away. Shallow water is green a longer way out.
+- **`heaven` orb** - a sky: air that scatters the light, so that dusk is red and noon is blue by
+  itself, clouds with volume that go with the wind, shade the land and stand in the water, beams
+  of sun between them, moon and stars. The weather of `scenery` makes the clouds of it, and the
+  country without an end has it too. `examples/clouds` is islands in the sea to pull at it from.
+- **Skin from photographs in `face`** - colour, pores and folds that were there, for young and old, and `drawn_down`:
+  the fine hair along a hairline, that one sees through. Brows and lashes are as thin as they are.
+- **People in `motion` and `hero` move as if drawn by hand**, because they are: moves by Quaternius
+  (CC0) hold the body while standing, walking, running, jumping, landing, climbing and carrying, and
+  the feet still stand where they are put. Every game gets it without a change.
 - **`clay` orb** - rock to shape by hand: pull it out, dig in it, smooth it, let a cliff loose in the air. Overhangs
   and arches, only what is touched is made again, and the strokes are all there is to save. `examples/cliff`
   is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
 - **`castle_lines`, `castle_rules` and `plain_castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
   turrets, and houses, where there is ground to stand on.
+- **`look_around` in `fracture`** - a game that waits behind a menu finds out meanwhile what holds
+  up what in its buildings.
+- **`terrain`** - a place asks only about the roads, rivers and shores that lie near it, and the
+  ground is the same to the last bit. `examples/island` is laid out in 0.6 s instead of 1.6.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.
@@ -23,6 +36,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   the sea, the walls of a cave. The card still finds out piece by piece what is seen.
   `examples/island` asks the card for some hundreds of things in a picture, not two thousand.
 - **`water` that lies still costs nothing**, and slow water is counted more seldom.
+- **`cloth`** asks for the ground once for what hangs high up, and **`weather`** counts dry
+  ground four steps at a time: a flag in the wind and a clear day cost half of what they did.
 - **Building in a running game no longer makes it stop.** A new wall across a town took up to a
   quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
   `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
