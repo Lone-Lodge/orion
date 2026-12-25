@@ -41,6 +41,19 @@ versions follow [Semantic Versioning](https://semver.org/).
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
+  finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
+- **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
+  tiles with sixteen drawings for all their edges, layers, mist, and an eye that follows. Pictures are written as text,
+  painted by a function or read from files. `examples/lantern` is a wood with a cave under it to dig in.
+- **`shine` orb** - light in the plane by Holographic Radiance Cascades: whatever is drawn can glow, throw soft
+  shadows and pass light on, for the same price however many lamps there are.
+- **`tiles` orb** - maps of tiles as text, ground for `physics` that one can dig in, and somebody who runs and jumps.
+- **`sound` hears walls and rooms** - `hear_walls` lets a stone wall dull what is behind it, a door let it through, a
+  hall ring as it is built and a cliff answer. What rushes past changes pitch by itself. Making the sound costs a
+  third less than before. `examples/listen` is a house to walk through with the ears.
+- **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
+  and are unpacked as they are heard.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
@@ -436,6 +449,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
   before it draws fewer pixels, and does not keep fewer where that made nothing faster.
+- **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **Clouds seen from below** were one even grey. They now hang lower in some places, let light
   through where they are thin, and are darker under each lump.
 - **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
@@ -564,6 +578,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   prog.or` builds for a page, with the same compiler and runtime as everything else.
 - The `scheduler` orb and the async orb's timer-queue block. All of it was the
   pre-task workaround; nothing used it once real tasks landed.
+- The orbs `ori`, `overlay`, `raster` and `glyphs`, and the part of `typeface` that drew letters into a list of pixels.
+  Only they used each other: `render` and `ui` draw everything on the graphics card.
 
 ## [0.1.0] - 2026-07-28
 

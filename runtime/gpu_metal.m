@@ -267,6 +267,49 @@ static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pixels, COLOUR); }
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
 
+static const MTLPixelFormat layer_formats[PIXELS_COUNT] = {MTLPixelFormatRGBA8Unorm_sRGB, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBC7_RGBAUnorm_sRGB,
+                                                            MTLPixelFormatBC5_RGUnorm, MTLPixelFormatASTC_4x4_sRGB, MTLPixelFormatEAC_RG11Unorm};
+
+i64 gpu_takes(i64 format) {
+    if (format < PIXELS_BC7) return 1;
+    if (format < PIXELS_ASTC) return [device supportsFamily:MTLGPUFamilyMac2];
+    return [device supportsFamily:MTLGPUFamilyApple2];
+}
+
+i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
+    @autoreleasepool {
+        if (w > 16384 || h > 16384 || layers > 2048) return fail(@"this card takes up to 2048 layers of pictures, up to 16384 pixels wide and high");
+        OrionThing *t = [OrionThing new];
+        MTLTextureDescriptor *d = [MTLTextureDescriptor new];
+        d.textureType = MTLTextureType2DArray;
+        d.pixelFormat = layer_formats[format];
+        d.width = (NSUInteger)w;
+        d.height = (NSUInteger)h;
+        d.arrayLength = (NSUInteger)layers;
+        d.mipmapLevelCount = (NSUInteger)levels;
+        d.usage = MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        t.kind = THING_PICTURE;
+        t.picture = [device newTextureWithDescriptor:d];
+        return keep(t);
+    }
+}
+
+/* One of the smaller versions of one layer, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 which, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+    @autoreleasepool {
+        id<MTLTexture> to = thing_at(which).picture;
+        NSUInteger w = MAX(to.width >> level, 1), h = MAX(to.height >> level, 1), side = (NSUInteger)pixels_side(format);
+        pass_end();
+        id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+        [copy copyFromBuffer:thing_at(from).buffer sourceOffset:(NSUInteger)at sourceBytesPerRow:(NSUInteger)row
+             sourceBytesPerImage:(NSUInteger)row * ((h + side - 1) / side) sourceSize:MTLSizeMake(w, h, 1)
+                   toTexture:to destinationSlice:(NSUInteger)layer destinationLevel:(NSUInteger)level destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [copy endEncoding];
+        return 0;
+    }
+}
+
 /* The pixels of a picture, or of the screen for 0, as `list of u32`. */
 void *gpu_pixels(i64 which) {
     @autoreleasepool {
