@@ -13,7 +13,7 @@ import scipy.sparse as sp
 import scipy.sparse.csgraph
 from mathutils import Matrix
 
-OTHERS = "satchel head eye teeth tongue hat blood fuzz stitching pipe_wrench dart lash brow nose Eye beard".split()
+OTHERS = "head eye teeth tongue hat blood fuzz stitching pipe_wrench lash brow nose Eye beard".split()
 
 
 def turned(rig, name, degrees, axis):

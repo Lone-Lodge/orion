@@ -18,7 +18,7 @@ from scipy.spatial import cKDTree
 SIDE = "shoulder uarm elbow farm twist hand grip curl hip thigh knee shin foot toes".split()
 BONES = "hips waist chest neck head".split() + [s + e for e in ("_l", "_r") for s in SIDE]
 I = {b: i for i, b in enumerate(BONES)}
-COUNTS = (88000, 34000, 6000)
+COUNTS = (84000, 36000, 6400)
 # From far away what is small may fall off whole (meshopt_SimplifyPrune).
 FALL = 8
 # His soles go this far under the floor of the film.
@@ -150,6 +150,8 @@ def pulled(V, part_of, names, held):
         if b:
             m = g == i
             np.add.at(W[:, I[b]], v[m], w[m])
+    bag, strap = np.isin(part_of, BAG), np.isin(part_of, STRAP)
+    W[bag | strap] = 0
     sum_ = W.sum(1)
     cloth = np.zeros(len(V), bool)
     cloth[v[~hangs[g]]] = True
@@ -166,6 +168,11 @@ def pulled(V, part_of, names, held):
         m = lost[part_of[lost] == i]
         if np.ptp(V[m], 0).max() < 0.05 or i in HARD:
             W[m] = W[m].mean(0)
+    # The bag hangs at his hip, and its strap lies on the trunk and not on the arms.
+    W[bag] = np.eye(len(BONES))[I["hips"]]
+    arms = [I[k + e] for e in ("_l", "_r") for k in ("shoulder", "uarm", "farm", "hand", "grip", "curl")]
+    W[np.ix_(strap, [I["chest"]])] += W[np.ix_(strap, arms)].sum(1, keepdims=True)
+    W[np.ix_(strap, arms)] = 0
     W /= W.sum(1, keepdims=True)
     # Hoses go from what is still to what moves.
     for ks, a, b, joint, to in (
@@ -177,7 +184,7 @@ def pulled(V, part_of, names, held):
         W[m] = 0
         W[m, I[a]], W[m, I[b]] = 1 - t, t
     # The trunk bends little by little on its way up.
-    trunk = W[:, I["waist"]] + W[:, I["chest"]]
+    trunk = (W[:, I["waist"]] + W[:, I["chest"]]) * ~bag
     y = V[:, 1] - LIFT
     up, low = ss(1.02, 1.30, y), 1 - ss(0.92, 1.12, y)
     soft = (W[:, I["waist"]] > 0.02) & (trunk > 0)
@@ -300,7 +307,7 @@ def simpler(T, p, n, count):
 
 
 def main():
-    global HARD, SLACK_TOP, SLACK_LOW
+    global HARD, SLACK_TOP, SLACK_LOW, BAG, STRAP
     folder, out = sys.argv[1:3]
     V, N, uv, corner, L, part, names, held = read(os.path.join(folder, "laid.blend"))
     things = [l.split()[2] for l in open(os.path.join(folder, "things.txt"))]
@@ -315,6 +322,8 @@ def main():
         "zip_tie.001",
         "zip_tie.004",
     )
+    STRAP = [i for i in which("satchel_strap") if things[i] == "GEO-satchel_strap"]
+    BAG = [i for i in which("satchel") if i not in STRAP]
     SLACK_LOW = which("hoses_lower_arm", "wires_forearm_thick")
     print("read", len(V), len(L), flush=True)
     part_of = np.zeros(len(V), int)
