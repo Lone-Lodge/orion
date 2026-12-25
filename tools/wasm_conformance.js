@@ -48,7 +48,7 @@ const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
   && (!filter || filter.some((s) => f.includes(s)))).sort();
 
 // What a test embeds lies beside it.
-for (const f of fs.readdirSync(TESTS)) if (/\.scene$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
+for (const f of fs.readdirSync(TESTS)) if (/\.(scene|ttf)$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
 
 const checked = { ...process.env, ORION_LEAKS: '1' };
 const run = (exe, args, timeout, env = checked) => new Promise((done) => {
