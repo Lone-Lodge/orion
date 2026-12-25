@@ -33,7 +33,7 @@ once in every step, and a new `goal` may be set at any time.
 | | |
 |---|---|
 | the map | `new_paths` `survey` |
-| ask it | `way` `can_reach` `height_at` `spots` |
+| ask it | `way` `can_reach` `foot_at` `height_at` `spots` |
 | those who walk | `walker` `guide` |
 
 `spots(paths, place, 60, 0.9)` answers where sixty can stand around a place, for a crowd that
