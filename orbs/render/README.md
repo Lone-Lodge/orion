@@ -62,6 +62,7 @@ define main():
   million triangles can be in the world. `render.fault` is how many pixels a piece may be
   from where it should be, 0.6 to begin with. A look of your own is made with
   `own_look(f, cut: true)`.
+- **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **Light bounces** from what is lit to what is not, also from what is outside of the
@@ -118,7 +119,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `only_shadow` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
