@@ -290,6 +290,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
   of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
   Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
+- `orbit run` takes in what is saved while the first version is still being built. It was
+  missed until the code was changed again.
 - A picture that draws a great many kinds of things (more than 4,096 lists lent for one
   picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
