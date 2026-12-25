@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`trail` orb** - what fast things leave behind them: light along a sword, smoke after a rocket, and air that
+  bends what is seen through it. A stroke of four pictures is still an arc.
+- **`glass` orb** - glass that bends what is behind it, clear, coloured or frosted, in panes, blocks, balls and
+  bottles. `render` has `through` and `seen_through` for looks of one's own, and a game without glass pays nothing.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
