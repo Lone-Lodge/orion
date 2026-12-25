@@ -205,6 +205,10 @@ static void thing_later(thing *t) {
     memset(t, 0, sizeof *t);
 }
 
+/* What is lent until the picture is shown. */
+static gift *lent;
+static i64 lent_count, lent_room;
+
 static VkCommandBuffer commands(void) {
     moment *m = &moments[moment_now];
     if (recording) return m->commands;
@@ -297,15 +301,17 @@ static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes
 }
 
 /* The list as a gift for the next draws: a number below 0. */
-#define LENT_ROOM 4096
-static gift lent[LENT_ROOM];
-static unsigned lent_count;
 i64 gpu_lend(const void *list) {
     gift g;
     VkDeviceSize bytes = list_bytes(list);
     list_copy_to(lend(bytes, &g), list, bytes);
-    lent[lent_count % LENT_ROOM] = g;
-    return -(i64)(lent_count++ % LENT_ROOM) - 1;
+    if (lent_count == lent_room) {
+        lent_room = lent_room ? lent_room * 2 : 1024;
+        lent = realloc(lent, (size_t)lent_room * sizeof *lent);
+        if (!lent) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    }
+    lent[lent_count++] = g;
+    return -lent_count;
 }
 
 static void buffer_fill(thing *t, const void *list) {
@@ -729,6 +735,7 @@ i64 gpu_show(void) {
     target = screen_picture;
     if (clear_wanted) pass_begin();
     pass_end();
+    lent_count = 0;
     if (!surface) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
         return 0;
@@ -892,6 +899,9 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
 i64 gpu_close(void) {
     if (!device) return 0;
     pvkDeviceWaitIdle(device);
+    free(lent);
+    lent = NULL;
+    lent_count = lent_room = 0;
     for (i64 i = 1; i < thing_count; i++) thing_end(&things[i]);
     for (int i = 0; i < MOMENTS; i++) {
         moment *m = &moments[i];
