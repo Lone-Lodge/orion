@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`extras` orb** - crowds of people from Blender in clothes that can be mixed. The card works out their movements, in five
+  finenesses by distance: 7,500 people take 10 ms a picture in a page. `examples/bustle` is a market day.
+- **Something to do in `throng`** - `Spot`s say what can be done at a place, and people find a free one, go there and do it.
+- **`villagers` kit** - men and women of a medieval town, no two alike.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
