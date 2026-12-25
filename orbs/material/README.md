@@ -64,7 +64,7 @@ A `coat` is clear lacquer over the bumps, and `sheen` the light in the down of c
 - **`still`** lets it lie still in the world, so that pieces of ground fit each other, and `varied` is how much it changes from metre to
   metre, so that nobody sees that it repeats.
 - **`own_wearing`** draws with a look of your own. `worn_by` answers the `Skin` of a place, to give to
-  `lit_with` in [`render`](../render/README.md).
+  `lit_with` in [`render`](../render/README.md), and `flat_at` reads one material at a place in metres.
 
 ## What it takes
 
