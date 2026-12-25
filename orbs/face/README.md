@@ -7,7 +7,8 @@ a seed, and nobody's likeness is behind it.
 use face
 use voice
 
-form = new_head(made_up(7))                      # once, about a second
+form = new_head(made_up(7))                      # once, about 20 ms
+locks = cut_hair(form, long_cut)
 look = face_look()
 edit f = new_face(7)
 feel(edit f, Feelings{..calm, afraid: 0.8, sad: 0.2})
@@ -18,19 +19,22 @@ shape_mouth(edit f, mouth_at(speech, seconds))
 live(edit f, at, body, dt)
 
 # A picture
-draw_scene(edit r, v, scene + drawn_face(form, f, turned_head(f, at, body), v, look))
+head = turned_head(f, at, body)
+draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_haircut(locks, f, head, v, look)))
 ```
 
 `at` is the middle of the head and `body` the way the body faces. The face looks along z and its left is x.
 
 ## Who it is
 
-- **`Likeness`**: how wide the face is, its jaw, chin, cheeks, brow, nose, eyes, mouth, ears, neck, age, and the colours. 1 is
-  ordinary for most. `some_likeness()` is a plain one, and `made_up(seed)` somebody nobody has seen.
-- **`new_head(likeness, cell)`** makes the head. `cell` is how fine: 0.0022 for a close-up, 0.0034 for a phone, 0.006 for
-  somebody across the street.
-- **Hair** is the orb [`hair`](../hair): `scalp(p)` says where it grows, for `hair_roots`, and `short_hair(form, long)` is a
-  whole crop that needs no moving. `examples/faces` has long hair too.
+- **`Likeness`**: `ways` is how far the head goes in each of 32 ways that heads differ, from about -1.5 to 1.5. The first goes
+  from a man's to a woman's. Then come the colours, `age`, `freckles`, `beard` (shaved, but seen), `ruddy`, brows and
+  lashes. `some_likeness()` is the mean of all, and `made_up(seed)` somebody nobody has seen.
+- **`new_head(likeness, fine, neck)`** makes the head: skin down to the collarbones, eyes, teeth, tongue, lashes and
+  brows. `fine` below 1 leaves out some hairs. `neck` is how many metres of it are kept below the middle of the head, for clothes.
+- **`cut_hair(form, bob_cut, many)`** cuts and combs its hair, and `drawn_haircut` draws it. A `Haircut` is numbers: how
+  long, where it is parted, how it is combed and curled. There are `short_cut`, `side_cut`, `back_cut`, `bob_cut`, `long_cut`
+  and `curly_cut`. For hair to pull and blow in, grow it from `form.mesh` with [`hair`](../hair); `scalp(p)` says where.
 - **`voice_of(likeness)`** is a voice that goes with it, for [`voice`](../voice).
 
 ## How it lives
@@ -40,8 +44,7 @@ draw_scene(edit r, v, scene + drawn_face(form, f, turned_head(f, at, body), v, l
   over into another by way of faces between them.
 - **The eyes go first and the head after**, for as far as the eyes do not reach. `look_away` leaves them to themselves, and then they rest
   on one thing at a time. They blink by themselves, oftener when afraid, and when they jump far. The pupils go by what is felt.
-- **`pull(edit f, "smile_left", 0.6)`** pulls one of the sixteen muscles in `pull_names` on top of all that. `blink_now` blinks.
-- **`pulled(marks, pulls, p)`** says where a place on the skin goes, for what is fastened to it: a scar, a pair of glasses.
+- **`pull(edit f, "smile_left", 0.6)`** pulls one of the 49 muscles in `pull_names` on top of all that. `blink_now` blinks.
 
 `live` is only + - * / and sqrt, so faces are the same on every machine and go back with a [`players`](../players) game.
 A `LivingFace` is a value without the form: save it, send it, or keep a column of them.
@@ -67,8 +70,21 @@ look_to(edit f, head_of(other))
 
 ## What it takes
 
-A face lives a step in 5 to 8 µs. A head of 0.0022 is 56,000 corners, bent on the card. `strands: false` in
-`drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
-that a nose throws a shadow, and `r.bounce = 0`.
+A face lives a step in 5 to 15 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms.
+Hair is 14,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider. `strands: false`
+in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
+that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
+for a face than anything else.
 
-Left out: tears, sweat, wrinkles deeper than the brow's, a beard, and a body. Heads do not get coarser by themselves far off.
+Left out: tears, sweat, a grown beard, and a body. Heads do not get coarser by themselves far off, and cut hair goes with the
+head without lying on the shoulders.
+
+## Where the heads come from
+
+The form and the muscles are made from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by the USC Institute for Creative
+Technologies, under the MIT licence in [LICENSE-ICT-FaceKit](LICENSE-ICT-FaceKit): the mean of many scanned heads and the ways
+they differ. `make/people.py` packs it as `people.head`:
+
+```sh
+python3 orbs/face/make/people.py <folder of ICT-FaceKit>    # needs numpy, trimesh and embreex
+```
