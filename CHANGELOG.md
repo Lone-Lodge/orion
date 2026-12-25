@@ -6,12 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
 - **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
   ending up in a wall, from above, and cameras that are told as in a film (close-up, over
   the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
   can be the camera. In `render` an eye can lean and be out of focus. `examples/cabin` has
   them all.
-=======
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
@@ -183,7 +188,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
-=======
 - **A whole number is no longer taken for the address of a value.** The heap let go of a word
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of

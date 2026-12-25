@@ -13,8 +13,11 @@ typedef struct { XAnyEvent any; XID root, sub; unsigned long time; int x, y, x_r
 typedef struct { XAnyEvent any; XID window; int x, y, width, height; } XConfigureEvent;
 typedef struct { XAnyEvent any; XID type; int format; long data[5]; } XClientEvent;
 typedef struct { unsigned long pixel; unsigned short red, green, blue; char flags, pad; } XColor;
-typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; long room[24]; } XEvent;
-enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, ClientMessage = 33 };
+/* In the first `any.window` is who has the clipboard, in the second who asked. */
+typedef struct { XAnyEvent any; XID asks, selection, target, property; unsigned long time; } XSelectionRequestEvent;
+typedef struct { XAnyEvent any; XID selection, target, property; unsigned long time; } XSelectionEvent;
+typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; long room[24]; } XEvent;
+enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
 
 #define X_FUNCTIONS(X) \
     X(Display *, XOpenDisplay, (const char *)) \
@@ -38,6 +41,11 @@ enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, Focus
     X(int, XNextEvent, (Display *, XEvent *)) \
     X(int, XPeekEvent, (Display *, XEvent *)) \
     X(char *, XGetDefault, (Display *, const char *, const char *)) \
+    X(int, XSetSelectionOwner, (Display *, XID, XID, unsigned long)) \
+    X(int, XConvertSelection, (Display *, XID, XID, XID, XID, unsigned long)) \
+    X(int, XSendEvent, (Display *, XID, int, long, XEvent *)) \
+    X(int, XGetWindowProperty, (Display *, XID, XID, long, long, int, XID, XID *, int *, unsigned long *, unsigned long *, unsigned char **)) \
+    X(int, XFree, (void *)) \
     X(int, XLookupString, (XInputEvent *, char *, int, XID *, void *))
 #define DECLARE(answer, name, params) static answer (*p##name) params;
 X_FUNCTIONS(DECLARE)
@@ -97,17 +105,65 @@ i64 wnd_title(const char *title) {
     return 0;
 }
 
+/* The clipboard on X is the program that copied last: others ask it for the text, and we
+ * ask them. The answer to what we asked comes as an event. */
+static char *copied;
+static XID named(const char *name) { return pXInternAtom(display, name, 0); }
+
+i64 wnd_copy(const char *text) {
+    if (!display) return 0;
+    free(copied);
+    copied = strdup(text);
+    pXSetSelectionOwner(display, named("CLIPBOARD"), window, 0);
+    pXFlush(display);
+    return copied != NULL;
+}
+
+static void give_copied(const XSelectionRequestEvent *r) {
+    XEvent answer = {0};
+    XID utf8 = named("UTF8_STRING"), targets = named("TARGETS"), to = r->property ? r->property : r->target;
+    answer.selection = (XSelectionEvent){.any = {.type = SelectionNotify, .display = display, .window = r->asks}, .selection = r->selection, .target = r->target, .time = r->time};
+    if (copied && r->target == utf8) {
+        pXChangeProperty(display, r->asks, to, utf8, 8, 0, (const unsigned char *)copied, (int)strlen(copied));
+        answer.selection.property = to;
+    } else if (r->target == targets) {
+        long all[] = {(long)targets, (long)utf8};
+        pXChangeProperty(display, r->asks, to, 4 /* a list of names */, 32, 0, (const unsigned char *)all, 2);
+        answer.selection.property = to;
+    }
+    pXSendEvent(display, r->asks, 0, 0, &answer);
+}
+
+static void take_pasted(const XSelectionEvent *s) {
+    if (!s->property) return;
+    XID kind;
+    int bits;
+    unsigned long n, more;
+    unsigned char *text = NULL;
+    pXGetWindowProperty(display, window, s->property, 0, 1 << 20, 1, 0, &kind, &bits, &n, &more, &text);
+    if (text && bits == 8 && kind == named("UTF8_STRING")) event_paste((const char *)text, n);
+    if (text) pXFree(text);
+}
+
+/* What a key writes, or what it asks for together with ctrl. */
+static void write_key(XInputEvent *in) {
+    char latin[16];
+    int n = pXLookupString(in, latin, sizeof latin, NULL, NULL);
+    for (int i = 0; i < n; i++) {
+        unsigned c = (unsigned char)latin[i];
+        if (c >= 32 && c != 127) event_text(c);
+        else if (c == 22) pXConvertSelection(display, named("CLIPBOARD"), named("UTF8_STRING"), named("ORION_PASTED"), window, in->time);
+        else event_command(c);
+    }
+}
+
 static void read_event(XEvent *e) {
     XInputEvent *in = &e->input;
     switch (e->type) {
-    case KeyPress: {
+    case KeyPress:
         event_add(EV_KEY_DOWN, key_of_scan_x(in->code), in->x, in->y);
-        char latin[16];
-        int n = pXLookupString(in, latin, sizeof latin, NULL, NULL);
-        for (int i = 0; i < n; i++)
-            if ((unsigned char)latin[i] >= 32 && latin[i] != 127) event_text((unsigned char)latin[i]);
+        write_key(in);
         break;
-    }
     case KeyRelease:
         /* A key held down says release and press again at the same moment. */
         if (pXPending(display)) {
@@ -115,10 +171,7 @@ static void read_event(XEvent *e) {
             pXPeekEvent(display, &next);
             if (next.type == KeyPress && next.input.time == in->time && next.input.code == in->code) {
                 pXNextEvent(display, &next);
-                char latin[16];
-                int n = pXLookupString(&next.input, latin, sizeof latin, NULL, NULL);
-                for (int i = 0; i < n; i++)
-                    if ((unsigned char)latin[i] >= 32 && latin[i] != 127) event_text((unsigned char)latin[i]);
+                write_key(&next.input);
                 break;
             }
         }
@@ -142,6 +195,8 @@ static void read_event(XEvent *e) {
             event_add(EV_RESIZE, 0, width, height);
         }
         break;
+    case SelectionRequest: give_copied(&e->request); break;
+    case SelectionNotify: take_pasted(&e->selection); break;
     case ClientMessage:
         if ((XID)e->client.data[0] == delete_message) {
             event_add(EV_CLOSE, 0, 0, 0);

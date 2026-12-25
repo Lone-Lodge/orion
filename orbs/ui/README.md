@@ -45,10 +45,10 @@ define frame(it: Game, s: Screen) -> Game:
 
 | | |
 |---|---|
-| to choose in | `button` `card` (a button with anything in it) `toggle` `slider` `choice` `field` |
-| to look at | `title` `words` `bar` `ring` `image` `divider` |
-| to place | `menu` `panel` `column` `row` `grid` `screen` `pinned` `over` `gap` `space` |
-| the same, a little different | `off` `tip` `tinted` `centred` `sized` `grow` |
+| to choose in | `button` `card` (a button with anything in it) `toggle` `slider` `choice` `field` `tabs` `slot` |
+| to look at | `title` `words` `bar` `ring` `image` `patch` `divider` |
+| to place | `menu` `panel` `column` `row` `grid` `screen` `pinned` `over` `gap` `space` `pane` `popup` `layers` `stands` `long_list` |
+| the same, a little different | `off` `tip` `tinted` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `pointed` |
 
 **`menu` or `panel`?** A menu lies in front of all before it, dims it, and takes the keys and
 the pad. A panel is a box to have there while one plays, for mouse and finger. Several things
@@ -65,11 +65,48 @@ screen([
 
 **Keys**: arrows or tab move, enter or space press, left and right change a slider or a
 choice, escape says what `back` holds. On a pad the ways, south and east do the same, and start goes
-back too.
+back too. L1 and r1 turn tabs, page up and page down go through what scrolls.
+
+## Games with much to keep in order
+
+**Dragging.** `drag` says what a thing is, `drop_on` what a place says when something lands
+on it, and `did.carried` is then what was dropped:
+
+```orion
+grid(6, loop i in 0 until 12: collect drop_on(drag(slot([picture_of(bag[i])]), item(i)), into(i)))
+...
+into(to) then: loop w in did.carried: move(edit g, w, to)
+```
+
+With a finger or a mouse one drags. With keys space picks up and puts down, on a pad west,
+and escape or east puts it back. What scrolls follows when one carries to its edge. A place
+that will not have it just now is `drop_on(..., when: false)`, and `carrying(ui)` tells what is
+on its way.
+
+**Windows in the game** are `pane("Harbour", [...], back: [shut])`: moved by the title, in
+front when pressed, always within reach, and closed by a cross that says `back`. The title is
+the name, so two may not have the same.
+
+**The right button**: `also(card(...), orders(n))` says `orders(n)`. A finger that stays does
+the same, north on a pad, or shift and enter. Answer with a `popup([...], close)` in the
+`screen`; it stands where one pressed, and a press beside it says `close`.
+
+**Long lists**: `long_list(ui, "people", 10000, (i: number) -> Part<Wish>: person_row(i))`
+makes only the rows that are seen, so ten thousand cost as much as ten.
+
+**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place`, and
+`layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.
+
+**A rectangle over the game**: `screen([...], sweeps: true)`, and `swept(ui)` tells from where to
+where, in pixels, and when it is `done`. A press without dragging is one with no size.
+
+**Text in a field** is marked with shift, by dragging or by pressing twice, and ctrl (cmd on a
+Mac) with A, C, X and V does what it does everywhere, to and from other programs. On a telephone
+the keyboard comes up when a field is touched.
 
 **For an AI and for tests**, without a window or a card: `read_out(view)` is all that is
 shown as text, a line each, and `press(view, "Sound", value: 0.3)` answers with the `Did`
-the game would have got, or with what there is to press.
+the game would have got, or with what there is to press. `carry(view, "Oil", "into(4)")` drags.
 
 **Colours and letters**: `night()` and `day_theme()` are records to change, `ui.theme =
 Theme{..night(), accent: vec4(0.4, 0.8, 1, 1)}`. `with_fonts` takes other TrueType fonts; its
@@ -84,9 +121,9 @@ at every size and nothing is made anew when they grow. A menu over two panels,
 
 ## What it does not do
 
-- Drag a thing from one place to another, mark or copy text in a field.
-- Bring up a telephone's keyboard for a field.
+- Write on more than one line in a field.
+- Change the size of a `pane` by its corner.
 - Text from right to left, and signs that join, as in Arabic.
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page. `examples/menu` has
-the menus of a whole game.
+the menus of a whole game, and `examples/harbours` is a small strategy game with the rest.

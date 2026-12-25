@@ -72,7 +72,7 @@ else
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, water" "$work/water.page.txt" "water: drawn"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
-    judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel"
+    judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
     fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
     sticks="stick left 0.5 0, stick right 0 1, key_down stick_right, stick left 0 0, stick right 0 0, key_up stick_right"
     grep -qE "SKIP|seen: $fingers, $sticks, " "$work/window.page.txt" || { echo "  page, window: FAIL two fingers and the sticks are not told as they should"; fail=1; }
