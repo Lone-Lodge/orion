@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`weather`, `scenery` and `thunder` orbs** - weather that changes the world. Rain, snow, wind,
+  thunder and mist follow from the air by themselves; the ground gets wet, snow settles and
+  keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
+  it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
+  what one hears. `examples/skies` is a farm to try it on.
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.

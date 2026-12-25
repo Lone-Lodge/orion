@@ -1,0 +1,581 @@
+# A farm on a hillside and the weather over it. Clouds gather and let go, puddles stand on
+# the road, snow settles and keeps every footprint, lightning takes the tallest tree, and the
+# fire runs with the wind through the grass until the rain gets there.
+#
+#   orbit run skies.or           in a window: 1 to 6 bring a weather, 0 lets it be as it
+#                                likes, Q fire, W lightning, E tread, A look, R again, and
+#                                the arrows turn the hour
+#   orbit run skies.or -- count  how long a step takes
+#   orbit web skies.or           for the page, where index.html has the buttons
+#
+# The weather and what it does are `weather`, what one sees of it `scenery` and `vfx`, and what
+# one hears `thunder`.
+
+use gpu
+use motion
+use render
+use rules
+use scenery
+use shape
+use sound (Speakers, new_speakers, listen_from, speak)
+use thunder
+use vfx
+use weather
+use window
+use world
+
+# Something that burns when lightning or burning grass gets to it: `form` 0 is a birch, 1 a
+# spruce and 2 a house. `left` is how much of it has not burnt.
+type Stander: at: Vec3, high: f32, form: number, fire: f32, left: f32
+
+type Farm: sky: Sky, land: Land, standers: list of Stander, tops: list of Vec3, who: World, crowd: Crowd, goals: list of Vec3, scared: f32, steps: number, sail: f32, faces: f32
+
+tick = 0.033333333
+across = 128
+patch = 0.4
+barn = Vec3{x: 3.2, y: 0, z: -4.2}
+mill = Vec3{x: 11.5, y: 0, z: -9}
+
+# --- The ground ---
+
+define dice_at(n: number) -> f32:
+    dice(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), n + 900)
+
+define bump(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    (net(i, k) * (1 - u) + net(i + 1, k) * u) * (1 - v) + (net(i, k + 1) * (1 - u) + net(i + 1, k + 1) * u) * v
+
+define net(i: f32, k: f32) -> f32:
+    dice_at(to_whole(i) * 131 + to_whole(k) + 5000)
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Nearly flat between the houses, with dips where water stays, and hills around it.
+define height(p: Vec3) -> f32:
+    out = sqrt(p.x * p.x + p.z * p.z)
+    hills_there = softly(9, 20, out) * (1 - softly(21, 25, out))
+    0.06 + bump(p.x * 0.45 + 30, p.z * 0.45 + 30) * 0.16 + hills_there * bump(p.x * 0.13 + 7, p.z * 0.13) * 3
+
+define farm_lines() -> list of Line:
+    [
+        drawn(1, "road", [vec3(3, 0, 24), vec3(1.5, 0, 9), vec3(-0.5, 0, 1), vec3(-2, 0, -9), vec3(-5, 0, -24)]),
+        drawn(2, "house", [vec3(-9.5, 0, 3.5), vec3(-4.5, 0, 4.5)]),
+        drawn(3, "house", [vec3(-10, 0, -6), vec3(-6, 0, -7.5)]),
+        Line{..drawn(4, "wall", [vec3(-14, 0, -12), vec3(-6, 0, -14.5), vec3(-4.6, 0, -14.6)]), high: 1.5}
+    ]
+
+# --- What stands there ---
+
+define new_farm(built: list of Built) -> Farm:
+    half = (across - 1) * patch / 2
+    edit heights: list of f32 = []
+    loop i in 0 until across * across: heights = append(heights, height(vec3(i % across * patch - half, 0, i // across * patch - half)))
+    edit g = Farm{sky: new_sky(3), land: new_land(heights, across, patch), standers: [], tops: [], who: new_world(), crowd: new_crowd(), goals: [], scared: 0, steps: 0, sail: 0, faces: 0.6}
+    road = spline(farm_lines()[0].points, 0.5)
+    loop i in 0 to 110: leave_bare(edit g.land, spline_at(road, i * 0.5).at, 1.5)
+    leave_bare(edit g.land, barn, 3.4)
+    leave_bare(edit g.land, mill, 2.6)
+    cover_land(edit g.land, barn, vec3(5.4, 0, 3.8))
+    loop b in built:
+        if b.line.kind is "house":
+            edit top = vec3(0, -100, 0)
+            loop i, p in b.all.parts:
+                if not b.all.done[i]:
+                    if p.at.y + p.size.y * 0.5 > top.y: top = vec3(p.at.x, p.at.y + p.size.y * 0.5, p.at.z)
+                    if p.at.y > 2 and p.size.x * p.size.z > 0.3: cover_under(edit g.land, p)
+            g.standers = append(g.standers, Stander{at: vec3(top.x, height(top), top.z), high: top.y - height(top), form: 2, fire: 0, left: 1})
+    loop i in 0 until 34:
+        way = round_at(i * 0.38196601 + dice_at(i) * 0.05)
+        far = 9 + sqrt(i / 34) * 14
+        at = vec3(way.x * far, 0, way.y * far)
+        if spline_gap(road, at) > 2.6 and distance(at, mill) > 4.5 and distance(at, vec3(-8, 0, 1)) > 7.5 and distance(at, vec3(-8, 0, -7)) > 5 and at.z < 7 + abs(at.x) * 0.3:
+            form = if dice_at(i + 60) < 0.5 then 0 else 1
+            g.standers = append(g.standers, Stander{at: vec3(at.x, height(at) - 0.05, at.z), high: (if form is 0 then 4.4 else 5) + dice_at(i + 90) * 2.6, form: form, fire: 0, left: 1})
+    loop s in g.standers: g.tops = append(g.tops, add(s.at, vec3(0, s.high, 0)))
+    # The mill has a rod of iron that leads lightning down: it draws, and does not burn.
+    g.tops = append(g.tops, add(mill, vec3(0, height(mill) + 7.4, 0)))
+    loop i in 0 until 5:
+        way = round_at(i / 5 + 0.1)
+        at = vec3(way.x * 3 + 1, 0, way.y * 3 + 4)
+        id = create(edit g.who)
+        put(edit g.crowd.figures, g.who, id, figure(person(1.55 + dice_at(i + 300) * 0.3, 0.85 + dice_at(i + 310) * 0.4), vec3(at.x, height(at), at.z), vec3(way.x, 0, way.y), coats[i]))
+        g.goals = append(g.goals, at)
+    g
+
+coats = [Vec3{x: 0.75, y: 0.16, z: 0.12}, Vec3{x: 0.88, y: 0.62, z: 0.12}, Vec3{x: 0.13, y: 0.33, z: 0.52}, Vec3{x: 0.2, y: 0.42, z: 0.3}, Vec3{x: 0.52, y: 0.24, z: 0.42}]
+
+define spline_gap(s: Spline, p: Vec3) -> f32:
+    near = spline_at(s, spline_near(s, p)).at
+    sqrt((near.x - p.x) * (near.x - p.x) + (near.z - p.z) * (near.z - p.z))
+
+# The ground under a part of a roof, however it is turned.
+define cover_under(edit land: Land, p: Part):
+    nx = max(1, to_whole(ceil(p.size.x / 0.3)))
+    nz = max(1, to_whole(ceil(p.size.z / 0.3)))
+    loop i in 0 to nx:
+        loop k in 0 to nz:
+            spot = add(p.at, turn(p.turned, vec3((i / nx - 0.5) * p.size.x, 0, (k / nz - 0.5) * p.size.z)))
+            cover_land(edit land, spot, vec3(0.42, 0, 0.42))
+
+# --- A step ---
+
+# How high the sun is, for what dries and melts.
+define sun_high(hour: f32) -> f32:
+    x = (hour - 12) / 6.5
+    clamp(1 - x * x, 0, 1)
+
+define set_fire(edit g: Farm, at: Vec3) -> truth:
+    edit lit = light_land(edit g.land, at, 0.7)
+    loop i, s in g.standers:
+        near = sqrt((s.at.x - at.x) * (s.at.x - at.x) + (s.at.z - at.z) * (s.at.z - at.z))
+        if near < (if s.form is 2 then 2.6 else 1.2) and s.left > 0.3 and s.fire <= 0:
+            g.standers[i] = Stander{..s, fire: 0.3}
+            lit = true
+    lit
+
+define hit_by(edit g: Farm, hit: Strike):
+    g.scared = 3.5
+    if hit.on >= 0 and hit.on < length(g.standers):
+        s = g.standers[hit.on]
+        # Even in the rain: it is dry inside.
+        if s.left > 0.3: g.standers[hit.on] = Stander{..s, fire: 1}
+    else if hit.on < 0:
+        _ = light_land(edit g.land, hit.at, 0.6)
+
+define stander_on(edit g: Farm, i: number):
+    s = g.standers[i]
+    if s.fire <= 0:
+        # Grass that burns at its foot sets it on fire, unless it is wet.
+        if s.form is not 2 and s.left > 0.3 and g.sky.on_wet < 0.6 and g.sky.on_snow < 0.01 and patch_at(g.land, s.at).fire > 0.4: g.standers[i] = Stander{..s, fire: 0.1}
+        return
+    rain = g.sky.falls * (1 - snows(g.sky) * 0.7)
+    fire = min(1, s.fire + (0.22 - rain * 0.36) * tick)
+    left = max(0, s.left - s.fire * tick * (if s.form is 2 then 0.03 else 0.05))
+    g.standers[i] = Stander{..s, fire: if fire < 0.05 or left < 0.04 then 0 else fire, left: left}
+    # Embers fall, and light what is dry below.
+    if (g.steps + i * 7) % 45 is 0 and fire > 0.5:
+        way = round_at(dice_at(g.steps + i))
+        _ = light_land(edit g.land, add(s.at, vec3(way.x * 1.4 + g.sky.wind.x * 0.15, 0, way.y * 1.4 + g.sky.wind.z * 0.15)), 0.5)
+
+define shelter_wanted(sky: Sky) -> truth:
+    sky.falls * (1 - snows(sky)) > 0.3
+
+# Everybody strolls about, runs for the barn when it rains, and away from fire.
+define walk_on(edit g: Farm):
+    g.scared = max(0, g.scared - tick)
+    dry = shelter_wanted(g.sky)
+    figures = g.crowd.figures.items
+    loop i, f in figures:
+        if (g.steps + i * 71) % 420 is 0:
+            way = round_at(dice_at(g.steps + i * 13))
+            far = 2 + dice_at(g.steps + i * 17) * 7.5
+            g.goals[i] = vec3(1.5 + way.x * far, 0, 5 + way.y * far * 0.8)
+        goal = if dry then add(barn, vec3((i - 2) * 0.85, 0, (i % 2) * 0.9 - 0.4)) else g.goals[i]
+        way = vec3(goal.x - f.at.x, 0, goal.z - f.at.z)
+        far = magnitude(way)
+        fast = (if dry or g.scared > 0 then 3.4 else 1.25) * slowed_at(g.land, f.at)
+        edit wish = if far < 0.35 then vec3(0, 0, 0) else scale(way, min(fast, far * 1.6) / far)
+        loop j, other in figures:
+            if j is not i:
+                x = f.at.x - other.at.x
+                z = f.at.z - other.at.z
+                near = sqrt(x * x + z * z) + 0.01
+                if near < 0.8: wish = add(wish, scale(vec3(x, 0, z), (0.8 - near) * 2 / near))
+        loop s in g.standers:
+            if s.form is not 2 or s.fire > 0:
+                x = f.at.x - s.at.x
+                z = f.at.z - s.at.z
+                near = sqrt(x * x + z * z) + 0.01
+                room: f32 = if s.fire > 0 then 4 else 0.9
+                if near < room: wish = add(wish, scale(vec3(x, 0, z), (room - near) * 1.5 / near))
+        g.crowd.figures.items[i] = Figure{..f, wish: wish}
+    # They stand on what is trodden, and sink into what is loose.
+    land = g.land
+    walk(edit g.crowd, g.who, (p: Vec3) -> f32: height(p) + patch_at(land, p).packed, tick)
+    if g.sky.on_snow > 0.002 or g.steps % 8 is 0:
+        loop i, f in g.crowd.figures.items:
+            feet = g.crowd.feet.items[i]
+            if magnitude(f.speed) > 0.2:
+                tread(edit g.land, feet.foot_left.at, 0.5, 1.5)
+                tread(edit g.land, feet.foot_right.at, 0.5, 1.5)
+
+define step_on(edit g: Farm, hour: f32) -> list of Strike:
+    g.steps += 1
+    hits = weather_on(edit g.sky, edit g.land, g.tops, sun_high(hour), tick)
+    loop hit in hits: hit_by(edit g, hit)
+    loop i in 0 until length(g.standers): stander_on(edit g, i)
+    walk_on(edit g)
+    # The mill turns to the wind, and goes as fast as it blows there.
+    blows = wind_at(g.sky, add(mill, vec3(0, 6, 0)))
+    g.sail += magnitude(blows) * 0.16 * tick
+    side = blows.x * cos(g.faces) - blows.z * sin(g.faces)
+    g.faces += clamp(side * 0.03, -0.25, 0.25) * tick
+    hits
+
+# --- What the page and the window say ---
+
+# `tool` is what the finger does: 0 fire, 1 lightning, 2 tread, 3 look.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, tool: number, again: truth, asked: number
+
+define seat() -> Seat: slot_get("seat")
+
+define sit(s: Seat): slot_set("seat", s)
+
+all_weathers = [Weather.clear, Weather.windy, Weather.rainy, Weather.snowy, Weather.stormy, Weather.foggy]
+
+# 0 to 5: clear, wind, rain, snow, thunder, mist. -1 lets it be as it likes.
+public define bring_weather(which: number): sit(Seat{..seat(), asked: which})
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
+
+public define set_hour(hour: f32): sit(Seat{..seat(), hour: hour})
+
+public define from_the_start(): sit(Seat{..seat(), again: true})
+
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.05, 1.4), far: clamp(it.far / closer, 5, 40)})
+
+type Report: coming: number, degrees: f32, wind: f32, snow: f32, burning: number
+
+define report() -> Report: slot_get("report")
+public define coming_now() -> number: report().coming
+public define degrees_now() -> f32: report().degrees
+public define wind_now() -> f32: report().wind
+public define snow_now() -> f32: report().snow
+public define burning_now() -> number: report().burning
+
+define weather_number(w: Weather) -> number:
+    choose w:
+        clear then 0
+        windy then 1
+        rainy then 2
+        snowy then 3
+        stormy then 4
+        foggy then 5
+
+define tell(g: Farm):
+    edit deep: f32 = 0
+    loop x in [6.0, 10.0, -2.0, -14.0]: deep = max(deep, snow_deep(g.land, vec3(x, 0, 9)))
+    slot_set("report", Report{coming: weather_number(g.sky.coming), degrees: g.sky.warm, wind: magnitude(g.sky.wind), snow: deep * 100, burning: g.land.burning})
+
+# --- Forms ---
+
+# Round to the eye: corners are shared. `on` says how it goes with the wind.
+define turned_mesh(profile: list of Vec2, sides: number, on: Vec2) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: on})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# A tree is one metre high, and stands on y 0.
+define trunk_mesh() -> Mesh:
+    turned_mesh([vec2(0.034, 0), vec2(0.022, 0.12), vec2(0.016, 0.5), vec2(0.004, 0.92)], 8, vec2(1, 0))
+
+define put_ball(edit m: Mesh, at: Vec3, wide: f32, high: f32, seed: number):
+    profile = loop i in 0 to 8:
+        r = round_at(i / 16 - 0.25)
+        collect vec2(max(r.x, 0) * wide, r.y * high)
+    edit ball = turned_mesh(profile, 14, vec2(1, 1))
+    loop i, c in ball.corners:
+        # Lumps of leaves.
+        lump = 0.7 + 0.6 * noise(add(scale(c.at, 26), vec3(seed, 0, 0)))
+        ball.corners[i] = Corner{..c, at: add(at, scale(c.at, lump)), facing: norm(add(c.facing, vec3(0, 0.25, 0)))}
+    join_mesh(edit m, ball)
+
+define birch_mesh() -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 until 20:
+        way = round_at(i * 0.38196601)
+        up = i / 19
+        out = (0.2 + 0.03 * (i % 3)) * (1 - up * 0.85)
+        put_ball(edit m, vec3(way.x * out, 0.34 + up * 0.56, way.y * out), 0.115 - up * 0.035, 0.095 - up * 0.025, i * 3)
+    m
+
+define spruce_mesh() -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 until 7:
+        up = i / 7
+        wide = 0.21 * (1 - up * 0.82)
+        low = 0.1 + up * 0.76
+        edit skirt = turned_mesh([vec2(wide * 0.55, low + 0.015), vec2(wide, low), vec2(wide * 0.5, low + 0.1), vec2(0.004, low + 0.23)], 18, vec2(0.6, 0.7))
+        loop j, c in skirt.corners:
+            # Branches stick out all around.
+            sticks = if j % 19 % 2 is 0 then 1.12 else 0.8
+            skirt.corners[j] = Corner{..c, at: vec3(c.at.x * sticks, c.at.y - (if j % 19 % 2 is 0 then 0.012 else 0), c.at.z * sticks)}
+        join_mesh(edit m, place_mesh(skirt, mat_place(vec3(0, 0, 0), quat_about(vec3(0, 1, 0), i * 0.7), vec3(1, 1, 1))))
+    m
+
+# --- How it is drawn ---
+
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+form_names = ["box", "box", "wedge", "round", "cone"]
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.32, fine: 7}
+bark = Material{rough: 0.92, metal: 0, glow: 0, grain: 0.4, fine: 9}
+leafage = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 6}
+cloth = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.1, fine: 12}
+
+type Drawn: farm: Farm, built: list of Built, render: Render, fx: Vfx, seen: Scenery, ears: Speakers, voices: WeatherVoices, models: list of Model, solid: list of Given, panes: Given, ground: Copies, tufts: Copies, trunks: Copies, crowns: list of Copies, limb: Model, burnt: f32, late: f32, hits: list of Strike
+
+define plain_items() -> Given: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+
+# All that does not move, by form. Wood where a fire has been is black.
+define solid_parts(g: Farm, built: list of Built, form: Form, glass: truth) -> list of Copy:
+    edit out: list of Copy = []
+    loop b in built:
+        loop i, p in b.all.parts:
+            if not b.all.done[i] and p.form is form and (p.paint.x > 0.99) is glass:
+                edit paint = p.paint
+                if b.line.kind is "house":
+                    loop s in g.standers:
+                        if s.form is 2 and s.left < 1:
+                            far = distance(p.at, add(s.at, vec3(0, s.high, 0)))
+                            paint = mix(paint, vec3(0.07, 0.06, 0.055), softly(0.4, -0.4, far - (1 - s.left) * 5) * 0.93)
+                out = append(out, Copy{at: p.at, turned: p.turned, size: p.size, paint: paint})
+    if form is Form.block and not glass: out = out + barn_parts()
+    if form is Form.wedge and not glass: out = append(out, copy(vec3(barn.x, height(barn) + 3.15, barn.z), vec3(5.6, 1.1, 4.1), vec3(0.52, 0.27, 0.2)))
+    if form is Form.pillar and not glass:
+        base = height(mill)
+        loop k in 0 until 9:
+            wide = 3.4 - k * 0.19
+            out = append(out, copy(vec3(mill.x, base + k * 0.66 + 0.3, mill.z), vec3(wide, 0.68, wide), scale(vec3(0.83, 0.79, 0.71), 0.94 + 0.1 * dice_at(k + 700))))
+    if form is Form.cone and not glass: out = append(out, copy(vec3(mill.x, height(mill) + 6.7, mill.z), vec3(2.3, 1.5, 2.3), vec3(0.42, 0.25, 0.2)))
+    out
+
+# An open barn: posts, beams and a roof to stand under.
+define barn_parts() -> list of Copy:
+    wood = vec3(0.42, 0.3, 0.2)
+    base = height(barn)
+    edit out: list of Copy = [copy(vec3(barn.x, base + 2.52, barn.z - 1.7), vec3(5.3, 0.18, 0.18), wood), copy(vec3(barn.x, base + 2.52, barn.z + 1.7), vec3(5.3, 0.18, 0.18), wood)]
+    loop i in 0 until 6: out = append(out, copy(vec3(barn.x + (i % 3 - 1) * 2.5, base + 1.2, barn.z + (if i < 3 then -1.7 else 1.7)), vec3(0.2, 2.7, 0.2), wood))
+    # Boards at the back, and bales of hay.
+    loop i in 0 until 17: out = append(out, copy(vec3(barn.x - 2.5 + i * 0.31, base + 1.2, barn.z - 1.82), vec3(0.28, 2.5, 0.05), scale(vec3(0.5, 0.2, 0.15), 0.85 + 0.3 * dice_at(i + 500))))
+    loop i in 0 until 4: out = append(out, copy(vec3(barn.x - 1.9 + (i % 3) * 1.05 + (if i is 3 then 0.5 else 0), base + 0.3 + (if i is 3 then 0.5 else 0), barn.z - 1.3), vec3(0.98, 0.5, 0.6), vec3(0.78, 0.62, 0.28)))
+    out
+
+# The cap of the mill turns with it, and its four sails go round.
+define mill_parts(g: Farm) -> list of Copy:
+    yaw = quat_about(vec3(0, 1, 0), g.faces)
+    hub = add(vec3(mill.x, height(mill) + 5.9, mill.z), turn(yaw, vec3(0, 0, 1.75)))
+    edit out: list of Copy = [Copy{at: sub(hub, turn(yaw, vec3(0, 0, 0.7))), turned: yaw, size: vec3(0.22, 0.22, 1.7), paint: vec3(0.3, 0.22, 0.16)}]
+    loop i in 0 until 4:
+        turned = quat_times(yaw, quat_about(vec3(0, 0, 1), g.sail + i * 1.5707963))
+        out = append(out, Copy{at: add(hub, turn(turned, vec3(0, 1.75, 0))), turned: turned, size: vec3(0.1, 3.5, 0.08), paint: vec3(0.34, 0.25, 0.18)})
+        flat = quat_times(turned, quat_about(vec3(0, 1, 0), 0.25))
+        out = append(out, Copy{at: add(hub, turn(turned, vec3(0.36, 2, 0))), turned: flat, size: vec3(0.62, 2.8, 0.03), paint: vec3(0.9, 0.86, 0.76)})
+        loop k in 0 until 6: out = append(out, Copy{at: add(hub, turn(turned, vec3(0.34, 0.65 + k * 0.54, 0.03))), turned: flat, size: vec3(0.72, 0.05, 0.05), paint: vec3(0.34, 0.25, 0.18)})
+    out
+
+define tree_items(g: Farm, form: number) -> list of Copy:
+    edit out: list of Copy = []
+    loop i, s in g.standers:
+        if s.form is form or form < 0 and s.form is not 2:
+            turned = quat_about(vec3(0, 1, 0), i * 2.4)
+            size = vec3(s.high, s.high, s.high)
+            if form < 0:
+                pale = if s.form is 0 then vec3(0.82, 0.8, 0.75) else vec3(0.36, 0.25, 0.17)
+                out = append(out, Copy{at: s.at, turned: turned, size: size, paint: mix(vec3(0.05, 0.045, 0.04), pale, softly(0.2, 1, s.left))})
+            else if s.left > 0.1:
+                green = if form is 0 then mix(vec3(0.42, 0.52, 0.17), vec3(0.6, 0.58, 0.18), dice_at(i + 40)) else scale(vec3(0.16, 0.3, 0.17), 0.85 + 0.3 * dice_at(i + 40))
+                # Leaves go from outside in.
+                full = 0.45 + 0.55 * s.left
+                out = append(out, Copy{at: s.at, turned: turned, size: vec3(s.high * full, s.high * (0.8 + 0.2 * s.left), s.high * full), paint: mix(vec3(0.05, 0.04, 0.035), green, softly(0.3, 0.95, s.left))})
+    out
+
+define tuft_items(land: Land) -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 15000:
+        at = vec3((dice_at(i * 3 + 20000) - 0.5) * 47, 0, (dice_at(i * 3 + 20001) - 0.5) * 47)
+        it = patch_at(land, at)
+        if it.most > 0.85 and it.cover < 0.5:
+            broad = bump(at.x * 0.3 + 60, at.z * 0.3 + 60)
+            tall = 0.16 + 0.3 * broad * dice_at(i * 3 + 20002)
+            out = append(out, Copy{at: vec3(at.x, height(at) - 0.01, at.z), turned: quat_about(vec3(0, 1, 0), i), size: vec3(0.8 + broad * 0.6, tall, 0.8 + broad * 0.6), paint: mix(vec3(0.33, 0.44, 0.15), vec3(0.6, 0.56, 0.27), broad)})
+    out
+
+define begin(_s: Screen) -> Drawn:
+    sit(Seat{turned: 0.42, tilt: 0.2, far: 21, hour: 15.5, tool: 3, again: false, asked: -2})
+    built = build(farm_lines(), height, town_rules)
+    g = new_farm(built)
+    edit fx = new_vfx(0.7, 64, 28)
+    seen = new_scenery(edit fx, g.land)
+    edit ears = new_speakers()
+    voices = new_voices(edit ears)
+    solid = loop f in forms: collect keep_data(solid_parts(g, built, f, false))
+    edit stand: list of Stands = []
+    loop i, name in form_names: stand = append(stand, stands(solid[i], name))
+    around(edit fx, stand)
+    tell(g)
+    panes = keep_data(solid_parts(g, built, Form.block, true))
+    Drawn{farm: g, built: built, render: new_render(), fx: fx, seen: seen, ears: ears, voices: voices, models: loop f in forms: collect model(form_mesh(f)), solid: solid, panes: panes,
+        ground: copies(model(ground_mesh(g.land)), plain_items(), matte), tufts: grass(keep_data(tuft_items(g.land))),
+        trunks: copies(model(trunk_mesh()), keep_data(tree_items(g, -1)), bark), crowns: [copies(model(birch_mesh()), keep_data(tree_items(g, 0)), leafage), copies(model(spruce_mesh()), keep_data(tree_items(g, 1)), leafage)],
+        limb: model(turned_mesh([vec2(0.001, -0.5), vec2(0.36, -0.42), vec2(0.5, -0.2), vec2(0.5, 0.2), vec2(0.36, 0.42), vec2(0.001, 0.5)], 14, vec2(0, 0))), burnt: 0, late: 0, hits: []}
+
+define burnt_sum(g: Farm) -> f32:
+    edit sum: f32 = 0
+    loop s in g.standers: sum += 1 - s.left
+    sum
+
+# Trees and houses again as they are when more of them has burnt.
+define renew(edit d: Drawn):
+    sum = burnt_sum(d.farm)
+    if abs(sum - d.burnt) < 0.03: return
+    d.burnt = sum
+    d.trunks = Copies{..d.trunks, items: replace_data(d.trunks.items, tree_items(d.farm, -1))}
+    loop i, c in d.crowns: d.crowns[i] = Copies{..c, items: replace_data(c.items, tree_items(d.farm, i))}
+    loop i, f in forms: d.solid[i] = replace_data(d.solid[i], solid_parts(d.farm, d.built, f, false))
+
+define ground_seen(eye: Vec3, way: Vec3) -> Vec3:
+    edit far: f32 = 0
+    loop _i in 0 until 300:
+        far += 0.25
+        p = add(eye, scale(way, far))
+        if p.y < height(p): break
+    p = add(eye, scale(way, far))
+    vec3(p.x, height(p), p.z)
+
+define use_hands(edit d: Drawn, s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4", "5", "6"]:
+        if pressed(s, key): bring_weather(i)
+    if pressed(s, "0"): bring_weather(-1)
+    loop i, key in ["q", "w", "e", "a"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "r"): from_the_start()
+    if held(s, "left") or held(s, "right"): set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or it.tool is 3 and held(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+    first = pressed(s, "mouse_left")
+    if it.tool is 3 or not (first or held(s, "mouse_left")): return
+    at = ground_seen(v.eye.from, way_to(v, s.mouse_x, s.mouse_y))
+    if it.tool is 0:
+        _ = set_fire(edit d.farm, at)
+    else if it.tool is 1:
+        if first:
+            hit = call_down(edit d.farm.sky, d.farm.land, d.farm.tops, at)
+            hit_by(edit d.farm, hit)
+            d.hits = append(d.hits, hit)
+    else:
+        tread(edit d.farm.land, at, 0.55)
+
+# Fires in trees and roofs.
+define let_burn(edit d: Drawn):
+    t = d.fx.room.time
+    loop i, s in d.farm.standers:
+        if s.fire > 0.05:
+            loop k in 0 until 3:
+                way = round_at(k / 3 + i * 0.3)
+                out = if s.form is 2 then 0.9 else 0.1 * s.high
+                up = if s.form is 2 then s.high - 0.7 + 0.2 * k else s.high * (0.32 + 0.2 * k)
+                at = add(s.at, vec3(way.x * out, up + 0.15 * sin(t * 2 + k), way.y * out))
+                fire(edit d.fx, at, 0.25 + 0.75 * s.fire)
+            if s.fire < 0.6 and d.farm.sky.falls > 0.3: smoke(edit d.fx, add(s.at, vec3(0, s.high * 0.8, 0)), 0.8, vec3(0.72, 0.74, 0.77))
+
+define form_of(k: number) -> Vec3:
+    if k is 4 then vec3(0.88, 0.66, 0.5) else if k > 10 then vec3(0.22, 0.2, 0.24) else vec3(0, 0, 0)
+
+# Coats have a colour each, faces and boots the same for all.
+define dressed(found: list of Bone, k: number) -> list of Bone:
+    own = form_of(k)
+    loop b in found: collect Bone{..b, paint: if own.x > 0 then own else b.paint}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    if seat().again:
+        sit(Seat{..seat(), again: false})
+        sky = d.farm.sky
+        d.farm = new_farm(d.built)
+        # The sky does not start over, only what it has done.
+        d.farm.sky = Sky{..sky, on_snow: 0, on_wet: 0}
+        d.burnt = -1
+        clear_air(edit d.fx)
+    asked = seat().asked
+    if asked > -2:
+        sit(Seat{..seat(), asked: -2})
+        d.farm.sky.by_itself = asked < 0
+        if asked < 0: d.farm.sky.left = 0
+        else: bring(edit d.farm.sky, all_weathers[asked])
+    it = seat()
+    away = it.far * max(1, 1.1 / sqrt(s.width / max(s.height, 1)))
+    seen_from = eye_round(vec3(0, 1.8, 0), it.turned, it.tilt, away)
+    eye = Eye{..seen_from, from: vec3(seen_from.from.x, max(seen_from.from.y, height(seen_from.from) + 0.7), seen_from.from.z)}
+    use_hands(edit d, s, view(s, eye, day(it.hour)), it)
+    d.late = min(d.late + s.step, tick * 3)
+    loop:
+        if d.late < tick: break
+        d.late -= tick
+        hits = step_on(edit d.farm, it.hour)
+        d.hits = d.hits + hits
+    tell(d.farm)
+    renew(edit d)
+    let_burn(edit d)
+    right = norm(cross(sub(eye.at, eye.from), vec3(0, 1, 0)))
+    listen_from(edit d.ears, eye.from, right)
+    hear_weather(edit d.voices, edit d.ears, d.farm.sky, d.hits)
+    speak(edit d.ears)
+    sky = d.farm.sky
+    light = sky_light(day(it.hour), sky, d.seen)
+    v = view(s, eye, light, lights(d.fx) + flash_lamps(d.seen))
+    flying = show_weather(edit d.seen, edit d.fx, sky, d.farm.land, d.hits, v)
+    d.hits = []
+    d.render.fog = sky_fog(sky)
+    glow = Material{rough: 0.2, metal: 0, glow: 0.15 + max(light.stars, grey(sky) * 0.6) * 0.9, grain: 0.1, fine: 3}
+    # A tree right before the eye would hide all the rest.
+    crowns = loop c in d.crowns: collect swaying(d.seen, Copies{..c, from: 6})
+    edit all = [ground_copies(d.seen, d.ground), copies(d.models[0], d.panes, glow), outside(d.seen, copies(d.models[0], data(mill_parts(d.farm)), masonry)), swaying(d.seen, d.trunks), crowns[0], crowns[1]]
+    loop i, m in d.models: all = append(all, outside(d.seen, copies(m, d.solid[i], masonry)))
+    people = d.farm.crowd
+    nobody: Column<Body> = new_column()
+    bent = skeletons(people, nobody, d.farm.who)
+    loop k in 0 until bone_count:
+        found = dressed(bones(people, d.farm.who, bent, k), k)
+        if length(found) > 0: all = append(all, copies(d.limb, data(found), cloth))
+    all = append(all, meadow(d.seen, d.tufts))
+    draw_scene(edit d.render, v, all + flying + stir(edit d.fx, v))
+    d
+
+# --- Without a window ---
+
+# A thunderstorm over dry grass, then snow, without anything drawn.
+public define do_all() -> number:
+    edit g = new_farm(build(farm_lines(), height, town_rules))
+    g.sky.by_itself = false
+    bring(edit g.sky, Weather.windy)
+    loop i in 0 until 3600:
+        if i is 300: _ = set_fire(edit g, vec3(8, 0, 9))
+        if i is 700: bring(edit g.sky, Weather.stormy)
+        if i is 2000: bring(edit g.sky, Weather.snowy)
+        _ = step_on(edit g, 12)
+    edit sum = g.steps
+    loop i, p in g.land.patches: sum = (sum * 31 + to_whole(p.wet * 65536) + to_whole(p.fuel * 65536) * 7 + to_whole((p.snow + p.packed) * 65536) * 13 + i) % 1000000007
+    sum
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Weather over a farm", 1280, 800, begin, frame)
+
+define count_up():
+    t = monotonic_ms()
+    sum = do_all()
+    print_line("3600 steps in {monotonic_ms() - t} ms, sum {sum}")
