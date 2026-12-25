@@ -104,7 +104,8 @@ async function swarm() {
 
 // A castle that is shot at falls the same way on all cores and on the page's only one.
 // So does a car with a trailer over hills and a hanging bridge, a town that is torn down,
-// a crowd that is led up a stair, and somebody who is steered through a ruin.
+// a crowd that is led up a stair, one that finds its way through a wall that falls, and somebody who is
+// steered through a ruin.
 // Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
@@ -120,6 +121,8 @@ async function same_fall(name) {
   // The time slider hands over whole numbers, and gets them back.
   if (program.now_at && typeof program.now_at() !== 'bigint') throw new Error('now_at does not give a whole number');
   const sum = String(program.sum());
+  // As the page's time slider does it: a whole number is a BigInt there.
+  if (name === 'seekers') program.turn_back(BigInt(program.now_at() - 5n));
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
 
@@ -134,6 +137,22 @@ async function blaze() {
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'blaze.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
   const sum = String(host.start(instance).do_all());
   if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
+}
+
+// Rules that are given as text do the same in a page, where the page has to give them.
+async function magic() {
+  const source = path.join(TMP, 'magic.or');
+  for (const name of ['magic.or', 'magic.rules']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'magic.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  for (const byte of fs.readFileSync(path.join(TMP, 'magic.rules'))) program.type_in(BigInt(byte));
+  program.take_rules();
+  program.do_all();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
 }
 
 // The same lines become the same stones on the page, with nothing drawn, and going back and forth in time
@@ -340,10 +359,11 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'tower']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'seekers', 'tower']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
+    await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
