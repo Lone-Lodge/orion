@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+<<<<<<< HEAD
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
@@ -13,6 +14,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
+=======
+>>>>>>> origin/claude/futures-17981649867101
 - **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
   should hold, and it tells whether it does, the shortest way to make it go wrong, how many
   the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
@@ -21,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   moment in many ways and `best_future` chooses, which is a player that needs no training.
   `keep_watch` plays beside the running game and tells when a change breaks a goal, or mends
   it. `examples/futures` is a rocket that lands so, with three goals to try to break.
+<<<<<<< HEAD
 - **`players` orb** - several players in the same world. Only what the hands do is sent; what
   one does is seen at once, and time is turned back where a guess about the others was
   wrong. Works over a net that is late and loses things, and one can come and go at any time.
@@ -43,10 +47,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   out from the rules of `ability` what would help: fire is put out with water from the well
   because the rules say so. They share the work, hand on buckets, and can say why they do
   what they do. `examples/neighbours` is a village to light and see.
+=======
+>>>>>>> origin/claude/futures-17981649867101
 - **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
   jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
   something happened, and the rules can change while it runs. `examples/magic` is a glade to
   try them in.
+<<<<<<< HEAD
 - **`film` orb** - scenes on a timeline, written as text: who stands where, what is said,
   heard, lit and seen. They go over into play and back, choices turn the story, and time can
   be dragged and the text changed while it is shown. `examples/stranded` is a film to play.
@@ -86,6 +93,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
   of them to pull and cut in.
 >>>>>>> origin/claude/project-thread-p131xo
+=======
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
+>>>>>>> origin/claude/futures-17981649867101
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of
