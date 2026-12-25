@@ -230,7 +230,7 @@ function screenWindow(canvas) {
 
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
-function screenCard(device, adapter, canvas) {
+function screenCard(device, adapter, canvas, canWait) {
   const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -243,6 +243,11 @@ function screenCard(device, adapter, canvas) {
   const groups = new Map();
   // What `orionMeter` shows: calls for this picture, and what the card took.
   const tally = { draws: 0, runs: 0, took: 0, last: { draws: 0, runs: 0 } };
+
+  // A new shader takes the browser up to a second to make ready, and made at once it holds up
+  // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits.
+  let making = [];
+  const begin = (made) => { if (canWait) making.push(made().catch(() => {})); };
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -461,20 +466,30 @@ function screenCard(device, adapter, canvas) {
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
       // A pipeline is for one kind of picture; that for light is made when it is needed.
       const made = {};
-      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline({
+      const plan = (format) => ({
         layout: it.layout,
         vertex,
         fragment: { module, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
         depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
-      }));
-      it.pipeline(FORMAT);
+      });
+      // One that went wrong is made once more when it is used, and then the page says why.
+      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline(plan(format)));
+      for (const format of [FORMAT, LIGHT]) begin(async () => { made[format] = await device.createRenderPipelineAsync(plan(format)); });
       return keep(it);
     },
     work(turns) {
       const it = { kind: 4, number: ++numbers, ...layoutOf([turns], GPUShaderStage.COMPUTE) };
-      it.pipeline = device.createComputePipeline({ layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } });
+      const plan = { layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } };
+      let made = null;
+      it.pipeline = () => (made ||= device.createComputePipeline(plan));
+      begin(async () => { made = await device.createComputePipelineAsync(plan); });
       return keep(it);
+    },
+    async shadersReady() {
+      const all = making;
+      making = [];
+      await Promise.all(all);
     },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];
@@ -515,7 +530,7 @@ function screenCard(device, adapter, canvas) {
         passEnd();
         counting = commands().beginComputePass();
       }
-      counting.setPipeline(it.pipeline);
+      counting.setPipeline(it.pipeline());
       counting.setBindGroup(0, given);
     },
     run(work, turns) {
@@ -601,6 +616,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
   const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
+  // A page may not stand still, so what waits for the card stops the program and goes on
+  // with it later. Not every browser can yet.
+  const waits = asked.has('card_read') || asked.has('card_ready'), canWait = 'Suspending' in WebAssembly;
   let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
 
   // The card can only be waited for before the program begins.
@@ -610,7 +628,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     else {
       const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
       const device = await adapter.requestDevice({ requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
-      card = screenCard(device, adapter, canvas);
+      card = screenCard(device, adapter, canvas, canWait);
       device.onuncapturederror = (e) => {
         if (!failed) write(`orion: the graphics card said no: ${e.error.message}\n`, true);
         failed = new OrionExit(1);
@@ -630,9 +648,6 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     bytes(at, whole.length).set(whole);
     return whole.length;
   };
-  // A page may not stand still, so what waits for the card stops the program and goes on
-  // with it later. Not every browser can yet.
-  const waits = asked.has('card_read'), canWait = 'Suspending' in WebAssembly;
   const read = async (id, at, n) => {
     const items = await card.read(id, n);
     bytes(at, items.length).set(items);
@@ -683,6 +698,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       says = id;
       return 0;
     },
+    card_ready: canWait ? new WebAssembly.Suspending(() => card.shadersReady()) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),
