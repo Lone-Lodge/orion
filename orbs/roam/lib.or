@@ -32,7 +32,8 @@ public type Home: east: i32, south: i32
 #   missing what is still to be made, the most urgent first
 #   gone    the things that gave their place to others in the last `make_more`: give back here
 #           what they held on the card, or keep what somebody has changed
-public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, at_once: number, gone: list of thing
+#   fits    `fine`, or less while there is no room for all that would be
+public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, fits: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, at_once: number, gone: list of thing
 
 # Squares `least` metres wide and up to `sizes - 1` times twice that, `far` metres around
 # somebody. Room for more than can be seen at once is what lets one turn round without
@@ -40,7 +41,7 @@ public type Roam given thing: least: number, sizes: number, far: f32, fine: f32,
 # no example: says its type where it is made - proven by test_there_is_never_a_hole
 public define new_roam given thing (least: number, sizes: number, far: f32, room: number, fine: f32 = 2) -> Roam<thing>:
     require least > 0 and sizes > 0 and sizes < 30 and far > 0 and room > 0 and fine > 0
-    Roam{least: least, sizes: sizes, far: far, fine: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, at_once: 1, gone: []}
+    Roam{least: least, sizes: sizes, far: far, fine: fine, fits: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, at_once: 1, gone: []}
 
 # --- Squares ---
 
@@ -147,11 +148,13 @@ public define roam_to given thing (edit r: Roam<thing>, home: Home, eye: Vec3, g
     edit open: list of Square = []
     loop s in largest_near(r, home, eye, ahead): open = append(open, s)
     edit n = 0
+    edit seen = 0
     loop:
         if n >= length(open): break
         s = open[n]
         n += 1
         slot = made_at(r, s)
+        if slot >= 0: seen += 1
         off = nearest(r, home, s, eye, ahead)
         haste = off / (r.least << s.size)
         if slot < 0:
@@ -161,7 +164,7 @@ public define roam_to given thing (edit r: Roam<thing>, home: Home, eye: Vec3, g
         r.wanted[slot] = turn
         # An old one is shown until there is a new one, and that comes first of all.
         if r.late[slot]: asked = append(asked, Asked{square: s, haste: haste - 1000})
-        if s.size is 0 or haste >= r.fine:
+        if s.size is 0 or haste >= r.fits:
             shown = append(shown, slot)
             continue
         edit whole = true
@@ -178,6 +181,8 @@ public define roam_to given thing (edit r: Roam<thing>, home: Home, eye: Vec3, g
         else:
             shown = append(shown, slot)
     r.shown = shown
+    # So much less than there is room for that it does not go back and forth.
+    if length(asked) is 0 and r.fits < r.fine and seen < r.room * 0.7: r.fits = min(r.fine, r.fits * 1.05)
     if length(asked) > 1: asked = sorted(asked, order_of{less: (a: Asked, b: Asked): a.haste < b.haste})
     r.missing = loop a in asked: collect a.square
 
@@ -212,6 +217,7 @@ public define make_more given thing (edit r: Roam<thing>, ms: f32, make: functio
     r.gone = []
     began = monotonic_ms()
     edit done = 0
+    edit full = false
     loop:
         left = length(r.missing) - done
         if left <= 0: break
@@ -227,8 +233,14 @@ public define make_more given thing (edit r: Roam<thing>, ms: f32, make: functio
                 some(it) then:
                     slot = keep_it(edit r, missing[done + i], it)
                     if slot >= 0: new = append(new, slot)
+                    else: full = true
                 none then continue
         done += count
+        if full:
+            # All there is room for is seen. The same would be made over and over, so the
+            # world gets a little coarser instead, until it fits.
+            r.fits = max(r.fits * 0.9, 0.1)
+            break
         now = monotonic_ms()
         # As many at a time as there is time for: it differs between machines and things.
         if now - from > ms and r.at_once > 1: r.at_once = r.at_once // 2
@@ -238,7 +250,7 @@ public define make_more given thing (edit r: Roam<thing>, ms: f32, make: functio
     new
 
 # Its place: that of the old one, a new one, or that of whom nobody has asked for the longest.
-# -1 when all there is room for is seen, and then what is there will have to do.
+# -1 when all there is room for is seen.
 define keep_it given thing (edit r: Roam<thing>, s: Square, it: thing) -> number:
     edit slot = made_at(r, s)
     if slot < 0:
@@ -308,6 +320,22 @@ define test_there_is_never_a_hole():
         _ = make_more(edit r, 0, same)
         gone += length(r.gone)
     require length(r.things) <= 400 and gone > 100
+
+define test_a_world_too_large_for_its_room_gets_coarser():
+    edit r: Roam<Square> = new_roam(32, 5, 700, 150)
+    eye = vec3(1000, 0, -333)
+    loop _i in 0 until 300:
+        roam_to(edit r, start, eye)
+        _ = make_more(edit r, 1000, same)
+    require waiting(r) is 0 and length(r.missing) is 0 and r.fits < 2
+    turn = r.turn
+    loop _i in 0 until 20:
+        roam_to(edit r, start, eye)
+        require length(make_more(edit r, 1000, same)) is 0
+    require r.turn is turn + 20 and over(r, start, eye) is 1
+    # It is as fine as before by whom it is nearest to.
+    slot = made_at(r, square_at(r, start, eye, 0))
+    require slot >= 0 and has(r.shown, slot)
 
 define test_what_is_near_is_fine():
     edit r: Roam<Square> = new_roam(32, 5, 700, 1000)

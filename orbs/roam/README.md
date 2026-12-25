@@ -35,6 +35,7 @@ loop slot in trees.shown: draw_wood(trees.things[slot])
 ## What to look out for
 
 - `room` has to hold all that is seen at once and what replaces it. When it is too small the
-  finest is never shown, and making it is tried over and over.
+  world is shown coarser until it fits; `fits` says how fine it got, and `fine` is what was
+  asked for.
 - What somebody has changed is not in the square: keep it yourself, let `make` look at it,
   and say where with `look_again`.
