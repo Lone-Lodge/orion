@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `water` and `ui`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `water`, `ui` and `vista`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -25,7 +25,7 @@ judge() {
     grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
 }
 
-for name in card render vfx glb cloth water ui window; do
+for name in card render vfx glb cloth water ui vista window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -47,6 +47,8 @@ limit 100 "$work/water" > "$work/water.txt" 2>&1
 judge water "$work/water.txt" "water: drawn"
 limit 100 "$work/ui" > "$work/ui.txt" 2>&1
 judge ui "$work/ui.txt" "ui: drawn"
+limit 200 "$work/vista" > "$work/vista.txt" 2>&1
+judge vista "$work/vista.txt" "vista: seen"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -screen 0 800x600x24 > /dev/null 2>&1 &
@@ -63,7 +65,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth water ui window; do
+    for name in card render vfx glb cloth water ui vista window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -75,6 +77,7 @@ else
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, water" "$work/water.page.txt" "water: drawn"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
+    judge "page, vista" "$work/vista.page.txt" "vista: seen"
     judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
     fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
     sticks="stick left 0.5 0, stick right 0 1, key_down stick_right, stick left 0 0, stick right 0 0, key_up stick_right"
