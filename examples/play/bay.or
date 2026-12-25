@@ -1,0 +1,142 @@
+# A boat in the evening, and lanterns to gather. The arrow keys steer, or a held finger or
+# mouse button: the boat goes there.
+#
+#   orbit run bay.or                 in a window
+#   orbit run --page bay.or          in a web page
+#
+# Leave it running, and change bay.scene, or the code below. README.md has more to try.
+use play
+use render
+
+type Parts: at: maybe Vec3, speed: maybe f32, light: maybe f32, size: maybe f32, hour: maybe f32
+
+type Boat: at: Vec3, way: f32, going: f32, speed: f32
+type Lantern: path: text, spot: Vec3, light: f32, is_taken: truth
+type Rock: spot: Vec3, size: f32
+type Game: boat: Boat, lanterns: list of Lantern, rocks: list of Rock, hour: f32, time: f32
+
+define new_game() -> Game: Game{boat: Boat{at: vec3(0, 0, 0), way: 0, going: 0, speed: 8}, lanterns: [], rocks: [], hour: 18, time: 0}
+
+define or_else(said: maybe f32, usual: f32) -> f32:
+    choose said:
+        some(value) then value
+        none then usual
+
+define place_of(has: Parts) -> Vec3:
+    choose has.at:
+        some(at) then at
+        none then vec3(0, 0, 0)
+
+# --- The scene, and the game ---
+
+define stand(before: Game, scene: Scene<Parts>) -> Game:
+    edit g = before
+    edit lanterns: list of Lantern = []
+    edit rocks: list of Rock = []
+    loop thing in scene.things:
+        has = thing.has
+        if has.hour is not none: g.hour = or_else(has.hour, 18)
+        if has.speed is not none: g.boat = Boat{..g.boat, speed: or_else(has.speed, 8)}
+        if has.size is not none: rocks = append(rocks, Rock{spot: place_of(has), size: or_else(has.size, 2)})
+        # One that has been taken stays taken.
+        if has.light is not none: lanterns = append(lanterns, Lantern{path: thing.path, spot: place_of(has), light: or_else(has.light, 7), is_taken: is_gone(before, thing.path)})
+    g.lanterns = lanterns
+    g.rocks = rocks
+    g
+
+define is_gone(g: Game, path: text) -> truth:
+    loop lantern in g.lanterns:
+        if lantern.path is path: return lantern.is_taken
+    false
+
+define has_now(g: Game, path: text) -> maybe Parts:
+    nothing = Parts{at: none, speed: none, light: none, size: none, hour: none}
+    if path is "sky": return some(Parts{..nothing, hour: some(g.hour)})
+    if path is "red": return some(Parts{..nothing, at: some(g.boat.at), speed: some(g.boat.speed)})
+    loop lantern in g.lanterns:
+        if lantern.path is path: return if lantern.is_taken then none else some(Parts{..nothing, at: some(lantern.spot), light: some(lantern.light)})
+    none
+
+# --- A sixtieth of a second ---
+
+define step(before: Game, s: Screen) -> Game:
+    edit g = before
+    steer = steering(g, s)
+    edit boat = g.boat
+    boat.way = boat.way + steer.x * 0.045
+    boat.going = boat.going + (steer.y * boat.speed - boat.going) * 0.03
+    ahead = add(boat.at, scale(vec3(sin(boat.way), 0, 0 - cos(boat.way)), boat.going / 60))
+    boat.at = beside_rocks(ahead, g.rocks)
+    g.boat = boat
+    g.time = g.time + 1 / 60
+    g.lanterns = loop lantern in g.lanterns: collect Lantern{..lantern, is_taken: lantern.is_taken or distance(lantern.spot, boat.at) < 1.6}
+    g
+
+# How much to turn, and how much sail there is.
+define steering(g: Game, s: Screen) -> Vec2:
+    if held(s, "mouse_left"):
+        # The boat is in the middle of the picture, and the finger is where to go.
+        x = s.mouse_x - s.width / 2
+        y = s.mouse_y - s.height * 0.55
+        return vec2(clamp(sin(atan2(x, 0 - y) - g.boat.way) * 2, -1, 1), 1)
+    right = is_down(s, "right", "d") - is_down(s, "left", "a")
+    vec2(right, is_down(s, "up", "w") - 0.4 * is_down(s, "down", "s"))
+
+define is_down(s: Screen, key: text, other: text) -> f32: if held(s, key) or held(s, other) then 1 else 0
+
+define beside_rocks(at: Vec3, rocks: list of Rock) -> Vec3:
+    edit out = at
+    loop rock in rocks:
+        away = sub(out, rock.spot)
+        room = rock.size * 0.6 + 0.7
+        far = distance(out, rock.spot)
+        if far < room and far > 0.01: out = add(rock.spot, scale(norm(away), room))
+    out
+
+# --- The picture ---
+
+type Art: render: Render, block: Model, stone: Model
+
+define prepare(_s: Screen) -> Art:
+    Art{render: new_render(), block: model(box_mesh(vec3(1, 1, 1))), stone: model(stone_mesh(vec3(1, 1, 1), 0.25))}
+
+wood = vec3(0.5, 0.09, 0.05)
+sail = vec3(0.85, 0.78, 0.66)
+gold = vec3(1, 0.62, 0.25)
+
+define picture_of(g: Game, before: Art, s: Screen) -> Art:
+    edit art = before
+    rocks = loop rock in g.rocks: collect copy(rock.spot, scale(vec3(1, 0.8, 1), rock.size), vec3(0.2, 0.19, 0.2))
+    edit flames: list of Copy = []
+    edit lamps: list of Lamp = []
+    loop i, lantern in g.lanterns:
+        # Those that are taken hang in a row at the stern.
+        at = if lantern.is_taken then on_boat(g, vec3(0, 0.7 + i * 0.32, 1.1)) else add(lantern.spot, vec3(0, 0.6 + 0.12 * sin(g.time * 2 + i), 0))
+        flames = append(flames, copy(at, vec3(0.4, 0.5, 0.4), gold))
+        lamps = append(lamps, Lamp{at: add(at, vec3(0, 0.3, 0)), reach: if lantern.is_taken then 4 else lantern.light, colour: scale(gold, 3)})
+    v = view(s, eye_round(add(g.boat.at, vec3(0, 1, -2)), 0, 0.55, 17), day(g.hour), lamps)
+    sea = copy(vec3(g.boat.at.x, -0.55, g.boat.at.z), vec3(400, 1, 400), vec3(0.04, 0.2, 0.27))
+    water = Material{..matte, rough: 0.46, grain: 0}
+    shine = Material{..matte, glow: 1.6, grain: 0}
+    seen = [
+        copies(art.block, data([sea]), water),
+        copies(art.stone, data(rocks), matte),
+        copies(art.block, data(boat_of(g)), matte),
+        copies(art.stone, data(flames), shine)]
+    draw_scene(edit art.render, v, seen)
+    art
+
+define turned_as(g: Game) -> Quat: quat_about(vec3(0, 1, 0), 0 - g.boat.way)
+
+define on_boat(g: Game, at: Vec3) -> Vec3: add(g.boat.at, turn(turned_as(g), at))
+
+define boat_of(g: Game) -> list of Copy:
+    parts = [
+        copy(vec3(0, 0.15, 0), vec3(1, 0.5, 2.4), wood),
+        copy(vec3(0, 0.15, -1.4), vec3(0.6, 0.45, 0.6), wood),
+        copy(vec3(0, 1.5, -0.2), vec3(0.09, 2.6, 0.09), wood),
+        copy(vec3(0, 1.75, -0.3), vec3(1.7, 1.6, 0.06), sail)]
+    loop part in parts: collect Copy{..part, at: on_boat(g, part.at), turned: turned_as(g)}
+
+define main():
+    play(Play{title: "The bay", scene: embed "bay.scene" as Scene<Parts>, file: "bay.scene", fresh: new_game, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: picture_of})

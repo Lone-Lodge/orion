@@ -20,3 +20,6 @@ choose read_png(file_read("boat.png")):
 
 `read_png` reads every kind but the interlaced, and there how see-through a pixel is does
 come along. 2048 x 2048 takes about 0.2 s. For `.jpg` there is [`jpg`](../jpg/README.md).
+
+`zlib_of` and `crc_of` are what it is made with, for other files that are too: `ship` makes
+`.zip` with them.

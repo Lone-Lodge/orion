@@ -6,6 +6,34 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A finished game with one command.** `orbit package boat.or` makes a program for Windows
+  (from Linux too), one page with all of it inside that a phone can keep as an app, and a
+  program for the system it runs on: with an icon, the files the game reads, and a box that
+  says why if it stops. The new `ship` orb writes the files.
+- **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
+  browser, and `load_game` opens it in later versions too: fields are found by name, and what is
+  new is told rather than guessed.
+- **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
+  should hold, and it tells whether it does, the shortest way to make it go wrong, how many
+  the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
+  `examples/playtest` tests a bridge with people on it, and a board one can draw in.
+- **`tester`: several futures, and goals that are guarded.** `futures` goes on from the same
+  moment in many ways and `best_future` chooses, which is a player that needs no training.
+  `keep_watch` plays beside the running game and tells when a change breaks a goal, or mends
+  it. `examples/futures` is a rocket that lands so, with three goals to try to break.
+- **`players` orb** - several players in the same world. Only what the hands do is sent; what
+  one does is seen at once, and time is turned back where a guess about the others was
+  wrong. Works over a net that is late and loses things, and one can come and go at any time.
+  `examples/marbles` is a game to try it on, in windows and pages at once.
+- **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
+  pages, a WebSocket at the same port, where the page itself is had too.
+- **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
+  over with the same step, the same places and the same window. A fault in the code leaves
+  the game as it was. It works for programs with a bridge or a window.
+- **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
+  reach the game in the browser while it runs.
+- **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
+  the above. `examples/play` is a small one.
 - **`throng` orb** - thousands of people at once: they walk to where they are going round
   whatever stands there, keep apart, flee, and scare each other. Those close to the eye are
   whole figures of `motion`, and the others are drawn by the card from recordings of the same.
@@ -223,10 +251,24 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A generic record whose type is told only by a function in it (`fresh: function() -> game`)
+  is made for what that function answers, and not for a number.
+- A key that is down when a window opens is down in its first `Screen` too.
 - **A whole number is no longer taken for the address of a value.** The heap let go of a word
   that looked like one when it was let go, also when it had been a number all along. In a web page,
   where addresses are small, that freed what was still in use and ended in "memory access out of
   bounds". Now all that holds a value writes down that it does, and lets go of only that.
+- **A function taken out of a field of a generic type and given a name**, `take = made.step`,
+  answers with the type the value says. It was a `number`, and an orb built without a word.
+  `Mk{step: grow}` is a `Mk<Game>` by what `grow` answers with, so the type need not be written.
+- **A function of the program's own named as one in an orb**, `draw`, no longer makes the
+  compiler refuse a line that calls something else in that orb.
+- **A choice in one orb no longer hides a function in another.** `play(edit s, tone(3))` was refused
+  when an orb had a type with the choice `play`, also one it kept to itself. A call that no choice
+  in sight has room for goes to the function, or to the builtin: `round(2.6)` beside `round(text, number)`.
+- **`p: number = x` and `to_real(x)` hold 64 bits when `x` is an `f32`**, as `edit p: number = x` did.
+  They went on with 32 without a word.
+- **Two orbs may ask for the same function of C**, with an `external define` each.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.

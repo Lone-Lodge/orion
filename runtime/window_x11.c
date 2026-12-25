@@ -19,6 +19,8 @@ typedef struct { XAnyEvent any; XID selection, target, property; unsigned long t
 typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; long room[24]; } XEvent;
 enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
 
+typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step[2], shape[4], base[2], gravity; } XSizeHints;
+
 #define X_FUNCTIONS(X) \
     X(Display *, XOpenDisplay, (const char *)) \
     X(int, XCloseDisplay, (Display *)) \
@@ -30,6 +32,10 @@ enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, Focus
     X(XID, XInternAtom, (Display *, const char *, int)) \
     X(int, XSetWMProtocols, (Display *, XID, XID *, int)) \
     X(int, XMapWindow, (Display *, XID)) \
+    X(void, XSetWMNormalHints, (Display *, XID, XSizeHints *)) \
+    X(int, XMoveResizeWindow, (Display *, XID, int, int, unsigned, unsigned)) \
+    X(int, XTranslateCoordinates, (Display *, XID, XID, int, int, int *, int *, XID *)) \
+    X(int, XGetInputFocus, (Display *, XID *, int *)) \
     X(int, XDestroyWindow, (Display *, XID)) \
     X(int, XFlush, (Display *)) \
     X(int, XWarpPointer, (Display *, XID, XID, int, int, unsigned, unsigned, int, int)) \
@@ -91,7 +97,13 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     delete_message = pXInternAtom(display, "WM_DELETE_WINDOW", 0);
     pXSetWMProtocols(display, window, &delete_message, 1);
     wnd_title(title);
-    pXMapWindow(display, window);
+    window_place old;
+    if (!follow_takes_over(&old)) pXMapWindow(display, window);
+    else {
+        width = old.wide;
+        height = old.high;
+        pXMoveResizeWindow(display, window, old.x, old.y, (unsigned)width, (unsigned)height);
+    }
     pXFlush(display);
     still_open = 1;
     return 1;
@@ -230,6 +242,29 @@ static void look_with_mouse(void) {
         }
     }
     kept_now = keep;
+}
+
+static void window_where(window_place *p) {
+    XID other;
+    int how;
+    pXTranslateCoordinates(display, window, pXDefaultRootWindow(display), 0, 0, &p->x, &p->y, &other);
+    p->wide = width;
+    p->high = height;
+    pXGetInputFocus(display, &other, &how);
+    p->typed_in = other == window;
+}
+
+static void window_appear(const window_place *p) {
+    /* The place asked for is that of the inside, whatever frame is put round it. */
+    XSizeHints hints = {.flags = 1 | 2 | 512, .x = p->x, .y = p->y, .wide = p->wide, .high = p->high, .gravity = 10};
+    pXSetWMNormalHints(display, window, &hints);
+    /* A window that nobody has touched since time 0 is not given the keys. */
+    long never = 0;
+    if (!p->typed_in)
+        pXChangeProperty(display, window, pXInternAtom(display, "_NET_WM_USER_TIME", 0), pXInternAtom(display, "CARDINAL", 0), 32, 0,
+                         (const unsigned char *)&never, 1);
+    pXMapWindow(display, window);
+    pXFlush(display);
 }
 
 i64 wnd_pump(void) {

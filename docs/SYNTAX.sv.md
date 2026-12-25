@@ -316,6 +316,8 @@ och människor och djur som går, springer och faller i `motion`. Vägen dit de 
 Vad de kan göra med varandra, som att tända, blöta, bedöva och läka, skrivs som regler
 i en text: `ability`. Figurer som ser, minns och själva räknar ut av reglerna vad som hjälper
 ligger i `mind`. Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`.
+Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
+`tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv

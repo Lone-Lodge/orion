@@ -87,10 +87,15 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
         wnd_title(title);
         still_open = 1;
         read_size();
-        [window center];
-        [window makeKeyAndOrderFront:nil];
+        window_place old;
+        int hidden = follow_takes_over(&old);
+        if (hidden) [window setFrame:NSMakeRect(old.x, old.y, old.wide, old.high) display:NO];
+        else {
+            [window center];
+            [window makeKeyAndOrderFront:nil];
+        }
         [NSApp finishLaunching];
-        [NSApp activateIgnoringOtherApps:YES];
+        if (!hidden) [NSApp activateIgnoringOtherApps:YES];
     }
     return 1;
 }
@@ -105,6 +110,22 @@ i64 wnd_keep_mouse(i64 on) {
     if (kept_now) [NSCursor hide];
     else [NSCursor unhide];
     return 0;
+}
+
+static void window_where(window_place *p) {
+    NSRect r = window.frame;
+    p->x = (int)r.origin.x;
+    p->y = (int)r.origin.y;
+    p->wide = (int)r.size.width;
+    p->high = (int)r.size.height;
+    p->typed_in = window.isKeyWindow;
+}
+
+static void window_appear(const window_place *p) {
+    if (p->typed_in) {
+        [window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    } else [window orderFrontRegardless];
 }
 
 i64 wnd_copy(const char *text) {
