@@ -1,6 +1,6 @@
 # The tower
 
-A ruin and a wooden figure that you steer. It runs, jumps, climbs, rides the lift, and
+A ruin and a mannequin that you steer. It runs, jumps, climbs, rides the lift, and
 carries and throws what is loose. Eight lanterns hang where one has to do all of that.
 [`hero`](../../orbs/hero) moves it, [`steer`](../../orbs/steer) reads keys, mouse, pad and
 fingers, and `tower.or` has the ruin, the camera and the menus.
