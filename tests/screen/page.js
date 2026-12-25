@@ -21,6 +21,22 @@ server.listen(0, '127.0.0.1', async () => {
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
   const until = Date.now() + 30000;
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
+  if (name === 'window') {
+    // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const touch = (what, pointerId, x) => canvas.dispatchEvent(new PointerEvent(what, { pointerId, pointerType: 'touch', isPrimary: pointerId === 7, clientX: x, clientY: 20, bubbles: true }));
+      touch('pointerdown', 7, 20);
+      touch('pointerdown', 9, 200);
+      touch('pointermove', 9, 210);
+      touch('pointerup', 7, 20);
+      touch('pointerup', 9, 210);
+      navigator.getGamepads = () => [{ mapping: 'standard', buttons: [], axes: [0.575, 0, 0, -1] }];
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => { navigator.getGamepads = () => []; });
+    await page.waitForTimeout(100);
+  }
   await page.mouse.move(100, 50);
   await page.mouse.down();
   await page.waitForTimeout(100);

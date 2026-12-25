@@ -42,6 +42,7 @@ static int key_of(LPARAM l) {
     return 0;
 }
 
+static int kept_now;
 static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
     static int buttons;
@@ -78,7 +79,7 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         else if (wp >= 0xDC00 && wp < 0xE000) event_text(0x10000 + ((high - 0xD800) << 10) + ((unsigned)wp - 0xDC00));
         else if (wp >= 32 && wp != 127) event_text((unsigned)wp);
         return 0;
-    case WM_MOUSEMOVE: event_add(EV_MOUSE_MOVE, 0, x, y); return 0;
+    case WM_MOUSEMOVE: if (!kept_now) event_add(EV_MOUSE_MOVE, 0, x, y); return 0;
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
         if (!buttons++) SetCapture(w);
         event_add(EV_MOUSE_DOWN, message == WM_LBUTTONDOWN ? 1 : message == WM_RBUTTONDOWN ? 2 : 3, x, y);
@@ -141,7 +142,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
 /* Pads that Windows knows as XInput, those of an Xbox and most others. `xinput` is loaded
  * by name, so a machine without it still starts. A place without a pad is slow to ask, so
  * it is asked again about once a second. */
-static unsigned pads_down(void) {
+static unsigned pads_down(double sticks[4]) {
     typedef struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } pad_state;
     static DWORD (WINAPI *ask)(DWORD, pad_state *);
     static int looked, again[4];
@@ -168,8 +169,32 @@ static unsigned pads_down(void) {
         if (p.ly < -16000) down |= 1u << 17;
         if (p.lx < -16000) down |= 1u << 18;
         if (p.lx > 16000) down |= 1u << 19;
+        const double at[] = {p.lx / 32767.0, p.ly / 32767.0, p.rx / 32767.0, p.ry / 32767.0};
+        /* Of several pads, the one that is pushed the most. */
+        for (int s = 0; s < 4; s += 2)
+            if (at[s] * at[s] + at[s + 1] * at[s + 1] > sticks[s] * sticks[s] + sticks[s + 1] * sticks[s + 1]) sticks[s] = at[s], sticks[s + 1] = at[s + 1];
     }
     return down;
+}
+
+/* A mouse that is kept is hidden and put back in the middle, and says only how it was moved. */
+static int keeps;
+
+i64 wnd_keep_mouse(i64 on) {
+    keeps = on != 0;
+    return 0;
+}
+
+static void look_with_mouse(int front) {
+    int keep = keeps && front && window;
+    if (keep != kept_now) ShowCursor(!keep);
+    if (keep) {
+        POINT middle = {width / 2, height / 2}, at;
+        ClientToScreen(window, &middle);
+        if (GetCursorPos(&at) && kept_now && (at.x != middle.x || at.y != middle.y)) event_add(EV_LOOK, 0, at.x - middle.x, at.y - middle.y);
+        SetCursorPos(middle.x, middle.y);
+    }
+    kept_now = keep;
 }
 
 i64 wnd_pump(void) {
@@ -179,7 +204,11 @@ i64 wnd_pump(void) {
         DispatchMessageW(&m);
     }
     /* Nothing is held on a pad while another window is in front. */
-    event_pads(GetForegroundWindow() == window ? pads_down() : 0);
+    int front = GetForegroundWindow() == window;
+    double sticks[4] = {0};
+    event_pads(front ? pads_down(sticks) : 0);
+    event_sticks(sticks);
+    look_with_mouse(front);
     return still_open;
 }
 

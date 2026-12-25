@@ -30,7 +30,8 @@ static inline i64 list_length(const void *list) { return ((const i64 *)list)[1];
 static inline const void *list_items(const void *list) { return (const i64 *)list + 2; }
 
 /* What a window tells. The numbers are those of `event_names` in orbs/window. */
-enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR };
+enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR,
+       EV_FINGER_DOWN = 14, EV_FINGER_MOVE, EV_FINGER_UP, EV_STICK, EV_LOOK };
 
 /* A key is named after where it sits, as on an American keyboard, so that WASD is
  * under the same fingers everywhere. What it writes comes as EV_TEXT. The numbers are
