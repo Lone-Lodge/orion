@@ -6,6 +6,7 @@
 #
 #   json_read(src)    ok(object), or error(what is wrong and where)
 #   json_parse(src)   the object; stops the program when it is not one
+#   json_tree(src)    the same as a `Json`, with every kind of number as it is
 #
 # PERFORMANCE IS PART OF THE CONTRACT: a whole document arrives as one string,
 # so every scan is single-pass and every cut is one bytes_slice. Building text
@@ -387,11 +388,10 @@ public define json_escape(s: text) -> text:
 # --- writing JSON ---
 #
 # `json_parse` reads INTO a dynamic Map. To WRITE JSON, build a typed `Json`
-# value with the `j*` constructors and hand it to `json_stringify`. The two
-# sides are deliberately separate: reading is dynamic, writing is a typed tree
-# that serializes without guessing any value's type.
+# value with the `j*` constructors and hand it to `json_stringify`. `json_tree`
+# reads into the same typed tree, and is the one that keeps `1.5` as it is.
 
-type Json:
+public type Json:
     JNull
     JBool(truth)
     # JSON has ONE number type and so does this. `JInt` and `JFloat` were two
@@ -430,6 +430,131 @@ public define jobj(keys: [text], vals: [Json]) -> Json:
     example json_stringify(jobj([], [])) is "\{\}"
     Json.JObj(keys, vals)
 
+# --- reading into the typed tree ---
+
+# Whatever is in `src`, or what is wrong with it. For text from outside. Read it with
+# `json_in`, `json_items`, `json_real` and `json_words`, which answer with nothing, or
+# with what you say, where there is something else than they look for.
+public define json_tree(src: text) -> result Json:
+    example err_msg(json_tree("[1, tru]")) is "not JSON at byte 4"
+    b = bytes_of(src)
+    edit at = jsn_ws(b, 0)
+    out = jsn_tree(b, edit at, 0)
+    if at >= 0:
+        at = jsn_ws(b, at)
+        if at < length(b):
+            at = 0 - 1 - at
+    if at < 0 then error("not JSON at byte {0 - 1 - at}") else ok(out)
+
+# Deeper than this nobody writes, and each level takes some of the stack.
+jsn_deepest = 200
+
+# The value at `at`, which is moved past it, or to -1 - where it went wrong.
+define jsn_tree(b: [number], edit at: number, deep: number) -> Json:
+    if at >= length(b) or deep > jsn_deepest:
+        at = 0 - 1 - at
+        return Json.JNull
+    c = b[at]
+    if c is 123:
+        return jsn_tree_object(b, edit at, deep)
+    if c is 91:
+        return jsn_tree_list(b, edit at, deep)
+    if c is 34:
+        from = at
+        after = jsn_str_end(b, from)
+        at = if after < 0 then 0 - 1 - from else after
+        return if after < 0 then Json.JNull else Json.JStr(jsn_text(b, from, after))
+    from = at
+    # The first scanner knows what is a word and what is a number, and where each ends.
+    r = if c is 116 or c is 102 or c is 110 then jsn_value(b, from) else jsn_number(b, from)
+    at = get_int(r, "i")
+    if at < 0:
+        return Json.JNull
+    if get_int(r, "k") is 1:
+        return Json.JNum(text_of(bytes_part(b, from, at)) as number)
+    if get_int(r, "k") is 3 then Json.JBool(c is 116) else Json.JNull
+
+define jsn_tree_object(b: [number], edit at: number, deep: number) -> Json:
+    edit keys: [text] = []
+    edit vals: [Json] = []
+    at = jsn_ws(b, at + 1)
+    if at < length(b) and b[at] is 125:
+        at += 1
+        return Json.JObj(keys, vals)
+    loop:
+        key_end = if at < length(b) and b[at] is 34 then jsn_str_end(b, at) else -1
+        if key_end < 0:
+            at = 0 - 1 - at
+            break
+        key = jsn_text(b, at, key_end)
+        at = jsn_ws(b, key_end)
+        if at >= length(b) or b[at] is not 58:
+            at = 0 - 1 - at
+            break
+        at = jsn_ws(b, at + 1)
+        val = jsn_tree(b, edit at, deep + 1)
+        if at < 0:
+            break
+        keys = append(keys, key)
+        vals = append(vals, val)
+        if not jsn_goes_on(b, edit at, 125):
+            break
+    Json.JObj(keys, vals)
+
+define jsn_tree_list(b: [number], edit at: number, deep: number) -> Json:
+    edit items: [Json] = []
+    at = jsn_ws(b, at + 1)
+    if at < length(b) and b[at] is 93:
+        at += 1
+        return Json.JArr(items)
+    loop:
+        item = jsn_tree(b, edit at, deep + 1)
+        if at < 0:
+            break
+        items = append(items, item)
+        if not jsn_goes_on(b, edit at, 93):
+            break
+    Json.JArr(items)
+
+# After an item: is there one more, or was that the last before `end`?
+define jsn_goes_on(b: [number], edit at: number, end: number) -> truth:
+    at = jsn_ws(b, at)
+    if at < length(b) and b[at] is end:
+        at += 1
+        return false
+    if at >= length(b) or b[at] is not 44:
+        at = 0 - 1 - at
+        return false
+    at = jsn_ws(b, at + 1)
+    true
+
+# What an object holds under `key`; null when there is none.
+public define json_in(j: Json, key: text) -> Json:
+    example json_stringify(json_in(jobj(["a"], [jnum(1.5)]), "a")) is "1.5"
+    choose j:
+        JObj(keys, vals) then get_or(vals, find(keys, key), Json.JNull)
+        _ then Json.JNull
+
+# What is in a list; nothing when it is not one.
+public define json_items(j: Json) -> [Json]:
+    example length(json_items(jarr([jnum(1), jnum(2)]))) is 2
+    choose j:
+        JArr(items) then items
+        _ then []
+
+public define json_real(j: Json, other: number) -> number:
+    example json_real(jnum(1.5), 0) is 1.5
+    example json_real(jnull(), 0.5) is 0.5
+    choose j:
+        JNum(n) then n
+        _ then other
+
+public define json_words(j: Json, other: text) -> text:
+    example json_words(jstr("hi"), "") is "hi"
+    choose j:
+        JStr(s) then s
+        _ then other
+
 # Serialize a Json value to compact JSON text.
 public define json_stringify(j: Json) -> text:
     example json_stringify(jnum(42)) is "42"
@@ -465,3 +590,18 @@ define jsn_obj_text(keys: [text], vals: [Json]) -> text:
             out = "{out},"
         out = "{out}{jsn_quote(keys[i])}:{json_stringify(vals[i])}"
     "{out}{rb}"
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_said(src: text) -> text:
+    choose json_tree(src):
+        ok(j) then json_stringify(j)
+        error(why) then why
+
+define test_a_tree_is_what_was_written():
+    whole = "\{\"a\":[1,-2.5,0.001,true,null],\"b\":\{\"c\":\"x\\ny\"\},\"d\":[],\"e\":\{\}\}"
+    require test_said(whole) is whole
+    require test_said(" [ 1e3 , 2 ] ") is "[1000,2]"
+    # Cut off anywhere it says so and stops nothing.
+    loop i in 0 until bytes_count(whole): require contains(test_said(part(whole, 0, i)), "not JSON at byte")
+    require test_said("[1 2]") is "not JSON at byte 3" and test_said("7 8") is "not JSON at byte 2"
