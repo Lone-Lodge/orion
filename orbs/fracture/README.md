@@ -23,6 +23,9 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 - **It breaks the same way every time**, on one core, on all of them and on the web, as
   long as `dt` is the same. All of it is values: `kept = g` keeps the moment and `g = kept`
   goes back to it. What stands is shared between the moments, so keeping many is cheap.
+- **To build while the game runs is cheap.** What holds on to what is found out a little in
+  each step, or at once if somebody hits it before that. When a whole town is loaded,
+  `get_ready` does all of it.
 - **No joints to set up.** Blocks that touch hold on to each other, by as many square metres
   as they share. However it is built it stands: only what it loses can bring it down.
 - **What is large is ordinary bodies.** It rolls, lands on others and goes to
@@ -30,7 +33,7 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 
 | | |
 |---|---|
-| build and take away | `block_of` `new_ruins` `light_ruins` `put_up` `pull_down` |
+| build and take away | `block_of` `new_ruins` `light_ruins` `put_up` `get_ready` `pull_down` |
 | a step of time | `crumble` |
 | a push from a place | `blast` |
 | a push that stays | `press` |

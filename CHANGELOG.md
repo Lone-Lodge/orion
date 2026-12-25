@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Building in a running game no longer makes it stop.** A new wall across a town took up to a
+  quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
+  `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
+  `beside_some` in `physics` answers for some of the pieces. `get_ready` does all of it at once,
+  while a level is loaded.
 - **Your first game**, a guide in Swedish (`docs/FIRST_GAME.sv.md`): from an empty folder to a
   small town at dusk, a figure to steer, a lantern from Blender, a sound, saving and a finished
   file, in 140 lines. The game after every step is compiled by `tools/first_game_test.sh`.
