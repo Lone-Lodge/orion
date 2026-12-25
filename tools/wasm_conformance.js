@@ -117,6 +117,8 @@ async function same_fall(name) {
   const program = host.start(instance);
   program.start();
   program.do_all();
+  // The time slider hands over whole numbers, and gets them back.
+  if (program.now_at && typeof program.now_at() !== 'bigint') throw new Error('now_at does not give a whole number');
   const sum = String(program.sum());
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
