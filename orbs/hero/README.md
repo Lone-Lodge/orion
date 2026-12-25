@@ -1,7 +1,7 @@
 # hero
 
-A figure that somebody steers. It walks, runs, jumps, climbs, comes up over edges, rides
-lifts, and lifts, carries and throws what is loose. It is one of the figures of
+A figure that somebody steers. It walks, runs, jumps, climbs, comes up over edges, swims
+and dives, rides lifts, and lifts, carries and throws what is loose. It is one of the figures of
 [`motion`](../motion), among bodies of [`physics`](../physics).
 
 ```orion
@@ -29,6 +29,10 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 - **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
   before the ground. In the air, against a wall, it comes up over an edge it can reach and else
   holds on: then `way` climbs, `jump` leaps upwards or away, and `grab` lets go.
+- **It swims** where the water is too deep to stand in. `water_over` says how high the water is
+  where it is, in each step where there are waves: [`sea`](../sea) answers that with `sea_high`.
+  `jump` is up and `grab` is down for as long as they are held, and `way` may point there as well. It
+  wades slowly where it is shallow, finds its feet by itself, and comes up on a quay or a boat.
 - **It weighs something.** It gathers itself for a jump, and lands softer or deeper by how fast it
   came down; who lands running runs on.
 - **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
@@ -38,14 +42,15 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   what it holds, and gets up again.
 - **`rides`** is for when somebody else moves it, as [`ride`](../ride) does on a horse: it is left
   alone, drops what it holds, and goes on from where it is when `rides` is false again.
-- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `hurts_at`.
+- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `hurts_at`, `swims`.
 
 | | |
 |---|---|
 | make one | `new_hero` `put_hero` |
 | what it wants | `no_hands` `hands_to` |
+| water where it is | `water_over` |
 | a step of time, before `lead` | `move_heroes` |
-| how it is | `carried_by` `is_climbing` `is_airborne` `eyes_of` |
+| how it is | `carried_by` `is_climbing` `is_airborne` `is_swimming` `eyes_of` |
 | what a camera behind it sees past | `clear_past` |
 
 [`steer`](../steer) makes `Hands` out of keys, pads and fingers easy, and `examples/tower` is
@@ -53,6 +58,6 @@ a ruin to try all of it in. A step there takes about 0.2 ms on one core.
 
 ## What it does not do
 
-- Swim, crouch, hang by its hands from an edge, or climb what leans out far.
+- Run out of breath, carry anything as it swims, crouch, hang by its hands from an edge, or climb what leans out far.
 - Animals can be steered too, but not climb.
 - Carry somebody, or carry with two.

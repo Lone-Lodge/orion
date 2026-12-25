@@ -1,0 +1,471 @@
+# An evening in a town with hundreds of lamps. Every window, every lantern in the streets and
+# all that people carry lights what is near it, and those that matter most throw shadows.
+#
+#   orbit run lanterns.or           in a window: G goes in and out, W A S D walk, space lets
+#                                   paper lanterns go, L takes the shadows away, and the
+#                                   arrows turn the hour
+#   orbit run lanterns.or -- count  how many lamps there are, and how long a step takes
+#   orbit web lanterns.or           for the page, where index.html has the buttons
+
+use country
+use lamps
+use math
+use mini
+use plan
+use render
+use rules
+use sculpt
+use shape
+use terrain
+use window
+
+# Somebody out for a walk along a road, `way` 1 or -1, `far` along it and `side` of its middle.
+# `gone` is how many metres it has walked, which says how the legs are.
+type Walker: road: number, way: f32, far: f32, side: f32, fast: f32, cloak: Vec3, at: Vec3, ahead: Vec3, gone: f32
+
+# A paper lantern on its way up from where it was let go. `turn` is a chance of its own.
+type Floater: from: Vec3, age: f32, turn: f32
+
+type Town: country: Country, roads: list of Spline, walkers: list of Walker, floaters: list of Floater, towers: list of Beam, fire: Vec3, dancers: number
+
+# Where one is: around `at` from above, or standing in `at` and looking ahead. `gone` is how
+# many metres one has walked, for the hand that holds the lantern.
+type Seat: at: Vec3, turned: f32, tilt: f32, far: f32, hour: f32, walks: truth, shades: truth, gone: f32
+
+see_far = 520
+eyes_up = 1.65
+# From the fire to those who dance round it.
+ring_wide = 2.9
+# How long a paper lantern is seen, in seconds.
+lasts = 75
+candle = Vec3{x: 1.15, y: 0.55, z: 0.18}
+
+# --- What there is ---
+
+define ring_from(middle: Vec3, wide: f32, deep: f32) -> list of Vec3:
+    loop k in 0 to 20:
+        r = round_at(k % 20 / 20)
+        collect vec3(middle.x + r.x * wide, 0, middle.z + r.y * deep)
+
+define all_lines() -> list of Line:
+    [
+        Line{..draw_plan(1, "ridge", [vec3(-190, 0, -90), vec3(-130, 0, -165), vec3(-50, 0, -185), vec3(40, 0, -230)]), high: 52, wide: 150},
+        draw_plan(2, "river", [vec3(-72, 0, -128), vec3(-34, 0, -98), vec3(-12, 0, -72), vec3(-16, 0, -42), vec3(4, 0, -18), vec3(2, 0, 12), vec3(26, 0, 30), vec3(62, 0, 28)]),
+        draw_plan(3, "town", ring_from(vec3(8, 0, -10), 74, 60)),
+        draw_plan(4, "forest", ring_from(vec3(-142, 0, 0), 54, 70))
+    ]
+
+# Roads that somebody can walk all the way without getting wet.
+define dry_roads(land: Terrain, lines: list of Line) -> list of Spline:
+    roads = loop l in lines where l.kind is "road" and length(l.points) > 1: collect straight(l.points)
+    keep(roads, (r: Spline) -> truth: spline_length(r) > 16 and is_dry(land, r))
+
+define is_dry(land: Terrain, r: Spline) -> truth:
+    loop k in 0 to 20:
+        g = ground_at(land, spline_at(r, spline_length(r) * k / 20).at)
+        if g.high < g.water + 0.15: return false
+    true
+
+cloaks = [vec3(0.62, 0.2, 0.16), vec3(0.2, 0.34, 0.5), vec3(0.62, 0.48, 0.24), vec3(0.24, 0.42, 0.3), vec3(0.48, 0.26, 0.46)]
+
+define new_walker(roads: list of Spline, i: number) -> Walker:
+    road = i * 5 % length(roads)
+    way: f32 = if i % 2 is 0 then 1 else -1
+    far = spline_length(roads[road]) * (0.2 + (i * 0.37 - floor(i * 0.37)) * 0.6)
+    put_walker(roads[road], Walker{road: road, way: way, far: far, side: way, fast: 0.95 + i * 7 % 5 * 0.09, cloak: cloaks[i % length(cloaks)], at: vec3(0, 0, 0), ahead: vec3(0, 0, 1), gone: i})
+
+# To the right of the middle of the road, so that those who meet get past each other. Corners
+# are walked round.
+define put_walker(r: Spline, w: Walker) -> Walker:
+    a = spline_at(r, clamp(w.far - 0.7, 0, spline_length(r)))
+    b = spline_at(r, clamp(w.far + 0.7, 0, spline_length(r)))
+    ahead = norm(sub(b.at, a.at))
+    Walker{..w, at: add(scale(add(a.at, b.at), 0.5), scale(vec3(0 - ahead.z, 0, ahead.x), w.side * 0.62)), ahead: ahead}
+
+# A tower has two spotlights at its foot.
+define tower_beams(c: Country, lines: list of Line) -> list of Beam:
+    edit all: list of Beam = []
+    loop l in lines:
+        if l.kind is "keep":
+            loop side in [-1, 1]:
+                at = add(l.points[0], vec3(side * (l.wide * 0.5 + 2.6), 0, 3.2))
+                from = vec3(at.x, top_at(c, at) + 0.35, at.z)
+                top = vec3(l.points[0].x, from.y + l.high * 0.75, l.points[0].z)
+                all = append(all, spot(Lamp{at: from, reach: 26, colour: vec3(30, 21, 11)}, sub(top, from), 0.75, 0.5))
+    all
+
+define new_town(many: number) -> Town:
+    edit c = new_country(new_terrain(7, usual_nature(), plan_biomes()), see_far)
+    change_lines(edit c, all_lines())
+    roads = dry_roads(c.plan.land, c.plan.small)
+    walkers = loop i in 0 until (if length(roads) is 0 then 0 else many): collect new_walker(roads, i)
+    towers = tower_beams(c, c.plan.small)
+    # The fire is on the square, beside its well.
+    edit fire = vec3(0, 0, 0)
+    loop l in c.plan.small:
+        if l.kind is "square": fire = add(l.points[0], vec3(3.6, 0, 3.6))
+    fire = vec3(fire.x, top_at(c, fire), fire.z)
+    Town{country: c, roads: roads, walkers: walkers, floaters: [], towers: towers, fire: fire, dancers: many}
+
+# --- A step of time ---
+
+define walk_on(edit t: Town, dt: f32):
+    roads = t.roads
+    t.walkers = loop w in t.walkers:
+        r = roads[w.road]
+        ends = if w.way > 0 then w.far > spline_length(r) - 1.5 else w.far < 1.5
+        way = if ends then 0 - w.way else w.way
+        # Who turns round goes in a bow over to the other side.
+        side = clamp(w.side + way * dt * 1.4, -1, 1)
+        now = put_walker(r, Walker{..w, way: way, side: side, far: w.far + way * w.fast * dt, gone: w.gone + w.fast * dt})
+        turned = scale(add(scale(now.ahead, way), scale(vec3(0 - now.ahead.z, 0, now.ahead.x), (way - side) * 0.9)), 1)
+        collect Walker{..now, ahead: norm(mix(w.ahead, norm(turned), clamp(dt * 6, 0, 1)))}
+
+define rise(edit t: Town, dt: f32):
+    t.floaters = loop f in t.floaters where f.age < lasts: collect Floater{..f, age: f.age + dt}
+
+# Where a paper lantern is: up it goes, slower at first, and along with a light wind.
+define floats_at(f: Floater) -> Vec3:
+    age = max(f.age, 0)
+    up = 0.75 * age * age / (age + 3)
+    sway = sin(age * 0.5 + f.turn * 6.28) * 0.35
+    add(f.from, vec3(up * 0.24 + sway, 0.5 + up, up * 0.13 + cos(age * 0.43 + f.turn * 9) * 0.35))
+
+# How large it is seen: it grows as it is lit, and goes out far up.
+define seen_size(f: Floater) -> f32: clamp(f.age * 2 + 1, 0, 1) * clamp((lasts - f.age) / 12, 0, 1)
+
+define chance(n: number) -> f32:
+    x = sin(n * 12.9898 + 4.1) * 43758.5453
+    x - floor(x)
+
+# --- What the page and the window ask for ---
+
+define town() -> Town: slot_get("town")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define set_hour(hour: f32): sit(Seat{..seat(), hour: hour})
+public define set_shades(on: truth): sit(Seat{..seat(), shades: on})
+public define is_walking() -> truth: seat().walks
+# How many lamps there are in this picture.
+public define lamps_now() -> number: slot_get_number("lamps")
+
+# So many paper lanterns from the ground around, one after the other.
+public define let_go(many: number):
+    edit t = town()
+    slot_set("town", 0)
+    it = seat()
+    ahead = vec3(0 - sin(it.turned), 0, 0 - cos(it.turned))
+    middle = if it.walks then add(it.at, scale(ahead, 11)) else it.at
+    first = slot_get_number("let go")
+    slot_set("let go", first + many)
+    loop i in 0 until many:
+        r = round_at(chance(first + i))
+        far = (if it.walks then 9 else 24) * sqrt(chance(first + i + 1000))
+        at = add(middle, vec3(r.x * far, 0, r.y * far))
+        t.floaters = append(t.floaters, Floater{from: vec3(at.x, top_at(t.country, at), at.z), age: 0 - i * 9 / many, turn: chance(first + i + 2000)})
+    slot_set("town", t)
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    low: f32 = if it.walks then -1.2 else 0.08
+    far = if it.walks then it.far else clamp(it.far / closer, 12, 170)
+    sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, low, 1.3), far: far})
+
+# Moves what one looks at, along the ground.
+public define slide(x: f32, y: f32):
+    it = seat()
+    if it.walks: return
+    right = vec3(cos(it.turned), 0, 0 - sin(it.turned))
+    back = vec3(sin(it.turned), 0, cos(it.turned))
+    to = add(it.at, scale(sub(scale(right, 0 - x), scale(back, y)), it.far * 0.0016))
+    sit(Seat{..it, at: vec3(clamp(to.x, -150, 150), top_at(town().country, to), clamp(to.z, -150, 150))})
+
+# Down on the nearest road, and up again.
+public define go_in():
+    it = seat()
+    if it.walks:
+        sit(Seat{..it, walks: false, tilt: 0.42, far: 62})
+        return
+    t = town()
+    edit least: f32 = 100000
+    edit at = it.at
+    edit turned = it.turned
+    loop r in t.roads:
+        loop k in 1 until 20:
+            p = spline_at(r, spline_length(r) * k / 20)
+            off = distance(vec3(p.at.x, 0, p.at.z), vec3(it.at.x, 0, it.at.z))
+            if off < least:
+                least = off
+                at = p.at
+                # Towards where most of the road is left.
+                turned = way_turned(scale(p.ahead, if k < 10 then 1 else -1))
+    sit(Seat{..it, walks: true, at: vec3(at.x, top_at(t.country, at), at.z), turned: turned, tilt: 0.04})
+
+# The number that `look_around` would have come to, for somebody who looks along `way`.
+define way_turned(way: Vec3) -> f32:
+    edit best: f32 = 0
+    edit most: f32 = -2
+    loop k in 0 until 128:
+        a = k / 128 * 6.28319
+        if 0 - sin(a) * way.x - cos(a) * way.z > most:
+            most = 0 - sin(a) * way.x - cos(a) * way.z
+            best = a
+    best
+
+# So many metres ahead and to the right.
+public define walk(ahead: f32, right: f32):
+    it = seat()
+    if not it.walks: return
+    way = vec3(right * cos(it.turned) - ahead * sin(it.turned), 0, 0 - right * sin(it.turned) - ahead * cos(it.turned))
+    sit(Seat{..it, at: walk_there(town().country, it.at, way), gone: it.gone + magnitude(way)})
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, art: CountryArt, folk: Mixed, person: Figure, paint: Paint, forms: list of Model, paper: Model, flame: Model, shines: Look, burns: Look
+
+define begin(s: Screen) -> Drawn:
+    if slot_get_number("started") is 0:
+        # A telephone has fewer people out.
+        many = if min(s.width, s.height) / s.scale < 560 then 7 else 14
+        made = new_town(many)
+        slot_set("town", made)
+        # One begins right over the dance, where the shadows go out from the fire.
+        sit(Seat{at: add(made.fire, vec3(0, 0.6, 0)), turned: 2.6, tilt: 0.42, far: 11.5, hour: 20.6, walks: false, shades: true, gone: 0})
+        slot_set("started", 1)
+        slot_set("new", 1)
+    body = in_a_cloak()
+    forms = loop f in [Form.block, Form.cone]: collect model(form_mesh(f))
+    Drawn{render: new_render(), art: new_country_art(), folk: mixed(body.meshes, 128), person: body, paint: new_paint(), forms: forms, paper: model(paper_mesh()), flame: model(flame_mesh()), shines: own_look(shader_of(paint_paper)), burns: own_look(shader_of(paint_flame))}
+
+define eye_of(it: Seat, s: Screen) -> Eye:
+    if it.walks:
+        from = add(it.at, vec3(0, eyes_up + sin(it.gone * 4.2) * 0.018, 0))
+        return eye_at(from, add(from, scale(ahead_of(it), 14)), clamp(1.15 * s.height / max(s.width, 1), 0.95, 1.3))
+    lines = town().country.plan.small
+    edit far = it.far * max(1, 1.1 / sqrt(s.width / max(s.height, 1)))
+    # Nearer when a house is in the way, and never down in a hill.
+    loop:
+        if far < 5 or not is_in_a_house(lines, eye_round(it.at, it.turned, it.tilt, far).from): break
+        far = far * 0.93
+    e = eye_round(it.at, it.turned, it.tilt, far)
+    Eye{..e, from: vec3(e.from.x, max(e.from.y, top_at(town().country, e.from) + 2), e.from.z)}
+
+# Whether it is inside the walls or the roof of one, or nearly.
+define is_in_a_house(lines: list of Line, p: Vec3) -> truth:
+    flat = vec3(p.x, 0, p.z)
+    loop l in lines:
+        if l.kind is "house" or l.kind is "keep":
+            loop i in 1 until length(l.points):
+                a = vec3(l.points[i - 1].x, 0, l.points[i - 1].z)
+                along = sub(vec3(l.points[i].x, 0, l.points[i].z), a)
+                part_on = clamp(dot(sub(flat, a), along) / max(dot(along, along), 0.001), 0, 1)
+                if distance(flat, add(a, scale(along, part_on))) < l.wide * 0.5 + 1.6 and p.y < top_at(town().country, a) + l.high + l.wide * 0.8 + 2: return true
+    false
+
+define ahead_of(it: Seat) -> Vec3:
+    flat = cos(it.tilt)
+    vec3(0 - sin(it.turned) * flat, 0 - sin(it.tilt), 0 - cos(it.turned) * flat)
+
+# Where one holds one's own lantern: low to the right, and swinging a little.
+define own_lantern(it: Seat, e: Eye) -> Vec3:
+    ahead = ahead_of(it)
+    right = vec3(cos(it.turned), 0, 0 - sin(it.turned))
+    add(add(e.from, scale(ahead, 0.95)), add(scale(right, 0.56 + sin(it.gone * 2.1) * 0.02), vec3(0, -0.36 + sin(it.gone * 4.2) * 0.015, 0)))
+
+# All that is drawn of lanterns that somebody holds: what shines, and what does not.
+type Held: shining: list of Copy, dark: list of Copy, hats: list of Copy
+
+define hold_up(edit h: Held, at: Vec3):
+    iron = vec3(0.05, 0.045, 0.04)
+    h.shining = append(h.shining, copy(at, vec3(0.1, 0.15, 0.1), vec3(1, 0.62, 0.24)))
+    h.hats = append(h.hats, copy(add(at, vec3(0, 0.125, 0)), vec3(0.19, 0.1, 0.19), iron))
+    h.dark = append(h.dark, copy(add(at, vec3(0, -0.09, 0)), vec3(0.15, 0.03, 0.15), iron))
+    loop i in 0 until 4:
+        h.dark = append(h.dark, copy(add(at, vec3(if i % 2 is 0 then 0.062 else -0.062, 0, if i < 2 then 0.062 else -0.062)), vec3(0.012, 0.17, 0.012), iron))
+
+# Somebody in a cloak with the hood up and the right arm out, about 1.7 metres tall.
+define in_a_cloak() -> Figure:
+    cloth = dye(vec3(1, 1, 1), Dye.tinted)
+    skin = dye(vec3(0.86, 0.6, 0.46))
+    wool = dye(vec3(0.3, 0.25, 0.22))
+    leather = dye(vec3(0.26, 0.16, 0.1))
+    legs = loop side in [-1, 1]:
+        x: f32 = side * 0.1
+        joint = if side < 0 then 4 else 5
+        collect [
+            clay_bit(joint, [lump_rod(vec3(x, 0.74, 0), vec3(x, 0.2, 0), 0.085, 0.06, 0.03)], wool, 0.035),
+            clay_bit(joint, [lump_rod(vec3(x, 0.3, 0), vec3(x, 0.08, 0), 0.075, 0.07, 0.03), lump_ball(vec3(x, 0.06, 0.06), vec3(0.068, 0.06, 0.13), 0.03)], leather, 0.03)
+        ]
+    bits = legs[0] + legs[1] + [
+        clay_bit(0, [
+            lump_rod(vec3(0, 1.3, 0), vec3(0, 0.5, -0.03), 0.17, 0.3, 0.05), lump_ball(vec3(0, 1.32, 0), vec3(0.23, 0.12, 0.16), 0.06),
+            hollow(lump_ball(vec3(0, 0.22, -0.02), vec3(0.26, 0.26, 0.24), 0.03)), hollow(lump_rod(vec3(0, 0.7, 0.36), vec3(0, 0.3, 0.4), 0.05, 0.14, 0.04))], cloth, 0.045),
+        clay_bit(0, [lump_ball(vec3(0, 1.41, 0.03), vec3(0.15, 0.065, 0.14), 0.03)], leather, 0.035),
+        clay_bit(1, [
+            lump_ball(vec3(0, 1.56, -0.02), vec3(0.165, 0.185, 0.17), 0.05), lump_rod(vec3(0, 1.62, -0.08), vec3(0, 1.6, -0.24), 0.11, 0.03, 0.06),
+            hollow(lump_ball(vec3(0, 1.54, 0.13), vec3(0.108, 0.135, 0.13), 0.02))], cloth, 0.03),
+        clay_bit(1, [lump_ball(vec3(0, 1.54, 0.02), vec3(0.11, 0.135, 0.115), 0.03), lump_ball(vec3(0, 1.53, 0.135), vec3(0.018, 0.026, 0.024), 0.015)], skin, 0.022),
+        clay_bit(2, [lump_rod(vec3(-0.2, 1.3, 0), vec3(-0.27, 1.12, 0.16), 0.08, 0.08, 0.04), lump_rod(vec3(-0.27, 1.12, 0.16), vec3(-0.25, 1.16, 0.38), 0.075, 0.09, 0.04)], cloth, 0.035),
+        clay_bit(2, [lump_ball(vec3(-0.245, 1.17, 0.46), vec3(0.045, 0.05, 0.055), 0.02)], skin, 0.022),
+        clay_bit(3, [lump_rod(vec3(0.2, 1.3, 0), vec3(0.29, 1.04, 0), 0.08, 0.08, 0.04), lump_rod(vec3(0.29, 1.04, 0), vec3(0.3, 0.84, 0.08), 0.075, 0.09, 0.04)], cloth, 0.035),
+        clay_bit(3, [lump_ball(vec3(0.3, 0.76, 0.1), vec3(0.042, 0.06, 0.05), 0.02)], skin, 0.022)
+    ]
+    cast(bits, [vec3(0, 0.8, 0), vec3(0, 1.42, 0), vec3(-0.2, 1.3, 0), vec3(0.2, 1.3, 0), vec3(-0.1, 0.74, 0), vec3(0.1, 0.74, 0)])
+
+# Somebody number `i` of those who go in a ring round the fire, hand by hand, one way and then
+# the other. It is known from the time alone.
+define dancer(t: Town, i: number, time: f32) -> Walker:
+    gone = 11 * sin(time * 0.11)
+    fast = cos(time * 0.11)
+    r = round_at(i / t.dancers + gone / (6.28319 * ring_wide))
+    way: f32 = if fast < 0 then -1 else 1
+    at = add(t.fire, vec3(r.x * ring_wide, 0, r.y * ring_wide))
+    Walker{road: 0, way: way, far: 0, side: 0, fast: abs(fast), cloak: cloaks[(i * 3 + 1) % length(cloaks)], at: at, ahead: norm(add(vec3(0 - r.y * way, 0, r.x * way), vec3(r.x * -0.5, 0, r.y * -0.5))), gone: gone}
+
+# How that figure stands, how its joints are turned, and where the lantern hangs from its hand.
+type Bearing: at: Vec3, turned: Quat, turns: list of Quat, lantern: Vec3
+
+define bearing(t: Town, w: Walker) -> Bearing:
+    along = w.gone * 5.2
+    edit turns = walk_turns(along)
+    # The arm with the lantern is held still, more or less.
+    turns[2] = part_turn(vec3(1, 0, 0), sin(along * 0.5) * 0.006)
+    turned = towards(w.ahead)
+    at = vec3(w.at.x, top_at(t.country, w.at) + 0.04 + walk_high(along) * 0.03, w.at.z)
+    Bearing{at: at, turned: turned, turns: turns, lantern: add(at, turn(turned, vec3(-0.245, 0.93 + sin(along) * 0.01, 0.48 + sin(along) * 0.02)))}
+
+define towards(ahead: Vec3) -> Quat:
+    half = norm(vec3(ahead.x, 0, ahead.z + 1.0001))
+    # Half the turn about y from z: its cosine and sine.
+    Quat{x: 0, y: half.x, z: 0, w: half.z}
+
+# A bag of thin paper, wider at the top, with a flame at the bottom of it.
+define paper_mesh() -> Mesh:
+    m = form_mesh(Form.pillar)
+    Mesh{corners: loop c in m.corners: collect Corner{..c, at: vec3(c.at.x * (0.88 + c.at.y * 0.26), c.at.y, c.at.z * (0.88 + c.at.y * 0.26)), on: vec2(c.on.x, c.at.y + 0.5)}, faces: m.faces}
+
+# A drop with its point up.
+define flame_mesh() -> Mesh:
+    m = lathe([vec2(0, -0.5), vec2(0.3, -0.45), vec2(0.5, -0.25), vec2(0.42, -0.02), vec2(0.2, 0.25), vec2(0, 0.5)], 14)
+    Mesh{corners: loop c in m.corners: collect Corner{..c, on: vec2(c.on.x, c.at.y + 0.5)}, faces: m.faces}
+
+define paint_flame(s: Surface, air: Air) -> Vec4:
+    licks = noise(vec3(s.place.x * 5, s.place.y * 3.4 - air.time * 5, s.place.z * 5))
+    up = clamp(s.on.y + (licks - 0.5) * 0.9, 0, 1)
+    finished(mix(vec3(1.15, 0.42, 0.06), vec3(0.6, 0.09, 0.006), pow(up, 0.7)), s.place, air)
+
+define paint_paper(s: Surface, air: Air) -> Vec4:
+    up = clamp(s.on.y, 0, 1)
+    # Ribs of bamboo, and paper that is not quite even.
+    rib = 1 - 0.35 * pow(abs(sin((up * 4 + 0.5) * 3.14159)), 24)
+    uneven_paper = 0.85 + 0.3 * noise(scale(s.own, 5))
+    shines = mix(vec3(2.6, 1.05, 0.2), vec3(0.5, 0.13, 0.018), pow(up, 0.6))
+    finished(scale(shines, rib * uneven_paper), s.place, air)
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    use_hands(s)
+    edit t = town()
+    slot_set("town", 0)
+    # A slow picture is several steps, or feet would slide.
+    loop _i in 0 until clamp_whole(s.step * 40, 1, 4): walk_on(edit t, min(s.step, 0.1) / clamp_whole(s.step * 40, 1, 4))
+    rise(edit t, min(s.step, 0.1))
+    slot_set("town", t)
+    it = seat()
+    eye = eye_of(it, s)
+    all_new = slot_get_number("new") is 1
+    if all_new: slot_set("new", 0)
+    fine: f32 = 70 * (1 - clamp((it.far - 100) / 60, 0, 1))
+    news = make_near(edit t.country, eye.from, it.at, if it.walks then 70 else fine, if all_new then 1000 else 2)
+    slot_set("town", t)
+    show_country(edit d.art, t.country, news)
+    light = country_light(edit d.art, t.country, eye.from, it.hour, if it.walks then 60 else it.far, s.step)
+    dark = light.stars > 0.25
+    # Whoever stands among hundreds of lamps gets used to their light.
+    near: f32 = if it.walks then 0 else clamp((it.far - 18) / 40, 0, 1)
+    strong = 0.3 + near * 0.6
+    edit lamps = loop l in country_lamps(d.art, t.country, it.at, light.stars, it.walks, it.turned): collect Lamp{..l, colour: scale(l.colour, strong)}
+    edit h = Held{shining: [], dark: [], hats: []}
+    if it.walks:
+        mine = own_lantern(it, eye)
+        hold_up(edit h, mine)
+        if dark: lamps = append(lamps, Lamp{at: mine, reach: 9, colour: scale(candle, 0.4)})
+    edit folk: list of Copy = []
+    loop w in t.walkers:
+        p = bearing(t, w)
+        hold_up(edit h, p.lantern)
+        if dark: lamps = append(lamps, Lamp{at: p.lantern, reach: 9, colour: candle})
+        folk = folk + posed(d.folk, 0, d.person, p.at, p.turned, vec3(1, 1, 1), p.turns, w.cloak)
+    loop i in 0 until t.dancers:
+        w = dancer(t, i, s.time)
+        p = bearing(t, w)
+        # Who dances leaves the lantern at home.
+        folk = folk + posed(d.folk, 0, d.person, p.at, p.turned, vec3(1, 1, 1), walk_turns(w.gone * 5.2), w.cloak)
+    if dark: lamps = append(lamps, Lamp{at: add(t.fire, vec3(sin(s.time * 9) * 0.05, 1.15 + sin(s.time * 13) * 0.05, cos(s.time * 7) * 0.05)), reach: 19, colour: scale(vec3(23, 9.5, 2.3), (0.9 + 0.1 * sin(s.time * 11) * sin(s.time * 5.3)))})
+    flames = loop i in 0 until 9:
+        r = round_at(i * 0.381966)
+        off = sqrt(i / 9) * 0.42
+        beat = sin(s.time * (7 + i * 0.7) + i * 2)
+        high = (1.35 - off * 1.7) * (1 + beat * 0.16)
+        lean = part_turn(vec3(cos(s.time * 2 + i), 0, sin(s.time * 1.7 + i)), 0.014)
+        collect Copy{at: add(t.fire, vec3(r.x * off, 0.15 + high * 0.5, r.y * off)), turned: lean, size: vec3(0.44 - beat * 0.04, high, 0.44 - beat * 0.04), paint: vec3(1, 0.5, 0.1)}
+    logs = loop i in 0 until 7:
+        r = round_at(i / 7)
+        collect Copy{at: add(t.fire, vec3(r.x * 0.5, 0.2, r.y * 0.5)), turned: quat_times(part_turn(vec3(0, 1, 0), 0.25 - i / 7), part_turn(vec3(1, 0, 0), 0.07)), size: vec3(0.17, 0.17, 1.1), paint: vec3(0.16, 0.09, 0.05)}
+    papers = loop f in t.floaters where f.age > -0.5:
+        at = floats_at(f)
+        big = seen_size(f)
+        if at.y < f.from.y + 16: lamps = append(lamps, Lamp{at: at, reach: 7, colour: scale(candle, 0.3 * big)})
+        collect Copy{at: at, turned: quat_about(vec3(0, 1, 0), f.turn * 6 + f.age * 0.1), size: scale(vec3(0.46, 0.62, 0.46), big), paint: vec3(1, 0.5, 0.1)}
+    slot_set("lamps", length(lamps) + (if dark then length(t.towers) else 0))
+    iron = Material{rough: 0.5, metal: 0.6, glow: 0, grain: 0, fine: 1}
+    glass = Material{rough: 0.4, metal: 0, glow: 3, grain: 0, fine: 1}
+    edit things = country_copies(d.art, light.stars)
+    if length(folk) > 0: things = append(things, in_paint(copies(d.folk.model, data(folk), Material{rough: 0.8, metal: 0, glow: 0, grain: 0, fine: 1}), d.paint))
+    if length(h.shining) > 0:
+        things = append(things, Copies{..copies(d.forms[0], data(h.shining), glass), shade: false})
+        things = append(things, Copies{..copies(d.forms[0], data(h.dark), iron), shade: false})
+        things = append(things, Copies{..copies(d.forms[1], data(h.hats), iron), shade: false})
+    if length(papers) > 0: things = append(things, Copies{..copies(d.paper, data(papers), glass), look: some(d.shines), shade: false})
+    things = append(things, Copies{..copies(d.forms[0], data(logs), Material{rough: 0.9, metal: 0, glow: 0, grain: 0.6, fine: 7}), shade: false})
+    things = append(things, Copies{..copies(d.flame, data(flames), glass), look: some(d.burns), shade: false})
+    d.render.beams = if dark then t.towers else []
+    d.render.shaded_lamps = if it.shades then 16 else 0
+    draw_scene(edit d.render, view(s, eye, light, lamps), things)
+    d
+
+define clamp_whole(x: f32, low: number, high: number) -> number: max(low, min(high, to_whole(x + 0.5)))
+
+define use_hands(s: Screen):
+    if pressed(s, "g"): go_in()
+    if pressed(s, "l"): set_shades(not seat().shades)
+    if pressed(s, "space"): let_go(120)
+    it = seat()
+    fast = s.step * (if held(s, "shift") then 6 else 2.6)
+    ahead = (if held(s, "w") then 1 else 0) - (if held(s, "s") then 1 else 0)
+    aside = (if held(s, "d") then 1 else 0) - (if held(s, "a") then 1 else 0)
+    if ahead is not 0 or aside is not 0:
+        if it.walks: walk(ahead * min(fast, 0.5), aside * min(fast, 0.5))
+        else: slide(0 - aside * s.step * 500, ahead * s.step * 500)
+    if held(s, "left") or held(s, "right"): set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    x = (s.mouse_x - last.x) / s.scale
+    y = (s.mouse_y - last.y) / s.scale
+    if held(s, "mouse_right") and not it.walks: slide(x, y)
+    else if held(s, "mouse_right") or held(s, "mouse_left"): look_around(x, y, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("An evening of lanterns", 1280, 800, begin, frame)
+
+define count_up():
+    edit t = new_town(14)
+    print_line("{length(t.roads)} roads to walk, {length(t.towers)} spotlights")
+    a = monotonic_ms()
+    loop _i in 0 until 600: walk_on(edit t, 1 / 60)
+    print_line("{length(t.walkers)} people walked for ten seconds in {monotonic_ms() - a} ms")

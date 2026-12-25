@@ -1,6 +1,6 @@
 # window
 
-One window: the same on Windows, Linux (X11), Mac and in a page, where it is a canvas.
+One window: the same on Windows, Linux (X11), Mac, Android (`orbit package`) and in a page, where it is a canvas.
 `orbit` links in what it needs by itself, so there is nothing to write in `Orbit.toml`.
 
 Most programs draw with the orb [`gpu`](../gpu/README.md), whose `show` opens the window
@@ -52,7 +52,7 @@ the same fingers everywhere. What a key writes comes as `text`.
 named after where they sit, whatever is printed on them: `south` `east` `west` `north` `l1` `r1`
 `l2` `r2` `back` `start` `l3` `r3` `dpad_up` `dpad_down` `dpad_left` `dpad_right`, and the left
 stick as `stick_up` `stick_down` `stick_left` `stick_right`. In a page, and on Windows for
-those that speak XInput; not yet on Linux and Mac.
+those that speak XInput; not yet on Linux and Mac. On Android the system's own.
 
 `is_key("space")` says whether there is one of that name.
 

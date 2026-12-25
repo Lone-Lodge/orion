@@ -12,6 +12,7 @@ orbit package boat.or windows web  # only these
 |---|---|---|
 | Windows | `dist/boat-1.0-win.zip` with one `.exe`; from a project on Windows a setup exe too | Windows, or anywhere with mingw-w64 and lld |
 | the web | `dist/boat-web/index.html`, one page with all of it inside | anywhere |
+| Android | `dist/boat-1.0.apk`, only when `android` is said | anywhere with the NDK and openssl |
 | phones | the same page on a site: "Add to home screen" makes it an app, that also starts without a network | |
 | Mac | `dist/boat/Boat.app` | a Mac |
 | Linux | `dist/boat-1.0-linux.tar.gz` | Linux |
@@ -34,6 +35,14 @@ assets  = "levels music"    # files and folders that the game reads
 - **Nothing is signed with a name.** Windows warns about a program from someone it does not
   know ("More info", "Run anyway"), and a Mac wants it opened from its settings the first
   time. Taking that away takes a certificate or a developer account.
+- **An app for Android** runs on the phone's own processor with all its cores, and draws with Vulkan.
+  It is for Android 10 and later and 64 bits. Google's tools are only needed to compile the C: set
+  `ANDROID_NDK_HOME` to [the NDK](https://developer.android.com/ndk/downloads), or have Android Studio put it where it does.
+- **Its key.** Android takes a new version only from who made the old one. The key is made the first
+  time, in `~/.orion/android` or where `ORION_ANDROID_KEY` says. Keep it, and keep it to yourself. The
+  versions must grow: `1.2.3` counts as 1002003.
+- **On the phone** what it prints is in `adb logcat -s orion`, and a box says why it stopped. Back is the key
+  escape. A keyboard on the screen and the clipboard are not there yet. `env("LANG")` is the phone's language.
 - A page keeps all its files in memory, so a game with hundreds of megabytes of them is
   better off fetching them.
 
@@ -44,5 +53,6 @@ On Ubuntu: `apt install clang lld gcc-mingw-w64-x86-64`.
 | zip | `zip_of` |
 | Windows | `windows_resource` |
 | Mac | `mac_icon` `mac_facts` |
+| Android | `android_facts` `android_icons` `apk_of` `apk_to_sign` `apk_signed` |
 | pages | `one_page` `page_facts` `quoted` |
 | icons | `picture_size` `plain_icon` |
