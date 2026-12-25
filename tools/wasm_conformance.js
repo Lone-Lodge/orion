@@ -111,6 +111,8 @@ async function swarm() {
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
   fs.copyFileSync(path.join(ROOT, `examples/${name}/${name}.or`), source);
+  // Some are built with the text of a film in them.
+  for (const file of fs.readdirSync(path.join(ROOT, 'examples', name))) if (file.endsWith('.film')) fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, file));
   await run(ORBIT, ['web', source], 60000);
   const native = (await run(ORBIT, ['run', source, '--', 'count'], 60000)).out;
   const { orionHost } = require('../runtime/orion_host.js');
