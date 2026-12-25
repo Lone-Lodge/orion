@@ -53,10 +53,10 @@ static __attribute__((unused)) void event_sticks(const double at[4]) {
     static int before[4];
     int now[4];
     for (int i = 0; i < 4; i += 2) {
-        double x = at[i], y = at[i + 1], far = x * x + y * y, by = 0;
-        if (far > 0.15 * 0.15) {
+        double x = at[i], y = at[i + 1], pushed = x * x + y * y, by = 0;
+        if (pushed > 0.15 * 0.15) {
             double guess = 1;
-            for (int k = 0; k < 20; k++) guess = (guess + far / guess) / 2;
+            for (int k = 0; k < 20; k++) guess = (guess + pushed / guess) / 2;
             by = (guess < 1 ? (guess - 0.15) / 0.85 : 1) / guess;
         }
         now[i] = (int)(x * by * 1000);
