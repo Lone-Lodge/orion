@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Your first game**, a guide in Swedish (`docs/FIRST_GAME.sv.md`): from an empty folder to a
+  small town at dusk, a figure to steer, a lantern from Blender, a sound, saving and a finished
+  file, in 160 lines. The game after every step is compiled by `tools/first_game_test.sh`.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
