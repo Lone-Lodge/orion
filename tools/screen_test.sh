@@ -52,6 +52,8 @@ limit 100 "$work/mannequin" > "$work/mannequin.txt" 2>&1
 judge mannequin "$work/mannequin.txt" "mannequin: drawn"
 limit 100 "$work/hair" > "$work/hair.txt" 2>&1
 judge hair "$work/hair.txt" "hair: grown"
+limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
+judge flesh "$work/flesh.txt" "flesh: worked"
 limit 100 "$work/soft" > "$work/soft.txt" 2>&1
 judge soft "$work/soft.txt" "soft: drawn"
 limit 100 "$work/face" > "$work/face.txt" 2>&1
@@ -117,6 +119,7 @@ else
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
     judge "page, mannequin" "$work/mannequin.page.txt" "mannequin: drawn"
     judge "page, hair" "$work/hair.page.txt" "hair: grown"
+    judge "page, flesh" "$work/flesh.page.txt" "flesh: worked"
     judge "page, soft" "$work/soft.page.txt" "soft: drawn"
     judge "page, face" "$work/face.page.txt" "face: lived"
     judge "page, water" "$work/water.page.txt" "water: drawn"

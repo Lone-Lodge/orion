@@ -63,6 +63,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   time is turned up, stones, blocks, grass, trees, people, falling bodies, water and lamps, until
   pictures come late, and the page tells how many it was and whether the program or the card
   held it back. `tools/speed_test.sh` counts a small scene of each.
+- **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
+  lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
+  `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
