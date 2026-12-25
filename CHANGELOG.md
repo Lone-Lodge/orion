@@ -19,6 +19,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
+  the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
+  `Render.settles` chooses whether what is nearest is found before anything is lit.
+- **Light from thing to thing in `render` asks one pixel in four in each picture**, another of them each time, and
+  gathers the rest from the pictures before. A mirror in water shows thin trees whole, and what is thinner than a pixel
+  no longer flickers.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
