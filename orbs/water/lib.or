@@ -507,7 +507,8 @@ define standing_in(r: Ruin) -> number:
 
 # What stands in the way, asked only when something has been built or has come loose.
 define walls_in(edit w: Water, ruins: Ruins):
-    edit same = length(w.stood) is length(ruins.all)
+    known = length(w.stood) is length(ruins.all)
+    edit same = known
     edit news: list of number = []
     loop k, r in ruins.all:
         # Nothing comes loose from what is not shaken, unless it was so just now.
@@ -515,12 +516,36 @@ define walls_in(edit w: Water, ruins: Ruins):
         news = append(news, now)
         if same and w.stood[k] is not now: same = false
     if same: return
-    w.stood = news
     w.rests = 0
+    # Only where something is another than it was.
+    edit from = 0
+    edit to_i = w.across - 1
+    edit first = 0
+    edit last = w.along - 1
+    if known:
+        from = w.across
+        to_i = -1
+        first = w.along
+        last = -1
+        loop k, r in ruins.all:
+            if news[k] is not w.stood[k]:
+                from = min(from, to_whole(floor((r.low.x - w.low.x) / w.step)) - 1)
+                to_i = max(to_i, to_whole(floor((r.high.x - w.low.x) / w.step)) + 1)
+                first = min(first, to_whole(floor((r.low.z - w.low.z) / w.step)) - 1)
+                last = max(last, to_whole(floor((r.high.z - w.low.z) / w.step)) + 1)
+        from = max(from, 0)
+        to_i = min(to_i, w.across - 1)
+        first = max(first, 0)
+        last = min(last, w.along - 1)
+    w.stood = news
     edit squares = w.squares
     w.squares = []
-    loop n in 0 until length(squares): squares[n] = Square{..squares[n], sill: squares[n].ground, lid: no_lid}
-    loop r in ruins.all: stand_in(edit squares, r, w.low, w.step, w.across, w.along)
+    loop k in first to last:
+        loop n in k * w.across + from to k * w.across + to_i: squares[n] = Square{..squares[n], sill: squares[n].ground, lid: no_lid}
+    low = vec3(w.low.x + (from - 1) * w.step, 0, w.low.z + (first - 1) * w.step)
+    high = vec3(w.low.x + (to_i + 2) * w.step, 0, w.low.z + (last + 2) * w.step)
+    loop r in ruins.all:
+        if r.high.x > low.x and r.low.x < high.x and r.high.z > low.z and r.low.z < high.z: stand_in(edit squares, r, w.low, w.step, w.across, w.along)
     # A sill that has come up lifts what was there, and one that is gone lets it fall.
     w.squares = squares
 
@@ -665,7 +690,8 @@ define press_walls(edit w: Water, edit ruins: Ruins):
     high = vec3(w.low.x + (w.wet_to + 1) * w.step + 1, 0, w.low.z + (w.wet_last + 1) * w.step + 1)
     loop k in 0 until length(ruins.all):
         r = ruins.all[k]
-        if length(r.blocks) > 0 and r.high.x > low.x and r.low.x < high.x and r.high.z > low.z and r.low.z < high.z:
+        # Each in its own turn, so that it does not all come in one step.
+        if (w.steps // asks_walls + k) % 3 is 0 and length(r.blocks) > 0 and r.high.x > low.x and r.low.x < high.x and r.high.z > low.z and r.low.z < high.z and (length(r.pushed) > 0 or is_by_water(w, r)):
             edit pushed: list of Vec3 = []
             edit most: f32 = 0
             edit other: f32 = 0
@@ -675,10 +701,22 @@ define press_walls(edit w: Water, edit ruins: Ruins):
                 most = higher(most, magnitude(push))
                 other = higher(other, magnitude(sub(push, if length(r.pushed) > 0 then r.pushed[i] else vec3(0, 0, 0))))
             # Against what was said last, so that water that rises slowly is felt too.
-            if most > 0 and other > 0.04 * most and other > 60:
+            if most > 0 and other > 0.1 * most and other > 60:
                 press(edit ruins, k, pushed)
             else if most is 0 and length(r.pushed) > 0:
                 press(edit ruins, k, [])
+
+# Whether there is water by what was built here. A river that winds through a whole town has
+# all of its houses in the box round what is wet, and hardly any of them stands in it.
+define is_by_water(w: Water, r: Ruin) -> truth:
+    from = max(to_whole(floor((r.low.x - w.low.x) / w.step)) - 2, 0)
+    to_i = min(to_whole(floor((r.high.x - w.low.x) / w.step)) + 2, w.across - 1)
+    first = max(to_whole(floor((r.low.z - w.low.z) / w.step)) - 2, 0)
+    last = min(to_whole(floor((r.high.z - w.low.z) / w.step)) + 2, w.along - 1)
+    loop k in first to last:
+        loop n in k * w.across + from to k * w.across + to_i:
+            if w.squares[n].deep > 0.02: return true
+    false
 
 define pushed_by(w: Water, b: Block) -> Vec3:
     middle = add(b.at, turn(b.turned, b.shape.middle))
@@ -717,11 +755,12 @@ wears = 0.25
 define carry(edit w: Water, edit bodies: Column<Body>, world: World, dt: f32):
     loop slot in 0 until length(bodies.items):
         b = bodies.items[slot]
-        if b.mass > 0 and not b.ghost and bodies.turns[slot] is world.turns[slot]:
+        share = if b.mass > 0 then w.heavy * b.shape.volume / b.mass else 0
+        # A stone that lies stuck is tried now and then, and sleeps in between.
+        if b.mass > 0 and not b.ghost and bodies.turns[slot] is world.turns[slot] and not (share < 1 and is_resting(b) and (w.steps + slot) % tries_stuck is not 0):
             n = square_of(w, b.at)
             if n >= 0:
                 half = out_from(b).y
-                share = w.heavy * b.shape.volume / b.mass
                 # Between stones the water stands as high as beside them, and presses them away.
                 press = if share < 1 and is_near_water(w, n) then between_stones(w, n) else Press{top: w.squares[n].sill + w.squares[n].deep, lean: origin}
                 under = if share < 1 then higher(lower((press.top - (b.at.y - half)) / (2 * half), 1), 0) else under_in(w, n, b, half)
@@ -735,6 +774,9 @@ type Press: top: f32, lean: Vec3
 # Metres a second that a stone has as soon as it is torn from the others: `crumble` calms
 # whatever only creeps.
 torn_loose = 2.5
+
+# Steps between two times that water tries a stone that lies still.
+tries_stuck = 30
 
 # Squares that water reaches through a heap of stones.
 through = 9
@@ -1104,6 +1146,44 @@ define test_a_dam_holds_until_there_is_a_hole():
     go_on(edit y, 240)
     require still_up(y.ruins.all[0]) < 380 and still_up(y.ruins.all[0]) > 150
     require deep_at(y.water, vec3(8, 0, 0)) > 0.1
+
+define test_walls_are_the_same_when_only_what_fell_is_asked():
+    edit y = yard(false)
+    add_dam(edit y, 2, 4)
+    more = loop i in 0 until 12: collect block_of(box(vec3(1, 1, 1)), vec3(1.5 + i % 3, 0.5 + i // 3 % 2, i // 6 * 3))
+    _ = put_up(edit y.ruins, edit y.bodies, edit y.space, edit y.who, more, flat_land)
+    go_on(edit y, 1)
+    blast(edit y.ruins, edit y.bodies, edit y.space, edit y.who, vec3(0, 1, 0), 900000, 2.5)
+    go_on(edit y, 40)
+    require still_up(y.ruins.all[0]) < 128
+    edit anew = y.water
+    anew.stood = []
+    walls_in(edit anew, y.ruins)
+    walls_in(edit y.water, y.ruins)
+    loop n, s in anew.squares: require s.sill is y.water.squares[n].sill and s.lid is y.water.squares[n].lid
+
+# How often in a second the water wakes something that lies where it falls two metres.
+define woken(still: f32) -> number:
+    edit y = yard(false)
+    stone = Body{..body(box(vec3(1, 0.6, 0.8)), vec3(0, 0.3, 0)), mass: 960, still: still}
+    id = throw_in(edit y, stone)
+    loop n in 0 until length(y.water.squares): y.water.squares[n] = Square{..y.water.squares[n], deep: if n % y.water.across < 32 then 3 else 1}
+    y.water.wet_from = 1
+    y.water.wet_to = 62
+    y.water.wet_first = 1
+    y.water.wet_last = 30
+    edit count = 0
+    loop i in 0 until 60:
+        y.water.steps = i
+        y.bodies.items[id.slot] = stone
+        carry(edit y.water, edit y.bodies, y.who, 0.016666667)
+        if y.bodies.items[id.slot].speed.x > 1: count += 1
+    count
+
+define test_a_stone_that_lies_stuck_is_tried_now_and_then():
+    require woken(1) is 2
+    # One that is on its way is pushed all the time.
+    require woken(0) is 60
 
 define test_a_thin_dam_gives_way():
     edit y = yard(false)
