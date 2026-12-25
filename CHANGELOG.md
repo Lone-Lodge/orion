@@ -156,6 +156,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
   as texts, `t["5"]` finds what `t[5]` does, and a key that is no number may stand among them.
 - **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
