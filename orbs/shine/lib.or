@@ -1,0 +1,374 @@
+# shine - light in the plane, worked out on the graphics card.
+#
+#   Shine  new_shine  shine_over  shine_begin  shine_spread  shine_place
+#   Air    dark_air
+#   light_at (for shaders)
+#
+# Draw on `scene` what glows (red, green, blue: the light a cell gives off) and what stops
+# light (the fourth number: the share of it that a cell stops). `shine_spread` then works
+# out the light that comes to every cell, from every side. It is Holographic Radiance
+# Cascades (Freeman, Sannikov and Margel, 2025): long rays are put together from short
+# ones, so every cell looks in as many directions as there are cells, and it costs the same
+# with one lamp or a hundred thousand. See README.md.
+
+use gpu
+use math
+use shader
+
+# What shines in from outside: `up`, `side` and `down` are the sky, `sun` a light far away in
+# the direction `sun_at`, `sun_wide` across in radians. The wider, the softer its shadows.
+public type Air: up: Vec3, side: Vec3, down: Vec3, sun: Vec3, sun_at: Vec2, sun_wide: f32
+
+# Where the light is worked out: `across` times `down` cells, `cell` wide in the world, with the
+# lower left corner at `at`.
+public type Place: at: Vec2, cell: f32, across: f32, down: f32
+
+# `scene` is drawn on, `lit` and `way` are read: how much light there is, and from where most
+# of it comes.
+public type Shine: place: Place, before: Place, scene: Given, lit: Given, way: Given, rays: list of Given, cones: list of Given, tools: Tools, fits: truth
+
+type Tools: first: Work, longer: Work, top: Work, nearer: Work, light: Look, side: Look
+
+# What one ray has met, or what comes from one cone: three colours as roots, which
+# keep faint light apart, and the share that comes through. 16 bits each.
+type Ray: a: u32, b: u32
+
+# What a pass of the card needs to know. The four sides are taken two and two: `turned` is 0 for
+# right and left, 1 for up and down, and then `wide` and `high` have changed places.
+type Pass: wide: i32, high: i32, turned: i32, span: i32, air: Air
+
+type Spot: at: Vec4, on: Vec2
+
+type Lay: across: number, down: number, turned: number, levels: number
+
+brightest = 256.0
+
+# A night without a moon.
+public define dark_air() -> Air:
+    nothing = vec3(0, 0, 0)
+    Air{up: nothing, side: nothing, down: nothing, sun: nothing, sun_at: vec2(0, 1), sun_wide: 0.1}
+
+# The light, before it is told where. Make it once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_shine() -> Shine:
+    none_yet = Given{id: 0, shape: "picture", bytes: 0, count: 0, width: 0, height: 0}
+    nowhere_yet = Place{at: vec2(0, 0), cell: 1, across: 0, down: 0}
+    tools = Tools{first: work(shader_of(first_rays)), longer: work(shader_of(longer_rays)), top: work(shader_of(top_cones)), nearer: work(shader_of(nearer_cones)), light: look(shader_of(whole), shader_of(all_light), plain: true), side: look(shader_of(whole), shader_of(from_where), plain: true)}
+    Shine{place: nowhere_yet, before: nowhere_yet, scene: none_yet, lit: none_yet, way: none_yet, rays: [], cones: [], tools: tools, fits: false}
+
+# The cells that cover what lies between two corners, on a grid that stands still in the world:
+# when the view glides the light does not tremble.
+public define shine_place(low: Vec2, high: Vec2, cell: f32) -> Place:
+    example shine_place(vec2(0.3, 0), vec2(2, 1), 0.5).across is 4
+    example shine_place(vec2(0.7, 0), vec2(2, 1), 0.5).at is vec2(0.5, 0)
+    require cell > 0
+    x = floor(low.x / cell)
+    y = floor(low.y / cell)
+    Place{at: vec2(x * cell, y * cell), cell: cell, across: max(2, ceil(high.x / cell) - x), down: max(2, ceil(high.y / cell) - y)}
+
+define span_over(n: number) -> number:
+    example span_over(5) is 8
+    edit s = 1
+    loop:
+        if s >= n: break
+        s = s * 2
+    s
+
+define levels_over(n: number) -> number:
+    example levels_over(8) is 3
+    example levels_over(9) is 4
+    edit s = 1
+    edit l = 0
+    loop:
+        if s >= n: break
+        s = s * 2
+        l += 1
+    l
+
+# How many rays there are of a length, for two sides at once.
+define rays_of(wide: number, high: number, span: number) -> number:
+    example rays_of(4, 3, 2) is 36
+    2 * ((wide + span - 1) // span) * high * (span + 1)
+
+define cones_of(wide: number, high: number, span: number) -> number:
+    example cones_of(4, 3, 2) is 24
+    2 * ((wide + span - 1) // span) * high * span
+
+# Says where in the world the light is wanted: from corner to corner, and how wide a cell is.
+# Somewhat more than what is seen, so that lamps just outside reach in.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define shine_over(edit s: Shine, low: Vec2, high: Vec2, cell: f32):
+    p = shine_place(low, high, cell)
+    # A view that glides needs a column more now and then: room is kept for it.
+    across = (to_whole(p.across) + 7) // 8 * 8
+    down = (to_whole(p.down) + 7) // 8 * 8
+    s.before = s.place
+    s.place = Place{..p, across: across, down: down}
+    if s.fits and s.before.across is s.place.across and s.before.down is s.place.down: return
+    if s.fits:
+        loop g in [s.scene, s.lit, s.way] + s.rays + s.cones: forget(g)
+    like: list of Ray = []
+    edit rays: list of Given = []
+    most = max(across, down)
+    loop l in 0 to levels_over(most):
+        span = 1 << l
+        rays = append(rays, keep_room(like, max(rays_of(across, down, span), rays_of(down, across, span))))
+    room = 2 * max(across * span_over(down), down * span_over(across)) + 2 * across * down
+    s.rays = rays
+    s.cones = [keep_room(like, room), keep_room(like, room), keep_room(like, room)]
+    s.scene = light_picture(across, down)
+    s.lit = light_picture(across, down)
+    s.way = light_picture(across, down)
+    draw_on(s.lit)
+    background(vec4(0, 0, 0, 1))
+    s.before = s.place
+    s.fits = true
+
+# What is drawn after this goes on the scene, until `shine_spread`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define shine_begin(s: Shine):
+    draw_on(s.scene)
+    background(vec4(0, 0, 0, 0))
+
+define only(g: Given, count: number) -> Given: Given{..g, count: count}
+
+# Lets the light go out over all of it. `lit` and `way` are then what `light_at` reads.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define shine_spread(edit s: Shine, air: Air):
+    across = to_whole(s.place.across)
+    down = to_whole(s.place.down)
+    edit found: list of Given = []
+    loop turned in 0 until 2:
+        wide = if turned is 0 then across else down
+        high = if turned is 0 then down else across
+        top = levels_over(wide)
+        pass = Pass{wide: wide as i32, high: high as i32, turned: turned as i32, span: 1, air: air}
+        compute(s.tools.first, [only(s.rays[0], rays_of(wide, high, 1)), s.scene, one(pass)])
+        loop l in 0 until top:
+            span = 1 << l
+            compute(s.tools.longer, [only(s.rays[l + 1], rays_of(wide, high, span * 2)), only(s.rays[l], rays_of(wide, high, span)), one(Pass{..pass, span: span as i32})])
+        # From the longest rays in: what each cone sees, first far away and last close by. The
+        # answer for the first two sides stays in a list of its own while the others are made.
+        spare = if turned is 0 then 0 else 1
+        edit here = if top % 2 is 0 then spare else 2
+        compute(s.tools.top, [only(s.cones[here], cones_of(wide, high, 1 << top)), only(s.rays[top], rays_of(wide, high, 1 << top)), one(Pass{..pass, span: (1 << top) as i32})])
+        loop down_from in 0 until top:
+            l = top - 1 - down_from
+            span = 1 << l
+            next = if here is 2 then spare else 2
+            compute(s.tools.nearer, [only(s.cones[next], cones_of(wide, high, span)), only(s.cones[here], cones_of(wide, high, span * 2)), only(s.rays[l], rays_of(wide, high, span)), only(s.rays[l + 1], rays_of(wide, high, span * 2)), one(Pass{..pass, span: span as i32})])
+            here = next
+        found = append(found, only(s.cones[here], cones_of(wide, high, 1)))
+    given = [found[0], found[1], s.scene, one(Pass{wide: across as i32, high: down as i32, turned: 0, span: 1, air: air})]
+    draw_on(s.lit)
+    draw(s.tools.light, 3, 1, given)
+    draw_on(s.way)
+    draw(s.tools.side, 3, 1, given)
+
+# --- For shaders ---
+
+# The light on something at `at` in the world. `slope` is how it leans, as a normal seen from the
+# front: nothing for what is flat, one long for an edge that turns right away.
+public define light_at(lit: Picture, way: Picture, p: Place, at: Vec2, slope: Vec2) -> Vec3:
+    u = (at.x - p.at.x) / (p.cell * p.across)
+    v = 1 - (at.y - p.at.y) / (p.cell * p.down)
+    all = colour_at(lit, u, v)
+    from = colour_at(way, u, v)
+    turned = max(0, 1 + 1.7 * (slope.x * from.x + slope.y * from.y))
+    vec3(all.x * turned, all.y * turned, all.z * turned)
+
+# --- On the card ---
+
+define packed(c: Vec3, through: f32) -> Ray:
+    r = to_whole(sqrt(clamp(c.x / brightest, 0, 1)) * 65535 + 0.5) as u32
+    g = to_whole(sqrt(clamp(c.y / brightest, 0, 1)) * 65535 + 0.5) as u32
+    b = to_whole(sqrt(clamp(c.z / brightest, 0, 1)) * 65535 + 0.5) as u32
+    t = to_whole(clamp(through, 0, 1) * 65535 + 0.5) as u32
+    Ray{a: r * 65536 + g, b: b * 65536 + t}
+
+define opened(r: Ray) -> Vec4:
+    x: f32 = to_whole(r.a // 65536) / 65535
+    y: f32 = to_whole(r.a % 65536) / 65535
+    z: f32 = to_whole(r.b // 65536) / 65535
+    t: f32 = to_whole(r.b % 65536) / 65535
+    vec4(x * x * brightest, y * y * brightest, z * z * brightest, t)
+
+# What is seen along a ray and then along the one that goes on from it.
+define then_on(near: Vec4, far: Vec4) -> Vec4:
+    vec4(near.x + near.w * far.x, near.y + near.w * far.y, near.z + near.w * far.z, near.w * far.w)
+
+define half_each(a: Vec4, b: Vec4) -> Vec4:
+    vec4((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5, (a.w + b.w) * 0.5)
+
+# A cell of the scene, `x` along the way one looks and `y` across it, for the side `side`: 0 right,
+# 1 up, 2 left, 3 down. The rows of a picture go downwards.
+define scene_cell(scene: Picture, p: Pass, side: number, x: number, y: number) -> Vec4:
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    if side is 0: return pixel_at(scene, x, h - 1 - y)
+    if side is 2: return pixel_at(scene, w - 1 - x, y)
+    if side is 1: return pixel_at(scene, h - 1 - y, w - 1 - x)
+    pixel_at(scene, y, x)
+
+# The ray number `k` from a cell goes `span` on and `2 * k - span` to the side.
+define ray_at(rays: list of Ray, p: Pass, half: number, x: number, y: number, span: number, k: number) -> Vec4:
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    if x >= w or y < 0 or y >= h: return vec4(0, 0, 0, 1)
+    columns = (w + span - 1) // span
+    opened(rays[((half * h + y) * columns + x // span) * (span + 1) + k])
+
+# The shortest rays: through one cell.
+define first_rays(i: number, edit rays: list of Ray, scene: Picture, p: Pass):
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    cell = i // 2
+    row = cell // w
+    side = (row // h) * 2 + to_whole(p.turned)
+    c = scene_cell(scene, p, side, cell % w, row % h)
+    rays[i] = packed(vec3(c.x, c.y, c.z), 1 - c.w)
+
+# Twice as long: two after one another, and where none goes straight the mean of those beside it.
+define longer_rays(i: number, edit long: list of Ray, rays: list of Ray, p: Pass):
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    span = to_whole(p.span)
+    many = span * 2 + 1
+    columns = (w + span * 2 - 1) // (span * 2)
+    k = i % many
+    column = (i // many) % columns
+    row = i // many // columns
+    half = row // h
+    y = row % h
+    x = column * span * 2
+    a = k // 2
+    b = k - a
+    straight = then_on(ray_at(rays, p, half, x, y, span, a), ray_at(rays, p, half, x + span, y + 2 * a - span, span, b))
+    if a is b: long[i] = packed(vec3(straight.x, straight.y, straight.z), straight.w)
+    else:
+        other = then_on(ray_at(rays, p, half, x, y, span, b), ray_at(rays, p, half, x + span, y + 2 * b - span, span, a))
+        both = half_each(straight, other)
+        long[i] = packed(vec3(both.x, both.y, both.z), both.w)
+
+# The angle between two slopes.
+define opening(low: f32, high: f32) -> f32:
+    atan2(high - low, 1 + low * high)
+
+# What comes from outside through a cone between two slopes, on the side `side`.
+define from_outside(air: Air, side: number, low: f32, high: f32) -> Vec3:
+    a = atan2(low, 1.0)
+    b = atan2(high, 1.0)
+    middle = (a + b) * 0.5 + side * 1.5707963
+    up = sin(middle)
+    sky = if up > 0 then mix(air.side, air.up, up) else mix(air.side, air.down, 0 - up)
+    # The share of the sun that this cone sees, as bright as makes the whole of it `sun`.
+    round: f32 = 6.2831853
+    turned = atan2(air.sun_at.y, air.sun_at.x) - middle
+    off = turned - round * floor(turned / round + 0.5)
+    seen = max(0, min(off + air.sun_wide * 0.5, (b - a) * 0.5) - max(off - air.sun_wide * 0.5, (a - b) * 0.5))
+    add(sky, scale(air.sun, round * seen / (air.sun_wide * (b - a))))
+
+define cone_at(cones: list of Ray, p: Pass, half: number, x: number, y: number, span: number, c: number) -> Vec4:
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    if x >= w or y < 0 or y >= h:
+        far = from_outside(p.air, half * 2 + to_whole(p.turned), (2 * c - span) / span, (2 * c + 2 - span) / span)
+        return vec4(far.x, far.y, far.z, 0)
+    columns = (w + span - 1) // span
+    opened(cones[((half * h + y) * columns + x // span) * span + c])
+
+# The cones of the longest rays, which end outside.
+define top_cones(i: number, edit cones: list of Ray, rays: list of Ray, p: Pass):
+    h = to_whole(p.high)
+    span = to_whole(p.span)
+    c = i % span
+    row = i // span
+    half = row // h
+    y = row % h
+    met = half_each(ray_at(rays, p, half, 0, y, span, c), ray_at(rays, p, half, 0, y, span, c + 1))
+    far = from_outside(p.air, half * 2 + to_whole(p.turned), (2 * c - span) / span, (2 * c + 2 - span) / span)
+    all = then_on(met, vec4(far.x, far.y, far.z, 0))
+    cones[i] = packed(vec3(all.x, all.y, all.z), 0)
+
+# One half of a cone: along the ray `edge`, and on through the cone `c` where it ends. Every
+# other column has cones twice as long of its own, and takes the mean of now and further on.
+define half_cone(far: list of Ray, rays: list of Ray, long: list of Ray, p: Pass, half: number, x: number, y: number, span: number, edge: number, c: number) -> Vec4:
+    if x // span % 2 is 1:
+        return then_on(ray_at(rays, p, half, x, y, span, edge), cone_at(far, p, half, x + span, y + 2 * edge - span, span * 2, c))
+    on = then_on(ray_at(long, p, half, x, y, span * 2, edge * 2), cone_at(far, p, half, x + span * 2, y + 4 * edge - span * 2, span * 2, c))
+    half_each(cone_at(far, p, half, x, y, span * 2, c), on)
+
+define nearer_cones(i: number, edit cones: list of Ray, far: list of Ray, rays: list of Ray, long: list of Ray, p: Pass):
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    span = to_whole(p.span)
+    columns = (w + span - 1) // span
+    c = i % span
+    cell = i // span
+    x = (cell % columns) * span
+    row = cell // columns
+    half = row // h
+    y = row % h
+    low = (2 * c - span) / span
+    middle = (2 * c + 1 - span) / span
+    high = (2 * c + 2 - span) / span
+    under = opening(low, middle)
+    over = opening(middle, high)
+    a = scale4(half_cone(far, rays, long, p, half, x, y, span, c, c * 2), under / (under + over))
+    b = scale4(half_cone(far, rays, long, p, half, x, y, span, c + 1, c * 2 + 1), over / (under + over))
+    cones[i] = packed(vec3(a.x + b.x, a.y + b.y, a.z + b.z), 0)
+
+define whole(corner: number, _item: number) -> Spot:
+    x: f32 = if corner is 1 then 3 else 0 - 1
+    y: f32 = if corner is 2 then 3 else 0 - 1
+    Spot{at: vec4(x, y, 0, 1), on: vec2((x + 1) * 0.5, (y + 1) * 0.5)}
+
+# What comes to a cell from one side. It begins beside the cell, so that light that goes
+# aslant is not taken by two sides.
+define from_side(level: list of Ray, upright: list of Ray, p: Pass, side: number, x: number, y: number) -> Vec4:
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    if side is 0: return cone_at(level, p, 0, x + 1, y, 1, 0)
+    if side is 2: return cone_at(level, p, 1, w - x, h - 1 - y, 1, 0)
+    turned = Pass{..p, wide: p.high, high: p.wide, turned: 1}
+    if side is 1: return cone_at(upright, turned, 0, y + 1, w - 1 - x, 1, 0)
+    cone_at(upright, turned, 1, h - y, x, 1, 0)
+
+# Light goes on in steps of two cells to the side, so neighbours are evened out, but not
+# from what is solid to what is not.
+define evened(level: list of Ray, upright: list of Ray, scene: Picture, p: Pass, side: number, x: number, y: number) -> Vec4:
+    w = to_whole(p.wide)
+    h = to_whole(p.high)
+    here = pixel_at(scene, x, h - 1 - y).w
+    edit sum = scale4(from_side(level, upright, p, side, x, y), 4)
+    edit parts: f32 = 4
+    loop k in 0 until 4:
+        nx = x + (if k is 0 then 1 else if k is 1 then 0 - 1 else 0)
+        ny = y + (if k is 2 then 1 else if k is 3 then 0 - 1 else 0)
+        if nx >= 0 and ny >= 0 and nx < w and ny < h:
+            alike = max(0, 1 - abs(pixel_at(scene, nx, h - 1 - ny).w - here) * 4)
+            sum = add4(sum, scale4(from_side(level, upright, p, side, nx, ny), alike))
+            parts = parts + alike
+    scale4(sum, 1 / parts)
+
+define cell_of(on: f32, many: i32) -> number:
+    clamp(to_whole(floor(on * to_whole(many))), 0, to_whole(many) - 1)
+
+define all_light(s: Spot, level: list of Ray, upright: list of Ray, scene: Picture, p: Pass) -> Vec4:
+    x = cell_of(s.on.x, p.wide)
+    y = cell_of(s.on.y, p.high)
+    edit sum = vec4(0, 0, 0, 0)
+    loop side in 0 until 4: sum = add4(sum, evened(level, upright, scene, p, side, x, y))
+    vec4(sum.x * 0.25, sum.y * 0.25, sum.z * 0.25, 1)
+
+define strength(c: Vec4) -> f32: c.x * 0.3 + c.y * 0.6 + c.z * 0.1
+
+define from_where(s: Spot, level: list of Ray, upright: list of Ray, scene: Picture, p: Pass) -> Vec4:
+    x = cell_of(s.on.x, p.wide)
+    y = cell_of(s.on.y, p.high)
+    right = strength(from_side(level, upright, p, 0, x, y))
+    up = strength(from_side(level, upright, p, 1, x, y))
+    left = strength(from_side(level, upright, p, 2, x, y))
+    under = strength(from_side(level, upright, p, 3, x, y))
+    all = right + up + left + under + 0.0001 + pixel_at(scene, x, to_whole(p.high) - 1 - y).w * 0
+    vec4((right - left) / all, (up - under) / all, 0, 1)
