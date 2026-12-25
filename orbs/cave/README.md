@@ -29,7 +29,7 @@ mouth. Any function will do; with [`terrain`](../terrain) they are `ground_of(la
 - A tile's `walls` are a mesh with a colour for each corner in `paints`. A corner's `on.x`
   is how much daylight gets there, from 0 to 1: no light from the sky gets in by itself.
 - The ground has to be open at the mouth. `open_ground(caves, tile.ground, tile.step)` is the
-  faces that are left, and `grown_over(caves, plant.at)` says whether a plant may stay.
+  faces that are left, and `grown_over(caves, foot)` says whether a plant may stand there.
 - `cave.things` are what stands and hangs there, each to be drawn with `spike_mesh`,
   `crystal_mesh`, `shroom_mesh` or `boulder_mesh`. `cave.lights` shine, and `cave.pools` are
   round surfaces of water: x, y and z of the middle, and how far out.
@@ -52,7 +52,7 @@ is room for a head, or stop somebody's look.
 
 ## What it does not do
 
-- Nothing in `physics` knows of the walls: what rolls in goes through the floor.
+- `physics` is not told of the walls by itself. Give it `open_ground` and the `walls` of all tiles as `land`, as examples/island does; else what rolls in goes through the floor.
 - Caves on top of one another from one line, and tunnels that go straight down.
 - The hole in the ground is only cut in ground with a step of at most two metres: from far
   away one sees the rim of the mouth, but the ground lies over what is inside it.

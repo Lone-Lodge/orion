@@ -6,6 +6,7 @@
 # after it is gone. So the smoke suite runs against a runtime built with
 # ORION_HEAP_CHECK, where what is given back is never used again and reads as
 # nonsense, and with ORION_LEAKS, where a value left at the end is a failure.
+# Compiled as `orbit run` does it, without what is not used in the orbs (`--lib`).
 # A program with a planted fault of each kind shows that both are seen.
 #
 #   bash tools/count_test.sh            # every smoke test
@@ -37,7 +38,7 @@ link_one() { # ll exe
 check() { # test file: says something only when it is wrong
     local name want got; name="$(basename "$1" .or)"
     want="$(echo "$name" | sed -E 's/^test_([0-9]+).*/\1/')"
-    "$ROOT/dist/orion.exe" "$1" "$WORK/$name.ll" "$ROOT/orbs" --quiet > "$WORK/$name.log" 2>&1 || { echo "$name  does not compile"; return; }
+    "$ROOT/dist/orion.exe" "$1" "$WORK/$name.ll" "$ROOT/orbs" "--lib=$ROOT/orbs" --quiet > "$WORK/$name.log" 2>&1 || { echo "$name  does not compile"; return; }
     link_one "$WORK/$name.ll" "$WORK/$name.exe" || { grep -q 'undefined\|unresolved' "$WORK/$name.exe.log" && echo "$name  needs more than this links" || echo "$name  does not link"; return; }
     (cd "$ROOT/tests/suite" && "$WORK/$name.exe" > "$WORK/$name.out" 2>&1 < /dev/null); got=$?
     grep -q '^orion: left behind:' "$WORK/$name.out" && { echo "$name  $(grep '^orion: left behind:' "$WORK/$name.out" | tr '\n' ' ')"; return; }

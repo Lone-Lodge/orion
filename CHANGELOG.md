@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Your first game**, a guide in Swedish (`docs/FIRST_GAME.sv.md`): from an empty folder to a
   small town at dusk, a figure to steer, a lantern from Blender, a sound, saving and a finished
   file, in 140 lines. The game after every step is compiled by `tools/first_game_test.sh`.
+- **`examples/island`** - everything at once on one island: a village by a river under a dam, a
+  walled town, woods and a cave, all from a few lines. One steers a figure with bombs and a
+  bucket; those who live there put out fires, run from the flood and know who did it. There
+  are flags in the wind, music that follows the danger, weather, and it can be saved.
+- **A saved game larger than a megabyte** is kept in a page too, in the browser's database.
 - **`roam` and `vista` orbs** - worlds far larger than memory without a loading screen: what
   is near is made while one walks, within the milliseconds it is given, and what one leaves
   gives its place to what comes. Large things are made piece by piece over several pictures.
@@ -147,6 +152,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"sea"` in `terrain`** - a coast with sea beyond it out of sight.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
+- **`face` orb** - faces that look at things, blink, feel six feelings and any mix of them, and speak.
+  Everybody is made up from a seed. A line in a `film` or a number from `mind` says what
+  they feel. `examples/faces` has one to talk to and two who quarrel.
+- **`voice` orb** - written words read aloud in Swedish or English by a voice that is worked out, and how
+  the mouth stands meanwhile, for that or for any sound file.
+- **`sculpt` orb** - lumps that melt together to a smooth mesh.
 - **`hair` orb** - hair, manes and fur of tens of thousands of strands, straight or curly, that hang,
   blow, follow the head and can be pulled, and look right against the light. `render` has
   `skin_look`: skin that light goes a little way into, so that an ear glows. `examples/mane` is a
@@ -282,6 +293,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A game is compiled faster.** `orbit run`, `build` and `web` compile only what a program
+  uses of the orbs that came with Orion, and what a number may hold is worked out by going
+  again only through the functions it matters to. `orbit check` and `orbit test` still go
+  through all of every orb.
+- **A list that grows in an outer loop and is written in an inner one** is no longer copied
+  for each turn.
 - **A list that began with a `u8`**, and whose type nobody wrote, refuses a wider number; 300 went
   in as 44. `list of u8` written out goes round as before.
 - **A text, a list or a record given to a parameter without a type** is refused when the program
@@ -328,6 +345,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
+  another type has a field `clear: f32`, so `water` and `weather` could not be used together.
+- **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
 - **New names in the editor are quick again.** The server asked the compiler about every orb with a
   field of the same name, also when it was a variable that got the new name: up to 40 seconds.
 - **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,
