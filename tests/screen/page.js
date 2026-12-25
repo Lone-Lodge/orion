@@ -55,6 +55,13 @@ server.listen(0, '127.0.0.1', async () => {
   const until = Date.now() + 280000;
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
   if (name === 'window') {
+    // All of the screen, and back.
+    const fills = () => page.evaluate(() => !!document.fullscreenElement && document.querySelector('canvas').style.position === 'fixed');
+    for (const wanted of [true, false]) {
+      await page.keyboard.press('f');
+      await page.waitForTimeout(400);
+      if (await fills() !== wanted) console.log(`FAIL the page ${wanted ? 'does not fill' : 'still fills'} the screen`);
+    }
     // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');

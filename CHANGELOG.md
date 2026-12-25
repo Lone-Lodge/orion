@@ -66,6 +66,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
   lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
   `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
