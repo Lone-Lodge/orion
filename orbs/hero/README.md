@@ -1,0 +1,53 @@
+# hero
+
+A figure that somebody steers. It walks, runs, jumps, climbs, comes up over edges, rides
+lifts, and lifts, carries and throws what is loose. It is one of the figures of
+[`motion`](../motion), among bodies of [`physics`](../physics).
+
+```orion
+type Game: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>
+
+id = create(edit g.who)
+put(edit g.crowd.figures, g.who, id, figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)))
+put(edit g.heroes, g.who, id, new_hero())
+
+hands_to(edit g.heroes, g.who, id, Hands{..no_hands(), way: vec3(0, 0, 1), run: true})
+move_heroes(edit g.heroes, edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
+lead(edit g.crowd, edit g.bodies, g.who, ground, 1 / 60)
+simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
+catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
+```
+
+- **It is told by its hands.** `Hands` is where to go, where to look, where to throw, and
+  which of four buttons are down. It does not matter whether a person, a recording, another
+  computer or a program fills them in, and the same hands give the same steps.
+- **It knows no camera.** `way` is a direction in the world, so turn the stick by your camera
+  first. With `face` it looks one way and goes another, as in a game seen through its eyes;
+  without, it looks where it goes. `eyes_of` is where the eyes are, without the head's rocking.
+- **It stands on what is there.** Rays find the ground, so crates, roofs, lifts and hills
+  need nothing said about them. The `ground` that `lead` takes is for all the others.
+- **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
+  before the ground. In the air, against a wall, it comes up over an edge it can reach and else
+  holds on: then `way` climbs, `jump` leaps upwards or away, and `grab` lets go.
+- **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
+  again. What is heavy makes it slow. The load is a body all the while: it stops at walls,
+  and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
+- **It falls like everybody else** when it is hit, or lands faster than `hurts_at`; it drops
+  what it holds, and gets up again.
+- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `hurts_at`.
+
+| | |
+|---|---|
+| make one | `new_hero` `put_hero` |
+| what it wants | `no_hands` `hands_to` |
+| a step of time, before `lead` | `move_heroes` |
+| how it is | `carried_by` `is_climbing` `is_airborne` `eyes_of` |
+
+[`steer`](../steer) makes `Hands` out of keys, pads and fingers easy, and `examples/tower` is
+a ruin to try all of it in. A step there takes about 0.2 ms on one core.
+
+## What it does not do
+
+- Swim, crouch, hang by its hands from an edge, or climb what leans out far.
+- Animals can be steered too, but not climb.
+- Carry somebody, or carry with two.
