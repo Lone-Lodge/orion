@@ -21,8 +21,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   and are unpacked as they are heard.
 - **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
   and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
-- **`einar` orb** - a whole man out of a film: Einar of Blender Studio (CC-BY), with a worn jacket, sweater, trousers, boots
-  and an arm of iron, on the bones of `mannequin`. His folds, stuffs and wear are in pictures made by `tools/einar`.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`actor` in `kits/`** - a man made by hand for film: Einar, by Blender Studio (CC-BY). Skin with pores and wrinkles that
@@ -39,14 +37,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   are seen by the eye and by the sun. It costs nothing at the start.
 - **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
   each picture is moved a part of a pixel, and what those before saw is held where it still fits.
-- **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
-  fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
-  of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
 - **People stand upright in `motion`** - with straight knees, the head over the shoulders and arms that hang, where they
   stood ready for a fight. Who runs leans less.
-- **People stand upright in `motion`** - with straight knees, the head over the shoulders and arms that hang, where they
-  stood ready for a fight.
-- **`clothes` orb** - people in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of `mannequin`.
+- **`clothes` in `kits/`** - people in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of `mannequin`.
   They are built as people and not as heroes. The cloth was sewn wide and fell into folds, its threads go with the garment,
   and the hands have nails. `wearing` gives it any colours, and a head of `folk` made with `open: true` goes down in the
   collar. `examples/bodies` has people or mannequins.
