@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
+  and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
 - **`einar` orb** - a whole man out of a film: Einar of Blender Studio (CC-BY), with a worn jacket, sweater, trousers, boots
   and an arm of iron, on the bones of `mannequin`. His folds, stuffs and wear are in pictures made by `tools/einar`.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each

@@ -51,6 +51,9 @@ if wants(go_on(edit a, s), "pause"): ...
 
 - **With a menu** of [`ui`](../ui), give `go_on` the screen that `rest_of` answers, and put
   `thumb_parts(a.steering, s)` in yours for the buttons of a telephone.
+- **It moves as real people did**, in recordings that come with [`mimic`](../mimic), when it stands, walks, runs,
+  stops and turns. `a.recorded = false` leaves that to the rules of `motion`. Name where the recordings come
+  from in your game: the line to use is in the README of `mimic`.
 - **`a.inside = true`** looks through its eyes, and `a.how = over_shoulder()` past its shoulder.
 
 ## When you want more
