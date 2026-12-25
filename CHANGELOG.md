@@ -118,6 +118,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`append` grows a list where it stands, wherever it lies**: in another list, a table, a field
+  or an `edit` parameter, and also as `append(append(xs, a), b)` and `xs += [a, b]`. Whether somebody
+  else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
+  `orbit slowfacts`, which listed those that copied, is gone.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million

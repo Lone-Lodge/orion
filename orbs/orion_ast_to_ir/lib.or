@@ -1437,6 +1437,27 @@ define refuse_index(fn_value: IRFn, held_id: number, key_id: number, node: table
     if why is not "":
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
 
+# `xs[i] = append(xs[i], v)`, with `v` worked out: the item grows where it lies, unless
+# somebody else has it too.
+define grown_item_to_ir(given: ConvResult, key_id: number, args: [table], node: table) -> ConvResult:
+    holder = ast_expr_to_ir(given.function, given.scope, args[0])
+    key_name = "__grown_at"
+    given_name = "__grown_by"
+    edit within = scope_bind_inplace(scope_bind_inplace(holder.scope, key_name, key_id), given_name, given.id)
+    at = {"kind": "Ident", "name": key_name, "line": dfv_line(node), "col": dfv_col(node)}
+    item = ast_value_to_ir(holder.function, within, set(get_list(args[2], "args")[0], "index", at))
+    item_type = get_value_type(item.function, item.id)
+    # What cannot be appended to is told of as it always was.
+    if not is_list_type(item_type):
+        plain = set(args[2], "args", [get_list(args[2], "args")[0], set(at, "name", given_name)])
+        return ast_call_to_ir(item.function, within, set(node, "args", [args[0], at, set(plain, "callee", "push")]))
+    alone = ir_fn_push(item.function, ir_own("own_item", item.id, item_type))
+    within = scope_bind_inplace(within, "__grown", alone.id)
+    push = set(set(args[2], "callee", "__push_inplace"), "args", [set(at, "name", "__grown"), set(at, "name", given_name)])
+    grown = ast_expr_to_ir(alone.function, within, push)
+    within = scope_bind_inplace(grown.scope, "__grown", grown.id)
+    ast_call_to_ir(grown.function, within, set(node, "args", [args[0], at, set(at, "name", "__grown")]))
+
 define demote_number_index(prior: ConvResult, node: table) -> ConvResult:
     if is_real_ir(get_value_type(prior.function, prior.id)):
         pr_dm = ir_fn_push(prior.function, ir_placed(ir_fptosi(prior.id), otir_place(node)))
@@ -3701,6 +3722,9 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         sc_named = get(args[0], "kind") is "Ident"
         sc_first = if sc_named then ConvResult{function: fn_value, scope: scope, id: 0} else ast_expr_to_ir(fn_value, scope, args[0])
         sc_key = demote_number_index(ast_expr_to_ir(sc_first.function, sc_first.scope, args[1]), node)
+        sc_given = if sc_named then psr_grown_by(args[2], args[0], args[1]) else {}
+        if has(sc_given, "kind"):
+            return grown_item_to_ir(ast_value_to_ir(sc_key.function, sc_key.scope, sc_given), sc_key.id, args, node)
         sc_last = ast_value_to_ir(sc_key.function, sc_key.scope, args[2])
         sc_tgt = if sc_named then ast_expr_to_ir(sc_last.function, sc_last.scope, args[0]) else sc_first
         sc_val = if sc_named then ConvResult{function: sc_tgt.function, scope: sc_tgt.scope, id: sc_last.id} else sc_last
@@ -3759,6 +3783,12 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # Carry the pushed element's type onto the result ("list:T"), so a
         # `x = append(x, v)` self-rebind can back-patch an empty list's slot.
         push_val_type = get_value_type(val_r.function, val_r.id)
+        # `x = append(x, v)`: only when the program runs is it known if somebody else
+        # has the list too.
+        if has(node, "self") and is_list_type(get_value_type(val_r.function, list_r.id)):
+            alone = ir_fn_push(val_r.function, ir_own("own_item", list_r.id, get_value_type(val_r.function, list_r.id)))
+            grown = ir_fn_push(alone.function, Inst{..ir_list_push_mut(alone.id, val_r.id), type_text: "list:{push_val_type}"})
+            return ConvResult{function: grown.function, scope: val_r.scope, id: grown.id}
         push_base = ir_list_push(list_r.id, val_r.id)
         push_typed = Inst{op: push_base.op, type_text: "list:{push_val_type}", value: push_base.value, lhs: push_base.lhs, rhs: push_base.rhs, name: if has(node, "self") then "self" else "", args: push_base.args}
         pr = ir_fn_push(val_r.function, push_typed)
@@ -9342,67 +9372,79 @@ define upp_is_born_in(block: table, name: text) -> truth:
         if get(s, "kind") is "MutLet" and get(s, "name") is name: return true
     false
 
-# --- a list that is copied on every append -----------------------------------
-#
-# A list only grows where it stands while the compiler can see that nobody
-# else holds it. When it cannot, every `append` copies the whole list, and a
-# loop that fills ten thousand entries does fifty million element copies
-# instead of ten thousand. Nothing says so: the program is correct, the loop
-# looks the same, and it is quadratic.
-#
-# That is exactly what happened to veil's layout - 739 milliseconds to place
-# twenty thousand children, and three attempts to reproduce it in isolation
-# all came out linear because they happened to be written slightly
-# differently. So the compiler says it now, in one line, the way it already
-# says how many slot stores have no copier.
-define slowfact_get(what: text) -> number:
-    if slot_has("upp:{what}") then slot_get_number("upp:{what}") else 0
+# `x = append(append(x, a), b)` and `x = x + [a, b]` put one after the other in `x`, when
+# `b` does not read it.
+define upp_one_by_one(block: table, names: [text]) -> table:
+    edit out: [table] = []
+    loop s in get_list(block, "stmts"):
+        kind = get(s, "kind")
+        edit one = s
+        if kind is "LetOrAssign" and upp_contains_name(names, get(s, "name")):
+            items = upp_added(get_map(s, "value"), get(s, "name"))
+            if length(items) > 1:
+                loop i in 0 until length(items) - 1: out = append(out, upp_push(s, items[i]))
+                one = upp_push(s, items[length(items) - 1])
+            else if length(items) is 1:
+                one = upp_push(s, items[0])
+        if kind is "IfBlock" or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Match": one = upp_one_in(s, names)
+        out = append(out, one)
+    set(block, "stmts", out)
 
-define slowfact_note(fn_name: text, var_name: text):
-    n = slowfact_get("copies")
-    slot_set("upp:copies", n + 1)
-    slot_set("upp:where:{n}", "{var_name} in {fn_name}")
+define upp_one_in(s: table, names: [text]) -> table:
+    edit out = s
+    loop key in ["then", "else", "body"]:
+        if has(s, key):
+            inner = get_map(s, key)
+            if get(inner, "kind") is "Block": out = set(out, key, upp_one_by_one(inner, names))
+            if get(inner, "kind") is "IfBlock": out = set(out, key, upp_one_in(inner, names))
+    if get(s, "kind") is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(s, "arms"):
+            inner = get_map(arm, "body")
+            arms = append(arms, if get(inner, "kind") is "Block" then set(arm, "body", upp_one_by_one(inner, names)) else arm)
+        out = set(out, "arms", arms)
+    out
 
-# What was counted, in one line next to the timings. Anything longer is noise
-# on a build that is fine, and noise is how a real warning gets missed.
-public define slowfacts_report():
-    n = slowfact_get("copies")
-    if n is 0:
-        return
-    first = if slot_has("upp:where:0") then slot_get("upp:where:0") else ""
-    if n is 1:
-        print_line("  speed: 1 list is copied on every append ({first})")
-    else:
-        print_line("  speed: {n} lists are copied on every append, first {first} (`orion <file> slowfacts` to list)")
+define upp_push(s: table, item: table) -> table:
+    name = {"kind": "Ident", "name": get(s, "name"), "line": dfv_line(s), "col": dfv_col(s)}
+    set(s, "value", {"kind": "Call", "callee": "append", "args": [name, item], "line": dfv_line(s), "col": dfv_col(s)})
 
-public define slowfacts_list():
-    n = slowfact_get("copies")
-    print_line("")
-    print_line("Lists copied on every append - each one is a loop that is")
-    print_line("quadratic in how much it collects. A list grows where it stands")
-    print_line("only while nothing else can be holding it, so the fix is one of:")
-    print_line("  - read it with xs[i] or at(xs, i), never hand the whole list")
-    print_line("    to another function while it is still being filled")
-    print_line("  - if something must read all of it, sum or scan in the same")
-    print_line("    loop that fills it")
-    print_line("")
-    loop i in 0 until n:
-        where = if slot_has("upp:where:{i}") then slot_get("upp:where:{i}") else ""
-        print_line("  {where}")
+# What `value` puts last in `name`, in order; [] when it is something else, or when what
+# comes later reads `name`.
+define upp_added(value: table, name: text) -> [table]:
+    edit items: [table] = []
+    if get(value, "kind") is "Binary" and get(value, "op") is "+" and upp_is_ident(get_map(value, "left"), name) and get(get_map(value, "right"), "kind") is "ListLit":
+        items = get_list(get_map(value, "right"), "items")
+    else if get(value, "kind") is "Call" and get(value, "callee") is "append" and not upp_is_self_push(value, name):
+        items = upp_appended(value, name)
+    loop i in 0 until length(items):
+        if upp_reads(items[i], name): return []
+    items
+
+define upp_appended(value: table, name: text) -> [table]:
+    if get(value, "kind") is not "Call" or get(value, "callee") is not "append" or length(get_list(value, "args")) is not 2: return []
+    args = get_list(value, "args")
+    if upp_is_ident(args[0], name): return [args[1]]
+    before = upp_appended(args[0], name)
+    if length(before) is 0 then before else append(before, args[1])
+
+define upp_reads(node: table, name: text) -> truth:
+    if get(node, "kind") is "Ident": return get(node, "name") is name
+    if get(node, "kind") is "Lambda": return true
+    if own_is_leaf(node): return false
+    loop kid in own_kids(node, "read", "read"):
+        if upp_reads(kid.n, name): return true
+    false
 
 # Per-function: keep the mut locals proven unique, rewrite their self-pushes.
-define upp_promote_fn(body: table, fn_name: text) -> table:
-    cands = upp_mut_names(body, part([""], 0, 0))
+define upp_promote_fn(given: table, fn_name: text) -> table:
+    cands = upp_mut_names(given, part([""], 0, 0))
+    body = upp_one_by_one(given, cands)
     edit uniq = part([""], 0, 0)
     loop i in 0 until length(cands):
         nm = cands[i]
         if (not upp_contains_name(uniq, nm)) and upp_safe_ordered(body, nm):
             uniq = append(uniq, nm)
-        else:
-            # It pushes to itself and could not be promoted: that is the
-            # quadratic, and it is worth a word.
-            if (not upp_contains_name(uniq, nm)) and upp_block_has_self_push(body, nm):
-                slowfact_note(fn_name, nm)
     upp_in_values(if length(uniq) is 0 then body else upp_promote_block(body, uniq), fn_name, false)
 
 # A block that stands for a value, as `xs = loop i in 0 until n: collect i` does, is

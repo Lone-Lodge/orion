@@ -2095,6 +2095,32 @@ define psr_change_field(tokens: [table], places: list of number, call: table, en
     back = psr_with_field(tokens, owner, places[1], places[length(places) - 1] + 1, name)
     append(out, {"kind": "LetOrAssign", "name": psr_peek_value(tokens, places[0]), "value": back, "back": 1, "part": taken, "line": line, "col": col})
 
+# Do the two read the same place, by names, fields, numbers and what they add up to?
+public define psr_same_place(a: table, b: table) -> truth:
+    kind = get(a, "kind")
+    if get(b, "kind") is not kind: return false
+    if kind is "Ident": return get(a, "name") is get(b, "name")
+    if kind is "Int" or kind is "Str": return get(a, "value") is get(b, "value")
+    if kind is "Field": return get(a, "field") is get(b, "field") and psr_same_place(get_map(a, "object"), get_map(b, "object"))
+    if kind is "Index": return psr_same_place(get_map(a, "object"), get_map(b, "object")) and psr_same_place(get_map(a, "index"), get_map(b, "index"))
+    kind is "Binary" and get(a, "op") is get(b, "op") and psr_same_place(get_map(a, "left"), get_map(b, "left")) and psr_same_place(get_map(a, "right"), get_map(b, "right"))
+
+# What `value` puts last in `holder[index]`, when it is `append(holder[index], v)`; else {}.
+public define psr_grown_by(value: table, holder: table, index: table) -> table:
+    if get(value, "kind") is not "Call" or get(value, "callee") is not "append": return {}
+    args = get_list(value, "args")
+    if length(args) is not 2 or get(args[0], "kind") is not "Index": return {}
+    if psr_same_place(get_map(args[0], "object"), holder) and psr_same_place(get_map(args[0], "index"), index) then args[1] else {}
+
+# `steps` put `v` in `p.xs[i]`: let them put `append(p.xs[i], v)` there. By then `p.xs`
+# lies by itself, and so the item grows in place.
+define psr_grow_item(steps: [table], call: table) -> [table]:
+    at = length(steps) - 2
+    change = get_map(steps[at], "value")
+    args = get_list(change, "args")
+    item = {"kind": "Index", "object": args[0], "index": args[1], "line": get_int(call, "line"), "col": get_int(call, "col")}
+    set(steps, at, set(steps[at], "value", set(change, "args", [args[0], args[1], set(call, "args", [item, args[2]])])))
+
 # Is there more on the line the last statement ended on?
 define psr_line_goes_on(tokens: [table], position: number) -> truth:
     kind = psr_peek_kind(tokens, position)
@@ -2476,8 +2502,10 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             pa_index = psr_parse_expr(tokens, part_open + 1)
             pa_value = psr_parse_expr(tokens, part_close + 2)
             pa_end = get_int(pa_value, "next")
-            pa_call = {"kind": "Call", "callee": "set", "args": [{}, get_map(pa_index, "node"), get_map(pa_value, "node")], "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
-            loop pa_one in psr_change_field(tokens, part_places, pa_call, [part_open, part_close, pa_end]):
+            pa_given = psr_grown_by(get_map(pa_value, "node"), psr_path_node(tokens, part_places), get_map(pa_index, "node"))
+            pa_call = {"kind": "Call", "callee": "set", "args": [{}, get_map(pa_index, "node"), if has(pa_given, "kind") then pa_given else get_map(pa_value, "node")], "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
+            pa_steps = psr_change_field(tokens, part_places, pa_call, [part_open, part_close, pa_end])
+            loop pa_one in if has(pa_given, "kind") then psr_grow_item(pa_steps, get_map(pa_value, "node")) else pa_steps:
                 statements = append(statements, pa_one)
             cursor = pa_end
         if is_compound_assign:

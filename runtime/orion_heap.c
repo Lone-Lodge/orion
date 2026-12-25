@@ -1363,6 +1363,12 @@ void orion_lend(long long word) {
 /* What came with `edit`, for the function alone. */
 long long orion_own_given(long long word) { return has_holders(value_at(word), 0) ? word : value_copy(word); }
 
+/* A list that lies in another, or in a table, which grows there: itself, or a copy with
+ * room for more. */
+long long orion_own_item(long long word) {
+    return has_holders(value_at(word), 1) ? word : (long long)(uintptr_t)orion_list_wider((void *)(uintptr_t)word);
+}
+
 /* The same for a value held once by who asks, who then holds the answer. */
 long long orion_own_held(long long word) {
     if (has_holders(value_at(word), 1)) return word;
