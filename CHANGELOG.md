@@ -308,6 +308,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **New names in the editor are quick again.** The server asked the compiler about every orb with a
+  field of the same name, also when it was a variable that got the new name: up to 40 seconds.
 - **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,
   also when the file has a value of that name. That one was read, without a word.
 - **`edit b: f64 = 1`** holds 1.0. When an `if` could give it another value it held the bits of a
