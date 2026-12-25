@@ -337,6 +337,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **More loops over numbers run several items at a time**, natively and in a page: over a part of a
+  list, `xs[at + i]` and `xs[row * wide + i]`, over a list in a record, `b.weights[at + i] = v`, and with
+  `abs`, `min` or `clamp` in them. On one machine in the cloud 4 to 180 times faster, and a `brain` learns in a seventh of the time.
 - **A game is compiled faster.** `orbit run`, `build` and `web` compile only what a program
   uses of the orbs that came with Orion, and what a number may hold is worked out by going
   again only through the functions it matters to. `orbit check` and `orbit test` still go
