@@ -292,6 +292,7 @@ define work() -> text:
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
   först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
   `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
+- `slot_get("mus", d)` svarar med det som lagts i sloten, eller med `d` när den är tom.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
 
@@ -310,7 +311,8 @@ update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, 
 
 Ett system går över alla som har delarna, på alla kärnor, och svaret är detsamma varje gång.
 Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna mellan dem
-i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`.
+i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`,
+och människor och djur som går, springer och faller i `motion`.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv
