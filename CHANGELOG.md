@@ -13,6 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
 - **`halved` in `detail`** - half as many triangles for a mesh that bends.
 - **Looks with holes** - `look(.., holes: true)` in `gpu`: pixels without colour throw no shadow and hide nothing.
+- **A small game pays for a small game** - `new_render(effort: simple())` leaves out the light that bounces, glow, beams and
+  more, and draws on 7.5 pictures where it was 26. `middle()`, `full()` (as before) and `by_device()` are the others, and each
+  switch can be set by itself. `examples/apples` is such a game, and the speed test holds it to what it asks for now.
 - **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
   picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
 - **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
