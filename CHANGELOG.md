@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
+  `.wav` is dropped in the page, or given to the program when it is run.
+- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
+  models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
+  movements: thousands that stand still, or each in a stance of its own, bent by the card.
+- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
+  stereo, once or going round, at any speed.
+- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
+- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
 - **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
   jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
   something happened, and the rules can change while it runs. `examples/magic` is a glade to
