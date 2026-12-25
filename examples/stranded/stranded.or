@@ -1,0 +1,738 @@
+# A car that has stopped on a road in the woods at night, told as a film that one plays:
+# what is said, seen, heard and lit stands in `road.film`, and this program only knows how
+# to draw the woods, move the people and make the sounds that the film asks for by name.
+#
+#   orbit run stranded.or           in a window: arrows and enter choose, W A S D walk
+#   orbit run stranded.or -- read   the film as a list, its faults and every way it can end
+#   orbit web stranded.or           for the page, where the text can be changed meanwhile
+
+use camera
+use film
+use gpu
+use math
+use motion
+use render
+use shape (Corner, Face, Mesh, lathe, new_mesh, place_mesh, raise, round_at, stone_mesh)
+use sound (Sound, Speakers, noise, band_pass, beat, blend, dial, drift, drops, driven, later, low_pass, low_pass_by, louder, metal, new_speakers, play_at, saw, saw_by, shaped, speak, steady, struck, swell, tone, tone_by, within, wood, earth, stone, listen_from)
+use ui
+use window
+use world
+
+tick = 0.016666667
+names = ["mara", "elias", "stranger"]
+shelter_at = vec3(-9, 0, -20)
+
+# --- The woods ---
+
+define chance(a: number, b: number) -> f32:
+    x = sin(a * 12.9898 + b * 78.233) * 43758.5453
+    x - floor(x)
+
+# Flat on the road, at the shelter and on the way there, and hills beyond.
+define ground(p: Vec3) -> f32:
+    off = max(abs(p.x) - 5, 0)
+    from_shelter = max(magnitude(vec3(p.x - shelter_at.x, 0, p.z - shelter_at.z)) - 6, 0)
+    away = clamp(min(off, from_shelter) / 9, 0, 1)
+    far = clamp((off - 14) / 40, 0, 1)
+    away * away * ((1 + sin(p.x * 0.31 + 1) * sin(p.z * 0.27)) * 0.75 + (1 + sin(p.x * 0.9 + p.z * 0.4) * sin(p.z * 1.1 + 2)) * 0.14) + far * far * 9
+
+define ground_mesh() -> Mesh:
+    count = 120
+    spread = (i: number) -> f32: (i / count * 2 - 1) * (30 + 60 * pow(abs(i / count * 2 - 1), 2))
+    edit m = new_mesh()
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = spread(i)
+            z = spread(k) - 8
+            up = vec3(ground(vec3(x - 0.4, 0, z)) - ground(vec3(x + 0.4, 0, z)), 0.8, ground(vec3(x, 0, z - 0.4)) - ground(vec3(x, 0, z + 0.4)))
+            m.corners = append(m.corners, Corner{at: vec3(x, ground(vec3(x, 0, z)), z), facing: norm(up), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+type Pine: at: Vec3, high: f32, thick: f32
+
+define is_free(x: f32, z: f32) -> truth:
+    # The road, the shelter with the way to it, and where the film looks from.
+    if abs(x) < 4.9: return false
+    if magnitude(vec3(x - shelter_at.x, 0, z - shelter_at.z)) < 5.2: return false
+    if x > -9 and x < 0 and abs(z + 9.5 - (x + 1) * 1.35) < 2.6: return false
+    if x > -13 and x < 0 and abs(z + 8 - (x + 1) * -0.0) < 1.6: return false
+    if distance(vec3(x, 0, z), vec3(-9.4, 0, -13)) < 2.4 or distance(vec3(x, 0, z), vec3(9, 0, -30)) < 3: return false
+    if distance(vec3(x, 0, z), vec3(-14, 0, -8)) < 2.5 or distance(vec3(x, 0, z), vec3(-5.5, 0, -13)) < 2: return false
+    true
+
+define pines() -> list of Pine:
+    edit out: list of Pine = []
+    loop i in 0 until 760:
+        side = if i % 2 is 0 then 1 else -1
+        x = side * (4.6 + pow(chance(i, 1), 1.5) * 62)
+        z = -8 + (chance(i, 2) * 2 - 1) * 66
+        if is_free(x, z): out = append(out, Pine{at: vec3(x, ground(vec3(x, 0, z)), z), high: 11 + chance(i, 3) * 7, thick: 0.24 + chance(i, 4) * 0.22})
+    out
+
+# --- What is in the way ---
+
+type Block: low: Vec3, high: Vec3
+
+define solid_blocks() -> list of Block:
+    s = shelter_at
+    [
+        Block{low: vec3(0.8, 0, -2.2), high: vec3(2.6, 1.45, 2.2)},
+        Block{low: vec3(s.x - 1.7, 0, s.z - 2.2), high: vec3(s.x - 1.45, 2.5, s.z + 2.2)},
+        Block{low: vec3(s.x - 1.6, 0, s.z - 2.25), high: vec3(s.x + 1.3, 2.5, s.z - 2)},
+        Block{low: vec3(s.x - 1.6, 0, s.z + 2), high: vec3(s.x + 1.3, 2.5, s.z + 2.25)}]
+
+define clear_way(from: Vec3, way: Vec3, far: f32) -> f32:
+    edit out = far
+    margin: f32 = 0.12
+    loop b in solid_blocks():
+        x = slab(from.x, way.x, b.low.x - margin, b.high.x + margin)
+        y = slab(from.y, way.y, b.low.y - margin, b.high.y + margin)
+        z = slab(from.z, way.z, b.low.z - margin, b.high.z + margin)
+        begins = max(x.x, max(y.x, z.x))
+        ends = min(x.y, min(y.y, z.y))
+        if begins <= ends and ends > 0: out = min(out, max(begins, 0))
+    if way.y < -0.001: out = min(out, max((from.y - ground(from) - 0.2) / (0 - way.y), 0))
+    out
+
+# When a line comes in between two sides, and when it goes out again.
+define slab(from: f32, way: f32, low: f32, high: f32) -> Vec2:
+    if abs(way) < 0.00001: return if from < low or from > high then vec2(1, 0) else vec2(-1000000, 1000000)
+    a = (low - from) / way
+    b = (high - from) / way
+    vec2(min(a, b), max(a, b))
+
+# Where one may stand who wants to stand at `p`: out of the walls and the trees.
+define stands_free(p: Vec3, trees: list of Pine) -> Vec3:
+    edit at = p
+    body: f32 = 0.28
+    loop b in solid_blocks():
+        if at.x > b.low.x - body and at.x < b.high.x + body and at.z > b.low.z - body and at.z < b.high.z + body:
+            left = at.x - b.low.x + body
+            right = b.high.x + body - at.x
+            near = at.z - b.low.z + body
+            far = b.high.z + body - at.z
+            least = min(min(left, right), min(near, far))
+            if least is left: at.x -= left
+            else if least is right: at.x += right
+            else if least is near: at.z -= near
+            else: at.z += far
+    loop t in trees:
+        away = vec3(at.x - t.at.x, 0, at.z - t.at.z)
+        far = magnitude(away)
+        least = t.thick * 0.6 + body
+        if far < least and far > 0.001: at = add(at, scale(away, (least - far) / far))
+    at
+
+# --- The car, and the shelter ---
+
+# A shape seen from the side, as how far back and how high, made `wide` across.
+define side_shape(outline: list of Vec2, wide: f32) -> Mesh:
+    on = loop p in outline: collect vec3(0 - p.y, 0, p.x)
+    place_mesh(raise(on, wide), mat_place(vec3(0 - wide / 2, 0, 0), quat_about(vec3(0, 0, 1), -1.5707963), vec3(1, 1, 1)))
+
+define car_body() -> Mesh:
+    side_shape([vec2(-2.15, 0.35), vec2(-2.2, 0.62), vec2(-2.05, 0.8), vec2(-0.95, 0.93), vec2(2.1, 0.95), vec2(2.2, 0.7), vec2(2.15, 0.35)], 1.7)
+
+define car_glass() -> Mesh:
+    side_shape([vec2(-1, 0.92), vec2(-0.25, 1.4), vec2(1.45, 1.42), vec2(2, 0.94)], 1.46)
+
+define car_parts() -> list of Copy:
+    edit out: list of Copy = []
+    dark = vec3(0.03, 0.03, 0.035)
+    pale = vec3(0.5, 0.5, 0.5)
+    at = vec3(1.7, 0, 0)
+    out = append(out, copy(add(at, vec3(0, 1.43, 0.6)), vec3(1.4, 0.05, 1.7), vec3(0.2, 0.3, 0.29)))
+    out = append(out, copy(add(at, vec3(0, 0.44, -2.2)), vec3(1.74, 0.16, 0.12), pale))
+    out = append(out, copy(add(at, vec3(0, 0.44, 2.2)), vec3(1.74, 0.16, 0.12), pale))
+    out = append(out, copy(add(at, vec3(0, 0.66, -2.19)), vec3(0.8, 0.16, 0.05), dark))
+    loop side in [-1, 1]:
+        out = append(out, copy(add(at, vec3(side * 0.74, 1.16, 0.55)), vec3(0.04, 0.5, 0.07), vec3(0.2, 0.3, 0.29)))
+        out = append(out, copy(add(at, vec3(side * 0.93, 0.98, -0.75)), vec3(0.16, 0.12, 0.08), dark))
+        out = append(out, copy(add(at, vec3(side * 0.7, 0.72, 2.2)), vec3(0.22, 0.13, 0.04), vec3(0.4, 0.02, 0.02)))
+    out
+
+define wheels() -> list of Copy:
+    lies = quat_about(vec3(0, 0, 1), 1.5707963)
+    edit out: list of Copy = []
+    loop side in [-1, 1]:
+        loop z in [-1.35, 1.35]:
+            out = append(out, Copy{at: vec3(1.7 + side * 0.76, 0.31, z), turned: lies, size: vec3(0.62, 0.22, 0.62), paint: vec3(0.02, 0.02, 0.022)})
+            out = append(out, Copy{at: vec3(1.7 + side * 0.78, 0.31, z), turned: lies, size: vec3(0.34, 0.225, 0.34), paint: vec3(0.45, 0.45, 0.45)})
+    out
+
+define shelter_parts() -> list of Copy:
+    edit out: list of Copy = []
+    s = shelter_at
+    wood_dark = vec3(0.26, 0.18, 0.12)
+    loop i in 0 until 9:
+        up = 0.14 + i * 0.26
+        shade = 0.8 + 0.4 * chance(i, 5)
+        out = append(out, copy(add(s, vec3(-1.57, up, 0)), vec3(0.24, 0.25, 4.6), scale(wood_dark, shade)))
+        loop side in [-1, 1]: out = append(out, copy(add(s, vec3(-0.1, up, side * 2.12)), vec3(2.9, 0.25, 0.24), scale(wood_dark, shade * 0.95)))
+    roof = quat_about(vec3(0, 0, 1), 0.16)
+    out = append(out, Copy{at: add(s, vec3(0, 2.62, 0)), turned: roof, size: vec3(4, 0.12, 5.2), paint: scale(wood_dark, 0.8)})
+    out = append(out, Copy{at: add(s, vec3(0, 2.72, 0)), turned: roof, size: vec3(4.1, 0.1, 5.3), paint: vec3(0.1, 0.14, 0.07)})
+    loop side in [-1, 1]: out = append(out, copy(add(s, vec3(1.25, 1.35, side * 2.1)), vec3(0.16, 2.7, 0.16), wood_dark))
+    out = append(out, copy(add(s, vec3(-1.1, 0.42, 0)), vec3(0.55, 0.08, 3.6), scale(wood_dark, 1.5)))
+    out = append(out, copy(add(s, vec3(-0.1, 0.02, 0)), vec3(3, 0.06, 4.2), scale(wood_dark, 1.2)))
+    append(out, copy(add(s, vec3(0, 2.4, 0)), vec3(0.02, 0.4, 0.02), vec3(0.05, 0.05, 0.05)))
+
+define lines_on_road() -> list of Copy:
+    loop i in 0 until 34:
+        collect if i < 2 then copy(vec3((i * 2 - 1) * 3.35, 0.022, -8), vec3(0.12, 0.012, 150), vec3(0.5, 0.5, 0.46)) else copy(vec3(0, 0.022, (i - 18) * 5 - 8), vec3(0.13, 0.012, 2.2), vec3(0.5, 0.5, 0.46))
+
+# --- How it is drawn ---
+
+rough_wood = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.4, fine: 9}
+cloth = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.2, fine: 60}
+needles = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 5}
+moss = Material{rough: 0.97, metal: 0, glow: 0, grain: 0.5, fine: 1.8}
+asphalt = Material{rough: 0.55, metal: 0, glow: 0, grain: 0.35, fine: 14}
+lacquer = Material{rough: 0.25, metal: 0.35, glow: 0, grain: 0.03, fine: 30}
+glass_dark = Material{rough: 0.08, metal: 0.2, glow: 0, grain: 0, fine: 1}
+skin_like = Material{rough: 0.5, metal: 0, glow: 0, grain: 0.12, fine: 26}
+
+# Turned about the up axis, and round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `top` say how full it is at each end: 0.5 is an egg,
+# less is squarer, and `foot` how wide it is there against the other end.
+define egg(low: f32, top: f32, foot: f32, rows: number = 16) -> Mesh:
+    profile = loop i in 0 to rows:
+        r = round_at(i / (rows * 2) - 0.25)
+        full = pow(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, rows * 3 // 2 + 2)
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand.
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.8, 0.74), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+# --- What the film asks for by name ---
+
+# The sounds. One with a `dial` is turned by the film's own of the same name.
+define sound_of(name: text) -> Sound:
+    choose name:
+        "wind" then louder(low_pass_by(noise(1), within(blend([louder(drift(2, 0.35), 0.6), louder(dial("wind", 0.4), 0.5)]), 140, 620)), 0.5)
+        "heart" then louder(shaped(blend([shaped(tone(46), beat(0.86, 0.02, 0.16)), later(shaped(tone(52), beat(0.86, 0.02, 0.12)), 0.24)]), dial("fear", 0)), 0.9)
+        "buzz" then shaped(band_pass(driven(saw(100), 4), 1900, 3), blend([swell(0.01, 0.12), later(swell(0.01, 0.3), 0.22), later(swell(0.01, 0.12), 1.15)]))
+        "branch" then blend([struck(wood(), vec3(0.5, 0.05, 0.04), 9), later(struck(wood(), vec3(0.3, 0.03, 0.03), 5), 0.07), later(struck(wood(), vec3(0.2, 0.02, 0.02), 3), 0.16)])
+        "click" then louder(struck(metal(), vec3(0.03, 0.02, 0.01), 2), 0.8)
+        "key" then louder(blend([struck(metal(), vec3(0.07, 0.02, 0.003), 3), later(struck(metal(), vec3(0.05, 0.02, 0.003), 2.2), 0.13), later(struck(metal(), vec3(0.06, 0.02, 0.003), 1.6), 0.31)]), 1.4)
+        "engine" then blend([
+            shaped(low_pass(driven(saw_by(within(drift(5, 7), 42, 60)), 4), 700), blend([swell(0.05, 0.3), later(swell(0.05, 0.3), 0.4), later(swell(0.05, 0.3), 0.8)])),
+            later(shaped(low_pass(driven(blend([saw(38), saw(57.4)]), 3), 420), swell(0.35, 4)), 1.3)])
+        "birds" then louder(blend([
+            shaped(tone_by(within(drift(11, 9), 2300, 3400)), shaped(beat(1.9, 0.04, 0.25), drift(12, 0.7))),
+            shaped(tone_by(within(drift(13, 12), 3100, 4300)), shaped(beat(2.7, 0.03, 0.16), drift(14, 0.5))),
+            later(shaped(tone_by(within(drift(15, 6), 1700, 2300)), shaped(beat(3.6, 0.05, 0.4), drift(16, 0.6))), 0.7)]), 0.16)
+        _ then steady(0)
+
+# An arm `forward` and `out` from the body, with the elbow bent and turned in.
+define arm_at(faces: Quat, forward: f32, out: f32, bend: f32, turns: f32) -> Limb:
+    upper = quat_times(quat_times(faces, quat_about(vec3(0, 0, 1), out)), quat_about(vec3(1, 0, 0), 0 - forward))
+    lower = quat_times(quat_times(upper, quat_about(vec3(0, 1, 0), turns)), quat_about(vec3(1, 0, 0), 0 - bend))
+    Limb{upper: upper, lower: lower, tip: lower}
+
+# What somebody does with the arms and the head while the legs do theirs. A limb that hangs
+# down is not turned at all, and `about` turns it as somebody sees it who faces ahead.
+define with_body(p: Pose, ahead: Vec3, does: text, share: f32, time: f32) -> Pose:
+    if share <= 0 or does is "" or does is "stands": return p
+    faces = quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z))
+    edit goal = p
+    beats = sin(time * 31) * 0.03
+    choose does:
+        "points" then:
+            goal.arm_right = arm_at(faces, 1.42, -0.06, 0.06, 0)
+        "offers" then:
+            goal.arm_right = arm_at(faces, 0.95, 0.1, 0.5, 0)
+            goal.head = quat_times(p.head, quat_about(vec3(1, 0, 0), 0.16))
+        "shivers" then:
+            goal.arm_left = arm_at(faces, 0.62 + beats, 0.05, 1.75, -1.0)
+            goal.arm_right = arm_at(faces, 0.5 - beats, -0.05, 1.7, 1.0)
+            goal.chest = quat_times(p.chest, quat_about(vec3(1, 0, 0), 0.14 + beats * 0.5))
+        "shrugs" then:
+            goal.arm_left = arm_at(faces, 0.35, 0.5, 1.25, 0.9)
+            goal.arm_right = arm_at(faces, 0.35, -0.5, 1.25, -0.9)
+            goal.head = quat_times(p.head, quat_about(vec3(0, 0, 1), 0.14))
+        "talks" then:
+            goal.arm_right = arm_at(faces, 0.4 + 0.2 * sin(time * 3.1), -0.1, 0.95 + 0.3 * sin(time * 4.3), 0.3)
+        _ then:
+            goal = p
+    mix_pose(p, goal, share)
+
+# --- Who are there, and what happens ---
+
+type Wish: pick(number), undo, again, jump
+
+type Game: who: World, crowd: Crowd, ids: list of Id, told: Telling, camera: Camera, speakers: Speakers, ui: Ui, trees: list of Pine, late: f32, plays: truth, still_for: f32, mouse: Vec2, looked: Vec2
+
+type Drawn: render: Render, stays: list of Copies, forms: list of Model, ball: Model, box: Model, game: Game
+
+define new_game(f: Film) -> Game:
+    edit who = new_world()
+    edit crowd = new_crowd()
+    edit ids: list of Id = []
+    builds = [person(1.68, 0.88), person(1.82), person(2.24, 0.74)]
+    coats = [vec3(0.62, 0.2, 0.07), vec3(0.1, 0.2, 0.32), vec3(0.045, 0.045, 0.05)]
+    loop i, b in builds:
+        id = create(edit who)
+        ids = append(ids, id)
+        put(edit crowd.figures, who, id, figure(b, vec3(0, 0, 0), vec3(0, 0, 1), coats[i]))
+    Game{who: who, crowd: crowd, ids: ids, told: tell_film(f), camera: new_camera(), speakers: new_speakers(), ui: new_ui(), trees: loop t in pines() where abs(t.at.x) < 20 and abs(t.at.z + 10) < 24: collect t, late: 0, plays: false, still_for: 0, mouse: vec2(0, 0), looked: vec2(0, 0)}
+
+define figure_of(g: Game, i: number) -> Figure: g.crowd.figures.items[g.ids[i].slot]
+
+define actors(g: Game) -> list of Actor:
+    loop i in 0 until 3:
+        f = figure_of(g, i)
+        collect Actor{at: f.at, face: f.look, high: f.build.high * 0.93, speed: f.speed}
+
+# What is asked where the player is to do something: to walk, or to keep still.
+define walks_now(g: Game) -> truth: has_way(g, "there")
+
+define has_way(g: Game, says: text) -> truth:
+    choose asked(g.told):
+        some(q) then q.plays is not "" and has(q.says, says)
+        none then false
+
+define step(edit g: Game, way: Vec3, runs: truth):
+    played = walks_now(g)
+    loop i, name in names:
+        p = place_in(g.told, name)
+        edit f = figure_of(g, i)
+        steered = played and i is 0
+        if not steered or p.jumps:
+            if p.jumps or magnitude(vec3(p.at.x - f.at.x, 0, p.at.z - f.at.z)) > 3:
+                f = figure(f.build, vec3(p.at.x, ground(p.at), p.at.z), p.ahead, f.paint)
+                f.speed = p.speed
+            f.wish = wish_to(p, f.at)
+            f.face = p.ahead
+        if steered:
+            wish = scale(way, if runs then 3 else 1.6)
+            free = stands_free(add(f.at, scale(wish, 0.25)), g.trees)
+            f.wish = scale(vec3(free.x - f.at.x, 0, free.z - f.at.z), 4)
+            f.face = vec3(0, 0, 0)
+        g.crowd.figures.items[g.ids[i].slot] = f
+    before = feet_down(g)
+    walk(edit g.crowd, g.who, ground, tick)
+    loop i, down in feet_down(g):
+        if down and not get_or(before, i, true):
+            f = figure_of(g, i // 2)
+            what = if abs(f.at.x) < 3.6 then stone() else earth()
+            _ = play_at(edit g.speakers, struck(what, vec3(0.22, 0.05, 0.1), 0.5 + magnitude(f.speed) * 0.3, 0.2 + chance(to_whole(f.age * 60), i) * 0.3), f.at, 0.5)
+    if played:
+        f = figure_of(g, 0)
+        stood_at(edit g.told, "mara", f.at, f.look)
+
+define feet_down(g: Game) -> list of truth:
+    edit out: list of truth = []
+    loop i in 0 until 3:
+        if g.ids[i].slot < length(g.crowd.feet.items):
+            feet = g.crowd.feet.items[g.ids[i].slot]
+            out = append(append(out, feet.foot_left.gone >= 1), feet.foot_right.gone >= 1)
+    out
+
+# The part that is played, seen from the game: is she there yet, or did she move?
+define judge(edit g: Game, stirs: truth, dt: f32):
+    if walks_now(g):
+        at = figure_of(g, 0).at
+        if magnitude(vec3(at.x - shelter_at.x - 0.6, 0, at.z - shelter_at.z)) < 1.9: play_done(edit g.told, "there")
+        else if distance(at, figure_of(g, 2).at) < 1.3: play_done(edit g.told, "caught")
+    if has_way(g, "moved"):
+        g.still_for += dt
+        # A moment to take the hand away.
+        if stirs and g.still_for > 1.3: play_done(edit g.told, "moved")
+    else:
+        g.still_for = 0
+
+# --- What stands on the screen ---
+
+define say(swedish: text, english: text) -> text:
+    if slot_get_number("english") is 1 then english else swedish
+
+define colour_of(who: text) -> Vec4:
+    choose who:
+        "mara" then vec4(1, 0.84, 0.66, 1)
+        "elias" then vec4(0.72, 0.87, 1, 1)
+        "stranger" then vec4(0.86, 0.78, 1, 1)
+        _ then vec4(1, 1, 1, 1)
+
+define on_screen(g: Game) -> Part<Wish>:
+    edit low: list of Part<Wish> = []
+    edit all: list of Part<Wish> = []
+    loop l in lines_now(g.told):
+        if l.who is "": all = append(all, pinned(centre, centred(sized(words(l.says), 30))))
+        else: low = append(low, panel([centred(sized(tinted(words(l.says), colour_of(l.who)), 21))], wide: min(520, 50 + length(l.says) * 11)))
+    choose asked(g.told):
+        some(q) then
+            if q.plays is not "":
+                all = append(all, pinned(top, panel([centred(words(q.plays))], wide: 330)))
+                if q.left < 1: low = append(low, bar(q.left))
+            else:
+                if q.left < 1: low = append(low, bar(q.left))
+                low = append(low, grid(length(q.says), loop i, says in q.says: collect button(says, pick(q.way[i])), gap: 10))
+        none then all = all
+    if length(low) > 0: all = append(all, pinned(bottom, column(low, wide: 520, gap: 12), margin: 34))
+    if is_told(g.told):
+        all = append(all, menu([button(say("Ångra sista valet", "Undo the last choice"), undo, main: true), button(say("Från början", "From the beginning"), again)], dim: 0, wide: 300))
+    screen(all, keys: asked(g.told) is not none and not g.plays)
+
+define heed(edit g: Game, wish: Wish):
+    choose wish:
+        pick(way) then:
+            take_way(edit g.told, way)
+        undo then:
+            back_to_choice(edit g)
+        again then:
+            g.told = begun_anew(g.told)
+        jump then:
+            skip_ahead(edit g.told)
+
+define begun_anew(t: Telling) -> Telling:
+    edit out = tell_film(t.film)
+    out.voices = t.voices
+    out
+
+# To the last time that somebody chose, and not only played.
+define back_to_choice(edit g: Game):
+    t = g.told
+    edit when: f32 = 0
+    loop i in 0 until t.used:
+        path = t.history[i].path
+        loop l in t.laid:
+            if l.thing >= 0 and t.film.things[l.thing].path is path and t.film.things[l.thing].has.plays is none: when = l.begins
+    go_to(edit g.told, when)
+
+# --- For the page ---
+
+# Texts come from the page a byte at a time.
+public define type_in(byte: number):
+    # A text that nobody has had time to read gives way to the next one.
+    edit so_far = if slot_get("new_film", 0) is 1 then nothing_typed() else typed()
+    slot_set("new_film", 0)
+    # The slot lets go of the list, or it would be copied for every byte.
+    slot_set("typed", nothing_typed())
+    so_far = append(so_far, byte)
+    slot_set("typed", so_far)
+
+define typed() -> list of number: slot_get("typed", [])
+
+# The text that was typed is the film from now on, if there is nothing wrong with it.
+public define take_film(): slot_set("new_film", 1)
+
+public define seek(time: f32): slot_set("seek", [time])
+
+public define hold(stops: truth): slot_set("holds", if stops then 1 else 0)
+
+public define speak_english(): slot_set("english", 1)
+
+public define page_wish(what: number): slot_set("page_wish", what)
+
+public define stick(x: f32, y: f32, runs: truth): slot_set("stick", vec3(x, y, if runs then 1 else 0))
+
+# 0 is how many seconds of the film have gone, 1 how many there are up to where somebody
+# has to choose, and 2 is 1 while somebody walks and 2 while they are to be still.
+public define told(what: number) -> f32:
+    all: list of f32 = slot_get("told", [])
+    get_or(all, what, 0)
+
+define nothing_typed() -> list of number: []
+
+# What the page asked for since the last picture.
+define heed_page(edit g: Game):
+    if slot_get_number("new_film") is 1:
+        slot_set("new_film", 0)
+        choose text_of(typed()) as result Film:
+            ok(f) then
+                change_film(edit g.told, f)
+                faults = film_faults(f)
+                print_line("@heard {if length(faults) > 0 then faults[0] else ""}")
+            error(why) then print_line("@heard {why}")
+        slot_set("typed", nothing_typed())
+    asked_for: list of f32 = slot_get("seek", [])
+    if length(asked_for) > 0:
+        go_to(edit g.told, asked_for[0])
+        nowhere: list of f32 = []
+        slot_set("seek", nowhere)
+    choose slot_get_number("page_wish"):
+        1 then heed(edit g, again)
+        2 then heed(edit g, undo)
+        3 then heed(edit g, jump)
+        _ then _ = 0
+    slot_set("page_wish", 0)
+
+# What is laid out in time, a line for each, whenever it is another than before.
+define tell_page(g: Game):
+    t = g.told
+    whole = if t.waits >= 0 then t.laid[t.waits].begins else t.ended
+    playing = if walks_now(g) then 1 else if has_way(g, "moved") then 2 else 0
+    slot_set("told", [t.clock, max(whole, t.clock), playing])
+    edit out = ""
+    loop l in t.laid:
+        if l.thing >= 0:
+            m = t.film.things[l.thing].has
+            kinds = "{mark(m.shot is not none, "c")}{mark(m.says is not none, "l")}{mark(length(l.line) > 1, "w")}{mark(m.sound is not none, "s")}{mark(m.dials is not none, "d")}{mark(m.ways is not none or m.plays is not none, "q")}"
+            out = "{out}@m\t{l.begins}\t{min(l.ends, 100000)}\t{t.film.things[l.thing].path}\t{l.who}\t{kinds}\n"
+    if out is slot_get("laid", ""): return
+    slot_set("laid", out)
+    print("@laid\n{out}@done\n")
+
+define mark(on: truth, letter: text) -> text: if on then letter else ""
+
+# --- Every picture ---
+
+define begin(_s: Screen) -> Drawn:
+    trees = pines()
+    edit trunks: list of Copy = []
+    edit crowns: list of Copy = []
+    loop i, t in trees:
+        leans = quat_about(norm(vec3(chance(i, 31) - 0.5, 0, chance(i, 32) - 0.5)), chance(i, 33) * 0.07)
+        shade = 0.7 + chance(i, 30) * 0.6
+        trunks = append(trunks, Copy{at: add(t.at, vec3(0, t.high * 0.45, 0)), turned: leans, size: vec3(t.thick, t.high * 0.95, t.thick), paint: scale(vec3(0.23, 0.15, 0.1), shade)})
+        loop k in 0 until 3:
+            wide = 1.6 + t.high * 0.13 - k * 0.7
+            aside = vec3((chance(i, k + 40) - 0.5) * 1.3, 0, (chance(i, k + 50) - 0.5) * 1.3)
+            crowns = append(crowns, copy(add(t.at, add(aside, vec3(0, t.high * (0.66 + k * 0.14), 0))), vec3(wide, t.high * 0.15, wide), scale(vec3(0.07, 0.12, 0.07), shade)))
+    # Bushes and stones along the road.
+    edit bushes: list of Copy = []
+    loop i in 0 until 420:
+        side = if i % 2 is 0 then 1 else -1
+        x = side * (4.2 + pow(chance(i, 61), 2) * 26)
+        z = -8 + (chance(i, 62) * 2 - 1) * 46
+        if is_free(x + side * 0.7, z):
+            wide = 0.25 + chance(i, 63) * 0.7
+            bushes = append(bushes, copy(vec3(x, ground(vec3(x, 0, z)) + wide * 0.12, z), vec3(wide, wide * 0.6, wide), scale(vec3(0.1, 0.13, 0.06), 0.6 + chance(i, 64) * 0.8)))
+    white = vec3(1, 1, 1)
+    box = model(stone_mesh(white, 0.02))
+    ball = model(egg(0.5, 0.5, 1))
+    # There are thousands of these, so they have few corners.
+    tuft = model(egg(0.5, 0.5, 1, rows: 5))
+    tube = model(lathe([vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(0, 0.5)], 7))
+    wheel = model(lathe([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(0, 0.5)], 20))
+    car_at = vec3(1.7, 0, 0)
+    Drawn{
+        render: new_render(),
+        stays: [
+            copies(model(ground_mesh()), keep_data([copy(vec3(0, -0.02, 0), white, vec3(0.11, 0.105, 0.06))]), moss),
+            copies(box, keep_data([copy(vec3(0, -0.03, -8), vec3(7.4, 0.09, 150), vec3(0.075, 0.077, 0.085))]), asphalt), copies(box, keep_data(lines_on_road()), asphalt),
+            copies(tube, keep_data(trunks), rough_wood), copies(tuft, keep_data(crowns), needles), copies(tuft, keep_data(bushes), needles), copies(box, keep_data(shelter_parts()), rough_wood),
+            copies(model(car_body()), keep_data([copy(car_at, white, vec3(0.12, 0.27, 0.26))]), lacquer), copies(model(car_glass()), keep_data([copy(car_at, white, vec3(0.02, 0.025, 0.03))]), glass_dark),
+            copies(box, keep_data(car_parts()), lacquer), copies(wheel, keep_data(wheels()), rough_wood)],
+        forms: loop m in figure_forms(): collect model(m), ball: ball, box: box, game: new_game(embed "road.film" as Film)}
+
+define moved_by_keys(s: Screen) -> Vec3:
+    pushed: Vec3 = slot_get("stick", vec3(0, 0, 0))
+    on = (key: text, other: text) -> f32: if held(s, key) or held(s, other) then 1 else 0
+    vec3(pushed.x + on("d", "right") - on("a", "left"), pushed.y + on("w", "up") - on("s", "down"), if held(s, "shift") then 1 else pushed.z)
+
+define frame(before: Drawn, window: Screen) -> Drawn:
+    edit d = before
+    edit g = d.game
+    loop did in ask(edit g.ui, window, on_screen(g)): heed(edit g, did.what)
+    heed_page(edit g)
+    s = rest_of(g.ui, window)
+    if pressed(s, "n"): skip_ahead(edit g.told)
+    dt: f32 = if slot_get_number("holds") is 1 then 0 else min(s.step, 0.05)
+    tell_on_unless_new(edit g, dt)
+
+    mouse = vec2(s.mouse_x / s.scale, s.mouse_y / s.scale)
+    dragged = if held(s, "mouse_left") and not pressed(s, "mouse_left") then sub2(mouse, g.mouse) else vec2(0, 0)
+    g.mouse = mouse
+    hand = moved_by_keys(s)
+    plays = walks_now(g)
+    edit c = g.camera
+    c.wide = s.width / max(s.height, 1)
+    if plays and not g.plays:
+        hero = figure_of(g, 0)
+        goal = sub(shelter_at, hero.at)
+        glide(edit c, 1.4)
+        c.turned = atan2(0 - goal.x, 0 - goal.z)
+        c.tilt = 0.16
+        c.far = 2.7
+        c.middle = vec3(hero.at.x, hero.at.y + hero.build.high * 0.93, hero.at.z)
+    g.plays = plays
+    way = if plays then way_on_ground(edit c, hand.x, hand.y) else vec3(0, 0, 0)
+    g.late = min(g.late + dt, 0.1)
+    if g.told.leapt: step(edit g, way, false)
+    loop _i in 0 until 6:
+        if g.late >= tick:
+            g.late -= tick
+            step(edit g, way, hand.z > 0.5)
+    judge(edit g, magnitude(vec3(hand.x, hand.y, 0)) > 0.1 or magnitude2(dragged) > 1.5 or length(s.down) > 0, dt)
+
+    all = actors(g)
+    edit eye = c.eye
+    choose film_eye(edit c, g.told, names, all, clear_way, dt):
+        some(it) then
+            eye = it
+        none then
+            eye = from_behind(edit c, all[0], dragged.x * 0.006, 0 - dragged.y * 0.005, clear_way, dt, Behind{..on_foot(), side: 0.35, fov: 0.95 * clamp(1.3 / c.wide, 1, 1.4)})
+    g.camera = c
+    right = norm(cross(sub(eye.at, eye.from), vec3(0, 1, 0)))
+    listen_from(edit g.speakers, eye.from, right)
+    sound_film(edit g.told, edit g.speakers, sound_of)
+    speak(edit g.speakers)
+
+    draw_scene(edit d.render, view(s, eye, light_of(g), lamps_of(g, eye.from)), append_all(append_all(d.stays, people(d, g)), lights(d, g)))
+    draw_ui(edit g.ui, window)
+    tell_page(g)
+    d.game = g
+    d
+
+# Where the page has just moved the time the picture stands as it was asked for.
+define tell_on_unless_new(edit g: Game, dt: f32):
+    if not g.told.leapt or dt > 0: tell_on_kept(edit g, dt)
+
+define tell_on_kept(edit g: Game, dt: f32):
+    leapt = g.told.leapt
+    tell_on(edit g.told, dt)
+    if leapt: g.told.leapt = true
+
+define append_all(a: list of Copies, b: list of Copies) -> list of Copies:
+    edit out = a
+    loop x in b: out = append(out, x)
+    out
+
+# --- The light, turned by the film's dials ---
+
+define dial_of(g: Game, name: text) -> f32: dial_now(g.told, name, 0)
+
+define light_of(g: Game) -> Daylight:
+    hour = dial_of(g, "hour")
+    light = clamp((hour - 5) / 2.5, 0, 1)
+    base = day(hour)
+    moon = Daylight{..base, sun: norm(vec3(0.5, 0.62, -0.75)), sunlight: vec3(0.1, 0.15, 0.27)}
+    now = if light > 0 then base else moon
+    Daylight{..now, haze: 0.02 - light * 0.006, clouds: 0.45, fog: 75 + light * 40, reach: 30, bright: (2.6 - light * 1.3) * (1 - dial_of(g, "dark"))}
+
+# The first is a weak one beside the camera, as in any film, so that faces are seen.
+define lamps_of(g: Game, camera_at: Vec3) -> list of Lamp:
+    edit out = [Lamp{at: add(camera_at, vec3(0, 0.5, 0)), reach: 4, colour: scale(vec3(0.62, 0.66, 0.8), 1 - dial_of(g, "dark"))}]
+    front = dial_of(g, "headlights")
+    if front > 0.01:
+        # A beam is a row of lamps, each reaching a little farther.
+        loop i, at in [vec3(1.7, 0.8, -4), vec3(1.6, 1, -7.5), vec3(1.4, 1.3, -12.5), vec3(1.2, 1.8, -19)]:
+            out = append(out, Lamp{at: at, reach: 5.5 + i * 3, colour: scale(vec3(1, 0.86, 0.62), front * (4.5 + i * 1.6))})
+    inside = dial_of(g, "shelter")
+    if inside > 0.01: out = append(out, Lamp{at: add(shelter_at, vec3(0.1, 2, 0)), reach: 9, colour: scale(vec3(5.5, 3, 1.1), inside)})
+    torch = dial_of(g, "torch")
+    if torch > 0.01:
+        f = figure_of(g, 1)
+        hand = vec3(f.at.x, f.at.y + 1.35, f.at.z)
+        loop i in 0 until 3: out = append(out, Lamp{at: add(hand, scale(f.look, 1.2 + i * 2.6)), reach: 3.5 + i * 1.8, colour: scale(vec3(1, 0.95, 0.85), torch * (1.6 + i * 1.5))})
+    eyes = dial_of(g, "eyes")
+    if eyes > 0.01:
+        f = figure_of(g, 2)
+        out = append(out, Lamp{at: add(f.at, add(vec3(0, 2, 0), scale(f.look, 0.5))), reach: 2, colour: scale(vec3(0.5, 0.8, 0.9), eyes * 0.5)})
+    out
+
+define lights(d: Drawn, g: Game) -> list of Copies:
+    edit warm: list of Copy = [copy(vec3(0, -50, 0), vec3(0.1, 0.1, 0.1), vec3(1, 1, 1))]
+    front = dial_of(g, "headlights")
+    if front > 0.01:
+        loop side in [-1, 1]: warm = append(warm, copy(vec3(1.7 + side * 0.62, 0.68, -2.17), vec3(0.24, 0.2, 0.08), scale(vec3(1, 0.88, 0.62), min(front, 1.4))))
+    inside = dial_of(g, "shelter")
+    if inside > 0.01: warm = append(warm, copy(add(shelter_at, vec3(0, 2.12, 0)), vec3(0.17, 0.22, 0.17), scale(vec3(1, 0.62, 0.26), inside)))
+    [Copies{..copies(d.ball, data(warm), Material{..skin_like, glow: 6}), shade: false}]
+
+# --- The people ---
+
+define people(d: Drawn, g: Game) -> list of Copies:
+    edit all = skeletons(g.crowd, new_column(), g.who)
+    edit speaks: list of f32 = []
+    loop i, name in names:
+        p = place_in(g.told, name)
+        f = figure_of(g, i)
+        slot = g.ids[i].slot
+        opens = mouth_of(g.told, name)
+        speaks = append(speaks, opens)
+        edit does = p.does
+        edit share = p.share
+        if does is "" and i < 2 and magnitude(f.speed) < 0.4:
+            loop l in lines_now(g.told):
+                if l.who is name and length(l.says) > 14:
+                    does = "talks"
+                    share = min(1, min(l.part * 5, (1 - l.part) * 5)) * 0.8
+        if slot < length(all.poses):
+            all.poses[slot] = with_body(all.poses[slot], f.ahead, does, share, g.told.clock)
+            all.joints[slot] = joints_of(f.build, all.poses[slot])
+    edit out: list of Copies = []
+    edit dark: list of Copy = []
+    edit wool: list of Copy = []
+    edit shine: list of Copy = [copy(vec3(0, -50, 0), vec3(0.1, 0.1, 0.1), vec3(1, 1, 1))]
+    eyes = dial_of(g, "eyes")
+    blinks = g.told.clock * 0.31 - floor(g.told.clock * 0.31) < 0.035
+    loop k in 0 until bone_count:
+        edit dressed: list of Copy = []
+        loop i, b in bones(g.crowd, g.who, all, k):
+            strange = i is 2
+            skin = if strange then vec3(0.3, 0.32, 0.33) else if i is 0 then vec3(0.8, 0.58, 0.43) else vec3(0.68, 0.47, 0.33)
+            bare = k is 4 or k is 3 or k < 11 and k > 4 and (k - 5) % 3 is 2
+            clad = if bare then skin else if (k is 0 or k > 10) and not strange then vec3(0.07, 0.08, 0.11) else b.paint
+            dressed = append(dressed, Copy{at: b.at, turned: b.turned, size: b.size, paint: clad})
+            on = (x: f32, y: f32, z: f32) -> Vec3: add(b.at, turn(b.turned, vec3(b.size.x * x, b.size.y * y, b.size.z * z)))
+            if k is 4:
+                loop side in [-1, 1]:
+                    if strange and eyes > 0.02:
+                        shine = append(shine, Copy{at: on(side * 0.19, 0.03, 0.46), turned: b.turned, size: scale(vec3(0.04, 0.026, 0.02), 0.6 + eyes * 0.4), paint: scale(vec3(0.6, 0.95, 1), eyes)})
+                    else:
+                        dark = append(dark, Copy{at: on(side * 0.2, 0.02, 0.44), turned: b.turned, size: vec3(0.028, if blinks then 0.006 else 0.036, 0.02), paint: vec3(0.03, 0.025, 0.025)})
+                    worry = if strange then 0 else dial_of(g, "fear")
+                    dark = append(dark, Copy{at: on(side * 0.21, 0.15 + worry * 0.05, 0.445), turned: quat_times(b.turned, quat_about(vec3(0, 0, 1), 0 - side * worry * 0.35)), size: vec3(0.05, 0.01, 0.02), paint: vec3(0.1, 0.06, 0.04)})
+                dressed = append(dressed, Copy{at: on(0, -0.1, 0.5), turned: b.turned, size: vec3(0.032, 0.045, 0.045), paint: scale(skin, 0.95)})
+                opens = get_or(speaks, i, 0)
+                dark = append(dark, Copy{at: on(0, -0.27 - opens * 0.03, 0.43), turned: b.turned, size: vec3(0.052 - opens * 0.012, 0.009 + opens * 0.034, 0.02), paint: vec3(0.28 - opens * 0.18, 0.08, 0.07)})
+                if strange:
+                    wool = append(wool, Copy{at: on(0, 0.14, -0.14), turned: b.turned, size: vec3(b.size.x * 1.3, b.size.y * 1.24, b.size.z * 1.12), paint: vec3(0.035, 0.035, 0.04)})
+                else if i is 0:
+                    hair = vec3(0.13, 0.07, 0.04)
+                    wool = append(wool, Copy{at: on(0, 0.2, -0.1), turned: b.turned, size: vec3(b.size.x * 1.1, b.size.y * 0.82, b.size.z * 1.02), paint: hair})
+                    wool = append(wool, Copy{at: on(0, -0.18, -0.38), turned: b.turned, size: vec3(b.size.x * 0.85, b.size.y * 1.0, b.size.z * 0.5), paint: hair})
+                else:
+                    wool = append(wool, Copy{at: on(0, 0.33, -0.05), turned: b.turned, size: vec3(b.size.x * 1.1, b.size.y * 0.55, b.size.z * 1.08), paint: vec3(0.42, 0.3, 0.08)})
+            if k is 3 and not strange: wool = append(wool, Copy{at: on(0, 0, 0), turned: b.turned, size: vec3(0.21, 0.1, 0.21), paint: if i is 0 then vec3(0.55, 0.5, 0.42) else vec3(0.06, 0.1, 0.16)})
+        out = append(out, copies(d.forms[form_of(k)], data(dressed), if k is 4 or k is 3 then skin_like else cloth))
+    out = append(out, copies(d.ball, data(dark), Material{..skin_like, rough: 0.25, grain: 0}))
+    out = append(out, copies(d.ball, data(wool), cloth))
+    torch = dial_of(g, "torch")
+    if torch > 0.01:
+        j = all.joints[g.ids[1].slot]
+        shine = append(shine, copy(add(j.wrist_right, scale(figure_of(g, 1).look, 0.18)), vec3(0.06, 0.06, 0.06), vec3(1, 0.95, 0.85)))
+    if dial_of(g, "key") > 0.01:
+        j = all.joints[g.ids[2].slot]
+        shine = append(shine, copy(add(j.wrist_right, add(vec3(0, -0.12, 0), scale(figure_of(g, 2).look, 0.1))), vec3(0.03, 0.09, 0.03), vec3(0.6, 0.42, 0.12)))
+    append(out, Copies{..copies(d.ball, data(shine), Material{..skin_like, glow: 5}), shade: false})
+
+define read_it():
+    f = embed "road.film" as Film
+    print_line(film_script(tell_film(f)))
+    loop fault in film_faults(f): print_line("! {fault}")
+    loop e in every_end(f): print_line("{to_whole(e.seconds)} s: {e.chosen}")
+
+define main():
+    if has(arguments, "read"): read_it()
+    else: show("Stranded", 1280, 720, begin, frame)

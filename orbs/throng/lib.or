@@ -1,0 +1,1396 @@
+# throng - thousands of people at once.
+#
+#   new_throng  Throng  One  person_kinds
+#   Floor  floor_of  floor_again  Place  add_place
+#   enter  send  scare  stroll  way_at
+#   as_figure  take_back  keep_first  change_place
+#   to draw, with `render`:  new_wardrobe  Wardrobe  new_close  Close  come_close  dressed_up
+#   dressed_figures  moves_of  Moves  Held
+#
+#   edit t = new_throng(floor_of(vec3(-50, 0, -50), vec3(50, 0, 50), 0.75, ground))
+#   square = add_place(edit t, Place{..place(vec3(0, 0, 0), 12), act: cheers})
+#   loop i in 0 until 5000: _ = enter(edit t, somewhere(i), square)
+#   stroll(edit t, 1 / 60)
+#
+# Nobody here looks for a way of their own. Every place has a map of which way it is there
+# from everywhere (`ways`), made once, and all who are on their way to it read that one. Who
+# is near whom is found by squares, and the rest is a short sum for each who is near.
+#
+# Close to the eye each one is a whole `Figure` of the orb `motion`, whose feet stand still
+# on the ground. Farther away they are held as such a figure was when it was recorded, and
+# in between a part of each, so there is no place where one becomes the other. The eye
+# changes nothing of where anybody is. See README.md.
+
+use gpu
+use math
+use motion
+use physics
+use render
+use shader
+use shape
+use world
+
+# --- Who there is, and where they can go ---
+
+# One of them, 64 bytes. `at` is on the ground, `beat` how far it is in its stride (or in
+# what it does when it stands), `speed` and `ahead` are along x and z. `goal` is the number of
+# a place and `kind` of a build. `tall` is how large it is of its kind, `fast` its own pace,
+# metres a second. `fear` goes from 1 down to 0, and `from` is what it fears. `rests` is how
+# many seconds it has left where it came. `state`: 0 on its way, 1 there, 2 not here at all.
+public type One: at: Vec3, beat: f32, speed: Vec2, ahead: Vec2, from: Vec2, goal: u16, kind: u8, state: u8, tall: f32, fast: f32, fear: f32, rests: f32, seed: u32
+
+# Where one can stand: squares `cell` metres wide from `low`, `across` by `deep` of them, and
+# how high the ground is in the middle of each. `no_floor` and lower is where nobody can be.
+# `opens` is which of the four neighbours one can go to from each: 1 for less x, 2 for more,
+# 4 for less z and 8 for more, and 16 for who is beside something one can not go to.
+public type Floor: low: Vec3, cell: f32, climb: f32, across: number, deep: number, heights: list of f32, opens: list of u8
+
+# Somewhere to go. Who is within `room` metres has come, and stays for about `stay` seconds,
+# or for ever if that is less than 0. There they do what `act` says, and look at `sees` if it `looks`,
+# or else about them. `draws` is how many want to go there of their own accord,
+# against the others; 0 is nobody. `shelter` is whether one can flee there.
+public type Place: at: Vec3, room: f32, stay: f32, looks: truth, sees: Vec3, act: u8, draws: f32, shelter: truth
+
+# `ways` is, for every place after each other, the way there from every square. `waits` is
+# which places are to have theirs made again, and `sweeps` the one that is being made. `pushes`
+# is what the others did to each when it last looked around.
+public type Throng: all: list of One, floor: Floor, places: list of Place, ways: list of Vec2, waits: list of truth, sweeps: Sweeps, builds: list of Build, steps: number, pushes: list of Pushed
+
+# How far it is to the place `goal` from every square, as far as it is known. `turn` is how many
+# times it has been swept, and `news` when something last became nearer.
+public type Sweeps: goal: number, far: list of f32, turn: number, news: number
+
+public no_floor = -10000.0
+
+# What somebody does who has come.
+public stands = 0
+public talks = 1
+public cheers = 2
+public looks_up = 3
+
+none_at_all = Vec2{x: 0, y: 0}
+
+define small_of(a: f32, b: f32) -> f32: if a < b then a else b
+define large_of(a: f32, b: f32) -> f32: if a > b then a else b
+define within(x: f32) -> f32: if x < 0 then 0 else if x > 1 then 1 else x
+define rest_of(x: f32) -> f32: x - floor(x)
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# The ground from `low` to `high`, asked for the middle of each square of `cell` metres.
+# `ground` answers `no_floor` where nobody can stand: in a house, in the water. `climb` is the
+# highest step they take.
+public define floor_of(low: Vec3, high: Vec3, cell: f32, ground: function(Vec3) -> f32, climb: f32 = 0.45) -> Floor:
+    example length(floor_of(vec3(0, 0, 0), vec3(4, 0, 2), 1, (p: Vec3) -> f32: p.x).heights) is 8
+    require cell > 0 and high.x > low.x and high.z > low.z
+    across = to_whole(ceil((high.x - low.x) / cell))
+    deep = to_whole(ceil((high.z - low.z) / cell))
+    edit heights: list of f32 = []
+    loop i in 0 until across * deep: heights = append(heights, ground(vec3(low.x + (i % across + 0.5) * cell, low.y, low.z + (i // across + 0.5) * cell)))
+    edit f = Floor{low: low, cell: cell, climb: climb, across: across, deep: deep, heights: heights, opens: []}
+    loop i in 0 until across * deep: f.opens = append(f.opens, open_from(f, i) as u8)
+    f
+
+# Out over the edge is not open, but nothing to keep away from.
+define open_from(f: Floor, i: number) -> number:
+    here = f.heights[i]
+    if here <= no_floor: return 0
+    c = i % f.across
+    k = i // f.across
+    edit out = 0
+    if c > 0 and is_step(f, i - 1, here): out += 1
+    if c < f.across - 1 and is_step(f, i + 1, here): out += 2
+    if k > 0 and is_step(f, i - f.across, here): out += 4
+    if k < f.deep - 1 and is_step(f, i + f.across, here): out += 8
+    edit beside_it = false
+    loop z in max(0, k - 1) to min(f.deep - 1, k + 1):
+        loop x in max(0, c - 1) to min(f.across - 1, c + 1):
+            if not is_step(f, z * f.across + x, here): beside_it = true
+    if beside_it then out + 16 else out
+
+define is_step(f: Floor, j: number, here: f32) -> truth: f.heights[j] - here <= f.climb and here - f.heights[j] <= f.climb
+
+# The same again, but only between two corners: a wall was built there, or fell. The ways
+# are made anew a little in each `stroll`, one place at a time: until then they try the old one.
+# no example: changes what it is given - proven by test_a_wall_is_gone_round
+public define floor_again(edit t: Throng, low: Vec3, high: Vec3, ground: function(Vec3) -> f32):
+    edit f = t.floor
+    from_x = max(0, column_of(low.x, f.low.x, f.cell))
+    to_x = min(f.across - 1, column_of(high.x, f.low.x, f.cell))
+    from_z = max(0, column_of(low.z, f.low.z, f.cell))
+    to_z = min(f.deep - 1, column_of(high.z, f.low.z, f.cell))
+    edit changed = false
+    loop z in from_z to to_z:
+        loop x in from_x to to_x:
+            h: f32 = ground(vec3(f.low.x + (x + 0.5) * f.cell, f.low.y, f.low.z + (z + 0.5) * f.cell))
+            if h is not f.heights[z * f.across + x]:
+                f.heights[z * f.across + x] = h
+                changed = true
+    if not changed: return
+    loop z in max(0, from_z - 1) to min(f.deep - 1, to_z + 1):
+        loop x in max(0, from_x - 1) to min(f.across - 1, to_x + 1): f.opens[z * f.across + x] = open_from(f, z * f.across + x) as u8
+    t.floor = f
+    t.waits = loop _p in t.places: collect true
+    t.sweeps = no_sweeps()
+
+define column_of(at: f32, low: f32, cell: f32) -> number: to_whole(floor((at - low) / cell))
+
+# How high the ground is there, or `no_floor`.
+define floor_at(f: Floor, x: f32, z: f32) -> f32:
+    i = column_of(x, f.low.x, f.cell)
+    k = column_of(z, f.low.z, f.cell)
+    if i < 0 or k < 0 or i >= f.across or k >= f.deep then no_floor else f.heights[k * f.across + i]
+
+# The place itself where one can stand there, or else the middle of the nearest square where
+# one can, as far as ten squares away.
+define foothold(f: Floor, at: Vec3) -> Vec3:
+    here = floor_at(f, at.x, at.z)
+    if here > no_floor: return vec3(at.x, here, at.z)
+    edit best = at
+    edit least: f32 = 1000000
+    loop k in 0 - 10 to 10:
+        loop i in 0 - 10 to 10:
+            x = f.low.x + (column_of(at.x, f.low.x, f.cell) + i + 0.5) * f.cell
+            z = f.low.z + (column_of(at.z, f.low.z, f.cell) + k + 0.5) * f.cell
+            high = floor_at(f, x, z)
+            far = (x - at.x) * (x - at.x) + (z - at.z) * (z - at.z)
+            if high > no_floor and far < least:
+                least = far
+                best = vec3(x, high, z)
+    best
+
+# How high somebody stands: soft between the middles of the squares that hang together.
+define under(heights: list of f32, across: number, deep: number, u: f32, v: f32, here: f32, climb: f32) -> f32:
+    i = to_whole(floor(u))
+    k = to_whole(floor(v))
+    a = u - i
+    b = v - k
+    low = beside(heights, across, deep, i, k, here, climb) * (1 - a) + beside(heights, across, deep, i + 1, k, here, climb) * a
+    high = beside(heights, across, deep, i, k + 1, here, climb) * (1 - a) + beside(heights, across, deep, i + 1, k + 1, here, climb) * a
+    low * (1 - b) + high * b
+
+define beside(heights: list of f32, across: number, deep: number, i: number, k: number, here: f32, climb: f32) -> f32:
+    if i < 0 or k < 0 or i >= across or k >= deep: return here
+    h = heights[k * across + i]
+    if h - here > climb or here - h > climb then here else h
+
+# --- Who they are ---
+
+# Six builds, from a child to somebody large.
+public define person_kinds() -> list of Build:
+    example length(person_kinds()) is 6
+    [person(1.8), person(1.67, 0.82), person(1.76, 1.35), person(1.6, 1.15), person(1.88, 0.95), person(1.22, 0.85)]
+
+# Nobody there yet, and no_floor to go.
+public define new_throng(floor_there: Floor, builds: list of Build = person_kinds()) -> Throng:
+    example length(new_throng(floor_of(vec3(0, 0, 0), vec3(4, 0, 2), 1, (p: Vec3) -> f32: p.x)).all) is 0
+    require length(builds) > 0
+    Throng{all: [], floor: floor_there, places: [], ways: [], waits: [], sweeps: no_sweeps(), builds: builds, steps: 0, pushes: []}
+
+define no_sweeps() -> Sweeps: Sweeps{goal: -1, far: [], turn: 0, news: 0}
+
+# Somewhere to stand about.
+public define place(at: Vec3, room: f32) -> Place:
+    example place(vec3(0, 0, 0), 4).stay > 0 is true
+    Place{at: at, room: room, stay: 15, looks: false, sees: origin, act: 0, draws: 1, shelter: true}
+
+# Answers the number of the place, for `goal`.
+# no example: changes what it is given - proven by test_a_wall_is_gone_round
+public define add_place(edit t: Throng, p: Place) -> number:
+    n = length(t.places)
+    t.places = append(t.places, p)
+    t.waits = append(t.waits, false)
+    loop _i in 0 until length(t.floor.heights): t.ways = append(t.ways, none_at_all)
+    make_ways(edit t, n)
+    n
+
+# Moves a place, when what everybody goes to is somewhere else now. For the first steps after
+# that they still go the old way.
+# no example: changes what it is given - proven by test_a_wall_is_gone_round
+public define change_place(edit t: Throng, number_of: number, p: Place):
+    t.places[number_of] = p
+    t.waits[number_of] = true
+    t.sweeps = no_sweeps()
+
+# Somebody comes. Answers its number in `t.all`, which it keeps.
+# no example: changes what it is given - proven by test_nobody_walks_through_anybody
+public define enter(edit t: Throng, at: Vec3, goal: number, seed: number = length(t.all)) -> number:
+    require goal >= 0 and goal < length(t.places)
+    kind = to_whole(dice(seed * 7 + 1) * length(t.builds) * 0.9999)
+    b = t.builds[kind]
+    way = round_at(dice(seed * 7 + 2))
+    tall = 0.94 + 0.12 * dice(seed * 7 + 3)
+    fast = b.high * tall * (0.62 + 0.3 * dice(seed * 7 + 4))
+    t.all = append(t.all, One{at: foothold(t.floor, at), beat: dice(seed * 7 + 5), speed: none_at_all, ahead: way, from: none_at_all, goal: goal as u16, kind: kind as u8, state: 0 as u8, tall: tall, fast: fast, fear: 0, rests: 0, seed: (seed % 65536) as u32})
+    length(t.all) - 1
+
+# Somebody is told to go to another place.
+# no example: changes what it is given - proven by test_who_is_sent_goes
+public define send(edit t: Throng, who: number, goal: number):
+    require goal >= 0 and goal < length(t.places)
+    o = t.all[who]
+    if o.state is not 2: t.all[who] = One{..o, goal: goal as u16, state: 0 as u8, rests: 0}
+
+# Something terrible happens at a place: all within `reach` metres run from it, and those
+# who see them run are scared too.
+# no example: changes what it is given - proven by test_fear_spreads
+public define scare(edit t: Throng, at: Vec3, reach: f32):
+    danger = Vec2{x: at.x, y: at.z}
+    loop i in 0 until length(t.all):
+        o = t.all[i]
+        far = away_from(o.at, danger)
+        if o.state is not 2 and far < reach:
+            scared = One{..o, fear: 1 - 0.25 * far / reach, from: danger, state: 0 as u8, rests: 0}
+            t.all[i] = One{..scared, goal: way_out(t, scared) as u16}
+
+define away_from(at: Vec3, danger: Vec2) -> f32:
+    x = at.x - danger.x
+    z = at.z - danger.y
+    sqrt(x * x + z * z)
+
+# --- Which way it is ---
+
+# The way from a place to where the place `goal` is: one long, or nothing.
+public define way_at(t: Throng, goal: number, at: Vec3) -> Vec2:
+    example way_at(new_throng(floor_of(vec3(0, 0, 0), vec3(4, 0, 2), 1, (p: Vec3) -> f32: p.x)), 0, vec3(1, 0, 1)) is vec2(0, 0)
+    if goal < 0 or goal >= length(t.places): return none_at_all
+    f = t.floor
+    u = (at.x - f.low.x) / f.cell - 0.5
+    v = (at.z - f.low.z) / f.cell - 0.5
+    x = way_along(t.ways, goal * f.across * f.deep, f.across, f.deep, u, v, true)
+    y = way_along(t.ways, goal * f.across * f.deep, f.across, f.deep, u, v, false)
+    long = sqrt(x * x + y * y)
+    if long < 0.0001 then none_at_all else Vec2{x: x / long, y: y / long}
+
+too_far = 1000000.0
+
+# All at once, for a new place.
+define make_ways(edit t: Throng, goal: number):
+    t.sweeps = no_sweeps()
+    t.waits[goal] = true
+    loop:
+        if not t.waits[goal]: break
+        sweep_on(edit t, goal, 16)
+
+# How far it is to the place from every square, and from that which way is down. The
+# distances are swept over the squares, from each corner in turn, until nothing is shorter,
+# each from the nearer of its neighbours along x and along z. So they are as the crow flies
+# and not in steps of eight ways, and nobody can see that there are squares.
+define sweep_on(edit t: Throng, goal: number, turns: number):
+    if t.sweeps.goal is not goal: t.sweeps = Sweeps{goal: goal, far: begins_at(t.floor, t.places[goal]), turn: 0, news: 0}
+    loop _i in 0 until turns:
+        turn = t.sweeps.turn
+        shorter = swept(edit t.sweeps.far, t.floor.opens, t.floor.across, t.floor.deep, t.floor.cell, turn % 4)
+        t.sweeps.turn = turn + 1
+        if shorter: t.sweeps.news = turn + 1
+        if turn + 1 - t.sweeps.news >= 4 or turn > 200:
+            done = t.sweeps.far
+            f = t.floor
+            first = goal * f.across * f.deep
+            opens = f.opens
+            loop i in 0 until f.across * f.deep:
+                if done[i] >= too_far: t.ways[first + i] = way_back_in(f, done, i)
+                else:
+                    x = slope_of(done, i, to_whole(opens[i]) % 2 is 1, to_whole(opens[i]) // 2 % 2 is 1, 1)
+                    z = slope_of(done, i, to_whole(opens[i]) // 4 % 2 is 1, to_whole(opens[i]) // 8 % 2 is 1, f.across)
+                    long = sqrt(x * x + z * z) + 0.0000001
+                    t.ways[first + i] = Vec2{x: x / long, y: z / long}
+            t.waits[goal] = false
+            t.sweeps = no_sweeps()
+            return
+
+define begins_at(f: Floor, p: Place) -> list of f32:
+    reach = large_of(f.cell, p.room * 0.5)
+    edit far: list of f32 = []
+    loop i in 0 until f.across * f.deep:
+        x = f.low.x + (i % f.across + 0.5) * f.cell - p.at.x
+        z = f.low.z + (i // f.across + 0.5) * f.cell - p.at.z
+        far = append(far, if f.heights[i] > no_floor and x * x + z * z < reach * reach then sqrt(x * x + z * z) else too_far)
+    far
+
+# Over all squares once. Answers if any came nearer.
+define swept(edit far: list of f32, opens: list of u8, across: number, deep: number, cell: f32, turn: number) -> truth:
+    edit shorter = false
+    x_way = if turn is 0 or turn is 3 then 1 else 0 - 1
+    z_way = if turn < 2 then 1 else 0 - 1
+    loop row in 0 until deep:
+        first = (if z_way > 0 then row else deep - 1 - row) * across
+        loop column in 0 until across:
+            i = first + (if x_way > 0 then column else across - 1 - column)
+            open = to_whole(opens[i])
+            if open & 15 > 0:
+                left = if open & 1 > 0 then far[i - 1] else too_far
+                right = if open & 2 > 0 then far[i + 1] else too_far
+                back = if open & 4 > 0 then far[i - across] else too_far
+                front = if open & 8 > 0 then far[i + across] else too_far
+                a = if left < right then left else right
+                b = if back < front then back else front
+                low = if a < b then a else b
+                here = far[i]
+                if low < here:
+                    # Close to a wall a metre is longer: they go in the middle of a street.
+                    s = if open > 15 then cell * 1.7 else cell
+                    off = if a > b then a - b else b - a
+                    new = if off >= s then low + s else (a + b + sqrt(2 * s * s - off * off)) * 0.5
+                    if new < here - 0.001:
+                        far[i] = new
+                        shorter = true
+    shorter
+
+# Down towards the nearer of two neighbours, less than 0 for the first.
+define slope_of(far: list of f32, i: number, before_open: truth, after_open: truth, by: number) -> f32:
+    here = far[i]
+    before = if before_open then far[i - by] else too_far
+    after = if after_open then far[i + by] else too_far
+    if before < after then (if before < here then before - here else 0) else if after < here then here - after else 0
+
+# In a wall, or shut in: towards the nearest square, of those around, that has a way.
+define way_back_in(f: Floor, far: list of f32, i: number) -> Vec2:
+    c = i % f.across
+    k = i // f.across
+    edit best: f32 = 100
+    edit x: f32 = 0
+    edit z: f32 = 0
+    loop dz in 0 - 2 to 2:
+        loop dx in 0 - 2 to 2:
+            if c + dx >= 0 and c + dx < f.across and k + dz >= 0 and k + dz < f.deep:
+                long = sqrt(dx * dx + dz * dz)
+                if far[i + dz * f.across + dx] < too_far and long < best:
+                    best = long
+                    x = dx / long
+                    z = dz / long
+    Vec2{x: x, y: z}
+
+# The shelter that is best to run to: far from what is feared, and not past it.
+define way_out(t: Throng, o: One) -> number:
+    x = o.at.x - o.from.x
+    z = o.at.z - o.from.y
+    far = large_of(0.1, sqrt(x * x + z * z))
+    edit best = to_whole(o.goal)
+    edit most: f32 = -1000
+    loop i, p in t.places:
+        if p.shelter:
+            way = way_at(t, i, o.at)
+            away = (way.x * x + way.y * z) / far
+            good = away + 0.02 * small_of(60, away_from(p.at, o.from)) + 0.25 * dice(to_whole(o.seed) + i * 991)
+            if good > most:
+                most = good
+                best = i
+    best
+
+# --- A step of time ---
+
+# How somebody is seen by the others: in the order of the squares, so that those who are
+# near each other also lie near each other in memory.
+type Near: x: f32, z: f32, y: f32, wide: f32, vx: f32, vz: f32, fear: f32, who: u32
+
+# Squares this many metres wide, and how far they see: they turn aside for who they will
+# meet within so many seconds.
+square = 1.5
+sees_ahead = 2.2
+
+type Squares: across: number, deep: number, firsts: list of u32, near: list of Near
+
+define in_squares(t: Throng) -> Squares:
+    f = t.floor
+    across = to_whole(ceil(f.across * f.cell / square)) + 1
+    deep = to_whole(ceil(f.deep * f.cell / square)) + 1
+    edit firsts: list of u32 = []
+    loop _i in 0 to across * deep + 1: firsts = append(firsts, 0 as u32)
+    edit near: list of Near = []
+    empty = Near{x: 0, z: 0, y: 0, wide: 0, vx: 0, vz: 0, fear: 0, who: 0 as u32}
+    loop o in t.all:
+        if o.state is not 2:
+            i = square_of(o.at.x - f.low.x, o.at.z - f.low.z, across, deep)
+            firsts[i + 2] = firsts[i + 2] + 1
+            near = append(near, empty)
+    loop i in 1 to across * deep + 1: firsts[i] = firsts[i] + firsts[i - 1]
+    loop slot, o in t.all:
+        if o.state is not 2:
+            i = square_of(o.at.x - f.low.x, o.at.z - f.low.z, across, deep)
+            to = to_whole(firsts[i + 1])
+            near[to] = Near{x: o.at.x, z: o.at.z, y: o.at.y, wide: 0.27 * o.tall, vx: o.speed.x, vz: o.speed.y, fear: o.fear, who: slot as u32}
+            firsts[i + 1] = firsts[i + 1] + 1
+    Squares{across: across, deep: deep, firsts: firsts, near: near}
+
+define square_of(x: f32, z: f32, across: number, deep: number) -> number:
+    clamp(to_whole(floor(z / square)), 0, deep - 1) * across + clamp(to_whole(floor(x / square)), 0, across - 1)
+
+# Everybody a step on, `dt` seconds. The answer is the same on one core, on many and on the
+# web, as long as `dt` is the same.
+# no example: changes what it is given - proven by test_nobody_walks_through_anybody
+public define stroll(edit t: Throng, dt: f32):
+    edit made = t.sweeps.goal
+    loop i, w in t.waits:
+        if w and t.sweeps.goal < 0: made = i
+    if made >= 0: sweep_on(edit t, made, 3)
+    t.steps += 1
+    if length(t.all) is 0: return
+    still = Pushed{x: 0, z: 0, out_x: 0, out_z: 0, fear: 0, who: 0 as u32}
+    loop _gap in length(t.pushes) until length(t.all): t.pushes = append(t.pushes, still)
+    push_all(edit t.pushes, t.all, in_squares(t), t.floor.low, t.steps % 2)
+    before = t
+    pushes = t.pushes
+    all_on(edit t.all, before, pushes, dt)
+    # Those who are newly scared find out where to run: there are never many in one step.
+    loop i, p in pushes:
+        o = t.all[i]
+        if o.state is not 2 and p.fear > 0.5 and p.fear - 0.12 > o.fear:
+            scared = One{..o, fear: p.fear - 0.12, from: before.all[p.who].from, state: 0 as u8, rests: 0}
+            t.all[i] = One{..scared, goal: way_out(t, scared) as u16}
+
+# What the others do to somebody: a push, metres a second each second, and how far it is
+# moved because somebody stood in it. And the worst fear around, with who has it.
+type Pushed: x: f32, z: f32, out_x: f32, out_z: f32, fear: f32, who: u32
+
+# The turns of the loops write numbers and no records: a record that is handed from
+# function to function takes memory, and this is done for everybody in every step.
+# Half of them look around in one step and half in the next: nobody sees it, and it is most of
+# the work.
+define push_all(edit pushes: list of Pushed, them: list of One, all: Squares, low: Vec3, turn: number):
+    firsts = all.firsts
+    near = all.near
+    across = all.across
+    deep = all.deep
+    loop parallel slot in 0 until length(pushes):
+        if slot % 2 is not turn:
+            pushes[slot] = Pushed{x: pushes[slot].x, z: pushes[slot].z, out_x: 0, out_z: 0, fear: 0, who: 0 as u32}
+            continue
+        x = them[slot].at.x
+        y = them[slot].at.y
+        z = them[slot].at.z
+        vx = them[slot].speed.x
+        vz = them[slot].speed.y
+        wide = 0.27 * them[slot].tall
+        here = them[slot].state is not 2
+        # Who stands only minds those that touch it.
+        stood = them[slot].state is 1 and vx * vx + vz * vz < 0.01
+        sees: f32 = if stood then 0.95 else 2
+        from_x = clamp(to_whole(floor((x - low.x - sees) / square)), 0, across - 1)
+        to_x = clamp(to_whole(floor((x - low.x + sees) / square)), 0, across - 1)
+        from_z = clamp(to_whole(floor((z - low.z - sees) / square)), 0, deep - 1)
+        to_z = clamp(to_whole(floor((z - low.z + sees) / square)), 0, deep - 1)
+        edit ax: f32 = 0
+        edit az: f32 = 0
+        edit out_x: f32 = 0
+        edit out_z: f32 = 0
+        edit fear: f32 = 0
+        edit who = 0
+        loop row in from_z to (if here then to_z else from_z - 1):
+            # The squares of a row lie after each other.
+            loop j in to_whole(firsts[row * across + from_x]) until to_whole(firsts[row * across + to_x + 1]):
+                px = near[j].x - x
+                pz = near[j].z - z
+                far2 = px * px + pz * pz
+                over = near[j].y - y
+                if far2 < sees * sees and to_whole(near[j].who) is not slot and over < 1.5 and over > -1.5:
+                    if near[j].fear > fear:
+                        fear = near[j].fear
+                        who = to_whole(near[j].who)
+                    room = wide + near[j].wide
+                    far = sqrt(far2 + 0.000001)
+                    if far < room:
+                        # Half of the way out each; two in the very same spot part along x.
+                        much = (room - far) * 0.5
+                        if far < 0.002: out_x += if slot < to_whole(near[j].who) then 0 - much else much
+                        else:
+                            out_x -= px / far * much
+                            out_z -= pz / far * much
+                    # Shoulders are kept a little apart even when nobody moves.
+                    close = room + 0.22 - far
+                    if close > 0:
+                        ax -= px / far * close * 9
+                        az -= pz / far * close * 9
+                    # When will they be as near as can be, the way both go now?
+                    rx = vx - near[j].vx
+                    rz = vz - near[j].vz
+                    towards = px * rx + pz * rz
+                    gap = far2 - room * room
+                    if towards > 0 and gap > 0 and not stood:
+                        v2 = rx * rx + rz * rz
+                        under_root = towards * towards - v2 * gap
+                        if under_root > 0:
+                            time = (towards - sqrt(under_root)) / v2
+                            if time < sees_ahead:
+                                # How they will stand then: away from there, and all rather
+                                # to the same side, or two who meet would dance.
+                                hx = px - rx * time
+                                hz = pz - rz * time
+                                left = 1 - time / sees_ahead
+                                strong = left * left * 2.6 / (time + 0.25) / room
+                                ax -= (hx + hz * 0.35) * strong
+                                az -= (hz - hx * 0.35) * strong
+        pushes[slot] = Pushed{x: ax, z: az, out_x: out_x, out_z: out_z, fear: fear, who: who as u32}
+
+# One of the two numbers of the way there, soft between the middles of four squares.
+define way_along(ways: list of Vec2, first: number, across: number, deep: number, u: f32, v: f32, x_way: truth) -> f32:
+    i = to_whole(floor(u))
+    k = to_whole(floor(v))
+    a = u - i
+    b = v - k
+    if i < 0 or k < 0 or i >= across - 1 or k >= deep - 1: return way_one(ways, first, across, deep, i, k, x_way) * (1 - a) * (1 - b) + way_one(ways, first, across, deep, i + 1, k, x_way) * a * (1 - b) + way_one(ways, first, across, deep, i, k + 1, x_way) * (1 - a) * b + way_one(ways, first, across, deep, i + 1, k + 1, x_way) * a * b
+    j = first + k * across + i
+    if x_way: return (ways[j].x * (1 - a) + ways[j + 1].x * a) * (1 - b) + (ways[j + across].x * (1 - a) + ways[j + across + 1].x * a) * b
+    (ways[j].y * (1 - a) + ways[j + 1].y * a) * (1 - b) + (ways[j + across].y * (1 - a) + ways[j + across + 1].y * a) * b
+
+define way_one(ways: list of Vec2, first: number, across: number, deep: number, i: number, k: number, x_way: truth) -> f32:
+    if i < 0 or k < 0 or i >= across or k >= deep: return 0
+    if x_way then ways[first + k * across + i].x else ways[first + k * across + i].y
+
+define all_on(edit out: list of One, t: Throng, pushes: list of Pushed, dt: f32):
+    was = t.all
+    places = t.places
+    builds = t.builds
+    f = t.floor
+    heights = f.heights
+    ways = t.ways
+    climb = f.climb
+    steps = t.steps
+    loop parallel slot in 0 until length(out):
+        if was[slot].state is not 2:
+            goal = to_whole(was[slot].goal)
+            x = was[slot].at.x
+            z = was[slot].at.z
+            sx = was[slot].speed.x
+            sz = was[slot].speed.y
+            room = places[goal].room
+            edit fear: f32 = was[slot].fear
+            edit state = to_whole(was[slot].state)
+            edit rests: f32 = was[slot].rests
+            edit next = goal
+            # A spot of its own somewhere in the place, the same each time it comes.
+            turned = dice(slot * 3 + goal * 131)
+            out_there = room * sqrt(dice(slot * 3 + 1 + goal * 177))
+            px = places[goal].at.x - x
+            pz = places[goal].at.z - z
+            tx = px + on_circle(turned) * out_there
+            tz = pz + on_circle(turned - 0.25) * out_there
+            left = sqrt(tx * tx + tz * tz)
+            is_in = px * px + pz * pz < room * room * 1.1
+            scared = fear > 0.15
+            fast = was[slot].fast * (if scared then 1.6 + 2.2 * fear else 1)
+
+            # Where it wants to go.
+            edit wx: f32 = 0
+            edit wz: f32 = 0
+            if state is 0:
+                if is_in:
+                    pace = small_of(fast, 0.25 + left) / large_of(left, 0.01)
+                    wx = tx * pace
+                    wz = tz * pace
+                    # The last bit may be full of others: good enough.
+                    if sx * sx + sz * sz < 0.04: rests -= dt * 2
+                    if left < 0.4 or rests < -2:
+                        state = 1
+                        rests = places[goal].stay * (0.5 + dice(slot + steps))
+                else:
+                    u = (x - f.low.x) / f.cell - 0.5
+                    v = (z - f.low.z) / f.cell - 0.5
+                    ax = way_along(ways, goal * f.across * f.deep, f.across, f.deep, u, v, true)
+                    az = way_along(ways, goal * f.across * f.deep, f.across, f.deep, u, v, false)
+                    long = sqrt(ax * ax + az * az)
+                    if long > 0.0001:
+                        wx = ax / long * fast
+                        wz = az / long * fast
+            else if places[goal].stay >= 0:
+                rests -= dt
+                if rests <= 0:
+                    next = next_place(places, goal, dice(slot * 13 + steps * 7))
+                    state = 0
+                    rests = 0
+            if fear > 0: fear = large_of(0, fear - dt * 0.11)
+
+            # Who stands lets itself be pushed, but not by a breath.
+            qx = pushes[slot].x
+            qz = pushes[slot].z
+            calm = state is 1 and qx * qx + qz * qz < 0.5
+            gx = if calm then 0 - sx * 5 else (wx - sx) * 3.2 + qx
+            gz = if calm then 0 - sz * 5 else (wz - sz) * 3.2 + qz
+            strong = sqrt(gx * gx + gz * gz)
+            most: f32 = if scared then 14 else 7
+            held = if strong > most then most / strong else 1.0
+            ux = sx + gx * held * dt
+            uz = sz + gz * held * dt
+            moves = sqrt(ux * ux + uz * uz)
+            top = fast * 1.25
+            slows = if moves < 0.02 and state is 1 then 0.0 else if moves > top then top / moves else 1.0
+            edit vx: f32 = ux * slows
+            edit vz: f32 = uz * slows
+
+            # Out of others at most so fast that it looks like a step aside.
+            ox = pushes[slot].out_x
+            oz = pushes[slot].out_z
+            out_far = sqrt(ox * ox + oz * oz)
+            ease = if out_far > 0.03 then 0.03 / out_far else 1.0
+            edit nx: f32 = x + vx * dt + ox * ease
+            edit nz: f32 = z + vz * dt + oz * ease
+            # Along a wall, not into it.
+            under_it = height_in(heights, f.across, f.deep, (x - f.low.x) / f.cell, (z - f.low.z) / f.cell)
+            if not can_go(under_it, height_in(heights, f.across, f.deep, (nx - f.low.x) / f.cell, (nz - f.low.z) / f.cell), climb):
+                if can_go(under_it, height_in(heights, f.across, f.deep, (nx - f.low.x) / f.cell, (z - f.low.z) / f.cell), climb):
+                    nz = z
+                    vz = 0
+                else if can_go(under_it, height_in(heights, f.across, f.deep, (x - f.low.x) / f.cell, (nz - f.low.z) / f.cell), climb):
+                    nx = x
+                    vx = 0
+                else:
+                    nx = x
+                    nz = z
+                    vx = 0
+                    vz = 0
+            on = height_in(heights, f.across, f.deep, (nx - f.low.x) / f.cell, (nz - f.low.z) / f.cell)
+            y = was[slot].at.y
+            high = if on > no_floor then under(heights, f.across, f.deep, (nx - f.low.x) / f.cell - 0.5, (nz - f.low.z) / f.cell - 0.5, on, climb) else y
+
+            # It looks where it goes, or at what there is to see.
+            moved = sqrt(vx * vx + vz * vz)
+            ring = dice((slot // 3) * 5 + goal)
+            lx = if moved > 0.25 then vx else if state is 0 then 0 else if places[goal].looks then places[goal].sees.x - nx else on_circle(ring)
+            lz = if moved > 0.25 then vz else if state is 0 then 0 else if places[goal].looks then places[goal].sees.z - nz else on_circle(ring - 0.25)
+            seen = sqrt(lx * lx + lz * lz)
+            hx = was[slot].ahead.x
+            hz = was[slot].ahead.y
+            near = if seen > 0.05 then (hx * lx + hz * lz) / seen else 1.0
+            side = if seen > 0.05 then (hx * lz - hz * lx) / seen else 0.0
+            # Straight behind it turns to the left.
+            by = (if near > 0 then side else if side < 0 then -1.0 else 1.0) * small_of(1, (if moved > 0.25 then 4 + moved * 2 else 2.2) * dt)
+            fx = hx - hz * by
+            fz = hz + hx * by
+            whole = sqrt(fx * fx + fz * fz)
+            out[slot] = One{
+                at: Vec3{x: nx, y: y + (high - y) * small_of(1, 12 * dt), z: nz}, beat: rest_of(was[slot].beat + often_of(builds[was[slot].kind], was[slot].tall, moved) * dt),
+                speed: Vec2{x: vx, y: vz}, ahead: Vec2{x: fx / whole, y: fz / whole}, from: was[slot].from, goal: next as u16, kind: was[slot].kind, state: state as u8,
+                tall: was[slot].tall, fast: was[slot].fast, fear: fear, rests: rests, seed: was[slot].seed
+            }
+
+# How far along x a place on the circle is, as `round_at(part).x`: a number, for speed.
+define on_circle(part: f32) -> f32:
+    a = part - floor(part + 0.5)
+    b = large_of(a, 0 - a)
+    c = if b > 0.25 then 0.5 - b else b
+    d = c * c * 39.4784176
+    e = 1 - d * (0.5 - d * (0.041666667 - d * (0.0013888889 - d * 0.0000248016)))
+    if b > 0.25 then 0 - e else e
+
+define height_in(heights: list of f32, across: number, deep: number, u: f32, v: f32) -> f32:
+    i = to_whole(floor(u))
+    k = to_whole(floor(v))
+    if i < 0 or k < 0 or i >= across or k >= deep then no_floor else heights[k * across + i]
+
+# Who is in a wall already may move in it, to get out.
+define can_go(was: f32, to: f32, climb: f32) -> truth:
+    if to <= no_floor then was <= no_floor else was <= no_floor or (to - was <= climb and was - to <= climb * 2)
+
+# Where to go next: a place at random, the ones that draw most the more often.
+define next_place(places: list of Place, goal: number, chance: f32) -> number:
+    edit sum: f32 = 0
+    loop i in 0 until length(places): sum += if i is goal then 0 else places[i].draws
+    edit left = chance * sum
+    loop i in 0 until length(places):
+        if i is not goal and places[i].draws > 0:
+            left -= places[i].draws
+            if left <= 0: return i
+    goal
+
+# --- How they are held ---
+
+# Strides are recorded at these speeds, metres a second for somebody of the kind's own size,
+# and after them come the things one does standing.
+pace_count = 7
+act_count = 4
+rows = 11
+# So many pictures of each stride.
+beats = 32
+# All bones of `motion` but the tail.
+held_bones = 17
+# Seconds each thing one does takes.
+act_long = 3.6
+
+define pace_at(i: number) -> f32: if i < 3 then (i + 1) * 0.5 else if i is 3 then 2.2 else if i is 4 then 3.2 else if i is 5 then 4.6 else 6.2
+
+# Strides a second for somebody `tall` of the build `b`.
+define often_of(b: Build, tall: f32, moves: f32) -> f32:
+    size = sqrt(tall)
+    # Below the slowest walk it is on its way over to standing.
+    share = within(moves / (0.5 * size))
+    stride_rate(b, moves / size) / size * share + (1 - share) / act_long
+
+# A bone as it was recorded: its middle, for who stands in the origin and looks along z, and
+# how it is turned.
+public type Held: at: Vec3, turned: Quat
+
+# Everything somebody can be seen doing: for each build, for each pace and act, for each of
+# `beats` moments, for each bone. And how large the bones of each build are.
+public type Moves: frames: list of Held, sizes: list of Vec3
+
+no_turn = Quat{x: 0, y: 0, z: 0, w: 1}
+origin = Vec3{x: 0, y: 0, z: 0}
+define flat(_p: Vec3) -> f32: 0
+
+# Lets one of each build walk and run at each pace, as `motion` does it, and keeps how it
+# was held.
+public define moves_of(builds: list of Build) -> Moves:
+    example length(moves_of([person(1.8)]).sizes) is 17
+    edit all = new_crowd()
+    edit who = new_world()
+    loop b in builds:
+        loop row in 0 until rows:
+            pace: f32 = if row < pace_count then pace_at(row) else 0
+            edit crowd = new_crowd()
+            edit alone = new_world()
+            id = create(edit alone)
+            walks = Figure{..figure(b, origin, vec3(0, 0, 1)), wish: vec3(0, 0, pace), speed: vec3(0, 0, pace), goes: row < pace_count}
+            put(edit crowd.figures, alone, id, walks)
+            # Exactly one step for each moment, so that the last comes to the first.
+            dt = if row < pace_count then 1 / (stride_rate(b, pace) * beats) else 1 / 60
+            if row < pace_count: loop _i in 0 until beats * 3: walk(edit crowd, alone, flat, dt)
+            loop _i in 0 until beats:
+                if row < pace_count or length(crowd.feet.items) is 0: walk(edit crowd, alone, flat, dt)
+                one = create(edit who)
+                put(edit all.figures, who, one, crowd.figures.items[0])
+                put(edit all.feet, who, one, crowd.feet.items[0])
+    # `beat` is not where it began after so many steps, but it is a whole number of moments off.
+    edit sk = skeletons(all, new_column(), who)
+    loop i, f in all.figures.items:
+        row = i // beats % rows
+        if row >= pace_count:
+            sk.poses[i] = act_pose(sk.poses[i], row - pace_count, i % beats / beats)
+            sk.joints[i] = joints_of(f.build, sk.poses[i])
+    empty = Held{at: origin, turned: no_turn}
+    edit frames: list of Held = []
+    loop _i in 0 until length(all.figures.items) * held_bones: frames = append(frames, empty)
+    edit sizes: list of Vec3 = []
+    loop _i in 0 until length(builds) * held_bones: sizes = append(sizes, origin)
+    loop k in 0 until held_bones:
+        loop i, b in bones(all, who, sk, k):
+            f = all.figures.items[i]
+            row = i // beats
+            moment = if row % rows < pace_count then to_whole(floor(f.beat * beats + 0.5)) % beats else i % beats
+            frames[(row * beats + moment) * held_bones + k] = Held{at: vec3(b.at.x - f.at.x, b.at.y, b.at.z - f.at.z), turned: b.turned}
+            sizes[row // rows * held_bones + k] = b.size
+    Moves{frames: frames, sizes: sizes}
+
+# What one does standing, `part` of the way through it, from how one stands. It begins and
+# ends just standing there, so that one can go over to another.
+define act_pose(p: Pose, act: number, part: f32) -> Pose:
+    edit q = p
+    much = 0.5 - 0.5 * round_at(part).x
+    there = round_at(part).y
+    quick = round_at(part * 3).y * much
+    if act is stands:
+        # From one foot to the other, and a look around.
+        q.at.x += there * 0.03
+        q.hips = quat_times(p.hips, tilted(there * -0.03))
+        q.chest = quat_times(p.chest, tilted(there * 0.03))
+        q.head = quat_times(p.head, twisted(round_at(part * 2).y * 0.35))
+    else if act is talks:
+        q.chest = quat_times(p.chest, twisted(there * 0.08))
+        q.head = quat_times(p.head, nodded(quick * 0.12))
+        q.arm_right = arm_to(p.arm_right, 0.45 + quick * 0.25, 1.35 + quick * 0.4, -0.15, much)
+        q.arm_left = arm_to(p.arm_left, 0.3 - quick * 0.2, 1.0 - quick * 0.3, 0.12, much * 0.7)
+    else if act is cheers:
+        # Up on their toes, twice, with the arms in the air.
+        hop = round_at(part * 4 - 0.25).x * 0.5 + 0.5
+        q.at.y += hop * much * 0.07
+        q.chest = quat_times(p.chest, nodded(-0.08 * much))
+        q.head = quat_times(p.head, nodded(-0.15 * much))
+        q.arm_left = arm_to(p.arm_left, 2.6 + hop * 0.25, 0.5 - hop * 0.3, 0.3, much)
+        q.arm_right = arm_to(p.arm_right, 2.7 - hop * 0.2, 0.3 + hop * 0.3, -0.3, much)
+    else:
+        # Holds something up to see it, or to keep the sun out.
+        q.head = quat_times(p.head, nodded(-0.3 * much))
+        q.arm_right = arm_to(p.arm_right, 1.35, 0.95, -0.1, much)
+        q.arm_left = arm_to(p.arm_left, 1.2, 1.1, 0.2, much)
+    q
+
+define nodded(angle: f32) -> Quat: part_turn(vec3(1, 0, 0), angle * 0.15915494)
+define twisted(angle: f32) -> Quat: part_turn(vec3(0, 1, 0), angle * 0.15915494)
+define tilted(angle: f32) -> Quat: part_turn(vec3(0, 0, 1), angle * 0.15915494)
+
+# An arm lifted `ahead` from straight down and bent by `flex`, `much` of the way there.
+define arm_to(l: Limb, ahead: f32, flex: f32, out: f32, much: f32) -> Limb:
+    upper = quat_times(tilted(out), nodded(0 - ahead))
+    lower = quat_times(upper, nodded(0 - flex))
+    Limb{upper: part_way(l.upper, upper, much), lower: part_way(l.lower, lower, much), tip: part_way(l.tip, lower, much)}
+
+# Between two turns, the shortest way: what the card does too.
+define part_way(a: Quat, b: Quat, share: f32) -> Quat:
+    near = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    to = if near < 0 then 0 - share else share
+    from = 1 - share
+    quat_norm(Quat{x: a.x * from + b.x * to, y: a.y * from + b.y * to, z: a.z * from + b.z * to, w: a.w * from + b.w * to})
+
+# What is recorded that somebody is between: two rows, and how much of the second.
+type Doing: low: number, high: number, share: f32
+
+define doing_of(o: One, act: number) -> Doing:
+    moves = sqrt(o.speed.x * o.speed.x + o.speed.y * o.speed.y) / sqrt(o.tall)
+    # Below the slowest pace, partly standing.
+    if moves < 0.5: return Doing{low: pace_count + act, high: 0, share: moves * 2}
+    edit i = 0
+    loop:
+        if i >= pace_count - 2 or moves <= pace_at(i + 1): break
+        i += 1
+    Doing{low: i, high: i + 1, share: within((moves - pace_at(i)) / (pace_at(i + 1) - pace_at(i)))}
+
+# What it does when it stands: what the place is for, but not all of them all the time.
+define act_of(t: Throng, o: One) -> number:
+    if o.state is not 1: return stands
+    act = to_whole(t.places[o.goal].act)
+    chance = dice(to_whole(o.seed) * 5 + 3)
+    if act is cheers: (if chance < 0.55 then cheers else if chance < 0.75 then looks_up else stands)
+    else if act is talks: (if chance < 0.6 then talks else stands)
+    else if act is looks_up: (if chance < 0.5 then looks_up else stands)
+    else if chance < 0.3 then talks else stands
+
+# The turn that takes z to `ahead`.
+define heading(ahead: Vec2) -> Quat:
+    half = sqrt(large_of(0, (1 - ahead.y) * 0.5))
+    Quat{x: 0, y: if ahead.x < 0 then 0 - half else half, z: 0, w: sqrt(large_of(0, (1 + ahead.y) * 0.5))}
+
+# How somebody is told to the card, as a `Copy`: `paint` is three whole numbers instead of a
+# colour. First the build and the two rows, or below 0 which one it is of those close by, then
+# the moment and the share, and last its seed.
+define told(t: Throng, o: One) -> Copy:
+    d = doing_of(o, act_of(t, o))
+    Copy{at: o.at, turned: heading(o.ahead), size: vec3(o.tall, o.tall, o.tall), paint: vec3(to_whole(o.kind) * 4096 + d.low * 64 + d.high, to_whole(floor(o.beat * 4095.9)) * 256 + to_whole(floor(d.share * 255)), to_whole(o.seed))}
+
+# --- Those close to the eye ---
+
+# Whole figures of `motion`, that go where theirs in the throng go. Nothing in the throng
+# asks about them. `reach` is how near they are, and `whose` who each one is.
+public type Close: reach: f32, most: number, who: World, crowd: Crowd, whose: list of u32
+
+public define new_close(reach: f32 = 11, most: number = 90) -> Close:
+    example new_close().reach > 0 is true
+    Close{reach: reach, most: most, who: new_world(), crowd: new_crowd(), whose: []}
+
+# Finds those who are close to `eye`, and lets their feet follow. Call it after `stroll`, with
+# the same `dt`.
+# no example: changes what it is given - proven by test_who_is_close_is_where_it_was
+public define come_close(edit c: Close, t: Throng, eye: Vec3, ground: function(Vec3) -> f32, dt: f32):
+    edit wanted: list of truth = []
+    loop _w in c.whose: wanted = append(wanted, false)
+    edit new: list of u32 = []
+    edit had: table of number = {}
+    loop slot, w in c.whose:
+        if c.crowd.figures.turns[slot] is c.who.turns[slot]: had["{w}"] = slot
+    edit count = 0
+    loop i, o in t.all:
+        x = o.at.x - eye.x
+        z = o.at.z - eye.z
+        if o.state is not 2 and x * x + z * z < c.reach * c.reach and count < c.most:
+            count += 1
+            key = "{i}"
+            if has(had, key): wanted[had[key]] = true
+            # A few at a time: far out it is all recorded anyway.
+            else if length(new) < 6: new = append(new, i as u32)
+    loop slot in 0 until length(wanted):
+        if not wanted[slot] and c.crowd.figures.turns[slot] is c.who.turns[slot]: _ = remove(edit c.who, Id{slot: slot, turn: c.who.turns[slot]})
+    loop slot in 0 until length(c.whose):
+        if c.crowd.figures.turns[slot] is c.who.turns[slot]: c.crowd.figures.items[slot] = led(c.crowd.figures.items[slot], t.all[c.whose[slot]], dt)
+    loop i in new:
+        o = t.all[i]
+        id = create(edit c.who)
+        # It has walked for a stride already when it is first seen.
+        moves = magnitude(vec3(o.speed.x, 0, o.speed.y))
+        long = 0.9
+        edit f = Figure{..figure(grown(t.builds[o.kind], o.tall), origin, vec3(o.ahead.x, 0, o.ahead.y)), goes: moves > 0.1}
+        f = led(f, o, long)
+        edit alone = new_crowd()
+        edit one = new_world()
+        only = create(edit one)
+        put(edit alone.figures, one, only, f)
+        loop _i in 0 until 27: walk(edit alone, one, ground, long / 27)
+        loop _gap in length(c.whose) to id.slot: c.whose = append(c.whose, 0 as u32)
+        c.whose[id.slot] = i
+        put(edit c.crowd.figures, c.who, id, led(alone.figures.items[0], o, dt))
+        put(edit c.crowd.feet, c.who, id, alone.feet.items[0])
+    walk(edit c.crowd, c.who, ground, dt)
+
+# A figure put so that a step of `dt` takes it to where `o` is.
+define led(f: Figure, o: One, dt: f32) -> Figure:
+    speed = vec3(o.speed.x, 0, o.speed.y)
+    beat = o.beat - stride_rate(f.build, magnitude(speed)) * dt
+    Figure{..f, at: vec3(o.at.x - speed.x * dt, f.at.y, o.at.z - speed.z * dt), ahead: vec3(o.ahead.x, 0, o.ahead.y), look: vec3(o.ahead.x, 0, o.ahead.y), speed: speed, wish: speed, beat: rest_of(beat)}
+
+# The same build, larger or smaller all through.
+define grown(b: Build, tall: f32) -> Build:
+    Build{
+        ..b, high: b.high * tall, mass: b.mass * tall * tall * tall, hip: scale(b.hip, tall), waist: scale(b.waist, tall), back: scale(b.back, tall), shoulder: scale(b.shoulder, tall), neck: scale(b.neck, tall),
+        thigh: b.thigh * tall, shin: b.shin * tall, sole: b.sole * tall, foot: b.foot * tall, arm: b.arm * tall, forearm: b.forearm * tall, hand: b.hand * tall, head: b.head * tall, tail: b.tail * tall
+    }
+
+# How those close by are held, bone after bone, each partly as it was recorded: the farther
+# away and the slower, the more.
+type Whole: whose: list of u32, items: list of Copy, frames: list of Held
+
+define whole_ones(c: Close, t: Throng, m: Moves, eye: Vec3) -> Whole:
+    edit out = Whole{whose: [], items: [], frames: []}
+    if population(c.who) is 0: return out
+    loop slot, w in c.whose:
+        if c.crowd.figures.turns[slot] is c.who.turns[slot]:
+            o = t.all[w]
+            out.whose = append(out.whose, w)
+            out.items = append(out.items, as_whole(o, length(out.whose) - 1, o.at, heading(o.ahead)))
+    empty = Held{at: origin, turned: no_turn}
+    loop _i in 0 until length(out.whose) * held_bones: out.frames = append(out.frames, empty)
+    sk = skeletons(c.crowd, new_column(), c.who)
+    loop k in 0 until held_bones:
+        # `bones` leaves out those who are not there, in the same order.
+        loop i, b in bones(c.crowd, c.who, sk, k):
+            o = t.all[out.whose[i]]
+            x = o.at.x - eye.x
+            z = o.at.z - eye.z
+            far = sqrt(x * x + z * z)
+            moves = sqrt(o.speed.x * o.speed.x + o.speed.y * o.speed.y)
+            real = within((c.reach - far) / (c.reach * 0.35)) * within(moves / 0.5 - 0.2)
+            kept = recorded(t, m, o, k)
+            mine = seen_from(b, out.items[i])
+            out.frames[i * held_bones + k] = Held{at: mix(kept.at, mine.at, real), turned: part_way(kept.turned, mine.turned, real)}
+    out
+
+define as_whole(o: One, i: number, at: Vec3, turned: Quat) -> Copy:
+    Copy{at: at, turned: turned, size: vec3(o.tall, o.tall, o.tall), paint: vec3(0 - to_whole(o.kind) * 65536 - i - 1, 0, to_whole(o.seed))}
+
+# A bone out in the world, as whoever it belongs to has it.
+define seen_from(b: Bone, it: Copy) -> Held:
+    back = quat_back(it.turned)
+    Held{at: scale(turn(back, sub(b.at, it.at)), 1 / it.size.x), turned: quat_times(back, b.turned)}
+
+# Those who have left the throng and are figures of a `Crowd` meanwhile, who may lie on the
+# ground: `whose` says who in the throng each place in `crowd.figures` is.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define dressed_figures(w: Wardrobe, t: Throng, crowd: Crowd, bodies: Column<Body>, world: World, whose: table of number) -> list of Copies:
+    edit items: list of Copy = []
+    edit frames: list of Held = []
+    empty = Held{at: origin, turned: no_turn}
+    sk = skeletons(crowd, bodies, world)
+    loop slot in 0 until length(crowd.figures.items):
+        if crowd.figures.turns[slot] is world.turns[slot] and slot < length(crowd.feet.turns):
+            if crowd.feet.turns[slot] is crowd.figures.turns[slot]:
+                o = t.all[whose["{slot}"]]
+                hips = sk.poses[slot].at
+                items = append(items, as_whole(o, length(items), vec3(hips.x, hips.y - 0.9, hips.z), no_turn))
+                loop _k in 0 until held_bones: frames = append(frames, empty)
+    if length(items) is 0: return []
+    loop k in 0 until held_bones:
+        loop i, b in bones(crowd, world, sk, k): frames[i * held_bones + k] = seen_from(b, items[i])
+    [Copies{..copies(w.near, data(items), matte), look: some(w.look), depth: some(w.depth), more: {"frames": data(frames), "sizes": w.sizes}}]
+
+# Bone `k` of somebody as it was recorded: what the card works out for all the others.
+define recorded(t: Throng, m: Moves, o: One, k: number) -> Held:
+    d = doing_of(o, act_of(t, o))
+    first = to_whole(o.kind) * rows
+    moment = o.beat * beats
+    i = to_whole(floor(moment)) % beats
+    j = (i + 1) % beats
+    part = moment - floor(moment)
+    a = between_two(m, ((first + d.low) * beats + i) * held_bones + k, ((first + d.low) * beats + j) * held_bones + k, part)
+    b = between_two(m, ((first + d.high) * beats + i) * held_bones + k, ((first + d.high) * beats + j) * held_bones + k, part)
+    Held{at: mix(a.at, b.at, d.share), turned: part_way(a.turned, b.turned, d.share)}
+
+define between_two(m: Moves, i: number, j: number, part: f32) -> Held:
+    Held{at: mix(m.frames[i].at, m.frames[j].at, part), turned: part_way(m.frames[i].turned, m.frames[j].turned, part)}
+
+# --- What they look like ---
+
+# What a corner of the mesh belongs to is in `on.x`: the bone, what it is made of, and who
+# wears it, as bone + 32 * cloth + 512 * worn.
+skin = 0
+top = 1
+trousers = 2
+shoes = 3
+hair = 4
+extra = 5
+sleeve = 6
+shorts = 7
+eyes = 8
+always = 0
+short_hair = 1
+long_hair = 2
+skirt = 3
+hat = 4
+bag = 5
+
+# A piece of the mesh, one wide, high and deep about its middle, laid on its bone.
+type Piece: bone: number, cloth: number, worn: number, low: f32, high: f32, foot: f32, at: Vec3, size: Vec3
+
+define piece(bone: number, cloth: number, low: f32, high: f32, foot: f32) -> Piece:
+    Piece{bone: bone, cloth: cloth, worn: always, low: low, high: high, foot: foot, at: origin, size: vec3(1, 1, 1)}
+
+define pieces() -> list of Piece:
+    edit out = [
+        piece(0, trousers, 0.4, 0.4, 0.95), piece(1, top, 1, 1, 1), piece(2, top, 0.4, 0.4, 0.8), piece(3, skin, 0.2, 0.2, 1), piece(4, skin, 0.5, 0.9, 0.78),
+        Piece{..piece(4, hair, 0.9, 0.9, 1), worn: short_hair, at: vec3(0, 0.16, -0.08), size: vec3(1.14, 0.84, 1.08)},
+        Piece{..piece(4, hair, 0.5, 0.9, 1.1), worn: long_hair, at: vec3(0, -0.08, -0.18), size: vec3(1.24, 1.4, 0.98)},
+        Piece{..piece(4, extra, 0.2, 0.2, 1), worn: hat, at: vec3(0, 0.3, 0), size: vec3(1.9, 0.07, 1.75)},
+        Piece{..piece(4, extra, 0.2, 0.5, 1.1), worn: hat, at: vec3(0, 0.46, 0), size: vec3(1.12, 0.42, 1.12)},
+        Piece{..piece(0, trousers, 0.2, 0.4, 1.5), worn: skirt, at: vec3(0, -1.1, 0), size: vec3(1.15, 2.9, 1.5)},
+        Piece{..piece(2, extra, 0.4, 0.4, 1), worn: bag, at: vec3(0, 0.02, -0.75), size: vec3(0.78, 0.85, 0.8)}
+    ]
+    loop side in 0 until 2:
+        out = append(append(append(out, piece(5 + side * 3, top, 0.4, 0.4, 0.8)), piece(6 + side * 3, sleeve, 0.4, 0.4, 0.75)), piece(7 + side * 3, skin, 0.4, 0.8, 0.8))
+        out = append(append(append(out, piece(11 + side * 3, trousers, 0.4, 0.4, 0.75)), piece(12 + side * 3, shorts, 0.4, 0.4, 0.7)), piece(13 + side * 3, shoes, 0.2, 0.9, 1))
+    out
+
+# All of a person, with everything one can wear, in one mesh. `sides` and `steps` are how
+# round each piece is; the coarsest leaves out what is too small to see.
+define person_mesh(sides: number, steps: number, small_too: truth) -> Mesh:
+    edit m = new_mesh()
+    loop p in pieces():
+        small = p.bone is 1 or p.bone is 3 or p.bone is 7 or p.bone is 10 or p.worn is hat and p.size.y < 0.1
+        # With so few corners a piece is a spike in both ends, and has to be larger to look as full.
+        full = if steps < 3 then Piece{..p, size: times(p.size, vec3(1.3, 1.12, 1.3))} else p
+        if small_too or not small: lay_on(edit m, full, sides, steps)
+    if sides > 9:
+        loop side in 0 until 2: lay_on(edit m, Piece{..piece(4, eyes, 1, 1, 1), at: vec3(side * 0.4 - 0.2, 0.04, 0.42), size: vec3(0.1, 0.11, 0.09)}, 6, 4)
+    m
+
+define lay_on(edit m: Mesh, p: Piece, sides: number, steps: number):
+    tag = p.bone + p.cloth * 32 + p.worn * 512
+    first = length(m.corners)
+    edit profile: list of Vec2 = []
+    loop i in 0 to steps:
+        r = round_at(i / (steps * 2) - 0.25)
+        full = pow_of(large_of(0, r.x), if r.y < 0 then p.low else p.high)
+        profile = append(profile, vec2(0.5 * full * (1 + (p.foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5))
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(steps, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at((k + 0.5) / sides)
+            at = vec3(r.x * here.x, here.y, 0 - r.y * here.x)
+            facing = vec3(r.x * slope.x / p.size.x, slope.y / p.size.y, 0 - r.y * slope.x / p.size.z)
+            m.corners = append(m.corners, Corner{at: add(p.at, times(at, p.size)), facing: norm(facing), on: vec2(tag, at.y + 0.5)})
+    loop i in 0 until steps:
+        loop k in 0 until sides:
+            at = first + i * (sides + 1) + k
+            up = at + sides + 1
+            if i > 0: m.faces = append(m.faces, Face{a: at, b: at + 1, c: up})
+            if i < steps - 1: m.faces = append(m.faces, Face{a: at + 1, b: up + 1, c: up})
+
+# By the square root of it as many times as it takes.
+define pow_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.85 then x else if sharp > 0.3 then root else fine
+
+# --- On the card ---
+
+# Bone after bone: see `told` for what `paint` is.
+define stand_person(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, frames: list of Held, sizes: list of Vec3, air: Air) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    it = items[item]
+    tag = to_whole(c.on.x)
+    bone = tag % 32
+    cloth = tag // 32 % 16
+    worn = tag // 512
+    seed = to_whole(it.paint.z)
+    what = to_whole(abs(it.paint.x))
+    whole = it.paint.x < 0
+    kind = if whole then (what - 1) // 65536 else what // 4096
+    size = sizes[kind * 17 + bone]
+    edit at = vec3(0, 0, 0)
+    edit turned = Quat{x: 0, y: 0, z: 0, w: 1}
+    if whole:
+        h = frames[(what - 1) % 65536 * 17 + bone]
+        at = h.at
+        turned = h.turned
+    else:
+        told_beat = to_whole(it.paint.y)
+        moment = (told_beat // 256) / 4096 * 32
+        i = to_whole(floor(moment))
+        j = (i + 1) % 32
+        part = moment - floor(moment)
+        share = (told_beat % 256) / 255
+        low = (kind * 11 + what // 64 % 64) * 32
+        high = (kind * 11 + what % 64) * 32
+        a = frames[(low + i) * 17 + bone]
+        b = frames[(low + j) * 17 + bone]
+        d = frames[(high + i) * 17 + bone]
+        e = frames[(high + j) * 17 + bone]
+        at = mix(mix(a.at, b.at, part), mix(d.at, e.at, part), share)
+        turned = card_way(card_way(a.turned, b.turned, part), card_way(d.turned, e.turned, part), share)
+    # What it does not wear is drawn in, to a single point.
+    own = if is_worn(worn, seed) then times(c.at, size) else vec3(0, 0, 0)
+    place = add(it.at, turn(it.turned, scale(add(at, turn(turned, own)), it.size.x)))
+    facing = turn(it.turned, turn(turned, vec3(c.facing.x / size.x, c.facing.y / size.y, c.facing.z / size.z)))
+    seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{at: seen, place: place, facing: norm(facing), paint: cloth_of(cloth, seed), on: vec2(cloth, c.on.y), own: vec3(own.x, own.y, seed), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: it.turned}
+
+define card_way(a: Quat, b: Quat, share: f32) -> Quat:
+    near = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    to = if near < 0 then 0 - share else share
+    from = 1 - share
+    x = a.x * from + b.x * to
+    y = a.y * from + b.y * to
+    z = a.z * from + b.z * to
+    w = a.w * from + b.w * to
+    long = 1 / sqrt(x * x + y * y + z * z + w * w)
+    Quat{x: x * long, y: y * long, z: z * long, w: w * long}
+
+# One of many, out of the seed: `n` is which question it is.
+define drawn(seed: number, n: number) -> f32:
+    x = (seed % 4096 + 1) * (0.61803 + n * 0.1371) + (seed // 4096) * 0.377
+    x - floor(x)
+
+define is_worn(worn: number, seed: number) -> truth:
+    head = drawn(seed, 1)
+    if worn is 0 then true
+    else if worn is 1 then head > 0.42 and head < 0.94
+    else if worn is 2 then head <= 0.42
+    else if worn is 3 then has_skirt(seed)
+    else if worn is 4 then drawn(seed, 2) < 0.1
+    else drawn(seed, 3) < 0.16
+
+define has_skirt(seed: number) -> truth: drawn(seed, 1) < 0.42 and drawn(seed, 4) < 0.45
+
+# The colour of a piece of cloth, as light.
+define cloth_of(cloth: number, seed: number) -> Vec3:
+    skin_now = mix(vec3(0.1, 0.045, 0.025), vec3(0.7, 0.42, 0.29), sqrt(drawn(seed, 5)))
+    top_now = scale(dye(drawn(seed, 6)), 0.65 + 0.6 * drawn(seed, 7))
+    low = scale(plain_dye(drawn(seed, 8)), 0.7 + 0.5 * drawn(seed, 9))
+    bare = has_skirt(seed) or drawn(seed, 10) < 0.14
+    if cloth is 0 then skin_now
+    else if cloth is 1 then top_now
+    else if cloth is 2 then (if has_skirt(seed) then scale(dye(drawn(seed, 11)), 0.8) else low)
+    else if cloth is 3 then scale(plain_dye(drawn(seed, 12)), 0.45)
+    else if cloth is 4 then hair_dye(drawn(seed, 13))
+    else if cloth is 5 then scale(dye(drawn(seed, 14)), 0.7)
+    else if cloth is 6 then (if drawn(seed, 15) < 0.4 then skin_now else top_now)
+    else if cloth is 7 then (if bare then skin_now else low)
+    else vec3(0.01, 0.008, 0.008)
+
+define dye(x: f32) -> Vec3:
+    if x < 0.12 then vec3(0.62, 0.58, 0.5)
+    else if x < 0.22 then vec3(0.06, 0.07, 0.1)
+    else if x < 0.34 then vec3(0.45, 0.07, 0.05)
+    else if x < 0.46 then vec3(0.07, 0.16, 0.36)
+    else if x < 0.56 then vec3(0.6, 0.33, 0.05)
+    else if x < 0.66 then vec3(0.1, 0.22, 0.12)
+    else if x < 0.75 then vec3(0.42, 0.18, 0.25)
+    else if x < 0.84 then vec3(0.2, 0.36, 0.42)
+    else if x < 0.92 then vec3(0.27, 0.16, 0.09)
+    else vec3(0.33, 0.33, 0.34)
+
+define plain_dye(x: f32) -> Vec3:
+    if x < 0.4 then vec3(0.05, 0.08, 0.17)
+    else if x < 0.6 then vec3(0.035, 0.035, 0.04)
+    else if x < 0.78 then vec3(0.3, 0.22, 0.13)
+    else if x < 0.9 then vec3(0.13, 0.13, 0.14)
+    else vec3(0.12, 0.13, 0.07)
+
+define hair_dye(x: f32) -> Vec3:
+    if x < 0.35 then vec3(0.015, 0.012, 0.01)
+    else if x < 0.68 then vec3(0.07, 0.035, 0.016)
+    else if x < 0.84 then vec3(0.35, 0.21, 0.08)
+    else if x < 0.92 then vec3(0.24, 0.06, 0.02)
+    else vec3(0.38, 0.37, 0.36)
+
+define paint_person(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    cloth = to_whole(floor(s.on.x + 0.5))
+    seed = to_whole(floor(s.own.z + 0.5))
+    # Some have stripes. Far away they would only flicker.
+    striped = (cloth is 1 or cloth is 6) and drawn(seed, 16) < 0.16 and distance(s.place, air.eye) < 30
+    line = s.on.y * 7
+    colour = if striped and line - floor(line) < 0.45 then scale(s.paint, 0.4) else s.paint
+    k = Skin{colour: colour, facing: norm(s.facing), rough: if cloth is 0 then 0.6 else if cloth is 8 then 0.2 else 0.9, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+# --- To draw ---
+
+# What a throng is drawn with. Make it once, with the builds of the throng. `whole_until` and
+# `plain_from` are how many metres away one with fewer corners is drawn, and one with fewest.
+public type Wardrobe: moves: Moves, frames: Given, sizes: Given, near: Model, middle: Model, far: Model, look: Look, depth: Look, whole_until: f32, plain_from: f32
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_wardrobe(builds: list of Build = person_kinds()) -> Wardrobe:
+    m = moves_of(builds)
+    Wardrobe{
+        moves: m, frames: keep_data(m.frames), sizes: keep_data(m.sizes), near: form(person_mesh(10, 6, true)), middle: form(person_mesh(5, 3, true)), far: form(person_mesh(4, 2, false)),
+        look: own_form(shader_of(stand_person), shader_of(paint_person)), depth: own_depth(shader_of(stand_person)), whole_until: 12, plain_from: 34
+    }
+
+# As far as an arm goes, up in the air, from between the feet.
+define form(m: Mesh) -> Model: Model{..model(m), reach: 2.4}
+
+# Everybody, to put in what `draw_scene` draws. Those in `close` are drawn as whole.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define dressed_up(w: Wardrobe, t: Throng, close: Close, eye: Vec3) -> list of Copies:
+    whole = whole_ones(close, t, w.moves, eye)
+    edit is_whole: list of truth = []
+    loop _o in t.all: is_whole = append(is_whole, false)
+    loop who in whole.whose: is_whole[who] = true
+    near = whole.items
+    items = the_rest(t, is_whole)
+    here = Copies{..copies(w.near, data(near), matte), look: some(w.look), depth: some(w.depth), more: {"frames": data(whole.frames), "sizes": w.sizes}}
+    edit out: list of Copies = []
+    if length(near) > 0: out = append(out, here)
+    if length(items) is 0: return out
+    all = Copies{..here, items: data(items), more: {"frames": w.frames, "sizes": w.sizes}}
+    first = coarser(all, w.middle, w.whole_until)
+    second = coarser(first[1], w.far, w.plain_from)
+    append(append(append(out, first[0]), second[0]), second[1])
+
+define the_rest(t: Throng, is_whole: list of truth) -> list of Copy:
+    edit who: list of u32 = []
+    edit out: list of Copy = []
+    empty = copy(origin, origin, origin)
+    loop i, o in t.all:
+        if o.state is not 2 and not is_whole[i]:
+            who = append(who, i as u32)
+            out = append(out, empty)
+    tell_all(edit out, t, who)
+    out
+
+define tell_all(edit out: list of Copy, t: Throng, who: list of u32):
+    loop parallel i in 0 until length(out): out[i] = told(t, t.all[who[i]])
+
+# --- Out of the throng and back ---
+
+# Only the first `count` are left.
+# no example: changes what it is given - proven by test_who_leaves_comes_back
+public define keep_first(edit t: Throng, count: number):
+    if count >= length(t.all): return
+    t.all = part(t.all, 0, count)
+    t.pushes = part(t.pushes, 0, min(count, length(t.pushes)))
+
+# Somebody leaves the throng, as a figure of `motion` just as it stands: to be hit, to be led by a
+# mind of its own, to be played. Its number is kept for `take_back`.
+# no example: changes what it is given - proven by test_who_leaves_comes_back
+public define as_figure(edit t: Throng, who: number) -> Figure:
+    o = t.all[who]
+    t.all[who] = One{..o, state: 2 as u8}
+    speed = vec3(o.speed.x, 0, o.speed.y)
+    Figure{..figure(grown(t.builds[o.kind], o.tall), o.at, vec3(o.ahead.x, 0, o.ahead.y)), speed: speed, wish: speed, beat: o.beat, goes: magnitude(speed) > 0.1}
+
+# And comes back from where the figure is now, on the way to where it was going.
+# no example: changes what it is given - proven by test_who_leaves_comes_back
+public define take_back(edit t: Throng, who: number, f: Figure):
+    o = t.all[who]
+    t.all[who] = One{..o, state: 0 as u8, at: f.at, speed: Vec2{x: f.speed.x, y: f.speed.z}, ahead: Vec2{x: f.ahead.x, y: f.ahead.z}, beat: f.beat, rests: 0}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define with_wall(p: Vec3) -> f32: if abs(p.x) < 1 and p.z > -6 then no_floor else 0
+
+define yard(ground: function(Vec3) -> f32) -> Throng: new_throng(floor_of(vec3(-15, 0, -10), vec3(15, 0, 10), 0.5, ground))
+
+# How near to each other the two nearest are.
+define nearest_two(t: Throng) -> f32:
+    edit best: f32 = 1000
+    loop i, a in t.all:
+        loop j in i + 1 until length(t.all): best = small_of(best, distance(a.at, t.all[j].at))
+    best
+
+define test_a_wall_is_gone_round():
+    edit t = yard(with_wall)
+    goal = add_place(edit t, Place{..place(vec3(8, 0, 6), 2), stay: -1})
+    # Not straight at it, but down and round.
+    require way_at(t, goal, vec3(-8, 0, 6)).y < -0.5
+    who = enter(edit t, vec3(-8, 0, 6), goal)
+    loop _i in 0 until 60 * 40:
+        stroll(edit t, 1 / 60)
+        require with_wall(t.all[who].at) > no_floor
+    require t.all[who].state is 1 and distance(t.all[who].at, vec3(8, 0, 6)) < 2.2
+    # And when it has fallen, straight there.
+    floor_again(edit t, vec3(-2, 0, -10), vec3(2, 0, 10), flat)
+    loop _i in 0 until 10: stroll(edit t, 1 / 60)
+    require way_at(t, goal, vec3(-8, 0, 6)).x > 0.95
+
+define test_nobody_walks_through_anybody():
+    edit t = yard(flat)
+    left = add_place(edit t, Place{..place(vec3(-11, 0, 0), 4), stay: -1})
+    right = add_place(edit t, Place{..place(vec3(11, 0, 0), 4), stay: -1})
+    # Two crowds straight through each other.
+    loop i in 0 until 80:
+        side = if i % 2 is 0 then -1 else 1
+        _ = enter(edit t, vec3(side * (6 + i // 2 // 8), 0, i // 2 % 8 * 1.1 - 4), if side < 0 then right else left)
+    edit least: f32 = 1000
+    loop i in 0 until 60 * 40:
+        stroll(edit t, 1 / 60)
+        if i % 5 is 0: least = small_of(least, nearest_two(t))
+    require least > 0.3
+    edit there = 0
+    loop o in t.all:
+        if o.state is 1: there += 1
+    require there > 70
+
+define test_who_is_sent_goes():
+    edit t = yard(flat)
+    here = add_place(edit t, Place{..place(vec3(-8, 0, 0), 3), stay: -1})
+    there = add_place(edit t, Place{..place(vec3(8, 0, 0), 3), stay: -1})
+    who = enter(edit t, vec3(-8, 0, 0), here)
+    loop _i in 0 until 600: stroll(edit t, 1 / 60)
+    require t.all[who].at.x < -4
+    send(edit t, who, there)
+    loop _i in 0 until 60 * 25: stroll(edit t, 1 / 60)
+    require t.all[who].at.x > 4 and t.all[who].state is 1
+
+define test_fear_spreads():
+    edit t = yard(flat)
+    middle = add_place(edit t, Place{..place(vec3(0, 0, 0), 5), stay: -1, shelter: false})
+    _ = add_place(edit t, place(vec3(13, 0, 0), 2))
+    loop i in 0 until 40: _ = enter(edit t, vec3(i % 8 - 4, 0, i // 8 - 2), middle)
+    scare(edit t, vec3(-5, 0, 0), 2.5)
+    edit first = 0
+    loop o in t.all:
+        if o.fear > 0: first += 1
+    loop _i in 0 until 90: stroll(edit t, 1 / 60)
+    edit then_scared = 0
+    loop o in t.all:
+        if o.fear > 0: then_scared += 1
+    require first > 0 and first < 10 and then_scared > 25
+
+define test_who_leaves_comes_back():
+    edit t = yard(flat)
+    goal = add_place(edit t, place(vec3(8, 0, 0), 3))
+    who = enter(edit t, vec3(-8, 0, 0), goal)
+    loop _i in 0 until 60: stroll(edit t, 1 / 60)
+    f = as_figure(edit t, who)
+    was = t.all[who]
+    stroll(edit t, 1 / 60)
+    require t.all[who] is was and was.state is 2
+    require f.at is was.at and magnitude(f.speed) > 0.5
+    take_back(edit t, who, Figure{..f, at: vec3(0, 0, 3)})
+    stroll(edit t, 1 / 60)
+    require distance(t.all[who].at, vec3(0, 0, 3)) < 0.1
+    keep_first(edit t, 0)
+    stroll(edit t, 1 / 60)
+    require length(t.all) is 0
+
+# The whole figure and the recorded one are held almost alike. A foot may be a step of time
+# later in one of them, no more.
+define test_who_is_close_is_where_it_was():
+    m = moves_of(person_kinds())
+    edit t = yard(flat)
+    goal = add_place(edit t, Place{..place(vec3(12, 0, 0), 1), stay: -1})
+    loop i in 0 until 6: _ = enter(edit t, vec3(-12, 0, i * 3 - 8), goal, i)
+    edit c = new_close(100)
+    loop i in 0 until 200:
+        stroll(edit t, 1 / 60)
+        come_close(edit c, t, origin, flat, 1 / 60)
+        if i > 100:
+            w = whole_ones(Close{..c, reach: 1000}, t, m, origin)
+            require length(w.whose) is 6
+            loop n, who in w.whose:
+                # Head, hands and feet.
+                loop k in [4, 7, 10, 13, 16]: require distance(w.frames[n * held_bones + k].at, recorded(t, m, t.all[who], k).at) < 0.25
+
+define test_what_is_recorded_goes_round():
+    m = moves_of([person(1.8)])
+    loop row in 0 until rows:
+        loop k in 0 until held_bones:
+            # From each moment to the next, and from the last to the first, is a short way.
+            loop i in 0 until beats:
+                a = m.frames[(row * beats + i) * held_bones + k].at
+                b = m.frames[(row * beats + (i + 1) % beats) * held_bones + k].at
+                require distance(a, b) < 0.25

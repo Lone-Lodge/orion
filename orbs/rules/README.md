@@ -26,6 +26,7 @@ to draw on, on its own and in a page.
 - A house gets a wing for each straight stretch. Its only door is where a road is
   nearest, and no window looks into a wall or another house.
 - A wall that goes into a house stops there.
+- A square has a well in the middle, and stalls where no road goes over it.
 - Courses of stone are level however the ground slopes, and walls go down to it.
 
 ## A rule of your own
@@ -58,17 +59,21 @@ town = build([drawn(3, "fence", line)], ground, my_rules)
 | | |
 |---|---|
 | lines | `drawn` `tidy_draw` `pull` `line_near` |
-| build | `build` `rebuild` `pieces` `form_mesh` `why` |
-| rules | `town_rules` `with_rule` `grow` |
+| build | `build` `rebuild` `rebuild_near` `pieces` `form_mesh` `why` |
+| rules | `town_rules` `plain_rules` `with_rule` `grow` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` |
 
 - **Only the lines are worth saving.** The same lines give the same stones, bit for bit,
   on every machine and in a page. Keep the lists of lines there have been, and time can
   be turned back.
 - **`rebuild` builds what has changed and what is near it**, and leaves the rest.
+- **`rebuild_near` is for a whole town**: what is near the eye is made stone by stone, a few
+  lines at a time, and the rest by `plain_rules` in a handful of parts each.
 - **A `Shown` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form
   once with all its pieces. It is also the box that something heavy would hit.
 - **Ask why something is there**: `why(town[0], i)` says
   `stone < tower ring < tower < wall < line 1`.
+- Beside `"wall"`, `"house"` and `"road"` there are `"square"`, `"keep"`, a round tower by
+  itself, and `"lantern"`. [`plan`](../plan) puts them together to a town.
 - A house is not aware of a slope other than by its foundation, and roofs of wings go
   through one another rather than being joined.

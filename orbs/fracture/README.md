@@ -33,6 +33,7 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | build and take away | `block_of` `new_ruins` `light_ruins` `put_up` `pull_down` |
 | a step of time | `crumble` |
 | a push from a place | `blast` |
+| a push that stays | `press` |
 | where each block is | `where_is` `still_up` `is_calm` |
 | a form in shards | `shatter` `shape_sides` |
 
@@ -58,6 +59,13 @@ A block has a `tough`: joules for each square metre that holds it. Stone in mort
 
 Small shards lie in `ruins.bits`, those with a `count` of 0: draw them with `shape_sides`. The
 larger ones are bodies, in `ruins.chunks`.
+
+## What pushes from the side
+
+`press(edit g.ruins, number, pushed)` says how many newtons each block is pushed with, by water,
+wind or a crowd, until it is said again. Every push goes down to the ground through what
+carries it. Where a wall is too thin for that it turns over or slides, and what stood on it
+falls. The orb [`water`](../water) does it for walls that hold water back.
 
 ## Shards of anything
 

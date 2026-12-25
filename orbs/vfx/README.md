@@ -30,6 +30,9 @@ define frame(it: State, s: Screen) -> State:
   `on_ground` how high the ground is, as `hills` in `physics` has it.
 - **Fire gives light**, `lights(fx)`, and smoke takes it: clouds are lit by the sun through
   the smoke in between, by the sky and by the lamps.
+- **It is in the mist of `render`**: `now.render.fog = some(blown(edit now.fx, new_fog(0.08)))`,
+  said for every picture after `stir`. Fires and blasts make holes in it, that drift with the
+  air and close again in half a minute. Without it the mist is there, but nothing moves it.
 - **Nothing comes back to the game.** Two cards do not agree to the last bit, so what a game
   goes by, such as what burns and what it spreads to, it works out itself. `examples/blaze`
   does, and `spray_reaches` tells it where the water gets to.
@@ -37,7 +40,7 @@ define frame(it: State, s: Screen) -> State:
 | | |
 |---|---|
 | for a program | `new_vfx` `stir` `lights` `clear_air` |
-| for every picture | `fire` `smoke` `spray` `gust` |
+| for every picture | `fire` `smoke` `spray` `gust` `blown` |
 | once | `burst` `dust` `sparks` |
 | the world around it | `around` `stands` `on_ground` |
 | for the game to go by | `spray_reaches` |
@@ -80,7 +83,8 @@ needs `sorted`, which draws what is farthest away first.
    comes in. `fx.turns` is how many times: more is truer and takes longer.
 3. Every mote goes with the air, falls and is stopped. Clouds are sorted a little in each picture.
 
-When nothing flies the air rests, and costs nothing.
+When nothing flies the air rests, and costs nothing. With `blown` it goes on until the mist has
+closed, 26 seconds.
 
 ## What it does not do
 
