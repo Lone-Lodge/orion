@@ -118,6 +118,8 @@ async function same_fall(name) {
   program.start();
   program.do_all();
   const sum = String(program.sum());
+  // As the page's time slider does it: a whole number is a BigInt there.
+  if (name === 'seekers') program.turn_back(BigInt(program.now_at() - 5n));
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
 }
 
