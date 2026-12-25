@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`orbit package android`** - a game as an .apk that a phone installs: native code on all cores, Vulkan, fingers and
+  pads. Written and signed by `orbit` itself; Google's NDK is needed to compile the C, and nothing of Java.
+- **`meter` orb** and `speed` in `gpu` - how fast a game goes in a window or an app, and which passes the card works the
+  longest with: the same as the meter of a page.
+- **`continent`** has buttons of its own in a window and as an app.
 - **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
   near by and one for far away. `examples/playset` is a land with towns and castles of them.
 - **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
