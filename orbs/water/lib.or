@@ -6,11 +6,11 @@
 #   flow                                  a step of time for the water alone
 #   wash                                  a step where it meets walls, rubble and bodies too
 #   surface_at  deep_at  speed_at  water_left  is_calm_water  falls     what a game asks
-#   new_sea_look  draw_water              the water as something to see, with `render`
+#   new_water_view  draw_water                 the water as something to see, with `render`
 #
 #   edit w = new_water(vec3(0, 0, 0), 128, 128, 0.5, (p: Vec3) -> f32: high_at(land, p))
 #   w.springs = [spring_at(vec3(10, 0, 4), 3)]
-#   wash(edit w, edit g.ruins, edit g.bodies, g.space, g.who, 1 / 60)
+#   wash(edit w, edit g.ruins, edit g.bodies, g.who, 1 / 60)
 #   crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 #
 # The water stands in columns, one for each square of the ground: how deep it is there, and
@@ -81,7 +81,7 @@ public type Water:
     lifted: truth
 
 # How the water stands and runs in one square, as a card reads it. `high` is its surface.
-public type Wave: high: f32, ground: f32, deep: f32, foam: f32, go: Vec2, wall: f32, spare: f32
+public type Wave: high: f32, ground: f32, deep: f32, foam: f32, go: Vec2
 
 pulls = 9.81
 # Less than this many metres is only a wet spot, and does not run.
@@ -456,7 +456,7 @@ define settle(edit w: Water, dt: f32):
 # Answers how much runs where it runs most.
 define new_foam(edit foams: list of f32, squares: list of Square, runs: list of Run, box: Box, dt: f32, step: f32) -> f32:
     row = box.row
-    fades = 1 / (1 + dt * 0.55)
+    fades = 1 / (1 + dt * 0.8)
     by = dt / step
     edit most: f32 = 0
     loop k in box.first to box.last:
@@ -474,8 +474,8 @@ define new_foam(edit foams: list of f32, squares: list of Square, runs: list of 
                 came = squares[n].foam * (1 - part_x - part_z) + squares[if gx > 0 then n - 1 else n + 1].foam * part_x + squares[if gz > 0 then n - row else n + row].foam * part_z
                 # Water that runs together, and water that runs hard where it is shallow.
                 meets = higher(here.x - next_x + here.z - next_z, 0) / step
-                hard = higher(sqrt(gx * gx + gz * gz) - 0.8 * sqrt(pulls * deep) - 0.8, 0)
-                foams[n] = if deep < 0.004 then 0 else lower(came * fades + dt * (higher(meets - 0.7, 0) * 1.4 + hard * 0.9), 1)
+                hard = higher(sqrt(gx * gx + gz * gz) - sqrt(pulls * deep) - 1.2, 0)
+                foams[n] = if deep < 0.004 then 0 else lower(came * fades + dt * (higher(meets - 0.9, 0) * 1.2 + hard * 0.45), 1)
     most
 
 define put_foam(edit squares: list of Square, foams: list of f32, box: Box, dries: f32):
@@ -719,12 +719,51 @@ define carry(edit w: Water, edit bodies: Column<Body>, world: World, dt: f32):
         b = bodies.items[slot]
         if b.mass > 0 and not b.ghost and bodies.turns[slot] is world.turns[slot]:
             n = square_of(w, b.at)
-            if n >= 0 and w.squares[n].deep > 0.05:
+            if n >= 0:
                 half = out_from(b).y
-                under = under_in(w, n, b, half)
-                if under > 0: bodies.items[slot] = afloat(w, n, b, half, under, dt)
+                share = w.heavy * b.shape.volume / b.mass
+                # Between stones the water stands as high as beside them, and presses them away.
+                press = if share < 1 and is_near_water(w, n) then between_stones(w, n) else Press{top: w.squares[n].sill + w.squares[n].deep, lean: origin}
+                under = if share < 1 then higher(lower((press.top - (b.at.y - half)) / (2 * half), 1), 0) else under_in(w, n, b, half)
+                if under > 0 and (share < 1 and is_near_water(w, n) or w.squares[n].deep > 0.05):
+                    bodies.items[slot] = afloat(w, n, b, half, under, if share < 1 then press.lean else leans_at(w, n, b), dt)
 
-define afloat(w: Water, n: number, b: Body, half: f32, under: f32, dt: f32) -> Body:
+# How high the water stands around a stone, and which way it presses: metres down for each
+# metre along.
+type Press: top: f32, lean: Vec3
+
+# Metres a second that a stone has as soon as it is torn from the others: `crumble` calms
+# whatever only creeps.
+torn_loose = 2.5
+
+# Squares that water reaches through a heap of stones.
+through = 9
+
+define is_near_water(w: Water, n: number) -> truth:
+    n % w.across + through >= w.wet_from and n % w.across - through <= w.wet_to and n // w.across + through >= w.wet_first and n // w.across - through <= w.wet_last
+
+define between_stones(w: Water, n: number) -> Press:
+    s = w.squares[n]
+    here = if s.deep > 0.05 then s.sill + s.deep else s.sill
+    left = reaches(w, n, -1, n % w.across - 1, here)
+    right = reaches(w, n, 1, w.across - 2 - n % w.across, here)
+    back = reaches(w, n, -w.across, n // w.across - 1, here)
+    on = reaches(w, n, w.across, w.along - 2 - n // w.across, here)
+    # All of the fall is where the stones are, about four squares of the way.
+    lean = vec3((left - right) / (4 * w.step), 0, (back - on) / (4 * w.step))
+    steep = magnitude(lean)
+    Press{top: higher(higher(higher(left, right), higher(back, on)), here), lean: if steep > 4 then scale(lean, 4 / steep) else lean}
+
+# How high the water stands so many squares away, no further than to something that stands.
+define reaches(w: Water, n: number, goes: number, room: number, here: f32) -> f32:
+    edit top = here
+    loop i in 1 to min(through, room):
+        s = w.squares[n + i * goes]
+        if s.sill > s.ground + 0.3 or s.deep <= 0.05 and s.sill > top: break
+        top = if s.deep > 0.05 then s.sill + s.deep else s.sill
+    top
+
+define afloat(w: Water, n: number, b: Body, half: f32, under: f32, lean: Vec3, dt: f32) -> Body:
     runs = going(w, n)
     share = w.heavy * b.shape.volume / b.mass
     up = pulls * share * under
@@ -732,13 +771,20 @@ define afloat(w: Water, n: number, b: Body, half: f32, under: f32, dt: f32) -> B
     wide = b.shape.wide
     front = 2 * (wide.x * wide.y + wide.y * wide.z + wide.z * wide.x) * under
     faster = sub(runs, b.speed)
-    drags = 0.5 * w.heavy * front * magnitude(faster) / b.mass
+    drags = 0.6 * w.heavy * front * magnitude(faster) / b.mass
+    # Where the water stands higher on one side it pushes towards the other.
+    slides = scale(lean, pulls * share * under)
     if is_resting(b):
         # Stone lies where it is until the water is strong enough to roll it.
-        if up < pulls * 0.98 and drags * magnitude(faster) < higher(pulls - up, 0) * 0.6: return b
+        if up < pulls * 0.98 and drags * magnitude(faster) + magnitude(slides) < higher(pulls - up, 0) * 0.6: return b
         if up >= pulls * 0.98 and magnitude(runs) < 0.05 and under < 0.99: return b
     takes = drags * dt + 0.6 * share * under * dt
     edit speed = add(b.speed, scale(vec3(faster.x, faster.y, faster.z), takes / (1 + takes)))
+    speed = add(speed, scale(slides, dt))
+    if share < 1 and magnitude(slides) > higher(pulls - up, 0) * 0.6:
+        way = norm(lean)
+        goes = dot(speed, way)
+        if goes < torn_loose: speed = add(speed, scale(way, torn_loose - goes))
     speed.y += up * dt
     # A long thing lies down on the water: each of its ends is lifted by itself.
     edit spin = b.spin
@@ -754,6 +800,25 @@ define afloat(w: Water, n: number, b: Body, half: f32, under: f32, dt: f32) -> B
         spin = add(spin, scale(cross(end, vec3(0, 1, 0)), lifts * dt))
     calms = 1 / (1 + (1.2 * share * under + drags * 0.5) * dt)
     Body{..b, speed: speed, spin: scale(spin, calms), still: 0}
+
+# Which way it is downhill on the water over what a body covers, and how steep, no more than 4.
+define leans_at(w: Water, n: number, b: Body) -> Vec3:
+    far = max(1, min(to_whole(ceil(lower(b.shape.wide.x, higher(b.shape.wide.y, b.shape.wide.z)) / w.step)), 3))
+    i = n % w.across
+    k = n // w.across
+    here = w.squares[n].sill + w.squares[n].deep
+    left = stands_at(w, max(i - far, 1) + k * w.across, here)
+    right = stands_at(w, min(i + far, w.across - 2) + k * w.across, here)
+    above = stands_at(w, i + max(k - far, 1) * w.across, here)
+    under = stands_at(w, i + min(k + far, w.along - 2) * w.across, here)
+    out = scale(vec3(left - right, 0, above - under), 1 / (2 * far * w.step))
+    steep = magnitude(out)
+    if steep > 4 then scale(out, 4 / steep) else out
+
+# How high the water stands in a square, or `other` where something stands or the ground is higher.
+define stands_at(w: Water, n: number, other: f32) -> f32:
+    s = w.squares[n]
+    if s.deep > 0.02 then s.sill + s.deep else if s.sill < other then s.sill else other
 
 # The smallest pieces go with the water too, and lie down where it lets them.
 define carry_crumbs(w: Water, edit ruins: Ruins, dt: f32):
@@ -774,6 +839,151 @@ define carry_crumbs(w: Water, edit ruins: Ruins, dt: f32):
                     lifts = if floats then lower(under * 3, 1.5) - c.speed.y else -0.8 - c.speed.y
                     bits[i] = Crumb{..c, speed: vec3(c.speed.x + (runs.x - c.speed.x) * takes, c.speed.y + pulls * dt + lifts * takes, c.speed.z + (runs.z - c.speed.z) * takes), spin: scale(c.spin, 1 - takes * 0.5), lies: false, waits: min(to_whole(c.waits), 2) as u32}
     ruins.bits = bits
+
+# --- How it is drawn ---
+
+# What it takes to draw one `Water`, kept from one picture to the next.
+public type WaterView: model: Model, look: Look, still: Given, waves: Given, steps: number
+
+# What a card needs to know about all of it.
+public type Pond: low: Vec3, step: f32, across: i32, along: i32, clear: f32, spare: f32
+
+type Lap: at: Vec4, place: Vec3, on: Vec2
+
+# Makes what drawing needs. Once, when the card is there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_water_view(w: Water) -> WaterView:
+    one_there = [Copy{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}]
+    # The corners are counted out by the card, two triangles between each four squares.
+    flat = model(box_mesh(vec3(1, 1, 1)))
+    WaterView{model: Model{..flat, count: (w.across - 1) * (w.along - 1) * 6}, look: look(shader_of(water_corner), shader_of(water_paint), deep: true), still: keep_data(one_there), waves: keep_data(waves_of(w)), steps: w.steps}
+
+# The water as something for `draw_scene`, after all that is solid: one sees through it.
+# `clear` is how many metres down one sees.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_water(edit sheet: WaterView, w: Water, clear: f32 = 1.6) -> Copies:
+    if sheet.steps is not w.steps or not is_calm_water(w):
+        sheet.waves = replace_data(sheet.waves, waves_of(w))
+        sheet.steps = w.steps
+    pond = Pond{low: w.low, step: w.step, across: w.across as i32, along: w.along as i32, clear: clear, spare: 0}
+    Copies{..copies(sheet.model, sheet.still, matte), look: some(sheet.look), more: {"waves": sheet.waves, "pond": one(pond)}, shade: false}
+
+define waves_of(w: Water) -> list of Wave: waves_from(w.squares, w.runs, w.across, w.across * w.along)
+
+define waves_from(squares: list of Square, runs: list of Run, row: number, count: number) -> list of Wave:
+    edit out: list of Wave = []
+    loop n in 0 until count:
+        s = squares[n]
+        if s.deep > 0.002:
+            here = runs[n]
+            top = if s.sill + s.deep > s.lid then s.lid else s.sill + s.deep
+            out = append(out, Wave{high: top + s.dent, ground: s.sill, deep: s.deep, foam: s.foam, go: vec2((here.x + runs[n + 1].x) * 0.5, (here.z + runs[n + row].z) * 0.5)})
+        else:
+            out = append(out, Wave{high: s.sill, ground: s.sill, deep: 0, foam: 0, go: vec2(0, 0)})
+    out
+
+# The surface over the middle of each square. A dry one beside water takes its height from
+# those of the four that are wet, so that the water goes in level under the bank, and one
+# that lies lower than that is where a wave ends.
+define water_corner(corner: number, _item: number, waves: list of Wave, pond: Pond, air: Air) -> Lap:
+    quad = corner // 6
+    which = corner % 6
+    i = quad % (pond.across - 1)
+    k = quad // (pond.across - 1)
+    first = k * pond.across + i
+    right = if which is 1 or which is 4 or which is 5 then 1 else 0
+    down = if which is 2 or which is 3 or which is 5 then 1 else 0
+    a = waves[first]
+    b = waves[first + 1]
+    c = waves[first + pond.across]
+    d = waves[first + pond.across + 1]
+    me = waves[first + right + down * pond.across]
+    level = higher(higher(wet_high(a), wet_high(b)), higher(wet_high(c), wet_high(d)))
+    high = if me.deep > 0 then me.high else if level < -9000 then me.ground - 1 else if me.ground > level then level else me.ground - 0.02
+    x = pond.low.x + (i + right + 0.5) * pond.step
+    z = pond.low.z + (k + down + 0.5) * pond.step
+    # Four dry ones have nothing to show: all their corners in one place.
+    seen = level > -9000
+    place = vec3(if seen then x else 0, if seen then high else -9999, if seen then z else 0)
+    Lap{at: mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1)), place: place, on: vec2(i + right, k + down)}
+
+define wet_high(s: Wave) -> f32: if s.deep > 0 then s.high else -10000
+
+define wave_near(waves: list of Wave, pond: Pond, i: number, k: number) -> Wave:
+    waves[min(max(k, 0), pond.along - 1) * pond.across + min(max(i, 0), pond.across - 1)]
+
+# A pattern that goes with the water. It is let go and begun again before it is torn
+# apart, with another that is halfway there on top of it.
+define ripple(p: Vec2, go: Vec2, time: f32) -> f32:
+    first = time * 0.7 - floor(time * 0.7)
+    second = time * 0.7 + 0.5 - floor(time * 0.7 + 0.5)
+    share = abs(first * 2 - 1)
+    a = noise(vec3(p.x - go.x * first * 1.4, p.y - go.y * first * 1.4, time * 0.25))
+    b = noise(vec3(p.x - go.x * second * 1.4 + 7.3, p.y - go.y * second * 1.4 + 3.1, time * 0.25))
+    a * (1 - share) + b * share
+
+define water_paint(s: Lap, waves: list of Wave, pond: Pond, air: Air, near_shade: Picture, far_shade: Picture) -> Vec4:
+    p = s.place
+    i = to_whole(floor(s.on.x))
+    k = to_whole(floor(s.on.y))
+    u = s.on.x - floor(s.on.x)
+    v = s.on.y - floor(s.on.y)
+    a = wave_near(waves, pond, i, k)
+    b = wave_near(waves, pond, i + 1, k)
+    c = wave_near(waves, pond, i, k + 1)
+    d = wave_near(waves, pond, i + 1, k + 1)
+    wa = (1 - u) * (1 - v)
+    wb = u * (1 - v)
+    wc = (1 - u) * v
+    wd = u * v
+    ground = a.ground * wa + b.ground * wb + c.ground * wc + d.ground * wd
+    # How deep: from the ground between the squares, and never deeper than it is around.
+    deep = lower(higher(p.y - ground, 0), higher(higher(a.deep, b.deep), higher(c.deep, d.deep)))
+    if deep <= 0.004: return vec4(0, 0, 0, 0)
+    foam = a.foam * wa + b.foam * wb + c.foam * wc + d.foam * wd
+    go = add2(add2(scale2(a.go, wa), scale2(b.go, wb)), add2(scale2(c.go, wc), scale2(d.go, wd)))
+    fast = magnitude2(go)
+    # Which way the surface leans, from the squares around, and small waves on top.
+    left = level_of(wave_near(waves, pond, i - 1, k), a) * (1 - u) + level_of(a, b) * u
+    right = level_of(b, a) * (1 - u) + level_of(wave_near(waves, pond, i + 2, k), b) * u
+    over = level_of(wave_near(waves, pond, i, k - 1), a) * (1 - v) + level_of(a, c) * v
+    under = level_of(c, a) * (1 - v) + level_of(wave_near(waves, pond, i, k + 2), c) * v
+    away = distance(p, air.eye)
+    calm = 1 / (1 + away * 0.02)
+    q = vec2(p.x * 1.3, p.z * 1.3)
+    r = vec2(p.x * 4.3, p.z * 4.3)
+    strong = (0.16 + 0.5 * lower(fast * 0.2, 1)) * calm
+    r0 = ripple(q, scale2(go, 1.3), air.time) + 0.4 * ripple(r, scale2(go, 4.3), air.time)
+    rx = ripple(vec2(q.x + 0.12, q.y), scale2(go, 1.3), air.time) + 0.4 * ripple(vec2(r.x + 0.4, r.y), scale2(go, 4.3), air.time)
+    rz = ripple(vec2(q.x, q.y + 0.12), scale2(go, 1.3), air.time) + 0.4 * ripple(vec2(r.x, r.y + 0.4), scale2(go, 4.3), air.time)
+    facing = norm(vec3((left - right) / (2 * pond.step) + (r0 - rx) * strong * 2, 1, (over - under) / (2 * pond.step) + (r0 - rz) * strong * 2))
+    way = scale(sub(p, air.eye), 1 / away)
+    mirror = 0.03 + 0.97 * pow(1 - higher(0 - dot(way, facing), 0), 5)
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = add(scale(air.sunlight, 0.32 * sun * higher(dot(facing, air.sun), 0)), mix(air.horizon, air.above, 0.5))
+    # Water that has run through earth is brown where it runs hard.
+    muddy = lower(fast * 0.12, 0.7)
+    shallow = mix(vec3(0.05, 0.19, 0.17), vec3(0.17, 0.13, 0.075), muddy)
+    dark = mix(vec3(0.008, 0.05, 0.075), vec3(0.075, 0.062, 0.04), muddy)
+    body = times(mix(shallow, dark, 1 - exp(0 - deep / pond.clear)), light)
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    seen = sky(norm(vec3(back.x, abs(back.y), back.z)), air)
+    glitter = scale(air.sunlight, 2.5 * sun * pow(higher(dot(back, air.sun), 0), 220))
+    # Foam in flakes that go with the water, and a thin edge of it along the shore.
+    flakes = ripple(vec2(p.x * 2.6, p.z * 2.6), scale2(go, 2.6), air.time) * 0.6 + ripple(vec2(p.x * 7, p.z * 7), scale2(go, 7), air.time) * 0.4
+    shore = (1 - lower(deep / 0.12, 1)) * 0.35 * lower(0.3 + fast, 1)
+    white = softly(0.62 - 0.75 * lower(foam + shore, 1), 0.92 - 0.75 * lower(foam + shore, 1), flakes) * lower(foam * 3 + shore * 2, 1)
+    colour = mix(add(mix(body, seen, mirror), glitter), scale(light, 0.85), white)
+    out = finished(colour, p, air)
+    thick = 1 - exp(0 - deep / pond.clear * 1.8)
+    vec4(out.x, out.y, out.z, clamp(higher(higher(thick, mirror), higher(white * 0.95, muddy * lower(deep * 6, 1))) * lower(deep / 0.03, 1), 0, 1))
+
+# The height of `s`, or of `other` when `s` is dry: no slope towards a bank.
+define level_of(s: Wave, other: Wave) -> f32: if s.deep > 0 then s.high else other.high
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
 
 # --- Tests ---
 
