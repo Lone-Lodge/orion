@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `water`, `ui`, `vista`, `adventure` and `inspect`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `water`, `ui`, `vista`, `adventure`, `inspect` and `tree`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
