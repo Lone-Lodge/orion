@@ -93,6 +93,7 @@ END
 # The code is followed too: a new version takes over where the one before it was.
 mkdir code; cp "$ROOT"/examples/bridge/harbour.* code; cd code || exit 1
 sed -i.old "s/usual_port()/$port/" harbour.or
+kill "$game" 2>/dev/null
 "$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
 version_is() { local _i; for _i in $(seq 400); do [ -f "build/live/harbour/took.$1" ] && return 0; sleep 0.1; done; return 1; }
 until_said "going" state || wrong "nobody answers under orbit run"
