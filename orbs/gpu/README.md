@@ -1,7 +1,7 @@
 # gpu
 
-Drawing and counting on the graphics card, with shaders written in Orion: Vulkan on Windows
-and Linux, Metal on Mac, WebGPU in a page. The same program runs on all of them.
+Drawing and counting on the graphics card, with shaders written in Orion: Vulkan on Windows,
+Linux and Android, Metal on Mac, WebGPU in a page. The same program runs on all of them.
 
 ```orion
 use gpu

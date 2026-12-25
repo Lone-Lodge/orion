@@ -5,8 +5,8 @@ and cliffs that float in the air, and only what is touched is made again.
 
 ```orion
 edit c = new_clay(0.9)
-knead(edit c, stroke(Act.cliff, [vec3(0, 0, 0)], 30))
-knead(edit c, stroke(Act.pull, [vec3(20, -4, 0), vec3(34, 6, 0)], 6))
+knead(edit c, stroke(ClayAct.cliff, [vec3(0, 0, 0)], 30))
+knead(edit c, stroke(ClayAct.pull, [vec3(20, -4, 0), vec3(34, 6, 0)], 6))
 
 edit s = new_skin()
 if skin_over(edit s, c): show(s.tiles, s.new, s.gone)

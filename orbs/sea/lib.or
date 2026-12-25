@@ -1,0 +1,1149 @@
+# sea - a sea that rolls: old swell from far away, waves of the wind, and surf that comes in to every
+# shore. The picture and the physics count it with the same function, so what floats lies in
+# the water that is seen.
+#
+#   the sea        Sea  new_sea  roll  let_blow  chart_shore  move_sea
+#   ask it         SeaPlace  sea_at  sea_high  is_under
+#   what floats    float_all  floated  drive
+#   on the card    SeaView  new_sea_view  draw_sea  wake_of
+#
+#   edit sea = new_sea(vec3(8, 0, 3))
+#   chart_shore(edit sea, vec3(-600, 0, -600), 200, 6, (x: f32, z: f32) -> f32: ground(x, z))
+#
+#   roll(edit sea, dt)
+#   float_all(edit bodies, sea, who, dt)
+#   simulate(edit bodies, edit space, who, dt)
+#
+#   draw_scene(edit render, view, solid + draw_sea(edit sheet, sea, view))
+#
+# Only `+ - * /`, `sqrt` and `floor`: the same waves on every machine.
+
+use gpu
+use math
+use physics
+use render
+use shader
+use shape
+use world
+
+# One wave of the many that are added up. `along` is how many of it there are to a metre, and which
+# way it goes; `turned` how far it has come, in whole waves; `goes` how many pass in a second.
+# `high` is how far it reaches over and under the level, and `sharp` how far it moves the water
+# towards its top, in metres.
+public type Swell: along_x: f32, along_z: f32, high: f32, sharp: f32, turned: f32, goes: f32, long: f32, spare: f32
+
+# What is known about the shore in one place: how deep it is, how far out from the shore, below 0 on land, and
+# the way in to the shore, shorter where it is as far to several.
+public type ShoreSpot: deep: f32, out: f32, in_x: f32, in_z: f32
+
+# All else that a card needs to know. `surf` is how high waves break on the shore, and `surf_turned` how
+# far those have come. The chart has `across` places each way, `step` metres apart; 0 is none.
+public type SeaNow: level: f32, time: f32, wind: f32, surf: f32, surf_turned: f32, count: i32, low_x: f32, low_z: f32, step: f32, across: i32, wind_x: f32, wind_z: f32, painted: f32, clear: f32, spare: f32, dive: f32
+
+# `wind` is where it blows, metres a second, and `rolls` how high the old swell is that comes whether it
+# blows or not, from trough to top. Change them with `let_blow`: the sea follows slowly.
+public type Sea: now: SeaNow, swells: list of Swell, spots: list of ShoreSpot, wind: Vec3, rolls: f32, charted: number
+
+# The sea in one place: how high it stands, which way its surface faces, how the water there moves, how
+# deep it is, and how white it is with foam, 0 to 1.
+public type SeaPlace: high: f32, facing: Vec3, speed: Vec3, deep: f32, white: f32
+
+# How a place at rest has moved, how the surface leans there, and its foam.
+public type Rolled: x: f32, high: f32, z: f32, lean_x: f32, lean_z: f32, white: f32, deep: f32, out: f32
+
+pull = 9.81
+waves = 14
+longest = 118
+each_shorter = 1.42
+# How far apart the tops of the surf are, in metres, and how many come in a second.
+surf_long = 17
+surf_goes = 0.16
+# Where nobody has charted anything.
+open_deep = 80
+
+# --- The waves ---
+
+# The sine and the cosine of a part of a whole turn, right to a thousandth and the same everywhere.
+define wavy(turned: f32) -> Vec2:
+    vec2(humped(turned), humped(turned + 0.25))
+
+define humped(turned: f32) -> f32:
+    x = turned - floor(turned + 0.5)
+    y = 8 * x - 16 * x * abs(x)
+    y * (0.775 + 0.225 * abs(y))
+
+define eased(low: f32, high: f32, x: f32) -> f32:
+    t = min(max((x - low) / (high - low), 0), 1)
+    t * t * (3 - 2 * t)
+
+# How far wave number `i` goes beside the wind, in turns: long ones a little, so that they cross and
+# no crest goes on for ever, and short ones all over.
+define askew(i: number) -> f32:
+    side = [0.045, -0.06, 0.015, 0.09, -0.1, 0.03, 0.13, -0.125, 0.06, -0.17, 0.15, -0.04, 0.2, -0.21][i % waves]
+    side
+
+define long_of(i: number) -> f32:
+    edit long: f32 = longest
+    loop _k in 0 until i: long /= each_shorter
+    # Not quite in step, or all of them would meet again and again.
+    long * (1 + 0.07 * humped(i * 0.381966))
+
+# How high each wave should be for a wind and an old swell.
+define wanted(i: number, blows: f32, rolls: f32) -> f32:
+    long = long_of(i)
+    # A wind makes waves of up to a length of its own, and they get lower the shorter they are.
+    peak = 0.62 * blows * blows + 1.5
+    part = long / peak
+    grown = if part > 1 then max(1 - (part - 1) * 1.1, 0) else part
+    of_wind = 0.0165 * blows * blows * grown * 0.3
+    from_afar = rolls * 0.5 * (if i is 1 then 0.62 else if i is 2 then 0.36 else if i is 0 then 0.24 else 0.0)
+    # None is so high that it would fall over.
+    min(of_wind + from_afar, long * 0.032)
+
+# A sea with nothing in it but water. `wind` is where it blows, in metres a second: 3 is a breeze, 8 has
+# white tops here and there, and 18 is a storm. `rolls` is the swell from far away, in metres.
+public define new_sea(wind: Vec3, rolls: f32 = 0.5, level: f32 = 0) -> Sea:
+    example length(new_sea(vec3(8, 0, 0)).swells) is 14
+    blows = magnitude(wind)
+    way = if blows > 0.01 then scale(wind, 1 / blows) else vec3(1, 0, 0)
+    swells: list of Swell = loop i in 0 until waves:
+        collect aimed(i, way, wanted(i, blows, rolls))
+    now = SeaNow{level: level, time: 0, wind: blows, surf: surf_of(blows, rolls), surf_turned: 0, count: waves as i32, low_x: 0, low_z: 0, step: 1, across: 0, wind_x: way.x, wind_z: way.z, painted: 0, clear: 1, spare: 0, dive: 0}
+    sharpened(Sea{now: now, swells: swells, spots: [open_spot()], wind: wind, rolls: rolls, charted: 0})
+
+define open_spot() -> ShoreSpot: ShoreSpot{deep: open_deep, out: 4000, in_x: 0, in_z: 0}
+
+define surf_of(blows: f32, rolls: f32) -> f32: min(0.16 + rolls * 0.42 + blows * 0.028, 1.5)
+
+define aimed(i: number, way: Vec3, high: f32) -> Swell:
+    side = round_at(askew(i))
+    long = long_of(i)
+    Swell{along_x: (way.x * side.x - way.z * side.y) / long, along_z: (way.x * side.y + way.z * side.x) / long, high: high, sharp: 0, turned: i * 0.618034 - floor(i * 0.618034), goes: sqrt(pull / (6.2831853 * long)), long: long, spare: 0}
+
+# The tops get sharper the more it blows, but so that the water never folds over itself.
+define sharpened(sea: Sea) -> Sea:
+    edit steep: f32 = 0
+    loop s in sea.swells: steep += s.high * 6.2831853 / s.long
+    much = min(0.95, 0.86 / max(steep, 0.001))
+    Sea{..sea, swells: loop s in sea.swells: collect Swell{..s, sharp: s.high * much}}
+
+# From now on it blows so, and in some twenty seconds the sea has followed.
+# no example: changes what it is given - proven by test_the_sea_follows_the_wind
+public define let_blow(edit sea: Sea, wind: Vec3, rolls: f32):
+    sea.wind = wind
+    sea.rolls = rolls
+
+# All waves a step on, `dt` seconds.
+# no example: changes what it is given - proven by test_waves_go_with_the_wind
+public define roll(edit sea: Sea, dt: f32):
+    blows = magnitude(sea.wind)
+    way = if blows > 0.01 then scale(sea.wind, 1 / blows) else vec3(sea.now.wind_x, 0, sea.now.wind_z)
+    part = min(dt * 0.16, 1)
+    edit n = sea.now
+    n.time = if n.time > 3600 then n.time - 3600 + dt else n.time + dt
+    n.wind = n.wind + (blows - n.wind) * part
+    n.surf = n.surf + (surf_of(blows, sea.rolls) - n.surf) * part
+    n.surf_turned = n.surf_turned + surf_goes * dt
+    # The patterns made of it come back after 60 whole ones.
+    if n.surf_turned >= 60: n.surf_turned -= 60
+    n.wind_x = n.wind_x + (way.x - n.wind_x) * part
+    n.wind_z = n.wind_z + (way.z - n.wind_z) * part
+    sea.now = n
+    sea.swells = loop i, s in sea.swells: collect rolled_on(i, s, way, n.wind, sea.rolls, part, dt)
+    sea = sharpened(sea)
+
+define rolled_on(i: number, s: Swell, way: Vec3, blows: f32, rolls: f32, part: f32, dt: f32) -> Swell:
+    # One that goes another way than the wind now does dies out, and is born again with the wind.
+    with_it = (s.along_x * way.x + s.along_z * way.z) * s.long
+    stays = with_it > 0.25
+    goal = if stays then wanted(i, blows, rolls) else 0
+    high = s.high + (goal - s.high) * part
+    turned = s.turned + s.goes * dt
+    if not stays and high < 0.004: return Swell{..aimed(i, way, 0), turned: s.turned}
+    Swell{..s, high: high, turned: turned - floor(turned)}
+
+# When the middle of the world has moved by `by`, and everything in it is counted from there: the waves stay
+# where they were.
+# no example: changes what it is given - proven by test_waves_stay_when_the_world_moves
+public define move_sea(edit sea: Sea, by: Vec3):
+    sea.swells = loop s in sea.swells:
+        turned = s.turned - s.along_x * by.x - s.along_z * by.z
+        collect Swell{..s, turned: turned - floor(turned)}
+    sea.now = SeaNow{..sea.now, low_x: sea.now.low_x - by.x, low_z: sea.now.low_z - by.z}
+
+# --- The shore ---
+
+# Charts the shores within `across` times `step` metres from the corner `low`, where `ground` says how
+# high the land is, below the level of the sea as well. Waves get lower where it is shallow, and surf
+# goes in to every shore. Outside of the chart it is open sea. Do it again when the land has changed.
+# no example: changes what it is given - proven by test_surf_goes_in_to_the_shore
+public define chart_shore(edit sea: Sea, low: Vec3, across: number, step: f32, ground: function(f32, f32) -> f32):
+    require across >= 4 and step > 0
+    level = sea.now.level
+    deeps: list of f32 = loop i in 0 until across * across:
+        collect level - ground(low.x + (i % across) * step, low.z + (i // across) * step)
+    outs = smoothed(outs_of(deeps, across, step), across)
+    sea.spots = loop i in 0 until across * across:
+        x = i % across
+        z = i // across
+        left = outs[if x > 0 then i - 1 else i]
+        right = outs[if x < across - 1 then i + 1 else i]
+        up = outs[if z > 0 then i - across else i]
+        down = outs[if z < across - 1 then i + across else i]
+        collect ShoreSpot{deep: deeps[i], out: outs[i], in_x: (left - right) / (2 * step), in_z: (up - down) / (2 * step)}
+    sea.charted += 1
+    sea.now = SeaNow{..sea.now, low_x: low.x, low_z: low.z, step: step, across: across as i32}
+
+# How far it is to where the ground goes through the level, below 0 on land: first beside the shore, then
+# from one place to the next, down and up again.
+define outs_of(deeps: list of f32, across: number, step: f32) -> list of f32:
+    far: f32 = 4000
+    edit out: list of f32 = loop i in 0 until across * across:
+        here = deeps[i]
+        edit near: f32 = far
+        if i % across > 0: near = min(near, crossing(here, deeps[i - 1], step))
+        if i % across < across - 1: near = min(near, crossing(here, deeps[i + 1], step))
+        if i >= across: near = min(near, crossing(here, deeps[i - across], step))
+        if i < across * (across - 1): near = min(near, crossing(here, deeps[i + across], step))
+        collect near
+    slant = step * 1.4142
+    loop i in 0 until across * across:
+        x = i % across
+        edit near = out[i]
+        if x > 0: near = min(near, out[i - 1] + step)
+        if i >= across:
+            near = min(near, out[i - across] + step)
+            if x > 0: near = min(near, out[i - across - 1] + slant)
+            if x < across - 1: near = min(near, out[i - across + 1] + slant)
+        out[i] = near
+    loop k in 1 to across * across:
+        i = across * across - k
+        x = i % across
+        edit near = out[i]
+        if x < across - 1: near = min(near, out[i + 1] + step)
+        if i < across * (across - 1):
+            near = min(near, out[i + across] + step)
+            if x < across - 1: near = min(near, out[i + across + 1] + slant)
+            if x > 0: near = min(near, out[i + across - 1] + slant)
+        out[i] = near
+    loop i in 0 until across * across:
+        if deeps[i] < 0: out[i] = 0 - out[i]
+    out
+
+define crossing(here: f32, there: f32, step: f32) -> f32:
+    if here < 0 and there < 0 or here >= 0 and there >= 0: return 4000
+    step * abs(here) / max(abs(here) + abs(there), 0.0001)
+
+# Rounds off corners, so that the surf bends round them.
+define smoothed(outs: list of f32, across: number) -> list of f32:
+    edit all = outs
+    loop _k in 0 until 2:
+        was = all
+        loop i in 0 until across * across:
+            x = i % across
+            z = i // across
+            if x > 0 and x < across - 1 and z > 0 and z < across - 1:
+                all[i] = was[i] * 0.4 + (was[i - 1] + was[i + 1] + was[i - across] + was[i + across]) * 0.15
+    all
+
+define spot_at(x: f32, z: f32, now: SeaNow, spots: list of ShoreSpot) -> ShoreSpot:
+    if now.across < 2: return ShoreSpot{deep: open_deep, out: 4000, in_x: 0, in_z: 0}
+    u = (x - now.low_x) / now.step
+    v = (z - now.low_z) / now.step
+    last = now.across - 1
+    # Outside of the chart the sea opens.
+    beyond = max(max(0 - u, u - last), max(0 - v, v - last))
+    if beyond > 12: return ShoreSpot{deep: open_deep, out: 4000, in_x: 0, in_z: 0}
+    i = min(max(to_whole(floor(u)), 0), last - 1)
+    k = min(max(to_whole(floor(v)), 0), last - 1)
+    p = min(max(u - i, 0), 1)
+    q = min(max(v - k, 0), 1)
+    a = spots[k * now.across + i]
+    b = spots[k * now.across + i + 1]
+    c = spots[(k + 1) * now.across + i]
+    d = spots[(k + 1) * now.across + i + 1]
+    wa = (1 - p) * (1 - q)
+    wb = p * (1 - q)
+    wc = (1 - p) * q
+    wd = p * q
+    more = max(beyond, 0) / 12
+    ShoreSpot{
+        deep: (a.deep * wa + b.deep * wb + c.deep * wc + d.deep * wd) * (1 - more) + open_deep * more,
+        out: a.out * wa + b.out * wb + c.out * wc + d.out * wd + more * 400,
+        in_x: (a.in_x * wa + b.in_x * wb + c.in_x * wc + d.in_x * wd) * (1 - more), in_z: (a.in_z * wa + b.in_z * wb + c.in_z * wc + d.in_z * wd) * (1 - more)}
+
+# How much higher the surf is in one place than in another, so that no two come in alike.
+define surf_there(x: f32, z: f32) -> f32:
+    0.62 + 0.26 * humped(x * 0.0113 + z * 0.0061) * humped(z * 0.0127 - x * 0.0049) + 0.2 * humped(x * 0.031 - z * 0.022)
+
+# How far out in metres a top seems to be, so that the tops are not drawn with a ruler.
+define surf_bent(x: f32, z: f32) -> f32:
+    2.6 * humped(x * 0.017 + z * 0.0096) + 1.4 * humped(z * 0.041 - x * 0.033)
+
+# Where the surf is in its turn: 0 when a top is there, and then more until the next one comes.
+define surf_turn(x: f32, z: f32, out: f32, now: SeaNow) -> f32:
+    (out + surf_bent(x, z)) / surf_long + now.surf_turned
+
+# How much of the surf there is so far out: it rises out of the swell, is highest where it breaks, and
+# has little left when it runs up on land.
+define surf_part(out: f32) -> f32: eased(76, 26, out) * (0.3 + 0.7 * eased(-3, 9, out)) * eased(-16, -5, out)
+
+# --- All of it together ---
+
+# Where the water goes that would lie in one place if it was calm. What is shorter than twice `fine`
+# metres is left out: who draws it with squares that large could not show it.
+define rolled(x: f32, z: f32, fine: f32, now: SeaNow, swells: list of Swell, spots: list of ShoreSpot) -> Rolled:
+    rolled_over(x, z, fine, now, swells, spot_at(x, z, now, spots))
+
+# The same where one knows by oneself how deep it is, as an orb that draws a whole land does: also in a shader.
+# no example: needs a sea - proven by test_waves_are_the_same_for_who_knows_the_depth
+public define rolled_over(x: f32, z: f32, fine: f32, now: SeaNow, swells: list of Swell, here: ShoreSpot) -> Rolled:
+    deep = max(here.deep, 0)
+    edit to_x: f32 = 0
+    edit to_z: f32 = 0
+    edit high: f32 = 0
+    edit lean_x: f32 = 0
+    edit lean_z: f32 = 0
+    edit xx: f32 = 0
+    edit zz: f32 = 0
+    edit xz: f32 = 0
+    loop i in 0 until now.count:
+        s = swells[i]
+        if s.long > fine * 2:
+            # It feels the bottom where that is nearer than a part of its own length.
+            felt = min(deep / (s.long * 0.22), 1)
+            keeps = felt * (2 - felt) * min(s.long / max(fine, 0.001) * 0.5 - 1, 1)
+            w = wavy(s.along_x * x + s.along_z * z - s.turned)
+            steep = 6.2831853 * keeps
+            high += s.high * keeps * w.y
+            lean_x -= s.high * steep * s.along_x * w.x
+            lean_z -= s.high * steep * s.along_z * w.x
+            to_x -= s.sharp * keeps * s.along_x * s.long * w.x
+            to_z -= s.sharp * keeps * s.along_z * s.long * w.x
+            tight = s.sharp * steep * s.long * w.y
+            xx += tight * s.along_x * s.along_x
+            zz += tight * s.along_z * s.along_z
+            xz += tight * s.along_x * s.along_z
+    # The same surface, but leaning as it does where the water has been drawn together.
+    room = max((1 - xx) * (1 - zz) - xz * xz, 0.12)
+    edit rises_x = (lean_x * (1 - zz) + lean_z * xz) / room
+    edit rises_z = (lean_z * (1 - xx) + lean_x * xz) / room
+    edit white = eased(0.68, 0.38, room) * eased(4, 10, now.wind)
+    if here.out < 76 and here.out > -16 and fine < surf_long * 0.4:
+        much = now.surf * surf_there(x, z) * surf_part(here.out) * (2 - min(magnitude2(vec2(here.in_x, here.in_z)), 1)) * min(magnitude2(vec2(here.in_x, here.in_z)) * 1.6, 1)
+        turned = surf_turn(x, z, here.out, now)
+        # Steep on the side towards land.
+        w = wavy(turned + 0.075 * humped(turned))
+        top = (1 + w.y) * 0.5
+        high += much * (top * top * 1.5 - 0.42)
+        rises = much * 1.5 * top * w.x * 6.2831853 / surf_long * (1 + 0.47 * humped(turned + 0.25))
+        rises_x += rises * here.in_x
+        rises_z += rises * here.in_z
+        since = turned - floor(turned)
+        breaks = eased(34, 12, here.out) * eased(0.12, 0.5, much)
+        white = max(white, breaks * (1 - since) * (1 - since))
+    Rolled{x: to_x, high: high, z: to_z, lean_x: rises_x, lean_z: rises_z, white: white, deep: here.deep, out: here.out}
+
+# The surface over a place, `at.y` does not matter. Water is moved sideways by the waves, so what is here
+# now would lie beside in a calm: that place is looked for first.
+define lies_over(sea: Sea, x: f32, z: f32) -> Rolled:
+    edit from_x = x
+    edit from_z = z
+    edit r = rolled(x, z, 0, sea.now, sea.swells, sea.spots)
+    loop _i in 0 until 3:
+        from_x = x - r.x
+        from_z = z - r.z
+        r = rolled(from_x, from_z, 0, sea.now, sea.swells, sea.spots)
+    r
+
+# How high the sea stands over a place now, waves and all.
+public define sea_high(sea: Sea, at: Vec3) -> f32:
+    example abs(sea_high(new_sea(vec3(0, 0, 0), 0), vec3(3, 0, 5))) < 0.02 is true
+    sea.now.level + lies_over(sea, at.x, at.z).high
+
+public define is_under(sea: Sea, at: Vec3) -> truth:
+    example is_under(new_sea(vec3(4, 0, 0)), vec3(0, -9, 0))
+    # No wave reaches so far, and most places need not ask.
+    if abs(at.y - sea.now.level) > highest(sea): return at.y < sea.now.level
+    at.y < sea_high(sea, at)
+
+# Higher and lower than this it never is.
+define highest(sea: Sea) -> f32:
+    edit most: f32 = sea.now.surf * 1.6
+    loop s in sea.swells: most += s.high
+    most
+
+# All about the sea in one place. How the water moves is counted at `at`, and farther down it moves less.
+public define sea_at(sea: Sea, at: Vec3) -> SeaPlace:
+    example sea_at(new_sea(vec3(4, 0, 0)), vec3(0, 0, 0)).facing.y > 0.8
+    r = lies_over(sea, at.x, at.z)
+    top = sea.now.level + r.high
+    down = max(top - at.y, 0)
+    x = at.x - r.x
+    z = at.z - r.z
+    edit speed = vec3(0, 0, 0)
+    loop s in sea.swells:
+        if down < s.long * 0.7:
+            felt = min(max(r.deep, 0) / (s.long * 0.22), 1)
+            k = 6.2831853 / s.long
+            # A half as much an eighth of its length down.
+            deeper = 1 / (1 + down * k + down * down * k * k * 0.6)
+            much = 6.2831853 * s.goes * felt * (2 - felt) * deeper
+            w = wavy(s.along_x * x + s.along_z * z - s.turned)
+            speed = add(speed, vec3(s.along_x * s.long * s.high * much * w.y, s.high * much * w.x, s.along_z * s.long * s.high * much * w.y))
+    if r.out < 40 and r.out > -16:
+        here = spot_at(x, z, sea.now, sea.spots)
+        turned = surf_turn(x, z, here.out, sea.now)
+        w = wavy(turned)
+        # In with the top, and out again under the next one.
+        runs = sea.now.surf * surf_there(x, z) * surf_part(here.out) * 1.7 * (w.y + 0.12)
+        speed = add(speed, vec3(here.in_x * runs, 0, here.in_z * runs))
+    SeaPlace{high: top, facing: norm(vec3(0 - r.lean_x, 1, 0 - r.lean_z)), speed: speed, deep: r.deep + r.high, white: r.white}
+
+# --- What floats ---
+
+# Kilos in a cubic metre of sea.
+heavy = 1025
+
+# Lifts and carries every body that is in the sea, before `simulate`. What weighs less than the water it takes the
+# place of floats, and lies in the waves as its form lets it.
+# no example: changes what it is given - proven by test_wood_floats_and_stone_sinks
+public define float_all(edit bodies: Column<Body>, sea: Sea, world: World, dt: f32):
+    top = sea.now.level + highest(sea)
+    loop slot in 0 until length(bodies.items):
+        if slot < length(world.turns) and bodies.turns[slot] is world.turns[slot]:
+            b = bodies.items[slot]
+            if b.mass > 0 and not b.ghost and b.at.y - longest_of(b.shape.wide) < top: bodies.items[slot] = floated(b, sea, dt)
+
+define longest_of(v: Vec3) -> f32: max(v.x, max(v.y, v.z))
+
+# One body after `dt` seconds of what the sea does to it. It is cut in eight, and each part is lifted by
+# as much water as it is under, so a long one rides over a wave and a hull rights itself.
+public define floated(b: Body, sea: Sea, dt: f32) -> Body:
+    example floated(body(box(vec3(1, 1, 1)), vec3(0, 50, 0)), new_sea(vec3(4, 0, 0)), 0.02).speed.y is 0
+    wide = b.shape.wide
+    right = turn(b.turned, vec3(wide.x, 0, 0))
+    over = turn(b.turned, vec3(0, wide.y, 0))
+    ahead = turn(b.turned, vec3(0, 0, wide.z))
+    # Half of how high one of the eight parts is, as it stands now.
+    half = max((abs(right.y) + abs(over.y) + abs(ahead.y)) * 0.5, 0.02)
+    # What is small lies on one slope, and what is large is asked for at each end.
+    small = longest_of(wide) < 0.9
+    least = min(wide.x, min(wide.y, wide.z))
+    middle = sea_at(sea, b.at)
+    if small and b.at.y - half * 2 > middle.high: return b
+    edit push = vec3(0, 0, 0)
+    edit twist = vec3(0, 0, 0)
+    edit wet: f32 = 0
+    loop k in 0 until 8:
+        a: f32 = if k % 2 is 0 then 0.5 else -0.5
+        c: f32 = if k // 2 % 2 is 0 then 0.5 else -0.5
+        e: f32 = if k // 4 is 0 then 0.5 else -0.5
+        arm = add(scale(right, a), add(scale(over, c), scale(ahead, e)))
+        at = add(b.at, arm)
+        there = if small then SeaPlace{..middle, high: middle.high - (middle.facing.x * arm.x + middle.facing.z * arm.z) / middle.facing.y} else sea_at(sea, at)
+        under = min(max((there.high - at.y + half) / (2 * half), 0), 1)
+        if under > 0:
+            wet += under * 0.125
+            holds = heavy * b.shape.volume * 0.125 * under
+            faster = sub(there.speed, add(b.speed, cross(b.spin, arm)))
+            part = b.mass * 0.125
+            # Some of the difference in speed goes away at once, with the water it drags along, and more the faster it
+            # goes. Least along what is long: so a ship runs ahead and does not slide aside.
+            fast = 0.55 * magnitude(faster)
+            slows = add(slowed(faster, right, wide.x, least, fast, holds * dt, part), add(slowed(faster, over, wide.y, least, fast, holds * dt, part), slowed(faster, ahead, wide.z, least, fast, holds * dt, part)))
+            one = add(vec3(0, holds * pull * dt, 0), slows)
+            push = add(push, one)
+            twist = add(twist, cross(arm, one))
+    if wet is 0: return b
+    # It never rests: the next wave comes.
+    moved = Body{..b, speed: add(b.speed, scale(push, 1 / b.mass)), still: 0}
+    twisted(moved, twist)
+
+# The push from water that runs `faster` past a part, along one way of the body, that goes `far` that way.
+define slowed(faster: Vec3, arm: Vec3, far: f32, least: f32, fast: f32, holds: f32, part: f32) -> Vec3:
+    way = scale(arm, 1 / max(far, 0.0001))
+    drags = holds * (0.9 * least + fast) / max(far, 0.05)
+    scale(way, dot(faster, way) * drags * part / (part + drags))
+
+# A push round and round and nowhere else: two that are each other's opposite.
+define twisted(b: Body, twist: Vec3) -> Body:
+    much = magnitude(twist)
+    if much < 0.000001 or not b.turns: return b
+    side = if abs(twist.y) < much * 0.7 then vec3(0, 1, 0) else vec3(1, 0, 0)
+    arm = norm(cross(twist, side))
+    half = scale(cross(twist, arm), 0.5)
+    pushed(pushed(b, half, add(b.at, arm)), scale(half, -1), sub(b.at, arm))
+
+# A boat or a ship whose bow is towards its own z. `ahead` is how hard it is driven, metres a second for each second,
+# and `aside` how much it steers to the right, -1 to 1. A keel holds it on its way: it slides along and not aside.
+# Call it before `floated` or `float_all`. In the air it does nothing.
+# no example: needs a sea with a boat in it - proven by test_a_boat_goes_where_it_is_steered
+public define drive(b: Body, sea: Sea, ahead: f32, aside: f32, dt: f32) -> Body:
+    there = sea_at(sea, b.at)
+    if there.high < b.at.y - b.shape.wide.y: return b
+    bow = turn(b.turned, vec3(0, 0, 1))
+    level = norm(vec3(bow.x, 0, bow.z))
+    side = vec3(level.z, 0, 0 - level.x)
+    through = sub(b.speed, there.speed)
+    runs = dot(through, level)
+    slides = dot(through, side)
+    keel = 1 - 1 / (1 + 2.4 * dt)
+    speed = add(b.speed, add(scale(level, ahead * dt), scale(side, 0 - slides * keel)))
+    # The rudder bites the more the faster water runs past it, and the driven screw helps from standing still.
+    bites = min(max(abs(runs), abs(ahead) * 0.6) / 4, 1) * (if runs < -0.3 then -1.0 else 1.0)
+    goal = 0 - aside * bites * 2.6 / sqrt(max(b.shape.wide.z, 1))
+    spin = vec3(b.spin.x, b.spin.y + (goal - b.spin.y) * (1 - 1 / (1 + 1.8 * dt)), b.spin.z)
+    Body{..b, speed: speed, spin: spin, still: 0}
+
+# --- On the card ---
+
+# What drawing a sea needs: make it once. `wakes` is the foam that ships have left behind them.
+public type SeaView: tile: Model, surface: Look, veil: Look, foam: Look, sheet: Model, one_item: Given, wakes: list of Copy, lefts: list of WakeEnd, spots: Given, charted: number, painted: truth
+
+# Where a ship let its foam go last, and when.
+public type WakeEnd: at: Vec2, way: Vec2, born: f32
+
+# As many squares there are along each side of a tile, and how large those are where one stands, in metres.
+cells = 8
+finest = 0.25
+# A tile is cut in four when the eye is nearer than so many of its sides.
+near_enough = 3
+wakes_kept = 160
+wake_lasts = 11
+
+# `painted` is the look of `mini`: strokes and foam with an edge, and nothing that mirrors. It is also cheaper.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_sea_view(painted = false) -> SeaView:
+    pixels = if painted then shader_of(paint_painted_sea) else shader_of(paint_sea)
+    SeaView{tile: Model{..model(net_mesh(cells, 0, 1)), reach: 0}, surface: own_form(shader_of(stand_sea), pixels), veil: look(shader_of(stand_veil), shader_of(paint_veil)), foam: look(shader_of(stand_wake), shader_of(paint_wake)),
+        sheet: Model{..model(net_mesh(20, -1, 1)), reach: 0}, one_item: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), wakes: [], lefts: [], spots: keep_data([open_spot()]), charted: 0, painted: painted}
+
+# A flat net of `n` squares each way, from `low` to `high`.
+define net_mesh(n: number, low: f32, high: f32) -> Mesh:
+    edit m = new_mesh()
+    loop k in 0 to n:
+        loop i in 0 to n:
+            m.corners = append(m.corners, Corner{at: vec3(low + (high - low) * i / n, 0, low + (high - low) * k / n), facing: vec3(0, 1, 0), on: vec2(i, k)})
+    loop k in 0 until n:
+        loop i in 0 until n:
+            a = k * (n + 1) + i
+            m.faces = append(m.faces, Face{a: a, b: a + n + 1, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: a + n + 1, c: a + n + 2})
+    m
+
+# The sea as it is now, for the end of the list of `draw_scene`: one sees through it. When the eye is under water, or
+# half under, all that is seen there gets the colour of the water as well. `fine` over 1 makes the squares
+# larger, for a card that has little time.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_sea(edit sheet: SeaView, sea: Sea, v: View, fine: f32 = 1) -> list of Copies:
+    if sheet.charted is not sea.charted:
+        sheet.spots = replace_data(sheet.spots, sea.spots)
+        sheet.charted = sea.charted
+    eye = v.eye.from
+    dive = sea.now.level + (if abs(eye.y - sea.now.level) > highest(sea) then 0.0 else lies_over(sea, eye.x, eye.z).high) - eye.y
+    now = one(SeaNow{..sea.now, painted: if sheet.painted then 1 else 0, dive: dive, spare: fine})
+    more = {"swells": data(sea.swells), "spots": sheet.spots, "sea": now}
+    edit all = [Copies{..copies(sheet.tile, data(tiles_in(sea, v, fine)), matte), look: some(sheet.surface), more: more, shade: false}]
+    sheet.wakes = loop w in sheet.wakes where sea.now.time - w.at.y < wake_lasts and sea.now.time >= w.at.y: collect w
+    if length(sheet.wakes) > 0: all = append(all, Copies{..copies(sheet.tile, data(sheet.wakes), matte), look: some(sheet.foam), more: more, shade: false})
+    if dive > -0.7: all = append(all, Copies{..copies(sheet.sheet, sheet.one_item, matte), look: some(sheet.veil), more: more, shade: false})
+    all
+
+# Lets foam go behind a ship: once for each step and ship, where `n` is a number of its own for each ship.
+# no example: changes what it is given - proven by test_a_ship_leaves_foam_behind
+public define wake_of(edit sheet: SeaView, sea: Sea, n: number, b: Body):
+    let_foam_go(edit sheet.wakes, edit sheet.lefts, sea, n, b)
+
+define let_foam_go(edit wakes: list of Copy, edit lefts: list of WakeEnd, sea: Sea, n: number, b: Body):
+    loop _i in length(lefts) to n: lefts = append(lefts, WakeEnd{at: vec2(0, 0), way: vec2(0, 1), born: -1000})
+    bow = turn(b.turned, vec3(0, 0, 1))
+    way = norm2(vec2(bow.x, bow.z))
+    speed = b.speed.x * way.x + b.speed.z * way.y
+    # Where the water that is by the stem now would lie in a calm.
+    stem = add(b.at, scale(bow, b.shape.wide.z * 0.55))
+    if speed < 0.8 or abs(b.at.y - sea.now.level) > highest(sea) + b.shape.wide.y: return
+    r = lies_over(sea, stem.x, stem.z)
+    here = WakeEnd{at: vec2(stem.x - r.x, stem.z - r.z), way: way, born: sea.now.time}
+    last = lefts[n]
+    far = distance2(here.at, last.at)
+    if here.born - last.born > 1 or here.born < last.born or far > 12:
+        lefts[n] = here
+        return
+    if far < 0.8 + speed * 0.12: return
+    if length(wakes) >= wakes_kept: wakes = loop i in 1 until length(wakes): collect wakes[i]
+    wakes = append(wakes, Copy{at: vec3(last.at.x, last.born, last.at.y), turned: Quat{x: last.way.x, y: last.way.y, z: way.x, w: way.y}, size: vec3(here.at.x, here.born, here.at.y), paint: vec3(b.shape.wide.x, min(speed / 6, 1), 0)})
+    lefts[n] = here
+
+# The tiles that are seen: small where the eye is, and twice as large each step farther away.
+define tiles_in(sea: Sea, v: View, fine: f32) -> list of Copy:
+    side = finest * fine * cells * 4096
+    eye = v.eye.from
+    from_x = floor(eye.x / side) * side
+    from_z = floor(eye.z / side) * side
+    c = cone_of(v)
+    edit out: list of Copy = []
+    loop k in -1 to 1:
+        loop i in -1 to 1: tiles_under(sea, vec2(from_x + i * side, from_z + k * side), side, 12, c, sea.now.level, highest(sea), edit out)
+    out
+
+# What the eye sees, as four sides that all go through it.
+type Cone: eye: Vec3, sides: list of Vec3
+
+define cone_of(v: View) -> Cone:
+    corner = (x: number, y: number) -> Vec3: way_to(v, x * v.width, y * v.height)
+    a = corner(0, 0)
+    b = corner(1, 0)
+    c = corner(1, 1)
+    d = corner(0, 1)
+    # Each points inwards.
+    Cone{eye: v.eye.from, sides: [norm(cross(a, b)), norm(cross(b, c)), norm(cross(c, d)), norm(cross(d, a))]}
+
+define tiles_under(sea: Sea, low: Vec2, side: f32, more: number, c: Cone, level: f32, most: f32, edit out: list of Copy):
+    middle = vec3(low.x + side * 0.5, level, low.y + side * 0.5)
+    wide = side * 0.7072 + most * 2
+    way = sub(middle, c.eye)
+    loop s in c.sides:
+        if dot(way, s) < 0 - wide: return
+    # Over land there is nothing to draw.
+    if sea.now.across > 1 and side < 200 and spot_at(middle.x, middle.z, sea.now, sea.spots).out < 0 - side * 0.75 - 17: return
+    aside = max(abs(way.x) - side * 0.5, 0)
+    along = max(abs(way.z) - side * 0.5, 0)
+    away = sqrt(aside * aside + along * along + way.y * way.y)
+    if more is 0 or away > side * near_enough:
+        out = append(out, Copy{at: middle, turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(low.x, low.y, side / cells)})
+        return
+    half = side * 0.5
+    loop k in 0 until 4: tiles_under(sea, vec2(low.x + (k % 2) * half, low.y + (k // 2) * half), half, more - 1, c, level, most, edit out)
+
+# What is far away is drawn closer and smaller along the way to the eye, as in `vista`, so that the picture reaches
+# all the way out.
+define nearer(p: Vec3, eye: Vec3) -> Vec3:
+    away = distance(p, eye)
+    if away <= 600 then p else add(eye, scale(sub(p, eye), (600 + 404 * (pow(away / 600, 0.15) - 1)) / away))
+
+# A corner of a tile. Those that the tile outside, with squares twice as large, does not have are moved to one that it
+# has before the eye is so far away that it takes over: then there is neither a gap nor a jump.
+# `paint` is the foam, how deep it is and how far out from the shore; `on` where the water would lie in a calm; `own`
+# how high it stands over the level, how large the squares are, and how far away it is.
+define stand_sea(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, swells: list of Swell, spots: list of ShoreSpot, sea: SeaNow, air: Air) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    it = items[item]
+    step = it.paint.z
+    flat = vec3(it.paint.x + c.on.x * step, sea.level, it.paint.y + c.on.y * step)
+    part = min(max((distance(flat, air.eye) / (step * cells * near_enough) - 1.45) / 0.45, 0), 1)
+    x = flat.x - (c.on.x - floor(c.on.x * 0.5) * 2) * step * part
+    z = flat.z - (c.on.y - floor(c.on.y * 0.5) * 2) * step * part
+    r = rolled(x, z, step * (1 + part), sea, swells, spots)
+    place = vec3(x + r.x, sea.level + r.high, z + r.z)
+    near = nearer(place, air.eye)
+    at = mat_vec4(air.seen, vec4(near.x, near.y, near.z, 1))
+    Surface{at: at, place: place, facing: norm(vec3(0 - r.lean_x, 1, 0 - r.lean_z)), paint: vec3(r.white, r.deep, r.out), on: vec2(x, z), own: vec3(r.high, step * (1 + part), distance(place, air.eye)), deep: dot(sub(near, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+# Where two kinds of noise are even there are threads, that meet and close round holes. 1 in the middle of one.
+define threads(x: f32, z: f32, time: f32) -> f32:
+    bend = noise(vec3(x * 0.6, time * 0.4, z * 0.6)) * 1.6
+    a = 1 - abs(noise(vec3(x + bend, time, z - bend)) * 2 - 1)
+    b = 1 - abs(noise(vec3(z * 1.3 - bend + 7.7, time * 1.2, x * 1.3 + bend)) * 2 - 1)
+    max(a, b)
+
+# How white foam is in one place when there is `much` of it: first whole, then it gets holes, and at last there
+# are only threads. `web` is from `threads`, and `small` is finer noise.
+define foam_seen(much: f32, web: f32, small: f32) -> f32:
+    grain = web * web * 0.62 + small * 0.38
+    eased(0.96 - much * 0.95, 1.3 - much * 0.85, grain) * min(much * 3, 1)
+
+# The foam that the surf and the edge of the water leave. `since` goes from 0 when a top is there to 1 when the next is.
+define surf_foam(x: f32, z: f32, out: f32, sea: SeaNow) -> f32:
+    if out > 40 or out < -16: return 0
+    turned = surf_turn(x, z, out, sea)
+    since = turned - floor(turned)
+    much = eased(0.1, 0.42, sea.surf * surf_there(x, z))
+    behind = (1 - since) * (1 - since)
+    front = eased(0.93, 1, since)
+    eased(36, 14, out) * much * max(behind, front)
+
+# Light that the waves gather on the bottom: a net of bright threads, about 1 on average.
+define gathered_light(x: f32, z: f32, time: f32) -> f32:
+    web = threads(x, z, time * 0.45)
+    0.62 + 2.6 * pow(max(web - 0.62, 0) / 0.38, 3)
+
+# How much of each colour is left after some metres of water.
+define left_after(far: f32, clear: f32) -> Vec3:
+    vec3(exp(0 - far * 0.25 / clear), exp(0 - far * 0.055 / clear), exp(0 - far * 0.047 / clear))
+
+# What the water itself throws back of light that falls in it.
+define of_water(light: Vec3) -> Vec3: times(vec3(0.009, 0.06, 0.082), light)
+
+define light_on(air: Air, sun: f32) -> Vec3:
+    add(scale(air.sunlight, 0.32 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.55))
+
+# Noise with round hollows and sharp tops, as small waves have.
+define crested(n: Vec4) -> Vec4:
+    side = min(max((0.5 - n.w) * 9, -1), 1) * 2
+    vec4(n.x * side, n.y * side, n.z * side, 1 - abs(n.w * 2 - 1))
+
+define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, behind: Picture, sea: SeaNow, mist_picture: Picture) -> Vec4:
+    p = s.place
+    away = s.own.z
+    way = scale(sub(p, air.eye), 1 / max(away, 0.001))
+    t = sea.time
+    wind = vec2(sea.wind_x, sea.wind_z)
+    # Along the wind and across it: small waves are wider than they are long.
+    along = s.on.x * wind.x + s.on.y * wind.y
+    across = s.on.y * wind.x - s.on.x * wind.y
+    blows = min(sea.wind / 9, 1.6)
+    seen_a = eased(620, 120, away)
+    seen_b = eased(150, 30, away)
+    seen_c = eased(36, 7, away)
+    a = crested(noise_slope(vec3(along * 0.36 - t * 0.6, t * 0.3, across * 0.3)))
+    b = crested(noise_slope(vec3(along * 1.15 - t * 1.3 + a.w * 0.6, t * 0.8, across * 0.9 + a.w)))
+    c = noise_slope(vec3(along * 4.6 - t * 2.6 + b.w, t * 1.7, across * 3.9 + b.w))
+    rough = 0.35 + 0.65 * blows
+    down = (a.x * 0.05 * seen_a + b.x * 0.05 * seen_b + c.x * 0.17 * seen_c) * rough
+    side = (a.z * 0.05 * seen_a + b.z * 0.05 * seen_b + c.z * 0.17 * seen_c) * rough
+    small = vec3(down * wind.x - side * wind.y, 0, down * wind.y + side * wind.x)
+    facing = norm(sub(s.facing, small))
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = light_on(air, sun)
+    if sea.dive > 0 and dot(way, s.facing) > 0: return from_below(s, way, facing, light, sun, air, blocks, sea)
+
+    # How uneven the water is by all waves that are too small, or too far away, to be drawn.
+    unseen = 0.0006 + (0.0012 + 0.0016 * sea.wind) * (0.12 + 0.25 * (1 - seen_c) + 0.3 * (1 - seen_b) + 0.33 * (1 - seen_a))
+    steep = max(0 - dot(way, facing), 0)
+    mirror = 0.02 + 0.98 * pow(1 - max(steep, sqrt(unseen) * 0.75), 5) / (1 + 14 * unseen)
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    up = norm(vec3(back.x, abs(back.y) + sqrt(unseen) * 0.9, back.z))
+    edit seen = whole_sky(up, air, blocks)
+    if away < 160 and mirror > 0.05: seen = mix(mirrored(p, norm(vec3(back.x, max(back.y, 0.01), back.z)), air, depths, before, before_air, blocks), seen, eased(90, 160, away))
+
+    # What is seen down through it.
+    edit through: f32 = 90
+    edit below = vec3(0, 0, 0)
+    if away < 480 and s.paint.y < 40:
+        edit under = behind_at(add(p, scale(small, 2.2 * min(max(s.paint.y, 0), 1.5))), air, depths, behind)
+        if under.w < 0: under = behind_at(p, air, depths, behind)
+        through = max(under.w, 0) / max(dot(way, air.ahead), 0.2)
+        below = vec3(under.x, under.y, under.z)
+        if away < 70 and through < 16:
+            floor_at = add(p, scale(way, through))
+            bright = gathered_light(floor_at.x * 0.9, floor_at.z * 0.9, t)
+            below = scale(below, 1 + (bright - 0.9) * 0.45 * sun * eased(0.05, 0.7, through) * eased(16, 4, through) * eased(70, 30, away))
+    left = left_after(through, sea.clear)
+    own = of_water(light)
+    body = add(times(below, left), times(own, sub(vec3(1, 1, 1), left)))
+    # Light comes through the thin top of a wave from the other side.
+    flat_way = norm(vec3(way.x, 0, way.z))
+    from_behind = pow(max(dot(flat_way, norm(vec3(air.sun.x, 0.001, air.sun.z))), 0), 3) * eased(0.75, 0.2, air.sun.y)
+    top = eased(0.1, 1.5, s.own.x + 0.5 * (1 - s.facing.y))
+    glows = times(vec3(0.012, 0.13, 0.115), scale(air.sunlight, sun * top * (0.12 + 0.75 * from_behind) * max(1 - steep, 0)))
+
+    # The sun in all the waves that are too small to be seen, at once.
+    half = norm(sub(air.sun, way))
+    up_half = max(dot(half, facing), 0.05)
+    tilted = max(1 - up_half * up_half, 0) / (up_half * up_half)
+    wide = unseen * 1.5 + 0.0004
+    spark = 0.4 + 1.2 * c.w * seen_c + 0.6 * (1 - seen_c)
+    glitter = min(exp(0 - min(tilted / wide, 60)) / (wide * 12.6 * max(0 - way.y, 0.06)), 70) * (0.02 + 0.98 * pow(1 - max(dot(half, scale(way, -1)), 0), 5)) * spark
+
+    # Foam: tops that fall over, surf, and the edge towards land and all that stands in the water.
+    old = eased(0.35, 0.9, a.w) * eased(0.9, 1.6, blows) * 0.42
+    edge = eased(0.34, 0.02, through + (b.w - 0.5) * 0.3) * 0.85
+    tops = s.paint.x * (1 + 0.7 * eased(0.8, 1.6, blows)) * eased(1200, 200, away)
+    much = max(max(tops, surf_foam(s.on.x, s.on.y, s.paint.z, sea)), max(edge, old))
+    edit foam: f32 = 0
+    if much > 0.02:
+        web = if away < 160 then threads(s.on.x * 1.1, s.on.y * 1.1, t * 0.25) else 0.72
+        foam = foam_seen(much, web + (0.72 - web) * eased(60, 160, away), 0.5 + (c.w - 0.5) * seen_c)
+    white = scale(light, 0.6 + 0.3 * c.w)
+    # Under thin foam the water is full of air, and lighter.
+    milky = mix(body, times(vec3(0.16, 0.42, 0.42), light), min(much, 1) * 0.35)
+    lit_water = add(add(mix(milky, seen, mirror), glows), scale(air.sunlight, glitter * sun))
+    in_mist(finished(mix(lit_water, white, foam * 0.92), p, air), p, air, mist_picture)
+
+# The surface from below: the whole sky in a round window overhead, and outside of it the water itself.
+define from_below(s: Surface, way: Vec3, facing: Vec3, light: Vec3, sun: f32, air: Air, blocks: Picture, sea: SeaNow) -> Vec4:
+    n = scale(facing, -1)
+    into = 0 - dot(way, n)
+    bends = 1 - 1.77 * (1 - into * into)
+    own = scale(of_water(light), 2.2)
+    edit seen = own
+    if bends > 0:
+        out = norm(add(scale(way, 1.33), scale(n, 1.33 * into - sqrt(bends))))
+        lets = 1 - pow(1 - sqrt(bends), 5)
+        the_sun = scale(air.sunlight, min(pow(max(dot(out, air.sun), 0), 220) * 9, 9) * sun)
+        seen = add(mix(own, whole_sky(norm(vec3(out.x, abs(out.y) + 0.02, out.z)), air, blocks), lets * 0.9), the_sun)
+    foam = foam_seen(max(s.paint.x, surf_foam(s.on.x, s.on.y, s.paint.z, sea)), threads(s.on.x * 1.1, s.on.y * 1.1, sea.time * 0.25), 0.5)
+    seen = mix(seen, scale(light, 0.35), foam * 0.8)
+    veiled(seen, way, s.own.z, light, sun, air, sea)
+
+# Something seen `far` metres away under water.
+define veiled(seen: Vec3, way: Vec3, far: f32, light: Vec3, sun: f32, air: Air, sea: SeaNow) -> Vec4:
+    left = left_after(far, sea.clear)
+    # Lighter towards the sun and upwards, darker the deeper one is.
+    toward = pow(max(dot(way, air.sun) * 0.5 + 0.5, 0), 6)
+    dark = exp(0 - max(sea.dive - way.y * 6, 0) * 0.045 / sea.clear)
+    tone = add(scale(of_water(light), (2.3 + 1.2 * way.y + 2 * toward * sun) * dark), scale(times(vec3(0.02, 0.2, 0.22), air.sunlight), 0.05 * toward * sun * dark))
+    thick = 1 - exp(0 - far * 0.06 / sea.clear)
+    c = add(times(seen, left), scale(tone, thick * 1.35))
+    vec4(c.x, c.y, c.z, 1)
+
+# --- Under the surface ---
+
+# A sheet close in front of the eye that covers the whole picture. `own.x` is how far under water each place of it is.
+define stand_veil(corner: number, _item: number, corners: list of Corner, faces: list of Face, swells: list of Swell, spots: list of ShoreSpot, sea: SeaNow, air: Air) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    right = norm(cross(air.ahead, vec3(0, 1, 0)))
+    over = cross(right, air.ahead)
+    turned = add(scale(right, cos(air.lean)), scale(over, 0 - sin(air.lean)))
+    up = cross(turned, air.ahead)
+    way = add(air.ahead, add(scale(turned, c.at.x * air.lens.x), scale(up, c.at.z * air.lens.y)))
+    place = add(air.eye, scale(way, 0.3))
+    edit x = place.x
+    edit z = place.z
+    edit high = sea.level
+    if abs(sea.dive) < 2:
+        loop _i in 0 until 2:
+            r = rolled(x, z, 0, sea, swells, spots)
+            x = place.x - r.x
+            z = place.z - r.z
+            high = sea.level + r.high
+    else:
+        high = air.eye.y + sea.dive
+    Surface{at: vec4(c.at.x, c.at.z, 0.5, 1), place: place, facing: way, paint: vec3(0, 0, 0), on: vec2(0, 0), own: vec3(high - place.y, 0, 0), deep: 0, across: vec3(c.at.x, c.at.z, 1), turned: quat_none()}
+
+define paint_veil(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, behind: Picture, sea: SeaNow) -> Vec4:
+    under = s.own.x
+    # The skin of the water against the glass: a dark line with a light one over it.
+    if under < 0: return vec4(0.5, 0.6, 0.6, eased(-0.012, -0.002, under) * 0.35)
+    way = norm(s.facing)
+    there = behind_at(s.place, air, depths, behind)
+    ahead = max(dot(way, air.ahead), 0.05)
+    solid = max(there.w + 0.3, 0) / ahead
+    line = eased(0.02, 0.003, under) * 0.6
+    # Through the surface: that has its own colour, seen from below.
+    deep = max(sea.dive, 0)
+    if way.y > 0.001 and deep / way.y < solid: return vec4(0.004, 0.02, 0.025, line)
+    sun = sun_at(add(air.eye, scale(way, min(solid, 12))), vec3(0, 1, 0), air, near_shade, far_shade)
+    light = light_on(air, 1)
+    p = add(air.eye, scale(way, solid))
+    edit seen = vec3(there.x, there.y, there.z)
+    # The light on what is under water has come through water too, and in threads.
+    under_there = max(sea.level - p.y, 0)
+    if solid < 60:
+        bright = gathered_light((p.x + p.y * 0.4) * 0.9, (p.z + p.y * 0.3) * 0.9, sea.time)
+        seen = times(scale(seen, 1 + (bright - 0.9) * 0.55 * eased(18, 2, under_there) * eased(60, 15, solid) * max(air.sun.y, 0)), left_after(under_there * 0.7, sea.clear))
+    c = veiled(seen, way, solid, light, 1, air, sea)
+    # Beams: where the threads of light overhead are, followed down along the sun.
+    edit beams: f32 = 0
+    lean = 1 / max(air.sun.y, 0.35)
+    loop i in 0 until 4:
+        far = 1.5 + i * 3.2
+        if far < solid:
+            q = add(air.eye, scale(way, far))
+            up = max(sea.level - q.y, 0) * lean * 0.7
+            hits = noise(vec3((q.x + air.sun.x * up) * 0.9, sea.time * 0.35, (q.z + air.sun.z * up) * 0.9))
+            beams += eased(0.55, 0.85, hits) * exp(0 - far * 0.09)
+    toward = 0.25 + 0.75 * pow(max(dot(way, air.sun) * 0.5 + 0.5, 0), 3)
+    lit_up = scale(times(vec3(0.06, 0.24, 0.24), air.sunlight), beams * toward * 0.055 * sun * max(air.sun.y, 0) * exp(0 - deep * 0.06))
+    d = mix(add(vec3(c.x, c.y, c.z), lit_up), vec3(0.004, 0.02, 0.025), line)
+    vec4(d.x, d.y, d.z, 1)
+
+# --- Foam behind ships ---
+
+# A piece between two places where the ship was: it gets wider with time and lies on the waves.
+define stand_wake(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, swells: list of Swell, spots: list of ShoreSpot, sea: SeaNow, air: Air) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    it = items[item]
+    along = c.at.z
+    x = c.at.x * 2 - 1
+    age = sea.time - (it.at.y + (it.size.y - it.at.y) * along)
+    way = norm2(mix2(vec2(it.turned.x, it.turned.y), vec2(it.turned.z, it.turned.w), along))
+    wide = it.paint.x * 0.8 + 0.5 + age * (0.5 + 1.3 * it.paint.y)
+    flat = add2(mix2(vec2(it.at.x, it.at.z), vec2(it.size.x, it.size.z), along), scale2(vec2(way.y, 0 - way.x), x * wide))
+    away = distance(vec3(flat.x, sea.level, flat.y), air.eye)
+    r = rolled(flat.x, flat.y, min(max(away / 24, 0.25), 8) * sea.spare, sea, swells, spots)
+    place = vec3(flat.x + r.x, sea.level + r.high + 0.03 + away * 0.0015, flat.y + r.z)
+    near = nearer(place, air.eye)
+    at = mat_vec4(air.seen, vec4(near.x, near.y, near.z, 1))
+    Surface{at: at, place: place, facing: norm(vec3(0 - r.lean_x, 1, 0 - r.lean_z)), paint: vec3(age, it.paint.y, wide), on: vec2(x, 0), own: vec3(flat.x, 0, flat.y), deep: dot(sub(near, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+define paint_wake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, behind: Picture, sea: SeaNow) -> Vec4:
+    # Nothing on what stands before it.
+    if behind_at(s.place, air, depths, behind).w < -0.05: return vec4(0, 0, 0, 0)
+    age = s.paint.x
+    x = abs(s.on.x)
+    old = max(1 - age / wake_lasts, 0)
+    # Two arms outwards, and what the hull and the screw have churned up in the middle.
+    from_edge = (1 - x) * s.paint.z
+    arms = eased(0, 0.15, from_edge) * eased(0.9 + age * 0.12, 0.2, from_edge) * old
+    middle = eased(1.1, 0.2, x * s.paint.z) * old * old
+    much = min(max(arms * 0.85, middle) * (0.3 + 0.7 * s.paint.y), 0.8)
+    a = threads(s.own.x * 1.2, s.own.z * 1.2, sea.time * 0.3)
+    b = noise(vec3(s.own.x * 5, sea.time * 0.5, s.own.z * 5))
+    sun = sun_at(s.place, vec3(0, 1, 0), air, near_shade, far_shade)
+    c = finished(scale(light_on(air, sun), 0.8), s.place, air)
+    vec4(c.x, c.y, c.z, foam_seen(much, a, b) * 0.85)
+
+# --- The painted look ---
+
+define paint_painted_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, sea: SeaNow, swells: list of Swell, spots: list of ShoreSpot) -> Vec4:
+    p = s.place
+    away = s.own.z
+    way = scale(sub(p, air.eye), 1 / max(away, 0.001))
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    surf = surf_foam(s.on.x, s.on.y, s.paint.z, sea)
+    c = painted_water(p, vec3(s.on.x, 0, s.on.y), spot_at(s.on.x, s.on.y, sea, spots), away, max(surf, s.paint.x * 0.8), sun, air, sea, swells)
+    if sea.dive > 0 and dot(way, s.facing) > 0: return veiled(scale(c, 1.2), way, away, light_on(air, sun), sun, air, sea)
+    finished(c, p, air)
+
+# Water painted by hand, from a street by the harbour to high above a continent: dark in the hollows, green where light
+# comes through the tops, foam where they fall over and sand that shines through by the shore. For a shader: `place`
+# is where it is, `rest` where that water would lie in a calm, and `white` foam from elsewhere. One draw and no mirror.
+# no example: for the card - proven by tools/screen_test.sh
+public define painted_water(place: Vec3, rest: Vec3, here: ShoreSpot, away: f32, white: f32, sun: f32, air: Air, sea: SeaNow, swells: list of Swell) -> Vec3:
+    way = scale(sub(place, air.eye), 1 / max(away, 0.001))
+    deep = max(here.deep, 0)
+    t = sea.time
+    # Waves that are smaller than a pixel are left out, and the others lean more the farther away they are, as a
+    # painter does it: else a sea from above is only a colour.
+    pixel = away * 0.0013 / max(0 - way.y, 0.12)
+    r = rolled_over(rest.x, rest.z, max(pixel, 0.3), sea, swells, here)
+    tall = 0.25 + sea.surf * 1.25
+    along = rest.x * sea.wind_x + rest.z * sea.wind_z
+    across = rest.z * sea.wind_x - rest.x * sea.wind_z
+    # Waves come in groups: here some high ones, and there next to none.
+    group = noise(vec3(along * 0.0052 - t * 0.03, 5.5 + t * 0.01, across * 0.0036))
+    bold = (1 + 0.8 * eased(150, 2600, away)) * (0.45 + 1.1 * eased(0.3, 0.7, group))
+    # Ripples along the wind, as large in the picture wherever they are.
+    size = log2(max(away, 7) / 11)
+    step = floor(size)
+    part = eased(0.2, 0.8, size - step)
+    f = pow(2, 0 - step)
+    a = noise_slope(vec3(along * 0.9 * f - t * 0.7 * sqrt(f), t * 0.25 * f, across * 0.42 * f))
+    b = noise_slope(vec3(along * 0.45 * f - t * 0.5 * sqrt(f), t * 0.18 * f, across * 0.21 * f))
+    ripple = mix(vec3(a.x, a.w, a.z), vec3(b.x, b.w, b.z), part)
+    calm = min(deep * 0.5, 1) * (0.5 + 0.5 * min(sea.wind / 8, 1.3))
+    down = ripple.x * 0.085 * calm
+    side = ripple.z * 0.07 * calm
+    facing = norm(vec3(0 - r.lean_x * bold - down * sea.wind_x + side * sea.wind_z, 1, 0 - r.lean_z * bold - down * sea.wind_z - side * sea.wind_x))
+    high = r.high / tall * (0.45 + 1.1 * eased(0.3, 0.7, group)) + (ripple.y - 0.5) * 0.55
+    # Gusts and currents: a slow change from place to place, so that no two parts of an ocean are alike.
+    wide = noise(vec3(rest.x * 0.0021 - t * 0.004, 3.3, rest.z * 0.0021)) * 0.65 + noise(vec3(rest.x * 0.0083, 8.1 + t * 0.01, rest.z * 0.0083 - t * 0.012)) * 0.35
+
+    hollow = mix(vec3(0.003, 0.05, 0.1), vec3(0.004, 0.08, 0.125), wide)
+    slope_blue = mix(vec3(0.008, 0.135, 0.19), vec3(0.01, 0.185, 0.215), wide)
+    through = vec3(0.04, 0.46, 0.41)
+    level = vec3(air.sun.x, 0.001, air.sun.z)
+    toward = 0.45 + 0.55 * max(dot(norm(vec3(way.x, 0, way.z)), norm(level)), 0)
+    top = eased(0.12, 1.15, high)
+    ocean = mix(mix(hollow, slope_blue, eased(-0.75, 0.35, high)), through, top * 0.62 * toward)
+    # Sand that shines through, then turquoise, then the deep.
+    bay = mix(vec3(0.62, 0.56, 0.38), vec3(0.055, 0.5, 0.45), 1 - exp(0 - deep * 0.75))
+    lagoon = mix(bay, vec3(0.015, 0.27, 0.31), eased(2.5, 14, deep + (ripple.y - 0.5) * 1.5))
+    colour = mix(lagoon, ocean, eased(7, 36, deep + (wide - 0.5) * 9))
+
+    # Foam: tops that fall over, a web that they leave behind, and lines that come in to the beach.
+    tight = max(r.white, eased(0.75, 1.5, high) * eased(5, 11, sea.wind))
+    edit web = ripple.y + 0.2
+    if away < 260: web = web + (threads(rest.x * 0.34, rest.z * 0.34, t * 0.12) - web) * eased(260, 120, away)
+    # Not on all tops at once.
+    falls = eased(0.36, 0.62, noise(vec3(along * 0.021 - t * 0.17, t * 0.05, across * 0.034)))
+    tops = eased(0.78, 0.98, tight * falls * (0.6 + 0.4 * eased(0.3, 0.7, group)) + web * 0.36 - 0.02)
+    trail = eased(0.86, 0.97, web) * falls * eased(-0.2, 0.7, high) * 0.4 * eased(240, 110, away) * eased(4, 10, sea.wind)
+    line = t * 0.085 + wide * 2
+    comes = line - floor(line)
+    reach = clamp(away * 0.0016, 1, 3)
+    out = deep / reach
+    edge = 1 - eased(0.25, 0.8, out + (web - 0.7) * 0.9)
+    second = (1 - eased(0.12, 0.42, abs(out - 3.6 * (1 - comes) - 0.3 + (ripple.y - 0.5) * 1.1))) * eased(0, 0.25, comes) * eased(0.5, 0.85, web + 0.1)
+    foam = min(max(max(tops, trail), max(max(edge, second * 0.85 * eased(10, 5, deep)), foam_seen(white, web, ripple.y))), 1)
+
+    # Lit with a strong hand: the side of a wave that looks at the sun is lighter than it would be.
+    faces = dot(facing, air.sun) - air.sun.y
+    light = add(scale(air.sunlight, 0.4 * sun * max(air.sun.y + faces * 1.1, 0.05)), mix(air.horizon, air.above, 0.55))
+    steep = max(0 - dot(way, facing), 0)
+    mirror = 0.02 + 0.72 * pow(1 - steep, 5)
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    sky_there = mix(air.horizon, air.above, eased(0, 0.7, abs(back.y)))
+    glitter = eased(0.3, 0.9, pow(max(dot(back, air.sun), 0), 180) * (0.4 + ripple.y)) * sun * (1 - 0.6 * eased(300, 2500, away))
+    water = add(mix(times(colour, light), sky_there, mirror), scale(air.sunlight, glitter * 0.75))
+    mix(water, times(vec3(0.86, 0.94, 0.95), scale(light, 0.92 + 0.2 * faces)), foam)
+
+# --- Proofs ---
+
+define flat_sea() -> Sea: new_sea(vec3(0, 0, 0), 0)
+
+define test_waves_go_with_the_wind():
+    edit sea = new_sea(vec3(9, 0, 0))
+    # The longest wave, followed for a second.
+    before = sea.swells[0]
+    roll(edit sea, 1)
+    after = sea.swells[0]
+    require after.along_x > 0
+    came = after.turned - before.turned
+    require abs((came - floor(came)) - before.goes) < 0.001
+
+define test_a_place_is_found_again_under_what_moves_aside():
+    sea = new_sea(vec3(14, 0, 4), 1.2)
+    loop i in 0 until 60:
+        x = i * 7.3 - 200
+        z = i * -3.1 + 40
+        r = rolled(x, z, 0, sea.now, sea.swells, sea.spots)
+        # Who asks over where the water has gone is told how high it stands there.
+        require abs(sea_high(sea, vec3(x + r.x, 0, z + r.z)) - r.high) < 0.05
+
+define test_the_surface_leans_as_it_is_high():
+    sea = new_sea(vec3(10, 0, -3), 0.8)
+    loop i in 0 until 40:
+        at = vec3(i * 5.7, 0, i * 2.9)
+        there = sea_at(sea, at)
+        step = 0.05
+        rises = (sea_high(sea, add(at, vec3(step, 0, 0))) - sea_high(sea, add(at, vec3(-1 * step, 0, 0)))) / (2 * step)
+        require abs(rises + there.facing.x / there.facing.y) < 0.05
+
+define test_the_sea_follows_the_wind():
+    edit sea = new_sea(vec3(3, 0, 0), 0)
+    calm = highest(sea)
+    let_blow(edit sea, vec3(0, 0, 14), 0.5)
+    loop _i in 0 until 6000: roll(edit sea, 1 / 60)
+    require highest(sea) > calm * 3
+    edit along: f32 = 0
+    loop s in sea.swells: along += s.along_z * s.long * s.high
+    # It has turned with it.
+    require along > highest(sea) * 0.4
+
+define test_waves_stay_when_the_world_moves():
+    edit sea = new_sea(vec3(8, 0, 2))
+    before = sea_high(sea, vec3(130, 0, -20))
+    move_sea(edit sea, vec3(100, 0, -50))
+    require abs(sea_high(sea, vec3(30, 0, 30)) - before) < 0.01
+
+define beach(edit sea: Sea):
+    chart_shore(edit sea, vec3(-100, 0, -100), 101, 2, (x: f32, z: f32) -> f32: x * -0.08)
+
+define test_surf_goes_in_to_the_shore():
+    edit sea = new_sea(vec3(6, 0, 0), 0.8)
+    beach(edit sea)
+    # Land is where x is below 0.
+    spot = spot_at(30, 5, sea.now, sea.spots)
+    require abs(spot.out - 30) < 0.5 and spot.in_x < -0.95 and abs(spot.deep - 2.4) < 0.01
+    # Where a top is now, one will be nearer to land soon.
+    top = (s: Sea) -> f32: loop_top(s)
+    first = top(sea)
+    loop _i in 0 until 30: roll(edit sea, 1 / 60)
+    second = top(sea)
+    require second < first - 0.5 or second > first + surf_long * 0.5
+
+define loop_top(sea: Sea) -> f32:
+    edit best: f32 = -9
+    edit at: f32 = 0
+    loop i in 0 until 160:
+        x: f32 = 10 + i * 0.1
+        high = rolled(x, 5, 0, SeaNow{..sea.now, count: 1}, [Swell{..sea.swells[0], high: 0, sharp: 0}], sea.spots).high
+        if high > best:
+            best = high
+            at = x
+    at
+
+define test_swell_is_lower_where_it_is_shallow():
+    edit sea = new_sea(vec3(9, 0, 0), 1)
+    sea.now = SeaNow{..sea.now, surf: 0}
+    open = most_over(sea, 60)
+    beach(edit sea)
+    sea.now = SeaNow{..sea.now, surf: 0}
+    require most_over(sea, 5) < open * 0.35
+
+define most_over(sea: Sea, x: f32) -> f32:
+    edit most: f32 = 0
+    loop i in 0 until 80: most = max(most, abs(sea_high(sea, vec3(x, 0, i * 2 - 80))))
+    most
+
+type Tank: bodies: Column<Body>, space: Space, who: World, sea: Sea
+
+define tank(sea: Sea) -> Tank: Tank{bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), who: new_world(), sea: sea}
+
+define step_on(edit t: Tank):
+    roll(edit t.sea, 1 / 60)
+    float_all(edit t.bodies, t.sea, t.who, 1 / 60)
+    simulate(edit t.bodies, edit t.space, t.who, 1 / 60)
+
+define let_in(edit t: Tank, b: Body) -> Id:
+    id = create(edit t.who)
+    put(edit t.bodies, t.who, id, b)
+    id
+
+define test_wood_floats_and_stone_sinks():
+    edit t = tank(flat_sea())
+    wood = let_in(edit t, Body{..body(box(vec3(1, 1, 1)), vec3(0, 2, 0)), mass: 600})
+    stone = let_in(edit t, Body{..body(box(vec3(1, 1, 1)), vec3(5, 0, 0)), mass: 2600})
+    loop _i in 0 until 600: step_on(edit t)
+    # 600 of 1025 kilos: 59 hundredths of it are under.
+    at = t.bodies.items[wood.slot].at.y
+    require abs(at + 0.085) < 0.04
+    require t.bodies.items[stone.slot].at.y < -8
+
+define test_a_hull_rights_itself_and_rides_the_waves():
+    edit t = tank(new_sea(vec3(9, 0, 2), 0.8))
+    boat = let_in(edit t, Body{..body(box(vec3(2.4, 1.2, 7)), vec3(0, 0.5, 0)), mass: 6000, turned: quat_about(vec3(0, 0, 1), 0.7)})
+    edit worst: f32 = 0
+    loop i in 0 until 1800:
+        step_on(edit t)
+        if i > 600:
+            b = t.bodies.items[boat.slot]
+            worst = max(worst, abs(b.at.y - sea_high(t.sea, b.at)))
+            require turn(b.turned, vec3(0, 1, 0)).y > 0.6
+    require worst < 1
+
+define test_a_boat_goes_where_it_is_steered():
+    edit t = tank(new_sea(vec3(5, 0, 0)))
+    boat = let_in(edit t, Body{..body(box(vec3(2, 1, 6)), vec3(0, 0.2, 0)), mass: 4000})
+    loop _i in 0 until 480:
+        t.bodies.items[boat.slot] = drive(t.bodies.items[boat.slot], t.sea, 3, 0, 1 / 60)
+        step_on(edit t)
+    ahead = t.bodies.items[boat.slot].at
+    require ahead.z > 12 and abs(ahead.x) < 6
+    loop _i in 0 until 240:
+        t.bodies.items[boat.slot] = drive(t.bodies.items[boat.slot], t.sea, 3, 1, 1 / 60)
+        step_on(edit t)
+    bow = turn(t.bodies.items[boat.slot].turned, vec3(0, 0, 1))
+    # To the right of who looks along z is towards -x.
+    require bow.x < -0.5
+
+define test_a_ship_leaves_foam_behind():
+    sea = new_sea(vec3(4, 0, 0))
+    edit wakes: list of Copy = []
+    edit lefts: list of WakeEnd = []
+    edit now = sea
+    loop i in 0 until 120:
+        now.now.time = i / 60
+        let_foam_go(edit wakes, edit lefts, now, 0, Body{..body(box(vec3(2, 1, 6)), vec3(0, 0, i / 10)), speed: vec3(0, 0, 6)})
+    require length(wakes) > 5 and length(wakes) < 12
+    # Each begins where the one before ended.
+    require distance(vec3(wakes[2].size.x, wakes[2].size.y, wakes[2].size.z), wakes[3].at) < 0.0001
+
+define test_tiles_cover_what_is_seen_once():
+    sea = new_sea(vec3(4, 0, 0))
+    v = View{width: 900, height: 600, dense: 1, time: 0, step: 0, eye: eye_at(vec3(3, 5, 2), vec3(40, 0, 60), 0.9), light: day(12), lamps: []}
+    all = tiles_in(sea, v, 1)
+    require length(all) > 60 and length(all) < 420
+    loop far in [16.0, 30.0, 200.0, 1500.0]:
+        p = add(v.eye.from, scale(norm(vec3(37, 0, 58)), far))
+        edit over = 0
+        loop c in all:
+            side = c.paint.z * cells
+            if p.x >= c.paint.x and p.x < c.paint.x + side and p.z >= c.paint.y and p.z < c.paint.y + side: over += 1
+        require over is 1
+
+define test_waves_are_the_same_for_who_knows_the_depth():
+    sea = new_sea(vec3(9, 0, 2), 0.8)
+    here = ShoreSpot{deep: open_deep, out: 4000, in_x: 0, in_z: 0}
+    loop i in 0 until 20:
+        a = rolled(i * 9, i * -4, 0, sea.now, sea.swells, sea.spots)
+        require rolled_over(i * 9, i * -4, 0, sea.now, sea.swells, here).high is a.high
