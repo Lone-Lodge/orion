@@ -22,10 +22,6 @@ python3 -m http.server -d examples/island 8099   # http://localhost:8099
 
 A step uses only the world and the moves, so it is the same natively and in a page, and goes on
 the same way after it has been saved and opened. A touch screen gets fewer people, smaller
-ruins and simpler light (`go_light`). The nearest people have faces of `folk`, which are made one in a picture
-after the first pictures, and those far away have a head of two round things.
-
-It shows faces of `face`, so [LICENSE-ICT-FaceKit](../../orbs/face/LICENSE-ICT-FaceKit) and
-[LICENSE-skin](../../orbs/face/LICENSE-skin) have to follow with it.
+ruins and simpler light (`go_light`).
 
 It takes about a minute and a half to build.
