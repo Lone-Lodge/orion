@@ -70,6 +70,8 @@ define main():
   from where it should be, 0.6 to begin with. A look of your own is made with
   `own_look(f, cut: true)`.
 - **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
+- **`seen_bent(copies)`** is for things whose look draws them nearer with `bent_away`, since they are seen from
+  farther off than 900 metres. What is not in sight is left out of them as of all else.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **Light bounces** from what is lit to what is not, also from what is outside of the
@@ -142,7 +144,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |

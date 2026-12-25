@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
+  water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
+  (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
+- **`hero` swims and dives** - up with jump, down with grab, and out of the water on a beach, a quay or a boat. `water_at`
+  in `adventure` tells it how high the water stands.
+- **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+  near by and one for far away. `examples/playset` is a land with towns and castles of them.
+- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
+  painted ones, with strokes that hold from the street and from far above.
+- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
+  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
+  `examples/continent` is one to draw, and to go down into.
+- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
+  of one's own for what is far away. Shallow water is green a longer way out.
+- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
+- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
+  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
+  in `terrain` says how high one stands on a bridge.
 - **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
   eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
   surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`
@@ -42,7 +60,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`clay` orb** - rock to shape by hand: pull it out, dig in it, smooth it, let a cliff loose in the air. Overhangs
   and arches, only what is touched is made again, and the strokes are all there is to save. `examples/cliff`
   is cliffs among the clouds, where a ring on top becomes a castle that stays when the rock is changed.
-- **`castle_lines` and `castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
+- **`castle_lines`, `castle_rules` and `plain_castle_rules` in `plan`** - a ring becomes a castle: a wall with towers and a gate, a keep with
   turrets, and houses, where there is ground to stand on.
 - **`look_around` in `fracture`** - a game that waits behind a menu finds out meanwhile what holds
   up what in its buildings.

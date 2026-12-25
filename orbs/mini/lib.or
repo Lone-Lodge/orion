@@ -4,6 +4,7 @@
 #   Dye  dye  dyed  chunk  worn_in
 #   Bit  clay_bit  hard_bit  Figure  cast  posed  joints  walk_turns  walk_high
 #   Paint  new_paint  in_paint  paint_pixels  ground_look  water_look
+#   land_things  land_plain  land_ground  land_water
 #
 #   stone = dyed(chunk(vec3(1, 0.6, 0.7), 0.1), dye(vec3(0.6, 0.6, 0.65)))
 #   paint = new_paint()
@@ -16,6 +17,7 @@ use gpu
 use math
 use render
 use sculpt
+use sea (SeaNow, ShoreSpot, Swell, painted_water)
 use shader
 use shape
 
@@ -230,6 +232,27 @@ public define ground_look() -> Look: own_look(shader_of(paint_ground))
 # no example: needs a graphics card - proven by examples/tabletop
 public define water_look() -> Look: own_look(shader_of(paint_water))
 
+# --- A whole land ---
+
+# Pixels for what is seen both from the street and from high above: the strokes are about as large in the picture
+# wherever the eye is, and change size without anybody seeing it. For `far_look` and `Style` in `vista`.
+# What has dyes in its corners:
+# no example: runs on the card - proven by examples/playset
+public define land_things() -> text: shader_of(paint_land_thing)
+
+# What has only the colour of its copy.
+# no example: runs on the card - proven by examples/playset
+public define land_plain() -> text: shader_of(paint_land_plain)
+
+# The ground: its colour is that of the corners, steep rock is laid in strokes across, and there is a wet edge along
+# the shore. `on.x` is how deep it is under water, and `on.y` is 1 where the water is painted on the ground.
+# no example: runs on the card - proven by examples/playset
+public define land_ground() -> text: shader_of(paint_land_ground)
+
+# Water with foam along the shores. `on.x` is how deep it is.
+# no example: runs on the card - proven by examples/playset
+public define land_water() -> text: shader_of(paint_land_water)
+
 define softly(low: f32, high: f32, x: f32) -> f32:
     t = clamp((x - low) / (high - low), 0, 1)
     t * t * (3 - 2 * t)
@@ -339,6 +362,109 @@ define paint_water(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictur
     colour = mix(mix(deep, vec3(0.2, 0.66, 0.68), streak * 0.5), vec3(0.85, 0.95, 0.95), foam)
     k = Skin{colour: colour, facing: uneven(vec3(0, 1, 0), vec3(fast.x, 0, fast.z), 0.22), rough: 0.3 + 0.5 * foam, metal: 0, glow: 0}
     finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
+
+# Noise that is turned askew and bent a little, cheap enough for all of a picture.
+define dab(p: Vec3, fine: f32) -> Vec4:
+    q = vec3((p.x * 0.8 - p.z * 0.52 + p.y * 0.3) * fine, (p.y * 0.86 + p.x * 0.31 - p.z * 0.4) * fine, (p.z * 0.74 + p.x * 0.5 + p.y * 0.41) * fine)
+    noise_slope(vec3(q.x + sin(q.z * 1.3 + q.y) * 0.34, q.y + sin(q.x * 1.1) * 0.3, q.z + sin(q.x * 1.4 - q.y) * 0.34))
+
+# Two sizes of strokes, the smaller half as large as the larger: `large` and `small` are how light they are, and `slope`
+# which way they lean. `many` is how many of the small there are to a metre one metre away, and `most` how many at most.
+type Strokes: large: f32, small: f32, slope: Vec3
+
+define strokes_from(p: Vec3, away: f32, many: f32, most: f32) -> Strokes:
+    size = log2(min(many / max(away, 0.1), most))
+    step = floor(size)
+    part = softly(0.2, 0.8, size - step)
+    fine = pow(2, step)
+    a = dab(p, fine * 0.5)
+    b = dab(p, fine)
+    c = dab(p, fine * 2)
+    small = mix(vec3(b.x, b.y, b.z), vec3(c.x, c.y, c.z), part)
+    Strokes{large: a.w + (b.w - a.w) * part, small: b.w + (c.w - b.w) * part, slope: small}
+
+# On a thing. Far away it is so small that one size of strokes does for both.
+define strokes_on(p: Vec3, away: f32) -> Strokes:
+    if away < 260: return strokes_from(p, away, 110, 8)
+    a = dab(p, 0.4)
+    Strokes{large: a.w, small: a.w, slope: vec3(a.x, a.y, a.z)}
+
+define paint_land_thing(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    kind = kind_in(s.on.x)
+    dye_there = colour_in(s.on.x)
+    laid_on(s, kind, if kind < 2.5 then dye_there else times(dye_there, s.paint), s.on.y, air, lamps, near_shade, far_shade, lamp_shade, open)
+
+define paint_land_plain(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    laid_on(s, 0, s.paint, 0, air, lamps, near_shade, far_shade, lamp_shade, open)
+
+define laid_on(s: Surface, kind: f32, plain: Vec3, worn_there: f32, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    away = distance(s.place, air.eye)
+    n = strokes_on(vec3(s.own.x, s.own.y * 0.6, s.own.z), away)
+    facing = norm(s.facing)
+    leaf = kind > 3.5 and kind < 4.5
+    leaves = if leaf then softly(0.45, 0.55, n.small) * 0.4 - 0.22 else 0
+    up = facing.y
+    worn = clamp(worn_there, 0, 1) * (0.65 + 0.7 * n.small)
+    hollow = clamp(0 - worn_there, 0, 1)
+    laid = 1 + (n.large - 0.5) * 0.5 + (n.small - 0.5) * 0.3 + leaves + up * 0.14
+    # Leaves are cold in the shade and warm where the sun is.
+    tone = if leaf then mix(scale(vec3(0.78, 0.98, 0.95), 1), vec3(1.75, 1.6, 0.85), softly(0.15, 0.95, up * 0.55 + 0.35 + (n.large - 0.5) * 0.7)) else vec3(1, 1, 1)
+    base = shaded(scale(times(plain, tone), laid), clamp(hollow * 0.85 + max(0 - up, 0) * 0.3, 0, 1))
+    lifted = add(scale(plain, 1.5), scale(vec3(0.09, 0.075, 0.05), 0.6 + magnitude(plain)))
+    is_metal = kind is 1 or kind is 5
+    band = if is_metal then 0.62 + 0.75 * softly(-0.1, 0.55, up + (n.large - 0.5) * 0.5) - 0.25 * softly(0.65, 1, up) else 1
+    colour = scale(mix(base, lifted, worn * (if is_metal then 0.95 else 0.6)), band)
+    k = Skin{colour: colour, facing: uneven(facing, turn(s.turned, n.slope), 0.1), rough: if is_metal then 0.36 else 0.66, metal: if is_metal then 0.45 else 0, glow: if kind is 2 or kind is 6 then 1.1 else 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    rim = if leaf or air.mist < 0 then 0 else pow(1 - clamp(dot(facing, norm(sub(air.eye, s.place))), 0, 1), 3) * (0.2 + 0.4 * max(up, 0)) * (1 - hollow) * (1 - softly(60, 300, away))
+    finished(add(light, scale(add(scale(air.horizon, 0.5), scale(colour, 0.9)), rim)), s.place, air)
+
+# How far up in its slab of rock a place is, 0 to 1, and how much it lies in the shade of the one above.
+define slab_at(high: f32, thick: f32) -> Vec2:
+    part = high / thick - floor(high / thick)
+    vec2(softly(0.05, 0.95, part), 1 - softly(0.02, 0.24, part))
+
+# Large slabs always, and thinner ones in them for whoever comes closer.
+define rock_at(paint: Vec3, p: Vec3, away: f32, n: Strokes) -> Vec3:
+    bent = dab(p, 0.012)
+    large = slab_at(p.y + (bent.w - 0.5) * 110 + (n.large - 0.5) * 7, 34)
+    thin = slab_at(p.y + (bent.w - 0.5) * 60 + (n.large - 0.5) * 2.4, 6.5)
+    near = 1 - softly(180, 620, away)
+    under = clamp(large.y * 0.8 + thin.y * near * 0.8, 0, 1)
+    shaded(scale(paint, (0.82 + 0.34 * large.x) * (1 + (thin.x - 0.5) * 0.4 * near) + (n.small - 0.5) * 0.4), 0.45 * under)
+
+define paint_land_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, sea: SeaNow, swells: list of Swell) -> Vec4:
+    away = distance(s.place, air.eye)
+    if s.on.x > 0 and s.on.y > 0.5: return finished(water_from(s, s.on.x, 1, air, sea, swells), s.place, air)
+    p = s.own
+    n = strokes_from(p, away, 170, 4)
+    facing = norm(s.facing)
+    # The colour goes both warmer and colder round what it is, in patches with an edge.
+    patch = softly(0.3, 0.7, n.large * 0.8 + n.small * 0.2)
+    cold = times(s.paint, vec3(0.8, 0.9, 0.92))
+    sunny = times(s.paint, vec3(1.24, 1.14, 0.84))
+    dabs = softly(0.56, 0.61, n.small)
+    flat = scale(mix(cold, sunny, patch), 0.95 + 0.13 * dabs)
+    # Rock lies in slabs across the hill, light along the upper edge of each and violet under it.
+    steep = 1 - softly(0.68, 0.8, facing.y + (n.small - 0.5) * 0.16)
+    rock = if steep > 0 then rock_at(s.paint, p, away, n) else flat
+    # Wet sand by the water, and a line where the last wave was.
+    shore = 1 - softly(0.1, 0.7, 0 - s.on.x)
+    wet = if s.on.x > -3 and s.on.x < 0.5 then shore * 0.45 else 0
+    colour = scale(mix(flat, rock, steep), 1 - wet)
+    slope = scale(n.slope, 0.16 + 0.2 * steep)
+    k = Skin{colour: colour, facing: uneven(facing, slope, 0.7), rough: 0.94, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+# The water of `sea`, painted, whether it is a sea or a lake. `own.y` is how high it lies.
+define water_from(s: Surface, deep: f32, sun: f32, air: Air, sea: SeaNow, swells: list of Swell) -> Vec3:
+    feels = if abs(s.own.y - sea.level) < 1 then deep else min(deep, 6)
+    painted_water(s.place, s.own, ShoreSpot{deep: feels, out: 4000, in_x: 0, in_z: 0}, distance(s.place, air.eye), 0, sun, air, sea, swells)
+
+define paint_land_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, sea: SeaNow, swells: list of Swell) -> Vec4:
+    if s.on.x < -0.3: return vec4(0, 0, 0, 0)
+    sun = sun_at(s.place, vec3(0, 1, 0), air, near_shade, far_shade)
+    finished(water_from(s, max(s.on.x, 0), sun, air, sea, swells), s.place, air)
 
 # ----- Tests (`orbit test` runs these) -----
 

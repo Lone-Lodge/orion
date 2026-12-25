@@ -171,6 +171,24 @@ public define only_shadow(c: Copies) -> Copies:
     more["only_shadow"] = c.items
     Copies{..c, more: more}
 
+# For things that `c.look` and `c.depth` draw nearer than they are with `bent_away`, since they are
+# seen from farther off than `render` reaches: what is not in sight is left out of them too. The
+# sun has another `eye` in `Air`, and for it they are drawn where they are.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define seen_bent(c: Copies) -> Copies:
+    edit more = c.more
+    more["bent"] = c.items
+    Copies{..c, more: more}
+
+# Beyond so many metres `bent_away` brings everything nearer.
+straight = 600
+
+# How far away a look draws what is `away` metres off, so that all there is in the world comes
+# within the 900 metres that `render` sees. What is behind stays behind.
+public define bent_away(away: f32) -> f32:
+    example bent_away(600) is 600
+    if away <= straight then away else straight + 404 * (pow(away / straight, 0.15) - 1)
+
 # The same things as `c`, but with the model `m`, that has fewer corners, for those that are
 # `beyond` so many metres away. Can be done again with what comes last in the answer.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -1800,7 +1818,7 @@ define put_together(f: Flat, drawn: Picture, last: Last) -> Vec4:
 # What decides whether a thing is seen: six planes that it has to be inside of, and how
 # small it may be, `least` for every metre away and `least_flat` wherever it is. `eye` is
 # that of the picture also when it is the sun that looks.
-type Sight: left: Vec4, right: Vec4, under: Vec4, over: Vec4, near: Vec4, far: Vec4, eye: Vec3, least: f32, least_flat: f32, reach: f32, from: f32, until: f32, corners: u32, count: u32, off: f32, off_flat: f32, across: f32, down: f32, room: u32
+type Sight: left: Vec4, right: Vec4, under: Vec4, over: Vec4, near: Vec4, far: Vec4, eye: Vec3, least: f32, least_flat: f32, reach: f32, from: f32, until: f32, corners: u32, count: u32, off: f32, off_flat: f32, across: f32, down: f32, room: u32, bent: u32
 
 define sight_of(seen: Mat4, eye: Vec3, least: f32, least_flat: f32, off: f32, off_flat: f32) -> Sight:
     x = vec4(seen.a.x, seen.b.x, seen.c.x, seen.d.x)
@@ -1808,7 +1826,7 @@ define sight_of(seen: Mat4, eye: Vec3, least: f32, least_flat: f32, off: f32, of
     z = vec4(seen.a.z, seen.b.z, seen.c.z, seen.d.z)
     w = vec4(seen.a.w, seen.b.w, seen.c.w, seen.d.w)
     Sight{left: plane(add4(w, x)), right: plane(add4(w, scale4(x, -1))), under: plane(add4(w, y)), over: plane(add4(w, scale4(y, -1))),
-        near: plane(z), far: plane(add4(w, scale4(z, -1))), eye: eye, least: least, least_flat: least_flat, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: off, off_flat: off_flat, across: 0, down: 0, room: 0}
+        near: plane(z), far: plane(add4(w, scale4(z, -1))), eye: eye, least: least, least_flat: least_flat, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: off, off_flat: off_flat, across: 0, down: 0, room: 0, bent: 0}
 
 define plane(p: Vec4) -> Vec4:
     scale4(p, 1 / max(magnitude(vec3(p.x, p.y, p.z)), 0.000001))
@@ -1828,8 +1846,18 @@ define is_ball_seen(at: Vec3, r: f32, s: Sight) -> truth:
     is_ball_in(at, r, s)
 
 define is_ball_in(at: Vec3, r: f32, s: Sight) -> truth:
-    if beside(s.left, at, r) or beside(s.right, at, r) or beside(s.under, at, r) or beside(s.over, at, r): return false
-    not beside(s.near, at, r) and not beside(s.far, at, r)
+    ball = drawn_ball(at, r, s)
+    p = vec3(ball.x, ball.y, ball.z)
+    if beside(s.left, p, ball.w) or beside(s.right, p, ball.w) or beside(s.under, p, ball.w) or beside(s.over, p, ball.w): return false
+    not beside(s.near, p, ball.w) and not beside(s.far, p, ball.w)
+
+# Where the ball is drawn, and in `w` its reach: that is no more smaller than its nearest part.
+define drawn_ball(at: Vec3, r: f32, s: Sight) -> Vec4:
+    away = distance(at, s.eye)
+    if s.bent is 0 or away <= straight: return vec4(at.x, at.y, at.z, r)
+    p = add(s.eye, scale(sub(at, s.eye), bent_away(away) / away))
+    near = max(away - r, straight)
+    vec4(p.x, p.y, p.z, r * bent_away(near) / near)
 
 # Whether a piece of `it` is drawn: some of it is in sight, it is fine enough itself, and what
 # comes instead is not.
@@ -1917,7 +1945,8 @@ define mark_seen(i: number, edit marks: list of u32, items: list of Copy, sight:
         lowest = left - rest
         left = rest
         j = bits_in(lowest - 1)
-        if is_hidden(items[first + j].at, sight.reach * largest_of(items[first + j].size), sight, air, squares, larger, largest): word = word - lowest
+        ball = drawn_ball(items[first + j].at, sight.reach * largest_of(items[first + j].size), sight)
+        if is_hidden(vec3(ball.x, ball.y, ball.z), ball.w, sight, air, squares, larger, largest): word = word - lowest
     marks[i] = word as u32
 
 # The same for each piece of each thing: first all of the first thing.
@@ -2291,7 +2320,7 @@ define sort_out(edit r: Render, all: list of Copies, sight: Sight, shades_only: 
 define in_sight(all: list of Copies, sight: Sight) -> list of Copies:
     loop c in all:
         ball = c.within
-        collect if ball.w <= 0 or is_ball_in(vec3(ball.x, ball.y, ball.z), ball.w, sight) then c else nothing_of(c)
+        collect if ball.w <= 0 or is_ball_in(vec3(ball.x, ball.y, ball.z), ball.w, sight_for(c, sight)) then c else nothing_of(c)
 
 # None of them, in their place among the others.
 define nothing_of(c: Copies) -> Copies: Copies{..c, items: Given{..c.items, count: 0}}
@@ -2316,7 +2345,7 @@ define mark_all(edit r: Render, all: list of Copies, sight: Sight, air: Given, s
                 none then compute(r.sorting.mark, [marks, c.items, mine, air] + squares)
 
 define sight_for(c: Copies, sight: Sight) -> Sight:
-    Sight{..sight, reach: c.model.reach, from: c.from, until: if c.until >= far_away then 1000000 else c.until, corners: c.model.count as u32, count: choices(c) as u32}
+    Sight{..sight, reach: c.model.reach, from: c.from, until: if c.until >= far_away then 1000000 else c.until, corners: c.model.count as u32, count: choices(c) as u32, bent: if has(c.more, "bent") then sight.bent else 0}
 
 # Lays out what was marked, without gaps: `marks`, what was marked `earlier`, or what is in the
 # marks but was not then, as `late`. Each step is taken for all of them before the next, since a
@@ -2365,14 +2394,15 @@ define gather_up(gather: Work, w: Sorted, given: list of Given):
 
 define no_sight() -> Sight:
     nowhere = vec4(0, 0, 0, 0)
-    Sight{left: nowhere, right: nowhere, under: nowhere, over: nowhere, near: nowhere, far: nowhere, eye: vec3(0, 0, 0), least: 0, least_flat: 0, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: 0, off_flat: 0, across: 0, down: 0, room: 0}
+    Sight{left: nowhere, right: nowhere, under: nowhere, over: nowhere, near: nowhere, far: nowhere, eye: vec3(0, 0, 0), least: 0, least_flat: 0, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: 0, off_flat: 0, across: 0, down: 0, room: 0, bent: 0}
 
 # What the eye sees, drawn as how far away it is, and nothing of what is behind other things.
 # First comes what is not behind anything in the picture before. By how far away that is it is
 # asked again for all, and what was missing is added: so nothing is left out that is seen.
 define find_seen(edit r: Render, air: Air, all: list of Copies):
     here = r.made[0]
-    sight = sight_of(air.seen, air.eye, air.lens.y / r.height * 0.5, 0, air.lens.y / r.height * 2 * r.fault * level_faults[level_of(r)], 0)
+    # Only for the eye is anything drawn nearer than it is.
+    sight = Sight{..sight_of(air.seen, air.eye, air.lens.y / r.height * 0.5, 0, air.lens.y / r.height * 2 * r.fault * level_faults[level_of(r)], 0), bent: 1}
     lent = one(air)
     if not hides_any(r, all):
         sort_out(edit r, all, sight, false)
@@ -3167,6 +3197,23 @@ define test_what_is_beside_the_picture_is_not_seen():
     require not is_seen(copy(add(v.eye.at, vec3(0, 40, 0)), small, small), s) and is_seen(copy(add(v.eye.at, vec3(0, 40, 0)), scale(small, 60), small), s)
     require not is_seen(copy(v.eye.at, scale(small, 0.01), small), s)
     require not is_seen(copy(v.eye.at, small, small), Sight{..s, until: 5})
+
+define test_what_is_drawn_nearer_is_seen_where_it_is_drawn():
+    v = morning()
+    s = Sight{..sight_of(air_of(v).seen, v.eye.from, 0, 0, 0, 0), reach: 1, until: 1000000}
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    far = copy(add(v.eye.from, scale(ahead, 5000)), vec3(10, 10, 10), vec3(1, 1, 1))
+    require not is_seen(far, s) and is_seen(far, Sight{..s, bent: 1})
+    require not is_seen(copy(add(v.eye.from, scale(ahead, 0 - 5000)), vec3(10, 10, 10), vec3(1, 1, 1)), Sight{..s, bent: 1})
+    # Every part of a ball is drawn inside the ball that is asked about, also where it begins to bend.
+    loop k in 0 until 40:
+        at = add(v.eye.from, scale(ahead, 500 + k * 60))
+        ball = drawn_ball(at, 90, Sight{..s, bent: 1})
+        loop n in 0 until 12:
+            part_of = add(at, scale(norm(vec3(sin(n), cos(n * 2), sin(n * 3 + 1))), 90))
+            away = distance(part_of, v.eye.from)
+            drawn = add(v.eye.from, scale(sub(part_of, v.eye.from), bent_away(away) / away))
+            require distance(drawn, vec3(ball.x, ball.y, ball.z)) <= ball.w + 0.01
 
 define test_the_seen_come_without_gaps_and_in_order():
     empty = copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0, 0, 0))
