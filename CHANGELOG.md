@@ -13,6 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
@@ -43,6 +46,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
   `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
   `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
+- **`terrain` orb** - ground and biomes without end, made from a number and the lines drawn
+  on it: rivers that run downhill, ridges, lakes, shores, and roads that cross water on
+  bridges. Only what is near is made, finely by the eye and coarsely far away, and it is the
+  same on every machine. `examples/wilds` is a country to draw on.
 - **`fracture` orb** - walls, houses and anything of many blocks that break where they are
   hit and fall when they have lost what carried them, the same way every time. What stands
   costs next to nothing. `examples/ruins` is a town to tear down, with time to turn back.

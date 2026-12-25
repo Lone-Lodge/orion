@@ -1,0 +1,1474 @@
+# path - who is to go somewhere finds the way there, also when a wall has just come down.
+#
+#   new_paths  survey                 a map of where one can walk, kept up with `physics`
+#   way  can_reach  height_at  spots  ask the map
+#   walker  guide                     many at once, who keep out of each other's way
+#
+#   type Game: who: World, bodies: Column<Body>, space: Space, paths: Paths
+#
+#   edit g = Game{.., paths: new_paths(vec3(-40, 0, -40), vec3(40, 0, 40))}
+#   put(edit g.paths.walkers, g.who, id, walker(vec3(0, 0, 0), vec3(10, 0, 5)))
+#
+#   survey(edit g.paths, g.bodies, g.space, g.who)
+#   guide(edit g.paths, g.who)          and then go as `wish` says
+#
+# The map is made of what stands in `physics`, whatever it is, and only where something has
+# changed is it made again. The same steps give the same ways. See README.md.
+
+use math
+use physics
+use world
+
+# A place to stand: how high it is, which of its tile's rooms it is in, and how dear it is
+# to cross, 1 in the open and more beside a wall or an edge.
+public type Floor: y: f32, room: u32, dear: f32
+
+# From a tile's room `room` one comes to room `to_room` of tile `to_tile`, at `at`.
+public type Door: room: u32, to_tile: u32, to_room: u32, at: Vec3
+
+# A square of the map, 16 cells each way. Cell `i` has the floors `firsts[i] until firsts[i + 1]`,
+# the lowest first, and a room is floors that one can walk between without leaving the tile.
+public type Tile: firsts: list of u32, floors: list of Floor, rooms: number, doors: list of Door
+
+# All rooms after each other: room `r` of tile `t` is number `starts[t] + r`, and has the
+# doors `firsts[n] until firsts[n + 1]`. Between two rooms of the same `land` there is a way.
+public type Rooms: starts: list of u32, firsts: list of u32, doors: list of Door, lands: list of u32
+
+# A body as it was when it was put on the map, and the room it took. `turn` is 0 when it is not on it.
+public type Stood: turn: u32, at: Vec3, turned: Quat, size: Vec3, round: f32, hull: u32, parts: u32, low: Vec3, high: Vec3
+
+# The map, and those who walk by it. Set these before the first `survey`:
+#   cell      metres from one place that is looked at to the next
+#   wide      from the middle of a walker to its side
+#   high      how much room it needs over the floor
+#   climb     the highest step it takes
+#   steep     how flat it is where one can stand: 1 is level, 0 a wall
+#   lowest    under this nobody walks: the sea
+#   minds     bits: a body is in the way if it has one of them in its `group`
+# And these whenever you like:
+#   tiles     squares of the map that at most are made again in one `survey`
+#   pace      steps from one time that it is made again to the next, so that rubble can settle
+#   plans     walkers that at most are given a new way in one `guide`, and a sixth of it to
+#             those who have one already that may be better now
+public type Paths: low: Vec3, across: number, deep: number, cell: f32, wide: f32, high: f32, climb: f32, steep: f32, lowest: f32, minds: u32, tiles: number, pace: number, plans: number, since: number, grid: list of Tile, waits: list of truth, rooms: Rooms, stood: list of Stood, taken: list of u32, made: truth, walkers: Column<Walker>, ways: Column<Way>
+
+# Somebody on the way to `goal`, at most `fast` metres a second. Tell `at` and `speed` before each
+# `guide`, and it answers in the others:
+#   wish      the way and the speed to go now
+#   there     it has come as far as it can
+#   reaches   the way goes all the way to the goal; else as near as one can come
+public type Walker: goal: Vec3, fast: f32, wide: f32, at: Vec3, speed: Vec3, wish: Vec3, there: truth, reaches: truth, asks: u8, next: u32, planned: Vec3, waited: u32, rests: u32
+
+# A way over the map: go straight from each point to the next.
+public type Way: points: list of Vec3, reaches: truth
+
+side = 16
+in_tile = 256
+no_room = 4294967295
+nowhere_at_all = -1.0e9
+origin = Vec3{x: 0, y: 0, z: 0}
+
+# --- The map ---
+
+# A map from one corner to the other, seen from above, for somebody of this size.
+public define new_paths(low: Vec3, high: Vec3, wide: f32 = 0.3, tall: f32 = 1.8, cell: f32 = 0.3) -> Paths:
+    example new_paths(vec3(0, 0, 0), vec3(10, 0, 5)).across is 3
+    require high.x > low.x and high.z > low.z and cell > 0
+    across = to_whole(ceil((high.x - low.x) / (cell * side)))
+    deep = to_whole(ceil((high.z - low.z) / (cell * side)))
+    edit firsts: list of u32 = []
+    loop _i in 0 to in_tile: firsts = append(firsts, 0 as u32)
+    bare = Tile{firsts: firsts, floors: [], rooms: 0, doors: []}
+    edit grid: list of Tile = []
+    edit waits: list of truth = []
+    loop _i in 0 until across * deep:
+        grid = append(grid, bare)
+        waits = append(waits, true)
+    Paths{low: low, across: across, deep: deep, cell: cell, wide: wide, high: tall, climb: 0.35, steep: 0.6, lowest: nowhere_at_all, minds: 4294967295, tiles: 24, pace: 8, plans: 6, since: 0, grid: grid, waits: waits, rooms: Rooms{starts: [], firsts: [], doors: [], lands: []}, stood: [], taken: [], made: false, walkers: new_column(), ways: new_column()}
+
+# Something solid on its way into the map. `kind` is 0 for a box, 1 for what is round, 2 for a hull
+# and 3 for three corners of ground, which then are `at`, `size` and `third`.
+type Lump: kind: u8, hull: u32, round: f32, low: Vec3, high: Vec3, at: Vec3, turned: Quat, size: Vec3, third: Vec3
+
+# How high above the cell something goes, from `low` to `high`, and whether one can stand on it.
+type Span: cell: u32, low: f32, high: f32, flat: truth
+
+nobody_stood = Stood{turn: 0, at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0, y: 0, z: 0}, round: 0, hull: 0, parts: 0, low: Vec3{x: 0, y: 0, z: 0}, high: Vec3{x: 0, y: 0, z: 0}}
+
+# Looks at what has changed among the bodies, and makes the map again there: call it after
+# each step. What moves is not on the map until it lies still. The first time everything
+# is new; after that it costs nearly nothing until something is built or falls.
+# no example: needs a world - proven by test_a_wall_is_gone_round_until_it_is_down
+public define survey(edit paths: Paths, bodies: Column<Body>, space: Space, world: World):
+    look_for_news(edit paths, bodies, space, world)
+    paths.since += 1
+    if paths.made and paths.since < paths.pace: return
+    edit todo: list of u32 = []
+    most_now = if paths.made then paths.tiles else length(paths.grid)
+    loop t, waits_now in paths.waits:
+        if waits_now and length(todo) < most_now: todo = append(todo, t as u32)
+    if length(todo) is 0: return
+    paths.since = 0
+    loop t in todo: paths.waits[t] = false
+    made = tiles_of(paths, todo, lumps_in(paths, todo, space.forms), space.forms)
+    edit news: list of u32 = []
+    loop i, t in todo:
+        if not (paths.grid[t].floors is made[i].floors and paths.grid[t].firsts is made[i].firsts):
+            paths.grid[t] = made[i]
+            news = append(news, t)
+    if length(news) is 0 and paths.made: return
+    hang_doors(edit paths, news)
+    paths.rooms = rooms_of(paths.grid)
+    paths.made = true
+    tell_walkers(edit paths, world, news)
+
+# Is it something that stands there, as far as one can see now? What has only just come
+# loose and hardly moves is in the way like before.
+define is_in_the_way(b: Body, minds: u32) -> truth:
+    not b.ghost and b.group & minds is not 0 and (is_resting(b) or dot(b.speed, b.speed) + dot(b.spin, b.spin) < (if b.mass > 0 then 0.02 else 0.0000001))
+
+define look_for_news(edit paths: Paths, bodies: Column<Body>, space: Space, world: World):
+    loop slot in 0 until max(length(bodies.items), length(paths.stood)):
+        if slot >= length(paths.stood): paths.stood = append(paths.stood, nobody_stood)
+        was = paths.stood[slot]
+        there = slot < length(bodies.items) and slot < length(world.turns) and world.turns[slot] is not 0 and bodies.turns[slot] is world.turns[slot]
+        if there or was.turn is not 0:
+            # Who has hardly moved is left as it was, also when somebody bumps into it.
+            same = there and was.turn is world.turns[slot] and is_as_stood(was, bodies.items[slot])
+            # Those who walk by the map keep out of each other's way without being on it.
+            walks = there and slot < length(paths.walkers.turns) and paths.walkers.turns[slot] is world.turns[slot]
+            stands_now = there and not same and not walks and is_in_the_way(bodies.items[slot], paths.minds)
+            if not same and (stands_now or was.turn is not 0):
+                if was.turn is not 0: mark(edit paths, was.low, was.high)
+                if stands_now:
+                    now = stood_as(bodies.items[slot], world.turns[slot])
+                    mark(edit paths, now.low, now.high)
+                    paths.stood[slot] = now
+                else:
+                    paths.stood[slot] = nobody_stood
+    # Stones that have been taken out of what stands.
+    loop slot in 0 until length(paths.stood):
+        parts = to_whole(paths.stood[slot].parts)
+        if paths.stood[slot].turn is not 0 and parts > 0 and space.forms.groups[parts - 1].stands: look_for_holes(edit paths, space.forms, slot, to_whole(space.forms.groups[parts - 1].first), to_whole(space.forms.groups[parts - 1].count))
+    paths.taken = space.forms.taken
+
+define look_for_holes(edit paths: Paths, forms: Forms, slot: number, first: number, count: number):
+    known = length(paths.taken)
+    loop i in first until first + count:
+        if i < known and forms.taken[i] is not paths.taken[i]:
+            it = lump_of(forms.stones[i], paths.stood[slot].at, paths.stood[slot].turned, paths.cell)
+            mark(edit paths, it.low, it.high)
+
+define is_as_stood(was: Stood, b: Body) -> truth:
+    x = b.at.x - was.at.x
+    y = b.at.y - was.at.y
+    z = b.at.z - was.at.z
+    along = was.turned.x * b.turned.x + was.turned.y * b.turned.y + was.turned.z * b.turned.z + was.turned.w * b.turned.w
+    x * x + y * y + z * z < 0.004 and along * along > 0.996 and was.parts is b.shape.parts and was.hull is b.shape.hull and was.round is b.shape.round and was.size is b.shape.size
+
+define stood_as(b: Body, turn_now: u32) -> Stood:
+    x = turn(b.turned, vec3(b.shape.wide.x, 0, 0))
+    y = turn(b.turned, vec3(0, b.shape.wide.y, 0))
+    z = turn(b.turned, vec3(0, 0, b.shape.wide.z))
+    half = vec3(abs(x.x) + abs(y.x) + abs(z.x), abs(x.y) + abs(y.y) + abs(z.y), abs(x.z) + abs(y.z) + abs(z.z))
+    Stood{turn: turn_now, at: b.at, turned: b.turned, size: b.shape.size, round: b.shape.round, hull: b.shape.hull, parts: b.shape.parts, low: sub(b.at, half), high: add(b.at, half)}
+
+# The tiles that have anything within this room are to be made again.
+define mark(edit paths: Paths, low: Vec3, high: Vec3):
+    out = margin(paths) * paths.cell
+    wide = paths.cell * side
+    from_x = max(0, to_whole(floor((low.x - out - paths.low.x) / wide)))
+    from_z = max(0, to_whole(floor((low.z - out - paths.low.z) / wide)))
+    to_x = min(paths.across - 1, to_whole(floor((high.x + out - paths.low.x) / wide)))
+    to_z = min(paths.deep - 1, to_whole(floor((high.z + out - paths.low.z) / wide)))
+    loop z in from_z to to_z:
+        loop x in from_x to to_x: paths.waits[z * paths.across + x] = true
+
+# So many cells outside a tile are looked at too: what is there may be in the way.
+define margin(paths: Paths) -> number: to_whole(ceil(paths.wide * 2 / paths.cell - 0.001))
+
+# --- What stands there ---
+
+define lump_of(p: Piece, at: Vec3, turned: Quat, cell: f32) -> Lump:
+    s = p.shape
+    place = add(at, turn(turned, p.at))
+    how = quat_times(turned, p.turned)
+    x = turn(how, vec3(1, 0, 0))
+    y = turn(how, vec3(0, 1, 0))
+    z = turn(how, vec3(0, 0, 1))
+    # Something thinner than a cell would stand between two places that are looked at.
+    half = cell * 0.5
+    grow_x = if abs(x.y) < 0.7 and s.wide.x < half and s.round is 0 then half / max(0.001, s.wide.x) else 1.0
+    grow_y = if abs(y.y) < 0.7 and s.wide.y < half and s.round is 0 then half / max(0.001, s.wide.y) else 1.0
+    grow_z = if abs(z.y) < 0.7 and s.wide.z < half and s.round is 0 then half / max(0.001, s.wide.z) else 1.0
+    wx = s.wide.x * grow_x
+    wy = s.wide.y * grow_y
+    wz = s.wide.z * grow_z
+    out = vec3(abs(x.x) * wx + abs(y.x) * wy + abs(z.x) * wz, abs(x.y) * wx + abs(y.y) * wy + abs(z.y) * wz, abs(x.z) * wx + abs(y.z) * wy + abs(z.z) * wz)
+    Lump{kind: if s.round > 0 then 1 else if s.hull is 0 then 0 else 2, hull: s.hull, round: s.round, low: sub(place, out), high: add(place, out), at: place, turned: how, size: vec3(s.size.x * grow_x, s.size.y * grow_y, s.size.z * grow_z), third: origin}
+
+define does_overlap(a_low: Vec3, a_high: Vec3, b_low: Vec3, b_high: Vec3) -> truth:
+    a_low.x <= b_high.x and a_high.x >= b_low.x and a_low.z <= b_high.z and a_high.z >= b_low.z
+
+# Everything that stands in any of these tiles or just outside.
+define lumps_in(paths: Paths, todo: list of u32, forms: Forms) -> list of Lump:
+    wide = paths.cell * side
+    out = margin(paths) * paths.cell
+    edit low_x = paths.across
+    edit low_z = paths.deep
+    edit high_x = 0
+    edit high_z = 0
+    loop t in todo:
+        low_x = min(low_x, t % paths.across)
+        high_x = max(high_x, t % paths.across)
+        low_z = min(low_z, t // paths.across)
+        high_z = max(high_z, t // paths.across)
+    low = vec3(paths.low.x + low_x * wide - out, 0, paths.low.z + low_z * wide - out)
+    high = vec3(paths.low.x + (high_x + 1) * wide + out, 0, paths.low.z + (high_z + 1) * wide + out)
+    edit found: list of Lump = []
+    loop s in paths.stood:
+        if s.turn is not 0 and does_overlap(s.low, s.high, low, high):
+            if s.parts is 0:
+                found = append(found, lump_of(Piece{shape: Shape{..box(vec3(1, 1, 1)), size: s.size, round: s.round, hull: s.hull, wide: wide_of(s, forms)}, at: origin, turned: quat_none()}, s.at, s.turned, paths.cell))
+            else:
+                group = forms.groups[s.parts - 1]
+                first = to_whole(group.first)
+                last = first + to_whole(group.count)
+                if group.stands:
+                    loop i in first until last:
+                        if forms.taken[i] is 0:
+                            it = lump_of(forms.stones[i], s.at, s.turned, paths.cell)
+                            if does_overlap(it.low, it.high, low, high): found = append(found, it)
+                else if group.tree > 0:
+                    loop i in first until last:
+                        a = add(s.at, turn(s.turned, forms.corners[forms.threes[i].a]))
+                        b = add(s.at, turn(s.turned, forms.corners[forms.threes[i].b]))
+                        c = add(s.at, turn(s.turned, forms.corners[forms.threes[i].c]))
+                        three_low = vec3(min(a.x, min(b.x, c.x)), min(a.y, min(b.y, c.y)), min(a.z, min(b.z, c.z)))
+                        three_high = vec3(max(a.x, max(b.x, c.x)), max(a.y, max(b.y, c.y)), max(a.z, max(b.z, c.z)))
+                        if does_overlap(three_low, three_high, low, high): found = append(found, Lump{kind: 3, hull: 0, round: 0, low: three_low, high: three_high, at: a, turned: quat_none(), size: b, third: c})
+                else:
+                    loop i in first until last: found = append(found, lump_of(forms.pieces[i], s.at, s.turned, paths.cell))
+    found
+
+define wide_of(s: Stood, forms: Forms) -> Vec3:
+    if s.round > 0: return vec3(s.round, s.size.y + s.round, s.round)
+    if s.hull is 0: return s.size
+    form = forms.hulls[s.hull]
+    edit out = origin
+    loop i in to_whole(form.corner) until to_whole(form.corner) + to_whole(form.corners):
+        c = times(forms.corners[i], s.size)
+        out = vec3(max(out.x, abs(c.x)), max(out.y, abs(c.y)), max(out.z, abs(c.z)))
+    out
+
+# --- One tile ---
+
+# The tiles in `todo` made again, without their doors.
+define tiles_of(paths: Paths, todo: list of u32, lumps: list of Lump, forms: Forms) -> list of Tile:
+    # Which lumps each tile has, one tile after the other.
+    n = length(todo)
+    edit place: list of number = []
+    loop _t in paths.grid: place = append(place, -1)
+    loop i, t in todo: place[t] = i
+    edit starts: list of number = []
+    loop _i in 0 to n + 1: starts = append(starts, 0)
+    count_in(edit starts, paths, place, lumps)
+    loop i in 1 to n + 1: starts[i] = starts[i] + starts[i - 1]
+    edit whose: list of u32 = []
+    loop _i in 0 until starts[n + 1]: whose = append(whose, 0 as u32)
+    deal_out(edit starts, edit whose, paths, place, lumps)
+    edit out: list of Tile = []
+    loop t in todo: out = append(out, paths.grid[t])
+    loop parallel i in 0 until length(out): out[i] = tile_of(paths, forms, to_whole(todo[i]), lumps, whose, starts[i], starts[i + 1])
+    out
+
+# The first and last tile that something may matter to, along one way.
+define first_tile(paths: Paths, low: f32, from: f32) -> number: max(0, to_whole(floor((low - margin(paths) * paths.cell - from) / (paths.cell * side))))
+
+define last_tile(paths: Paths, high: f32, from: f32, count: number) -> number: min(count - 1, to_whole(floor((high + margin(paths) * paths.cell - from) / (paths.cell * side))))
+
+define count_in(edit starts: list of number, paths: Paths, place: list of number, lumps: list of Lump):
+    loop l in lumps:
+        loop z in first_tile(paths, l.low.z, paths.low.z) to last_tile(paths, l.high.z, paths.low.z, paths.deep):
+            loop x in first_tile(paths, l.low.x, paths.low.x) to last_tile(paths, l.high.x, paths.low.x, paths.across):
+                i = place[z * paths.across + x]
+                if i >= 0: starts[i + 2] = starts[i + 2] + 1
+
+# After it `starts[i]` is where tile `i` starts.
+define deal_out(edit starts: list of number, edit whose: list of u32, paths: Paths, place: list of number, lumps: list of Lump):
+    loop number, l in lumps:
+        loop z in first_tile(paths, l.low.z, paths.low.z) to last_tile(paths, l.high.z, paths.low.z, paths.deep):
+            loop x in first_tile(paths, l.low.x, paths.low.x) to last_tile(paths, l.high.x, paths.low.x, paths.across):
+                i = place[z * paths.across + x]
+                if i >= 0:
+                    whose[starts[i + 1]] = number
+                    starts[i + 1] = starts[i + 1] + 1
+
+define tile_of(paths: Paths, forms: Forms, t: number, lumps: list of Lump, whose: list of u32, from: number, to: number) -> Tile:
+    m = margin(paths)
+    n = side + 2 * m
+    cell = paths.cell
+    # The middle of the first cell, out in the margin.
+    x0 = paths.low.x + (t % paths.across * side - m + 0.5) * cell
+    z0 = paths.low.z + (t // paths.across * side - m + 0.5) * cell
+    edit spans: list of Span = []
+    loop i in from until to: put_in_cells(edit spans, lumps[whose[i]], paths, forms, x0, z0, n)
+    edit firsts: list of u32 = []
+    loop _i in 0 to n * n + 1: firsts = append(firsts, 0 as u32)
+    all = merged(spans, edit firsts, n * n)
+    floors_of(paths, all, firsts, n, m)
+
+# What each cell sees of it.
+define put_in_cells(edit spans: list of Span, l: Lump, paths: Paths, forms: Forms, x0: f32, z0: f32, n: number):
+    cell = paths.cell
+    from_x = max(0, to_whole(ceil((l.low.x - x0) / cell - 0.0001)))
+    to_x = min(n - 1, to_whole(floor((l.high.x - x0) / cell + 0.0001)))
+    from_z = max(0, to_whole(ceil((l.low.z - z0) / cell - 0.0001)))
+    to_z = min(n - 1, to_whole(floor((l.high.z - z0) / cell + 0.0001)))
+    if from_x > to_x or from_z > to_z: return
+    if l.kind is 3: ground_in_cells(edit spans, l, paths.steep, vec3(x0, cell, z0), n, from_x, to_x, from_z, to_z)
+    else if l.kind is 0: box_in_cells(edit spans, l, paths.steep, vec3(x0, cell, z0), n, from_x, to_x, from_z, to_z)
+    else if l.kind is 1: round_in_cells(edit spans, l, vec3(x0, cell, z0), n, from_x, to_x, from_z, to_z)
+    else: hull_in_cells(edit spans, l, forms, paths.steep, vec3(x0, cell, z0), n, from_x, to_x, from_z, to_z)
+
+# How deep ground of triangles is taken to be.
+ground_deep = 0.4
+
+define ground_in_cells(edit spans: list of Span, l: Lump, steep: f32, from: Vec3, n: number, from_x: number, to_x: number, from_z: number, to_z: number):
+    a = l.at
+    b = l.size
+    c = l.third
+    up = cross(sub(b, a), sub(c, a))
+    if up.y <= 0: return
+    # y = high + along * x + deep * z
+    along = 0 - up.x / up.y
+    deep = 0 - up.z / up.y
+    high = a.y - along * a.x - deep * a.z
+    flat = up.y >= steep * magnitude(up)
+    # On an edge both have it, and nobody misses it.
+    little = -0.0001
+    loop k in from_z to to_z:
+        z = from.z + k * from.y
+        loop i in from_x to to_x:
+            x = from.x + i * from.y
+            if (b.z - a.z) * (x - a.x) - (b.x - a.x) * (z - a.z) >= little and (c.z - b.z) * (x - b.x) - (c.x - b.x) * (z - b.z) >= little and (a.z - c.z) * (x - c.x) - (a.x - c.x) * (z - c.z) >= little:
+                y = high + along * x + deep * z
+                spans = append(spans, Span{cell: k * n + i, low: y - ground_deep, high: y, flat: flat})
+
+# Up along the middle of the cell, into the box and out of it again.
+define box_in_cells(edit spans: list of Span, l: Lump, steep: f32, from: Vec3, n: number, from_x: number, to_x: number, from_z: number, to_z: number):
+    ax = turn(l.turned, vec3(1, 0, 0))
+    ay = turn(l.turned, vec3(0, 1, 0))
+    az = turn(l.turned, vec3(0, 0, 1))
+    loop k in from_z to to_z:
+        z = from.z + k * from.y - l.at.z
+        loop i in from_x to to_x:
+            x = from.x + i * from.y - l.at.x
+            edit low: f32 = -1.0e9
+            edit high: f32 = 1.0e9
+            edit slope: f32 = 0
+            loop axis in 0 until 3:
+                rise = if axis is 0 then ax.y else if axis is 1 then ay.y else az.y
+                off = if axis is 0 then ax.x * x + ax.z * z else if axis is 1 then ay.x * x + ay.z * z else az.x * x + az.z * z
+                half = if axis is 0 then l.size.x else if axis is 1 then l.size.y else l.size.z
+                if abs(rise) < 0.0001:
+                    if abs(off) > half: high = -2.0e9
+                else:
+                    one = (0 - half - off) / rise
+                    two = (half - off) / rise
+                    if min(one, two) > low: low = min(one, two)
+                    if max(one, two) < high:
+                        high = max(one, two)
+                        slope = abs(rise)
+            if low < high: spans = append(spans, Span{cell: k * n + i, low: l.at.y + low, high: l.at.y + high, flat: slope >= steep})
+
+# The same through all the sides of a hull.
+define hull_in_cells(edit spans: list of Span, l: Lump, forms: Forms, steep: f32, from: Vec3, n: number, from_x: number, to_x: number, from_z: number, to_z: number):
+    form = forms.hulls[l.hull]
+    edit sides: list of Vec4 = []
+    edit slopes: list of f32 = []
+    loop i in to_whole(form.side) until to_whole(form.side) + to_whole(form.sides):
+        s = forms.sides[i]
+        out = turn(l.turned, vec3(s.normal.x / l.size.x, s.normal.y / l.size.y, s.normal.z / l.size.z))
+        sides = append(sides, vec4(out.x, out.y, out.z, s.offset))
+        slopes = append(slopes, out.y / magnitude(out))
+    loop k in from_z to to_z:
+        z = from.z + k * from.y - l.at.z
+        loop i in from_x to to_x:
+            x = from.x + i * from.y - l.at.x
+            edit low: f32 = -1.0e9
+            edit high: f32 = 1.0e9
+            edit slope: f32 = 0
+            loop j, s in sides:
+                left = s.w - s.x * x - s.z * z
+                if abs(slopes[j]) < 0.0001:
+                    if left < 0: high = -2.0e9
+                else if s.y > 0:
+                    if left / s.y < high:
+                        high = left / s.y
+                        slope = slopes[j]
+                else if left / s.y > low: low = left / s.y
+            if low < high: spans = append(spans, Span{cell: k * n + i, low: l.at.y + low, high: l.at.y + high, flat: slope >= steep})
+
+# As balls close to each other.
+define round_in_cells(edit spans: list of Span, l: Lump, from: Vec3, n: number, from_x: number, to_x: number, from_z: number, to_z: number):
+    line = turn(l.turned, vec3(0, l.size.y, 0))
+    count = 1 + min(40, to_whole(ceil(l.size.y * 4 / l.round)))
+    loop k in from_z to to_z:
+        loop i in from_x to to_x:
+            edit low: f32 = 1.0e9
+            edit high: f32 = -1.0e9
+            loop b in 0 until count:
+                share = if count > 1 then b * 2 / (count - 1) - 1 else 0
+                x = from.x + i * from.y - l.at.x - line.x * share
+                z = from.z + k * from.y - l.at.z - line.z * share
+                left = l.round * l.round - x * x - z * z
+                if left > 0:
+                    y = l.at.y + line.y * share
+                    low = min(low, y - sqrt(left))
+                    high = max(high, y + sqrt(left))
+            if low < high: spans = append(spans, Span{cell: k * n + i, low: low, high: high, flat: true})
+
+# In order of cell and height, and those that go into each other as one.
+define merged(spans: list of Span, edit firsts: list of u32, cells: number) -> list of Span:
+    loop s in spans: firsts[s.cell + 2] = firsts[s.cell + 2] + 1
+    loop i in 2 to cells + 1: firsts[i] = firsts[i] + firsts[i - 1]
+    edit sorted = spans
+    loop s in spans:
+        edit at = to_whole(firsts[s.cell + 1])
+        firsts[s.cell + 1] = firsts[s.cell + 1] + 1
+        loop:
+            if at is 0: break
+            if sorted[at - 1].cell is not s.cell or at <= firsts[s.cell] or sorted[at - 1].low <= s.low: break
+            sorted[at] = sorted[at - 1]
+            at -= 1
+        sorted[at] = s
+    edit out: list of Span = []
+    edit next = 0
+    loop cell in 0 until cells:
+        last = to_whole(firsts[cell + 1])
+        firsts[cell] = length(out)
+        if next < last:
+            edit now = sorted[next]
+            loop i in next + 1 until last:
+                s = sorted[i]
+                if s.low <= now.high + 0.05:
+                    if s.high > now.high: now = Span{cell: now.cell, low: now.low, high: s.high, flat: s.flat}
+                else:
+                    out = append(out, now)
+                    now = s
+            out = append(out, now)
+        next = last
+    firsts[cells] = length(out)
+    out
+
+# Somebody who is hit by less than this much room over a floor does not even lie there.
+least_room = 0.3
+
+define floors_of(paths: Paths, all: list of Span, firsts: list of u32, n: number, m: number) -> Tile:
+    near = around(paths)
+    wide_2: f32 = (paths.wide / paths.cell + 0.001) * (paths.wide / paths.cell + 0.001)
+    edit floors: list of Floor = []
+    edit starts: list of u32 = []
+    loop cell in 0 until in_tile:
+        at = (cell // side + m) * n + cell % side + m
+        starts = append(starts, length(floors) as u32)
+        last = to_whole(firsts[at + 1])
+        loop i in to_whole(firsts[at]) until last:
+            y = all[i].high
+            room = if i + 1 < last then all[i + 1].low - y else 1.0e9
+            if room >= least_room:
+                edit free = room >= paths.high and all[i].flat and y >= paths.lowest
+                edit dear: f32 = 1
+                loop o in near:
+                    if free:
+                        beside = at + to_whole(o.z) * n + to_whole(o.x)
+                        close = o.x * o.x + o.z * o.z <= wide_2
+                        edit under = false
+                        loop k in to_whole(firsts[beside]) until to_whole(firsts[beside + 1]):
+                            if all[k].high > y + paths.climb:
+                                if all[k].low < y + paths.high:
+                                    if close: free = false
+                                    else: dear = 2
+                            else if all[k].high > y - 0.8: under = true
+                        if not under and dear < 1.5: dear = 1.5
+                floors = append(floors, Floor{y: y, room: if free then 0 else no_room, dear: dear})
+    starts = append(starts, length(floors) as u32)
+    in_rooms(Tile{firsts: starts, floors: floors, rooms: 0, doors: []}, paths.climb)
+
+# The cells around one that a walker in it may touch, or nearly.
+define around(paths: Paths) -> list of Vec3:
+    m = margin(paths)
+    reach = (paths.wide * 2 / paths.cell + 0.001) * (paths.wide * 2 / paths.cell + 0.001)
+    edit out: list of Vec3 = []
+    loop z in 0 - m to m:
+        loop x in 0 - m to m:
+            if x * x + z * z <= reach and (x is not 0 or z is not 0): out = append(out, vec3(x, 0, z))
+    out
+
+# The floor of a cell that one comes to from height `y`, or -1.
+define step_to(firsts: list of u32, floors: list of Floor, cell: number, y: f32, climb: f32) -> number:
+    edit best = -1
+    edit off = climb
+    loop k in to_whole(firsts[cell]) until to_whole(firsts[cell + 1]):
+        if floors[k].room is not no_room and abs(floors[k].y - y) <= off:
+            best = k
+            off = abs(floors[k].y - y)
+    best
+
+define in_rooms(tile: Tile, climb: f32) -> Tile:
+    edit floors = tile.floors
+    firsts = tile.firsts
+    edit rooms = 0
+    edit cells: list of u32 = []
+    edit done: list of truth = []
+    loop cell in 0 until in_tile:
+        loop _k in to_whole(firsts[cell]) until to_whole(firsts[cell + 1]):
+            cells = append(cells, cell as u32)
+            done = append(done, false)
+    loop start in 0 until length(floors):
+        if floors[start].room is not no_room and not done[start]:
+            edit todo = [start as u32]
+            done[start] = true
+            edit next = 0
+            loop:
+                if next >= length(todo): break
+                k = to_whole(todo[next])
+                next += 1
+                floors[k] = Floor{y: floors[k].y, room: rooms, dear: floors[k].dear}
+                x = to_whole(cells[k]) % side
+                z = to_whole(cells[k]) // side
+                loop way_now in 0 until 4:
+                    nx = x + step_x(way_now)
+                    nz = z + step_z(way_now)
+                    if nx >= 0 and nx < side and nz >= 0 and nz < side:
+                        other = step_to(firsts, floors, nz * side + nx, floors[k].y, climb)
+                        if other >= 0:
+                            if not done[other]:
+                                done[other] = true
+                                todo = append(todo, other as u32)
+            rooms += 1
+    Tile{..tile, floors: floors, rooms: rooms}
+
+# The eight ways: first along x and z, then between them.
+define step_x(way_now: number) -> number: if way_now is 0 or way_now is 4 or way_now is 7 then 1 else if way_now is 1 or way_now is 5 or way_now is 6 then -1 else 0
+
+define step_z(way_now: number) -> number: if way_now is 2 or way_now is 4 or way_now is 5 then 1 else if way_now is 3 or way_now is 6 or way_now is 7 then -1 else 0
+
+# --- Doors between tiles ---
+
+# The doors of these tiles and of those beside them.
+define hang_doors(edit paths: Paths, news: list of u32):
+    edit asked: list of truth = []
+    loop _t in paths.grid: asked = append(asked, false)
+    loop t in news:
+        asked[t] = true
+        loop way_now in 0 until 4:
+            other = beside_tile(paths, to_whole(t), way_now)
+            if other >= 0: asked[other] = true
+    loop t, now in asked:
+        if now:
+            edit doors: list of Door = []
+            loop way_now in 0 until 4:
+                other = beside_tile(paths, t, way_now)
+                if other >= 0: doors_to(edit doors, paths, t, other, way_now)
+            paths.grid[t] = Tile{..paths.grid[t], doors: doors}
+
+define beside_tile(paths: Paths, t: number, way_now: number) -> number:
+    x = t % paths.across + step_x(way_now)
+    z = t // paths.across + step_z(way_now)
+    if x < 0 or z < 0 or x >= paths.across or z >= paths.deep then -1 else z * paths.across + x
+
+define middle_of(paths: Paths, t: number, cell: number, y: f32) -> Vec3:
+    vec3(paths.low.x + (t % paths.across * side + cell % side + 0.5) * paths.cell, y, paths.low.z + (t // paths.across * side + cell // side + 0.5) * paths.cell)
+
+# One door for each two rooms that meet, in the middle of where they do.
+define doors_to(edit doors: list of Door, paths: Paths, t: number, other: number, way_now: number):
+    mine = paths.grid[t]
+    theirs = paths.grid[other]
+    edit seen: list of Door = []
+    loop i in 0 until side:
+        cell = if way_now is 0 then i * side + side - 1 else if way_now is 1 then i * side else if way_now is 2 then (side - 1) * side + i else i
+        across_it = if way_now is 0 then i * side else if way_now is 1 then i * side + side - 1 else if way_now is 2 then i else (side - 1) * side + i
+        loop k in to_whole(mine.firsts[cell]) until to_whole(mine.firsts[cell + 1]):
+            if mine.floors[k].room is not no_room:
+                n = step_to(theirs.firsts, theirs.floors, across_it, mine.floors[k].y, paths.climb)
+                if n >= 0: seen = append(seen, Door{room: mine.floors[k].room, to_tile: other, to_room: theirs.floors[n].room, at: middle_of(paths, t, cell, mine.floors[k].y)})
+    loop i, d in seen:
+        edit is_first = true
+        loop j in 0 until i:
+            if seen[j].room is d.room and seen[j].to_room is d.to_room: is_first = false
+        if is_first:
+            edit sum = origin
+            edit count = 0
+            loop e in seen:
+                if e.room is d.room and e.to_room is d.to_room:
+                    sum = add(sum, e.at)
+                    count += 1
+            middle = scale(sum, 1 / count)
+            edit best = d
+            loop e in seen:
+                if e.room is d.room and e.to_room is d.to_room and distance(e.at, middle) < distance(best.at, middle): best = e
+            doors = append(doors, best)
+
+define rooms_of(grid: list of Tile) -> Rooms:
+    edit starts: list of u32 = []
+    edit count = 0
+    loop t in grid:
+        starts = append(starts, count as u32)
+        count += t.rooms
+    edit firsts: list of u32 = []
+    edit doors: list of Door = []
+    loop t in grid:
+        loop r in 0 until t.rooms:
+            firsts = append(firsts, length(doors) as u32)
+            loop d in t.doors:
+                if d.room is r: doors = append(doors, d)
+    firsts = append(firsts, length(doors) as u32)
+    # Rooms that hang together get the same number.
+    edit lands: list of u32 = []
+    loop _i in 0 until count: lands = append(lands, no_room as u32)
+    edit found = 0
+    loop start in 0 until count:
+        if lands[start] is no_room:
+            edit todo = [start as u32]
+            lands[start] = found
+            edit next = 0
+            loop:
+                if next >= length(todo): break
+                r = to_whole(todo[next])
+                next += 1
+                loop i in to_whole(firsts[r]) until to_whole(firsts[r + 1]):
+                    there = to_whole(starts[doors[i].to_tile] + doors[i].to_room)
+                    if lands[there] is no_room:
+                        lands[there] = found
+                        todo = append(todo, there as u32)
+            found += 1
+    Rooms{starts: starts, firsts: firsts, doors: doors, lands: lands}
+
+# --- Asking the map ---
+
+# A floor on the map: `k` is its number in the tile, or -1 for nowhere.
+type Here: tile: u32, cell: u32, k: i32, y: f32
+
+nowhere_here = Here{tile: 0, cell: 0, k: -1, y: 0}
+
+# Which cell along x or z, over the whole map.
+define cell_x(paths: Paths, x: f32) -> number: to_whole(floor((x - paths.low.x) / paths.cell))
+
+define cell_z(paths: Paths, z: f32) -> number: to_whole(floor((z - paths.low.z) / paths.cell))
+
+define is_on_map(paths: Paths, x: number, z: number) -> truth: x >= 0 and z >= 0 and x < paths.across * side and z < paths.deep * side
+
+# The floor nearest to `y` in height that is no more than `reach` from it, where one can walk.
+define here_at(paths: Paths, x: number, z: number, y: f32, reach: f32) -> Here:
+    if not is_on_map(paths, x, z): return nowhere_here
+    t = z // side * paths.across + x // side
+    cell = z % side * side + x % side
+    k = step_to(paths.grid[t].firsts, paths.grid[t].floors, cell, y, reach)
+    if k < 0 then nowhere_here else Here{tile: t, cell: cell, k: k, y: paths.grid[t].floors[k].y}
+
+# The nearest place to stand, no more than `far` cells away.
+define foothold(paths: Paths, p: Vec3, far: number) -> Here:
+    cx = cell_x(paths, p.x)
+    cz = cell_z(paths, p.z)
+    edit best = here_at(paths, cx, cz, p.y, paths.climb * 2)
+    if best.k >= 0: return best
+    edit least: f32 = 1.0e9
+    loop ring in 0 to far:
+        loop z in cz - ring to cz + ring:
+            loop x in cx - ring to cx + ring:
+                if max(abs(x - cx), abs(z - cz)) is ring:
+                    it = here_at(paths, x, z, p.y, 1 + paths.climb * 2)
+                    if it.k >= 0:
+                        off = (x - cx) * (x - cx) + (z - cz) * (z - cz) + 4 * (it.y - p.y) * (it.y - p.y) / (paths.cell * paths.cell)
+                        if off < least:
+                            best = it
+                            least = off
+        if best.k >= 0 and least <= (ring + 1) * (ring + 1): break
+    best
+
+define place_of_here(paths: Paths, h: Here) -> Vec3: middle_of(paths, to_whole(h.tile), to_whole(h.cell), h.y)
+
+define room_number(paths: Paths, h: Here) -> number: to_whole(paths.rooms.starts[h.tile] + paths.grid[h.tile].floors[h.k].room)
+
+# Somebody who stands a little beside the map is taken to be on it.
+beside_map = 6
+
+# Is there a way at all? It is known already, so asking costs nothing.
+# no example: needs a map - proven by test_a_wall_is_gone_round_until_it_is_down
+public define can_reach(paths: Paths, from: Vec3, to: Vec3) -> truth:
+    a = foothold(paths, from, beside_map)
+    b = foothold(paths, to, 1)
+    a.k >= 0 and b.k >= 0 and paths.rooms.lands[room_number(paths, a)] is paths.rooms.lands[room_number(paths, b)]
+
+# How high the floor is at a place, for somebody whose feet are near `p.y`: over ground,
+# stairs and rubble, and even between the cells. `other` where there is none.
+# no example: needs a map - proven by test_over_steps_and_rubble
+public define height_at(paths: Paths, p: Vec3, other: f32) -> f32:
+    u = (p.x - paths.low.x) / paths.cell - 0.5
+    v = (p.z - paths.low.z) / paths.cell - 0.5
+    x = to_whole(floor(u))
+    z = to_whole(floor(v))
+    near = under_feet(paths, to_whole(floor(u + 0.5)), to_whole(floor(v + 0.5)), p.y)
+    if near <= nowhere_at_all: return other
+    a = u - x
+    b = v - z
+    # What is a step up or down from the nearest is another floor.
+    h00 = level_with(near, under_feet(paths, x, z, near), paths.climb)
+    h10 = level_with(near, under_feet(paths, x + 1, z, near), paths.climb)
+    h01 = level_with(near, under_feet(paths, x, z + 1, near), paths.climb)
+    h11 = level_with(near, under_feet(paths, x + 1, z + 1, near), paths.climb)
+    (h00 * (1 - a) + h10 * a) * (1 - b) + (h01 * (1 - a) + h11 * a) * b
+
+define level_with(near: f32, there: f32, climb: f32) -> f32: if abs(there - near) <= climb then there else near
+
+# The highest floor that is not a high step over `y`, whether one can walk there or not.
+define under_feet(paths: Paths, x: number, z: number, y: f32) -> f32:
+    if not is_on_map(paths, x, z): return nowhere_at_all
+    t = z // side * paths.across + x // side
+    cell = z % side * side + x % side
+    edit best: f32 = nowhere_at_all
+    loop k in to_whole(paths.grid[t].firsts[cell]) until to_whole(paths.grid[t].firsts[cell + 1]):
+        if paths.grid[t].floors[k].y <= y + paths.climb * 1.5: best = paths.grid[t].floors[k].y
+    best
+
+# So many places around one, at least `apart` metres from each other, all with a way to it:
+# where a crowd can stand that is to come to the same place. The nearest first.
+# no example: needs a map - proven by test_a_crowd_gets_there_without_walking_into_each_other
+public define spots(paths: Paths, around_it: Vec3, count: number, apart: f32) -> list of Vec3:
+    start = foothold(paths, around_it, 40)
+    edit out: list of Vec3 = []
+    if start.k < 0: return out
+    edit seen: table of truth = {}
+    edit todo = [start]
+    seen["{start.tile}.{start.k}"] = true
+    edit next = 0
+    loop:
+        if next >= length(todo) or length(out) >= count: break
+        h = todo[next]
+        next += 1
+        p = place_of_here(paths, h)
+        edit fits = true
+        loop q in out:
+            if distance(p, q) < apart:
+                fits = false
+                break
+        if fits: out = append(out, p)
+        x = to_whole(h.tile) % paths.across * side + to_whole(h.cell) % side
+        z = to_whole(h.tile) // paths.across * side + to_whole(h.cell) // side
+        loop way_now in 0 until 4:
+            there = here_at(paths, x + step_x(way_now), z + step_z(way_now), h.y, paths.climb)
+            if there.k >= 0:
+                key = "{there.tile}.{there.k}"
+                if not has(seen, key):
+                    seen[key] = true
+                    todo = append(todo, there)
+    out
+
+# --- A way ---
+
+# Something to look at next in a search, and how long the way is by it at the least.
+type Reach: far: f32, number: u32
+
+define comes_before(a: Reach, b: Reach) -> truth: a.far < b.far or (a.far is b.far and a.number < b.number)
+
+define put_in(edit heap: list of Reach, edit size: number, item: Reach):
+    if size < length(heap): heap[size] = item
+    else: heap = append(heap, item)
+    edit i = size
+    size += 1
+    loop:
+        if i is 0: break
+        above = (i - 1) // 2
+        if not comes_before(item, heap[above]): break
+        heap[i] = heap[above]
+        i = above
+    heap[i] = item
+
+define first_out(edit heap: list of Reach, edit size: number):
+    size -= 1
+    item = heap[size]
+    edit i = 0
+    loop:
+        edit under = 2 * i + 1
+        if under >= size: break
+        if under + 1 < size and comes_before(heap[under + 1], heap[under]): under += 1
+        if not comes_before(heap[under], item): break
+        heap[i] = heap[under]
+        i = under
+    heap[i] = item
+
+# The shortest way from one place to another, more or less, that keeps off walls where
+# there is room to. If one cannot get there it goes as near as one can.
+# no example: needs a map - proven by test_a_wall_is_gone_round_until_it_is_down
+public define way(paths: Paths, from: Vec3, to: Vec3) -> Way:
+    a = foothold(paths, from, beside_map)
+    if a.k < 0: return Way{points: [], reaches: false}
+    edit b = foothold(paths, to, 1)
+    land_now = paths.rooms.lands[room_number(paths, a)]
+    reaches = b.k >= 0 and paths.rooms.lands[room_number(paths, b)] is land_now
+    if not reaches: b = nearest_on(paths, land_now, to)
+    tiles = tiles_on_the_way(paths, a, b)
+    cells = cells_on_the_way(paths, a, b, tiles)
+    edit points = pulled_tight(paths, cells)
+    # The last bit to the very place.
+    if reaches and length(points) > 0: points[length(points) - 1] = vec3(to.x, b.y, to.z)
+    Way{points: points, reaches: reaches}
+
+# The place in this land that is nearest to somewhere one cannot get to.
+define nearest_on(paths: Paths, land_now: u32, to: Vec3) -> Here:
+    edit best = nowhere_here
+    edit least: f32 = 1.0e18
+    wide = paths.cell * side
+    cx = cell_x(paths, to.x)
+    cz = cell_z(paths, to.z)
+    loop t, tile in paths.grid:
+        x0 = paths.low.x + t % paths.across * wide
+        z0 = paths.low.z + t // paths.across * wide
+        off_x = max(0, max(x0 - to.x, to.x - x0 - wide))
+        off_z = max(0, max(z0 - to.z, to.z - z0 - wide))
+        if off_x * off_x + off_z * off_z < least and tile.rooms > 0:
+            loop cell in 0 until in_tile:
+                x = (t % paths.across * side + cell % side - cx) * paths.cell
+                z = (t // paths.across * side + cell // side - cz) * paths.cell
+                if x * x + z * z < least:
+                    loop k in to_whole(tile.firsts[cell]) until to_whole(tile.firsts[cell + 1]):
+                        f = tile.floors[k]
+                        off = x * x + z * z + 4 * (f.y - to.y) * (f.y - to.y)
+                        if f.room is not no_room and off < least:
+                            if paths.rooms.lands[paths.rooms.starts[t] + f.room] is land_now:
+                                least = off
+                                best = Here{tile: t, cell: cell, k: k, y: f.y}
+    best
+
+# The tiles that the search from cell to cell may use: first the way is found from door to
+# door, which is quick however far it is, and then those tiles, and those around both ends.
+define tiles_on_the_way(paths: Paths, a: Here, b: Here) -> list of truth:
+    edit out: list of truth = []
+    loop _t in paths.grid: out = append(out, false)
+    near_tile(edit out, paths, to_whole(a.tile))
+    near_tile(edit out, paths, to_whole(b.tile))
+    start = room_number(paths, a)
+    last = room_number(paths, b)
+    if start is last: return out
+    goal = place_of_here(paths, b)
+    from = place_of_here(paths, a)
+    edit far: list of f32 = []
+    edit came: list of i32 = []
+    edit done: list of truth = []
+    loop _d in paths.rooms.doors:
+        far = append(far, 1.0e9)
+        came = append(came, -1 as i32)
+        done = append(done, false)
+    edit heap: list of Reach = []
+    edit size = 0
+    loop i in to_whole(paths.rooms.firsts[start]) until to_whole(paths.rooms.firsts[start + 1]):
+        far[i] = distance(from, paths.rooms.doors[i].at)
+        put_in(edit heap, edit size, Reach{far: far[i] + distance(paths.rooms.doors[i].at, goal), number: i})
+    edit found = -1
+    loop:
+        if size is 0: break
+        i = to_whole(heap[0].number)
+        first_out(edit heap, edit size)
+        if not done[i]:
+            done[i] = true
+            room = to_whole(paths.rooms.starts[paths.rooms.doors[i].to_tile] + paths.rooms.doors[i].to_room)
+            if room is last:
+                found = i
+                break
+            loop j in to_whole(paths.rooms.firsts[room]) until to_whole(paths.rooms.firsts[room + 1]):
+                if not done[j]:
+                    there = far[i] + distance(paths.rooms.doors[i].at, paths.rooms.doors[j].at)
+                    if there < far[j]:
+                        far[j] = there
+                        came[j] = i
+                        put_in(edit heap, edit size, Reach{far: there + distance(paths.rooms.doors[j].at, goal), number: j})
+    loop:
+        if found < 0: break
+        out[paths.rooms.doors[found].to_tile] = true
+        found = to_whole(came[found])
+    out
+
+define near_tile(edit out: list of truth, paths: Paths, t: number):
+    x = t % paths.across
+    z = t // paths.across
+    loop j in max(0, z - 1) to min(paths.deep - 1, z + 1):
+        loop i in max(0, x - 1) to min(paths.across - 1, x + 1): out[j * paths.across + i] = true
+
+# From cell to cell, all of them, the first to the last.
+define cells_on_the_way(paths: Paths, a: Here, b: Here, tiles: list of truth) -> list of Here:
+    # The floors of these tiles are laid after each other, so that all that is asked for
+    # again and again lies close together. `rows` is where the cells of each tile start.
+    edit rows: list of i32 = []
+    edit firsts: list of u32 = []
+    edit floors: list of Floor = []
+    # Where each floor is: its tile and cell in one number.
+    edit places: list of u32 = []
+    edit base: list of number = []
+    loop t, now in tiles:
+        rows = append(rows, (if now then length(firsts) else -1) as i32)
+        base = append(base, length(floors))
+        if now: lay_out(edit firsts, edit floors, edit places, paths.grid[t], t)
+    edit far: list of f32 = []
+    edit came: list of i32 = []
+    loop _f in floors:
+        far = append(far, 1.0e9)
+        came = append(came, -1 as i32)
+    goal = base[b.tile] + to_whole(b.k)
+    start = base[a.tile] + to_whole(a.k)
+    look_for(edit far, edit came, Hunt{start: start, goal: goal, x: to_whole(b.tile) % paths.across * side + to_whole(b.cell) % side, z: to_whole(b.tile) // paths.across * side + to_whole(b.cell) // side, across: paths.across, deep: paths.deep, climb: paths.climb}, rows, firsts, floors, places)
+    edit back: list of Here = []
+    edit i = goal
+    loop:
+        if i < 0: break
+        t = to_whole(places[i]) // in_tile
+        back = append(back, Here{tile: t, cell: to_whole(places[i]) % in_tile, k: i - base[t], y: floors[i].y})
+        i = to_whole(came[i])
+    edit out: list of Here = []
+    loop i in 1 to length(back): out = append(out, back[length(back) - i])
+    out
+
+# What a search from cell to cell is after: floor `goal`, in cell `x` and `z` of the map.
+type Hunt: start: number, goal: number, x: number, z: number, across: number, deep: number, climb: f32
+
+define lay_out(edit firsts: list of u32, edit floors: list of Floor, edit places: list of u32, tile: Tile, t: number):
+    from = length(floors)
+    loop cell in 0 until in_tile:
+        firsts = append(firsts, (from + tile.firsts[cell]) as u32)
+        loop k in to_whole(tile.firsts[cell]) until to_whole(tile.firsts[cell + 1]):
+            floors = append(floors, tile.floors[k])
+            places = append(places, (t * in_tile + cell) as u32)
+    firsts = append(firsts, length(floors) as u32)
+
+define look_for(edit far: list of f32, edit came: list of i32, h: Hunt, rows: list of i32, firsts: list of u32, floors: list of Floor, places: list of u32):
+    edit heap: list of Reach = []
+    edit size = 0
+    far[h.start] = 0
+    put_in(edit heap, edit size, Reach{far: 0, number: h.start})
+    loop:
+        if size is 0: break
+        i = to_whole(heap[0].number)
+        said = heap[0].far
+        first_out(edit heap, edit size)
+        if i is h.goal: break
+        t = to_whole(places[i]) // in_tile
+        cell = to_whole(places[i]) % in_tile
+        x = t % h.across * side + cell % side
+        z = t // h.across * side + cell // side
+        # A shorter way there has been looked at already.
+        if said <= far[i] + left_to_go(x - h.x, z - h.z) + 0.001:
+            y = floors[i].y
+            dear = floors[i].dear
+            edit open = 0
+            loop way_now in 0 until 8:
+                # Between two ways only if both are open, so that nobody cuts a corner.
+                if way_now < 4 or (open & corner_needs(way_now)) is corner_needs(way_now):
+                    nx = x + step_x(way_now)
+                    nz = z + step_z(way_now)
+                    if nx >= 0 and nz >= 0 and nx < h.across * side and nz < h.deep * side:
+                        row = to_whole(rows[nz // side * h.across + nx // side])
+                        if row >= 0:
+                            j = step_to(firsts, floors, row + nz % side * side + nx % side, y, h.climb)
+                            if j >= 0:
+                                if way_now < 4: open = open | (1 << way_now)
+                                there = far[i] + (if way_now < 4 then 1.0 else 1.4142135) * (dear + floors[j].dear) * 0.5 + abs(floors[j].y - y)
+                                if there < far[j]:
+                                    far[j] = there
+                                    came[j] = i
+                                    put_in(edit heap, edit size, Reach{far: there + left_to_go(nx - h.x, nz - h.z), number: j})
+
+define corner_needs(way_now: number) -> number: if way_now is 4 then 5 else if way_now is 5 then 6 else if way_now is 6 then 10 else 9
+
+# In cells, over open and level ground.
+define left_to_go(x: number, z: number) -> f32:
+    a = abs(x)
+    b = abs(z)
+    if a > b then a + 0.4142135 * b else b + 0.4142135 * a
+
+# --- Straight on ---
+
+# Can one go straight there? Answers how many of the places on the way are dear, or -1
+# if somebody would walk into something.
+define dear_between(paths: Paths, from: Vec3, to: Vec3, same_floor: truth = true) -> number:
+    x = to.x - from.x
+    z = to.z - from.z
+    count = 1 + to_whole(floor(sqrt(x * x + z * z) / paths.cell * 2))
+    edit y = from.y
+    edit dear = 0
+    loop i in 1 to count:
+        share = i / count
+        cx = cell_x(paths, from.x + x * share)
+        cz = cell_z(paths, from.z + z * share)
+        if not is_on_map(paths, cx, cz): return -1
+        t = cz // side * paths.across + cx // side
+        k = step_to(paths.grid[t].firsts, paths.grid[t].floors, cz % side * side + cx % side, y, paths.climb)
+        if k < 0: return -1
+        y = paths.grid[t].floors[k].y
+        if paths.grid[t].floors[k].dear > 1: dear += 1
+    if same_floor and abs(y - to.y) > paths.climb * 2 then -1 else dear
+
+# Only the corners of a way from cell to cell: a line is drawn past as many as it can.
+define pulled_tight(paths: Paths, cells: list of Here) -> list of Vec3:
+    edit out: list of Vec3 = []
+    if length(cells) is 0: return out
+    edit places: list of Vec3 = []
+    # How many dear cells there have been up to each.
+    edit dears: list of number = []
+    edit sum = 0
+    loop h in cells:
+        places = append(places, place_of_here(paths, h))
+        if paths.grid[h.tile].floors[h.k].dear > 1: sum += 1
+        dears = append(dears, sum)
+    last = length(cells) - 1
+    edit i = 0
+    loop:
+        if i >= last: break
+        edit best = i + 1
+        edit stride = 8
+        loop:
+            j = min(last, best + stride)
+            if j > best:
+                dear = dear_between(paths, places[i], places[j])
+                # Two samples to a cell, and no more of a wall than the way had already.
+                if dear >= 0 and dear <= 2 * (dears[j] - dears[i]) + 2 and j - i <= 80:
+                    best = j
+                    continue
+            if stride is 1: break
+            stride = stride // 2
+        out = append(out, places[best])
+        i = best
+    if length(out) is 0: out = append(out, places[0])
+    out
+
+# --- Many who walk ---
+
+public define walker(at: Vec3, goal: Vec3, fast: f32 = 1.4, wide: f32 = 0.3) -> Walker:
+    example walker(vec3(0, 0, 0), vec3(9, 0, 0)).fast is 1.4
+    Walker{goal: goal, fast: fast, wide: wide, at: at, speed: origin, wish: origin, there: false, reaches: true, asks: 2, next: 0, planned: goal, waited: 0, rests: 0}
+
+# Who is to look again after the map changed: whoever may have got a shorter way through
+# what changed, or no way at all.
+define tell_walkers(edit paths: Paths, world: World, news: list of u32):
+    wide = paths.cell * side
+    loop slot in 0 until length(paths.walkers.items):
+        if paths.walkers.turns[slot] is not 0 and paths.walkers.turns[slot] is world.turns[slot]:
+            w = paths.walkers.items[slot]
+            if w.asks is 0:
+                edit asks = false
+                if w.reaches:
+                    left = length_left(paths.ways.items[slot].points, to_whole(w.next), w.at) + wide * 1.5
+                    loop t in news:
+                        x = paths.low.x + (t % paths.across + 0.5) * wide
+                        z = paths.low.z + (t // paths.across + 0.5) * wide
+                        if flat_far(x - w.at.x, z - w.at.z) + flat_far(x - w.goal.x, z - w.goal.z) < left:
+                            asks = true
+                            break
+                else:
+                    asks = can_reach(paths, w.at, w.goal) or goes_through(paths, w, paths.ways.items[slot].points, news)
+                if asks: paths.walkers.items[slot] = Walker{..w, asks: 1}
+
+define flat_far(x: f32, z: f32) -> f32: sqrt(x * x + z * z)
+
+define length_left(points: list of Vec3, next: number, at: Vec3) -> f32:
+    edit out: f32 = 0
+    edit from = at
+    loop i in next until length(points):
+        out += distance(from, points[i])
+        from = points[i]
+    out
+
+define goes_through(paths: Paths, w: Walker, points: list of Vec3, news: list of u32) -> truth:
+    if w.there: return false
+    edit from = w.at
+    loop i in to_whole(w.next) until length(points):
+        if dear_between(paths, from, points[i]) < 0: return true
+        from = points[i]
+    length(news) < 0
+
+# A step for all walkers: those who need it get a way, at most `paths.plans` of them, and
+# all get a `wish` that takes them on along theirs without walking into each other. Who
+# has no way yet stands and waits.
+# no example: needs a world - proven by test_a_crowd_gets_there_without_walking_into_each_other
+public define guide(edit paths: Paths, world: World):
+    n = length(paths.walkers.items)
+    if n is 0 or not paths.made: return
+    loop _gap in length(paths.ways.items) until n:
+        paths.ways.turns = append(paths.ways.turns, 0 as u32)
+        paths.ways.items = append(paths.ways.items, Way{points: [], reaches: false})
+    edit asks: list of u32 = []
+    # How many of them have nowhere to go until they get a way.
+    edit new = 0
+    loop most in 0 until 2:
+        # A new goal first, then who has waited the longest.
+        loop slot in 0 until n:
+            if paths.walkers.turns[slot] is not 0 and paths.walkers.turns[slot] is world.turns[slot]:
+                w = paths.walkers.items[slot]
+                is_new = w.asks is 2 or paths.ways.turns[slot] is not world.turns[slot] or distance(w.goal, w.planned) > 0.01
+                if (most is 0 and is_new) or (most is 1 and w.asks is 1 and not is_new): asks = append(asks, slot as u32)
+        if most is 0: new = length(asks)
+    if length(asks) > 0:
+        # Who has a way can go on along it for a while: a town that falls to pieces changes
+        # the map for everybody all the time.
+        chosen = longest_waiting(paths.walkers.items, asks, min(paths.plans, max(new, (paths.plans + 5) // 6)))
+        edit plans: list of Way = []
+        loop _c in chosen: plans = append(plans, Way{points: [], reaches: false})
+        walkers_now = paths.walkers.items
+        map_now = paths
+        loop parallel i in 0 until length(plans): plans[i] = way(map_now, walkers_now[chosen[i]].at, walkers_now[chosen[i]].goal)
+        loop slot in asks:
+            w = paths.walkers.items[slot]
+            paths.walkers.items[slot] = Walker{..w, waited: w.waited + 1}
+        loop i, slot in chosen:
+            w = paths.walkers.items[slot]
+            paths.ways.items[slot] = plans[i]
+            paths.ways.turns[slot] = world.turns[slot]
+            paths.walkers.items[slot] = Walker{..w, asks: 0, next: 0, planned: w.goal, waited: 0, there: false, reaches: plans[i].reaches}
+    steer(edit paths, world)
+
+define longest_waiting(walkers: list of Walker, asks: list of u32, most: number) -> list of u32:
+    if length(asks) <= most: return asks
+    edit out: list of u32 = []
+    edit left = asks
+    loop _i in 0 until most:
+        edit best = -1
+        loop j, slot in left:
+            if slot is not no_room:
+                if best < 0: best = j
+                else if walkers[slot].waited > walkers[left[best]].waited: best = j
+        out = append(out, left[best])
+        left[best] = no_room
+    out
+
+# --- Not into each other ---
+
+# Who is near whom is found by squares of this many metres.
+square = 2.5
+squares = 1024
+# Seconds ahead that a meeting is seen.
+sees_ahead = 2.5
+most_near = 10
+
+define square_of(x: number, z: number) -> number: (x * 73 + z * 151) & (squares - 1)
+
+type Crowded: firsts: list of u32, who: list of u32
+
+define in_squares(walkers: list of Walker, there: list of truth) -> Crowded:
+    edit firsts: list of u32 = []
+    loop _i in 0 to squares + 1: firsts = append(firsts, 0 as u32)
+    edit who: list of u32 = []
+    loop slot, w in walkers:
+        if there[slot]:
+            who = append(who, 0 as u32)
+            i = square_of(to_whole(floor(w.at.x / square)), to_whole(floor(w.at.z / square)))
+            firsts[i + 2] = firsts[i + 2] + 1
+    loop i in 1 to squares + 1: firsts[i] = firsts[i] + firsts[i - 1]
+    loop slot, w in walkers:
+        if there[slot]:
+            i = square_of(to_whole(floor(w.at.x / square)), to_whole(floor(w.at.z / square)))
+            who[firsts[i + 1]] = slot
+            firsts[i + 1] = firsts[i + 1] + 1
+    Crowded{firsts: firsts, who: who}
+
+define steer(edit paths: Paths, world: World):
+    edit there: list of truth = []
+    loop slot in 0 until length(paths.walkers.items): there = append(there, paths.walkers.turns[slot] is not 0 and paths.walkers.turns[slot] is world.turns[slot])
+    before = paths.walkers.items
+    crowd = in_squares(before, there)
+    map_now = paths
+    edit after: list of Walker = []
+    loop w in before: after = append(after, w)
+    loop parallel slot in 0 until length(after):
+        if there[slot]: after[slot] = steered(map_now, before, crowd, slot)
+    paths.walkers.items = after
+
+# Who is this near its goal has come.
+near_enough = 0.35
+# And who has stood still for so many steps no further than this from it, as in a crowd.
+gives_up = 60
+beside_goal = 5.0
+# Steps between two times that somebody looks for a new way of its own accord.
+asks_each = 30
+
+define steered(paths: Paths, all: list of Walker, crowd: Crowded, slot: number) -> Walker:
+    w = all[slot]
+    points = paths.ways.items[slot].points
+    # Its feet may be on the way up a step still: from the floor itself it goes on.
+    stands = here_at(paths, cell_x(paths, w.at.x), cell_z(paths, w.at.z), w.at.y, 1)
+    squeezed = stands.k < 0
+    from = vec3(w.at.x, if squeezed then w.at.y else stands.y, w.at.z)
+    edit next = to_whole(w.next)
+    edit there = w.there
+    edit asks = to_whole(w.asks)
+    edit wx: f32 = 0
+    edit wz: f32 = 0
+    # Nobody without a way goes anywhere, but makes room for others.
+    if asks is not 2 and next < length(points):
+        last = length(points) - 1
+        # On to the next corner when one can go straight to it.
+        if next < last:
+            if flat_far(points[next].x - w.at.x, points[next].z - w.at.z) < 0.25: next += 1
+            else if flat_far(points[next].x - w.at.x, points[next].z - w.at.z) < 3 and dear_between(paths, from, points[next + 1]) is 0: next += 1
+        x = points[next].x - w.at.x
+        z = points[next].z - w.at.z
+        far = flat_far(x, z)
+        if next is last:
+            if far < near_enough: there = true
+            else if far > beside_goal * 1.5: there = false
+        if not there and far > 0.0001:
+            fast = if next is last then min(w.fast, 0.2 + far * 1.5) else w.fast
+            wx = x / far * fast
+            wz = z / far * fast
+    # Pushed up against something, where nobody can stand by itself: out from there first.
+    if squeezed:
+        out = foothold(paths, w.at, beside_map)
+        if out.k >= 0:
+            to = place_of_here(paths, out)
+            far = max(0.0001, flat_far(to.x - w.at.x, to.z - w.at.z))
+            wx = (to.x - w.at.x) / far * w.fast
+            wz = (to.z - w.at.z) / far * w.fast
+    chosen = kept_apart(paths, all, crowd, slot, from, wx, wz, squeezed)
+    # Somebody else stands there already: beside them is good enough.
+    edit waited = to_whole(w.waited)
+    if asks is 0:
+        held_up = not there and flat_far(w.speed.x, w.speed.z) < w.fast * 0.25
+        waited = if held_up then min(waited + 1, 1000) else max(waited - 3, 0)
+        if held_up and waited > gives_up and next + 1 is length(points) and flat_far(points[next].x - w.at.x, points[next].z - w.at.z) < beside_goal:
+            there = true
+            waited = 0
+    # Pushed so far aside that it can no longer go straight: a new way is needed.
+    edit rests = if w.rests > 0 then w.rests - 1 else 0
+    if asks is 0 and not there and not squeezed and rests is 0 and next < length(points):
+        if dear_between(paths, from, points[next]) < 0:
+            asks = 1
+            rests = asks_each
+            # Before those who may only get a shorter way.
+            waited = 1000
+    Walker{..w, next: next, there: there, asks: asks, waited: waited, rests: rests, wish: chosen}
+
+# What is tried: straight on, and turned aside to the right and to the left.
+turns_x = [1.0, 0.94, 0.94, 0.77, 0.77, 0.5, 0.5, 0.0, 0.0, -0.7, -0.7]
+turns_z = [0.0, 0.34, -0.34, 0.64, -0.64, 0.87, -0.87, 1.0, -1.0, 0.7, -0.7]
+
+# The speed nearest to the wished for that walks into nobody soon, and into no wall.
+define kept_apart(paths: Paths, all: list of Walker, crowd: Crowded, slot: number, from: Vec3, wx: f32, wz: f32, squeezed: truth) -> Vec3:
+    w = all[slot]
+    near = those_near(all, crowd, slot)
+    fast = flat_far(wx, wz)
+    if length(near) is 0 and fast is 0: return origin
+    # Who stands still makes way for those who come.
+    edit ux: f32 = 1
+    edit uz: f32 = 0
+    if fast > 0.01:
+        ux = wx / fast
+        uz = wz / fast
+    else if length(near) > 0:
+        o = all[near[0]]
+        x = w.at.x - o.at.x
+        z = w.at.z - o.at.z
+        far = max(0.01, flat_far(x, z))
+        ux = x / far
+        uz = z / far
+    top = if fast > 0.01 then fast else w.fast * 0.6
+    edit best = origin
+    edit least = price_of(all, near, w, 0, 0, wx, wz) + (if fast > 0.01 then 0.12 else 0)
+    loop i in 0 until length(turns_x):
+        loop half in 1 to 2:
+            speed = top * half * 0.5
+            x = (ux * turns_x[i] - uz * turns_z[i]) * speed
+            z = (uz * turns_x[i] + ux * turns_z[i]) * speed
+            # All rather pass on the same side, or two who meet would dance.
+            edit price = price_of(all, near, w, x, z, wx, wz) + (if turns_z[i] < 0 then 0.04 else 0)
+            if price < least:
+                if not squeezed:
+                    if dear_between(paths, from, vec3(from.x + x * 0.5, from.y, from.z + z * 0.5), false) < 0: price += 100
+                if price < least:
+                    least = price
+                    best = vec3(x, 0, z)
+    best
+
+define price_of(all: list of Walker, near: list of u32, w: Walker, x: f32, z: f32, wx: f32, wz: f32) -> f32:
+    # Who has been held up for long squeezes through, or a crowd would stand there for ever.
+    polite = if w.there then 1 else 1 - min(1, w.waited / 120)
+    edit price = flat_far(x - wx, z - wz) / w.fast + 0.15 * flat_far(x - w.speed.x, z - w.speed.z) / w.fast
+    loop other in near:
+        o = all[other]
+        # Each of the two does half of what it takes.
+        vx = 2 * x - w.speed.x - o.speed.x
+        vz = 2 * z - w.speed.z - o.speed.z
+        px = o.at.x - w.at.x
+        pz = o.at.z - w.at.z
+        room = w.wide + o.wide + 0.28 * polite - 0.2
+        apart = px * px + pz * pz - room * room
+        # Who has come steps aside for who has not.
+        if w.there and not o.there:
+            left = flat_far(px - x * 0.5, pz - z * 0.5)
+            if left < 1.1: price += 0.9 * (1.1 - left)
+        towards = px * vx + pz * vz
+        if apart < 0:
+            # Already too near: away from it, the faster the better.
+            price += 4 + 3 * (px * x + pz * z) / (max(0.05, flat_far(px, pz)) * w.fast)
+        else if towards > 0:
+            v2 = vx * vx + vz * vz
+            under = towards * towards - v2 * apart
+            if under > 0:
+                time = (towards - sqrt(under)) / v2
+                if time < sees_ahead: price += (0.15 + 0.85 * polite) * (sees_ahead - time) / (sees_ahead * (0.12 + time))
+    price
+
+# The nearest others, the nearest first.
+define those_near(all: list of Walker, crowd: Crowded, slot: number) -> list of u32:
+    w = all[slot]
+    edit out: list of u32 = []
+    edit fars: list of f32 = []
+    cx = to_whole(floor(w.at.x / square))
+    cz = to_whole(floor(w.at.z / square))
+    loop z in cz - 1 to cz + 1:
+        loop x in cx - 1 to cx + 1:
+            i = square_of(x, z)
+            loop j in to_whole(crowd.firsts[i]) until to_whole(crowd.firsts[i + 1]):
+                other = to_whole(crowd.who[j])
+                ox = all[other].at.x - w.at.x
+                oz = all[other].at.z - w.at.z
+                far = ox * ox + oz * oz
+                # Two squares may have the same number: only those of this one.
+                if other is not slot and far < square * square and to_whole(floor(all[other].at.x / square)) is x and to_whole(floor(all[other].at.z / square)) is z and abs(all[other].at.y - w.at.y) < 1.5:
+                    if length(out) < most_near:
+                        out = append(out, other as u32)
+                        fars = append(fars, far)
+                    else if far < fars[most_near - 1]:
+                        out[most_near - 1] = other
+                        fars[most_near - 1] = far
+                    edit p = length(out) - 1
+                    loop:
+                        if p is 0: break
+                        if fars[p] >= fars[p - 1]: break
+                        a = out[p]
+                        b = fars[p]
+                        out[p] = out[p - 1]
+                        fars[p] = fars[p - 1]
+                        out[p - 1] = a
+                        fars[p - 1] = b
+                        p -= 1
+    out
+
+# --- Tests ---
+
+type PathTestYard: who: World, bodies: Column<Body>, space: Space, paths: Paths
+
+define path_yard() -> PathTestYard:
+    edit y = PathTestYard{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), paths: new_paths(vec3(-12, 0, -12), vec3(12, 0, 12))}
+    _ = stand_there(edit y, fixed(box(vec3(24, 1, 24)), vec3(0, -0.5, 0)))
+    y
+
+define stand_there(edit y: PathTestYard, b: Body) -> Id:
+    id = create(edit y.who)
+    put(edit y.bodies, y.who, id, b)
+    id
+
+define look_again(edit y: PathTestYard):
+    loop _i in 0 until y.paths.pace: survey(edit y.paths, y.bodies, y.space, y.who)
+
+define how_long(w: Way, from: Vec3) -> f32: length_left(w.points, 0, from)
+
+define test_a_wall_is_gone_round_until_it_is_down():
+    edit y = path_yard()
+    look_again(edit y)
+    from = vec3(-3, 0, 0)
+    to = vec3(3, 0, 0)
+    require way(y.paths, from, to) is Way{points: [to], reaches: true}
+    # Bricks from one edge nearly to the other, then to the other as well.
+    bricks = loop i in 0 until 60: collect piece(box(vec3(0.5, 1, 1)), vec3(0, 0.5 + i // 20, i % 20 - 11.5))
+    wall = standing(edit y.space, bricks)
+    _ = stand_there(edit y, fixed(wall, vec3(0, 0, 0)))
+    look_again(edit y)
+    long = way(y.paths, from, to)
+    require long.reaches and how_long(long, from) > 16
+    gate = stand_there(edit y, fixed(box(vec3(0.5, 3, 5)), vec3(0, 1.5, 10)))
+    look_again(edit y)
+    require not can_reach(y.paths, from, to)
+    # As near as one can come.
+    stuck = way(y.paths, from, to)
+    require not stuck.reaches and how_long(stuck, from) > 2 and how_long(stuck, from) < 3
+    # Two stones out at the bottom: too low to go through. Then those over them as well.
+    loop i in [11, 12]: pull_out(edit y.space, wall, i)
+    look_again(edit y)
+    require not can_reach(y.paths, from, to)
+    loop i in [31, 32]: pull_out(edit y.space, wall, i)
+    look_again(edit y)
+    through = way(y.paths, from, to)
+    require through.reaches and how_long(through, from) < 6.3
+    _ = remove(edit y.who, gate)
+    look_again(edit y)
+    require way(y.paths, from, vec3(3, 0, 11)).reaches
+
+define test_over_steps_and_rubble():
+    edit y = path_yard()
+    # Ten steps up to a floor that one can also walk under.
+    loop i in 0 until 10: _ = stand_there(edit y, fixed(box(vec3(0.5, 0.25, 2)), vec3(i * 0.5 - 5, 0.125 + i * 0.25, 0)))
+    _ = stand_there(edit y, fixed(box(vec3(5, 0.25, 5)), vec3(2.25, 2.375, 0)))
+    # A block on the ground that has been still for a while, and one that falls.
+    _ = stand_there(edit y, Body{..body(box(vec3(2, 0.3, 2)), vec3(-8, 0.15, 6)), still: 9})
+    _ = stand_there(edit y, Body{..body(box(vec3(2, 2, 2)), vec3(-8, 5, -6)), speed: vec3(0, -1, 0)})
+    look_again(edit y)
+    up = way(y.paths, vec3(-7, 0, 0), vec3(3, 2.5, 0))
+    require up.reaches and abs(up.points[length(up.points) - 1].y - 2.5) < 0.001
+    under = way(y.paths, vec3(-7, 0, 0), vec3(3, 0, 0))
+    require under.reaches and how_long(under, vec3(-7, 0, 0)) < 13
+    # The same place on the ground and on the floor over it.
+    require abs(height_at(y.paths, vec3(3, 0.1, 0), 9)) < 0.001 and abs(height_at(y.paths, vec3(3, 2.6, 0), 9) - 2.5) < 0.001
+    require abs(height_at(y.paths, vec3(-8, 0, 6), 9) - 0.3) < 0.001 and abs(height_at(y.paths, vec3(-8, 0, -6), 9)) < 0.001
+    require height_at(y.paths, vec3(40, 0, 0), 9) is 9
+
+define test_all_forms_stand_on_the_map():
+    edit y = path_yard()
+    points = loop i in 0 until 8: collect vec3(i % 2 * 2 - 1, i // 2 % 2 * 2 - 1, i // 4 * 2 - 1)
+    choose hull(edit y.space, points):
+        some(cube) then:
+            _ = stand_there(edit y, fixed(cube, vec3(-6, 1, 0)))
+        none then:
+            require false
+    _ = stand_there(edit y, fixed(capsule(0.5, 2), vec3(0, 1.5, 0)))
+    # A table of two parts, and a slope that is too steep beside one that is not.
+    table_top = made_of(edit y.space, [piece(box(vec3(3, 0.2, 3)), vec3(0, 2.1, 0)), piece(box(vec3(0.4, 2, 0.4)), vec3(0, 1, 0))])
+    _ = stand_there(edit y, fixed(table_top, vec3(6, 0, 0)))
+    slope = land(edit y.space, [vec3(-10, 0, 8), vec3(-7, 0, 8), vec3(-10, 1, 6), vec3(-7, 1, 6), vec3(-4, 0, 8), vec3(-1, 0, 8), vec3(-4, 6, 6), vec3(-1, 6, 6)], [0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6])
+    _ = stand_there(edit y, fixed(slope, vec3(0, 0, 0)))
+    look_again(edit y)
+    require abs(height_at(y.paths, vec3(-6, 2, 0), 9) - 2) < 0.001 and abs(height_at(y.paths, vec3(6, 2.2, 0.5), 9) - 2.2) < 0.001
+    require can_stand(y, vec3(6, 0, 1)) and not can_stand(y, vec3(6, 0, 0)) and not can_stand(y, vec3(0, 0, 0.3)) and not can_stand(y, vec3(-6, 0, 0))
+    require can_stand(y, vec3(-8.5, 0.5, 7)) and not can_stand(y, vec3(-2.5, 3, 7))
+
+define can_stand(y: PathTestYard, p: Vec3) -> truth: here_at(y.paths, cell_x(y.paths, p.x), cell_z(y.paths, p.z), p.y, 0.3).k >= 0
+
+define test_a_crowd_gets_there_without_walking_into_each_other():
+    edit y = path_yard()
+    look_again(edit y)
+    # Two groups who change places.
+    edit goals: list of Vec3 = []
+    loop i in 0 until 24:
+        id = create(edit y.who)
+        half = if i < 12 then -1 else 1
+        at = vec3(half * (5 + i % 3), 0, (i % 12) // 3 * 1.2 - 2)
+        goals = append(goals, vec3(0 - at.x, 0, at.z))
+        put(edit y.paths.walkers, y.who, id, walker(at, vec3(0 - at.x, 0, at.z)))
+    dt: f32 = 0.05
+    edit nearest: f32 = 9
+    loop _step in 0 until 500:
+        survey(edit y.paths, y.bodies, y.space, y.who)
+        guide(edit y.paths, y.who)
+        update(edit y.paths.walkers, y.who, (w: Walker) -> Walker: Walker{..w, at: add(w.at, scale(w.wish, dt)), speed: w.wish})
+        nearest = min(nearest, nearest_two(y.paths.walkers, y.who))
+    require nearest > 0.35
+    loop id in ids(y.who):
+        if has_part(y.paths.walkers, y.who, id): require y.paths.walkers.items[id.slot].there
+    # Room for all of them around one place.
+    places = spots(y.paths, vec3(0, 0, 0), 24, 0.9)
+    require length(places) is 24 and distance(places[23], vec3(0, 0, 0)) < 5
+
+define nearest_two(all: Column<Walker>, who: World) -> f32:
+    edit out: f32 = 9
+    loop i, a in all.items:
+        loop j, b in all.items:
+            if i < j and all.turns[i] is who.turns[i] and all.turns[j] is who.turns[j]: out = min(out, distance(a.at, b.at))
+    out
