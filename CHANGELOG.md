@@ -118,6 +118,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A text, a list or a record given to a parameter without a type** is refused when the program
+  is built, with the type to write. Such a parameter is a number, and got an address.
 - **`append` grows a list where it stands, wherever it lies**: in another list, a table, a field
   or an `edit` parameter, and also as `append(append(xs, a), b)` and `xs += [a, b]`. Whether somebody
   else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
