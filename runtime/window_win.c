@@ -42,6 +42,42 @@ static int key_of(LPARAM l) {
     return 0;
 }
 
+/* The clipboard as UTF-8. Another program may hold it for a moment, and then nothing is
+ * pasted. */
+static void paste(void) {
+    if (!OpenClipboard(window)) return;
+    HANDLE kept = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t *from = kept ? GlobalLock(kept) : NULL;
+    if (from) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, from, -1, NULL, 0, NULL, NULL);
+        char *text = n > 0 ? malloc((size_t)n) : NULL;
+        if (text) {
+            WideCharToMultiByte(CP_UTF8, 0, from, -1, text, n, NULL, NULL);
+            event_paste(text, (size_t)n - 1);
+            free(text);
+        }
+        GlobalUnlock(kept);
+    }
+    CloseClipboard();
+}
+
+i64 wnd_copy(const char *text) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    HGLOBAL kept = n > 0 && window ? GlobalAlloc(GMEM_MOVEABLE, (size_t)n * sizeof(wchar_t)) : NULL;
+    if (!kept) return 0;
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, GlobalLock(kept), n);
+    GlobalUnlock(kept);
+    int done = 0;
+    if (OpenClipboard(window)) {
+        EmptyClipboard();
+        done = SetClipboardData(CF_UNICODETEXT, kept) != NULL;
+        CloseClipboard();
+    }
+    /* What was handed over is the system's from now on. */
+    if (!done) GlobalFree(kept);
+    return done;
+}
+
 static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
     static int buttons;
@@ -77,6 +113,8 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         if (wp >= 0xD800 && wp < 0xDC00) high = (unsigned)wp;
         else if (wp >= 0xDC00 && wp < 0xE000) event_text(0x10000 + ((high - 0xD800) << 10) + ((unsigned)wp - 0xDC00));
         else if (wp >= 32 && wp != 127) event_text((unsigned)wp);
+        else if (wp == 22) paste();
+        else event_command((unsigned)wp);
         return 0;
     case WM_MOUSEMOVE: event_add(EV_MOUSE_MOVE, 0, x, y); return 0;
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
@@ -130,12 +168,67 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     RECT inside = {0, 0, (LONG)((double)wide * scale), (LONG)((double)high * scale)}, outside = inside;
     AdjustWindowRect(&outside, WS_OVERLAPPEDWINDOW, FALSE);
     SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER);
-    ShowWindow(window, SW_SHOW);
+    window_place old;
+    if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
+    else ShowWindow(window, SW_SHOW);
     GetClientRect(window, &inside);
     width = inside.right;
     height = inside.bottom;
     still_open = 1;
     return 1;
+}
+
+static void window_where(window_place *p) {
+    WINDOWPLACEMENT is = {.length = sizeof is};
+    GetWindowPlacement(window, &is);
+    RECT r = is.rcNormalPosition;
+    p->filled = is.showCmd == SW_SHOWMAXIMIZED;
+    if (!p->filled && !IsIconic(window)) GetWindowRect(window, &r);
+    p->x = r.left;
+    p->y = r.top;
+    p->wide = r.right - r.left;
+    p->high = r.bottom - r.top;
+    p->typed_in = GetForegroundWindow() == window;
+}
+
+static void window_appear(const window_place *p) {
+    if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
+    else ShowWindow(window, p->typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (p->typed_in) SetForegroundWindow(window);
+}
+
+/* Pads that Windows knows as XInput, those of an Xbox and most others. `xinput` is loaded
+ * by name, so a machine without it still starts. A place without a pad is slow to ask, so
+ * it is asked again about once a second. */
+static unsigned pads_down(void) {
+    typedef struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } pad_state;
+    static DWORD (WINAPI *ask)(DWORD, pad_state *);
+    static int looked, again[4];
+    /* In the order of `key_names`: south to r3 and the four ways, by XInput's bits. */
+    static const WORD bits[] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0, 0, 0x0020, 0x0010, 0x0040, 0x0080, 0x0001, 0x0002, 0x0004, 0x0008};
+    if (!looked) {
+        HMODULE from = LoadLibraryW(L"xinput1_4.dll");
+        if (!from) from = LoadLibraryW(L"xinput9_1_0.dll");
+        if (from) ask = (DWORD (WINAPI *)(DWORD, pad_state *))(void *)GetProcAddress(from, "XInputGetState");
+        looked = 1;
+    }
+    unsigned down = 0;
+    for (DWORD i = 0; ask && i < 4; i++) {
+        pad_state p;
+        if (again[i] > 0 && again[i]--) continue;
+        if (ask(i, &p)) {
+            again[i] = 60 + (int)i * 7;
+            continue;
+        }
+        for (int b = 0; b < 16; b++) if (p.buttons & bits[b]) down |= 1u << b;
+        if (p.left > 60) down |= 1u << 6;
+        if (p.right > 60) down |= 1u << 7;
+        if (p.ly > 16000) down |= 1u << 16;
+        if (p.ly < -16000) down |= 1u << 17;
+        if (p.lx < -16000) down |= 1u << 18;
+        if (p.lx > 16000) down |= 1u << 19;
+    }
+    return down;
 }
 
 i64 wnd_pump(void) {
@@ -144,6 +237,8 @@ i64 wnd_pump(void) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    /* Nothing is held on a pad while another window is in front. */
+    event_pads(GetForegroundWindow() == window ? pads_down() : 0);
     return still_open;
 }
 
