@@ -1,0 +1,862 @@
+# sketch - a place as a short text that anybody can read, change and check.
+#
+#   the text    read_sketch  so_far  sketch_guide  move_thing
+#   the place   sketched  land_of
+#   is it so    answers_of  in_a_sentence
+#
+#   thing village:
+#       kind = "village"
+#       at = (20, -30)
+#   thing castle:
+#       kind = "castle"
+#       on = "mountain"
+#
+# Things are placed by numbers or by each other, and roads find their own way. The text also
+# says what is to hold (`wishes`), and `answers_of` tries it. See README.md.
+
+use config
+use option (unwrap_or)
+use plan
+use rules
+use scene
+use terrain
+
+# One thing of a sketch. `at` is metres to the east and to the north of the middle.
+#   at, near, on      one place, the nearest good one by another thing, or the top of one
+#   along, between    a line through places, or a way from thing to thing
+#   size              how far it goes to the east and to the north
+public type SketchThing: kind: text, at: maybe Vec2, near: maybe text, on: maybe text, along: maybe list of Vec2, between: maybe list of text, size: maybe Vec2, high: maybe f32
+
+# What is to be true of the place. Each is tried when it is built.
+public type Wish: can_walk(text, text), can_see(text, text), is_above(text, text), is_dry(text), has_houses(text, number)
+
+public type Sketch: seed: maybe number, hour: maybe f32, ground: maybe text, climate: maybe text, wishes: maybe list of Wish, things: list of Thing<SketchThing>
+
+# Where a thing came to be. `points` go along it, or round it if `ring`, and it reaches
+# `half` out from them. `id` is that of its line.
+public type SketchSpot: name: text, kind: text, at: Vec3, points: list of Vec3, ring: truth, half: f32, id: number
+
+# A sketch on the ground: the lines for `planned` or `change_lines`, where every thing is,
+# and what could not be done.
+public type Sketched: sketch: Sketch, land: Terrain, lines: list of Line, spots: list of SketchSpot, faults: list of text
+
+# Whether a wish holds. `why` is a word for what is in the way ("water", "steep", "wall",
+# "hidden", "few", "low", "gone"), `at` where, and `count` how many there are. `way` is the
+# way that was walked, or the eye and what it sees.
+public type WishAnswer: wish: Wish, holds: truth, why: text, at: Vec3, count: number, way: list of Vec3
+
+land_kinds = ["river", "lake", "sea", "mountain", "hill", "island", "wood", "pine wood", "meadow", "heath", "desert", "tundra", "steppe", "palm grove"]
+built_kinds = ["town", "village", "castle", "church", "house", "tower", "square", "lantern", "stones", "camp"]
+line_kinds = ["road", "wall"]
+other_kinds = ["forest", "cave"]
+grounds = ["flat", "hills", "mountains", "sea"]
+climates = ["mild", "hot", "dry", "cold", "wet"]
+# As in `plan`, which gives what a large line becomes the numbers after this many of its own.
+ids = 1000000
+
+# --- The text ---
+
+# What the text says, or the line and column of what is wrong with it.
+# no example: takes a page to write out - proven by test_a_text_becomes_a_place
+public define read_sketch(source: text) -> result Sketch: source as result Sketch
+
+# What is finished of a text that somebody is still writing: everything before the thing
+# they are at. Empty until there is something to build.
+public define so_far(source: text) -> text:
+    example so_far("thing a:\n    kind = \"hill\"\nthing b:\n    ki") is "thing a:\n    kind = \"hill\"\n"
+    example so_far("seed = 3") is ""
+    edit out = ""
+    lines = split(source, "\n")
+    edit last = -1
+    loop i, line in lines:
+        if starts_with(line, "thing "): last = i
+    if last < 0: return ""
+    loop i in 0 until last: out = "{out}{lines[i]}\n"
+    if contains(out, "thing ") then out else ""
+
+# The text with a thing in another place, `east` and `north` of the middle. Every other line
+# is as it was. A thing that is drawn along places is moved with all of them.
+# no example: takes a page to write out - proven by test_a_thing_is_moved_in_the_text
+public define move_thing(source: text, name: text, east: f32, north: f32) -> result text:
+    s = try read_sketch(source)
+    edit field = "at"
+    edit value = write_value(whole_place(vec2(east, north)))
+    loop t in s.things where t.path is name:
+        choose t.has.along:
+            none then 0
+            some(points) then:
+                middle = middle_of_places(points)
+                field = "along"
+                value = write_value(loop p in points: collect whole_place(vec2(p.x + east - middle.x, p.y + north - middle.y)))
+    change_config(source, name, field, value)
+
+define whole_place(p: Vec2) -> Vec2: vec2(round(p.x), round(p.y))
+
+define middle_of_places(points: list of Vec2) -> Vec2:
+    edit x: f32 = 0
+    edit y: f32 = 0
+    loop p in points:
+        x += p.x
+        y += p.y
+    vec2(x / max(1, length(points)), y / max(1, length(points)))
+
+# How a sketch is written, for an AI that is to write one, or for anybody.
+public define sketch_guide() -> text:
+    example contains(sketch_guide(), "castle")
+    guide
+
+guide = embed "guide.txt"
+
+# --- On the ground ---
+
+define flat(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
+# North is up on a map, and away from us in the world.
+define place_in(p: Vec2) -> Vec3: vec3(p.x, 0, 0 - p.y)
+
+# A number for a name: a thing that is moved keeps the houses and stones it had.
+define number_of(name: text, taken: list of SketchSpot) -> number:
+    edit n = 7
+    loop b in bytes_of(name): n = (n * 31 + b) % 899981
+    loop:
+        edit free = true
+        loop s in taken: if s.id is n + 1: free = false
+        if free: break
+        n += 1
+    n + 1
+
+# The bare ground that a sketch asks for.
+# no example: takes a page to write out - proven by test_a_text_becomes_a_place
+public define land_of(s: Sketch) -> Terrain:
+    kind = unwrap_or(s.ground, "flat")
+    climate = unwrap_or(s.climate, "mild")
+    warm = if climate is "hot" or climate is "dry" then 0.36 else if climate is "cold" then -0.36 else 0
+    wet = if climate is "dry" then -0.4 else if climate is "wet" then 0.35 else 0
+    nature = if kind is "hills" then Nature{high: 34, wide: 420, sea: -1, warm: warm, wet: wet}
+        else if kind is "mountains" then Nature{high: 130, wide: 520, sea: -1, warm: warm, wet: wet}
+        else if kind is "sea" then Nature{high: 20, wide: 620, sea: 1, warm: warm, wet: wet}
+        else Nature{high: 0, wide: 620, sea: -1, warm: warm, wet: wet}
+    new_terrain(unwrap_or(s.seed, 7), nature, plan_biomes())
+
+# --- Laying it out ---
+
+# The sketch on the ground. First the land, then what is built on it, each in the nearest
+# place that is good enough, and last the roads, which go round what is in their way.
+# no example: takes a page to write out - proven by test_a_text_becomes_a_place
+public define sketched(s: Sketch) -> Sketched:
+    edit out = Sketched{sketch: s, land: land_of(s), lines: [], spots: [], faults: []}
+    bare = out.land
+    loop t in s.things:
+        k = t.has.kind
+        if not has(land_kinds, k) and not has(built_kinds, k) and not has(line_kinds, k) and not has(other_kinds, k):
+            all = join(land_kinds + other_kinds + built_kinds + line_kinds, ", ")
+            out.faults = append(out.faults, "`{t.path}`: there is no kind `{k}` (there is {all})")
+    if has_other(s.ground, grounds): out.faults = append(out.faults, "ground is one of {join(grounds, ", ")}")
+    if has_other(s.climate, climates): out.faults = append(out.faults, "climate is one of {join(climates, ", ")}")
+    # A thing by another waits for that one.
+    loop kinds in [land_kinds, other_kinds, built_kinds]:
+        edit left = loop t in s.things where has(kinds, t.has.kind): collect t
+        loop _i in 0 to length(left):
+            edit waits: list of Thing<SketchThing> = []
+            loop t in left:
+                other = other_of(t.has)
+                if other is "" or is_there(out.spots, other): lay(edit out, t)
+                else: waits = append(waits, t)
+            if length(waits) is length(left) or length(waits) is 0:
+                left = waits
+                break
+            left = waits
+        # What is by something that comes later, or never, has to do without.
+        loop t in left:
+            if not is_named(s, other_of(t.has)): out.faults = append(out.faults, "`{t.path}`: there is no `{other_of(t.has)}`")
+            lay(edit out, Thing{..t, has: SketchThing{..t.has, near: none, on: none}})
+        out.land = with_lines(bare, loop l in out.lines where l.kind is not "town" and l.kind is not "forest" and l.kind is not "cave": collect l)
+    loop t in s.things where t.has.kind is "wall": lay_line(edit out, t)
+    lay_roads(edit out)
+    castles(edit out)
+    out
+
+define has_other(said: maybe text, among: list of text) -> truth:
+    choose said:
+        none then false
+        some(w) then not has(among, w)
+
+define other_of(t: SketchThing) -> text: unwrap_or(t.on, unwrap_or(t.near, ""))
+
+define is_named(s: Sketch, name: text) -> truth:
+    loop t in s.things: if t.path is name: return true
+    false
+
+define is_there(spots: list of SketchSpot, name: text) -> truth:
+    loop s in spots: if s.name is name: return true
+    false
+
+define spot_of(spots: list of SketchSpot, name: text) -> SketchSpot:
+    loop s in spots: if s.name is name: return s
+    SketchSpot{name: "", kind: "", at: vec3(0, 0, 0), points: [], ring: false, half: 0, id: 0}
+
+# How far it is from the edge of a thing, and 0 in it.
+define off_from(s: SketchSpot, p: Vec3) -> f32:
+    if length(s.points) is 0: return distance(flat(p), flat(s.at))
+    if s.ring and is_inside(s.points, flat(p)): return 0
+    max(0, line_off(s.points, flat(p)) - s.half)
+
+define line_off(line: list of Vec3, p: Vec3) -> f32:
+    if length(line) is 1: return distance(line[0], p)
+    edit best: f32 = 1000000000
+    loop i in 0 until length(line) - 1:
+        a = line[i]
+        x = line[i + 1].x - a.x
+        z = line[i + 1].z - a.z
+        long = x * x + z * z
+        along = if long < 0.0001 then 0 else clamp(((p.x - a.x) * x + (p.z - a.z) * z) / long, 0, 1)
+        dx = p.x - a.x - x * along
+        dz = p.z - a.z - z * along
+        best = min(best, dx * dx + dz * dz)
+    sqrt(best)
+
+define ring_about(middle: Vec3, size: Vec2, uneven: number) -> list of Vec3:
+    loop k in 0 to 16:
+        r = round_at(k % 16 / 16)
+        wide = if uneven is 0 then 1 else 0.88 + 0.24 * chance_of(uneven, k % 16)
+        collect vec3(middle.x + r.x * size.x * 0.5 * wide, 0, middle.z + r.y * size.y * 0.5 * wide)
+
+# From 0 up to 1, always the same for the same two.
+define chance_of(seed: number, n: number) -> f32: dice(numbered(new_part("", vec3(0, 0, 0), vec3(1, 1, 1)), seed), n)
+
+define usual_size(kind: text) -> Vec2:
+    if kind is "town": return vec2(110, 96)
+    if kind is "village": return vec2(100, 60)
+    if kind is "castle": return vec2(36, 36)
+    if kind is "church": return vec2(17, 8)
+    if kind is "house": return vec2(8.5, 5.4)
+    if kind is "tower": return vec2(5, 5)
+    if kind is "square": return vec2(14, 14)
+    if kind is "lantern": return vec2(0.5, 0.5)
+    if kind is "stones": return vec2(11, 11)
+    if kind is "camp": return vec2(5, 5)
+    if kind is "lake": return vec2(70, 50)
+    if kind is "island": return vec2(240, 200)
+    if kind is "mountain": return vec2(170, 100)
+    if kind is "hill": return vec2(80, 80)
+    if kind is "forest": return vec2(130, 110)
+    vec2(110, 90)
+
+# May it stand there: dry, level enough, and not on top of anything else?
+define has_room(out: Sketched, kind: text, p: Vec3, size: Vec2, in_town: truth) -> truth:
+    r = max(size.x, size.y) * 0.5
+    edit low: f32 = 100000
+    edit high: f32 = -100000
+    loop k in 0 until 9:
+        way = round_at(k / 8)
+        q = if k is 8 then p else vec3(p.x + way.x * r, 0, p.z + way.y * r)
+        g = ground_at(out.land, q)
+        # A town may have a river through it, but not in the middle.
+        if g.high < g.water + 0.5 or g.high < 0.8:
+            if k is 8 or kind is not "town" and kind is not "village": return false
+        low = min(low, g.high)
+        high = max(high, g.high)
+    if high - low > (if kind is "town" or kind is "village" then 26 else if kind is "castle" then 9 else 3.2): return false
+    loop s in out.spots:
+        if has(built_kinds, s.kind) and not (in_town and (s.kind is "town" or s.kind is "village")):
+            if off_from(s, p) < r + 2: return false
+        if s.kind is "river" or s.kind is "lake":
+            if kind is not "town" and kind is not "village" and off_from(s, p) < r + 1.5: return false
+    true
+
+# The best place for something: by the thing it is to be near, on top of the one it is to
+# be on, or where the text says, if there is room.
+define find_place(edit out: Sketched, t: Thing<SketchThing>, size: Vec2) -> Vec3:
+    kind = t.has.kind
+    is_land = has(land_kinds, kind) or has(other_kinds, kind)
+    said_at = choose t.has.at:
+        some(p) then place_in(p)
+        none then vec3(0, 0, 0)
+    is_said = t.has.at is not none
+    name = other_of(t.has)
+    if name is "" and is_land: return said_at
+    r = max(size.x, size.y) * 0.5
+    seed = number_of(t.path, [])
+    by = spot_of(out.spots, name)
+    on_top = t.has.on is not none
+    edit low = vec3(said_at.x - 60, 0, said_at.z - 60)
+    edit high = vec3(said_at.x + 60, 0, said_at.z + 60)
+    if name is not "":
+        low = by.at
+        high = by.at
+        loop q in by.points:
+            low = vec3(min(low.x, q.x), 0, min(low.z, q.z))
+            high = vec3(max(high.x, q.x), 0, max(high.z, q.z))
+        far = by.half + (if on_top then 0 else r + 34)
+        low = vec3(low.x - far, 0, low.z - far)
+        high = vec3(high.x + far, 0, high.z + far)
+    step = max(4, max(high.x - low.x, high.z - low.z) / 60)
+    # A little chance, so that three houses by a lake do not all look for the same corner.
+    edit best = said_at
+    edit least: f32 = 1000000
+    loop k in 0 to to_whole((high.z - low.z) / step):
+        loop i in 0 to to_whole((high.x - low.x) / step):
+            p = if name is "" and i is 0 and k is 0 then said_at else vec3(low.x + i * step, 0, low.z + k * step)
+            wanted = if is_said then distance(p, said_at) else if name is "" then 0 else distance(p, flat(by.at)) * 0.06
+            edit score = wanted
+            if on_top:
+                off = off_from(by, p)
+                if off > 0: continue
+                score = (if is_said then wanted * 0.3 else 0) - high_at(out.land, p)
+            else if name is not "":
+                off = off_from(by, p) - r
+                if off < 1: continue
+                score = wanted * (if is_said then 0.5 else 1) + abs(off - (if by.kind is "town" or by.kind is "village" then 8 else 4)) + chance_of(seed, i * 97 + k) * 7
+            if score < least:
+                if abs(p.x) < 260 and abs(p.z) < 260 and (is_land or has_room(out, kind, p, size, is_said)):
+                    least = score
+                    best = p
+    if least > 999999:
+        out.faults = append(out.faults, "`{t.path}`: there is no dry and level room for it there")
+        if name is not "": best = flat(by.at)
+    best
+
+define places_of(points: maybe list of Vec2) -> list of Vec3:
+    choose points:
+        none then []
+        some(all) then loop p in all: collect place_in(p)
+
+define keep_spot(edit out: Sketched, t: Thing<SketchThing>, id: number, at: Vec3, points: list of Vec3, ring: truth, half: f32):
+    out.spots = append(out.spots, SketchSpot{name: t.path, kind: t.has.kind, at: at, points: points, ring: ring, half: half, id: id})
+
+define lay(edit out: Sketched, t: Thing<SketchThing>):
+    id = number_of(t.path, out.spots)
+    kind = t.has.kind
+    said_size = t.has.size is not none
+    size = unwrap_or(t.has.size, usual_size(kind))
+    along = places_of(t.has.along)
+    long = if length(along) > 1 then along else []
+    high = unwrap_or(t.has.high, 0)
+    if kind is "river":
+        points = if length(long) > 0 then long else spring_line(with_lines(out.land, out.lines), find_place(edit out, t, vec2(4, 4)))
+        line = draw_plan(id, "river", points)
+        wide = if said_size then clamp(min(size.x, size.y), 3, 40) else line.wide
+        out.lines = append(out.lines, Line{..line, wide: wide})
+        keep_spot(edit out, t, id, spline_at(straight(points), spline_length(straight(points)) * 0.5).at, points, false, wide * 0.5)
+        return
+    if kind is "sea":
+        if length(long) is 0:
+            out.faults = append(out.faults, "`{t.path}`: a sea is drawn along its coast")
+            return
+        lay_sea(edit out, t, id, long)
+        return
+    if kind is "mountain" or kind is "hill":
+        middle = if length(long) > 0 then vec3(0, 0, 0) else find_place(edit out, t, size)
+        # As long as it is wider one way than the other.
+        reach = min(size.x, size.y)
+        half_way = if size.x >= size.y then vec3(max(1, (size.x - reach) * 0.5), 0, 0) else vec3(0, 0, max(1, (size.y - reach) * 0.5))
+        points = if length(long) > 0 then long else [sub(middle, half_way), add(middle, half_way)]
+        wide = if length(long) > 0 and not said_size then (if kind is "hill" then 70 else 110) else max(20, reach)
+        out.lines = append(out.lines, Line{..draw_plan(id, "ridge", points), high: if high > 0 then high else if kind is "hill" then 16 else 46, wide: wide})
+        keep_spot(edit out, t, id, spline_at(straight(points), spline_length(straight(points)) * 0.5).at, points, false, wide * 0.32)
+        return
+    if kind is "cave":
+        if length(long) is 0:
+            out.faults = append(out.faults, "`{t.path}`: a cave is drawn along a line, from its mouth inwards")
+            return
+        out.lines = append(out.lines, draw_plan(id, "cave", spline(long, 12).points))
+        keep_spot(edit out, t, id, long[0], [long[0]], false, 2)
+        return
+    if kind is "village": 
+        lay_village(edit out, t, id, long, size)
+        return
+    at = if length(long) > 0 then middle_of_ring(long) else find_place(edit out, t, size)
+    if kind is "town" or kind is "island" or kind is "lake" or kind is "forest" or has(land_kinds, kind):
+        ring = if length(long) > 3 then append(long, long[0]) else ring_about(at, size, if kind is "town" then 0 else id)
+        round = spline(ring, 6).points
+        if kind is "island":
+            # Land is to the left of the one who draws.
+            shore = if area_above(round) > 0 then round else reversed(round)
+            out.lines = append(out.lines, Line{..draw_plan(id, "shore", shore), high: if high > 0 then high else 8})
+        else if kind is "lake": out.lines = append(out.lines, Line{..draw_plan(id, "lake", round), high: if high > 0 then high else 5})
+        else: out.lines = append(out.lines, Line{..draw_plan(id, kind, round), high: if high > 0 and kind is "town" then clamp(high, 2, 9) else draw_plan(id, kind, round).high})
+        keep_spot(edit out, t, id, at, round, true, 0)
+        return
+    # One building, along the edge of what it is by.
+    ahead = ahead_at(out, other_of(t.has), at)
+    half = size.x * 0.5
+    keep_spot(edit out, t, id, at, if kind is "castle" then ring_about(at, vec2(size.x * 1.3, size.x * 1.3), 0) else [sub(at, scale(ahead, max(0, half - 2))), add(at, scale(ahead, max(0, half - 2)))], kind is "castle", if kind is "castle" then 0 else max(1, min(size.x, size.y) * 0.5))
+    if kind is "house":
+        out.lines = append(out.lines, Line{..drawn(id, "house", [sub(at, scale(ahead, half)), add(at, scale(ahead, half))]), high: if high > 0 then clamp(high, 2.4, 12) else 2.9, wide: clamp(size.y, 3, 12)})
+    else if kind is "church":
+        out.lines = append(out.lines, Line{..drawn(id, "house", [sub(at, scale(ahead, half)), add(at, scale(ahead, half * 0.45))]), high: 6, wide: clamp(size.y, 5, 9) - 1})
+        tower = add(at, scale(ahead, half * 0.72))
+        out.lines = append(out.lines, Line{..drawn(id * ids + 1, "keep", [tower, add(tower, scale(ahead, 0.1))]), high: if high > 0 then clamp(high, 8, 30) else 14, wide: 4.6})
+    else if kind is "tower":
+        out.lines = append(out.lines, Line{..drawn(id, "keep", [at, add(at, vec3(0.1, 0, 0))]), high: if high > 0 then clamp(high, 4, 40) else 11, wide: clamp(size.x, 3.4, 12)})
+    else if kind is "square": out.lines = append(out.lines, Line{..drawn(id, "square", [at, add(at, vec3(0.5, 0, 0))]), wide: clamp(size.x, 8, 26)})
+    else if kind is "lantern": out.lines = append(out.lines, Line{..drawn(id, "lantern", [at, add(at, vec3(0.1, 0, 0))]), high: 2.7, wide: 0.4})
+    else if kind is "stones": out.lines = append(out.lines, Line{..drawn(id, "stones", [at, add(at, ahead)]), high: if high > 0 then clamp(high, 1, 7) else 2.6, wide: clamp(size.x, 5, 30)})
+    else if kind is "camp": out.lines = append(out.lines, Line{..drawn(id, "camp", [at, add(at, vec3(0.1, 0, 0))]), high: 0.6, wide: 1.6})
+
+define middle_of_ring(points: list of Vec3) -> Vec3:
+    edit all = vec3(0, 0, 0)
+    loop p in points: all = add(all, p)
+    scale(all, 1 / length(points))
+
+# Which way a building lies: along the edge of what it is by, or as the houses mostly do.
+define ahead_at(out: Sketched, name: text, at: Vec3) -> Vec3:
+    s = spot_of(out.spots, name)
+    if length(s.points) < 2: return vec3(1, 0, 0)
+    way = spline_at(straight(s.points), spline_near(straight(s.points), flat(at))).ahead
+    if magnitude(flat(way)) < 0.1 then vec3(1, 0, 0) else norm(flat(way))
+
+# A village lies along a street through its middle, a bit crooked, and along the water or
+# the slope if it is by any.
+define lay_village(edit out: Sketched, t: Thing<SketchThing>, id: number, long: list of Vec3, size: Vec2):
+    at = if length(long) > 0 then middle_of_ring(long) else find_place(edit out, t, vec2(max(size.x, size.y) * 0.8, max(size.x, size.y) * 0.8))
+    edit way = if size.x >= size.y then vec3(1, 0, 0) else vec3(0, 0, 1)
+    if other_of(t.has) is not "": way = ahead_at(out, other_of(t.has), at)
+    half = max(size.x, size.y) * 0.5
+    side = vec3(way.z, 0, 0 - way.x)
+    bend = (chance_of(id, 1) - 0.5) * half * 0.3
+    points = if length(long) > 0 then long else spline([sub(at, scale(way, half)), add(sub(at, scale(way, half * 0.3)), scale(side, bend)), sub(add(at, scale(way, half * 0.4)), scale(side, bend * 0.6)), add(at, scale(way, half))], 8).points
+    # Not out into a lake.
+    dry = loop p in points where high_at(out.land, p) > ground_at(out.land, p).water + 0.4: collect p
+    street = if length(dry) > 1 then dry else points
+    wide = clamp(min(size.x, size.y), 40, 90)
+    out.lines = append(out.lines, Line{..draw_plan(id, "town", street), wide: wide})
+    keep_spot(edit out, t, id, at, street, false, wide * 0.5 - 6)
+
+# The coast from one side to the other, with land on the side where the middle is. It goes
+# on straight out of sight.
+define lay_sea(edit out: Sketched, t: Thing<SketchThing>, id: number, long: list of Vec3):
+    last = length(long) - 1
+    first_way = norm(sub(long[0], long[1]))
+    last_way = norm(sub(long[last], long[last - 1]))
+    coast = append([add(long[0], scale(first_way, 900))] + long, add(long[last], scale(last_way, 900)))
+    # To the left of one who goes east is north, which is less z.
+    edit near = 0
+    s = straight(coast)
+    spot = spline_at(s, spline_near(s, vec3(0, 0, 0)))
+    left = vec3(spot.ahead.z, 0, 0 - spot.ahead.x)
+    if dot(left, sub(vec3(0, 0, 0), spot.at)) >= 0: near = 1
+    points = if near is 1 then coast else reversed(coast)
+    out.lines = append(out.lines, Line{..draw_plan(id, "shore", points), wide: 70})
+    # What is by the sea is on land, and what the sea is seen by is out in it.
+    out_way = if near is 1 then scale(left, -1) else left
+    keep_spot(edit out, t, id, add(long[last // 2], scale(out_way, 40)), long, false, 6)
+
+define lay_line(edit out: Sketched, t: Thing<SketchThing>):
+    long = places_of(t.has.along)
+    if length(long) < 2:
+        out.faults = append(out.faults, "`{t.path}`: a wall is drawn along a line")
+        return
+    id = number_of(t.path, out.spots)
+    out.lines = append(out.lines, Line{..drawn(id, "wall", long), high: clamp(unwrap_or(t.has.high, 3), 1.5, 9)})
+    keep_spot(edit out, t, id, long[length(long) // 2], long, false, 1)
+
+# --- A net to walk on ---
+
+# The ground in squares, `across` along x and `down` along z from `low`. `what` is one of
+# those below, and `high` how high one stands there.
+type SketchNet: low: Vec3, step: f32, across: number, down: number, high: list of f32, what: list of number
+
+open_ground_ = 0
+in_water = 1
+in_house = 2
+by_wall = 3
+on_road = 4
+
+define net_of(land: Terrain, spots: list of SketchSpot, lines: list of Line) -> SketchNet:
+    edit low = vec3(-60, 0, -60)
+    edit high = vec3(60, 0, 60)
+    loop s in spots where not has(land_kinds, s.kind):
+        loop p in append(s.points, s.at):
+            low = vec3(min(low.x, p.x), 0, min(low.z, p.z))
+            high = vec3(max(high.x, p.x), 0, max(high.z, p.z))
+    low = vec3(max(low.x - 40, -320), 0, max(low.z - 40, -320))
+    high = vec3(min(high.x + 40, 320), 0, min(high.z + 40, 320))
+    step: f32 = max(2, max(high.x - low.x, high.z - low.z) / 200)
+    across = to_whole((high.x - low.x) / step) + 1
+    down = to_whole((high.z - low.z) / step) + 1
+    edit tall: list of f32 = []
+    edit what: list of number = []
+    loop k in 0 until down:
+        loop i in 0 until across:
+            g = ground_at(land, vec3(low.x + i * step, 0, low.z + k * step))
+            tall = append(tall, max(g.high, g.water - 0.6))
+            what = append(what, if g.high < g.water - 0.6 or g.high < -0.6 then in_water else open_ground_)
+    edit n = SketchNet{low: low, step: step, across: across, down: down, high: tall, what: what}
+    # So wide that nobody gets through between two squares on the slant.
+    least = step * 0.72
+    loop l in lines where l.kind is "wall": mark(edit n, l.points, max(least, l.wide * 0.5 + 0.3), by_wall)
+    loop l in lines where l.kind is "road" or l.kind is "path" or l.kind is "square": mark(edit n, l.points, max(least, l.wide * 0.5), on_road)
+    loop l in lines where l.kind is "house" or l.kind is "keep": mark(edit n, l.points, max(least, l.wide * 0.5 + 0.2), in_house)
+    n
+
+define mark(edit n: SketchNet, points: list of Vec3, half: f32, what: number):
+    loop i in 0 until max(1, length(points) - 1):
+        a = points[i]
+        b = points[min(i + 1, length(points) - 1)]
+        from_i = max(0, to_whole(floor((min(a.x, b.x) - half - n.low.x) / n.step)))
+        to_i = min(n.across - 1, to_whole(ceil((max(a.x, b.x) + half - n.low.x) / n.step)))
+        from_k = max(0, to_whole(floor((min(a.z, b.z) - half - n.low.z) / n.step)))
+        to_k = min(n.down - 1, to_whole(ceil((max(a.z, b.z) + half - n.low.z) / n.step)))
+        loop k in from_k to to_k:
+            loop m in from_i to to_i:
+                if line_off([flat(a), flat(b)], vec3(n.low.x + m * n.step, 0, n.low.z + k * n.step)) <= half: n.what[k * n.across + m] = what
+
+define net_place(n: SketchNet, spot: number) -> Vec3:
+    vec3(n.low.x + spot % n.across * n.step, n.high[spot], n.low.z + spot // n.across * n.step)
+
+define can_stand(n: SketchNet, spot: number) -> truth: n.what[spot] is open_ground_ or n.what[spot] is on_road
+
+# The squares where one has come to a thing: by its door, in its middle, or at its edge.
+define squares_at(n: SketchNet, s: SketchSpot, dry_only: truth) -> list of number:
+    edges = s.kind is "river" or s.kind is "lake" or s.kind is "sea" or s.kind is "wall"
+    top = s.kind is "mountain" or s.kind is "hill"
+    if edges or has(land_kinds, s.kind) and not top or s.kind is "forest":
+        return loop i in 0 until length(n.what) where (can_stand(n, i) or not dry_only) and off_from(s, net_place(n, i)) < (if edges then 5 else 0.1): collect i
+    # Otherwise the nearest to it where one can stand, and those beside that.
+    edit best = -1
+    edit least: f32 = 1000000
+    at = if s.kind is "village" and length(s.points) > 1 then spline_at(straight(s.points), spline_near(straight(s.points), flat(s.at))).at else s.at
+    loop i in 0 until length(n.what):
+        if can_stand(n, i) or not dry_only:
+            p = net_place(n, i)
+            off = distance(flat(p), flat(at)) - (if top then p.y * 2 else 0)
+            if off < least and (not top or off_from(s, p) < 1):
+                least = off
+                best = i
+    if best < 0 then [] else [best]
+
+type SketchStep: far: f32, spot: number
+
+define put_step(edit heap: list of SketchStep, d: SketchStep):
+    heap = append(heap, d)
+    edit i = length(heap) - 1
+    loop:
+        up = (i - 1) // 2
+        if i is 0: break
+        if heap[up].far <= d.far: break
+        heap[i] = heap[up]
+        i = up
+    heap[i] = d
+
+define take_step(edit heap: list of SketchStep) -> SketchStep:
+    first = heap[0]
+    count = length(heap) - 1
+    d = heap[count]
+    heap = part(heap, 0, count)
+    if count is 0: return first
+    edit i = 0
+    loop:
+        edit next = i * 2 + 1
+        if next >= count: break
+        if next + 1 < count:
+            if heap[next + 1].far < heap[next].far: next += 1
+        if heap[next].far >= d.far: break
+        heap[i] = heap[next]
+        i = next
+    heap[i] = d
+    first
+
+# The best way over the net. For somebody on foot (`builds` false) water, walls and steep
+# places are shut, and roads are easier; for a road that is to be built they cost.
+# `came` is where each square was come to from, -1 where nobody has been.
+type SketchWay: squares: list of number, came: list of number
+
+steep = 0.85
+
+define way_over(n: SketchNet, from: list of number, to: list of number, builds: truth) -> SketchWay:
+    edit came: list of number = loop _w in n.what: collect -1
+    edit cost: list of f32 = loop _w in n.what: collect 1000000000
+    edit goal = loop _w in n.what: collect false
+    loop i in to: goal[i] = true
+    edit heap: list of SketchStep = []
+    loop i in from:
+        cost[i] = 0
+        came[i] = i
+        put_step(edit heap, SketchStep{far: 0, spot: i})
+    edit end = -1
+    loop:
+        if length(heap) is 0: break
+        d = take_step(edit heap)
+        if d.far > cost[d.spot]: continue
+        if goal[d.spot]:
+            end = d.spot
+            break
+        i = d.spot % n.across
+        k = d.spot // n.across
+        loop dk in -1 to 1:
+            loop di in -1 to 1:
+                if (di is not 0 or dk is not 0) and i + di >= 0 and i + di < n.across and k + dk >= 0 and k + dk < n.down:
+                    next = (k + dk) * n.across + i + di
+                    long = n.step * (if di is 0 or dk is 0 then 1 else 1.4142)
+                    rise = abs(n.high[next] - n.high[d.spot]) / long
+                    what = n.what[next]
+                    edit more: f32 = 0
+                    if builds:
+                        more = long * (1 + rise * rise * 30) * (if what is in_water then 9 else if what is on_road then 0.5 else if what is by_wall then 4 else 1)
+                        if what is in_house: continue
+                    else:
+                        if what is in_water or what is in_house or what is by_wall: continue
+                        # On a bridge one does not go down to the water.
+                        if rise > steep and not (what is on_road or n.what[d.spot] is on_road): continue
+                        more = long * (1 + min(rise, 2)) * (if what is on_road then 0.6 else 1)
+                    if d.far + more < cost[next]:
+                        cost[next] = d.far + more
+                        came[next] = d.spot
+                        put_step(edit heap, SketchStep{far: d.far + more, spot: next})
+    edit squares: list of number = []
+    if end >= 0:
+        loop:
+            squares = append(squares, end)
+            if came[end] is end: break
+            end = came[end]
+    SketchWay{squares: reversed(squares), came: came}
+
+# --- Roads ---
+
+define lay_roads(edit out: Sketched):
+    edit made: list of Line = []
+    edit net: maybe SketchNet = none
+    loop t in out.sketch.things where t.has.kind is "road":
+        id = number_of(t.path, out.spots)
+        names = unwrap_or(t.has.between, [])
+        edit points = places_of(t.has.along)
+        if length(names) > 1:
+            points = []
+            n = choose net:
+                some(it) then it
+                none then net_of(out.land, out.spots, out.lines + made)
+            loop i in 0 until length(names) - 1:
+                loop name in [names[i], names[i + 1]]: if not is_there(out.spots, name): out.faults = append(out.faults, "`{t.path}`: there is no `{name}`")
+                if is_there(out.spots, names[i]) and is_there(out.spots, names[i + 1]):
+                    way = way_over(n, squares_at(n, spot_of(out.spots, names[i]), true), squares_at(n, spot_of(out.spots, names[i + 1]), true), true)
+                    points = points + (loop q in way.squares: collect flat(net_place(n, q)))
+            net = some(n)
+        if length(points) < 2:
+            if length(names) < 2: out.faults = append(out.faults, "`{t.path}`: a road goes between two things, or along a line")
+        else:
+            soft = if length(names) > 1 then spline(tidy_line(points, 1.6), 3).points else points
+            line = drawn(id, "road", tidy_line(soft, 0.3))
+            made = append(made, line)
+            # The next road goes along this one where it can.
+            choose net:
+                none then 0
+                some(n) then:
+                    edit marked = n
+                    mark(edit marked, line.points, marked.step * 0.72, on_road)
+                    net = some(marked)
+            keep_spot(edit out, t, id, line.points[length(line.points) // 2], line.points, false, 1.5)
+    out.lines = out.lines + made
+
+# --- Castles ---
+
+# Four walls with a gate where the road comes in, a keep at the back, and a hall. It is
+# built last, since it turns towards its road.
+define castles(edit out: Sketched):
+    loop s in out.spots where s.kind is "castle":
+        r = magnitude(sub(s.points[0], flat(s.at))) / 1.3
+        edit ahead = norm(add(sub(vec3(0, 0, 0), flat(s.at)), vec3(0.01, 0, 0.1)))
+        edit is_first = true
+        edit lines: list of Line = []
+        loop l in out.lines:
+            near_start = l.kind is "road" and length(l.points) > 1 and distance(l.points[0], flat(s.at)) < 6
+            near_end = l.kind is "road" and length(l.points) > 1 and distance(l.points[length(l.points) - 1], flat(s.at)) < 6
+            if near_start or near_end:
+                way = if near_end then l.points else reversed(l.points)
+                outside = loop p in way where distance(p, flat(s.at)) > r * 1.5: collect p
+                if length(outside) > 0:
+                    last = outside[length(outside) - 1]
+                    if is_first: ahead = norm(sub(last, flat(s.at)))
+                    is_first = false
+                    out_there = norm(sub(last, flat(s.at)))
+                    points = append(append(outside, add(flat(s.at), scale(out_there, r + 5))), add(flat(s.at), scale(out_there, 2)))
+                    lines = append(lines, Line{..l, points: points})
+                else: lines = append(lines, l)
+            else: lines = append(lines, l)
+        if is_first: lines = append(lines, drawn(s.id * ids + 9, "road", [add(flat(s.at), scale(ahead, r + 8)), add(flat(s.at), scale(ahead, 2))]))
+        side = vec3(ahead.z, 0, 0 - ahead.x)
+        corner = (a: f32, b: f32) -> Vec3: add(flat(s.at), add(scale(ahead, a * r), scale(side, b * r)))
+        high = choose_high(out.sketch, s.name, 5)
+        lines = append(lines, Line{..drawn(s.id, "wall", [corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1), corner(1, 1)]), high: high})
+        lines = append(lines, Line{..drawn(s.id * ids + 1, "keep", [corner(-0.5, 0.42), corner(-0.5, 0.43)]), high: high * 2.7, wide: clamp(r * 0.42, 5, 9)})
+        if r > 13: lines = append(lines, Line{..drawn(s.id * ids + 2, "house", [corner(0.45, -0.62), corner(-0.62, -0.62)]), high: 5.4, wide: clamp(r * 0.36, 4.6, 7)})
+        lines = append(lines, Line{..drawn(s.id * ids + 3, "lantern", [corner(0.3, 0.3), corner(0.3, 0.31)]), high: 2.7, wide: 0.4})
+        out.lines = lines
+
+define choose_high(s: Sketch, name: text, other: f32) -> f32:
+    loop t in s.things where t.path is name: return clamp(unwrap_or(t.has.high, other), 3, 12)
+    other
+
+# --- Is it so? ---
+
+# Tries every wish on the place as it was built: `p` is the `planned` of its lines. Ways are
+# walked, looks are followed, and houses counted.
+# no example: takes a page to write out - proven by test_wishes_are_tried
+public define answers_of(s: Sketched, p: Plan) -> list of WishAnswer:
+    wishes = unwrap_or(s.sketch.wishes, [])
+    edit net: maybe SketchNet = none
+    loop w in wishes:
+        choose w:
+            can_walk(_a, _b) then: if net is none: net = some(net_of(p.land, s.spots, p.small))
+            can_see(_a, _b) then 0
+            is_above(_a, _b) then 0
+            is_dry(_a) then 0
+            has_houses(_a, _n) then 0
+    loop w in wishes: collect answer_of(s, p, net, w)
+
+define nothing_yet(w: Wish) -> WishAnswer: WishAnswer{wish: w, holds: false, why: "gone", at: vec3(0, 0, 0), count: 0, way: []}
+
+define answer_of(s: Sketched, p: Plan, net: maybe SketchNet, w: Wish) -> WishAnswer:
+    out = nothing_yet(w)
+    choose w:
+        can_walk(a, b) then:
+            if not is_there(s.spots, a) or not is_there(s.spots, b): return out
+            choose net:
+                some(n) then walked(n, out, spot_of(s.spots, a), spot_of(s.spots, b))
+                none then out
+        can_see(a, b) then:
+            if not is_there(s.spots, a) or not is_there(s.spots, b): return out
+            looked(s, p, out, spot_of(s.spots, a), spot_of(s.spots, b))
+        is_above(a, b) then:
+            if not is_there(s.spots, a) or not is_there(s.spots, b): return out
+            up = height_of(p.land, spot_of(s.spots, a)) - height_of(p.land, spot_of(s.spots, b))
+            WishAnswer{..out, holds: up > 2, why: if up > 2 then "" else "low", at: spot_of(s.spots, a).at, count: to_whole(round(up))}
+        is_dry(a) then:
+            if not is_there(s.spots, a): return out
+            wet = wet_place(p, spot_of(s.spots, a))
+            choose wet:
+                none then WishAnswer{..out, holds: true, why: ""}
+                some(q) then WishAnswer{..out, why: "water", at: q}
+        has_houses(a, least) then:
+            if not is_there(s.spots, a): return out
+            it = spot_of(s.spots, a)
+            edit count = 0
+            loop l in p.small where l.kind is "house" and length(l.points) > 0:
+                if l.id // ids is it.id or l.id is it.id or off_from(it, mix(l.points[0], l.points[length(l.points) - 1], 0.5)) <= 0: count += 1
+            WishAnswer{..out, holds: count >= least, why: if count >= least then "" else "few", count: count, at: it.at}
+
+define height_of(land: Terrain, s: SketchSpot) -> f32:
+    if s.kind is "mountain" or s.kind is "hill" then high_at(land, s.at) else if s.kind is "lake" or s.kind is "river" then ground_at(land, s.at).water else high_at(land, s.at)
+
+define walked(n: SketchNet, out: WishAnswer, a: SketchSpot, b: SketchSpot) -> WishAnswer:
+    from = squares_at(n, a, true)
+    to = squares_at(n, b, true)
+    way = way_over(n, from, to, false)
+    if length(way.squares) > 0:
+        path = loop q in way.squares: collect net_place(n, q)
+        return WishAnswer{..out, holds: true, why: "", way: tidy_line(path, 0.7), count: to_whole(spline_length(straight(path)))}
+    # As near as one comes, and what is there.
+    edit best = -1
+    edit least: f32 = 1000000
+    loop i in 0 until length(n.what) where way.came[i] >= 0:
+        off = off_from(b, net_place(n, i))
+        if off < least:
+            least = off
+            best = i
+    if best < 0: return WishAnswer{..out, why: "wall", at: a.at}
+    here = net_place(n, best)
+    edit why = "steep"
+    edit nearest: f32 = 1000000
+    loop dk in -1 to 1:
+        loop di in -1 to 1:
+            x = best % n.across + di
+            z = best // n.across + dk
+            if x >= 0 and z >= 0 and x < n.across and z < n.down:
+                i = z * n.across + x
+                off = off_from(b, net_place(n, i))
+                if way.came[i] < 0 and off < nearest:
+                    nearest = off
+                    why = if n.what[i] is in_water then "water" else if n.what[i] is by_wall or n.what[i] is in_house then "wall" else "steep"
+    WishAnswer{..out, why: why, at: here, count: to_whole(least), way: [a.at, here]}
+
+# How high what is built somewhere goes, over the ground.
+define roof_of(l: Line) -> f32: if l.kind is "house" then l.high + l.wide * 0.5 else l.high
+
+define highest_of(p: Plan, s: SketchSpot) -> Vec3:
+    edit best = vec3(s.at.x, high_at(p.land, s.at) + 1.7, s.at.z)
+    if s.kind is "lake" or s.kind is "river" or s.kind is "sea": return vec3(s.at.x, ground_at(p.land, s.at).water + 0.2, s.at.z)
+    if s.kind is "forest" or s.kind is "wood" or s.kind is "pine wood": return add(best, vec3(0, 6, 0))
+    loop l in p.small where l.kind is "house" or l.kind is "keep" or l.kind is "wall":
+        if length(l.points) > 0:
+            at = if l.kind is "house" then mix(l.points[0], l.points[length(l.points) - 1], 0.5) else l.points[0]
+            if l.id // ids is s.id or l.id is s.id or off_from(s, at) <= 0:
+                top = high_at(p.land, at) + roof_of(l) - 0.4
+                if top > best.y: best = vec3(at.x, top, at.z)
+    best
+
+# Does somebody at one thing see another? They may stand anywhere by it, or on its top if it
+# has one, and it is enough to see the highest there is of the other.
+define looked(s: Sketched, p: Plan, out: WishAnswer, a: SketchSpot, b: SketchSpot) -> WishAnswer:
+    goal = highest_of(p, b)
+    edit eyes: list of Vec3 = []
+    if a.kind is "castle" or a.kind is "tower" or a.kind is "mountain" or a.kind is "hill": eyes = [add(highest_of(p, a), vec3(0, 1.2, 0))]
+    edit reach = a.half + 3
+    loop q in a.points: reach = max(reach, distance(q, flat(a.at)) + 3)
+    loop far in [reach, reach * 0.6, 0]:
+        loop k in 0 until (if far > 0 then 12 else 1):
+            way = round_at(k / 12)
+            q = vec3(a.at.x + way.x * far, 0, a.at.z + way.y * far)
+            g = ground_at(p.land, q)
+            if g.high > g.water: eyes = append(eyes, vec3(q.x, g.high + 1.7, q.z))
+    solid = loop l in p.small where l.kind is "house" or l.kind is "keep" or l.kind is "wall": collect l
+    edit stopped = a.at
+    edit most: f32 = -1
+    loop eye in eyes:
+        at = stopped_at(s, p, solid, eye, goal)
+        gone = distance(at, eye) / max(1, distance(goal, eye))
+        if gone > 0.999: return WishAnswer{..out, holds: true, why: "", way: [eye, goal], count: to_whole(distance(goal, eye))}
+        if gone > most:
+            most = gone
+            stopped = at
+    WishAnswer{..out, why: "hidden", at: stopped, way: [eyes[0], goal]}
+
+# Where a look is stopped by the ground, a wood or something built, or else its goal.
+define stopped_at(s: Sketched, p: Plan, solid: list of Line, eye: Vec3, goal: Vec3) -> Vec3:
+    long = distance(eye, goal)
+    # The goal itself, and what one leans against, are in nobody's way.
+    near = loop l in solid where length(l.points) > 0 and line_off([flat(eye), flat(goal)], flat(l.points[0])) < 60: collect l
+    count = to_whole(long / 1.5)
+    loop i in 2 until count - 2:
+        q = mix(eye, goal, i / count)
+        up = q.y - high_at(p.land, q)
+        if up < 0.1: return q
+        if up < 7:
+            loop w in s.spots where w.kind is "forest" or w.kind is "wood" or w.kind is "pine wood":
+                if off_from(w, q) <= 0 and distance(q, eye) > 15 and distance(q, goal) > 15: return q
+        if up < 30:
+            loop l in near:
+                if up < roof_of(l) - 0.3 and line_off(l.points, flat(q)) < l.wide * 0.5 and distance(q, goal) > l.wide + 1 and distance(q, eye) > l.wide * 0.5 + 1: return q
+    goal
+
+# A place of a thing that stands in water, if there is one. Bridges are over it.
+define wet_place(p: Plan, s: SketchSpot) -> maybe Vec3:
+    if s.kind is "road": return none
+    loop l in p.small where l.kind is "house" or l.kind is "keep" or l.kind is "wall" or l.kind is "square":
+        if l.id // ids is s.id or l.id is s.id:
+            loop q in l.points:
+                g = ground_at(p.land, q)
+                if g.water > g.high + 0.2: return some(vec3(q.x, g.water, q.z))
+    g = ground_at(p.land, s.at)
+    if g.water > g.high + 0.2 and s.kind is not "town" and s.kind is not "village": return some(vec3(s.at.x, g.water, s.at.z))
+    none
+
+# An answer as somebody would say it, for a terminal or an AI.
+# no example: takes a page to write out - proven by test_wishes_are_tried
+public define in_a_sentence(a: WishAnswer) -> text:
+    east = to_whole(round(a.at.x))
+    north = to_whole(round(0 - a.at.z))
+    where_ = "({east}, {north})"
+    says = choose a.wish:
+        can_walk(x, y) then "one can walk from {x} to {y}"
+        can_see(x, y) then "one sees {y} from {x}"
+        is_above(x, y) then "{x} is above {y}"
+        is_dry(x) then "{x} is dry"
+        has_houses(x, n) then "{x} has at least {n} houses"
+    if a.holds: return "yes: {says}"
+    why = if a.why is "gone" then "one of them is not there"
+        else if a.why is "water" then "there is water at {where_}"
+        else if a.why is "steep" then "it is too steep at {where_}, {a.count} m from it"
+        else if a.why is "wall" then "a wall or a house is in the way at {where_}"
+        else if a.why is "hidden" then "something is in the way at {where_}"
+        else if a.why is "few" then "it has {a.count}"
+        else "it is {a.count} m above"
+    "NO: {says}, but {why}"
