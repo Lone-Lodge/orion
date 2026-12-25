@@ -241,8 +241,7 @@ function screenCard(device, adapter, canvas, canWait) {
   // Every buffer and picture has a number of its own, for the groups that are kept.
   let numbers = 0, sends = 0, shown = 0;
   const groups = new Map();
-  // What `orionMeter` shows: calls for this picture, and what the card took.
-  const tally = { draws: 0, runs: 0, took: 0, last: { draws: 0, runs: 0 } };
+  const tally = pictureTally();
   const clock = passClock(device);
 
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
@@ -260,7 +259,10 @@ function screenCard(device, adapter, canvas, canWait) {
   };
   // What is lent is written all at once, for each time costs as much as a large one.
   const lentSend = () => {
-    if (used > sent) device.queue.writeBuffer(ring.buffer, sent, shadow, sent, used - sent);
+    if (used > sent) {
+      device.queue.writeBuffer(ring.buffer, sent, shadow, sent, used - sent);
+      tally.now.bytes += used - sent;
+    }
     sent = used;
   };
   const send = () => {
@@ -275,7 +277,9 @@ function screenCard(device, adapter, canvas, canWait) {
 
   // An empty list still has to be something: 256 bytes of nothing.
   const put = (buffer, from, items) => {
-    if (items.length) device.queue.writeBuffer(buffer, from, items);
+    if (!items.length) return;
+    device.queue.writeBuffer(buffer, from, items);
+    tally.now.bytes += items.length;
   };
   const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
   const lend = (items) => {
@@ -317,6 +321,7 @@ function screenCard(device, adapter, canvas, canWait) {
       depthStencilAttachment: { view: it.depthView, depthLoadOp: clear || first ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' },
       timestampWrites: clock.pass(` ${it.width}×${it.height}`),
     });
+    tally.now.passes++;
     passTarget = target;
     clear = null;
   };
@@ -391,8 +396,7 @@ function screenCard(device, adapter, canvas, canWait) {
       used = sent = 0;
       if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
       behind++;
-      tally.last = { draws: tally.draws, runs: tally.runs };
-      tally.draws = tally.runs = 0;
+      tally.shown();
       const since = performance.now();
       device.queue.onSubmittedWorkDone().then(() => {
         behind--;
@@ -434,7 +438,7 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     bufferPart(id, at, items) {
       if (things[id].given === sends) send();
-      if (items.length) put(things[id].buffer, at, items);
+      put(things[id].buffer, at, items);
     },
     picture(width, height, pixels, format = FORMAT) {
       const most = device.limits.maxTextureDimension2D;
@@ -519,18 +523,18 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     draw(look, corners, items) {
       this.ready(look);
-      tally.draws++;
+      tally.drawn(things[look].name, thing(target), corners / 3 * items);
       pass.draw(corners, items);
     },
     drawCounted(look, counted) {
       this.ready(look);
-      tally.draws++;
+      tally.drawn(things[look].name, thing(target), 0);
       things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
     },
     // One after the other, each sees what those before it wrote, so they can share a pass.
-    counts(work) {
-      tally.runs++;
+    counts(work, turns = 0) {
+      tally.run(things[work].name, turns);
       const it = things[work], given = giftsSet(it);
       if (!counting || clock.splits(it.name)) {
         passEnd();
@@ -542,7 +546,7 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     run(work, turns) {
       const groups = Math.ceil(turns / 64);
-      this.counts(work);
+      this.counts(work, turns);
       counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
     },
     runCounted(work, counted) {
@@ -566,6 +570,35 @@ function screenCard(device, adapter, canvas, canWait) {
 
 // The function that a shader was made of is told in its first line.
 const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
+
+// What is asked of the card for a picture. `now` is the picture that is made, `last` the one
+// before it. `triangles` and `turns` are those the program asks for itself: how many there are
+// where the card has counted them, nobody here is told. With `whole` it also keeps, for as long
+// as it is set, what was asked by each shader (`parts`) and on pictures of each size (`sizes`).
+function pictureTally() {
+  const none = () => ({ draws: 0, triangles: 0, runs: 0, turns: 0, passes: 0, bytes: 0 });
+  const add = (to, name, what) => {
+    const it = to.get(name) || to.set(name, { draws: 0, triangles: 0, runs: 0, turns: 0 }).get(name);
+    for (const key in what) it[key] += what[key];
+  };
+  const tally = {
+    now: none(), last: none(), took: 0, whole: false, parts: new Map(), sizes: new Map(),
+    drawn(name, on, triangles) {
+      tally.now.draws++;
+      tally.now.triangles += triangles;
+      if (!tally.whole) return;
+      add(tally.parts, name, { draws: 1, triangles });
+      add(tally.sizes, `${on.width}x${on.height}`, { draws: 1, triangles });
+    },
+    run(name, turns) {
+      tally.now.runs++;
+      tally.now.turns += turns;
+      if (tally.whole) add(tally.parts, name, { runs: 1, turns });
+    },
+    shown() { tally.last = tally.now; tally.now = none(); },
+  };
+  return tally;
+}
 
 // What each kind of pass takes on the card, for `orionMeter` while it is open. One picture in
 // eight is measured. What is counted has a pass for each kind then, which costs next to nothing;
@@ -689,6 +722,7 @@ const orionMeter = {
       `${sv ? 'Från skickad till ritad' : 'From sent to drawn'} ${n(tally.took)} ms`,
       `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
       `${tally.last.draws} ${sv ? 'ritningar' : 'draws'}, ${tally.last.runs} ${sv ? 'beräkningar' : 'runs'}`,
+      `${n(tally.last.triangles / 1000)} ${sv ? 'tusen trianglar utan gallring' : 'thousand triangles not culled'}, ${n(tally.last.bytes / 1000)} kB`,
       /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
       ...parts].join('\n');
   },
