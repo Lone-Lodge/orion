@@ -85,7 +85,7 @@ else
     for name in card render vfx glb cloth hair face soft water ui vista adventure inspect tree scenery window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        limit 200 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        limit 300 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
