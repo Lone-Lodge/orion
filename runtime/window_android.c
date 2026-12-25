@@ -415,6 +415,15 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     ANativeActivity_setWindowFlags(a, AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
     mkdir(a->internalDataPath, 0700);
     if (chdir(a->internalDataPath) == 0) setenv("HOME", a->internalDataPath, 1);
+    /* As on Linux: "sv_SE". */
+    AConfiguration *is = AConfiguration_new();
+    char tongue[6] = "";
+    AConfiguration_fromAssetManager(is, a->assetManager);
+    AConfiguration_getLanguage(is, tongue);
+    AConfiguration_getCountry(is, tongue + 3);
+    AConfiguration_delete(is);
+    tongue[2] = tongue[3] ? '_' : 0;
+    if (tongue[0]) setenv("LANG", tongue, 1);
     pthread_t listener;
     if (pipe(out) == 0) {
         dup2(out[1], 1);
