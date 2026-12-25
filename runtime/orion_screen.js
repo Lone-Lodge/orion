@@ -241,6 +241,8 @@ function screenCard(device, adapter, canvas) {
   // Every buffer and picture has a number of its own, for the groups that are kept.
   let numbers = 0, sends = 0, shown = 0;
   const groups = new Map();
+  // What `orionMeter` shows: calls for this picture, and what the card took.
+  const tally = { draws: 0, runs: 0, took: 0, last: { draws: 0, runs: 0 } };
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -380,11 +382,25 @@ function screenCard(device, adapter, canvas) {
       used = sent = 0;
       if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
       behind++;
-      device.queue.onSubmittedWorkDone().then(() => { behind--; });
+      tally.last = { draws: tally.draws, runs: tally.runs };
+      tally.draws = tally.runs = 0;
+      const since = performance.now();
+      device.queue.onSubmittedWorkDone().then(() => {
+        behind--;
+        tally.took = performance.now() - since;
+      });
     },
     // The browser takes picture after picture whether or not the card keeps up. A new one
     // waits until at most one is left, so that the time between them is what they take.
     late: () => behind > 1,
+    tally,
+    canvas,
+    // The largest picture light is drawn in, shaped as the screen: a card that is late gets a
+    // smaller one.
+    drawn: () => things.reduce((most, it) => {
+      const alike = it?.format === LIGHT && Math.abs(it.width * canvas.height - it.height * canvas.width) < Math.max(canvas.width, canvas.height) * 2;
+      return alike && it.width > most.width ? it : most;
+    }, { width: 0, height: 0 }),
     lend,
     buffer(items) {
       const it = { kind: 1, number: ++numbers, buffer: bufferOf(items.length), bytes: items.length || 256 };
@@ -482,15 +498,18 @@ function screenCard(device, adapter, canvas) {
     },
     draw(look, corners, items) {
       this.ready(look);
+      tally.draws++;
       pass.draw(corners, items);
     },
     drawCounted(look, counted) {
       this.ready(look);
+      tally.draws++;
       things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
     },
     // One after the other, each sees what those before it wrote, so they can share a pass.
     counts(work) {
+      tally.runs++;
       const it = things[work], given = giftsSet(it);
       if (!counting) {
         passEnd();
@@ -522,6 +541,52 @@ function screenCard(device, adapter, canvas) {
     close: () => device.destroy(),
   };
 }
+
+// How fast a page goes, in a corner of it, so that whoever sees it lag can say what it is.
+// A press on it shows the card, and what the program and the card take for each picture.
+const orionMeter = {
+  card: null, box: null, open: false, since: 0, turns: 0, own: 0, worst: 0,
+  show(card) {
+    this.card = card;
+    if (this.box) return;
+    this.box = document.createElement('button');
+    this.box.id = 'orion_meter';
+    this.box.style.cssText = 'position:fixed;right:10px;top:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
+    this.box.textContent = '–';
+    this.box.addEventListener('click', () => { this.open = !this.open; this.tell(); });
+    document.body.append(this.box);
+  },
+  // The program has worked for so many milliseconds on a picture.
+  turn(took) {
+    if (!this.box) return;
+    this.turns++;
+    this.own += took;
+    this.worst = Math.max(this.worst, took);
+    const now = performance.now();
+    if (now - this.since < 1000) return;
+    if (this.since) {
+      this.pictures = this.turns * 1000 / (now - this.since);
+      this.took = this.own / this.turns;
+      this.longest = this.worst;
+      this.tell();
+    }
+    this.since = now;
+    this.turns = this.own = this.worst = 0;
+  },
+  tell() {
+    if (this.pictures === undefined) return;
+    const sv = document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'), n = (x) => Math.round(x);
+    const rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`;
+    if (!this.open || !this.card) { this.box.textContent = rate; return; }
+    const { tally } = this.card, size = this.card.drawn(), { canvas } = this.card;
+    this.box.textContent = [rate, this.card.name(),
+      `${sv ? 'Programmet' : 'Program'} ${this.took.toFixed(1)} ms (${sv ? 'som mest' : 'at most'} ${n(this.longest)})`,
+      `${sv ? 'Grafikkortet' : 'Graphics card'} ${n(tally.took)} ms`,
+      `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
+      `${tally.last.draws} ${sv ? 'ritningar' : 'draws'}, ${tally.last.runs} ${sv ? 'beräkningar' : 'runs'}`,
+      /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser')].join('\n');
+  },
+};
 
 async function orionScreen(canvas, wasm, write, carrier) {
   const program = await screenProgram(canvas, wasm, write, carrier);
@@ -646,8 +711,10 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     if (card && card.late()) return soon(turn);
     page.fit();
     page.begin();
+    const since = performance.now();
     try {
       await call('orion_screen_turn');
+      orionMeter.turn(performance.now() - since);
     } catch (e) {
       page.close();
       open = false;
@@ -667,6 +734,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       exports = instance.exports;
       guarded = host.start(instance);
       if (live) live.begun(program);
+      if (canvas.dataset.meter !== undefined) orionMeter.show(card);
       return { exports: guarded, code: await call('main') };
     },
   };
