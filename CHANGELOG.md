@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
   other's way. `examples/seekers` is a village to blow holes in and see them come through.
