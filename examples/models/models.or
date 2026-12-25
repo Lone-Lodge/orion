@@ -8,24 +8,33 @@
 # Drag a figure to move it, and beside it to look around. Left and right go through its movements.
 
 use assets (Assets, arrivals, asset_or, forget, new_assets, want)
+use motion
+use puppet
 use render (Copies, Copy, Daylight, Material, Model, Render, View, copies, copy, day, draw_scene, eye_round, model, new_render, view, way_to)
+use shape
 use window
+use world
 
 # A model that has been read. `fits` makes it as large as a person or so, and `low` is how
 # far down it goes. `wide` is how much room it takes when it is that large.
-type Kind: name: text, model: GlbModel, moves: list of text, fits: f32, low: f32, wide: f32, tall: f32
+type Kind: name: text, model: GlbModel, moves: list of text, fits: f32, low: f32, wide: f32, tall: f32, rig: maybe Rig
 
 # One on the stage. `clock` is its own time, which goes `pace` times as fast. `held` is
 # how it stood when it began on another movement, and `turning` how far over it has gone, 0 to 1.
-# One with `round` swims in a circle that wide around its place.
-type Guest: kind: number, at: Vec3, turned: f32, size: f32, lift: f32, round: f32, move: number, clock: f32, pace: f32, held: Stance, turning: f32, many: number, voice: number, tune: text
+# One with `round` swims in a circle that wide around its place. One that `walks` moves by the
+# rules of `motion` and not as recorded, and `at` is where it wants to go; `rests` is how long
+# it has been there. `wood` is a wooden man beside it that does the same.
+type Guest: kind: number, at: Vec3, turned: f32, size: f32, lift: f32, round: f32, move: number, clock: f32, pace: f32, held: Stance, turning: f32, many: number, voice: number, tune: text, walks: truth, walkers: Band, rests: f32, wood: truth, men: Band
+
+# Figures of `motion` that belong together. `poses` is how they are held now.
+type Band: who: World, crowd: Crowd, built: Build, poses: list of Pose, late: f32
 
 type Seat: turned: f32, tilt: f32, far: f32
 
 type Stage: kinds: list of Kind, guests: list of Guest, chosen: number, dragging: truth, from_hold: Vec3, mouse: Vec2, seat: Seat, ears: Speakers, files: Assets, says: text, step_ms: f32
 
 # What stands still, and what the card needs.
-type Room: render: Render, floor: Copies, ring: Model
+type Room: render: Render, floor: Copies, ring: Model, limb: Model, head: Model
 
 # --- What comes in ---
 
@@ -37,14 +46,22 @@ define bring_model(edit it: Stage, name: text, bytes: text) -> truth:
             tall = max(box.high.y - box.low.y, 0.0001)
             wide = max(max(box.high.x - box.low.x, box.high.z - box.low.z), 0.0001)
             fits = min(1.9 / tall, 2.6 / wide)
-            it.kinds = append(it.kinds, Kind{name: name, model: on_card(g), moves: moves, fits: fits, low: box.low.y * fits, wide: wide * fits, tall: tall * fits})
-            it.guests = append(it.guests, Guest{kind: length(it.kinds) - 1, at: free_place(it, wide * fits), turned: 0, size: 1, lift: 0, round: 0, move: 0, clock: 0, pace: 1, held: at_rest(g), turning: 1, many: 1, voice: -1, tune: ""})
+            it.kinds = append(it.kinds, Kind{name: name, model: on_card(g), moves: moves, fits: fits, low: box.low.y * fits, wide: wide * fits, tall: tall * fits, rig: rig_in(g)})
+            it.guests = append(it.guests, Guest{kind: length(it.kinds) - 1, at: free_place(it, wide * fits), turned: 0, size: 1, lift: 0, round: 0, move: 0, clock: 0, pace: 1, held: at_rest(g), turning: 1, many: 1, voice: -1, tune: "", walks: false, walkers: new_band(), rests: 0, wood: false, men: new_band()})
             it.chosen = length(it.guests) - 1
             it.says = ""
             true
         error(why) then:
             it.says = why
             false
+
+define rig_in(g: Glb) -> maybe Rig:
+    choose rig_of(g):
+        ok(found) then some(found)
+        error(_) then none
+
+define new_band() -> Band:
+    Band{who: new_world(), crowd: new_crowd(), built: person(1.8), poses: [], late: 0}
 
 # In the middle or beside the others, as one sees them, and behind when the row is full.
 define free_place(it: Stage, wide: f32) -> Vec3:
@@ -85,6 +102,7 @@ define bring(edit it: Stage, name: text, bytes: text):
 # --- Where they are ---
 
 define place_of(g: Guest) -> Vec3:
+    if g.walks and length(g.walkers.crowd.figures.items) > 0: return g.walkers.crowd.figures.items[0].at
     if g.round is 0: return vec3(g.at.x, g.lift, g.at.z)
     vec3(g.at.x + sin(g.clock * 0.3) * g.round, g.lift + sin(g.clock * 0.7) * 0.12, g.at.z + cos(g.clock * 0.3) * g.round)
 
@@ -104,25 +122,117 @@ define held_now(k: Kind, g: Guest, late: f32) -> Stance:
 # A guest and the crowd behind it, that stand as the seeds in a sunflower.
 define add_crowd(edit out: list of Actor, it: Stage, g: Guest):
     k = it.kinds[g.kind]
+    if g.walks:
+        choose k.rig:
+            some(rig) then:
+                loop pose in g.walkers.poses: out = append(out, puppet(rig, g.walkers.built, pose))
+            none then _ = 0
+        return
     p = place_of(g)
     way = facing_of(g)
+    # Some are made looking the other way.
+    faces = choose k.rig:
+        some(rig) then rig.rig_faces
+        none then quat_none()
     loop i in 0 until g.many:
         far = k.wide * g.size * 0.85 * sqrt(i)
         size = g.size * (if i is 0 then 1 else 0.82 + 0.3 * ((i * 37) % 11) / 10)
         at = vec3(p.x + cos(i * 2.39996) * far, p.y - k.low * size, p.z + sin(i * 2.39996) * far)
-        out = append(out, actor(at, held_now(k, g, i * 0.19), quat_about(vec3(0, 1, 0), way), size * k.fits))
+        out = append(out, actor(at, held_now(k, g, i * 0.19), quat_times(quat_about(vec3(0, 1, 0), way), faces), size * k.fits))
+
+# --- Those who move by rules ---
+
+# As many as there should be, each with legs as long as the model's.
+define gathered(edit b: Band, g: Guest, legs: f32):
+    b.built = person(legs / leg_length(person(1)))
+    if population(b.who) is g.many: return
+    b = Band{..new_band(), built: b.built}
+    loop i in 0 until g.many:
+        at = add(place_of(g), seed_at(i, 0.75 * b.built.high))
+        id = create(edit b.who)
+        f = figure(b.built, vec3(at.x, 0, at.z), vec3(sin(g.turned), 0, cos(g.turned)), vec3(0.78, 0.5, 0.26))
+        put(edit b.crowd.figures, b.who, id, f)
+        put(edit b.crowd.feet, b.who, id, feet_of(f))
+        b.poses = append(b.poses, pose_of(f, feet_of(f)))
+
+define seed_at(i: number, apart: f32) -> Vec3:
+    vec3(cos(i * 2.39996) * apart * sqrt(i), 0, sin(i * 2.39996) * apart * sqrt(i))
+
+# Everybody goes to a place near `at`, and strolls on when it has stood there for a while.
+define walk_on(edit g: Guest, seconds: f32, held_still: truth):
+    first = g.walkers.crowd.figures.items[0].at
+    g.rests = if held_still or distance(first, g.at) > 0.5 then 0 else g.rests + seconds
+    if g.rests > 1.2:
+        g.rests = 0
+        turned = atan2(g.at.x, g.at.z) + 1.3
+        g.at = vec3(sin(turned) * 2.4, 0, cos(turned) * 2.4)
+    edit b = g.walkers
+    b.late += seconds
+    loop:
+        if b.late < walk_tick: break
+        b.late -= walk_tick
+        loop i in 0 until length(b.crowd.figures.items):
+            f = b.crowd.figures.items[i]
+            way = sub(add(g.at, seed_at(i, 0.75 * b.built.high)), vec3(f.at.x, 0, f.at.z))
+            far = magnitude(way)
+            fast = min(far * 1.5, (if far > 3.2 then 3.4 else 1.4) * g.pace)
+            b.crowd.figures.items[i] = Figure{..f, build: b.built, wish: if far < 0.12 then vec3(0, 0, 0) else scale(way, fast / far)}
+        walk(edit b.crowd, b.who, (_p: Vec3) -> f32: 0, walk_tick)
+    edit poses: list of Pose = []
+    loop i, f in b.crowd.figures.items: poses = append(poses, pose_of(f, b.crowd.feet.items[i]))
+    b.poses = poses
+    g.walkers = b
+
+walk_tick = 0.0166666667
+
+# The wooden men beside, held as the ones they imitate.
+define imitate(edit g: Guest, k: Kind, rig: Rig, side: Vec3):
+    edit b = g.men
+    off = scale(side, k.wide * g.size * (0.55 + 1.7 * sqrt(g.many - 1)) + 0.75)
+    way = quat_about(vec3(0, 1, 0), facing_of(g))
+    edit poses: list of Pose = []
+    loop i in 0 until g.many:
+        if g.walks and i < length(g.walkers.poses):
+            poses = append(poses, pose_put(g.walkers.poses[i], off, quat_none()))
+        else:
+            at = add(add(place_of(g), seed_at(i, 0.85 * k.wide * g.size)), off)
+            poses = append(poses, pose_put(pose_from(rig, held_now(k, g, i * 0.19), b.built), at, way))
+    b.poses = poses
+    g.men = b
 
 define pass_time(edit it: Stage, seconds: f32):
+    side = vec3(cos(it.seat.turned), 0, 0 - sin(it.seat.turned))
     loop i in 0 until length(it.guests):
         edit g = it.guests[i]
+        k = it.kinds[g.kind]
+        choose k.rig:
+            some(rig) then:
+                legs = rig.rig_high * k.fits * g.size
+                if g.walks:
+                    edit b = g.walkers
+                    gathered(edit b, g, legs)
+                    g.walkers = b
+                    walk_on(edit g, seconds, it.dragging and i is it.chosen)
+                if g.wood:
+                    edit b = g.men
+                    gathered(edit b, g, legs)
+                    g.men = b
+                    imitate(edit g, k, rig, side)
+            none then _ = 0
         g.clock += seconds * g.pace
         g.turning = min(1, g.turning + seconds / 0.35)
         if g.voice >= 0: move_sound(edit it.ears, g.voice, sound_place(it, g))
         it.guests[i] = g
 
+# Stays where it has come to, and does as recorded again.
+define stopped(g: Guest) -> Guest:
+    f = g.walkers.crowd.figures.items[0]
+    Guest{..g, walks: false, at: vec3(f.at.x, 0, f.at.z), turned: atan2(f.ahead.x, f.ahead.z), walkers: new_band()}
+
 define go_over(edit it: Stage, which: number, move: number):
     edit g = it.guests[which]
-    if move is g.move or move >= length(it.kinds[g.kind].moves): return
+    if move >= length(it.kinds[g.kind].moves) or move is g.move and not g.walks: return
+    if g.walks: g = stopped(g)
     g.held = held_now(it.kinds[g.kind], g, 0)
     g.move = move
     g.turning = 0
@@ -147,6 +257,10 @@ define met(it: Stage, eye: Vec3, way: Vec3) -> number:
                 best = i
     best
 
+define ground_of(g: Guest) -> Vec3:
+    p = place_of(g)
+    if g.walks then vec3(p.x, 0, p.z) else g.at
+
 # Where the look goes through the height `y`.
 define on_height(eye: Vec3, way: Vec3, y: f32) -> Vec3:
     far = if way.y < -0.01 and eye.y > y then min((y - eye.y) / way.y, 40) else 40
@@ -163,7 +277,7 @@ define use_hands(edit it: Stage, s: Screen, v: View):
         if which >= 0:
             it.chosen = which
             it.dragging = true
-            it.from_hold = sub(it.guests[which].at, on_height(v.eye.from, way, it.guests[which].lift))
+            it.from_hold = sub(ground_of(it.guests[which]), on_height(v.eye.from, way, it.guests[which].lift))
     else if held(s, "mouse_left") and magnitude2(moved) > 0:
         if it.dragging and it.chosen >= 0:
             edit g = it.guests[it.chosen]
@@ -196,6 +310,21 @@ define studio() -> Daylight:
 define ring_mesh() -> Mesh:
     lathe([vec2(0.9, 0), vec2(1, 0), vec2(1, 0.02), vec2(0.9, 0.02), vec2(0.9, 0)], 64)
 
+# One high and one wide, round to the eye. `foot` is how wide it is at the bottom.
+define round_mesh(full: f32, foot: f32) -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 to 12:
+        a = (i / 12 - 0.5) * 3.14159265
+        wide = 0.5 * pow(max(cos(a), 0), full) * (1 + (foot - 1) * (0.5 - sin(a) * 0.5))
+        loop k in 0 to 16:
+            b = k / 16 * 6.2831853
+            m.corners = append(m.corners, Corner{at: vec3(cos(b) * wide, sin(a) * 0.5, 0 - sin(b) * wide), facing: norm(vec3(cos(b) * cos(a), sin(a), 0 - sin(b) * cos(a))), on: vec2(0, 0)})
+    loop i in 0 until 12:
+        loop k in 0 until 16:
+            at = i * 17 + k
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: at + 17}), Face{a: at + 1, b: at + 18, c: at + 17})
+    m
+
 define begin(_s: Screen) -> Room:
     edit it = Stage{kinds: [], guests: [], chosen: -1, dragging: false, from_hold: vec3(0, 0, 0), mouse: vec2(0, 0), seat: Seat{turned: 0.42, tilt: 0.16, far: 7}, ears: new_speakers(), files: new_assets(), says: "", step_ms: 0}
     set_room(edit it.ears, 0.9, 0.12)
@@ -204,12 +333,13 @@ define begin(_s: Screen) -> Room:
     it.guests[0] = Guest{..whale, at: vec3(0, 0, -0.6), size: 1.1, lift: 2.35, round: 2.3, move: 2}
     bring(edit it, "robot.glb", embed "robot.glb")
     bring(edit it, "tune.wav", embed "tune.wav")
+    it.guests[1] = Guest{..it.guests[1], wood: true, at: vec3(-0.75, 0, 0.3)}
     loop name in arguments:
         if ends_with(name, ".glb") or ends_with(name, ".wav"): bring(edit it, name, file_read(name))
     slot_set("stage", it)
     floor = lathe([vec2(0, -0.1), vec2(70, -0.1), vec2(70, 0), vec2(0, 0)], 48)
     chalk = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.03, fine: 3}
-    Room{render: new_render(), floor: copies(model(floor), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.86, 0.42, 0.28))]), chalk), ring: model(ring_mesh())}
+    Room{render: new_render(), floor: copies(model(floor), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.86, 0.42, 0.28))]), chalk), ring: model(ring_mesh()), limb: model(round_mesh(0.4, 0.82)), head: model(round_mesh(0.7, 0.75))}
 
 define frame(before: Room, s: Screen) -> Room:
     edit room = before
@@ -238,16 +368,23 @@ define frame(before: Room, s: Screen) -> Room:
             edit k = it.kinds[i]
             all = all + actors_of(edit k.model, crowd)
             it.kinds[i] = k
+    loop g in it.guests:
+        if g.wood and length(g.men.poses) > 0:
+            joints = loop p in g.men.poses: collect joints_of(g.men.built, p)
+            loop k in 0 until bone_count:
+                found = bones(g.men.crowd, g.men.who, Skeletons{poses: g.men.poses, joints: joints}, k)
+                if length(found) > 0: all = append(all, copies(if k is 4 then room.head else room.limb, data(found), varnish))
     it.step_ms = it.step_ms * 0.95 + (monotonic_ms() - began) * 0.05
     if it.chosen >= 0:
         g = it.guests[it.chosen]
-        p = place_of(g)
+        p = if g.walks then g.at else place_of(g)
         wide = max(0.45, min(it.kinds[g.kind].wide * g.size * 0.6, 1.6))
         all = all + [copies(room.ring, data([copy(vec3(p.x, 0.004, p.z), vec3(wide, 1, wide), vec3(1, 0.93, 0.8))]), matte_white)]
     draw_scene(edit room.render, v, all)
     slot_set("stage", it)
     room
 
+varnish = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.3, fine: 9}
 matte_white = Material{rough: 0.9, metal: 0, glow: 0.4, grain: 0, fine: 1}
 
 # --- For the page: it keeps nothing itself ---
@@ -292,6 +429,25 @@ public define size_now() -> f32: chosen_guest().size
 public define many_now() -> number: chosen_guest().many
 # How long the bones of all of them took, in thousandths of a second.
 public define bones_took() -> f32: seen().step_ms
+
+# Has it arms and legs that were found?
+public define has_legs() -> truth:
+    choose seen().kinds[chosen_guest().kind].rig:
+        some(_) then true
+        none then false
+public define walks_now() -> truth: chosen_guest().walks
+public define wood_now() -> truth: chosen_guest().wood
+
+public define set_wood(wood: truth):
+    edit it = taken()
+    it.guests[it.chosen] = Guest{..it.guests[it.chosen], wood: wood, men: new_band()}
+    slot_set("stage", it)
+
+public define set_walks(walks: truth):
+    edit it = taken()
+    g = it.guests[it.chosen]
+    it.guests[it.chosen] = if walks then Guest{..g, walks: true, rests: 1, walkers: new_band()} else if g.walks then stopped(g) else g
+    slot_set("stage", it)
 
 public define choose_guest(which: number):
     edit it = taken()

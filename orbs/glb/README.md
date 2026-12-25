@@ -36,6 +36,8 @@ the bytes from [`assets`](../assets/README.md): `read_glb(asset_or(files, "fox.g
 - **A `Stance` is a value.** `mix_stance(walk, run, 0.3)` is a third of the way from one to
   the other, which is also how one movement goes over into the next.
 - **In a hand:** `held_at(fox, stance, "jaw")` is where a bone is, by its name in Blender.
+- **On two legs?** [`puppet`](../puppet) lets it walk by the rules of `motion`, and puts its
+  movements on the figures there.
 - **As a shape:** `whole_mesh(house, at_rest(house))` is a `Mesh` for `physics` or `shape`,
   and `box_of` tells how large it is.
 - **A file that is wrong is refused**, with what is wrong with it, and never stops a program.
