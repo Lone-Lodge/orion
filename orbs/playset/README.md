@@ -6,9 +6,9 @@ street and from so high up that a whole land is seen, in two lists to the card h
 ```orion
 set = new_playset()                      # once: makes all forms
 paint = far_look(land_things())          # once: `far_look` of `vista`, `land_things` of `mini`
-town = [stand(Thing.cottage, vec3(0, 0, 0), 0.25, vec3(0.75, 0.3, 0.2)), stand(Thing.well, vec3(8, 0, 2))]
-near = keep_data(near_copies(set, town)) # when the town changes
-far = keep_data(far_copies(set, town))
+town = [toy_at(Toy.cottage, vec3(0, 0, 0), 0.25, vec3(0.75, 0.3, 0.2)), toy_at(Toy.well, vec3(8, 0, 2))]
+near = keep_data(toys_near(set, town)) # when the town changes
+far = keep_data(toys_far(set, town))
 
 # each picture, for each town:
 seen_far(vista, copies(set.near.model, near, matte), some(paint))   # closer than about 400 metres
@@ -17,7 +17,7 @@ seen_far(vista, copies(set.far.model, far, matte), some(paint))     # farther aw
 
 `examples/playset` is all of it on a country.
 
-- **Things** - `things()` are all there are, `room_of` how much ground each takes and how high it is. They are in metres, on y 0,
+- **Things** - `toys()` are all there are, `toy_room` how much ground each takes and how high it is. They are in metres, on y 0,
   with the door towards z. What is tinted takes the `paint` of its copy: roofs, cloth, banners. A `wall` goes 4 metres along x,
   and its foot goes 1.2 metres down, so that a slope does not show under it. The `sails` of a `mill` are a thing of their own at
   `sails_at()`: turn them round z.
