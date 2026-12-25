@@ -10,9 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   hair that lies close, and beards that thin out towards the cheeks.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
   brows, eyes and cheeks, and `act_out` plays them on the whole face.
-- **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
-  fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
-  of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
+- **People stand upright in `motion`** - with straight knees, the head over the shoulders and arms that hang, where they
+  stood ready for a fight.
+- **`clothes` orb** - people in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of `mannequin`.
+  They are built as people and not as heroes. The cloth was sewn wide and fell into folds, its threads go with the garment,
+  and the hands have nails. `wearing` gives it any colours, and a head of `folk` made with `open: true` goes down in the
+  collar. `examples/bodies` has people or mannequins.
 - **Hairlines in `face` are arches** - and whole locks of hair are lighter or darker, not one strand beside another.
 - **Faces in `face` move more like people** - a feeling comes to the brows before the mouth and to one half of the
   face before the other, a blink takes the cheek along, and a face does small things by itself.
