@@ -1,0 +1,781 @@
+# glb - models made in Blender and other programs, with their movements.
+#
+#   Glb  read_glb  whole_mesh  box_of
+#   Stance  at_rest  stance  mix_stance  held_at  movement_names  movement_length
+#   GlbModel  on_card  copies_of  Actor  actor  actors_of
+#
+#   choose read_glb(file_read("fox.glb")):
+#       ok(fox) then ...
+#       error(why) then print_line(why)
+#
+#   edit foxes = on_card(fox)
+#   draw_scene(edit r, v, actors_of(edit foxes, [actor(vec3(0, 0, 0), stance(fox, "Walk", s.time))]))
+#
+# A .glb is a glTF 2.0 file in one piece: some JSON that says what there is, and after it
+# all the numbers and pictures. Up is y, ahead is z, and lengths are metres, as here.
+# See README.md.
+
+use gpu
+use jpg
+use json
+use math
+use png (Image, read_png)
+use render
+use shader
+use shape
+
+external define stop_with(why: text) -> int
+
+# --- What is in a file ---
+
+# How a surface looks. `paint` is a colour as a designer says it, and so is `glow`, light of its
+# own. `sheet`, `rough_sheet` and `glow_sheet` are places in `images`, or -1. What is
+# fainter than `cut` in its picture is not there, and `clear` is what one sees through.
+public type GlbLook: name: text, paint: Vec3, full: f32, rough: f32, metal: f32, glow: Vec3, cut: f32, clear: truth, sheet: number, rough_sheet: number, glow_sheet: number
+
+# What moves one corner: up to four places in `grips`, and how much of each.
+public type GlbHold: a: u32, b: u32, c: u32, d: u32, much: Vec4
+
+# All that has the same look, each corner as it was before any node moved it.
+public type GlbPart: look: GlbLook, mesh: Mesh, holds: list of GlbHold
+
+# Where something is in what it hangs under.
+public type NodePlace: at: Vec3, turned: Quat, size: Vec3
+
+# The tree that the model hangs in: bones, and what is no bone. `under` is a place in
+# the same list, always an earlier one, or -1.
+public type GlbNode: name: text, under: number, rest: NodePlace
+
+# What corners are held by: they are first moved by `back`, and then as the node is.
+public type GlbGrip: node: number, back: Mat4
+
+# How one node is moved in one way. `values` are 3 numbers a time, or 4 for a turn, and three
+# times as many when it goes in soft bends.
+type Moves: is_at, is_turned, is_size
+type Goes: is_even, is_steps, is_soft
+type Track: node: number, moves: Moves, goes: Goes, times: list of f32, values: list of f32
+public type Movement: name: text, seconds: f32, tracks: list of Track
+
+public type Glb: parts: list of GlbPart, nodes: list of GlbNode, grips: list of GlbGrip, movements: list of Movement, images: list of Image
+
+# --- The numbers in it ---
+
+# `bin` is where the numbers begin and `room` how many bytes they are. `why` is the first
+# thing that was wrong.
+type GlbSource: bytes: text, bin: number, room: number, powers: list of number, spans: [Json], views: [Json], why: text
+
+# Where a list of numbers lies: `count` times `many` of them, each `step` bytes on.
+type Span: start: number, step: number, count: number, many: number, kind: number, is_share: truth
+
+nowhere = Span{start: 0, step: 0, count: 0, many: 1, kind: 5126, is_share: false}
+
+define whole_in(j: Json, key: text, other: number) -> number:
+    to_whole(json_real(json_in(j, key), other))
+
+define item_in(items: [Json], i: number) -> Json:
+    get_or(items, i, jnull())
+
+define wrong(edit s: GlbSource, why: text):
+    if s.why is "": s.why = why
+
+# The smallest byte first.
+define little_at(bytes: text, at: number, count: number) -> number:
+    edit out = 0
+    loop i in 0 until count: out = out | byte_at(bytes, at + i) << i * 8
+    out
+
+# 2 to the power of -150 to 105: what the bits of an `f32` are times.
+define all_powers() -> list of number:
+    edit out: list of number = []
+    edit x = 1.0
+    loop _i in 0 until 150: x = x / 2
+    loop _i in 0 until 256:
+        out = append(out, x)
+        x = x * 2
+    out
+
+define real_at(s: GlbSource, at: number) -> f32:
+    bits = little_at(s.bytes, at, 4)
+    power = bits >> 23 & 255
+    # Without an end, or no number at all.
+    if power is 255: return 0
+    size = (if power is 0 then (bits & 8388607) * 2 else bits & 8388607 | 8388608) * s.powers[power]
+    if bits >> 31 is 1 then 0 - size else size
+
+define bytes_of_kind(kind: number) -> number:
+    if kind is 5120 or kind is 5121 then 1 else if kind is 5122 or kind is 5123 then 2 else if kind is 5125 or kind is 5126 then 4 else 0
+
+define many_of(shape: text) -> number:
+    if shape is "SCALAR" then 1 else if shape is "VEC2" then 2 else if shape is "VEC3" then 3 else if shape is "VEC4" or shape is "MAT2" then 4 else if shape is "MAT4" then 16 else 0
+
+# Where the numbers of accessor `which` are. Nothing outside the file is ever looked at.
+define span_of(edit s: GlbSource, which: number) -> Span:
+    a = item_in(s.spans, which)
+    many = many_of(json_words(json_in(a, "type"), ""))
+    kind = whole_in(a, "componentType", 0)
+    size = bytes_of_kind(kind) * many
+    count = whole_in(a, "count", 0)
+    if size is 0 or count < 1:
+        wrong(edit s, "it says there are numbers where there are none")
+        return nowhere
+    if json_stringify(json_in(a, "sparse")) is not "null":
+        wrong(edit s, "some of its numbers are kept as changes to others (sparse), which is not read")
+        return nowhere
+    v = item_in(s.views, whole_in(a, "bufferView", -1))
+    step = max(whole_in(v, "byteStride", size), size)
+    from = whole_in(v, "byteOffset", 0) + whole_in(a, "byteOffset", 0)
+    if whole_in(v, "buffer", -1) is not 0 or from < 0 or count > s.room or from + (count - 1) * step + size > s.room:
+        wrong(edit s, "its numbers go on after the end of the file")
+        return nowhere
+    is_share = json_stringify(json_in(a, "normalized")) is "true"
+    Span{start: s.bin + from, step: step, count: count, many: many, kind: kind, is_share: is_share}
+
+# Number `part` of item `i`, whatever it is kept as.
+define number_at(s: GlbSource, p: Span, i: number, part: number) -> f32:
+    size = if p.kind is 5126 or p.kind is 5125 then 4 else if p.kind is 5122 or p.kind is 5123 then 2 else 1
+    at = p.start + i * p.step + part * size
+    if p.kind is 5126: return real_at(s, at)
+    v = little_at(s.bytes, at, size)
+    if p.kind is 5121: return if p.is_share then v / 255 else v
+    if p.kind is 5123: return if p.is_share then v / 65535 else v
+    if p.kind is 5120:
+        low = if v > 127 then v - 256 else v
+        return if p.is_share then max(low / 127, -1) else low
+    if p.kind is 5122:
+        low = if v > 32767 then v - 65536 else v
+        return if p.is_share then max(low / 32767, -1) else low
+    v
+
+define vec3_at(s: GlbSource, p: Span, i: number) -> Vec3:
+    vec3(number_at(s, p, i, 0), number_at(s, p, i, 1), number_at(s, p, i, 2))
+
+# --- Reading ---
+
+# The model in the bytes of a .glb file.
+public define read_glb(bytes: text) -> result Glb:
+    example err_msg(read_glb("solid cube")) is "this is not a .glb file"
+    size = bytes_count(bytes)
+    if size < 28 or little_at(bytes, 0, 4) is not 1179937895:
+        if size > 0 and byte_at(bytes, 0) is 123: return error("this is a .gltf file, whose parts lie in files of their own: save it as .glb")
+        return error("this is not a .glb file")
+    if little_at(bytes, 4, 4) is not 2: return error("this .glb file is of a kind from before 2017: save it anew")
+    words = little_at(bytes, 12, 4)
+    if 20 + words > size: return error("this .glb file is broken: it ends too early")
+    whole = choose json_tree(text_of(bytes_part(bytes, 20, 20 + words))):
+        ok(j) then j
+        error(_why) then jnull()
+    # What comes after is the numbers, and there may be none.
+    bin = 28 + words
+    room = if bin <= size then min(little_at(bytes, bin - 8, 4), size - bin) else 0
+    edit s = GlbSource{bytes: bytes, bin: bin, room: room, powers: all_powers(), spans: json_items(json_in(whole, "accessors")), views: json_items(json_in(whole, "bufferViews")), why: ""}
+    loop need in json_items(json_in(whole, "extensionsRequired")): refuse_packed(edit s, json_words(need, ""))
+    if s.why is "": 
+        out = read_all(edit s, whole)
+        if s.why is "": return ok(out)
+    error("this .glb file is not read: {s.why}")
+
+define refuse_packed(edit s: GlbSource, need: text):
+    if need is "KHR_draco_mesh_compression" or need is "EXT_meshopt_compression" or need is "KHR_meshopt_compression":
+        wrong(edit s, "its shapes are squeezed ({need}): save it without compression")
+    if need is "KHR_texture_basisu" or need is "EXT_texture_webp" or need is "EXT_texture_avif":
+        wrong(edit s, "its pictures are of a kind that is not read ({need}): save it with .png or .jpg")
+
+# What is gathered on the way. `went` tells for each node in the file which one it became,
+# `begins` for each skin where its grips begin, and `shown` which nodes are in the scene.
+type Gathered: glb: Glb, went: list of number, shown: list of truth, begins: list of number, held: list of number, pieces: list of Piece
+
+# What the file has in one place: a mesh, with look number `look` of the file.
+type Piece: look: number, mesh: Mesh, holds: list of GlbHold
+
+define read_all(edit s: GlbSource, whole: Json) -> Glb:
+    edit g = Gathered{glb: Glb{parts: [], nodes: [], grips: [], movements: [], images: []}, went: [], shown: [], begins: [], held: [], pieces: []}
+    there = json_items(json_in(whole, "nodes"))
+    gather_nodes(edit g, whole, there)
+    looks = json_items(json_in(whole, "materials"))
+    loop skin in json_items(json_in(whole, "skins")): gather_skin(edit s, edit g, skin)
+    meshes = json_items(json_in(whole, "meshes"))
+    loop i, node in there:
+        mesh = whole_in(node, "mesh", -1)
+        if mesh >= 0 and g.shown[i] and s.why is "":
+            loop piece in json_items(json_in(item_in(meshes, mesh), "primitives")): gather_piece(edit s, edit g, piece, i, whole_in(node, "skin", -1), looks)
+    # The one after the last is for what has no look of its own.
+    loop i in 0 to length(looks):
+        part = part_of_look(g.pieces, i, look_of(item_in(looks, i)))
+        if length(part.mesh.faces) > 0: g.glb.parts = append(g.glb.parts, part)
+    if s.why is "": gather_images(edit s, edit g, whole)
+    loop m in json_items(json_in(whole, "animations")):
+        if s.why is "": gather_movement(edit s, edit g, m)
+    g.glb
+
+# All pieces with one look as one, for what is drawn at once is drawn quickly.
+define part_of_look(pieces: list of Piece, which: number, look: GlbLook) -> GlbPart:
+    edit corners: list of Corner = []
+    edit holds: list of GlbHold = []
+    edit faces: list of Face = []
+    loop p in pieces:
+        if p.look is which:
+            first = length(corners)
+            loop c in p.mesh.corners: corners = append(corners, c)
+            loop h in p.holds: holds = append(holds, h)
+            loop f in p.mesh.faces: faces = append(faces, Face{a: first + f.a, b: first + f.b, c: first + f.c})
+    GlbPart{look: look, mesh: Mesh{corners: corners, faces: faces}, holds: holds}
+
+# --- Nodes ---
+
+define list_of_wholes(j: Json) -> list of number:
+    loop x in json_items(j): collect to_whole(json_real(x, -1))
+
+define real_in(j: Json, i: number, other: f32) -> f32:
+    json_real(item_in(json_items(j), i), other)
+
+define vec3_in(j: Json, key: text, other: f32) -> Vec3:
+    it = json_in(j, key)
+    vec3(real_in(it, 0, other), real_in(it, 1, other), real_in(it, 2, other))
+
+# From the top of the tree and down, so that what something hangs under comes before it.
+define gather_nodes(edit g: Gathered, whole: Json, there: [Json]):
+    count = length(there)
+    edit under: list of number = loop _n in there: collect -1
+    loop i, node in there:
+        loop child in list_of_wholes(json_in(node, "children")):
+            if child >= 0 and child < count: under[child] = i
+    scene = json_in(item_in(json_items(json_in(whole, "scenes")), whole_in(whole, "scene", 0)), "nodes")
+    tops = list_of_wholes(scene)
+    g.went = loop _n in there: collect -1
+    # Where the file has no scene, all of it is shown.
+    g.shown = loop _n in there: collect length(tops) is 0
+    # Nodes in a ring have no top, and are not in any tree.
+    edit waits: list of number = []
+    loop i, u in under:
+        if u < 0: waits = append(waits, i)
+    edit next = 0
+    loop:
+        if next >= length(waits): break
+        i = waits[next]
+        next += 1
+        node = there[i]
+        above = under[i]
+        g.went[i] = length(g.glb.nodes)
+        g.shown[i] = g.shown[i] or has(tops, i) or (above >= 0 and get_or(g.shown, above, false))
+        g.glb.nodes = append(g.glb.nodes, GlbNode{name: json_words(json_in(node, "name"), ""), under: if above < 0 then -1 else g.went[above], rest: rest_of_node(node)})
+        loop child in list_of_wholes(json_in(node, "children")):
+            if child >= 0 and child < count and get_or(under, child, -1) is i: waits = append(waits, child)
+
+define rest_of_node(node: Json) -> NodePlace:
+    m = json_in(node, "matrix")
+    if length(json_items(m)) is 16:
+        return apart(Mat4{
+            a: vec4(real_in(m, 0, 0), real_in(m, 1, 0), real_in(m, 2, 0), 0), b: vec4(real_in(m, 4, 0), real_in(m, 5, 0), real_in(m, 6, 0), 0),
+            c: vec4(real_in(m, 8, 0), real_in(m, 9, 0), real_in(m, 10, 0), 0), d: vec4(real_in(m, 12, 0), real_in(m, 13, 0), real_in(m, 14, 0), 1)})
+    q = json_in(node, "rotation")
+    NodePlace{at: vec3_in(node, "translation", 0), turned: quat_norm(Quat{x: real_in(q, 0, 0), y: real_in(q, 1, 0), z: real_in(q, 2, 0), w: real_in(q, 3, 1)}), size: vec3_in(node, "scale", 1)}
+
+define axis_of(v: Vec4) -> Vec3: Vec3{x: v.x, y: v.y, z: v.z}
+
+# A matrix as a place, a turn and a size.
+define apart(m: Mat4) -> NodePlace:
+    x = axis_of(m.a)
+    y = axis_of(m.b)
+    z = axis_of(m.c)
+    # What is mirrored has one size below zero.
+    side: f32 = if dot(cross(x, y), z) < 0 then -1 else 1
+    size = vec3(magnitude(x) * side, magnitude(y), magnitude(z))
+    NodePlace{at: axis_of(m.d), turned: turn_of(scale(norm(x), side), norm(y), norm(z)), size: size}
+
+# The turn that takes the three axes to these.
+define turn_of(x: Vec3, y: Vec3, z: Vec3) -> Quat:
+    sum = x.x + y.y + z.z
+    if sum > 0:
+        s = sqrt(sum + 1) * 2
+        return Quat{x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s * 0.25}
+    if x.x > y.y and x.x > z.z:
+        s = sqrt(1 + x.x - y.y - z.z) * 2
+        return Quat{x: s * 0.25, y: (x.y + y.x) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s}
+    if y.y > z.z:
+        s = sqrt(1 + y.y - x.x - z.z) * 2
+        return Quat{x: (x.y + y.x) / s, y: s * 0.25, z: (y.z + z.y) / s, w: (z.x - x.z) / s}
+    s = sqrt(1 + z.z - x.x - y.y) * 2
+    Quat{x: (z.x + x.z) / s, y: (y.z + z.y) / s, z: s * 0.25, w: (x.y - y.x) / s}
+
+# --- Shapes ---
+
+define gather_skin(edit s: GlbSource, edit g: Gathered, skin: Json):
+    joints = list_of_wholes(json_in(skin, "joints"))
+    which = whole_in(skin, "inverseBindMatrices", -1)
+    backs = if which < 0 then nowhere else span_of(edit s, which)
+    if s.why is not "": return
+    g.begins = append(g.begins, length(g.glb.grips))
+    g.held = append(g.held, length(joints))
+    loop i, joint in joints:
+        edit back = mat_none()
+        if i < backs.count and backs.many is 16:
+            back = Mat4{a: column_at(s, backs, i, 0), b: column_at(s, backs, i, 4), c: column_at(s, backs, i, 8), d: column_at(s, backs, i, 12)}
+        node = get_or(g.went, joint, -1)
+        if node < 0: wrong(edit s, "a bone in it is missing")
+        g.glb.grips = append(g.glb.grips, GlbGrip{node: node, back: back})
+
+define column_at(s: GlbSource, p: Span, i: number, from: number) -> Vec4:
+    vec4(number_at(s, p, i, from), number_at(s, p, i, from + 1), number_at(s, p, i, from + 2), number_at(s, p, i, from + 3))
+
+define gather_piece(edit s: GlbSource, edit g: Gathered, piece: Json, node: number, skin: number, looks: [Json]):
+    mode = whole_in(piece, "mode", 4)
+    # Dots and lines have no surface.
+    if mode < 4: return
+    if mode > 4:
+        wrong(edit s, "its surfaces are kept as strips: save it as triangles")
+        return
+    has_what = json_in(piece, "attributes")
+    at = span_of(edit s, whole_in(has_what, "POSITION", -1))
+    faces_at = whole_in(piece, "indices", -1)
+    order = if faces_at < 0 then nowhere else span_of(edit s, faces_at)
+    if s.why is not "" or at.many is not 3: return
+    count = at.count
+    facing = same_long(edit s, whole_in(has_what, "NORMAL", -1), count, 3)
+    look_at = whole_in(piece, "material", -1)
+    material = item_in(looks, look_at)
+    laid = json_in(json_in(material, "pbrMetallicRoughness"), "baseColorTexture")
+    on = same_long(edit s, whole_in(has_what, "TEXCOORD_{whole_in(laid, "texCoord", 0)}", -1), count, 2)
+    joints = if skin < 0 then nowhere else same_long(edit s, whole_in(has_what, "JOINTS_0", -1), count, 4)
+    much = if skin < 0 then nowhere else same_long(edit s, whole_in(has_what, "WEIGHTS_0", -1), count, 4)
+    if s.why is not "": return
+    is_bent = joints.count > 0 and much.count > 0 and skin < length(g.begins)
+    begin = if is_bent then g.begins[skin] else length(g.glb.grips)
+    held = if is_bent then g.held[skin] else 1
+    if not is_bent: g.glb.grips = append(g.glb.grips, GlbGrip{node: g.went[node], back: mat_none()})
+    if g.went[node] < 0 or held < 1:
+        wrong(edit s, "its parts hang in a ring")
+        return
+    moved = json_in(json_in(laid, "extensions"), "KHR_texture_transform")
+
+    edit corners: list of Corner = []
+    edit holds: list of GlbHold = []
+    edit faces: list of Face = []
+    loop i in 0 until count:
+        n = if facing.count > 0 then vec3_at(s, facing, i) else vec3(0, 0, 0)
+        uv = if on.count > 0 then vec2(number_at(s, on, i, 0), number_at(s, on, i, 1)) else vec2(0, 0)
+        corners = append(corners, Corner{at: vec3_at(s, at, i), facing: n, on: laid_on(moved, uv)})
+        holds = append(holds, if is_bent then hold_at(s, joints, much, i, begin, held) else GlbHold{a: begin, b: begin, c: begin, d: begin, much: vec4(1, 0, 0, 0)})
+    corner_count = if faces_at < 0 then count else order.count
+    loop k in 0 until corner_count // 3:
+        a = if faces_at < 0 then k * 3 else to_whole(number_at_whole(s, order, k * 3))
+        b = if faces_at < 0 then k * 3 + 1 else to_whole(number_at_whole(s, order, k * 3 + 1))
+        c = if faces_at < 0 then k * 3 + 2 else to_whole(number_at_whole(s, order, k * 3 + 2))
+        if a >= count or b >= count or c >= count:
+            wrong(edit s, "a surface in it has a corner that is not there")
+            break
+        faces = append(faces, Face{a: a, b: b, c: c})
+    if facing.count is 0: corners = facing_out(corners, faces)
+    look = if look_at >= 0 and look_at < length(looks) then look_at else length(looks)
+    g.pieces = append(g.pieces, Piece{look: look, mesh: Mesh{corners: corners, faces: faces}, holds: holds})
+
+# More than an `f32` can count to.
+define number_at_whole(s: GlbSource, p: Span, i: number) -> number:
+    little_at(s.bytes, p.start + i * p.step, bytes_of_kind(p.kind))
+
+# The numbers beside the places, if there are any, one for each corner.
+define same_long(edit s: GlbSource, which: number, count: number, many: number) -> Span:
+    if which < 0: return nowhere
+    out = span_of(edit s, which)
+    if s.why is "" and (out.count < count or out.many is not many):
+        wrong(edit s, "there are not as many numbers in it as corners")
+        return nowhere
+    out
+
+define hold_at(s: GlbSource, joints: Span, much: Span, i: number, begin: number, held: number) -> GlbHold:
+    a = number_at(s, much, i, 0)
+    b = number_at(s, much, i, 1)
+    c = number_at(s, much, i, 2)
+    d = number_at(s, much, i, 3)
+    sum = a + b + c + d
+    share = if sum > 0 then vec4(a / sum, b / sum, c / sum, d / sum) else vec4(1, 0, 0, 0)
+    GlbHold{a: begin + bone_at(s, joints, i, 0, held), b: begin + bone_at(s, joints, i, 1, held), c: begin + bone_at(s, joints, i, 2, held), d: begin + bone_at(s, joints, i, 3, held), much: share}
+
+define bone_at(s: GlbSource, joints: Span, i: number, part: number, held: number) -> number:
+    clamp(to_whole(number_at(s, joints, i, part)), 0, held - 1)
+
+# A picture that is moved, turned and sized before it is laid on.
+define laid_on(moved: Json, uv: Vec2) -> Vec2:
+    choose moved:
+        JObj(_keys, _vals) then:
+            size = json_in(moved, "scale")
+            by = json_in(moved, "offset")
+            angle: f32 = json_real(json_in(moved, "rotation"), 0)
+            x = uv.x * real_in(size, 0, 1)
+            y = uv.y * real_in(size, 1, 1)
+            vec2(x * cos(angle) + y * sin(angle) + real_in(by, 0, 0), y * cos(angle) - x * sin(angle) + real_in(by, 1, 0))
+        _ then uv
+
+# Which way the corners face, where the file does not say: as the surfaces around each.
+define facing_out(corners: list of Corner, faces: list of Face) -> list of Corner:
+    edit sums: list of Vec3 = []
+    loop _c in corners: sums = append(sums, vec3(0, 0, 0))
+    loop f in faces:
+        at = corners[f.a].at
+        n = cross(sub(corners[f.b].at, at), sub(corners[f.c].at, at))
+        sums[f.a] = add(sums[f.a], n)
+        sums[f.b] = add(sums[f.b], n)
+        sums[f.c] = add(sums[f.c], n)
+    edit out: list of Corner = []
+    loop i, c in corners: out = append(out, Corner{..c, facing: norm(sums[i])})
+    out
+
+# --- Looks ---
+
+define look_of(l: Json) -> GlbLook:
+    m = json_in(l, "pbrMetallicRoughness")
+    paint = json_in(m, "baseColorFactor")
+    more = json_in(l, "extensions")
+    strong: f32 = json_real(json_in(json_in(more, "KHR_materials_emissive_strength"), "emissiveStrength"), 1)
+    how = json_words(json_in(l, "alphaMode"), "OPAQUE")
+    GlbLook{
+        name: json_words(json_in(l, "name"), ""), paint: vec3(as_said(real_in(paint, 0, 1)), as_said(real_in(paint, 1, 1)), as_said(real_in(paint, 2, 1))), full: real_in(paint, 3, 1),
+        rough: json_real(json_in(m, "roughnessFactor"), 1), metal: json_real(json_in(m, "metallicFactor"), if json_stringify(l) is "null" then 0 else 1), glow: scale(vec3_in(l, "emissiveFactor", 0), strong),
+        cut: if how is "MASK" then json_real(json_in(l, "alphaCutoff"), 0.5) else 0, clear: how is "BLEND",
+        sheet: whole_in(json_in(m, "baseColorTexture"), "index", -1), rough_sheet: whole_in(json_in(m, "metallicRoughnessTexture"), "index", -1), glow_sheet: whole_in(json_in(l, "emissiveTexture"), "index", -1)}
+
+# Light as the colour a designer would say.
+define as_said(x: f32) -> f32: pow(max(x, 0), 0.45454545)
+
+# Reads the pictures that are used, each once, and lets the looks say which.
+define gather_images(edit s: GlbSource, edit g: Gathered, whole: Json):
+    laid = json_items(json_in(whole, "textures"))
+    images = json_items(json_in(whole, "images"))
+    edit became: list of number = loop _i in images: collect -1
+    loop i in 0 until length(g.glb.parts):
+        edit part = g.glb.parts[i]
+        edit look = part.look
+        look.sheet = gather_image(edit s, edit g, edit became, laid, images, look.sheet)
+        look.rough_sheet = gather_image(edit s, edit g, edit became, laid, images, look.rough_sheet)
+        look.glow_sheet = gather_image(edit s, edit g, edit became, laid, images, look.glow_sheet)
+        part.look = look
+        g.glb.parts[i] = part
+
+define gather_image(edit s: GlbSource, edit g: Gathered, edit became: list of number, laid: [Json], images: [Json], which: number) -> number:
+    if which < 0 or s.why is not "": return -1
+    at = whole_in(item_in(laid, which), "source", -1)
+    if at < 0 or at >= length(images): return -1
+    if became[at] >= 0: return became[at]
+    v = item_in(s.views, whole_in(images[at], "bufferView", -1))
+    from = whole_in(v, "byteOffset", 0)
+    long = whole_in(v, "byteLength", 0)
+    if long < 4 or from < 0 or from + long > s.room:
+        wrong(edit s, "a picture is not in it: save it with the pictures inside")
+        return -1
+    start = s.bin + from
+    bytes = text_of(bytes_part(s.bytes, start, start + long))
+    choose (if byte_at(bytes, 0) is 255 then read_jpg(bytes) else read_png(bytes)):
+        ok(image) then:
+            g.glb.images = append(g.glb.images, image)
+            became[at] = length(g.glb.images) - 1
+        error(why) then wrong(edit s, "the picture `{json_words(json_in(images[at], "name"), "{at}")}` in it: {why}")
+    became[at]
+
+# --- Movements ---
+
+define gather_movement(edit s: GlbSource, edit g: Gathered, m: Json):
+    samplers = json_items(json_in(m, "samplers"))
+    edit tracks: list of Track = []
+    edit seconds: f32 = 0
+    loop c in json_items(json_in(m, "channels")):
+        to = json_in(c, "target")
+        path = json_words(json_in(to, "path"), "")
+        node = get_or(g.went, whole_in(to, "node", -1), -1)
+        # What changes the shape of a face (weights) is not read.
+        if node >= 0 and path is not "weights" and s.why is "":
+            it = item_in(samplers, whole_in(c, "sampler", -1))
+            how = json_words(json_in(it, "interpolation"), "LINEAR")
+            goes = if how is "STEP" then is_steps else if how is "CUBICSPLINE" then is_soft else is_even
+            times = all_numbers(edit s, whole_in(it, "input", -1))
+            values = all_numbers(edit s, whole_in(it, "output", -1))
+            moves = if path is "translation" then is_at else if path is "rotation" then is_turned else is_size
+            if length(times) > 0 and length(values) >= length(times) * wide_of(moves) * (if goes is is_soft then 3 else 1):
+                tracks = append(tracks, Track{node: node, moves: moves, goes: goes, times: times, values: values})
+                seconds = max(seconds, times[length(times) - 1])
+    g.glb.movements = append(g.glb.movements, Movement{name: json_words(json_in(m, "name"), "movement {length(g.glb.movements) + 1}"), seconds: seconds, tracks: tracks})
+
+define wide_of(moves: Moves) -> number: if moves is is_turned then 4 else 3
+
+define all_numbers(edit s: GlbSource, which: number) -> list of f32:
+    p = span_of(edit s, which)
+    edit out: list of f32 = []
+    loop i in 0 until p.count:
+        loop k in 0 until p.many: out = append(out, number_at(s, p, i, k))
+    out
+
+# --- How it is held ---
+
+# Where every node is in what it hangs under, one for each of `nodes`. Stances are mixed,
+# kept and sent as any other value.
+public type Stance: places: list of NodePlace
+
+# As it was made.
+public define at_rest(g: Glb) -> Stance:
+    example length(at_rest(Glb{parts: [], nodes: [], grips: [], movements: [], images: []}).places) is 0
+    Stance{places: loop n in g.nodes: collect n.rest}
+
+public define movement_names(g: Glb) -> list of text:
+    example movement_names(Glb{parts: [], nodes: [], grips: [], movements: [], images: []}) is []
+    loop m in g.movements: collect m.name
+
+define find_movement(g: Glb, name: text) -> Movement:
+    loop m in g.movements:
+        if m.name is name: return m
+    _ = stop_with("there is no movement `{name}` in this model; it has {movement_names(g)}")
+    Movement{name: name, seconds: 0, tracks: []}
+
+# How many seconds a movement takes.
+# no example: wants a file - proven by tools/screen_test.sh
+public define movement_length(g: Glb, name: text) -> f32:
+    find_movement(g, name).seconds
+
+# How the model is held `seconds` into a movement, by its name in Blender. It begins anew when
+# it is over, or stays as it ended when it is played `once`.
+# no example: wants a file - proven by tools/screen_test.sh
+public define stance(g: Glb, name: text, seconds: f32, once = false) -> Stance:
+    m = find_movement(g, name)
+    left = if m.seconds <= 0 then 0 else if once then clamp(seconds, 0, m.seconds) else seconds - floor(seconds / m.seconds) * m.seconds
+    edit places: list of NodePlace = []
+    loop n in g.nodes: places = append(places, n.rest)
+    loop t in m.tracks:
+        v = value_at(t, left)
+        p = places[t.node]
+        places[t.node] = choose t.moves:
+            is_at then NodePlace{..p, at: axis_of(v)}
+            is_turned then NodePlace{..p, turned: quat_norm(Quat{x: v.x, y: v.y, z: v.z, w: v.w})}
+            is_size then NodePlace{..p, size: axis_of(v)}
+    Stance{places: places}
+
+define value_at(t: Track, seconds: f32) -> Vec4:
+    count = length(t.times)
+    # Halve until the two times around it are left.
+    edit low = 0
+    edit high = count - 1
+    loop:
+        if high - low < 2: break
+        middle = (low + high) // 2
+        if t.times[middle] <= seconds:
+            low = middle
+        else:
+            high = middle
+    if t.times[high] <= seconds: low = high
+    if low is high or seconds <= t.times[low] or t.goes is is_steps: return key_at(t, low, 1)
+    long = t.times[high] - t.times[low]
+    part = (seconds - t.times[low]) / long
+    a = key_at(t, low, 1)
+    b = key_at(t, high, 1)
+    if t.goes is is_soft:
+        two = part * part
+        three = two * part
+        return add4(add4(scale4(a, 2 * three - 3 * two + 1), scale4(key_at(t, low, 2), (three - 2 * two + part) * long)), add4(scale4(b, 3 * two - 2 * three), scale4(key_at(t, high, 0), (three - two) * long)))
+    if t.moves is is_turned:
+        q = quat_mix(Quat{x: a.x, y: a.y, z: a.z, w: a.w}, Quat{x: b.x, y: b.y, z: b.z, w: b.w}, part)
+        return vec4(q.x, q.y, q.z, q.w)
+    add4(scale4(a, 1 - part), scale4(b, part))
+
+# What a track says at its time `i`. In soft bends there is how it comes, 0, what it is, 1, and
+# how it goes on, 2.
+define key_at(t: Track, i: number, which: number) -> Vec4:
+    wide = wide_of(t.moves)
+    from = if t.goes is is_soft then (i * 3 + which) * wide else i * wide
+    vec4(t.values[from], t.values[from + 1], t.values[from + 2], if wide is 4 then t.values[from + 3] else 0)
+
+# From `a` at 0 to `b` at 1: half way from walking to running, or how one goes over into
+# the other.
+public define mix_stance(a: Stance, b: Stance, part: f32) -> Stance:
+    example length(mix_stance(Stance{places: []}, Stance{places: []}, 0.5).places) is 0
+    require length(a.places) is length(b.places)
+    edit out: list of NodePlace = []
+    loop i, p in a.places:
+        q = b.places[i]
+        out = append(out, NodePlace{at: mix(p.at, q.at, part), turned: quat_mix(p.turned, q.turned, part), size: mix(p.size, q.size, part)})
+    Stance{places: out}
+
+# Every node's own place in the model.
+define places_in(g: Glb, s: Stance) -> list of Mat4:
+    if length(s.places) is not length(g.nodes): _ = stop_with("this stance is of another model: it has {length(s.places)} nodes, and the model {length(g.nodes)}")
+    edit out: list of Mat4 = []
+    loop i, n in g.nodes:
+        p = s.places[i]
+        own = mat_place(p.at, p.turned, p.size)
+        out = append(out, if n.under < 0 then own else mat_times(out[n.under], own))
+    out
+
+# Where a node is in the model, by its name in Blender, when it is held like that: what lies
+# in a hand is drawn at `mat_times(place of the figure, held_at(fox, s, "hand"))`.
+# no example: wants a file - proven by tools/screen_test.sh
+public define held_at(g: Glb, s: Stance, name: text) -> Mat4:
+    loop i, n in g.nodes:
+        if n.name is name: return places_in(g, s)[i]
+    _ = stop_with("there is nothing called `{name}` in this model; it has {loop n in g.nodes: collect n.name}")
+    mat_none()
+
+define grips_in(g: Glb, s: Stance) -> list of Mat4:
+    places = places_in(g, s)
+    loop grip in g.grips: collect mat_times(places[grip.node], grip.back)
+
+# --- As shapes ---
+
+define weighed(h: GlbHold, a: Mat4, b: Mat4, c: Mat4, d: Mat4) -> Mat4:
+    Mat4{
+        a: four_of(h.much, a.a, b.a, c.a, d.a), b: four_of(h.much, a.b, b.b, c.b, d.b),
+        c: four_of(h.much, a.c, b.c, c.c, d.c), d: four_of(h.much, a.d, b.d, c.d, d.d)}
+
+define four_of(much: Vec4, a: Vec4, b: Vec4, c: Vec4, d: Vec4) -> Vec4:
+    add4(add4(scale4(a, much.x), scale4(b, much.y)), add4(scale4(c, much.z), scale4(d, much.w)))
+
+# A corner moved by `m`. The way it faces stays right where a size is not the same all
+# ways, or below zero.
+define moved_corner(m: Mat4, c: Corner) -> Corner:
+    x = axis_of(m.a)
+    y = axis_of(m.b)
+    z = axis_of(m.c)
+    yz = cross(y, z)
+    n = add(add(scale(yz, c.facing.x), scale(cross(z, x), c.facing.y)), scale(cross(x, y), c.facing.z))
+    side = if dot(x, yz) < 0 then 0 - 1 else 1
+    Corner{at: mat_point(m, c.at), facing: norm(scale(n, side)), on: c.on}
+
+# All of the model in one mesh, for `physics`, for `shape`, or for a look of your own.
+# no example: wants a file - proven by tools/screen_test.sh
+public define whole_mesh(g: Glb, s: Stance) -> Mesh:
+    grips = grips_in(g, s)
+    edit out = new_mesh()
+    loop part in g.parts: join_mesh(edit out, held_mesh(part, grips))
+    out
+
+define held_mesh(part: GlbPart, grips: list of Mat4) -> Mesh:
+    edit corners: list of Corner = []
+    loop i, c in part.mesh.corners:
+        h = part.holds[i]
+        corners = append(corners, moved_corner(weighed(h, grips[h.a], grips[h.b], grips[h.c], grips[h.d]), c))
+    Mesh{corners: corners, faces: part.mesh.faces}
+
+public type Box: low: Vec3, high: Vec3
+
+# How large a mesh is and where: `box_of(whole_mesh(tree, at_rest(tree)))`.
+public define box_of(m: Mesh) -> Box:
+    example box_of(box_mesh(vec3(2, 4, 6))).high is vec3(1, 2, 3)
+    if length(m.corners) is 0: return Box{low: vec3(0, 0, 0), high: vec3(0, 0, 0)}
+    edit low = m.corners[0].at
+    edit high = low
+    loop c in m.corners:
+        low = vec3(min(low.x, c.at.x), min(low.y, c.at.y), min(low.z, c.at.z))
+        high = vec3(max(high.x, c.at.x), max(high.y, c.at.y), max(high.z, c.at.z))
+    Box{low: low, high: high}
+
+# --- On the card ---
+
+# What `paint_glb` reads of a look.
+type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f32, rough_laid: f32, glow_laid: f32
+type GlbHow: corners: u32, grips: u32
+
+# One part of a model on the card. `model` is it at rest, and `bent` the same for as many as
+# there is room for, each as it is held right now.
+type GlbDrawn: model: Model, look: Look, sheet: maybe Given, more: table of Given, shade: truth, raw: Given, holds: Given, corners: number, faces: list of Face, bent: Given, bent_faces: Given, room: number
+
+# A model with its pictures on the card, ready to be drawn as often as one likes.
+public type GlbModel: glb: Glb, bend: Work, parts: list of GlbDrawn
+
+# One that is drawn in a stance of its own. `size` is 1 for as large as it was made.
+public type Actor: at: Vec3, turned: Quat, size: f32, stance: Stance
+
+public define actor(at: Vec3, s: Stance, turned: Quat = quat_none(), size: f32 = 1) -> Actor:
+    example actor(vec3(1, 0, 0), Stance{places: []}).stance.places is []
+    Actor{at: at, turned: turned, size: size, stance: s}
+
+# Once for each model, when the card is there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define on_card(g: Glb) -> GlbModel:
+    pictures = loop image in g.images: collect picture(image.width, image.height, image.pixels)
+    white = picture(1, 1, [4294967295])
+    solid = own_look(shader_of(paint_glb))
+    grips = grips_in(g, at_rest(g))
+    edit parts: list of GlbDrawn = []
+    # What one sees through is drawn last.
+    loop last in [false, true]:
+        loop part in g.parts:
+            l = part.look
+            if l.clear is last:
+                skin = GlbSkin{paint: l.paint, rough: l.rough, glow: l.glow, metal: l.metal, full: l.full, cut: l.cut, rough_laid: if l.rough_sheet < 0 then 0 else 1, glow_laid: if l.glow_sheet < 0 then 0 else 1}
+                more = {"skins": keep_data([skin]), "rough_sheet": get_or(pictures, l.rough_sheet, white), "glow_sheet": get_or(pictures, l.glow_sheet, white)}
+                raw = keep_data(part.mesh.corners)
+                parts = append(parts, GlbDrawn{
+                    model: model(held_mesh(part, grips)), look: solid, sheet: some(get_or(pictures, l.sheet, white)), more: more, shade: not l.clear,
+                    raw: raw, holds: keep_data(part.holds), corners: length(part.mesh.corners), faces: part.mesh.faces, bent: raw, bent_faces: raw, room: 0})
+    GlbModel{glb: g, bend: work(shader_of(bend_corner)), parts: parts}
+
+# As it was made, thousands of times: a tree, a barrel, a house. `items` are as in
+# `copies`, and their colour is laid over its own: white leaves it as it is.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define copies_of(m: GlbModel, items: Given) -> list of Copies:
+    loop p in m.parts: collect Copies{..copies(p.model, items, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade}
+
+# Each in its own stance. The card bends the corners, so what a figure costs here is only
+# its bones, and all of them are drawn at once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define actors_of(edit m: GlbModel, actors: list of Actor) -> list of Copies:
+    count = length(actors)
+    if count is 0: return []
+    edit all: list of Mat4 = []
+    loop a in actors:
+        place = mat_place(a.at, a.turned, vec3(a.size, a.size, a.size))
+        loop grip in grips_in(m.glb, a.stance): all = append(all, mat_times(place, grip))
+    grips = data(all)
+    here = data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    edit out: list of Copies = []
+    loop i in 0 until length(m.parts):
+        if m.parts[i].room < count: m.parts[i] = with_room(m.parts[i], count)
+        p = m.parts[i]
+        # Only as many as there are now, of all there is room for.
+        bent = Given{..p.bent, count: count * p.corners}
+        compute(m.bend, [bent, p.raw, p.holds, grips, one(GlbHow{corners: p.corners, grips: length(m.glb.grips)})])
+        drawn = Model{corners: bent, faces: p.bent_faces, count: count * length(p.faces) * 3}
+        out = append(out, Copies{..copies(drawn, here, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade})
+    out
+
+define with_room(p: GlbDrawn, count: number) -> GlbDrawn:
+    if p.room > 0:
+        forget(p.bent)
+        forget(p.bent_faces)
+    # Twice as many at a time, so that a crowd that grows does not do this every turn.
+    edit room = max(p.room, 1)
+    loop:
+        if room >= count: break
+        room = room * 2
+    edit corners: list of Corner = []
+    edit faces: list of Face = []
+    loop who in 0 until room:
+        first = who * p.corners
+        loop _i in 0 until p.corners: corners = append(corners, Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        loop f in p.faces: faces = append(faces, Face{a: first + f.a, b: first + f.b, c: first + f.c})
+    GlbDrawn{..p, bent: keep_data(corners), bent_faces: keep_data(faces), room: room}
+
+define bend_corner(i: number, edit bent: list of Corner, raw: list of Corner, holds: list of GlbHold, grips: list of Mat4, how: GlbHow):
+    who = i // how.corners
+    k = i % how.corners
+    first = who * how.grips
+    h = holds[k]
+    bent[i] = moved_corner(weighed(h, grips[first + h.a], grips[first + h.b], grips[first + h.c], grips[first + h.d]), raw[k])
+
+# A picture is laid again and again beside itself.
+define round_again(x: f32) -> f32:
+    if x < 0 or x > 1 then x - floor(x) else x
+
+define paint_glb(s: Surface, air: Air, sheet: Picture, skins: list of GlbSkin, rough_sheet: Picture, glow_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    skin = skins[0]
+    x = round_again(s.on.x)
+    y = round_again(s.on.y)
+    laid = colour_at(sheet, x, y)
+    rough = colour_at(rough_sheet, x, y)
+    glows = colour_at(glow_sheet, x, y)
+    colour = times(s.paint, light_of(vec3(laid.x * skin.paint.x, laid.y * skin.paint.y, laid.z * skin.paint.z)))
+    # Leaves and cloth are seen from behind too.
+    faces = norm(s.facing)
+    side = if dot(faces, sub(air.eye, s.place)) < 0 then 0 - 1 else 1
+    k = Skin{colour: colour, facing: scale(faces, side), rough: clamp(skin.rough * (1 + skin.rough_laid * (rough.y - 1)), 0.04, 1), metal: skin.metal * (1 + skin.rough_laid * (rough.z - 1)), glow: 0}
+    shines = times(skin.glow, light_of(vec3(glows.x, glows.y, glows.z)))
+    c = finished(add(lit(k, s, air, lamps, near_shade, far_shade, open), shines), s.place, air)
+    full = laid.w * skin.full
+    vec4(c.x, c.y, c.z, if skin.cut > 0 then (if full < skin.cut then 0 else 1) else full)
+
+define light_of(c: Vec3) -> Vec3:
+    vec3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2))

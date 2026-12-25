@@ -1,0 +1,347 @@
+# A stage where files stand and move: models out of Blender, and sounds. Three files come with
+# it, packed in the program when it is built, and in the page one drops in one's own.
+#
+#   orbit run models.or                       in a window
+#   orbit run models.or -- fox.glb steps.wav  with files of your own
+#   orbit web models.or                       for the page, index.html
+#
+# Drag a figure to move it, and beside it to look around. Left and right go through its movements.
+
+use assets (Assets, arrivals, asset_or, forget, new_assets, want)
+use render (Copies, Copy, Daylight, Material, Model, Render, View, copies, copy, day, draw_scene, eye_round, model, new_render, view, way_to)
+use window
+
+# A model that has been read. `fits` makes it as large as a person or so, and `low` is how
+# far down it goes. `wide` is how much room it takes when it is that large.
+type Kind: name: text, model: GlbModel, moves: list of text, fits: f32, low: f32, wide: f32, tall: f32
+
+# One on the stage. `clock` is its own time, which goes `pace` times as fast. `held` is
+# how it stood when it began on another movement, and `turning` how far over it has gone, 0 to 1.
+# One with `round` swims in a circle that wide around its place.
+type Guest: kind: number, at: Vec3, turned: f32, size: f32, lift: f32, round: f32, move: number, clock: f32, pace: f32, held: Stance, turning: f32, many: number, voice: number, tune: text
+
+type Seat: turned: f32, tilt: f32, far: f32
+
+type Stage: kinds: list of Kind, guests: list of Guest, chosen: number, dragging: truth, from_hold: Vec3, mouse: Vec2, seat: Seat, ears: Speakers, files: Assets, says: text, step_ms: f32
+
+# What stands still, and what the card needs.
+type Room: render: Render, floor: Copies, ring: Model
+
+# --- What comes in ---
+
+define bring_model(edit it: Stage, name: text, bytes: text) -> truth:
+    choose read_glb(bytes):
+        ok(g) then:
+            moves = movement_names(g)
+            box = box_of(whole_mesh(g, if length(moves) > 0 then stance(g, moves[0], 0) else at_rest(g)))
+            tall = max(box.high.y - box.low.y, 0.0001)
+            wide = max(max(box.high.x - box.low.x, box.high.z - box.low.z), 0.0001)
+            fits = min(1.9 / tall, 2.6 / wide)
+            it.kinds = append(it.kinds, Kind{name: name, model: on_card(g), moves: moves, fits: fits, low: box.low.y * fits, wide: wide * fits, tall: tall * fits})
+            it.guests = append(it.guests, Guest{kind: length(it.kinds) - 1, at: free_place(it, wide * fits), turned: 0, size: 1, lift: 0, round: 0, move: 0, clock: 0, pace: 1, held: at_rest(g), turning: 1, many: 1, voice: -1, tune: ""})
+            it.chosen = length(it.guests) - 1
+            it.says = ""
+            true
+        error(why) then:
+            it.says = why
+            false
+
+# In the middle or beside the others, as one sees them, and behind when the row is full.
+define free_place(it: Stage, wide: f32) -> Vec3:
+    side = vec3(cos(it.seat.turned), 0, 0 - sin(it.seat.turned))
+    behind = vec3(0 - sin(it.seat.turned), 0, 0 - cos(it.seat.turned))
+    loop row in 0 until 5:
+        loop i in 0 until 24:
+            off = (i + 1) // 2 * (if i % 2 is 0 then 0.3 else -0.3)
+            p = add(scale(side, off), scale(behind, row * 1.7))
+            edit free = true
+            loop g in it.guests:
+                if g.lift is 0 and distance(g.at, p) < (it.kinds[g.kind].wide + wide) * 0.42 + 0.2: free = false
+            if free: return p
+    vec3(0, 0, 0)
+
+# The one that is chosen begins to sound of it, from where it stands and as fast as it moves.
+define bring_sound(edit it: Stage, name: text, bytes: text) -> truth:
+    choose read_wav(bytes):
+        ok(take) then:
+            it.says = ""
+            if it.chosen < 0:
+                _ = play(edit it.ears, recorded(take), 0.7)
+                return true
+            edit g = it.guests[it.chosen]
+            hush(edit it.ears, g.voice)
+            g.voice = play_at(edit it.ears, looped_by(take, dial("pace", g.pace)), sound_place(it, g), 2.2)
+            g.tune = name
+            it.guests[it.chosen] = g
+            true
+        error(why) then:
+            it.says = why
+            false
+
+define bring(edit it: Stage, name: text, bytes: text):
+    if ends_with(name, ".wav"): _ = bring_sound(edit it, name, bytes)
+    else: _ = bring_model(edit it, name, bytes)
+
+# --- Where they are ---
+
+define place_of(g: Guest) -> Vec3:
+    if g.round is 0: return vec3(g.at.x, g.lift, g.at.z)
+    vec3(g.at.x + sin(g.clock * 0.3) * g.round, g.lift + sin(g.clock * 0.7) * 0.12, g.at.z + cos(g.clock * 0.3) * g.round)
+
+define sound_place(it: Stage, g: Guest) -> Vec3:
+    p = place_of(g)
+    vec3(p.x, p.y + it.kinds[g.kind].tall * g.size * 0.6, p.z)
+
+define facing_of(g: Guest) -> f32:
+    if g.round is 0 then g.turned else g.clock * 0.3 + 1.5707963
+
+# How it is held `late` seconds from its own time, on its way from the movement before.
+define held_now(k: Kind, g: Guest, late: f32) -> Stance:
+    if length(k.moves) is 0: return at_rest(k.model.glb)
+    now = stance(k.model.glb, k.moves[g.move], g.clock + late)
+    if g.turning >= 1 then now else mix_stance(g.held, now, g.turning * g.turning * (3 - 2 * g.turning))
+
+# A guest and the crowd behind it, that stand as the seeds in a sunflower.
+define add_crowd(edit out: list of Actor, it: Stage, g: Guest):
+    k = it.kinds[g.kind]
+    p = place_of(g)
+    way = facing_of(g)
+    loop i in 0 until g.many:
+        far = k.wide * g.size * 0.85 * sqrt(i)
+        size = g.size * (if i is 0 then 1 else 0.82 + 0.3 * ((i * 37) % 11) / 10)
+        at = vec3(p.x + cos(i * 2.39996) * far, p.y - k.low * size, p.z + sin(i * 2.39996) * far)
+        out = append(out, actor(at, held_now(k, g, i * 0.19), quat_about(vec3(0, 1, 0), way), size * k.fits))
+
+define pass_time(edit it: Stage, seconds: f32):
+    loop i in 0 until length(it.guests):
+        edit g = it.guests[i]
+        g.clock += seconds * g.pace
+        g.turning = min(1, g.turning + seconds / 0.35)
+        if g.voice >= 0: move_sound(edit it.ears, g.voice, sound_place(it, g))
+        it.guests[i] = g
+
+define go_over(edit it: Stage, which: number, move: number):
+    edit g = it.guests[which]
+    if move is g.move or move >= length(it.kinds[g.kind].moves): return
+    g.held = held_now(it.kinds[g.kind], g, 0)
+    g.move = move
+    g.turning = 0
+    if g.round is 0: g.clock = 0
+    it.guests[which] = g
+
+# --- The hand ---
+
+# Which guest a look from `eye` along `way` meets first, or -1.
+define met(it: Stage, eye: Vec3, way: Vec3) -> number:
+    edit best = -1
+    edit nearest: f32 = 1000
+    loop i, g in it.guests:
+        k = it.kinds[g.kind]
+        p = place_of(g)
+        loop part in [0.15, 0.5, 0.85]:
+            middle = vec3(p.x, p.y + k.tall * g.size * part, p.z)
+            along = dot(sub(middle, eye), way)
+            off = distance(add(eye, scale(way, along)), middle)
+            if along > 0 and along < nearest and off < max(0.22, min(k.wide * 0.4, k.tall * 0.55) * g.size):
+                nearest = along
+                best = i
+    best
+
+# Where the look goes through the height `y`.
+define on_height(eye: Vec3, way: Vec3, y: f32) -> Vec3:
+    far = if way.y < -0.01 and eye.y > y then min((y - eye.y) / way.y, 40) else 40
+    p = add(eye, scale(way, far))
+    vec3(p.x, 0, p.z)
+
+define use_hands(edit it: Stage, s: Screen, v: View):
+    mouse = vec2(s.mouse_x, s.mouse_y)
+    moved = sub2(mouse, it.mouse)
+    way = way_to(v, s.mouse_x, s.mouse_y)
+    if pressed(s, "mouse_left"):
+        it.dragging = false
+        which = met(it, v.eye.from, way)
+        if which >= 0:
+            it.chosen = which
+            it.dragging = true
+            it.from_hold = sub(it.guests[which].at, on_height(v.eye.from, way, it.guests[which].lift))
+    else if held(s, "mouse_left") and magnitude2(moved) > 0:
+        if it.dragging and it.chosen >= 0:
+            edit g = it.guests[it.chosen]
+            to = add(it.from_hold, on_height(v.eye.from, way, g.lift))
+            far = magnitude(to)
+            g.at = if far > 9 then scale(to, 9 / far) else to
+            it.guests[it.chosen] = g
+        else:
+            turn_seat(edit it, moved.x / s.scale, moved.y / s.scale, 1)
+    it.mouse = mouse
+    loop e in s.events:
+        if e.what is "wheel": turn_seat(edit it, 0, 0, pow(1.12, e.y))
+    if it.chosen >= 0:
+        g = it.guests[it.chosen]
+        count = length(it.kinds[g.kind].moves)
+        if count > 0 and pressed(s, "right"): go_over(edit it, it.chosen, (g.move + 1) % count)
+        if count > 0 and pressed(s, "left"): go_over(edit it, it.chosen, (g.move + count - 1) % count)
+
+define turn_seat(edit it: Stage, x: f32, y: f32, closer: f32):
+    a = it.seat
+    it.seat = Seat{turned: a.turned - x * 0.006, tilt: clamp(a.tilt + y * 0.005, 0.03, 1.4), far: clamp(a.far / closer, 2.5, 26)}
+
+# --- The picture ---
+
+# A room of one colour, lit from up to the left.
+define studio() -> Daylight:
+    Daylight{..day(12), sun: norm(vec3(-0.55, 0.75, 0.5)), sunlight: vec3(1.9, 1.75, 1.6), above: vec3(0.62, 0.42, 0.36), horizon: vec3(0.8, 0.28, 0.13), below: vec3(0.34, 0.17, 0.12), clouds: 0, stars: 0, fog: 60, reach: 16}
+
+# A flat ring around the feet of the one that is chosen.
+define ring_mesh() -> Mesh:
+    lathe([vec2(0.9, 0), vec2(1, 0), vec2(1, 0.02), vec2(0.9, 0.02), vec2(0.9, 0)], 64)
+
+define begin(_s: Screen) -> Room:
+    edit it = Stage{kinds: [], guests: [], chosen: -1, dragging: false, from_hold: vec3(0, 0, 0), mouse: vec2(0, 0), seat: Seat{turned: 0.42, tilt: 0.16, far: 7}, ears: new_speakers(), files: new_assets(), says: "", step_ms: 0}
+    set_room(edit it.ears, 0.9, 0.12)
+    bring(edit it, "whale.glb", embed "whale.glb")
+    whale = it.guests[0]
+    it.guests[0] = Guest{..whale, at: vec3(0, 0, -0.6), size: 1.1, lift: 2.35, round: 2.3, move: 2}
+    bring(edit it, "robot.glb", embed "robot.glb")
+    bring(edit it, "tune.wav", embed "tune.wav")
+    loop name in arguments:
+        if ends_with(name, ".glb") or ends_with(name, ".wav"): bring(edit it, name, file_read(name))
+    slot_set("stage", it)
+    floor = lathe([vec2(0, -0.1), vec2(70, -0.1), vec2(70, 0), vec2(0, 0)], 48)
+    chalk = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.03, fine: 3}
+    Room{render: new_render(), floor: copies(model(floor), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.86, 0.42, 0.28))]), chalk), ring: model(ring_mesh())}
+
+define frame(before: Room, s: Screen) -> Room:
+    edit room = before
+    edit it = taken()
+    loop path in arrivals(edit it.files):
+        bring(edit it, path, asset_or(it.files, path, ""))
+        forget(edit it.files, path)
+    if length(it.files.missing) > 0:
+        it.says = "the file could not be fetched"
+        it.files = new_assets()
+    pass_time(edit it, min(s.step, 0.1))
+    # A tall window needs to stand further away to get them all in.
+    away = it.seat.far * max(1, 1.2 / sqrt(s.width / max(s.height, 1)))
+    eye = eye_round(vec3(0, 1.35, 0), it.seat.turned, it.seat.tilt, away)
+    v = view(s, eye, studio())
+    use_hands(edit it, s, v)
+    listen_from(edit it.ears, eye.from, norm(cross(sub(eye.at, eye.from), vec3(0, 1, 0))))
+    speak(edit it.ears)
+    began = monotonic_ms()
+    edit all = [room.floor]
+    loop i in 0 until length(it.kinds):
+        edit crowd: list of Actor = []
+        loop g in it.guests:
+            if g.kind is i: add_crowd(edit crowd, it, g)
+        if length(crowd) > 0:
+            edit k = it.kinds[i]
+            all = all + actors_of(edit k.model, crowd)
+            it.kinds[i] = k
+    it.step_ms = it.step_ms * 0.95 + (monotonic_ms() - began) * 0.05
+    if it.chosen >= 0:
+        g = it.guests[it.chosen]
+        p = place_of(g)
+        wide = max(0.45, min(it.kinds[g.kind].wide * g.size * 0.6, 1.6))
+        all = all + [copies(room.ring, data([copy(vec3(p.x, 0.004, p.z), vec3(wide, 1, wide), vec3(1, 0.93, 0.8))]), matte_white)]
+    draw_scene(edit room.render, v, all)
+    slot_set("stage", it)
+    room
+
+matte_white = Material{rough: 0.9, metal: 0, glow: 0.4, grain: 0, fine: 1}
+
+# --- For the page: it keeps nothing itself ---
+
+define taken() -> Stage:
+    it: Stage = slot_get("stage")
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("stage", 0)
+    it
+
+define seen() -> Stage: slot_get("stage")
+
+define chosen_guest() -> Guest:
+    it = seen()
+    it.guests[it.chosen]
+
+# File number `n` of those that were dropped. It comes when it has been read.
+public define fetch_model(n: number):
+    edit it = taken()
+    it.says = ""
+    want(edit it.files, "dropped/{n}.glb")
+    slot_set("stage", it)
+
+public define fetch_sound(n: number):
+    edit it = taken()
+    it.says = ""
+    want(edit it.files, "dropped/{n}.wav")
+    slot_set("stage", it)
+
+public define guests_here() -> number: length(seen().guests)
+public define kinds_here() -> number: length(seen().kinds)
+public define chosen() -> number: seen().chosen
+public define what_is_wrong() -> text: seen().says
+public define file_of() -> text: seen().kinds[chosen_guest().kind].name
+public define has_tune() -> truth: chosen_guest().tune is not ""
+# Has all that was asked for been read, or refused?
+public define is_done() -> truth: length(seen().files.coming) is 0
+public define moves_of() -> text: join(seen().kinds[chosen_guest().kind].moves, "\n")
+public define move_now() -> number: chosen_guest().move
+public define pace_now() -> f32: chosen_guest().pace
+public define size_now() -> f32: chosen_guest().size
+public define many_now() -> number: chosen_guest().many
+# How long the bones of all of them took, in thousandths of a second.
+public define bones_took() -> f32: seen().step_ms
+
+public define choose_guest(which: number):
+    edit it = taken()
+    it.chosen = which
+    slot_set("stage", it)
+
+public define set_move(move: number):
+    edit it = taken()
+    go_over(edit it, it.chosen, move)
+    slot_set("stage", it)
+
+public define set_guest(pace: f32, size: f32, many: number):
+    edit it = taken()
+    edit g = it.guests[it.chosen]
+    g.pace = pace
+    g.size = size
+    g.many = many
+    set_dial(edit it.ears, g.voice, "pace", pace)
+    it.guests[it.chosen] = g
+    slot_set("stage", it)
+
+public define turn_guest(much: f32):
+    edit it = taken()
+    edit g = it.guests[it.chosen]
+    g.turned += much
+    it.guests[it.chosen] = g
+    slot_set("stage", it)
+
+public define silence():
+    edit it = taken()
+    edit g = it.guests[it.chosen]
+    hush(edit it.ears, g.voice)
+    g.voice = -1
+    g.tune = ""
+    it.guests[it.chosen] = g
+    slot_set("stage", it)
+
+public define take_away():
+    edit it = taken()
+    hush(edit it.ears, it.guests[it.chosen].voice)
+    it.guests = loop i, g in it.guests where i is not it.chosen: collect g
+    it.chosen = length(it.guests) - 1
+    it.dragging = false
+    slot_set("stage", it)
+
+public define look_around(x: f32, y: f32, closer: f32):
+    edit it = taken()
+    turn_seat(edit it, x, y, closer)
+    slot_set("stage", it)
+
+define main() -> number:
+    show("Orion: a stage for your models", 1280, 760, begin, frame)
+    0
