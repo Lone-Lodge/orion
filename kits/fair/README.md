@@ -13,6 +13,7 @@ draw_scene(edit r, v, square.copies)
 - **It is one model of about 280,000 triangles** in 31 materials, and the card draws only the pieces that are seen.
 - **`spots` is where people have something to do**: a place on the ground, how high they stand or sit, the way
   they face, and `sit`, `buy`, `sell`, `watch`, `play`, `talk` or `carry`. There are a little over 200.
+- **`floor` is where one can walk**, as `throng` wants it.
 - **The ground is flat at height 0.** Houses stand `free_within` metres from the stage and farther.
 - **The same `seed` gives the same square**, with other goods and planks for another.
 

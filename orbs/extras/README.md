@@ -18,7 +18,8 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 - **The card works out the movements.** All of them are laid there once, fifteen pictures a second. A person is then
   a place, a moment and eight colours, and costs the processor the same whatever it does.
 - **Five finenesses**, made when the program starts: as made, a quarter and a sixteenth of the triangles, and from
-  27 metres the whole outfit as one thing. `crowd(.., fine: 0.6)` goes over nearer by, for a telephone.
+  32 metres the whole outfit as one thing. `crowd(.., fine: 0.6)` goes over nearer by, for a telephone.
+- **Held by somebody else**: `held_one(f, one, bones, eye)` draws one person whose bones you place yourself, one `Mat4` for each bone.
 - **Eight colours each.** `dye` says which of them a garment has: 0 is skin and 1 is hair, the rest are for you.
 - **`over` is how far out a garment is worn.** The outer is seen, also where cloth moves so that the inner is
   a few millimetres farther out.
@@ -29,7 +30,7 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 |---|---|
 | made once | `folk_of` `move_of` `move_seconds` |
 | one of them | `extra` `dye_of` `now_does` `moved_on` |
-| to draw | `crowd` |
+| to draw | `crowd` `held_one` |
 
 ## How the model is to be made
 
