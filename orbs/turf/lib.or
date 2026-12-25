@@ -6,7 +6,7 @@
 #   stand_blade  paint_blade            for a look of your own
 #
 #   field = turf(sods, 257, 1, vec2(-128, -128))
-#   draw_scene(edit r, v, append(growing(field), ground))
+#   draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 #
 # There are 64 blades on a square metre. Far away the card draws fewer of them and makes those
 # that are left wider, one blade at a time, so that nobody sees them go. See README.md.
@@ -20,8 +20,10 @@ use shader
 # is none, and the colour of the ends of the blades.
 public type Sod: ground: f32, high: f32, paint: Vec3
 
-# `patches` is where grass grows, and `sods` what each blade asks when it is made.
-public type Turf: sods: Given, patches: Given, model: Model, look: Look, bed: Bed, grown: number
+# `patches` is where grass grows, and `which` for each square of the ground which of them it has, or
+# -1. `sods` is what each blade asks when it is made. `lists` are those of the patches that are near
+# enough for each level, sorted out anew when `eye` has moved some way.
+public type Turf: sods: Given, patches: list of Copy, which: list of i32, wide: number, lists: list of Given, eye: Vec3, full: f32, until: f32, model: Model, look: Look, bed: Bed
 
 # What the card has to know of all of it. `blades` is how many each patch has in this list,
 # `full` how far away they all stand `far` where the last are gone, and
@@ -39,25 +41,36 @@ levels = 4
 public define turf(sods: list of Sod, across: number, step: f32, low: Vec2) -> Turf:
     require across > 1 and length(sods) % across is 0 and length(sods) > across and step > 0
     patches = patches_of(sods, across, step, low)
+    down = length(sods) // across
+    wide = squares_in(across, step)
+    edit which: list of i32 = loop _i in 0 until wide * squares_in(down, step): collect -1 as i32
+    loop i, p in patches: which[square_at(p.at.x - low.x) + square_at(p.at.z - low.y) * wide] = i as i32
     nothing = keep_data([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
-    bed = Bed{low: low, step: step, across: across, down: length(sods) // across, blades: most_blades, full: 6, far: 300, wind: 1}
+    bed = Bed{low: low, step: step, across: across, down: down, blades: most_blades, full: 6, far: 300, wind: 1}
     # The card asks for nothing of the model but how many corners it has.
-    Turf{sods: keep_data(sods), patches: keep_data(if length(patches) > 0 then patches else [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]),
-        model: Model{corners: nothing, faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 1, cut: none}, look: own_form(shader_of(stand_blade), shader_of(paint_blade)), bed: bed, grown: length(patches)}
+    Turf{sods: keep_data(sods), patches: patches, which: which, wide: wide, lists: [], eye: vec3(0, 0, 0), full: 0, until: 0,
+        model: Model{corners: nothing, faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 1, cut: none}, look: own_form(shader_of(stand_blade), shader_of(paint_blade)), bed: bed}
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define forget_turf(t: Turf):
-    loop g in [t.sods, t.patches, t.model.corners, t.model.faces]: forget(g)
+public define forget_turf(edit t: Turf):
+    loop g in [t.sods, t.model.corners, t.model.faces]: forget(g)
+    loop g in t.lists where g.count > 0: forget(g)
+    t.lists = []
 
 # How many blades there are in all of it.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define blades_in(t: Turf) -> number: t.grown * most_blades
+public define blades_in(t: Turf) -> number: length(t.patches) * most_blades
+
+# How many patches there are along a row of so many sods.
+define squares_in(many: number, step: f32) -> number: to_whole(ceil((many - 1) * step / patch))
+
+define square_at(x: f32) -> number: to_whole(floor(x / patch))
 
 # An item for each patch where some grass grows: its middle, and in its size how far it reaches.
 define patches_of(sods: list of Sod, across: number, step: f32, low: Vec2) -> list of Copy:
     down = length(sods) // across
-    wide = to_whole(ceil((across - 1) * step / patch))
-    long = to_whole(ceil((down - 1) * step / patch))
+    wide = squares_in(across, step)
+    long = squares_in(down, step)
     edit out: list of Copy = []
     loop n in 0 until wide * long:
         x = (n % wide) * patch
@@ -88,24 +101,51 @@ define ends_at(level: number, full: f32, far: f32) -> f32:
     if level is levels - 1: return far
     min(full * pow(4, (level + 1) / 1.2) + patch * 0.8, far)
 
-# The grass of a picture, for `draw_scene`. `much` below 1 is fewer and wider blades, for a card
-# that has much to do, and `far` how many metres off the last of it is.
+# So many metres the eye goes before the patches are sorted out anew.
+sorts_after = 4
+
+# Those of the patches that lie between so many metres from the eye, and some more on both sides.
+define patches_round(t: Turf, eye: Vec3, from: f32, until: f32) -> list of Copy:
+    long = length(t.which) // t.wide
+    x = eye.x - t.bed.low.x
+    z = eye.z - t.bed.low.y
+    out = until + sorts_after
+    edit found: list of Copy = []
+    loop j in max(square_at(z - out), 0) until min(square_at(z + out) + 1, long):
+        loop i in max(square_at(x - out), 0) until min(square_at(x + out) + 1, t.wide):
+            n: number = t.which[j * t.wide + i]
+            if n >= 0:
+                away = distance(t.patches[n].at, eye)
+                if away < out and away >= from - sorts_after: found = append(found, t.patches[n])
+    found
+
+# The grass of a picture seen from `eye`, for `draw_scene`. `much` below 1 is fewer and wider
+# blades, for a card that has much to do, `far` how many metres off the last of it is, and `wind`
+# how much it bends: 0 is still and 1 a summer day.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define growing(t: Turf, much: f32 = 1, far: f32 = 300, wind: f32 = 1) -> list of Copies:
-    growing_as(t, t.look, much, far, wind)
+public define growing(edit t: Turf, eye: Vec3, much: f32 = 1, far: f32 = 300, wind: f32 = 1) -> list of Copies:
+    grass = t.look
+    growing_as(edit t, grass, eye, much, far, wind)
 
 # The same with a look of your own, made once of `own_form(shader_of(stand_blade), ..)`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define growing_as(t: Turf, own: Look, much: f32 = 1, far: f32 = 300, wind: f32 = 1) -> list of Copies:
+public define growing_as(edit t: Turf, own: Look, eye: Vec3, much: f32 = 1, far: f32 = 300, wind: f32 = 1) -> list of Copies:
     require much > 0 and far > 0
     full = t.bed.full * much
-    loop level in 0 until (if t.grown > 0 then levels else 0) where level is 0 or ends_at(level - 1, full, far) < far:
+    starts = loop level in 0 until levels: collect if level is 0 then 0 else ends_at(level - 1, full, far)
+    if length(t.lists) is 0 or t.full is not full or t.until is not far or distance(eye, t.eye) > sorts_after:
+        loop g in t.lists where g.count > 0: forget(g)
+        t.lists = loop level in 0 until levels:
+            here = if starts[level] < far then patches_round(t, eye, starts[level], ends_at(level, full, far)) else []
+            collect if length(here) is 0 then Given{id: 0, shape: "list", bytes: 52, count: 0, width: 0, height: 0} else keep_data(here)
+        t.eye = eye
+        t.full = full
+        t.until = far
+    loop level, items in t.lists where items.count > 0:
         blades = most_blades // (1 << (level * 2))
-        bed = Bed{..t.bed, blades: blades, full: full, far: far, wind: wind}
-        more: table of Given = {"sods": t.sods, "bed": one(bed)}
-        corners = if level is 0 then 9 else 3
-        collect Copies{..copies(Model{..t.model, count: blades * corners}, t.patches, matte), look: some(own), more: more, shade: false,
-            from: if level is 0 then 0 else ends_at(level - 1, full, far), until: ends_at(level, full, far)}
+        more: table of Given = {"sods": t.sods, "bed": one(Bed{..t.bed, blades: blades, full: full, far: far, wind: wind})}
+        count = blades * (if level is 0 then 9 else 3)
+        collect Copies{..copies(Model{..t.model, count: count}, items, matte), look: some(own), more: more, shade: false, from: starts[level], until: ends_at(level, full, far)}
 
 define part_of(x: f32) -> f32: x - floor(x)
 

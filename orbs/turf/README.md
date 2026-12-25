@@ -6,8 +6,8 @@ themselves, where it draws them, and moves them in the wind.
 
 ```orion
 sods = loop n in 0 until 257 * 257: collect Sod{ground: .., high: 0.4, paint: vec3(0.3, 0.5, 0.15)}
-field = turf(sods, 257, 4, vec2(-512, -512))          # 257 in a row, 4 metres apart, from this corner
-draw_scene(edit r, v, append(growing(field), ground))
+edit field = turf(sods, 257, 4, vec2(-512, -512))          # 257 in a row, 4 metres apart, from this corner
+draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 ```
 
 | | |
@@ -20,8 +20,8 @@ draw_scene(edit r, v, append(growing(field), ground))
 
 ## How it works
 
-- There is an item for each patch of 4 by 4 metres where something grows, and `render` leaves
-  out the patches that are not seen. A patch has 1,024 blades, 64 on a square metre.
+- There is an item for each patch of 4 by 4 metres where something grows. `growing` finds those
+  near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 1,024 blades, 64 on a square metre.
 - Six metres off the card begins to leave blades out, one at a time: twice as far away there
   are less than half as many, and each is twice as wide. So the ground is as covered as
   before, and nobody sees a blade go. A patch has four lists, with a fourth of the blades in
@@ -31,7 +31,7 @@ draw_scene(edit r, v, append(growing(field), ground))
 
 ## Good to know
 
-- `growing(field, much: 0.6)` is fewer and wider blades, for a phone. `wind: 0` is still.
+- `growing(edit field, eye, much: 0.6)` is fewer and wider blades, for a phone. `wind: 0` is still.
 - The last of the grass is gone at `far` metres, 300 to begin with: give the ground the
   colour of the grass.
 - The ground should have its corners where the sods are, or blades stand over it or in it.
