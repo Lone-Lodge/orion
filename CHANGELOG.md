@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **People in `motion` and `hero` move as if drawn by hand**, because they are: moves by Quaternius
+  (CC0) hold the body while standing, walking, running, jumping, landing, climbing and carrying, and
+  the feet still stand where they are put. Every game gets it without a change.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
   country without an end asks the card for 145 works and 89 drawings a picture instead of 534
   and 350, and draws no village behind the eye.
