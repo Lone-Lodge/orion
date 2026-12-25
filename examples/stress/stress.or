@@ -29,8 +29,9 @@ kinds = [
 
 # The try that goes on: `good` is the most that kept up and `bad` the least that did not, or 0.
 # `late` is how long a picture may take on average. `turns` and `took` are the pictures that
-# count, after the `settles` that do not, and `again` that it was late once and gets another try.
-type Trial: kind: number, many: number, good: number, bad: number, late: f32, settles: number, turns: number, took: f32, again: truth, going: truth, only: number, level: number
+# count, after the `settles` that do not, and `rests` is how many times only the
+# empty ground was shown, to see that it is not something else that holds up the pictures.
+type Trial: kind: number, many: number, good: number, bad: number, late: f32, settles: number, turns: number, took: f32, rests: number, checked: truth, going: truth, only: number, level: number
 
 type Fall: who: World, bodies: Column<Body>, space: Space, ids: list of Id, next: number
 
@@ -45,7 +46,7 @@ unit = Vec3{x: 1, y: 1, z: 1}
 define trial() -> Trial: slot_get("trial")
 
 define new_trial(kind: number, only: number, late: f32, level: number) -> Trial:
-    Trial{kind: kind, many: kinds[kind].first, good: -1, bad: 0, late: late, settles: settles, turns: 0, took: 0, again: false, going: true, only: only, level: level}
+    Trial{kind: kind, many: kinds[kind].first, good: -1, bad: 0, late: late, settles: settles, turns: 0, took: 0, rests: 0, checked: false, going: true, only: only, level: level}
 
 # Tries all of them, one after the other.
 public define try_all(): slot_set("trial", new_trial(0, -1, 0.0185, -1))
@@ -73,10 +74,11 @@ define after_picture(edit t: Trial, took: f32):
     each = t.took / t.turns
     # What is far too late needs no more proof.
     if t.turns < counted and (t.turns < 5 or each < 0.06): return
-    if each <= t.late: keeps_up(edit t, each)
+    if t.rests > 0: rested(edit t, each)
+    else if each <= t.late: keeps_up(edit t, each)
     else if t.kind is 0: starts_slow(edit t, each)
-    else if each < 0.03 and not t.again:
-        t.again = true
+    else if not t.checked:
+        t.rests = 1
         t = afresh(t)
     else:
         print_line("late {kinds[t.kind].name} {to_whole(t.many)} {ms_of(each)}")
@@ -87,9 +89,24 @@ define afresh(t: Trial) -> Trial: Trial{..t, settles: settles, turns: 0, took: 0
 
 define ms_of(seconds: f32) -> number: to_whole(seconds * 10000 + 0.5) / 10
 
+# Only the empty ground, after something was late. When that is late too, something else has the
+# card, as another game. It gets some seconds to be done, and then this kind is left.
+define rested(edit t: Trial, each: f32):
+    if each <= t.late:
+        t.rests = 0
+        t.checked = true
+    else if t.rests < 12: t.rests += 1
+    else:
+        if t.good < 0: print_line("busy {kinds[t.kind].name}")
+        else: print_line("done {kinds[t.kind].name} {to_whole(t.good)} at most")
+        next_kind(edit t)
+        return
+    t = afresh(t)
+
 define keeps_up(edit t: Trial, each: f32):
     print_line("kept {kinds[t.kind].name} {to_whole(t.many)} {ms_of(each)}")
     t.good = t.many
+    t.checked = false
     go_on(edit t)
 
 # Not even the empty ground is drawn in time. It is drawn coarser, and when that does not help
@@ -116,14 +133,17 @@ define go_on(edit t: Trial):
     if next > 0 and next is not t.good and next is not t.bad:
         t.many = next
         t = afresh(t)
-        t.again = false
         return
     print_line("done {k.name} {to_whole(max(t.good, 0))} {if t.bad is 0 then "or more" else "at most"}")
+    next_kind(edit t)
+
+define next_kind(edit t: Trial):
     if t.only < 0 and t.kind + 1 < length(kinds): t = new_trial(t.kind + 1, -1, t.late, t.level)
     else:
         print_line("finished")
         t.going = false
         t.many = max(t.good, 0)
+        t.rests = 0
 
 # --- What there is ---
 
@@ -295,14 +315,18 @@ define wide_of(t: Trial) -> f32:
         "lamps" then spread(t.many, 3.2)
         _ then 20
 
+# What is to be seen now: while it rests, nothing.
+define shown_of(t: Trial) -> Trial: if t.rests > 0 then Trial{..t, kind: 0, many: 0} else t
+
 define frame(before: Shown, s: Screen) -> Shown:
     edit d = before
-    edit t = trial()
+    edit run = trial()
+    before_it = shown_of(run)
+    if run.going and before_it.kind is d.kind and before_it.many is d.many:
+        after_picture(edit run, s.step)
+        slot_set("trial", run)
+    t = shown_of(run)
     if t.kind is not d.kind or t.many is not d.many: set_up(edit d, t)
-    else if t.going:
-        after_picture(edit t, s.step)
-        slot_set("trial", t)
-        if t.kind is not d.kind or t.many is not d.many: set_up(edit d, t)
     d.wide += (clamp(wide_of(t), 14, 170) - d.wide) * min(1, s.step * 5)
     upright = max(1, 1.1 * s.height / max(s.width, 1))
     eye = eye_round(vec3(0, 0, 0), 0.6 + s.time * 0.06, 0.42, 6 + d.wide * 1.25 * upright)
