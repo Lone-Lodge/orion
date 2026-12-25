@@ -1,4 +1,22 @@
 # face - faces that look at things, blink, feel and speak.
+#
+#   who it is    Likeness  some_likeness  made_up  Marks  marks_of  head_mesh  voice_of
+#   how it is    LivingFace  new_face  live  turned_head  head_turn
+#   what it does Feelings  calm  feel  feeling_of  mix_feelings  look_to  look_away  blink_now  shape_mouth
+#                felt_voice  pull  pull_names  pulled_by  pulled  at_rest
+#   drawn        HeadForm  new_head  FaceLook  face_look  drawn_face  scalp  short_hair
+#
+#   form = new_head(made_up(7))                          # once
+#   edit f = new_face(7)
+#   feel(edit f, Feelings{..calm, glad: 0.8})
+#   look_to(edit f, place)
+#   shape_mouth(edit f, mouth_at(speech, seconds))       # `spoken` in the orb `voice`
+#   live(edit f, at, body, dt)
+#   scene = scene + drawn_face(form, f, turned_head(f, at, body), v, look)
+#
+# A face is moved by sixteen muscles, and by lids and eyes that turn. `live` uses only + - * /
+# and sqrt, so that a face does the same on every machine. See README.md.
+
 use gpu
 use hair
 use math
@@ -484,12 +502,16 @@ define brow_hair(l: Likeness, m: Marks, lumps: list of Lump) -> Wig:
             # Up at the inner end, and along further out.
             lies = norm(add(vec3(way * (0.35 + t * 2.4), 1.15 - 1.5 * t + (on.y - y) * 160, 0), scale(there.facing, 0.55)))
             roots = append(roots, HairRoot{at: sub(there.at, base.at), out: lies, paint: scale(l.hair, 0.62), long: (0.0075 - 0.002 * t) * (0.6 + 0.4 * l.brow_hair) * (0.75 + 0.35 * next_part(edit c)), chance: next_part(edit c), part: side * brow_parts + part})
-    fur(roots, (_p: Vec3) -> Vec3: vec3(0, 0, 0), HairStyle{..straight_hair, wide: 0.00016, clump: 0, frizz: 0.0006, tip: vec3(1, 1, 1)}, 3)
+    fur(spread(roots, 101), (_p: Vec3) -> Vec3: vec3(0, 0, 0), HairStyle{..straight_hair, wide: 0.00016, clump: 0, frizz: 0.0006, tip: vec3(1, 1, 1)}, 3)
 
 define brow_places(m: Marks, lumps: list of Lump) -> list of Vec3:
     loop i in 0 until brow_parts * 2:
         on = brow_line(m, (i % brow_parts + 0.5) / brow_parts)
         collect on_skin(lumps, if i < brow_parts then on.x else 0 - on.x, on.y).at
+
+# In another order, `step` at a time round the list, so that any part of it is spread over all.
+define spread(roots: list of HairRoot, step: number) -> list of HairRoot:
+    loop i in 0 until length(roots): collect roots[i * step % length(roots)]
 
 lashes_up = 48
 lashes_down = 24
@@ -504,7 +526,7 @@ define lash_hair(l: Likeness) -> Wig:
             u = (if up then i / (lashes_up - 1) else (i - lashes_up) / (lashes_down - 1)) * 2 - 1
             long = (if up then 0.0078 + 0.0022 * u else 0.0042 + 0.0008 * u) * (1 - 0.45 * u * u) * l.lashes * (0.85 + 0.3 * next_part(edit c))
             roots = append(roots, HairRoot{at: vec3(0, 0, 0), out: vec3(0, 0, 1), paint: scale(l.hair, 0.22), long: long, chance: next_part(edit c), part: side * (lashes_up + lashes_down) + i})
-    fur(roots, (_p: Vec3) -> Vec3: vec3(0, 0, 0), HairStyle{..straight_hair, wide: 0.00015, clump: 0, frizz: 0.0002, tip: vec3(1, 1, 1)}, 5)
+    fur(spread(roots, 29), (_p: Vec3) -> Vec3: vec3(0, 0, 0), HairStyle{..straight_hair, wide: 0.00015, clump: 0, frizz: 0.0002, tip: vec3(1, 1, 1)}, 5)
 
 # How long hair may grow at a place on a head, from 0 to 1: nothing in the face.
 public define scalp(p: Vec3) -> f32:
@@ -552,15 +574,14 @@ define lid_mesh_faces() -> list of Face:
 
 # Where the edge of a lid is, `u` from the inner corner, -1, to the outer, 1. `open` is 1 when
 # the eye stands open as it does at rest, and `raised` how much the lower one is lifted.
-define lid_edge(form: HeadForm, up: truth, u: f32, open: f32, raised: f32, looks_up: f32) -> Vec2:
-    m = form.marks
+define lid_edge(m: Marks, l: Likeness, up: truth, u: f32, open: f32, raised: f32, looks_up: f32) -> Vec2:
     size = m.eye_wide / 0.0135
     round = 1 - u * u
     # The highest place is a little in from the middle, and the lowest a little out.
     low = 0 - round * (1 + 0.25 * u) * (0.0057 - 0.0034 * raised - 0.0016 * looks_up) * size
     high = sqrt(round) * (0.25 + 0.75 * sqrt(round)) * (1 - 0.18 * u) * (0.0056 + 0.0042 * looks_up) * size
     y = if up then low + (high - low) * open else low + 0.0007 * (1 - min(open * 3, 1)) * round
-    vec2(u * m.eye_half, y + slant(form.likeness, u))
+    vec2(u * m.eye_half, y + slant(l, u))
 
 define lid_corners(form: HeadForm, now: LivingFace, pulls: list of f32) -> list of Corner:
     m = form.marks
@@ -580,7 +601,7 @@ define lid_corners(form: HeadForm, now: LivingFace, pulls: list of f32) -> list 
             sy = s.y - m.eye.y
             sz = s.z - m.eye.z
             skins = append(skins, rim.facing)
-            e = lid_edge(form, up, u, open, now.pulls[squint], now.gaze.y)
+            e = lid_edge(m, form.likeness, up, u, open, now.pulls[squint], now.gaze.y)
             deep = u * u * u * u * u * u
             edit line: list of Vec3 = []
             loop j in 0 to lid_steps:
@@ -666,8 +687,8 @@ public define new_face(seed: number) -> LivingFace:
     LivingFace{feels: calm, wants: calm, haste: 1, pulls: at_rest(), own_pulls: still, mouth: still_mouth, says: still_mouth, sees: none, gaze: vec3(0, 0, 1), aims: vec3(0, 0, 1), holds: 0, leans: vec3(0, 0, 0), leaning: vec3(0, 0, 0), lids: 1, blink: 1, next_blink: first, winks: 0, pupil: 0.4, clock: clock, chance: c, breath: 0}
 
 # From now on it feels this, and in about `seconds` it shows.
+# no example: writes to its edit parameter - proven by its tests
 public define feel(edit f: LivingFace, what: Feelings, seconds: f32 = 0.5):
-    example feel(edit new_face(1), calm) is nothing
     f.wants = what
     f.haste = 1 / max(seconds, 0.05)
 
@@ -869,7 +890,8 @@ public define face_look() -> FaceLook:
     FaceLook{skin: own_form(shader_of(stand_face), shader_of(paint_face)), deep: own_depth(shader_of(stand_face)), lid: own_look(shader_of(paint_lid)), eye: own_look(shader_of(paint_eye)), inside: own_look(shader_of(paint_inside)), hair: fur_look()}
 
 # What the card is told of a face for one picture.
-type Bearing: hair: Vec3, bald: f32, at: Vec3, raised: f32, turned: Quat, knit: f32, squint: f32, smile: f32, age: f32, eye: Vec3, flush: f32, mouth: Vec3, corner: f32, brow: f32, pale: f32
+# The muscles are four and four, as a page gives a look no more than eight lists.
+type Bearing: first: Vec4, second: Vec4, third: Vec4, fourth: Vec4, hair: Vec3, bald: f32, at: Vec3, raised: f32, turned: Quat, knit: f32, squint: f32, smile: f32, age: f32, eye: Vec3, flush: f32, mouth: Vec3, corner: f32, brow: f32, pale: f32
 
 type Gaze: iris: Vec3, pupil: f32, up: Vec3, upper: f32, inner: Vec3, lower: f32
 
@@ -884,10 +906,10 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
     big = head.size.x
     skin = Copy{..head, paint: l.skin}
     wet = Material{rough: 0.6, metal: 0, glow: 0, grain: 0.35, fine: 1500}
-    bearing = one(Bearing{hair: l.hair, bald: l.bald, at: head.at, raised: max(p[brow_in] + (p[brow_left] + p[brow_right]) * 0.5, 0) * 0.5, turned: head.turned, knit: max(p[brow_down], 0) + max(p[brow_in], 0) * 0.35, squint: max(p[squint], 0), smile: max(p[smile_left] + p[smile_right], 0) * 0.5, age: l.age, eye: m.eye, flush: f.feels.angry * 0.5 + f.feels.glad * 0.25, mouth: m.mouth, corner: m.corner, brow: m.brow, pale: f.feels.afraid * 0.5})
+    bearing = one(Bearing{first: vec4(p[0], p[1], p[2], p[3]), second: vec4(p[4], p[5], p[6], p[7]), third: vec4(p[8], p[9], p[10], p[11]), fourth: vec4(p[12], p[13], p[14], p[15]), hair: l.hair, bald: l.bald, at: head.at, raised: max(p[brow_in] + (p[brow_left] + p[brow_right]) * 0.5, 0) * 0.5, turned: head.turned, knit: max(p[brow_down], 0) + max(p[brow_in], 0) * 0.35, squint: max(p[squint], 0), smile: max(p[smile_left] + p[smile_right], 0) * 0.5, age: l.age, eye: m.eye, flush: f.feels.angry * 0.5 + f.feels.glad * 0.25, mouth: m.mouth, corner: m.corner, brow: m.brow, pale: f.feels.afraid * 0.5})
     here = data([skin])
     edit out: list of Copies = []
-    out = append(out, Copies{..copies(form.skin, here, wet), sheet: some(form.sheet), look: some(look.skin), depth: some(look.deep), more: {"bends": form.bends, "pulls": data(p), "bearing": bearing}})
+    out = append(out, Copies{..copies(form.skin, here, wet), sheet: some(form.sheet), look: some(look.skin), depth: some(look.deep), more: {"bends": form.bends, "bearing": bearing}})
     corners = lid_corners(form, f, p)
     lids = Model{corners: data(corners), faces: form.lid_faces, count: form.lid_count, reach: 0.2 * big, cut: none}
     out = append(out, Copies{..copies(lids, here, wet), look: some(look.lid), more: {"bearing": bearing}})
@@ -904,7 +926,7 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
         size = m.eye_wide * big
         open = lid_open(f, side is 0)
         eye = Copy{at: add(head.at, scale(turn(head.turned, at), big)), turned: turned, size: vec3(size, size, size), paint: vec3(0.9, 0.87, 0.84)}
-        gaze = Gaze{iris: l.eyes, pupil: f.pupil, up: turn(head.turned, vec3(0, 1, 0)), upper: lid_edge(form, true, 0, open, p[squint], f.gaze.y).y / m.eye_wide, inner: turn(head.turned, vec3(0 - way, 0, 0)), lower: lid_edge(form, false, 0, open, p[squint], f.gaze.y).y / m.eye_wide}
+        gaze = Gaze{iris: l.eyes, pupil: f.pupil, up: turn(head.turned, vec3(0, 1, 0)), upper: lid_edge(m, form.likeness, true, 0, open, p[squint], f.gaze.y).y / m.eye_wide, inner: turn(head.turned, vec3(0 - way, 0, 0)), lower: lid_edge(m, form.likeness, false, 0, open, p[squint], f.gaze.y).y / m.eye_wide}
         out = append(out, Copies{..copies(form.ball, data([eye]), Material{rough: 0.12, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(look.eye), more: {"gaze": one(gaze)}})
     if p[jaw] > 0.02 or p[lips_shut] < 0.9 or p[sneer] > 0.3 or p[lip_down] > 0.3:
         # The lower ones go with the jaw, round the joints before the ears.
@@ -917,18 +939,22 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
         out = append(out, Copies{..copies(form.teeth_down, data([low]), Material{rough: 0.25, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(look.inside), more: {"bearing": bearing}, shade: false})
         out = append(out, Copies{..copies(form.tongue, data([Copy{..low, at: add(low.at, scale(turn(low.turned, licks), big)), paint: vec3(0.72, 0.36, 0.35)}]), Material{rough: 0.35, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(look.inside), more: {"bearing": bearing}, shade: false})
     if strands:
+        # With few pixels, where none is thinner than one, there are fewer.
+        worth_it = clamp(fine * 1.1 * v.height / 800, 0.35, 1)
         lashes = lash_bones(f, corners, head)
         up = turn(head.turned, vec3(0, 1, 0))
         # The upper ones bend up, and the lower down.
         bent = loop i, b in lashes: collect Sway{at: b.at, lean: scale(up, if i % (lashes_up + lashes_down) < lashes_up then 0.95 else -0.35), speed: vec3(0, 0, 0)}
-        out = append(out, Copies{..drawn_fur(form.lashes, lashes, bent, 0, v, look.hair, 1, fine), shade: false})
+        out = append(out, Copies{..drawn_fur(form.lashes, lashes, bent, 0, v, look.hair, worth_it, fine), shade: false})
         brows = brow_bones(form, p, head)
-        out = append(out, drawn_fur(form.brows, brows, no_sway(brows), 0, v, look.hair, 1, fine))
+        out = append(out, drawn_fur(form.brows, brows, no_sway(brows), 0, v, look.hair, worth_it, fine))
     out
 
 # --- On the card ---
 
-define stand_face(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, bends: list of Bend, pulls: list of f32) -> Surface:
+define pull_at(four: Vec4, k: number) -> f32: if k is 0 then four.x else if k is 1 then four.y else if k is 2 then four.z else four.w
+
+define stand_face(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, bends: list of Bend, bearing: Bearing) -> Surface:
     face = faces[corner // 3]
     which = corner % 3
     c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
@@ -939,7 +965,7 @@ define stand_face(corner: number, item: number, corners: list of Corner, faces: 
         first = (to_whole(c.on.x + 0.5) - 1) * 16
         loop k in 0 until 16:
             b = bends[first + k]
-            much = pulls[k]
+            much = pull_at(if k < 4 then bearing.first else if k < 8 then bearing.second else if k < 12 then bearing.third else bearing.fourth, k % 4)
             at = add(at, scale(b.by, much))
             facing = add(facing, scale(b.leans, much))
     place = add(it.at, turn(it.turned, times(at, it.size)))
@@ -952,7 +978,7 @@ define grows_hair(p: Vec3) -> f32:
     front = 0.078 - max(0.075 - p.y, 0) * 1.15 - abs(p.x) * 0.25
     side = min(front, max(p.y - 0.014, 0) * 2.2 - 0.02)
     ear = eased(0.073, 0.077, abs(p.x)) * eased(0.036, 0.028, p.y) * eased(-0.04, -0.03, p.z)
-    max(eased(0.05, 0.06, p.y) * eased(front + 0.01, front - 0.008, p.z), eased(-0.062, -0.048, p.y) * eased(side + 0.006, side - 0.008, p.z)) * (1 - ear)
+    max(eased(0.05, 0.06, p.y) * eased(front + 0.012, front - 0.002, p.z), eased(-0.062, -0.048, p.y) * eased(side + 0.006, side - 0.008, p.z)) * (1 - ear)
 
 define skin_lets() -> Vec3: vec3(0.0085, 0.0028, 0.0014)
 
@@ -993,7 +1019,7 @@ define paint_face(s: Surface, air: Air, material: Material, sheet: Picture, lamp
     colour = times(times(times(s.paint, tint), faint), vec3(1 + flecks * 0.25 * material.grain, 1 - flecks * 0.6 * material.grain, 1 - flecks * 0.6 * material.grain))
     # Where hair grows the skin is seen through it.
     dark = vec3(pow(bearing.hair.x, 2.2), pow(bearing.hair.y, 2.2), pow(bearing.hair.z, 2.2))
-    grown = grows_hair(p) * (1 - bearing.bald) * 0.85
+    grown = grows_hair(p) * (1 - bearing.bald) * 0.96
     haired = mix(colour, scale(dark, 0.8 + flecks), grown)
     # In behind the lips it is wet and red, and little light gets there.
     from_middle = vec3(p.x / 0.027, (p.y - m.y + 0.002) / 0.021, (p.z - m.z + 0.034) / 0.026)
@@ -1071,3 +1097,108 @@ define paint_eye(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture,
     mirrored_sky = scale(sky(thrown_to, Air{..air, sunlight: vec3(0, 0, 0)}), shine)
     wet = scale(add(mirrored_sky, scale(air.sunlight, glint * 0.05)), under)
     finished(add(scale(light, (0.3 + 0.7 * under) * (0.55 + 0.45 * aside)), wet), s.place, air)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define at_mouth(pulls: list of f32, x: f32, y: f32) -> Vec3:
+    m = marks_of(some_likeness())
+    pulled(m, pulls, vec3(x, m.mouth.y + y, m.mouth.z))
+
+define with_pull(which: number, much: f32) -> list of f32:
+    edit out = at_rest()
+    out[which] = much
+    out
+
+define test_the_lips_meet_at_rest_and_open_with_the_jaw():
+    # The form stands open by nine millimetres, and a muscle closes it.
+    require at_mouth(at_rest(), 0, 0.0052).y - at_mouth(at_rest(), 0, -0.0052).y < 0.0012
+    edit wide_open = with_pull(jaw, 1)
+    wide_open[lips_shut] = 0.1
+    require at_mouth(wide_open, 0, 0.0052).y - at_mouth(wide_open, 0, -0.0052).y > 0.025
+
+define test_a_smile_lifts_the_corners_and_grief_lowers_them():
+    m = marks_of(some_likeness())
+    rest = at_mouth(at_rest(), m.corner, 0)
+    require at_mouth(pulls_of(Feelings{..calm, glad: 1}), m.corner, 0).y > rest.y + 0.004
+    require at_mouth(pulls_of(Feelings{..calm, sad: 1}), m.corner, 0).y < rest.y - 0.004
+    brow = vec3(0.012, m.brow, 0.083)
+    require pulled(m, pulls_of(Feelings{..calm, amazed: 1}), brow).y > brow.y + 0.004
+    require pulled(m, pulls_of(Feelings{..calm, angry: 1}), brow).y < brow.y - 0.004
+
+define test_one_side_may_smile_alone():
+    m = marks_of(some_likeness())
+    p = with_pull(smile_left, 1)
+    left = at_mouth(p, m.corner, 0).y - at_mouth(at_rest(), m.corner, 0).y
+    right = at_mouth(p, 0 - m.corner, 0).y - at_mouth(at_rest(), 0 - m.corner, 0).y
+    require left > 0.004 and abs(right) < 0.0005
+
+define lived_for(before: LivingFace, seconds: f32) -> LivingFace:
+    edit f = before
+    loop _i in 0 until to_whole(seconds * 60): live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+    f
+
+define test_the_eyes_and_the_head_come_to_what_is_looked_at():
+    edit f = new_face(4)
+    place = vec3(1.4, 1.9, 1.5)
+    look_to(edit f, place)
+    f = lived_for(f, 1.5)
+    head = head_turn(f, quat_none())
+    sees = turn(head, norm(vec3(f.gaze.x, f.gaze.y, 1)))
+    require dot(sees, norm(sub(place, vec3(0, 1.6, 0)))) > 0.985
+    # The head has gone for a good part of the way.
+    require f.leans.x > 0.3
+
+define test_a_face_blinks_and_never_jumps():
+    edit f = new_face(9)
+    feel(edit f, Feelings{..calm, afraid: 1})
+    edit blinks = 0
+    edit shut = false
+    loop i in 0 until 1800:
+        if i is 600: feel(edit f, Feelings{..calm, glad: 1})
+        before = f.pulls
+        live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+        loop k in 0 until pull_count: require abs(f.pulls[k] - before[k]) < 0.25
+        if f.blink < 0.2 and not shut: blinks += 1
+        shut = f.blink < 0.2
+    require blinks >= 5 and blinks <= 25
+
+define test_a_feeling_goes_over_into_another():
+    edit f = new_face(2)
+    feel(edit f, Feelings{..calm, sad: 1})
+    f = lived_for(f, 3)
+    require f.feels.sad > 0.95
+    feel(edit f, Feelings{..calm, glad: 1})
+    f = lived_for(f, 0.25)
+    require f.feels.sad > 0.1 and f.feels.glad > 0.1
+    f = lived_for(f, 3)
+    require f.feels.glad > 0.95 and f.feels.sad < 0.05
+
+define test_the_mouth_follows_what_is_said():
+    s = spoken("mamma", a_talker())
+    edit f = new_face(3)
+    edit widest: f32 = 0
+    edit closed = 0
+    loop i in 0 until to_whole(s.long * 60) + 12:
+        shape_mouth(edit f, mouth_at(s, i / 60))
+        live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+        widest = max(widest, f.pulls[jaw])
+        # Shut between the two that are open.
+        if widest > 0.3 and f.pulls[jaw] < 0.22 and f.pulls[lips_shut] > 0.5: closed += 1
+    require widest > 0.4 and closed > 0
+
+define test_the_same_every_time():
+    edit f = new_face(11)
+    look_to(edit f, vec3(0.5, 1.5, 1))
+    require lived_for(f, 2) is lived_for(f, 2)
+
+define test_the_lids_meet_when_they_close():
+    l = made_up(5)
+    m = marks_of(l)
+    loop i in 0 to 10:
+        u = i / 5 - 1
+        gap = lid_edge(m, l, true, u, 0, 0, 0).y - lid_edge(m, l, false, u, 0, 0, 0).y
+        require gap <= 0 and gap > -0.001
+    require lid_edge(m, l, true, 0, 1, 0, 0).y - lid_edge(m, l, false, 0, 1, 0, 0).y > 0.008
+    f = LivingFace{..new_face(1), blink: 0}
+    require lid_open(f, true) is 0 and lid_open(LivingFace{..f, blink: 1}, true) is 1
+    require lid_open(LivingFace{..f, blink: 1, winks: 1}, true) is 0 and lid_open(LivingFace{..f, blink: 1, winks: 1}, false) is 1
