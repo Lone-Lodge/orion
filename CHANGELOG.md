@@ -9,6 +9,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
+- **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
+  air that goes round what stands there. Effects of your own are functions in Orion.
+  `examples/blaze` is a village to light, put out and blow up.
+- **`motion` orb** - people and animals with a skeleton that move by rules and not by
+  recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
+  stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
+  glade full of them to lead about and throw balls at.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
@@ -144,6 +151,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A whole number is no longer taken for the address of a value.** The heap let go of a word
+  that looked like one when it was let go, also when it had been a number all along. In a web page,
+  where addresses are small, that freed what was still in use and ended in "memory access out of
+  bounds". Now all that holds a value writes down that it does, and lets go of only that.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
 - **`words`** asked for an orb that is no longer there.
