@@ -90,7 +90,10 @@ long long sys_run_quiet(const char *cmd) {
     size_t i = 0;
     while (cmd[i] && i < sizeof(buf) - 1) { buf[i] = cmd[i]; i++; }
     buf[i] = 0;
-    HANDLE nul = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_WRITE, NULL,
+    /* Handed down to the child: without that clang cannot write its warnings,
+     * and answers that a file it did compile went wrong. */
+    SECURITY_ATTRIBUTES handed = {sizeof handed, NULL, TRUE};
+    HANDLE nul = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &handed,
                              OPEN_EXISTING, 0, NULL);
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
