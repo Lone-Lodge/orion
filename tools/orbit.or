@@ -66,22 +66,49 @@ define nb_rt_newest(runtime: text) -> number:
             newest = m
     newest
 
-# The system that is built for: this one, or Windows from another (`orbit package`).
+# The system that is built for: this one, Windows from another, or Android, which is 3
+# (`orbit package`).
 define target_os() -> number: if slot_has("orbit:for") then slot_get_number("orbit:for") else os_kind()
-define crossing() -> truth: target_os() is not os_kind()
+define crossing() -> truth: target_os() is 0 and os_kind() is not 0
+define for_android() -> truth: target_os() is 3
+
+# The processor of nearly every phone. Another, as x86_64 for an emulator, is said in ORION_ANDROID_CPU.
+define android_cpu() -> text:
+    said = env("ORION_ANDROID_CPU")
+    if said is "" then "aarch64" else said
+
+# Android 10, the first where every phone has what `gpu` asks of Vulkan.
+define android_target() -> text: "--target={android_cpu()}-linux-android29"
+
+# The clang that comes with Android's own tools, the NDK, or "" without them.
+define android_clang() -> text:
+    if slot_has("orbit:ndk"): return slot_get("orbit:ndk")
+    edit places = [env("ANDROID_NDK_HOME"), env("ANDROID_NDK_ROOT"), env("ANDROID_NDK_LATEST_HOME")]
+    home = if env("HOME") is "" then replace(env("USERPROFILE"), "\\", "/") else env("HOME")
+    loop sdk in [env("ANDROID_HOME"), env("ANDROID_SDK_ROOT"), home + "/Android/Sdk", home + "/Library/Android/sdk", home + "/AppData/Local/Android/Sdk"]:
+        if sdk is not "" and is_dir(sdk + "/ndk"):
+            loop version in split(host_subdirs(sdk + "/ndk"), "\n") where version is not "": places = append(places, "{sdk}/ndk/{version}")
+    edit found = ""
+    loop place in places:
+        folder = replace(place, "\\", "/")
+        clang = "{folder}/toolchains/llvm/prebuilt/{["windows", "linux", "darwin"][os_kind()]}-x86_64/bin/clang{if os_kind() is 0 then ".exe" else ""}"
+        if found is "" and place is not "" and is_file(clang): found = clang
+    slot_set("orbit:ndk", found)
+    found
 
 # Where `orbit package` wants the program, or "" for everybody else.
 define packaged_to() -> text: if slot_has("orbit:package") then slot_get("orbit:package") else ""
 
 # What clang must be told to make C for Windows with the headers of mingw-w64.
 define nb_c_flags() -> [text]:
-    if crossing(): ["--target=x86_64-w64-mingw32", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000006", "-Wno-ignored-pragmas"]
+    if for_android(): [android_target(), "-fPIC"]
+    else if crossing(): ["--target=x86_64-w64-mingw32", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000006", "-Wno-ignored-pragmas"]
     else: []
 
 # One C file of the runtime as an object, built if missing or older than anything in
 # runtime/. "" when it could not be made.
 define nb_object(runtime: text, file: text) -> text:
-    dir = path_parent(runtime) + "/dist/rtcache" + (if crossing() then "/win" else "")
+    dir = path_parent(runtime) + "/dist/rtcache" + (if for_android() then "/android-{android_cpu()}" else if crossing() then "/win" else "")
     o = "{dir}/{file}.o"
     if file_exists(o) and modified_at(o) >= nb_rt_newest(runtime): return o
     mkdir_all(dir)
@@ -151,13 +178,13 @@ define nb_screen_objects(runtime: text, ll: text) -> [text]:
     source = read_file(ll)
     edit names = []
     has_screen = contains(source, "@wnd_") or contains(source, "@gpu_")
-    if has_screen: names = append(names, ["window_win.c", "window_x11.c", "window_mac.m"][target_os()])
-    if contains(source, "@gpu_"): names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m"][target_os()])
+    if has_screen: names = append(names, ["window_win.c", "window_x11.c", "window_mac.m", "window_android.c"][target_os()])
+    if contains(source, "@gpu_"): names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m", "gpu_vulkan.c"][target_os()])
     has_sound = contains(source, "@spk_")
     if has_sound: names = append(names, "speakers.c")
     names = names + reaching_out(source)
     # What a game that is started by itself needs.
-    if has_screen and packaged_to() is not "": names = append(names, "shipped.c")
+    if has_screen and packaged_to() is not "" and not for_android(): names = append(names, "shipped.c")
     edit outs = []
     loop n in names:
         o = nb_object(runtime, n)
@@ -173,7 +200,7 @@ define web_clang() -> text:
     named = env("ORION_WEB_CLANG")
     if named is "" then nb_clang() else named
 
-define target_clang() -> text: if crossing() then web_clang() else nb_clang()
+define target_clang() -> text: if for_android() then android_clang() else if crossing() then web_clang() else nb_clang()
 
 # The runtime for web pages, one object, cached the same way. "" without a wasm32 target.
 define nb_rt_web(runtime: text) -> text:
@@ -271,7 +298,7 @@ define usage():
     eprint("  get                         " + c_dim("fetch [deps] git packages into orbs_pkg/, pinned by Orbit.lock"))
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
     eprint("  fmt                         " + c_dim("format the sources in place"))
-    eprint("  package [file.or] [system]  " + c_dim("the finished program for Windows, the web and this system, in dist/"))
+    eprint("  package [file.or] [system]  " + c_dim("the finished program for Windows, the web and this system, in dist/, and for `android`"))
     eprint("  setup <name> <ver> <zip>    " + c_dim("a setup exe from any zip; [path-subdir] joins the user PATH"))
     eprint("")
     eprint(c_bold("  projects and games"))
@@ -984,6 +1011,7 @@ define cmd_debug():
 #     dist/boat/boat.exe + what it reads    ->   dist/boat-1.0-win.zip, and a setup exe
 #     dist/boat/Boat.app                    ->   dist/boat-1.0-macos.tar.gz
 #     dist/boat-web/index.html              ->   dist/boat-1.0-web.zip
+#     only when it is asked for             ->   dist/boat-1.0.apk
 #
 # It works on a project, or on one file: `orbit package boat.or` puts dist/ beside it. A
 # project says more in Orbit.toml:
@@ -1065,7 +1093,7 @@ define cmd_package():
     paths = loop a in said where ends_with(a, ".or"): a
     systems = loop a in said where not ends_with(a, ".or"): a
     loop a in systems:
-        if not has(["windows", "linux", "mac", "web"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web]")
+        if not has(["windows", "linux", "mac", "web", "android"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web] [android]")
     path = if length(paths) > 0 then paths[0] else "src/main.or"
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
@@ -1085,6 +1113,11 @@ define cmd_package():
         else if all: print_line(c_dim("(not for Windows: that takes mingw-w64 and lld here, or a Windows machine)"))
         else: die("orbit: making a Windows program here takes mingw-w64 and lld")
     if all or has(systems, "web"): package_page(p, not all)
+    if has(systems, "android"):
+        if android_clang() is "": die("orbit: an app for Android takes Android's own tools, the NDK, with ANDROID_NDK_HOME set to where they are: https://developer.android.com/ndk/downloads")
+        slot_set("orbit:for", 3)
+        package_app(p)
+        slot_set("orbit:for", os_kind())
     _ = remove_tree(p.out + "/.work")
 
 # Its C library is all that clang lacks.
@@ -1130,6 +1163,55 @@ define package_program(p: Package):
         mkdir_all("build")
         setup = build_setup(p.name, p.version, p.publisher, slot_get("orbit:res"), zipped, "", "")
         print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
+
+# An app for Android, in one .apk that a phone installs when it is opened there.
+define package_app(p: Package):
+    built = "{p.out}/.work/lib{p.name}.so"
+    slot_set("orbit:package", built)
+    if cli_build(p.path) is "": exit_with(1)
+    slot_set("orbit:package", "")
+    edit files = [
+        ShipFile{path: "AndroidManifest.xml", body: android_facts(p.name, p.title, p.version, internet: slot_get_number("orbit:sockets") is 1), runs: false},
+        ShipFile{path: "resources.arsc", body: android_icons(p.name), runs: false}, ShipFile{path: "res/icon.png", body: p.png, runs: false},
+        ShipFile{path: "lib/{if android_cpu() is "aarch64" then "arm64-v8a" else android_cpu()}/lib{p.name}.so", body: read_file(built), runs: false}]
+    edit read: list of ShipFile = []
+    loop a in p.assets: read = read + files_in(a, a, "")
+    if length(read) > 0:
+        edit told = ""
+        edit sums = ""
+        loop f in read:
+            told = "{told}{f.path}\n"
+            sums = "{sums}{sha256_hex(f.body)}"
+            files = append(files, ShipFile{..f, path: "assets/{f.path}"})
+        # runtime/window_android.c puts them where the program finds them, when the first line is new.
+        files = append(files, ShipFile{path: "assets/files.txt", body: "{sha256_hex(sums)}\n{told}", runs: false})
+    out = "{p.out}/{p.name}-{p.version}.apk"
+    write_or_stop(out, signed_app(p, apk_of(files)))
+    print_line(c_bold(out) + " " + c_green("ok"))
+
+# Android lets nothing in that is not signed, and a new version only when it is signed with the
+# same key as the old one. So the key is made once and kept, outside of every project:
+# whoever has it can make an app that takes the place of yours.
+define signed_app(p: Package, apk: text) -> text:
+    said = env("ORION_ANDROID_KEY")
+    folder = if said is not "" then said else "{if env("HOME") is "" then env("USERPROFILE") else env("HOME")}/.orion/android"
+    key = folder + "/key.pem"
+    if run_command_quiet("openssl", ["version"]) is not 0: die("orbit: signing an app takes openssl")
+    if not is_file(key):
+        mkdir_all(folder)
+        _ = run_command_quiet("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "20000", "-subj", "/CN=Orion", "-keyout", key, "-out", folder + "/certificate.pem"])
+        if os_kind() is not 0: _ = run_command_quiet("chmod", ["600", key])
+        print_line(c_dim("(a new key to sign apps with: {key}. Keep it: a phone takes a new version only from the same one)"))
+    work = p.out + "/.work"
+    openssl(["x509", "-in", folder + "/certificate.pem", "-outform", "DER", "-out", work + "/certificate"])
+    openssl(["pkey", "-in", key, "-pubout", "-outform", "DER", "-out", work + "/public"])
+    signed = apk_to_sign(apk, read_file(work + "/certificate"))
+    write_or_stop(work + "/signed", signed)
+    openssl(["dgst", "-sha256", "-sign", key, "-out", work + "/signature", work + "/signed"])
+    apk_signed(apk, signed, read_file(work + "/signature"), read_file(work + "/public"))
+
+define openssl(args: list of text):
+    if run_command_quiet("openssl", args) is not 0 and run_command("openssl", args) is not 0: die("orbit: the app could not be signed")
 
 define copy_asset(path: text, folder: text):
     to = path_join(folder, path)
@@ -1857,9 +1939,9 @@ define cli_build(path: text) -> text:
         return ""
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
-    if os_kind() is not 0:
-        mangle = ["w", "e", "o"][target_os()]
-        triple = ["x86_64-w64-windows-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-macosx"][target_os()]
+    if os_kind() is not 0 or for_android():
+        mangle = ["w", "e", "o", "e"][target_os()]
+        triple = ["x86_64-w64-windows-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-macosx", "{android_cpu()}-unknown-linux-android29"][target_os()]
         edit txt = read_file(ll)
         # Anchor to the header context so we never rewrite a same-looking
         # substring inside a program string constant (that would desync the
@@ -1876,6 +1958,7 @@ define cli_build(path: text) -> text:
     # bar inte langre med sig process-spawn/nat/fs den aldrig anropar).
     # Varje lankare stavar det pa sitt satt, och /OPT stod har oskyddat: mac
     # letade efter en fil som hette /OPT:REF och lankningen dog.
+    if for_android(): return android_library(runtime, ll, exe, extra_link)
     edit link_args = [ll]
     loop screen_in in nb_screen_objects(runtime, ll):
         link_args = append(link_args, screen_in)
@@ -1957,6 +2040,16 @@ define cli_build(path: text) -> text:
         if file_exists(loader):
             _ = copy_file(loader, "build/WebView2Loader.dll")
     exe
+
+# The program as the library that an app is. Its pages may be of 16 KB, as on newer phones.
+define android_library(runtime: text, ll: text, to: text, extra_link: text) -> text:
+    if not contains(read_file(ll), "@wnd_open"): die("orbit: an app needs something to show; `show` in `gpu` opens its window")
+    parts = [ll] + nb_screen_objects(runtime, ll) + nb_rt_link_inputs(runtime) + loop x in split(extra_link, " ") where x is not "": x
+    how = [android_target(), "-shared", "-fPIC", "-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-Wl,-s", "-Wl,-Bsymbolic", "-Wl,-z,max-page-size=16384", "-Wl,-soname,{last_part(to)}", "-u", "ANativeActivity_onCreate"]
+    if run_command(android_clang(), parts + how + ["-landroid", "-llog", "-lm", "-ldl", "-o", to]) is not 0: return ""
+    slot_set("orbit:sockets", if contains(read_file(ll), "@tcp_") or contains(read_file(ll), "@udp_") then 1 else 0)
+    _ = remove_file(ll)
+    to
 
 # Returns the PROGRAM's exit code, not a pass/fail. Every Orion main returns an
 # int, and the guide says that int becomes the process exit code -- but this

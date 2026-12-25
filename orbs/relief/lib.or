@@ -1,0 +1,416 @@
+# relief - a land shaped by hand from above, on an empty sea.
+#
+#   the land   new_relief  swipe  swiped  swipe_on  all_swiped
+#   by itself  dreamt
+#   to ask     spot_at  has_place  touched_by  stamp_between  changed_between
+#
+#   edit r = new_relief(4096)
+#   swiped(edit r, swipe(ReliefAct.land, [vec3(-600, 0, 0), vec3(500, 0, 200)], 700, 14))
+#   land = with_relief(new_terrain(7), r)
+#
+# What the hand draws is what the land is like, not each stone of it: how high it lies, how
+# much mountain there is, how warm and how wet. `terrain` makes the rest out of that: coasts
+# that wind, ridges, snow and trees. The swipes are all there is to save. The sea is at 0, up
+# is y, and a metre is one. See README.md.
+
+use math
+
+# What a swipe does.
+#   land    lifts land out of the sea, `much` metres over it
+#   sea     lets the sea in, `much` metres deep
+#   peak    piles up mountains, `much` metres more for each swipe
+#   even    wears down what is steep, `much` of it, from 0 to 1
+#   warm    makes it as warm as `much`, from 0, ice, to 1, desert
+#   wet     makes it as wet as `much`, from 0, bare, to 1, forest
+#   desert  hot and dry, `much` of it, from 0 to 1
+#   frost   cold and white, `much` of it, from 0 to 1
+#   fire    a volcano `much` metres high where the swipe ends
+public type ReliefAct: land, sea, peak, even, warm, wet, desert, frost, fire
+
+public type Swipe: does: ReliefAct, points: list of Vec3, reach: f32, much: f32
+
+# What the hand has said of one place. `land` is how far it lies over the bottom of the sea,
+# `rock` how high the mountains are there, and `ash` how burnt it is. Of `warm` and `wet`
+# there is a share, `warm_by` and `wet_by`, that the hand decides.
+public type ReliefSpot: land: f32, rock: f32, warm: f32, warm_by: f32, wet: f32, wet_by: f32, ash: f32
+
+# A square of places, with one more row before it and two after, so that a place between them
+# is found in one square. `stamp` is another as soon as anything in it is.
+public type ReliefSheet: spots: list of ReliefSpot, stamp: number
+
+# `was` is how it looked before the last swipe, which piles up no higher for going twice over
+# the same place.
+public type Relief: step: f32, side: number, sheets: list of ReliefSheet, was: list of ReliefSheet, swipes: list of Swipe
+
+# How deep the empty sea is.
+sea_floor = 26
+
+cells = 32
+rows = 35
+empty_spot = ReliefSpot{land: 0, rock: 0, warm: 0, warm_by: 0, wet: 0, wet_by: 0, ash: 0}
+
+# --- To begin with ---
+
+# An empty sea `wide` metres across with its middle in 0, and `step` metres between the places
+# that are kept. What is drawn should be some steps wide.
+public define new_relief(wide: f32, step: f32 = 8) -> Relief:
+    example length(new_relief(1024).sheets) is 16
+    require step > 0 and wide >= step * cells
+    side = to_whole(ceil(wide / (step * cells)))
+    blank = ReliefSheet{spots: loop _n in 0 until rows * rows: collect empty_spot, stamp: 0}
+    sheets = loop _n in 0 until side * side: collect blank
+    Relief{step: step, side: side, sheets: sheets, was: sheets, swipes: []}
+
+public define swipe(does: ReliefAct, points: list of Vec3, reach: f32, much: f32) -> Swipe:
+    example swipe(ReliefAct.land, [vec3(0, 0, 0)], 300, 12).reach is 300
+    require length(points) > 0 and reach > 0
+    Swipe{does: does, points: points, reach: reach, much: much}
+
+# --- To draw ---
+
+# Draws a whole swipe.
+# no example: changes what it is given - proven by test_land_comes_out_of_the_sea
+public define swiped(edit r: Relief, s: Swipe):
+    r.was = r.sheets
+    r.swipes = append(r.swipes, s)
+    if s.does is fire: raise_fire(edit r, s)
+    else: loop p in presses_of(s): press(edit r, s, p)
+
+# The last swipe goes on to more places, while the hand still draws: the same as if it had
+# been drawn whole.
+# no example: changes what it is given - proven by test_a_swipe_may_go_on
+public define swipe_on(edit r: Relief, points: list of Vec3):
+    require length(r.swipes) > 0
+    s = r.swipes[length(r.swipes) - 1]
+    longer = Swipe{..s, points: s.points + points}
+    r.swipes[length(r.swipes) - 1] = longer
+    if s.does is fire:
+        r.sheets = r.was
+        raise_fire(edit r, longer)
+        return
+    done = length(presses_of(s))
+    all = presses_of(longer)
+    loop n in done until length(all): press(edit r, longer, all[n])
+
+# The same land again from what was saved.
+# no example: takes a page to write out - proven by test_a_swipe_may_go_on
+public define all_swiped(empty: Relief, swipes: list of Swipe) -> Relief:
+    edit r = empty
+    loop s in swipes: swiped(edit r, s)
+    r
+
+# The places along a swipe where the hand is pressed down, a fourth of its reach apart. More
+# points after the last never move those that are there.
+define presses_of(s: Swipe) -> list of Vec2:
+    apart = s.reach * 0.25
+    edit last = vec2(s.points[0].x, s.points[0].z)
+    edit out = [last]
+    edit left = apart
+    loop p in s.points:
+        to = vec2(p.x, p.z)
+        loop:
+            far = distance2(last, to)
+            if far < left:
+                left -= far
+                break
+            last = add2(last, scale2(sub2(to, last), left / far))
+            out = append(out, last)
+            left = apart
+        last = to
+    out
+
+# 1 in the middle and 0 outside, level at both ends.
+define soft(x: f32) -> f32:
+    if x <= 0: return 0
+    if x >= 1: return 1
+    x * x * (3 - 2 * x)
+
+define most(a: f32, b: f32) -> f32: if a > b then a else b
+define least(a: f32, b: f32) -> f32: if a < b then a else b
+
+# What is within `reach` of `at` is asked for anew. `new` is given how it is, how it was before
+# the swipe, how far it is from the middle, from 0 to 1, and which place it is.
+define change(edit r: Relief, at: Vec2, reach: f32, new: function(ReliefSpot, ReliefSpot, f32, number, number) -> ReliefSpot):
+    half = r.side * cells / 2
+    low_i = to_whole(ceil((at.x - reach) / r.step + half))
+    low_k = to_whole(ceil((at.y - reach) / r.step + half))
+    top_i = to_whole(floor((at.x + reach) / r.step + half))
+    top_k = to_whole(floor((at.y + reach) / r.step + half))
+    loop n in 0 until r.side * r.side:
+        i0 = n % r.side * cells - 1
+        k0 = n // r.side * cells - 1
+        if low_i >= i0 + rows or low_k >= k0 + rows or top_i < i0 or top_k < k0: continue
+        old = r.sheets[n].spots
+        before = r.was[n].spots
+        edit spots = old
+        edit stamp = r.sheets[n].stamp
+        loop k in max(low_k, k0) until min(top_k + 1, k0 + rows):
+            loop i in max(low_i, i0) until min(top_i + 1, i0 + rows):
+                x = (i - half) * r.step - at.x
+                z = (k - half) * r.step - at.y
+                off = sqrt(x * x + z * z) / reach
+                if off < 1:
+                    m = (k - k0) * rows + i - i0
+                    it = new(old[m], before[m], off, i, k)
+                    spots[m] = it
+                    stamp = stir(stir(stir(stamp, to_whole((it.land + it.rock * 3) * 64)), to_whole((it.warm + it.wet * 3) * 4096)), m + to_whole((it.warm_by + it.wet_by * 3 + it.ash * 7) * 4096) * rows * rows)
+        r.sheets[n] = ReliefSheet{spots: spots, stamp: stamp}
+
+define stir(seed: number, n: number) -> number:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    b ^ (b >> 13)
+
+define press(edit r: Relief, s: Swipe, at: Vec2):
+    much = s.much
+    choose s.does:
+        land then change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: ReliefSpot{..it, land: most(it.land, (sea_floor + much) * soft((1 - off) * 1.7))})
+        sea then change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: let_in(it, much, soft((1 - off) * 1.7)))
+        peak then change(edit r, at, s.reach, (it: ReliefSpot, was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: ReliefSpot{..it, rock: most(it.rock, least(was.rock + much * soft(1 - off), highest_rock)), land: most(it.land, (sea_floor + 6) * soft((1 - off) * 2))})
+        even then:
+            old = r
+            change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, i: number, k: number) -> ReliefSpot: worn(old, it, i, k, much * soft(1 - off)))
+        warm then change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: warmer(it, much, soft((1 - off) * 1.6)))
+        desert then change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: wetter(warmer(it, 0.88, much * soft((1 - off) * 1.6)), 0.08, much * soft((1 - off) * 1.6)))
+        frost then change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: wetter(warmer(it, 0.06, much * soft((1 - off) * 1.6)), 0.45, much * soft((1 - off) * 1.6)))
+        wet then change(edit r, at, s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: wetter(it, much, soft((1 - off) * 1.6)))
+        fire then 0
+
+highest_rock = 700
+
+define let_in(it: ReliefSpot, deep: f32, k: f32) -> ReliefSpot:
+    down = least(it.land, blend(it.land, most(sea_floor - deep, 0), k))
+    ReliefSpot{..it, land: down, rock: it.rock * (1 - k), ash: it.ash * (1 - k)}
+
+define blend(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+
+define warmer(it: ReliefSpot, to: f32, k: f32) -> ReliefSpot: ReliefSpot{..it, warm: blend(it.warm, to, k), warm_by: blend(it.warm_by, 1, k)}
+define wetter(it: ReliefSpot, to: f32, k: f32) -> ReliefSpot: ReliefSpot{..it, wet: blend(it.wet, to, k), wet_by: blend(it.wet_by, 1, k)}
+
+# As high as those around it, `k` of the way there.
+define worn(r: Relief, it: ReliefSpot, i: number, k: number, part: f32) -> ReliefSpot:
+    edit land: f32 = 0
+    edit rock: f32 = 0
+    edit ash: f32 = 0
+    loop n in 0 until 9:
+        a = kept(r, i + (n % 3 - 1) * 3, k + (n // 3 - 1) * 3)
+        land += a.land
+        rock += a.rock
+        ash += a.ash
+    ReliefSpot{..it, land: blend(it.land, land / 9, part), rock: blend(it.rock, rock / 9, part), ash: blend(it.ash, ash / 9, part)}
+
+# The place that is number `i` and `k` of all there are.
+define kept(r: Relief, i: number, k: number) -> ReliefSpot:
+    all = r.side * cells
+    if i < 0 or k < 0 or i >= all or k >= all: return empty_spot
+    r.sheets[k // cells * r.side + i // cells].spots[(k % cells + 1) * rows + i % cells + 1]
+
+# A cone with a hollow in its top, on what was there. Its sides are steeper the higher up.
+define raise_fire(edit r: Relief, s: Swipe):
+    last = s.points[length(s.points) - 1]
+    much = s.much
+    change(edit r, vec2(last.x, last.z), s.reach, (it: ReliefSpot, _was: ReliefSpot, off: f32, _i: number, _k: number) -> ReliefSpot: cone_in(it, much, off))
+
+# How far out the edge of the hollow lies, and how deep it goes.
+fire_brim = 0.13
+fire_deep = 0.16
+
+define cone_in(it: ReliefSpot, high: f32, off: f32) -> ReliefSpot:
+    up = 1 - off
+    side = up * up * (0.45 + 0.55 * up)
+    brim = 1 - fire_brim
+    rim = brim * brim * (0.45 + 0.55 * brim)
+    tall = if off < fire_brim then rim - fire_deep * soft((fire_brim - off) / fire_brim * 1.6) else side
+    k = soft(up * 1.5)
+    ReliefSpot{..it, land: most(it.land, (sea_floor + 5) * soft(up * 2.2)) + high * tall, rock: it.rock * (1 - k), ash: most(it.ash, soft(up * 1.7))}
+
+# --- By itself ---
+
+# Another land for each `seed`, about `wide` metres across, as swipes that somebody could have
+# drawn: the land and its bays, islands, a range of mountains, forests, a desert, a cold end and
+# a volcano.
+public define dreamt(seed: number, wide: f32) -> list of Swipe:
+    example length(dreamt(1, 3000)) > 15
+    luck = (n: number) -> f32: (stir(seed * 1009, n) & 65535) / 65536
+    way = luck(1) * 6.2832
+    ahead = vec3(cos(way), 0, sin(way))
+    aside = vec3(0 - ahead.z, 0, ahead.x)
+    # `a` along the land and `b` across it, both about -1 to 1.
+    there = (a: f32, b: f32) -> Vec3: add(scale(ahead, a * wide * 0.5), scale(aside, b * wide * 0.36))
+    bend = (luck(2) - 0.5) * 0.9
+    spine = loop n in 0 to 8: collect there(n / 4 - 1, bend * (1 - (n / 4 - 1) * (n / 4 - 1)) - bend * 0.5 + (luck(n + 10) - 0.5) * 0.3)
+    edit out = [swipe(ReliefAct.land, part(spine, 1, 8), wide * 0.17, 12)]
+    loop n in 0 until 6:
+        from = spine[1 + n]
+        side = if n % 2 is 0 then 1 else -1
+        out = append(out, swipe(ReliefAct.land, [from, add(from, add(scale(aside, side * wide * (0.08 + 0.12 * luck(n + 30))), scale(ahead, wide * 0.12 * (luck(n + 40) - 0.5))))], wide * (0.09 + 0.07 * luck(n + 50)), 10 + 8 * luck(n + 60)))
+    loop n in 0 until 5:
+        # Bays, from out at sea and some way in.
+        a = luck(n + 70) * 1.7 - 0.85
+        side = if n % 2 is 0 then 1 else -1
+        out = append(out, swipe(ReliefAct.sea, [there(a, side * 1.15), there(a + (luck(n + 80) - 0.5) * 0.3, side * (0.38 + 0.25 * luck(n + 90)))], wide * (0.035 + 0.035 * luck(n + 100)), 14))
+    loop n in 0 until 9:
+        round = (n + luck(n + 110) * 0.7) / 9 * 6.2832
+        at = add(scale(ahead, cos(round) * wide * 0.62), scale(aside, sin(round) * wide * 0.5))
+        out = append(out, swipe(ReliefAct.land, [at, add(at, vec3((luck(n + 120) - 0.5) * wide * 0.09, 0, (luck(n + 130) - 0.5) * wide * 0.09))], wide * (0.025 + 0.035 * luck(n + 140)), 8 + 10 * luck(n + 150)))
+    # The mountains follow the back of the land, higher in the middle.
+    out = append(out, swipe(ReliefAct.peak, part(spine, 3, 8), wide * 0.1, wide * 0.065))
+    out = append(out, swipe(ReliefAct.peak, part(spine, 4, 7), wide * 0.065, wide * 0.06))
+    out = append(out, swipe(ReliefAct.peak, [there(luck(3) * 0.5 - 0.6, 0.35), there(luck(4) * 0.5 - 0.3, 0.5)], wide * 0.05, wide * 0.03))
+    out = append(out, swipe(ReliefAct.frost, [there(1.05, 0.5), there(0.95, -0.6)], wide * 0.17, 1))
+    out = append(out, swipe(ReliefAct.desert, [there(-0.8, -0.5), there(-0.7, 0.1)], wide * 0.12, 1))
+    out = append(out, swipe(ReliefAct.peak, [there(-0.85, -0.25), there(-0.7, -0.05)], wide * 0.045, wide * 0.02))
+    loop n in 0 until 7:
+        a = n * 0.21 - 0.45 + 0.15 * luck(n + 160)
+        b = (if n % 2 is 0 then 1 else -1) * (0.2 + 0.4 * luck(n + 170))
+        out = append(out, swipe(ReliefAct.wet, [there(a, b), there(a + 0.15, b + (luck(n + 180) - 0.5) * 0.4)], wide * (0.05 + 0.04 * luck(n + 190)), 0.74))
+    append(out, swipe(ReliefAct.fire, [there(-0.28 - 0.15 * luck(5), (if luck(6) < 0.5 then 1 else -1) * 0.3)], wide * 0.115, wide * 0.09))
+
+# --- To ask ---
+
+public define has_place(r: Relief, x: f32, z: f32) -> truth:
+    example has_place(new_relief(1024), 500, -500) and not has_place(new_relief(1024), 600, 0)
+    half = r.side * cells * r.step / 2
+    x >= 0 - half and z >= 0 - half and x < half and z < half
+
+# What the hand has said of a place, softly between those that are kept.
+public define spot_at(r: Relief, x: f32, z: f32) -> ReliefSpot:
+    example spot_at(new_relief(1024), 3, 5).land is 0
+    if not has_place(r, x, z): return empty_spot
+    half = r.side * cells / 2
+    u = x / r.step + half
+    v = z / r.step + half
+    a = min(to_whole(floor(u)) // cells, r.side - 1)
+    b = min(to_whole(floor(v)) // cells, r.side - 1)
+    s = r.sheets[b * r.side + a]
+    if s.stamp is 0: return empty_spot
+    # The nearest place, and one on each side of it.
+    i = to_whole(floor(u - a * cells + 0.5))
+    k = to_whole(floor(v - b * cells + 0.5))
+    p = u - a * cells - i
+    q = v - b * cells - k
+    edit out = empty_spot
+    loop n in 0 until 3:
+        kz = side_part(q, n)
+        loop m in 0 until 3:
+            w = side_part(p, m) * kz
+            it = s.spots[(k + n) * rows + i + m]
+            out = ReliefSpot{land: out.land + it.land * w, rock: out.rock + it.rock * w, warm: out.warm + it.warm * w, warm_by: out.warm_by + it.warm_by * w, wet: out.wet + it.wet * w, wet_by: out.wet_by + it.wet_by * w, ash: out.ash + it.ash * w}
+    out
+
+define side_part(p: f32, n: number) -> f32:
+    if n is 0: return (0.5 - p) * (0.5 - p) * 0.5
+    if n is 1: return 0.75 - p * p
+    (0.5 + p) * (0.5 + p) * 0.5
+
+# The least and the greatest corner of what a swipe changes.
+public define touched_by(r: Relief, s: Swipe) -> list of Vec3:
+    example touched_by(new_relief(1024), swipe(ReliefAct.land, [vec3(0, 0, 0)], 100, 9))[1].x > 100
+    edit low = s.points[0]
+    edit top = low
+    loop p in s.points:
+        low = vec3(least(low.x, p.x), 0, least(low.z, p.z))
+        top = vec3(most(top.x, p.x), 0, most(top.z, p.z))
+    more = s.reach + r.step * 2
+    [vec3(low.x - more, 0, low.z - more), vec3(top.x + more, 0, top.z + more)]
+
+# Another number as soon as anything between two corners is another.
+public define stamp_between(r: Relief, low: Vec2, top: Vec2) -> number:
+    example stamp_between(new_relief(1024), vec2(0, 0), vec2(9, 9)) is stamp_between(new_relief(1024), vec2(0, 0), vec2(9, 9))
+    wide = r.step * cells
+    half = r.side * wide / 2
+    edit out = 0
+    loop n, s in r.sheets:
+        if s.stamp is 0: continue
+        x = n % r.side * wide - half
+        z = n // r.side * wide - half
+        if x <= top.x and z <= top.y and x + wide >= low.x and z + wide >= low.y: out = stir(out, s.stamp + n)
+    out
+
+# The least and the greatest corner of all that is not the same in two that are as large, or
+# nothing when they are the same.
+public define changed_between(a: Relief, b: Relief) -> list of Vec3:
+    example length(changed_between(new_relief(1024), new_relief(1024))) is 0
+    require a.side is b.side and a.step is b.step
+    wide = a.step * cells
+    half = a.side * wide / 2
+    edit out: list of Vec3 = []
+    loop n, s in a.sheets:
+        if s.stamp is b.sheets[n].stamp: continue
+        low = vec3(n % a.side * wide - half, 0, n // a.side * wide - half)
+        top = add(low, vec3(wide, 0, wide))
+        out = if length(out) is 0 then [low, top] else [vec3(least(low.x, out[0].x), 0, least(low.z, out[0].z)), vec3(most(top.x, out[1].x), 0, most(top.z, out[1].z))]
+    out
+
+# ----- Tests (`orbit test` runs these) -----
+
+define a_coast() -> Relief:
+    edit r = new_relief(2048)
+    swiped(edit r, swipe(ReliefAct.land, [vec3(-300, 0, 0), vec3(250, 0, 120)], 300, 14))
+    r
+
+define test_land_comes_out_of_the_sea():
+    r = a_coast()
+    require spot_at(r, 0, 60).land > sea_floor + 13
+    require spot_at(r, 0, 700).land is 0
+    edit wet = r
+    swiped(edit wet, swipe(ReliefAct.sea, [vec3(0, 0, 60)], 100, 20))
+    require spot_at(wet, 0, 60).land < sea_floor - 15 and spot_at(wet, -250, 0).land > sea_floor
+
+define test_a_swipe_may_go_on():
+    points = loop n in 0 until 24: collect vec3(n * 41 - 500, 0, (n * 37 % 90) as f32)
+    loop does in [ReliefAct.land, ReliefAct.peak, ReliefAct.even, ReliefAct.wet, ReliefAct.fire]:
+        whole = swipe(does, points, 160, 0.7)
+        edit a = a_coast()
+        swiped(edit a, whole)
+        edit b = a_coast()
+        swiped(edit b, swipe(does, [points[0]], 160, 0.7))
+        loop n in 1 until 24: swipe_on(edit b, [points[n]])
+        require a.swipes is b.swipes and a.sheets is b.sheets
+        require all_swiped(new_relief(2048), b.swipes).sheets is a.sheets
+
+define test_mountains_pile_up_swipe_by_swipe():
+    edit r = a_coast()
+    up = swipe(ReliefAct.peak, [vec3(-100, 0, 0), vec3(100, 0, 0), vec3(-100, 0, 0)], 150, 90)
+    swiped(edit r, up)
+    once = spot_at(r, 0, 0).rock
+    require once > 70 and once < 91
+    swiped(edit r, up)
+    require spot_at(r, 0, 0).rock > once * 1.9
+
+define test_the_same_on_both_sides_of_a_seam():
+    r = a_coast()
+    # A sheet is 256 metres wide.
+    loop n in 0 until 60:
+        z = n * 9 - 270
+        a = spot_at(r, -0.001, z)
+        b = spot_at(r, 0, z)
+        require abs(a.land - b.land) < 0.01
+
+define test_a_volcano_is_hollow():
+    edit r = a_coast()
+    swiped(edit r, swipe(ReliefAct.fire, [vec3(0, 0, 0)], 300, 220))
+    middle = spot_at(r, 0, 0)
+    brim = spot_at(r, 300 * fire_brim, 0)
+    require middle.land < brim.land - 15 and brim.land > 150 and middle.ash > 0.9
+    require spot_at(r, 299, 0).ash < 0.05
+
+define test_a_dreamt_land_is_a_land():
+    loop seed in 1 to 5:
+        r = all_swiped(new_relief(4096, 16), dreamt(seed, 3000))
+        edit dry = 0
+        loop n in 0 until 4096:
+            if spot_at(r, n % 64 * 64 - 2016, n // 64 * 64 - 2016).land > sea_floor: dry += 1
+        # Between a tenth and a third of the sea.
+        require dry > 410 and dry < 1365
+
+define test_only_what_is_touched_gets_another_stamp():
+    r = a_coast()
+    edit more = r
+    s = swipe(ReliefAct.warm, [vec3(-400, 0, 0)], 60, 0.9)
+    swiped(edit more, s)
+    box = touched_by(more, s)
+    require stamp_between(r, vec2(box[0].x, box[0].z), vec2(box[1].x, box[1].z)) is not stamp_between(more, vec2(box[0].x, box[0].z), vec2(box[1].x, box[1].z))
+    news = changed_between(r, more)
+    require news[0].x <= -460 and news[1].x >= -340 and news[1].x < 1
+    require stamp_between(r, vec2(100, -200), vec2(500, 200)) is stamp_between(more, vec2(100, -200), vec2(500, 200))
