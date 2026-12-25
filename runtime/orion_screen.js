@@ -675,20 +675,42 @@ function passClock(device) {
 
 // How fast a page goes, in a corner of it, so that whoever sees it lag can say what it is.
 // A press on it shows the card, what the program and the card take for each picture, and which
-// parts of the picture the card works the longest with.
+// parts of the picture the card works the longest with. Over that is a strip of the last pictures:
+// how long each took to come, and in colour what the program worked of it, a colour for each orb
+// where the page is built with `orbit web --times`. A press on a picture there tells of that one.
+// `orionMeter.text()` is all of it as text, also by function.
 // The number in `data-meter` is how far down it is, below what the page itself has at the top.
 const orionMeter = {
   card: null, box: null, open: false, since: 0, turns: 0, own: 0, worst: 0,
-  show(card, top) {
+  // The last pictures: how long since the one before, and what the program worked, in ms.
+  past: [], ended: 0, ask: null, held: null, picked: -1,
+  // `ask` answers with a text of runtime/times.c, or nothing where that is not built in.
+  show(card, top, ask) {
     this.card = card;
+    this.ask = ask;
     if (this.box) return;
     this.box = document.createElement('button');
     this.box.id = 'orion_meter';
     this.box.style.cssText = 'position:fixed;right:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
     this.box.style.top = `${top}px`;
-    this.box.textContent = '–';
+    this.words = document.createElement('span');
+    this.words.textContent = '–';
+    this.strip = document.createElement('canvas');
+    this.strip.style.cssText = 'display:none;position:static;inset:auto;background:none;width:240px;height:72px;margin:4px 0 4px auto;cursor:crosshair;touch-action:manipulation';
+    this.strip.width = 480;
+    this.strip.height = 144;
+    this.strip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // The one that is pressed stands still until the strip is pressed again.
+      this.held = this.held ? null : this.recent();
+      this.picked = Math.floor(e.offsetX / this.strip.clientWidth * 120) - (120 - (this.held?.between.length || 0));
+      if (this.picked < 0) this.held = null;
+      this.tell();
+    });
+    this.box.append(this.strip, this.words);
     this.box.addEventListener('click', () => {
       this.open = !this.open;
+      this.held = null;
       if (this.card) this.card.clock.on = this.open;
       this.tell();
     });
@@ -701,6 +723,10 @@ const orionMeter = {
     this.own += took;
     this.worst = Math.max(this.worst, took);
     const now = performance.now();
+    // All is made ready in the first, which says nothing of those after it.
+    if (this.ended) this.past.push([now - this.ended, took]);
+    if (this.past.length > 120) this.past.shift();
+    this.ended = now;
     if (now - this.since < 1000) return;
     if (this.since) {
       this.pictures = this.turns * 1000 / (now - this.since);
@@ -711,22 +737,69 @@ const orionMeter = {
     this.since = now;
     this.turns = this.own = this.worst = 0;
   },
+  // The strip as numbers: `between` for each picture, and for each orb what it worked.
+  recent() {
+    const said = this.ask?.('orion_times_strip') || '';
+    if (!said) return { between: this.past.map(([all]) => all), orbs: [['', this.past.map(([, own]) => own)]] };
+    const lines = said.trimEnd().split('\n').map((line) => { const at = line.search(/ \d/); return [line.slice(0, at), line.slice(at + 1).split(' ').map((n) => n / 100)]; });
+    const sum = ([, all]) => all.reduce((a, b) => a + b, 0), orbs = lines.slice(1).sort((a, b) => sum(b) - sum(a));
+    const rest = orbs.splice(7);
+    if (rest.length) orbs.push(['+', rest[0][1].map((_, i) => rest.reduce((all, [, each]) => all + each[i], 0))]);
+    return { between: lines[0][1], orbs };
+  },
+  colours: ['#f7b731', '#4aa8ff', '#5ad17f', '#ff7a66', '#c58bff', '#3fd6d0', '#ffa3d1', '#b8b8b8'],
+  // The whole height is two pictures of a screen that shows sixty a second, and the line is one.
+  paint({ between, orbs }) {
+    const { strip } = this, to = strip.getContext('2d'), wide = strip.width / 120, high = strip.height, ms = high / 33.4, from = 120 - between.length;
+    to.clearRect(0, 0, strip.width, high);
+    between.forEach((all, i) => {
+      const x = (from + i) * wide;
+      to.fillStyle = this.held && i === this.picked ? '#fff' : '#fff5';
+      to.fillRect(x, high - Math.min(all * ms, high), wide - 1, high);
+      let top = high;
+      orbs.forEach(([, each], k) => {
+        to.fillStyle = this.colours[k];
+        to.fillRect(x, top - each[i] * ms, wide - 1, each[i] * ms);
+        top -= each[i] * ms;
+      });
+    });
+    to.fillStyle = '#fffb';
+    to.fillRect(0, high / 2, strip.width, 1);
+  },
+  // All that is known, as text. What is measured by function begins anew each time it is asked.
+  text() {
+    const { most } = this.card ? this.card.clock.top(40) : { most: [] };
+    return [this.words?.textContent || '', this.ask?.('orion_times_text') || '', ...most.map(([name, took]) => `${name}  ${took.toFixed(2)} ms`)].join('\n');
+  },
   tell() {
     if (this.pictures === undefined) return;
+    this.strip.style.display = this.open ? 'block' : 'none';
     const sv = document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'), n = (x) => Math.round(x);
     const rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`;
-    if (!this.open || !this.card) { this.box.textContent = rate; return; }
+    if (!this.open || !this.card) { this.words.textContent = rate; return; }
     const { tally } = this.card, size = this.card.drawn(), { canvas } = this.card;
     const { clock } = this.card, { most, rest } = clock.top(12), ms = (x) => `${x.toFixed(1)} ms`;
     const parts = most.length ? ['', `${sv ? 'Kortet arbetar' : 'The card works'} ${ms(clock.whole)}`, ...most.map(([name, took]) => `${name}  ${ms(took)}`), `${sv ? 'resten' : 'the rest'}  ${ms(rest)}`] : [];
-    this.box.textContent = [rate, this.card.name(),
+    const seen = this.held || this.recent(), one = this.held ? this.picked : -1;
+    this.paint(seen);
+    const lines = [rate, this.card.name(),
       `${sv ? 'Programmet' : 'Program'} ${this.took.toFixed(1)} ms (${sv ? 'som mest' : 'at most'} ${n(this.longest)})`,
       `${sv ? 'Från skickad till ritad' : 'From sent to drawn'} ${n(tally.took)} ms`,
       `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
       `${tally.last.draws} ${sv ? 'ritningar' : 'draws'}, ${tally.last.runs} ${sv ? 'beräkningar' : 'runs'}`,
       `${n(tally.last.triangles / 1000)} ${sv ? 'tusen trianglar utan gallring' : 'thousand triangles not culled'}, ${n(tally.last.bytes / 1000)} kB`,
       /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
-      ...parts].join('\n');
+      ...parts];
+    const orbs = seen.orbs[0]?.[0] ? seen.orbs.map(([name, each], i) => {
+      const square = document.createElement('b'), took = one < 0 ? each.reduce((a, b) => a + b, 0) / each.length : each[one];
+      if (took < 0.05) return [];
+      square.style.color = this.colours[i];
+      square.textContent = '■ ';
+      return ['\n', square, `${name === '+' ? (sv ? 'resten' : 'the rest') : name === 'the program itself' && sv ? 'programmet självt' : name}  ${ms(took)}`];
+    }) : [];
+    const head = one < 0 ? (orbs.length ? (sv ? 'Programmet, per orb' : 'The program, by orb') : '') : `${sv ? 'Den bilden kom efter' : 'That picture came after'} ${ms(seen.between[one])}`;
+    if (one >= 0 && !orbs.length) orbs.push([`\n${sv ? 'Programmet' : 'Program'} ${ms(seen.orbs[0][1][one])}`]);
+    this.words.replaceChildren(...(head ? [head, ...orbs.flat(), '\n\n'] : []), lines.join('\n'));
   },
 };
 
@@ -894,7 +967,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       exports = instance.exports;
       guarded = host.start(instance);
       if (live) live.begun(program);
-      if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10);
+      if (canvas.dataset.meter !== undefined) {
+        orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10, (name) => {
+          if (!exports[name]) return '';
+          const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
+          return new TextDecoder().decode(all.subarray(from, all.indexOf(0, from)));
+        });
+      }
       const code = await call('main');
       if (open && first) first(guarded);
       if (open) await firstPicture;
