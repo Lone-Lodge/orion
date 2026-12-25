@@ -25,6 +25,9 @@ seen_far(vista, copies(set.far.model, far, matte), some(paint))
   with the door towards z. What is tinted takes the `paint` of its copy: roofs, cloth, banners. A `wall` goes 4 metres along x,
   and its foot goes 1.2 metres down, so that a slope does not show under it. A `fence` goes as far, and a `wicket` is a small gate to put in it: both take only wood's own colour. The `sails` of a `mill` are a thing of their own at
   `sails_at()`: turn them round z.
+- **Goods** - `goods()` are what a place is dressed with: crates, sacks, bread, fish, firewood, benches, signs, washing, ferns and
+  more. `toy_props` and `dressing("market homes")` are for the orb `dress`, and `toys_dressed` makes things of what it lays out.
+  They have no far form: draw them up to about 100 metres.
 - **castle** - a ring of walls with towers and a gate, a keep and three spires, as a list of things. `ground` answers how high
   the ground is.
 - **Folk** - `folk_copies` from who, where, which way and how far they have gone: they need nothing that is kept. A crowd farther
