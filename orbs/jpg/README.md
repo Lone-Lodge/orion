@@ -10,6 +10,6 @@ choose read_jpg(file_read("bark.jpg")):
 ```
 
 The answer is an `Image`, the same as `read_png` in [`png`](../png/README.md) gives. It reads
-the ordinary kind, in colour or grey, and says so when it is given the kind that comes a
-little at a time ("progressive"). A picture of 2048 x 2048 takes about 160 ms. It does not
-write.
+pictures in colour or grey, both those that are told square by square and those that come a
+little at a time ("progressive"), but not the four colours of a printer. A picture of 2048 x
+2048 takes about 0.25 s, and one that comes a little at a time 1 s. It does not write.
