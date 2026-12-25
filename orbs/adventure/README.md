@@ -35,6 +35,8 @@ way. E takes and lets go, F throws. The mouse turns the view while it is pressed
 - **`new_adventure(things, at, actions)`**: `things` is a list of `Body`, `at` where its feet
   begin. `add_body` puts in more later, and `copy_of_body` is a box or a ball as something
   to draw, where it lies now.
+- **It looks along z** when it begins, or the way that is last in `new_adventure` and
+  `begin_again`. Who falls `a.deepest` metres, 40 if you say nothing, begins again.
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
