@@ -1,6 +1,6 @@
 # clothes
 
-People in a sweatshirt, jeans and trainers, on the bones of [`mannequin`](../mannequin). The cloth was sewn wide and fell
+People in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of [`mannequin`](../mannequin). The cloth was sewn wide and fell
 on the body, so its folds are where cloth gathers: over the hem, at the elbow and on the shoe.
 
 ```orion
@@ -16,8 +16,11 @@ worn = wearing(s, vec3(0.42, 0.5, 0.47), vec3(0.15, 0.19, 0.25), who.skin)
 draw_scene(edit r, v, scene + drawn_mannes(body, [worn]) + drawn_head(head, f, s, v, look))
 ```
 
-- **`ask_in_clothes()`**, **`embla_in_clothes()`** and **`bjorn_in_clothes()`** have the bones of `ask_body()`, `embla_body()` and
-  `bjorn_body()`: whatever moves one of those moves these.
+- **`ask_in_clothes()`**, **`embla_in_clothes()`** and **`bjorn_in_clothes()`** are in a sweatshirt.
+  `ask_in_shirt()` and `ask_in_jacket()` are the same person in other clothes, and so for the others. Whatever moves a
+  body of `mannequin` moves these.
+- **They are built as people** and not as heroes, with narrower shoulders than the mannequins: make their `Figure` with
+  `manne_build(ask_in_clothes(), 1.8)`, and not with the build of `ask_body()`.
 - **`wearing(stand, top, trousers, skin)`** gives a `Stand` its colours. The hands take the skin's, and arms that hang are
   held out from the trousers.
 - **The head** is one of [`folk`](../folk), made with `open: true`: its throat goes down in the collar.
@@ -27,11 +30,12 @@ draw_scene(edit r, v, scene + drawn_mannes(body, [worn]) + drawn_head(head, f, s
 ## What it costs
 
 As a mannequin does, with 48,000 triangles close by, 12,000 from 5 metres and 1,800 from 22. Each body makes a program
-1.0 megabytes larger, and only those that are used.
+1.1 megabytes larger, and only those that are used. On a phone, `Mannes{..body, whole_until: 1.7, plain_from: 10}` draws
+all corners only in a close-up.
 
 ## What it does not do
 
 The folds go with the bones and do not fall anew when somebody moves; for cloth that blows there is [`cloth`](../cloth).
-There is one set of clothes, in any colours.
+The clothes are in any colours, and all wear the same jeans.
 
 The clothes are made by [`tools/mannequin`](../../tools/mannequin), on the CC0 base mesh of MakeHuman.
