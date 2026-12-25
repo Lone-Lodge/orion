@@ -1,0 +1,315 @@
+# ways - roads that find their own way between places, and who is out on them.
+#
+#   roads      Footing  Roads  RoadTrip  roads_between
+#   who goes   Errand  Errander  errand  where_now
+#
+# `roads_between` joins all places that can be reached from one another with as little road
+# as it takes, round the hills and over the rivers where that is worth it. Who walks there is
+# not counted step by step: `where_now` says it from the clock alone, so a whole land can be
+# out on its errands and only those who are seen cost anything. See README.md.
+
+use math
+
+# What it is to walk in a place: how high it lies, and how dear a metre is there. 1 is an even
+# field, 3 what one goes round if that is less than three times as long, and less than 0 where
+# nobody can go.
+public type Footing: high: f32, dear: f32
+
+# From one place to another, as numbers in the list of places, and all the way there.
+public type RoadTrip: from: number, to: number, way: list of Vec3
+
+# `roads` are the stretches between one crossing and the next, each of them once. `trips` are
+# the ways there are between the places, along those roads.
+public type Roads: roads: list of list of Vec3, trips: list of RoadTrip
+
+# The squares that a way is looked for in. `ends` is how high and how dear each is.
+type RoadNet: low: Vec3, cell: f32, across: number, deep: number, footing: list of Footing
+
+public no_roads = Roads{roads: [], trips: []}
+
+# --- Roads ---
+
+# The roads there would be between `places`, in the land from `low` to `high`, looked for in
+# squares `cell` metres wide. A road that is there already is cheaper than a new one, so they
+# meet and part as roads do. Who cannot be reached has none.
+# no example: takes a page to write out - proven by test_roads_go_round_what_is_dear
+public define roads_between(places: list of Vec3, low: Vec3, high: Vec3, cell: f32, footing: function(Vec3) -> Footing) -> Roads:
+    require cell > 0
+    if length(places) < 2: return no_roads
+    across = to_whole(ceil((high.x - low.x) / cell)) + 1
+    deep = to_whole(ceil((high.z - low.z) / cell)) + 1
+    edit net = RoadNet{low: low, cell: cell, across: across, deep: deep, footing: []}
+    loop n in 0 until across * deep: net.footing = append(net.footing, footing(middle_of(net, n)))
+    spots = loop p in places: collect spot_near(net, p)
+    # Which places hang together so far: the shortest joins are made first.
+    edit part_of = loop n in 0 until length(places): collect n
+    edit is_road = loop _n in 0 until across * deep: collect false
+    edit found: list of list of number = []
+    edit ends: list of RoadTrip = []
+    loop j in joins_of(places):
+        if part_of[j.a] is part_of[j.b] or spots[j.a] < 0 or spots[j.b] < 0: continue
+        steps = way_through(net, is_road, spots[j.a], spots[j.b])
+        if length(steps) is 0: continue
+        # Two places in the same square lie together, and there is no road to lay between them.
+        if length(steps) is 1:
+            joined(edit part_of, j)
+            continue
+        loop s in steps: is_road[s] = true
+        found = append(found, steps)
+        ends = append(ends, RoadTrip{from: j.a, to: j.b, way: []})
+        joined(edit part_of, j)
+    laid_out(net, places, spots, found, ends, footing)
+
+define joined(edit part_of: list of number, j: RoadJoin):
+    old = part_of[j.b]
+    loop n in 0 until length(part_of):
+        if part_of[n] is old: part_of[n] = part_of[j.a]
+
+type RoadJoin: a: number, b: number, far: f32
+
+define joins_of(places: list of Vec3) -> list of RoadJoin:
+    edit out: list of RoadJoin = []
+    loop a in 0 until length(places):
+        loop b in a + 1 until length(places): out = append(out, RoadJoin{a: a, b: b, far: distance(places[a], places[b])})
+    sorted(out, order_of{less: (x: RoadJoin, y: RoadJoin): x.far < y.far})
+
+define middle_of(net: RoadNet, n: number) -> Vec3:
+    vec3(net.low.x + (n % net.across) * net.cell, 0, net.low.z + (n // net.across) * net.cell)
+
+# The square one can walk in that is nearest to a place, or -1.
+define spot_near(net: RoadNet, p: Vec3) -> number:
+    i = to_whole(round((p.x - net.low.x) / net.cell))
+    k = to_whole(round((p.z - net.low.z) / net.cell))
+    edit best = -1
+    edit least: f32 = 1000000000
+    loop b in max(0, k - 2) to min(net.deep - 1, k + 2):
+        loop a in max(0, i - 2) to min(net.across - 1, i + 2):
+            n = b * net.across + a
+            off = distance(middle_of(net, n), vec3(p.x, 0, p.z))
+            if net.footing[n].dear >= 0 and off < least:
+                least = off
+                best = n
+    best
+
+# What is still to be looked at, the most promising first: a heap in two lists, of which the
+# first `count` count.
+type RoadHeap: count: number, dears: list of f32, spots: list of number
+
+define heap_in(edit h: RoadHeap, dear: f32, spot: number):
+    if h.count is length(h.spots):
+        h.dears = append(h.dears, dear)
+        h.spots = append(h.spots, spot)
+    h.count += 1
+    edit i = h.count - 1
+    loop:
+        if i is 0: break
+        up = (i - 1) // 2
+        if h.dears[up] <= dear: break
+        h.dears[i] = h.dears[up]
+        h.spots[i] = h.spots[up]
+        i = up
+    h.dears[i] = dear
+    h.spots[i] = spot
+
+define heap_out(edit h: RoadHeap) -> number:
+    first = h.spots[0]
+    h.count -= 1
+    dear = h.dears[h.count]
+    spot = h.spots[h.count]
+    edit i = 0
+    loop:
+        edit next = i * 2 + 1
+        if next >= h.count: break
+        if next + 1 < h.count:
+            if h.dears[next + 1] < h.dears[next]: next += 1
+        if h.dears[next] >= dear: break
+        h.dears[i] = h.dears[next]
+        h.spots[i] = h.spots[next]
+        i = next
+    h.dears[i] = dear
+    h.spots[i] = spot
+    first
+
+# What a metre costs where there is a road.
+on_road = 0.45
+
+# From square to square, or nothing if there is no way.
+define way_through(net: RoadNet, is_road: list of truth, from: number, to: number) -> list of number:
+    unknown: f32 = 1000000000
+    edit dears = loop _n in 0 until length(net.footing): collect unknown
+    edit came = loop _n in 0 until length(net.footing): collect -1
+    edit h = RoadHeap{count: 0, dears: [], spots: []}
+    goal = middle_of(net, to)
+    dears[from] = 0
+    came[from] = from
+    heap_in(edit h, 0, from)
+    loop:
+        if h.count is 0: return []
+        here = heap_out(edit h)
+        if here is to: break
+        i = here % net.across
+        k = here // net.across
+        a = net.footing[here]
+        loop n in 0 until 8:
+            x = i + [1, -1, 0, 0, 1, 1, -1, -1][n]
+            z = k + [0, 0, 1, -1, 1, -1, 1, -1][n]
+            if x < 0 or z < 0 or x >= net.across or z >= net.deep: continue
+            next = z * net.across + x
+            b = net.footing[next]
+            if b.dear < 0: continue
+            long = net.cell * (if n < 4 then 1 else 1.4142135)
+            steep = abs(b.high - a.high) / long
+            # A road on a slope of one in five is as dear as twice as long on the flat.
+            each = if is_road[here] and is_road[next] then on_road else (a.dear + b.dear) * 0.5 * (1 + steep * steep * 25)
+            dear = dears[here] + long * each
+            if dear < dears[next] - 0.001:
+                dears[next] = dear
+                came[next] = here
+                heap_in(edit h, dear + distance(middle_of(net, next), goal) * on_road, next)
+    edit back = [to]
+    edit at = to
+    loop:
+        if at is from: break
+        at = came[at]
+        back = append(back, at)
+    reversed(back)
+
+# From squares to roads that bend: where each square's place is goes by its neighbours along
+# the road, and is the same for all who pass it.
+define laid_out(net: RoadNet, places: list of Vec3, spots: list of number, found: list of list of number, ends: list of RoadTrip, footing: function(Vec3) -> Footing) -> Roads:
+    edit besides: table of list of number = {}
+    loop steps in found:
+        loop i, s in steps:
+            edit those: list of number = if has(besides, "{s}") then besides["{s}"] else []
+            if i > 0:
+                if not has(those, steps[i - 1]): those = append(those, steps[i - 1])
+            if i + 1 < length(steps):
+                if not has(those, steps[i + 1]): those = append(those, steps[i + 1])
+            besides["{s}"] = those
+    edit at: table of Vec3 = {}
+    loop steps in found:
+        loop s in steps: at["{s}"] = middle_of(net, s)
+    # A place is where it is, and the square it is in with it.
+    loop n, s in spots:
+        if s >= 0: at["{s}"] = vec3(places[n].x, 0, places[n].z)
+    loop _round in 0 until 5:
+        was = at
+        loop steps in found:
+            loop s in steps:
+                those = besides["{s}"]
+                if length(those) is not 2 or has(spots, s): continue
+                to = mix(was["{s}"], mix(was["{those[0]}"], was["{those[1]}"], 0.5), 0.6)
+                # Not out in the water for the sake of an even bend.
+                if footing(to).dear >= 0: at["{s}"] = to
+    edit roads: list of list of Vec3 = []
+    edit laid: table of truth = {}
+    edit trips: list of RoadTrip = []
+    loop t, steps in found:
+        trips = append(trips, RoadTrip{..ends[t], way: loop s in steps: collect at["{s}"]})
+        edit now: list of Vec3 = []
+        loop i, s in steps:
+            here = at["{s}"]
+            if i > 0:
+                key = "{min(steps[i - 1], s)} {max(steps[i - 1], s)}"
+                if has(laid, key):
+                    if length(now) > 1: roads = append(roads, now)
+                    now = []
+                else:
+                    laid[key] = true
+                    if length(now) is 0: now = [at["{steps[i - 1]}"]]
+                    now = append(now, here)
+                    if length(besides["{s}"]) > 2 or has(spots, s):
+                        roads = append(roads, now)
+                        now = []
+        if length(now) > 1: roads = append(roads, now)
+    Roads{roads: roads, trips: trips}
+
+# --- Who is out ---
+
+# Somebody who goes to and fro along `way`, which is `long` metres, at `pace` metres a second,
+# and stays `rests` seconds in each end. `late` is how far into it they were when the clock
+# began, and `seed` whatever is to tell them from the others.
+public type Errand: way: Spline, long: f32, pace: f32, rests: f32, late: f32, seed: number
+
+# Where somebody is and which way they look. `gone` is how many metres they have walked since
+# they last set out, and `goes` whether they walk or have come.
+public type Errander: at: Vec3, ahead: Vec3, gone: f32, goes: truth
+
+public define errand(points: list of Vec3, pace: f32, rests: f32, seed: number) -> Errand:
+    example errand([vec3(0, 0, 0), vec3(10, 0, 0)], 2, 5, 1).long is 10
+    require length(points) > 1 and pace > 0
+    way = spline(points, 2)
+    long = spline_length(way)
+    Errand{way: way, long: long, pace: pace, rests: rests, late: chance(seed) * 2 * (long / pace + rests), seed: seed}
+
+# The same at the same time, whoever asks and however often.
+public define where_now(e: Errand, time: f32) -> Errander:
+    example where_now(Errand{..errand([vec3(0, 0, 0), vec3(10, 0, 0)], 2, 5, 1), late: 0}, 3).at is vec3(6, 0, 0)
+    example where_now(Errand{..errand([vec3(0, 0, 0), vec3(10, 0, 0)], 2, 5, 1), late: 0}, 6).goes is false
+    lap = e.long / e.pace
+    all = 2 * (lap + e.rests)
+    since = time + e.late
+    t = since - floor(since / all) * all
+    back = t >= lap + e.rests
+    u = if back then t - lap - e.rests else t
+    gone = min(u * e.pace, e.long)
+    spot = spline_at(e.way, if back then e.long - gone else gone)
+    Errander{at: spot.at, ahead: if back then scale(spot.ahead, -1) else spot.ahead, gone: gone, goes: u < lap}
+
+define chance(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# ----- Tests (`orbit test` runs these) -----
+
+define plain_field(_p: Vec3) -> Footing: Footing{high: 0, dear: 1}
+
+define test_places_side_by_side_need_no_road():
+    even = (_p: Vec3) -> Footing: Footing{high: 0, dear: 1}
+    net = roads_between([vec3(0, 0, 0), vec3(9, 0, 4), vec3(300, 0, 0)], vec3(-600, 0, -600), vec3(600, 0, 600), 60, even)
+    require length(net.trips) is 1
+    loop t in net.trips: require length(t.way) > 1
+    require length(roads_between([vec3(0, 0, 0), vec3(0, 0, 0)], vec3(-600, 0, -600), vec3(600, 0, 600), 60, even).trips) is 0
+
+define test_roads_go_round_what_is_dear():
+    # A lake between them, with a way past it in the south.
+    lake = (p: Vec3) -> Footing: Footing{high: 0, dear: if abs(p.x) < 60 and p.z < 100 then -1 else 1}
+    r = roads_between([vec3(-200, 0, 0), vec3(200, 0, 0)], vec3(-300, 0, -300), vec3(300, 0, 300), 20, lake)
+    require length(r.trips) is 1 and length(r.roads) is 1
+    way = r.trips[0].way
+    require way[0] is vec3(-200, 0, 0) and way[length(way) - 1] is vec3(200, 0, 0)
+    loop p in way: require lake(p).dear > 0
+    # And there is none where the lake goes all the way across.
+    sea = (p: Vec3) -> Footing: Footing{high: 0, dear: if abs(p.x) < 60 then -1 else 1}
+    require length(roads_between([vec3(-200, 0, 0), vec3(200, 0, 0)], vec3(-300, 0, -300), vec3(300, 0, 300), 20, sea).trips) is 0
+
+define test_a_hill_is_gone_round():
+    hill = (p: Vec3) -> Footing: Footing{high: max(0, 90 - magnitude(p) * 0.6), dear: 1}
+    r = roads_between([vec3(-250, 0, 0), vec3(250, 0, 0)], vec3(-400, 0, -400), vec3(400, 0, 400), 20, hill)
+    loop p in r.trips[0].way: require hill(p).high < 60
+
+define test_all_are_joined_and_no_road_is_laid_twice():
+    places = [vec3(-200, 0, -100), vec3(-200, 0, 100), vec3(40, 0, 0), vec3(250, 0, 0), vec3(240, 0, 180)]
+    r = roads_between(places, vec3(-300, 0, -300), vec3(300, 0, 300), 20, plain_field)
+    require length(r.trips) is 4
+    edit seen: table of truth = {}
+    loop road in r.roads:
+        loop i in 1 until length(road):
+            key = "{mix(road[i - 1], road[i], 0.5)}"
+            require not has(seen, key)
+            seen[key] = true
+    # Every step of a trip is on a road.
+    loop t in r.trips:
+        loop i in 1 until length(t.way): require has(seen, "{mix(t.way[i - 1], t.way[i], 0.5)}") or has(seen, "{mix(t.way[i], t.way[i - 1], 0.5)}")
+
+define test_who_goes_comes_back():
+    e = errand([vec3(0, 0, 0), vec3(30, 0, 10), vec3(60, 0, 0)], 1.4, 8, 5)
+    edit was = where_now(e, 0)
+    loop n in 1 until 2000:
+        now = where_now(e, n * 0.1)
+        # Nobody ever jumps.
+        require distance(now.at, was.at) < 0.16
+        was = now
+    all = 2 * (e.long / e.pace + e.rests)
+    require distance(where_now(e, 7).at, where_now(e, 7 + all).at) < 0.01
