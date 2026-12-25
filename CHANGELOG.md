@@ -79,6 +79,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
   walled town with gates, streets and a square, a line a village, and a line on a hillside
   a cave to walk into. `examples/realm` is a country to draw them on.
+- **`sketch` orb** - a place as a short text of named things: a village by the lake, a castle on
+  the mountain, a road between them. Things look for a good place and roads find their own way.
+  The text also says what is to be true, that one can walk there or see it, and that is tried
+  on what was built. `examples/told` builds it while it is written, by you or by Claude.
+- **`country` orb** - the ground, rivers, towns, forests and caves of a `plan`, made near the eye
+  and drawn, in a few calls. `examples/realm` is built on it.
+- **`"sea"` in `terrain`** - a coast with sea beyond it out of sight.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
 - **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
