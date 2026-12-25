@@ -5,7 +5,7 @@
 #            ground_of  seen_ground  paint_of
 #   lines    draw_land  spring_line
 #   biomes   usual_biomes  biome_at
-#   near     new_around  follow  make_tile  plants_on  trees_over  sprouts  sprout_mesh
+#   near     new_around  follow  make_tile  tile_strip  plants_on  trees_over  sprouts  sprout_mesh
 #   building lines_to_build  land_rules  plain_land_rules
 #
 # A terrain is a seed, a nature, biomes and lines, and that is all there is to save: the
@@ -947,11 +947,7 @@ public define make_tile(t: Terrain, p: Place, plants = true) -> Tile:
             loop i in 0 until across:
                 n = (k + 1) * more + i + 1
                 g = grounds[n]
-                edit surface = g.water
-                if g.high >= g.water and g.water <= 0:
-                    # Dry land beside a river far up: its water goes in under the bank, level.
-                    loop m in [n - 1, n + 1, n - more, n + more, n - more - 1, n - more + 1, n + more - 1, n + more + 1]:
-                        if grounds[m].high < grounds[m].water: surface = higher(surface, grounds[m].water)
+                surface = water_beside(grounds, n, more)
                 water.corners = append(water.corners, Corner{at: vec3(x0 + i * step, surface, z0 + k * step), facing: vec3(0, 1, 0), on: g.flow})
                 deep = append(deep, surface - g.high)
         loop f in net:
@@ -959,6 +955,45 @@ public define make_tile(t: Terrain, p: Place, plants = true) -> Tile:
     grown = if plants and p.coarse < 4 then plants_in(t, courses, x0, z0, wide, step) else []
     middle = vec3(x0 + wide / 2, 0, z0 + wide / 2)
     Tile{coarse: p.coarse, i: p.i, k: p.k, across: across, step: step, middle: middle, heights: heights, ground: Mesh{corners: corners, faces: net + hem}, paints: paints, water: water, deep: deep, plants: grown, stamp: stamp_of(t, p)}
+
+# Some rows of the ground of a square, for whoever makes it a little at a time: `tile_strip`
+# with all rows gives the same numbers as `make_tile`. `water` is how high water stands,
+# also under dry land beside it, and `wet` if there is any in these rows or the next to them.
+public type Strip: heights: list of f32, facings: list of Vec3, paints: list of Vec3, water: list of f32, wet: truth
+
+# no example: takes a page to write out - proven by test_strips_are_the_same_as_the_tile
+public define tile_strip(t: Terrain, p: Place, first: number, rows: number) -> Strip:
+    step = (1 << p.coarse) * finest_step
+    wide = tile_wide(p.coarse)
+    x0 = p.i * wide
+    z0 = p.k * wide + first * step
+    margin = step * 2 + 2
+    courses = near_courses(t, vec2(x0 - margin, z0 - margin), vec2(x0 + wide + margin, z0 + rows * step + margin))
+    across = tile_cells + 1
+    more = across + 2
+    grounds = loop n in 0 until more * (rows + 2): collect ground_here(t, courses, x0 + (n % more - 1) * step, z0 + (n // more - 1) * step, step)
+    edit out = Strip{heights: [], facings: [], paints: [], water: [], wet: false}
+    loop g in grounds:
+        if g.high < g.water: out.wet = true
+    loop k in 0 until rows:
+        loop i in 0 until across:
+            n = (k + 1) * more + i + 1
+            g = grounds[n]
+            up = norm(vec3(grounds[n - 1].high - grounds[n + 1].high, 2 * step, grounds[n - more].high - grounds[n + more].high))
+            out.heights = append(out.heights, g.high)
+            out.facings = append(out.facings, up)
+            out.paints = append(out.paints, paint_at(t, courses, g, x0 + i * step, z0 + k * step, up.y))
+            out.water = append(out.water, if out.wet then water_beside(grounds, n, more) else g.water)
+    out
+
+# Dry land beside a river far up: its water goes in under the bank, level.
+define water_beside(grounds: list of Ground, n: number, more: number) -> f32:
+    g = grounds[n]
+    edit surface = g.water
+    if g.high >= g.water and g.water <= 0:
+        loop m in [n - 1, n + 1, n - more, n + more, n - more - 1, n - more + 1, n + more - 1, n + more + 1]:
+            if grounds[m].high < grounds[m].water: surface = higher(surface, grounds[m].water)
+    surface
 
 # Two triangles for each square, cut the same way as `hills` in `physics` cuts them.
 define net_faces(across: number) -> list of Face:
@@ -1136,6 +1171,23 @@ define test_the_same_every_time():
 # Land in all directions, to draw on.
 define dry_land(seed: number) -> Terrain:
     new_terrain(seed, Nature{..usual_nature(), sea: -1.6, high: 40})
+
+define test_strips_are_the_same_as_the_tile():
+    t = with_lines(new_terrain(3, usual_nature()), [draw_land(1, "river", [vec3(-40, 0, 10), vec3(90, 0, 40)])])
+    loop p in [Place{coarse: 1, i: 0, k: 0}, Place{coarse: 3, i: -2, k: 1}]:
+        tile = make_tile(t, p, false)
+        edit heights: list of f32 = []
+        edit paints: list of Vec3 = []
+        edit water: list of f32 = []
+        loop n in 0 until 3:
+            s = tile_strip(t, p, n * 11, 11)
+            heights = heights + s.heights
+            paints = paints + s.paints
+            water = water + s.water
+            loop i, up in s.facings: require up is tile.ground.corners[n * 11 * 33 + i].facing
+        require heights is tile.heights and paints is part(tile.paints, 0, 33 * 33)
+        loop n, c in tile.water.corners:
+            if heights[n] < c.at.y: require water[n] is c.at.y
 
 define test_tiles_meet_and_hold_what_is_asked():
     t = with_lines(dry_land(4), [draw_land(1, "ridge", [vec3(-60, 0, 10), vec3(80, 0, 30)]), draw_land(2, "river", [vec3(0, 0, -90), vec3(20, 0, 90)])])
