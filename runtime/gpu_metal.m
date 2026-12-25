@@ -175,13 +175,13 @@ i64 gpu_buffer_set(i64 id, const void *list) {
     }
 }
 
-i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
+i64 gpu_buffer_part(i64 which, i64 at, const void *list) {
     if (list_length(list) == 0) return 0;
     @autoreleasepool {
         OrionGift *g = lend_list(list);
         pass_end();
         id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
-        [copy copyFromBuffer:g.buffer sourceOffset:g.from toBuffer:thing_at(id).buffer destinationOffset:(NSUInteger)at size:g.bytes];
+        [copy copyFromBuffer:g.buffer sourceOffset:g.from toBuffer:thing_at(which).buffer destinationOffset:(NSUInteger)at size:g.bytes];
         [copy endEncoding];
         return 0;
     }
