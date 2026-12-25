@@ -118,6 +118,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A list that began with a `u8`**, and whose type nobody wrote, refuses a wider number; 300 went
+  in as 44. `list of u8` written out goes round as before.
 - **A text, a list or a record given to a parameter without a type** is refused when the program
   is built, with the type to write. Such a parameter is a number, and got an address.
 - **`append` grows a list where it stands, wherever it lies**: in another list, a table, a field
