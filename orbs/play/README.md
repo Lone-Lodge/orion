@@ -5,19 +5,27 @@ While you work on it, it never has to be started again.
 
 ```orion
 define main():
-    play(Play{title: "The bay", scene: embed "bay.scene" as Scene<Parts>, file: "bay.scene", fresh: new_game, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: picture_of})
+    play(
+        title: "The bay",
+        scene: embed "bay.scene" as Scene<Parts>,
+        file: "bay.scene",
+        fresh: new_game,
+        stand: stand,
+        step: step,
+        prepare: prepare,
+        draw: picture_of)
 ```
 
-| field | |
+| | |
 |---|---|
 | `title` | what the window is called |
 | `scene`, `file` | the scene as it was when the game was built, and the file it came from |
 | `fresh() -> Game` | a game with nothing in it |
 | `stand(game, scene) -> Game` | puts the scene in the game: at the start, and each time the file changes |
-| `has_now(game, path) -> maybe Parts` | what the thing with that path has now, for `orbit ask` |
 | `step(game, screen) -> Game` | a sixtieth of a second; keys and mouse are in `screen` |
 | `prepare(screen) -> Art` | puts models and pictures on the graphics card, once |
 | `draw(game, art, screen) -> Art` | one picture |
+| `has_now(game, path) -> maybe Parts` | what the thing with that path has now. It may be left out; then `orbit ask see` and `save` know only what the file says |
 
 `examples/play` is a whole game in 150 lines.
 
@@ -51,5 +59,5 @@ None of this is in a game that is built to be handed over.
 
 | | |
 |---|---|
-| the game | `Play` `play` |
+| the game | `play` |
 | for a loop of your own | `pace_of` |
