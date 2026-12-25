@@ -28,8 +28,9 @@ public type VistaSpot: high: f32, later: f32, lean_x: f32, lean_z: f32, water: f
 # A square of ground. `spots` are only there until they are on the card.
 public type Field: high: list of f32, water: list of f32, low: f32, top: f32, wet: truth, spots: list of VistaSpot
 
-# What grows in a square, a list for each sprout, and where that is in the stocks.
-public type Wood: plants: list of Plant, held: list of list of number
+# What grows in a square, and where that is in the stocks: herbs and trees as they are close
+# by in `near`, which trees farther away are not in, and tufts and far trees in `far`.
+public type Wood: plants: list of Plant, near: list of number, far: list of number, is_near: truth
 
 # What the shaders know of who looks. `off` is where home lies in a pattern that is the same
 # whichever home there is.
@@ -38,12 +39,13 @@ public type VistaSeat: eye: Vec3, over: f32, off: Vec3, fine: f32
 # Copies of one thing on the card, in handfuls of 32 that are written and emptied one by one.
 public type Stock: given: Given, free: list of number, room: number
 
-# A kind of plant: how it looks near and far away, and all there are of it.
-type Kind: sprout: Sprout, herb: truth, close: Model, simple: Model, stock: Stock
+# All that grows, in four lists only: each list costs the card and the page as much as any
+# other, however little there is in it.
+type Growth: close: Mixed, simple: Mixed, small: Mixed, near: Stock, far: Stock, herbs: Stock, tufts: Stock
 
 type Looks: ground: Look, ground_depth: Look, water: Look, far: Look, far_depth: Look, tree: Look, tree_depth: Look, shift: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, spots: Given, net: Model, kinds: list of Kind, tufts: Copies, looks: Looks, turn: number, left: number
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, spots: Given, net: Model, growth: Growth, tufts: Copies, looks: Looks, turn: number, left: number
 
 # Far under any ground.
 no_water = -10000
@@ -70,13 +72,14 @@ public define new_vista(far: f32 = 12000, room: number = 700) -> Vista:
     require far > 0 and far <= 20000
     sizes = sizes_for(far)
     spots: list of VistaSpot = [VistaSpot{high: 0, later: 0, lean_x: 0, lean_z: 0, water: 0, paint: 0, wooded: 0}]
-    kinds = loop i, s in kept_sprouts:
-        collect Kind{sprout: s, herb: is_herb(s), close: model(sprout_mesh(s)), simple: model(simple_mesh(s)), stock: new_stock(if i < 3 then 32768 else 4096)}
+    growth = Growth{
+        close: mixed(loop p in kept_trees: collect sprout_mesh(p), 44), simple: mixed(loop p in kept_trees: collect simple_mesh(p), 18), small: mixed(loop p in kept_herbs: collect sprout_mesh(p), 18),
+        near: new_stock(8192), far: new_stock(32768), herbs: new_stock(4096), tufts: new_stock(8192)}
     Vista{
         home: Home{east: 0, south: 0}, eye: vec3(0, 0, 0), over: 0,
         ground: new_roam(finest, sizes, far, room), woods: new_roam(wood_wide, 1, wood_far, 260), herbs: new_roam(herb_wide, 1, herb_far, 60),
         ground_begun: nothing_begun(), woods_begun: nothing_begun(), herbs_begun: nothing_begun(),
-        spots: keep_room(spots, room * corner_count), net: net_model(), kinds: kinds, tufts: grass(kinds[length(kinds) - 1].stock.given),
+        spots: keep_room(spots, room * corner_count), net: net_model(), growth: growth, tufts: grass(growth.tufts.given),
         looks: Looks{
             ground: own_form(shader_of(stand_ground), shader_of(paint_ground)), ground_depth: own_depth(shader_of(stand_ground)),
             water: own_form(shader_of(stand_water), shader_of(paint_water)),
@@ -92,18 +95,27 @@ define sizes_for(far: f32) -> number:
         sizes += 1
     sizes
 
-# All that grows, those there are most of first, and last grass, which has a look of its own.
-kept_sprouts = [Sprout.trunk, Sprout.fir, Sprout.crown, Sprout.bush, Sprout.palm, Sprout.cactus, Sprout.boulder, Sprout.oak, Sprout.flower, Sprout.fern, Sprout.mushroom, Sprout.tuft]
+# What there is a model of close by, in the order of the pieces.
+kept_trees = [Sprout.trunk, Sprout.fir, Sprout.crown, Sprout.bush, Sprout.palm, Sprout.cactus, Sprout.boulder, Sprout.oak]
+kept_herbs = [Sprout.flower, Sprout.fern, Sprout.mushroom]
 
-# The same from far away, with a few corners.
+# The same from far away, with a few corners. The trunk is in the same model, thin as it is.
 define simple_mesh(s: Sprout) -> Mesh:
-    if s is trunk: return lathe([vec2(0.5, 0), vec2(0.3, 1)], 3)
     if s is fir: return lathe([vec2(0.25, 0.1), vec2(0, 1)], 5)
-    if s is crown: return lathe([vec2(0.05, 0.3), vec2(0.36, 0.55), vec2(0, 1)], 5)
-    if s is oak: return lathe([vec2(0.1, 0.35), vec2(0.45, 0.6), vec2(0, 0.98)], 6)
+    if s is crown: return on_trunk(lathe([vec2(0.05, 0.3), vec2(0.36, 0.55), vec2(0, 1)], 5), 0.0375, 0.4)
+    if s is oak: return on_trunk(lathe([vec2(0.1, 0.35), vec2(0.45, 0.6), vec2(0, 0.98)], 5), 0.065, 0.7)
     if s is bush or s is boulder: return lathe([vec2(0.5, 0), vec2(0, 0.85)], 5)
-    if s is palm: return lathe([vec2(0.42, 0.8), vec2(0, 0.98)], 5)
+    if s is palm: return on_trunk(lathe([vec2(0.42, 0.8), vec2(0, 0.98)], 5), 0.0225, 0.95)
     lathe([vec2(0.13, 0), vec2(0.1, 1)], 4)
+
+# `stand_tree` paints what has this place on its picture as a trunk.
+trunk_mark = vec2(-1, -1)
+
+define on_trunk(leaves_mesh: Mesh, wide: f32, tall: f32) -> Mesh:
+    edit m = leaves_mesh
+    trunk = lathe([vec2(wide, 0), vec2(0, tall * 1.3)], 3)
+    join_mesh(edit m, Mesh{..trunk, corners: loop c in trunk.corners: collect Corner{..c, on: trunk_mark}})
+    m
 
 # Two triangles for each cell, cut the same way as `hills` in `physics` cuts them, and a hem
 # that hides that squares of two sizes do not quite fit.
@@ -273,19 +285,33 @@ define plants_of(t: Terrain, s: Square, wide: number, cuts: number, n: number, s
 define wood_of(pieces: list of list of Plant) -> Wood:
     edit plants: list of Plant = []
     loop some_of in pieces: plants = plants + some_of
-    Wood{plants: plants, held: []}
+    Wood{plants: plants, near: [], far: [], is_near: false}
 
 define is_herb(s: Sprout) -> truth: s is tuft or s is flower or s is fern or s is mushroom
 
-define copies_in(w: Wood, sprout: Sprout, low: Vec3) -> list of Copy:
+# As they are close by: a trunk is a thing of its own.
+define near_copies(g: Growth, w: Wood, low: Vec3) -> list of Copy:
     edit out: list of Copy = []
     loop p in w.plants:
-        if p.sprout is sprout: out = append(out, Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint})
-        if sprout is trunk and (p.sprout is fir or p.sprout is crown or p.sprout is palm or p.sprout is oak):
+        it = Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint}
+        out = out + as_kind(g.close, kind_in(kept_trees, p.sprout), it)
+        if p.sprout is fir or p.sprout is crown or p.sprout is palm or p.sprout is oak:
             thick = p.size.x * (if p.sprout is palm then 0.045 else if p.sprout is oak then 0.13 else 0.075)
             tall = p.size.y * (if p.sprout is palm then 0.95 else if p.sprout is oak then 0.7 else 0.4)
-            out = append(out, Copy{at: add(p.at, low), turned: p.turned, size: vec3(thick, tall, thick), paint: vec3(0.36, 0.27, 0.19)})
+            out = out + as_kind(g.close, 0, Copy{..it, size: vec3(thick, tall, thick), paint: bark})
     out
+
+bark = vec3(0.36, 0.27, 0.19)
+
+define copies_of(m: Mixed, kinds: list of Sprout, w: Wood, low: Vec3) -> list of Copy:
+    edit out: list of Copy = []
+    loop p in w.plants where has(kinds, p.sprout): out = out + as_kind(m, kind_in(kinds, p.sprout), Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint})
+    out
+
+define kind_in(kinds: list of Sprout, s: Sprout) -> number:
+    loop i, k in kinds:
+        if k is s: return i
+    0
 
 # --- Walking ---
 
@@ -297,7 +323,7 @@ define copies_in(w: Wood, sprout: Sprout, low: Vec3) -> list of Copy:
 public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, land: function(Square) -> Terrain):
     if home is not v.home:
         by = moved(v.home, home)
-        loop k in v.kinds: compute(v.looks.shift, [k.stock.given, one(VistaSeat{eye: by, over: 0, off: by, fine: 0})])
+        loop given in [v.growth.near.given, v.growth.far.given, v.growth.herbs.given, v.growth.tufts.given]: compute(v.looks.shift, [given, one(VistaSeat{eye: by, over: 0, off: by, fine: 0})])
         v.home = home
     v.eye = eye
     v.turn += 1
@@ -323,6 +349,7 @@ public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, la
         if turn is 0: fill_ground(edit v, left, land)
         if turn is 1 and sees_woods: fill_woods(edit v, left, land)
         if turn is 2 and sees_herbs: fill_herbs(edit v, left, land)
+    if sees_woods: change_woods(edit v, flat_eye)
 
 define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
     last = v.ground.sizes - 1
@@ -335,36 +362,56 @@ define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
 define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
     # A square 128 metres wide is number 2 of those of the ground.
     new = make_in_pieces(edit v.woods, edit v.woods_begun, ms, 16, (s: Square, n: number) -> list of Plant: plants_of(land(Square{..s, size: 2}), s, wood_wide, 4, n, false), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
-    loop w in v.woods.gone: clear_wood(edit v, w)
+    loop w in v.woods.gone: clear_wood(edit v, w, false)
     loop slot in new:
         w = v.woods.things[slot]
         low = low_of(v.woods, v.home, v.woods.squares[slot])
-        kept = plant_wood(edit v, w, low, false)
-        v.woods.things[slot] = kept
+        edit g = v.growth
+        far = put_things(edit g.far, copies_of(g.simple, kept_trees, w, low))
+        v.growth = g
+        v.woods.things[slot] = Wood{..w, far: far}
 
 define fill_herbs(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
     new = make_in_pieces(edit v.herbs, edit v.herbs_begun, ms, 4, (s: Square, n: number) -> list of Plant: plants_of(land(s), s, herb_wide, 2, n, true), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
-    loop w in v.herbs.gone: clear_wood(edit v, w)
+    loop w in v.herbs.gone: clear_wood(edit v, w, true)
     loop slot in new:
         w = v.herbs.things[slot]
         low = low_of(v.herbs, v.home, v.herbs.squares[slot])
-        kept = plant_wood(edit v, w, low, true)
-        v.herbs.things[slot] = kept
+        edit g = v.growth
+        near = put_things(edit g.herbs, copies_of(g.small, kept_herbs, w, low))
+        tufts = loop p in w.plants where p.sprout is tuft: collect Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint}
+        far = put_things(edit g.tufts, tufts)
+        v.growth = g
+        v.herbs.things[slot] = Wood{..w, near: near, far: far}
 
-define plant_wood(edit v: Vista, w: Wood, low: Vec3, herbs: truth) -> Wood:
-    edit held: list of list of number = []
-    loop i in 0 until length(v.kinds):
-        edit k = v.kinds[i]
-        places = if k.herb is herbs then put_things(edit k.stock, copies_in(w, k.sprout, low)) else []
-        v.kinds[i] = k
-        held = append(held, places)
-    Wood{..w, held: held}
+define clear_wood(edit v: Vista, w: Wood, herbs: truth):
+    edit g = v.growth
+    if herbs:
+        take_things(edit g.herbs, w.near)
+        take_things(edit g.tufts, w.far)
+    else:
+        take_things(edit g.near, w.near)
+        take_things(edit g.far, w.far)
+    v.growth = g
 
-define clear_wood(edit v: Vista, w: Wood):
-    loop i, places in w.held:
-        edit k = v.kinds[i]
-        take_things(edit k.stock, places)
-        v.kinds[i] = k
+# The trees as they are close by are only there for the squares that are close. One square a
+# picture is laid out ahead of time, and all that is needed now.
+define change_woods(edit v: Vista, eye: Vec3):
+    edit ahead = false
+    loop slot in v.woods.shown:
+        w = v.woods.things[slot]
+        off = far_off(v.woods, v.home, v.woods.squares[slot], eye)
+        if w.is_near and off > fine_until + 60:
+            edit g = v.growth
+            take_things(edit g.near, w.near)
+            v.growth = g
+            v.woods.things[slot] = Wood{..w, near: [], is_near: false}
+        if not w.is_near and (off < fine_until or off < fine_until + 30 and not ahead):
+            ahead = true
+            edit g = v.growth
+            near = put_things(edit g.near, near_copies(g, w, low_of(v.woods, v.home, v.woods.squares[slot])))
+            v.growth = g
+            v.woods.things[slot] = Wood{..w, near: near, is_near: true}
 
 # All that is near was as fine as it should be when the last `see` began. What it made
 # itself is not enough to know: the next one may find that something finer is missing.
@@ -457,12 +504,11 @@ public define scenery(v: Vista) -> list of Copies:
     seat = one(seat_of(v))
     ground = copies(v.net, data(squares_of(v, false)), earth)
     edit all = [Copies{..ground, look: some(v.looks.ground), depth: some(v.looks.ground_depth), more: {"spots": v.spots, "seat": seat}}]
-    loop k in v.kinds:
-        if k.sprout is tuft: continue
-        near = Copies{..copies(k.close, k.stock.given, leaves), until: if k.herb then herb_far else fine_until}
-        all = append(all, near)
-        if not k.herb: all = append(all, Copies{..near, model: k.simple, from: fine_until, until: wood_far, look: some(v.looks.tree), depth: some(v.looks.tree_depth), more: {"seat": seat}})
-    append(all, Copies{..v.tufts, items: v.kinds[length(v.kinds) - 1].stock.given})
+    g = v.growth
+    all = append(all, Copies{..copies(g.close.model, g.near.given, leaves), until: fine_until})
+    all = append(all, Copies{..copies(g.simple.model, g.far.given, leaves), from: fine_until, until: wood_far, look: some(v.looks.tree), depth: some(v.looks.tree_depth), more: {"seat": seat}})
+    all = append(all, Copies{..copies(g.small.model, g.herbs.given, leaves), until: herb_far})
+    append(all, Copies{..v.tufts, items: g.tufts.given})
 
 fine_until = 130
 
@@ -471,7 +517,7 @@ fine_until = 130
 public define waters(v: Vista) -> list of Copies:
     items = squares_of(v, true)
     if length(items) is 0: return []
-    [Copies{..copies(v.net, data(items), earth), look: some(v.looks.water), more: {"spots": v.spots, "seat": one(seat_of(v))}, shade: false}]
+    [Copies{..copies(v.net, data(items), earth), look: some(v.looks.water), more: {"spots": v.spots, "seat": one(seat_of(v))}, shade: false, until: wood_far}]
 
 # The same copies, seen as far away as the ground is and behind the right hills. `render`
 # itself draws nothing beyond 900 metres. Give a `Model.reach` of 0, or it is not even tried.
@@ -604,10 +650,11 @@ define paint_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture
     vec4(c.x + (f.x - c.x) * part, c.y + (f.y - c.y) * part, c.z + (f.z - c.z) * part, 1)
 
 define stood(corner: number, corners: list of Corner, faces: list of Face, it: Copy, seat: VistaSeat, air: Air) -> Surface:
-    c = corners[corner_in(faces[corner // 3], corner % 3)]
+    c = corners[corner_in(faces[first_face(it) + corner // 3], corner % 3)]
     own = times(c.at, it.size)
     facing = turn(it.turned, vec3(c.facing.x / max(it.size.x, 0.001), c.facing.y / max(it.size.y, 0.001), c.facing.z / max(it.size.z, 0.001)))
-    paint = vec3(pow(it.paint.x, 2.2), pow(it.paint.y, 2.2), pow(it.paint.z, 2.2))
+    own_one = own_paint(it)
+    paint = vec3(pow(own_one.x, 2.2), pow(own_one.y, 2.2), pow(own_one.z, 2.2))
     surface_of(add(it.at, turn(it.turned, own)), norm(facing), paint, c.on, add(own, it.at), seat, air)
 
 define stand_far(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, seat: VistaSeat, air: Air) -> Surface:
@@ -617,7 +664,8 @@ define stand_far(corner: number, item: number, corners: list of Corner, faces: l
 define stand_tree(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, seat: VistaSeat, air: Air) -> Surface:
     it = items[item]
     left = 1 - softly(wood_far - 130, wood_far, distance(it.at, seat.eye))
-    stood(corner, corners, faces, Copy{..it, size: scale(it.size, left)}, seat, air)
+    s = stood(corner, corners, faces, Copy{..it, size: scale(it.size, left)}, seat, air)
+    Surface{..s, paint: if s.on.x < 0 then vec3(0.105, 0.056, 0.026) else s.paint}
 
 define paint_far(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
     k = Skin{colour: s.paint, facing: norm(s.facing), rough: material.rough, metal: material.metal, glow: material.glow}

@@ -16,6 +16,8 @@ draw_scene(edit render, view, scenery(v) + houses + waters(v))
 - **What the card holds is settled from the beginning.** The ground has `room` places of
   26 KB, and a new square is written into the place of an old one. Herbs and trees are kept
   the same way, in handfuls.
+- **All that grows lies in four lists**: trees close by, trees far away, herbs and tufts.
+  Trees as they are close by are laid out only for the squares within 160 metres.
 - **Nothing pops up.** Each corner knows how high it will be when the ground gets coarser,
   and goes there little by little. Trees far away sink into the ground, which already has
   their colour.
