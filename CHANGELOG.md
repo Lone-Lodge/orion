@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
+  tiles with sixteen drawings for all their edges, layers, mist, and an eye that follows. Pictures are written as text,
+  painted by a function or read from files. `examples/lantern` is a wood with a cave under it to dig in.
+- **`shine` orb** - light in the plane by Holographic Radiance Cascades: whatever is drawn can glow, throw soft
+  shadows and pass light on, for the same price however many lamps there are.
+- **`tiles` orb** - maps of tiles as text, ground for `physics` that one can dig in, and somebody who runs and jumps.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -389,6 +395,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
