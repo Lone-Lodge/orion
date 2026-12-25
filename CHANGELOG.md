@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`roam` and `vista` orbs** - worlds far larger than memory without a loading screen: what
+  is near is made while one walks, within the milliseconds it is given, and what one leaves
+  gives its place to what comes. One sees twelve kilometres. `examples/journey` is a country
+  without an end to walk, fly and travel through, with a map.
+- **`write_data` in `gpu`** changes a part of a list on the card without sending the rest.
+- **`terrain`** has `Nature.broad` for mountains far apart, `plants_on` for what grows on a
+  square, `trees_over` for the colour of woods from far away, and tiles without plants.
 - **`plan` and `cave` orbs** - one line becomes a whole town, a forest or a cave: a ring is a
   walled town with gates, streets and a square, a line a village, and a line on a hillside
   a cave to walk into. `examples/realm` is a country to draw them on.
