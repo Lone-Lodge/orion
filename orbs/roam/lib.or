@@ -1,0 +1,341 @@
+# roam - a world far larger than memory: what is near somebody is made while they walk, a
+# little for each picture, and what they leave gives its place to what comes.
+#
+#   squares  Square  Home  square_at  low_of  width_of  name_of  far_off
+#   the world  Roam  new_roam  walk  fill  waiting  made_at  look_again
+#   far from the middle  home_near  moved
+#
+#   edit trees: Roam<Wood> = new_roam(128, 1, 900, 300)
+#   walk(edit trees, home, eye, speed)
+#   new = fill(edit trees, 2, (s: Square) -> Wood: wood_in(land, s))
+#   loop slot in trees.shown: draw_wood(trees.things[slot])
+#
+# What is made goes by its square alone, so it is the same when somebody comes back. See
+# README.md.
+
+# A square of the world. `size` 0 is the smallest, and each number after it is twice as
+# wide. It is number `i` along x and `k` along z of those of its size.
+public type Square: size: number, i: number, k: number
+
+# Where in the world the places of a game are counted from, in whole metres. A `Vec3` has 32
+# bits, which is a centimetre at 100 kilometres: near its home it is always exact.
+public type Home: east: number, south: number
+
+# Squares of a kind, and a thing for each of them.
+#   least   how many metres wide the smallest squares are
+#   sizes   how many sizes there are; the largest are made first and never wait for others
+#   far     how many metres away there is anything
+#   fine    a square is divided in four when it is nearer than so many times its width
+#   room    how many things are kept at most
+#   shown   the places in `things` of those that together cover what is near, always
+#           without a hole and without two on top of each other
+#   missing what is still to be made, the most urgent first
+#   lost    how many things have had to give their place to another
+public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, at_once: number, lost: number
+
+# Squares `least` metres wide and up to `sizes - 1` times twice that, `far` metres around
+# somebody. Room for more than can be seen at once is what lets one turn round without
+# anything being made again.
+# no example: says its type where it is made - proven by test_there_is_never_a_hole
+public define new_roam given thing (least: number, sizes: number, far: f32, room: number, fine: f32 = 2) -> Roam<thing>:
+    require least > 0 and sizes > 0 and sizes < 30 and far > 0 and room > 0 and fine > 0
+    Roam{least: least, sizes: sizes, far: far, fine: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, at_once: 1, lost: 0}
+
+# --- Squares ---
+
+public define width_of given thing (r: Roam<thing>, s: Square) -> number: r.least << s.size
+
+# The square of a size that a place lies in.
+# no example: needs a roam - proven by test_far_away_is_as_exact_as_at_home
+public define square_at given thing (r: Roam<thing>, home: Home, at: Vec3, size: number) -> Square:
+    wide = r.least << size
+    Square{size: size, i: (home.east + whole_of(at.x)) // wide, k: (home.south + whole_of(at.z)) // wide}
+
+# The corner of a square where x and z are least, counted from `home`.
+# no example: needs a roam - proven by test_far_away_is_as_exact_as_at_home
+public define low_of given thing (r: Roam<thing>, home: Home, s: Square) -> Vec3:
+    wide = r.least << s.size
+    vec3(s.i * wide - home.east, 0, s.k * wide - home.south)
+
+# A name for a square, to keep what somebody has changed there in a table: that is little,
+# and all there is to save of a world.
+public define name_of(s: Square) -> text:
+    example name_of(Square{size: 0, i: -3, k: 12}) is "0 -3 12"
+    "{s.size} {s.i} {s.k}"
+
+# How far it is from a place to the nearest of a square. How high the place is over the
+# ground counts too.
+# no example: needs a roam - proven by test_what_is_near_is_fine
+public define far_off given thing (r: Roam<thing>, home: Home, s: Square, at: Vec3) -> f32:
+    low = low_of(r, home, s)
+    wide: f32 = r.least << s.size
+    x = outside(at.x - low.x, wide)
+    z = outside(at.z - low.z, wide)
+    sqrt(x * x + at.y * at.y + z * z)
+
+define outside(x: f32, wide: f32) -> f32: if x < 0 then 0 - x else if x > wide then x - wide else 0
+
+define whole_of(x: f32) -> number: to_whole(floor(x))
+
+# --- Far from the middle ---
+
+home_steps = 256
+
+# The same home until somebody is `within` metres from it no longer, and then one right by
+# them. When it is another, add `moved(home, new)` to every place there is in the game.
+public define home_near(home: Home, at: Vec3, within: f32 = 1000) -> Home:
+    example home_near(Home{east: 0, south: 0}, vec3(900, 5, -900)) is Home{east: 0, south: 0}
+    example home_near(Home{east: 0, south: 0}, vec3(1100, 5, 0)).east is 1024
+    if abs(at.x) < within and abs(at.z) < within: return home
+    Home{east: (home.east + whole_of(at.x)) // home_steps * home_steps, south: (home.south + whole_of(at.z)) // home_steps * home_steps}
+
+public define moved(old: Home, new: Home) -> Vec3:
+    example moved(Home{east: 0, south: 256}, Home{east: 1024, south: 0}) is vec3(-1024, 0, 256)
+    vec3(old.east - new.east, 0, old.south - new.south)
+
+# --- What is there ---
+
+# The places of the things, found by their squares. Twice as long as there are things, at
+# least, so that there is always an empty place to stop at.
+define empty_index(room: number) -> list of number:
+    edit long = 16
+    loop:
+        if long >= room * 2: break
+        long = long * 2
+    loop _i in 0 until long: collect 0
+
+define first_look(s: Square, long: number) -> number:
+    a = wrapped((s.i * 73856093 ^ s.k * 19349663 ^ s.size * 83492791) * 2654435761)
+    (a >> 16) & (long - 1)
+
+# Where in `things` that of a square is, or -1.
+# no example: needs a roam - proven by test_there_is_never_a_hole
+public define made_at given thing (r: Roam<thing>, s: Square) -> number:
+    long = length(r.index)
+    edit at = first_look(s, long)
+    edit slot = r.index[at] - 1
+    loop:
+        if slot < 0 or r.squares[slot] is s: break
+        at = (at + 1) & (long - 1)
+        slot = r.index[at] - 1
+    slot
+
+define remember given thing (edit r: Roam<thing>, slot: number):
+    long = length(r.index)
+    edit at = first_look(r.squares[slot], long)
+    loop:
+        if r.index[at] is 0: break
+        at = (at + 1) & (long - 1)
+    r.index[at] = slot + 1
+
+# --- Walking ---
+
+type Asked: square: Square, haste: f32
+
+# Finds out what is to be seen from `eye` and what is missing. `eye` is counted from `home`,
+# and its y is how high it is over the ground. `going` is how far it gets in the time that
+# things may take to be made, a second or so: what lies there is asked for already.
+# Where the small squares are missing the large one they lie in is shown.
+# no example: changes what it is given - proven by test_there_is_never_a_hole
+public define walk given thing (edit r: Roam<thing>, home: Home, eye: Vec3, going: Vec3 = vec3(0, 0, 0)):
+    r.turn += 1
+    turn = r.turn
+    ahead = vec3(eye.x + going.x, eye.y, eye.z + going.z)
+    edit shown: list of number = []
+    edit asked: list of Asked = []
+    edit open: list of Square = []
+    loop s in largest_near(r, home, eye, ahead): open = append(open, s)
+    edit n = 0
+    loop:
+        if n >= length(open): break
+        s = open[n]
+        n += 1
+        slot = made_at(r, s)
+        off = nearest(r, home, s, eye, ahead)
+        haste = off / (r.least << s.size)
+        if slot < 0:
+            asked = append(asked, Asked{square: s, haste: haste})
+            continue
+        r.wanted[slot] = turn
+        # An old one is shown until there is a new one, and that comes first of all.
+        if r.late[slot]: asked = append(asked, Asked{square: s, haste: haste - 1000})
+        if s.size is 0 or haste >= r.fine:
+            shown = append(shown, slot)
+            continue
+        edit whole = true
+        loop q in 0 until 4:
+            small = quarter(s, q)
+            there = made_at(r, small)
+            if there < 0:
+                whole = false
+                asked = append(asked, Asked{square: small, haste: nearest(r, home, small, eye, ahead) / (r.least << small.size)})
+            else:
+                r.wanted[there] = turn
+        if whole:
+            loop q in 0 until 4: open = append(open, quarter(s, q))
+        else:
+            shown = append(shown, slot)
+    r.shown = shown
+    if length(asked) > 1: asked = sorted(asked, order_of{less: (a: Asked, b: Asked): a.haste < b.haste})
+    r.missing = loop a in asked: collect a.square
+
+define quarter(s: Square, q: number) -> Square: Square{size: s.size - 1, i: s.i * 2 + q % 2, k: s.k * 2 + q // 2}
+
+define nearest given thing (r: Roam<thing>, home: Home, s: Square, eye: Vec3, ahead: Vec3) -> f32:
+    a = far_off(r, home, s, eye)
+    b = far_off(r, home, s, ahead)
+    if a < b then a else b
+
+# The largest squares that are near enough. How high the eye is does not make them fewer.
+define largest_near given thing (r: Roam<thing>, home: Home, eye: Vec3, ahead: Vec3) -> list of Square:
+    size = r.sizes - 1
+    a = vec3(eye.x, 0, eye.z)
+    b = vec3(ahead.x, 0, ahead.z)
+    low = square_at(r, home, vec3(min(a.x, b.x) - r.far, 0, min(a.z, b.z) - r.far), size)
+    top = square_at(r, home, vec3(max(a.x, b.x) + r.far, 0, max(a.z, b.z) + r.far), size)
+    edit out: list of Square = []
+    loop k in low.k to top.k:
+        loop i in low.i to top.i:
+            s = Square{size: size, i: i, k: k}
+            if nearest(r, home, s, a, b) < r.far: out = append(out, s)
+    out
+
+# Makes what is missing, the most urgent first, for about `ms` milliseconds and at least
+# one each time, on every core. Answers with the places in `things` of the new ones, which
+# are shown after the next `walk`. `make` may only look at the square and at what does not
+# change, or the world is another when one comes back.
+# no example: changes what it is given - proven by test_there_is_never_a_hole
+public define fill given thing (edit r: Roam<thing>, ms: f32, make: function(Square) -> thing) -> list of number:
+    edit new: list of number = []
+    began = monotonic_ms()
+    edit done = 0
+    loop:
+        left = length(r.missing) - done
+        if left <= 0: break
+        from = monotonic_ms()
+        count = min(left, r.at_once)
+        missing = r.missing
+        edit made: list of maybe thing = loop _i in 0 until count: collect none
+        if count is 1: made[0] = some(make(missing[done]))
+        else:
+            loop parallel i in 0 until count: made[i] = some(make(missing[done + i]))
+        loop i in 0 until count:
+            choose made[i]:
+                some(it) then:
+                    slot = keep_it(edit r, missing[done + i], it)
+                    if slot >= 0: new = append(new, slot)
+                none then continue
+        done += count
+        now = monotonic_ms()
+        # As many at a time as there is time for: it differs between machines and things.
+        if now - from > ms and r.at_once > 1: r.at_once = r.at_once // 2
+        else if (now - from) * 2 < ms and count is r.at_once and r.at_once < 32: r.at_once = r.at_once * 2
+        if now - began + (now - from) > ms: break
+    r.missing = part(r.missing, done, length(r.missing))
+    new
+
+# Its place: that of the old one, a new one, or that of whom nobody has asked for the longest.
+# -1 when all there is room for is seen, and then what is there will have to do.
+define keep_it given thing (edit r: Roam<thing>, s: Square, it: thing) -> number:
+    edit slot = made_at(r, s)
+    if slot < 0:
+        if length(r.squares) < r.room:
+            slot = length(r.squares)
+            r.squares = append(r.squares, s)
+            r.things = append(r.things, it)
+            r.wanted = append(r.wanted, r.turn)
+            r.late = append(r.late, false)
+            remember(edit r, slot)
+            return slot
+        edit oldest = r.turn
+        loop i, turn in r.wanted:
+            if turn < oldest:
+                oldest = turn
+                slot = i
+        if slot < 0: return -1
+        r.lost += 1
+        r.squares[slot] = s
+        r.wanted[slot] = r.turn
+        r.index = empty_index(r.room)
+        loop i in 0 until length(r.squares): remember(edit r, i)
+    r.things[slot] = it
+    r.late[slot] = false
+    slot
+
+# How many squares are to be made before all that is near is as fine as it should be.
+public define waiting given thing (r: Roam<thing>) -> number: length(r.missing)
+
+# Something is another in the world between two corners, counted from `home`: what is made
+# of it is made again as soon as somebody is near, and shown as it was until then.
+# no example: changes what it is given - proven by test_what_is_changed_is_made_again
+public define look_again given thing (edit r: Roam<thing>, home: Home, low: Vec3, top: Vec3):
+    loop slot in 0 until length(r.squares):
+        s = r.squares[slot]
+        at = low_of(r, home, s)
+        wide: f32 = r.least << s.size
+        if at.x <= top.x and at.z <= top.z and at.x + wide >= low.x and at.z + wide >= low.z: r.late[slot] = true
+
+# ----- Tests (`orbit test` runs these) -----
+
+start = Home{east: 0, south: 0}
+
+define same(s: Square) -> Square: s
+
+# How many of those that are shown a place lies in.
+define over(r: Roam<Square>, home: Home, p: Vec3) -> number:
+    edit count = 0
+    loop slot in r.shown:
+        s = r.things[slot]
+        if square_at(r, home, p, s.size) is s: count += 1
+    count
+
+define test_there_is_never_a_hole():
+    edit r: Roam<Square> = new_roam(32, 5, 700, 400)
+    walk(edit r, start, vec3(0, 2, 0))
+    loop _i in 0 until 200:
+        _ = fill(edit r, 0, same)
+        walk(edit r, start, vec3(0, 2, 0))
+    require waiting(r) is 0
+    loop step in 0 until 400:
+        eye = vec3(step * 9, 2, step * 4)
+        walk(edit r, start, eye, vec3(9, 0, 4))
+        loop p in [vec3(3, 0, 5), vec3(-90, 0, 40), vec3(300, 0, -200), vec3(-20, 0, -420)]:
+            require over(r, start, vec3(eye.x + p.x, 0, eye.z + p.z)) is 1
+        _ = fill(edit r, 0, same)
+    require length(r.things) <= 400 and r.lost > 100
+
+define test_what_is_near_is_fine():
+    edit r: Roam<Square> = new_roam(32, 5, 700, 1000)
+    eye = vec3(1000, 0, -333)
+    loop _i in 0 until 400:
+        walk(edit r, start, eye)
+        _ = fill(edit r, 1, same)
+    loop slot in r.shown:
+        s = r.squares[slot]
+        off = far_off(r, start, s, eye)
+        require off >= 2 * width_of(r, s) or s.size is 0
+        # The one it is a quarter of is nearer than four of its widths.
+        require s.size is 4 or off < 5.5 * width_of(r, s)
+
+define test_far_away_is_as_exact_as_at_home():
+    edit r: Roam<Square> = new_roam(32, 3, 200, 200)
+    there = Home{east: 4000000 * 256, south: -7000000 * 256}
+    walk(edit r, there, vec3(5, 0, 5))
+    loop s in r.missing:
+        require square_at(r, there, add(low_of(r, there, s), vec3(0.25, 0, 0.25)), 2) is s
+    new = home_near(there, vec3(3000.5, 0, 0))
+    by = moved(there, new)
+    require square_at(r, new, add(vec3(3000.5, 0, 0), by), 0) is square_at(r, there, vec3(3000.5, 0, 0), 0)
+
+define test_what_is_changed_is_made_again():
+    edit r: Roam<number> = new_roam(100, 1, 250, 100)
+    loop _i in 0 until 50:
+        walk(edit r, start, vec3(50, 0, 50))
+        _ = fill(edit r, 0, (_s: Square) -> number: 1)
+    look_again(edit r, start, vec3(10, 0, 10), vec3(20, 0, 20))
+    walk(edit r, start, vec3(50, 0, 50))
+    require waiting(r) is 1 and length(r.shown) > 20
+    _ = fill(edit r, 0, (_s: Square) -> number: 2)
+    walk(edit r, start, vec3(50, 0, 50))
+    require waiting(r) is 0
+    require r.things[made_at(r, Square{size: 0, i: 0, k: 0})] is 2 and r.things[made_at(r, Square{size: 0, i: 1, k: 0})] is 1
