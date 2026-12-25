@@ -9,7 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
   rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
   and forests, and the towns and woods of `examples/continent` are dressed with them.
-- **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+- **`playset` kit** (`kits/playset`, needs `use playset`) - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
   near by and one for far away. `examples/playset` is a land with towns and castles of them.
 - **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
   painted ones, with strokes that hold from the street and from far above.
