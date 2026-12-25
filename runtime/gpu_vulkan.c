@@ -246,6 +246,9 @@ static void turn_done(void) {
         second_orders += orders;
         second_handing += handing;
         if (took > second_worst) second_worst = took;
+#ifdef __ANDROID__
+        wnd_worked(took);
+#endif
     }
     if (now - second_at >= 1000) {
         if (second_at && second_turns) {

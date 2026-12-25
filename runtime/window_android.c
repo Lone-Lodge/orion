@@ -18,6 +18,7 @@
 #include <android/native_activity.h>
 #include <android/native_window.h>
 #include <android/window.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -230,6 +231,28 @@ i64 wnd_pump(void) {
         if (a[0] == EV_FINGER_UP) mouse = 0;
     }
     return still_open;
+}
+
+/* A telephone gives a program that rests between its pictures a slow core, and then the picture
+ * that has much to do comes late. So it is told how long each took and how long it may take: a
+ * turn of a screen that shows 120 a second. Android 13 and later; before that nothing is said. */
+void wnd_worked(double ms) {
+    typedef void *(*manager_of)(void);
+    typedef void *(*session_of)(void *manager, const int32_t *threads, size_t count, int64_t wanted);
+    static int (*tell_of)(void *session, int64_t took);
+    static void *session;
+    static int asked;
+    if (!asked) {
+        asked = 1;
+        void *lib = dlopen("libandroid.so", RTLD_NOW);
+        manager_of manager = lib ? (manager_of)dlsym(lib, "APerformanceHint_getManager") : NULL;
+        session_of begin = lib ? (session_of)dlsym(lib, "APerformanceHint_createSession") : NULL;
+        tell_of = lib ? (int (*)(void *, int64_t))dlsym(lib, "APerformanceHint_reportActualWorkDuration") : NULL;
+        int32_t me = gettid();
+        if (manager && begin && tell_of && manager()) session = begin(manager(), &me, 1, 8333333);
+    }
+    /* A program that has rested did not work all that time. */
+    if (session && ms > 0 && ms < 100) tell_of(session, (int64_t)(ms * 1e6));
 }
 
 i64 wnd_close(void) {

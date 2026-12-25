@@ -83,5 +83,8 @@ enum { LOOK_DEEP = 1, LOOK_LIGHT = 2, LOOK_PLAIN = 4 };
 /* The window's own handles, for the card: the window, and what it belongs to. */
 extern void *wnd_handle(int which);
 extern i64 wnd_width(void), wnd_height(void);
+#ifdef __ANDROID__
+extern void wnd_worked(double ms); /* on a picture */
+#endif
 
 #endif
