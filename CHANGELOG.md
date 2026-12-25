@@ -101,6 +101,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
+  it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
   lookups among 16,000 keys take 5 ms, and took 4 seconds. Taking a key out no longer makes the
   whole index again.
