@@ -133,7 +133,11 @@ function orionHost(write, version = 0) {
     host_live_version: () => 0, host_live_stamp: () => -1, host_live_read: () => {}, host_live_wrote: () => {},
     host_live_open: () => -1, host_live_next: () => -1, host_live_question: () => {}, host_live_answer: () => {},
   };
-  if (typeof orionLive !== 'undefined') Object.assign(host.env, orionLive.env(host));
+  if (typeof orionLive !== 'undefined') {
+    Object.assign(host.env, orionLive.env(host));
+    const here = write;
+    write = (text, isError) => { here(text, isError); orionLive.said(text); };
+  }
   host.close = () => speakers.close();
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.

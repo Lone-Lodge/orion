@@ -19,12 +19,15 @@ const KEYS = [null,
 
 // The canvas: how large it is, and what is done in it.
 function screenWindow(canvas) {
-  const events = [];
+  const events = [], held = new Set();
   let now = {}, stops = null;
   const scale = () => devicePixelRatio || 1;
   const add = (kind, key = 0, x = 0, y = 0, text = '') => {
     const last = events[events.length - 1];
     if (kind === EVENT.move && last && last.kind === kind) events.pop();
+    if (kind === EVENT.keyDown) held.add(key);
+    if (kind === EVENT.keyUp) held.delete(key);
+    if (kind === EVENT.blur) held.clear();
     if (events.length >= 512) events.shift();
     events.push({ kind, key, x: Math.round(x), y: Math.round(y), text });
   };
@@ -39,11 +42,12 @@ function screenWindow(canvas) {
   };
   const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
   const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
-  const open = () => {
+  const open = (keys = []) => {
     if (stops) stops.abort();
     stops = new AbortController();
     fit();
     events.length = 0;
+    for (const key of keys) add(EVENT.keyDown, key);
     canvas.style.touchAction = 'none';
     if (canvas.tabIndex < 0) canvas.tabIndex = 0;
     canvas.style.outline = 'none';
@@ -75,7 +79,7 @@ function screenWindow(canvas) {
     on(canvas, 'blur', () => add(EVENT.blur));
   };
   return {
-    open, fit, scale,
+    open, fit, scale, held,
     close: () => { if (stops) stops.abort(); },
     next: () => { now = events.shift() || { kind: 0 }; return now.kind; },
     get now() { return now; },
@@ -359,7 +363,7 @@ async function screenProgram(canvas, wasm, write, version = 0) {
   };
 
   const screen = {
-    window_open: (at, n) => { open = true; document.title = text(at, n); page.open(); return 1; },
+    window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,
     window_height: () => canvas.height,
@@ -430,6 +434,7 @@ async function screenProgram(canvas, wasm, write, version = 0) {
 
   const program = {
     canvas,
+    held: [],   // the keys that are down already
     start: async () => {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
@@ -440,6 +445,8 @@ async function screenProgram(canvas, wasm, write, version = 0) {
   };
   if (live) {
     Object.assign(program, {
+      host,
+      keys: () => [...page.held],
       turned: null,
       ended: null,
       is_going: () => open && !failed,
@@ -448,7 +455,7 @@ async function screenProgram(canvas, wasm, write, version = 0) {
         if (card) card.again();
         failed = null;
         open = true;
-        page.open();
+        page.open(program.keys());
         turn();
       },
       drop: () => {

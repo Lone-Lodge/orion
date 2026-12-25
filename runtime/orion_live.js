@@ -6,7 +6,7 @@ const orionLive = (() => {
   const page = Math.random().toString(36).slice(2), files = new Map(), questions = [], decoder = new TextDecoder();
   const url = (what, words = {}) => `/orion/${what}?${new URLSearchParams({ page, ...words })}`;
   const send = (what, words, body) => fetch(url(what, words), { method: 'POST', headers: { 'X-Orion': '1' }, body }).catch(() => null);
-  let stamps = 0, version = 1, running = null, said = null;
+  let stamps = 0, version = 1, running = null, said = null, printed = '';
 
   // The program cannot wait, so what it has not seen before is fetched while it stands still.
   // It is only from this computer, and only the first time.
@@ -66,12 +66,13 @@ const orionLive = (() => {
     };
     const begin = () => {
       old.turned = old.ended = null;
+      made.held = old.keys();
       old.stop();
       turns = 0;
       made.ended = (e) => back(e.message);
       made.turned = () => {
         if (++turns === 1 && cover) cover.remove();
-        if (turns < 5) return;
+        if (turns < 5 || (made.host.has_bridge && !files.has(`live/took.${number}`))) return;
         made.turned = made.ended = null;
         version = number;
         old.drop();
@@ -85,8 +86,9 @@ const orionLive = (() => {
     old.ended = begin;
     old.turned = () => {
       if (++turns === 1) { cover = coverOf(old.canvas); want(number); }
-      // One that has no bridge does not know that it is to leave.
-      else if (files.has(`live/state.${number}`) || turns === 3) begin();
+      // One that has no bridge does not know that it is to leave, and one that has may be
+      // between two steps.
+      else if (files.has(`live/state.${number}`) || turns >= (old.host.has_bridge ? 300 : 3)) begin();
     };
   });
 
@@ -150,7 +152,7 @@ const orionLive = (() => {
         bytes(at, from.length).set(from);
       };
       return {
-        host_live_version: () => host.version || version,
+        host_live_version: () => { host.has_bridge = true; return host.version || version; },
         host_live_stamp: (at, n) => fileOf(text(at, n)).stamp,
         host_live_read: (at, n, room) => {
           const name = text(at, n), file = fileOf(name);
@@ -172,7 +174,11 @@ const orionLive = (() => {
         host_live_answer: (who, at, n) => { send('answer', { who }, bytes(at, n).slice()); },
       };
     },
-    said: (text) => { send('said', {}, text); },
+    // To the terminal too, in the order it was printed and not a line at a time.
+    said: (text) => {
+      if (!printed) setTimeout(() => { send('said', {}, printed); printed = ''; }, 50);
+      printed += text;
+    },
     begun: (program) => { running = program; },
     // A page in a tab behind others gets no pictures to draw, and is to answer all the same.
     soon: (then) => {
