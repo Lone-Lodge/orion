@@ -1,0 +1,76 @@
+# path
+
+Who is to go somewhere finds the way there, also when a wall has just come down. On top of
+[`physics`](../physics) and [`world`](../world).
+
+```orion
+type Game: who: World, bodies: Column<Body>, space: Space, paths: Paths
+
+edit g = Game{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), paths: new_paths(vec3(-40, 0, -40), vec3(40, 0, 40))}
+
+put(edit g.paths.walkers, g.who, id, walker(vec3(0, 0, 0), vec3(10, 0, 5)))
+
+survey(edit g.paths, g.bodies, g.space, g.who)
+guide(edit g.paths, g.who)
+```
+
+After `guide` every `Walker` has a `wish`: the way and the speed to go now. `survey` is called
+once in every step, and a new `goal` may be set at any time.
+
+- **The map makes itself** of what stands in `physics`: ground, boxes, hulls, houses of
+  thousands of stones. Nothing has to be marked or built beforehand.
+- **It follows what happens.** A stone that is gone, a wall that is built, rubble that has
+  come to rest: only the squares around it are made again, and only those whose way it
+  matters to look for another. What moves is not on the map until it lies still.
+- **More than one floor.** One can go under a gate and over it, up a stair and in below it.
+- **Who cannot get there goes as near as possible**, `reaches` is false, and it goes on by
+  itself when a way opens. `can_reach` is known already, so asking costs next to nothing.
+- **Nobody walks into anybody.** Those who meet both give way, and to the same side. Who has
+  come steps aside for the others, and who has been held up for long squeezes through.
+- **The answer is the same every time**, on one core, on all of them and on the web. `Paths`
+  is a value: `kept = g` keeps the moment, and squares that are alike are shared.
+
+| | |
+|---|---|
+| the map | `new_paths` `survey` |
+| ask it | `way` `can_reach` `height_at` `spots` |
+| those who walk | `walker` `guide` |
+
+`spots(paths, place, 60, 0.9)` answers where sixty can stand around a place, for a crowd that
+is to come to the same one.
+
+## With figures
+
+`motion` goes where `wish` says, and gets its ground from the map, rubble and stairs with it:
+
+```orion
+survey(edit g.paths, g.bodies, g.space, g.who)
+update_with(edit g.paths.walkers, g.crowd.figures, g.who, (w: Walker, f: Figure) -> Walker: Walker{..w, at: f.at, speed: f.speed})
+guide(edit g.paths, g.who)
+update_with(edit g.crowd.figures, g.paths.walkers, g.who, (f: Figure, w: Walker) -> Figure: Figure{..f, wish: w.wish})
+paths = g.paths
+lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, 0), 1 / 60)
+```
+
+Set `minds: 4294967293` to walk over those who have fallen: `motion` gives their bodies bit 2.
+`examples/seekers` is a village to try it in.
+
+## For whom the map is made
+
+A map is for one size: `new_paths(low, high, wide, tall)`. Give a giant or a mouse one of its
+own. `climb` is the highest step, `steep` how flat it is where one can stand, and `lowest`
+the height of the water. Set them before the first `survey`.
+
+## How long it takes
+
+In a village of 6,000 stones, 68 by 64 metres, on four cores of a cloud machine: the whole
+map 15 ms once, then nearly nothing until something changes. A way across it is found in
+less than a millisecond, and sixty who walk take half of one in a step. `plans` is how many
+get a new way in one step, and `tiles` how many squares are made again.
+
+## What it does not do
+
+- Jump, climb, swim, or open doors.
+- Grow: the map has the corners it was given.
+- Get out of the way of what comes flying.
+- Prefer a road to the grass beside it.
