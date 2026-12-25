@@ -213,7 +213,7 @@ define town_step(edit l: Land):
     # The walls last: they have a gate where a road goes through.
     if w.next >= length(l.marks):
         loop p in l.pulls:
-            if p.kind is "wall": w.built = append(w.built, wall_hold(w.land, p, l.built))
+            if p.kind is "wall" or p.kind is "fence": w.built = append(w.built, wall_hold(w.land, p, l.built))
         w.stage = 3
     l.work = w
 
@@ -228,8 +228,6 @@ define ground_step(edit l: Land):
     l.built = w.built
     l.folk = folk_of(l)
     l.bridges = []
-    loop p in l.pulls:
-        if p.kind is "fence": l.bridges = l.bridges + fence_parts(l.terrain, p)
     w.stage = 4
     w.next = 0
     l.work = w
@@ -384,8 +382,9 @@ define wall_hold(t: Terrain, p: Pull, before: list of Hold) -> Hold:
     loop q in t.lines:
         if q.kind is not "road" or distance(q.points[0], middle) > far + 130: continue
         loop i in 1 until length(q.points):
-            loop k in 0 until 5:
-                s = mix(q.points[i - 1], q.points[i], k / 5)
+            many = max(1, to_whole(distance(q.points[i - 1], q.points[i]) / 3))
+            loop k in 0 until many:
+                s = mix(q.points[i - 1], q.points[i], k / many)
                 if distance(s, middle) < far + 10: streets = append(streets, vec3(s.x, 0, s.z))
     loop s in streets: ground = (ground * 31 + to_whole(s.x * 4) + to_whole(s.z * 4) * 7 + 100000000) % 1000000007
     mark = Mark{id: line_ids + p.id, kind: "line", at: middle, size: far}
@@ -393,10 +392,11 @@ define wall_hold(t: Terrain, p: Pull, before: list of Hold) -> Hold:
         if h.mark is mark and h.ground is ground: return h
     paint = roofs[p.id % 4]
     there = terrain_in(t, vec2(middle.x - far - 20, middle.z - far - 20), vec2(middle.x + far + 20, middle.z + far + 20))
-    edit out = loop s in wall_stands(there, Line{..draw_plan(p.id, "wall", way.points)}, streets, paint) where not is_wet(there, s.at): collect s
+    edit out = loop s in wall_stands(there, Line{..draw_plan(p.id, "wall", way.points)}, streets, paint, p.kind is "fence") where not is_wet(there, s.at): collect s
     many = max(1, to_whole(long / 44))
     closed = distance(p.points[0], p.points[length(p.points) - 1]) < 1
     loop n in 0 to many:
+        if p.kind is "fence": break
         at = spline_at(way, long * n / many).at
         if closed and n is many or is_wet(there, at) or nearest_of(streets, at) < 9: continue
         out = append(out, toy_at(Toy.turret, vec3(at.x, high_at(there, at), at.z), chance_of(n), paint))
@@ -407,38 +407,6 @@ define is_wet(t: Terrain, p: Vec3) -> truth:
     g.high < 0.6 or g.high < g.water
 
 # Posts and two rails, that stop where a road goes through or there is water.
-define fence_parts(t: Terrain, p: Pull) -> list of Shown:
-    edit out: list of Shown = []
-    way = spline(p.points, 3)
-    long = spline_length(way)
-    count = max(1, to_whole(long / 3))
-    wood = vec3(0.45, 0.3, 0.17)
-    edit before = vec3(0, 0, 0)
-    edit goes = false
-    loop n in 0 to count:
-        s = spline_at(way, long * n / count).at
-        at = vec3(s.x, high_at(t, s), s.z)
-        if is_wet(t, s) or is_on_road(t, s):
-            goes = false
-            continue
-        tall = 1.25 + 0.2 * chance_of(p.id * 7 + n)
-        out = append(out, Shown{at: add(at, vec3(0, tall * 0.5 - 0.15, 0)), turned: part_turn(vec3(0, 1, 0), chance_of(n)), size: vec3(0.2, tall, 0.2), paint: wood})
-        if goes:
-            loop high in [0.45, 0.9]:
-                a = add(before, vec3(0, high, 0))
-                b = add(at, vec3(0, high + 0.08 * chance_of(n * 3) - 0.04, 0))
-                out = append(out, Shown{at: mix(a, b, 0.5), turned: facing(sub(b, a)), size: vec3(0.07, 0.15, distance(a, b) + 0.25), paint: scale(wood, 1.15)})
-        before = at
-        goes = true
-    out
-
-define is_on_road(t: Terrain, p: Vec3) -> truth:
-    loop q in t.lines:
-        if q.kind is not "road" or distance(vec3(q.points[0].x, 0, q.points[0].z), vec3(p.x, 0, p.z)) > 130: continue
-        loop i in 1 until length(q.points):
-            if off_line(q.points[i - 1], q.points[i], p) < q.wide * 0.5 + 0.6: return true
-    false
-
 # The nearest point of all lines, or the nearest place on one where a new point can be.
 define grip_at(pulls: list of Pull, p: Vec3, far: f32) -> Grip:
     near = max(4, far * 0.028)
@@ -514,7 +482,7 @@ define pull_line(edit l: Land, p: Vec3):
     g.moved = true
     l.grip = g
     l.pulls[g.pull] = q
-    if q.kind is "wall" and length(q.points) > 1:
+    if (q.kind is "wall" or q.kind is "fence") and length(q.points) > 1:
         new = wall_hold(l.wild, q, [])
         l.built = append((loop h in l.built where h.mark.id is not new.mark.id: collect h), new)
 
@@ -612,7 +580,7 @@ define town_stands(t: Terrain, m: Mark, lines: list of Line, roads: list of Line
                 p = add(a, vec3(r.x * 6.2, 0, r.y * 6.2))
                 out = append(out, ToyAt{thing: if k is 4 then Toy.hay else Toy.stall, at: on_land(p), turned: towards(vec3(0 - r.x, 0, 0 - r.y)), size: 0.9, paint: roofs[k % 4]})
         else if q.kind is "wall":
-            out = out + wall_stands(t, q, streets, paint)
+            out = out + wall_stands(t, q, streets, paint, false)
     loop n, q in fields:
         if n % 5 is 2: out = append(out, toy_at(Toy.hay, on_land(mix(q.points[0], q.points[2], 0.5)), chance_of(n), paint))
         if n is 0: out = append(out, ToyAt{thing: Toy.mill, at: on_land(add(q.points[0], scale(sub(m.at, q.points[0]), 0.02))), turned: towards(vec3(0.3, 0, 1)), size: 1.15, paint: paint})
@@ -624,7 +592,7 @@ define nearest_of(all: list of Vec3, p: Vec3) -> f32:
     least
 
 # A wall in pieces four metres long, with a gate where a street goes through.
-define wall_stands(t: Terrain, q: Line, streets: list of Vec3, paint: Vec3) -> list of ToyAt:
+define wall_stands(t: Terrain, q: Line, streets: list of Vec3, paint: Vec3, low: truth) -> list of ToyAt:
     edit out: list of ToyAt = []
     way = straight(loop p in q.points: collect vec3(p.x, 0, p.z))
     long = spline_length(way)
@@ -636,7 +604,10 @@ define wall_stands(t: Terrain, q: Line, streets: list of Vec3, paint: Vec3) -> l
         at = vec3(s.at.x, high_at(t, s.at), s.at.z)
         if at.y < 0.6: continue
         along = vec3(s.ahead.z, 0, 0 - s.ahead.x)
-        if not is_open[n]: out = append(out, ToyAt{thing: Toy.wall, at: at, turned: towards(along), size: each / 4 * 1.03, paint: paint})
+        if not is_open[n]: out = append(out, ToyAt{thing: if low then Toy.fence else Toy.wall, at: at, turned: towards(along), size: each / 4 * 1.03, paint: paint})
+        # A fence has one small gate where a road goes through, and what is left of the gap is free.
+        else if low:
+            if not is_open[(n + 1) % count]: out = append(out, ToyAt{thing: Toy.wicket, at: at, turned: towards(along), size: each / 4, paint: paint})
         # In the middle of the gap, if it is no wider than a gate.
         else if not is_open[(n + count - 1) % count]:
             edit wide = 1
