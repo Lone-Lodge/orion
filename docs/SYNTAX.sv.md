@@ -272,6 +272,9 @@ define work() -> text:
   skrivs det ut: `wrapped(h * 31 + c)` gäller de `+`, `-` och `*` som står inom parentesen,
   inte dem i en funktion som anropas där. `u8`, `u16`, `u32` och `i8` … går alltid runt vid sin
   egen bredd, och `<<` flyttar bitar.
+- Står en `u8` bredvid ett `number` blir svaret `number`: `70000 + b` är 70200. Bara ett tal
+  som skrivs ut och får plats tar den andras typ, så `b + 100` går runt. Ett namn som bara
+  börjat som en `u8` tar inte emot ett större tal: skriv `edit d: number = b`.
 - `number` är vardagstalet, med 64 bitar. `f32` är ett tal med 32, för mycket data och för
   grafikkort. Med en `f32`, ett helt tal eller ett skrivet tal blir svaret `f32`; med en
   `number` som har decimaler blir det `number`. Jämförs en `f32` med något sker det i 32
@@ -289,6 +292,7 @@ define work() -> text:
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
   först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
   `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
+- `slot_get("mus", d)` svarar med det som lagts i sloten, eller med `d` när den är tom.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
 
