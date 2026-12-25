@@ -16,6 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   stereo, once or going round, at any speed.
 - **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
 - **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
+- **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
+  air that goes round what stands there. Effects of your own are functions in Orion.
+  `examples/blaze` is a village to light, put out and blow up.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
