@@ -544,14 +544,16 @@ function screenCard(device, adapter, canvas) {
 
 // How fast a page goes, in a corner of it, so that whoever sees it lag can say what it is.
 // A press on it shows the card, and what the program and the card take for each picture.
+// The number in `data-meter` is how far down it is, below what the page itself has at the top.
 const orionMeter = {
   card: null, box: null, open: false, since: 0, turns: 0, own: 0, worst: 0,
-  show(card) {
+  show(card, top) {
     this.card = card;
     if (this.box) return;
     this.box = document.createElement('button');
     this.box.id = 'orion_meter';
-    this.box.style.cssText = 'position:fixed;right:10px;top:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
+    this.box.style.cssText = 'position:fixed;right:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
+    this.box.style.top = `${top}px`;
     this.box.textContent = '–';
     this.box.addEventListener('click', () => { this.open = !this.open; this.tell(); });
     document.body.append(this.box);
@@ -734,7 +736,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       exports = instance.exports;
       guarded = host.start(instance);
       if (live) live.begun(program);
-      if (canvas.dataset.meter !== undefined) orionMeter.show(card);
+      if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10);
       return { exports: guarded, code: await call('main') };
     },
   };
