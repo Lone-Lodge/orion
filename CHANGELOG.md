@@ -24,6 +24,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
   `command`, and `text_field_at`.
 - **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`mimic` orb** - figures move as somebody did in a recording: many times a second each finds the
+  moment that fits best where it is going, and goes over to it without a jump, with the feet
+  still where they stand. `mime_take` does one recording to its end. `examples/mimes` has five
+  minutes of people from Carnegie Mellon University's collection, and takes files of one's own.
+- **`bvh` orb** - reads `.bvh`, the files that recorded movements are often given away in.
+- **`add_movement` in `glb`** - a movement from stances that a program has made.
 - **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
   `.wav` is dropped in the page, or given to the program when it is run.
 - **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on

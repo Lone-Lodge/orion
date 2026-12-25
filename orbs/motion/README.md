@@ -66,8 +66,9 @@ knows the one before:
 
 A recording is a list of `Pose`. It says how every bone is turned and not how long it is,
 so it fits other builds. Before `bones`, change `all.poses[i]` and set `all.joints[i]` to
-`joints_of(build, pose)`, or `mix_pose` it first with what the rules say. Motion matching is to choose the pose, among many recorded, that is nearest to
-what a `Figure` and its `Feet` say already: speed, way, and where the feet are.
+`joints_of(build, pose)`, or `mix_pose` it first with what the rules say. [`mimic`](../mimic)
+does it with many recordings: it finds the moment that fits best where a `Figure` is going,
+many times a second, and holds the feet still that stand.
 
 ## How long it takes
 
