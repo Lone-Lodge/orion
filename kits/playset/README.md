@@ -27,7 +27,7 @@ seen_far(vista, copies(set.far.model, far, matte), some(paint))
   `sails_at()`: turn them round z.
 - **Goods** - `goods()` are what a place is dressed with: crates, sacks, bread, fish, firewood, benches, signs, washing, ferns and
   more. `toy_props` and `dressing("market homes")` are for the orb `dress`, and `toys_dressed` makes things of what it lays out.
-  They have no far form: draw them up to about 100 metres.
+  `toy_forms` and `toys_as` lay it all out in plain numbers, on another core if one likes. They have no far form: draw them up to about 100 metres.
 - **castle** - a ring of walls with towers and a gate, a keep and three spires, as a list of things. `ground` answers how high
   the ground is.
 - **Folk** - `folk_copies` from who, where, which way and how far they have gone: they need nothing that is kept. A crowd farther
