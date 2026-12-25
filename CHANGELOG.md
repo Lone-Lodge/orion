@@ -19,6 +19,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   third less than before. `examples/listen` is a house to walk through with the ears.
 - **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
   and are unpacked as they are heard.
+- **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
+  picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
+- **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
+  brows, eyes and cheeks, and `act_out` plays them on the whole face.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -403,6 +411,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
+- **Clouds seen from below** were one even grey. They now hang lower in some places, let light
+  through where they are thin, and are darker under each lump.
+- **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
+  smaller than a pixel now draw the mirror out instead.
+- **A beard in `face` has fewer strands farther away**, as the hair has: each was drawn from any distance.
+- **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
+  of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
+  before it draws fewer pixels, and does not keep fewer where that made nothing faster.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
