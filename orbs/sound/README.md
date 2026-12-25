@@ -26,7 +26,7 @@ speak(edit s)                       # once a turn of the game
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
-| recorded | `read_wav` `recorded` `looped` `looped_by` |
+| recorded | `recording_in` `read_wav` `recorded` `looped` `looped_by` |
 | how it comes and goes | `swell` `beat` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
 | notes and beats | `counted` `pitch_in` `plucked` `held_notes` `each_beats` |
@@ -68,14 +68,14 @@ on from the same beat with the dials as they are, and what the two have in commo
 ## Recorded sounds
 
 ```orion
-choose read_wav(asset_or(files, "door.wav", "")):
-    ok(door) then _ = play_at(edit s, recorded(door), at)
-    error(why) then print_line(why)
+door = recording_in(embed "door.wav")
+_ = play_at(edit s, recorded(door), at)
 ```
 
-`read_wav` takes the bytes of a .wav file, wherever they came from
+`recording_in` takes the bytes of a .wav file, wherever they came from
 ([`assets`](../assets/README.md) reads them while the game goes on), of 8 to 32 bits and at any
-rate. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
+rate. A file that is wrong is silent, and the log says why;
+`read_wav` hands you the reason instead. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
 play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
 without a gap, and `looped_by(engine, dial("speed", 1))` lets the game change its speed.
 

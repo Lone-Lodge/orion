@@ -106,6 +106,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `.wav` is dropped in the page, or given to the program when it is run.
 - **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
   models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
+  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`glb` orb** - models from Blender and other programs, with their pictures, bones and
   movements: thousands that stand still, or each in a stance of its own, bent by the card.
 - **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
