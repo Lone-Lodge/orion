@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`camera` orb** - eyes for games and films: through somebody's eyes, from behind without
+  ending up in a wall, from above, and cameras that are told as in a film (close-up, over
+  the shoulder, on a rail) and choose for themselves which one sees the hero best. A phone
+  can be the camera. In `render` an eye can lean and be out of focus. `examples/cabin` has
+  them all.
 =======
 - **`path` orb** - who is to go somewhere finds the way, over anything that stands in
   `physics`, and finds another when a wall falls or is built. Many at once keep out of each
