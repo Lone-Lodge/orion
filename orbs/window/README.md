@@ -32,6 +32,9 @@ loop e in s.events:
 with ctrl and V (cmd on a Mac), it comes as the event `paste` with the text in `key`. Ctrl and
 A, C or X come as `command`, with `key` "all", "copy" or "cut".
 
+**The whole screen**: `window_fills_screen(true)` takes it, without a frame, and `false` goes back.
+In a page it happens when somebody presses the next time, for a browser allows it only then.
+
 **A telephone's keyboard** comes up when a finger touches a place that was named with
 `text_field_at(x, y, width, height)` for this picture, and what is written comes as `text`.
 `text_is_written(false)` takes it away. The orb `ui` does both for its fields.

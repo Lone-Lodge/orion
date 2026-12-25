@@ -210,6 +210,29 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     return 1;
 }
 
+/* The frame is taken away and the window laid over all of the screen it stands on. */
+i64 wnd_fill(i64 on) {
+    static WINDOWPLACEMENT before;
+    if (!window) return 0;
+    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    int fills = !(style & WS_CAPTION);
+    if (fills == (on != 0)) return 0;
+    if (on) {
+        MONITORINFO screen = {.cbSize = sizeof screen};
+        before.length = sizeof before;
+        GetWindowPlacement(window, &before);
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &screen);
+        RECT r = screen.rcMonitor;
+        SetWindowLongPtrW(window, GWL_STYLE, style & ~(LONG_PTR)WS_OVERLAPPEDWINDOW);
+        SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+    } else {
+        SetWindowLongPtrW(window, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+        SetWindowPlacement(window, &before);
+        SetWindowPos(window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    return 0;
+}
+
 static void window_where(window_place *p) {
     WINDOWPLACEMENT is = {.length = sizeof is};
     GetWindowPlacement(window, &is);

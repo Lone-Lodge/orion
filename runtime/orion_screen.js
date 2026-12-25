@@ -150,6 +150,29 @@ function screenWindow(canvas) {
     keeps = on;
     if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
   };
+  // All of the page fills the screen, for what a telephone writes in stands beside the canvas,
+  // and the canvas fills the page. A browser allows it only shortly after somebody has pressed.
+  let wantsAll = false, styleBefore = null;
+  const fillNow = () => {
+    if (!wantsAll || document.fullscreenElement) return;
+    wantsAll = false;
+    Promise.resolve(document.documentElement.requestFullscreen?.()).catch(() => {});
+  };
+  const fill = (on) => {
+    wantsAll = on;
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (on && navigator.userActivation?.isActive) fillNow();
+  };
+  const filled = () => {
+    if (document.fullscreenElement && styleBefore === null) {
+      styleBefore = canvas.style.cssText;
+      canvas.style.cssText += ';position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;z-index:2147483647';
+    } else if (!document.fullscreenElement && styleBefore !== null) {
+      canvas.style.cssText = styleBefore;
+      styleBefore = null;
+    }
+    fit();
+  };
   const open = (keys = []) => {
     if (stops) stops.abort();
     stops = new AbortController();
@@ -192,7 +215,9 @@ function screenWindow(canvas) {
         fingers[fingers.indexOf(e.pointerId)] = null;
       }
       if (first(e)) add(EVENT.up, button(e), ...at(e));
+      fillNow();
     };
+    on(document, 'fullscreenchange', filled);
     on(canvas, 'pointerup', lifted);
     on(canvas, 'pointercancel', lifted);
     on(canvas, 'contextmenu', (e) => e.preventDefault());
@@ -219,7 +244,7 @@ function screenWindow(canvas) {
     });
   };
   return {
-    open, fit, keep, pads, scale, held, copy,
+    open, fit, keep, fill, pads, scale, held, copy,
     close: () => { keep(false); if (stops) stops.abort(); paper?.remove(); },
     begin: () => { shown = fields; fields = []; asked--; },
     field: (...box) => { fields.push(box); },
@@ -820,6 +845,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
     window_keep_mouse: (on) => page.keep(!!on),
+    window_fill: (on) => page.fill(!!on),
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,
     window_height: () => canvas.height,

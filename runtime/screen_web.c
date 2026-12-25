@@ -12,6 +12,7 @@ int PAGE(window_height)(void);
 double PAGE(window_scale)(void);
 void PAGE(window_run)(void);
 void PAGE(window_keep_mouse)(int on);
+void PAGE(window_fill)(int on);
 void PAGE(window_close)(void);
 int PAGE(event_next)(void);
 int PAGE(event_key)(void);
@@ -67,6 +68,7 @@ i64 wnd_open(const char *title, i64 width, i64 height) { return page_window_open
 const char *wnd_says(void) { return orion_text_from_c("this page has no canvas to draw in"); }
 i64 wnd_title(const char *title) { page_window_title(title, text_bytes(title)); return 0; }
 i64 wnd_keep_mouse(i64 on) { page_window_keep_mouse(on != 0); return 0; }
+i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
 i64 wnd_width(void) { return page_window_width(); }
 i64 wnd_height(void) { return page_window_height(); }
 double wnd_scale(void) { return page_window_scale(); }
