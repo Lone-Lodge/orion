@@ -45,7 +45,7 @@ define step(edit g: Game):
 | fabrics | `linen` `wool` `canvas` `silk`, or a `Fabric` of your own |
 | to hold it | `hold` `fasten` `carry` `let_loose` `point_near` `slip` |
 | a step of time | `move_cloths` `breeze` |
-| what it lies against | `hard_ball` `hard_bar` `hard_box` `went` |
+| what it lies against | `hard_ball` `hard_bar` `hard_box` `went`, and for other things made of points `hard_near` `push_out` |
 | to break it | `slash` `touched`, and `tears` in its fabric |
 | to draw it | `cloth_look` `drawn_cloths` `dye`, with `plain` `stripes` `bands` `checks` `cross_on` `disc` |
 | as one mesh | `sew` |

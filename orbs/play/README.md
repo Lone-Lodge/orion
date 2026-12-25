@@ -5,19 +5,27 @@ While you work on it, it never has to be started again.
 
 ```orion
 define main():
-    play(Play{title: "The bay", scene: embed "bay.scene" as Scene<Parts>, file: "bay.scene", fresh: new_game, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: picture_of})
+    play(
+        title: "The bay",
+        scene: embed "bay.scene" as Scene<Parts>,
+        file: "bay.scene",
+        fresh: new_game,
+        stand: stand,
+        step: step,
+        prepare: prepare,
+        draw: picture_of)
 ```
 
-| field | |
+| | |
 |---|---|
 | `title` | what the window is called |
 | `scene`, `file` | the scene as it was when the game was built, and the file it came from |
 | `fresh() -> Game` | a game with nothing in it |
 | `stand(game, scene) -> Game` | puts the scene in the game: at the start, and each time the file changes |
-| `has_now(game, path) -> maybe Parts` | what the thing with that path has now, for `orbit ask` |
 | `step(game, screen) -> Game` | a sixtieth of a second; keys and mouse are in `screen` |
 | `prepare(screen) -> Art` | puts models and pictures on the graphics card, once |
 | `draw(game, art, screen) -> Art` | one picture |
+| `has_now(game, path) -> maybe Parts` | what the thing with that path has now. It may be left out; then `orbit ask see` and `save` know only what the file says |
 
 `examples/play` is a whole game in 150 lines.
 
@@ -46,13 +54,14 @@ None of this is in a game that is built to be handed over.
 - **All that changes is in `Game`, and only data.** It is kept for going back in time, and
   handed to the next version of the code, so it cannot hold a function, and nothing from the
   graphics card: models and pictures belong in `Art`.
-- **A changed type begins the game again**, since the old one no longer fits.
+- **A changed type keeps what it can.** A new field is 0, `""` or `false` in the game that
+  runs, and `orbit ask back` does not reach to before the change.
 - Every step is just as long, so the same keys give the same game. When the computer
   cannot take more than five steps for a picture, the game slows down instead.
 - A function of your own called `draw` hides the one in `gpu`, so call it something else.
 
 | | |
 |---|---|
-| the game | `Play` `play` |
-| with something around it | `play_with` `Around`, as [`inspect`](../inspect/README.md) does |
+| the game | `play` |
+| with something around it | `play_with` `Play` `Around`, as [`inspect`](../inspect/README.md) does |
 | for a loop of your own | `pace_of` |

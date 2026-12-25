@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Your first game**, a guide in Swedish (`docs/FIRST_GAME.sv.md`): from an empty folder to a
+  small town at dusk, a figure to steer, a lantern from Blender, a sound, saving and a finished
+  file, in 140 lines. The game after every step is compiled by `tools/first_game_test.sh`.
 - **`roam` and `vista` orbs** - worlds far larger than memory without a loading screen: what
   is near is made while one walks, within the milliseconds it is given, and what one leaves
   gives its place to what comes. Large things are made piece by piece over several pictures.
@@ -28,6 +31,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
   it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
   what one hears. `examples/skies` is a farm to try it on.
+- **`ride` orb** - a horse and somebody on it. The horse walks, trots, canters and gallops over
+  uneven ground, jumps what it dares, goes round posts and stops short at the rest; the rider gets
+  on and off, sways with it and is thrown. `motion` has the `horse` and its gaits, a `Hero` can
+  ride, and `examples/saddle` is a painted horse in the snow.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
@@ -56,6 +63,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `.wav` is dropped in the page, or given to the program when it is run.
 - **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
   models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
+  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`glb` orb** - models from Blender and other programs, with their pictures, bones and
   movements: thousands that stand still, or each in a stance of its own, bent by the card.
 - **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
@@ -85,7 +94,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   pages, a WebSocket at the same port, where the page itself is had too.
 - **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
   over with the same step, the same places and the same window. A fault in the code leaves
-  the game as it was. It works for programs with a bridge or a window.
+  the game as it was, and a changed type keeps what it can. It works for programs with a
+  bridge or a window.
+- **The first `orbit run` of a game is quick.** A program with a bridge starts as soon as it
+  can run, and the version that clang has made fast takes over when it is ready.
 - **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
   reach the game in the browser while it runs.
 - **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of
@@ -135,10 +147,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"sea"` in `terrain`** - a coast with sea beyond it out of sight.
 - **`rebuild_near` in `rules`** - what is near is built stone by stone and the rest plainly,
   so that a whole town can be followed while it is drawn.
+- **`hair` orb** - hair, manes and fur of tens of thousands of strands, straight or curly, that hang,
+  blow, follow the head and can be pulled, and look right against the light. `render` has
+  `skin_look`: skin that light goes a little way into, so that an ear glows. `examples/mane` is a
+  face and a highland cow in the evening sun.
 - **`cloth` orb** - flags, sails, cloaks and curtains that hang, blow in gusts, drape over what
   is in the way, go along with what they are fastened to, tear when pulled too hard and can be
   cut in two. A sail says how hard the wind takes in it. `examples/windy` is a shore with all
   of them to pull and cut in.
+- **`soft` orb** - what gives when it is hit: jelly that wobbles, balls that flatten and jump,
+  tin that keeps its dent, a shell round a car that crumples, and mud that takes a mark. They
+  lie on each other, carry crates and push back at the bodies of `physics`.
+  `examples/dents` is a yard full of them with a car to crash.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of

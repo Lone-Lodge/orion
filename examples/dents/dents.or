@@ -1,0 +1,579 @@
+# A yard of soft things: jelly that wobbles, a ball that flattens, tin that keeps its dents,
+# a car to crash, clay, and mud that takes a mark. All that gives is moved by the orb `soft`.
+#
+#   orbit run dents.or           in a window: 1 to 5 choose a tool, the arrows drive the car,
+#                                space brakes, S is slow, B held goes back, R begins again
+#   orbit run dents.or -- count  how long a step takes, and where every point ended up
+#   orbit web dents.or           for the page, where index.html has the buttons
+
+use gpu
+use physics (Body, Column, Joint, Space, ball, body, box, fixed, made_of, new_space, piece, pushed, ray, simulate, wheel)
+use render
+use shape
+use soft
+use window
+
+# `car` is the body in the car and `shell` the tin round it. `wheels` are the joints that turn
+# them, and `rims` the wheels.
+type Yard: who: World, bodies: Column<Body>, space: Space, softs: Column<Soft>, mud: Mud, car: Id, shell: Id, wheels: list of Id, rims: list of Id, crates: list of Id, balls: list of Id, steps: number
+
+tick = 0.016666667
+rim_wide = 0.36
+ball_wide = 0.24
+most_balls = 8
+crate_wide = 0.7
+
+red = Vec3{x: 0.86, y: 0.1, z: 0.16}
+green = Vec3{x: 0.2, y: 0.72, z: 0.25}
+yellow = Vec3{x: 1, y: 0.72, z: 0.08}
+violet = Vec3{x: 0.55, y: 0.22, z: 0.8}
+white = Vec3{x: 0.95, y: 0.94, z: 0.9}
+blue = Vec3{x: 0.09, y: 0.33, z: 0.68}
+orange = Vec3{x: 0.93, y: 0.42, z: 0.07}
+glass = Vec3{x: 0.1, y: 0.13, z: 0.17}
+earth = Vec3{x: 0.62, y: 0.36, z: 0.24}
+
+# --- Forms ---
+
+# The top of the car over a place along it, and how much narrower it is up there.
+define roof_at(x: f32) -> f32:
+    bonnet = 0.8 - 0.05 * max(x - 0.8, 0) - 0.02 * max(0 - x - 1.2, 0)
+    front = clamp((1.05 - x) / 0.62, 0, 1)
+    back = clamp((x + 1.72) / 0.5, 0, 1)
+    up = min(softly(front), softly(back))
+    bonnet + (1.36 - bonnet) * up
+
+define softly(t: f32) -> f32: t * t * (3 - 2 * t)
+
+# The lower edge: over each wheel it goes up in a bow.
+define sill_at(x: f32) -> f32:
+    edit low: f32 = 0.24
+    loop at in [1.22, -1.22]:
+        off = (x - at) / 0.47
+        if abs(off) < 1: low = max(low, 0.24 + 0.52 * sqrt(1 - off * off))
+    low
+
+# How far inside of the window a place is, over a half where there is glass.
+define pane(from: f32, to: f32, x: f32) -> f32: min(x - from, to - x)
+
+# A box, `lines` along it, bent to a car: its middle is over the middle of the ground under it.
+define car_mesh(along: number, up: number, over: number) -> Mesh:
+    edit m = new_mesh()
+    loop side in 0 until 6:
+        first = length(m.corners)
+        out = if side % 2 is 0 then 1 else -1
+        many_i = if side < 2 then over else along
+        many_j = if side is 2 or side is 3 then over else up
+        loop j in 0 to many_j:
+            loop i in 0 to many_i:
+                u = (i / many_i * 2 - 1) * out
+                v = j / many_j * 2 - 1
+                p = if side < 2 then vec3(out, v, 0 - u) else if side < 4 then vec3(u, out, 0 - v) else vec3(u, v, out)
+                x = p.x * (2.05 - 0.1 * p.z * p.z - 0.05 * p.y * p.y)
+                low = if abs(p.z) > 0.72 then sill_at(x) else 0.24
+                high = roof_at(x)
+                y = low + (high - low) * (p.y * 0.5 + 0.5)
+                over_belt = clamp((y - 0.78) / 0.58, 0, 1)
+                wide = 0.9 - 0.22 * over_belt - 0.05 * max(abs(x) - 1.4, 0) - 0.03 * max(0.45 - y, 0)
+                # The edge along the top is rounded.
+                z = p.z * wide
+                y_round = y - 0.05 * p.z * p.z * p.z * p.z * max(p.y, 0) * max(p.y, 0)
+                edit clear: f32 = -1
+                if side > 3 and y > 0.7: clear = min(pane(0.86, 1.25, y), max(pane(-1.28 + (y - 0.86) * 0.35, -0.42, x), pane(-0.32, 0.86 - (y - 0.86) * 0.9, x)))
+                if side is 2: clear = min(0.62 - abs(z), max(pane(0.5, 1.0, x), pane(-1.68, -1.3, x)))
+                m.corners = append(m.corners, Corner{at: vec3(x, y_round, z), facing: vec3(0, 0, 0), on: vec2(0, clamp(0.5 + clear * 3, 0, 1))})
+        loop j in 0 until many_j:
+            loop i in 0 until many_i:
+                a = first + j * (many_i + 1) + i
+                b = a + many_i + 1
+                m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: b + 1}), Face{a: a, b: b + 1, c: b})
+    # Which way each corner faces, from the faces round it.
+    edit facing: list of Vec3 = loop _c in m.corners: collect vec3(0, 0, 0)
+    loop f in m.faces:
+        n = cross(sub(m.corners[f.b].at, m.corners[f.a].at), sub(m.corners[f.c].at, m.corners[f.a].at))
+        loop k in [f.a, f.b, f.c]: facing[k] = add(facing[k], n)
+    loop i in 0 until length(m.corners): m.corners[i] = Corner{..m.corners[i], facing: norm(facing[i])}
+    m
+
+# --- What stands there ---
+
+define add_body(edit g: Yard, b: Body) -> Id:
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, b)
+    id
+
+define add_soft(edit g: Yard, s: Soft, light: truth) -> Id:
+    id = create(edit g.who)
+    put(edit g.softs, g.who, id, if light then lighter(s, 5) else s)
+    id
+
+define slab(edit g: Yard, low: Vec3, high: Vec3):
+    _ = add_body(edit g, Body{..fixed(box(sub(high, low)), mix(low, high, 0.5)), grip: 0.9})
+
+# Where the mud lies, and how deep it is.
+mud_low = Vec3{x: 1.5, y: 0, z: -4}
+mud_wide = 8
+mud_deep = 0.4
+
+wall_at = Vec3{x: 14, y: 0.9, z: 0}
+wall_size = Vec3{x: 1.2, y: 1.8, z: 7}
+curbs = [Vec4{x: 0, y: -13, z: 32, w: 0.6}, Vec4{x: 0, y: 13, z: 32, w: 0.6}, Vec4{x: -16, y: 0, z: 0.6, w: 26.6}, Vec4{x: 16, y: 0, z: 0.6, w: 26.6}]
+
+car_tin = Stuff{weight: 30, wobbles: 20, holds: 18, squash: 0, calms: 0.96, yields: 0.018, grip: 0.4}
+
+define add_car(edit g: Yard, at: Vec3, light: truth):
+    form = made_of(edit g.space, [piece(box(vec3(3.2, 0.42, 1.36)), vec3(0, 0, 0)), piece(box(vec3(1.7, 0.42, 1.0)), vec3(-0.3, 0.42, 0))])
+    # What is heavy lies low.
+    g.car = add_body(edit g, Body{..body(form, add(at, vec3(0, 0.58, 0))), mass: 950, grip: 0.3})
+    loop i in 0 until 4:
+        rim = add_body(edit g, Body{..body(ball(rim_wide), add(at, vec3(if i < 2 then 1.22 else -1.22, rim_wide, if i % 2 is 0 then 0.74 else -0.74))), mass: 30, grip: 1.3, drag: 0.02})
+        g.rims = append(g.rims, rim)
+        joint = create(edit g.who)
+        put(edit g.space.joints, g.who, joint, wheel(g.bodies, g.car, rim, vec3(0, 0, 1)))
+        g.wheels = append(g.wheels, joint)
+    mesh = if light then car_mesh(20, 7, 8) else car_mesh(34, 12, 14)
+    tin_round = soft_of(mesh, add(at, vec3(0, 0.8, 0)), if light then 0.46 else 0.34, car_tin, Coat{..metal_coat(red), second: glass, rough: 0.22, metal: 0.25})
+    g.shell = add_soft(edit g, worn_by(tin_round, g.bodies, g.car, g.rims), light)
+
+define new_yard(light: truth) -> Yard:
+    nobody = Id{slot: 0, turn: 0}
+    edit g = Yard{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), softs: new_column(), mud: new_mud(mud_low, mud_wide, mud_wide, if light then 0.16 else 0.1, mud_deep, 17000), car: nobody, shell: nobody, wheels: [], rims: [], crates: [], balls: [], steps: 0}
+    # The ground, with a pit where the mud is.
+    far = add(mud_low, vec3(mud_wide, 0, mud_wide))
+    slab(edit g, vec3(-40, -2, -40), vec3(mud_low.x, 0, 40))
+    slab(edit g, vec3(far.x, -2, -40), vec3(40, 0, 40))
+    slab(edit g, vec3(mud_low.x, -2, -40), vec3(far.x, 0, mud_low.z))
+    slab(edit g, vec3(mud_low.x, -2, far.z), vec3(far.x, 0, 40))
+    slab(edit g, vec3(mud_low.x, -2, mud_low.z), vec3(far.x, 0 - mud_deep, far.z))
+    slab(edit g, sub(wall_at, scale(wall_size, 0.5)), add(wall_at, scale(wall_size, 0.5)))
+    loop c in curbs: slab(edit g, vec3(c.x - c.z / 2, -0.5, c.y - c.w / 2), vec3(c.x + c.z / 2, 0.55, c.y + c.w / 2))
+    add_car(edit g, vec3(-9, 0, 1.2), light)
+    big = if light then 4 else 5
+    jellies = [vec3(1.5, 0.75, 0), vec3(1.05, 2.05, 0), vec3(0.7, 2.95, 0)]
+    loop i, j in jellies:
+        cube = cushion_mesh(vec3(j.x, j.x, j.x), 0.13 * j.x, if light then 7 else 12)
+        _ = add_soft(edit g, soft_of(cube, vec3(-4.6, j.y, -3), j.x / (big - i), jelly, glassy([red, green, yellow][i])), light)
+    _ = add_soft(edit g, soft_of(round_mesh(0.7, if light then 7 else 12), vec3(-1.6, 0.72, -2.6), if light then 0.36 else 0.28, rubber, Coat{..coat(white, 0.35), second: blue}), light)
+    _ = add_soft(edit g, soft_of(cushion_mesh(vec3(1, 0.75, 0.9), 0.32, if light then 6 else 9), vec3(-1.6, 0.38, -0.7), 0.25, clay, coat(earth, 0.85)), light)
+    drum = drum_mesh(0.33, 0.95, if light then 16 else 24)
+    loop i in 0 until 6:
+        row = if i < 3 then 0 else if i < 5 then 1 else 2
+        x = (if i < 3 then i - 1 else if i < 5 then i - 3.5 else 0) * 0.72
+        look = Coat{..metal_coat([blue, orange, blue, orange, blue, orange][i]), second: white}
+        _ = add_soft(edit g, soft_of(drum, vec3(11.2, 0.477 + row * 0.955, 1.2 + x), 0.23, tin, look), light)
+    loop i in 0 until 3:
+        half = crate_wide / 2
+        g.crates = append(g.crates, add_body(edit g, Body{..body(box(vec3(crate_wide, crate_wide, crate_wide)), vec3(-7.4 + i * 0.36, half + (if i is 1 then crate_wide else 0), -5.2)), mass: 45}))
+    g
+
+# --- A step ---
+
+# How the car is driven, and how the player has it: a hand that holds a place of a soft thing.
+type Drive: gas: f32, steer: f32, brake: truth
+type Hand: caught: truth, soft: Id, place: number, far: f32, to: Vec3
+
+no_hand = Hand{caught: false, soft: Id{slot: 0, turn: 0}, place: 0, far: 0, to: Vec3{x: 0, y: 0, z: 0}}
+
+define drive_car(edit g: Yard, d: Drive):
+    b = g.bodies.items[g.car.slot]
+    fast = dot(b.speed, turn(b.turned, vec3(1, 0, 0)))
+    angle = d.steer * 0.55 / (1 + abs(fast) * 0.06)
+    # Half the angle is near enough to its sin.
+    way = turn(quat_norm(Quat{x: 0, y: 0 - angle * 0.5, z: 0, w: 1}), vec3(0, 0, 1))
+    loop i, id in g.wheels:
+        j = g.space.joints.items[id.slot]
+        # Against the clock about z is backwards.
+        turned = Joint{..j, drive: if d.brake then 0 else d.gas * -75, force: if d.brake then 1500 else if d.gas is 0 then 25 else 1300}
+        g.space.joints.items[id.slot] = if i < 2 then Joint{..turned, axis_a: way} else turned
+    if d.gas is not 0 or d.steer is not 0: g.bodies.items[g.car.slot] = Body{..b, still: 0}
+
+define stepped(edit g: Yard, d: Drive, hand: Hand, dt: f32):
+    drive_car(edit g, d)
+    if hand.caught and exists(g.who, hand.soft): g.softs.items[hand.soft.slot] = grab(g.softs.items[hand.soft.slot], hand.place, hand.to)
+    mark_mud(edit g.mud, g.softs, g.who, dt)
+    mud = g.mud
+    move_softs(edit g.softs, edit g.bodies, g.space, g.who, (p: Vec3) -> f32: mud_height(mud, p), dt)
+    press_mud(edit g.mud, edit g.bodies, g.space, edit g.who, dt)
+    simulate(edit g.bodies, edit g.space, g.who, dt)
+    g.steps += 1
+
+define thrown_ball(edit g: Yard, from: Vec3, way: Vec3):
+    id = add_body(edit g, Body{..body(ball(ball_wide), from), mass: 60, speed: way, bounce: 0.2, drag: 0.1})
+    g.balls = append(g.balls, id)
+    if length(g.balls) > most_balls:
+        _ = remove(edit g.who, g.balls[0])
+        g.balls = part(g.balls, 1, length(g.balls))
+
+# Every point and every body in one number: one of them a hair off, and it is another.
+define sum_of(g: Yard) -> number:
+    edit sum = 0
+    loop slot, s in g.softs.items:
+        if g.softs.turns[slot] is g.who.turns[slot]:
+            loop p in s.points: sum = (sum * 31 + to_whole(p.x * 65536) + to_whole(p.y * 65536) * 7 + to_whole(p.z * 65536) * 13) % 1000000007
+    loop b in g.bodies.items: sum = (sum * 31 + to_whole(b.at.x * 65536) + to_whole(b.at.y * 65536) * 7 + to_whole(b.at.z * 65536) * 13) % 1000000007
+    loop h in g.mud.heights: sum = (sum * 31 + to_whole(h * 65536)) % 1000000007
+    sum
+
+# --- What the page and the window do with it ---
+
+# Where one looks from, and what the finger does: 0 pulls, 1 hits, 2 throws, 3 drives, 4 looks
+# around. `slow` is a quarter of the time, `backwards` while time goes back, and `usual`
+# how many milliseconds a step takes. `light` is for phones.
+type Seat: about: Vec3, turned: f32, tilt: f32, far: f32, tool: number, drive: Drive, hand: Hand, slow: truth, backwards: truth, late: f32, usual: f32, light: truth
+
+define yard() -> Yard: slot_get("yard")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+no_drive = Drive{gas: 0, steer: 0, brake: false}
+
+public define start(light: truth):
+    slot_set("yard", new_yard(light))
+    no_moments: list of Yard = []
+    slot_set("moments", no_moments)
+    sit(Seat{about: vec3(-0.5, 0.6, -0.4), turned: 0.35, tilt: 0.34, far: 14, tool: 0, drive: no_drive, hand: no_hand, slow: false, backwards: false, late: 0, usual: 4, light: light})
+
+# For a phone, fewer points and small steps.
+public define begin_light():
+    if seat().light: return
+    sit(Seat{..seat(), light: true})
+    again()
+
+# All as it was from the beginning, but with the eye where it is.
+public define again():
+    it = seat()
+    slot_set("yard", new_yard(it.light))
+    no_moments: list of Yard = []
+    slot_set("moments", no_moments)
+    sit(Seat{..it, hand: no_hand})
+
+# A moment is kept every third step, for ten seconds. They share all that has not changed.
+between = 3
+most_moments = 200
+
+public define step():
+    it = seat()
+    edit g = yard()
+    if g.steps % between is 0:
+        edit moments: list of Yard = slot_get("moments")
+        slot_set("moments", 0)
+        moments = append(moments, g)
+        if length(moments) > most_moments: moments = part(moments, 40, length(moments))
+        slot_set("moments", moments)
+    # Nobody else holds it, so it is changed where it is.
+    slot_set("yard", 0)
+    stepped(edit g, it.drive, it.hand, if it.slow then tick / 4 else tick)
+    slot_set("yard", g)
+
+# One moment back. Answers whether there was one.
+public define step_back() -> truth:
+    edit moments: list of Yard = slot_get("moments")
+    if length(moments) is 0: return false
+    slot_set("yard", moments[length(moments) - 1])
+    slot_set("moments", part(moments, 0, length(moments) - 1))
+    true
+
+public define go_backwards(yes: truth):
+    let_go_of()
+    sit(Seat{..seat(), backwards: yes})
+
+public define slowly(yes: truth): sit(Seat{..seat(), slow: yes})
+
+public define wheel_and_gas(gas: f32, steer: f32, brake: truth): sit(Seat{..seat(), drive: Drive{gas: gas, steer: steer, brake: brake}})
+
+# How many times a second the jelly swings back: 1.5 is hardly held together, 8 is firm.
+public define firm_jelly(times_a_second: f32):
+    edit g = yard()
+    loop slot, s in g.softs.items:
+        if s.coat.clear > 0: g.softs.items[slot] = Soft{..s, stuff: Stuff{..jelly, wobbles: times_a_second, holds: times_a_second * 4.2}, still: 0}
+    slot_set("yard", g)
+
+public define take_tool(tool: number):
+    let_go_of()
+    sit(Seat{..seat(), tool: tool})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, 0.04, 1.3), far: clamp(it.far / closer, 3, 34)})
+
+# Takes hold of the soft thing along `way`. Answers whether there was one.
+define catch(from: Vec3, way: Vec3) -> truth:
+    edit hand = no_hand
+    g = yard()
+    choose felt_along(g.softs, g.who, from, way):
+        some(f) then hand = Hand{caught: true, soft: f.id, place: f.place, far: f.far, to: f.at}
+        none then hand = no_hand
+    sit(Seat{..seat(), hand: hand})
+    hand.caught
+
+public define let_go_of():
+    it = seat()
+    sit(Seat{..it, hand: no_hand})
+    if not it.hand.caught: return
+    edit g = yard()
+    slot = it.hand.soft.slot
+    if exists(g.who, it.hand.soft):
+        g.softs.items[slot] = let_be(g.softs.items[slot])
+        slot_set("yard", g)
+
+# A blow with a hammer on what is nearest along `way`.
+define hit(from: Vec3, way: Vec3):
+    edit g = yard()
+    slot_set("yard", 0)
+    edit far: f32 = 1000
+    choose felt_along(g.softs, g.who, from, way):
+        some(f) then:
+            far = f.far
+            s = g.softs.items[f.id.slot]
+            g.softs.items[f.id.slot] = shove(s, f.at, scale(way, if s.stuff.yields > 0 then 17 else 11), if s.stuff.yields > 0 then 0.42 else 0.6)
+        none then far = 1000
+    choose ray(g.bodies, g.space, g.who, from, way, min(far, 60)):
+        some(r) then:
+            b = g.bodies.items[r.id.slot]
+            if b.mass > 0 and r.id.slot is not g.car.slot: g.bodies.items[r.id.slot] = pushed(b, scale(way, min(b.mass * 7, 500)), r.at)
+        none then far = 1000
+    slot_set("yard", g)
+
+define throw_ball(from: Vec3, way: Vec3):
+    edit g = yard()
+    slot_set("yard", 0)
+    thrown_ball(edit g, from, way)
+    slot_set("yard", g)
+
+public define sum() -> number: sum_of(yard())
+
+# How fast the car goes, in kilometres an hour, and how deep its deepest dent is, in centimetres.
+public define car_speed() -> number:
+    g = yard()
+    round(magnitude(g.bodies.items[g.car.slot].speed) * 3.6)
+
+public define car_dent() -> number:
+    g = yard()
+    round(dented(g.softs.items[g.shell.slot]) * 100)
+
+public define step_time() -> f32: seat().usual
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, still: list of Copies, crate: Model, round: Model, tyre: Model, hub: Model, lamp: Model, soft: Paints, mud: Look
+
+iron = Material{rough: 0.35, metal: 0.8, glow: 0, grain: 0.2, fine: 12}
+timber = Material{rough: 0.8, metal: 0, glow: 0, grain: 0.35, fine: 9}
+gum = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.15, fine: 30}
+concrete = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.3, fine: 5}
+shine = Material{rough: 0.15, metal: 0.2, glow: 0.6, grain: 0, fine: 1}
+
+define flat_mesh(low: Vec2, high: Vec2) -> Mesh:
+    edit m = new_mesh()
+    loop c in [vec2(low.x, low.y), vec2(high.x, low.y), vec2(low.x, high.y), vec2(high.x, high.y)]: m.corners = append(m.corners, Corner{at: vec3(c.x, 0, c.y), facing: vec3(0, 1, 0), on: c})
+    m.faces = [Face{a: 0, b: 2, c: 1}, Face{a: 1, b: 2, c: 3}]
+    m
+
+# The ground round the pit.
+define ground_mesh() -> Mesh:
+    far = add(mud_low, vec3(mud_wide, 0, mud_wide))
+    edit m = flat_mesh(vec2(-90, -90), vec2(mud_low.x, 90))
+    join_mesh(edit m, flat_mesh(vec2(far.x, -90), vec2(90, 90)))
+    join_mesh(edit m, flat_mesh(vec2(mud_low.x, -90), vec2(far.x, mud_low.z)))
+    join_mesh(edit m, flat_mesh(vec2(mud_low.x, far.z), vec2(far.x, 90)))
+    m
+
+# Turned about its axle, which is z.
+define tyre_mesh(profile: list of Vec2) -> Mesh: place_mesh(lathe(profile, 28), mat_place(vec3(0, 0, 0), part_turn(vec3(1, 0, 0), 0.25), vec3(1, 1, 1)))
+
+define begin(s: Screen) -> Drawn:
+    start(s.width / s.scale < 700)
+    dressed()
+
+define dressed() -> Drawn:
+    here = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    grey = vec3(0.62, 0.6, 0.57)
+    edit blocks: list of Copy = []
+    loop c in curbs:
+        long = max(c.z, c.w)
+        many = to_whole(floor(long / 2.6))
+        loop i in 0 until many:
+            off = ((i + 0.5) / many - 0.5) * long
+            one = long / many - 0.06
+            paint = if i % 2 is 0 then vec3(0.75, 0.16, 0.12) else vec3(0.82, 0.8, 0.76)
+            blocks = append(blocks, copy(if c.z > c.w then vec3(c.x + off, 0.26, c.y) else vec3(c.x, 0.26, c.y + off), if c.z > c.w then vec3(one, 0.58, 0.6) else vec3(0.6, 0.58, one), paint))
+    loop i in 0 until 3: blocks = append(blocks, copy(vec3(wall_at.x, wall_at.y, wall_at.z + (i - 1) * wall_size.z / 3), vec3(wall_size.x, wall_size.y, wall_size.z / 3 - 0.05), grey))
+    Drawn{
+        render: new_render(), soft: soft_paints(), mud: own_look(shader_of(paint_mud)),
+        crate: model(stone_mesh(vec3(1, 1, 1), 0.03)), round: model(round_mesh(1, 8)), lamp: model(round_mesh(1, 5)),
+        tyre: model(tyre_mesh([vec2(0.22, -0.11), vec2(0.33, -0.12), vec2(rim_wide, -0.08), vec2(rim_wide, 0.08), vec2(0.33, 0.12), vec2(0.22, 0.11)])),
+        hub: model(tyre_mesh([vec2(0, -0.09), vec2(0.07, -0.1), vec2(0.21, -0.07), vec2(0.23, -0.115), vec2(0.23, 0.115), vec2(0.21, 0.07), vec2(0.07, 0.1), vec2(0, 0.09)])),
+        still: [Copies{..copies(model(ground_mesh()), here, matte), look: some(own_look(shader_of(paint_yard)))}, copies(model(stone_mesh(vec3(1, 1, 1), 0.02)), keep_data(blocks), concrete)]}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    it = seat()
+    g_before = yard()
+    # When one drives, the eye comes along behind the car.
+    edit about = it.about
+    if it.tool is 3:
+        b = g_before.bodies.items[g_before.car.slot]
+        about = mix(it.about, add(b.at, vec3(0, 0.5, 0)), 1 - 1 / (1 + 6 * min(s.step, 0.1)))
+        ahead = turn(b.turned, vec3(1, 0, 0))
+        behind = angle_of_way(vec3(0 - ahead.x, 0, 0 - ahead.z))
+        edit off = behind - it.turned
+        off = off - 6.2831853 * floor(off / 6.2831853 + 0.5)
+        sit(Seat{..it, about: about, turned: it.turned + off * (1 - 1 / (1 + 2 * min(s.step, 0.1)))})
+    now = seat()
+    away = now.far * max(1, 1.25 / sqrt(s.width / max(s.height, 1)))
+    seen = eye_round(about, now.turned, now.tilt, if now.tool is 3 then away * 0.62 else away)
+    v = view(s, Eye{..seen, from: vec3(seen.from.x, max(seen.from.y, 0.5), seen.from.z)}, Daylight{..day(9.2), reach: 30, clouds: 0.4, haze: 0.004})
+    use_hands(s, v, now)
+    go_on(s.step)
+    g = yard()
+    draw_scene(edit d.render, v, scene_of(d, g))
+    d
+
+define scene_of(d: Drawn, g: Yard) -> list of Copies:
+    edit scene = d.still
+    m = mud_mesh(g.mud)
+    here = data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    scene = append(scene, Copies{..copies(Model{corners: data(m.corners), faces: data(m.faces), count: length(m.faces) * 3, reach: 0, cut: none}, here, matte), look: some(d.mud)})
+    crates = loop id in g.crates:
+        b = g.bodies.items[id.slot]
+        collect Copy{at: b.at, turned: b.turned, size: vec3(crate_wide, crate_wide, crate_wide), paint: vec3(0.72, 0.5, 0.29)}
+    scene = append(scene, copies(d.crate, data(crates), timber))
+    tyres = loop id in g.rims:
+        b = g.bodies.items[id.slot]
+        collect Copy{at: b.at, turned: b.turned, size: vec3(1, 1, 1), paint: vec3(0.06, 0.06, 0.065)}
+    hubs = loop t in tyres: collect Copy{..t, paint: vec3(0.75, 0.76, 0.78)}
+    scene = append(scene, copies(d.tyre, data(tyres), gum))
+    scene = append(scene, copies(d.hub, data(hubs), iron))
+    if length(g.balls) > 0:
+        balls = loop id in g.balls:
+            b = g.bodies.items[id.slot]
+            collect Copy{at: b.at, turned: b.turned, size: vec3(ball_wide, ball_wide, ball_wide), paint: vec3(0.2, 0.2, 0.22)}
+        scene = append(scene, copies(d.round, data(balls), iron))
+    # The lamps sit on the tin, and go where it goes.
+    shell = g.softs.items[g.shell.slot]
+    edit lamps: list of Copy = []
+    loop i in 0 until 4:
+        ahead = if i < 2 then 1 else -1
+        at = place_in(shell, vec3(ahead * 1.98, -0.17, if i % 2 is 0 then 0.6 else -0.6))
+        lamps = append(lamps, Copy{at: at, turned: shell.turned, size: vec3(0.06, 0.09, 0.17), paint: if i < 2 then vec3(1, 0.97, 0.85) else vec3(0.9, 0.05, 0.04)})
+    scene = append(scene, copies(d.lamp, data(lamps), shine))
+    # What is seen through comes last.
+    scene + drawn_softs(g.softs, g.who, d.soft)
+
+# As many steps as the time asks for, and never more than two in a picture.
+define go_on(passed: number):
+    it = seat()
+    edit late: f32 = min(it.late + passed, 0.04)
+    edit took = 0
+    before = monotonic_ms()
+    loop _i in 0 until 2:
+        if late >= tick:
+            late -= tick
+            if it.backwards: _ = step_back()
+            else:
+                took += 1
+                step()
+    each = if took > 0 then (monotonic_ms() - before) / took else it.usual
+    usual: f32 = it.usual * 0.95 + each * 0.05
+    sit(Seat{..seat(), late: late, usual: usual})
+
+# The way round that `eye_round` wants for an eye out there, as an angle. Only for looks.
+define angle_of_way(way: Vec3) -> f32: atan2(way.x, way.z)
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i, key in ["1", "2", "3", "4", "5"]:
+        if pressed(s, key): take_tool(i)
+    if pressed(s, "r"): again()
+    if pressed(s, "s"): slowly(not it.slow)
+    if pressed(s, "b"): go_backwards(true)
+    if released(s, "b"): go_backwards(false)
+    # The arrows drive whatever tool one has.
+    loop key in ["up", "down", "left", "right", "space"]:
+        if pressed(s, key) or released(s, key):
+            if it.tool is not 3 and pressed(s, key): take_tool(3)
+            wheel_and_gas((if held(s, "up") then 1 else 0) - (if held(s, "down") then 0.7 else 0), (if held(s, "right") then 1 else 0) - (if held(s, "left") then 1 else 0), held(s, "space"))
+    way = way_to(v, s.mouse_x, s.mouse_y)
+    from = v.eye.from
+    began = pressed(s, "mouse_left")
+    down = held(s, "mouse_left") or began
+    edit turns = held(s, "mouse_right") or it.tool > 2 and down and not began
+    if it.tool is 0:
+        if began: _ = catch(from, way)
+        hand = seat().hand
+        if down and hand.caught:
+            to = add(from, scale(way, hand.far))
+            sit(Seat{..seat(), hand: Hand{..hand, to: vec3(to.x, max(to.y, 0.05), to.z)}})
+        else if down and not began: turns = true
+        if released(s, "mouse_left"): let_go_of()
+    if it.tool is 1 and began: hit(from, way)
+    if it.tool is 2 and began: throw_ball(add(from, scale(way, 1)), add(scale(way, 21), vec3(0, 1.6, 0)))
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if turns: look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_yard(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    broad = noise(vec3(p.x * 0.35, 0, p.z * 0.35))
+    grain = noise(vec3(p.x * 19, 0, p.z * 19))
+    speck = noise(vec3(p.x * 5, 3, p.z * 5))
+    inside = max(abs(p.x) - 16, abs(p.z) - 13)
+    slabs = vec2(p.x / 2 - floor(p.x / 2), p.z / 2 - floor(p.z / 2))
+    joint = min(min(slabs.x, 1 - slabs.x), min(slabs.y, 1 - slabs.y)) * 2
+    line = clamp(joint / 0.022, 0, 1)
+    stone = scale(vec3(0.27, 0.262, 0.26), (0.7 + 0.25 * broad + 0.22 * grain) * (0.55 + 0.45 * line))
+    grass_there = scale(mix(vec3(0.11, 0.17, 0.045), vec3(0.25, 0.25, 0.09), broad * 0.6 + speck * 0.4), 0.6 + 0.6 * grain)
+    k = Skin{colour: mix(stone, grass_there, clamp(inside * 4, 0, 1)), facing: vec3(0, 1, 0), rough: 0.9, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# Wetter and darker the farther down it is pressed.
+define paint_mud(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    lumps = noise(vec3(p.x * 3.1, 0, p.z * 3.1))
+    slope = noise_slope(vec3(p.x * 9, p.y * 9, p.z * 9))
+    wet = clamp(s.on.x * 16, 0, 1) * 0.85 + clamp((lumps - 0.62) * 5, 0, 1) * 0.35
+    dry_one = scale(vec3(0.24, 0.155, 0.09), 0.75 + 0.5 * lumps)
+    facing = uneven(norm(s.facing), vec3(slope.x, slope.y, slope.z), 0.3 * (1 - 0.7 * wet))
+    k = Skin{colour: scale(dry_one, 1 - 0.68 * wet), facing: facing, rough: 0.92 - 0.62 * wet, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Is it the same everywhere? ---
+
+# The jelly is pulled and let go, a tin is hit, a ball is thrown, and the car goes through the
+# mud and the tins into the wall.
+public define do_all():
+    loop i in 0 until 420:
+        if i is 20: _ = catch(vec3(-4.6, 2, 4), vec3(0, 0, -1))
+        if i > 20 and i < 60: sit(Seat{..seat(), hand: Hand{..seat().hand, to: vec3(-4.6, 2 + (i - 20) * 0.02, -2.4 + (i - 20) * 0.03)}})
+        if i is 60: let_go_of()
+        if i is 70: hit(vec3(5, 0.5, 1.2), vec3(1, 0, 0))
+        if i is 90: throw_ball(vec3(-1.6, 1.2, 5), vec3(0, 2, -17))
+        if i is 100: wheel_and_gas(1, 0.02, false)
+        if i is 330: wheel_and_gas(0, 0, true)
+        step()
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Soft things", 1280, 800, begin, frame)
+
+define count_up():
+    loop light in [false, true]:
+        t0 = monotonic_ms()
+        start(light)
+        made = monotonic_ms() - t0
+        edit points = 0
+        g = yard()
+        loop slot, s in g.softs.items:
+            if g.softs.turns[slot] is g.who.turns[slot]: points += length(s.points)
+        t = monotonic_ms()
+        do_all()
+        after = monotonic_ms()
+        was = sum()
+        print_line("{if light then "light: " else ""}{points} points, made in {round(made)} ms, {(after - t) / 420} ms a step, the car's dent {car_dent()} cm, sum {was}")
+        start(light)
+        do_all()
+        print_line(if sum() is was then "once more from the beginning: the same" else "once more from the beginning: NOT the same")

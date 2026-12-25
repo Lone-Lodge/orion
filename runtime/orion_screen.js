@@ -236,7 +236,7 @@ function screenCard(device, adapter, canvas) {
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
   let context = null, encoder = null, pass = null, passTarget = 0, target = 0, clear = null, screen = null;
-  let lent = [], ring = null, used = 0, done = [], behind = 0;
+  let lent = [], ring = null, used = 0, outgrown = [], done = [], behind = 0;
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -259,7 +259,8 @@ function screenCard(device, adapter, canvas) {
     const bytes = items.length || 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
     if (!ring || used + bytes > ring.size) {
-      if (ring) done.push(ring);
+      // What was lent from it is read until the picture is shown, also after a `send` before that.
+      if (ring) outgrown.push(ring);
       ring = device.createBuffer({ size: Math.max(1 << 20, bytes * 2, ring ? ring.size * 2 : 0), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       used = 0;
     }
@@ -342,6 +343,8 @@ function screenCard(device, adapter, canvas) {
         const size = [Math.min(to.width, screen.width), Math.min(to.height, screen.height)];
         commands().copyTextureToTexture({ texture: screen.texture }, { texture: to }, size);
       }
+      done.push(...outgrown);
+      outgrown = [];
       send();
       lent = [];
       used = 0;

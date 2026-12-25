@@ -1,0 +1,134 @@
+use option (unwrap_or)
+use play
+use render
+use rules (Form, Line, build, drawn, form_mesh, pieces, town_rules)
+use adventure
+use physics (Piece, box, fixed, piece)
+use sound (listen_from, new_speakers, play_at, recorded, recording_in, speak)
+
+# Vad en sak i island.scene kan ha.
+type Parts: hour: maybe f32, kind: maybe text, points: maybe list of Vec3, at: maybe Vec3, light: maybe f32
+
+# Allt som ändras medan man spelar.
+type Game: hour: f32, town: list of Built, walk: Adventure, lanterns: list of Lantern, lit: list of text
+
+define new_game() -> Game:
+    empty = Game{hour: 12, town: [], walk: new_walk([], start), lanterns: [], lit: []}
+    choose load_game("Lyktorna/spel", empty, []):
+        ok(kept) then kept
+        error(_why) then empty
+
+# Så hög är marken. Här är den platt.
+define ground(_place: Vec3) -> f32: 0
+
+# Lägger in världen i spelet: när det börjar, och varje gång filen sparas.
+define stand(before: Game, scene: Scene<Parts>) -> Game:
+    edit g = before
+    edit lines: list of Line = []
+    g.lanterns = []
+    loop i, thing in scene.things:
+        has = thing.has
+        if has.hour is not none: g.hour = unwrap_or(has.hour, 12)
+        if has.kind is not none: lines = append(lines, drawn(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
+        if has.light is not none: g.lanterns = append(g.lanterns, Lantern{path: thing.path, at: unwrap_or(has.at, start), light: unwrap_or(has.light, 8)})
+    g.town = build(lines, ground, town_rules)
+    g.walk = new_walk(g.town, place(before.walk))
+    g
+
+# Tangenter, handkontroll eller fingrar blir steg, och kameran följer med bakom.
+define step(before: Game, s: Screen) -> Game:
+    edit g = before
+    _ = go_on(edit g.walk, s)
+    if pressed(s, "r"):
+        g.lit = []
+        g.walk = new_walk(g.town, start)
+    loop l in g.lanterns:
+        if not has(g.lit, l.path) and distance(l.at, place(g.walk)) < 1.5: g.lit = append(g.lit, l.path)
+    if g.lit is not before.lit:
+        choose save_game("Lyktorna/spel", g):
+            ok(_done) then _ = 0
+            error(why) then print_line(why)
+    g
+
+# Det som ligger på grafikkortet.
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model, lantern: GlbModel, chime: Sound, speakers: Speakers, heard: number, ui: Ui
+
+forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+
+# `heard` är hur många tända lyktor som har hörts. Den börjar högt, så att inget ringer
+# för dem som redan är tända när spelet öppnas.
+define prepare(_s: Screen) -> Art:
+    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), figure: figure_models(), lantern: on_card(model_in(embed "lantern.glb")), chime: recorded(recording_in(embed "chime.wav")), speakers: new_speakers(), heard: 1000, ui: new_ui()}
+
+# Ön, och havet runt den. Det blanka speglar himlen.
+define land_and_sea() -> list of Copies:
+    block = model(box_mesh(vec3(1, 1, 1)))
+    island = copy(vec3(0, -2, 0), vec3(60, 4, 60), vec3(0.15, 0.24, 0.05))
+    sea = copy(vec3(0, -2.6, 0), vec3(2000, 4, 2000), vec3(0.02, 0.1, 0.14))
+    [copies(block, keep_data([island]), matte), copies(block, keep_data([sea]), Material{..matte, rough: 0.25, grain: 0})]
+
+# En bild.
+define draw_game(g: Game, before: Art, s: Screen) -> Art:
+    edit art = before
+    eye = eye_of(g, s)
+    draw_scene(edit art.render, view(s, eye, day(g.hour), lamps_of(g)), seen_in(g, art))
+    listen_from(edit art.speakers, eye.from, norm(cross(sub(eye.at, eye.from), vec3(0, 1, 0))))
+    many = length(g.lit)
+    if many > art.heard:
+        loop l in g.lanterns where l.path is g.lit[many - 1]: _ = play_at(edit art.speakers, art.chime, l.at, 3)
+    art.heard = many
+    speak(edit art.speakers)
+    _ = ask(edit art.ui, s, words_on(g, s))
+    draw_ui(edit art.ui, s)
+    art
+
+define eye_of(g: Game, _s: Screen) -> Eye: g.walk.eye
+
+define lamps_of(g: Game) -> list of Lamp:
+    loop l in g.lanterns where has(g.lit, l.path): collect Lamp{at: add(l.at, vec3(0, 1, 0)), reach: l.light, colour: vec3(3, 1.6, 0.5)}
+
+# Allt som syns.
+define seen_in(g: Game, art: Art) -> list of Copies:
+    lanterns = loop l in g.lanterns: collect copy(l.at, vec3(1.5, 1.5, 1.5), if has(g.lit, l.path) then vec3(1, 1, 1) else vec3(0.1, 0.1, 0.12))
+    art.land + stones_in(g, art) + figure_copies(g.walk, art.figure) + copies_of(art.lantern, data(lanterns))
+
+# Reglerna gör stenar, plankor och takpannor av linjerna, i fem former.
+define stones_in(g: Game, art: Art) -> list of Copies:
+    loop i, form in forms: collect copies(art.forms[i], data(pieces(g.town, form)), matte)
+
+define main():
+    play(
+        title: "Lyktorna",
+        scene: embed "island.scene" as Scene<Parts>,
+        file: "island.scene",
+        fresh: new_game,
+        stand: stand,
+        step: step,
+        prepare: prepare,
+        draw: draw_game)
+
+start = Vec3{x: 0, y: 0, z: 21}
+
+define new_walk(town: list of Built, at: Vec3) -> Adventure:
+    island = fixed(box(vec3(60, 4, 60)), vec3(0, -2, 0))
+    edit walk = new_adventure([island], at, [action("jump", ["space", "south"], "Hoppa")], vec3(0, 0, -1))
+    stones = loop p in pieces(town, Form.stone) + pieces(town, Form.block): collect piece(box(p.size), p.at, p.turned)
+    if length(stones) > 0: _ = add_walls(edit walk, stones)
+    # Den som går i havet börjar om vid stigen.
+    walk.begins = start
+    walk.deepest = 3
+    walk
+
+# Var figuren står.
+define place(walk: Adventure) -> Vec3: walk.crowd.figures.items[walk.id.slot].at
+
+type Lantern: path: text, at: Vec3, light: f32
+
+# Det man kan välja på skärmen. Än finns inga knappar.
+type Wish: nothing
+
+# Orden uppe till vänster, och en spak och en knapp för den som spelar med fingrarna.
+define words_on(g: Game, s: Screen) -> Part<Wish>:
+    many = length(g.lanterns)
+    says = if length(g.lit) < many then "Tända lyktor: {length(g.lit)} av {many}" else "Alla lyktor är tända!"
+    screen([pinned(top_left, panel([words(says)]))] + thumb_parts(g.walk.steering, s))

@@ -1,0 +1,707 @@
+# Hair against the light: a face with hair to comb, blow and curl, and a highland cow in her
+# long coat. Strands by the thousand and light in skin, by the orbs `hair` and `render`.
+#
+#   orbit run mane.or           in a window: 1 the face, 2 the cow, 3 to 5 the hair, up and
+#                               down the wind, left and right the sun, drag to comb or turn
+#   orbit run mane.or -- count  how long a step takes, and where the hair ended up
+#   orbit web mane.or           for the page, where index.html has the buttons
+
+use cloth
+use gpu
+use hair
+use motion
+use physics
+use render
+use shape
+use window
+
+tick = 0.016666667
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) & 4294967295
+    b = wrapped((a >> 15 ^ a) * 73244475) & 4294967295
+    c = wrapped((b >> 13 ^ b) * 2246822519) & 4294967295
+    (c >> 16) / 65536
+
+# --- Forms that melt together ---
+
+# A lump from `a` to `b`, `wide` metres round it at each end, and `flat` how much of that to
+# each side. It melts into the others within `soft` metres, or is cut out of them. Those that are
+# `twice` are on both sides.
+type Lump: a: Vec3, b: Vec3, wide_a: f32, wide_b: f32, flat: Vec3, soft: f32, cut: truth, twice: truth
+
+even = Vec3{x: 1, y: 1, z: 1}
+
+define ball(at: Vec3, size: Vec3, soft: f32, twice: truth = false) -> Lump:
+    most = max(size.x, max(size.y, size.z))
+    Lump{a: at, b: at, wide_a: most, wide_b: most, flat: scale(size, 1 / most), soft: soft, cut: false, twice: twice}
+
+define rod(a: Vec3, b: Vec3, wide_a: f32, wide_b: f32, soft: f32, twice: truth = false) -> Lump:
+    Lump{a: a, b: b, wide_a: wide_a, wide_b: wide_b, flat: even, soft: soft, cut: false, twice: twice}
+
+define hollow(l: Lump) -> Lump: Lump{..l, cut: true}
+
+# About how far outside of all of them a place is, below 0 inside.
+define outside_of(lumps: list of Lump, x: f32, y: f32, z: f32) -> f32:
+    edit all: f32 = 1
+    loop l in lumps:
+        px = (if l.twice and x < 0 then 0 - x else x) - l.a.x
+        py = y - l.a.y
+        pz = z - l.a.z
+        dx = l.b.x - l.a.x
+        dy = l.b.y - l.a.y
+        dz = l.b.z - l.a.z
+        long = dx * dx + dy * dy + dz * dz
+        edit t: f32 = 0
+        if long > 0: t = clamp((px * dx + py * dy + pz * dz) / long, 0, 1)
+        wide = l.wide_a + (l.wide_b - l.wide_a) * t
+        qx = (px - dx * t) / l.flat.x
+        qy = (py - dy * t) / l.flat.y
+        qz = (pz - dz * t) / l.flat.z
+        out = sqrt(qx * qx + qy * qy + qz * qz)
+        # Flat ones are as far away as their slope there says.
+        sx = qx / l.flat.x
+        sy = qy / l.flat.y
+        sz = qz / l.flat.z
+        slope = if out > 0.0001 then sqrt(sx * sx + sy * sy + sz * sz) / out else 1
+        far = (out - wide) / slope
+        if l.cut:
+            near = max(l.soft - abs(all + far), 0)
+            all = max(all, 0 - far) + near * near / (4 * l.soft)
+        else:
+            near = max(l.soft - abs(all - far), 0)
+            all = min(all, far) - near * near / (4 * l.soft)
+    all
+
+define slope_of(lumps: list of Lump, p: Vec3, e: f32) -> Vec3:
+    norm(vec3(outside_of(lumps, p.x + e, p.y, p.z) - outside_of(lumps, p.x - e, p.y, p.z), outside_of(lumps, p.x, p.y + e, p.z) - outside_of(lumps, p.x, p.y - e, p.z), outside_of(lumps, p.x, p.y, p.z + e) - outside_of(lumps, p.x, p.y, p.z - e)))
+
+# The skin of the lumps, in cubes of `cell` metres between two corners: one point in each cube
+# that the skin goes through, moved to where it is.
+define skin_of(lumps: list of Lump, low: Vec3, high: Vec3, cell: f32) -> Mesh:
+    nx = to_whole((high.x - low.x) / cell) + 1
+    ny = to_whole((high.y - low.y) / cell) + 1
+    nz = to_whole((high.z - low.z) / cell) + 1
+    edit far: list of f32 = []
+    # Asked once for each four by four by four, and one by one only where the skin is near.
+    edit rough: list of f32 = []
+    rx = nx // 4 + 1
+    ry = ny // 4 + 1
+    loop k in 0 to nz // 4:
+        loop j in 0 until ry:
+            loop i in 0 until rx: rough = append(rough, outside_of(lumps, low.x + (i * 4 + 1.5) * cell, low.y + (j * 4 + 1.5) * cell, low.z + (k * 4 + 1.5) * cell))
+    loop k in 0 until nz:
+        loop j in 0 until ny:
+            row = (k // 4 * ry + j // 4) * rx
+            loop i in 0 until nx:
+                about = rough[row + i // 4]
+                far = append(far, if abs(about) > cell * 5 then about else outside_of(lumps, low.x + i * cell, low.y + j * cell, low.z + k * cell))
+    edit m = new_mesh()
+    edit own: list of i32 = []
+    loop _f in far: own = append(own, -1 as i32)
+    layer = nx * ny
+    loop k in 0 until nz - 1:
+        loop j in 0 until ny - 1:
+            loop i in 0 until nx - 1:
+                at = k * layer + j * nx + i
+                edit inside = 0
+                loop c in 0 until 8:
+                    if far[at + (c & 1) + (c >> 1 & 1) * nx + (c >> 2) * layer] < 0: inside += 1
+                if inside > 0 and inside < 8:
+                    edit p = vec3(low.x + (i + 0.5) * cell, low.y + (j + 0.5) * cell, low.z + (k + 0.5) * cell)
+                    loop _t in 0 until 3:
+                        way = slope_of(lumps, p, cell * 0.2)
+                        p = sub(p, scale(way, clamp(outside_of(lumps, p.x, p.y, p.z), 0 - cell * 0.6, cell * 0.6)))
+                    own[at] = length(m.corners) as i32
+                    m.corners = append(m.corners, Corner{at: p, facing: slope_of(lumps, p, cell * 0.3), on: vec2(0, 0)})
+    # Four cubes meet round each step between inside and outside.
+    loop k in 1 until nz - 1:
+        loop j in 1 until ny - 1:
+            loop i in 1 until nx - 1:
+                at = k * layer + j * nx + i
+                here = far[at] < 0
+                if here is not (far[at + 1] < 0): four(edit m, own[at - nx - layer], own[at - layer], own[at], own[at - nx], here)
+                if here is not (far[at + nx] < 0): four(edit m, own[at - 1 - layer], own[at - 1], own[at], own[at - layer], here)
+                if here is not (far[at + layer] < 0): four(edit m, own[at - 1 - nx], own[at - nx], own[at], own[at - 1], here)
+    m
+
+define four(edit m: Mesh, a: i32, b: i32, c: i32, d: i32, out: truth):
+    if a < 0 or b < 0 or c < 0 or d < 0: return
+    if out: m.faces = append(append(m.faces, Face{a: a, b: b, c: c}), Face{a: a, b: c, c: d})
+    else: m.faces = append(append(m.faces, Face{a: a, b: c, c: b}), Face{a: a, b: d, c: c})
+
+# --- The face ---
+
+# In metres from the middle of the head, that looks along z.
+define head_lumps() -> list of Lump:
+    [
+        ball(vec3(0, 0.034, -0.014), vec3(0.075, 0.084, 0.097), 0.01),
+        ball(vec3(0, -0.03, 0.028), vec3(0.06, 0.082, 0.06), 0.05),
+        rod(vec3(0, -0.07, -0.018), vec3(0, -0.24, -0.04), 0.047, 0.052, 0.035),
+        rod(vec3(0.047, -0.052, 0.002), vec3(0.012, -0.099, 0.06), 0.014, 0.013, 0.035, true),
+        ball(vec3(0, -0.099, 0.07), vec3(0.016, 0.013, 0.014), 0.025),
+        ball(vec3(0.04, -0.024, 0.053), vec3(0.022, 0.019, 0.02), 0.03, true),
+        rod(vec3(0.014, 0.021, 0.079), vec3(0.047, 0.021, 0.062), 0.008, 0.007, 0.022, true),
+        hollow(ball(vec3(0.031, 0.001, 0.092), vec3(0.018, 0.012, 0.014), 0.02, true)),
+        ball(vec3(0.0305, -0.001, 0.0675), vec3(0.0155, 0.0125, 0.0135), 0.004, true),
+        rod(vec3(0, 0.014, 0.083), vec3(0, -0.026, 0.104), 0.0065, 0.009, 0.016),
+        ball(vec3(0.0105, -0.0305, 0.095), vec3(0.0065, 0.006, 0.009), 0.008, true),
+        hollow(ball(vec3(0.0058, -0.0375, 0.098), vec3(0.003, 0.003, 0.0042), 0.007, true)),
+        ball(vec3(0, -0.063, 0.081), vec3(0.026, 0.016, 0.013), 0.02),
+        rod(vec3(0.004, -0.0565, 0.0925), vec3(0.021, -0.0615, 0.082), 0.0048, 0.0022, 0.006, true),
+        rod(vec3(0, -0.0695, 0.0915), vec3(0.018, -0.0655, 0.082), 0.0062, 0.0025, 0.006, true),
+        hollow(rod(vec3(0, -0.0625, 0.1), vec3(0.0225, -0.0628, 0.0865), 0.001, 0.0006, 0.006, true)),
+        # The ears: a thin shell, a rim, a lobe.
+        ball(vec3(0.079, -0.002, -0.012), vec3(0.0055, 0.029, 0.017), 0.012, true),
+        rod(vec3(0.084, 0.02, -0.004), vec3(0.09, 0.016, -0.026), 0.0032, 0.0034, 0.006, true),
+        rod(vec3(0.09, 0.016, -0.026), vec3(0.085, -0.014, -0.022), 0.0034, 0.003, 0.006, true),
+        ball(vec3(0.08, -0.03, -0.009), vec3(0.004, 0.008, 0.007), 0.008, true),
+        hollow(ball(vec3(0.0875, -0.002, -0.008), vec3(0.005, 0.014, 0.008), 0.004, true))]
+
+define shoulder_lumps() -> list of Lump:
+    [
+        rod(vec3(0, -0.19, -0.045), vec3(0.15, -0.232, -0.045), 0.055, 0.05, 0.05, true),
+        ball(vec3(0, -0.3, -0.025), vec3(0.165, 0.12, 0.092), 0.06),
+        rod(vec3(0.16, -0.24, -0.045), vec3(0.18, -0.42, -0.04), 0.05, 0.045, 0.04, true),
+        hollow(rod(vec3(0, -0.08, -0.005), vec3(0, -0.19, -0.03), 0.075, 0.06, 0.012))]
+
+# How long the hair is where it grows, as a part of the longest. The rest of the head is bare.
+define hairline(p: Vec3) -> f32:
+    # From the forehead back over the ears and down to the neck.
+    front = 0.078 - max(0.075 - p.y, 0) * 1.15 - abs(p.x) * 0.25
+    if p.y > 0.055 and p.z < front + 0.004: return 1
+    if p.y > -0.055 and p.z < min(front, -0.02 + max(p.y - 0.03, 0) * 2): return 0.95
+    0
+
+# What is painted on the face, seen from the front: lips, cheeks and the line of the lashes.
+define tone(x: f32, y: f32) -> Vec3:
+    side = abs(x)
+    edit c = vec3(1, 1, 1)
+    cheek = max(1 - distance2(vec2(side, y), vec2(0.043, -0.03)) / 0.026, 0)
+    c = mix(c, vec3(1, 0.84, 0.82), cheek * 0.5)
+    nose = max(1 - distance2(vec2(side, y), vec2(0, -0.029)) / 0.014, 0)
+    c = mix(c, vec3(1, 0.86, 0.84), nose * 0.7)
+    lid = max(1 - distance2(vec2((side - 0.031) * 0.75, y - 0.004), vec2(0, 0)) / 0.013, 0)
+    c = mix(c, vec3(0.9, 0.76, 0.76), min(lid * 1.4, 1) * 0.6)
+    k = side / 0.0255
+    bow = 0.0088 * (1 - k * k) - (if side < 0.004 then (0.004 - side) * 0.35 else 0)
+    lips = clamp((bow - abs(y + 0.0632)) / 0.002 + 0.5, 0, 1) * (if k < 1 then 1 else 0)
+    c = mix(c, vec3(0.83, 0.53, 0.52), lips)
+    between = clamp(1.2 - abs(y + 0.0627 + k * k * 0.0008) / 0.0011, 0, 1) * (if k < 0.97 then 1 else 0)
+    c = mix(c, vec3(0.45, 0.2, 0.2), between * 0.8)
+    e = (side - 0.0305) / 0.0145
+    line = clamp(1.3 - abs(y + 0.0045 + 0.0042 * (1 - e * e)) / 0.0011, 0, 1) * (if abs(e) < 1 then 1 else 0)
+    mix(c, vec3(0.3, 0.2, 0.17), line * 0.9)
+
+sheet_wide = 256
+
+define face_sheet() -> list of u32:
+    loop i in 0 until sheet_wide * sheet_wide:
+        x = ((i % sheet_wide + 0.5) / sheet_wide - 0.5) * 0.2
+        y = (0.5 - (i // sheet_wide + 0.5) / sheet_wide) * 0.2
+        c = tone(x, y)
+        collect (to_whole(c.x * 255) + to_whole(c.y * 255) * 256 + to_whole(c.z * 255) * 65536 + 4278190080) as u32
+
+# The front of the head has its place on that, and the back is along its edges, that are white.
+define with_sheet(m: Mesh) -> Mesh:
+    edit out = m
+    loop i, c in m.corners:
+        u = if c.at.z > 0.02 then clamp(c.at.x / 0.2 + 0.5, 0.03, 0.97) else if c.at.x < 0 then 0.03 else 0.97
+        out.corners[i] = Corner{at: c.at, facing: c.facing, on: vec2(u, clamp(0.5 - c.at.y / 0.2, 0.03, 0.97))}
+    out
+
+# How long brows and lashes are where they grow.
+define brow_there(p: Vec3) -> f32:
+    side = abs(p.x)
+    if p.z < 0.03: return 0
+    arch = 0.0235 + 0.0055 * (1 - (side - 0.036) * (side - 0.036) / 0.0006)
+    if side > 0.013 and side < 0.053 and abs(p.y - arch) < 0.0028 * (1.25 - side * 15): return 0.007
+    e = (side - 0.0305) / 0.0145
+    if abs(e) < 1 and abs(p.y + 0.0052 + 0.0042 * (1 - e * e)) < 0.0011: return 0.0075
+    0
+
+define brow_lies(p: Vec3) -> Vec3:
+    way = if p.x < 0 then -1 else 1
+    if p.y > 0.012 then vec3(way * 1.5, 0.5, -0.3) else vec3(way * 0.4, -1.1, 0.6)
+
+# --- The cow ---
+
+# A highland cow walks as a dog does, on shorter legs and with a heavy head.
+define cow_build() -> Build:
+    Build{..dog(1.1, 2), thigh: 0.33, shin: 0.31, neck: vec3(0, 0.1, 0.36), head: 0.5, tail: 0.5}
+
+# What lies on each bone, in metres from the middle of it. The numbers are those of `bones`.
+define cow_lumps(k: number) -> list of Lump:
+    if k is 0: return [ball(vec3(0, 0.02, 0), vec3(0.25, 0.26, 0.34), 0.05), ball(vec3(0.13, -0.08, -0.06), vec3(0.13, 0.24, 0.19), 0.08, true)]
+    if k is 1: return [ball(vec3(0, -0.02, 0), vec3(0.26, 0.28, 0.4), 0.05)]
+    if k is 2: return [ball(vec3(0, 0, 0), vec3(0.26, 0.31, 0.42), 0.05), ball(vec3(0, 0.12, 0.05), vec3(0.15, 0.22, 0.3), 0.1), ball(vec3(0.14, -0.1, 0.1), vec3(0.12, 0.22, 0.17), 0.08, true)]
+    if k is 3: return [rod(vec3(0, -0.06, -0.22), vec3(0, 0.05, 0.2), 0.21, 0.15, 0.05), rod(vec3(0, -0.2, -0.15), vec3(0, -0.12, 0.15), 0.12, 0.08, 0.08)]
+    if k is 4: return [
+        rod(vec3(0, -0.16, -0.12), vec3(0, -0.28, 0.2), 0.125, 0.085, 0.05), ball(vec3(0, -0.1, -0.08), vec3(0.11, 0.07, 0.09), 0.06),
+        ball(vec3(0, -0.31, 0.27), vec3(0.098, 0.078, 0.075), 0.06), rod(vec3(0, -0.3, -0.02), vec3(0, -0.36, 0.22), 0.07, 0.05, 0.05),
+        hollow(ball(vec3(0.048, -0.29, 0.335), vec3(0.022, 0.016, 0.03), 0.01, true)), hollow(rod(vec3(0, -0.345, 0.35), vec3(0.075, -0.34, 0.27), 0.004, 0.003, 0.012, true))]
+    if k is 5 or k is 8: return [rod(vec3(0, 0.2, 0), vec3(0, -0.24, 0), 0.105, 0.066, 0.02)]
+    if k is 11 or k is 14: return [rod(vec3(0, 0.16, 0), vec3(0, -0.18, 0), 0.125, 0.066, 0.02)]
+    if k is 6 or k is 9: return [rod(vec3(0, 0.22, 0), vec3(0, -0.2, 0), 0.062, 0.047, 0.02), ball(vec3(0, -0.22, 0.01), vec3(0.056, 0.05, 0.06), 0.03)]
+    if k is 12 or k is 15: return [rod(vec3(0, 0.16, 0), vec3(0, -0.14, 0), 0.062, 0.047, 0.02), ball(vec3(0, -0.16, 0.01), vec3(0.056, 0.05, 0.06), 0.03)]
+    if k is 17: return [rod(vec3(0, 0, 0.23), vec3(0, 0, -0.24), 0.04, 0.02, 0.02)]
+    [rod(vec3(0, 0.03, -0.01), vec3(0, -0.03, 0.02), 0.05, 0.066, 0.02), hollow(rod(vec3(0, -0.044, 0), vec3(0, -0.044, 0.12), 0.012, 0.012, 0.01))]
+
+# Ears and horns, from the middle of the bone of the head.
+define ear_lumps() -> list of Lump: [rod(vec3(0.1, -0.13, -0.12), vec3(0.24, -0.17, -0.13), 0.022, 0.03, 0.02, true), rod(vec3(0.24, -0.17, -0.13), vec3(0.3, -0.2, -0.13), 0.03, 0.012, 0.03, true)]
+define horn_lumps() -> list of Lump:
+    [
+        rod(vec3(0.07, -0.07, -0.12), vec3(0.2, -0.066, -0.12), 0.037, 0.035, 0.01, true), rod(vec3(0.2, -0.066, -0.12), vec3(0.3, -0.04, -0.11), 0.035, 0.032, 0.015, true),
+        rod(vec3(0.3, -0.04, -0.11), vec3(0.38, 0.015, -0.09), 0.032, 0.027, 0.015, true), rod(vec3(0.38, 0.015, -0.09), vec3(0.43, 0.09, -0.06), 0.027, 0.021, 0.015, true),
+        rod(vec3(0.43, 0.09, -0.06), vec3(0.455, 0.17, -0.03), 0.021, 0.013, 0.015, true), rod(vec3(0.455, 0.17, -0.03), vec3(0.46, 0.24, 0), 0.013, 0.004, 0.01, true)]
+
+# How long the coat is on each bone, longer farther down.
+define coat_long(k: number, p: Vec3) -> f32:
+    if k is 4: return if p.z > 0.19 then 0 else if p.z > 0.05 then 0.035 else 0.07
+    if k is 3: return 0.17
+    if k is 17: return 0.07
+    if k is 7 or k is 10 or k is 13 or k is 16: return 0
+    if k > 4 and k % 3 is 0: return if p.y < -0.1 then 0.07 else 0.09
+    if k > 4: return 0.13
+    0.13 + clamp(0.1 - p.y, 0, 0.3) * 0.35
+
+# Backwards and down along the body, and down the legs.
+define coat_lies(p: Vec3) -> Vec3: vec3(p.x * 1.5, -0.7, -0.45)
+
+ginger = Vec3{x: 0.62, y: 0.38, z: 0.21}
+
+define coat_paint(p: Vec3) -> Vec3:
+    n = noise(scale(p, 6)) * 0.6 + noise(scale(p, 23)) * 0.4
+    mix(vec3(0.48, 0.27, 0.14), vec3(0.78, 0.55, 0.34), n)
+
+# --- What there is ---
+
+# `locks` is the hair of the face, `fringe` that over the eyes of the cow and `tuft` that of
+# her tail. `bones` is where she is, and `sways` how her coat leans.
+type Meadow: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, cow: Id, hairs: Column<Hair>, locks: Id, fringe: Id, tuft: Id, bones: list of Copy, sways: list of Sway, steps: number, shaken: number
+
+# How the player has it. `sun` is where that is, as a part of a turn, and `long` the hair in
+# metres. `turned`, `tilt` and `far` are how one looks, and `stamp` is another when the
+# hair is.
+type Seat: cow: truth, wind: f32, sun: f32, style: number, colour: number, long: f32, turned: f32, tilt: f32, far: f32, late: f32, share: f32, most: f32, slow: f32, stamp: number, holds: f32
+
+define meadow() -> Meadow: slot_get("meadow")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+head_at = Vec3{x: 0, y: 1.55, z: 0}
+
+define height(x: f32, z: f32) -> f32:
+    0.35 * round_at(x / 31 + 0.1).y * round_at(z / 27).x + max(abs(z) + abs(x) * 0.5 - 24, 0) * 0.045 - 0.35 * round_at(0.1).y
+
+define ground(p: Vec3) -> f32: height(p.x, p.z)
+
+# The head bows and turns a little by itself, and more when it is shaken: about the neck.
+define head_now(g: Meadow) -> Copy:
+    t = g.steps * tick
+    since = (g.steps - g.shaken) * tick
+    edit shake: f32 = 0
+    if since >= 0 and since < 1.9: shake = round_at(since * 1.55).y * 0.13 * min(since * 3, 1) * min((1.9 - since) * 2, 1)
+    turned = quat_times(part_turn(vec3(0, 1, 0), shake + round_at(t * 0.09).y * 0.018), part_turn(vec3(1, 0, 0), round_at(t * 0.13 + 0.2).y * 0.006 + abs(shake) * 0.15))
+    neck = vec3(0, -0.12, -0.02)
+    Copy{at: add(head_at, sub(neck, turn(turned, neck))), turned: turned, size: even, paint: vec3(0.87, 0.67, 0.57)}
+
+define hard_on(c: Copy, a: Vec3, b: Vec3, wide: f32) -> Hard: hard_bar(add(c.at, turn(c.turned, a)), add(c.at, turn(c.turned, b)), wide)
+
+# What the hair lies against: skull, face and neck go with the head, and the shoulders stay.
+define face_hard(c: Copy, still: Vec3) -> list of Hard:
+    [
+        hard_on(c, vec3(0, 0.035, -0.035), vec3(0, 0.032, 0.022), 0.155), hard_on(c, vec3(0, -0.02, 0.03), vec3(0, -0.065, 0.04), 0.115),
+        hard_on(c, vec3(0.08, 0.012, -0.012), vec3(-0.08, 0.012, -0.012), 0.022), hard_on(c, vec3(0, -0.06, -0.018), vec3(0, -0.2, -0.035), 0.1),
+        hard_bar(add(still, vec3(0.15, -0.232, -0.045)), add(still, vec3(0, -0.195, -0.045)), 0.112), hard_bar(add(still, vec3(-0.15, -0.232, -0.045)), add(still, vec3(0, -0.195, -0.045)), 0.112),
+        hard_box(add(still, vec3(0, -0.32, -0.025)), quat_none(), vec3(0.3, 0.2, 0.17), 0.08)]
+
+# Parted a little to one side, back from the face and down.
+define parted(p: Vec3) -> Vec3:
+    way = if p.x > 0.014 then 1 else -1
+    if p.y < 0 then vec3(way * 0.2, -1, -0.5) else vec3(way * 0.95, 0.25, -0.45)
+
+define brown(_p: Vec3) -> Vec3: vec3(1, 1, 1)
+
+define scalp() -> Mesh: slot_get("scalp")
+
+define face_hair(it: Seat) -> Hair:
+    long = it.long
+    guides = hair_roots(scalp(), 190, (p: Vec3) -> f32: hairline(p) * long, brown)
+    new_hair(guides, 14, parted, it.holds, face_hard(copy(vec3(0, 0, 0), even, even), vec3(0, 0, 0)))
+
+define fringe_there(p: Vec3) -> f32: if p.y > -0.13 and p.z < 0.02 and abs(p.x) < 0.1 then 0.36 - max(0 - p.z - 0.05, 0) else 0
+define forward(p: Vec3) -> Vec3: vec3(p.x * 1.2, 0.1, 1)
+define head_hard(c: Copy) -> list of Hard: [hard_on(c, vec3(0, -0.16, -0.12), vec3(0, -0.28, 0.2), 0.24)]
+
+define new_meadow(it: Seat) -> Meadow:
+    nobody = Id{slot: 0, turn: 0}
+    edit g = Meadow{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), cow: nobody, hairs: new_column(), locks: nobody, fringe: nobody, tuft: nobody, bones: [], sways: [], steps: 0, shaken: -1000}
+    g.cow = create(edit g.who)
+    put(edit g.crowd.figures, g.who, g.cow, figure(cow_build(), vec3(5, height(5, 0), 0), vec3(0, 0, 1), ginger))
+    # She takes her first steps before anybody sees her.
+    loop _i in 0 until 30: lead_cow(edit g)
+    g.sways = no_sway(g.bones)
+    g.locks = create(edit g.who)
+    put(edit g.hairs, g.who, g.locks, face_hair(it))
+    g.fringe = create(edit g.who)
+    top = skin_of(cow_lumps(4), vec3(-0.2, -0.45, -0.3), vec3(0.2, 0.05, 0.4), 0.02)
+    put(edit g.hairs, g.who, g.fringe, new_hair(hair_roots(top, 90, fringe_there, coat_paint), 9, forward, 0.12, head_hard(copy(vec3(0, 0, 0), even, even))))
+    g.tuft = create(edit g.who)
+    end = skin_of([ball(vec3(0, 0, -0.22), vec3(0.025, 0.025, 0.04), 0.01)], vec3(-0.05, -0.05, -0.3), vec3(0.05, 0.05, -0.1), 0.01)
+    put(edit g.hairs, g.who, g.tuft, new_hair(hair_roots(end, 24, (_p: Vec3) -> f32: 0.36, coat_paint), 9, (_p: Vec3) -> Vec3: vec3(0, -0.6, -1), 0.02, []))
+    carry_all(edit g)
+    loop id in [g.locks, g.fringe, g.tuft]:
+        edit h = g.hairs.items[id.slot]
+        shake_out(edit h)
+        g.hairs.items[id.slot] = h
+    g
+
+# --- A step ---
+
+define lead_cow(edit g: Meadow):
+    f = g.crowd.figures.items[g.cow.slot]
+    # Round and round, with a rest now and then.
+    round = norm(vec3(f.at.x, 0, f.at.z))
+    off = magnitude(vec3(f.at.x, 0, f.at.z)) - 5
+    ahead = add(cross(vec3(0, 1, 0), round), scale(round, 0 - off))
+    rests = g.steps % 900 > 640
+    g.crowd.figures.items[g.cow.slot] = Figure{..f, wish: if rests then vec3(0, 0, 0) else scale(norm(ahead), 0.75)}
+    lead(edit g.crowd, edit g.bodies, g.who, ground, tick)
+    since = (g.steps - g.shaken) * tick
+    all = skeletons(g.crowd, g.bodies, g.who)
+    edit out: list of Copy = []
+    loop k in 0 until bone_count:
+        loop b in bones(g.crowd, g.who, all, k):
+            edit turned = b.turned
+            edit at = b.at
+            # When she shakes it goes from the head and back.
+            wave = since - (if k is 4 then 0 else if k is 3 then 0.05 else if k is 2 then 0.12 else 0.22)
+            if k < 5 and wave > 0 and wave < 1.6: turned = quat_times(turned, part_turn(vec3(0, 0, 1), round_at(wave * 3.1).y * (if k is 4 then 0.075 else 0.022) * min(wave * 4, 1) * min((1.6 - wave) * 2, 1)))
+            # The head hangs and nods as she walks.
+            if k is 4:
+                joint = add(b.at, turn(b.turned, vec3(0, -0.25, -0.125)))
+                turned = quat_times(turned, part_turn(vec3(1, 0, 0), 0.03 + round_at(g.steps * tick * 0.37).y * 0.008))
+                at = add(joint, turn(turned, vec3(0, 0.25, 0.125)))
+            out = append(out, Copy{at: at, turned: turned, size: even, paint: ginger})
+    g.bones = out
+
+define carry_all(edit g: Meadow):
+    here = head_now(g)
+    edit locks = g.hairs.items[g.locks.slot]
+    carry_hair(edit locks, here.at, here.turned)
+    locks.near = went(face_hard(here, head_at), locks.near, tick)
+    g.hairs.items[g.locks.slot] = locks
+    head = g.bones[4]
+    edit fringe = g.hairs.items[g.fringe.slot]
+    carry_hair(edit fringe, head.at, head.turned)
+    fringe.near = went(head_hard(head), fringe.near, tick)
+    g.hairs.items[g.fringe.slot] = fringe
+    edit tuft = g.hairs.items[g.tuft.slot]
+    carry_hair(edit tuft, g.bones[17].at, g.bones[17].turned)
+    g.hairs.items[g.tuft.slot] = tuft
+
+define stepped(edit g: Meadow, wind: f32):
+    g.steps += 1
+    lead_cow(edit g)
+    carry_all(edit g)
+    t = g.steps * tick
+    # Mostly from the side, so that it blows the hair back from the face.
+    blow = vec3(0 - wind * 0.8, 0, 0 - wind * 0.6)
+    air = (p: Vec3) -> Vec3: breeze(scale(p, 2.5), t, blow)
+    move_hairs(edit g.hairs, g.who, air, [], tick)
+    g.sways = sway_fur(g.sways, g.bones, air, tick)
+
+public define step():
+    edit g = meadow()
+    slot_set("meadow", 0)
+    stepped(edit g, seat().wind)
+    slot_set("meadow", g)
+
+# --- What the page and the hands say ---
+
+public define start():
+    m = skin_of(head_lumps(), vec3(-0.105, -0.25, -0.13), vec3(0.105, 0.13, 0.125), 0.003)
+    slot_set("scalp", with_sheet(m))
+    first = Seat{cow: false, wind: 1.5, sun: 0.34, style: 1, colour: 0, long: 0.38, turned: 0.09, tilt: 0.02, far: 1, late: 0, share: 1, most: 1, slow: 0, stamp: 1, holds: 0.22}
+    sit(first)
+    slot_set("meadow", new_meadow(first))
+
+public define look_at(what: number): sit(Seat{..seat(), cow: what is 1, turned: if what is 1 then 0.12 else 0.09, tilt: if what is 1 then 0.08 else 0.02, far: 1})
+public define blow(strong: f32): sit(Seat{..seat(), wind: clamp(strong, 0, 14)})
+public define put_sun(part_of_turn: f32): sit(Seat{..seat(), sun: part_of_turn})
+# 0 straight, 1 wavy, 2 curly.
+public define style_hair(style: number): sit(Seat{..seat(), style: clamp(style, 0, 2), stamp: seat().stamp + 1})
+public define colour_hair(colour: number): sit(Seat{..seat(), colour: clamp(colour, 0, 4), stamp: seat().stamp + 1})
+# How much of the hair is drawn at most, from 0 to 1: less for a phone.
+public define draw_share(most: f32): sit(Seat{..seat(), most: most, share: most})
+
+public define shake():
+    edit g = meadow()
+    slot_set("meadow", 0)
+    g.shaken = g.steps
+    slot_set("meadow", g)
+
+public define cut_to(long: f32):
+    sit(Seat{..seat(), long: clamp(long, 0.06, 0.6), stamp: seat().stamp + 1})
+    edit g = meadow()
+    slot_set("meadow", 0)
+    edit h = face_hair(seat())
+    c = head_now(g)
+    carry_hair(edit h, c.at, c.turned)
+    shake_out(edit h)
+    g.hairs.items[g.locks.slot] = h
+    slot_set("meadow", g)
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.0011, tilt: clamp(it.tilt + y * 0.004, -0.5, 1.2), far: clamp(it.far / closer, 0.35, 3)})
+
+# --- Is it the same everywhere? ---
+
+public define sum() -> number:
+    edit all = 0
+    g = meadow()
+    loop id in [g.locks, g.fringe, g.tuft]:
+        loop p in g.hairs.items[id.slot].points: all = wrapped(all * 31 + to_whole((p.at.x + p.at.y * 3 + p.at.z * 7) * 100000)) & 1073741823
+    loop s in g.sways: all = wrapped(all * 31 + to_whole((s.lean.x + s.lean.z) * 100000)) & 1073741823
+    all
+
+public define do_all():
+    loop i in 0 until 240:
+        if i is 30: shake()
+        if i is 60: grab_at(vec3(0.11, 1.4, 0.02), 0.05)
+        if i > 60 and i < 100: pull_at(vec3(0.11 + (i - 60) * 0.004, 1.4, 0.02))
+        if i is 100: let_go_of()
+        if i is 140: blow(9)
+        step()
+
+define with_locks(change: function(Hair) -> Hair):
+    edit g = meadow()
+    slot_set("meadow", 0)
+    slot = if seat().cow then g.fringe.slot else g.locks.slot
+    g.hairs.items[slot] = change(g.hairs.items[slot])
+    slot_set("meadow", g)
+
+define grab_at(at: Vec3, wide: f32): with_locks((h: Hair) -> Hair: grabbed(h, at, wide))
+define grabbed(before: Hair, at: Vec3, wide: f32) -> Hair:
+    edit h = before
+    _ = grab_hair(edit h, at, wide)
+    h
+
+define pull_at(to: Vec3): with_locks((h: Hair) -> Hair: Hair{..h, hand: to})
+public define let_go_of(): with_locks((h: Hair) -> Hair: Hair{..h, grips: []})
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Hair against the light", 1280, 800, begin, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    was = sum()
+    edit points = 0
+    g = meadow()
+    loop id in [g.locks, g.fringe, g.tuft]: points += length(g.hairs.items[id.slot].points)
+    print_line("{points} points of hair, {(after - t) / 240} ms a step, sum {was}")
+    start()
+    do_all()
+    print_line(if sum() is was then "once more from the beginning: the same" else "once more from the beginning: NOT the same")
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, face: Copies, cap: Model, shirt: Copies, still: list of Copies, brows: Wig, locks: Wig, stamp: number, cow: list of Model, horns: Model, ears: Model, coat: Wig, fringe: Wig, tuft: Wig, hair: HairLook, fur: HairLook
+
+skin_like = Material{rough: 0.5, metal: 0, glow: 0, grain: 0.45, fine: 1100}
+wool = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 260}
+horn = Material{rough: 0.4, metal: 0, glow: 0, grain: 0.3, fine: 9}
+
+# Dark brown, black, red, fair and grey, at the root.
+colours = [Vec3{x: 0.3, y: 0.19, z: 0.12}, Vec3{x: 0.09, y: 0.07, z: 0.07}, Vec3{x: 0.56, y: 0.29, z: 0.16}, Vec3{x: 0.72, y: 0.58, z: 0.4}, Vec3{x: 0.66, y: 0.66, z: 0.68}]
+
+# What is seen of the head between the strands, in their colour.
+define cap_mesh(m: Mesh) -> Mesh:
+    edit out = m
+    loop i, c in m.corners: out.corners[i] = Corner{..c, at: add(c.at, scale(c.facing, 0.001))}
+    out.faces = keep(m.faces, (f: Face): hairline(m.corners[f.a].at) > 0 and hairline(m.corners[f.b].at) > 0 and hairline(m.corners[f.c].at) > 0)
+    out
+
+define locks_of(it: Seat) -> Wig:
+    paint = colours[it.colour]
+    long = it.long
+    roots = hair_roots(scalp(), 13000, (p: Vec3) -> f32: hairline(p) * long, (_p: Vec3) -> Vec3: paint)
+    style = if it.style is 0 then straight_hair else if it.style is 1 then wavy_hair else curly_hair
+    wig(meadow().hairs.items[meadow().locks.slot], roots, style, 16)
+
+define begin(_s: Screen) -> Drawn:
+    start()
+    it = seat()
+    here = keep_data([copy(vec3(0, 0, 0), even, even)])
+    skin = scalp()
+    brow_roots = hair_roots(skin, 420, brow_there, (_p: Vec3) -> Vec3: vec3(0.34, 0.23, 0.16))
+    forms = loop k in 0 until bone_count: collect skin_of(cow_lumps(k), vec3(-0.4, -0.45, -0.5), vec3(0.4, 0.45, 0.5), if k < 5 then 0.025 else 0.02)
+    ears = skin_of(ear_lumps(), vec3(-0.35, -0.3, -0.2), vec3(0.35, -0.05, -0.05), 0.012)
+    edit coat: list of HairRoot = []
+    loop k, m in forms:
+        many = if k < 3 then 11000 else if k is 3 then 6000 else if k is 4 then 4000 else if k is 17 then 700 else 1700
+        coat = coat + hair_roots(m, many, (p: Vec3) -> f32: coat_long(k, p), coat_paint, k)
+    coat = coat + hair_roots(ears, 1600, (_p: Vec3) -> f32: 0.11, coat_paint, 4)
+    edit tufts: list of Copy = []
+    loop i in 0 until 14000:
+        # Closer together in the middle.
+        a = dice(i + 5000) * 2 - 1
+        b = dice(i + 25000) * 2 - 1
+        x = a * (6 + 14 * abs(a))
+        z = b * (6 + 14 * abs(b))
+        dry = noise(vec3(x * 0.3, 0, z * 0.3))
+        tufts = append(tufts, Copy{at: vec3(x, height(x, z) - 0.02, z), turned: part_turn(vec3(0, 1, 0), dice(i + 45000)), size: vec3(0.55, 0.06 + dice(i + 65000) * 0.16, 0.55), paint: mix(vec3(0.34, 0.46, 0.16), vec3(0.66, 0.6, 0.28), dry)})
+    g = meadow()
+    top = skin_of(cow_lumps(4), vec3(-0.2, -0.45, -0.3), vec3(0.2, 0.05, 0.4), 0.02)
+    end = skin_of([ball(vec3(0, 0, -0.22), vec3(0.025, 0.025, 0.04), 0.01)], vec3(-0.05, -0.05, -0.3), vec3(0.05, 0.05, -0.1), 0.01)
+    long_locks = HairStyle{wide: 0.0009, clump: 0.75, frizz: 0.02, curl: 0.012, curls: 9, tip: vec3(1.25, 1.2, 1.15)}
+    edit r = new_render()
+    # Hair is no wall, and the meadow is open: the light need not be followed in blocks.
+    r.bounce = 0
+    Drawn{
+        render: r, face: Copies{..copies(model(skin), here, skin_like), look: some(skin_look()), sheet: some(picture(sheet_wide, sheet_wide, face_sheet()))},
+        cap: model(cap_mesh(skin)),
+        shirt: copies(model(skin_of(shoulder_lumps(), vec3(-0.26, -0.44, -0.16), vec3(0.26, -0.1, 0.12), 0.007)), keep_data([copy(head_at, even, vec3(0.74, 0.7, 0.62))]), wool),
+        still: [Copies{..copies(model(land_mesh()), here, matte), look: some(own_look(shader_of(paint_land)))}, grass(keep_data(tufts))],
+        brows: fur(brow_roots, brow_lies, HairStyle{wide: 0.00022, clump: 0.2, frizz: 0.0006, curl: 0, curls: 0, tip: even}, 3),
+        locks: locks_of(it), stamp: it.stamp,
+        cow: loop m in forms: collect model(m), horns: model(skin_of(horn_lumps(), vec3(-0.5, -0.14, -0.18), vec3(0.5, 0.25, 0.02), 0.012)), ears: model(ears),
+        coat: fur(coat, coat_lies, HairStyle{wide: 0.0011, clump: 0.7, frizz: 0.012, curl: 0.006, curls: 5, tip: vec3(1.3, 1.25, 1.2)}, 5),
+        fringe: wig(g.hairs.items[g.fringe.slot], hair_roots(top, 2600, fringe_there, coat_paint), long_locks, 10),
+        tuft: wig(g.hairs.items[g.tuft.slot], hair_roots(end, 700, (_p: Vec3) -> f32: 0.36, coat_paint), long_locks, 10),
+        hair: hair_look(), fur: fur_look()}
+
+define sun_of(it: Seat) -> Vec3:
+    way = round_at(it.sun)
+    norm(vec3(way.x, 0.34, way.y))
+
+define eye_of(it: Seat, s: Screen) -> Eye:
+    narrow = max(1, 0.86 / sqrt(s.width / max(s.height, 1)))
+    # On a tall screen the lower part is under the buttons.
+    low = if s.height > s.width then 1 else 0
+    if it.cow:
+        g = meadow()
+        chest = g.bones[2].at
+        # Round her, from where she looks.
+        ahead = turn(part_turn(vec3(0, 1, 0), it.turned), turn(g.bones[2].turned, vec3(0, 0, 1)))
+        up = round_at(it.tilt / 6.28318)
+        far = 3.9 * it.far * narrow
+        at = vec3(chest.x, 0.8 - 0.35 * low + ground(chest), chest.z)
+        from = add(at, vec3(ahead.x * far * up.x, far * up.y, ahead.z * far * up.x))
+        eye_at(vec3(from.x, max(from.y, ground(from) + 0.2), from.z), at)
+    else: Eye{..eye_round(add(head_at, vec3(0, -0.055 - 0.035 * low, 0)), it.turned * 6.28318, it.tilt, 1.05 * it.far * narrow), fov: 0.52, sharp_at: 1.05 * it.far * narrow, blur: 0.35}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    choose_share(s)
+    it = seat()
+    if it.stamp is not d.stamp:
+        forget(d.locks.strands)
+        d.locks = locks_of(it)
+        d.stamp = it.stamp
+    eye = eye_of(it, s)
+    evening = day(17.4)
+    v = view(s, eye, Daylight{..evening, sun: sun_of(it), reach: if it.cow then 9 else 0.9, clouds: 0.45, haze: 0.004, fog: 90})
+    use_hands(s, v, it)
+    go_on(s.step)
+    # None yet for the first picture.
+    fine = if d.render.height > 0 then d.render.height / max(s.height, 1) else 1
+    g = meadow()
+    edit scene: list of Copies = []
+    if it.cow:
+        loop k, m in d.cow:
+            hoof = k is 7 or k is 10 or k is 13 or k is 16
+            b = g.bones[k]
+            scene = append(scene, copies(m, data([Copy{..b, paint: if hoof then vec3(0.16, 0.13, 0.11) else if k is 4 then vec3(0.72, 0.52, 0.42) else scale(ginger, 0.8)}]), if hoof then horn else matte))
+        scene = append(scene, copies(d.horns, data([Copy{..g.bones[4], paint: vec3(0.8, 0.72, 0.58)}]), horn))
+        scene = append(scene, copies(d.ears, data([Copy{..g.bones[4], paint: scale(ginger, 0.7)}]), matte))
+        scene = append(scene, drawn_fur(d.coat, g.bones, g.sways, 1.1, v, d.fur, it.share, fine))
+        scene = append(scene, drawn_hair(d.fringe, g.hairs.items[g.fringe.slot], v, d.hair, it.share * 1.6, fine))
+        scene = append(scene, drawn_hair(d.tuft, g.hairs.items[g.tuft.slot], v, d.hair, it.share * 1.6, fine))
+    else:
+        head = data([head_now(g)])
+        scene = [Copies{..d.face, items: head}, copies(d.cap, data([Copy{..head_now(g), paint: scale(colours[it.colour], 0.75)}]), matte), d.shirt, drawn_fur(d.brows, [head_now(g)], no_sway([head_now(g)]), 0, v, d.fur, 1, fine), drawn_hair(d.locks, g.hairs.items[g.locks.slot], v, d.hair, it.share, fine)]
+    draw_scene(edit d.render, v, scene + d.still)
+    d
+
+# Fewer strands when the pictures come too slowly, and more again when they do not.
+define choose_share(s: Screen):
+    it = seat()
+    slow: f32 = it.slow * 0.95 + min(s.step, 0.2) * 0.05
+    share = if slow > 0.026 then max(it.share * 0.985, 0.15) else if slow < 0.0185 then min(it.share * 1.004, it.most) else it.share
+    sit(Seat{..it, slow: slow, share: share})
+
+define go_on(passed: number):
+    edit late: f32 = min(seat().late + passed, 0.04)
+    loop _i in 0 until 2:
+        if late >= tick:
+            late -= tick
+            step()
+    sit(Seat{..seat(), late: late})
+
+define use_hands(s: Screen, v: View, it: Seat):
+    if pressed(s, "1"): look_at(0)
+    if pressed(s, "2"): look_at(1)
+    loop i, key in ["3", "4", "5"]:
+        if pressed(s, key): style_hair(i)
+    if pressed(s, "up"): blow(it.wind + 1)
+    if pressed(s, "down"): blow(it.wind - 1)
+    if pressed(s, "left"): put_sun(it.sun + 0.03)
+    if pressed(s, "right"): put_sun(it.sun - 0.03)
+    if pressed(s, "space"): shake()
+    way = way_to(v, s.mouse_x, s.mouse_y)
+    from = v.eye.from
+    far: f32 = slot_get("held_at", 0 as f32)
+    if pressed(s, "mouse_left"):
+        edit found: f32 = 0
+        g = meadow()
+        choose hair_at(g.hairs.items[if it.cow then g.fringe.slot else g.locks.slot], from, way):
+            some(there) then found = there
+            none then found = 0
+        if found > 0: grab_at(add(from, scale(way, found)), if it.cow then 0.09 else 0.04)
+        slot_set("held_at", found)
+    else if held(s, "mouse_left") and far > 0: pull_at(add(from, scale(way, far)))
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if released(s, "mouse_left"):
+        if far > 0: let_go_of()
+        slot_set("held_at", 0 as f32)
+    else if held(s, "mouse_right") or held(s, "mouse_left") and not pressed(s, "mouse_left") and far <= 0: look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.1, e.y))
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = 90
+    loop k in 0 to count:
+        loop i in 0 to count:
+            a = i / count * 2 - 1
+            b = k / count * 2 - 1
+            x = a * (12 + 90 * a * a)
+            z = b * (12 + 90 * b * b)
+            facing = norm(vec3(height(x - 0.3, z) - height(x + 0.3, z), 0.6, height(x, z - 0.3) - height(x, z + 0.3)))
+            m.corners = append(m.corners, Corner{at: vec3(x, height(x, z), z), facing: facing, on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    broad = noise(scale(p, 0.3))
+    grain = noise(vec3(p.x * 16, 0, p.z * 16))
+    green = scale(mix(vec3(0.07, 0.12, 0.025), vec3(0.24, 0.2, 0.06), broad), 0.7 + 0.6 * grain)
+    k = Skin{colour: green, facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
