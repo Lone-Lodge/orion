@@ -42,7 +42,7 @@ the bytes from [`assets`](../assets/README.md): `model_in(asset_or(files, "fox.g
 | | |
 |---|---|
 | read | `model_in` `read_glb` |
-| hold | `at_rest` `stance` `mix_stance` `held_at` `movement_names` `movement_length` |
+| hold | `at_rest` `stance` `mix_stance` `held_at` `movement_names` `movement_length` `add_movement` |
 | draw | `on_card` `copies_of` `actor` `actors_of` |
 | as a shape | `whole_mesh` `box_of` |
 

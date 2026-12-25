@@ -1,0 +1,924 @@
+# inspect - look inside a game while it runs. The things of its scene stand as a tree; press
+# one there or in the picture to see what it is made of, and change a value to see it at once.
+#
+#   play_open  Sights  ThingBox  thing_box  thing_box_round
+#   Inspector  new_inspector  look_inside  draw_inspector
+#
+#   play_open(Play{...}, sights)      instead of `play(Play{...})`
+#
+# Everything is done through `bridge`: what is changed is written in the scene's file, and a
+# game that is handed over has none of this to open. See README.md.
+
+use bridge
+use gpu
+use math
+use num
+use play
+use scene
+use shader
+use ui
+use window
+
+# What the game tells: the eye it is drawn with, `fov` from the bottom of the picture to its
+# top, and where its things are.
+public type Sights: from: Vec3, at: Vec3, up: Vec3, fov: f32, boxes: list of ThingBox
+
+# The box around a thing, `size` from side to side. The path is that in the scene. A thing the
+# game has made itself can be told of as well, by a path of its own.
+public type ThingBox: path: text, at: Vec3, size: Vec3, turned: Quat
+
+public define thing_box(path: text, at: Vec3, size: Vec3) -> ThingBox:
+    example thing_box("a", vec3(0, 0, 0), vec3(1, 1, 1)).turned is quat_none()
+    ThingBox{path: path, at: at, size: size, turned: quat_none()}
+
+# The box around all of `inside`, for a thing that is only made of others. `turned` is how the
+# thing itself is turned. With nothing in it there is nothing to see, so it has no size.
+public define thing_box_round(path: text, turned: Quat, inside: list of ThingBox) -> ThingBox:
+    example thing_box_round("a", quat_none(), [thing_box("b", vec3(1, 0, 0), vec3(2, 2, 2))]) is thing_box("a", vec3(1, 0, 0), vec3(2, 2, 2))
+    if length(inside) is 0: return ThingBox{path: path, at: vec3(0, 0, 0), size: vec3(0, 0, 0), turned: turned}
+    back = quat_back(turned)
+    first = turn(back, corner_of(inside[0], 0))
+    edit low = first
+    edit high = first
+    loop b in inside:
+        loop n in 0 until 8:
+            p = turn(back, corner_of(b, n))
+            low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+            high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+    ThingBox{path: path, at: turn(turned, mix(low, high, 0.5)), size: sub(high, low), turned: turned}
+
+# What the inspector says to itself.
+type InspectWish: see_inside, see_out, look_for, fold_row(number), see_row(number), pull_number(number, number), flip_truth(number), write_words(number), take_other(number), take_back, hold_time, one_step, go_back_in_time, keep_it, make_twin, take_it_away, turn_leaf
+
+# A line over the picture, in pixels.
+type InspectLine: from: Vec2, to: Vec2, colour: Vec4, thick: f32
+
+# `flipped` are the rows that are the other way round than they would be by themselves. `pulled`
+# is what one drags in the picture: "x", "y" or "z" for an arrow, "ground" for the thing itself.
+# `corner` is where the button that opens it stands, and may be set.
+public type Inspector: ui: Ui, corner: Edge, open: truth, chosen: text, wanted: text, flipped: table of truth, said_wrong: text, leaf: number, twin: text, pulled: text, pressed_at: Vec2, is_pressed: truth, is_moved: truth, is_movable: truth, shows: truth, pulled_from: Vec3, stood_at: Vec3, lines: list of InspectLine, pen: list of Look
+
+public define new_inspector(corner: Edge = top_right) -> Inspector:
+    example new_inspector().open is false
+    Inspector{ui: new_ui(0.92), corner: corner, open: false, chosen: "", wanted: "", flipped: {}, said_wrong: "", leaf: 0, twin: "", pulled: "", pressed_at: vec2(0, 0), is_pressed: false, is_moved: false, is_movable: false, shows: false, pulled_from: vec3(0, 0, 0), stood_at: vec3(0, 0, 0), lines: [], pen: []}
+
+# ----- The tree -----
+
+type InspectRow: path: text, says: text, deep: number, under_it: number, is_open: truth
+
+define last_name(path: text) -> text:
+    names = split(path, ".")
+    names[length(names) - 1]
+
+define above_it(path: text) -> text:
+    names = split(path, ".")
+    join(part(names, 0, length(names) - 1), ".")
+
+# With so many things or fewer, the tree stands open from the start.
+few_things = 24
+
+# The rows that are seen: those under a thing come right after it, when it is open. With
+# something to look for, they are those that have it in their name.
+define rows_seen(paths: list of text, flipped: table of truth, wanted: text) -> list of InspectRow:
+    count = length(paths)
+    edit number_of: table of number = {}
+    loop i, path in paths: number_of[path] = i
+    edit first = loop _path in paths: collect -1
+    edit next = loop _path in paths: collect -1
+    edit under_it = loop _path in paths: collect 0
+    edit roots: list of number = []
+    # From the last, so that each list begins with its first.
+    loop back in 0 until count:
+        i = count - 1 - back
+        above = get_or(number_of, above_it(paths[i]), -1)
+        if above < 0:
+            roots = append(roots, i)
+        else:
+            next[i] = first[above]
+            first[above] = i
+            under_it[above] = under_it[above] + 1
+    edit out: list of InspectRow = []
+    if wanted is not "":
+        loop i, path in paths:
+            if contains(lower(path), lower(wanted)): out = append(out, InspectRow{path: path, says: path, deep: 0, under_it: 0, is_open: false})
+        return out
+    edit left = roots
+    edit deep = loop _root in roots: collect 0
+    loop:
+        n = length(left)
+        if n is 0: break
+        i = left[n - 1]
+        d = deep[n - 1]
+        left = part(left, 0, n - 1)
+        deep = part(deep, 0, n - 1)
+        is_open = (count <= few_things) is not get_or(flipped, paths[i], false)
+        out = append(out, InspectRow{path: paths[i], says: last_name(paths[i]), deep: d, under_it: under_it[i], is_open: is_open})
+        if is_open:
+            edit inside: list of number = []
+            edit k = first[i]
+            loop:
+                if k < 0: break
+                inside = append(inside, k)
+                k = next[k]
+            loop back in 0 until length(inside):
+                left = append(left, inside[length(inside) - 1 - back])
+                deep = append(deep, d + 1)
+    out
+
+# Opens all that `path` is under.
+define open_to(edit it: Inspector, path: text, count: number):
+    edit above = above_it(path)
+    loop:
+        if above is "": break
+        is_open = (count <= few_things) is not get_or(it.flipped, above, false)
+        if not is_open: flip(edit it, above)
+        above = above_it(above)
+
+define flip(edit it: Inspector, path: text):
+    it.flipped[path] = not get_or(it.flipped, path, false)
+
+# ----- What a thing is made of -----
+
+type InspectKind: some_numbers, a_truth, some_words, one_of, as_written
+
+# A value as it stands in a file, and what can be done with it. `whole` is that it takes no
+# fractions.
+type InspectValue: field: text, written: text, kind: InspectKind, numbers: list of f32, options: list of text, whole: truth
+
+# The type of a field, from what the compiler says of a type: a line `=name` for each, then
+# `.field type` for what is in it, or `-name` for each it may be. See orbs/config.
+define type_of_field(shape: list of text, field: text) -> text:
+    edit kind = if length(shape) > 0 then shape[0] else ""
+    loop name in split(field, "."):
+        kind = certain(shape, kind)
+        edit found = ""
+        loop line in lines_of_type(shape, kind):
+            if starts_with(line, ".{name} "): found = part(line, length(name) + 2, length(line))
+        kind = found
+    certain(shape, kind)
+
+define lines_of_type(shape: list of text, kind: text) -> list of text:
+    edit out: list of text = []
+    edit is_in = false
+    loop i, line in shape:
+        if i > 0 and starts_with(line, "="): is_in = line is "={kind}"
+        else if is_in: out = append(out, line)
+    out
+
+# Without the `maybe`.
+define certain(shape: list of text, kind: text) -> text:
+    if not starts_with(kind, "struct:Option<"): return kind
+    lines = lines_of_type(shape, kind)
+    if length(lines) > 1 then trim(lines[1]) else kind
+
+# The names it may be, when none of them holds anything more.
+define options_of(shape: list of text, kind: text) -> list of text:
+    edit out: list of text = []
+    loop line in lines_of_type(shape, kind):
+        if not starts_with(line, "-"): return []
+        out = append(out, part(line, 1, length(line)))
+    out
+
+define looked_at(v: BridgeValue, shape: list of text) -> InspectValue:
+    kind = type_of_field(shape, v.field)
+    plain = InspectValue{field: v.field, written: v.value, kind: as_written, numbers: [], options: [], whole: false}
+    if kind is "truth": return InspectValue{..plain, kind: a_truth}
+    if kind is "text": return InspectValue{..plain, kind: some_words, written: unquoted(v.value)}
+    options = options_of(shape, kind)
+    if has(options, v.value): return InspectValue{..plain, kind: one_of, options: options}
+    if is_number(v.value): return InspectValue{..plain, kind: some_numbers, numbers: [v.value as number], whole: kind is not "f32" and kind is not "f64"}
+    if not starts_with(v.value, "(") or contains(v.value, ":"): return plain
+    edit numbers: list of f32 = []
+    loop word in split(part(v.value, 1, length(v.value) - 1), ", "):
+        if not is_number(word): return plain
+        numbers = append(numbers, word as number)
+    if length(numbers) > 4 then plain else InspectValue{..plain, kind: some_numbers, numbers: numbers}
+
+# `"a \"b\""` as it is read.
+define unquoted(value: text) -> text:
+    inner = if length(value) > 1 and starts_with(value, "\"") then part(value, 1, length(value) - 1) else value
+    edit out = ""
+    edit is_after = false
+    loop i in 0 until length(inner):
+        sign = part(inner, i, i + 1)
+        if is_after:
+            out = out + (if sign is "n" then "\n" else if sign is "t" then "\t" else sign)
+            is_after = false
+        else if sign is "\\": is_after = true
+        else: out = out + sign
+    out
+
+# As a person would write it: no more than three decimals.
+define neat(x: f32) -> text:
+    rounded = round(x * 1000) / 1000
+    if rounded is 0 then "0" else "{rounded}"
+
+define neat_numbers(numbers: list of f32) -> text:
+    if length(numbers) is 1 then neat(numbers[0]) else "({join(loop x in numbers: collect neat(x), ", ")})"
+
+define with_number(v: InspectValue, axis: number, x: f32) -> text:
+    neat_numbers(loop i, old in v.numbers: collect if i is axis then x else old)
+
+define is_colour(v: InspectValue) -> truth:
+    length(v.numbers) is 3 and (contains(v.field, "colour") or contains(v.field, "paint"))
+
+# How much a point on the screen is worth: small things are changed a little at a time.
+define step_for(v: InspectValue) -> f32:
+    if v.whole: return 1
+    edit most: f32 = 0
+    loop x in v.numbers: most = max(most, abs(x))
+    if is_colour(v) or most <= 1 then 0.01 else if most < 50 then 0.05 else 0.5
+
+# ----- What one sees and presses -----
+
+define name_of_axis(v: InspectValue, axis: number) -> text:
+    names = if is_colour(v) then ["r", "g", "b"] else ["x", "y", "z", "w"]
+    names[axis]
+
+define value_row(n: number, v: InspectValue, wide: f32) -> Part<InspectWish>:
+    says = replace(v.field, ".", " ")
+    choose v.kind:
+        some_numbers then:
+            step = step_for(v)
+            if length(v.numbers) is 1: return amount(says, v.numbers[0], pull_number(n, 0), step: step, wide: wide)
+            count = length(v.numbers)
+            each = (wide - (count - 1) * 6) / count
+            head = if is_colour(v) then row([sized(words(says), 14), tinted(patch(40, 14, corner: 4), vec4(v.numbers[0], v.numbers[1], v.numbers[2], 1))]) else sized(words(says), 14)
+            column([head, row(loop i, x in v.numbers: collect amount(name_of_axis(v, i), x, pull_number(n, i), step: step, wide: each), gap: 6)], wide: wide, gap: 4)
+        a_truth then toggle(says, v.written is "true", flip_truth(n))
+        some_words then field(says, v.written, write_words(n), most: 200)
+        one_of then choice(says, v.options, max(0, index_in(v.options, v.written)), take_other(n))
+        as_written then field(says, v.written, write_words(n), most: 200)
+
+define index_in(names: list of text, name: text) -> number:
+    loop i, other in names:
+        if other is name: return i
+    -1
+
+row_high = 40
+
+define row_part(n: number, r: InspectRow, chosen: truth) -> Part<InspectWish>:
+    fold = if r.under_it > 0 then broad(button(if r.is_open then "–" else "+", fold_row(n)), 34) else gap(34)
+    more = if r.under_it > 0 and not r.is_open then [sized(words("{r.under_it}"), 13)] else []
+    row([gap(min(r.deep, 6) * 16), fold, grow(card([grow(row([grow(sized(words(r.says), 15))] + more))], see_row(n), on: chosen))], gap: 4)
+
+# All that there is to show, worked out once a picture.
+type InspectSeen: rows: list of InspectRow, values: list of InspectValue, count: number, is_there: truth, is_filed: truth, is_kept: truth, is_paused: truth, step: number, wrong: text
+
+define tree_part(it: Inspector, seen: InspectSeen, wide: f32, tall: f32) -> Part<InspectWish>:
+    rows = seen.rows
+    if length(rows) is 0: return words(if it.wanted is "" then "There is nothing in the scene." else "Nothing is called that.")
+    chosen = it.chosen
+    long_list(it.ui, "inspect", length(rows), (n: number) -> Part<InspectWish>: row_part(n, rows[n], rows[n].path is chosen), wide: wide, tall: min(tall, length(rows) * row_high), step: row_high)
+
+define values_part(it: Inspector, seen: InspectSeen, wide: f32) -> list of Part<InspectWish>:
+    if it.chosen is "": return [sized(words("Press a thing in the picture or in the tree."), 14)]
+    edit out: list of Part<InspectWish> = [title_of(it.chosen)]
+    if it.said_wrong is not "": out = append(out, tinted(sized(words(it.said_wrong), 14), vec4(1, 0.55, 0.4, 1)))
+    if not seen.is_there: out = append(out, sized(words("The game has taken it away. This is what the file says."), 14))
+    if not seen.is_filed: out = append(out, sized(words("The game made it, so it is not in the file."), 14))
+    loop n, v in seen.values: out = append(out, if seen.is_filed then value_row(n, v, wide) else value_shown(n, v, wide))
+    if length(seen.values) is 0: out = append(out, sized(words("It has no values of its own."), 14))
+    if seen.is_filed:
+        out = append(out, row([
+            tip(off(button("Keep", keep_it), seen.is_kept), "Writes how it is now in the file"),
+            tip(button("Copy", make_twin), "One more just like it"),
+            tip(button("Remove", take_it_away), "Out of the file, and so out of the game")], gap: 6))
+    out
+
+define title_of(path: text) -> Part<InspectWish>: sized(words(path), 18)
+
+# What cannot be changed. A field cannot be off, so its text is only shown.
+define value_shown(n: number, v: InspectValue, wide: f32) -> Part<InspectWish>:
+    if v.kind is some_words or v.kind is as_written then sized(words("{v.field}: {v.written}"), 14) else off(value_row(n, v, wide))
+
+define time_part(seen: InspectSeen) -> Part<InspectWish>:
+    row([
+        button(if seen.is_paused then "Go on" else "Pause", hold_time),
+        tip(button("-1 s", go_back_in_time), "How it was a second ago"),
+        tip(button("+1", one_step), "One step, a sixtieth of a second"),
+        tip(button("Undo", take_back), "Takes back the last change")], gap: 6)
+
+define whole_view(it: Inspector, seen: InspectSeen, room: Vec2) -> Part<InspectWish>:
+    wrong = if seen.wrong is "" then [] else [tinted(sized(words(seen.wrong), 14), vec4(1, 0.55, 0.4, 1))]
+    if is_narrow(room):
+        wide = room.x - 44
+        tall = tree_tall(room)
+        shown = if it.leaf is 0 then [tree_part(it, seen, wide, tall)] else [Part{..column(values_part(it, seen, wide - 14), wide: wide, tall: tall), says: "inspect values"}]
+        head = row([grow(tabs(["Things", if it.chosen is "" then "Values" else last_name(it.chosen)], it.leaf, turn_leaf)), button("×", see_out)], gap: 6)
+        return screen([pinned(bottom, panel([head] + wrong + shown + [time_part(seen)], wide: room.x - 16), margin: 8)])
+    wide = 330
+    tall = tree_tall(room)
+    # The values take what is left when the title, the rest and the tree have theirs.
+    used = min(tall, max(1, length(seen.rows)) * row_high)
+    left = max(150, room.y - used - 260)
+    pinned_values = Part{..column(values_part(it, seen, wide - 14), wide: wide, tall: left), says: "inspect values"}
+    screen([pane("Inside the game", [time_part(seen), field("Find", it.wanted, look_for)] + wrong + [tree_part(it, seen, wide, tall), divider(), pinned_values], back: [see_out], wide: wide + 28, edge: top_right)])
+
+# Whole rows, so that none is cut at the end.
+define tree_tall(room: Vec2) -> f32:
+    row_high * floor(max(3, (if is_narrow(room) then room.y * 0.42 - 130 else room.y * 0.29) / row_high))
+
+define is_narrow(room: Vec2) -> truth: room.x < 760
+
+# ----- Once a picture -----
+
+# Shows the inspector over the game and does what is asked of it. Answers the screen without
+# what was meant for it. `now` is what the thing with a path has, as in `meet`.
+# no example: needs a window - proven by test_a_value_is_changed_in_the_pane
+public define look_inside given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, g: game, s: Screen, now: function(game, text) -> maybe parts, sights: function(game, Screen) -> Sights) -> Screen:
+    it.lines = []
+    # Nothing to look at in a game that is handed over.
+    if not live.is_on: return s
+    if pressed(s, "f1"): it.open = not it.open
+    if not it.open:
+        loop did in ask(edit it.ui, s, screen([pinned(it.corner, button("Look inside", see_inside))])):
+            if did.what is see_inside: it.open = true
+        return rest_of(it.ui, s)
+    told = sights(g, s)
+    edit paths = loop thing in live.scene.things: collect thing.path
+    edit is_known: table of truth = {}
+    loop path in paths: is_known[path] = true
+    loop b in told.boxes:
+        if not has(is_known, b.path):
+            is_known[b.path] = true
+            paths = append(paths, b.path)
+    if it.chosen is not "" and not has(is_known, it.chosen): choose_thing(edit it, "", 0)
+    seen = seen_now(it, live, g, paths, now)
+    unit = max(0.25, s.scale * it.ui.size)
+    it.is_movable = place_value(seen) is not none
+    if it.shows:
+        # Chosen in the picture, so the tree goes to it.
+        it.shows = false
+        loop n, r in seen.rows:
+            if r.path is it.chosen: show_row(edit it.ui, "inspect", n, tree_tall(vec2(s.width / unit, s.height / unit)), row_high)
+    loop did in ask(edit it.ui, s, whole_view(it, seen, vec2(s.width / unit, s.height / unit))): done_with(edit it, edit live, seen, did, length(paths))
+    rest = rest_of(it.ui, s)
+    left = in_the_picture(edit it, edit live, seen, told, paths, rest)
+    draw_marks(edit it, told, s)
+    left
+
+define seen_now given game, parts (it: Inspector, live: Bridge<game, parts>, g: game, paths: list of text, now: function(game, text) -> maybe parts) -> InspectSeen:
+    edit seen = InspectSeen{rows: rows_seen(paths, it.flipped, it.wanted), values: [], count: length(paths), is_there: true, is_filed: false, is_kept: true, is_paused: live.is_paused, step: live.at_step, wrong: bridge_why(live)}
+    if it.chosen is "": return seen
+    edit filed: list of BridgeValue = []
+    edit shape: list of text = []
+    loop thing in live.scene.things:
+        if thing.path is it.chosen:
+            seen.is_filed = true
+            filed = values_of(thing.has)
+            shape = split(__shape(thing.has), "\n")
+    choose now(g, it.chosen):
+        some(has_now) then
+            values = values_of(has_now)
+            if not seen.is_filed: shape = split(__shape(has_now), "\n")
+            seen.values = loop v in values: collect looked_at(v, shape)
+            seen.is_kept = not seen.is_filed or values is filed
+        none then
+            seen.is_there = not seen.is_filed
+            seen.values = loop v in filed: collect looked_at(v, shape)
+    seen
+
+define choose_thing(edit it: Inspector, path: text, leaf: number):
+    if path is not it.chosen: it.said_wrong = ""
+    it.chosen = path
+    it.leaf = leaf
+
+define done_with given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, seen: InspectSeen, did: Did<InspectWish>, count: number):
+    choose did.what:
+        see_inside then:
+            it.open = true
+        see_out then:
+            it.open = false
+        look_for then:
+            it.wanted = did.written
+        fold_row(n) then:
+            flip(edit it, seen.rows[n].path)
+        see_row(n) then:
+            choose_thing(edit it, seen.rows[n].path, 1)
+            # One that was looked for is shown where it stands, when that is over.
+            open_to(edit it, it.chosen, count)
+        pull_number(n, axis) then:
+            write_it(edit it, edit live, seen.values[n].field, with_number(seen.values[n], axis, did.value))
+        flip_truth(n) then:
+            write_it(edit it, edit live, seen.values[n].field, "{did.on}")
+        write_words(n) then:
+            write_it(edit it, edit live, seen.values[n].field, if seen.values[n].kind is some_words then write_value(did.written) else did.written)
+        take_other(n) then:
+            write_it(edit it, edit live, seen.values[n].field, seen.values[n].options[did.pick])
+        take_back then:
+            answer = undo_change(edit live)
+            hear(edit it, answer)
+            # A copy was made and then moved aside: that is one thing to the one who pressed.
+            if it.twin is not "" and answer is ok("undone: {it.twin} at"): hear(edit it, undo_change(edit live))
+            it.twin = ""
+        hold_time then:
+            ask_game(edit live, if seen.is_paused then "go" else "pause")
+        one_step then:
+            ask_game(edit live, "step")
+        go_back_in_time then:
+            ask_game(edit live, "back 60")
+        keep_it then:
+            ask_game(edit live, "save {it.chosen}")
+        make_twin then:
+            twin_of(edit it, edit live, seen)
+        take_it_away then:
+            hear(edit it, remove_thing(edit live, it.chosen))
+            if it.said_wrong is "": choose_thing(edit it, "", 0)
+        turn_leaf then:
+            it.leaf = did.pick
+
+define hear(edit it: Inspector, answer: result text):
+    choose answer:
+        ok(_said) then:
+            it.said_wrong = ""
+        error(why) then:
+            it.said_wrong = why
+
+define write_it given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, name: text, value: text):
+    it.twin = ""
+    hear(edit it, change_thing(edit live, it.chosen, name, value))
+
+define twin_of given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, seen: InspectSeen):
+    loop thing in live.scene.things:
+        if thing.path is it.chosen:
+            choose add_thing(edit live, above_it(it.chosen), last_name(it.chosen), thing.has):
+                error(why) then:
+                    it.said_wrong = why
+                ok(path) then:
+                    choose_thing(edit it, path, 1)
+                    open_to(edit it, path, seen.count)
+                    loop v in seen.values:
+                        if v.field is "at" and length(v.numbers) is 3:
+                            hear(edit it, change_thing(edit live, path, "at", with_number(v, 0, v.numbers[0] + 1.5)))
+                            it.twin = path
+            return
+
+# ----- In the picture -----
+
+# The eye as three ways and how wide it sees, to go from the world to pixels and back.
+type InspectEye: from: Vec3, right: Vec3, over: Vec3, ahead: Vec3, zoom: f32, half: Vec2
+
+define eye_of(told: Sights, width: f32, height: f32) -> InspectEye:
+    ahead = norm(sub(told.at, told.from))
+    right = norm(cross(ahead, told.up))
+    InspectEye{from: told.from, right: right, over: cross(right, ahead), ahead: ahead, zoom: height / 2 * cos(told.fov / 2) / sin(told.fov / 2), half: vec2(width / 2, height / 2)}
+
+# To the right and upwards from the eye, and how far away.
+define from_eye(e: InspectEye, p: Vec3) -> Vec3:
+    d = sub(p, e.from)
+    vec3(dot(d, e.right), dot(d, e.over), dot(d, e.ahead))
+
+define on_screen(e: InspectEye, p: Vec3) -> Vec2:
+    vec2(e.half.x + p.x / p.z * e.zoom, e.half.y - p.y / p.z * e.zoom)
+
+define way_through(e: InspectEye, p: Vec2) -> Vec3:
+    norm(add(e.ahead, add(scale(e.right, (p.x - e.half.x) / e.zoom), scale(e.over, (e.half.y - p.y) / e.zoom))))
+
+nearest_seen = 0.05
+
+# How far along `way` one goes into the box, and out of it: both -1 when it is not met. The one
+# the eye is in is not met.
+define met_at(b: ThingBox, from: Vec3, way: Vec3) -> Vec2:
+    back = quat_back(b.turned)
+    o = turn(back, sub(from, b.at))
+    d = turn(back, way)
+    # What is small on the screen has to be hit with a finger as well.
+    least = magnitude(sub(b.at, from)) * 0.014
+    x = slab(o.x, d.x, max(least, b.size.x / 2))
+    y = slab(o.y, d.y, max(least, b.size.y / 2))
+    z = slab(o.z, d.z, max(least, b.size.z / 2))
+    enters = max(x.x, max(y.x, z.x))
+    leaves = min(x.y, min(y.y, z.y))
+    if enters > leaves or enters <= 0 then vec2(-1, -1) else vec2(enters, leaves)
+
+# Where a line goes in between two planes, and where it goes out.
+define slab(o: f32, d: f32, half: f32) -> Vec2:
+    if abs(d) < 0.000001: return if abs(o) <= half then vec2(-1000000, 1000000) else vec2(1000000, -1000000)
+    a = (0 - half - o) / d
+    b = (half - o) / d
+    vec2(min(a, b), max(a, b))
+
+type InspectMet: path: text, enters: f32, leaves: f32
+
+# The things under a place on the screen, the nearest first. The ground a house stands on comes
+# after the house, though its box begins before it; what the house is made of comes after
+# the house too, so one gets first at the whole and then at the parts.
+define met_by(told: Sights, e: InspectEye, p: Vec2) -> list of text:
+    way = way_through(e, p)
+    edit all: list of InspectMet = []
+    loop b in told.boxes:
+        far = met_at(b, e.from, way)
+        if far.x > 0: all = append(all, InspectMet{path: b.path, enters: far.x, leaves: far.y})
+    edit met: list of InspectMet = []
+    loop m in all:
+        # A door that sticks out of its house is met first, and the house is still the whole.
+        edit enters = m.enters
+        loop other in all:
+            if starts_with(other.path, m.path + ".") and other.enters <= enters: enters = other.enters - 0.001
+        edit at = 0
+        loop other in met:
+            if other.enters < enters: at += 1
+        met = part(met, 0, at) + [InspectMet{..m, enters: enters}] + part(met, at, length(met))
+    edit first: list of text = []
+    edit last: list of text = []
+    loop m in met:
+        edit is_round = false
+        loop other in met:
+            if other.enters > m.enters and other.enters < m.leaves and other.leaves < m.leaves + 0.01 and not starts_with(other.path, m.path + "."): is_round = true
+        if is_round: last = append(last, m.path)
+        else: first = append(first, m.path)
+    first + last
+
+define box_of(told: Sights, path: text) -> maybe ThingBox:
+    loop b in told.boxes:
+        if b.path is path: return some(b)
+    none
+
+# The arrows point the ways of what the thing is under, since that is what its `at` counts by.
+define ways_of(told: Sights, path: text) -> Quat:
+    choose box_of(told, above_it(path)):
+        some(b) then b.turned
+        none then quat_none()
+
+axis_names = ["x", "y", "z"]
+
+define axis_way(axis: number) -> Vec3: vec3(if axis is 0 then 1 else 0, if axis is 1 then 1 else 0, if axis is 2 then 1 else 0)
+
+# Just as long on the screen however far away it is.
+define arrow_long(e: InspectEye, at: Vec3) -> f32: max(0.01, from_eye(e, at).z) / e.zoom * min(110, e.half.y * 0.3)
+
+define place_value(seen: InspectSeen) -> maybe InspectValue:
+    if not seen.is_filed: return none
+    loop v in seen.values:
+        if v.field is "at" and length(v.numbers) is 3: return some(v)
+    none
+
+# Which arrow is under `p`, or "ground" for the thing itself, or "".
+define pulls_at(it: Inspector, told: Sights, e: InspectEye, p: Vec2, reach: f32) -> text:
+    choose box_of(told, it.chosen):
+        none then ""
+        some(b) then
+            long = arrow_long(e, b.at)
+            turned = ways_of(told, it.chosen)
+            edit best = ""
+            edit least = reach
+            loop i, name in axis_names:
+                a = from_eye(e, b.at)
+                tip_at = from_eye(e, add(b.at, scale(turn(turned, axis_way(i)), long)))
+                if a.z > nearest_seen and tip_at.z > nearest_seen:
+                    far = far_from_line(p, mix2(on_screen(e, a), on_screen(e, tip_at), 0.25), on_screen(e, tip_at))
+                    if far < least:
+                        least = far
+                        best = name
+            # What fills the picture is not pulled by its body: one wants to look round it.
+            is_small = magnitude(b.size) / 2 / max(nearest_seen, from_eye(e, b.at).z) * e.zoom < e.half.y * 0.6
+            if best is "" and is_small and met_at(b, e.from, way_through(e, p)).x > 0 then "ground" else best
+
+define far_from_line(p: Vec2, a: Vec2, b: Vec2) -> f32:
+    along = sub2(b, a)
+    t = clamp(dot2(sub2(p, a), along) / max(0.0001, dot2(along, along)), 0, 1)
+    distance2(p, add2(a, scale2(along, t)))
+
+# Where on the arrow, or on the level the thing stands at, the line from the eye passes.
+define pulled_to(e: InspectEye, p: Vec2, what: text, from: Vec3, turned: Quat) -> maybe Vec3:
+    way = way_through(e, p)
+    if what is "ground":
+        if abs(way.y) < 0.03: return none
+        far = (from.y - e.from.y) / way.y
+        return if far > 0 then some(add(e.from, scale(way, far))) else none
+    axis = turn(turned, axis_way(index_in(axis_names, what)))
+    # The place on the axis that is nearest to the line.
+    b = dot(axis, way)
+    flat = 1 - b * b
+    if flat < 0.001: return none
+    d = sub(from, e.from)
+    some(add(from, scale(axis, (b * dot(way, d) - dot(axis, d)) / flat)))
+
+define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, seen: InspectSeen, told: Sights, paths: list of text, s: Screen) -> Screen:
+    e = eye_of(told, s.width, s.height)
+    unit = max(0.25, s.scale)
+    edit events: list of Event = []
+    edit goes_to = ""
+    edit is_pulling = it.pulled is not ""
+    loop event in s.events:
+        p = vec2(event.x, event.y)
+        edit is_mine = false
+        if event.what is "mouse_down" and event.key is "mouse_left":
+            it.pressed_at = p
+            it.is_pressed = true
+            it.is_moved = false
+            it.pulled = ""
+            choose place_value(seen):
+                some(v) then
+                    it.pulled = pulls_at(it, told, e, p, 14 * unit)
+                    it.stood_at = vec3(v.numbers[0], v.numbers[1], v.numbers[2])
+                    choose box_of(told, it.chosen):
+                        some(b) then:
+                            it.pulled_from = b.at
+                        none then:
+                            it.pulled = ""
+                none then:
+                    it.pulled = ""
+            is_mine = it.pulled is not ""
+        if event.what is "mouse_move" and it.is_pressed:
+            if distance2(p, it.pressed_at) > 6 * unit: it.is_moved = true
+            is_mine = it.pulled is not ""
+            if is_mine and it.is_moved: goes_to = place_after(it, told, e, p)
+        if event.what is "mouse_up" and event.key is "mouse_left" and it.is_pressed:
+            is_mine = it.pulled is not ""
+            it.is_pressed = false
+            it.pulled = ""
+            if not it.is_moved: press_at(edit it, met_by(told, e, p), length(paths))
+        is_pulling = is_pulling or is_mine
+        if not is_mine: events = append(events, event)
+    # A finger is told of as a finger too, before it is told of as a mouse.
+    if is_pulling: events = keep(events, (e: Event) -> truth: not starts_with(e.what, "finger"))
+    if goes_to is not "": write_it(edit it, edit live, "at", goes_to)
+    down = if it.pulled is "" then s.down else keep(s.down, (key: text) -> truth: key is not "mouse_left")
+    Screen{..s, events: events, down: down}
+
+define place_after(it: Inspector, told: Sights, e: InspectEye, p: Vec2) -> text:
+    turned = ways_of(told, it.chosen)
+    choose pulled_to(e, it.pressed_at, it.pulled, it.pulled_from, turned):
+        none then ""
+        some(first) then
+            choose pulled_to(e, p, it.pulled, it.pulled_from, turned):
+                none then ""
+                some(last) then
+                    at = add(it.stood_at, turn(quat_back(turned), sub(last, first)))
+                    "({hundredths(at.x)}, {hundredths(at.y)}, {hundredths(at.z)})"
+
+define hundredths(x: f32) -> text: neat(round(x * 100) / 100)
+
+# What was pressed is chosen, and when it already was, the one behind it: so one gets at a
+# lamp that stands in a house.
+define press_at(edit it: Inspector, met: list of text, count: number):
+    if length(met) is 0:
+        choose_thing(edit it, "", 0)
+        return
+    now = index_in(met, it.chosen)
+    choose_thing(edit it, met[(now + 1) % length(met)], 1)
+    it.wanted = ""
+    open_to(edit it, it.chosen, count)
+    it.shows = true
+
+# ----- What is drawn over the picture -----
+
+chosen_colour = vec4(1, 0.72, 0.25, 1)
+
+define mark_line(edit it: Inspector, e: InspectEye, a: Vec3, b: Vec3, colour: Vec4, thick: f32):
+    p = from_eye(e, a)
+    q = from_eye(e, b)
+    if p.z < nearest_seen and q.z < nearest_seen: return
+    # What goes behind the eye is cut where it passes it.
+    from = if p.z < nearest_seen then mix(q, p, (q.z - nearest_seen) / (q.z - p.z)) else p
+    to = if q.z < nearest_seen then mix(p, q, (p.z - nearest_seen) / (p.z - q.z)) else q
+    it.lines = append(it.lines, InspectLine{from: on_screen(e, from), to: on_screen(e, to), colour: colour, thick: thick})
+
+define corner_of(b: ThingBox, n: number) -> Vec3:
+    half = scale(b.size, 0.5)
+    own = vec3(if n % 2 is 0 then 0 - half.x else half.x, if n // 2 % 2 is 0 then 0 - half.y else half.y, if n // 4 is 0 then 0 - half.z else half.z)
+    add(b.at, turn(b.turned, own))
+
+# The twelve edges, and faintly those at the back.
+define mark_box(edit it: Inspector, e: InspectEye, b: ThingBox, colour: Vec4, thick: f32):
+    eye = turn(quat_back(b.turned), sub(e.from, b.at))
+    half = scale(b.size, 0.5)
+    # Which sides one sees: below and above for each way.
+    sees = [eye.x < 0 - half.x, eye.x > half.x, eye.y < 0 - half.y, eye.y > half.y, eye.z < 0 - half.z, eye.z > half.z]
+    loop n in 0 until 8:
+        bits = [n % 2, n // 2 % 2, n // 4]
+        loop axis in 0 until 3:
+            if bits[axis] is 0:
+                other = (axis + 1) % 3
+                third = (axis + 2) % 3
+                is_front = sees[other * 2 + bits[other]] or sees[third * 2 + bits[third]]
+                mark_line(edit it, e, corner_of(b, n), corner_of(b, n + [1, 2, 4][axis]), if is_front then colour else Vec4{..colour, w: colour.w * 0.25}, thick)
+
+axis_colours = [vec4(1, 0.33, 0.3, 1), vec4(0.45, 0.9, 0.35, 1), vec4(0.35, 0.6, 1, 1)]
+
+define draw_marks(edit it: Inspector, told: Sights, s: Screen):
+    e = eye_of(told, s.width, s.height)
+    unit = max(0.25, s.scale)
+    if it.chosen is "": return
+    choose box_of(told, it.chosen):
+        none then return
+        some(b) then
+            mark_box(edit it, e, b, chosen_colour, 2 * unit)
+            if not it.is_movable: return
+            long = arrow_long(e, b.at)
+            turned = ways_of(told, it.chosen)
+            aim = if it.pulled is not "" then it.pulled else pulls_at(it, told, e, vec2(s.mouse_x, s.mouse_y), 14 * unit)
+            loop i, name in axis_names:
+                way = turn(turned, axis_way(i))
+                colour = if aim is name then vec4(1, 1, 1, 1) else axis_colours[i]
+                tip_at = add(b.at, scale(way, long))
+                mark_line(edit it, e, b.at, tip_at, colour, 4 * unit)
+                # The head: four short lines back from the tip.
+                side = turn(turned, axis_way((i + 1) % 3))
+                loop k in 0 until 4:
+                    out = turn(quat_about(way, k * 1.5707963), side)
+                    mark_line(edit it, e, tip_at, add(add(b.at, scale(way, long * 0.82)), scale(out, long * 0.07)), colour, 4 * unit)
+
+type InspectPage: wide: f32, tall: f32
+
+type InspectPixel: at: Vec4, colour: Vec4, off: f32, thick: f32
+
+define inspect_corner(corner: number, item: number, page: InspectPage, lines: list of InspectLine) -> InspectPixel:
+    l = lines[item]
+    c = square_corner(corner)
+    along = sub2(l.to, l.from)
+    long = max(0.001, magnitude2(along))
+    way = scale2(along, 1 / long)
+    half = l.thick * 0.5 + 1
+    # The ends go a little past, so that corners meet.
+    x = l.from.x + way.x * (c.x * 0.5 + 0.5) * long + way.x * c.x * l.thick * 0.4 - way.y * c.y * half
+    y = l.from.y + way.y * (c.x * 0.5 + 0.5) * long + way.y * c.x * l.thick * 0.4 + way.x * c.y * half
+    InspectPixel{at: vec4(x / page.wide * 2 - 1, 1 - y / page.tall * 2, 0, 1), colour: l.colour, off: c.y * half, thick: l.thick}
+
+define inspect_pixel(p: InspectPixel) -> Vec4:
+    vec4(p.colour.x, p.colour.y, p.colour.z, p.colour.w * max(0, min(1, p.thick * 0.5 + 0.5 - abs(p.off))))
+
+# Draws it over what is drawn already. The same `s` as `look_inside` got.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_inspector(edit it: Inspector, s: Screen):
+    if length(it.lines) > 0:
+        if length(it.pen) is 0: it.pen = [look(shader_of(inspect_corner), shader_of(inspect_pixel))]
+        draw(it.pen[0], 6, length(it.lines), [one(InspectPage{wide: s.width, tall: s.height}), data(it.lines)])
+    draw_ui(edit it.ui, s)
+
+# ----- A whole game with it -----
+
+# Runs a game as `play` does, with a button that opens the inspector, and F1. `sights` tells
+# where the things are.
+# no example: opens a window - proven by tools/screen_test.sh
+public define play_open given game, parts, art (made: Play<game, parts, art>, sights: function(game, Screen) -> Sights):
+    play_with(made, new_inspector(), (around: Around<game, parts, Inspector>, g: game) -> Around<game, parts, Inspector>: looked(made, around, g, sights), (it: Inspector, s: Screen) -> Inspector: drawn(it, s))
+
+define looked given game, parts, art (made: Play<game, parts, art>, around: Around<game, parts, Inspector>, g: game, sights: function(game, Screen) -> Sights) -> Around<game, parts, Inspector>:
+    edit it = around.kept
+    edit live = around.live
+    left = look_inside(edit it, edit live, g, around.left, made.has_now, sights)
+    Around{kept: it, live: live, left: left}
+
+define drawn(before: Inspector, s: Screen) -> Inspector:
+    edit it = before
+    if it.open or length(it.ui.spots) > 0: draw_inspector(edit it, s)
+    it
+
+# --- Tests ---
+
+type InspectTestKind: oak, pine, stone
+type InspectTestLight: reach: f32, warm: truth
+type InspectTestHas: at: maybe Vec3, kind: maybe InspectTestKind, light: maybe InspectTestLight, count: maybe number, says: maybe text
+type InspectTestGame: scene: Scene<InspectTestHas>
+
+define inspect_test_text() -> text: "thing house:\n    at = (0, 0, -10)\n    kind = oak\n    thing lamp:\n        at = (0, 2, 0)\n        light = (reach: 6, warm: true)\n        says = \"a \\\"b\\\"\"\nthing tree:\n    at = (4, 0, -10)\n    count = 3\n"
+
+define inspect_test_stand(_before: InspectTestGame, scene: Scene<InspectTestHas>) -> InspectTestGame: InspectTestGame{scene: scene}
+
+define inspect_test_now(g: InspectTestGame, path: text) -> maybe InspectTestHas:
+    loop thing in g.scene.things:
+        if thing.path is path: return some(thing.has)
+    none
+
+define inspect_test_sights(_g: InspectTestGame, _s: Screen) -> Sights:
+    boxes = [thing_box("house", vec3(0, 0, -10), vec3(2, 2, 2)), thing_box("house.lamp", vec3(0, 0, -14), vec3(1, 1, 1)), thing_box("tree", vec3(4, 0, -10), vec3(1, 3, 1)), thing_box("bird", vec3(-4, 0, -10), vec3(1, 1, 1))]
+    Sights{from: vec3(0, 0, 0), at: vec3(0, 0, -1), up: vec3(0, 1, 0), fov: 1, boxes: boxes}
+
+define inspect_test_screen(events: list of Event) -> Screen:
+    Screen{width: 1200, height: 800, scale: 1, time: 0, step: 0.1, events: events, down: [], mouse_x: 0, mouse_y: 0}
+
+define inspect_test_event(what: text, p: Vec2) -> Event: Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: p.x, y: p.y}
+
+define inspect_test_click(p: Vec2) -> list of Event: loop what in ["mouse_move", "mouse_down", "mouse_up"]: collect inspect_test_event(what, p)
+
+type InspectTest: it: Inspector, live: Bridge<InspectTestGame, InspectTestHas>, g: InspectTestGame
+
+define inspect_test_begun() -> InspectTest:
+    edit live: Bridge<InspectTestGame, InspectTestHas> = open_bridge("", 0)
+    live.most_kept = 0
+    give_text(edit live, inspect_test_text())
+    edit t = InspectTest{it: new_inspector(), live: live, g: InspectTestGame{scene: Scene{things: []}}}
+    t.it.open = true
+    _ = inspect_test_turn(edit t, [])
+    _ = inspect_test_turn(edit t, [])
+    t
+
+# One picture, and what is left of it for the game.
+define inspect_test_turn(edit t: InspectTest, events: list of Event) -> Screen:
+    edit it = t.it
+    edit live = t.live
+    edit g = t.g
+    left = look_inside(edit it, edit live, g, inspect_test_screen(events), inspect_test_now, inspect_test_sights)
+    _ = meet(edit live, edit g, inspect_test_stand, inspect_test_now)
+    t = InspectTest{it: it, live: live, g: g}
+    left
+
+# Where what says `says` stands, and far outside when it is not there.
+define inspect_test_spot(t: InspectTest, says: text) -> Vec2:
+    choose place_of(t.it.ui, says):
+        some(p) then p
+        none then vec2(-1, -1)
+
+define test_the_small_parts():
+    require neat(2.50004) is "2.5"
+    require neat(-0.0001) is "0"
+    require neat_numbers([1, 2.5]) is "(1, 2.5)"
+    require met_at(thing_box("a", vec3(0, 0, -5), vec3(2, 2, 2)), vec3(0, 0, 0), vec3(0, 0, -1)) is vec2(4, 6)
+    require met_at(thing_box("a", vec3(0, 0, 5), vec3(2, 2, 2)), vec3(0, 0, 0), vec3(0, 0, -1)) is vec2(-1, -1)
+    require far_from_line(vec2(5, 3), vec2(0, 0), vec2(10, 0)) is 3
+    a = thing_box("b", vec3(1, 0, 0), vec3(2, 2, 2))
+    c = thing_box("c", vec3(4, 0, 0), vec3(2, 2, 2))
+    require thing_box_round("a", quat_none(), [a, c]) is thing_box("a", vec3(2.5, 0, 0), vec3(5, 2, 2))
+
+define test_the_tree_stands_in_order():
+    paths = ["a", "b", "a.x", "a.y", "a.x.deep", "b.z"]
+    rows = rows_seen(paths, {}, "")
+    require (loop r in rows: collect r.path) is ["a", "a.x", "a.x.deep", "a.y", "b", "b.z"]
+    require (loop r in rows: collect r.deep) is [0, 1, 2, 1, 0, 1]
+    require rows[0].under_it is 2 and rows[0].is_open
+    edit flipped: table of truth = {}
+    flipped["a"] = true
+    require (loop r in rows_seen(paths, flipped, ""): collect r.path) is ["a", "b", "b.z"]
+    require (loop r in rows_seen(paths, {}, "EE"): collect r.path) is ["a.x.deep"]
+
+define test_a_value_is_known_by_its_type():
+    has = InspectTestHas{at: some(vec3(1, 2, 3)), kind: some(pine), light: some(InspectTestLight{reach: 2.5, warm: true}), count: some(3), says: some("a \"b\"")}
+    values = loop v in values_of(has): collect looked_at(v, split(__shape(has), "\n"))
+    require (loop v in values: collect v.field) is ["at", "kind", "light.reach", "light.warm", "count", "says"]
+    require (loop v in values: collect v.kind) is [some_numbers, one_of, some_numbers, a_truth, some_numbers, some_words]
+    require values[1].options is ["oak", "pine", "stone"] and values[5].written is "a \"b\""
+    require values[4].whole and not values[2].whole
+    require with_number(values[0], 1, 7.25) is "(1, 7.25, 3)"
+
+define test_a_thing_is_pressed_in_the_picture_and_found_in_the_tree():
+    if not inspect_test_begun().live.is_on: return
+    edit t = inspect_test_begun()
+    middle = vec2(600, 400)
+    require has(["house"], met_by(inspect_test_sights(t.g, inspect_test_screen([])), eye_of(inspect_test_sights(t.g, inspect_test_screen([])), 1200, 800), middle)[0])
+    _ = inspect_test_turn(edit t, inspect_test_click(middle))
+    require t.it.chosen is "house"
+    # Once more is what is behind it.
+    _ = inspect_test_turn(edit t, inspect_test_click(middle))
+    require t.it.chosen is "house.lamp"
+    # And from the tree.
+    _ = inspect_test_turn(edit t, inspect_test_click(inspect_test_spot(t, "see_row(2)")))
+    require t.it.chosen is "tree"
+    # What the game made itself is there as well, and nothing at all is also an answer.
+    require length(rows_seen(["house", "house.lamp", "tree", "bird"], {}, "")) is 4
+    _ = inspect_test_turn(edit t, inspect_test_click(vec2(600, 30)))
+    require t.it.chosen is ""
+
+define test_the_whole_comes_before_its_parts():
+    e = InspectEye{from: vec3(0, 0, 0), right: vec3(1, 0, 0), over: vec3(0, 1, 0), ahead: vec3(0, 0, -1), zoom: 100, half: vec2(100, 100)}
+    ground = thing_box("ground", vec3(0, 0, -10), vec3(18, 4, 18))
+    house = thing_box("house", vec3(0, 0, -10), vec3(2, 2, 2))
+    door = thing_box("house.door", vec3(0, 0, -8.9), vec3(1, 1, 0.4))
+    boxes = [ground, door, house, thing_box("tree", vec3(0, 0, -15), vec3(1, 1, 1))]
+    require met_by(Sights{from: e.from, at: e.ahead, up: e.over, fov: 1, boxes: boxes}, e, vec2(100, 100)) is ["house", "house.door", "tree", "ground"]
+
+define test_a_value_is_changed_in_the_pane():
+    edit t = inspect_test_begun()
+    if not t.live.is_on: return
+    _ = inspect_test_turn(edit t, inspect_test_click(inspect_test_spot(t, "see_row(2)")))
+    _ = inspect_test_turn(edit t, [])
+    x = inspect_test_spot(t, "x")
+    left = inspect_test_turn(edit t, [inspect_test_event("mouse_move", x), inspect_test_event("mouse_down", x), inspect_test_event("mouse_move", add2(x, vec2(18.4, 0)))])
+    require contains(bridge_text(t.live), "at = (5, 0, -10)")
+    # The game is not told that the button is down.
+    require not any(left.events, (e: Event) -> truth: e.what is "mouse_down")
+    choose inspect_test_now(t.g, "tree"):
+        some(has_now) then:
+            require has_now.at is some(vec3(5, 0, -10))
+        none then:
+            require false
+    _ = inspect_test_turn(edit t, [inspect_test_event("mouse_up", x)])
+    _ = inspect_test_turn(edit t, inspect_test_click(inspect_test_spot(t, "Undo")))
+    require bridge_text(t.live) is inspect_test_text()
+
+define test_a_thing_is_pulled_in_the_picture():
+    edit t = inspect_test_begun()
+    if not t.live.is_on: return
+    middle = vec2(600, 400)
+    _ = inspect_test_turn(edit t, inspect_test_click(middle))
+    _ = inspect_test_turn(edit t, [])
+    # The red arrow goes to the right, and only to the right.
+    e = eye_of(inspect_test_sights(t.g, inspect_test_screen([])), 1200, 800)
+    from = on_screen(e, from_eye(e, vec3(1, 0, -10)))
+    to = on_screen(e, from_eye(e, vec3(3, 0.2, -10)))
+    left = inspect_test_turn(edit t, [Event{what: "finger_down", key: "1", x: from.x, y: from.y}, inspect_test_event("mouse_down", from), inspect_test_event("mouse_move", to)])
+    require length(left.events) is 0
+    require contains(bridge_text(t.live), "at = (2, 0, -10)")
+
+define test_a_copy_is_one_thing_to_undo():
+    edit t = inspect_test_begun()
+    if not t.live.is_on: return
+    _ = inspect_test_turn(edit t, inspect_test_click(vec2(600, 400)))
+    _ = inspect_test_turn(edit t, [])
+    _ = inspect_test_turn(edit t, inspect_test_click(inspect_test_spot(t, "Copy")))
+    require t.it.chosen is "house_2" and contains(bridge_text(t.live), "thing house_2")
+    _ = inspect_test_turn(edit t, [])
+    _ = inspect_test_turn(edit t, inspect_test_click(inspect_test_spot(t, "Undo")))
+    require bridge_text(t.live) is inspect_test_text()
