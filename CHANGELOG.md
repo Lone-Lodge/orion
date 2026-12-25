@@ -8,7 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
-  `examples/blaze` is a village to light, put out and blow up.
+  `examples/blaze` is a village to light, put out and blow up. Smoke and fire are in the mist of
+  `render`, and `blown` lets blasts and heat make holes in it.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
