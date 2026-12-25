@@ -37,7 +37,8 @@ sent again.
 
 ## Numbers
 
-On four cores in the cloud: a square of ground 1.3 ms, a square of woods 2.5 ms. A trip of 70
+On four cores in the cloud: a square of ground 1.3 ms, made in 3
+pieces, a square of woods 2.5 ms, made in 16. A trip of 70
 kilometres at up to nine kilometres a second takes 3 ms for each picture. After
 250 kilometres the program holds as much memory as after the first ten.
 

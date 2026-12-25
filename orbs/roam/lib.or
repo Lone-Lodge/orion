@@ -2,7 +2,7 @@
 # little for each picture, and what they leave gives its place to what comes.
 #
 #   squares  Square  Home  square_at  low_of  width_of  name_of  far_off
-#   the world  Roam  new_roam  roam_to  make_more  waiting  made_at  look_again
+#   the world  Roam  new_roam  roam_to  make_more  make_in_pieces  nothing_begun  waiting  made_at  look_again
 #   far from the middle  home_near  moved
 #
 #   edit trees: Roam<Wood> = new_roam(128, 1, 900, 300)
@@ -32,8 +32,10 @@ public type Home: east: i32, south: i32
 #   missing what is still to be made, the most urgent first
 #   gone    the things that gave their place to others in the last `make_more`: give back here
 #           what they held on the card, or keep what somebody has changed
+#   takes   about how many milliseconds one takes to make, or one piece of it, with all cores
+#           at work
 #   fits    `fine`, or less while there is no room for all that would be
-public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, fits: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, at_once: number, gone: list of thing
+public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, fits: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, takes: f32, gone: list of thing
 
 # Squares `least` metres wide and up to `sizes - 1` times twice that, `far` metres around
 # somebody. Room for more than can be seen at once is what lets one turn round without
@@ -41,7 +43,7 @@ public type Roam given thing: least: number, sizes: number, far: f32, fine: f32,
 # no example: says its type where it is made - proven by test_there_is_never_a_hole
 public define new_roam given thing (least: number, sizes: number, far: f32, room: number, fine: f32 = 2) -> Roam<thing>:
     require least > 0 and sizes > 0 and sizes < 30 and far > 0 and room > 0 and fine > 0
-    Roam{least: least, sizes: sizes, far: far, fine: fine, fits: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, at_once: 1, gone: []}
+    Roam{least: least, sizes: sizes, far: far, fine: fine, fits: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, takes: 3, gone: []}
 
 # --- Squares ---
 
@@ -213,40 +215,66 @@ define largest_near given thing (r: Roam<thing>, home: Home, eye: Vec3, ahead: V
 # change, or the world is another when one comes back.
 # no example: changes what it is given - proven by test_there_is_never_a_hole
 public define make_more given thing (edit r: Roam<thing>, ms: f32, make: function(Square) -> thing) -> list of number:
+    edit none_begun: Begun<thing> = nothing_begun()
+    make_in_pieces(edit r, edit none_begun, ms, 1, (s: Square, _n: number) -> thing: make(s), (_s: Square, pieces: list of thing) -> thing: pieces[0])
+
+# A square of which only some pieces are made.
+public type Begun given bit: square: Square, pieces: list of bit
+
+# no example: says its type where it is made - proven by test_a_thing_is_made_a_piece_at_a_time
+public define nothing_begun given bit () -> Begun<bit>: Begun{square: Square{size: -1, i: 0, k: 0}, pieces: []}
+
+# As `make_more`, for things so large that a slow machine would not make one within a picture:
+# `make` makes piece `n` of the `count` that a square has, and `join` puts them together.
+# `begun` is what was not finished; it is gone on with next time, if it is still missing.
+# At least one piece is made each time. When what `make` looks at has changed, give
+# `begun` a `nothing_begun()`.
+# no example: changes what it is given - proven by test_a_thing_is_made_a_piece_at_a_time
+public define make_in_pieces given thing, bit (edit r: Roam<thing>, edit begun: Begun<bit>, ms: f32, count: number, make: function(Square, number) -> bit, join: function(Square, list of bit) -> thing) -> list of number:
+    require count > 0
     edit new: list of number = []
     r.gone = []
     began = monotonic_ms()
+    edit todo = r.missing
+    if has(todo, begun.square): todo = [begun.square] + (loop s in todo where s is not begun.square: collect s)
+    else: begun = nothing_begun()
     edit done = 0
     edit full = false
     loop:
-        left = length(r.missing) - done
-        if left <= 0: break
+        if done >= length(todo): break
         from = monotonic_ms()
-        count = min(left, r.at_once)
-        missing = r.missing
-        edit made: list of maybe thing = loop _i in 0 until count: collect none
-        if count is 1: made[0] = some(make(missing[done]))
+        had = length(begun.pieces)
+        # As many at a time as there is time for: it differs between machines and things.
+        fits = to_whole((ms - (from - began)) / r.takes)
+        at_once = min(clamp(fits, 1, 64), (length(todo) - done) * count - had)
+        squares = todo
+        first = done
+        edit made: list of maybe bit = loop _i in 0 until at_once: collect none
+        if at_once is 1: made[0] = some(make(squares[first], had))
         else:
-            loop parallel i in 0 until count: made[i] = some(make(missing[done + i]))
-        loop i in 0 until count:
-            choose made[i]:
+            loop parallel i in 0 until at_once: made[i] = some(make(squares[first + (had + i) // count], (had + i) % count))
+        loop a in made:
+            choose a:
                 some(it) then:
-                    slot = keep_it(edit r, missing[done + i], it)
-                    if slot >= 0: new = append(new, slot)
-                    else: full = true
+                    begun.pieces = append(begun.pieces, it)
                 none then continue
-        done += count
+            if length(begun.pieces) is count:
+                slot = keep_it(edit r, todo[done], join(todo[done], begun.pieces))
+                begun = nothing_begun()
+                done += 1
+                if slot >= 0: new = append(new, slot)
+                else: full = true
         if full:
             # All there is room for is seen. The same would be made over and over, so the
             # world gets a little coarser instead, until it fits.
             r.fits = max(r.fits * 0.9, 0.1)
             break
         now = monotonic_ms()
-        # As many at a time as there is time for: it differs between machines and things.
-        if now - from > ms and r.at_once > 1: r.at_once = r.at_once // 2
-        else if (now - from) * 2 < ms and count is r.at_once and r.at_once < 32: r.at_once = r.at_once * 2
-        if now - began + (now - from) > ms: break
-    r.missing = part(r.missing, done, length(r.missing))
+        # The clock only has whole milliseconds, so it takes many to know.
+        r.takes = max(r.takes + ((now - from) / at_once - r.takes) * 0.15, 0.01)
+        if now - began + r.takes > ms: break
+    if length(begun.pieces) > 0: begun.square = todo[done]
+    r.missing = part(todo, done, length(todo))
     new
 
 # Its place: that of the old one, a new one, or that of whom nobody has asked for the longest.
@@ -307,7 +335,7 @@ define over(r: Roam<Square>, home: Home, p: Vec3) -> number:
 define test_there_is_never_a_hole():
     edit r: Roam<Square> = new_roam(32, 5, 700, 400)
     roam_to(edit r, start, vec3(0, 2, 0))
-    loop _i in 0 until 200:
+    loop _i in 0 until 600:
         _ = make_more(edit r, 0, same)
         roam_to(edit r, start, vec3(0, 2, 0))
     require waiting(r) is 0
@@ -336,6 +364,25 @@ define test_a_world_too_large_for_its_room_gets_coarser():
     # It is as fine as before by whom it is nearest to.
     slot = made_at(r, square_at(r, start, eye, 0))
     require slot >= 0 and has(r.shown, slot)
+
+define test_a_thing_is_made_a_piece_at_a_time():
+    edit r: Roam<list of number> = new_roam(32, 1, 40, 50)
+    edit b: Begun<number> = nothing_begun()
+    edit new: list of number = []
+    loop _i in 0 until 100:
+        roam_to(edit r, start, vec3(0, 0, 0))
+        before = length(b.pieces)
+        new = make_in_pieces(edit r, edit b, 0, 3, (s: Square, n: number) -> number: s.i * 100 + s.k * 10 + n, (_s: Square, all: list of number) -> list of number: all)
+        require length(new) is 0 or before is 2
+        if waiting(r) is 0: break
+    require waiting(r) is 0 and length(r.things) > 3
+    loop i, s in r.squares: require r.things[i] is [s.i * 100 + s.k * 10, s.i * 100 + s.k * 10 + 1, s.i * 100 + s.k * 10 + 2]
+    # What was begun and is no longer near is not kept.
+    b.square = Square{size: 0, i: 900, k: 900}
+    b.pieces = [1, 2]
+    roam_to(edit r, start, vec3(500, 0, 0))
+    new = make_in_pieces(edit r, edit b, 0, 3, (_s: Square, n: number) -> number: n, (_s: Square, all: list of number) -> list of number: all)
+    require length(new) is 0 and b.square.i < 100 and length(b.pieces) is 1
 
 define test_what_is_near_is_fine():
     edit r: Roam<Square> = new_roam(32, 5, 700, 1000)
