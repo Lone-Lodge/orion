@@ -41,6 +41,12 @@ define main():
   them, so some fifty is a good number.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
+- **What is not seen is not drawn**, and not what is smaller than half a pixel. The card
+  finds that out by itself for each list of 64 items or more, for the eye and for each
+  shadow, so put a whole world in one list. `from` and `until` in `Copies` are how many
+  metres away it is drawn.
+- **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
+  metres on. It answers two `Copies`; do it again with the last for a third model.
 - **What one sees through comes last** in the list, with `shade: false`.
 
 ## A look of your own
@@ -72,7 +78,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
 | eye and light | `eye_round` `way_to` `day` |
 | in a look of your own | `own_look` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `sky` `noise` `noise_slope` `uneven` |
 
@@ -90,12 +96,16 @@ the picture is made into the colours of a screen when all is drawn. For water an
 It is drawn with up to two pixels for each that is seen, sideways and down, and with fewer
 when the card is late. `new_render(1.5)` settles it.
 
+A look with corners of its own may move them farther out than the model reaches: say so in
+`Model.reach`, or put 0 there and all of them are always drawn. The number of an item in
+such a look is its number among those that are drawn.
+
 ## What it does not do
 
 - Shadows from lamps, and more than some fifty lamps at once.
 - Mirrors and light from things that are not in the picture: there the sky takes over.
 - Light from thing to thing farther than five metres.
-- Leave out what is not in the picture: everything is drawn, four times.
+- Leave out what is hidden behind something else.
 - Things that throw shadows from more than 120 metres above what the eye looks at.
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page.
