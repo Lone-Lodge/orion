@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   the sea, the walls of a cave. The card still finds out piece by piece what is seen.
   `examples/island` asks the card for some hundreds of things in a picture, not two thousand.
 - **`water` that lies still costs nothing**, and slow water is counted more seldom.
+- **`cloth`** asks for the ground once for what hangs high up, and **`weather`** counts dry
+  ground four steps at a time: a flag in the wind and a clear day cost half of what they did.
 - **Building in a running game no longer makes it stop.** A new wall across a town took up to a
   quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
   `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
