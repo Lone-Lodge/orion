@@ -111,7 +111,12 @@ async function swarm() {
 // Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
-  fs.copyFileSync(path.join(ROOT, `examples/${name}/${name}.or`), source);
+  // What it takes from the folder of another example lies beside it here.
+  const here = fs.readFileSync(path.join(ROOT, `examples/${name}/${name}.or`), 'utf8').replace(/embed "(\.\.\/[^"]+)"/g, (_, file) => {
+    fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, path.basename(file)));
+    return `embed "${path.basename(file)}"`;
+  });
+  fs.writeFileSync(source, here);
   // Some are built with the text of a film in them.
   for (const file of fs.readdirSync(path.join(ROOT, 'examples', name))) if (file.endsWith('.film')) fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, file));
   await run(ORBIT, ['web', source], 60000);
