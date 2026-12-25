@@ -49,6 +49,11 @@ define main():
   metres away it is drawn. What is behind other things is left out too: each picture is first
   asked by how far away things were in the one before, then again by how far away they are
   now, so nothing is missing when it comes in sight. `render.hides = false` turns that off.
+- **`mixed(meshes, 44)`** makes one model of many, so that trees, stones and houses can lie in
+  one list. The card goes through each list several times for every picture, so on a phone it
+  is the number of lists that costs, not how much there is in them. `as_kind(mixed, n, copy)`
+  is the items for a thing that looks as mesh `n`. 44 is how many triangles a piece has: a
+  larger mesh becomes several items, a smaller one is filled up.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
 - **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
