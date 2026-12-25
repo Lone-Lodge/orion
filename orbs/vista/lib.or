@@ -1,0 +1,638 @@
+# vista - a country as far as one sees: the ground, the water and what grows of a `terrain`,
+# made in the squares of `roam` while somebody walks, and drawn with `render`.
+#
+#   the country  Vista  new_vista  see  scenery  waters  changed_in  is_settled
+#   to stand on  height_in  water_in
+#   things of a game  Stock  new_stock  put_things  take_things  seen_far
+#   far from the middle  move_picture
+#
+#   edit v = new_vista(12000)
+#   see(edit v, home, eye, speed, 3, (_s: Square) -> Terrain: land)
+#   draw_scene(edit render, view, scenery(v) + houses + waters(v))
+#
+# Nothing that is seen is ever made all at once, and what the card and the memory take is
+# settled from the beginning. See README.md.
+
+use gpu
+use math
+use render
+use roam
+use shader
+use shape
+use terrain
+
+# A corner of the ground: how high it is, how high the coarser ground is that it turns into
+# farther away, how it leans, how high water stands there, its colour, 8 bits each,
+# and the colour from far away, where trees hide some of it.
+public type VistaSpot: high: f32, later: f32, lean_x: f32, lean_z: f32, water: f32, paint: u32, wooded: u32
+
+# A square of ground. `spots` are only there until they are on the card.
+public type Field: high: list of f32, water: list of f32, low: f32, top: f32, wet: truth, spots: list of VistaSpot
+
+# What grows in a square, a list for each sprout, and where that is in the stocks.
+public type Wood: plants: list of Plant, held: list of list of number
+
+# What the shaders know of who looks. `off` is where home lies in a pattern that is the same
+# whichever home there is.
+public type VistaSeat: eye: Vec3, over: f32, off: Vec3, fine: f32
+
+# Copies of one thing on the card, in handfuls of 32 that are written and emptied one by one.
+public type Stock: given: Given, free: list of number, room: number
+
+# A kind of plant: how it looks near and far away, and all there are of it.
+type Kind: sprout: Sprout, herb: truth, close: Model, simple: Model, stock: Stock
+
+type Looks: ground: Look, ground_depth: Look, water: Look, far: Look, far_depth: Look, tree: Look, tree_depth: Look, shift: Work
+
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, spots: Given, net: Model, kinds: list of Kind, tufts: Copies, looks: Looks, turn: number
+
+# Far under any ground.
+no_water = -10000
+cells = 32
+across = 33
+corner_count = 1089
+# The hem that hangs down around a square goes after its corners.
+hem_count = 132
+finest = 32
+handful = 32
+wood_wide = 128
+wood_far = 860
+herb_wide = 32
+herb_far = 75
+# From this step on there is no water of its own: the ground is painted as water.
+wet_step = 8
+
+# --- To begin with ---
+
+# A country that is seen `far` metres away. `room` is how many squares of ground there is
+# room for, each 26 KB on the card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_vista(far: f32 = 12000, room: number = 700) -> Vista:
+    require far > 0 and far <= 20000
+    sizes = sizes_for(far)
+    spots: list of VistaSpot = [VistaSpot{high: 0, later: 0, lean_x: 0, lean_z: 0, water: 0, paint: 0, wooded: 0}]
+    kinds = loop i, s in kept_sprouts:
+        collect Kind{sprout: s, herb: is_herb(s), close: model(sprout_mesh(s)), simple: model(simple_mesh(s)), stock: new_stock(if i < 3 then 32768 else 4096)}
+    Vista{
+        home: Home{east: 0, south: 0}, eye: vec3(0, 0, 0), over: 0,
+        ground: new_roam(finest, sizes, far, room), woods: new_roam(wood_wide, 1, wood_far, 260), herbs: new_roam(herb_wide, 1, herb_far, 60),
+        spots: keep_room(spots, room * corner_count), net: net_model(), kinds: kinds, tufts: grass(kinds[length(kinds) - 1].stock.given),
+        looks: Looks{
+            ground: own_form(shader_of(stand_ground), shader_of(paint_ground)), ground_depth: own_depth(shader_of(stand_ground)),
+            water: own_form(shader_of(stand_water), shader_of(paint_water)),
+            far: own_form(shader_of(stand_far), shader_of(paint_far)), far_depth: own_depth(shader_of(stand_far)),
+            tree: own_form(shader_of(stand_tree), shader_of(paint_far)), tree_depth: own_depth(shader_of(stand_tree)), shift: work(shader_of(shift_over))},
+        turn: 0}
+
+# So many that the largest squares are few.
+define sizes_for(far: f32) -> number:
+    edit sizes = 1
+    loop:
+        if sizes >= 12 or (finest << sizes) * 1.5 > far: break
+        sizes += 1
+    sizes
+
+# All that grows, those there are most of first, and last grass, which has a look of its own.
+kept_sprouts = [Sprout.trunk, Sprout.fir, Sprout.crown, Sprout.bush, Sprout.palm, Sprout.cactus, Sprout.boulder, Sprout.oak, Sprout.flower, Sprout.fern, Sprout.mushroom, Sprout.tuft]
+
+# The same from far away, with a few corners.
+define simple_mesh(s: Sprout) -> Mesh:
+    if s is trunk: return lathe([vec2(0.5, 0), vec2(0.3, 1)], 3)
+    if s is fir: return lathe([vec2(0.25, 0.1), vec2(0, 1)], 5)
+    if s is crown: return lathe([vec2(0.05, 0.3), vec2(0.36, 0.55), vec2(0, 1)], 5)
+    if s is oak: return lathe([vec2(0.1, 0.35), vec2(0.45, 0.6), vec2(0, 0.98)], 6)
+    if s is bush or s is boulder: return lathe([vec2(0.5, 0), vec2(0, 0.85)], 5)
+    if s is palm: return lathe([vec2(0.42, 0.8), vec2(0, 0.98)], 5)
+    lathe([vec2(0.13, 0), vec2(0.1, 1)], 4)
+
+# Two triangles for each cell, cut the same way as `hills` in `physics` cuts them, and a hem
+# that hides that squares of two sizes do not quite fit.
+define net_faces() -> list of Face:
+    edit faces: list of Face = []
+    loop k in 0 until cells:
+        loop i in 0 until cells:
+            a = k * across + i
+            faces = append(faces, Face{a: a, b: a + across, c: a + 1})
+            faces = append(faces, Face{a: a + 1, b: a + across, c: a + across + 1})
+    loop side in 0 until 4:
+        first = corner_count + side * across
+        loop n in 0 until cells:
+            a = hem_corner(side * across + n)
+            b = hem_corner(side * across + n + 1)
+            faces = append(faces, Face{a: a, b: b, c: first + n})
+            faces = append(faces, Face{a: b, b: first + n + 1, c: first + n})
+    faces
+
+# Which corner of the ground number `n` of the hem hangs under.
+define hem_corner(n: number) -> number:
+    side = n // across
+    k = n % across
+    if side is 0: return k
+    if side is 1: return k * across + cells
+    if side is 2: return corner_count - 1 - k
+    (cells - k) * across
+
+define net_model() -> Model:
+    faces = net_faces()
+    # The corners are worked out by the look; one has to be given.
+    Model{corners: keep_data([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}]), faces: keep_data(faces), count: length(faces) * 3, reach: 1}
+
+# --- Things on the card ---
+
+nothing_there = Copy{at: vec3(0, 0, 0), turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: vec3(0, 0, 0), paint: vec3(0, 0, 0)}
+
+# Room for `room` copies of one thing to begin with; it gets larger by itself.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_stock(room: number) -> Stock:
+    handfuls = (room + handful - 1) // handful
+    empty = loop _i in 0 until handfuls * handful: collect nothing_there
+    Stock{given: keep_data(empty), free: loop i in 0 until handfuls: collect handfuls - 1 - i, room: handfuls}
+
+# Puts copies on the card. The answer says where they are, to give to `take_things`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define put_things(edit s: Stock, items: list of Copy) -> list of number:
+    edit held: list of number = []
+    edit at = 0
+    loop:
+        if at >= length(items): break
+        if length(s.free) is 0: grow_stock(edit s)
+        place = s.free[length(s.free) - 1]
+        s.free = part(s.free, 0, length(s.free) - 1)
+        edit some_of = part(items, at, min(at + handful, length(items)))
+        loop _i in length(some_of) until handful: some_of = append(some_of, nothing_there)
+        write_data(s.given, place * handful, some_of)
+        held = append(held, place)
+        at += handful
+    held
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define take_things(edit s: Stock, held: list of number):
+    if length(held) is 0: return
+    empty = loop _i in 0 until handful: collect nothing_there
+    loop place in held:
+        write_data(s.given, place * handful, empty)
+        s.free = append(s.free, place)
+
+define grow_stock(edit s: Stock):
+    room = s.room * 2
+    empty = loop _i in 0 until s.room * handful: collect nothing_there
+    new = keep_room(empty, room * handful)
+    compute(work(shader_of(copy_over)), [Given{..new, count: s.room * handful}, s.given])
+    write_data(new, s.room * handful, empty)
+    forget(s.given)
+    s.free = loop i in 0 until s.room: collect room - 1 - i
+    s.given = new
+    s.room = room
+
+define copy_over(i: number, edit new: list of Copy, old: list of Copy):
+    new[i] = old[i]
+
+define shift_over(i: number, edit all: list of Copy, by: VistaSeat):
+    it = all[i]
+    all[i] = Copy{..it, at: add(it.at, by.eye)}
+
+# --- A square of ground ---
+
+define pack_paint(c: Vec3) -> u32:
+    (eight(c.x) | eight(c.y) << 8 | eight(c.z) << 16) as u32
+
+define eight(x: f32) -> number: to_whole(clamp(x, 0, 1) * 255 + 0.5)
+
+# The ground of a square as the card takes it. `last` is for the largest squares, which
+# never turn into something coarser.
+define field_of(t: Terrain, s: Square, last: truth) -> Field:
+    tile = make_tile(t, Place{coarse: s.size, i: s.i, k: s.k}, false)
+    wet = length(tile.water.corners) > 0
+    edit low = tile.heights[0]
+    edit top = low
+    # Close by the trees are there themselves.
+    trees = if s.size < 3 then [] else loop n in 0 until 17 * 17:
+        collect trees_over(t, vec3((s.i * cells + n % 17 * 2) * tile.step, 0, (s.k * cells + n // 17 * 2) * tile.step))
+    edit water: list of f32 = []
+    edit spots: list of VistaSpot = []
+    loop n, h in tile.heights:
+        up = tile.ground.corners[n].facing
+        surface = if wet then tile.water.corners[n].at.y else no_water
+        water = append(water, surface)
+        low = min(low, h)
+        top = max(top, max(h, surface))
+        paint = tile.paints[n]
+        wooded = if s.size < 3 then paint else under_trees(paint, trees, n)
+        spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(tile.heights, n), lean_x: up.x, lean_z: up.z, water: surface, paint: pack_paint(paint), wooded: pack_paint(wooded)})
+    Field{high: tile.heights, water: water, low: low, top: top, wet: wet, spots: spots}
+
+# `trees` are there for every other place.
+define under_trees(paint: Vec3, trees: list of Vec4, n: number) -> Vec3:
+    i = n % across
+    k = n // across
+    edit sum = vec4(0, 0, 0, 0)
+    loop at in [k // 2 * 17 + i // 2, k // 2 * 17 + (i + 1) // 2, (k + 1) // 2 * 17 + i // 2, (k + 1) // 2 * 17 + (i + 1) // 2]:
+        t = trees[at]
+        sum = add4(sum, vec4(t.x * t.w, t.y * t.w, t.z * t.w, t.w))
+    # They stand in each other's shadow.
+    dark = if sum.w > 0 then scale(vec3(sum.x, sum.y, sum.z), 0.72 / sum.w) else paint
+    mix(paint, dark, sum.w * 0.25 * 0.92)
+
+# How high it would be here if every other place was left out: on the edge between two
+# that are left, or on the slope of the triangle that is cut from there to there.
+define coarser_high(high: list of f32, n: number) -> f32:
+    i = n % across
+    k = n // across
+    if i % 2 is 0 and k % 2 is 0: return high[n]
+    by = if k % 2 is 0 then 1 else if i % 2 is 0 then across else across - 1
+    (high[n - by] + high[n + by]) * 0.5
+
+# --- What grows ---
+
+define wood_of(t: Terrain, s: Square, wide: number, small: truth) -> Wood:
+    low = vec3(s.i * wide, 0, s.k * wide)
+    none_yet: list of list of number = []
+    # Counted from the square, which stays where it is when home moves.
+    plants = loop p in plants_on(t, vec2(low.x, low.z), wide, small) where small is is_herb(p.sprout):
+        collect Plant{..p, at: sub(p.at, low)}
+    Wood{plants: plants, held: none_yet}
+
+define is_herb(s: Sprout) -> truth: s is tuft or s is flower or s is fern or s is mushroom
+
+define copies_in(w: Wood, sprout: Sprout, low: Vec3) -> list of Copy:
+    edit out: list of Copy = []
+    loop p in w.plants:
+        if p.sprout is sprout: out = append(out, Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint})
+        if sprout is trunk and (p.sprout is fir or p.sprout is crown or p.sprout is palm or p.sprout is oak):
+            thick = p.size.x * (if p.sprout is palm then 0.045 else if p.sprout is oak then 0.13 else 0.075)
+            tall = p.size.y * (if p.sprout is palm then 0.95 else if p.sprout is oak then 0.7 else 0.4)
+            out = append(out, Copy{at: add(p.at, low), turned: p.turned, size: vec3(thick, tall, thick), paint: vec3(0.36, 0.27, 0.19)})
+    out
+
+# --- Walking ---
+
+# What is to be seen by somebody in `eye`, counted from `home`, who gets as far as `going` in
+# a second. Makes what is missing for about `ms` milliseconds, so call it once for each
+# picture. `land` answers which terrain a square of the world is of, where `size` 0 is 32
+# metres wide: one for all, or another for each part of the world with its own lines.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, land: function(Square) -> Terrain):
+    if home is not v.home:
+        by = moved(v.home, home)
+        loop k in v.kinds: compute(v.looks.shift, [k.stock.given, one(VistaSeat{eye: by, over: 0, off: by, fine: 0})])
+        v.home = home
+    v.eye = eye
+    v.turn += 1
+    began = monotonic_ms()
+    ground = choose height_in(v, eye):
+        some(h) then h
+        none then high_at(land(square_at(v.ground, home, eye, 0)), vec3(home.east + eye.x, 0, home.south + eye.z))
+    v.over = max(eye.y - ground, 0)
+    low_eye = vec3(eye.x, v.over, eye.z)
+    flat_eye = vec3(eye.x, 0, eye.z)
+    roam_to(edit v.ground, home, low_eye, going)
+    roam_to(edit v.woods, home, flat_eye, going)
+    roam_to(edit v.herbs, home, flat_eye, going)
+    # The ground and what grows take turns to come first, so that none of them waits for long.
+    loop k in 0 until 3:
+        left = ms - (monotonic_ms() - began)
+        if left <= 0: break
+        turn = (k + v.turn) % 3
+        if turn is 0: fill_ground(edit v, left, land)
+        if turn is 1: fill_woods(edit v, left, land)
+        if turn is 2: fill_herbs(edit v, left, land)
+
+define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
+    last = v.ground.sizes - 1
+    new = make_more(edit v.ground, ms, (s: Square) -> Field: field_of(land(s), s, s.size is last))
+    loop slot in new:
+        it = v.ground.things[slot]
+        write_data(v.spots, slot * corner_count, it.spots)
+        v.ground.things[slot] = Field{..it, spots: []}
+
+define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
+    # A square 128 metres wide is number 2 of those of the ground.
+    new = make_more(edit v.woods, ms, (s: Square) -> Wood: wood_of(land(Square{..s, size: 2}), s, wood_wide, false))
+    loop w in v.woods.gone: clear_wood(edit v, w)
+    loop slot in new:
+        w = v.woods.things[slot]
+        low = low_of(v.woods, v.home, v.woods.squares[slot])
+        kept = plant_wood(edit v, w, low, false)
+        v.woods.things[slot] = kept
+
+define fill_herbs(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
+    new = make_more(edit v.herbs, ms, (s: Square) -> Wood: wood_of(land(s), s, herb_wide, true))
+    loop w in v.herbs.gone: clear_wood(edit v, w)
+    loop slot in new:
+        w = v.herbs.things[slot]
+        low = low_of(v.herbs, v.home, v.herbs.squares[slot])
+        kept = plant_wood(edit v, w, low, true)
+        v.herbs.things[slot] = kept
+
+define plant_wood(edit v: Vista, w: Wood, low: Vec3, herbs: truth) -> Wood:
+    edit held: list of list of number = []
+    loop i in 0 until length(v.kinds):
+        edit k = v.kinds[i]
+        places = if k.herb is herbs then put_things(edit k.stock, copies_in(w, k.sprout, low)) else []
+        v.kinds[i] = k
+        held = append(held, places)
+    Wood{..w, held: held}
+
+define clear_wood(edit v: Vista, w: Wood):
+    loop i, places in w.held:
+        edit k = v.kinds[i]
+        take_things(edit k.stock, places)
+        v.kinds[i] = k
+
+# How many squares are still to be made before all is as fine as it should be.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define is_settled(v: Vista) -> truth: waiting(v.ground) + waiting(v.woods) + waiting(v.herbs) is 0
+
+# The terrain is another between two places, counted from home: a line was drawn, or
+# something dug. What was there is shown until the new is made.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define changed_in(edit v: Vista, low: Vec3, top: Vec3):
+    look_again(edit v.ground, v.home, low, top)
+    look_again(edit v.woods, v.home, low, top)
+    look_again(edit v.herbs, v.home, low, top)
+
+# --- To stand on ---
+
+# How high the ground is, as it is drawn right by the eye. None where nobody has been near.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define height_in(v: Vista, at: Vec3) -> maybe f32:
+    loop size in 0 until v.ground.sizes:
+        s = square_at(v.ground, v.home, at, size)
+        slot = made_at(v.ground, s)
+        if slot >= 0: return some(high_between(v.ground.things[slot].high, sub(at, low_of(v.ground, v.home, s)), finest << size))
+    none
+
+# How high the water stands over a place, or none where it is dry.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define water_in(v: Vista, at: Vec3) -> maybe f32:
+    loop size in 0 until v.ground.sizes:
+        s = square_at(v.ground, v.home, at, size)
+        slot = made_at(v.ground, s)
+        if slot >= 0:
+            it = v.ground.things[slot]
+            if not it.wet: return none
+            p = sub(at, low_of(v.ground, v.home, s))
+            surface = high_between(it.water, p, finest << size)
+            return if surface > high_between(it.high, p, finest << size) then some(surface) else none
+    none
+
+# On the triangle that `p` lies in, of a square with 32 by 32 cells.
+define high_between(high: list of f32, p: Vec3, wide: number) -> f32:
+    x = clamp(p.x / wide, 0, 1) * cells
+    z = clamp(p.z / wide, 0, 1) * cells
+    i = min(to_whole(floor(x)), cells - 1)
+    k = min(to_whole(floor(z)), cells - 1)
+    u = x - i
+    w = z - k
+    a = k * across + i
+    b = high[a + 1]
+    c = high[a + across]
+    if u + w < 1: high[a] + (b - high[a]) * u + (c - high[a]) * w
+    else: high[a + across + 1] + (c - high[a + across + 1]) * (1 - u) + (b - high[a + across + 1]) * (1 - w)
+
+# --- To draw ---
+
+earth = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.3, fine: 5}
+leaves = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.35, fine: 3}
+
+define seat_of(v: Vista) -> VistaSeat:
+    pattern = 4096
+    VistaSeat{eye: v.eye, over: v.over, off: vec3(v.home.east % pattern, 0, v.home.south % pattern), fine: v.ground.fine}
+
+# The squares that are shown, as the card takes them. A sphere around each, moved closer as
+# `bend` does it, tells whether it is seen.
+define squares_of(v: Vista, wet: truth) -> list of Copy:
+    edit out: list of Copy = []
+    loop slot in v.ground.shown:
+        s = v.ground.squares[slot]
+        it = v.ground.things[slot]
+        step = 1 << s.size
+        if wet and (step >= wet_step or not it.wet): continue
+        low = low_of(v.ground, v.home, s)
+        half = (finest << s.size) / 2
+        middle = vec3(low.x + half, (it.low + it.top) / 2, low.z + half)
+        tall = (it.top - it.low) / 2 + step * 2
+        reach = sqrt(half * half * 2 + tall * tall)
+        away = distance(middle, v.eye)
+        closer = bent_away(away) / max(away, 1)
+        out = append(out, Copy{at: add(v.eye, scale(sub(middle, v.eye), closer)), turned: Quat{x: slot, y: 0, z: 0, w: 0}, size: vec3(reach * closer, reach * closer, reach * closer), paint: vec3(low.x, low.z, step)})
+    out
+
+# The ground and all that grows on it, for the beginning of the list to `draw_scene`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define scenery(v: Vista) -> list of Copies:
+    seat = one(seat_of(v))
+    ground = copies(v.net, data(squares_of(v, false)), earth)
+    edit all = [Copies{..ground, look: some(v.looks.ground), depth: some(v.looks.ground_depth), more: {"spots": v.spots, "seat": seat}}]
+    loop k in v.kinds:
+        if k.sprout is tuft: continue
+        near = Copies{..copies(k.close, k.stock.given, leaves), until: if k.herb then herb_far else fine_until}
+        all = append(all, near)
+        if not k.herb: all = append(all, Copies{..near, model: k.simple, from: fine_until, until: wood_far, look: some(v.looks.tree), depth: some(v.looks.tree_depth), more: {"seat": seat}})
+    append(all, Copies{..v.tufts, items: v.kinds[length(v.kinds) - 1].stock.given})
+
+fine_until = 130
+
+# The seas, lakes and rivers near the eye, for the end of that list: one sees through them.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define waters(v: Vista) -> list of Copies:
+    items = squares_of(v, true)
+    if length(items) is 0: return []
+    [Copies{..copies(v.net, data(items), earth), look: some(v.looks.water), more: {"spots": v.spots, "seat": one(seat_of(v))}, shade: false}]
+
+# The same copies, seen as far away as the ground is and behind the right hills. `render`
+# itself draws nothing beyond 900 metres. Give a `Model.reach` of 0, or it is not even tried.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define seen_far(v: Vista, c: Copies) -> Copies:
+    Copies{..c, model: Model{..c.model, reach: 0}, look: some(v.looks.far), depth: some(v.looks.far_depth), more: {"seat": one(seat_of(v))}}
+
+# What `render` remembers of the picture before is in the places of the old home. Without
+# this one picture is lit wrongly when home moves.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define move_picture(edit r: Render, by: Vec3):
+    r.before = loop a in r.before:
+        m = a.seen
+        back = add4(scale4(m.a, by.x), add4(scale4(m.b, by.y), scale4(m.c, by.z)))
+        collect Air{..a, eye: add(a.eye, by), seen: Mat4{..m, d: add4(m.d, scale4(back, -1))}}
+
+# ----- On the card -----
+
+# `render` sees 900 metres. Beyond `straight` everything comes closer along the way to the
+# eye: it looks just the same, and what is behind stays behind.
+straight = 600
+
+define bent_away(away: f32) -> f32:
+    if away <= straight then away else straight + 404 * (pow(away / straight, 0.15) - 1)
+
+define bend(p: Vec3, eye: Vec3) -> Vec3:
+    away = distance(p, eye)
+    if away <= straight then p else add(eye, scale(sub(p, eye), bent_away(away) / away))
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define byte_of(c: u32, at: number) -> f32: ((c >> at) & 255) / 255
+
+# How much of the coarser ground a place has, 0 to 1: all of it where the squares are
+# changed for larger ones, so that nobody sees it happen.
+define coarser_part(x: f32, z: f32, step: f32, seat: VistaSeat) -> f32:
+    dx = x - seat.eye.x
+    dz = z - seat.eye.z
+    away = sqrt(dx * dx + dz * dz + seat.over * seat.over)
+    wide = step * cells * seat.fine
+    softly(wide * 1.4, wide * 1.95, away)
+
+define surface_of(place: Vec3, facing: Vec3, paint: Vec3, on: Vec2, own: Vec3, seat: VistaSeat, air: Air) -> Surface:
+    p = bend(place, seat.eye)
+    at = mat_vec4(air.seen, vec4(p.x, p.y, p.z, 1))
+    Surface{at: at, place: place, facing: facing, paint: paint, on: on, own: own, deep: dot(sub(p, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+define corner_in(face: Face, which: number) -> number:
+    if which is 0 then face.a else if which is 1 then face.b else face.c
+
+# `on.x` is how deep it is under water.
+define stand_ground(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, air: Air) -> Surface:
+    it = items[item]
+    given_corner = corner_in(faces[corner // 3], corner % 3)
+    hangs = given_corner >= corner_count
+    n = if hangs then hem_corner(given_corner - corner_count) else given_corner
+    step = it.paint.z
+    s = spots[to_whole(it.turned.x) * corner_count + n]
+    x = it.paint.x + (n % across) * step
+    z = it.paint.y + (n // across) * step
+    part = coarser_part(x, z, step, seat)
+    high = s.high + (s.later - s.high) * part
+    deep = s.water - high
+    # Far away the water is ground, painted as water.
+    top = if step >= wet_step then max(high, s.water) else high
+    place = vec3(x, if hangs then top - step * 1.5 else top, z)
+    facing = vec3(s.lean_x, sqrt(max(1 - s.lean_x * s.lean_x - s.lean_z * s.lean_z, 0.01)), s.lean_z)
+    bare = vec3(byte_of(s.paint, 0), byte_of(s.paint, 8), byte_of(s.paint, 16))
+    wooded = vec3(byte_of(s.wooded, 0), byte_of(s.wooded, 8), byte_of(s.wooded, 16))
+    c = mix(bare, wooded, softly(wood_far - 260, wood_far - 20, distance(vec3(x, 0, z), vec3(seat.eye.x, 0, seat.eye.z))))
+    surface_of(place, facing, vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2)), vec2(deep, if step >= wet_step then 1 else 0), add(place, seat.off), seat, air)
+
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    away = distance(s.place, air.eye)
+    near = 1 - softly(20, 110, away)
+    middle = 1 - softly(150, 700, away)
+    large = noise_slope(scale(s.own, 0.8))
+    small = noise_slope(scale(s.own, 5.1))
+    wide = noise(scale(s.own, 0.045))
+    grain = 1 + (wide - 0.5) * 0.3 + (large.w - 0.5) * 0.35 * middle + (small.w - 0.5) * 0.5 * near
+    slope = add(scale(vec3(large.x, large.y, large.z), 0.16 * middle), scale(vec3(small.x, small.y, small.z), 0.1 * near))
+    k = Skin{colour: scale(s.paint, grain), facing: uneven(norm(s.facing), slope, 1), rough: 0.95, metal: 0, glow: 0}
+    if s.on.x > 0 and s.on.y > 0.5: return finished(far_water(s.place, s.on.x, air), s.place, air)
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+# Water that one does not see through, as it is from far away.
+define far_water(p: Vec3, deep: f32, air: Air) -> Vec3:
+    way = norm(sub(p, air.eye))
+    mirror = 0.03 + 0.97 * pow(1 - max(0 - way.y, 0), 5)
+    light = add(scale(air.sunlight, 0.3 * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    own = times(mix(vec3(0.04, 0.17, 0.16), vec3(0.008, 0.055, 0.085), softly(0, 4, deep)), light)
+    # Waves too small to see turn the mirror up a little.
+    back = norm(vec3(way.x, abs(way.y) + 0.06, way.z))
+    glitter = scale(air.sunlight, 0.5 * pow(max(dot(back, air.sun), 0), 90))
+    add(mix(own, sky(back, air), mirror * 0.85), glitter)
+
+define stand_water(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, air: Air) -> Surface:
+    it = items[item]
+    given_corner = corner_in(faces[corner // 3], corner % 3)
+    n = if given_corner >= corner_count then hem_corner(given_corner - corner_count) else given_corner
+    step = it.paint.z
+    s = spots[to_whole(it.turned.x) * corner_count + n]
+    place = vec3(it.paint.x + (n % across) * step, s.water, it.paint.y + (n // across) * step)
+    high = s.high + (s.later - s.high) * coarser_part(place.x, place.z, step, seat)
+    surface_of(place, vec3(0, 1, 0), vec3(0, 0, 0), vec2(s.water - high, 0), add(place, seat.off), seat, air)
+
+define paint_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, behind: Picture) -> Vec4:
+    p = s.place
+    deep = s.on.x
+    if deep < -0.6: return vec4(0, 0, 0, 0)
+    t = air.time * 0.35
+    away = distance(p, air.eye)
+    calm = 1 / (1 + away * 0.012)
+    large = noise_slope(vec3(s.own.x * 0.8 - t * 0.6, s.own.z * 0.8, t))
+    small = noise_slope(vec3(s.own.x * 2.5, s.own.z * 2.5 - t, t * 2.2))
+    slope = vec3((large.x + small.x * 0.5) * calm, 0, (large.y + small.y * 0.5) * calm)
+    facing = norm(vec3(slope.x * -0.1, 1, slope.z * -0.1))
+    way = scale(sub(p, air.eye), 1 / max(away, 0.001))
+    mirror = 0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    edit under = behind_at(add(p, scale(slope, 0.25 * clamp(deep, 0, 1))), air, depths, behind)
+    if under.w < 0: under = behind_at(p, air, depths, behind)
+    through = max(under.w, 0) + softly(1.5, 5, deep) * 30
+    left = vec3(exp(0 - through * 0.6), exp(0 - through * 0.2), exp(0 - through * 0.16))
+    own = times(mix(vec3(0.04, 0.17, 0.16), vec3(0.008, 0.055, 0.085), softly(0, 4, deep)), light)
+    body = add(times(vec3(under.x, under.y, under.z), left), times(own, sub(vec3(1, 1, 1), left)))
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    seen = mirrored(p, norm(vec3(back.x, abs(back.y), back.z)), air, depths, before, before_air)
+    glitter = scale(air.sunlight, 9 * sun * pow(max(dot(back, air.sun), 0), 420))
+    edge = deep + (noise(vec3(s.own.x * 1.6, s.own.z * 1.6, t)) - 0.5) * 0.2
+    foam = clamp(1 - softly(0.02, 0.14, edge), 0, 1)
+    c = finished(mix(add(mix(body, seen, mirror), glitter), scale(light, 0.8), foam * 0.7), p, air)
+    # Into the water that is painted on the ground.
+    f = finished(far_water(p, max(deep, 0), air), p, air)
+    part = softly(300, 500, away)
+    vec4(c.x + (f.x - c.x) * part, c.y + (f.y - c.y) * part, c.z + (f.z - c.z) * part, 1)
+
+define stood(corner: number, corners: list of Corner, faces: list of Face, it: Copy, seat: VistaSeat, air: Air) -> Surface:
+    c = corners[corner_in(faces[corner // 3], corner % 3)]
+    own = times(c.at, it.size)
+    facing = turn(it.turned, vec3(c.facing.x / max(it.size.x, 0.001), c.facing.y / max(it.size.y, 0.001), c.facing.z / max(it.size.z, 0.001)))
+    paint = vec3(pow(it.paint.x, 2.2), pow(it.paint.y, 2.2), pow(it.paint.z, 2.2))
+    surface_of(add(it.at, turn(it.turned, own)), norm(facing), paint, c.on, add(own, it.at), seat, air)
+
+define stand_far(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, seat: VistaSeat, air: Air) -> Surface:
+    stood(corner, corners, faces, items[item], seat, air)
+
+# Those farthest away come up out of the ground.
+define stand_tree(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, seat: VistaSeat, air: Air) -> Surface:
+    it = items[item]
+    left = 1 - softly(wood_far - 130, wood_far, distance(it.at, seat.eye))
+    stood(corner, corners, faces, Copy{..it, size: scale(it.size, left)}, seat, air)
+
+define paint_far(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    k = Skin{colour: s.paint, facing: norm(s.facing), rough: material.rough, metal: material.metal, glow: material.glow}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define flat_run(n: number) -> f32: (n % across) * 0.5 + (n // across) * 0.25
+
+define test_one_stands_on_the_triangles():
+    high = loop n in 0 until corner_count: collect flat_run(n) as f32
+    loop p in [vec3(0, 0, 0), vec3(3.25, 0, 7.5), vec3(31.9, 0, 31.9), vec3(10.75, 0, 2.75)]:
+        require abs(high_between(high, p, 32) - (p.x * 0.5 + p.z * 0.25)) < 0.0001
+        require abs(high_between(high, scale(p, 4), 128) - (p.x * 0.5 + p.z * 0.25)) < 0.0001
+
+define test_a_slope_is_the_same_when_it_is_coarser():
+    high = loop n in 0 until corner_count: collect flat_run(n) as f32
+    loop n in 0 until corner_count: require abs(coarser_high(high, n) - high[n]) < 0.0001
+
+define test_the_hem_hangs_under_the_edge():
+    loop n in 0 until hem_count:
+        c = hem_corner(n)
+        require c % across is 0 or c % across is cells or c // across is 0 or c // across is cells
+    require length(net_faces()) is cells * cells * 2 + 4 * cells * 2
+
+define test_what_is_farther_away_stays_behind():
+    edit last: f32 = 0
+    loop i in 1 until 230:
+        now = bent_away(i * 100)
+        require now > last and now < 900
+        last = now
+    require bend(vec3(500, 0, 0), vec3(0, 0, 0)) is vec3(500, 0, 0)
+
+define test_the_picture_before_is_the_same_from_another_home():
+    # Checked with the matrix alone: a place and the place it has from the new home.
+    seen = mat_times(mat_perspective(0.8, 1.5, 0.1, 900), mat_view(vec3(5, 3, 2), vec3(20, 0, -30), vec3(0, 1, 0)))
+    by = vec3(-256, 0, 512)
+    back = add4(scale4(seen.a, by.x), add4(scale4(seen.b, by.y), scale4(seen.c, by.z)))
+    new = Mat4{..seen, d: add4(seen.d, scale4(back, -1))}
+    a = mat_vec4(seen, vec4(20, 1, -31, 1))
+    b = mat_vec4(new, vec4(20 + by.x, 1 + by.y, -31 + by.z, 1))
+    require abs(a.x - b.x) < 0.001 and abs(a.y - b.y) < 0.001 and abs(a.w - b.w) < 0.001

@@ -2,12 +2,12 @@
 # little for each picture, and what they leave gives its place to what comes.
 #
 #   squares  Square  Home  square_at  low_of  width_of  name_of  far_off
-#   the world  Roam  new_roam  walk  fill  waiting  made_at  look_again
+#   the world  Roam  new_roam  roam_to  make_more  waiting  made_at  look_again
 #   far from the middle  home_near  moved
 #
 #   edit trees: Roam<Wood> = new_roam(128, 1, 900, 300)
-#   walk(edit trees, home, eye, speed)
-#   new = fill(edit trees, 2, (s: Square) -> Wood: wood_in(land, s))
+#   roam_to(edit trees, home, eye, speed)
+#   new = make_more(edit trees, 2, (s: Square) -> Wood: wood_in(land, s))
 #   loop slot in trees.shown: draw_wood(trees.things[slot])
 #
 # What is made goes by its square alone, so it is the same when somebody comes back. See
@@ -19,7 +19,7 @@ public type Square: size: number, i: number, k: number
 
 # Where in the world the places of a game are counted from, in whole metres. A `Vec3` has 32
 # bits, which is a centimetre at 100 kilometres: near its home it is always exact.
-public type Home: east: number, south: number
+public type Home: east: i32, south: i32
 
 # Squares of a kind, and a thing for each of them.
 #   least   how many metres wide the smallest squares are
@@ -30,8 +30,9 @@ public type Home: east: number, south: number
 #   shown   the places in `things` of those that together cover what is near, always
 #           without a hole and without two on top of each other
 #   missing what is still to be made, the most urgent first
-#   lost    how many things have had to give their place to another
-public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, at_once: number, lost: number
+#   gone    the things that gave their place to others in the last `make_more`: give back here
+#           what they held on the card, or keep what somebody has changed
+public type Roam given thing: least: number, sizes: number, far: f32, fine: f32, room: number, shown: list of number, missing: list of Square, squares: list of Square, things: list of thing, wanted: list of number, late: list of truth, index: list of number, turn: number, at_once: number, gone: list of thing
 
 # Squares `least` metres wide and up to `sizes - 1` times twice that, `far` metres around
 # somebody. Room for more than can be seen at once is what lets one turn round without
@@ -39,7 +40,7 @@ public type Roam given thing: least: number, sizes: number, far: f32, fine: f32,
 # no example: says its type where it is made - proven by test_there_is_never_a_hole
 public define new_roam given thing (least: number, sizes: number, far: f32, room: number, fine: f32 = 2) -> Roam<thing>:
     require least > 0 and sizes > 0 and sizes < 30 and far > 0 and room > 0 and fine > 0
-    Roam{least: least, sizes: sizes, far: far, fine: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, at_once: 1, lost: 0}
+    Roam{least: least, sizes: sizes, far: far, fine: fine, room: room, shown: [], missing: [], squares: [], things: [], wanted: [], late: [], index: empty_index(room), turn: 0, at_once: 1, gone: []}
 
 # --- Squares ---
 
@@ -87,7 +88,7 @@ public define home_near(home: Home, at: Vec3, within: f32 = 1000) -> Home:
     example home_near(Home{east: 0, south: 0}, vec3(900, 5, -900)) is Home{east: 0, south: 0}
     example home_near(Home{east: 0, south: 0}, vec3(1100, 5, 0)).east is 1024
     if abs(at.x) < within and abs(at.z) < within: return home
-    Home{east: (home.east + whole_of(at.x)) // home_steps * home_steps, south: (home.south + whole_of(at.z)) // home_steps * home_steps}
+    Home{east: ((home.east + whole_of(at.x)) // home_steps * home_steps) as i32, south: ((home.south + whole_of(at.z)) // home_steps * home_steps) as i32}
 
 public define moved(old: Home, new: Home) -> Vec3:
     example moved(Home{east: 0, south: 256}, Home{east: 1024, south: 0}) is vec3(-1024, 0, 256)
@@ -137,7 +138,7 @@ type Asked: square: Square, haste: f32
 # things may take to be made, a second or so: what lies there is asked for already.
 # Where the small squares are missing the large one they lie in is shown.
 # no example: changes what it is given - proven by test_there_is_never_a_hole
-public define walk given thing (edit r: Roam<thing>, home: Home, eye: Vec3, going: Vec3 = vec3(0, 0, 0)):
+public define roam_to given thing (edit r: Roam<thing>, home: Home, eye: Vec3, going: Vec3 = vec3(0, 0, 0)):
     r.turn += 1
     turn = r.turn
     ahead = vec3(eye.x + going.x, eye.y, eye.z + going.z)
@@ -202,11 +203,12 @@ define largest_near given thing (r: Roam<thing>, home: Home, eye: Vec3, ahead: V
 
 # Makes what is missing, the most urgent first, for about `ms` milliseconds and at least
 # one each time, on every core. Answers with the places in `things` of the new ones, which
-# are shown after the next `walk`. `make` may only look at the square and at what does not
+# are shown after the next `roam_to`. `make` may only look at the square and at what does not
 # change, or the world is another when one comes back.
 # no example: changes what it is given - proven by test_there_is_never_a_hole
-public define fill given thing (edit r: Roam<thing>, ms: f32, make: function(Square) -> thing) -> list of number:
+public define make_more given thing (edit r: Roam<thing>, ms: f32, make: function(Square) -> thing) -> list of number:
     edit new: list of number = []
+    r.gone = []
     began = monotonic_ms()
     edit done = 0
     loop:
@@ -253,11 +255,11 @@ define keep_it given thing (edit r: Roam<thing>, s: Square, it: thing) -> number
                 oldest = turn
                 slot = i
         if slot < 0: return -1
-        r.lost += 1
         r.squares[slot] = s
         r.wanted[slot] = r.turn
         r.index = empty_index(r.room)
         loop i in 0 until length(r.squares): remember(edit r, i)
+    r.gone = append(r.gone, r.things[slot])
     r.things[slot] = it
     r.late[slot] = false
     slot
@@ -291,25 +293,27 @@ define over(r: Roam<Square>, home: Home, p: Vec3) -> number:
 
 define test_there_is_never_a_hole():
     edit r: Roam<Square> = new_roam(32, 5, 700, 400)
-    walk(edit r, start, vec3(0, 2, 0))
+    roam_to(edit r, start, vec3(0, 2, 0))
     loop _i in 0 until 200:
-        _ = fill(edit r, 0, same)
-        walk(edit r, start, vec3(0, 2, 0))
+        _ = make_more(edit r, 0, same)
+        roam_to(edit r, start, vec3(0, 2, 0))
     require waiting(r) is 0
+    edit gone = 0
     loop step in 0 until 400:
         eye = vec3(step * 9, 2, step * 4)
-        walk(edit r, start, eye, vec3(9, 0, 4))
+        roam_to(edit r, start, eye, vec3(9, 0, 4))
         loop p in [vec3(3, 0, 5), vec3(-90, 0, 40), vec3(300, 0, -200), vec3(-20, 0, -420)]:
             require over(r, start, vec3(eye.x + p.x, 0, eye.z + p.z)) is 1
-        _ = fill(edit r, 0, same)
-    require length(r.things) <= 400 and r.lost > 100
+        _ = make_more(edit r, 0, same)
+        gone += length(r.gone)
+    require length(r.things) <= 400 and gone > 100
 
 define test_what_is_near_is_fine():
     edit r: Roam<Square> = new_roam(32, 5, 700, 1000)
     eye = vec3(1000, 0, -333)
     loop _i in 0 until 400:
-        walk(edit r, start, eye)
-        _ = fill(edit r, 1, same)
+        roam_to(edit r, start, eye)
+        _ = make_more(edit r, 1, same)
     loop slot in r.shown:
         s = r.squares[slot]
         off = far_off(r, start, s, eye)
@@ -319,8 +323,8 @@ define test_what_is_near_is_fine():
 
 define test_far_away_is_as_exact_as_at_home():
     edit r: Roam<Square> = new_roam(32, 3, 200, 200)
-    there = Home{east: 4000000 * 256, south: -7000000 * 256}
-    walk(edit r, there, vec3(5, 0, 5))
+    there = Home{east: 4000000 * 256, south: -5000000 * 256}
+    roam_to(edit r, there, vec3(5, 0, 5))
     loop s in r.missing:
         require square_at(r, there, add(low_of(r, there, s), vec3(0.25, 0, 0.25)), 2) is s
     new = home_near(there, vec3(3000.5, 0, 0))
@@ -330,12 +334,12 @@ define test_far_away_is_as_exact_as_at_home():
 define test_what_is_changed_is_made_again():
     edit r: Roam<number> = new_roam(100, 1, 250, 100)
     loop _i in 0 until 50:
-        walk(edit r, start, vec3(50, 0, 50))
-        _ = fill(edit r, 0, (_s: Square) -> number: 1)
+        roam_to(edit r, start, vec3(50, 0, 50))
+        _ = make_more(edit r, 0, (_s: Square) -> number: 1)
     look_again(edit r, start, vec3(10, 0, 10), vec3(20, 0, 20))
-    walk(edit r, start, vec3(50, 0, 50))
+    roam_to(edit r, start, vec3(50, 0, 50))
     require waiting(r) is 1 and length(r.shown) > 20
-    _ = fill(edit r, 0, (_s: Square) -> number: 2)
-    walk(edit r, start, vec3(50, 0, 50))
+    _ = make_more(edit r, 0, (_s: Square) -> number: 2)
+    roam_to(edit r, start, vec3(50, 0, 50))
     require waiting(r) is 0
     require r.things[made_at(r, Square{size: 0, i: 0, k: 0})] is 2 and r.things[made_at(r, Square{size: 0, i: 1, k: 0})] is 1

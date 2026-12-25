@@ -5,7 +5,7 @@
 #            ground_of  seen_ground  paint_of
 #   lines    draw_land  spring_line
 #   biomes   usual_biomes  biome_at
-#   near     new_around  follow  make_tile  plants_on  sprouts  sprout_mesh
+#   near     new_around  follow  make_tile  plants_on  trees_over  sprouts  sprout_mesh
 #   building lines_to_build  land_rules  plain_land_rules
 #
 # A terrain is a seed, a nature, biomes and lines, and that is all there is to save: the
@@ -611,13 +611,13 @@ define lowest_out(edit heap: list of TerrainDrop) -> TerrainDrop:
 
 # --- Biomes ---
 
-define climate_of(g: Ground) -> Vec2:
-    # Cold high up, and green by fresh water.
-    vec2(within(g.warm - higher(g.high, 0) * 0.0052, 0, 1), blend(g.wet, higher(g.wet, 0.62), g.damp))
+define climate_of(t: Terrain, g: Ground) -> Vec2:
+    # Cold high up, which is higher where mountains are broad, and green by fresh water.
+    vec2(within(g.warm - higher(g.high, 0) * 0.0052 / t.nature.broad, 0, 1), blend(g.wet, higher(g.wet, 0.62), g.damp))
 
 # Which biomes a place has, how much of each, and all of it together 1.
 define shares(t: Terrain, courses: list of Course, g: Ground, x: f32, z: f32) -> list of f32:
-    climate = climate_of(g)
+    climate = climate_of(t, g)
     edit out: list of f32 = []
     edit whole: f32 = 0
     loop i in 0 until length(t.tones):
@@ -659,7 +659,7 @@ define paint_at(t: Terrain, courses: list of Course, g: Ground, x: f32, z: f32, 
     out = mix(out, sand_paint, beach)
     if g.water > 0: out = mix(out, earth_paint, (1 - soft_step(over + ragged * 0.15, 0.1, 0.5)) * 0.75)
     out = mix(out, rock_paint, 1 - soft_step(up + ragged * 0.05, 0.7, 0.84))
-    cold = climate_of(g).x + ragged * 0.025
+    cold = climate_of(t, g).x + ragged * 0.025
     out = mix(out, snow_paint, (1 - soft_step(cold, 0.1, 0.17)) * soft_step(up, 0.55, 0.75) * soft_step(over, 0, 0.4))
     out = mix(out, earth_paint, g.bare * g.bare * 0.55)
     # Darker the deeper down in the water.
@@ -734,15 +734,14 @@ define plant_at(t: Terrain, courses: list of Course, g: Ground, x: f32, z: f32, 
     loop i, a in parts:
         if left >= 0 and left < a: which = i
         left -= a
-    # In groves, with glades between them.
-    thick = 0.35 + 1.3 * soft_step(waves_at(t.seed * 64 + 54, x / 38, z / 38), -0.3, 0.35)
+    thick = groves_at(t, x, z)
     edit chance_left = lot(seed, 4)
     loop w in t.biomes[which].grows:
         often = w.often * (if small(w.sprout) then 1 else thick)
         if chance_left < often:
             slope = higher(abs(high_near(Terrain{..t, courses: courses}, vec3(x + 0.7, 0, z)) - g.high), abs(high_near(Terrain{..t, courses: courses}, vec3(x, 0, z + 0.7)) - g.high))
             if slope > (if w.sprout is boulder then 0.8 else 0.5): return none
-            if climate_of(g).x < 0.13 and w.sprout is not boulder: return none
+            if climate_of(t, g).x < 0.13 and w.sprout is not boulder: return none
             tall = w.tall * (0.65 + 0.7 * lot(seed, 5))
             wide = tall * (0.85 + 0.3 * lot(seed, 6))
             shade = 0.82 + 0.36 * lot(seed, 7)
@@ -750,6 +749,31 @@ define plant_at(t: Terrain, courses: list of Course, g: Ground, x: f32, z: f32, 
             return some(Plant{sprout: w.sprout, at: vec3(x, g.high - 0.08, z), turned: part_turn(vec3(0, 1, 0), lot(seed, 9)), size: vec3(wide, tall, wide), paint: tone})
         chance_left -= often
     none
+
+# How much of the ground is hidden under trees around a place, from 0 to 1, as the fourth
+# number, and their colour before it: for a wood that is too far away to draw its trees.
+public define trees_over(t: Terrain, p: Vec3) -> Vec4:
+    example trees_over(new_terrain(1, Nature{..usual_nature(), sea: 9}), vec3(0, 0, 0)).w is 0
+    g = ground_at(t, p)
+    if g.high < g.water + 0.35 or g.high < 1.3 or g.bare > 0.1 or climate_of(t, g).x < 0.13: return vec4(0, 0, 0, 0)
+    thick = groves_at(t, p.x, p.z)
+    edit paint = vec3(0, 0, 0)
+    edit hidden: f32 = 0
+    loop i, much in shares(t, t.courses, g, p.x, p.z):
+        if much > 0.02:
+            loop w in t.biomes[i].grows:
+                if w.tall > 2.5 and w.sprout is not boulder:
+                    # A tree is about 0.6 of its height across.
+                    a = much * w.often * thick * w.tall * w.tall * 0.28 / (plant_step * plant_step)
+                    paint = add(paint, scale(w.paint, a))
+                    hidden += a
+    if hidden < 0.001: return vec4(0, 0, 0, 0)
+    paint = scale(paint, 1 / hidden)
+    vec4(paint.x, paint.y, paint.z, lower(hidden, 1))
+
+# In groves, with glades between them.
+define groves_at(t: Terrain, x: f32, z: f32) -> f32:
+    0.35 + 1.3 * soft_step(waves_at(t.seed * 64 + 54, x / 38, z / 38), -0.3, 0.35)
 
 # What `sprout` looks like, one high. `Plant.size` makes it as large as it is.
 public define sprout_mesh(sprout: Sprout) -> Mesh:
