@@ -1,12 +1,12 @@
 # villagers - men and women of a medieval town, no two alike, who do what there is to do.
 #
-#   Villagers  villagers  move_in  go_about  dressed
+#   Villagers  villagers  move_in  move_out  go_about  dressed
 #   told_to  look_of
 #
 #   v = villagers()
 #   edit w = works_of(edit t, spots)          `t` is a throng, `spots` where there is something to do
 #   move_in(edit v, edit t, edit w, 300)
-#   each step:  stroll(edit t, dt)   at_work(edit t, edit w, dt)   go_about(edit v, t, w, dt)
+#   each step:  stroll(edit t, dt)   at_work(edit t, edit w, dt)   go_about(edit v, t, w, dt, eye)
 #   draw_scene(edit r, view, dressed(v, eye.from))
 #
 # The faces, clothes and movements are made by tools/villagers. See README.md for where they are from.
@@ -15,14 +15,14 @@ use extras
 use glb (model_in)
 use math
 use render (Copies)
-use throng (One, Throng, Works, busy_with, comes_to_work)
+use throng (One, Throng, Works, busy_with, comes_to_work, keep_working)
 
 # One of them. `look` is how it looks and stands. Until `next` it does what it does now, and `told` is a
 # movement that somebody asked for, until then. `goods` is what it always carries, or -1.
 type Villager: man: truth, look: Extra, next: f32, told: truth, goods: i32
 
 # `fine` below 1 makes them coarser nearer by.
-public type Villagers: men: Folk, women: Folk, all: list of Villager, time: f32, fine: f32
+public type Villagers: men: Folk, women: Folk, all: list of Villager, time: f32, turn: number, fine: f32
 
 # The colours that cloth had, and those of leather and of hair.
 wools = [vec3(0.62, 0.55, 0.43), vec3(0.45, 0.36, 0.26), vec3(0.36, 0.42, 0.30), vec3(0.28, 0.36, 0.47), vec3(0.55, 0.24, 0.19), vec3(0.66, 0.50, 0.24), vec3(0.42, 0.30, 0.38), vec3(0.34, 0.33, 0.33), vec3(0.52, 0.38, 0.28), vec3(0.25, 0.42, 0.40), vec3(0.70, 0.42, 0.24), vec3(0.40, 0.44, 0.50)]
@@ -58,7 +58,7 @@ public define villagers(coarse: truth = false) -> Villagers:
     women = loop l in women_wear: collect Outfit{wears: clothes(l + bare)}
     Villagers{
         men: folk_of(model_in(embed "male.glb"), men, clothes(men_also), coarse), women: folk_of(model_in(embed "female.glb"), women, clothes(women_also), coarse),
-        all: [], time: 0, fine: if coarse then 0.55 else 1}
+        all: [], time: 0, turn: 0, fine: if coarse then 0.55 else 1}
 
 define chance(n: number, turn: number) -> f32:
     h = wrapped((n + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
@@ -115,6 +115,12 @@ public define move_in(edit v: Villagers, edit t: Throng, edit w: Works, count: n
         goods = if does is "play" then number_in(f, plays) else if carries then number_in(f, "basket") else -1
         v.all = append(v.all, Villager{man: man, look: Extra{..look_of(v, i, man), also_d: goods}, next: 0, told: false, goods: goods})
 
+# Only the first `count` stay.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define move_out(edit v: Villagers, edit t: Throng, edit w: Works, count: number):
+    keep_working(edit t, edit w, count)
+    v.all = loop i, p in v.all where i < count: collect p
+
 # What one can look like while one does something: any of these, for a while each.
 define ways_of(does: text) -> list of text:
     choose does:
@@ -131,15 +137,21 @@ define goes_at(does: text, man: truth) -> f32:
     size = if man then 1 else 0.93
     (if does is "run" then 5 else if does is "carry" then 0.64 else 0.89) * size
 
-# They go on for `dt` seconds. After `stroll` and `at_work`.
+# How far away somebody who stays in one place only moves every fourth step, in metres.
+seldom_from = 35
+
+# They go on for `dt` seconds. After `stroll` and `at_work`. Those far from `eye` think and move more seldom.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define go_about(edit v: Villagers, t: Throng, w: Works, dt: f32):
+public define go_about(edit v: Villagers, t: Throng, w: Works, dt: f32, eye: Vec3):
     v.time += dt
+    v.turn = (v.turn + 1) % 4
     time = v.time
     men = names_in(v.men)
     women = names_in(v.women)
     loop i in 0 until min(length(v.all), length(t.all)):
         o = t.all[i]
+        seldom = o.state is 3 and i % 4 is not v.turn
+        if seldom and far_off(o.at, eye): continue
         p = v.all[i]
         f = if p.man then v.men else v.women
         names = if p.man then men else women
@@ -170,8 +182,13 @@ public define go_about(edit v: Villagers, t: Throng, w: Works, dt: f32):
         out = sits * 0.24 * e.size
         lift = if sits > 0 then sits * ((if p.man then 0.47 else 0.535) - 0.47 * e.size) else 0
         mug = name is "drink" or name is "sit_drink"
-        e = Extra{..moved_on(e, dt, speed), at: vec3(o.at.x + o.ahead.x * out, o.at.y + lift, o.at.z + o.ahead.y * out), way: atan2(o.ahead.x, o.ahead.y), also_d: if mug then number_in(f, "mug") else p.goods}
+        e = Extra{..moved_on(e, if o.state is 3 and far_off(o.at, eye) then dt * 4 else dt, speed), at: vec3(o.at.x + o.ahead.x * out, o.at.y + lift, o.at.z + o.ahead.y * out), way: atan2(o.ahead.x, o.ahead.y), also_d: if mug then number_in(f, "mug") else p.goods}
         v.all[i] = Villager{..p, look: e, next: next, told: told}
+
+define far_off(at: Vec3, eye: Vec3) -> truth:
+    x = at.x - eye.x
+    z = at.z - eye.z
+    x * x + z * z > seldom_from * seldom_from
 
 define names_in(f: Folk) -> table of number:
     edit out: table of number = {}

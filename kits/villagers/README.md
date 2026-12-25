@@ -11,7 +11,7 @@ move_in(edit v, edit t, edit w, 300)
 
 stroll(edit t, dt)                             # each step
 at_work(edit t, edit w, dt)
-go_about(edit v, t, w, dt)
+go_about(edit v, t, w, dt, eye.from)
 
 draw_scene(edit r, view, houses + dressed(v, eye.from))
 ```
