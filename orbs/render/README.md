@@ -1,7 +1,7 @@
 # render
 
-3D on the graphics card: models by the thousand, a sun that goes round, sky, lamps, soft
-shadows and materials. Everything in it is Orion, the shaders too, so it looks the same in
+3D on the graphics card: models by the thousand, a sun that goes round, sky and clouds,
+lamps, soft shadows, light from thing to thing, mirrors, haze with beams of sun, and grass. Everything in it is Orion, the shaders too, so it looks the same in
 a window on Windows, Linux and Mac and in a page.
 
 ```orion
@@ -31,12 +31,31 @@ define main():
 - **`keep_data` for what stands still, `data` for what moves**, as in [`gpu`](../gpu/README.md).
 - **`day(hour)`** is the light at a time of day, from 0 to 24: sun, dusk, moon and stars.
   It is a record, so change what you like: `Daylight{..day(9), fog: 80, clouds: 0.9}`.
-- **`Material`** says how `rough` it is, whether it is `metal`, if it has a `glow` of its
-  own, and how uneven the colour is, `grain`. `matte` is stone, plaster and earth.
+  `haze` is how much of the light the air takes for every metre: 0.001 on a clear day, 0.01
+  when beams of sun are to be seen between things, 0 for none.
+- **`Material`** says how `rough` it is: below 0.45 it begins to mirror what stands around it, whether it is `metal`, if it has a `glow` of its
+  own, and how uneven it is, in colour and to the light, `grain`. `matte` is stone, plaster and earth.
+- **`grass(items)`** is tufts that move in the wind: `size.y` is how high one is, `paint` its
+  colour. Some tens of thousands around the eye are enough, the ground does the rest.
 - **`Lamp`** shines `reach` metres around, and throws no shadow. Every pixel asks all of
   them, so some fifty is a good number.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
+- **What is not seen is not drawn**, and not what is smaller than half a pixel. The card
+  finds that out by itself for each list of 64 items or more, for the eye and for each
+  shadow, so put a whole world in one list. `from` and `until` in `Copies` are how many
+  metres away it is drawn.
+- **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
+  metres on. It answers two `Copies`; do it again with the last for a third model.
+- **Mist** is what `render.fog` says, and it may be another for every picture:
+
+  ```orion
+  now.render.fog = some(Fog{..new_fog(0.08), banks: [Bank{at: torch, wide: 3, high: 2, thick: -0.3}]})
+  ```
+
+  Sun, shadows and lamps shine in it, it lies on the ground and drifts with `mist.wind`. A
+  `Bank` is more of it at a place, or a hole when `thick` is below 0. `none` is no mist, and
+  costs nothing.
 - **What one sees through comes last** in the list, with `shade: false`.
 
 ## A look of your own
@@ -53,32 +72,68 @@ grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(pai
 ```
 
 It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
-`near_shade`, `far_shade`, `open`, and whatever is in `more`: `more: {"heights": given}`.
+`near_shade`, `far_shade`, `open`, `depths`, `before`, `before_air`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
 `examples/town` has land and water made like this.
+
+What it answers is light, where twice as much is twice as much and nothing is too bright;
+the picture is made into the colours of a screen when all is drawn. For water and glass:
+
+- `mirrored(place, way, air, depths, before, before_air)` is what is seen from a place along
+  a way: the things in the picture, or the sky. Hand it to `lit_with` as what is `seen`.
+- `behind_at(place, air, depths, behind)` is what is solid behind a place, and how far
+  behind. Move the place a little and it is bent, as through waves.
+- `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
+  Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
+  is multiplied by `through_mist(place, air, mist_picture)` instead.
+- `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
+  light without more corners.
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `matte` |
+| for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `coarser` `matte` `grass` |
 | eye and light | `eye_round` `way_to` `day` |
-| in a look of your own | `own_look` `lit` `sun_at` `finished` `sky` `noise` |
+| mist | `new_fog` `new_mist` `own_mist` `mist_at` |
+| in a look of your own | `own_look` `lit` `lit_with` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
+
+How thick the mist is can be a function of your own too, that reads what it wants from
+`Fog.more`, by name:
+
+```orion
+define valley(s: InAir, mist: Mist, banks: list of Bank, heights: list of f32) -> Vec4:
+    m = mist_at(s.place, mist, banks)
+    vec4(m.x, m.y, m.z, m.w * (if s.place.y < ground(s.place, heights) + 2 then 1 else 0.1))
+
+fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights": given}}
+```
 
 ## How a picture is made
 
 1. What the sun sees, twice: sharp around what the eye looks at, coarser out to
    `Daylight.reach` metres. That gives the shadows.
 2. How far away everything is, and from that how much sky each place sees: corners and
-   the ground under things get darker.
-3. The picture: sun, sky, lamps, mist, and what is too bright bent into what a screen shows.
-4. The glow around what is brightest, and soft edges.
+   the ground under things get darker, and get light from what stands there instead. That
+   light is read in the picture before, so it goes on from thing to thing.
+3. Where the haze misses the sun, a quarter as large: the rest are beams.
+4. The picture, as light: sun, sky, lamps, mirrors, haze.
+5. The mist, when there is any: the air out to `mist.reach` metres in 32 layers of 96 by 54,
+   first how thick each is, then the light in it, then all of it on the way to the eye.
+6. The glow around what is bright, near and far, then colours, and soft edges.
 
 It is drawn with up to two pixels for each that is seen, sideways and down, and with fewer
 when the card is late. `new_render(1.5)` settles it.
 
+A look with corners of its own may move them farther out than the model reaches: say so in
+`Model.reach`, or put 0 there and all of them are always drawn. The number of an item in
+such a look is its number among those that are drawn.
+
 ## What it does not do
 
 - Shadows from lamps, and more than some fifty lamps at once.
-- Mirrors that show anything but the sky.
-- Leave out what is not in the picture: everything is drawn, three or four times.
+- Mirrors and light from things that are not in the picture: there the sky takes over.
+- Light from thing to thing farther than five metres.
+- Leave out what is hidden behind something else.
+- Mist that shades itself or the ground, and mist farther away than `mist.reach`: there it is
+  as `haze` says.
 - Things that throw shadows from more than 120 metres above what the eye looks at.
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page.
