@@ -1,0 +1,582 @@
+# Islands in a sea that rolls. A figure to steer: it wades out from the beach, swims, dives to a wreck, climbs
+# up on a boat and takes the helm. What floats lies in the same waves as one sees.
+#
+#   orbit run billows.or    W A S D and shift, space is up and E is down in the water, E by the boat steers it;
+#                           1 to 3 are weathers, 4 the painted sea, up and down the hour
+#   orbit web billows.or    for the page, where index.html has the sliders
+
+use adventure
+use gpu
+use heaven
+use hero
+use motion
+use physics
+use render
+use sea
+use shape
+use steer
+use tree (Grove, Wind, birch, bush, grove, grow, plant, spruce, standing)
+use ui
+use window
+
+# What has been pulled at on the page.
+type Wish: wind: f32, rolls: f32, hour: f32, painted: truth, english: truth, meets: number
+
+define wish() -> Wish: slot_get("wish")
+define ask_for(w: Wish): slot_set("wish", w)
+
+public define set_wind(wind: f32): ask_for(Wish{..wish(), wind: clamp(wind, 0, 22)})
+public define set_swell(rolls: f32): ask_for(Wish{..wish(), rolls: clamp(rolls, 0, 3)})
+public define set_hour(hour: f32): ask_for(Wish{..wish(), hour: hour})
+public define set_painted(yes: truth): ask_for(Wish{..wish(), painted: yes})
+public define set_english(yes: truth): ask_for(Wish{..wish(), english: yes})
+# To be put on the beach, 1, at the helm, 2, or down by the wreck, 3.
+public define go_there(place: number): ask_for(Wish{..wish(), meets: place})
+
+# --- The islands ---
+
+# How far one reaches along and across, how high it is, how it is turned, and whether it has sand round it.
+type Isle: x: f32, z: f32, long: f32, wide: f32, high: f32, turned: f32, sand: truth
+
+isles = [
+    Isle{x: 0, z: 42, long: 100, wide: 56, high: 17, turned: 0.15, sand: true},
+    Isle{x: -128, z: -52, long: 34, wide: 20, high: 9, turned: 0.7, sand: false},
+    Isle{x: 105, z: -84, long: 26, wide: 17, high: 6, turned: -0.5, sand: true},
+    Isle{x: 58, z: -34, long: 7, wide: 4.5, high: 2.6, turned: 0.4, sand: false},
+    Isle{x: 71, z: -28, long: 4, wide: 3, high: 1.5, turned: 1.2, sand: false},
+    Isle{x: -210, z: 190, long: 95, wide: 50, high: 24, turned: 1.0, sand: false},
+    Isle{x: 230, z: 130, long: 90, wide: 48, high: 19, turned: -0.6, sand: false},
+    Isle{x: -330, z: -240, long: 80, wide: 40, high: 21, turned: 0.3, sand: false},
+    Isle{x: 300, z: -290, long: 110, wide: 45, high: 26, turned: 0.8, sand: false}]
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# How high the land is, below 0 under the sea.
+define high_at(x: f32, z: f32) -> f32:
+    rough = (noise(vec3(x * 0.019, 3, z * 0.019)) - 0.5) * 0.7 + (noise(vec3(x * 0.06, 9, z * 0.06)) - 0.5) * 0.22
+    edit best: f32 = -30
+    edit sand: f32 = 0
+    loop i in isles:
+        dx = x - i.x
+        dz = z - i.z
+        if abs(dx) + abs(dz) > (i.long + i.wide) * 2.6: continue
+        a = (dx * cos(i.turned) + dz * sin(i.turned)) / i.long
+        b = (dz * cos(i.turned) - dx * sin(i.turned)) / i.wide
+        out = sqrt(a * a + b * b) + rough * 0.6
+        high = i.high * (1 - out * out) * (if i.sand then 1.0 else 0.8 + 0.4 * soft(-0.4, 0.7, a + rough))
+        if high > best:
+            best = high
+            sand = if i.sand then 1 else 0
+    # A beach goes gently down into the water, and out there the ground falls away.
+    beach = if best > 3 then best - 1.9 else if best > -4 then best * 0.367 else best + 2.53
+    level = mix_of(best, beach, sand)
+    lumps = (noise(vec3(x * 0.09, 5, z * 0.09)) - 0.5) * 2.4 + (noise(vec3(x * 0.27, 7, z * 0.27)) - 0.5) * 0.8
+    stony = soft(2, 6, abs(level + 1)) * 0.8 + 0.2 * (1 - sand)
+    land = level + lumps * stony
+    # The floor of the sea.
+    floor_there = -13 + 3 * (noise(vec3(x * 0.021, 11, z * 0.021)) - 0.5) + 0.7 * (noise(vec3(x * 0.1, 13, z * 0.1)) - 0.5)
+    if land > floor_there + 3 then land else floor_there + 3 * exp((land - floor_there - 3) / 3)
+
+define mix_of(a: f32, b: f32, part: f32) -> f32: a + (b - a) * part
+
+# Squares of a metre and a half where one goes about, and larger the farther out they are. `on` is how much
+# light the sea lets down, for the ground under it.
+near_cells = 74
+far_cells = 34
+cell = 1.5
+
+define line_places() -> list of f32:
+    loop i in 0 to 2 * (near_cells + far_cells):
+        n = i - near_cells - far_cells
+        over = max(abs(n) - near_cells, 0)
+        far = min(abs(n), near_cells) * cell + over * cell + over * over * 0.36
+        collect if n < 0 then 0 - far else far
+
+define land_mesh() -> Mesh:
+    places = line_places()
+    wide = length(places)
+    edit highs: list of f32 = []
+    loop z in places:
+        loop x in places: highs = append(highs, high_at(x, z))
+    edit m = new_mesh()
+    loop k in 0 until wide:
+        loop i in 0 until wide:
+            left = max(i - 1, 0)
+            right = min(i + 1, wide - 1)
+            up = max(k - 1, 0)
+            down = min(k + 1, wide - 1)
+            slope_x = (highs[k * wide + right] - highs[k * wide + left]) / (places[right] - places[left])
+            slope_z = (highs[down * wide + i] - highs[up * wide + i]) / (places[down] - places[up])
+            m.corners = append(m.corners, Corner{at: vec3(places[i], highs[k * wide + i], places[k]), facing: norm(vec3(0 - slope_x, 1, 0 - slope_z)), on: vec2(0, 0)})
+    loop k in 0 until wide - 1:
+        loop i in 0 until wide - 1:
+            a = k * wide + i
+            m.faces = append(m.faces, Face{a: a, b: a + wide, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: a + wide, c: a + wide + 1})
+    m
+
+# The part of it that one can touch: the same corners, so that feet stand on what is seen.
+define land_body(edit space: Space) -> Body:
+    n = near_cells * 2
+    points = loop k in 0 until (n + 1) * (n + 1):
+        x = (k % (n + 1) - near_cells) * cell
+        z = (k // (n + 1) - near_cells) * cell
+        collect vec3(x, high_at(x, z), z)
+    edit threes: list of number = []
+    loop k in 0 until n:
+        loop i in 0 until n:
+            a = k * (n + 1) + i
+            threes = threes + [a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2]
+    edit low = points[0]
+    edit high = points[0]
+    loop p in points:
+        low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+        high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+    fixed(land(edit space, points, threes), scale(add(low, high), 0.5))
+
+# Sand with ripples under the water, dark where it is wet, grass farther up, and rock where it is steep.
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    p = s.place
+    away = distance(p, air.eye)
+    near = soft(60, 8, away)
+    wide = noise(scale(p, 0.05))
+    large = noise_slope(scale(p, 0.33))
+    some_of = noise_slope(scale(p, 1.9))
+    small = noise_slope(scale(p, 9.3))
+    grain = large.w * 0.4 + some_of.w * 0.35 + small.w * 0.25
+    deep = max(0 - p.y, 0)
+    # Ripples that the waves have made, across the way they come in.
+    bends = p.z * 5.2 + p.x * 1.1 + large.w * 7 + wide * 9
+    ripple = sin(bends) * soft(26, 5, away) * soft(0.1, 0.8, deep) * soft(0.3, 0.6, wide * 0.5 + large.w * 0.5)
+    sand_colour = scale(mix(vec3(0.62, 0.5, 0.33), vec3(0.5, 0.4, 0.27), wide), 0.86 + 0.2 * grain + 0.08 * ripple)
+    wet = soft(0.75, 0.3, p.y + (large.w - 0.5) * 0.35)
+    sand = scale(sand_colour, 1 - 0.42 * wet)
+    q = vec3(p.x * 0.5 + p.z * 0.24, p.y * 1.5, p.z * 0.16)
+    crack = soft(0.05, 0, abs(noise(q) - 0.5)) * soft(160, 40, away)
+    stone = scale(mix(vec3(0.3, 0.27, 0.24), vec3(0.2, 0.2, 0.2), wide), (0.7 + 0.6 * grain) * (1 - crack * 0.6) * (1 - 0.5 * wet * soft(8, 0, deep)))
+    # Weed and algae on the stone that is under water.
+    rock = mix(stone, scale(vec3(0.075, 0.095, 0.035), 0.5 + grain), soft(0.1, 1.2, deep) * soft(0.4, 0.62, large.w * 0.5 + some_of.w * 0.5) * 0.85)
+    grass_colour = scale(mix(vec3(0.1, 0.17, 0.035), vec3(0.2, 0.2, 0.07), soft(0.3, 0.7, wide * 0.6 + large.w * 0.4)), 0.6 + 0.8 * grain)
+    grows = soft(1.5, 2.6, p.y + (grain - 0.5) * 2.4)
+    steep = soft(0.9, 0.78, s.facing.y + (grain - 0.5) * 0.16)
+    colour = mix(mix(sand, grass_colour, grows), rock, steep)
+    slope = add(scale(vec3(some_of.x, some_of.y, some_of.z), (0.03 + 0.12 * max(steep, grows)) * soft(120, 30, away)), scale(vec3(small.x, small.y, small.z), 0.09 * near))
+    rippled = add(slope, scale(vec3(1.1, 0, 5.2), cos(bends) * 0.035 * near * soft(0.1, 0.8, deep)))
+    k = Skin{colour: colour, facing: uneven(norm(s.facing), rippled, 1), rough: 0.95 - 0.5 * wet * soft(0.6, 0, deep), metal: 0, glow: 0}
+    in_mist(finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air), p, air, mist_picture)
+
+# --- What stands and what floats ---
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# Corners in rows with the way they face counted from the squares beside them.
+define woven(rows: list of list of Vec3) -> Mesh:
+    across = length(rows[0])
+    edit m = new_mesh()
+    edit ways: list of Vec3 = []
+    loop row in rows:
+        loop p in row:
+            m.corners = append(m.corners, Corner{at: p, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+            ways = append(ways, vec3(0, 0, 0))
+    loop k in 0 until length(rows) - 1:
+        loop i in 0 until across - 1:
+            a = k * across + i
+            squares = [Face{a: a, b: a + across, c: a + 1}, Face{a: a + 1, b: a + across, c: a + across + 1}]
+            loop f in squares:
+                m.faces = append(m.faces, f)
+                out = cross(sub(m.corners[f.b].at, m.corners[f.a].at), sub(m.corners[f.c].at, m.corners[f.a].at))
+                loop c in [f.a, f.b, f.c]: ways[c] = add(ways[c], out)
+    loop i in 0 until length(m.corners):
+        c = m.corners[i]
+        m.corners[i] = Corner{..c, facing: norm(add(ways[i], vec3(0, 0.0000001, 0)))}
+    m
+
+# The same seen from the other side as well.
+define two_sided(m: Mesh) -> Mesh:
+    edit out = m
+    n = length(m.corners)
+    loop c in m.corners: out.corners = append(out.corners, Corner{..c, at: sub(c.at, scale(c.facing, 0.03)), facing: scale(c.facing, -1)})
+    loop f in m.faces: out.faces = append(out.faces, Face{a: n + f.a, b: n + f.c, c: n + f.b})
+    out
+
+# A hull as wide, high and long as `size`, with the bow towards z and the middle of its deck at half its height.
+stations = 18
+
+define beam_at(t: f32) -> f32: (1 - pow(max(t * 0.5 + 0.5 - 0.42, 0) / 0.58, 2.3)) * (0.8 + 0.2 * soft(-1, -0.2, t))
+
+define rail_at(size: Vec3, t: f32) -> f32: size.y * 0.5 + size.x * (0.13 + 0.17 * max(t, 0) * max(t, 0) + 0.05 * t * t)
+
+define hull_mesh(size: Vec3) -> Mesh:
+    rows = loop k in 0 to stations:
+        t = k / stations * 2 - 1
+        beam = max(beam_at(t), 0.02) * size.x * 0.5
+        top = rail_at(size, t)
+        keel = size.y * -0.5 * (1 - 0.5 * pow(max(t, 0), 3) - 0.25 * pow(max(0 - t, 0), 3))
+        collect loop j in 0 to 12:
+            a = 3.14159265 * j / 12
+            # Full above and narrower below.
+            down = pow(sin(a), 0.75)
+            rake = t * size.z * 0.5 + max(t, 0) * max(t, 0) * (1 - down) * size.x * 0.22
+            collect vec3(cos(a) * beam * (1 + 0.06 * (1 - down)), top + (keel - top) * down, rake)
+    edit m = two_sided(woven(rows))
+    # The stern is flat.
+    n = length(m.corners)
+    loop p in rows[0]: m.corners = append(m.corners, Corner{at: p, facing: vec3(0, 0, -1), on: vec2(0, 0)})
+    loop j in 1 until 12: m.faces = append(m.faces, Face{a: n, b: n + j + 1, c: n + j})
+    loop j in 1 until 12: m.faces = append(m.faces, Face{a: n, b: n + j, c: n + j + 1})
+    m
+
+# The deck, and a rail along the top of the hull.
+define deck_mesh(size: Vec3) -> Mesh:
+    rows = loop k in 0 to stations:
+        t = k / stations * 2 - 1
+        beam = max(beam_at(t), 0.02) * size.x * 0.49
+        collect loop j in 0 to 4: collect vec3(beam * (1 - j / 2), size.y * 0.5, t * size.z * 0.5)
+    edit m = woven(rows)
+    r = size.x * 0.03
+    loop side in [-1, 1]:
+        rail = loop k in 0 to stations:
+            t = k / stations * 2 - 1
+            x = max(beam_at(t), 0.02) * size.x * 0.53 * side
+            top = rail_at(size, t)
+            z = t * size.z * 0.5 + max(t, 0) * max(t, 0) * size.x * 0.22
+            collect [vec3(x + r, top - r, z), vec3(x + r, top + r, z), vec3(x - r, top + r, z), vec3(x - r, top - r, z), vec3(x + r, top - r, z)]
+        join_mesh(edit m, woven(rail))
+    m
+
+# A sail of one metre by one that the wind has filled, towards z.
+define sail_mesh() -> Mesh:
+    rows = loop k in 0 to 8:
+        collect loop i in 0 to 8:
+            x = i / 8 * 2 - 1
+            y = k / 8
+            narrow = 1 - 0.12 * y
+            collect vec3(x * 0.5 * narrow, y - 0.06 * (1 - x * x) * (1 - y), 0.24 * (1 - x * x) * sin(3.14159265 * (0.12 + 0.76 * y)))
+    two_sided(woven(rows))
+
+define fish_mesh() -> Mesh:
+    rows = loop k in 0 to 9:
+        t = k / 9
+        # Towards z: a thin tail that is high at its end, and a body.
+        high = if t < 0.16 then 0.2 - t * 0.95 else 0.05 + 0.2 * pow(sin(3.14159265 * clamp((t - 0.16) / 0.84, 0, 1)), 0.7)
+        thick = if t < 0.16 then 0.012 else 0.015 + high * 0.42
+        collect loop j in 0 to 8:
+            a = 6.2831853 * j / 8
+            collect vec3(cos(a) * thick, sin(a) * high, t - 0.5)
+    woven(rows)
+
+boat_size = Vec3{x: 2.1, y: 1, z: 5.8}
+ship_size = Vec3{x: 7, y: 5.4, z: 27}
+
+type Loose: id: Id, kind: number, size: Vec3, paint: Vec3
+
+# `goes_round` is the way that the large ship sails.
+type Game: a: Adventure, sea: Sea, boat: Id, ship: Id, loose: list of Loose, steers: truth, held: truth, late: f32, waits: list of Event
+
+pier_at = Vec3{x: 14, y: 0, z: -22}
+wreck_at = Vec3{x: -34, y: 0, z: -46}
+starts = Vec3{x: 2, y: 0, z: -7}
+
+define pier() -> list of Piece:
+    edit out: list of Piece = []
+    loop i in 0 until 14: out = append(out, piece(box(vec3(2.4, 0.14, 1.9)), add(pier_at, vec3(0, 0.95, 13 - i * 2))))
+    loop i in 0 until 7:
+        loop side in [-1.1, 1.1]: out = append(out, piece(box(vec3(0.24, 7, 0.24)), add(pier_at, vec3(side, -2.1, 12 - i * 4))))
+    out
+
+define rocks() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 900:
+        x = (chance(i, 1) - 0.5) * 210
+        z = (chance(i, 2) - 0.62) * 170
+        high = high_at(x, z)
+        if high > 1.2 or noise(vec3(x * 0.05, 31, z * 0.05)) < 0.52 or distance(vec3(x, 0, z), starts) < 9 or (abs(x - pier_at.x) < 5 and z > -45): continue
+        s = 0.35 + 1.5 * chance(i, 3) * chance(i, 4)
+        grey = 0.2 + 0.12 * chance(i, 5)
+        green = if high < -0.6 then 0.05 else 0.0
+        out = append(out, Copy{at: vec3(x, high + s * 0.05, z), turned: quat_norm(Quat{x: chance(i, 6) - 0.5, y: chance(i, 7) - 0.5, z: chance(i, 8) - 0.5, w: 0.6}), size: vec3(s * 1.4, s * 0.9, s), paint: vec3(grey - green * 0.6, grey, grey - green * 1.6)})
+    out
+
+define weeds() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 9000:
+        x = (chance(i, 11) - 0.5) * 200
+        z = (chance(i, 12) - 0.62) * 170
+        if noise(vec3(x * 0.07, 41, z * 0.07)) < 0.55: continue
+        high = high_at(x, z)
+        if high > -1.6: continue
+        tall = min(0.5 + 1.5 * chance(i, 13), (0 - high) * 0.55)
+        out = append(out, Copy{at: vec3(x, high - 0.05, z), turned: quat_about(vec3(0, 1, 0), chance(i, 14) * 6.28), size: vec3(0.5 + tall * 0.5, tall, 0.5 + tall * 0.5), paint: mix(vec3(0.16, 0.26, 0.07), vec3(0.36, 0.28, 0.08), chance(i, 15))})
+    out
+
+define tufts() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 14000:
+        x = (chance(i, 21) - 0.5) * 170
+        z = 30 + (chance(i, 22) - 0.5) * 110
+        high = high_at(x, z)
+        if high < 1.7 or noise(vec3(x * 0.2, 4, z * 0.2)) < 0.4: continue
+        tall = 0.25 + 0.4 * chance(i, 23)
+        out = append(out, Copy{at: vec3(x, high - 0.04, z), turned: quat_about(vec3(0, 1, 0), chance(i, 24) * 6.28), size: vec3(tall * 2, tall, tall * 2), paint: mix(vec3(0.33, 0.45, 0.16), vec3(0.66, 0.6, 0.34), soft(3.4, 1.7, high))})
+    out
+
+define planted() -> list of Grove:
+    edit all = [no_places(), no_places(), no_places()]
+    loop i in 0 until 5200:
+        x = (chance(i, 31) - 0.5) * 660
+        z = (chance(i, 32) - 0.5) * 660
+        high = high_at(x, z)
+        if high < 3.2 or noise(vec3(x * 0.04, 20, z * 0.04)) < 0.42: continue
+        kind = if chance(i, 33) < 0.5 then 0 else if chance(i, 33) < 0.8 then 1 else 2
+        s = (0.45 + 0.35 * chance(i, 34)) * (0.7 + 0.3 * soft(3, 9, high))
+        tone = 0.75 + 0.4 * chance(i, 35)
+        all[kind] = append(all[kind], Copy{at: vec3(x, high - 0.15, z), turned: quat_about(vec3(0, 1, 0), chance(i, 36) * 6.283), size: vec3(s, s, s), paint: vec3(tone, tone, tone * 0.92)})
+    kinds = [spruce(), birch(), bush()]
+    loop k, places in all: collect grove(plant(grow(kinds[k], 4 + k)), places)
+
+define no_places() -> list of Copy: []
+
+light_at = Vec3{x: -128, y: 0, z: -52}
+
+define lighthouse_mesh() -> Mesh: lathe([vec2(1.9, 0), vec2(1.75, 1), vec2(1.3, 9), vec2(1.7, 9.1), vec2(1.7, 9.4), vec2(0, 9.4)], 24)
+define cap_mesh() -> Mesh: lathe([vec2(1.25, 11), vec2(0.7, 11.8), vec2(0.12, 12.1), vec2(0, 12.6)], 24)
+
+# --- The game ---
+
+define words_for(english: truth, wet: truth, near: truth, steers: truth) -> list of Action:
+    take = if steers then (if english then "Leave" else "Lämna") else if near then (if english then "Steer" else "Styr") else if wet then (if english then "Dive" else "Dyk") else if english then "Take" else "Ta"
+    [
+        action("jump", ["space", "south"], if wet then (if english then "Up" else "Upp") else if english then "Jump" else "Hopp"),
+        action("grab", ["e", "west", "east"], take),
+        action("throw", ["f", "r2"], "")
+    ]
+
+define new_game() -> Game:
+    start = vec3(starts.x, high_at(starts.x, starts.z), starts.z)
+    edit a = new_adventure([], start, words_for(false, false, false, false), vec3(0.15, 0, -1))
+    ground = land_body(edit a.space)
+    _ = add_body(edit a, ground)
+    _ = add_walls(edit a, pier())
+    loop r in rocks():
+        if magnitude(r.size) > 1.3 and abs(r.at.x) < 105 and abs(r.at.z) < 105: _ = add_body(edit a, Body{..fixed(box(scale(r.size, 0.82)), r.at), turned: r.turned})
+    boat = add_body(edit a, Body{..body(box(boat_size), add(pier_at, vec3(3.1, 0.1, -6))), mass: 4600})
+    ship = add_body(edit a, Body{..body(box(ship_size), vec3(-60, 0.6, -190)), mass: 380000, turned: quat_about(vec3(0, 1, 0), 1.57)})
+    edit loose: list of Loose = []
+    loop i in 0 until 12:
+        kind = i % 3
+        size = if kind is 0 then vec3(0.8, 0.8, 0.8) else if kind is 1 then vec3(0.62, 0.9, 0.62) else vec3(0.4, 0.14, 2.6)
+        at = vec3(pier_at.x - 5 - chance(i, 51) * 22, 0.4, -22 - chance(i, 52) * 24)
+        weighs = size.x * size.y * size.z * (if kind is 0 then 420 else if kind is 1 then 480 else 560)
+        id = add_body(edit a, Body{..body(box(size), at), mass: weighs})
+        loose = append(loose, Loose{id: id, kind: kind, size: size, paint: if kind is 0 then vec3(0.55, 0.38, 0.2) else if kind is 1 then (if i % 2 is 0 then vec3(0.62, 0.13, 0.07) else vec3(0.1, 0.26, 0.4)) else vec3(0.6, 0.48, 0.32)})
+    w = wish()
+    edit sea = new_sea(blowing(w.wind), w.rolls)
+    chart_shore(edit sea, vec3(-300, 0, -300), 200, 3, high_at)
+    a.deepest = 60
+    Game{a: a, sea: sea, boat: boat, ship: ship, loose: loose, steers: false, held: false, late: 0, waits: []}
+
+# It blows in towards the beach, a little aside.
+define blowing(fast: f32) -> Vec3: scale(vec3(0.34, 0, 0.94), fast)
+
+# Where one stands at the helm.
+define helm_of(b: Body) -> Vec3: add(b.at, turn(b.turned, vec3(0, boat_size.y * 0.5 + 0.02, -1.9)))
+
+tick = 0.016666667
+
+define by_boat(g: Game) -> truth:
+    f = g.a.crowd.figures.items[g.a.id.slot]
+    f.up >= 0 and distance(vec3(f.at.x, f.rise, f.at.z), g.a.bodies.items[g.boat.slot].at) < 3.9
+
+define stepped(edit g: Game, s: Screen):
+    slot = g.a.id.slot
+    f = g.a.crowd.figures.items[slot]
+    water_at(edit g.a, sea_high(g.sea, f.at))
+    edit b = g.a.bodies.items[g.boat.slot]
+    if g.steers:
+        bow = turn(b.turned, vec3(0, 0, 1))
+        off = sub(helm_of(b), f.at)
+        g.a.told = some(Hands{..no_hands(), way: vec3(clamp(off.x * 1.2, -0.6, 0.6), 0, clamp(off.z * 1.2, -0.6, 0.6)), face: vec3(bow.x, 0, bow.z)})
+    else: g.a.told = none
+    # The great ship sails its round, always a little to the left of where it is.
+    edit ship = g.a.bodies.items[g.ship.slot]
+    ahead = turn(ship.turned, vec3(0, 0, 1))
+    out = sub(ship.at, vec3(30, 0, -235))
+    far = max(sqrt(out.x * out.x + out.z * out.z), 1)
+    goal = norm(vec3(out.z / far - out.x / far * (far - 95) * 0.02, 0, 0 - out.x / far - out.z / far * (far - 95) * 0.02))
+    ship = drive(ship, g.sea, 0.35, clamp((ahead.x * goal.z - ahead.z * goal.x) * 2, -1, 1), tick)
+    g.a.bodies.items[g.ship.slot] = ship
+    float_all(edit g.a.bodies, g.sea, g.a.who, tick)
+    roll(edit g.sea, tick)
+    st = go_on(edit g.a, Screen{..s, step: tick})
+    if g.steers:
+        b = g.a.bodies.items[g.boat.slot]
+        g.a.bodies.items[g.boat.slot] = drive(b, g.sea, st.go.y * (if st.go.y < 0 then 1.4 else if st.fast then 4.6 else 3), st.go.x, tick)
+    grabs = wants(st, "grab")
+    if grabs and not g.held:
+        if g.steers: g.steers = false
+        else if by_boat(g): take_helm(edit g)
+    if g.steers and wants(st, "jump"): g.steers = false
+    # Who was thrown off does not steer.
+    now = g.a.crowd.figures.items[slot]
+    if g.steers and (now.up < 0 or distance(now.at, helm_of(g.a.bodies.items[g.boat.slot])) > 2.5): g.steers = false
+    g.held = grabs
+    g.a.camera.far = if g.steers then 9 else 4.6
+
+define take_helm(edit g: Game):
+    b = g.a.bodies.items[g.boat.slot]
+    begin_again(edit g.a, helm_of(b), turn(b.turned, vec3(0, 0, 1)))
+    g.steers = true
+
+define put_there(edit g: Game, place: number):
+    g.steers = false
+    if place is 1: begin_again(edit g.a, vec3(starts.x, high_at(starts.x, starts.z), starts.z), vec3(0.15, 0, -1))
+    else if place is 2:
+        g.a.bodies.items[g.boat.slot] = Body{..g.a.bodies.items[g.boat.slot], at: vec3(24, 0.3, -48), turned: quat_about(vec3(0, 1, 0), 2.7), speed: vec3(0, 0, 0), spin: vec3(0, 0, 0)}
+        take_helm(edit g)
+    else: begin_again(edit g.a, add(wreck_at, vec3(6, -3.5, 7)), vec3(-0.65, 0, -0.75))
+
+# --- To look at it ---
+
+type Seat: game: Game, render: Render, heaven: Heaven, ui: Ui, views: list of SeaView, land: Copies, trees: list of Grove, tufts: Copies, still: list of Copies, box: Model, barrel: Model, fish: Model, boat: Model, deck: Model, ship: Model, ship_deck: Model, sail: Model, figure: Mannes, now: Overhead, wind: f32, rolls: f32
+
+wood = Material{rough: 0.75, metal: 0, glow: 0, grain: 0.35, fine: 7}
+painted_wood = Material{rough: 0.4, metal: 0, glow: 0, grain: 0.1, fine: 9}
+canvas = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.08, fine: 20}
+stone = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.45, fine: 5}
+scales = Material{rough: 0.25, metal: 0.55, glow: 0, grain: 0.1, fine: 9}
+lit_glass = Material{rough: 0.3, metal: 0, glow: 1.6, grain: 0, fine: 1}
+
+define begin(_s: Screen) -> Seat:
+    w = wish()
+    here = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    box_there = model(box_mesh(vec3(1, 1, 1)))
+    hull = model(hull_mesh(ship_size))
+    deck = model(deck_mesh(ship_size))
+    planks = loop p in pier(): collect copy(p.at, scale(p.shape.size, 2), scale(vec3(0.42, 0.34, 0.25), 0.85 + 0.3 * chance(to_whole(p.at.z * 7 + p.at.x * 3), 61)))
+    tower = vec3(light_at.x, high_at(light_at.x, light_at.z) - 0.4, light_at.z)
+    white = keep_data([copy(tower, vec3(1, 1, 1), vec3(0.85, 0.83, 0.78))])
+    red = keep_data([copy(tower, vec3(1, 1, 1), vec3(0.6, 0.1, 0.06))])
+    # The wreck has the lines of the great ship, and is half as large.
+    bottom = high_at(wreck_at.x, wreck_at.z)
+    lies = quat_times(quat_about(vec3(0, 1, 0), 0.7), quat_about(vec3(0, 0, 1), 0.5))
+    wreck = keep_data([Copy{at: vec3(wreck_at.x, bottom + 0.7, wreck_at.z), turned: lies, size: vec3(0.6, 0.6, 0.6), paint: vec3(0.36, 0.33, 0.22)}])
+    mast = keep_data([Copy{at: vec3(wreck_at.x + 1.6, bottom + 3, wreck_at.z), turned: quat_times(lies, quat_about(vec3(1, 0, 0), 0.25)), size: vec3(0.3, 8, 0.3), paint: vec3(0.38, 0.33, 0.22)}])
+    still = [
+        copies(model(stone_mesh(vec3(1, 1, 1), 0.22)), keep_data(rocks()), stone), Copies{..leafy(grass(keep_data(weeds()))), shade: true, until: 60}, copies(box_there, keep_data(planks), wood),
+        copies(model(lighthouse_mesh()), white, painted_wood), copies(model(cap_mesh()), red, painted_wood),
+        copies(box_there, keep_data([copy(add(tower, vec3(0, 10.2, 0)), vec3(1.3, 1.6, 1.3), vec3(1, 0.8, 0.5))]), lit_glass),
+        copies(hull, wreck, wood), copies(deck, wreck, wood), copies(box_there, mast, wood)]
+    Seat{game: new_game(), render: Render{..new_render(), bounce: 1}, heaven: new_heaven(), ui: new_ui(), views: [new_sea_view()], land: Copies{..copies(Model{..model(land_mesh()), reach: 0}, here, matte), look: some(own_look(shader_of(paint_land)))},
+        trees: planted(), tufts: leafy(grass(keep_data(tufts()))), still: still, box: box_there, barrel: model(lathe([vec2(0, -0.5), vec2(0.4, -0.5), vec2(0.5, -0.15), vec2(0.5, 0.15), vec2(0.4, 0.5), vec2(0, 0.5)], 18)), fish: model(fish_mesh()),
+        boat: model(hull_mesh(boat_size)), deck: model(deck_mesh(boat_size)), ship: hull, ship_deck: deck, sail: model(sail_mesh()), figure: figure_models(), now: overhead(w.hour, 0.4), wind: w.wind, rolls: w.rolls}
+
+# A thing that goes with a body: `at` and `turned` as they are on board.
+define on_board(b: Body, at: Vec3, turned: Quat, size: Vec3, paint: Vec3) -> Copy:
+    Copy{at: add(b.at, turn(b.turned, at)), turned: quat_times(b.turned, turned), size: size, paint: paint}
+
+define whole_of(b: Body, paint: Vec3) -> Copy: on_board(b, vec3(0, 0, 0), quat_none(), vec3(1, 1, 1), paint)
+
+# A shoal that goes round in the bay, each a little beside the others.
+define shoal(time: f32) -> list of Copy:
+    loop i in 0 until 110:
+        group = i % 3
+        turns = time * (0.16 + 0.03 * group) + group * 2 + chance(i, 71) * 0.7
+        wide = 7 + group * 3 + 2.5 * chance(i, 72) + sin(time * 0.6 + i) * 0.3
+        middle = if group is 0 then vec3(-24, -4.6, -38) else if group is 1 then vec3(4, -3.6, -44) else vec3(-34, -6.4, -48)
+        at = add(middle, vec3(cos(turns) * wide, (chance(i, 73) - 0.5) * 2 + sin(time * 0.5 + i * 1.7) * 0.25, sin(turns) * wide * 0.7))
+        long = 0.24 + 0.2 * chance(i, 74)
+        way = norm(vec3(0 - sin(turns), 0, cos(turns) * 0.7))
+        wags = quat_about(vec3(0, 1, 0), sin(time * 9 + i * 2.3) * 0.16)
+        collect Copy{at: at, turned: quat_times(facing(way), wags), size: vec3(long, long, long), paint: if group is 1 then vec3(0.95, 0.55, 0.15) else vec3(0.62, 0.7, 0.74)}
+
+define frame(was: Seat, s: Screen) -> Seat:
+    edit it = was
+    edit w = wish()
+    step = min(s.step, 0.1)
+    if pressed(s, "1"): w = Wish{..w, wind: 3, rolls: 0.35}
+    if pressed(s, "2"): w = Wish{..w, wind: 8, rolls: 0.7}
+    if pressed(s, "3"): w = Wish{..w, wind: 18, rolls: 1.6}
+    if pressed(s, "4"): w.painted = not w.painted
+    if held(s, "up"): w.hour += step
+    if held(s, "down"): w.hour -= step
+    if w.meets > 0:
+        put_there(edit it.game, w.meets)
+        w.meets = 0
+    ask_for(w)
+    wet = is_swimming(it.game.a.heroes.items[it.game.a.id.slot])
+    it.game.a.steering.actions = words_for(w.english, wet, by_boat(it.game), it.game.steers)
+    # A sea does not rise in a moment.
+    part = 1 - exp(0 - step * 0.5)
+    it.wind = it.wind + (w.wind - it.wind) * part
+    it.rolls = it.rolls + (w.rolls - it.rolls) * part
+    let_blow(edit it.game.sea, blowing(it.wind), it.rolls)
+    parts: list of Part<number> = thumb_parts(it.game.a.steering, s)
+    _ = ask(edit it.ui, s, screen(parts))
+    it.game.waits = it.game.waits + s.events
+    it.game.late = min(it.game.late + step, 0.067)
+    loop _i in 0 until 4:
+        if it.game.late >= tick * 0.99:
+            it.game.late = max(0, it.game.late - tick)
+            events = it.game.waits
+            it.game.waits = []
+            stepped(edit it.game, Screen{..s, events: events})
+    draw_all(edit it, s, w)
+    draw_ui(edit it.ui, s)
+    it
+
+define draw_all(edit it: Seat, s: Screen, w: Wish):
+    a = it.game.a
+    heavy = soft(9, 18, it.wind)
+    it.now = Overhead{..it.now, hour: w.hour, cover: 0.34 + 0.46 * heavy, heavy: 0.08 + 0.6 * heavy, wind: scale(blowing(it.wind), 1.2), dust: 0.9 + heavy}
+    dark = heaven_light(it.now)
+    light = Daylight{..dark, fog: 9000 / (0.4 + it.now.dust * 0.6), reach: 60}
+    lamps = if light.stars > 0.02 then [Lamp{at: vec3(light_at.x, high_at(light_at.x, light_at.z) + 10, light_at.z), reach: 40, colour: scale(vec3(9, 6, 3), light.stars)}] else []
+    v = view(s, a.eye, light, lamps)
+    sky_there = show_heaven(edit it.heaven, edit it.render, v, it.now)
+    edit all = append(it.still, it.land)
+    loop k in 0 until length(it.trees):
+        edit trees_there = it.trees[k]
+        all = all + standing(edit trees_there, a.eye.from, Wind{way: scale(blowing(it.wind), 0.11), time: s.time}, near: 50)
+        it.trees[k] = trees_there
+    b = a.bodies.items[it.game.boat.slot]
+    big = a.bodies.items[it.game.ship.slot]
+    all = all + [copies(it.boat, data([whole_of(b, vec3(0.78, 0.76, 0.7))]), painted_wood), copies(it.deck, data([whole_of(b, vec3(0.5, 0.33, 0.18))]), wood), copies(it.ship, data([whole_of(big, vec3(0.2, 0.12, 0.07))]), painted_wood), copies(it.ship_deck, data([whole_of(big, vec3(0.45, 0.3, 0.17))]), wood)]
+    edit boxes: list of Copy = [
+        on_board(b, vec3(0, 2.4, 0.7), quat_none(), vec3(0.1, 3.9, 0.1), vec3(0.45, 0.3, 0.17)), on_board(b, vec3(0, 4.1, 0.75), quat_none(), vec3(2.5, 0.07, 0.07), vec3(0.45, 0.3, 0.17)),
+        on_board(b, vec3(0, 0.85, -2.45), quat_about(vec3(1, 0, 0), 0.12), vec3(0.06, 0.06, 1.1), vec3(0.4, 0.24, 0.12)), on_board(b, vec3(0, 0.1, -2.98), quat_none(), vec3(0.06, 1.3, 0.34), vec3(0.45, 0.3, 0.17))]
+    edit sails: list of Copy = [on_board(b, vec3(0, 1.5, 0.75), quat_none(), vec3(2.4, 2.6, 2.4), vec3(0.8, 0.3, 0.2))]
+    loop i in 0 until 3:
+        z = 7.5 - i * 7.6
+        tall = if i is 1 then 19.0 else 16
+        boxes = append(boxes, on_board(big, vec3(0, 2.7 + tall * 0.5, z), quat_none(), vec3(0.42, tall, 0.42), vec3(0.32, 0.22, 0.13)))
+        loop k in 0 until 3:
+            wide = 9.5 - k * 1.9
+            low = 2.7 + tall * (0.14 + 0.28 * k)
+            sails = append(sails, on_board(big, vec3(0, low, z + 0.3), quat_none(), vec3(wide, tall * 0.26, 7), vec3(0.8, 0.76, 0.66)))
+            boxes = append(boxes, on_board(big, vec3(0, low + tall * 0.265, z + 0.28), quat_none(), vec3(wide, 0.2, 0.2), vec3(0.32, 0.22, 0.13)))
+    boxes = append(boxes, on_board(big, vec3(0, 5.4, 16), quat_about(vec3(1, 0, 0), -0.35), vec3(0.3, 0.3, 8), vec3(0.32, 0.22, 0.13)))
+    edit barrels: list of Copy = []
+    loop l in it.game.loose:
+        t = a.bodies.items[l.id.slot]
+        c = Copy{at: t.at, turned: t.turned, size: l.size, paint: l.paint}
+        if l.kind is 1: barrels = append(barrels, c)
+        else: boxes = append(boxes, c)
+    all = all + [copies(it.box, data(boxes), wood), copies(it.barrel, data(barrels), painted_wood), copies(it.sail, data(sails), canvas), copies(it.fish, data(shoal(s.time)), scales)]
+    which = if w.painted then 1 else 0
+    if which >= length(it.views): it.views = append(it.views, new_sea_view(true))
+    edit sheet = it.views[which]
+    wake_of(edit sheet, it.game.sea, 0, b)
+    wake_of(edit sheet, it.game.sea, 1, big)
+    waves = draw_sea(edit sheet, it.game.sea, v)
+    it.views[which] = sheet
+    # What throws no shadow comes after all that does: only that is seen through the water.
+    draw_scene(edit it.render, v, all + figure_copies(a, it.figure) + [it.tufts, sky_there] + waves)
+
+define main():
+    ask_for(Wish{wind: 7, rolls: 0.6, hour: 16.4, painted: false, english: false, meets: 0})
+    show("Billows", 1280, 800, begin, frame)

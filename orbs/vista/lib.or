@@ -17,6 +17,7 @@ use gpu
 use math
 use render
 use roam
+use sea (Sea, SeaNow, ShoreSpot, Swell, new_sea, rolled_over)
 use shader
 use shape
 use terrain
@@ -54,7 +55,7 @@ public type Style: ground: text, water: text, leaves: text, trees: list of Mesh,
 
 type Looks: near: maybe Look, ground: Look, ground_depth: Look, water: Look, far: Look, far_depth: Look, tree: Look, tree_depth: Look, grove: Look, grove_depth: Look, shift: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, turn: number, left: number
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, sea: Sea, turn: number, left: number
 
 # Far under any ground.
 no_water = -10000
@@ -106,7 +107,7 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
             far: own_form(shader_of(stand_far), shader_of(paint_far)), far_depth: own_depth(shader_of(stand_far)),
             tree: own_form(shader_of(stand_tree), own.leaves), tree_depth: own_depth(shader_of(stand_tree)),
             grove: own_form(shader_of(stand_grove), own.leaves), grove_depth: own_depth(shader_of(stand_grove)), shift: work(shader_of(shift_over))},
-        turn: 0, left: 1}
+        sea: new_sea(vec3(0, 0, 0), 0), turn: 0, left: 1}
 
 define plain_style() -> Style:
     Style{ground: shader_of(paint_ground), water: shader_of(paint_water), leaves: shader_of(paint_far),
@@ -607,7 +608,7 @@ define squares_of(v: Vista, wet: truth) -> list of Copy:
 public define scenery(v: Vista) -> list of Copies:
     seat = one(seat_of(v))
     ground = copies(v.net, data(squares_of(v, false)), earth)
-    edit all = [Copies{..ground, look: some(v.looks.ground), depth: some(v.looks.ground_depth), more: {"spots": v.spots, "seat": seat}}]
+    edit all = [Copies{..ground, look: some(v.looks.ground), depth: some(v.looks.ground_depth), more: {"spots": v.spots, "seat": seat, "swells": data(v.sea.swells), "sea": one(v.sea.now)}}]
     g = v.growth
     close = Copies{..copies(g.close.model, in_stock(g.near), leaves), until: fine_until}
     all = append(all, if v.looks.near is none then close else Copies{..close, look: v.looks.near, depth: some(v.looks.far_depth), more: {"seat": seat}})
@@ -623,7 +624,7 @@ fine_until = 130
 public define waters(v: Vista) -> list of Copies:
     items = squares_of(v, true)
     if length(items) is 0: return []
-    [Copies{..copies(v.net, data(items), earth), look: some(v.looks.water), more: {"spots": v.spots, "seat": one(seat_of(v))}, shade: false, until: wood_far}]
+    [Copies{..copies(v.net, data(items), earth), look: some(v.looks.water), more: {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(v.sea.now)}, shade: false, until: wood_far}]
 
 # The same copies, seen as far away as the ground is and behind the right hills. `render`
 # itself draws nothing beyond 900 metres. Give a `far_look` if they are not to be painted as
@@ -674,7 +675,7 @@ define corner_in(face: Face, which: number) -> number:
     if which is 0 then face.a else if which is 1 then face.b else face.c
 
 # `on.x` is how deep it is under water.
-define stand_ground(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, air: Air) -> Surface:
+define stand_ground(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, swells: list of Swell, sea: SeaNow, air: Air) -> Surface:
     it = items[item]
     given_corner = corner_in(faces[corner // 3], corner % 3)
     hangs = given_corner >= corner_count
@@ -687,13 +688,17 @@ define stand_ground(corner: number, item: number, faces: list of Face, items: li
     high = s.high + (s.later - s.high) * part
     deep = s.water - high
     # Far away the water is ground, painted as water.
-    top = if step >= wet_step then max(high, s.water) else high
-    place = vec3(x, if hangs then top - step * 1.5 else top, z)
+    painted = step >= wet_step and s.water > high
+    moved = if painted then wave_there(x, z, step, deep, s.water, seat, swells, sea) else vec3(0, 0, 0)
+    top = if painted then s.water else high
+    # Water is asked for by how high it lies, so the hem has that as well.
+    rest = vec3(x, if hangs and not painted then top - step * 1.5 else top, z)
+    place = add(rest, vec3(moved.x, moved.y - (if hangs and painted then step * 1.5 else 0.0), moved.z))
     facing = vec3(s.lean_x, sqrt(max(1 - s.lean_x * s.lean_x - s.lean_z * s.lean_z, 0.01)), s.lean_z)
     bare = vec3(byte_of(s.paint, 0), byte_of(s.paint, 8), byte_of(s.paint, 16))
     wooded = vec3(byte_of(s.wooded, 0), byte_of(s.wooded, 8), byte_of(s.wooded, 16))
     c = mix(bare, wooded, softly(wood_far - 260, wood_far - 20, distance(vec3(x, 0, z), vec3(seat.eye.x, 0, seat.eye.z))))
-    surface_of(place, facing, vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2)), vec2(deep, if step >= wet_step then 1 else 0), add(place, seat.off), seat, air)
+    surface_of(place, facing, vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2)), vec2(deep, if step >= wet_step then 1 else 0), add(rest, seat.off), seat, air)
 
 define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, blocks: Picture) -> Vec4:
     away = distance(s.place, air.eye)
@@ -724,7 +729,14 @@ define far_water(p: Vec3, deep: f32, air: Air, blocks: Picture) -> Vec3:
     glitter = scale(air.sunlight, 0.5 * pow(max(dot(back, air.sun), 0), 90))
     add(mix(own, whole_sky(back, air, blocks), mirror * 0.85), glitter)
 
-define stand_water(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, air: Air) -> Surface:
+# How the waves of `Vista.sea` have moved a corner. Lakes and rivers lie higher than the sea and have next to none.
+define wave_there(x: f32, z: f32, step: f32, deep: f32, level: f32, seat: VistaSeat, swells: list of Swell, sea: SeaNow) -> Vec3:
+    # What the squares next to it cannot show is let go of as they come nearer.
+    fine = step * (1 + coarser_part(x, z, step, seat))
+    r = rolled_over(x + seat.off.x, z + seat.off.z, fine, sea, swells, ShoreSpot{deep: if abs(level - sea.level) < 1 then deep else min(deep, 2) * 0.3, out: 4000, in_x: 0, in_z: 0})
+    vec3(r.x, r.high, r.z)
+
+define stand_water(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, swells: list of Swell, sea: SeaNow, air: Air) -> Surface:
     it = items[item]
     given_corner = corner_in(faces[corner // 3], corner % 3)
     n = if given_corner >= corner_count then hem_corner(given_corner - corner_count) else given_corner
@@ -732,7 +744,8 @@ define stand_water(corner: number, item: number, faces: list of Face, items: lis
     s = spots[to_whole(it.turned.x) * corner_count + n]
     place = vec3(it.paint.x + (n % across) * step, s.water, it.paint.y + (n // across) * step)
     high = s.high + (s.later - s.high) * coarser_part(place.x, place.z, step, seat)
-    surface_of(place, vec3(0, 1, 0), vec3(0, 0, 0), vec2(s.water - high, 0), add(place, seat.off), seat, air)
+    moved = wave_there(place.x, place.z, step, s.water - high, s.water, seat, swells, sea)
+    surface_of(add(place, moved), vec3(0, 1, 0), vec3(0, 0, 0), vec2(s.water - high, 0), add(place, seat.off), seat, air)
 
 define paint_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, behind: Picture) -> Vec4:
     p = s.place

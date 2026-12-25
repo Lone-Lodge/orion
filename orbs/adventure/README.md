@@ -37,6 +37,8 @@ way. E takes and lets go, F throws. The mouse turns the view while it is pressed
   to draw, where it lies now.
 - **It looks along z** when it begins, or the way that is last in `new_adventure` and
   `begin_again`. Who falls `a.deepest` metres, 40 if you say nothing, begins again.
+- **`water_at(edit a, high)`**, before `go_on`, says how high a sea or a lake stands where the figure
+  is: it wades and swims by itself, the button for jumping is up in deep water and the one for taking is down.
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
