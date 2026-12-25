@@ -49,7 +49,7 @@ function fakeDevice() {
 }
 
 // A page with one canvas, whose clock goes only when it is told to.
-async function openPage(file) {
+async function openPage(file, first) {
   const hears = {}, next = [];
   const page = { now: 0, said: '' };
   const element = () => ({ style: {}, dataset: {}, addEventListener: nothing, append: nothing, remove: nothing, setAttribute: nothing, focus: nothing });
@@ -77,8 +77,9 @@ async function openPage(file) {
   const code = ['orion_host.js', 'orion_screen.js'].map((name) => fs.readFileSync(path.join(ROOT, 'runtime', name), 'utf8')).join('\n');
   vm.runInContext(`${code}\nglobalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
   const wrong = [];
-  const { exports } = await inside.orionScreen(canvas, fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); });
-  page.exports = exports;
+  const opened = inside.orionScreen(canvas, fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); }, undefined, first);
+  // What the page waits for is there at once, so a few rounds are enough for it to ask for the next.
+  const asks = async () => { for (let i = 0; i < 50 && !next.length; i++) await new Promise(setImmediate); };
   page.turn = async (ms) => {
     page.now += ms;
     const turn = next.shift();
@@ -86,8 +87,7 @@ async function openPage(file) {
     const from = process.hrtime.bigint();
     turn();
     const took = Number(process.hrtime.bigint() - from) / 1e6;
-    while (!next.length && page.waited !== 50) { await new Promise(setImmediate); page.waited = (page.waited || 0) + 1; }
-    page.waited = 0;
+    await asks();
     return took;
   };
   page.touch = async (what, x, y) => {
@@ -95,19 +95,28 @@ async function openPage(file) {
     for (const then of hears[what] || []) then(e);
     await page.turn(1000 / 60);
   };
+  while (!next.length) await Promise.race([opened.then(() => { if (!next.length) throw new Error(`it opened no window: ${wrong.join('') || page.said}`); }), new Promise(setImmediate)]);
+  await page.turn(1000 / 60);
+  await opened;
   page.tally = () => inside.orionMeter.card?.tally;
   return page;
 }
 
-async function prepare(page, does) {
+// What the page sets, before the first picture, and then the presses.
+async function startGame(file, does) {
+  const page = await openPage(file, (exports) => {
+    for (const [name, ...given] of does) {
+      if (name === 'press') continue;
+      if (!exports[name]) throw new Error(`the program has no public \`${name}\``);
+      exports[name](...given);
+    }
+  });
   for (const [name, ...given] of does) {
-    if (name === 'press') {
-      await page.turn(1000 / 60);
-      await page.touch('pointerdown', ...given);
-      await page.touch('pointerup', ...given);
-    } else if (page.exports[name]) page.exports[name](...given);
-    else throw new Error(`the program has no public \`${name}\``);
+    if (name !== 'press') continue;
+    await page.touch('pointerdown', ...given);
+    await page.touch('pointerup', ...given);
   }
+  return page;
 }
 
 // How long this computer takes for a fixed piece of work, to tell a slow game from a slow computer.
@@ -123,8 +132,7 @@ function yardstick() {
 }
 
 async function measure(file, does, hz, pictures = PICTURES) {
-  const page = await openPage(file);
-  await prepare(page, does);
+  const page = await startGame(file, does);
   for (let i = 0; i < WARM; i++) await page.turn(1000 / hz);
   const tally = page.tally();
   if (!tally) throw new Error('the program draws nothing');
@@ -235,8 +243,10 @@ async function one(file, given) {
 }
 
 const [, , at, ...rest] = process.argv;
+// Node ends without a word when everything waits for something that never comes.
+process.exitCode = 1;
 const ends = (why) => { console.log(`  FAIL ${why.message}`); process.exit(1); };
-if (at.endsWith('.wasm')) one(at, rest).then(() => process.exit(), ends);
+if (at.endsWith('.wasm')) one(at, rest).then(() => process.exit(0), ends);
 else {
   const picked = rest.filter((word) => word !== '--write');
   games(at, picked.length ? picked : Object.keys(GAMES), rest.includes('--write')).then(() => process.exit(), ends);
