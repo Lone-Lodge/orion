@@ -296,13 +296,14 @@ static long long *slot_word(long long at) {
     return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
 }
 
-/* Write `word`, which the caller holds for the slot, and answer what lay there
- * before. */
-static long long slot_write(const char *key, long long word, long long kind) {
+/* Write `word`, which the caller holds for the slot if `held`, and answer what the
+ * slot held before, or 0. */
+#define SLOT_HELD 4
+static long long slot_write(const char *key, long long word, long long kind, int held) {
     if (!orion_slots) orion_slots = orion_table_new(16);
     long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
-        was = *slot_word(at);
+        if (slot_kinds[at] & SLOT_HELD) was = *slot_word(at);
     } else {
         at = ((long long *)orion_slots)[2];
         if (at == slot_kinds_cap) {
@@ -313,17 +314,17 @@ static long long slot_write(const char *key, long long word, long long kind) {
         orion_table_set(orion_slots, key, 0);
     }
     *slot_word(at) = word;
-    slot_kinds[at] = (unsigned char)kind;
+    slot_kinds[at] = (unsigned char)(kind | (held ? SLOT_HELD : 0));
     return was;
 }
 
 /* What the emitter calls. */
 long long orion_slot_store(const char *key, long long word, long long kind) {
-    orion_hold(word);
+    int held = orion_hold_sure(word) != 0;
     slots_enter();
-    long long was = slot_write(key, word, kind);
+    long long was = slot_write(key, word, kind, held);
     slots_leave();
-    orion_drop(was);
+    if (was) orion_drop(was);
     return 0;
 }
 
@@ -334,7 +335,7 @@ static slot_seen slot_find(const char *key) {
     if (orion_slots) seen.at = orion_table_find(orion_slots, key);
     if (seen.at >= 0) {
         seen.word = *slot_word(seen.at);
-        seen.kind = slot_kinds[seen.at];
+        seen.kind = slot_kinds[seen.at] & (SLOT_HELD - 1);
     }
     return seen;
 }
@@ -2328,7 +2329,7 @@ typedef struct {
     void *stack_ctx;
     void *clos;
     long long arg;
-    long long result;
+    long long result, result_held, held; /* what of `result` and `arg` is held */
     long long wake_ms;
     long long wait_fd;
     int wait_write;     /* 0 = waiting to read, 1 = waiting to write/connect */
@@ -2369,8 +2370,9 @@ static int orion_task_alloc(void *clos, long long arg) {
             orion_tasks[i].clos = clos;
             orion_tasks[i].arg = arg;
             orion_hold((long long)(uintptr_t)clos);
-            orion_hold(arg);
+            orion_tasks[i].held = orion_hold_sure(arg);
             orion_tasks[i].result = 0;
+            orion_tasks[i].result_held = 0;
             orion_tasks[i].begun = 0;
             orion_tasks[i].state = 1;
             orion_tasks[i].wake_ms = 0;
@@ -2390,8 +2392,8 @@ static void orion_task_clear(int idx) {
     orion_tasks[idx].state = 0;
     orion_task_live--;
     orion_drop((long long)(uintptr_t)orion_tasks[idx].clos);
-    orion_drop(orion_tasks[idx].arg);
-    orion_drop(orion_tasks[idx].result);
+    orion_drop(orion_tasks[idx].held);
+    orion_drop(orion_tasks[idx].result_held);
 }
 
 /* ---- Waiting on a SOCKET without holding the scheduler ---------------------
@@ -2902,6 +2904,7 @@ static void __stdcall orion_task_entry(void *param) {
     orion_stack_guard();
     orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
+    orion_tasks[idx].result_held = orion_held(orion_tasks[idx].result);
     orion_tasks[idx].state = 3;
     /* A fiber must never return. Park, and give control to whoever is owed it:
      * a handler waiting for this continuation's result, otherwise the
@@ -3063,6 +3066,7 @@ static char *orion_task_stack[ORION_MAX_TASKS];
 static void orion_task_entry(int idx) {
     orion_tasks[idx].begun = 1;
     orion_tasks[idx].result = orion_call_one(orion_tasks[idx].clos, orion_tasks[idx].arg);
+    orion_tasks[idx].result_held = orion_held(orion_tasks[idx].result);
     orion_tasks[idx].state = 3;
     swapcontext(&orion_task_ctx[idx], &orion_sched_ctx);
 }
@@ -3220,8 +3224,9 @@ long long orion_task_await(long long id) {
 #endif
     }
     if (orion_tasks[idx].state != 3) orion_task_stuck("this task can never finish: the tasks left all wait for each other");
-    long long r = value_hand_over(orion_tasks[idx].result);
-    orion_tasks[idx].result = 0;
+    long long r = orion_tasks[idx].result;
+    value_hand_over(orion_tasks[idx].result_held);
+    orion_tasks[idx].result = orion_tasks[idx].result_held = 0;
     orion_task_release(idx);
     return r;
 }
@@ -3348,7 +3353,7 @@ typedef struct {
     void *handler_fiber;
     void *handler_clos;
     long long handler_arg;
-    long long handler_result;
+    long long handler_result, handler_held;
     long long resume_in;
     int resume_pending;
     int ran_once;
@@ -3365,6 +3370,7 @@ static void __stdcall orion_ms_handler_entry(void *param) {
     int idx = (int)(long long)param;
     orion_ms_serving = idx;
     orion_ms[idx].handler_result = orion_call_one(orion_ms[idx].handler_clos, orion_ms[idx].handler_arg);
+    orion_ms[idx].handler_held = orion_held(orion_ms[idx].handler_result);
     orion_ms_serving = -1;
     /* The handler is done. If it never resumed, the task is still parked at the
      * perform point and must come back with the handler's own value. If it did
@@ -3381,8 +3387,9 @@ static void __stdcall orion_ms_handler_entry(void *param) {
          * a delimited handler the HANDLER's value is the value of the handled
          * computation, so it replaces the continuation's own result: the
          * handler is the outer expression, not a callback. */
-        orion_drop(orion_tasks[idx].result);
+        orion_drop(orion_tasks[idx].result_held);
         orion_tasks[idx].result = orion_ms[idx].handler_result;
+        orion_tasks[idx].result_held = orion_ms[idx].handler_held;
     }
     for (;;) SwitchToFiber(orion_sched_fiber);
 }
@@ -3417,7 +3424,8 @@ long long orion_ms_perform(void *handler_clos, long long arg) {
         /* Back without a longjmp: either the first resume, or the handler
          * finished without resuming at all. */
         if (m->resume_pending) { m->resume_pending = 0; return m->resume_in; }
-        return value_hand_over(m->handler_result);
+        value_hand_over(m->handler_held);
+        return m->handler_result;
     }
     /* Back via longjmp: a LATER resume replayed the snapshot. */
     m->resume_pending = 0;
@@ -4023,7 +4031,7 @@ int orion_end(long long answer) {
     fflush(stdout);
     orion_drop(answer);
     for (long long i = 0; orion_slots && i < ((long long *)orion_slots)[2]; i++) {
-        orion_drop(*slot_word(i));
+        if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
         *slot_word(i) = 0;
     }
     if (orion_slots) {
