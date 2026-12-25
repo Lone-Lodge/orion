@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `face`, `soft`, `water`, `patchwork`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery` and `heaven`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery` and `heaven`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb cloth hair face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven window; do
+for name in card render vfx glb cloth hair flesh face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -52,6 +52,8 @@ limit 100 "$work/mannequin" > "$work/mannequin.txt" 2>&1
 judge mannequin "$work/mannequin.txt" "mannequin: drawn"
 limit 100 "$work/hair" > "$work/hair.txt" 2>&1
 judge hair "$work/hair.txt" "hair: grown"
+limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
+judge flesh "$work/flesh.txt" "flesh: worked"
 limit 100 "$work/soft" > "$work/soft.txt" 2>&1
 judge soft "$work/soft.txt" "soft: drawn"
 limit 100 "$work/face" > "$work/face.txt" 2>&1
@@ -88,7 +90,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth hair face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven window; do
+    for name in card render vfx glb cloth hair flesh face soft water patchwork ui vista adventure mannequin inspect tree scenery heaven window; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 300 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -101,6 +103,7 @@ else
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
     judge "page, mannequin" "$work/mannequin.page.txt" "mannequin: drawn"
     judge "page, hair" "$work/hair.page.txt" "hair: grown"
+    judge "page, flesh" "$work/flesh.page.txt" "flesh: worked"
     judge "page, soft" "$work/soft.page.txt" "soft: drawn"
     judge "page, face" "$work/face.page.txt" "face: lived"
     judge "page, water" "$work/water.page.txt" "water: drawn"
