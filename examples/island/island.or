@@ -9,6 +9,7 @@
 
 use ability
 use camera
+use cave
 use cloth (Cloth, Dye, Look, breeze, carry, cloth, cloth_look, drawn_cloths, dye, fasten, move_cloths, slip)
 use fracture
 use gpu
@@ -68,7 +69,7 @@ define seen_at(what: Sight, at: Vec3, wide: f32) -> Seen: Seen{what: what, at: a
 type Sight: boom, thud, plump, throw_water, steam, falls_in
 
 # What never changes: the ground, and what is built on it that nobody can break.
-type Place: land: Terrain, paved: list of Built, book: Book, minds: MindBook
+type Place: land: Terrain, paved: list of Built, book: Book, minds: MindBook, caves: list of Cave, walls: list of CaveTile
 
 tick = 0.016666667
 dam_at = -9.6
@@ -140,7 +141,43 @@ define minds_of_island(book: Book) -> MindBook:
 define new_place() -> Place:
     p = new_plan_of()
     book = book_of_island()
-    Place{land: p.land, paved: build(lines_to_build(p.land), ground_of(p.land), plan_rules(p)), book: book, minds: minds_of_island(book)}
+    ground = ground_of(p.land)
+    caves = [new_cave(tunnel_from(1, under_the_hill), ground)]
+    edit dug = new_dug()
+    require dig(edit dug, caves, ground, (at: Vec3) -> Vec3: paint_of(p.land, at, 1), begins_at, 10000)
+    Place{caves: caves, walls: dug.tiles, land: p.land, paved: build(lines_to_build(p.land), ground_of(p.land), plan_rules(p)), book: book, minds: minds_of_island(book)}
+
+# In from the end of the village street, under the hill beside the lake and out behind it.
+under_the_hill = [vec3(6, 0, 24), vec3(-6, 0, 29), vec3(-18, 0, 36), vec3(-28, 0, 44), vec3(-34, 0, 60)]
+
+# Where somebody in `p` would stand: on the ground, or on the floor of the cave under it.
+define stand_at(place: Place, p: Vec3) -> f32: floor_under(place.caves, ground_of(place.land), p)
+
+define is_under(place: Place, p: Vec3) -> truth: p.y < high_at(place.land, p) - 0.5
+
+# The ground with a hole at each mouth, and the walls of the cave, for all that falls and rolls.
+define add_ground(edit g: Isle, place: Place):
+    heights = land_heights(place.land)
+    edit m = new_mesh()
+    loop i, h in heights: m.corners = append(m.corners, Corner{at: add(land_low, vec3(i % land_across, h, i // land_across)), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    loop row in 0 until land_across - 1:
+        loop i in row * land_across until row * land_across + land_across - 1:
+            m.faces = append(append(m.faces, Face{a: i, b: i + land_across, c: i + 1}), Face{a: i + 1, b: i + land_across, c: i + land_across + 1})
+    m.faces = open_ground(place.caves, m, 1)
+    add_hard(edit g, m)
+    edit all = new_mesh()
+    loop t in place.walls:
+        first = length(all.corners)
+        loop c in t.walls.corners: all.corners = append(all.corners, c)
+        loop f in t.walls.faces: all.faces = append(all.faces, Face{a: f.a + first, b: f.b + first, c: f.c + first})
+    add_hard(edit g, all)
+
+define add_hard(edit g: Isle, m: Mesh):
+    edit threes: list of number = []
+    loop f in m.faces: threes = append(append(append(threes, f.a), f.b), f.c)
+    shape = land(edit g.space, loop c in m.corners: collect c.at, threes)
+    id = create(edit g.who)
+    put(edit g.bodies, g.who, id, fixed(shape, vec3(0, 0, 0)))
 
 define land_heights(land: Terrain) -> list of f32:
     loop i in 0 until land_across * land_across:
@@ -188,10 +225,7 @@ define new_isle(place: Place) -> Isle:
     g.ruins.splits = 0
     g.ruins.chunk = 8
     g.water.dries = 0.0004
-    ground = hills(edit g.space, land_heights(land), land_across, 1)
-    ground_id = create(edit g.who)
-    half = (land_across - 1) / 2
-    put(edit g.bodies, g.who, ground_id, fixed(ground, add(land_low, vec3(half, 0, half))))
+    add_ground(edit g, place)
     loop b in place.paved:
         if can_break(b.line.kind): raise_up(edit g, land, b)
     build_dam(edit g, land)
@@ -199,6 +233,10 @@ define new_isle(place: Place) -> Isle:
     loop i in 0 until 9: add_loose(edit g, vec3(2 + i % 3 * 0.48 + i // 3 * 0.05, high_at(land, vec3(2.5, 0, 6.5)) + 0.3 + i // 3 * 0.46, 6.5), vec3(0.42, 0.42, 2.6), false, vec3(0.5, 0.34, 0.2), 275)
     loop i in 0 until 5: add_loose(edit g, vec3(4 + i * 0.9, high_at(land, vec3(4 + i * 0.9, 0, 17)) + 0.32, 17 + i % 2 * 0.6), vec3(0.6, 0.6, 0.6), false, vec3(0.62, 0.42, 0.24), 14)
     loop i in 0 until 3: add_loose(edit g, vec3(-1 - i * 0.7, high_at(land, vec3(-1 - i * 0.7, 0, 13)) + 0.25, 13), vec3(0.4, 0.4, 0.4), true, [vec3(0.86, 0.6, 0.18), vec3(0.14, 0.42, 0.55), vec3(0.8, 0.26, 0.16)][i], 5)
+    # Somebody has left their crates in the first hall.
+    loop i in 0 until 4:
+        at = vec3(-8 + i % 2 * 0.9, 0, 30 + i // 2 * 0.8)
+        add_loose(edit g, vec3(at.x, stand_at(place, vec3(at.x, high_at(land, at) - 6, at.z)) + 0.35, at.z), vec3(0.6, 0.6, 0.6), false, vec3(0.62, 0.42, 0.24), 14)
     # The water goes round what has been built from the first step on.
     wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
     fill_to(edit g.water, vec3(-26, 0, 0), lake_high)
@@ -675,7 +713,7 @@ define stepped(edit g: Isle, place: Place, m: Moves) -> list of Seen:
     hands_to(edit g.heroes, g.who, g.id, m.hands)
     move_heroes(edit g.heroes, edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
     paths = g.paths
-    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, high_at(land, p)), tick)
+    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, stand_at(place, p)), tick)
     wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
     crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
     catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
@@ -764,7 +802,7 @@ type Wish: begin, again, pause, language, mend, keep_it, open_it
 
 # What the graphics card has, and what the one who plays has chosen. `areas` are the blocks
 # that stand, form by form, for the village, the town and the dam.
-type Drawn: isle: Isle, place: Place, near: Around, render: Render, fx: Vfx, sheet: WaterView, ui: Ui, steering: Steering, camera: Camera, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, steering_down: list of text, still: Given, ground: Look, cover: Look, squares: list of Square, plants: list of Given, plant_models: list of Model, shapes: list of Model, standing: list of Given, stood: list of number, panes: list of Given, paved: list of Given, tumbled: list of Given, people: list of Model, round: Model, stack: Model, turned: number, eye: Eye, scorched: f32, cloth: Look, ears: Speakers, tune: Tune, music: number, danger: f32, told: text
+type Drawn: isle: Isle, place: Place, near: Around, render: Render, fx: Vfx, sheet: WaterView, ui: Ui, steering: Steering, camera: Camera, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, steering_down: list of text, still: Given, ground: Look, cover: Look, squares: list of Square, plants: list of Given, plant_models: list of Model, shapes: list of Model, standing: list of Given, stood: list of number, panes: list of Given, paved: list of Given, tumbled: list of Given, people: list of Model, round: Model, stack: Model, turned: number, eye: Eye, scorched: f32, cloth: Look, ears: Speakers, tune: Tune, music: number, danger: f32, told: text, inside_look: Look, walls: list of Copies, mouths: Given, cave_things: list of Copies, eye_day: f32
 
 # A square of ground on the card. `key` is another as soon as the ground is.
 type Square: key: text, land: Copies, water: list of Copies, grows: list of list of Shown
@@ -825,7 +863,7 @@ define first_picture(_s: Screen) -> Drawn:
         squares: [], plants: loop _p in all_sprouts: collect keep_data(nothing), plant_models: loop p in all_sprouts: collect model(sprout_mesh(p)),
         shapes: shapes, standing: loop _k in 0 until 3 * length(forms): collect keep_data(nothing), stood: [-1, -1, -1], panes: loop _k in 0 until 3: collect keep_data(nothing),
         paved: loop f in forms: collect keep_data(pieces(laid, f)), tumbled: loop _f in forms: collect keep_data(nothing),
-        people: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), stack: model(stack_mesh()), turned: 0, eye: camera.eye, scorched: 0, cloth: cloth_look(), ears: ears, tune: tune, music: music, danger: 0, told: ""}
+        people: loop m in figure_forms(): collect model(m), round: model(egg(1, 1, 1)), stack: model(stack_mesh()), turned: 0, eye: camera.eye, scorched: 0, cloth: cloth_look(), ears: ears, tune: tune, music: music, danger: 0, told: "", inside_look: own_look(shader_of(paint_inside)), walls: [], mouths: keep_data(mouths_of(place)), cave_things: [], eye_day: 1}
 
 define say(d: Drawn, swedish: text, english: text) -> text: if d.english then english else swedish
 
@@ -982,6 +1020,7 @@ define eye_now(edit d: Drawn, turns: Vec2, step: f32) -> Eye:
     land = d.place.land
     if d.inside: return through_eyes(edit d.camera, who, turns.x, turns.y, step, 0.4, 1.15)
     eye = from_behind(edit d.camera, who, turns.x, turns.y, (from: Vec3, way: Vec3, far: f32) -> f32: free_way(g, from, way, far), step)
+    if is_under(d.place, at): return eye
     Eye{..eye, from: vec3(eye.from.x, max(eye.from.y, high_at(land, eye.from) + 0.3), eye.from.z)}
 
 define free_way(g: Isle, from: Vec3, way: Vec3, far: f32) -> f32:
@@ -1023,11 +1062,11 @@ define show_ground(edit d: Drawn):
             there = append(there, d.squares[old])
             used[old] = true
         else:
-            land = painted(d, t.ground, loop p in t.paints: collect vec4(p.x, p.y, p.z, 1), d.ground, true)
+            land = painted(d, Mesh{corners: t.ground.corners, faces: open_ground(d.place.caves, t.ground, t.step)}, loop p in t.paints: collect vec4(p.x, p.y, p.z, 1), d.ground, true)
             sea = still_water(t)
             edit water: list of Copies = []
             if length(sea.faces) > 0: water = [painted(d, sea, loop i, c in sea.corners: collect vec4(c.on.x, c.on.y, t.deep[i], 1), d.cover, false)]
-            there = append(there, Square{key: key, land: land, water: water, grows: loop p in all_sprouts: collect (loop g in sprouts([t], p) where has_room(g.at): collect g)})
+            there = append(there, Square{key: key, land: land, water: water, grows: loop p in all_sprouts: collect (loop g in sprouts([t], p) where has_room(g.at) and not grown_over(d.place.caves, g.at): collect g)})
     loop i, q in d.squares:
         if not used[i]:
             forget_copies(q.land)
@@ -1037,6 +1076,54 @@ define show_ground(edit d: Drawn):
         edit all: list of Shown = []
         loop q in d.squares: all = all + q.grows[i]
         d.plants[i] = replace_data(d.plants[i], all)
+
+define mouths_of(place: Place) -> list of Vec4:
+    found = loop c in place.caves:
+        loop m in c.mouths: collect vec4(m.x, m.y, m.z, 1)
+    append(found, vec4(0, -10000, 0, 0))
+
+define show_cave(edit d: Drawn):
+    d.walls = loop t in d.place.walls where length(t.walls.faces) > 0:
+        collect painted(d, t.walls, loop i, p in t.paints: collect vec4(p.x, p.y, p.z, t.walls.corners[i].on.x), d.ground, true)
+    sorts = [CaveSort.spike, CaveSort.crystal, CaveSort.shroom, CaveSort.boulder]
+    meshes = [spike_mesh(), crystal_mesh(), shroom_mesh(), boulder_mesh()]
+    materials = [masonry, Material{rough: 0.12, metal: 0, glow: 1.1, grain: 0.35, fine: 3}, Material{rough: 0.6, metal: 0, glow: 0.8, grain: 0.2, fine: 9}, masonry]
+    d.cave_things = loop i, sort in sorts:
+        those = loop c in d.place.caves:
+            loop t in c.things where t.what is sort: collect Shown{at: t.at, turned: t.turned, size: t.size, paint: t.paint}
+        collect Copies{..copies(model(meshes[i]), keep_data(those), materials[i]), look: some(d.inside_look), more: {"mouths": d.mouths}, shade: i is 3}
+    pools = loop c in d.place.caves:
+        loop p in c.pools: collect copy(vec3(p.x, p.y - 0.1, p.z), vec3(p.w * 2, 0.2, p.w * 2), vec3(0.04, 0.2, 0.24))
+    if length(pools) > 0: d.cave_things = append(d.cave_things, Copies{..copies(d.shapes[3], keep_data(pools), Material{rough: 0.05, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(d.inside_look), more: {"mouths": d.mouths}, shade: false})
+
+# Under ground the eye gets used to the dark, and a room of rock answers longer.
+define used_to_dark(edit d: Drawn, eye: Eye, step: f32):
+    edit goal: f32 = 1
+    if is_under(d.place, eye.from):
+        goal = 0
+        loop c in d.place.caves:
+            loop m in c.mouths: goal = max(goal, 1 - softly(4, 26, distance(m, eye.from)))
+    before = d.eye_day
+    d.eye_day += (goal - d.eye_day) * clamp(step * 1.6, 0, 1)
+    if (before < 0.5) is not (d.eye_day < 0.5):
+        if d.eye_day < 0.5: set_room(edit d.ears, 3.4, 0.4)
+        else: set_room(edit d.ears, 1.6, 0.12)
+
+define nearest_lamps(all: list of Lamp, at: Vec3, most: number) -> list of Lamp:
+    close = loop l in all where distance(l.at, at) < 75: collect l
+    if length(close) <= most: return close
+    part(sorted(close, order_of{less: (a: Lamp, b: Lamp) -> truth: distance(a.at, at) < distance(b.at, at)}), 0, most)
+
+# What shines in the cave, when one can see it, and a torch for whoever goes there.
+define cave_lamps(d: Drawn, eye: Eye) -> list of Lamp:
+    edit all: list of Lamp = []
+    loop c in d.place.caves:
+        if d.eye_day < 0.98 or distance(eye.from, c.mouths[0]) < 60 or distance(eye.from, c.mouths[length(c.mouths) - 1]) < 60:
+            loop l in c.lights: all = append(all, Lamp{at: l.at, reach: l.reach, colour: l.colour})
+    all = nearest_lamps(all, eye.from, 24)
+    f = d.isle.crowd.figures.items[d.isle.id.slot]
+    if d.eye_day < 0.9: all = append(all, Lamp{at: add(add(place_of(d.isle, d.isle.id), vec3(0, 1.5, 0)), scale(f.ahead, 0.5)), reach: 17, colour: scale(vec3(9, 5, 2.4), 1 - d.eye_day)})
+    all
 
 # Every block where it is now: those of an area that stand only when there are fewer of them,
 # and what has come loose each time.
@@ -1186,6 +1273,8 @@ define let_sound(edit d: Drawn, eye: Eye, seen: list of Seen, step: f32):
 
 define draw_isle(edit d: Drawn, s: Screen, eye: Eye, seen: list of Seen):
     if follow(edit d.near, d.place.land, eye.from, if length(d.squares) is 0 then 1000 else 1): show_ground(edit d)
+    if length(d.walls) is 0: show_cave(edit d)
+    used_to_dark(edit d, eye, s.step)
     d.turned += 1
     let_fly(edit d, seen)
     let_burn(edit d)
@@ -1196,11 +1285,13 @@ define draw_isle(edit d: Drawn, s: Screen, eye: Eye, seen: list of Seen):
             loop area in 0 until 3:
                 loop i, name in form_names: blocks = append(blocks, stands(d.standing[area * length(forms) + i], name))
             around(edit d.fx, blocks)
-    light = Daylight{..day(hour), fog: 760, haze: 0.0011, reach: 85, clouds: 0.45}
-    v = view(s, eye, light, lights(d.fx))
+    plain = day(hour)
+    light = Daylight{..plain, fog: 760, haze: 0.0011 * d.eye_day, reach: 85, clouds: 0.45, bright: plain.bright * (1 + 0.9 * (1 - d.eye_day))}
+    v = view(s, eye, light, lights(d.fx) + cave_lamps(d, eye))
     glow = Material{rough: 0.2, metal: 0, glow: 0.35, grain: 0.1, fine: 3}
     edit all: list of Copies = []
     loop q in d.squares: all = append(all, q.land)
+    all = all + d.walls + d.cave_things
     loop i, m in d.plant_models: all = append(all, Copies{..copies(m, d.plants[i], if i is 0 or i is 4 or i is 6 then masonry else leaves), shade: i < with_shade})
     loop i, m in d.shapes:
         all = append(all, copies(m, d.paved[i], masonry))
@@ -1324,6 +1415,25 @@ define softly(low: f32, high: f32, x: f32) -> f32:
     t = clamp((x - low) / (high - low), 0, 1)
     t * t * (3 - 2 * t)
 
+# The air where only so much of the day gets in. Deep down there is a little light left,
+# or nobody would see where they put their feet.
+define in_there(air: Air, much: f32) -> Air:
+    left = 0.05 + 0.95 * much * much
+    Air{..air, sunlight: scale(air.sunlight, much), above: scale(air.above, left), horizon: scale(air.horizon, left), below: scale(air.below, left), haze: air.haze * much}
+
+# What stands and hangs in the cave.
+define paint_inside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mouths: list of Vec4) -> Vec4:
+    edit much: f32 = 0
+    loop i in 0 until 4:
+        if i < length(mouths): much = max(much, 1 - softly(4, 26, distance(vec3(mouths[i].x, mouths[i].y, mouths[i].z), s.place)))
+    n = noise_slope(scale(s.own, material.fine))
+    facing = uneven(norm(s.facing), vec3(n.x, n.y, n.z), material.grain * 0.5)
+    # What shines is brightest at the edges, as something one sees a little into.
+    edge = pow(1 - abs(dot(norm(sub(s.place, air.eye)), facing)), 2)
+    k = Skin{colour: scale(s.paint, 1 + (n.w - 0.5) * material.grain), facing: facing, rough: material.rough, metal: 0, glow: material.glow * (0.35 + 0.9 * edge)}
+    here = in_there(air, much)
+    finished(lit(k, s, here, lamps, near_shade, far_shade, open), s.place, here)
+
 define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
     p = s.place
     near = 1 - softly(25, 120, distance(p, air.eye))
@@ -1332,8 +1442,12 @@ define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictu
     grain = 1 + (large.w - 0.5) * 0.35 + (small.w - 0.5) * 0.55 * near
     paint = vec3(pow(s.paint.x, 2.2), pow(s.paint.y, 2.2), pow(s.paint.z, 2.2))
     slope = add(scale(vec3(large.x, large.y, large.z), 0.16), scale(vec3(small.x, small.y, small.z), 0.09 * near))
-    k = Skin{colour: scale(paint, grain), facing: uneven(norm(s.facing), slope, 1), rough: 0.95, metal: 0, glow: 0}
-    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+    # Down in the cave the rock is rougher, and wet here and there.
+    much = s.on.x
+    damp = (1 - much) * softly(0.45, 0.7, large.w)
+    k = Skin{colour: scale(paint, grain * (1 - damp * 0.35)), facing: uneven(norm(s.facing), slope, 1 + (1 - much) * 2.6), rough: 0.95 - damp * 0.45, metal: 0, glow: 0}
+    here = in_there(air, much)
+    finished(lit(k, s, here, lamps, near_shade, far_shade, open), p, here)
 
 define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, behind: Picture) -> Vec4:
     p = s.place
