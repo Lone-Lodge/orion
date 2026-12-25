@@ -3945,6 +3945,38 @@ long long config_done(void) {
     return !unpacking.broken && unpacking.at == unpacking.end;
 }
 
+/* The language the computer is set to, as orbs/language asks: `sv-SE`, `sv_SE.UTF-8`, or ""
+ * when it does not say. A Mac says it only to programs begun in a terminal. */
+#if defined(__wasm__)
+__attribute__((import_module("env"), import_name("host_language"))) int host_language(char *out, int room);
+const char *language_of_computer(void) {
+    char tag[64];
+    int n = host_language(tag, sizeof tag - 1);
+    tag[n] = 0;
+    return orion_text_from_c(tag);
+}
+#elif defined(_WIN32)
+const char *language_of_computer(void) {
+    char tag[32] = "", place[16] = "";
+    LCID set = MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT);
+    if (!GetLocaleInfoA(set, LOCALE_SISO639LANGNAME, tag, 16)) return orion_text_empty();
+    if (GetLocaleInfoA(set, LOCALE_SISO3166CTRYNAME, place, sizeof place) && place[0]) {
+        strcat(tag, "-");
+        strcat(tag, place);
+    }
+    return orion_text_from_c(tag);
+}
+#else
+const char *language_of_computer(void) {
+    const char *names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+    for (int i = 0; i < 3; i++) {
+        const char *said = getenv(names[i]);
+        if (said && *said) return strcmp(said, "C") && strncmp(said, "C.", 2) && strcmp(said, "POSIX") ? orion_text_from_c(said) : orion_text_empty();
+    }
+    return orion_text_empty();
+}
+#endif
+
 /* ---- Saved games (orbs/save) -------------------------------------------------
  * A name is `game/save`, already without anything a file system minds. It is a file in
  * the folder the system keeps for such things, or in ORION_SAVES, and in a page what the

@@ -1,0 +1,950 @@
+# language - what a game says, in the language of the one who plays it.
+#
+#   languages  add_language  choose_language  say  say_named
+#   heard  heard_named  recordings  voice_language  subtitle_at
+#   number_in  date_in  goes_left  language_names  language_tags  best_language  computer_language
+#   line_faults  file_faults  letters_of  stretched
+#
+#   type Line: play, wolves(number), found(text, Line)
+#
+#   edit l = languages([embed "en.lines", embed "sv.lines"], "sv")
+#   say(l, wolves(3))                         # "3 vargar kom"
+#   choose_language(edit l, "en")             # and the next picture is in English
+#
+# The lines are named by a type of the game's own, so one that is misspelled does not
+# build, and `line_faults` finds what the files lack. See README.md for how a file is written.
+
+use text
+
+external define language_of_computer() -> text
+
+# ----- How a language counts and writes numbers -----
+
+# One comparison in a plural rule, such as `n % 100 = 3..10`. `size` is 0 where nothing is divided.
+type PluralTest: of: text, size: number, same: truth, low: list of number, high: list of number
+
+# `any` is lists of tests: all in one of them have to hold.
+type PluralRule: name: text, any: list of list of PluralTest
+
+# What is written in assets/languages.txt about one language.
+type Manners: tag: text, left: truth, zero: number, point: text, gap: text, least: number, minus: text, share: text, long_day: text, short_day: text, clock: text, halves: list of text, months: list of text, weekdays: list of text, rules: list of PluralRule
+
+# A number as it is written: the digits before the point and after it.
+type Digits: below: truth, whole: text, rest: text
+
+define tests_of(rule: text) -> list of list of PluralTest:
+    loop one in split(rule, " or "):
+        collect loop said in split(one, " and "): collect test_of(split(said, " "))
+
+define test_of(parts: list of text) -> PluralTest:
+    divided = length(parts) is 5
+    sign = parts[if divided then 3 else 1]
+    ranges = split(parts[length(parts) - 1], ",")
+    low = loop r in ranges: collect split(r, "..")[0] as number
+    high = loop r in ranges: collect last_of(split(r, "..")) as number
+    PluralTest{of: parts[0], size: if divided then parts[2] as number else 0, same: sign is "=", low: low, high: high}
+
+define last_of(xs: list of text) -> text: xs[length(xs) - 1]
+
+define rules_of(said: text) -> list of PluralRule:
+    if said is "": return []
+    loop one in split(said, "; "):
+        at = split(one, ": ")
+        collect PluralRule{name: at[0], any: tests_of(at[1])}
+
+define code_of(sign: text) -> number:
+    b = bytes_of(sign)
+    if length(b) is 1 then b[0] else if length(b) is 2 then (b[0] - 192) * 64 + b[1] - 128 else if length(b) is 3 then (b[0] - 224) * 4096 + (b[1] - 128) * 64 + b[2] - 128 else (b[0] - 240) * 262144 + (b[1] - 128) * 4096 + (b[2] - 128) * 64 + b[3] - 128
+
+define sign_of(code: number) -> text:
+    if code < 128: text_of([code])
+    else if code < 2048: text_of([192 + code // 64, 128 + code % 64])
+    else: text_of([224 + code // 4096, 128 + code // 64 % 64, 128 + code % 64])
+
+define all_manners() -> list of text: split(embed "assets/languages.txt", "\n")
+
+# The nearest there is a row for: `pt-BR` writes as `pt`. One nobody knows writes as
+# English does and has only `other`.
+define manners_of(tag: text) -> Manners:
+    rows = all_manners()
+    tags = loop row in rows where not starts_with(row, "#") and row is not "": collect split(row, "|")[0]
+    near = near_language(tag, tags)
+    known = if near is "" then "en" else near
+    edit parts: list of text = []
+    loop row in rows:
+        if starts_with(row, "{known}|"): parts = split(row, "|")
+    Manners{tag: tag, left: parts[1] is "rtl", zero: code_of(parts[2]), point: parts[3], gap: parts[4], least: parts[5] as number, minus: parts[6], share: parts[7], long_day: parts[8], short_day: parts[9], clock: parts[10], halves: split(parts[11], ","), months: split(parts[12], ","), weekdays: split(parts[13], ","), rules: if near is "" then [] else rules_of(parts[14])}
+
+# At least `least` and at most `most` digits after the point.
+define digits_of(value: number, least: number, most: number) -> Digits:
+    big = abs(value) + 0.0
+    if big >= 1000000000000000: return Digits{below: value < 0, whole: to_whole(big) as text, rest: ""}
+    edit ten = 1
+    loop _i in 0 until most: ten *= 10
+    # 1.005 is held as a little less than that, and is to be 1.01.
+    all = to_whole(big * ten * 1.0000000000000004 + 0.5)
+    edit rest = if most is 0 then "" else pad_left((all % ten) as text, most, "0")
+    loop:
+        if length(rest) <= least or not ends_with(rest, "0"): break
+        rest = part(rest, 0, length(rest) - 1)
+    Digits{below: value < 0 and all > 0, whole: (all // ten) as text, rest: rest}
+
+define own_digits(m: Manners, digits: text) -> text:
+    if m.zero is 48 then digits else join(loop b in bytes_of(digits): collect sign_of(m.zero + b - 48), "")
+
+define written(m: Manners, d: Digits, grouped: truth) -> text:
+    edit whole = own_digits(m, d.whole)
+    count = length(d.whole)
+    if grouped and count >= m.least and m.gap is not "":
+        edit out = ""
+        loop i in 0 until count:
+            if i > 0 and (count - i) % 3 is 0: out = "{out}{m.gap}"
+            out = "{out}{part(whole, i, i + 1)}"
+        whole = out
+    "{if d.below then m.minus else ""}{whole}{if d.rest is "" then "" else m.point}{own_digits(m, d.rest)}"
+
+# Which of `zero`, `one`, `two`, `few`, `many` and `other` a number is said with.
+define plural_of(m: Manners, d: Digits) -> text:
+    loop r in m.rules:
+        loop tests in r.any:
+            edit all = true
+            loop t in tests:
+                if holds(t, d) is not t.same: all = false
+            if all: return r.name
+    "other"
+
+define short_rest(rest: text) -> text:
+    edit out = rest
+    loop:
+        if not ends_with(out, "0"): return out
+        out = part(out, 0, length(out) - 1)
+    out
+
+define tail_number(digits: text) -> number:
+    # Only the last ones matter to a rule, and all of a large number would not fit.
+    if digits is "" then 0 else part(digits, max(0, length(digits) - 15), length(digits)) as number
+
+define holds(t: PluralTest, d: Digits) -> truth:
+    if t.of is "n" and short_rest(d.rest) is not "": return false
+    edit value = 0
+    if t.of is "n" or t.of is "i": value = tail_number(d.whole)
+    if t.of is "v": value = length(d.rest)
+    if t.of is "w": value = length(short_rest(d.rest))
+    if t.of is "f": value = tail_number(d.rest)
+    if t.of is "t": value = tail_number(short_rest(d.rest))
+    if t.size > 0: value = value % t.size
+    loop i, low in t.low:
+        if value >= low and value <= t.high[i]: return true
+    false
+
+# ----- Which language -----
+
+define plain_tag(tag: text) -> text:
+    # As a computer says it: `sv_SE.UTF-8`.
+    said = replace(lower(split(tag, ".")[0]), "_", "-")
+    if said is "no" or said is "nn-no": return if said is "no" then "nb" else "nn"
+    loop far in ["zh-tw", "zh-hk", "zh-mo"]:
+        if said is far: return "zh-hant"
+    said
+
+define base_of(tag: text) -> text: split(tag, "-")[0]
+
+define near_language(wanted: text, there: list of text) -> text:
+    want = plain_tag(wanted)
+    edit less = want
+    loop:
+        loop t in there:
+            if plain_tag(t) is less: return t
+        parts = split(less, "-")
+        if length(parts) < 2: break
+        less = join(part(parts, 0, length(parts) - 1), "-")
+    loop t in there:
+        if base_of(plain_tag(t)) is base_of(want): return t
+    # The two ways of writing Norwegian, before a language of another country.
+    loop t in there:
+        if want is "nn" and plain_tag(t) is "nb" or want is "nb" and plain_tag(t) is "nn": return t
+    ""
+
+# The one of `there` that is nearest to what somebody wants, and the first when none is near.
+public define best_language(wanted: text, there: list of text) -> text:
+    example best_language("pt_BR.UTF-8", ["en", "pt"]) is "pt"
+    example best_language("sv", ["en", "fi"]) is "en"
+    require length(there) > 0
+    near = near_language(wanted, there)
+    if near is "" then there[0] else near
+
+# What the computer, the telephone or the page is set to, such as `sv-SE`, or "" when it does not say.
+# no example: is another on every computer - proven by test_the_computer_has_a_language
+public define computer_language() -> text: language_of_computer()
+
+# ----- A file of lines -----
+
+# One way to say a line. `when` is what has to hold, one for each the line is chosen `by`; for
+# a word without anything in it, the name of a form.
+type Way: when: list of text, says: text, at: number
+
+type Saying: name: text, takes: list of text, by: list of text, traits: list of text, ways: list of Way, heard: text, at: number
+
+# One language. `order` is the names of the lines as they stand in the file.
+public type Language: tag: text, name: text, otherwise: text, manners: Manners, sayings: table of Saying, order: list of text, faults: list of text
+
+# All a game can speak, the first being the one that has every line. `now` is the language
+# of the words, and `voice` that of the recordings, "" for the same.
+public type Languages: all: list of Language, now: text, voice: text
+
+# What some editors put first in a file.
+byte_mark = text_of([239, 187, 191])
+
+plural_names = ["zero", "one", "two", "few", "many", "other"]
+
+define is_name(t: text) -> truth:
+    loop b in bytes_of(t):
+        if not (b >= 97 and b <= 122 or b >= 65 and b <= 90 or b >= 48 and b <= 57 or b is 95 or b is 46): return false
+    t is not ""
+
+define names_in(t: text) -> list of text:
+    loop one in split(t, ","): collect trim(one)
+
+define unescaped(t: text) -> text: replace(t, "\\n", "\n")
+
+# `wolves(who, count) by count` in its three parts. An empty name when it is no such thing.
+define head_of(t: text) -> Saying:
+    none_such = Saying{name: "", takes: [], by: [], traits: [], ways: [], heard: "", at: 0}
+    open = index_of(t, "(")
+    if open < 0: return if is_name(t) then Saying{..none_such, name: t} else none_such
+    shut = index_of(t, ")")
+    if shut < open: return none_such
+    name = trim(part(t, 0, open))
+    takes = names_in(part(t, open + 1, shut))
+    rest = trim(part(t, shut + 1, length(t)))
+    edit by: list of text = []
+    if rest is not "":
+        if not starts_with(rest, "by "): return none_such
+        by = names_in(part(rest, 3, length(rest)))
+    loop n in append(append([], name) + takes, "x") + by:
+        if not is_name(n): return none_such
+    loop b in by:
+        if not has(takes, b): return none_such
+    Saying{..none_such, name: name, takes: takes, by: by}
+
+define new_language() -> Language:
+    Language{tag: "", name: "", otherwise: "", manners: manners_of("en"), sayings: {}, order: [], faults: []}
+
+define language_from(source: text) -> Language:
+    edit l = new_language()
+    edit now = head_of("")
+    loop n, raw in split(source + "\n.", "\n"):
+        line = trim(replace(raw, byte_mark, ""))
+        inner = starts_with(raw, " ") or starts_with(raw, "\t")
+        if line is "" or starts_with(line, "#"): continue
+        if inner:
+            if now.name is "": l.faults = append(l.faults, "{l.tag}:{n + 1} - this belongs to no line; one that begins a line of its own stands first in the row")
+            else: take_inner(edit l, edit now, line, n + 1)
+            continue
+        if now.name is not "": keep_saying(edit l, now)
+        now = head_of("")
+        if line is not ".": take_head(edit l, edit now, line, n + 1)
+    if l.tag is "": l.faults = append(l.faults, "a file of lines begins with its language, such as `language sv = Svenska`")
+    l
+
+define take_head(edit l: Language, edit now: Saying, line: text, at: number):
+    equals = index_of(line, "=")
+    before = if equals < 0 then line else trim(part(line, 0, equals))
+    after = if equals < 0 then "" else trim(part(line, equals + 1, length(line)))
+    if starts_with(line, "language ") and equals > 0:
+        l.tag = trim(part(before, 9, length(before)))
+        l.name = after
+        l.manners = manners_of(l.tag)
+        return
+    if starts_with(line, "otherwise ") and equals < 0:
+        l.otherwise = trim(part(line, 10, length(line)))
+        return
+    opens = equals < 0 and ends_with(line, ":")
+    head = head_of(if opens then trim(part(line, 0, length(line) - 1)) else before)
+    if head.name is "" or not opens and equals < 0:
+        l.faults = append(l.faults, "{l.tag}:{at} - `{line}` is not a line; one is written `name = what it says`, or `name(count):` with its ways under it")
+        return
+    if has(l.sayings, head.name): l.faults = append(l.faults, "{l.tag}:{at} - `{head.name}` is there already, on line {l.sayings[head.name].at}")
+    now = Saying{..head, at: at}
+    if not opens: now.ways = [Way{when: [], says: unescaped(after), at: at}]
+    else if length(now.by) is 0 and length(now.takes) is 1: now.by = now.takes
+    else if length(now.by) is 0 and length(now.takes) > 1: l.faults = append(l.faults, "{l.tag}:{at} - `{now.name}` takes several things; say which one chooses, as in `{now.name}({join(now.takes, ", ")}) by {now.takes[0]}:`")
+
+define take_inner(edit l: Language, edit now: Saying, line: text, at: number):
+    if starts_with(line, "is ") and index_of(line, "=") < 0:
+        now.traits = now.traits + names_in(part(line, 3, length(line)))
+        return
+    equals = index_of(line, "=")
+    if equals < 0:
+        l.faults = append(l.faults, "{l.tag}:{at} - `{line}` has no `=`")
+        return
+    before = trim(part(line, 0, equals))
+    after = trim(part(line, equals + 1, length(line)))
+    if before is "heard":
+        now.heard = after
+        return
+    when = names_in(before)
+    if length(when) is not max(1, length(now.by)):
+        l.faults = append(l.faults, "{l.tag}:{at} - `{now.name}` is chosen by {length(now.by)} things, and `{before}` says {length(when)}")
+        return
+    loop w in now.ways:
+        if w.when is when: l.faults = append(l.faults, "{l.tag}:{at} - `{before}` is there already, on line {w.at}")
+    now.ways = append(now.ways, Way{when: when, says: unescaped(after), at: at})
+
+define keep_saying(edit l: Language, now: Saying):
+    if length(now.ways) is 0 and now.heard is "": l.faults = append(l.faults, "{l.tag}:{now.at} - `{now.name}` says nothing")
+    else:
+        if not has(l.sayings, now.name): l.order = append(l.order, now.name)
+        l.sayings[now.name] = now
+
+# ----- All of them -----
+
+# The languages of a game, out of files of lines. The first one is the one the game is written in, and has
+# every line. `wanted` is what the player wants, "" for what the computer is set to. What is
+# wrong in a file never stops the game: the line is said in another language, and
+# `line_faults` tells.
+public define languages(sources: list of text, wanted: text = "") -> Languages:
+    example say_named(languages(["language en = English\nplay = Play"]), "play") is "Play"
+    require length(sources) > 0
+    edit l = Languages{all: [], now: "", voice: ""}
+    loop s in sources: add_language(edit l, s)
+    l.now = l.all[0].tag
+    choose_language(edit l, wanted)
+    l
+
+# One more language, or more lines for one that is there: from a mod, or from a file that was
+# changed while the game goes on. The lines it has take the place of the old ones.
+# no example: changes what it is given - proven by test_lines_come_while_it_runs
+public define add_language(edit l: Languages, source: text):
+    new = language_from(source)
+    edit place = -1
+    loop i, one in l.all:
+        if one.tag is new.tag: place = i
+    if place < 0:
+        l.all = append(l.all, new)
+        return
+    edit old = l.all[place]
+    loop name in new.order:
+        if not has(old.sayings, name): old.order = append(old.order, name)
+        old.sayings[name] = new.sayings[name]
+    old.faults = new.faults
+    if new.name is not "": old.name = new.name
+    if new.otherwise is not "": old.otherwise = new.otherwise
+    l.all[place] = old
+
+# The words from now on. The nearest there is, and what the computer is set to when `wanted` is "".
+# no example: changes what it is given - proven by test_the_language_is_changed
+public define choose_language(edit l: Languages, wanted: text):
+    want = if wanted is "" then computer_language() else wanted
+    l.now = best_language(want, language_tags(l))
+
+# The language of the recordings, when it is another than that of the words. "" for the same.
+# no example: changes what it is given - proven by test_a_recording_follows
+public define voice_language(edit l: Languages, wanted: text):
+    l.voice = if wanted is "" then "" else best_language(wanted, language_tags(l))
+
+# What to choose among, as each language calls itself, in the same order as `language_tags`.
+public define language_names(l: Languages) -> list of text:
+    example language_names(languages(["language sv = Svenska"])) is ["Svenska"]
+    loop one in l.all: collect one.name
+
+public define language_tags(l: Languages) -> list of text:
+    example language_tags(languages(["language sv = Svenska"])) is ["sv"]
+    loop one in l.all: collect one.tag
+
+define number_of(l: Languages, tag: text) -> number:
+    loop i, one in l.all:
+        if one.tag is tag: return i
+    0
+
+# Where a line is looked for: the language, the one it names, and the first.
+define looked_in(l: Languages, tag: text) -> list of number:
+    edit out = [number_of(l, tag)]
+    loop:
+        next = l.all[out[length(out) - 1]].otherwise
+        if next is "" or has(out, number_of(l, next)): break
+        out = append(out, number_of(l, next))
+    if has(out, 0) then out else append(out, 0)
+
+# Is the language written from right to left?
+public define goes_left(l: Languages) -> truth:
+    example goes_left(languages(["language ar = العربية"])) is true
+    l.all[number_of(l, l.now)].manners.left
+
+# ----- What is asked for -----
+
+type GivenKind: a_number, a_text, a_word
+
+# What stands in a line that is asked for: 3, "Rut" or a word of the game's, which can hold more.
+type Given: kind: GivenKind, says: text, value: number, holds: list of Given
+
+type Reader: b: text, at: number, size: number
+
+define seen(r: Reader) -> number: if r.at < r.size then byte_at(r.b, r.at) else 0
+
+define is_word_letter(b: number) -> truth: b >= 97 and b <= 122 or b >= 65 and b <= 90 or b >= 48 and b <= 57 or b is 95
+
+# Reads what the compiler writes a value as: `found("Rut", 3, sword)`.
+define given_from(edit r: Reader) -> Given:
+    first = seen(r)
+    if first is 34: return Given{kind: a_text, says: text_from(edit r), value: 0, holds: []}
+    from = r.at
+    if first is 45 or first >= 48 and first <= 57:
+        loop:
+            b = seen(r)
+            if b is 0 or b is 44 or b is 41: break
+            r.at += 1
+        said = text_of(bytes_part(r.b, from, r.at))
+        return Given{kind: a_number, says: said, value: said as number + 0.0, holds: []}
+    loop:
+        if not is_word_letter(seen(r)): break
+        r.at += 1
+    name = text_of(bytes_part(r.b, from, r.at))
+    edit holds: list of Given = []
+    if seen(r) is 40:
+        r.at += 1
+        loop:
+            holds = append(holds, given_from(edit r))
+            if seen(r) is not 44: break
+            r.at += 2
+        r.at += 1
+    require r.at > from
+    Given{kind: a_word, says: name, value: 0, holds: holds}
+
+define text_from(edit r: Reader) -> text:
+    edit out: list of number = []
+    r.at += 1
+    loop:
+        b = seen(r)
+        r.at += 1
+        if b is 34 or b is 0: break
+        if b is 92:
+            next = seen(r)
+            r.at += 1
+            out = append(out, if next is 110 then 10 else next)
+        else: out = append(out, b)
+    text_of(out)
+
+# ----- How it is said -----
+
+# Lines that name each other in a ring would never be done.
+most_deep = 8
+
+define digits_said(g: Given) -> Digits:
+    digits_of(g.value, 0, 3)
+
+# How well what is written fits what is given: 3 it is that, 2 it is of that kind, 1 for `other`.
+define fit(l: Languages, m: Manners, wanted: text, g: Given, tags: list of number) -> number:
+    if wanted is "other": return 1
+    if g.kind is a_number:
+        d = digits_said(g)
+        if is_number(wanted): return if (wanted as number) + 0.0 is g.value then 3 else 0
+        return if plural_of(m, d) is wanted then 2 else 0
+    if g.says is wanted: return 3
+    if g.kind is a_word:
+        loop i in tags:
+            if has(l.all[i].sayings, g.says): return if has(l.all[i].sayings[g.says].traits, wanted) then 2 else 0
+    0
+
+define way_said(l: Languages, m: Manners, s: Saying, holds: list of Given, form: text, tags: list of number) -> text:
+    if length(s.by) is 0:
+        edit plain = -1
+        loop i, w in s.ways:
+            if form is not "" and has(w.when, form): return w.says
+            if length(w.when) is 0: plain = i
+        loop i, w in s.ways:
+            if plain < 0 and has(w.when, "one"): plain = i
+        return if length(s.ways) is 0 then "" else s.ways[max(0, plain)].says
+    edit best = 0
+    edit chosen = length(s.ways) - 1
+    loop i, w in s.ways:
+        edit score = 0
+        loop n, wanted in w.when:
+            at = place_in(s.takes, s.by[n])
+            f = if at < length(holds) then fit(l, m, wanted, holds[at], tags) else 0
+            score = if f is 0 or score < 0 then -1 else score * 4 + f
+        if score > best:
+            best = score
+            chosen = i
+    if chosen < 0 then "" else s.ways[chosen].says
+
+define place_in(xs: list of text, x: text) -> number:
+    loop i, one in xs:
+        if one is x: return i
+    length(xs)
+
+# Unicode's signs for a piece that has a direction of its own, U+2068 and U+2069.
+apart = text_of([226, 129, 168])
+together = text_of([226, 129, 169])
+
+# A name in another writing keeps its own direction, and does not turn the words beside it.
+define set_apart(m: Manners, says: text) -> text:
+    if says is "" or not m.left and not has_left(says) then says else "{apart}{says}{together}"
+
+define has_left(says: text) -> truth:
+    b = bytes_of(says)
+    # Hebrew and Arabic begin with these bytes, and so does what is joined beforehand.
+    loop x in b:
+        if x >= 214 and x <= 221 or x is 239: return true
+    false
+
+define said_number(m: Manners, g: Given, how: text) -> text:
+    if how is "plain": return written(m, digits_said(g), false)
+    if how is "percent": return replace(m.share, "\{n\}", written(m, digits_of(g.value * 100, 0, 0), true))
+    if how is "date" or how is "short_date" or how is "time" or how is "weekday": return day_in(m, to_whole(g.value), how)
+    if is_number(how): return written(m, digits_of(g.value, how as number, how as number), true)
+    written(m, digits_said(g), true)
+
+define begun(says: text) -> text:
+    if says is "" then "" else "{upper(part(says, 0, 1))}{part(says, 1, length(says))}"
+
+# One hole: `count`, `what.the`, `price as 2`, `what.the as start`.
+define filled(l: Languages, m: Manners, s: Saying, holds: list of Given, hole: text, tags: list of number, deep: number) -> text:
+    halves = split(hole, " as ")
+    how = if length(halves) > 1 then trim(halves[1]) else ""
+    names = split(trim(halves[0]), ".")
+    at = place_in(s.takes, names[0])
+    g = if at < length(holds) then holds[at] else Given{kind: a_word, says: trim(halves[0]), value: 0, holds: []}
+    if g.kind is a_number: return said_number(m, g, how)
+    if g.kind is a_text: return set_apart(m, if how is "start" then begun(g.says) else g.says)
+    edit form = if length(names) > 1 then names[1] else ""
+    # `coin.count` is `coin` in the form for that many.
+    by = place_in(s.takes, form)
+    edit name = g.says
+    if by < length(holds): form = if holds[by].kind is a_number then plural_of(m, digits_said(holds[by])) else holds[by].says
+    if at >= length(holds) and not is_there(l, name, tags) and length(names) > 1: name = names[0]
+    out = said_in(l, m, name, g.holds, form, tags, deep + 1)
+    if how is "start" then begun(out) else out
+
+define is_there(l: Languages, name: text, tags: list of number) -> truth:
+    loop i in tags:
+        if has(l.all[i].sayings, name): return true
+    false
+
+define said_in(l: Languages, m: Manners, name: text, holds: list of Given, form: text, tags: list of number, deep: number) -> text:
+    if deep > most_deep: return name
+    loop i in tags:
+        if has(l.all[i].sayings, name) and length(l.all[i].sayings[name].ways) > 0:
+            s = l.all[i].sayings[name]
+            # What is said in another language counts as that one does.
+            own = if l.all[i].tag is m.tag then m else l.all[i].manners
+            return with_holes(l, own, s, holds, way_said(l, own, s, holds, form, tags), tags, deep)
+    # A line nobody has written shows its name: seen at once, which an empty button is not.
+    name
+
+define with_holes(l: Languages, m: Manners, s: Saying, holds: list of Given, says: text, tags: list of number, deep: number) -> text:
+    if not contains(says, "\{"): return says
+    edit out: list of text = []
+    loop i, piece in split(says, "\{"):
+        shut = index_of(piece, "\}")
+        if i is 0 or shut < 0: out = append(out, piece)
+        else: out = append(append(out, filled(l, m, s, holds, part(piece, 0, shut), tags, deep)), part(piece, shut + 1, length(piece)))
+    join(out, "")
+
+define say_given(l: Languages, g: Given) -> text:
+    tags = looked_in(l, l.now)
+    said_in(l, l.all[tags[0]].manners, g.says, g.holds, "", tags, 0)
+
+# What a line says now: `say(l, wolves(3))`.
+public define say given line (l: Languages, what: line) -> text:
+    # no example: needs a type of the game's own - proven by test_lines_are_said
+    edit r = Reader{b: "{what}", at: 0, size: bytes_count("{what}")}
+    say_given(l, given_from(edit r))
+
+# A line by its name alone, for names that come from a file: a film, a place, a mod.
+public define say_named(l: Languages, name: text) -> text:
+    example say_named(languages(["language en = English"]), "nobody.wrote.this") is "nobody.wrote.this"
+    say_given(l, Given{kind: a_word, says: name, value: 0, holds: []})
+
+# ----- Numbers and days outside a line -----
+
+# `decimals` digits after the point, and as many as it has, three at most, when it is below 0.
+public define number_in(l: Languages, value: number, decimals = -1) -> text:
+    example number_in(languages(["language de = Deutsch"]), 1234567.5) is "1.234.567,5"
+    m = l.all[number_of(l, l.now)].manners
+    written(m, if decimals < 0 then digits_of(value, 0, 3) else digits_of(value, decimals, decimals), true)
+
+# A moment, in seconds since 1970, as `date`, `short_date`, `time` or `weekday`. What the clock
+# shows is that of Greenwich: add the seconds of the place.
+public define date_in(l: Languages, seconds: number, how: text = "date") -> text:
+    example date_in(languages(["language sv = Svenska"]), 0) is "1 januari 1970"
+    require how is "date" or how is "short_date" or how is "time" or how is "weekday"
+    day_in(l.all[number_of(l, l.now)].manners, seconds, how)
+
+define day_in(m: Manners, seconds: number, how: text) -> text:
+    days = floor(seconds / 86400)
+    rest = seconds - days * 86400
+    # 1970 began on a Thursday, and a week with a Monday.
+    if how is "weekday": return m.weekdays[((days + 3) % 7 + 7) % 7]
+    # Howard Hinnant's way from days to a date: a year here begins in March.
+    z = days + 719468
+    era = floor(z / 146097)
+    doe = z - era * 146097
+    yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp = (5 * doy + 2) // 153
+    day = doy - (153 * mp + 2) // 5 + 1
+    month = if mp < 10 then mp + 3 else mp - 9
+    year = yoe + era * 400 + (if month < 3 then 1 else 0)
+    hour = rest // 3600
+    twelve = if (hour + 11) % 12 + 1 > 0 then (hour + 11) % 12 + 1 else 12
+    edit out = if how is "time" then m.clock else if how is "date" then m.long_day else m.short_day
+    halves = m.halves[0] is not "" and contains(out, "half")
+    shown = if halves then twelve else hour
+    out = replace(out, "\{half\}", m.halves[if hour < 12 then 0 else 1])
+    out = replace(out, "\{hh\}", two(m, shown))
+    out = replace(out, "\{h\}", own_digits(m, shown as text))
+    out = replace(out, "\{mm\}", two(m, rest % 3600 // 60))
+    out = replace(out, "\{MMMM\}", m.months[month - 1])
+    out = replace(out, "\{MM\}", two(m, month))
+    out = replace(out, "\{M\}", own_digits(m, month as text))
+    out = replace(out, "\{DD\}", two(m, day))
+    out = replace(out, "\{D\}", own_digits(m, day as text))
+    out = replace(out, "\{YY\}", two(m, year % 100))
+    replace(out, "\{Y\}", own_digits(m, year as text))
+
+define two(m: Manners, n: number) -> text: own_digits(m, pad_left(n as text, 2, "0"))
+
+# ----- Recordings and what stands under them -----
+
+define voice_tags(l: Languages) -> list of number: looked_in(l, if l.voice is "" then l.now else l.voice)
+
+# The recording of a line, as its file says after `heard`, and in which language it is: that
+# of the voices, or the nearest one that has it.
+# no example: needs a type of the game's own - proven by test_a_recording_follows
+public define heard given line (l: Languages, what: line) -> maybe text:
+    edit r = Reader{b: "{what}", at: 0, size: bytes_count("{what}")}
+    heard_named(l, given_from(edit r).says)
+
+public define heard_named(l: Languages, name: text) -> maybe text:
+    example heard_named(languages(["language en = English\nhi = Hi\n  heard = en/hi.wav"]), "hi") is some("en/hi.wav")
+    loop i in voice_tags(l):
+        if has(l.all[i].sayings, name) and l.all[i].sayings[name].heard is not "": return some(l.all[i].sayings[name].heard)
+    none
+
+# Every recording a language has, to load them all at once.
+public define recordings(l: Languages, tag: text) -> table of text:
+    example recordings(languages(["language en = English\nhi = Hi\n  heard = en/hi.wav"]), "en") is {"hi": "en/hi.wav"}
+    edit out: table of text = {}
+    one = l.all[number_of(l, tag)]
+    loop name in one.order:
+        if one.sayings[name].heard is not "": out[name] = one.sayings[name].heard
+    out
+
+# A long line in pieces to read, one after the other: at most `most` letters each, broken
+# after a sentence when there is one, else at a comma or between two words. `at` is how far into the line
+# the voice is, 0 to 1, and the answer is the piece that is said then.
+public define subtitle_at(says: text, at: number, most: number = 84) -> text:
+    example subtitle_at("Come here. The bridge is burning.", 0.1, 20) is "Come here."
+    example subtitle_at("Come here. The bridge is burning.", 0.9, 24) is "The bridge is burning."
+    pieces = pieces_of(says, most)
+    edit all = 0
+    loop p in pieces: all += length(p)
+    edit so_far = 0
+    loop p in pieces:
+        so_far += length(p)
+        if at * all < so_far: return p
+    pieces[length(pieces) - 1]
+
+define pieces_of(says: text, most: number) -> list of text:
+    require most > 0
+    edit out: list of text = []
+    edit rest = trim(says)
+    loop:
+        if length(rest) <= most: break
+        edit sentence = 0
+        edit pause = 0
+        edit gap = 0
+        loop i in 0 to most:
+            sign = part(rest, i, i + 1)
+            # Chinese and Japanese have no gaps between the words, and wider signs that end them.
+            if has(["。", "！", "？"], sign) and i < most: sentence = i + 1
+            else if has(["、", "，"], sign) and i < most: pause = i + 1
+            else if sign is " " and i > 0:
+                gap = i
+                if has([".", "!", "?", "…", "؟", "।"], part(rest, i - 1, i)): sentence = i
+                if has([",", ";", ":", "،"], part(rest, i - 1, i)): pause = i
+        cut = if sentence > 0 then sentence else if pause > most // 3 then pause else if gap > 0 then gap else most
+        out = append(out, trim(part(rest, 0, cut)))
+        rest = trim(part(rest, cut, length(rest)))
+    append(out, rest)
+
+# ----- To look after them -----
+
+# What the compiler says a type is made of: its choices, and what each of them holds.
+define choices_of(shape: text) -> table of number:
+    edit out: table of number = {}
+    rows = split(shape, "\n")
+    edit own = false
+    edit now = ""
+    loop row in rows:
+        if starts_with(row, "="): own = part(row, 1, length(row)) is rows[0]
+        else if own and starts_with(row, "-"):
+            now = part(row, 1, length(row))
+            out[now] = 0
+        else if own and starts_with(row, " ") and now is not "": out[now] = out[now] + 1
+    out
+
+# Everything that is missing or wrong in the files, a line each, and nothing when all is well. `any` is
+# any one of the game's lines: from its type is known which there are. For a test:
+# `require line_faults(l, play) is []`.
+# no example: needs a type of the game's own - proven by test_faults_are_found
+public define line_faults given line (l: Languages, any: line) -> list of text:
+    asked = choices_of(__shape(any))
+    first = l.all[0]
+    edit out: list of text = []
+    loop name, count in asked:
+        if not has(first.sayings, name): out = append(out, "{first.tag} - there is no line `{name}`, and the game asks for it")
+        else if length(first.sayings[name].takes) is not count: out = append(out, "{first.tag}:{first.sayings[name].at} - `{name}` takes {length(first.sayings[name].takes)} things, and the game gives it {count}")
+    out + file_faults(l)
+
+# The same without a type of the game's own: for lines that are asked for by name alone.
+public define file_faults(l: Languages) -> list of text:
+    example file_faults(languages(["language en = English\nplay = Play", "language sv = Svenska"])) is ["sv - `play` is missing"]
+    first = l.all[0]
+    edit out: list of text = []
+    loop i, one in l.all:
+        out = out + one.faults
+        loop name in one.order: out = out + faults_in(l, one, one.sayings[name])
+        if i is 0: continue
+        if one.otherwise is not "" and not has(language_tags(l), one.otherwise): out = append(out, "{one.tag} - there is no language `{one.otherwise}` to look in otherwise")
+        tags = looked_in(l, one.tag)
+        near = part(tags, 0, length(tags) - 1)
+        loop name in first.order:
+            s = first.sayings[name]
+            if length(s.ways) > 0 and not is_there(l, name, near): out = append(out, "{one.tag} - `{name}` is missing")
+        loop name in one.order:
+            s = one.sayings[name]
+            if not has(first.sayings, name): out = append(out, "{one.tag}:{s.at} - `{name}` is not a line in {first.tag}")
+            else: out = out + unlike(one, s, first.sayings[name])
+    out
+
+# What a line says, all its ways after each other.
+define all_said(s: Saying) -> text:
+    join(loop w in s.ways: collect w.says, "\n")
+
+define uses(s: Saying, name: text) -> truth:
+    if has(s.by, name): return true
+    loop w in s.ways:
+        loop h in holes_in(w.says):
+            if has(split(split(h, " as ")[0], "."), name): return true
+    false
+
+define holes_in(says: text) -> list of text:
+    loop i, piece in split(says, "\{") where i > 0 and contains(piece, "\}"): collect trim(part(piece, 0, index_of(piece, "\}")))
+
+# Is it the same line as in the first language?
+define unlike(l: Language, s: Saying, first: Saying) -> list of text:
+    if length(s.takes) is not length(first.takes): return ["{l.tag}:{s.at} - `{s.name}` takes {length(s.takes)} things, and {length(first.takes)} in the first language"]
+    loop i, name in s.takes where uses(first, first.takes[i]) and not uses(s, name): collect "{l.tag}:{s.at} - `{s.name}` never says `{name}`"
+
+define faults_in(l: Languages, one: Language, s: Saying) -> list of text:
+    edit out: list of text = []
+    here = "{one.tag}:{s.at} - `{s.name}`"
+    tags = looked_in(l, one.tag)
+    loop w in s.ways:
+        if length(split(w.says, "\{")) is not length(split(w.says, "\}")): out = append(out, "{one.tag}:{w.at} - a `\{` and its `\}` do not go together")
+        loop h in holes_in(w.says):
+            name = split(split(h, " as ")[0], ".")[0]
+            if not has(s.takes, name) and not is_there(l, name, tags) and not is_there(l, split(h, " as ")[0], tags): out = append(out, "{one.tag}:{w.at} - there is no `{name}` to put in `{s.name}`")
+            how = if contains(h, " as ") then trim(split(h, " as ")[1]) else "plain"
+            if not has(["plain", "percent", "date", "short_date", "time", "weekday", "start"], how) and not is_number(how): out = append(out, "{one.tag}:{w.at} - `as {how}` is nothing a line can do")
+    if length(s.by) is 0: return out
+    edit other = false
+    loop w in s.ways:
+        edit all = true
+        loop x in w.when:
+            if x is not "other": all = false
+        if all: other = true
+    if not other: out = append(out, "{here} has no `{join(loop _x in s.by: collect "other", ", ")}`, for all that is not written")
+    happens = plurals_in(one.manners)
+    loop n, name in s.by:
+        there = loop w in s.ways: collect w.when[n]
+        edit counts = false
+        loop x in there:
+            if has(plural_names, x) and x is not "other": counts = true
+            # `zero` is what one writes who means 0.
+            if has(plural_names, x) and not has(all_plurals(one.manners), x): out = append(out, "{here}: `{x}` never happens in {one.name}{if x is "zero" then "; write `0`" else ""}")
+        if counts:
+            loop x in happens:
+                if not has(there, x): out = append(out, "{here} has no `{x}` for `{name}`, which {one.name} says of {like_what(one.manners, x)}")
+    out
+
+define all_plurals(m: Manners) -> list of text:
+    append(loop r in m.rules: collect r.name, "other")
+
+# Those that whole numbers up to 200 are said with.
+define plurals_in(m: Manners) -> list of text:
+    edit out: list of text = []
+    loop n in 0 to 200:
+        p = plural_of(m, digits_of(n, 0, 0))
+        if not has(out, p): out = append(out, p)
+    out
+
+define like_what(m: Manners, plural: text) -> text:
+    found = loop n in 0 to 200 where plural_of(m, digits_of(n, 0, 0)) is plural: collect n as text
+    join(part(found, 0, min(3, length(found))), ", ")
+
+# Every letter and sign a language needs, each of them once: for a font that has just those,
+# and to ask a font whether it has them.
+public define letters_of(l: Languages, tag: text) -> text:
+    example contains(letters_of(languages(["language sv = Svenska\nplay = Kör"]), "sv"), "ö") is true
+    one = l.all[number_of(l, tag)]
+    m = one.manners
+    edit all = [one.name, own_digits(m, "0123456789"), m.point, m.gap, m.minus, m.long_day, m.short_day, m.clock, m.share, "…"] + m.halves + m.months + m.weekdays
+    loop name in one.order: all = append(all, all_said(one.sayings[name]))
+    edit had: table of truth = {}
+    edit out: list of text = []
+    loop t in all:
+        loop i in 0 until length(t):
+            sign = part(t, i, i + 1)
+            if not has(had, sign) and sign is not "\n" and sign is not "\{" and sign is not "\}":
+                had[sign] = true
+                out = append(out, sign)
+    join(out, "")
+
+# The game with a language more, `xx`, which is the first one with every line made longer and
+# strange, as `[Šéţţîñĝš ~~~]`. What is cut off in it has no room for German, and what still
+# stands in plain letters is not in the files.
+public define stretched(l: Languages) -> Languages:
+    example say_named(stretched(languages(["language en = English\nplay = Play"])), "play") is "[Þļåý ~~]"
+    first = l.all[0]
+    edit new = Language{..first, tag: "xx", name: "[{strange(first.name)}]", otherwise: "", faults: []}
+    loop name in new.order:
+        s = new.sayings[name]
+        new.sayings[name] = Saying{..s, ways: loop w in s.ways: collect Way{..w, says: stretch(w.says, length(s.takes) > 0 or length(s.ways) is 1)}}
+    edit out = l
+    out.all = append(loop one in l.all where one.tag is not "xx": collect one, new)
+    out.now = "xx"
+    out
+
+define stretch(says: text, whole: truth) -> text:
+    edit out: list of text = []
+    loop i, piece in split(says, "\{"):
+        shut = index_of(piece, "\}")
+        out = append(out, if i is 0 or shut < 0 then strange(piece) else "\{{part(piece, 0, shut + 1)}{strange(part(piece, shut + 1, length(piece)))}")
+    if whole then "[{join(out, "")} {repeat("~", max(2, length(says) * 2 // 5))}]" else join(out, "")
+
+define strange(says: text) -> text:
+    plain = "ACDEGIKLNOPRSTUYacdegiklnoprstuyz"
+    odd = "ÅÇÐÉĜÎĶĻÑÖÞŔŠŢÛÝåçðéĝîķļñöþŕšţûýž"
+    join(loop i in 0 until length(says): collect odd_one(part(says, i, i + 1), plain, odd), "")
+
+define odd_one(sign: text, plain: text, odd: text) -> text:
+    at = index_of(plain, sign)
+    if at < 0 then sign else part(odd, at, at + 1)
+
+# ----- Tests -----
+
+type Kind: woman, man, robot
+type Line: play, sword, shield, wolves(number), greets(text), taken(Line), arrives(text, Kind), took(Line, number), costs(f32), part_of(f32), saved(number), ring
+
+define english() -> text: embed "assets/test_en.lines"
+
+define swedish() -> text: embed "assets/test_sv.lines"
+
+# With the spaces that never break, U+00A0 and U+202F, as common ones.
+define eased(says: text) -> text: replace(replace(says, text_of([194, 160]), " "), text_of([226, 128, 175]), " ")
+
+define both(tag: text) -> Languages: languages([english(), swedish()], tag)
+
+define test_lines_are_said():
+    en = both("en")
+    sv = both("sv-FI")
+    require say(en, play) is "Play" and say(sv, play) is "Spela"
+    require say(en, wolves(0)) is "Not a wolf" and say(en, wolves(1)) is "A wolf" and say(en, wolves(12000)) is "12,000 wolves"
+    require say(sv, wolves(2)) is "2 vargar"
+    require say(en, greets("a \"b\" \{who\}\n\\")) is "Hello, a \"b\" \{who\}\n\\!"
+    require say(en, arrives("Bo", man)) is "Bo parks his car" and say(en, arrives("R2", robot)) is "R2 parks its car"
+    require say(en, taken(sword)) is "The sword is taken" and say(en, took(sword, 3)) is "3 swords" and say(en, took(shield, 1)) is "1 shield"
+    require say(sv, taken(sword)) is "Svärdet är taget" and say(sv, taken(shield)) is "Skölden är tagen"
+    require say(sv, took(shield, 3)) is "3 sköldar" and say(sv, took(sword, 3)) is "3 svärd"
+    require say(sv, costs(2.5)) is "2,50 kr" and say(en, costs(1234.5)) is "$1,234.50" and say(en, part_of(0.25)) is "25%"
+    require eased(say(en, saved(1798239897))) is "Saved 12/25/26, 11:04 PM"
+
+define test_what_is_missing_is_said_in_another():
+    sv = both("sv")
+    require say(sv, greets("Bo")) is "Hello, Bo!"
+    # In the manner of the language it is said in.
+    require contains(eased(say(sv, saved(0))), "Saved 1/1/70, 12:00 AM")
+    require say_named(sv, "no.such") is "no.such"
+    # Lines in a ring come to an end.
+    require starts_with(say(sv, ring), "again again")
+
+define test_the_language_is_changed():
+    edit l = both("en")
+    choose_language(edit l, "sv_SE.UTF-8")
+    require l.now is "sv" and say(l, play) is "Spela"
+    choose_language(edit l, "ja")
+    require l.now is "en"
+
+define test_the_computer_has_a_language():
+    require length(computer_language()) < 40
+    require has(["en", "sv"], both("").now)
+
+define test_lines_come_while_it_runs():
+    edit l = both("sv")
+    add_language(edit l, "language sv = Svenska\nplay = Kör")
+    require say(l, play) is "Kör" and say(l, wolves(1)) is "En varg"
+    add_language(edit l, "language de = Deutsch\nplay = Spielen")
+    choose_language(edit l, "de")
+    require language_names(l) is ["English", "Svenska", "Deutsch"] and say(l, play) is "Spielen"
+
+define test_a_recording_follows():
+    edit l = both("sv")
+    require heard(l, play) is some("en/play.wav") and heard(l, ring) is none
+    add_language(edit l, "language sv = Svenska\nplay = Kör\n  heard = sv/play.wav")
+    require heard(l, play) is some("sv/play.wav")
+    voice_language(edit l, "en")
+    require heard(l, play) is some("en/play.wav") and say(l, play) is "Kör"
+
+define test_faults_are_found():
+    l = languages([english(), "language ru = Русский\nplay = \{game\}\nplya = x\nwolves(n):\n  zero = 0\n  one = \{n\}\n  other = \{n\}\nmany words\ncosts(p) = ?\ntook(a, b):\n  one = 1\n"], "en")
+    faults = join(line_faults(l, play), "\n")
+    loop said in ["ru:3 - `plya` is not a line in en", "there is no `game`", "`zero` never happens in Русский; write `0`", "no `few` for `n`, which Русский says of 2, 3, 4", "no `many`", "`many words` is not a line", "`costs` never says `p`", "say which one chooses", "ru - `sword` is missing"]:
+        require contains(faults, said)
+    require has(line_faults(languages(["language en = English\nplay(n) = x"]), play), "en:2 - `play` takes 1 things, and the game gives it 0")
+    # Swedish lacks lines, and says to look in English, which is the first.
+    require has(line_faults(both("sv"), play), "sv - `greets` is missing")
+    require file_faults(languages([english()])) is []
+
+define test_each_language_counts_as_it_should():
+    # What ICU answers, from `node tools/languages.js check`.
+    rows = split(trim(embed "assets/plurals.txt"), "\n")
+    tried = split(rows[0], " ")
+    loop i in 1 until length(rows):
+        row = split(rows[i], " ")
+        m = manners_of(row[0])
+        loop n, number_said in tried:
+            halves = split(number_said, ".")
+            d = Digits{below: false, whole: halves[0], rest: if length(halves) > 1 then halves[1] else ""}
+            require plural_of(m, d) is plural_names[part(row[1], n, n + 1) as number]
+
+define test_numbers_are_written():
+    sv = both("sv")
+    require eased(number_in(sv, -1234567)) is "−1 234 567" and number_in(sv, 1.005, 2) is "1,01" and number_in(sv, 0.0004) is "0"
+    require number_in(languages(["language es = Español"]), 1234) is "1234" and number_in(languages(["language fa = فارسی"]), 1234.5) is "۱٬۲۳۴٫۵"
+
+define test_days_are_written():
+    ja = languages(["language ja = 日本語"])
+    require date_in(ja, 1798239897) is "2026年12月25日" and date_in(ja, 1798239897, "weekday") is "金曜日"
+    require date_in(both("en"), -86400) is "December 31, 1969" and date_in(both("en"), 951782400) is "February 29, 2000"
+    require eased(date_in(both("en"), 45000, "time")) is "12:30 PM"
+
+define test_names_keep_their_direction():
+    ar = languages(["language ar = العربية\ngreets(who) = \{who\}!"])
+    require say(ar, greets("Bo")) is "{apart}Bo{together}!" and say(both("en"), greets("Bo")) is "Hello, Bo!"
+    require goes_left(ar) and not goes_left(both("en"))
+
+define test_subtitles_are_cut_where_one_breathes():
+    says = "Come here, quickly, before the others see it. The bridge is burning."
+    require pieces_of(says, 60) is ["Come here, quickly, before the others see it.", "The bridge is burning."]
+    require pieces_of("a long row without any end", 10) is ["a long row", "without", "any end"]
+    require pieces_of("橋が燃えている。早く来て！", 9) is ["橋が燃えている。", "早く来て！"]
+
+define test_the_strange_language():
+    l = stretched(both("en"))
+    require say(l, play) is "[Þļåý ~~]" and contains(say(l, greets("Bo")), "Bo")
+    require l.now is "xx" and length(say(l, taken(sword))) > length("The sword is taken") * 5 // 4
+    # What is made is a whole language, with nothing missing.
+    require file_faults(l) is file_faults(both("en"))
