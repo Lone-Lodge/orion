@@ -1,9 +1,10 @@
-# hero - a figure that somebody steers: it walks, runs, jumps, climbs, carries and throws.
+# hero - a figure that somebody steers: it walks, runs, jumps, climbs, swims, carries and throws.
 #
 #   Hero  new_hero  Hands  no_hands  hands_to
 #   move_heroes, before `lead` in `motion`
 #   put_hero, to begin somewhere
-#   clear_past  eyes_of  carried_by  is_climbing  is_airborne
+#   water_over, where there is a sea or a lake
+#   clear_past  eyes_of  carried_by  is_climbing  is_airborne  is_swimming
 #
 #   id = create(edit g.who)
 #   put(edit g.crowd.figures, g.who, id, figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)))
@@ -31,9 +32,10 @@ use world
 #   face    where to look and turn; zero is the way it goes. For who sees with its eyes
 #   aim     where to throw; zero is ahead and a little up
 #   run jump grab throws   whether that button is down. All but `run` happen when it goes down
+# In water `jump` is up and `grab` is down for as long as they are held, and `way` may point there too.
 public type Hands: way: Vec3, face: Vec3, aim: Vec3, run: truth, jump: truth, grab: truth, throws: truth
 
-public type Doing: on_ground, in_air, on_wall, over_edge
+public type Doing: on_ground, in_air, on_wall, over_edge, in_water
 
 # One that is steered: a part of the same object as its `Figure`. Yours to change:
 #   hands      what it is asked to do
@@ -42,10 +44,12 @@ public type Doing: on_ground, in_air, on_wall, over_edge
 #   strength   the heaviest it lifts, in kilos, and how hard it throws
 #   climbs     whether it holds on to walls; it comes up on what it reaches all the same
 #   hurts_at   it falls when it lands faster than this, metres a second
+#   swims      metres a second in water, and nearly twice that with `run`
+#   water      how high the water stands where it is now: tell it in each step where there are waves
 #   rides      somebody else moves it now, as `ride` does on a horse; it goes on from there after
 # and the rest is how it is now. `rising` is its speed upwards, `wall` points out of what it
 # climbs, `grips` is where its hands and feet are there, and `load` is what it carries.
-public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, hurts_at: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32
+public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32
 
 zero3 = Vec3{x: 0, y: 0, z: 0}
 up3 = Vec3{x: 0, y: 1, z: 0}
@@ -57,6 +61,14 @@ step_up = 0.36
 heavier = 1.6
 # Seconds after an edge when it can still jump, and before the ground when it already may.
 kindly = 0.12
+# Lower than any ground.
+no_water = -1000000
+# How much of it is under water when it begins to swim, and when it finds its feet again.
+too_deep = 0.76
+stands_in = 0.64
+# How far down its feet are, as a share of its height, when it treads water and when it lies in it.
+hangs = 0.8
+lies = 0.22
 
 public define no_hands() -> Hands:
     example no_hands().jump is false
@@ -66,9 +78,9 @@ public define new_hero() -> Hero:
     example new_hero().strength > 40 is true
     foot = Foot{at: zero3, left: zero3, ahead: Vec3{x: 0, y: 0, z: 1}, up: up3, gone: 1}
     Hero{
-        hands: no_hands(), before: no_hands(), walks: 1.7, runs: 5.4, leaps: 1.15, strength: 60, climbs: true, hurts_at: 15, rides: false,
+        hands: no_hands(), before: no_hands(), walks: 1.7, runs: 5.4, leaps: 1.15, strength: 60, climbs: true, hurts_at: 15, swims: 1.15, water: no_water, rides: false,
         doing: on_ground, since: 0, rising: 0, wall: zero3, grips: Feet{foot_left: foot, foot_right: foot, hand_left: foot, hand_right: foot}, from: zero3, to: zero3,
-        asked_jump: 9, let_go: 9, spring_up: 0, dips: 0, eyes: 0, load: no_one, tie: no_one, load_pull: 1, load_turned: quat_none(), lifted: 0, winds: 0, thrown: 9, posed: rest_pose(zero3), blend: 0
+        asked_jump: 9, let_go: 9, spring_up: 0, dips: 0, eyes: 0, load: no_one, tie: no_one, load_pull: 1, load_turned: quat_none(), lifted: 0, winds: 0, thrown: 9, posed: rest_pose(zero3), blend: 0, stroke: 0, laid: 0
     }
 
 # What somebody is asked to do from now on.
@@ -95,7 +107,16 @@ public define put_hero(edit heroes: Column<Hero>, edit crowd: Crowd, edit bodies
     take_out(edit crowd.held, id)
     take_out(edit bodies, id)
     fresh = new_hero()
-    heroes.items[id.slot] = Hero{..fresh, hands: h.hands, before: h.hands, walks: h.walks, runs: h.runs, leaps: h.leaps, strength: h.strength, climbs: h.climbs, hurts_at: h.hurts_at}
+    heroes.items[id.slot] = Hero{..fresh, hands: h.hands, before: h.hands, walks: h.walks, runs: h.runs, leaps: h.leaps, strength: h.strength, climbs: h.climbs, hurts_at: h.hurts_at, swims: h.swims, water: h.water}
+
+# How high the water stands where somebody is. It wades where that is low, and swims where it is not.
+# no example: changes what it is given - proven by test_it_swims_where_it_is_too_deep_to_stand
+public define water_over(edit heroes: Column<Hero>, world: World, id: Id, high: f32):
+    if has_part(heroes, world, id): heroes.items[id.slot] = Hero{..heroes.items[id.slot], water: high}
+
+public define is_swimming(h: Hero) -> truth:
+    example not is_swimming(new_hero())
+    h.doing is in_water
 
 # What it carries, if anything.
 public define carried_by(h: Hero) -> maybe Id:
@@ -264,6 +285,13 @@ define one_moves(was: Hero, id: Id, edit crowd: Crowd, edit bodies: Column<Body>
         else if h.doing is on_ground: h = picked_up(h, f, id, crowd, edit bodies, edit space, edit world)
     if throws and awake and h.load is not no_one and h.lifted >= 1 and h.winds is 0: h.winds = 0.001
 
+    # A wall that goes down into the sea is let go of when it reaches the chin.
+    if awake and h.doing is not in_water and h.doing is not over_edge and h.water - f.at.y > f.build.high * (if h.doing is on_wall then 0.95 else too_deep):
+        if h.load is not no_one:
+            let_fall(h, edit bodies)
+            h = without_load(h, edit world)
+        h = Hero{..goes_to(h, in_water, f), rising: h.rising, laid: 0, stroke: 0}
+
     had = h.load
     if had is not no_one: as_ghost(edit bodies, had, true)
     edit now = Moved{h: h, f: f, feet: crowd.feet.items[slot]}
@@ -276,6 +304,12 @@ define one_moves(was: Hero, id: Id, edit crowd: Crowd, edit bodies: Column<Body>
             now = climbing(h, f, bodies, space, world, dt)
         over_edge then:
             now = pulled_up(h, f, bodies, space, world, dt)
+        in_water then:
+            # Its own body stands higher than what it feels ahead with.
+            there = has_part(bodies, world, id)
+            if there: as_ghost(edit bodies, id, true)
+            now = swimming(h, f, bodies, space, world, dt)
+            if there: as_ghost(edit bodies, id, false)
     if had is not no_one: as_ghost(edit bodies, had, false)
     h = now.h
     g = now.f
@@ -294,7 +328,7 @@ define one_moves(was: Hero, id: Id, edit crowd: Crowd, edit bodies: Column<Body>
     pose = posed_as(h, g, now.feet, bodies, world)
     h.posed = pose
     h.before = h.hands
-    wants = g.at.y + eyes_high(g) * (1 - 0.14 * landed(h, g)) * (0.5 + 0.5 * gently(g.up))
+    wants = if h.doing is in_water then g.rise + g.build.high * 0.1 else g.at.y + eyes_high(g) * (1 - 0.14 * landed(h, g)) * (0.5 + 0.5 * gently(g.up))
     h.eyes = clamp(h.eyes + (wants - h.eyes) * least_of(1, 14 * dt), wants - 0.45, wants + 0.45)
     crowd.figures.items[slot] = g
     crowd.feet.items[slot] = now.feet
@@ -318,10 +352,13 @@ define pace_with(h: Hero, bodies: Column<Body>) -> f32:
     weighs = bodies.items[h.load.slot].mass / h.strength
     (if h.hands.run and weighs < 0.5 then h.runs * 0.8 else h.walks) * (1 - 0.5 * weighs)
 
+# Water is heavy to walk in: a third of the pace is left when it reaches the chest.
+define waded(h: Hero, f: Figure) -> f32: 1 - 0.66 * gently((h.water - f.at.y) / (f.build.high * too_deep))
+
 define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
     edit h = was
     picking = h.load is not no_one and h.lifted < 1
-    wish = if picking or h.winds > 0 then zero3 else scale(way_asked(h), pace_with(h, bodies))
+    wish = if picking or h.winds > 0 then zero3 else scale(way_asked(h), pace_with(h, bodies) * waded(h, f))
     face = if h.winds > 0 and h.hands.aim is not zero3 then h.hands.aim else h.hands.face
     asked = Figure{..f, wish: wish, face: flat(face)}
     walked = walk_alone(asked, feet, (p: Vec3) -> f32: foot_ground(bodies, space, world, p, f.at.y), dt, 2.2)
@@ -368,6 +405,80 @@ define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Sp
 define carried_on(o: Foot, by: Vec3) -> Foot: Foot{..o, at: add(o.at, by), left: add(o.left, by)}
 
 define pull_on(space: Space) -> f32: heavier * most_of(0.1, magnitude(space.gravity))
+
+# How far under the water line its feet are held, in metres.
+define feet_under(h: Hero, f: Figure) -> f32: f.build.high * (hangs + (lies - hangs) * gently(h.laid))
+
+# In water it is `rise` that says where it is, the line that the water has round it when it
+# floats, and `at` hangs under that: far when it treads water, and little when it lies.
+define swimming(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
+    edit h = was
+    line = f.at.y + feet_under(was, f)
+    under = h.water - line
+    floats = under < 0.12
+    up = clamp(h.hands.way.y + (if h.hands.jump then 1.0 else 0.0) - (if h.hands.grab then 1.0 else 0.0), -1, 1)
+    # At the top a way that leans a little is only a camera that looks down.
+    asked = if floats and up > -0.4 then 0.0 else up
+    way = shortened(Vec3{x: h.hands.way.x, y: asked, z: h.hands.way.z}, 1)
+    goes = magnitude(way)
+    fast = h.swims * (if h.hands.run then 1.8 else 1.0)
+    h.laid = clamp(h.laid + clamp((if goes > 0.1 then 1.0 else 0.0) - h.laid, -1.4 * dt, 1.8 * dt), 0, 1)
+    h.stroke = rest(h.stroke + dt / move_length(move_swim) * (0.55 + 0.45 * goes) * (if h.hands.run then 1.35 else 1.0))
+    # It shoots ahead as the arms push, and glides as they come back.
+    pushes = gently((h.stroke - 0.42) / 0.16) * (1 - gently((h.stroke - 0.72) / 0.28))
+    want = scale(way, fast * (0.72 + 0.85 * pushes))
+    # Nobody who holds still lies still: air in the chest lifts it.
+    lifts = if goes < 0.1 and not floats then 0.6 else 0.0
+    slows = least_of(1, 2.6 * dt)
+    level = add(flat(f.speed), scale(sub(flat(want), flat(f.speed)), slows))
+    h.rising = h.rising + (want.y + lifts - h.rising) * least_of(1, (if h.rising < -3 then 4.5 else 2.6) * dt)
+
+    looks_to = if flat(h.hands.face) is not zero3 then norm(flat(h.hands.face)) else if flat(way) is not zero3 and magnitude(flat(way)) > 0.1 then norm(flat(way)) else f.ahead
+    ahead = eased_to(f.ahead, looks_to, 3.4 * dt)
+    edit g = Figure{..f, up: 1, goes: false, age: if f.age > 960 then dt else f.age + dt, ahead: ahead, look: ahead, lean: scale(f.lean, 1 - 4 * dt), swings: zero3}
+
+    # What stands in the water is met by a body that is there, and not by one with its feet far down.
+    upright = Figure{..g, at: Vec3{x: f.at.x, y: line - f.build.high * hangs, z: f.at.z}}
+    if floats and h.since > 0.5 and way is not zero3 and f.build.legs is 2:
+        caught = catches(Hero{..h, rising: 0, climbs: h.climbs and h.hands.jump}, upright, norm(flat(add(way, scale(ahead, 0.001)))), bodies, space, world)
+        if caught.h.doing is over_edge or caught.h.doing is on_wall: return Moved{h: Hero{..caught.h, from: f.at}, f: Figure{..caught.f, at: f.at, rise: f.at.y}, feet: hanging(f)}
+    speed = kept_out(bodies, space, world, Figure{..g, at: raised(f.at, 0 - step_up * 0.5)}, level, 0, dt)
+    g.speed = speed
+
+    edit goes_up = h.rising * dt
+    wide = body_width(f)
+    here = Vec3{x: f.at.x + speed.x * dt, y: line, z: f.at.z + speed.z * dt}
+    if goes_up > 0:
+        choose ray(bodies, space, world, here, up3, goes_up + 0.1, wide):
+            some(hit) then:
+                goes_up = clamp(hit.far - 0.1, 0, goes_up)
+                h.rising = 0
+            none then goes_up = goes_up
+    edit now = line + goes_up
+    # At the top it goes with the waves, and no higher than they do.
+    top = h.water
+    if now > top or (floats and asked >= 0):
+        now = now + (top - now) * least_of(1, 9 * dt)
+        if now > top + 0.02 and h.rising > 0: h.rising = 0
+        if floats and asked >= 0: h.rising = h.rising * (1 - least_of(1, 6 * dt))
+    choose ray(bodies, space, world, Vec3{x: here.x, y: line + 0.1, z: here.z}, Vec3{x: 0, y: -1, z: 0}, f.build.high * 1.2, 0.1):
+        some(hit) then:
+            if h.water - hit.at.y < f.build.high * stands_in and hit.normal.y > 0.5:
+                # It can stand here.
+                g.at = Vec3{x: here.x, y: hit.at.y, z: here.z}
+                g.rise = hit.at.y
+                h = goes_to(h, on_ground, g)
+                h.rising = 0
+                feet = feet_of(g)
+                return Moved{h: h, f: g, feet: Feet{foot_left: put_there(feet.foot_left, bodies, space, world, g.at.y), foot_right: put_there(feet.foot_right, bodies, space, world, g.at.y), hand_left: feet.hand_left, hand_right: feet.hand_right}}
+            lowest = hit.at.y + f.build.high * lies
+            if now < lowest:
+                now = lowest
+                h.rising = most_of(0, h.rising)
+        none then now = now
+    g.rise = now
+    g.at = Vec3{x: here.x, y: now - feet_under(h, f), z: here.z}
+    Moved{h: h, f: g, feet: hanging(Figure{..g, at: Vec3{x: here.x, y: now, z: here.z}})}
 
 # Feet that hang under it in the air, so that it is not thought to have lost its ground.
 define hanging(f: Figure) -> Feet: feet_of(f)
@@ -798,7 +909,7 @@ define with_load(was: Hero, f: Figure, edit bodies: Column<Body>, edit world: Wo
 # --- How the skeleton is held ---
 
 define posed_as(h: Hero, f: Figure, feet: Feet, bodies: Column<Body>, world: World) -> Pose:
-    edit p = if h.doing is on_ground then standing_pose(h, f, feet) else if h.doing is in_air then flying_pose(h, f) else if h.doing is over_edge and f.build.legs is 2 then over_pose(h, f) else climbing_pose(h, f)
+    edit p = if h.doing is on_ground then standing_pose(h, f, feet) else if h.doing is in_air then flying_pose(h, f) else if h.doing is in_water then swimming_pose(h, f) else if h.doing is over_edge and f.build.legs is 2 then over_pose(h, f) else climbing_pose(h, f)
     if h.load is not no_one and has_part(bodies, world, h.load): p = arms_round(p, h, f, bodies.items[h.load.slot])
     else if h.thrown < 0.6: p = arms_after(p, h, f)
     if h.blend <= 0: return p
@@ -858,6 +969,37 @@ define other_side(v: Vec3) -> Vec3: Vec3{x: 0 - v.x, y: v.y, z: v.z}
 # the head goes forward.
 define bow(angle: f32) -> Quat: quat_norm(Quat{x: angle * 0.5 - angle * angle * angle / 48, y: 0, z: 0, w: 1 - angle * angle * 0.125})
 define roll(angle: f32) -> Quat: quat_norm(Quat{x: 0, y: 0, z: angle * 0.5 - angle * angle * angle / 48, w: 1 - angle * angle * 0.125})
+
+# Treading water, or strokes that go the way it goes: also straight down.
+define swimming_pose(h: Hero, f: Figure) -> Pose:
+    if f.build.legs is not 2: return pose_of(f, feet_of(f))
+    treads = placed(move_at(move_float, rest(h.since / move_length(move_float))), f)
+    laid = gently(h.laid)
+    if laid <= 0: return treads
+    swims = placed(move_at(move_swim, h.stroke), f)
+    flat_on = dot(f.speed, f.ahead)
+    ahead = most_of(flat_on, 0) + 0.25
+    steep = norm(Vec3{x: 0, y: h.rising, z: ahead})
+    # At the top the waves carry it up and down, and it does not dive for that.
+    sinks = gently((h.water - f.rise) / 0.35)
+    way = norm(Vec3{x: 0, y: steep.y * (if h.rising < 0 then most_of(sinks, gently((0 - h.rising - 0.3) / 0.5)) else sinks), z: steep.z})
+    lay = tilted(swims, f, way)
+    mix_pose(treads, lay, laid)
+
+# The whole of it turned about the line of the water, so that what went ahead goes `way`: up in y
+# and ahead in z.
+define tilted(p: Pose, f: Figure, way: Vec3) -> Pose:
+    side = left_side(f.ahead)
+    # Half the angle from ahead to there.
+    q = quat_norm(Quat{x: 0 - side.x * way.y, y: 0, z: 0 - side.z * way.y, w: 1 + way.z})
+    middle = Vec3{x: f.at.x, y: f.rise, z: f.at.z}
+    Pose{
+        at: add(middle, turn(q, sub(p.at, middle))), hips: quat_times(q, p.hips), chest: quat_times(q, p.chest), head: quat_times(q, p.head), wag: p.wag,
+        arm_left: limb_tilted(q, p.arm_left), arm_right: limb_tilted(q, p.arm_right), leg_left: limb_tilted(q, p.leg_left), leg_right: limb_tilted(q, p.leg_right)}
+
+define limb_tilted(q: Quat, l: Limb) -> Limb: Limb{upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
+
+define move_length(m: Move) -> f32: (m.count - 1) / m.rate
 
 # In the air: off with one leg, the knees up at the top, and the legs down to meet the ground.
 # Who runs takes one long step of it.
@@ -1274,3 +1416,63 @@ define test_time_can_be_turned_back_for_a_hero():
     does(edit c, Hands{..no_hands(), throws: true}, 40)
     does(edit c, Hands{..ahead_now(), jump: true, run: true}, 200)
     require c.crowd.held.items[1] is after
+
+# One hero on a floor with this much water over it.
+define pool(deep: f32) -> Court:
+    edit c = court()
+    water_over(edit c.heroes, c.who, one_id(), deep)
+    c
+
+define floats_at(c: Court) -> f32: c.crowd.figures.items[1].rise
+
+define test_it_swims_where_it_is_too_deep_to_stand():
+    edit c = pool(1)
+    does(edit c, ahead_now(), 120)
+    require doing_now(c) is on_ground and at_now(c).z > 0.6 and at_now(c).z < 3
+    water_over(edit c.heroes, c.who, one_id(), 6)
+    does(edit c, no_hands(), 600)
+    # Air in the chest takes it up, and there it stays.
+    require is_swimming(c.heroes.items[1]) and abs(floats_at(c) - 6) < 0.05
+    was = at_now(c)
+    does(edit c, ahead_now(), 240)
+    require at_now(c).z - was.z > 3 and at_now(c).z - was.z < 6 and abs(floats_at(c) - 6) < 0.05
+
+define test_it_goes_with_the_waves():
+    edit c = pool(6)
+    does(edit c, no_hands(), 600)
+    loop i in 0 until 120:
+        water_over(edit c.heroes, c.who, one_id(), 6 + i / 120)
+        does(edit c, no_hands(), 1)
+    require abs(floats_at(c) - 7) < 0.15
+
+define test_it_dives_to_the_bottom_and_comes_up():
+    edit c = pool(6)
+    does(edit c, no_hands(), 600)
+    does(edit c, Hands{..ahead_now(), grab: true}, 120)
+    require floats_at(c) < 5 and floats_at(c) > 3
+    does(edit c, Hands{..ahead_now(), grab: true}, 600)
+    require is_swimming(c.heroes.items[1]) and floats_at(c) > 0.3 and floats_at(c) < 0.6
+    does(edit c, Hands{..no_hands(), jump: true}, 480)
+    require abs(floats_at(c) - 6) < 0.05
+
+define test_a_wall_under_water_stops_who_swims():
+    edit c = pool(6)
+    _ = add_body(edit c, fixed(box(vec3(8, 20, 2)), vec3(0, 0, 4)))
+    does(edit c, no_hands(), 600)
+    does(edit c, ahead_now(), 400)
+    require is_swimming(c.heroes.items[1]) and at_now(c).z < 3 and at_now(c).z > 2
+
+define test_it_comes_up_on_a_quay():
+    edit c = pool(6)
+    _ = add_body(edit c, fixed(box(vec3(8, 6.4, 24)), vec3(0, 3.2, 15)))
+    does(edit c, no_hands(), 600)
+    does(edit c, ahead_now(), 420)
+    require doing_now(c) is on_ground and abs(at_now(c).y - 6.4) < 0.05
+
+define test_it_finds_its_feet_when_the_water_goes():
+    edit c = pool(6)
+    does(edit c, no_hands(), 600)
+    loop i in 0 until 600:
+        water_over(edit c.heroes, c.who, one_id(), 6 - i / 100)
+        does(edit c, no_hands(), 1)
+    require doing_now(c) is on_ground and abs(at_now(c).y) < 0.05

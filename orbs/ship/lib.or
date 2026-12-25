@@ -3,6 +3,7 @@
 #   zip_of                      a .zip
 #   windows_resource            the icon and the manifest of a Windows program
 #   mac_icon  mac_facts         the icon and the Info.plist of a Mac app
+#   android_facts  android_icons  apk_of  apk_to_sign  apk_signed   an app for Android
 #   one_page  page_facts        a program in a page, and what lets a phone keep it
 #   quoted
 #   picture_size  plain_icon
@@ -10,6 +11,7 @@
 # `orbit package` puts them together. Nothing here touches a disk. See README.md.
 
 use png (png_of, zlib_of, crc_of)
+use encoding (base64_encode, sha256_hex)
 
 # --- Zip ---
 
@@ -150,6 +152,201 @@ define address_of(name: text) -> text:
 
 define escaped(t: text) -> text: replace(replace(replace(replace(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;")
 
+# --- Android ---
+
+# What Android is told about an app, in the binary form of XML that it reads: `name` is what
+# the library is called in lib<name>.so, `title` what people read. The system's own
+# NativeActivity loads the library, so there is no Java. `internet` asks for leave to use it.
+public define android_facts(name: text, title: text, version: text, internet = false) -> text:
+    example part(android_facts("boat", "Boat", "1.0"), 0, 1) is text_of([3])
+    app = "orion.{android_name(name)}"
+    # The numbers are Android's own for these names, and an element's must stand in their order.
+    ids: table of number = {"theme": 16842752, "label": 16842753, "icon": 16842754, "name": 16842755, "hasCode": 16842764, "exported": 16842768, "launchMode": 16842781, "configChanges": 16842783, "value": 16842788, "minSdkVersion": 16843276, "versionCode": 16843291, "versionName": 16843292, "targetSdkVersion": 16843376, "allowBackup": 16843392, "isGame": 16843764, "extractNativeLibs": 16844010}
+    edit words = keys(ids)
+    known = length(words)
+    space = "http://schemas.android.com/apk/res/android"
+    edit body = ""
+    edit open: list of text = []
+    leave = if internet then [["uses-permission", "name", "android.permission.INTERNET"], ["/"]] else []
+    rows: list of list of text = [
+        ["manifest", "versionCode", "#{version_number(version)}", "versionName", version, "package", app],
+        ["uses-sdk", "minSdkVersion", "#29", "targetSdkVersion", "#35"], ["/"]] + leave + [
+        ["application", "label", title, "icon", "@{android_icon_id()}", "hasCode", "no", "allowBackup", "yes", "isGame", "yes", "extractNativeLibs", "no"],
+        # Black behind, without a title. It is told of every change and never begun anew by one.
+        ["activity", "theme", "@16973834", "name", "android.app.NativeActivity", "exported", "yes", "launchMode", "#2", "configChanges", "#1073774591"],
+        ["meta-data", "name", "android.app.lib_name", "value", name], ["/"],
+        ["intent-filter"], ["action", "name", "android.intent.action.MAIN"], ["/"], ["category", "name", "android.intent.category.LAUNCHER"], ["/"], ["/"],
+        ["/"], ["/"], ["/"]]
+    loop row in rows: loop w in row: if not has(words, w): words = append(words, w)
+    words = append(append(words, "android"), space)
+    spot = (w: text) -> number: position_of(words, w)
+    body = xml_piece(256, "{low(spot("android"), 4)}{low(spot(space), 4)}")
+    loop row in rows:
+        if row[0] is "/":
+            last = open[length(open) - 1]
+            open = part(open, 0, length(open) - 1)
+            body = "{body}{xml_piece(259, "{none_here()}{low(spot(last), 4)}")}"
+            continue
+        open = append(open, row[0])
+        edit told = ""
+        loop i in 0 until (length(row) - 1) // 2:
+            key = row[1 + i * 2]
+            says = row[2 + i * 2]
+            of_android = if key is "package" then none_here() else low(spot(space), 4)
+            told = "{told}{of_android}{low(spot(key), 4)}{android_value(says, spot(says))}"
+        body = "{body}{xml_piece(258, "{none_here()}{low(spot(row[0]), 4)}{low(20, 2)}{low(20, 2)}{low((length(row) - 1) // 2, 2)}{low(0, 6)}{told}")}"
+    body = "{body}{xml_piece(257, "{low(spot("android"), 4)}{low(spot(space), 4)}")}"
+    numbers = join(loop i in 0 until known: collect low(ids[words[i]], 4), "")
+    chunk(3, "", "{android_words(words)}{chunk(384, "", numbers)}{body}")
+
+define none_here() -> text: text_of([255, 255, 255, 255])
+define android_icon_id() -> number: 2130771968
+
+define position_of(words: list of text, w: text) -> number:
+    loop i, x in words: if x is w: return i
+    0
+
+# "#2" is a number, "@7" something the system or the app keeps, "yes" and "no" are what they
+# say, and all else is text.
+define android_value(says: text, at: number) -> text:
+    plain = "{none_here()}{text_of([8, 0, 0])}"
+    if says is "yes": return "{plain}{text_of([18])}{none_here()}"
+    if says is "no": return "{plain}{text_of([18])}{low(0, 4)}"
+    rest = part(says, 1, length(says))
+    if starts_with(says, "#"): return "{plain}{text_of([16])}{low(to_whole(rest as number), 4)}"
+    if starts_with(says, "@"): return "{plain}{text_of([1])}{low(to_whole(rest as number), 4)}"
+    "{low(at, 4)}{text_of([8, 0, 0, 3])}{low(at, 4)}"
+
+# What Android's files are made of: a kind, how long what comes first is, how long all is.
+define chunk(kind: number, head: text, body: text) -> text:
+    first = 8 + bytes_count(head)
+    "{low(kind, 2)}{low(first, 2)}{low(first + bytes_count(body), 4)}{head}{body}"
+
+define xml_piece(kind: number, body: text) -> text: chunk(kind, "{low(1, 4)}{none_here()}", body)
+
+define android_words(words: list of text) -> text:
+    edit places = ""
+    edit all = ""
+    loop w in words:
+        places = "{places}{low(bytes_count(all), 4)}"
+        all = "{all}{short_or_long(length_in_java(w))}{short_or_long(bytes_count(w))}{w}{low(0, 1)}"
+    all = "{all}{low(0, (4 - bytes_count(all) % 4) % 4)}"
+    count = length(words)
+    chunk(1, "{low(count, 4)}{low(0, 4)}{low(256, 4)}{low(28 + count * 4, 4)}{low(0, 4)}", "{places}{all}")
+
+define short_or_long(n: number) -> text: if n < 128 then low(n, 1) else text_of([128 | n >> 8, n & 255])
+
+# Java counts in pieces of sixteen bits.
+define length_in_java(t: text) -> number:
+    edit out = 0
+    loop i in 0 until bytes_count(t):
+        c = byte_at(t, i)
+        if c < 128 or c >= 192: out += 1
+        if c >= 240: out += 1
+    out
+
+# "1.2.3" as the whole number that must grow for each version: 1002003.
+define version_number(version: text) -> number:
+    edit out = 0
+    parts = split(version, ".")
+    loop i in 0 until 3:
+        edit n = 0
+        if i < length(parts):
+            loop k in 0 until bytes_count(parts[i]):
+                c = byte_at(parts[i], k)
+                if c < 48 or c > 57: break
+                n = min(n * 10 + c - 48, 999)
+        out = out * 1000 + n
+    max(out, 1)
+
+# Small letters and digits, and no digit first.
+define android_name(name: text) -> text:
+    edit out: list of u8 = [97]
+    loop i in 0 until bytes_count(name):
+        c = byte_at(name, i)
+        if c >= 97 and c <= 122 or c >= 48 and c <= 57: out = append(out, c)
+        else if c >= 65 and c <= 90: out = append(out, c + 32)
+        else: out = append(out, 95)
+    said = text_of(out)
+    first = byte_at(said, min(1, bytes_count(said) - 1))
+    if bytes_count(said) > 1 and first >= 97 and first <= 122 then cut(said, 1, bytes_count(said)) else said
+
+# The table that says which file is the app's picture: res/icon.png.
+public define android_icons(name: text) -> text:
+    example part(android_icons("boat"), 0, 1) is text_of([2])
+    app = "orion.{android_name(name)}"
+    edit wide = ""
+    loop i in 0 until 128: wide = "{wide}{low(if i < bytes_count(app) then to_whole(byte_at(app, i) as number) else 0, 2)}"
+    kinds = android_words(["mipmap"])
+    names = android_words(["icon"])
+    what = chunk(514, "{low(1, 4)}{low(1, 4)}", low(0, 4))
+    # For any screen, and in it the first word of the table's own.
+    which = chunk(513, "{low(1, 4)}{low(1, 4)}{low(88, 4)}{low(64, 4)}{low(0, 60)}", "{low(0, 4)}{low(8, 2)}{low(0, 6)}{text_of([8, 0, 0, 3])}{low(0, 4)}")
+    kept = "{low(127, 4)}{wide}{low(288, 4)}{low(1, 4)}{low(288 + bytes_count(kinds), 4)}{low(1, 4)}{low(0, 4)}"
+    chunk(2, low(1, 4), "{android_words(["res/icon.png"])}{chunk(512, kept, "{kinds}{names}{what}{which}")}")
+
+# The files as an app that is not signed yet. Nothing is packed: the system reads libraries
+# and tables where they lie, and a library must begin on a page of memory, up to 16 KB.
+public define apk_of(files: list of ShipFile) -> text:
+    example bytes_count(apk_of([])) is 22
+    edit parts: list of text = []
+    edit listed: list of text = []
+    edit at = 0
+    loop f in files:
+        size = bytes_count(f.body)
+        named = bytes_count(f.path)
+        even = if ends_with(f.path, ".so") then 16384 else 4
+        # What is left out of the zip's list fills up to there: a field of its own, at least 4 long.
+        fill = (even - (at + 34 + named) % even) % even
+        said = "{low(10, 2)}{low(2048, 2)}{low(0, 2)}{low(0, 2)}{low(33, 2)}{low(crc_of(f.body), 4)}{low(size, 4)}{low(size, 4)}{low(named, 2)}"
+        parts = append(append(parts, "PK{low(1027, 2)}{said}{low(4 + fill, 2)}{f.path}{low(55605, 2)}{low(fill, 2)}{zeros(fill)}"), f.body)
+        listed = append(listed, "PK{low(513, 2)}{low(20, 2)}{said}{low(0, 12)}{low(at, 4)}{f.path}")
+        at += 34 + named + fill + size
+    all = join(listed, "")
+    count = length(files)
+    "{join(parts, "")}{all}PK{low(1541, 2)}{low(0, 4)}{low(count, 2)}{low(count, 2)}{low(bytes_count(all), 4)}{low(at, 4)}{low(0, 2)}"
+
+define zeros(n: number) -> text:
+    edit out: list of u8 = []
+    loop _i in 0 until n: out = append(out, 0)
+    text_of(out)
+
+# What is to be signed, with SHA-256 and RSA, for the app to be let in: Android's "signature
+# scheme v2". `certificate` is the maker's, in the form called DER.
+public define apk_to_sign(apk: text, certificate: text) -> text:
+    example bytes_count(apk_to_sign(apk_of([]), "")) is 56
+    end = bytes_count(apk) - 22
+    from = low_number(apk, end + 16, 4)
+    edit sums: list of text = []
+    loop span in [[0, from], [from, end], [end, end + 22]]:
+        edit at = span[0]
+        loop:
+            if at >= span[1]: break
+            upto = min(at + 1048576, span[1])
+            sums = append(sums, sum_of("{text_of([165])}{low(upto - at, 4)}{cut(apk, at, upto)}"))
+            at = upto
+    sum = sum_of("{text_of([90])}{low(length(sums), 4)}{join(sums, "")}")
+    "{counted(counted("{low(259, 4)}{counted(sum)}"))}{counted(if certificate is "" then "" else counted(certificate))}{counted("")}"
+
+# The app with its signature in it. `key` is the public half of the key, as DER.
+public define apk_signed(apk: text, signed: text, signature: text, key: text) -> text:
+    end = bytes_count(apk) - 22
+    from = low_number(apk, end + 16, 4)
+    signer = "{counted(signed)}{counted(counted("{low(259, 4)}{counted(signature)}"))}{counted(key)}"
+    value = counted(counted(signer))
+    size = 8 + 4 + bytes_count(value) + 8 + 16
+    block = "{low(size, 8)}{low(4 + bytes_count(value), 8)}{low(1896449818, 4)}{value}{low(size, 8)}APK Sig Block 42"
+    "{cut(apk, 0, from)}{block}{cut(apk, from, end + 16)}{low(from + bytes_count(block), 4)}{low(0, 2)}"
+
+define counted(t: text) -> text: "{low(bytes_count(t), 4)}{t}"
+
+define sum_of(t: text) -> text:
+    said = sha256_hex(t)
+    digit = (c: number) -> number: if c > 57 then c - 87 else c - 48
+    edit out: list of u8 = []
+    loop i in 0 until 32: out = append(out, digit(to_whole(byte_at(said, i * 2) as number)) * 16 + digit(to_whole(byte_at(said, i * 2 + 1) as number)))
+    text_of(out)
+
 # --- Pages ---
 
 # `page` with its scripts and files inside it, so that it is one file that opens anywhere.
@@ -195,6 +392,14 @@ define test_an_icon_file_is_taken_apart():
     res = windows_resource(ico, "")
     require bytes_count(res) is 32 + 36 + 40 + 32 + 36
     require cut(res, 64, 67) is "abc" and cut(res, 100, 105) is "defgh"
+
+define test_what_android_calls_an_app():
+    require android_name("Bo-3") is "bo_3" and android_name("3d") is "a3d"
+    require version_number("1.2.3") is 1002003 and version_number("2.0-beta") is 2000000 and version_number("") is 1
+
+define test_a_library_lies_on_a_page_of_its_own():
+    apk = apk_of([ShipFile{path: "AndroidManifest.xml", body: "abcde", runs: false}, ShipFile{path: "lib/arm64-v8a/libboat.so", body: "ELF", runs: false}])
+    require cut(apk, 16384, 16387) is "ELF"
 
 define test_the_first_script_tag_keeps_its_other_words():
     page = one_page("<head></head><script id=\"host\" src=\"a.js\"></script>", "", [ShipFile{path: "a.js", body: "'</script>'", runs: false}], [], "a")

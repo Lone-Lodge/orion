@@ -57,6 +57,7 @@ static char says[1024];
 const char *gpu_says(void) { return orion_text_from_c(says); }
 const char *gpu_name(void) { return orion_text_from_c(device ? device.name.UTF8String : ""); }
 i64 gpu_language(void) { return 2; }
+const char *gpu_told(i64 closely) { (void)closely; return orion_text_from_c(""); }
 
 static i64 fail(NSString *why) {
     snprintf(says, sizeof says, "%s", why.UTF8String);

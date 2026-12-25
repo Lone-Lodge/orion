@@ -319,7 +319,7 @@ ligger i `mind`, och små neurala nät som lär sig medan spelet går i `brain`.
 Spel i planet ritas med `flat`, får sitt ljus av `shine` och sin mark av `tiles`.
 Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`,
 och hår, man och päls i `hair`. Ansikten som ser, känner och pratar gör `face`, med rösten från `voice`,
-och `sculpt` smälter ihop klumpar till en slät form. Berg som formas för hand finns i `clay`.
+och `sculpt` smälter ihop klumpar till en slät form. Berg som formas för hand finns i `clay`, och hela land i `relief`.
 Gelé, bollar som plattas till, plåt som bucklas och lera som tar avtryck finns i `soft`.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
 `tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.

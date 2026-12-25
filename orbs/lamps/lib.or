@@ -1,0 +1,318 @@
+# lamps - hundreds of lamps on the graphics card, where each place asks only those that reach it.
+#
+#   Lamp  Beam  spot  shining_panel
+#   on the card: lay_lamps  lamp_records  shape_of_beam  same_squares
+#   for shaders: Near  lamps_at  lamp_number  near_lamp  aimed_at  closest_on
+#   for shadows: lamp_worth  most_worth  face_ahead  seen_by_lamp  on_a_face  OnFace
+#
+# `render` does all of this by itself with `View.lamps`. See README.md.
+
+use math
+
+# A light that shines `reach` metres around.
+public type Lamp: at: Vec3, reach: f32, colour: Vec3
+
+# A lamp that does not shine all around. `ahead` is the way it shines. A spot fills a cone, `wide` as an
+# angle from side to side with an edge that is `soft` from 0 to 1. A panel is a square that
+# shines, as a window or a screen: `side` and `up` go from its middle to its edges.
+public type Beam: lamp: Lamp, ahead: Vec3, wide: f32, soft: f32, side: Vec3, up: Vec3
+
+public define spot(l: Lamp, ahead: Vec3, wide: f32 = 0.9, soft: f32 = 0.4) -> Beam:
+    example spot(Lamp{at: vec3(0, 3, 0), reach: 9, colour: vec3(5, 5, 5)}, vec3(0, -2, 0)).ahead is vec3(0, -1, 0)
+    require wide > 0 and wide < 3
+    Beam{lamp: l, ahead: norm(ahead), wide: wide, soft: soft, side: vec3(0, 0, 0), up: vec3(0, 0, 0)}
+
+# `across` and `high` are how many metres it is from edge to edge. It stands upright, or, when it shines
+# straight up or down, with its sides along x and z.
+public define shining_panel(l: Lamp, ahead: Vec3, across: f32, high: f32) -> Beam:
+    example shining_panel(Lamp{at: vec3(0, 3, 0), reach: 9, colour: vec3(5, 5, 5)}, vec3(0, 0, 1), 4, 2).up is vec3(0, 1, 0)
+    way = norm(ahead)
+    side = if abs(way.y) > 0.99 then vec3(1, 0, 0) else norm(cross(vec3(0, 1, 0), way))
+    Beam{lamp: l, ahead: way, wide: 3.1, soft: 1, side: scale(side, across / 2), up: scale(cross(way, side), high / 2)}
+
+# --- How they lie on the card ---
+#
+# All of it is one list of `Lamp`, since a page lets a shader read few lists. First three that
+# say where three squares of cells lie on the land round the eye, each four times as wide as the
+# one before. Then three for each lamp: the lamp, what its shadow is like, and what its shape
+# is. Then plain numbers,
+# seven to a `Lamp`: where the list of each cell begins and how long it is, and all those lists.
+
+squares = 3
+# Cells along a side of a square, and how many metres the smallest are.
+cells_across = 32
+cell_metres = 4
+# A lamp may move so far before the cells are counted anew.
+public slack = 0.5
+
+public define lamp_records(count: number) -> number:
+    example lamp_records(10) is 33
+    squares + count * 3
+
+define cell_wide(square: number) -> f32:
+    cell_metres * pow(4, square)
+
+# The corner of a square of cells. It moves four cells at a time, so that it stays for long.
+define corner_of(square: number, eye: Vec3) -> Vec2:
+    wide = cell_wide(square)
+    vec2((floor(eye.x / wide / 4 + 0.5) * 4 - cells_across / 2) * wide, (floor(eye.z / wide / 4 + 0.5) * 4 - cells_across / 2) * wide)
+
+# Whether the cells have to be counted anew when the eye has gone from one place to another.
+public define same_squares(one_eye: Vec3, other: Vec3) -> truth:
+    example same_squares(vec3(0, 0, 0), vec3(1, 50, 1)) is true
+    all(count(squares), (i: number) -> truth: corner_of(i, one_eye) is corner_of(i, other))
+
+define count(n: number) -> list of number: loop i in 0 until n: collect i
+
+# The whole list for the card, without shadows. Only `lamp_records` of it change when a lamp gets
+# another colour or shadow.
+public define lay_lamps(lamps: list of Lamp, eye: Vec3) -> list of Lamp:
+    example length(lay_lamps([], vec3(0, 0, 0))) > 3 is true
+    base = lamp_records(length(lamps))
+    cells = cells_across * cells_across
+    # Which lamp reaches which cell, in the order of the lamps.
+    edit cell_of: list of number = []
+    edit lamp_of: list of number = []
+    edit many = loop _i in 0 until cells * squares: collect 0
+    loop square in 0 until squares:
+        wide = cell_wide(square)
+        corner = corner_of(square, eye)
+        loop i, l in lamps:
+            r = l.reach + slack
+            x = l.at.x - corner.x
+            z = l.at.z - corner.y
+            loop row in max(to_whole(floor((z - r) / wide)), 0) until min(to_whole(floor((z + r) / wide)) + 1, cells_across):
+                loop column in max(to_whole(floor((x - r) / wide)), 0) until min(to_whole(floor((x + r) / wide)) + 1, cells_across):
+                    # From the lamp to what is closest of the cell.
+                    dx = x - clamp(x, column * wide, (column + 1) * wide)
+                    dz = z - clamp(z, row * wide, (row + 1) * wide)
+                    if dx * dx + dz * dz < r * r:
+                        cell = (square * cells_across + row) * cells_across + column
+                        cell_of = append(cell_of, cell)
+                        lamp_of = append(lamp_of, i)
+                        many[cell] = many[cell] + 1
+    edit values: list of f32 = []
+    edit next: list of number = []
+    edit from = cells * squares * 2
+    loop n in many:
+        values = append(values, from as f32)
+        values = append(values, n as f32)
+        next = append(next, from)
+        from += n
+    edit listed: list of f32 = loop _i in 0 until length(cell_of): collect 0 as f32
+    loop i, cell in cell_of:
+        listed[next[cell] - cells * squares * 2] = lamp_records(lamp_of[i]) as f32
+        next[cell] = next[cell] + 1
+    values = values + listed
+    loop _i in 0 until 6: values = append(values, 0 as f32)
+    heads = loop square in 0 until squares:
+        corner = corner_of(square, eye)
+        collect Lamp{at: vec3(corner.x, corner.y, cell_wide(square)), reach: square * cells * 2, colour: vec3(base, 0, 0)}
+    edit both: list of Lamp = []
+    loop l in lamps:
+        both = append(both, l)
+        both = append(both, no_shadow)
+        both = append(both, all_around)
+    packed = loop i in 0 until length(values) // 7:
+        k = i * 7
+        collect Lamp{at: vec3(values[k], values[k + 1], values[k + 2]), reach: values[k + 3], colour: vec3(values[k + 4], values[k + 5], values[k + 6])}
+    heads + both + packed
+
+# What lies after a lamp that has no shadow.
+public no_shadow = Lamp{at: Vec3{x: 0, y: 0, z: 0}, reach: -1, colour: Vec3{x: 0, y: 0, z: 0}}
+
+# What lies after that for a lamp that shines all around.
+public all_around = Lamp{at: Vec3{x: 0, y: 0, z: 0}, reach: -2, colour: Vec3{x: 0, y: 0, z: 0}}
+
+# And for one that does not. A spot is the way it shines, the cosine where its light ends and
+# where it is whole; a panel is its side, how high it is, and the way it shines.
+public define shape_of_beam(b: Beam) -> Lamp:
+    example shape_of_beam(spot(Lamp{at: vec3(0, 3, 0), reach: 9, colour: vec3(5, 5, 5)}, vec3(0, -1, 0))).at is vec3(0, -1, 0)
+    if magnitude(b.side) > 0: return Lamp{at: b.side, reach: 2 + magnitude(b.up), colour: b.ahead}
+    Lamp{at: b.ahead, reach: cos(b.wide * 0.5), colour: vec3(cos(b.wide * 0.5 * (1 - 0.9 * clamp(b.soft, 0.05, 1))), 0, 0)}
+
+# --- For shaders ---
+
+# The lamps that may reach a place: how many, and where the list of them is.
+public type Near: count: number, from: number, base: number
+
+# Every lamp that reaches `place` is among them, and a few more.
+public define lamps_at(place: Vec3, lamps: list of Lamp) -> Near:
+    example lamps_at(vec3(1, 0, 1), lay_lamps([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}], vec3(0, 0, 0))).count is 1
+    loop i in 0 until squares:
+        h = lamps[i]
+        if h.at.z <= 0: return Near{count: 0, from: 0, base: 0}
+        x = floor((place.x - h.at.x) / h.at.z)
+        z = floor((place.z - h.at.y) / h.at.z)
+        if x >= 0 and z >= 0 and x < cells_across and z < cells_across:
+            base = to_whole(h.colour.x)
+            at = to_whole(h.reach + (z * cells_across + x) * 2)
+            return Near{count: to_whole(value_at(lamps, base, at + 1)), from: to_whole(value_at(lamps, base, at)), base: base}
+    Near{count: 0, from: 0, base: 0}
+
+define value_at(lamps: list of Lamp, base: number, n: number) -> f32:
+    l = lamps[base + n // 7]
+    k = n % 7
+    if k is 0 then l.at.x else if k is 1 then l.at.y else if k is 2 then l.at.z else if k is 3 then l.reach else if k is 4 then l.colour.x else if k is 5 then l.colour.y else l.colour.z
+
+# Where in `lamps` number `i` of them lies. The one after it is what its shadow is like, and the
+# one after that what its shape is.
+public define lamp_number(near: Near, i: number, lamps: list of Lamp) -> number:
+    example lamp_number(lamps_at(vec3(1, 0, 1), lay_lamps([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}], vec3(0, 0, 0))), 0, lay_lamps([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}], vec3(0, 0, 0))) is 3
+    to_whole(value_at(lamps, near.base, near.from + i))
+
+public define near_lamp(near: Near, i: number, lamps: list of Lamp) -> Lamp:
+    example near_lamp(lamps_at(vec3(1, 0, 1), lay_lamps([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}], vec3(0, 0, 0))), 0, lay_lamps([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}], vec3(0, 0, 0))).reach is 5
+    lamps[lamp_number(near, i, lamps)]
+
+# How much of a lamp's light goes towards a place, 0 to 1. `shape` is what lies two after it.
+public define aimed_at(l: Lamp, shape: Lamp, place: Vec3) -> f32:
+    example aimed_at(Lamp{at: vec3(0, 3, 0), reach: 9, colour: vec3(5, 5, 5)}, all_around, vec3(4, 0, 0)) is 1
+    if shape.reach < -1.5: return 1
+    # A panel shines from what is closest of it.
+    if is_panel(shape): return max(dot(norm(sub(place, closest_on(l, shape, place, vec3(0, 0, 0)))), shape.colour), 0)
+    way = norm(sub(place, l.at))
+    t = clamp((dot(way, shape.at) - shape.reach) / max(shape.colour.x - shape.reach, 0.0001), 0, 1)
+    t * t * (3 - 2 * t)
+
+define is_panel(shape: Lamp) -> truth: shape.reach >= 2
+
+# The place on a lamp that is closest to where `way` from `place` meets it: its middle, but for
+# a panel, which mirrors as a square. With `way` 0 what is closest to the place itself.
+public define closest_on(l: Lamp, shape: Lamp, place: Vec3, way: Vec3) -> Vec3:
+    example closest_on(Lamp{at: vec3(0, 3, 0), reach: 9, colour: vec3(5, 5, 5)}, all_around, vec3(4, 0, 0), vec3(0, 1, 0)) is vec3(0, 3, 0)
+    if not is_panel(shape): return l.at
+    side = shape.at
+    out = shape.colour
+    along = magnitude(side)
+    high = shape.reach - 2
+    right = scale(side, 1 / max(along, 0.0001))
+    up = cross(out, right)
+    from = sub(place, l.at)
+    # How far it is along the way to where the panel lies.
+    goes = dot(way, out)
+    off = dot(from, out)
+    far = if goes < -0.0001 then 0 - off / goes else 0
+    hit = add(from, scale(way, far))
+    add(l.at, add(scale(right, clamp(dot(hit, right), 0 - along, along)), scale(up, clamp(dot(hit, up), 0 - high, high))))
+
+# --- Which of them throw shadows ---
+
+# How much a lamp does for the picture: how bright it is and how much of the picture it lights.
+# 0 for one so far away that nobody sees its shadows.
+public define lamp_worth(l: Lamp, eye: Vec3, ahead: Vec3) -> f32:
+    example lamp_worth(Lamp{at: vec3(0, 0, -500), reach: 5, colour: vec3(1, 1, 1)}, vec3(0, 0, 0), vec3(0, 0, -1)) is 0
+    to = sub(l.at, eye)
+    away = max(magnitude(to), l.reach)
+    if away > l.reach * 14: return 0
+    seen = if dot(to, ahead) < 0 - l.reach then 0.1 else 1
+    max(l.colour.x, max(l.colour.y, l.colour.z)) * l.reach * l.reach / (away * away) * seen
+
+# The numbers of up to `most` of those that are worth the most, the best first.
+public define most_worth(worths: list of f32, most: number) -> list of number:
+    example most_worth([1, 5, 0, 3], 2) is [1, 3]
+    edit left = worths
+    edit best: list of number = []
+    loop _i in 0 until min(most, length(worths)):
+        edit top = 0
+        loop i, w in left:
+            if w > left[top]: top = i
+        if left[top] <= 0: break
+        best = append(best, top)
+        left[top] = 0
+    best
+
+# --- What a lamp sees: six pictures, one for each way ---
+
+# Along x, against it, up, down, along z and against it.
+public define face_ahead(face: number) -> Vec3:
+    example face_ahead(3) is vec3(0, -1, 0)
+    if face is 0 then vec3(1, 0, 0) else if face is 1 then vec3(-1, 0, 0) else if face is 2 then vec3(0, 1, 0) else if face is 3 then vec3(0, -1, 0) else if face is 4 then vec3(0, 0, 1) else vec3(0, 0, -1)
+
+define face_up(face: number) -> Vec3:
+    if face is 2 or face is 3 then vec3(0, 0, 1) else vec3(0, 1, 0)
+
+# Each sees a little more than its sixth, so that the pixels beside the edge are there too.
+face_wide = 1.05
+
+# As a matrix. What is closer than `near` is left out, or a lamp would be in the dark in its own
+# lantern.
+public define seen_by_lamp(at: Vec3, reach: f32, face: number) -> Mat4:
+    example mat_point(seen_by_lamp(vec3(1, 1, 1), 10, 0), vec3(6, 1, 1)).x is 0
+    near = min(0.5, reach * 0.05)
+    deep = reach / (near - reach)
+    zoom = 1 / face_wide
+    mat_times(Mat4{a: vec4(zoom, 0, 0, 0), b: vec4(0, zoom, 0, 0), c: vec4(0, 0, deep, -1), d: vec4(0, 0, deep * near, 0)}, mat_view(at, add(at, face_ahead(face)), face_up(face)))
+
+# Which of the six, where in it from -1 to 1 with y up, and how many metres ahead.
+public type OnFace: face: number, x: f32, y: f32, deep: f32
+
+# `d` is the way from the lamp to the place.
+public define on_a_face(d: Vec3) -> OnFace:
+    example on_a_face(vec3(0, -3, 0)).deep is 3
+    wide = max(abs(d.x), max(abs(d.y), abs(d.z)))
+    face = if abs(d.y) >= wide then (if d.y > 0 then 2 else 3) else if abs(d.x) >= wide then (if d.x > 0 then 0 else 1) else if d.z > 0 then 4 else 5
+    behind = scale(face_ahead(face), -1)
+    right = cross(face_up(face), behind)
+    k = 1 / max(wide * face_wide, 0.00001)
+    OnFace{face: face, x: dot(d, right) * k, y: dot(d, cross(behind, right)) * k, deep: wide}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define many_lamps(n: number) -> list of Lamp:
+    loop i in 0 until n: collect Lamp{at: vec3(i * 37 % 211 - 100, 3, i * 53 % 307 - 150), reach: 3 + i % 9, colour: vec3(1, 0.7, 0.4)}
+
+define test_every_lamp_that_reaches_a_place_is_found_there():
+    lamps = many_lamps(300)
+    laid = lay_lamps(lamps, vec3(10, 5, -20))
+    edit listed = 0
+    loop i in 0 until 400:
+        place = vec3(i * 17 % 260 - 130, i % 5, i * 29 % 330 - 165)
+        near = lamps_at(place, laid)
+        edit found: list of number = []
+        loop k in 0 until near.count: found = append(found, (lamp_number(near, k, laid) - squares) // 3)
+        loop n, l in lamps:
+            if distance(l.at, place) < l.reach: require has(found, n)
+        listed += near.count
+    # And not all of them: a place asks a few.
+    require listed < 400 * 12
+
+define test_a_lamp_that_moves_a_little_is_still_found():
+    l = Lamp{at: vec3(3.9, 1, 0.1), reach: 4, colour: vec3(1, 1, 1)}
+    laid = lay_lamps([l], vec3(0, 0, 0))
+    require lamps_at(vec3(8.3, 1, 0.1), laid).count is 1
+
+define test_a_shader_finds_a_place_where_the_matrix_put_it():
+    at = vec3(2, 3, -4)
+    loop i in 0 until 200:
+        d = vec3(i * 7 % 19 - 9.3, i * 11 % 17 - 8.2, i * 13 % 23 - 11.4)
+        on = on_a_face(d)
+        place = add(at, d)
+        seen = mat_vec4(seen_by_lamp(at, 30, on.face), vec4(place.x, place.y, place.z, 1))
+        require abs(seen.x / seen.w - on.x) < 0.001 and abs(seen.y / seen.w - on.y) < 0.001
+        require abs(seen.w - on.deep) < 0.001
+        require abs(on.x) < 1 and abs(on.y) < 1
+
+define test_shadows_go_to_what_is_close_and_bright():
+    lamp = Lamp{at: vec3(0, 0, -10), reach: 8, colour: vec3(1, 1, 1)}
+    here = lamp_worth(lamp, vec3(0, 0, 0), vec3(0, 0, -1))
+    require here > lamp_worth(Lamp{..lamp, at: vec3(0, 0, -30)}, vec3(0, 0, 0), vec3(0, 0, -1))
+    require here > lamp_worth(Lamp{..lamp, at: vec3(0, 0, 10)}, vec3(0, 0, 0), vec3(0, 0, -1))
+    require here < lamp_worth(Lamp{..lamp, colour: vec3(3, 1, 1)}, vec3(0, 0, 0), vec3(0, 0, -1))
+
+define test_a_spot_shines_where_it_is_aimed():
+    b = spot(Lamp{at: vec3(0, 4, 0), reach: 9, colour: vec3(5, 5, 5)}, vec3(0, -1, 0), 1.0)
+    shape = shape_of_beam(b)
+    require aimed_at(b.lamp, shape, vec3(0, 0, 0)) is 1
+    # Half the angle is half a radian: 2.18 metres to the side on the ground.
+    require aimed_at(b.lamp, shape, vec3(2.1, 0, 0)) > 0
+    require aimed_at(b.lamp, shape, vec3(2.3, 0, 0)) is 0
+    require aimed_at(b.lamp, shape, vec3(0, 8, 0)) is 0
+
+define test_a_panel_is_met_where_it_is():
+    b = shining_panel(Lamp{at: vec3(0, 2, 0), reach: 9, colour: vec3(5, 5, 5)}, vec3(0, 0, 1), 4, 2)
+    shape = shape_of_beam(b)
+    require distance(closest_on(b.lamp, shape, vec3(1, 2.5, 3), vec3(0, 0, -1)), vec3(1, 2.5, 0)) < 0.001
+    # Beside it the edge is closest.
+    require distance(closest_on(b.lamp, shape, vec3(9, 9, 3), vec3(0, 0, 0)), vec3(2, 3, 0)) < 0.001
+    require aimed_at(b.lamp, shape, vec3(0, 2, -1)) is 0

@@ -15,7 +15,7 @@ headers = Path(sys.argv[1])
 used = (root / "runtime/gpu_vulkan.c").read_text()
 
 platform = (headers / "vk_platform.h").read_text()
-core = "\n".join((headers / name).read_text() for name in ("vulkan_core.h", "vulkan_win32.h", "vulkan_xlib.h"))
+core = "\n".join((headers / name).read_text() for name in ("vulkan_core.h", "vulkan_win32.h", "vulkan_xlib.h", "vulkan_android.h"))
 core = re.sub(r"/\*.*?\*/|//[^\n]*", "", core, flags=re.S)
 
 # Every declaration by the names it declares.
@@ -73,9 +73,9 @@ for at in sorted(wanted):
         body = "\n".join(
             line for line in lines
             if not (m := re.match(r"\s*(\w+)\s*=", line)) or m.group(1) in words or "_MAX_ENUM" in m.group(1))
-    for system, word in (("_WIN32", "Win32"), ("__linux__", "Xlib")):
+    for system, word in (("defined(_WIN32)", "Win32"), ("defined(__linux__) && !defined(__ANDROID__)", "Xlib"), ("defined(__ANDROID__)", "Android")):
         if word in body and at not in members:
-            body = f"#ifdef {system}\n{body}\n#endif"
+            body = f"#if {system}\n{body}\n#endif"
     out.append(body)
 platform = re.sub(r"/\*.*?\*/|//[^\n]*", "", platform, flags=re.S)
 text = ("/* Vulkan as runtime/gpu_vulkan.c uses it, cut out of Khronos' headers by\n"

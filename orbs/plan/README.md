@@ -33,7 +33,7 @@ town = build(lines_to_build(p.land), ground_of(p.land), plan_rules(p))
 
 `castle_lines` is for a ring on any ground, also a rock of [`clay`](../clay): a wall with towers and a gate, a
 keep with turrets and houses in between, that keep to where there is something to stand on. A dot is a tower. Build
-them with `castle_rules`.
+them with `castle_rules` `plain_castle_rules`.
 
 `town_lines` and `forest_lines` answer with the small lines alone, for somebody who wants
 to change them before they are built.
@@ -50,7 +50,7 @@ _ = rebuild_near(edit built, lines_to_build(p.land), ground_of(p.land), plan_rul
 | | |
 |---|---|
 | plan | `new_plan` `planned` `plan_biomes` |
-| lines | `draw_plan` `town_lines` `forest_lines` `castle_lines` |
+| lines | `draw_plan` `town_lines` `forest_lines` `castle_lines` `field_lines` |
 | rules | `plan_rules` `plain_plan_rules` `castle_rules` |
 
 ## What it does not do

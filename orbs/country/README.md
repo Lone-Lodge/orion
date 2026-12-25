@@ -21,7 +21,7 @@ draw_scene(edit render, v, country_copies(art, light.stars) + my_own)
 - **`change_lines` may be called at any time**, also while somebody drags a line. Set `held`
   while they do.
 - **It is an ordinary list of `Copies`**: put the game's own things after it.
-- Windows and lanterns shine at night, and under the ground the eye gets used to the dark.
+- Windows and lanterns shine at night, all of them, and lanterns throw shadows. Under the ground the eye gets used to the dark.
 
 | | |
 |---|---|

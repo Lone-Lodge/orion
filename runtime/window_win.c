@@ -171,9 +171,27 @@ static wchar_t *wide_text(const char *t) {
     return out;
 }
 
+/* Shows what stands in the window before the game does: seen first when its messages are taken. */
+static void show_name(void) {
+    InvalidateRect(window, NULL, FALSE);
+    UpdateWindow(window);
+    for (MSG m; PeekMessageW(&m, window, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+    GdiFlush();
+}
+
 i64 wnd_title(const char *title) {
-    if (window) SetWindowTextW(window, wide_text(title));
+    if (!window) return 0;
+    SetWindowTextW(window, wide_text(title));
+    if (!begun) show_name();
     return 0;
+}
+
+/* A program asks LANG what people speak. Windows says it elsewhere. */
+__attribute__((constructor)) static void tongue(void) {
+    wchar_t wide[LOCALE_NAME_MAX_LENGTH];
+    char name[LOCALE_NAME_MAX_LENGTH];
+    if (getenv("LANG") || !GetUserDefaultLocaleName(wide, LOCALE_NAME_MAX_LENGTH)) return;
+    if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, name, sizeof name, NULL, NULL)) _putenv_s("LANG", name);
 }
 
 i64 wnd_open(const char *title, i64 wide, i64 high) {
@@ -203,10 +221,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     width = inside.right;
     height = inside.bottom;
     still_open = 1;
-    /* What stands in it is seen first when its messages are taken. */
-    UpdateWindow(window);
-    for (MSG m; PeekMessageW(&m, window, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
-    GdiFlush();
+    show_name();
     return 1;
 }
 

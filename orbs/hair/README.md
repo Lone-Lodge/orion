@@ -67,5 +67,4 @@ than are seen, say so in `fine`: `now.render.height / s.height`.
 
 - Strands against each other: hair has no thickness of its own but that of `near`.
 - Strands between the moved ones do not know what is hard, so give `near` a little room.
-- Shadows from lamps, as all in `render`.
 - Plaits and what is tied up: hold them with a `cloth` or a mesh.
