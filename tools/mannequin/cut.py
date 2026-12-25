@@ -77,7 +77,7 @@ def slope(V, T, s):
     return o / np.maximum(q, 1e-12)
 
 
-def dressed(sex, muscle, weight, thick=0.0052, jaw=1.0, hs=1.0, also=None):
+def dressed(sex, muscle, weight, jaw=1.0, hs=1.0, also=None):
     v, t, L, j, raw, g = skin(sex, muscle, weight)
     top = raw[np.unique(g["body"])][:, 1].max()
     o = np.array([0, top - 0.217 * hs, 0.052])
@@ -86,6 +86,11 @@ def dressed(sex, muscle, weight, thick=0.0052, jaw=1.0, hs=1.0, also=None):
         v = smooth(v, L, ((v[:, 1] > o[1] - 0.05) & (abs(v[:, 0]) < 0.11)).astype(float), k)
     B = bones_of(j)
     part = parts(v, B, o, j)
+    # What is hard is calm: no muscle shows through it.
+    left = v * np.where(v[:, :1] < 0, [-1, 1, 1], 1)
+    hand = ss(-0.02, 0.0, -loc(left, B["hand"])[:, 1]) * (part == 1)
+    calm = (1 - hand) * ss(0.10, 0.16, v[:, 1]) * (1 - ss(o[1] - 0.09, o[1] - 0.05, v[:, 1]) * (part == 3))
+    v = smooth(v, L, calm, 45)
     P = panels(v, part, B, j, o, hs, sex)
     S = np.stack([p[2] for p in P], 1)
     mats = np.array([p[1] for p in P])
@@ -104,7 +109,9 @@ def dressed(sex, muscle, weight, thick=0.0052, jaw=1.0, hs=1.0, also=None):
         more, V = also(v, t, S, [p[0] for p in P], B, j, o, part)
         base = A.shape[1]
         A = np.concatenate([A, more], 1)
-    for c in (0.0, 0.0012, 0.0030):
+    V, T, A = cut_at(V, T, A, A[:, 0], 0.0)
+    A[:, 0] = from_rim(V, T, A[:, 0])
+    for c in LEVELS:
         V, T, A = cut_at(V, T, A, A[:, 0], c)
     # a line at a time: first where it is, and then its two sides
     for i in range(m):
@@ -113,18 +120,47 @@ def dressed(sex, muscle, weight, thick=0.0052, jaw=1.0, hs=1.0, also=None):
         far = np.where(A[:, 7 + m + i] > 0.99, abs(A[:, c]), 0.05)
         far = np.maximum(far, np.minimum(0.05, 0.0045 - A[:, 0]))
         A = np.concatenate([A, far[:, None]], 1)
-        for e in (0.0008, 0.0019):
+        for e in (0.0006, 0.0014):
             V, T, A = cut_at(V, T, A, A[:, -1], e)
         A[:, 1] = np.minimum(A[:, 1], A[:, -1])
         A = A[:, :-1]
     return V, T, A, mats, P, B, j, o, part
 
 
-def raised(V, T, A, mats, thick=0.0052):
+# How high it is, by how far in from the rim: a round list in the groove, a wall, and the panel.
+LEVELS = (-0.0056, -0.0044, -0.0030, -0.0016, -0.0005, 0.0007, 0.0022, 0.0060)
+EDGE = np.array(
+    [
+        [-0.0056, 0.0],
+        [-0.0044, 0.0015],
+        [-0.0030, 0.0021],
+        [-0.0016, 0.0015],
+        [-0.0005, -0.0004],
+        [0.0, 0.0],
+        [0.0007, 0.0027],
+        [0.0022, 0.0036],
+        [0.0060, 0.0038],
+    ]
+)
+
+
+def from_rim(V, T, s):
+    """metres to the nearest rim, less than 0 outside of the panels"""
+    from scipy.spatial import cKDTree
+
+    e = np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1), axis=0)
+    e = e[(abs(s[e]) < 1e-9).all(1)]
+    a, b = V[e[:, 0]], V[e[:, 1]]
+    at = np.concatenate([a + (b - a) * q for q in np.linspace(0, 1, 9)])
+    return np.where(abs(s) < 1e-9, 0, np.sign(s) * cKDTree(at).query(V)[0])
+
+
+def raised(V, T, A, mats):
     s = A[:, 0]
-    up = np.interp(s, [-0.001, 0, 0.0012, 0.0030, 0.006], [0, 0, 0.72, 0.95, 1]) * thick
     kind = mats[np.clip(np.round(A[:, 2]).astype(int), 0, len(mats) - 1)]
-    glow = (kind == GLOW) & (s > -0.002)
-    up = np.where(glow, thick + np.interp(s, [-0.002, 0, 0.0012, 0.003], [0, -0.0012, 0.0, 0.0008]), up)
-    dig = np.interp(A[:, 1], [0, 0.0008, 0.0019], [0.0016, 0.0014, 0]) * np.clip(s / 0.003, 0, 1)
+    up = np.interp(s, EDGE[:, 0], EDGE[:, 1])
+    # Small plates and what is darker lie lower.
+    up = np.where((s > 0) & (kind == SECOND), up * 0.72, up)
+    up = np.where((s > 0) & (kind == GLASS), up * 0.5, up)
+    dig = np.interp(A[:, 1], [0, 0.0006, 0.0014], [0.0012, 0.0011, 0]) * np.clip(s / 0.003, 0, 1)
     return V + nrm(A[:, 4:7]) * (up - dig)[:, None]

@@ -4,7 +4,7 @@
 
 ```sh
 python3 -m venv /tmp/v && /tmp/v/bin/pip install bpy scipy
-/tmp/v/bin/python tools/mannequin/make.py <folder>    # half a minute
+/tmp/v/bin/python tools/mannequin/make.py <folder>    # a minute and a half
 ```
 
 `<folder>` holds files from `makehuman/data` in
@@ -14,8 +14,8 @@ MakeHuman's own LICENSE.md. No code of MakeHuman's is used, and nothing of anybo
 
 1. `body.py` mixes a body of a sex, muscle and weight, with its joints.
 2. `skin.py` makes one closed skin of it: no eyes, no mouth, calm feet and belly.
-3. `head.py` draws the head out to a mask that is only worked out.
+3. `head.py` draws the head out to a helmet that is only worked out.
 4. `panels.py` says where every panel and seam is, from the joints, so any body gets them.
-5. `cut.py` cuts the skin along their rims, lifts them half a centimetre and digs the seams.
+5. `cut.py` cuts the skin along their rims, lifts them, lays a list of rubber round each and digs the seams.
 6. `rig.py` binds each corner to four bones at the most: what is hard follows one, and what lies between is
-   filled in as heat spreads. Then it is made coarser twice, and the shade in every fold is worked out.
+   filled in as heat spreads. `mark` puts the stars on the chest. Then it is made coarser twice, and the shade in every fold is worked out.

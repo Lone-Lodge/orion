@@ -18,6 +18,14 @@ server.listen(0, '127.0.0.1', async () => {
   const context = await browser.newContext({ viewport: { width: 320, height: 200 }, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log(`FAIL ${e.message}`));
+  // A shader made at once holds up all of the browser; those made side by side do not.
+  await page.addInitScript(() => {
+    globalThis.madeAtOnce = 0;
+    for (const how of ['createRenderPipeline', 'createComputePipeline']) {
+      const make = GPUDevice.prototype[how];
+      GPUDevice.prototype[how] = function (plan) { globalThis.madeAtOnce++; return make.call(this, plan); };
+    }
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
   const until = Date.now() + 280000;
@@ -57,8 +65,10 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|face: lived|soft: drawn|water: drawn|patchwork: drawn|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|face: lived|soft: drawn|water: drawn|patchwork: drawn|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
+  const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
+  if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);
   await browser.close();
   server.close();
 });

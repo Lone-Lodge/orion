@@ -33,6 +33,7 @@ int PAGE(card_buffer)(const void *items, int bytes);
 int PAGE(card_room)(int bytes);
 void PAGE(card_buffer_set)(int id, const void *items, int bytes);
 void PAGE(card_buffer_part)(int id, int at, const void *items, int bytes);
+void PAGE(card_ready)(void);
 void PAGE(card_read)(int id, void *items, int bytes);
 int PAGE(card_picture)(int width, int height, const void *pixels);
 int PAGE(card_light_picture)(int width, int height);
@@ -115,16 +116,24 @@ void *gpu_pixels(i64 id) {
     page_card_read((int)id, (void *)list_items(list), count * 4);
     return list;
 }
+/* New shaders are made ready side by side, and waited for when one of them is used. */
+static int shaders_new;
+static void shaders_ready(void) {
+    if (!shaders_new) return;
+    shaders_new = 0;
+    page_card_ready();
+}
 i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, const void *pixel_words, const char *shapes, i64 how) {
+    shaders_new = 1;
     return page_card_look(corners, text_bytes(corners), pixels, text_bytes(pixels), (int)how);
 }
-i64 gpu_work(const char *turns, const void *words, const char *shapes) { return page_card_work(turns, text_bytes(turns)); }
+i64 gpu_work(const char *turns, const void *words, const char *shapes) { shaders_new = 1; return page_card_work(turns, text_bytes(turns)); }
 i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) { page_card_give((int)slot, (int)id, (int)(count * bytes)); return 0; }
 i64 gpu_clear(double r, double g, double b, double a) { page_card_clear(r, g, b, a); return 0; }
 i64 gpu_target(i64 id) { page_card_target((int)id); return 0; }
-i64 gpu_draw(i64 look, i64 corners, i64 items) { page_card_draw((int)look, (int)corners, (int)items); return 0; }
-i64 gpu_draw_counted(i64 look, i64 counted) { page_card_draw_counted((int)look, (int)counted); return 0; }
-i64 gpu_run(i64 work, i64 turns) { page_card_run((int)work, (int)turns); return 0; }
-i64 gpu_run_counted(i64 work, i64 counted) { page_card_run_counted((int)work, (int)counted); return 0; }
+i64 gpu_draw(i64 look, i64 corners, i64 items) { shaders_ready(); page_card_draw((int)look, (int)corners, (int)items); return 0; }
+i64 gpu_draw_counted(i64 look, i64 counted) { shaders_ready(); page_card_draw_counted((int)look, (int)counted); return 0; }
+i64 gpu_run(i64 work, i64 turns) { shaders_ready(); page_card_run((int)work, (int)turns); return 0; }
+i64 gpu_run_counted(i64 work, i64 counted) { shaders_ready(); page_card_run_counted((int)work, (int)counted); return 0; }
 i64 gpu_forget(i64 id) { page_card_forget((int)id); return 0; }
 i64 gpu_there(i64 id) { return page_card_there((int)id); }

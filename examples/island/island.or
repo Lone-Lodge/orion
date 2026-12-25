@@ -74,7 +74,7 @@ define seen_at(what: Sight, at: Vec3, wide: f32) -> Seen: Seen{what: what, at: a
 type Sight: boom, thud, plump, throw_water, steam, falls_in
 
 # What never changes: the ground, and what is built on it that nobody can break.
-type Place: land: Terrain, paved: list of Built, book: Book, minds: MindBook, caves: list of Cave, walls: list of CaveTile, manne: Manne
+type Place: land: Terrain, paved: list of Built, book: Book, minds: MindBook, caves: list of Cave, walls: list of CaveTile, manne: Manne, heights: list of f32
 
 tick = 0.016666667
 dam_at = -9.6
@@ -150,7 +150,7 @@ define new_place() -> Place:
     caves = [new_cave(tunnel_from(1, under_the_hill), ground)]
     edit dug = new_dug()
     require dig(edit dug, caves, ground, (at: Vec3) -> Vec3: paint_there(p.land, at), begins_at, 10000)
-    Place{manne: ask_body(), caves: caves, walls: dug.tiles, land: p.land, paved: build(lines_to_build(p.land), ground_of(p.land), plan_rules(p)), book: book, minds: minds_of_island(book)}
+    Place{manne: ask_body(), heights: land_heights(p.land), caves: caves, walls: dug.tiles, land: p.land, paved: build(lines_to_build(p.land), ground_of(p.land), plan_rules(p)), book: book, minds: minds_of_island(book)}
 
 # As bare as the ground is steep there.
 define paint_there(land: Terrain, p: Vec3) -> Vec3:
@@ -168,7 +168,7 @@ define is_under(place: Place, p: Vec3) -> truth: p.y < high_at(place.land, p) - 
 
 # The ground with a hole at each mouth, and the walls of the cave, for all that falls and rolls.
 define add_ground(edit g: Isle, place: Place):
-    corners = loop i, h in land_heights(place.land): collect Corner{at: add(land_low, vec3(i % land_across, h, i // land_across)), facing: vec3(0, 1, 0), on: vec2(0, 0)}
+    corners = loop i, h in place.heights: collect Corner{at: add(land_low, vec3(i % land_across, h, i // land_across)), facing: vec3(0, 1, 0), on: vec2(0, 0)}
     edit faces: list of Face = []
     loop row in 0 until land_across - 1:
         loop i in row * land_across until row * land_across + land_across - 1:
@@ -198,8 +198,10 @@ define add_hard(edit g: Isle, corners: list of Corner, faces: list of Face):
     put(edit g.bodies, g.who, id, fixed(shape, vec3(0, 0, 0)))
 
 define land_heights(land: Terrain) -> list of f32:
-    loop i in 0 until land_across * land_across:
-        collect high_at(land, add(land_low, vec3(i % land_across, 0, i // land_across)))
+    edit out: list of f32 = []
+    loop _i in 0 until land_across * land_across: out = append(out, 0)
+    loop parallel i in 0 until length(out): out[i] = high_at(land, add(land_low, vec3(i % land_across, 0, i // land_across)))
+    out
 
 # --- What stands on it ---
 
@@ -280,7 +282,8 @@ define new_isle(place: Place) -> Isle:
     add_people(edit g, place)
     add_flags(edit g)
     # The river has found its way, and everybody stands on the ground, before anybody looks.
-    loop _i in 0 until 90: _ = stepped(edit g, place, still_hands())
+    loop _i in 0 until 90: wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
+    loop _i in 0 until 4: _ = stepped(edit g, place, still_hands(), tick)
     g
 
 define raise_up(edit g: Isle, land: Terrain, b: Built):
@@ -505,7 +508,7 @@ define decide(edit g: Isle, place: Place):
         g.minds.all.items[slot] = Mind{..g.minds.all.items[slot], facing: f.look}
 
 # What has happened to things and people, for the rules to go by.
-define tell_rules(edit g: Isle, place: Place):
+define tell_rules(edit g: Isle, place: Place, dt: f32):
     book = place.book
     edit things: list of Thing = []
     loop t in g.things:
@@ -517,7 +520,7 @@ define tell_rules(edit g: Isle, place: Place):
         else if t.sort is not Sort_of.well: g.at.items[t.id.slot] = g.bodies.items[t.id.slot].at
         at = g.at.items[t.id.slot]
         if t.sort is not Sort_of.well and is_in(g.fx, book, t.id, "fire"):
-            g.burnt.items[t.id.slot] = min(1, g.burnt.items[t.id.slot] + tick * 0.05)
+            g.burnt.items[t.id.slot] = min(1, g.burnt.items[t.id.slot] + dt * 0.05)
             # Water that has risen to it puts it out like any other.
             choose surface_at(g.water, at):
                 some(top) then if top > at.y - 0.4: put_on(edit g.fx, book, g.who, t.id, "damp", t.id)
@@ -532,8 +535,8 @@ define tell_rules(edit g: Isle, place: Place):
         if down is not is_in(g.fx, book, id, "hurt"):
             if not down: take_off(edit g.fx, book, id, "hurt")
             else if g.crowd.downs.items[id.slot].since < 0.1: put_on(edit g.fx, book, g.who, id, "hurt", id)
-        if deep_at(g.water, at) > 0.3 and g.steps % 20 is 0: put_on(edit g.fx, book, g.who, id, "wet", id)
-    if g.steps % 10 is 0:
+        if deep_at(g.water, at) > 0.3 and due(g, 20, dt): put_on(edit g.fx, book, g.who, id, "wet", id)
+    if due(g, 10, dt):
         loop id in g.low_places:
             deep = deep_at(g.water, sub(g.at.items[id.slot], vec3(0, 0.5, 0)))
             wet_now = deep > 0.1
@@ -615,8 +618,8 @@ define set_down(edit g: Isle, id: Id, at: Vec3):
 
 # Thirty times a second is enough for it. Rain puts out what burns, lightning takes the tallest
 # roof and lights it, and so does grass that burns beside something dry.
-define let_weather(edit g: Isle, place: Place):
-    if g.steps % 2 is not 0: return
+define let_weather(edit g: Isle, place: Place, dt: f32):
+    if not due(g, 2, dt): return
     tall = loop t in g.things where t.sort is not Sort_of.well: collect add(g.at.items[t.id.slot], vec3(0, 0.5, 0))
     hits = weather_on(edit g.sky, edit g.fields, tall, 0.5, tick * 2)
     g.strikes = g.strikes + hits
@@ -627,7 +630,7 @@ define let_weather(edit g: Isle, place: Place):
         if t.sort is not Sort_of.well:
             loop h in hits: if h.on is n: lit = append(lit, t.id)
             n += 1
-            if g.steps % 30 is 0:
+            if due(g, 30, dt):
                 at = g.at.items[t.id.slot]
                 rain = rain_at(g.sky, g.fields, at)
                 if is_in(g.fx, place.book, t.id, "fire"):
@@ -678,7 +681,7 @@ define add_flag(edit g: Isle, ruin: number, look: Dye, long: f32):
 
 define air_there(g: Isle, p: Vec3) -> Vec3: add(breeze(p, g.steps * tick, vec3(7, 0, 3)), scale(wind_at(g.sky, p), 0.8))
 
-define wave_flags(edit g: Isle, land: Terrain):
+define wave_flags(edit g: Isle, land: Terrain, dt: f32):
     edit left: list of Flag = []
     loop f in g.flags:
         w = where_is(g.ruins, g.bodies, g.who, f.ruin, f.block)
@@ -691,7 +694,7 @@ define wave_flags(edit g: Isle, land: Terrain):
         else: _ = remove(edit g.who, f.id)
     g.flags = left
     now = g
-    move_cloths(edit g.cloths, g.who, (p: Vec3) -> Vec3: air_there(now, p), ground_of(land), [], tick)
+    move_cloths(edit g.cloths, g.who, (p: Vec3) -> Vec3: air_there(now, p), ground_of(land), [], dt)
 
 # --- A step ---
 
@@ -746,7 +749,7 @@ define burn_down(edit g: Isle, place: Place) -> list of Seen:
     seen
 
 # Water that is deep, or that runs hard against the legs, takes anybody along.
-define carried_off(edit g: Isle, land: Terrain):
+define carried_off(edit g: Isle, land: Terrain, dt: f32):
     loop id in g.folk:
         at = place_of(g, id)
         deep = deep_at(g.water, at)
@@ -758,9 +761,15 @@ define carried_off(edit g: Isle, land: Terrain):
             if id is g.id: put_hero(edit g.heroes, edit g.crowd, edit g.bodies, edit g.who, g.id, g.dry, norm(vec3(g.dry.x - at.x, 0, g.dry.z - at.z)))
             else: set_down(edit g, id, somewhere(g, land, g.steps + id.slot))
     at = g.crowd.figures.items[g.id.slot].at
-    if g.steps % 20 is 0 and deep_at(g.water, at) < 0.1 and high_at(land, at) > 0.1 and not has_part(g.crowd.downs, g.who, g.id): g.dry = at
+    if due(g, 20, dt) and deep_at(g.water, at) < 0.1 and high_at(land, at) > 0.1 and not has_part(g.crowd.downs, g.who, g.id): g.dry = at
 
-define stepped(edit g: Isle, place: Place, m: Moves) -> list of Seen:
+# A step is a tick, or two of them in one when the pictures come late. `g.steps` counts ticks.
+define steps_in(dt: f32) -> number: if dt > tick * 1.5 then 2 else 1
+
+# Whether this step is the one that comes `every` ticks.
+define due(g: Isle, every: number, dt: f32) -> truth: g.steps % every < steps_in(dt)
+
+define stepped(edit g: Isle, place: Place, m: Moves, dt: f32) -> list of Seen:
     land = place.land
     edit before: list of Vec3 = []
     loop b in g.bodies.items: before = append(before, b.speed)
@@ -772,24 +781,24 @@ define stepped(edit g: Isle, place: Place, m: Moves) -> list of Seen:
     guide(edit g.paths, g.who)
     update_with(edit g.crowd.figures, g.paths.walkers, g.who, (f: Figure, w: Walker) -> Figure: Figure{..f, wish: w.wish})
     hands_to(edit g.heroes, g.who, g.id, m.hands)
-    move_heroes(edit g.heroes, edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+    move_heroes(edit g.heroes, edit g.crowd, edit g.bodies, edit g.space, edit g.who, dt)
     paths = g.paths
-    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, stand_at(place, p)), tick)
-    wash(edit g.water, edit g.ruins, edit g.bodies, g.who, tick)
-    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, tick)
-    catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
-    carried_off(edit g, land)
+    lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, stand_at(place, p)), dt)
+    wash(edit g.water, edit g.ruins, edit g.bodies, g.who, dt)
+    crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, dt)
+    catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, dt)
+    carried_off(edit g, land, dt)
     seen = seen + burn_down(edit g, place)
-    tell_rules(edit g, place)
-    run_effects(edit g.fx, place.book, g.who, g.at, tick)
+    tell_rules(edit g, place, dt)
+    run_effects(edit g.fx, place.book, g.who, g.at, dt)
     bodies = g.bodies
     space = g.space
     who = g.who
-    think(edit g.minds, place.minds, edit g.fx, place.book, g.who, g.at, (a: Vec3, b: Vec3) -> truth: sees_through(bodies, space, who, a, b), tick)
+    think(edit g.minds, place.minds, edit g.fx, place.book, g.who, g.at, (a: Vec3, b: Vec3) -> truth: sees_through(bodies, space, who, a, b), dt)
     seen = seen + follow_news(edit g, place)
-    let_weather(edit g, place)
-    wave_flags(edit g, land)
-    g.steps += 1
+    let_weather(edit g, place, dt)
+    wave_flags(edit g, land, dt)
+    g.steps += steps_in(dt)
     loop slot, b in g.bodies.items:
         if slot < length(before) and b.mass > 60 and length(seen) < 6:
             lost = magnitude(sub(before[slot], b.speed))
@@ -910,7 +919,7 @@ define first_picture(_s: Screen) -> Drawn:
     edit fx = new_vfx(0.8, 64, 28)
     edit scenery = new_scenery(edit fx, isle.fields)
     if slot_get_number("light") is 1: scenery.drops = 2500
-    on_ground(edit fx, land_heights(place.land), land_across, 1)
+    on_ground(edit fx, place.heights, land_across, 1)
     shapes = loop f in forms: collect model(form_mesh(f))
     edit camera = new_camera()
     camera.far = 6
@@ -1049,6 +1058,8 @@ define frame(before: Drawn, s: Screen) -> Drawn:
     d.steering.actions = actions(d.english, is_some(carried_by(h)), is_climbing(h), is_in(d.isle.fx, d.place.book, d.isle.id, "full"))
     st = steered(edit d.steering, rest_of(d.ui, s))
     playing = not before.paused and not d.paused
+    # While somebody reads the menu there is time to find out what holds up what.
+    if not playing: look_around(edit d.isle.ruins, d.isle.space)
     edit seen: list of Seen = []
     if playing:
         if wants(st, "pause"): d.paused = true
@@ -1060,21 +1071,22 @@ define frame(before: Drawn, s: Screen) -> Drawn:
             d.asked = loop name in d.asked where name is not "eyes": collect name
             glide(edit d.camera, 0.5)
         d.steering_down = st.down
-        # Where there is no time for more than two steps in a picture everything goes slower: to
-        # catch up would take what the next picture needs.
-        d.late = min(d.late + s.step, tick * 2)
+        # Longer steps when the pictures come late, or a slow picture would make the next one slower.
+        # Where they come more seldom than fifteen times a second everything goes slower.
+        d.late = min(d.late + s.step, tick * 4)
         way = way_on_ground(edit d.camera, st.go.x, st.go.y)
         loop:
-            if d.late < tick: break
-            d.late -= tick
-            seen = seen + stepped(edit d.isle, d.place, moves_of(d, st, way))
+            by = next_step(d.late, tick)
+            if by is 0: break
+            d.late -= by
+            seen = seen + stepped(edit d.isle, d.place, moves_of(d, st, way), by)
             d.asked = []
     bombs: list of Vec3 = slot_get("bombs", no_places())
     loop at in bombs:
         go_off(edit d.isle, d.place, at)
         seen = append(seen, seen_at(Sight.boom, at, 1))
     slot_set("bombs", no_places())
-    loop _i in 0 until slot_get_number("ahead"): seen = stepped(edit d.isle, d.place, still_hands())
+    loop _i in 0 until slot_get_number("ahead"): seen = stepped(edit d.isle, d.place, still_hands(), tick)
     slot_set("ahead", 0)
     behind = eye_now(edit d, if playing then st.look else vec2(0, 0), s.step)
     eye: Eye = if slot_get_number("watched") is 1 then slot_get("from") else behind
@@ -1595,7 +1607,7 @@ define softly(low: f32, high: f32, x: f32) -> f32:
 # or nobody would see where they put their feet.
 define in_there(air: Air, much: f32) -> Air:
     left = 0.05 + 0.95 * much * much
-    Air{..air, sunlight: scale(air.sunlight, much), above: scale(air.above, left), horizon: scale(air.horizon, left), below: scale(air.below, left), haze: air.haze * much}
+    Air{..air, sunlight: scale(air.sunlight, much), above: scale(air.above, left), horizon: scale(air.horizon, left), away: scale(air.away, left), below: scale(air.below, left), haze: air.haze * much}
 
 # What stands and hangs in the cave.
 define paint_inside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mouths: list of Vec4) -> Vec4:
@@ -1695,7 +1707,7 @@ define run_on(edit g: Isle, place: Place, from: number, upto: number):
         loop i in 0 until 60:
             u = monotonic_ms()
             if second is 1 and i is 0: go_off(edit g, place, vec3(-8.2, 15.2, 0))
-            _ = stepped(edit g, place, hands_at(second * 60 + i))
+            _ = stepped(edit g, place, hands_at(second * 60 + i), tick)
             worst = max(worst, monotonic_ms() - u)
         print_line("second {second}: {(monotonic_ms() - t) / 60} ms a step, at most {worst}")
 

@@ -11,9 +11,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "orbs", "mannequin")
 BODIES = {
-    "ask": ("male", 0.75, -0.2, dict(hs=0.97)),
+    "ask": ("male", 0.55, -0.25, dict(hs=0.97)),
     "embla": ("female", 0.55, -0.25, dict(hs=0.97, jaw=0.92)),
-    "bjorn": ("male", 1.0, 0.35, dict(hs=1.0, jaw=1.1, legs=1.02)),
+    "bjorn": ("male", 0.9, 0.2, dict(hs=1.0, jaw=1.1, legs=1.02)),
 }
 
 

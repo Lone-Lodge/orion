@@ -230,7 +230,7 @@ function screenWindow(canvas) {
 
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
-function screenCard(device, adapter, canvas) {
+function screenCard(device, adapter, canvas, canWait) {
   const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -243,6 +243,12 @@ function screenCard(device, adapter, canvas) {
   const groups = new Map();
   // What `orionMeter` shows: calls for this picture, and what the card took.
   const tally = { draws: 0, runs: 0, took: 0, last: { draws: 0, runs: 0 } };
+  const clock = passClock(device);
+
+  // A new shader takes the browser up to a second to make ready, and made at once it holds up
+  // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits.
+  let making = [];
+  const begin = (made) => { if (canWait) making.push(made().catch(() => {})); };
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -309,6 +315,7 @@ function screenCard(device, adapter, canvas) {
     pass = commands().beginRenderPass({
       colorAttachments: [{ view: it.view, loadOp: clear ? 'clear' : 'load', clearValue: clear || undefined, storeOp: 'store' }],
       depthStencilAttachment: { view: it.depthView, depthLoadOp: clear || first ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' },
+      timestampWrites: clock.pass(` ${it.width}×${it.height}`),
     });
     passTarget = target;
     clear = null;
@@ -370,6 +377,7 @@ function screenCard(device, adapter, canvas) {
       target = 0;
       if (clear) passBegin();
       passEnd();
+      const told = clock.end(encoder);
       if (context) {
         const to = context.getCurrentTexture();
         const size = [Math.min(to.width, screen.width), Math.min(to.height, screen.height)];
@@ -378,6 +386,7 @@ function screenCard(device, adapter, canvas) {
       done.push(...outgrown);
       outgrown = [];
       send();
+      told();
       lent = [];
       used = sent = 0;
       if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
@@ -394,6 +403,7 @@ function screenCard(device, adapter, canvas) {
     // waits until at most one is left, so that the time between them is what they take.
     late: () => behind > 1,
     tally,
+    clock,
     canvas,
     // The largest picture light is drawn in, shaped as the screen: a card that is late gets a
     // smaller one.
@@ -455,26 +465,36 @@ function screenCard(device, adapter, canvas) {
     // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
-      const it = { kind: 3, number: ++numbers, ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
+      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
       // A pipeline is for one kind of picture; that for light is made when it is needed.
       const made = {};
-      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline({
+      const plan = (format) => ({
         layout: it.layout,
         vertex,
         fragment: { module, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
         depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
-      }));
-      it.pipeline(FORMAT);
+      });
+      // One that went wrong is made once more when it is used, and then the page says why.
+      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline(plan(format)));
+      for (const format of [FORMAT, LIGHT]) begin(async () => { made[format] = await device.createRenderPipelineAsync(plan(format)); });
       return keep(it);
     },
     work(turns) {
-      const it = { kind: 4, number: ++numbers, ...layoutOf([turns], GPUShaderStage.COMPUTE) };
-      it.pipeline = device.createComputePipeline({ layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } });
+      const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([turns], GPUShaderStage.COMPUTE) };
+      const plan = { layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } };
+      let made = null;
+      it.pipeline = () => (made ||= device.createComputePipeline(plan));
+      begin(async () => { made = await device.createComputePipelineAsync(plan); });
       return keep(it);
+    },
+    async shadersReady() {
+      const all = making;
+      making = [];
+      await Promise.all(all);
     },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];
@@ -493,6 +513,7 @@ function screenCard(device, adapter, canvas) {
     ready(look) {
       const it = things[look];
       passBegin();
+      clock.draws(it.name);
       pass.setPipeline(it.pipeline(thing(target).format));
       pass.setBindGroup(0, giftsSet(it));
     },
@@ -511,11 +532,12 @@ function screenCard(device, adapter, canvas) {
     counts(work) {
       tally.runs++;
       const it = things[work], given = giftsSet(it);
-      if (!counting) {
+      if (!counting || clock.splits(it.name)) {
         passEnd();
-        counting = commands().beginComputePass();
+        counting = commands().beginComputePass({ timestampWrites: clock.pass('') });
+        clock.splits(it.name);
       }
-      counting.setPipeline(it.pipeline);
+      counting.setPipeline(it.pipeline());
       counting.setBindGroup(0, given);
     },
     run(work, turns) {
@@ -542,8 +564,83 @@ function screenCard(device, adapter, canvas) {
   };
 }
 
+// The function that a shader was made of is told in its first line.
+const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
+
+// What each kind of pass takes on the card, for `orionMeter` while it is open. One picture in
+// eight is measured. What is counted has a pass for each kind then, which costs next to nothing;
+// what is drawn has not, for a pass that is told by the card how much to draw costs a lot.
+function passClock(device) {
+  const most = 1024, able = device.features.has('timestamp-query');
+  let set = null, sums = null, names = null, shown = 0, busy = false;
+  const clock = {
+    on: false, parts: new Map(), whole: 0,
+    // The times of a pass that begins now, or nothing. It gets its name from the first that is
+    // drawn in it, and `where` is what comes after that.
+    pass(where) {
+      if (!names || names.length === most) return undefined;
+      names.push({ name: null, where, all: new Set() });
+      return { querySet: set, beginningOfPassWriteIndex: names.length * 2 - 2, endOfPassWriteIndex: names.length * 2 - 1 };
+    },
+    // Whether something else is drawn in this pass already.
+    splits(name) {
+      const now = names?.at(-1);
+      if (!now) return false;
+      now.name ??= name;
+      return now.name !== name && names.length < most;
+    },
+    draws(name) {
+      names?.at(-1)?.all.add(name);
+    },
+    // The picture is written down. The answer is to be called when it is sent.
+    end(encoder) {
+      const mine = names;
+      const wanted = able && clock.on && !busy && ++shown % 8 === 0;
+      if (wanted) set ||= device.createQuerySet({ type: 'timestamp', count: most * 2 });
+      names = wanted ? [] : null;
+      if (!mine?.length || !encoder) return () => {};
+      const size = mine.length * 16;
+      sums ||= device.createBuffer({ size: most * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      const copy = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      encoder.resolveQuerySet(set, 0, mine.length * 2, sums, 0);
+      encoder.copyBufferToBuffer(sums, 0, copy, 0, size);
+      busy = true;
+      return () => copy.mapAsync(GPUMapMode.READ).then(() => {
+        clock.add(mine, new BigUint64Array(copy.getMappedRange()));
+        copy.destroy();
+        busy = false;
+      }, () => {});
+    },
+    add(passes, times) {
+      const now = new Map();
+      let first = times[0], last = times[0];
+      passes.forEach((it, i) => {
+        const from = times[i * 2], to = times[i * 2 + 1];
+        if (to < from) return;   // a card may begin to count anew
+        if (from < first) first = from;
+        if (to > last) last = to;
+        const all = [...it.all], name = (it.name || (all.length > 3 ? `${all.slice(0, 2).join(', ')} +${all.length - 2}` : all.join(', ')) || 'clear') + it.where;
+        now.set(name, (now.get(name) || 0) + Number(to - from) / 1e6);
+      });
+      // Shadows are not drawn for every picture, so what is shown is evened out over some.
+      const part = clock.parts.size ? 0.2 : 1;
+      for (const name of new Set([...clock.parts.keys(), ...now.keys()])) {
+        clock.parts.set(name, (clock.parts.get(name) || 0) * (1 - part) + (now.get(name) || 0) * part);
+      }
+      clock.whole = clock.whole * (1 - part) + Number(last - first) / 1e6 * part;
+    },
+    // Those that take the most, and all the others as one number.
+    top(many) {
+      const all = [...clock.parts].sort((a, b) => b[1] - a[1]);
+      return { most: all.slice(0, many), rest: all.slice(many).reduce((sum, it) => sum + it[1], 0) };
+    },
+  };
+  return clock;
+}
+
 // How fast a page goes, in a corner of it, so that whoever sees it lag can say what it is.
-// A press on it shows the card, and what the program and the card take for each picture.
+// A press on it shows the card, what the program and the card take for each picture, and which
+// parts of the picture the card works the longest with.
 // The number in `data-meter` is how far down it is, below what the page itself has at the top.
 const orionMeter = {
   card: null, box: null, open: false, since: 0, turns: 0, own: 0, worst: 0,
@@ -555,7 +652,11 @@ const orionMeter = {
     this.box.style.cssText = 'position:fixed;right:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
     this.box.style.top = `${top}px`;
     this.box.textContent = '–';
-    this.box.addEventListener('click', () => { this.open = !this.open; this.tell(); });
+    this.box.addEventListener('click', () => {
+      this.open = !this.open;
+      if (this.card) this.card.clock.on = this.open;
+      this.tell();
+    });
     document.body.append(this.box);
   },
   // The program has worked for so many milliseconds on a picture.
@@ -581,12 +682,15 @@ const orionMeter = {
     const rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`;
     if (!this.open || !this.card) { this.box.textContent = rate; return; }
     const { tally } = this.card, size = this.card.drawn(), { canvas } = this.card;
+    const { clock } = this.card, { most, rest } = clock.top(12), ms = (x) => `${x.toFixed(1)} ms`;
+    const parts = most.length ? ['', `${sv ? 'Kortet arbetar' : 'The card works'} ${ms(clock.whole)}`, ...most.map(([name, took]) => `${name}  ${ms(took)}`), `${sv ? 'resten' : 'the rest'}  ${ms(rest)}`] : [];
     this.box.textContent = [rate, this.card.name(),
       `${sv ? 'Programmet' : 'Program'} ${this.took.toFixed(1)} ms (${sv ? 'som mest' : 'at most'} ${n(this.longest)})`,
-      `${sv ? 'Grafikkortet' : 'Graphics card'} ${n(tally.took)} ms`,
+      `${sv ? 'Från skickad till ritad' : 'From sent to drawn'} ${n(tally.took)} ms`,
       `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
       `${tally.last.draws} ${sv ? 'ritningar' : 'draws'}, ${tally.last.runs} ${sv ? 'beräkningar' : 'runs'}`,
-      /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser')].join('\n');
+      /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
+      ...parts].join('\n');
   },
 };
 
@@ -601,6 +705,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
   const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
+  // A page may not stand still, so what waits for the card stops the program and goes on
+  // with it later. Not every browser can yet.
+  const waits = asked.has('card_read') || asked.has('card_ready'), canWait = 'Suspending' in WebAssembly;
   let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
 
   // The card can only be waited for before the program begins.
@@ -609,8 +716,11 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     if (!adapter) says = 'the browser found no graphics card to use';
     else {
       const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
-      const device = await adapter.requestDevice({ requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
-      card = screenCard(device, adapter, canvas);
+      const device = await adapter.requestDevice({
+        requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
+        requiredFeatures: canvas.dataset.meter !== undefined && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+      });
+      card = screenCard(device, adapter, canvas, canWait);
       device.onuncapturederror = (e) => {
         if (!failed) write(`orion: the graphics card said no: ${e.error.message}\n`, true);
         failed = new OrionExit(1);
@@ -630,9 +740,6 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     bytes(at, whole.length).set(whole);
     return whole.length;
   };
-  // A page may not stand still, so what waits for the card stops the program and goes on
-  // with it later. Not every browser can yet.
-  const waits = asked.has('card_read'), canWait = 'Suspending' in WebAssembly;
   const read = async (id, at, n) => {
     const items = await card.read(id, n);
     bytes(at, items.length).set(items);
@@ -683,6 +790,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       says = id;
       return 0;
     },
+    card_ready: canWait ? new WebAssembly.Suspending(() => card.shadersReady()) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),

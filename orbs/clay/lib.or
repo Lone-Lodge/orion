@@ -1,0 +1,771 @@
+# clay - rock to shape by hand: pull it out, dig in it, smooth it, and build on it.
+#
+#   Clay  Stroke  Act  ClayTile
+#   shape    new_clay  stroke  knead  go_on  kneaded
+#   to see   new_skin  skin_over
+#   to use   rock_in  top_under  touched  new_floor  on_floor  is_floor
+#
+#   edit c = new_clay(0.9)
+#   knead(edit c, stroke(Act.cliff, [vec3(0, 0, 0)], 30))
+#   knead(edit c, stroke(Act.pull, [vec3(20, -4, 0), vec3(34, 6, 0)], 6))
+#
+# What is rock is a number in each place of a net: more than 0 in the rock, less in the air, and
+# near the edge about how many metres away it is. The net lies in cubes, and there are only
+# cubes where something is. A stroke changes those it reaches and no others.
+#
+# Only + - * /, sqrt and floor in 32 bits: the same strokes give the same rock on every machine.
+# See README.md.
+
+use math
+use shape
+
+# What a stroke does. `cliff` puts a floating cliff with its flat top in the first place, `pull`
+# draws the rock out along the stroke, thinner towards its end, and `heap` lays rock along
+# it. `dig` takes away, `smooth` wears down, and `level` makes flat at the height of the first place.
+public type Act: cliff, pull, heap, dig, smooth, level
+
+# `wide` is how many metres it reaches to each side. All in metres and none in cells, so that the
+# same strokes can be laid in a coarser net for somebody who is far away.
+public type Stroke: act: Act, points: list of Vec3, wide: f32
+
+# `far` is empty in a cube that is the same all through, and `all` is then what it is.
+public type ClayCube: i: i32, j: i32, k: i32, stamp: number, all: f32, far: list of f32
+
+# `where` says which cube is in each place of a box of cubes from `low`, so many as `size`, or -1.
+public type Clay: cell: f32, strokes: list of Stroke, cubes: list of ClayCube, where: list of i32, low: ClaySpot, size: ClaySpot
+public type ClaySpot: i: i32, j: i32, k: i32
+
+# A cube of the rock to draw, with a colour for each corner. `grows` are places on top where something
+# may stand, and the fourth number is a chance from 0 to 1 that is the place's own.
+public type ClayTile: i: i32, j: i32, k: i32, stamp: number, walls: Mesh, paints: list of Vec3, grows: list of Vec4
+
+# What `skin_over` has made: `new` are the places in `tiles` that are others than last time,
+# and `gone` the places in the list before that are not there any more.
+public type ClaySkin: tiles: list of ClayTile, new: list of number, gone: list of number
+
+# Places along a side of a cube, and how many cells from the edge a number still counts.
+cells = 12
+in_all = 1728
+band = 4
+
+define least(a: f32, b: f32) -> f32: if a < b then a else b
+define most(a: f32, b: f32) -> f32: if a > b then a else b
+define soft(x: f32, from: f32, to: f32) -> f32:
+    t = least(most((x - from) / (to - from), 0), 1)
+    t * t * (3 - 2 * t)
+
+# --- Chance ---
+
+define grain_at(i: number, j: number, k: number) -> f32:
+    a = wrapped(i * 374761393 + j * 2147483647 + k * 668265263) & 4294967295
+    b = wrapped((a ^ (a >> 13)) * 1274126177) & 4294967295
+    ((b ^ (b >> 16)) & 65535) * 0.000030518 - 1
+
+# Soft lumps about 1 wide in all directions, from -1 to 1.
+define lumps(x: f32, y: f32, z: f32) -> f32:
+    fx = floor(x)
+    fy = floor(y)
+    fz = floor(z)
+    i = to_whole(fx)
+    j = to_whole(fy)
+    k = to_whole(fz)
+    a = x - fx
+    b = y - fy
+    c = z - fz
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    w = c * c * (3 - 2 * c)
+    low_near = grain_at(i, j, k) * (1 - u) + grain_at(i + 1, j, k) * u
+    top_near = grain_at(i, j + 1, k) * (1 - u) + grain_at(i + 1, j + 1, k) * u
+    low_far = grain_at(i, j, k + 1) * (1 - u) + grain_at(i + 1, j, k + 1) * u
+    top_far = grain_at(i, j + 1, k + 1) * (1 - u) + grain_at(i + 1, j + 1, k + 1) * u
+    (low_near * (1 - v) + top_near * v) * (1 - w) + (low_far * (1 - v) + top_far * v) * w
+
+# --- The net ---
+
+# No rock at all, in a net with `cell` metres between its places.
+public define new_clay(cell: f32) -> Clay:
+    example length(new_clay(1).cubes) is 0
+    require cell > 0
+    Clay{cell: cell, strokes: [], cubes: [], where: [], low: ClaySpot{i: 0, j: 0, k: 0}, size: ClaySpot{i: 0, j: 0, k: 0}}
+
+public define stroke(act: Act, points: list of Vec3, wide: f32) -> Stroke:
+    example stroke(Act.dig, [vec3(0, 0, 0)], 3).wide is 3
+    require length(points) > 0 and wide > 0
+    Stroke{act: act, points: points, wide: wide}
+
+define cube_in(c: Clay, i: number, j: number, k: number) -> number:
+    a = i - c.low.i
+    b = j - c.low.j
+    d = k - c.low.k
+    if a < 0 or b < 0 or d < 0 or a >= c.size.i or b >= c.size.j or d >= c.size.k: return -1
+    n: number = c.where[(d * c.size.j + b) * c.size.i + a]
+    n
+
+define cube_of(x: f32, wide: f32) -> number: to_whole(floor(x / wide))
+
+# Makes the box of places large enough.
+define make_room(edit c: Clay, low: ClaySpot, high: ClaySpot):
+    old = c.low
+    edit from = low
+    edit to = high
+    if length(c.where) > 0:
+        from = ClaySpot{i: min(low.i, old.i), j: min(low.j, old.j), k: min(low.k, old.k)}
+        to = ClaySpot{i: max(high.i, old.i + c.size.i - 1), j: max(high.j, old.j + c.size.j - 1), k: max(high.k, old.k + c.size.k - 1)}
+    size = ClaySpot{i: to.i - from.i + 1, j: to.j - from.j + 1, k: to.k - from.k + 1}
+    if size is c.size and from is old: return
+    edit where: list of i32 = loop _n in 0 until size.i * size.j * size.k: collect -1
+    loop n, q in c.cubes: where[((q.k - from.k) * size.j + q.j - from.j) * size.i + q.i - from.i] = n as i32
+    c.where = where
+    c.low = from
+    c.size = size
+
+# --- What a stroke is, in one place ---
+
+# How far inside of the rod between two places: `wide_a` metres round `a` and `wide_b` round `b`.
+define in_rod(a: Vec3, b: Vec3, wide_a: f32, wide_b: f32, x: f32, y: f32, z: f32) -> f32:
+    dx = b.x - a.x
+    dy = b.y - a.y
+    dz = b.z - a.z
+    px = x - a.x
+    py = y - a.y
+    pz = z - a.z
+    long = dx * dx + dy * dy + dz * dz
+    t: f32 = if long < 0.0001 then 0 else least(most((px * dx + py * dy + pz * dz) / long, 0), 1)
+    qx = px - dx * t
+    qy = py - dy * t
+    qz = pz - dz * t
+    wide_a + (wide_b - wide_a) * t - sqrt(qx * qx + qy * qy + qz * qz)
+
+# A cliff that floats: flat on top, and pointed and torn below. Its middle is `at`, on the top.
+# What is the same all the way down a column of it is asked for once: how long it hangs there, how
+# high its top lies, and how torn it is where the column begins and `deep` metres higher up.
+type CliffColumn: out: f32, long: f32, top: f32, torn_low: f32, torn_high: f32
+
+define cliff_column(at: Vec3, wide: f32, x: f32, y: f32, z: f32, deep: f32) -> CliffColumn:
+    px = (x - at.x) / wide
+    pz = (z - at.z) / wide
+    # The seed of its form is where it stands.
+    ox = at.x * 0.37 + 11
+    oz = at.z * 0.37 + 5
+    low = (y - at.y) / wide
+    high = low + deep / wide
+    CliffColumn{
+        out: sqrt(px * px + pz * pz),
+        # Pillars side by side that hang down differently far.
+        long: 1.55 + lumps(px * 3.1 + oz, 0, pz * 3.1 + ox) * 0.5,
+        top: lumps(px * 2.1 + ox, 3, pz * 2.1 + oz) * 0.035,
+        torn_low: lumps(px * 1.7 + ox, low * 0.8, pz * 1.7 + oz) * 0.2 + lumps(px * 4.5 + oz, low * 1.1, pz * 4.5 + ox) * 0.09,
+        torn_high: lumps(px * 1.7 + ox, high * 0.8, pz * 1.7 + oz) * 0.2 + lumps(px * 4.5 + oz, high * 1.1, pz * 4.5 + ox) * 0.09}
+
+# How far inside of it a place is, `part` of the way up the column.
+define in_cliff(at: Vec3, wide: f32, c: CliffColumn, y: f32, part: f32) -> f32:
+    down = (at.y - y) / wide
+    torn = c.torn_low + (c.torn_high - c.torn_low) * part
+    left = most(1 - most(down, 0) / c.long, 0)
+    round = 1.02 * sqrt(left) * (0.55 + 0.45 * left) + torn * (0.35 + 0.65 * least(most(down, 0) * 4, 1)) * least(left * 3, 1) - 0.2 * (1 - least(left * 4, 1))
+    side = (round - c.out) * 0.72
+    top = down + c.top
+    h = most(0.12 - abs(side - top), 0)
+    (least(side, top) - h * h * 2.08) * wide
+
+# All of a pull, thick where it begins and thinner to its end.
+define in_pull(s: Stroke, fars: list of f32, x: f32, y: f32, z: f32) -> f32:
+    count = length(s.points)
+    if count is 1: return in_rod(s.points[0], s.points[0], s.wide * 0.6, s.wide * 0.6, x, y, z)
+    total = fars[count - 1]
+    edit out: f32 = -100000
+    loop n in 0 until count - 1:
+        out = most(out, in_rod(s.points[n], s.points[n + 1], s.wide * (1 - 0.62 * fars[n] / total), s.wide * (1 - 0.62 * fars[n + 1] / total), x, y, z))
+    out
+
+define fars_of(points: list of Vec3) -> list of f32:
+    edit far: f32 = 0
+    loop n in 0 until length(points):
+        if n > 0: far += distance(points[n - 1], points[n])
+        collect if n > 0 then most(far, 0.001) else 0
+
+# --- Strokes ---
+
+# One stroke more. `strokes` is all there is to save: `kneaded` gives the same rock again.
+# no example: changes what it is given - proven by test_a_cliff_can_be_dug_and_pulled
+public define knead(edit c: Clay, s: Stroke):
+    c.strokes = append(c.strokes, s)
+    # What is laid piece by piece is so whether the hand is still there or not, so that a stroke
+    # made again gives the same as when it was drawn.
+    if s.act is Act.cliff or s.act is Act.pull or s.act is Act.level or length(s.points) is 1:
+        press(edit c, s)
+    else:
+        press(edit c, Stroke{..s, points: [s.points[0]]})
+        loop n in 0 until length(s.points) - 1: press(edit c, Stroke{..s, points: [s.points[n], s.points[n + 1]]})
+
+# The rock that these strokes make.
+public define kneaded(strokes: list of Stroke, cell: f32) -> Clay:
+    example length(kneaded([], 1).cubes) is 0
+    edit c = new_clay(cell)
+    loop s in strokes: knead(edit c, s)
+    c
+
+# A stroke that goes on: the last one gets one more place. For a hand that is still drawing. A
+# pull is made anew by `knead` from the rock before it instead.
+# no example: changes what it is given - proven by test_a_stroke_that_goes_on
+public define go_on(edit c: Clay, p: Vec3):
+    require length(c.strokes) > 0
+    last = length(c.strokes) - 1
+    s = c.strokes[last]
+    require s.act is Act.dig or s.act is Act.heap or s.act is Act.smooth
+    from = s.points[length(s.points) - 1]
+    c.strokes[last] = Stroke{..s, points: append(s.points, p)}
+    press(edit c, Stroke{..s, points: [from, p]})
+
+define press(edit c: Clay, s: Stroke):
+    wide_cube = c.cell * cells
+    edit low = s.points[0]
+    edit high = low
+    loop p in s.points:
+        low = vec3(least(low.x, p.x), least(low.y, p.y), least(low.z, p.z))
+        high = vec3(most(high.x, p.x), most(high.y, p.y), most(high.z, p.z))
+    by = (if s.act is Act.cliff then s.wide * 1.45 else s.wide) + (if s.act is Act.smooth or s.act is Act.level then 0 else c.cell * band)
+    deep = if s.act is Act.cliff then s.wide * 2.2 else by
+    first = ClaySpot{i: cube_of(low.x - by, wide_cube) as i32, j: cube_of(low.y - deep, wide_cube) as i32, k: cube_of(low.z - by, wide_cube) as i32}
+    last = ClaySpot{i: cube_of(high.x + by, wide_cube) as i32, j: cube_of(high.y + by, wide_cube) as i32, k: cube_of(high.z + by, wide_cube) as i32}
+    adds = s.act is Act.cliff or s.act is Act.pull or s.act is Act.heap or s.act is Act.level
+    if adds: make_room(edit c, first, last)
+    fars = fars_of(s.points)
+    edit spots: list of ClayCube = []
+    edit places: list of number = []
+    loop k in first.k to last.k:
+        loop j in first.j to last.j:
+            loop i in first.i to last.i:
+                n = cube_in(c, i, j, k)
+                if n >= 0 or adds:
+                    old = if n >= 0 then c.cubes[n] else ClayCube{i: i as i32, j: j as i32, k: k as i32, stamp: 0, all: 0 - band * c.cell, far: []}
+                    if is_reached(s, fars, old, c.cell):
+                        spots = append(spots, old)
+                        places = append(places, n)
+    # Told by what has been done to it, so that rock that is taken back and shaped anew is another.
+    done = stir_stroke(s)
+    before = c
+    edit made = spots
+    loop parallel n in 0 until length(made): made[n] = pressed_cube(before, s, fars, spots[n])
+    loop n in 0 until length(made):
+        q = made[n]
+        if is_another(q, spots[n]):
+            stamp = stir(done, spots[n].stamp)
+            if places[n] >= 0:
+                c.cubes[places[n]] = ClayCube{..q, stamp: stamp}
+            else if length(q.far) > 0 or q.all > 0:
+                c.where[((q.k - c.low.k) * c.size.j + q.j - c.low.j) * c.size.i + q.i - c.low.i] = length(c.cubes) as i32
+                c.cubes = append(c.cubes, ClayCube{..q, stamp: stamp})
+
+# A cube that no place has changed in comes back as it was, with no numbers looked through.
+define is_another(q: ClayCube, before: ClayCube) -> truth:
+    q.all is not before.all or length(q.far) is not length(before.far) or q.far is not before.far
+
+define stir(seed: number, n: number) -> number:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    b ^ (b >> 13)
+
+define stir_stroke(s: Stroke) -> number:
+    edit out = if s.act is Act.cliff then 1 else if s.act is Act.pull then 2 else if s.act is Act.heap then 3 else if s.act is Act.dig then 4 else if s.act is Act.smooth then 5 else 6
+    loop p in s.points: out = stir(stir(stir(out, to_whole(p.x * 4096)), to_whole(p.y * 4096)), to_whole(p.z * 4096))
+    stir(out, to_whole(s.wide * 4096))
+
+# How far inside the form of a stroke a place is.
+define in_stroke(s: Stroke, fars: list of f32, x: f32, y: f32, z: f32) -> f32:
+    if s.act is Act.pull: return in_pull(s, fars, x, y, z)
+    last = length(s.points) - 1
+    in_rod(s.points[0], s.points[last], s.wide, s.wide, x, y, z)
+
+define is_reached(s: Stroke, fars: list of f32, q: ClayCube, cell: f32) -> truth:
+    half = cells * 0.5
+    # The form of a cliff is not told by how far away its middle is.
+    if s.act is Act.cliff: return true
+    in_stroke(s, fars, (q.i * cells + half) * cell, (q.j * cells + half) * cell, (q.k * cells + half) * cell) > 0 - (cells * 0.87 + band) * cell
+
+define pressed_cube(c: Clay, s: Stroke, fars: list of f32, q: ClayCube) -> ClayCube:
+    cell = c.cell
+    x0 = q.i * cells * cell
+    y0 = q.j * cells * cell
+    z0 = q.k * cells * cell
+    limit = band * cell
+    act = s.act
+    melt = least(s.wide * 0.45, limit * 0.85)
+    same = length(q.far) is 0
+    if act is Act.smooth:
+        if same and is_alone(c, q): return q
+        return smoothed_cube(c, s, q)
+    edit out: list of f32 = []
+    edit smallest: f32 = 100000
+    edit largest: f32 = -100000
+    # A few places first: most cubes of a large form are all inside or all outside.
+    high = cells * cell
+    if act is Act.cliff:
+        loop n in 0 until 9:
+            column = cliff_column(s.points[0], s.wide, x0 + (n % 3) * 5.5 * cell, y0, z0 + (n // 3) * 5.5 * cell, high)
+            loop j in 0 until 3:
+                f = in_cliff(s.points[0], s.wide, column, y0 + j * 5.5 * cell, j * 5.5 / cells)
+                smallest = least(smallest, f)
+                largest = most(largest, f)
+        if smallest > cells * 0.8 * cell: return ClayCube{..q, all: limit, far: []}
+        if largest < 0 - cells * 0.8 * cell: return q
+        smallest = 100000
+        largest = -100000
+    columns = if act is Act.cliff then (loop n in 0 until cells * cells: collect cliff_column(s.points[0], s.wide, x0 + (n % cells) * cell, y0, z0 + (n // cells) * cell, high)) else []
+    edit other = false
+    loop k in 0 until cells:
+        z = z0 + k * cell
+        loop j in 0 until cells:
+            y = y0 + j * cell
+            loop i in 0 until cells:
+                x = x0 + i * cell
+                r = if same then q.all else q.far[(k * cells + j) * cells + i]
+                f = if act is Act.cliff then in_cliff(s.points[0], s.wide, columns[k * cells + i], y, j / cells) else in_stroke(s, fars, x, y, z)
+                edit now = r
+                if act is Act.dig:
+                    a = 0 - f
+                    h = most(melt - abs(r - a), 0)
+                    now = least(r, a) - h * h / (4 * melt)
+                else if act is Act.level:
+                    much = soft(f, 0, s.wide * 0.4)
+                    now = r + (least(most(s.points[0].y - y, 0 - limit), limit) - r) * much
+                else:
+                    h = most(melt - abs(r - f), 0)
+                    now = most(r, f) + h * h / (4 * melt)
+                now = least(most(now, 0 - limit), limit)
+                if now is not r: other = true
+                smallest = least(smallest, now)
+                largest = most(largest, now)
+                out = append(out, now)
+    if not other: return q
+    if smallest is largest: return ClayCube{..q, all: smallest, far: []}
+    ClayCube{..q, far: out}
+
+# No cube beside it has anything else in it.
+define is_alone(c: Clay, q: ClayCube) -> truth:
+    loop n in 0 until 27:
+        m = cube_in(c, q.i + n % 3 - 1, q.j + n // 3 % 3 - 1, q.k + n // 9 - 1)
+        if m < 0:
+            if q.all > 0: return false
+        else if length(c.cubes[m].far) > 0 or c.cubes[m].all is not q.all: return false
+    true
+
+# Each place becomes what is usual around it.
+define smoothed_cube(c: Clay, s: Stroke, q: ClayCube) -> ClayCube:
+    cell = c.cell
+    off = max(1, min(4, to_whole(round(s.wide * 0.22 / cell))))
+    across = cells + off * 2
+    net = net_around(c, q.i, q.j, q.k, off, off)
+    a = s.points[0]
+    b = s.points[length(s.points) - 1]
+    row = across * off
+    layer = across * across * off
+    out = loop n in 0 until in_all:
+        i = n % cells
+        j = n // cells % cells
+        k = n // (cells * cells)
+        at = ((k + off) * across + j + off) * across + i + off
+        r = net[at]
+        f = in_rod(a, b, s.wide, s.wide, (q.i * cells + i) * cell, (q.j * cells + j) * cell, (q.k * cells + k) * cell)
+        much = soft(f, 0, s.wide * 0.6) * 0.55
+        usual = (net[at - off] + net[at + off] + net[at - row] + net[at + row] + net[at - layer] + net[at + layer]) / 6
+        collect r + (usual - r) * much
+    ClayCube{..q, far: out}
+
+# The numbers of a cube and of what lies round it, `before` places before and `after` places after.
+define net_around(c: Clay, i: number, j: number, k: number, before: number, after: number) -> list of f32:
+    across = cells + before + after
+    empty = 0 - band * c.cell
+    edit out: list of f32 = loop _n in 0 until across * across * across: collect empty
+    loop dk in -1 to 1:
+        loop dj in -1 to 1:
+            loop di in -1 to 1:
+                n = cube_in(c, i + di, j + dj, k + dk)
+                if n >= 0: lay_in(edit out, c.cubes[n].far, c.cubes[n].all, across, before, di, dj, dk)
+    out
+
+define lay_in(edit out: list of f32, far: list of f32, all: f32, across: number, before: number, di: number, dj: number, dk: number):
+    same = length(far) is 0
+    x = di * cells + before
+    y = dj * cells + before
+    z = dk * cells + before
+    i0 = max(0, 0 - x)
+    i1 = min(cells, across - x)
+    loop k in max(0, 0 - z) until min(cells, across - z):
+        loop j in max(0, 0 - y) until min(cells, across - y):
+            to = ((k + z) * across + j + y) * across + x
+            from = (k * cells + j) * cells
+            loop i in i0 until i1: out[to + i] = if same then all else far[from + i]
+
+# --- To see it ---
+
+public define new_skin() -> ClaySkin:
+    example length(new_skin().tiles) is 0
+    ClaySkin{tiles: [], new: [], gone: []}
+
+# Makes the walls of every cube that is another than last time. True when there is something else
+# to draw: rip those that are `gone` and sew those that are `new`.
+# no example: changes what it is given - proven by test_only_what_is_touched_is_made
+public define skin_over(edit s: ClaySkin, c: Clay) -> truth:
+    edit there: table of number = {}
+    loop n, t in s.tiles: there["{t.i} {t.j} {t.k}"] = n
+    edit tiles: list of ClayTile = []
+    edit new: list of number = []
+    edit used = loop _t in s.tiles: collect false
+    loop q in c.cubes:
+        stamp = stamp_round(c, q)
+        if stamp > 0:
+            old = get_or(there, "{q.i} {q.j} {q.k}", -1)
+            if old >= 0 and s.tiles[old].stamp is stamp:
+                used[old] = true
+                tiles = append(tiles, s.tiles[old])
+            else:
+                new = append(new, length(tiles))
+                tiles = append(tiles, ClayTile{i: q.i, j: q.j, k: q.k, stamp: stamp, walls: new_mesh(), paints: [], grows: []})
+    s.gone = loop n in 0 until length(used) where not used[n]: collect n
+    s.new = new
+    edit made = loop n in new: collect tiles[n]
+    asked = made
+    loop parallel n in 0 until length(made): made[n] = walls_of(c, asked[n])
+    loop i, n in new: tiles[n] = made[i]
+    s.tiles = tiles
+    length(new) > 0 or length(s.gone) > 0
+
+# Another number as soon as something in it or beside it is, or 0 when no wall can go through it.
+define stamp_round(c: Clay, q: ClayCube) -> number:
+    edit out = 7
+    edit alone = length(q.far) is 0
+    loop n in 0 until 27:
+        m = cube_in(c, q.i + n % 3 - 1, q.j + n // 3 % 3 - 1, q.k + n // 9 - 1)
+        if m >= 0:
+            if length(c.cubes[m].far) > 0 or c.cubes[m].all is not q.all: alone = false
+            out = wrapped((out ^ c.cubes[m].stamp) * 1274126177 + n) & 4294967295
+        else if q.all > 0: alone = false
+    if alone then 0 else out + 1
+
+# The walls of one cube: a corner in every little cell that the edge goes through, and between
+# two places on different sides of it the four cells around have a wall.
+define walls_of(c: Clay, t: ClayTile) -> ClayTile:
+    cell = c.cell
+    across = cells + 4
+    # A place more before and after than the walls need, to see how steep it is.
+    net = net_around(c, t.i, t.j, t.k, 2, 2)
+    x0 = (t.i * cells - 2) * cell
+    y0 = (t.j * cells - 2) * cell
+    z0 = (t.k * cells - 2) * cell
+    layer = across * across
+    edit rocks = net
+    loop n in 0 until length(net):
+        r = net[n]
+        if abs(r) < 2.6 * cell:
+            i = n % across
+            j = n // across % across
+            k = n // layer
+            # Rough on the sides and below, and nearly even on top, where somebody is to build.
+            up = (if j > 0 then net[n - across] else r) - (if j < across - 1 then net[n + across] else r)
+            flat = soft(up / cell, 0.7, 1.7)
+            x = x0 + i * cell
+            y = y0 + j * cell
+            z = z0 + k * cell
+            rough = lumps(x * 0.21, y * 0.09, z * 0.21) * 1.1 + lumps(x * 0.09, y * 0.42 + lumps(x * 0.05, 0, z * 0.05) * 1.5, z * 0.09) * 0.7
+            rocks[n] = r + rough * (1 - 0.93 * flat) * least(cell * 1.4, 1.25) * (1 - r * r / (6.8 * cell * cell))
+    edit corners: list of Corner = []
+    edit paints: list of Vec3 = []
+    edit grows: list of Vec4 = []
+    edit number_of: list of i32 = loop _n in 0 until length(rocks): collect -1
+    steps = [0, 1, across, across + 1, layer, layer + 1, layer + across, layer + across + 1]
+    ones = [0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3]
+    others = [1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7]
+    # How many in each row are rock: where four rows beside each other are all rock or all air there is no wall.
+    filled = loop row in 0 until across * across:
+        edit many = 0
+        loop i in 0 until across:
+            if rocks[row * across + i] > 0: many += 1
+        collect many
+    loop k in 1 until across - 2:
+        loop j in 1 until across - 2:
+            row = k * across + j
+            many = filled[row] + filled[row + 1] + filled[row + across] + filled[row + across + 1]
+            if many is 0 or many is across * 4: continue
+            loop i in 1 until across - 2:
+                n = (k * across + j) * across + i
+                edit inside = 0
+                loop m in 0 until 8:
+                    if rocks[n + steps[m]] > 0: inside += 1
+                if inside > 0 and inside < 8:
+                    edit x: f32 = 0
+                    edit y: f32 = 0
+                    edit z: f32 = 0
+                    edit crossed: f32 = 0
+                    loop e in 0 until 12:
+                        a = rocks[n + steps[ones[e]]]
+                        b = rocks[n + steps[others[e]]]
+                        if (a > 0) is not (b > 0):
+                            part = a / (a - b)
+                            o = ones[e]
+                            x += o % 2 + (if e < 4 then part else 0)
+                            y += o // 2 % 2 + (if e >= 4 and e < 8 then part else 0)
+                            z += o // 4 + (if e >= 8 then part else 0)
+                            crossed += 1
+                    at = vec3(x0 + (i + x / crossed) * cell, y0 + (j + y / crossed) * cell, z0 + (k + z / crossed) * cell)
+                    # Out of the rock is the way it gets less.
+                    a = rocks[n]
+                    b = rocks[n + 1]
+                    d = rocks[n + across]
+                    e = rocks[n + across + 1]
+                    f = rocks[n + layer]
+                    g = rocks[n + layer + 1]
+                    h = rocks[n + layer + across]
+                    l = rocks[n + layer + across + 1]
+                    facing = norm(vec3(a + d + f + h - b - e - g - l, a + b + f + g - d - e - h - l, a + b + d + e - f - g - h - l))
+                    number_of[n] = length(corners) as i32
+                    corners = append(corners, Corner{at: at, facing: facing, on: vec2(0, 0)})
+                    paints = append(paints, paint_there(at, facing))
+                    if facing.y > 0.9 and i > 1 and j > 1 and k > 1:
+                        grows = append(grows, vec4(at.x, at.y, at.z, grain_at(t.i * cells + i, 7, t.k * cells + k) * 0.5 + 0.5))
+    edit faces: list of Face = []
+    loop k in 2 until across - 2:
+        loop j in 2 until across - 2:
+            row = k * across + j
+            many = filled[row] + filled[row + 1] + filled[row + across]
+            if many is 0 or many is across * 3: continue
+            loop i in 2 until across - 2:
+                n = (k * across + j) * across + i
+                solid = rocks[n] > 0
+                if solid is not (rocks[n + 1] > 0): wall(edit faces, number_of[n - across - layer], number_of[n - layer], number_of[n], number_of[n - across], solid)
+                if solid is not (rocks[n + across] > 0): wall(edit faces, number_of[n - layer - 1], number_of[n - 1], number_of[n], number_of[n - layer], solid)
+                if solid is not (rocks[n + layer] > 0): wall(edit faces, number_of[n - 1 - across], number_of[n - across], number_of[n], number_of[n - 1], solid)
+    ClayTile{..t, walls: Mesh{corners: corners, faces: faces}, paints: paints, grows: grows}
+
+define wall(edit faces: list of Face, a: i32, b: i32, c: i32, d: i32, out: truth):
+    faces = append(faces, if out then Face{a: a, b: b, c: c} else Face{a: a, b: c, c: b})
+    faces = append(faces, if out then Face{a: a, b: c, c: d} else Face{a: a, b: d, c: c})
+
+# Grass on what is flat, and rock in layers under it, lighter where it stands out.
+define paint_there(p: Vec3, facing: Vec3) -> Vec3:
+    layer = lumps(p.x * 0.04, p.y * 0.55 + lumps(p.x * 0.08, 0, p.z * 0.08) * 1.4, p.z * 0.04)
+    spots = lumps(p.x * 0.33, p.y * 0.33, p.z * 0.33)
+    large = lumps(p.x * 0.07, 9, p.z * 0.07)
+    cold = mix(vec3(0.40, 0.41, 0.43), vec3(0.62, 0.60, 0.55), soft(layer, -0.45, 0.5))
+    rock = scale(mix(cold, vec3(0.56, 0.47, 0.38), soft(large + layer * 0.5, 0.1, 0.9) * 0.6), 1 + spots * 0.12)
+    grass = mix(vec3(0.36, 0.49, 0.18), vec3(0.55, 0.60, 0.27), soft(large + spots * 0.6, -0.5, 0.7))
+    mix(rock, grass, soft(facing.y + spots * 0.1, 0.62, 0.8))
+
+# --- To use it ---
+
+# About how many metres inside the rock a place is, below 0 in the air. It counts no farther than four
+# cells from the edge.
+public define rock_in(c: Clay, p: Vec3) -> f32:
+    example rock_in(new_clay(1), vec3(0, 0, 0)) is -4
+    fx = floor(p.x / c.cell)
+    fy = floor(p.y / c.cell)
+    fz = floor(p.z / c.cell)
+    u = p.x / c.cell - fx
+    v = p.y / c.cell - fy
+    w = p.z / c.cell - fz
+    i = to_whole(fx)
+    j = to_whole(fy)
+    k = to_whole(fz)
+    low = (place_in(c, i, j, k) * (1 - u) + place_in(c, i + 1, j, k) * u) * (1 - w) + (place_in(c, i, j, k + 1) * (1 - u) + place_in(c, i + 1, j, k + 1) * u) * w
+    top = (place_in(c, i, j + 1, k) * (1 - u) + place_in(c, i + 1, j + 1, k) * u) * (1 - w) + (place_in(c, i, j + 1, k + 1) * (1 - u) + place_in(c, i + 1, j + 1, k + 1) * u) * w
+    low * (1 - v) + top * v
+
+define place_in(c: Clay, i: number, j: number, k: number) -> f32:
+    a = i // cells
+    b = j // cells
+    d = k // cells
+    n = cube_in(c, a, b, d)
+    if n < 0: return 0 - band * c.cell
+    if length(c.cubes[n].far) is 0: return c.cubes[n].all
+    c.cubes[n].far[((k - d * cells) * cells + j - b * cells) * cells + i - a * cells]
+
+# The top of the first rock straight under a place, or straight over it when the place is in the rock, no
+# farther than `within` metres away.
+public define top_under(c: Clay, p: Vec3, within: f32) -> maybe f32:
+    example top_under(new_clay(1), vec3(0, 0, 0), 20) is none
+    here = rock_in(c, p)
+    way: f32 = if here > 0 then 1 else -1
+    edit last = here
+    edit y = p.y
+    loop _n in 0 until to_whole(within / c.cell) + 1:
+        next = rock_in(c, vec3(p.x, y + way * c.cell, p.z))
+        if (next > 0) is not (here > 0):
+            return some(y + way * c.cell * last / (last - next))
+        # Far from the edge all steps are safe that are shorter than the number says.
+        y += way * c.cell
+        last = next
+    none
+
+# How high the rock is within a square, as somebody sees it who comes from `at` and out over it: no
+# other storeys of rock above or below. For whatever is to stand there.
+public type ClayFloor: at: Vec3, step: f32, across: number, high: list of f32, there: list of truth
+
+# The floor `reach` metres to each side of `at`, which is on it.
+# no example: takes a page to write out - proven by test_what_is_built_finds_its_floor
+public define new_floor(c: Clay, at: Vec3, reach: f32) -> ClayFloor:
+    half = to_whole(reach / c.cell) + 1
+    across = half * 2 + 1
+    edit high = loop _n in 0 until across * across: collect at.y
+    edit there = loop _n in 0 until across * across: collect false
+    # Ring by ring outwards, each place as near as can be to the height of its neighbour within.
+    loop ring in 0 to half:
+        loop dk in 0 - ring to ring:
+            loop di in 0 - ring to ring:
+                if max(abs(di), abs(dk)) is ring:
+                    from = if ring is 0 then half * across + half else (half + inwards(dk, ring)) * across + half + inwards(di, ring)
+                    n = (half + dk) * across + half + di
+                    choose top_under(c, vec3(at.x + di * c.cell, high[from] + 3, at.z + dk * c.cell), 12):
+                        some(y) then:
+                            near = abs(y - high[from]) < 7
+                            high[n] = if near then y else high[from] - 0.4
+                            there[n] = near
+                        none then:
+                            high[n] = high[from] - 0.4
+    ClayFloor{at: at, step: c.cell, across: across, high: high, there: there}
+
+define inwards(x: number, ring: number) -> number: if x is ring then x - 1 else if x is 0 - ring then x + 1 else x
+
+# The floor as ground for the orb `rules`: how high it is at a place.
+# no example: answers with a function - proven by test_what_is_built_finds_its_floor
+public define on_floor(f: ClayFloor) -> function(Vec3) -> f32:
+    (p: Vec3) -> f32: floor_height(f, p)
+
+define floor_height(f: ClayFloor, p: Vec3) -> f32:
+    half = (f.across - 1) * 0.5
+    x = clamp((p.x - f.at.x) / f.step + half, 0, f.across - 1.001)
+    z = clamp((p.z - f.at.z) / f.step + half, 0, f.across - 1.001)
+    i = to_whole(floor(x))
+    k = to_whole(floor(z))
+    u = x - i
+    w = z - k
+    n = k * f.across + i
+    (f.high[n] * (1 - u) + f.high[n + 1] * u) * (1 - w) + (f.high[n + f.across] * (1 - u) + f.high[n + f.across + 1] * u) * w
+
+# Is there rock to stand on at a place, and not only air beside it?
+# no example: takes a floor - proven by test_what_is_built_finds_its_floor
+public define is_floor(f: ClayFloor, p: Vec3) -> truth:
+    half = (f.across - 1) // 2
+    i = to_whole(round((p.x - f.at.x) / f.step)) + half
+    k = to_whole(round((p.z - f.at.z) / f.step)) + half
+    if i < 0 or k < 0 or i >= f.across or k >= f.across: return false
+    f.there[k * f.across + i]
+
+# Where a look from `from` along `way` meets the rock, within `reach` metres.
+public define touched(c: Clay, from: Vec3, way: Vec3, reach: f32) -> maybe Vec3:
+    example touched(new_clay(1), vec3(0, 0, 0), vec3(0, 0, 1), 9) is none
+    ahead = norm(way)
+    edit gone: f32 = 0
+    edit last: f32 = 0 - band * c.cell
+    edit before: f32 = 0
+    loop:
+        if gone > reach: return none
+        here = rock_in(c, add(from, scale(ahead, gone)))
+        if here > 0:
+            return some(add(from, scale(ahead, before + (gone - before) * (0 - last) / (here - last))))
+        last = here
+        before = gone
+        gone += most(0 - here * 0.7, c.cell * 0.4)
+    none
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_cliff() -> Clay: kneaded([stroke(Act.cliff, [vec3(0, 0, 0)], 20)], 1)
+
+define top_of(c: Clay, x: f32, z: f32) -> f32:
+    choose top_under(c, vec3(x, 30, z), 60):
+        some(y) then y
+        none then -1000
+
+define sum_of(s: ClaySkin) -> number:
+    edit out = 0
+    loop t in s.tiles:
+        loop q in t.walls.corners: out = stir(out, to_whole(q.at.x * 4096) + to_whole(q.at.y * 4096) * 7 + to_whole(q.facing.z * 65536) * 13)
+    out
+
+define test_a_cliff_can_be_dug_and_pulled():
+    edit c = test_cliff()
+    require abs(top_of(c, 0, 0)) < 1.5 and top_of(c, 40, 0) is -1000
+    # It floats: there is air under it.
+    require rock_in(c, vec3(0, -8, 0)) > 0 and rock_in(c, vec3(0, -50, 0)) < 0
+    knead(edit c, stroke(Act.dig, [vec3(0, 0, 0)], 6))
+    require abs(top_of(c, 0, 0) + 6) < 0.6
+    knead(edit c, stroke(Act.pull, [vec3(14, -4, 0), vec3(34, 4, 0)], 5))
+    require rock_in(c, vec3(30, 3, 0)) > 0
+    # An overhang: rock with air under it, and rock again farther in.
+    require rock_in(c, vec3(30, -8, 0)) < 0
+
+define test_a_stroke_that_goes_on():
+    edit live = test_cliff()
+    knead(edit live, stroke(Act.dig, [vec3(0, 0, 0)], 4))
+    loop n in 1 to 4: go_on(edit live, vec3(n * 3, 0, n))
+    edit one = new_skin()
+    edit other = new_skin()
+    _ = skin_over(edit one, live)
+    _ = skin_over(edit other, kneaded(live.strokes, 1))
+    require sum_of(one) is sum_of(other)
+
+define test_only_what_is_touched_is_made():
+    before = test_cliff()
+    edit s = new_skin()
+    require skin_over(edit s, before)
+    require not skin_over(edit s, before)
+    all = length(s.tiles)
+    edit c = before
+    knead(edit c, stroke(Act.dig, [vec3(0, 0, 0)], 3))
+    require skin_over(edit s, c)
+    require length(s.new) < all * 2 // 3 and length(s.new) is length(s.gone)
+    # And taken back it is what it was.
+    first = sum_of(s)
+    require skin_over(edit s, before) and sum_of(s) is not first
+
+define test_the_skin_has_no_holes():
+    edit c = test_cliff()
+    knead(edit c, stroke(Act.dig, [vec3(12, -3, 0), vec3(22, -3, 0)], 5))
+    edit s = new_skin()
+    _ = skin_over(edit s, c)
+    # Every side of a wall goes one way in one face and back in another, across the cubes too.
+    edit sides: table of number = {}
+    edit faces = 0
+    loop t in s.tiles:
+        names = loop q in t.walls.corners: collect "{to_whole(round(q.at.x * 128))} {to_whole(round(q.at.y * 128))} {to_whole(round(q.at.z * 128))}"
+        loop f in t.walls.faces:
+            faces += 1
+            loop pair in [[f.a, f.b], [f.b, f.c], [f.c, f.a]]:
+                a = names[pair[0]]
+                b = names[pair[1]]
+                sides["{a}|{b}"] = get_or(sides, "{a}|{b}", 0) + 1
+                sides["{b}|{a}"] = get_or(sides, "{b}|{a}", 0) - 1
+    require faces > 2000
+    loop _name, n in sides: require n is 0
+
+define test_smooth_wears_down():
+    edit c = test_cliff()
+    knead(edit c, stroke(Act.heap, [vec3(0, 1, 0)], 4))
+    high = top_of(c, 0, 0)
+    loop _n in 0 until 6: knead(edit c, stroke(Act.smooth, [vec3(0, 3, 0)], 9))
+    require high > 4 and top_of(c, 0, 0) < high - 0.7
+    knead(edit c, stroke(Act.level, [vec3(0, 1, 0)], 8))
+    require abs(top_of(c, 0, 0) - 1) < 0.2 and abs(top_of(c, 3, 0) - 1) < 0.2
+
+define test_what_is_built_finds_its_floor():
+    edit c = test_cliff()
+    # A roof of rock ten metres over it.
+    knead(edit c, stroke(Act.cliff, [vec3(0, 40, 0)], 12))
+    f = new_floor(c, vec3(0, 0, 0), 30)
+    ground = on_floor(f)
+    require abs(ground(vec3(2, 0, 3))) < 1.5 and is_floor(f, vec3(2, 0, 3))
+    require not is_floor(f, vec3(28, 0, 0)) and not is_floor(f, vec3(99, 0, 0))
+
+define test_a_coarser_net_has_the_same_form():
+    fine = test_cliff()
+    coarse = kneaded(fine.strokes, 2)
+    require length(coarse.cubes) < length(fine.cubes) // 2
+    loop p in [vec3(0, -8, 0), vec3(9, -4, 5), vec3(30, 0, 0), vec3(0, -50, 0)]: require (rock_in(fine, p) > 0) is (rock_in(coarse, p) > 0)
+
+define test_a_look_meets_the_rock():
+    choose touched(test_cliff(), vec3(0, 30, 0), vec3(0, -1, 0), 100):
+        some(p) then:
+            require abs(p.y) < 1.5
+        none then:
+            require false

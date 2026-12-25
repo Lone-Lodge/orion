@@ -44,7 +44,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | ground | `land` `hills` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
-| a step of time | `new_space` `simulate` |
+| a step of time | `new_space` `simulate` `next_step` |
 | what is where | `meetings` `ray` `near_by` |
 
 `hull` and `polygon` take points and answer `none` when they all lie in a line or a

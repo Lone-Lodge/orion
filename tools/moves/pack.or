@@ -1,0 +1,58 @@
+# Makes `orbs/motion/person.moves`: how people are held who stand, walk, run, jump and land.
+# See README.md for where the two files it reads come from, and how it is run.
+#
+# A move is stances after one another, and a stance 63 whole numbers of 16 bits, the low byte
+# first: where the hips are, 1 / 8192 of the legs' length, and the 15 turns of a `Pose`,
+# 1 / 32767. Everybody stands at 0 and looks along z.
+
+use glb
+use math
+use motion
+use puppet
+
+# `every` is how many thirtieths of a second there are between two stances.
+type Taken: file: number, name: text, every: number
+
+taken = [
+    Taken{file: 0, name: "Idle_Loop", every: 3}, Taken{file: 0, name: "Walk_Loop", every: 1}, Taken{file: 0, name: "Jog_Fwd_Loop", every: 1}, Taken{file: 0, name: "Sprint_Loop", every: 1},
+    Taken{file: 1, name: "Walk_Carry_Loop", every: 2}, Taken{file: 0, name: "Jump_Start", every: 1}, Taken{file: 0, name: "Jump_Loop", every: 5}, Taken{file: 0, name: "Jump_Land", every: 1},
+    Taken{file: 1, name: "ClimbUp_1m", every: 1}
+]
+
+define opened(path: text) -> Glb:
+    choose read_glb(file_read(path)):
+        ok(g) then g
+        error(why) then stop_with("{path}: {why}")
+
+define put_whole(edit out: list of number, x: f32, most: f32):
+    n = to_whole(floor(clamp(x * most, -32767, 32767) + 0.5))
+    whole = if n < 0 then n + 65536 else n
+    out = append(out, whole % 256)
+    out = append(out, whole // 256)
+
+define put_turn(edit out: list of number, q: Quat):
+    loop x in [q.x, q.y, q.z, q.w]: put_whole(edit out, x, 32767)
+
+define put_limb(edit out: list of number, l: Limb):
+    loop q in [l.upper, l.lower, l.tip]: put_turn(edit out, q)
+
+define main() -> number:
+    files = [opened("UAL1_Standard.glb"), opened("UAL2_Standard.glb")]
+    b = person(1.8)
+    edit out: list of number = []
+    edit first = 0
+    loop t in taken:
+        g = files[t.file]
+        choose rig_of(g):
+            error(why) then stop_with(why)
+            ok(rig) then:
+                count = to_whole(floor(movement_length(g, t.name) * 30 / t.every + 0.5)) + 1
+                loop i in 0 until count:
+                    p = pose_from(rig, stance(g, t.name, i * t.every / 30, once: true), b)
+                    loop x in [p.at.x, p.at.y, p.at.z]: put_whole(edit out, x / leg_length(b), 8192)
+                    loop q in [p.hips, p.chest, p.head]: put_turn(edit out, q)
+                    loop l in [p.arm_left, p.arm_right, p.leg_left, p.leg_right]: put_limb(edit out, l)
+                print_line("{t.name}: first {first}, count {count}, {30 / t.every} a second")
+                first += count
+    if file_write("person.moves", text_of(out)) is 0: stop_with("could not write person.moves")
+    0

@@ -62,6 +62,7 @@ define main():
   million triangles can be in the world. `render.fault` is how many pixels a piece may be
   from where it should be, 0.6 to begin with. A look of your own is made with
   `own_look(f, cut: true)`.
+- **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **Light bounces** from what is lit to what is not, also from what is outside of the
@@ -78,6 +79,8 @@ define main():
   Sun, shadows and lamps shine in it, it lies on the ground and drifts with `mist.wind`. A
   `Bank` is more of it at a place, or a hole when `thick` is below 0. `none` is no mist, and
   costs nothing.
+- **A sky with clouds** is the orb [`heaven`](../heaven/README.md). It fills in `render.heaven`: how much
+  of the sun the clouds let through to the land, and a picture of the whole sky for mirrors.
 - **What one sees through comes last** in the list, with `shade: false`.
 
 ## A look of your own
@@ -113,16 +116,17 @@ the picture is made into the colours of a screen when all is drawn. For water an
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
   Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
   is multiplied by `through_mist(place, air, mist_picture)` instead.
+- `whole_sky(way, air, blocks)` is the sky with its clouds when there are any, and `sky(way, air)` else.
 - `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
   light without more corners.
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `leafy` `only_shadow` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:

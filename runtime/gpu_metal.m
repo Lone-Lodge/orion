@@ -280,7 +280,9 @@ void *gpu_pixels(i64 which) {
 /* ---- Looks and works ---- */
 static id<MTLFunction> shader_made(const char *source, NSString *name) {
     NSError *wrong = nil;
-    id<MTLLibrary> made = [device newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&wrong];
+    MTLCompileOptions *how = [MTLCompileOptions new];
+    how.preserveInvariance = YES;
+    id<MTLLibrary> made = [device newLibraryWithSource:[NSString stringWithUTF8String:source] options:how error:&wrong];
     if (!made) fail([NSString stringWithFormat:@"the graphics card would not take a shader: %@", wrong.localizedDescription]);
     return [made newFunctionWithName:name];
 }
