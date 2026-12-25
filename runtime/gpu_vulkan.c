@@ -1,4 +1,4 @@
-/* gpu_vulkan.c - the graphics card on Windows and Linux.
+/* gpu_vulkan.c - the graphics card on Windows, Linux and Android.
  *
  * The driver's Vulkan is loaded when the card is opened, so a program links without
  * it. What orbs/gpu asks for is written down in one list of commands, which goes to
@@ -14,26 +14,18 @@
 #else
 #include <dlfcn.h>
 #include <pthread.h>
+#include <time.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+struct ANativeWindow;
+struct AHardwareBuffer;
+#else
 typedef struct _XDisplay Display;
 typedef unsigned long Window, VisualID;
-#define VK_USE_PLATFORM_XLIB_KHR
+#endif
 #endif
 #include "../vendor/vulkan_min.h"
 #include "screen.h"
-
-/* What vulkan_min.h leaves out, for the time each pass takes. */
-VK_DEFINE_NON_DISPATCHABLE_HANDLE(VkQueryPool)
-typedef struct { VkStructureType sType; const void *pNext; VkFlags flags; int queryType; uint32_t queryCount; VkFlags pipelineStatistics; } VkQueryPoolCreateInfo;
-#define VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO ((VkStructureType)11)
-#define VK_QUERY_TYPE_TIMESTAMP 2
-#define VK_QUERY_RESULT_64_BIT 1
-#define VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT 0x2000
-typedef VkResult (VKAPI_PTR *PFN_vkCreateQueryPool)(VkDevice, const VkQueryPoolCreateInfo *, const VkAllocationCallbacks *, VkQueryPool *);
-typedef void (VKAPI_PTR *PFN_vkDestroyQueryPool)(VkDevice, VkQueryPool, const VkAllocationCallbacks *);
-typedef void (VKAPI_PTR *PFN_vkCmdResetQueryPool)(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t);
-typedef void (VKAPI_PTR *PFN_vkCmdWriteTimestamp)(VkCommandBuffer, VkFlags, VkQueryPool, uint32_t);
-typedef VkResult (VKAPI_PTR *PFN_vkGetQueryPoolResults)(VkDevice, VkQueryPool, uint32_t, uint32_t, size_t, void *, VkDeviceSize, VkFlags);
 
 #define VK_GLOBAL(X) X(vkCreateInstance)
 #define VK_INSTANCE(X) \
@@ -81,13 +73,14 @@ typedef struct {
     VkDescriptorSetLayout set;
     int slots;
     char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them */
-    char name[40];   /* of the shader, for `--times` */
+    char name[48];   /* of the function a shader was made of */
 } thing;
 
 static i64 lent_now; /* how many lists these commands have been lent */
 
 /* What a list of commands needs until the card is done with it. */
 #define RING_BYTES (4u << 20)
+#define STAMPS 1024
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; unsigned char *at; VkDeviceSize used, room; } ring;
 typedef struct {
     VkCommandPool pool;
@@ -100,8 +93,10 @@ typedef struct {
     int set_count, set_now;
     thing *dead;
     int dead_count;
-    VkQueryPool clock;       /* with `--times`: when each pass began, and the last ended */
-    int stamps;
+    VkQueryPool clock;   /* when each pass began and ended, in pictures that are measured */
+    int stamps, stamped[STAMPS / 2];
+    VkQueryPool stamp_clock; /* with `--times`: when each pass began, and the last ended */
+    int passes_now;
     char (*passes)[48];
 } moment;
 
@@ -126,7 +121,7 @@ static VkPhysicalDeviceFeatures able;
 
 #define MOMENTS 2
 static moment moments[MOMENTS];
-static int moment_now, recording, passing;
+static int moment_now, recording, passing, unordered;
 static thing *things;
 static i64 thing_count;
 static gift gifts[32];
@@ -173,6 +168,126 @@ static i64 thing_new(thing_kind kind) {
     return thing_count++;
 }
 
+/* ---- How long it takes ---- */
+
+/* What `gpu_told` tells of. The card's own times are taken for one picture in eight, and only
+ * while somebody asks. */
+#define PARTS 96
+static struct { char name[64]; double now, ms; } parts[PARTS];
+static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown;
+static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
+static double second_at, second_took, second_worst;
+static int second_turns, draws, runs, told_draws, told_runs;
+static uint32_t drawn_width, drawn_height, told_width, told_height;
+/* Of the program's time: writing down what the card is to do, and handing it over. */
+static double orders, handing, second_orders, second_handing, told_orders, told_handing;
+
+static double ms_now(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER unit;
+    LARGE_INTEGER at;
+    if (!unit.QuadPart) QueryPerformanceFrequency(&unit);
+    QueryPerformanceCounter(&at);
+    return (double)at.QuadPart * 1000 / (double)unit.QuadPart;
+#else
+    struct timespec at;
+    clock_gettime(CLOCK_MONOTONIC, &at);
+    return (double)at.tv_sec * 1000 + (double)at.tv_nsec / 1e6;
+#endif
+}
+
+/* Waiting is not working: `WAIT(...)` keeps it out of what the program is said to take. */
+#define WAIT(call) (wait_from = ms_now(), wait_said = (call), waited += ms_now() - wait_from, wait_said)
+static double wait_from;
+static VkResult wait_said;
+
+/* Adds what is done between these two to `to`, without what was waiting. */
+#define TIMED(to, ...) do { double from_ = ms_now(), waited_ = waited; __VA_ARGS__; (to) += ms_now() - from_ - (waited - waited_); } while (0)
+
+static int part_of(const char *name) {
+    int i = 0;
+    while (i < part_count && strcmp(parts[i].name, name)) i++;
+    if (i == PARTS) return PARTS - 1;
+    if (i == part_count) snprintf(parts[part_count++].name, sizeof parts->name, "%s", name);
+    return i;
+}
+
+static VkCommandBuffer commands(void);
+static void clock_begin(const char *name) {
+    moment *m = &moments[moment_now];
+    clock_open = clock_on && m->stamps + 2 <= STAMPS;
+    if (!clock_open) return;
+    m->stamped[m->stamps / 2] = part_of(name);
+    pvkCmdWriteTimestamp(commands(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m->clock, (uint32_t)m->stamps++);
+}
+static void clock_end(void) {
+    moment *m = &moments[moment_now];
+    if (clock_open) pvkCmdWriteTimestamp(commands(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m->clock, (uint32_t)m->stamps++);
+    clock_open = 0;
+}
+
+/* The card is done with these commands. What is told is evened out over some pictures, since
+ * shadows are not drawn for all of them. */
+static void clock_read(moment *m) {
+    static uint64_t at[STAMPS];
+    int n = m->stamps;
+    m->stamps = 0;
+    if (n < 2 || pvkGetQueryPoolResults(device, m->clock, 0, (uint32_t)n, sizeof at, at, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+    double unit = card.limits.timestampPeriod / 1e6, by = card_ms > 0 ? 0.2 : 1;
+    for (int i = 0; i < part_count; i++) parts[i].now = 0;
+    for (int i = 0; i + 1 < n; i += 2) if (at[i + 1] > at[i]) parts[m->stamped[i / 2]].now += (double)(at[i + 1] - at[i]) * unit;
+    for (int i = 0; i < part_count; i++) parts[i].ms += (parts[i].now - parts[i].ms) * by;
+    card_ms += ((double)(at[n - 1] - at[0]) * unit - card_ms) * by;
+}
+
+/* A picture is done. Once a second what is told is changed. */
+static void turn_done(void) {
+    double now = ms_now(), took = now - turn_at - waited;
+    shown++;
+    told_draws = draws, told_runs = runs, told_width = drawn_width, told_height = drawn_height;
+    if (turn_at) {
+        second_turns++;
+        second_took += took;
+        second_orders += orders;
+        second_handing += handing;
+        if (took > second_worst) second_worst = took;
+#ifdef __ANDROID__
+        wnd_worked(took);
+#endif
+    }
+    if (now - second_at >= 1000) {
+        if (second_at && second_turns) {
+            told_rate = second_turns * 1000 / (now - second_at);
+            told_program = second_took / second_turns;
+            told_worst = second_worst;
+            told_orders = second_orders / second_turns;
+            told_handing = second_handing / second_turns;
+        }
+        second_at = now;
+        second_took = second_worst = second_orders = second_handing = second_turns = 0;
+    }
+    turn_at = now;
+    waited = orders = handing = 0;
+    draws = runs = 0;
+    drawn_width = drawn_height = 0;
+}
+
+/* How the last second went, a line for each: pictures, program, worst, draws, runs, wide, high,
+ * card, orders, handing over, and then a line `part <ms> <name>` for each pass. The card's own are measured when
+ * `closely` is not 0. */
+const char *gpu_told(i64 closely) {
+    static char all[PARTS * 90 + 400];
+    clock_wanted = closely != 0;
+    int n = snprintf(all, sizeof all, "%.1f\n%.2f\n%.2f\n%d\n%d\n%u\n%u\n%.2f\n%.2f\n%.2f\n", told_rate, told_program, told_worst, told_draws, told_runs, told_width, told_height, card_ms, told_orders, told_handing);
+    for (int i = 0; closely && i < part_count; i++) n += snprintf(all + n, sizeof all - (size_t)n, "part %.2f %s\n", parts[i].ms, parts[i].name);
+    return orion_text_from_c(all);
+}
+
+/* The first line of what a shader is told by is `// <its name>`. */
+static void name_from(thing *t, const char *text) {
+    if (!strncmp(text, "// ", 3)) snprintf(t->name, sizeof t->name, "%.*s", (int)strcspn(text + 3, "\n"), text + 3);
+}
+
 /* ---- Memory ---- */
 static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
     for (int turn = 0; turn < 2; turn++) {
@@ -202,7 +317,7 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
 }
 
 /* ---- What the card's time goes to, with `--times` (times.c) ---- */
-#define STAMPS 2048
+#define PASS_STAMPS 2048
 extern i64 orion_times_on(void);
 extern void orion_time_in(const char *name), orion_time_out(void), orion_time_pass(const char *name, double ms), orion_time_card(double ms);
 static VkCommandBuffer commands(void);
@@ -212,29 +327,29 @@ static void stamp(const char *name, const thing *on) {
     if (!orion_times_on() || !card.limits.timestampComputeAndGraphics) return;
     VkCommandBuffer to = commands();
     moment *m = &moments[moment_now];
-    if (m->stamps == STAMPS) return;
-    if (on) snprintf(m->passes[m->stamps], sizeof *m->passes, "%s %ux%u", name, on->width, on->height);
-    else snprintf(m->passes[m->stamps], sizeof *m->passes, "%s", name);
-    pvkCmdWriteTimestamp(to, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m->clock, (uint32_t)m->stamps++);
+    if (m->passes_now == PASS_STAMPS) return;
+    if (on) snprintf(m->passes[m->passes_now], sizeof *m->passes, "%s %ux%u", name, on->width, on->height);
+    else snprintf(m->passes[m->passes_now], sizeof *m->passes, "%s", name);
+    pvkCmdWriteTimestamp(to, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m->stamp_clock, (uint32_t)m->passes_now++);
 }
 
 /* The commands of `m` are done: tells what they took, and makes ready for the next. */
 static void stamps_read(moment *m) {
-    static uint64_t at[STAMPS];
+    static uint64_t at[PASS_STAMPS];
     if (!orion_times_on() || !card.limits.timestampComputeAndGraphics) return;
-    if (!m->clock) {
-        VkQueryPoolCreateInfo info = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, STAMPS, 0};
-        must(pvkCreateQueryPool(device, &info, NULL, &m->clock), "tell the time");
-        m->passes = calloc(STAMPS, sizeof *m->passes);
+    if (!m->stamp_clock) {
+        VkQueryPoolCreateInfo info = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, PASS_STAMPS, 0};
+        must(pvkCreateQueryPool(device, &info, NULL, &m->stamp_clock), "tell the time");
+        m->passes = calloc(PASS_STAMPS, sizeof *m->passes);
         if (!m->passes) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
     }
-    if (m->stamps > 1 && pvkGetQueryPoolResults(device, m->clock, 0, (uint32_t)m->stamps, sizeof at, at, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+    if (m->passes_now > 1 && pvkGetQueryPoolResults(device, m->stamp_clock, 0, (uint32_t)m->passes_now, sizeof at, at, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         double each = card.limits.timestampPeriod / 1e6;
-        for (int i = 0; i + 1 < m->stamps; i++)
+        for (int i = 0; i + 1 < m->passes_now; i++)
             if (at[i + 1] > at[i]) orion_time_pass(m->passes[i], (double)(at[i + 1] - at[i]) * each);
-        orion_time_card((double)(at[m->stamps - 1] - at[0]) * each);
+        orion_time_card((double)(at[m->passes_now - 1] - at[0]) * each);
     }
-    m->stamps = 0;
+    m->passes_now = 0;
 }
 
 /* ---- The list of commands ---- */
@@ -265,12 +380,11 @@ static void thing_later(thing *t) {
     memset(t, 0, sizeof *t);
 }
 
-static VkCommandBuffer commands(void) {
-    moment *m = &moments[moment_now];
-    if (recording) return m->commands;
+/* Clears away after the picture that these commands were for before. */
+static void commands_begin(moment *m) {
     if (m->waiting) {
         orion_time_in("the card__wait until it is done");
-        must(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX), "finish");
+        must(WAIT(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX)), "finish");
         orion_time_out();
         must(pvkResetFences(device, 1, &m->fence), "go on");
         m->waiting = 0;
@@ -286,16 +400,38 @@ static VkCommandBuffer commands(void) {
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
     recording = 1;
+    unordered = 1;
+    if (m->stamps) clock_read(m);
+    clock_on = clock_wanted && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
+    if (clock_on && !m->clock) {
+        VkQueryPoolCreateInfo times = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, STAMPS, 0};
+        must(pvkCreateQueryPool(device, &times, NULL, &m->clock), "tell the time");
+    }
+    if (clock_on) pvkCmdResetQueryPool(m->commands, m->clock, 0, STAMPS);
     stamps_read(m);
-    if (m->clock) pvkCmdResetQueryPool(m->commands, m->clock, 0, STAMPS);
+    if (m->stamp_clock) pvkCmdResetQueryPool(m->commands, m->stamp_clock, 0, PASS_STAMPS);
     stamp("copy", NULL);
+}
+
+static VkCommandBuffer commands(void) {
+    moment *m = &moments[moment_now];
+    if (!recording) TIMED(handing, commands_begin(m));
     return m->commands;
 }
 
-/* Whatever was written before is there for whatever comes after. */
+/* Whatever was written before is there for whatever comes after. Said once for each time
+ * something is `written()`: every time costs, both here and on the card. */
 static void in_order(void) {
+    VkCommandBuffer to = commands();
+    if (!unordered) return;
+    unordered = 0;
     VkMemoryBarrier all = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
-    pvkCmdPipelineBarrier(commands(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &all, 0, NULL, 0, NULL);
+    pvkCmdPipelineBarrier(to, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &all, 0, NULL, 0, NULL);
+}
+
+static void written(void) {
+    unordered = 1;
+    in_order();
 }
 
 static void image_to(VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to) {
@@ -308,7 +444,8 @@ static void pass_end(void) {
     if (!passing) return;
     pvkCmdEndRenderPass(commands());
     passing = 0;
-    in_order();
+    clock_end();
+    written();
 }
 
 /* Sends what is written down; `wait` until the card has done it. */
@@ -322,7 +459,7 @@ static void send(VkSemaphore first, VkSemaphore then, int wait) {
     must(pvkQueueSubmit(queue, 1, &info, m->fence), "do its work");
     m->waiting = 1;
     recording = 0;
-    if (wait) must(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX), "finish");
+    if (wait) must(WAIT(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX)), "finish");
     moment_now = (moment_now + 1) % MOMENTS;
 }
 
@@ -390,7 +527,7 @@ static void buffer_fill(thing *t, const void *list) {
     in_order();
     VkBufferCopy part = {g.from, 0, bytes};
     pvkCmdCopyBuffer(commands(), g.buffer, t->buffer, 1, &part);
-    in_order();
+    written();
     t->bytes = bytes;
 }
 
@@ -435,7 +572,7 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
     in_order();
     VkBufferCopy part = {g.from, (VkDeviceSize)at, bytes};
     pvkCmdCopyBuffer(commands(), g.buffer, thing_at(id)->buffer, 1, &part);
-    in_order();
+    written();
     return 0;
 }
 
@@ -452,7 +589,7 @@ i64 gpu_buffer_get(i64 id, void *list) {
     in_order();
     VkBufferCopy part = {0, g.from, bytes};
     pvkCmdCopyBuffer(commands(), t->buffer, g.buffer, 1, &part);
-    in_order();
+    written();
     send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
     memcpy((void *)list_items(list), at, (size_t)bytes);
     return 0;
@@ -520,7 +657,7 @@ static i64 picture_new(i64 w, i64 h, int bright) {
     VkClearColorValue nothing = {{0, 0, 0, 0}};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
-    in_order();
+    written();
     return id;
 }
 
@@ -534,7 +671,7 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
         memcpy(lend((VkDeviceSize)(w * h * 4), &g), list_items(pixels), (size_t)(w * h * 4));
         VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
         pvkCmdCopyBufferToImage(commands(), g.buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
-        in_order();
+        written();
     }
     return id;
 }
@@ -584,7 +721,7 @@ void *gpu_pixels(i64 id) {
     in_order();
     VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
     pvkCmdCopyImageToBuffer(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, g.buffer, 1, &part);
-    in_order();
+    written();
     send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
     memcpy((void *)list_items(list), at, (size_t)(count * 4));
     return list;
@@ -784,6 +921,7 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     (void)corners_text;
     i64 id = thing_new(THING_LOOK);
     thing *t = thing_at(id);
+    name_from(t, pixels_text);
     layout_make(t, shapes);
     t->vertex = module_of(corners);
     t->pixel = module_of(pixels);
@@ -796,6 +934,7 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
 i64 gpu_work(const char *text, const void *words, const char *shapes) {
     i64 id = thing_new(THING_WORK);
     thing *t = thing_at(id);
+    name_from(t, text);
     layout_make(t, shapes);
     t->vertex = module_of(words);
     snprintf(t->name, sizeof t->name, "%s", text);
@@ -859,6 +998,12 @@ static int pass_begin(void) {
     thing *t = thing_at(target);
     picture_as_target(t);
     in_order();
+    /* The largest one with light in it and the shape of the screen: a card that is late gets a smaller one. */
+    const thing *full = thing_at(screen_picture);
+    if (t->bright && t->width > drawn_width && llabs((i64)t->width * full->height - (i64)t->height * full->width) < 2 * (i64)(full->width > full->height ? full->width : full->height))
+        drawn_width = t->width, drawn_height = t->height;
+    clock_begin("clear");
+    clock_named = 0;
     VkClearValue clears[2];
     memcpy(clears[0].color.float32, clear_colour, sizeof clear_colour);
     clears[1].depthStencil = (VkClearDepthStencilValue){1, 0};
@@ -899,6 +1044,14 @@ static void draw_ready(i64 look) {
     /* A pass is called what is first drawn in it. */
     if (pass_begin() || unnamed) stamp(t->name, thing_at(target));
     unnamed = 0;
+    draws++;
+    if (clock_open && !clock_named) {
+        moment *m = &moments[moment_now];
+        char name[64];
+        snprintf(name, sizeof name, "%s %ux%u", t->name, thing_at(target)->width, thing_at(target)->height);
+        m->stamped[m->stamps / 2] = part_of(name);
+        clock_named = 1;
+    }
     VkDescriptorSet set = gifts_set(t);
     int bright = thing_at(target)->bright;
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_of(t->pipelines[bright]));
@@ -906,14 +1059,12 @@ static void draw_ready(i64 look) {
 }
 
 i64 gpu_draw(i64 look, i64 corners, i64 items) {
-    draw_ready(look);
-    pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0);
+    TIMED(orders, draw_ready(look); pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0));
     return 0;
 }
 
 i64 gpu_draw_counted(i64 look, i64 counted) {
-    draw_ready(look);
-    pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, 0, 1, 16);
+    TIMED(orders, draw_ready(look); pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, 0, 1, 16));
     return 0;
 }
 
@@ -922,23 +1073,26 @@ static void run_ready(i64 work) {
     pass_end();
     in_order();
     stamp(t->name, NULL);
+    runs++;
+    clock_begin(t->name);
     VkDescriptorSet set = gifts_set(t);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_of(t->pipelines[0]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
 }
 
+static void run_done(void) {
+    clock_end();
+    written();
+}
+
 i64 gpu_run(i64 work, i64 turns) {
-    run_ready(work);
     i64 groups = (turns + 63) / 64;
-    pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1);
-    in_order();
+    TIMED(orders, run_ready(work); pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1); run_done());
     return 0;
 }
 
 i64 gpu_run_counted(i64 work, i64 counted) {
-    run_ready(work);
-    pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, 0);
-    in_order();
+    TIMED(orders, run_ready(work); pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, 0); run_done());
     return 0;
 }
 
@@ -956,9 +1110,39 @@ i64 gpu_there(i64 id) { return id > 0 && id < thing_count ? (i64)things[id].kind
 i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- The window ---- */
+#ifdef __ANDROID__
+/* A telephone that lies down is "not at its best" for as long as it does. */
+#define TURNED_BY_SYSTEM 1
+static PFN_vkCreateAndroidSurfaceKHR surface_open;
+static void *surface_window;
+
+static VkResult surface_make(void) {
+    VkAndroidSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, NULL, 0, wnd_handle(1)};
+    surface_window = where.window;
+    return surface_open(instance, &where, NULL, &surface);
+}
+
+/* The window is another one each time the app has been away. */
+static int surface_follows(void) {
+    if (surface_window == wnd_handle(1)) return 1;
+    pvkDeviceWaitIdle(device);
+    if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
+    pvkDestroySurfaceKHR(instance, surface, NULL);
+    swapchain = VK_NULL_HANDLE;
+    surface = VK_NULL_HANDLE;
+    if (surface_make() == VK_SUCCESS) return 1;
+    surface_window = NULL;
+    return 0;
+}
+#else
+#define TURNED_BY_SYSTEM 0
+#endif
+
 static int swapchain_make(void) {
     VkSurfaceCapabilitiesKHR can;
-    must(pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can), "look at the window");
+    VkResult seen = pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can);
+    if (seen == VK_ERROR_SURFACE_LOST_KHR) return 0; /* the window has just been closed */
+    must(seen, "look at the window");
     uint32_t w = can.currentExtent.width == UINT32_MAX ? (uint32_t)wnd_width() : can.currentExtent.width;
     uint32_t h = can.currentExtent.height == UINT32_MAX ? (uint32_t)wnd_height() : can.currentExtent.height;
     if (!w || !h) return 0;
@@ -982,7 +1166,12 @@ static int swapchain_make(void) {
     info.imageExtent = (VkExtent2D){w, h};
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+#ifdef __ANDROID__
+    /* Turned by the system when the telephone lies down: what we draw is upright. */
+    info.preTransform = can.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : can.currentTransform;
+#else
     info.preTransform = can.currentTransform;
+#endif
     info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR; /* in step with the screen; every card has it */
     info.clipped = VK_TRUE;
@@ -1017,7 +1206,14 @@ i64 gpu_begin(i64 w, i64 h) {
 }
 
 /* The picture is done: onto the window with it. */
+static void show_picture(void);
 i64 gpu_show(void) {
+    TIMED(handing, show_picture());
+    turn_done();
+    return 0;
+}
+
+static void show_picture(void) {
     target = screen_picture;
     part[2] = 0, part[0] = part[1] = 0;
     if (clear_wanted) pass_begin();
@@ -1025,21 +1221,27 @@ i64 gpu_show(void) {
     /* A program may close its window in the middle of a picture. */
     if (!surface || !wnd_handle(1)) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
-        return 0;
+        return;
     }
+#ifdef __ANDROID__
+    if (!surface_follows()) {
+        send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+        return;
+    }
+#endif
     /* The picture may have another size than the window has by now: it is stretched. */
     if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height()) && !swapchain_make()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
-        return 0;
+        return;
     }
     commands();
     moment *m = &moments[moment_now];
     uint32_t which;
-    VkResult r = pvkAcquireNextImageKHR(device, swapchain, UINT64_MAX, m->ready, VK_NULL_HANDLE, &which);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+    VkResult r = WAIT(pvkAcquireNextImageKHR(device, swapchain, UINT64_MAX, m->ready, VK_NULL_HANDLE, &which));
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         swap_width = 0;
-        return 0;
+        return;
     }
     must(r, "show pictures in the window");
     thing *t = thing_at(screen_picture);
@@ -1051,10 +1253,9 @@ i64 gpu_show(void) {
     image_to(swap_images[which], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     send(m->ready, swap_done[which], 0);
     VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_done[which], 1, &swapchain, &which, NULL};
-    r = pvkQueuePresentKHR(queue, &show);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swap_width = 0;
+    r = WAIT(pvkQueuePresentKHR(queue, &show));
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
-    return 0;
 }
 
 /* ---- Beginning and end ---- */
@@ -1064,6 +1265,7 @@ static PFN_vkGetInstanceProcAddr driver(void) {
     return lib ? (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(lib, "vkGetInstanceProcAddr") : NULL;
 #else
     void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
+    if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW); /* Android's */
     return lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
 #endif
 }
@@ -1123,6 +1325,8 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, VK_API_VERSION_1_1};
 #ifdef _WIN32
     const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#elif defined(__ANDROID__)
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
 #else
     const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
 #endif
@@ -1135,6 +1339,10 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     VK_INSTANCE(VK_FIND)
     if (with_window) {
         VK_SURFACE(VK_FIND)
+#ifdef __ANDROID__
+        surface_open = (PFN_vkCreateAndroidSurfaceKHR)find(instance, "vkCreateAndroidSurfaceKHR");
+        if (!surface_open || surface_make() != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
+#else
 #ifdef _WIN32
         PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)find(instance, "vkCreateWin32SurfaceKHR");
         VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)wnd_handle(1)};
@@ -1143,6 +1351,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
         VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)wnd_handle(1)};
 #endif
         if (!open || open(instance, &where, NULL, &surface) != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
+#endif
     }
     if (!card_choose()) return fail("no graphics card here has Vulkan 1.1; a newer driver may help");
     pvkGetPhysicalDeviceMemoryProperties(physical, &memories);
@@ -1207,10 +1416,11 @@ i64 gpu_close(void) {
             pvkFreeMemory(device, m->rings[k].memory, NULL);
         }
         for (int k = 0; k < m->set_count; k++) pvkDestroyDescriptorPool(device, m->sets[k], NULL);
+        if (m->clock) pvkDestroyQueryPool(device, m->clock, NULL);
         pvkDestroyFence(device, m->fence, NULL);
         pvkDestroySemaphore(device, m->ready, NULL);
         pvkDestroyCommandPool(device, m->pool, NULL);
-        if (m->clock) pvkDestroyQueryPool(device, m->clock, NULL);
+        if (m->stamp_clock) pvkDestroyQueryPool(device, m->stamp_clock, NULL);
         free(m->passes);
         free(m->dead);
         free(m->rings);
