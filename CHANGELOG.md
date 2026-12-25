@@ -14,6 +14,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   moment in many ways and `best_future` chooses, which is a player that needs no training.
   `keep_watch` plays beside the running game and tells when a change breaks a goal, or mends
   it. `examples/futures` is a rocket that lands so, with three goals to try to break.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
