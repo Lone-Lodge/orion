@@ -154,6 +154,25 @@ async function magic() {
   if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
 }
 
+// Those who live there see, remember and choose the same on the page.
+async function neighbours() {
+  const source = path.join(TMP, 'neighbours.or');
+  for (const name of ['neighbours.or', 'village.rules', 'village.minds']) fs.copyFileSync(path.join(ROOT, 'examples/neighbours', name), path.join(TMP, name));
+  await run(ORBIT, ['web', source], 60000);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const { orionHost } = require('../runtime/orion_host.js');
+  const host = orionHost(() => {});
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'neighbours.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  const type_in = (name) => { for (const byte of fs.readFileSync(path.join(TMP, name))) program.type_in(BigInt(byte)); };
+  type_in('village.rules');
+  program.rules_typed();
+  type_in('village.minds');
+  program.take_texts();
+  program.do_all();
+  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
+}
+
 // The same lines become the same stones on the page, with nothing drawn, and going back and forth in time
 // leaves nothing behind.
 async function town() {
@@ -363,6 +382,7 @@ async function alone() {
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
     await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
     await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
+    await neighbours().catch((e) => wrong.push(`examples/neighbours  ${e.message}`));
     await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
     await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
     await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));

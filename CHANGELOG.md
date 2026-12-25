@@ -11,6 +11,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   whole figures of `motion`, and the others are drawn by the card from recordings of the same.
   `examples/market` is a square full of them, in a window and in a page.
 - **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
+- **`mind` orb** - figures that see and hear, remember who did what, tell each other, and work
+  out from the rules of `ability` what would help: fire is put out with water from the well
+  because the rules say so. They share the work, hand on buckets, and can say why they do
+  what they do. `examples/neighbours` is a village to light and see.
 - **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
   jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
   something happened, and the rules can change while it runs. `examples/magic` is a glade to
