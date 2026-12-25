@@ -36,6 +36,7 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 | `"ridge"` | a mountain range; out at sea, an island |
 | `"lake"` | water inside the line, held in where the ground falls away |
 | `"shore"` | land on the left of the one who draws, sea on the right; a ring is an island |
+| `"sea"` | all inside the line is sea, so go along the coast and round out of sight |
 | a biome's name | that is what grows inside the line |
 | `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water |
 | `"wall"` and any other | nothing grows there |
