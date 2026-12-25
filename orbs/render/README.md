@@ -176,8 +176,11 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
 
 ## How a picture is made
 
-1. What the sun sees, twice: sharp around what the eye looks at, coarser out to
-   `Daylight.reach` metres. That gives the shadows.
+1. What the sun sees, in up to four rings round what the eye looks at, each coarser than the one
+   within, out to `Daylight.reach` metres. That gives the shadows. What stands still is kept, and
+   drawn anew when a ring moves along, something in it changes, or after three seconds; what
+   moves is laid over it. So say what stands still with `keep_data`. An edge is wider the
+   farther the shadow falls, but not on a telephone.
 2. How far away everything is, and from that how much sky each place sees: corners and
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.

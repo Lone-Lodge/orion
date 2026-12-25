@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
+  than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
+  anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
+- **`copy_part` in `gpu`** - moves a part of one picture to another without drawing.
 - **`marks` orb and `Render.marks`** - what is left on surfaces: bullet holes, blood, paint, mud, moss, soot and cracks,
   on whatever is there and with no change to it. They have height, shine and drops of their own, moss grows with
   `much`, and each place asks only the marks that reach it. `examples/marks` is a yard to shoot, splash and overgrow.
