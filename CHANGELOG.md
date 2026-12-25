@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`throng` orb** - thousands of people at once: they walk to where they are going round
+  whatever stands there, keep apart, flee, and scare each other. Those close to the eye are
+  whole figures of `motion`, and the others are drawn by the card from recordings of the same.
+  `examples/market` is a square full of them, in a window and in a page.
+- **`render`: looks with corners of their own throw shadows** - `own_form` and `own_depth`.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
