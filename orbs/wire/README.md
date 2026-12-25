@@ -24,13 +24,14 @@ loop letter in wire_take(edit w):
 
 | | |
 |---|---|
-| the ends | `open_wire` `wire_to` `wire_by_page` `close_wire` |
+| the ends | `open_wire` `wire_to` `wire_by_page` `close_wire` `no_wire` |
 | letters | `wire_take` `wire_send` `wire_wait` |
 
 ## Watch out for
 
 - **`open_wire` lets in everybody who can reach the computer.** At home that is those on the
-  same net; from outside the port has to be opened in the router. Letters are not encrypted, so
+  same net; from outside the port has to be opened in the router, or the two
+  [`meet`](../meet) with a code. Letters are not encrypted, so
   a page from an `https` address cannot come to it either.
 - Addresses are four numbers and a port. Names, and the longer addresses of IPv6, are not looked up.
 - At most 64 web pages at once.

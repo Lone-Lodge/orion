@@ -3570,6 +3570,7 @@ static void orion_sock_nonblock(orion_sock_t s, int on) {
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -3804,6 +3805,91 @@ long long wire_post(long long sock, const char *host, long long port, const char
 const char *wire_next(long long sock, long long most) { return udp_recv_from(sock, most); }
 const char *wire_sender(void) { return udp_last_sender(); }
 long long wire_port(long long sock) { return sock_local_port(sock); }
+
+/* A name is looked up, and a line opened to it, while the program goes on. Port 0 only looks
+ * up. Whoever comes last of the two, the thread and the program, lets go of it. */
+typedef struct { char host[256]; long long port, answer; int state; } wire_call_t; /* 0 on its way, 1 done, 2 given up */
+static void wire_call_ends(wire_call_t *call) {
+    int was = 0;
+    if (__atomic_compare_exchange_n(&call->state, &was, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    if (call->port && call->answer >= 0) tcp_close(call->answer);
+    free(call);
+}
+static void wire_call_runs(wire_call_t *call) {
+    struct addrinfo how, *found = NULL;
+    memset(&how, 0, sizeof how);
+    how.ai_family = AF_INET;
+    call->answer = -2;
+    if (getaddrinfo(call->host, NULL, &how, &found) == 0 && found) {
+        struct sockaddr_in to = *(struct sockaddr_in *)found->ai_addr;
+        if (!call->port) call->answer = (long long)ntohl(to.sin_addr.s_addr);
+        else {
+            orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+            to.sin_port = htons((unsigned short)call->port);
+            if (s != ORION_BADSOCK && connect(s, (struct sockaddr *)&to, sizeof to) == 0) call->answer = (long long)s;
+            else if (s != ORION_BADSOCK) orion_closesock(s);
+        }
+    }
+    if (found) freeaddrinfo(found);
+    wire_call_ends(call);
+}
+#if defined(_WIN32)
+static DWORD WINAPI wire_call_entry(LPVOID call) { wire_call_runs((wire_call_t *)call); return 0; }
+static int wire_call_start(wire_call_t *call) {
+    HANDLE thread = CreateThread(NULL, 0, wire_call_entry, call, 0, NULL);
+    if (thread) CloseHandle(thread);
+    return thread != NULL;
+}
+#else
+static void *wire_call_entry(void *call) { wire_call_runs((wire_call_t *)call); return NULL; }
+static int wire_call_start(wire_call_t *call) {
+    pthread_t thread;
+    if (NO_THREADS || pthread_create(&thread, NULL, wire_call_entry, call) != 0) return 0;
+    pthread_detach(thread);
+    return 1;
+}
+#endif
+long long wire_call(const char *host, long long port) {
+    wire_call_t *call = (wire_call_t *)calloc(1, sizeof *call);
+    if (!call) return 0;
+    orion_net_init();
+    snprintf(call->host, sizeof call->host, "%s", host);
+    call->port = port;
+    if (!wire_call_start(call)) wire_call_runs(call);
+    return (long long)(intptr_t)call;
+}
+/* The line, or the address as a number; -1 while it is on its way, and -2 if there is none.
+ * After anything but -1 the call is no more. */
+long long wire_called(long long it) {
+    wire_call_t *call = (wire_call_t *)(intptr_t)it;
+    if (__atomic_load_n(&call->state, __ATOMIC_ACQUIRE) == 0) return -1;
+    long long answer = call->answer;
+    free(call);
+    return answer;
+}
+void wire_give_up(long long it) {
+    wire_call_t *call = (wire_call_t *)(intptr_t)it;
+    int was = 0;
+    if (__atomic_compare_exchange_n(&call->state, &was, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    if (call->port && call->answer >= 0) tcp_close(call->answer);
+    free(call);
+}
+/* This computer's own address on the net it goes out by, as a number, or -1. Nothing is sent. */
+long long wire_home(void) {
+    orion_net_init();
+    orion_sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == ORION_BADSOCK) return -1;
+    struct sockaddr_in a;
+    socklen_t len = sizeof a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(9);
+    inet_pton(AF_INET, "192.0.2.1", &a.sin_addr);
+    long long home = -1;
+    if (connect(s, (struct sockaddr *)&a, sizeof a) == 0 && getsockname(s, (struct sockaddr *)&a, &len) == 0) home = (long long)ntohl(a.sin_addr.s_addr);
+    orion_closesock(s);
+    return home;
+}
 long long page_wire_open(const char *address) { (void)address; return -1; }
 long long page_wire_state(long long line) { (void)line; return 2; }
 long long page_wire_send(long long line, long long place, const char *data) { (void)line; (void)place; (void)data; return -1; }

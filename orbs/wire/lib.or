@@ -1,7 +1,7 @@
 # wire - short letters between a host and those who come to it, over UDP and, for web
 # pages, a WebSocket on the same port.
 #
-#   open_wire  wire_to  wire_by_page  wire_take  wire_send  wire_wait  close_wire
+#   open_wire  wire_to  wire_by_page  wire_take  wire_send  wire_wait  close_wire  no_wire
 #   Wire  Letter
 #
 #   edit w = open_wire(4200, "web")          the host; `web` is a folder with the page
@@ -40,16 +40,20 @@ public type Letter: place: number, bytes: text
 # asked for a file, which is then sent out of `file`, or to become a line.
 type WireLine: socket: number, turn: number, came: text, is_open: truth, file: number
 
-# `why` says what went wrong, and is empty if nothing did.
-public type Wire: why: text, socket: number, door: number, folder: text, lines: list of WireLine, address: text, port: number, page: number, tried_ms: number
+# `why` says what went wrong, and is empty if nothing did. With `meets`, as the orb `meet`
+# has it, letters that only find the way lie in `aside`, and `heard_ms` is when a letter that
+# the game is given last came.
+public type Wire: why: text, socket: number, door: number, folder: text, lines: list of WireLine, address: text, port: number, page: number, tried_ms: number, meets: truth, aside: list of Letter, heard_ms: number
 
 most_lines = 64
 most_a_turn = 512
 longest = 16384
 file_chunk = 16384
 
-define no_wire() -> Wire:
-    Wire{why: "", socket: -1, door: -1, folder: "", lines: [], address: "", port: 0, page: -1, tried_ms: 0}
+# One that nobody is at the other end of.
+public define no_wire() -> Wire:
+    example no_wire().why is ""
+    Wire{why: "", socket: -1, door: -1, folder: "", lines: [], address: "", port: 0, page: -1, tried_ms: 0, meets: false, aside: [], heard_ms: 0}
 
 # The host's end, for whoever can reach this computer at `port`. A web page comes to the
 # same port, and with a `folder` the page itself is had from there too:
@@ -106,6 +110,8 @@ public define wire_wait(w: Wire, ms: number) uses net:
 public define close_wire(edit w: Wire) uses net, files:
     loop line in w.lines: hang_up(line)
     w.lines = []
+    if w.page >= 0: _ = page_wire_send(w.page, -1, "close")
+    w.page = -1
     if w.socket >= 0: _ = wire_close(w.socket)
     if w.door >= 0: _ = wire_close(w.door)
     w.socket = -1
@@ -165,19 +171,23 @@ public define wire_take(edit w: Wire) -> list of Letter uses net, clock, files:
             from = page_wire_from(w.page)
             bytes = page_wire_next(w.page)
             if bytes is "": break
-            out = append(out, Letter{place: from, bytes: bytes})
+            if from < 0: w.aside = append(w.aside, Letter{place: from, bytes: bytes})
+            else: out = append(out, Letter{place: from, bytes: bytes})
         else:
             if w.socket < 0 or wire_ready(w.socket, 0, 0) is not 1: break
             # Empty when somebody's computer answers that nobody is there any more.
             bytes = wire_next(w.socket, longest)
             from = place_of_address(wire_sender())
             if bytes is not "" and from > 0:
-                if w.door >= 0: out = append(out, Letter{place: from, bytes: bytes})
+                # A letter of a game begins with a 2, as all that is packed does.
+                if w.meets and byte_at(bytes, 0) < 2: w.aside = append(w.aside, Letter{place: from, bytes: bytes})
+                else if w.door >= 0: out = append(out, Letter{place: from, bytes: bytes})
                 else if from is place_of_address("{w.address}:{w.port}"): out = append(out, Letter{place: 0, bytes: bytes})
     if w.door >= 0:
         let_lines_in(edit w)
         loop i in 0 until length(w.lines):
             if w.lines[i].socket >= 0: read_line(edit w, i, edit out)
+    if w.meets and length(out) > 0: w.heard_ms = to_whole(monotonic_ms())
     out
 
 # A line that was lost is opened again.
