@@ -4,7 +4,7 @@
 #   land  hills                         ground of triangles
 #   circle  pill  rect  polygon         shapes in the plane z = 0
 #   piece  made_of                      one shape of several
-#   standing  pull_out  beside          one that stands still and can lose its pieces
+#   standing  pull_out  is_out  beside  one that stands still and can lose its pieces
 #   body  fixed  place_of  pushed  is_resting
 #   pin  hinge  slide  weld  wheel  rope  rod  spring      joints between two bodies
 #   new_space  simulate                 a step of time for all of them
@@ -74,8 +74,9 @@ public type Struck: id: Id, at: Vec3, normal: Vec3, far: f32, part: u32
 # What `simulate` knows from one step to the next. Only `gravity` and `joints` are yours to change.
 # `leaves` are the parts of all bodies, one after the other, `firsts` where each body's
 # start, and `covers` the room each part has before the tree is to be made again. `fewer`
-# says that something was taken out since the last step.
-public type Space: gravity: Vec3, joints: Column<Joint>, known: list of Known, ties: list of Tie, felt: Vec3, forms: Forms, seen: list of Seen, leaves: list of Leaf, firsts: list of u32, covers: list of Cover, tree: Tree, touches: list of Touch, fewer: truth
+# says that something was taken out since the last step. Two that were `quiet` when the
+# touches were gathered are only in there if they do touch.
+public type Space: gravity: Vec3, joints: Column<Joint>, known: list of Known, ties: list of Tie, felt: Vec3, forms: Forms, seen: list of Seen, leaves: list of Leaf, firsts: list of u32, covers: list of Cover, tree: Tree, touches: list of Touch, quiet: list of truth, fewer: truth
 # A joint as the last step left it, and what it pulled with.
 public type Known: turn: u32, acts: truth, joint: Joint, pulled: Pull
 # What a joint pushes `b` with, and `a` the other way: at its place, in turning, and along
@@ -338,17 +339,15 @@ public define standing(edit space: Space, pieces: list of Piece) -> Shape:
     loop c in covers: all = joined(all, c)
     middle = scale(add(all.low, all.high), 0.5)
     first = length(space.forms.stones)
-    # Out of the space while they grow, or each new one would copy them all.
-    edit stones = space.forms.stones
-    edit taken = space.forms.taken
-    space.forms.stones = []
-    space.forms.taken = []
+    # In lists of their own first: one by one onto the space's would copy those each time.
+    edit stones: list of Piece = []
+    edit taken: list of u32 = []
     loop i, p in pieces:
         stones = append(stones, Piece{..p, at: sub(add(p.at, turn(p.turned, p.shape.middle)), middle)})
         taken = append(taken, 0 as u32)
-        covers[i] = cover_of(solid_piece(stones[first + i]), zero)
-    space.forms.stones = stones
-    space.forms.taken = taken
+        covers[i] = cover_of(solid_piece(stones[i]), zero)
+    space.forms.stones = space.forms.stones + stones
+    space.forms.taken = space.forms.taken + taken
     space.forms.trees = append(space.forms.trees, tree_of(covers, in_order(covers, slots)))
     space.forms.groups = append(space.forms.groups, Group{first: first, count: length(pieces), tree: length(space.forms.trees), stands: true})
     Shape{size: vec3(1, 1, 1), round: 0, hull: 0, parts: length(space.forms.groups), flat: false, wide: scale(sub(all.high, all.low), 0.5), inner: 3.0e30, volume: 0, spread: no_spread, middle: middle}
@@ -359,6 +358,11 @@ public define pull_out(edit space: Space, shape: Shape, part: number):
     require shape.parts > 0 and space.forms.groups[shape.parts - 1].stands
     space.forms.taken[space.forms.groups[shape.parts - 1].first + part] = 1
     space.fewer = true
+
+# Is that piece of something `standing` taken out? Never of any other shape.
+# no example: needs a space - proven by test_a_wall_carries_until_a_stone_is_out
+public define is_out(space: Space, shape: Shape, part: number) -> truth:
+    shape.parts > 0 and space.forms.groups[shape.parts - 1].stands and space.forms.taken[space.forms.groups[shape.parts - 1].first + part] is not 0
 
 # The pieces of something `standing` that are within so many metres of each other, each two once.
 # no example: needs a space - proven by test_a_wall_carries_until_a_stone_is_out
@@ -915,7 +919,7 @@ define not_tied(pairs: list of Pair, space: Space, n: number) -> list of Pair:
 
 # no example: needs a world - proven by test_a_ball_falls_and_comes_to_rest
 public define new_space(gravity: Vec3) -> Space:
-    edit space = Space{gravity: gravity, joints: new_column(), known: [], ties: [], felt: gravity, forms: Forms{hulls: [], corners: [], sides: [], rings: [], edges: [], groups: [], pieces: [], threes: [], trees: [], stones: [], taken: []}, seen: [], leaves: [], firsts: [], covers: [], tree: Tree{boxes: [], starts: [], slots: []}, touches: [], fewer: false}
+    edit space = Space{gravity: gravity, joints: new_column(), known: [], ties: [], felt: gravity, forms: Forms{hulls: [], corners: [], sides: [], rings: [], edges: [], groups: [], pieces: [], threes: [], trees: [], stones: [], taken: []}, seen: [], leaves: [], firsts: [], covers: [], tree: Tree{boxes: [], starts: [], slots: []}, touches: [], quiet: [], fewer: false}
     edit cube: list of Vec3 = []
     loop i in 0 until 8: cube = append(cube, vec3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1))
     _ = hull_in(edit space.forms, cube, false)
@@ -1865,6 +1869,7 @@ define notice(edit bodies: list of Body, edit space: Space, turns: list of u32, 
             if changed or all_wake or (moves and bodies[slot].still >= rest_after):
                 bodies[slot] = Body{..bodies[slot], still: 0}
             stirred = append(stirred, changed)
+            if slot < length(space.quiet) and space.quiet[slot] and (changed or is_moving(bodies[slot])): again = true
             # Ground has no room to move in: who is near what is asked anew.
             if is_land(bodies[slot].shape.parts, space.forms) and (changed or is_moving(bodies[slot])): again = true
             if known and changed and (meets_others(space.seen[slot], bodies[slot]) or space.seen[slot].parts is not bodies[slot].shape.parts): again = true
@@ -1908,7 +1913,7 @@ define gather(edit bodies: list of Body, edit space: Space, turns: list of u32, 
                     space.covers = append(space.covers, old_covers[old_firsts[slot] + part])
                 else:
                     solid = solid_of(bodies, slot, part, space.forms)
-                    c = cover_of(solid, scale(speed_at(bodies[slot].speed, bodies[slot].spin, bodies[slot].at, solid.at), dt * 4))
+                    c = cover_of(solid, scale(speed_at(bodies[slot].speed, bodies[slot].spin, bodies[slot].at, solid.at), dt * 2))
                     space.covers = append(space.covers, Cover{low: sub(c.low, room), high: add(c.high, room)})
     space.firsts = append(space.firsts, length(space.leaves) as u32)
     space.tree = tree_of(space.covers, in_order(space.covers, slots))
@@ -1916,12 +1921,13 @@ define gather(edit bodies: list of Body, edit space: Space, turns: list of u32, 
     edit others: list of Touch = []
     loop t in space.touches:
         if t.a < length(calm) and t.b < length(calm) and calm[t.a] and calm[t.b] and not (t.land is 3 and is_taken(space.forms, bodies, t.a, t.part_a)) and not (t.land is 4 and is_taken(space.forms, bodies, t.b, t.part_b)):
-            same = append(same, t)
+            if t.count > 0 or t.state > 0 or t.felt > 0: same = append(same, t)
         else:
             others = append(others, t)
     pairs = side_by_side(not_tied(pairs_of(space.tree, space.leaves, bodies, calm), space, length(bodies)), length(space.forms.groups) > 0)
     loop t in carried(edit bodies, turns, others, with_land(pairs, bodies, space, space.firsts)): same = append(same, t)
     space.touches = same
+    space.quiet = calm
 
 # Is it still where it was when its neighbours were looked for?
 define is_covered(bodies: list of Body, space: Space, slot: number) -> truth:
@@ -2342,12 +2348,27 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
         pull_all(edit pulls, edit paces, bonds, eases, h, stiff_soft, false)
         press(edit pushes, edit paces, holds, eases, 1 / h, loose_soft, stiff_soft)
         loop k in 0 until length(paces):
+            if dot(paces[k].w, paces[k].w) * h * h > most_turned * most_turned or dot(paces[k].v, paces[k].v) > most_speed * most_speed: paces[k] = held_back(paces[k], h)
             paces[k] = Pace{..paces[k], moved: add(paces[k].moved, scale(paces[k].v, h)), swung: add(paces[k].swung, scale(paces[k].w, h))}
         # Once more, without the speed that only was there to open a gap.
         pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, false)
         press(edit pushes, edit paces, holds, eases, 1 / h, no_soft, no_soft)
     if bounces: throw_back(edit pushes, edit paces, holds, eases)
     Done{paces: paces, pushes: pushes, pulls: pulls}
+
+# What a joint or a touch asks for is counted from how the two stand now. Who turns further
+# than this, in radians, in one part of a step is somewhere else by then: each push would
+# be the wrong way, and the next one harder.
+most_turned = 0.785
+# Metres a second.
+most_speed = 1000.0
+
+define held_back(p: Pace, h: f32) -> Pace:
+    turned = magnitude(p.w) * h
+    fast = magnitude(p.v)
+    slower = if turned > most_turned then most_turned / turned else 1.0
+    calmer = if fast > most_speed then most_speed / fast else 1.0
+    Pace{..p, w: scale(p.w, slower), v: scale(p.v, calmer)}
 
 define lever_of(ra: Vec3, rb: Vec3, gap: f32, mass: f32, normal: Vec3, a: Body, b: Body) -> Lever:
     Lever{ra: ra, rb: rb, gap: gap, mass: mass, came: dot(normal, sub(velocity(b.speed, b.spin, rb), velocity(a.speed, a.spin, ra)))}
@@ -3356,6 +3377,18 @@ define test_two_joined_do_not_meet_unless_asked():
     run_for(edit s, 120)
     require distance(now_is(s, a).at, now_is(s, b).at) > 0.97
 
+define test_a_wild_joint_calms_down():
+    edit s = bare(vec3(0, -9.81, 0))
+    _ = added(edit s, fixed(box(vec3(40, 1, 40)), vec3(0, -0.5, 0)))
+    upper = added(edit s, Body{..body(capsule(0.04, 0.22), vec3(0, 1.3, 0)), mass: 2.2, group: 2, meets: 1})
+    lower = added(edit s, Body{..body(capsule(0.04, 0.22), vec3(0, 1, 0)), mass: 1.6, group: 2, meets: 1, spin: vec3(900, 0, 300)})
+    _ = tied(edit s, hinge(s.bodies, upper, lower, vec3(0, 1.15, 0), vec3(1, 0, 0)))
+    edit fast: f32 = 0
+    loop _i in 0 until 120:
+        run_for(edit s, 1)
+        fast = max(fast, max(magnitude(now_is(s, upper).speed), magnitude(now_is(s, lower).speed)))
+    require fast < 60 and distance(now_is(s, upper).at, now_is(s, lower).at) < 0.5
+
 define test_joints_can_be_turned_back_too():
     edit s = bare(vec3(0, -9.8, 0))
     _ = added(edit s, fixed(field(edit s, 3), vec3(0, 0, 0)))
@@ -3412,7 +3445,9 @@ define test_a_wall_carries_until_a_stone_is_out():
             if t.a is 0 and t.b is 5: require close_to(t.at.y, 1, 0.01) and close_to(t.normal.y, 1, 0.01)
     require faces is 4 * 4 + 5 * 3
     kept_now = s
+    require not is_out(s.space, wall, 17)
     pull_out(edit s.space, wall, 17)
+    require is_out(s.space, wall, 17)
     pull_out(edit s.space, wall, 12)
     run_for(edit s, 120)
     require close_to(now_is(s, a).at.y, 2.4, 0.02)
