@@ -63,6 +63,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
   `command`, and `text_field_at`.
 - **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`mannequin` orb** - the figure that everybody in a game can be: a body with panels, joints that
+  bend and a mask for a face, in three builds, instead of the wooden eggs. It takes every pose of
+  `motion`, and `adventure` draws its figures so. `examples/bodies` is a yard to try them in.
 - **`mimic` orb** - figures move as somebody did in a recording: many times a second each finds the
   moment that fits best where it is going, and goes over to it without a jump, with the feet
   still where they stand. `mime_take` does one recording to its end. `examples/mimes` has five
