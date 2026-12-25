@@ -24,7 +24,7 @@ typedef unsigned long Window, VisualID;
 
 #define VK_GLOBAL(X) X(vkCreateInstance)
 #define VK_INSTANCE(X) \
-    X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
+    X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
     X(vkCreateDevice) X(vkGetDeviceProcAddr) X(vkDestroyInstance) X(vkEnumerateDeviceExtensionProperties)
 #define VK_SURFACE(X) \
     X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) \
@@ -66,7 +66,7 @@ typedef struct {
     VkPipelineLayout layout;
     VkDescriptorSetLayout set;
     int slots;
-    char shapes[32]; /* 'b' for a list, 'p' for a picture */
+    char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them */
 } thing;
 
 static i64 lent_now; /* how many lists these commands have been lent */
@@ -103,7 +103,8 @@ static VkImage swap_images[16];
 static VkSemaphore swap_done[16];
 static uint32_t swap_count, swap_width, swap_height;
 static VkRenderPass pass_new[2], pass_on[2]; /* on colours, and on light */
-static VkSampler smooth;
+static VkSampler smooth, round_and_round; /* the second goes on for ever, for `layers` */
+static VkPhysicalDeviceFeatures able;
 
 #define MOMENTS 2
 static moment moments[MOMENTS];
@@ -240,7 +241,7 @@ static void in_order(void) {
 
 static void image_to(VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to) {
     VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                              from, to, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {aspect, 0, 1, 0, 1}};
+                              from, to, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}};
     pvkCmdPipelineBarrier(commands(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
@@ -401,12 +402,14 @@ i64 gpu_buffer_get(i64 id, void *list) {
 static const VkFormat colour_formats[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
 #define DEPTH_FORMAT VK_FORMAT_D32_SFLOAT
 
-static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+/* `layers` is 0 for a picture that is not layers of them. */
+static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory, uint32_t w, uint32_t h, uint32_t layers, uint32_t levels, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
     VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = format;
     info.extent = (VkExtent3D){w, h, 1};
-    info.mipLevels = info.arrayLayers = 1;
+    info.mipLevels = levels;
+    info.arrayLayers = layers ? layers : 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.usage = usage;
     must(pvkCreateImage(device, &info, NULL, image), "keep a picture");
@@ -416,9 +419,9 @@ static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory
     must(pvkBindImageMemory(device, *image, *memory, 0), "keep a picture");
     VkImageViewCreateInfo seen = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     seen.image = *image;
-    seen.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    seen.viewType = layers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     seen.format = format;
-    seen.subresourceRange = (VkImageSubresourceRange){aspect, 0, 1, 0, 1};
+    seen.subresourceRange = (VkImageSubresourceRange){aspect, 0, levels, 0, info.arrayLayers};
     must(pvkCreateImageView(device, &seen, NULL, view), "keep a picture");
 }
 
@@ -427,7 +430,7 @@ static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
     t->bright = bright;
     t->width = w;
     t->height = h;
-    image_make(&t->image, &t->view, &t->memory, w, h, colour_formats[bright],
+    image_make(&t->image, &t->view, &t->memory, w, h, 0, 1, colour_formats[bright],
                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     /* One layout for all uses: which one it is in is then never a question. */
     image_to(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -436,7 +439,7 @@ static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
 /* What a picture needs to be drawn on, made the first time it is. */
 static void picture_as_target(thing *t) {
     if (t->frame) return;
-    image_make(&t->depth, &t->depth_view, &t->depth_memory, t->width, t->height, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    image_make(&t->depth, &t->depth_view, &t->depth_memory, t->width, t->height, 0, 1, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     /* Nothing is near yet, also when the picture is drawn on without a background. */
     VkClearDepthStencilValue farthest = {1, 0};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
@@ -476,6 +479,40 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
     return id;
 }
 
+static const VkFormat layer_formats[PIXELS_COUNT] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_BC7_SRGB_BLOCK,
+                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK};
+
+i64 gpu_takes(i64 format) {
+    return format < PIXELS_BC7 || (format == PIXELS_ASTC ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
+}
+
+i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
+    if (w > card.limits.maxImageDimension2D || h > card.limits.maxImageDimension2D || layers > card.limits.maxImageArrayLayers)
+        return fail("this card takes up to %u layers of pictures, up to %u pixels wide and high", card.limits.maxImageArrayLayers, card.limits.maxImageDimension2D);
+    i64 id = thing_new(THING_PICTURE);
+    thing *t = thing_at(id);
+    pass_end();
+    t->width = (uint32_t)w;
+    t->height = (uint32_t)h;
+    image_make(&t->image, &t->view, &t->memory, t->width, t->height, (uint32_t)layers, (uint32_t)levels, layer_formats[format],
+               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    image_to(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    return id;
+}
+
+/* One of the smaller versions of one layer, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+    thing *t = thing_at(id);
+    pass_end();
+    in_order();
+    uint32_t w = t->width >> level, h = t->height >> level;
+    VkBufferImageCopy part = {(VkDeviceSize)at, (uint32_t)(row / pixels_bytes(format) * pixels_side(format)), 0, {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)layer, 1},
+                              {0, 0, 0}, {w ? w : 1, h ? h : 1, 1}};
+    pvkCmdCopyBufferToImage(commands(), thing_at(from)->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
+    in_order();
+    return 0;
+}
+
 /* The pixels of a picture, or of the screen for 0, as `list of u32`. */
 void *gpu_pixels(i64 id) {
     thing *t = thing_at(id ? id : screen_picture);
@@ -501,13 +538,13 @@ static VkShaderModule module_of(const void *words) {
     return module;
 }
 
-/* `shapes` has a letter for each slot: 'b' for a list, 'p' for a picture. */
+/* `shapes` has a letter for each slot, as in `thing`. */
 static void layout_make(thing *t, const char *shapes) {
     VkDescriptorSetLayoutBinding slots[32];
     t->slots = (int)strlen(shapes);
     memcpy(t->shapes, shapes, (size_t)t->slots);
     for (int i = 0; i < t->slots; i++)
-        slots[i] = (VkDescriptorSetLayoutBinding){(uint32_t)i, shapes[i] == 'p' ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+        slots[i] = (VkDescriptorSetLayoutBinding){(uint32_t)i, shapes[i] != 'b' ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
                                                   t->kind == THING_WORK ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo set = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, (uint32_t)t->slots, slots};
     must(pvkCreateDescriptorSetLayout(device, &set, NULL, &t->set), "take a shader");
@@ -732,9 +769,9 @@ static VkDescriptorSet gifts_set(thing *t) {
     VkDescriptorBufferInfo buffers[32];
     VkDescriptorImageInfo images[32];
     for (int i = 0; i < t->slots; i++) {
-        int picture = t->shapes[i] == 'p';
+        int picture = t->shapes[i] != 'b';
         buffers[i] = (VkDescriptorBufferInfo){gifts[i].buffer, gifts[i].from, gifts[i].bytes};
-        images[i] = (VkDescriptorImageInfo){smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
+        images[i] = (VkDescriptorImageInfo){t->shapes[i] == 'l' ? round_and_round : smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
         writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, (uint32_t)i, 0, 1,
                                            picture ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, picture ? &images[i] : NULL,
                                            picture ? NULL : &buffers[i], NULL};
@@ -1049,6 +1086,11 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     /* What is read outside a list is nothing, and what is written there goes nowhere. */
     VkPhysicalDeviceFeatures features = {0};
     features.robustBufferAccess = VK_TRUE;
+    pvkGetPhysicalDeviceFeatures(physical, &able);
+    features.textureCompressionBC = able.textureCompressionBC;
+    features.textureCompressionASTC_LDR = able.textureCompressionASTC_LDR;
+    features.textureCompressionETC2 = able.textureCompressionETC2;
+    features.samplerAnisotropy = able.samplerAnisotropy;
     const char *swap[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, with_window ? 1 : 0, swap, &features};
     if (pvkCreateDevice(physical, &want, NULL, &device) != VK_SUCCESS) return fail("%s would not start", card.deviceName);
@@ -1071,6 +1113,12 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     must(pvkCreateSampler(device, &sampler, NULL, &smooth), "start");
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    sampler.anisotropyEnable = able.samplerAnisotropy;
+    sampler.maxAnisotropy = card.limits.maxSamplerAnisotropy < 8 ? card.limits.maxSamplerAnisotropy : 8;
+    must(pvkCreateSampler(device, &sampler, NULL, &round_and_round), "start");
     for (int i = 0; i < 2; i++) {
         pass_new[i] = pass_make(VK_ATTACHMENT_LOAD_OP_CLEAR, i);
         pass_on[i] = pass_make(VK_ATTACHMENT_LOAD_OP_LOAD, i);
@@ -1106,6 +1154,7 @@ i64 gpu_close(void) {
         if (swap_done[i]) pvkDestroySemaphore(device, swap_done[i], NULL);
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
     pvkDestroySampler(device, smooth, NULL);
+    pvkDestroySampler(device, round_and_round, NULL);
     for (int i = 0; i < 2; i++) {
         pvkDestroyRenderPass(device, pass_new[i], NULL);
         pvkDestroyRenderPass(device, pass_on[i], NULL);
