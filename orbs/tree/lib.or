@@ -12,7 +12,7 @@
 use detail
 use gpu
 use math
-use render (Air, Copies, Copy, Cutout, Lamp, Material, Model, Skin, Surface, copies, fine_model, finished, in_mist, leafy, lit, noise, model, own_depth, own_form, stand_cut, stand_whole, sun_at)
+use render (Air, Copies, Copy, Cutout, Lamp, Material, Model, Skin, Surface, copies, fine_model, finished, in_mist, in_steps, leafy, lit, noise, model, own_depth, own_form, stand_cut, stand_whole, sun_at)
 use shader
 use shape
 
@@ -241,6 +241,10 @@ define part_of_tree(kind: TreeKind, trunk: Way, part: f32, edit l: Luck) -> Tree
 without_twigs = 0.016
 only_limbs = 0.05
 
+# How much of that one sees: nobody can follow a leaf or a twig among thousands, only how thick
+# the crown is, and that stays the same.
+seen_of_it = 0.25
+
 define set_on(l: Limb, p: Vec3) -> Vec3: add(l.at, turn(l.turned, scale(p, l.size)))
 
 # The tree cut in pieces, as `in_pieces` in the orb `detail` does it, but only each part has to be
@@ -276,6 +280,7 @@ public define put_together(g: Grown) -> Detail:
         out.pieces = append(out.pieces, Piece{..p, made_at: whole.at, made_reach: whole.reach, left_at: whole.at, left_reach: whole.reach, made_off: coarsest + p.made_off, left_off: if p.left_off < never then coarsest + p.left_off else never})
     add_wood(edit out, g.trunk, Limb{part: 0, at: vec3(0, 0, 0), turned: quat_none(), size: 1})
     loop limb in g.limbs: add_wood(edit out, g.parts[limb.part].wood, limb)
+    loop i, p in out.pieces: out.pieces[i] = Piece{..p, made_off: p.made_off * seen_of_it, left_off: if p.left_off < never then p.left_off * seen_of_it else never}
     out
 
 type Ball: at: Vec3, reach: f32
@@ -341,17 +346,21 @@ public define flecks_of(g: Grown, across: number) -> Mesh:
     edit at: list of i32 = loop _i in 0 until wide * wide * wide: collect 0 as i32
     loop limb in g.limbs:
         part = g.parts[limb.part]
-        gather_in(edit all, edit at, part.leaves, limb, cell, wide)
-        gather_in(edit all, edit at, part.wood[1], limb, cell, wide)
-    gather_in(edit all, edit at, g.trunk[1], Limb{part: 0, at: vec3(0, 0, 0), turned: quat_none(), size: 1}, cell, wide)
+        gather_in(edit all, edit at, part.leaves, limb, cell, wide, g.kind.high)
+        gather_in(edit all, edit at, part.wood[1], limb, cell, wide, g.kind.high)
     edit out = Mesh{corners: [], faces: []}
+    # The trunk is as it is: a fleck of no size is not spread out.
+    trunk = g.trunk[1]
+    loop c in trunk.corners: out.corners = append(out.corners, Corner{..c, on: vec2(-1, 0)})
+    loop f in trunk.faces: out.faces = append(out.faces, f)
     loop c in all:
         much = c.leaf + c.bark
         # Half of what lies any which way is seen from one side, and some of it is behind the rest.
         covers = 1 - exp(0 - much * 0.5 / (cell * cell))
-        # A triangle with sides at `size` from its middle.
-        size = cell * sqrt(covers * 1.15 / 1.299)
-        if size < cell * 0.12: continue
+        # A triangle with sides at `size` from its middle, so large that the whole crown hides as much
+        # of the sky as its leaves do.
+        size = cell * sqrt(covers * 0.6 / 1.299)
+        if size < cell * 0.09: continue
         facing = if magnitude(c.facing) > 0.0001 then norm(c.facing) else vec3(0, 1, 0)
         corner = Corner{at: scale(c.at, 1 / much), facing: facing, on: vec2(if c.bark > c.leaf then -1 else c.own, size)}
         first = length(out.corners)
@@ -360,18 +369,19 @@ public define flecks_of(g: Grown, across: number) -> Mesh:
     out
 
 # `at` says for each block of a box which of `all` is its own, and one more, or 0.
-define gather_in(edit all: list of Clump, edit at: list of i32, m: Mesh, limb: Limb, cell: f32, wide: number):
+define gather_in(edit all: list of Clump, edit at: list of i32, m: Mesh, limb: Limb, cell: f32, wide: number, high: f32):
+    askew = quat_about(norm(vec3(0.62, 0.33, 0.71)), 0.83)
     loop f in m.faces:
         a = m.corners[f.a]
         b = m.corners[f.b]
         c = m.corners[f.c]
         area = magnitude(cross(sub(b.at, a.at), sub(c.at, a.at))) / 2 * limb.size * limb.size
         middle = set_on(limb, scale(add(a.at, add(b.at, c.at)), 1 / 3))
-        x = max(0, min(wide - 1, to_whole(floor(middle.x / cell)) + wide // 2))
-        z = max(0, min(wide - 1, to_whole(floor(middle.z / cell)) + wide // 2))
-        # No two blocks beside each other are as high, or the crown would be seen to lie in rows.
-        shift = x * 0.618034 + z * 0.381966
-        y = max(0, min(wide - 1, to_whole(floor(middle.y / cell + shift - floor(shift)))))
+        # The blocks lie askew, or the crown would be seen to stand in rows.
+        put = scale(turn(askew, sub(middle, vec3(0, high / 2, 0))), 1 / cell)
+        x = max(0, min(wide - 1, to_whole(floor(put.x)) + wide // 2))
+        y = max(0, min(wide - 1, to_whole(floor(put.y)) + wide // 2))
+        z = max(0, min(wide - 1, to_whole(floor(put.z)) + wide // 2))
         key = (y * wide + z) * wide + x
         if at[key] is 0:
             all = append(all, Clump{leaf: 0, bark: 0, at: vec3(0, 0, 0), facing: vec3(0, 0, 0), own: a.on.x})
@@ -402,8 +412,8 @@ define as_light(c: Vec3) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.
 
 # From how far away each cloud of flecks is drawn, in how far the pieces go, and how many metres
 # there are between the flecks.
-farther = [1, 2.2, 5]
-flecks_apart = [0.5, 1.1, 2.4]
+farther = [1, 2, 4.5]
+flecks_apart = [0.6, 1.2, 2.4]
 # So many metres away the wind is no longer seen.
 wind_until = 220
 
@@ -459,7 +469,7 @@ public define standing(edit g: Grove, eye: Vec3, wind: Wind, near: f32 = 110) ->
     if g.everywhere.count > 0:
         loop i, m in t.far:
             out = append(out, Copies{..copies(m, g.everywhere, plain), look: some(t.looks.far), depth: some(t.looks.far_depth), more: more, from: near * farther[i], until: if i + 1 < length(farther) then near * farther[i + 1] else 1000000})
-    out
+    in_steps(out)
 
 # How far the wind takes a place on a tree. It goes by where the place is, so that a leaf
 # goes with its twig and the twig with its limb. A trunk far away stands still.

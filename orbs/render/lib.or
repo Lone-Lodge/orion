@@ -2,7 +2,7 @@
 # and materials.
 #
 #   new_render  draw_scene  view  move_picture
-#   Model  model  fine_model  Copy  copy  Copies  copies  coarser  near_and_far  leafy  Material  matte  grass
+#   Model  model  fine_model  Copy  copy  Copies  copies  coarser  near_and_far  in_steps  leafy  Material  matte  grass
 #   Mixed  mixed  as_kind  first_face  own_paint
 #   Eye  eye_at  eye_round  way_to  Daylight  day  Lamp
 #   for a look of your own: own_look  stand_whole  stand_cut  Cutout  own_form  own_depth  Surface  Air  Skin  lit  lit_with  mirrored
@@ -184,20 +184,20 @@ public define coarser(c: Copies, m: Model, beyond: f32) -> list of Copies:
 
 # Two lists with the same things, `far` in a simpler form, where the card draws `near` up to
 # `at` metres from the eye and `far` from there on. The light that goes from thing to thing and
-# the far shadows take what is in `far` at all distances, since neither can tell them apart.
+# the shadows take the form that is as fine as they are, so `far` often comes in them also for
+# what is close by.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define near_and_far(near: Copies, far: Copies, at: f32) -> list of Copies:
-    # Of three it is the middle one that stands in for the first.
-    if has(near.more, "stands_in"):
-        edit last: table of Given = {}
-        loop name, g in far.more:
-            if name is not "stands_in": last[name] = g
-        return [Copies{..near, until: at}, Copies{..far, more: last, from: at}]
-    edit first = near.more
-    edit second = far.more
-    first["only_near"] = near.items
-    second["stands_in"] = far.items
-    [Copies{..near, more: first, until: at}, Copies{..far, more: second, from: at}]
+    in_steps([Copies{..near, until: at}, Copies{..far, from: at}])
+
+# The same for any number of lists whose `from` and `until` follow each other, and that all have
+# the same things in simpler and simpler forms.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define in_steps(all: list of Copies) -> list of Copies:
+    loop c in all:
+        edit more = c.more
+        more["in_steps"] = c.items
+        collect Copies{..c, more: more}
 
 # An eye `far` from `at`: `turned` around it, and `tilt` up from the ground, as angles.
 public define eye_round(at: Vec3, turned: f32, tilt: f32, far: f32) -> Eye:
@@ -2218,9 +2218,14 @@ define sort_out(edit r: Render, all: list of Copies, sight: Sight, shades_only: 
     lay_out(r, if shades_only then loop c in all: collect if c.shade then c else nothing_of(c) else all, "marks")
 
 # None of them, in their place among the others.
-# The lists as the light between things and the far shadows want them.
-define in_simple_form(all: list of Copies) -> list of Copies:
-    loop c in all: collect if has(c.more, "only_near") then nothing_of(c) else if has(c.more, "stands_in") then Copies{..c, from: 0} else c
+# The lists for a picture whose pixels are as large as those of the eye are `away` metres off: of
+# what comes in simpler and simpler forms, nothing finer than one sees from there.
+define simple_as_from(all: list of Copies, away: f32) -> list of Copies:
+    loop c in all: collect if not has(c.more, "in_steps") or c.from > away then c else if c.until <= away and c.until < far_away then nothing_of(c) else Copies{..c, from: 0}
+
+# How many metres off one pixel of the eye covers so much.
+define seen_as_large(r: Render, air: Air, size: f32) -> f32:
+    size * r.height / (2 * air.lens.y)
 
 define nothing_of(c: Copies) -> Copies: Copies{..c, items: Given{..c.items, count: 0}}
 
@@ -2543,7 +2548,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         if v.step is 0 or was.age + v.step >= lasts or now.sun is not was.sun or now.from is not was.from or magnitude(moved) > now.wide * 0.06:
             seen = seen_by_sun(air, now.middle, now.wide, on.width / on.height)
             # A thing smaller than half a pixel would only flicker.
-            reached = only_within(if i is 1 then in_simple_form(all) else all, distance(v.eye.from, v.eye.at) + now.wide * 0.71 + sun_deep / 2)
+            reached = only_within(simple_as_from(all, seen_as_large(r, air, now.wide / shade_pixels * fault)), distance(v.eye.from, v.eye.at) + now.wide * 0.71 + sun_deep / 2)
             sort_out(edit r, reached, sight_of(seen, air.eye, 0, now.wide / shade_pixels * 0.25 * fault, 0, now.wide / shade_pixels * fault), true)
             # With the sun as the eye, `deep` is the third number of `for_sun`.
             draw_deep(r, on, Air{..air, ahead: scale(air.sun, -1), far: sun_deep, eye: add(v.eye.at, scale(air.sun, air.sun_from - dot(v.eye.at, air.sun))), seen: seen}, reached)
@@ -2595,7 +2600,7 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     cell = block_size(v)
     # What is only drawn far away has nothing in them, not even when it is three times as large.
     # Nor has what has items of its own kind, as strands of hair: the looks here read `Copy`.
-    all = loop c in only_within(in_simple_form(everything), cell * grid_across * 1.5): collect if c.items.bytes is 52 then c else nothing_of(c)
+    all = loop c in only_within(simple_as_from(everything, seen_as_large(r, air, cell)), cell * grid_across * 1.5): collect if c.items.bytes is 52 then c else nothing_of(c)
     # Most of the blocks are before the eye, but mirrors show what is behind it too.
     ahead = add(v.eye.from, scale(air.ahead, min(distance(v.eye.from, v.eye.at), cell * 10)))
     low = vec3(floor(ahead.x / cell / 4 + 0.5) * 4 - grid_across / 2, floor(ahead.y / cell / 4 + 0.5) * 4 - grid_layers / 2, floor(ahead.z / cell / 4 + 0.5) * 4 - grid_across / 2)
@@ -2903,6 +2908,15 @@ define test_a_small_one_among_large_ones_is_small():
     require r >= sqrt(3) / 2 and r < sqrt(3) / 2 + 0.1
     require abs(reach_of(large, s) - whole) < 0.001 and reach_of(aside, s) is whole
     require own_paint(small) is aside.paint and own_paint(large) is aside.paint
+
+define test_a_coarse_picture_takes_the_simple_form():
+    c = Copies{..copies(Model{corners: nothing_given(), faces: nothing_given(), count: 3, reach: 1, cut: none}, Given{..nothing_given(), count: 9}, matte)}
+    all = append(in_steps([Copies{..c, until: 50}, Copies{..c, from: 50, until: 200}, Copies{..c, from: 200}]), Copies{..c, until: 20})
+    shown = (away: f32) -> list of number: loop one_of in simple_as_from(all, away): collect if one_of.items.count is 0 then -1 else to_whole(one_of.from)
+    # What only is there close by is no form of anything else.
+    require shown(10) is [0, 50, 200, 0]
+    require shown(50) is [-1, 0, 200, 0]
+    require shown(900) is [-1, -1, 0, 0]
 
 define test_the_day_goes_round():
     require day(9).sun.x > 0 and day(15).sun.x < 0

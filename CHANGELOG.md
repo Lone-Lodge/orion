@@ -6,10 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
+  they are put together sooner, and far away a tree keeps its whole trunk.
 - **`turf` orb** - grass by the million blades. Only the ground lies in memory: the graphics card makes each blade where it
   is drawn, and far away fewer and wider ones. `examples/meadow` is a square kilometre with more than sixty million.
 - **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
-  and the far shadows always take the simple one, also of `coarser`.
+  and the shadows take the form that is as fine as they are, also of `coarser`: a forest seen from above draws a fifth of the
+  triangles in its shadows.
 - **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
   the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
   `Render.settles` chooses whether what is nearest is found before anything is lit.
