@@ -3,7 +3,8 @@
 // `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
 // orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for:
 // it is there when the program has ended `main`, or when one with a window has made its first
-// picture and goes on. Only then may the page call into the program.
+// picture and goes on. Only then may the page call into the program, but for what is to be so
+// already in the first picture: `first(exports)` is called right before it.
 
 // The numbers of runtime/screen.h.
 const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
@@ -729,9 +730,9 @@ const orionMeter = {
   },
 };
 
-async function orionScreen(canvas, wasm, write, carrier) {
+async function orionScreen(canvas, wasm, write, carrier, first) {
   const program = await screenProgram(canvas, wasm, write, carrier);
-  return program.start();
+  return program.start(first);
 }
 
 // A program that is ready to start in the canvas. While a page is worked on, orion_live.js
@@ -888,13 +889,14 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const program = {
     canvas,
     held: [],   // the keys that are down already
-    start: async () => {
+    start: async (first) => {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
       guarded = host.start(instance);
       if (live) live.begun(program);
       if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10);
       const code = await call('main');
+      if (open && first) first(guarded);
       if (open) await firstPicture;
       return { exports: guarded, code };
     },
