@@ -20,7 +20,13 @@ loop e in s.events:
 - Nothing is held when another window takes the keys over.
 
 **Events**: `key_down` `key_up` `text` `mouse_down` `mouse_up` `mouse_move` `wheel`
-`resize` `focus` `blur` `close` `command` `paste`.
+`resize` `focus` `blur` `close` `command` `paste`, and
+- `finger_down` `finger_move` `finger_up`, where `key` is which finger, for several at once.
+  The first one is the mouse too. In pages; elsewhere a finger is only the mouse.
+- `stick`, where `key` is `left` or `right`, and x to the right and y up from -1 to 1: how far
+  that stick of a pad is pushed. It comes when that changes.
+- `look`, how the mouse was moved since, after `window_keep_mouse(true)`: it hides the mouse and
+  keeps it there, for games where it turns the view.
 
 **The clipboard**: `copy_text(says)` puts a text there. When the person asks for what is there,
 with ctrl and V (cmd on a Mac), it comes as the event `paste` with the text in `key`. Ctrl and
@@ -48,7 +54,7 @@ those that speak XInput; not yet on Linux and Mac.
 The mouse has `mouse_left` `mouse_right` `mouse_middle` `mouse_back` `mouse_forward`.
 
 Without `gpu`: `window_open`, `window_loop(turn)`, `screen_now`, `window_title` and
-`window_close`. How far a stick is pushed is in the orb `input`.
+`window_close`. The orb [`steer`](../steer/README.md) makes one thing of keys, mouse, pad and fingers.
 
 The C is `runtime/window_win.c`, `window_x11.c`, `window_mac.m`, and `orion_screen.js` for
 pages. Proven by `tools/screen_test.sh`.
