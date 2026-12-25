@@ -2,7 +2,7 @@
 
 Från en tom mapp till ett färdigt spel att ge bort: en liten stad i skymningen, en figur
 som går i den, och lyktor att tända. Allt som behövs står på den här sidan, och hela spelet
-är under 200 rader.
+är under 150 rader.
 
 Du behöver Orion på datorn. Hur man bygger det står i [README](../README.md#build): en rad i
 en terminal. Kommandot heter sedan `dist/orbit.exe` i Orions mapp, även på Mac och Linux. Här
@@ -133,60 +133,38 @@ och husets dörr hamnar mot stigen: det sköter reglerna.
 
 ## 2. En figur man styr
 
-Figuren är en kropp bland andra kroppar, så marken och stenarna måste också vara det. Allt
-sådant får bo i en egen typ, `Walk`:
+Figuren är en kropp bland andra kroppar, så marken och stenarna måste också vara det. En
+`Adventure` är allt det på en gång: en figur, världen den går i, och kameran bakom den.
 
 ```orion
-use camera (Actor, Camera, from_behind, new_camera, way_on_ground)
-use physics
+use adventure
+use physics (Piece, box, fixed, piece)
 
-# Den som går, och det den kan stå på och gå emot.
-type Walk: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>, me: Id, camera: Camera, steering: Steering
-
-type Game: hour: f32, town: list of Built, walk: Walk
+type Game: hour: f32, town: list of Built, walk: Adventure
 
 start = Vec3{x: 0, y: 0, z: 21}
 
 define new_game() -> Game: Game{hour: 12, town: [], walk: new_walk([], start)}
 
-define new_walk(town: list of Built, at: Vec3) -> Walk:
-    edit w = Walk{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), heroes: new_column(), me: Id{slot: 0, turn: 0}, camera: new_camera(), steering: new_steering([action("jump", ["space", "south"], "Hoppa")])}
-    island = create(edit w.who)
-    put(edit w.bodies, w.who, island, fixed(box(vec3(60, 4, 60)), vec3(0, -2, 0)))
+define new_walk(town: list of Built, at: Vec3) -> Adventure:
+    island = fixed(box(vec3(60, 4, 60)), vec3(0, -2, 0))
+    edit walk = new_adventure([island], at, [action("jump", ["space", "south"], "Hoppa")])
     stones = loop p in pieces(town, Form.stone) + pieces(town, Form.block): collect piece(box(p.size), p.at, p.turned)
-    if length(stones) > 0:
-        walls = standing(edit w.space, stones)
-        all = create(edit w.who)
-        put(edit w.bodies, w.who, all, fixed(walls, vec3(0, 0, 0)))
-    w.me = create(edit w.who)
-    put(edit w.crowd.figures, w.who, w.me, figure(person(1.75), at, vec3(0, 0, -1), vec3(0.7, 0.3, 0.12)))
-    put(edit w.heroes, w.who, w.me, new_hero())
-    w
+    if length(stones) > 0: _ = add_walls(edit walk, stones)
+    # Kameran ser mot staden.
+    walk.camera.turned = 0
+    walk
 
-define me(w: Walk) -> Figure: w.crowd.figures.items[w.me.slot]
+# Var figuren står.
+define place(walk: Adventure) -> Vec3: walk.crowd.figures.items[walk.id.slot].at
 
 # Tangenter, handkontroll eller fingrar blir steg, och kameran följer med bakom.
-define walked(before: Walk, s: Screen) -> Walk:
-    edit w = before
-    st = steered(edit w.steering, s)
-    way = way_on_ground(edit w.camera, st.go.x, st.go.y)
-    hands_to(edit w.heroes, w.who, w.me, Hands{..no_hands(), way: way, run: st.fast, jump: wants(st, "jump")})
-    move_heroes(edit w.heroes, edit w.crowd, edit w.bodies, edit w.space, edit w.who, s.step)
-    lead(edit w.crowd, edit w.bodies, w.who, ground, s.step)
-    simulate(edit w.bodies, edit w.space, w.who, s.step)
-    catch_up(edit w.crowd, edit w.bodies, edit w.space, edit w.who, s.step)
+define walked(before: Adventure, s: Screen) -> Adventure:
+    edit walk = before
+    _ = go_on(edit walk, s)
     # Den som gick i havet börjar om vid stigen.
-    if me(w).at.y < -4: put_hero(edit w.heroes, edit w.crowd, edit w.bodies, edit w.who, w.me, start, vec3(0, 0, -1))
-    now = me(w)
-    clear = (from: Vec3, way: Vec3, far: f32) -> f32: free_way(w, from, way, far)
-    _ = from_behind(edit w.camera, Actor{at: now.at, face: now.ahead, high: 1.6, speed: now.speed}, st.look.x, st.look.y, clear, s.step)
-    w
-
-# Hur långt det är fritt, så att kameran inte hamnar i en vägg.
-define free_way(w: Walk, from: Vec3, way: Vec3, far: f32) -> f32:
-    choose ray(w.bodies, w.space, w.who, from, way, far, 0.2):
-        some(hit) then hit.far
-        none then far
+    if place(walk).y < -4: begin_again(edit walk, start)
+    walk
 ```
 
 Sedan får spelet gå med figuren, och se med dess kamera. I `stand` är det en ny rad, den
@@ -201,25 +179,20 @@ define stand(before: Game, scene: Scene<Parts>) -> Game:
         if has.hour is not none: g.hour = unwrap_or(has.hour, 12)
         if has.kind is not none: lines = append(lines, drawn(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
     g.town = build(lines, ground, town_rules)
-    g.walk = new_walk(g.town, me(before.walk).at)
+    g.walk = new_walk(g.town, place(before.walk))
     g
 
 define step(before: Game, s: Screen) -> Game: Game{..before, walk: walked(before.walk, s)}
 
-define eye_of(g: Game, _s: Screen) -> Eye: g.walk.camera.eye
+define eye_of(g: Game, _s: Screen) -> Eye: g.walk.eye
 
-type Art: render: Render, land: list of Copies, forms: list of Model, limb: Model
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model
 
 define prepare(_s: Screen) -> Art:
-    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), limb: model(stone_mesh(vec3(1, 1, 1), 0.2))}
+    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), figure: figure_models()}
 
 define seen_in(g: Game, art: Art) -> list of Copies:
-    art.land + stones_in(g, art) + figure_in(g.walk, art)
-
-# Varje ben i kroppen ritas som en rundad kloss.
-define figure_in(w: Walk, art: Art) -> list of Copies:
-    all = skeletons(w.crowd, w.bodies, w.who)
-    loop k in 0 until bone_count: collect copies(art.limb, data(bones(w.crowd, w.who, all, k)), matte)
+    art.land + stones_in(g, art) + figure_copies(g.walk, art.figure)
 ```
 
 Gå med W A S D eller pilarna, spring med skift, hoppa med mellanslag och se dig om genom att
@@ -255,7 +228,7 @@ type Parts: hour: maybe f32, kind: maybe text, points: maybe list of Vec3, at: m
 
 type Lantern: path: text, at: Vec3, light: f32
 
-type Game: hour: f32, town: list of Built, walk: Walk, lanterns: list of Lantern, lit: list of text
+type Game: hour: f32, town: list of Built, walk: Adventure, lanterns: list of Lantern, lit: list of text
 
 define new_game() -> Game: Game{hour: 12, town: [], walk: new_walk([], start), lanterns: [], lit: []}
 
@@ -269,24 +242,24 @@ define stand(before: Game, scene: Scene<Parts>) -> Game:
         if has.kind is not none: lines = append(lines, drawn(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
         if has.light is not none: g.lanterns = append(g.lanterns, Lantern{path: thing.path, at: unwrap_or(has.at, start), light: unwrap_or(has.light, 8)})
     g.town = build(lines, ground, town_rules)
-    g.walk = new_walk(g.town, me(before.walk).at)
+    g.walk = new_walk(g.town, place(before.walk))
     g
 
 define step(before: Game, s: Screen) -> Game:
     edit g = before
     g.walk = walked(before.walk, s)
     loop l in g.lanterns:
-        if not has(g.lit, l.path) and distance(l.at, me(g.walk).at) < 1.5: g.lit = append(g.lit, l.path)
+        if not has(g.lit, l.path) and distance(l.at, place(g.walk)) < 1.5: g.lit = append(g.lit, l.path)
     g
 
-type Art: render: Render, land: list of Copies, forms: list of Model, limb: Model, lantern: GlbModel
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model, lantern: GlbModel
 
 define prepare(_s: Screen) -> Art:
-    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), limb: model(stone_mesh(vec3(1, 1, 1), 0.2)), lantern: on_card(model_in(embed "lantern.glb"))}
+    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), figure: figure_models(), lantern: on_card(model_in(embed "lantern.glb"))}
 
 define seen_in(g: Game, art: Art) -> list of Copies:
     lanterns = loop l in g.lanterns: collect copy(l.at, vec3(1.5, 1.5, 1.5), if has(g.lit, l.path) then vec3(1, 1, 1) else vec3(0.1, 0.1, 0.12))
-    art.land + stones_in(g, art) + figure_in(g.walk, art) + copies_of(art.lantern, data(lanterns))
+    art.land + stones_in(g, art) + figure_copies(g.walk, art.figure) + copies_of(art.lantern, data(lanterns))
 
 define lamps_of(g: Game) -> list of Lamp:
     loop l in g.lanterns where has(g.lit, l.path): collect Lamp{at: add(l.at, vec3(0, 1, 0)), reach: l.light, colour: vec3(3, 1.6, 0.5)}
@@ -300,12 +273,12 @@ Spela in något kort och spara det som `chime.wav` bredvid spelet, eller ta det 
 ```orion
 use sound (listen_from, new_speakers, play_at, recorded, recording_in, speak)
 
-type Art: render: Render, land: list of Copies, forms: list of Model, limb: Model, lantern: GlbModel, chime: Sound, speakers: Speakers, heard: number, ui: Ui
+type Art: render: Render, land: list of Copies, forms: list of Model, figure: list of Model, lantern: GlbModel, chime: Sound, speakers: Speakers, heard: number, ui: Ui
 
 # `heard` är hur många tända lyktor som har hörts. Den börjar högt, så att inget ringer
 # för dem som redan är tända när spelet öppnas.
 define prepare(_s: Screen) -> Art:
-    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), limb: model(stone_mesh(vec3(1, 1, 1), 0.2)), lantern: on_card(model_in(embed "lantern.glb")), chime: recorded(recording_in(embed "chime.wav")), speakers: new_speakers(), heard: 1000, ui: new_ui()}
+    Art{render: new_render(), land: land_and_sea(), forms: loop form in forms: collect model(form_mesh(form)), figure: figure_models(), lantern: on_card(model_in(embed "lantern.glb")), chime: recorded(recording_in(embed "chime.wav")), speakers: new_speakers(), heard: 1000, ui: new_ui()}
 
 define draw_game(g: Game, before: Art, s: Screen) -> Art:
     edit art = before
@@ -350,7 +323,7 @@ define step(before: Game, s: Screen) -> Game:
         g.lit = []
         g.walk = new_walk(g.town, start)
     loop l in g.lanterns:
-        if not has(g.lit, l.path) and distance(l.at, me(g.walk).at) < 1.5: g.lit = append(g.lit, l.path)
+        if not has(g.lit, l.path) and distance(l.at, place(g.walk)) < 1.5: g.lit = append(g.lit, l.path)
     if g.lit is not before.lit:
         choose save_game("Lyktorna/spel", g):
             ok(_done) then _ = 0
@@ -382,5 +355,5 @@ Lägg en bild som heter `icon.png`, 256 gånger 256 punkter, bredvid spelet, så
 | murar som går sönder | [`fracture`](../orbs/fracture/README.md) |
 | eld, rök och damm | [`vfx`](../orbs/vfx/README.md) |
 | folk som ser, minns och hjälper till | [`mind`](../orbs/mind/README.md) |
-| att bära, kasta och klättra | [`hero`](../orbs/hero/README.md) |
+| att bära och kasta, eller se med figurens ögon | [`adventure`](../orbs/adventure/README.md) |
 | språket, ord för ord | [Orions syntax](SYNTAX.sv.md) |

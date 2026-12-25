@@ -1,0 +1,66 @@
+# adventure
+
+One figure to steer among solid things, with a camera, ready made. A whole game to walk
+around in, with keys, mouse, pad or fingers:
+
+```orion
+use adventure
+use gpu
+use math
+use physics
+use render
+use shape
+use window
+
+type Game: a: Adventure, render: Render, blocks: Copies, models: list of Model
+
+define begin(_s: Screen) -> Game:
+    floor = fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))
+    step = fixed(box(vec3(4, 1, 4)), vec3(0, 0.5, 6))
+    drawn = [copy(floor.at, vec3(60, 2, 60), vec3(0.35, 0.45, 0.2)), copy(step.at, vec3(4, 1, 4), vec3(0.6, 0.55, 0.45))]
+    Game{a: new_adventure([floor, step], vec3(0, 0, 0)), render: new_render(), blocks: copies(model(box_mesh(vec3(1, 1, 1))), keep_data(drawn), matte), models: figure_models()}
+
+define frame(before: Game, s: Screen) -> Game:
+    edit g = before
+    _ = go_on(edit g.a, s)
+    draw_scene(edit g.render, view(s, g.a.eye, day(9)), [g.blocks] + figure_copies(g.a, g.models))
+    g
+
+define main(): show("A walk", 1280, 800, begin, frame)
+```
+
+W A S D or the left stick walk, shift runs, space jumps, and climbs when a wall is in the
+way. E takes and lets go, F throws. The mouse turns the view while it is pressed.
+
+- **`new_adventure(things, at, actions)`**: `things` is a list of `Body`, `at` where its feet
+  begin. `add_body` puts in more later, and `copy_of_body` is a box or a ball as something
+  to draw, where it lies now.
+- **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
+  thing that costs no more than one body.
+- **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
+  whatever the screen does, and answers with what somebody wants. In a game made with
+  [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
+- **Actions of your own** go after those of the figure, and `go_on` says when they are wanted:
+
+```orion
+a = new_adventure(things, at, figure_actions("Hopp", "Ta", "Kast") + [action("pause", ["escape", "start"])])
+if wants(go_on(edit a, s), "pause"): ...
+```
+
+- **With a menu** of [`ui`](../ui), give `go_on` the screen that `rest_of` answers, and put
+  `thumb_parts(a.steering, s)` in yours for the buttons of a telephone.
+- **`a.inside = true`** looks through its eyes, and `a.how = over_shoulder()` past its shoulder.
+
+## When you want more
+
+Nothing is hidden. `a.bodies`, `a.space` and `a.who` are the world of [`physics`](../physics);
+`a.heroes.items[a.id.slot]` is the [`hero`](../hero), where one says how fast it runs and how
+high it jumps; `a.crowd` takes more figures of [`motion`](../motion), for whom a function last in
+`go_on` says how high the ground is; `a.steering` and `a.camera` are those of [`steer`](../steer) and [`camera`](../camera).
+A game that needs another order of things makes the same calls itself: `go_on` is short, and
+a good place to begin from.
+
+## What it does not do
+
+- Two who are steered in one picture.
+- Draw the world: only the figures.
