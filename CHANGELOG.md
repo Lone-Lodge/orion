@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
+  itself, unless something bends in another way in its shadow than where it is seen.
 - **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
   they are put together sooner, and far away a tree keeps its whole trunk.
 - **`turf` orb** - grass by the million blades. Only the ground lies in memory: the graphics card makes each blade where it
