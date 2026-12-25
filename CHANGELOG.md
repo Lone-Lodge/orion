@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`einar` orb** - a whole man out of a film: Einar of Blender Studio (CC-BY), with a worn jacket, sweater, trousers, boots
+  and an arm of iron, on the bones of `mannequin`. His folds, stuffs and wear are in pictures made by `tools/einar`.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
