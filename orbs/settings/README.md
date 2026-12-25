@@ -1,0 +1,73 @@
+# settings
+
+What a game chooses of the engine, in one text file, and what the one who plays has changed
+on top of it.
+
+```
+# game.config
+title = "The bay"
+screen:
+    width = 1100
+    height = 700
+    fills = false                  # true takes the whole screen
+sound:
+    loud = 0.8                     # everything
+    groups = {"music": 0.5, "steps": 0.9}
+steering:
+    keys = {"jump": ["space", "south"], "ahead": ["w", "up"]}
+    mouse = 1.5                    # turns the view half as fast again
+    up_is_down = false
+language = "sv"
+```
+
+```orion
+made = embed "game.config" as Settings
+
+play(title: "The bay", ..., settings: made)          # or `show_by(made, start, frame)`
+set_speakers(edit g.speakers, made)
+set_steering(edit g.steering, actions, made)
+```
+
+- **Nothing has to be said.** What is left out is as the engine has it, so a new game has
+  an empty file or none.
+- **A word that is wrong does not build**, and the error names the line: ``game.config:3:12 - a
+  `OnScreen` has no `widht` (there is `width`, `height`, `fills`)``. An action or a key
+  that does not exist is told when the game starts, and `wrong_keys(made, actions) is []` is a
+  good line in a test.
+- **What is off costs nothing.** A group of sounds at 0 is not made at all. An orb that the
+  game never calls is not in the program to begin with, so there is no switch for it.
+- **While you work on it**, `orbit run` puts a changed file in the running game.
+
+## What the one who plays has changed
+
+is a `Settings` of its own, where all is `none` but what they have touched. So a game that is
+handed out anew may have other settings, and theirs still hold.
+
+```orion
+edit mine = no_settings()
+choose load_game("Bay/settings", no_settings(), []):
+    ok(kept) then mine = kept
+    error(_why) then mine = no_settings()        # the first time there is none
+
+now = settings_over(mine, made)
+```
+
+When something is changed in a menu: change `mine`, `save_game("Bay/settings", mine)`, and call
+`set_screen`, `set_speakers` and `set_steering` again with the two together. They may be called as
+often as one likes: each begins from what the engine has.
+
+| | |
+|---|---|
+| types | `Settings` `OnScreen` `Heard` `Steered` |
+| put together | `no_settings` `settings_over` |
+| read | `screen_of` `sound_of` `steering_of` |
+| put to use | `show_by` `set_screen` `set_speakers` `set_steering` |
+| is it right | `wrong_keys` |
+
+## Good to know
+
+- `ahead`, `back`, `left`, `right` and `fast` are the keys that go; all other names are the
+  actions of the game.
+- In a page the whole screen is taken when somebody presses the next time: a browser allows it
+  only then. The size of the window is for the page to say.
+- `language` and `spoken` are only held here, for the orb that has the words.
