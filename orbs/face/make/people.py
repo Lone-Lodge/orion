@@ -362,6 +362,32 @@ for n, m in zip(NAMES, moves):
     put_i16((d[ids] / UNIT).round().T)
     out.extend(np.round(np.clip(leans[ids] / 2, -1, 1) * 127).astype(np.int8).T.tobytes())
     total += len(ids)
+
+# --- Where each corner of the skin lies in the pictures of make/skin.py ---
+own = [set() for _ in range(14062)]
+beyond = np.zeros(14062, bool)
+for q, seam in zip(quads, seams):
+    ids = np.array(q)
+    if (ids < 9409).all():
+        for a, b in zip(q, seam):
+            own[a].add(b)
+    elif ((ids >= 9409) & (ids < 11248)).any():
+        beyond[ids[ids < 9409]] = True
+on = np.full((14062, 2), 0.5)
+for a in range(9409):
+    if own[a]:
+        on[a] = laid[min(own[a])]
+        beyond[a] |= len(own[a]) > 1
+    else:
+        beyond[a] = True
+from scipy.spatial import cKDTree
+with_place = np.array([a for a in range(9409) if own[a]])
+others = np.setdiff1d(np.arange(14062), with_place)
+on[others] = on[with_place[cKDTree(skin[with_place]).query(skin[others])[1]]]
+photo = ease(0.001, 0.014, cKDTree(skin[beyond]).query(skin)[0]) * is_face
+print('in the pictures', photo.mean(), 'u', on.min(0), on.max(0), 'edge', beyond.sum())
+put_i16(np.round(on.T * 32000))
+out.extend(np.round(photo * 255).astype(np.uint8).tobytes())
 path = os.path.join(here, '..', 'people.head')
 open(path, 'wb').write(out)
 import zlib
