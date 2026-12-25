@@ -1,0 +1,1157 @@
+# vfx - fire, smoke, dust, sparks and water by the thousand, on the graphics card, in air
+# that goes round what stands there.
+#
+#   Vfx  new_vfx  stir  lights
+#   fire  smoke  dust  sparks  spray  spray_reaches  burst  gust  clear_air
+#   around  Stands  stands  on_ground
+#   for an effect of your own: Effect  own_effect  add_effect  emit  Birth  birth
+#   and in it: Mote  Cell  Room  alive  air_at  carried  stopped  chance  cloud_corner  cloud_paint
+#
+#   edit fx = new_vfx()
+#   fire(edit fx, vec3(0, 0, 0), 0.6)
+#   v = view(s, eye, day(21), lights(fx))
+#   draw_scene(edit r, v, all + stir(edit fx, v))
+#
+# The air is a box of cells around what the eye looks at. In each picture it is moved on by
+# itself, by heat and by what blows, and pushed aside by walls and ground, and then every
+# mote goes where the air takes it. All of that is on the card. What it does there never
+# comes back to the program, since two cards need not agree to the last bit: a game may not
+# be steered by it. See README.md.
+
+use gpu
+use math
+use render
+use shader
+use shape
+
+# --- What the card reads ---
+
+# A part of the air: how it goes, in metres a second, how hot it is, how much smoke there
+# is in it, how wet it is, and how it swells, as from a blast.
+public type Cell: go: Vec3, heat: f32, smoke: f32, wet: f32, swell: f32, spare: f32
+
+# The box of air. `low` is its lowest corner, `shift` how far that moved since the picture
+# before, `cell` how wide a cell is, and there are `across` cells along x and z and `high`
+# along y. The heights of the ground are `ground_across` in a row, `ground_step` apart.
+public type Room: low: Vec3, cell: f32, shift: Vec3, step: f32, wind: Vec3, time: f32, across: i32, high: i32, ground_across: i32, ground_step: f32
+
+# One of all that flies. It lives `life` seconds and is `age` old. `seed` is chance of its
+# own, 0 to 1, that stays the same as long as it lives, and `heat` and `weight` are for the
+# effect to use as it likes.
+public type Mote: at: Vec3, age: f32, go: Vec3, life: f32, paint: Vec3, size: f32, heat: f32, weight: f32, seed: f32, kind: f32
+
+# Motes to be born in this picture: `count` of them, within `wide` of `at`, that go `go`
+# and up to `spread` metres a second any way beside that. `emit` settles the last three.
+public type Birth: at: Vec3, wide: f32, go: Vec3, spread: f32, paint: Vec3, size: f32, life: f32, heat: f32, weight: f32, kind: f32, count: i32, first: i32, pool: i32, seed: f32
+
+# What is done to the air within `wide` of a place, for `left` seconds.
+type Push: at: Vec3, wide: f32, go: Vec3, heat: f32, smoke: f32, wet: f32, swell: f32, left: f32
+
+# How hard the air presses in a cell, how much more comes in than goes out, and which of the
+# six cells around it are open, a bit for each.
+type Press: press: f32, over: f32, open: i32
+
+# Where the eye is and which way it looks.
+type Seer: from: Vec3, far: f32, ahead: Vec3, spare: f32
+type Order: far: f32, who: i32
+type Turn: block: i32, apart: i32
+
+# --- Chance ---
+
+define part_of(x: f32) -> f32:
+    x - floor(x)
+
+# 0 to 1, the same for the same two numbers.
+public define chance(a: f32, b: f32) -> f32:
+    example chance(1, 2) is chance(1, 2)
+    x = part_of(a * 0.1031 + b * 0.1137)
+    y = part_of(b * 0.1379 + a * 0.0973)
+    more = x * (y + 19.19) + y * (x + 19.19)
+    part_of((x + y + more * 2) * (more + x))
+
+# --- The air ---
+
+define cell_number(x: number, y: number, z: number, room: Room) -> number:
+    (y * room.across + z) * room.across + x
+
+# The place of cell `i`, its middle.
+define middle_of(i: number, room: Room) -> Vec3:
+    x = i % room.across
+    z = i // room.across % room.across
+    y = i // (room.across * room.across)
+    add(room.low, scale(vec3(x + 0.5, y + 0.5, z + 0.5), room.cell))
+
+# What stands in the box is a picture: its layers side by side, eight in a row, white where
+# something is.
+define is_filled(x: number, y: number, z: number, solids: Picture, room: Room) -> truth:
+    if x < 0 or y < 0 or z < 0 or x >= room.across or y >= room.high or z >= room.across: return false
+    pixel_at(solids, y % 8 * room.across + x, y // 8 * room.across + z).x > 0.5
+
+# Where a place is, counted in cells from the corner.
+define in_cells(p: Vec3, room: Room) -> Vec3:
+    scale(sub(p, room.low), 1 / room.cell)
+
+define is_solid(p: Vec3, solids: Picture, room: Room) -> truth:
+    c = in_cells(p, room)
+    is_filled(to_whole(floor(c.x)), to_whole(floor(c.y)), to_whole(floor(c.z)), solids, room)
+
+define mix_cell(a: Cell, b: Cell, part: f32) -> Cell:
+    Cell{go: mix(a.go, b.go, part), heat: blend(a.heat, b.heat, part), smoke: blend(a.smoke, b.smoke, part), wet: blend(a.wet, b.wet, part), swell: 0, spare: 0}
+
+define blend(a: f32, b: f32, part: f32) -> f32:
+    a + (b - a) * part
+
+# The air at a place, evenly between the cells around it. Outside the box there is only wind.
+public define air_at(p: Vec3, cells: list of Cell, room: Room) -> Cell:
+    example air_at(vec3(9, 0, 0), [], Room{low: vec3(0, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0, wind: vec3(2, 0, 0), time: 0, across: 2, high: 2, ground_across: 0, ground_step: 1}).go.x is 2
+    c = in_cells(p, room)
+    if c.x < 0 or c.y < 0 or c.z < 0 or c.x >= room.across or c.y >= room.high or c.z >= room.across:
+        return Cell{go: room.wind, heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0}
+    x = clamp(c.x - 0.5, 0, room.across - 1.001)
+    y = clamp(c.y - 0.5, 0, room.high - 1.001)
+    z = clamp(c.z - 0.5, 0, room.across - 1.001)
+    i = cell_number(to_whole(floor(x)), to_whole(floor(y)), to_whole(floor(z)), room)
+    over = room.across * room.across
+    a = x - floor(x)
+    near = mix_cell(mix_cell(cells[i], cells[i + 1], a), mix_cell(cells[i + over], cells[i + over + 1], a), y - floor(y))
+    j = i + room.across
+    far = mix_cell(mix_cell(cells[j], cells[j + 1], a), mix_cell(cells[j + over], cells[j + over + 1], a), y - floor(y))
+    mix_cell(near, far, z - floor(z))
+
+# How high the ground is, and far down where there is none.
+define ground_at(p: Vec3, heights: list of f32, room: Room) -> f32:
+    n = room.ground_across
+    if n < 2: return -100000
+    x = clamp(p.x / room.ground_step + (n - 1) * 0.5, 0, n - 1.001)
+    z = clamp(p.z / room.ground_step + (n - 1) * 0.5, 0, n - 1.001)
+    i = to_whole(floor(z)) * n + to_whole(floor(x))
+    a = x - floor(x)
+    blend(blend(heights[i], heights[i + 1], a), blend(heights[i + n], heights[i + n + 1], a), z - floor(z))
+
+# One: every cell takes what the air brings there, and what is done to it.
+define flow(i: number, edit next: list of Cell, cells: list of Cell, pushes: list of Push, solids: Picture, room: Room):
+    p = middle_of(i, room)
+    still = Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0}
+    if is_solid(p, solids, room):
+        next[i] = still
+        return
+    before = Room{..room, low: sub(room.low, room.shift)}
+    here = air_at(p, cells, before)
+    from = sub(p, scale(here.go, room.step))
+    c = air_at(from, cells, before)
+    edit go = add(c.go, vec3(0, (c.heat * 5.5 - c.smoke * 0.25 - c.wet * 0.4) * room.step, 0))
+    edit heat = c.heat * exp(-1.1 * room.step)
+    edit smoke = c.smoke * exp(-0.22 * room.step)
+    edit wet = c.wet * exp(-0.7 * room.step)
+    edit swell: f32 = 0
+    # What moves by itself comes to rest in the wind.
+    go = mix(room.wind, go, exp(-0.35 * room.step))
+    loop k in 0 until length(pushes):
+        push = pushes[k]
+        far = distance(p, push.at) / max(push.wide, 0.001)
+        if far < 1:
+            part = (1 - far * far) * (1 - far * far)
+            go = add(go, scale(push.go, part))
+            heat = max(0, heat + push.heat * part)
+            smoke += push.smoke * part
+            wet += push.wet * part
+            swell += push.swell * part
+    # Water takes the heat.
+    heat = heat * exp(-6 * wet * room.step)
+    fast = magnitude(go)
+    if fast > 40: go = scale(go, 40 / fast)
+    next[i] = Cell{go: go, heat: min(heat, 6), smoke: min(smoke, 6), wet: min(wet, 3), swell: swell, spare: 0}
+
+# The speed of the air in the cell beside, along one way. Out of the box it is as here.
+define go_in(x: number, y: number, z: number, cells: list of Cell, room: Room, mine: Vec3) -> Vec3:
+    if x < 0 or y < 0 or z < 0 or x >= room.across or y >= room.high or z >= room.across: return mine
+    cells[cell_number(x, y, z, room)].go
+
+# Two: what piles up in each cell, and which ways out of it are open. Filled cells stand still.
+define pile_up(i: number, edit presses: list of Press, before: list of Press, cells: list of Cell, solids: Picture, room: Room):
+    x = i % room.across
+    z = i // room.across % room.across
+    y = i // (room.across * room.across)
+    if is_filled(x, y, z, solids, room):
+        presses[i] = Press{press: 0, over: 0, open: 0}
+        return
+    mine = cells[i]
+    out_x = go_in(x + 1, y, z, cells, room, mine.go).x - go_in(x - 1, y, z, cells, room, mine.go).x
+    out_y = go_in(x, y + 1, z, cells, room, mine.go).y - go_in(x, y - 1, z, cells, room, mine.go).y
+    out_z = go_in(x, y, z + 1, cells, room, mine.go).z - go_in(x, y, z - 1, cells, room, mine.go).z
+    edit open = 0
+    if not is_filled(x - 1, y, z, solids, room): open += 1
+    if not is_filled(x + 1, y, z, solids, room): open += 2
+    if not is_filled(x, y - 1, z, solids, room): open += 4
+    if not is_filled(x, y + 1, z, solids, room): open += 8
+    if not is_filled(x, y, z - 1, solids, room): open += 16
+    if not is_filled(x, y, z + 1, solids, room): open += 32
+    presses[i] = Press{press: before[i].press * 0.9, over: (out_x + out_y + out_z) * 0.5 - mine.swell, open: open as i32}
+
+define press_in(x: number, y: number, z: number, before: list of Press, room: Room) -> f32:
+    if x < 0 or y < 0 or z < 0 or x >= room.across or y >= room.high or z >= room.across: return 0
+    before[cell_number(x, y, z, room)].press
+
+# Three, over and over: the pressure evens out through what is open.
+define even_press(i: number, edit presses: list of Press, before: list of Press, room: Room):
+    mine = before[i]
+    if mine.open is 0:
+        presses[i] = mine
+        return
+    x = i % room.across
+    z = i // room.across % room.across
+    y = i // (room.across * room.across)
+    open = mine.open as number
+    edit sum: f32 = 0
+    edit ways: f32 = 0
+    if open % 2 is 1:
+        sum += press_in(x - 1, y, z, before, room)
+        ways += 1
+    if open // 2 % 2 is 1:
+        sum += press_in(x + 1, y, z, before, room)
+        ways += 1
+    if open // 4 % 2 is 1:
+        sum += press_in(x, y - 1, z, before, room)
+        ways += 1
+    if open // 8 % 2 is 1:
+        sum += press_in(x, y + 1, z, before, room)
+        ways += 1
+    if open // 16 % 2 is 1:
+        sum += press_in(x, y, z - 1, before, room)
+        ways += 1
+    if open // 32 % 2 is 1:
+        sum += press_in(x, y, z + 1, before, room)
+        ways += 1
+    presses[i] = Press{..mine, press: (sum - mine.over) / ways}
+
+# How the pressure to both sides changes a speed. Nothing goes into a wall.
+define let_go(go: f32, low: f32, high: f32, mine: f32, low_open: truth, high_open: truth) -> f32:
+    a = if low_open then low else mine
+    b = if high_open then high else mine
+    after = go - (b - a) * 0.5
+    if not low_open and after < 0 or not high_open and after > 0 then 0 else after
+
+# Four: the air goes from where the pressure is high to where it is low.
+define release(i: number, edit next: list of Cell, cells: list of Cell, before: list of Press, room: Room):
+    mine = before[i]
+    c = cells[i]
+    x = i % room.across
+    z = i // room.across % room.across
+    y = i // (room.across * room.across)
+    open = mine.open as number
+    go = vec3(
+        let_go(c.go.x, press_in(x - 1, y, z, before, room), press_in(x + 1, y, z, before, room), mine.press, open % 2 is 1, open // 2 % 2 is 1),
+        let_go(c.go.y, press_in(x, y - 1, z, before, room), press_in(x, y + 1, z, before, room), mine.press, open // 4 % 2 is 1, open // 8 % 2 is 1),
+        let_go(c.go.z, press_in(x, y, z - 1, before, room), press_in(x, y, z + 1, before, room), mine.press, open // 16 % 2 is 1, open // 32 % 2 is 1))
+    next[i] = Cell{..c, go: go}
+
+# --- What stands in the air, as a picture of it in layers ---
+
+type Layer: at: Vec4, place: Vec3, item: i32
+
+# Copies that stand in the way of the air. `form` is what each of them fills of its box:
+# "box" all, "wedge" as a roof with its ridge along x, "round" a pillar, "cone" a cone.
+public type Stands: items: Given, form: text
+
+type Fills: which: i32
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define stands(items: Given, form: text = "box") -> Stands:
+    Stands{items: items, form: form}
+
+# A square over each layer that the thing reaches into.
+define fill_corner(corner: number, item: number, items: list of Copy, room: Room) -> Layer:
+    y = item % room.high
+    which = item // room.high
+    it = items[which]
+    half = scale(it.size, 0.5)
+    a = turn(it.turned, vec3(half.x, 0, 0))
+    b = turn(it.turned, vec3(0, half.y, 0))
+    c = turn(it.turned, vec3(0, 0, half.z))
+    wide = vec3(abs(a.x) + abs(b.x) + abs(c.x) + room.cell, abs(a.y) + abs(b.y) + abs(c.y) + room.cell, abs(a.z) + abs(b.z) + abs(c.z) + room.cell)
+    place_y = room.low.y + (y + 0.5) * room.cell
+    gone = Layer{at: vec4(-2, -2, 0, 1), place: vec3(0, 0, 0), item: 0}
+    if abs(place_y - it.at.y) > wide.y: return gone
+    to = square_corner(corner)
+    end = room.across * room.cell
+    x = clamp(it.at.x + to.x * wide.x - room.low.x, 0, end)
+    z = clamp(it.at.z + to.y * wide.z - room.low.z, 0, end)
+    on_layer(x, y, z, which, room)
+
+define on_layer(x: f32, y: number, z: f32, which: number, room: Room) -> Layer:
+    across = (y % 8 + x / (room.across * room.cell)) / 8
+    down = (y // 8 + z / (room.across * room.cell)) / ((room.high + 7) // 8)
+    Layer{at: vec4(across * 2 - 1, 1 - down * 2, 0, 1), place: vec3(room.low.x + x, room.low.y + (y + 0.5) * room.cell, room.low.z + z), item: which as i32}
+
+define fill_paint(s: Layer, items: list of Copy, room: Room, form: Fills) -> Vec4:
+    it = items[s.item]
+    p = turn(quat_back(it.turned), sub(s.place, it.at))
+    # Something thinner than a cell still has to stop the air.
+    more = room.cell * 0.3
+    x = abs(p.x) - it.size.x * 0.5 - more
+    y = abs(p.y) - it.size.y * 0.5 - more
+    z = abs(p.z) - it.size.z * 0.5 - more
+    edit in_it = x < 0 and y < 0 and z < 0
+    up = clamp(p.y / max(it.size.y, 0.001) + 0.5, 0, 1)
+    if form.which is 1: in_it = in_it and abs(p.z) < it.size.z * 0.5 * (1 - up) + more
+    if form.which > 1:
+        thin = if form.which is 3 then 1 - up else 1
+        in_it = in_it and magnitude2(vec2(p.x / (it.size.x * 0.5 * thin + more), p.z / (it.size.z * 0.5 * thin + more))) < 1
+    if in_it then vec4(1, 1, 1, 1) else vec4(0, 0, 0, 0)
+
+define ground_corner(corner: number, item: number, room: Room) -> Layer:
+    to = square_corner(corner)
+    end = room.across * room.cell
+    on_layer((to.x * 0.5 + 0.5) * end, item, (to.y * 0.5 + 0.5) * end, 0, room)
+
+define ground_paint(s: Layer, heights: list of f32, room: Room) -> Vec4:
+    if s.place.y < ground_at(s.place, heights, room) then vec4(1, 1, 1, 1) else vec4(0, 0, 0, 1)
+
+# --- What flies ---
+
+# What is in place `i` now, a picture older, or the one that is born there. What is dead
+# has lived its `life`, and is not drawn.
+public define alive(i: number, mote: Mote, births: list of Birth, room: Room) -> Mote:
+    example alive(0, no_mote, [Birth{..no_birth, life: 2, count: 1, pool: 4}], Room{low: vec3(0, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0.1, wind: vec3(0, 0, 0), time: 0, across: 2, high: 2, ground_across: 0, ground_step: 1}).age is 0
+    loop k in 0 until length(births):
+        b = births[k]
+        if b.count > 0:
+            turn_in = (i - b.first + b.pool) % b.pool
+            if turn_in < b.count:
+                a = b.seed + turn_in
+                # Evenly in a ball.
+                way = some_way(a, 1)
+                far = pow(chance(a, 3), 0.3333) * b.wide
+                other = some_way(a, 4)
+                seed = chance(a, 7)
+                return Mote{at: add(b.at, scale(way, far)), age: 0, go: add(b.go, scale(other, b.spread * (0.3 + 0.7 * chance(a, 6)))), life: b.life * (0.65 + 0.7 * chance(a, 8)),
+                    paint: b.paint, size: b.size * (0.7 + 0.6 * chance(a, 9)), heat: b.heat, weight: b.weight, seed: seed, kind: b.kind}
+    Mote{..mote, age: mote.age + room.step}
+
+# A way out from the middle of a ball, any of them as likely.
+define some_way(a: f32, b: f32) -> Vec3:
+    up = chance(a, b) * 2 - 1
+    angle = chance(a, b + 1) * 6.2832
+    out = sqrt(max(1 - up * up, 0))
+    vec3(cos(angle) * out, up, sin(angle) * out)
+
+# Small whirls, finer than the cells of the air: a way that differs from place to place.
+define whirl(p: Vec3, time: f32) -> Vec3:
+    vec3(
+        sin(p.y * 1.7 + time * 1.1) + cos(p.z * 2.3 - time * 0.9) + 0.5 * sin(p.y * 4.1 - time * 2.1),
+        sin(p.z * 1.9 + time * 0.8) + cos(p.x * 2.1 + time * 1.2) + 0.5 * sin(p.z * 4.7 + time * 1.9),
+        sin(p.x * 1.6 - time) + cos(p.y * 2.5 + time * 0.7) + 0.5 * sin(p.x * 4.3 + time * 2.3))
+
+# A step on: how much of the way the air has with it, `follows` a second, and how fast it
+# falls, in metres a second for each second.
+public define carried(m: Mote, air: Vec3, follows: f32, falls: f32, room: Room) -> Mote:
+    example carried(Mote{..no_mote, go: vec3(1, 0, 0)}, vec3(1, 0, 0), 5, 0, Room{low: vec3(0, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0.5, wind: vec3(0, 0, 0), time: 0, across: 2, high: 2, ground_across: 0, ground_step: 1}).at.x is 0.5
+    held_on = exp(0 - follows * room.step)
+    go = add(mix(air, m.go, held_on), vec3(0, 0 - falls * room.step, 0))
+    Mote{..m, at: add(m.at, scale(go, room.step)), go: go}
+
+# Out of the ground and out of what stands there. `back` is how much of its speed it keeps
+# away from what it hit, and `along` how much of the rest.
+public define stopped(m: Mote, back: f32, along: f32, solids: Picture, heights: list of f32, room: Room) -> Mote:
+    example stopped(no_mote, 0, 1, Picture{width: 1, height: 1, pixels: [vec4(0, 0, 0, 0)]}, [], Room{low: vec3(5, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0.5, wind: vec3(0, 0, 0), time: 0, across: 2, high: 2, ground_across: 0, ground_step: 1}).at.x is 0
+    high = ground_at(m.at, heights, room)
+    if m.at.y < high:
+        side = 0.4
+        up = norm(vec3(ground_at(sub(m.at, vec3(side, 0, 0)), heights, room) - ground_at(add(m.at, vec3(side, 0, 0)), heights, room), side * 2,
+            ground_at(sub(m.at, vec3(0, 0, side)), heights, room) - ground_at(add(m.at, vec3(0, 0, side)), heights, room)))
+        return Mote{..m, at: vec3(m.at.x, high + 0.01, m.at.z), go: thrown_back(m.go, up, back, along)}
+    if not is_solid(m.at, solids, room): return m
+    was = sub(m.at, scale(m.go, room.step))
+    # Born in a wall, or a wall came to it: it is let out as it goes.
+    if is_solid(was, solids, room): return m
+    # The side it went in through is the one that is open when only that way is taken back.
+    edit side = vec3(0, 1, 0)
+    if not is_solid(vec3(was.x, m.at.y, m.at.z), solids, room): side = vec3(if m.go.x > 0 then -1 else 1, 0, 0)
+    else if not is_solid(vec3(m.at.x, m.at.y, was.z), solids, room): side = vec3(0, 0, if m.go.z > 0 then -1 else 1)
+    else if m.go.y > 0: side = vec3(0, -1, 0)
+    Mote{..m, at: was, go: thrown_back(m.go, side, back, along)}
+
+define thrown_back(go: Vec3, side: Vec3, back: f32, along: f32) -> Vec3:
+    into = dot(go, side)
+    if into >= 0: return go
+    add(scale(sub(go, scale(side, into)), along), scale(side, 0 - into * back))
+
+# Fire: it goes up with the hot air and burns out, sooner where it is wet.
+define burn(i: number, edit motes: list of Mote, births: list of Birth, cells: list of Cell, solids: Picture, heights: list of f32, room: Room):
+    m = alive(i, motes[i], births, room)
+    if m.age >= m.life:
+        motes[i] = m
+        return
+    air = air_at(m.at, cells, room)
+    push = add(scale(air.go, 0.8), add(scale(whirl(scale(m.at, 1.3 / (0.3 + m.size)), room.time * 2), 0.5), vec3(0, 0.3 + m.seed * 0.8, 0)))
+    on = carried(m, push, 7, 0, room)
+    motes[i] = stopped(Mote{..on, age: on.age + air.wet * 9 * room.step}, 0, 1, solids, heights, room)
+
+# Smoke, dust and mist: they go where the air goes and spread out. What is heavy sinks.
+define drift(i: number, edit motes: list of Mote, births: list of Birth, cells: list of Cell, solids: Picture, heights: list of f32, room: Room):
+    m = alive(i, motes[i], births, room)
+    if m.age >= m.life:
+        motes[i] = m
+        return
+    air = air_at(m.at, cells, room)
+    push = add(add(air.go, scale(whirl(m.at, room.time), 0.16)), vec3(0, m.heat * exp(0 - m.age * 0.5) - m.weight, 0))
+    on = carried(m, push, 2.5, 0, room)
+    # A cloud grows fast at first and then more slowly.
+    motes[i] = stopped(on, 0, 0.98, solids, heights, room)
+
+# Sparks: small and heavy, they fall, bounce and glow until they are cold.
+define fly(i: number, edit motes: list of Mote, births: list of Birth, cells: list of Cell, solids: Picture, heights: list of f32, room: Room):
+    m = alive(i, motes[i], births, room)
+    if m.age >= m.life:
+        motes[i] = m
+        return
+    air = air_at(m.at, cells, room)
+    # Embers are so light that the air has them; `weight` 1 is a grain of hot iron.
+    push = add(air.go, scale(whirl(scale(m.at, 1.5), room.time * 1.6), 0.8 * (1 - m.weight)))
+    motes[i] = stopped(carried(m, push, 3.5 - 3 * m.weight, 9.81 * m.weight, room), 0.35, 0.6, solids, heights, room)
+
+# Water: it falls, and where it lands it is a small ring of drops for a moment.
+define splash(i: number, edit motes: list of Mote, births: list of Birth, cells: list of Cell, solids: Picture, heights: list of f32, room: Room):
+    m = alive(i, motes[i], births, room)
+    if m.age >= m.life:
+        motes[i] = m
+        return
+    air = air_at(m.at, cells, room)
+    on = carried(m, air.go, 0.35, 9.81, room)
+    edit after = stopped(on, 0.18, 0.35, solids, heights, room)
+    if m.kind < 0.5 and distance(on.go, after.go) > 0.5:
+        # It has landed.
+        out = scale(some_way(m.seed * 977, 11), 1.6)
+        after = Mote{..after, go: add(after.go, vec3(out.x, abs(out.y), out.z)), kind: 1, age: 0, life: 0.35, size: after.size * 0.8}
+    motes[i] = after
+
+# --- Nearest last, so that clouds cover each other as they should ---
+
+# A list in order takes many turns, each with every pair as far `apart`. They are shared
+# out over a few pictures, and the last whole order is drawn meanwhile.
+define note_far(i: number, edit order: list of Order, motes: list of Mote, seer: Seer):
+    m = motes[i]
+    order[i] = Order{far: if m.age < m.life then dot(sub(m.at, seer.from), seer.ahead) else -1000000, who: i as i32}
+
+define swap_far(i: number, edit order: list of Order, before: list of Order, turns: Turn):
+    other = i ^ turns.apart
+    mine = before[i]
+    if other >= length(before):
+        order[i] = mine
+        return
+    his = before[other]
+    first = i < other
+    falls = (i & turns.block) is 0
+    # The one farthest away comes first where it falls.
+    takes = if first is falls then his.far > mine.far or (his.far is mine.far and his.who < mine.who) else his.far < mine.far or (his.far is mine.far and his.who > mine.who)
+    order[i] = if takes then his else mine
+
+# --- How it looks ---
+
+# A pixel of a cloud: `on` is where in its square, `sun` and `around` the light that comes
+# to it from one side and from all, `toward` the way to the sun as the eye has it, and
+# `mote` its age from 0 to 1, how thick it is, its seed and how it glows.
+public type Puff: at: Vec4, on: Vec2, place: Vec3, across: Vec3, deep: f32, size: f32, paint: Vec3, sun: Vec3, around: Vec3, toward: Vec3, mote: Vec4
+
+gone = Vec4{x: -2, y: -2, z: 0, w: 1}
+
+# How much light is left after the smoke along `way`.
+define left_through(p: Vec3, way: Vec3, cells: list of Cell, room: Room) -> f32:
+    edit thick: f32 = 0
+    loop i in 1 until 7:
+        thick += air_at(add(p, scale(way, i * room.cell * 1.3)), cells, room).smoke
+    exp(0 - thick * room.cell * 0.55)
+
+# A square towards the eye for each cloud, those farthest away first, with the light of
+# the sun through the smoke in between, of the sky, and of the lamps. An effect of your own
+# can use it as it is.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define cloud_corner(corner: number, item: number, motes: list of Mote, order: list of Order, cells: list of Cell, room: Room, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture) -> Puff:
+    m = motes[order[item].who]
+    nothing = vec3(0, 0, 0)
+    if m.age >= m.life: return Puff{at: gone, on: vec2(0, 0), place: nothing, across: vec3(0, 0, 1), deep: 0, size: 0, paint: nothing, sun: nothing, around: nothing, toward: nothing, mote: vec4(1, 0, 0, 0)}
+    old = m.age / m.life
+    size = m.size * (0.45 + 1.75 * sqrt(old))
+    to = square_corner(corner)
+    right = norm(cross(air.ahead, vec3(0, 1, 0)))
+    up = cross(right, air.ahead)
+    place = add(m.at, add(scale(right, to.x * size), scale(up, to.y * size)))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    free = sun_at(m.at, vec3(0, 1, 0), air, near_shade, far_shade) * left_through(m.at, air.sun, cells, room)
+    # Light that goes through a cloud towards the eye is brighter than what comes back.
+    through = max(dot(norm(sub(m.at, air.eye)), air.sun), 0)
+    shade = left_through(m.at, vec3(0, 1, 0), cells, room)
+    edit around = scale(mix(air.horizon, air.above, 0.5), 0.35 + 0.65 * shade)
+    around = add(around, scale(air.below, 0.35))
+    loop i in 0 until air.lamp_count:
+        l = lamps[i]
+        away = distance(l.at, m.at)
+        if away < l.reach:
+            fade = 1 - pow(away / l.reach, 4)
+            # Close to a blast it would be nothing but white.
+            strong = fade * fade * 0.55 / (away * away + 0.6)
+            around = add(around, scale(l.colour, min(strong, 1.6 / max(l.colour.x, max(l.colour.y, l.colour.z)))))
+    Puff{at: at, on: to, place: place, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), size: size, paint: m.paint,
+        sun: scale(air.sunlight, free * (0.75 + 0.9 * pow(through, 6))), around: around,
+        toward: vec3(dot(air.sun, right), dot(air.sun, up), 0 - dot(air.sun, air.ahead)), mote: vec4(old, thick_at(m), m.seed, if m.kind > 0.5 then 1.25 - m.age * 1.5 else 0)}
+
+# Soft when it is born and when it goes, and thinner as it spreads.
+define thick_at(m: Mote) -> f32:
+    old = m.age / m.life
+    soft(0, 0.06, old) * (1 - soft(0.35, 1, old))
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# How far it is to what is solid behind a pixel, in metres. `depths` is what `render` keeps.
+define far_behind(across: Vec3, depths: Picture, air: Air) -> f32:
+    x = (across.x / across.z * 0.5 + 0.5) * depths.width
+    y = (0.5 - across.y / across.z * 0.5) * depths.height
+    c = pixel_at(depths, to_whole(floor(x)), to_whole(floor(y)))
+    (c.x + c.y / 255 + c.z / 65025) * air.far
+
+# What is left of something soft before what stands behind it, `over` that many metres, and
+# close to the eye.
+define soft_end(deep: f32, across: Vec3, over: f32, depths: Picture, air: Air) -> f32:
+    clamp((far_behind(across, depths, air) - deep) / over, 0, 1) * clamp((deep - 0.4) / 1.2, 0, 1)
+
+# One of the sixteen pictures of a cloud, turned and between it and the next as it ages.
+define puff_there(on: Vec2, seed: f32, old: f32, puffs: Picture) -> Vec4:
+    angle = (seed - 0.5) * (5 + old * 1.5)
+    q = rot2(on, angle)
+    which = seed * 16 + old * 3
+    a = to_whole(floor(which)) % 16
+    b = (a + 1) % 16
+    u = clamp(q.x * 0.5 + 0.5, 0.01, 0.99)
+    w = clamp(q.y * 0.5 + 0.5, 0.01, 0.99)
+    one_there = colour_at(puffs, (a % 4 + u) / 4, (a // 4 + w) / 4)
+    next_there = colour_at(puffs, (b % 4 + u) / 4, (b // 4 + w) / 4)
+    part = which - floor(which)
+    c = add4(scale4(one_there, 1 - part), scale4(next_there, part))
+    # The way the surface faces is turned back.
+    facing = rot2(vec2(c.y * 2 - 1, c.z * 2 - 1), 0 - angle)
+    vec4(c.x, facing.x, facing.y, 1)
+
+# no example: runs on the card - proven by tools/screen_test.sh
+public define cloud_paint(s: Puff, puffs: Picture, depths: Picture, air: Air) -> Vec4:
+    c = puff_there(s.on, s.mote.z, s.mote.x, puffs)
+    # It is eaten from its edges as it gets thinner.
+    thick = soft(0.02 + s.mote.x * 0.25, 0.95 + s.mote.x * 0.2, c.x) * s.mote.y
+    if thick < 0.004: return vec4(0, 0, 0, 0)
+    front = sqrt(max(1 - c.y * c.y - c.z * c.z, 0.05))
+    lit_side = clamp((c.y * s.toward.x + c.z * s.toward.y + front * s.toward.z) * 0.6 + 0.45, 0.08, 1)
+    edit light = times(s.paint, add(scale(s.sun, lit_side), scale(s.around, 0.75 + 0.25 * c.x)))
+    # What was fire a moment ago glows from within, longest where it is thickest.
+    hot = clamp(s.mote.w - (1 - c.x) * 0.75, 0, 1)
+    if hot > 0:
+        light = add(light, scale(mix(vec3(1, 0.09, 0.004), vec3(1, 0.4, 0.06), hot), hot * hot * 3.2 / air.bright))
+    out = finished(light, s.place, air)
+    vec4(out.x, out.y, out.z, thick * soft_end(s.deep, s.across, 0.25 + s.size * 0.5, depths, air) * 0.8)
+
+# The sixteen pictures: how thick, and which way it faces to the right and up. They are
+# drawn once.
+type Sheet: at: Vec4, on: Vec2
+
+define sheet_corner(corner: number, _item: number) -> Sheet:
+    c = square_corner(corner)
+    Sheet{at: vec4(c.x, c.y, 0, 1), on: vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)}
+
+define lumps(p: Vec3) -> f32:
+    noise(p) * 0.52 + noise(scale(p, 2.1)) * 0.27 + noise(scale(p, 4.3)) * 0.14 + noise(scale(p, 8.9)) * 0.07
+
+# How high a cloud stands out of the paper at a place in picture `which`.
+define cloud_there(x: f32, y: f32, which: number) -> f32:
+    round_part = 1 - (x * x + y * y)
+    grain = lumps(vec3(x * 2.1 + which * 7.3, y * 2.1 + which * 3.1, which * 5.7 + 40))
+    clamp(round_part * 1.15 + (grain - 0.52) * 2.6 * (0.35 + 0.65 * clamp(1 - round_part, 0, 1)), 0, 1) * clamp(round_part * 5, 0, 1)
+
+define puff_paint(s: Sheet) -> Vec4:
+    column = to_whole(floor(s.on.x * 4))
+    row = to_whole(floor(s.on.y * 4))
+    x = (s.on.x * 4 - column) * 2 - 1
+    y = (s.on.y * 4 - row) * 2 - 1
+    which = row * 4 + column
+    here = cloud_there(x, y, which)
+    side = 0.05
+    dx = cloud_there(x - side, y, which) - cloud_there(x + side, y, which)
+    dy = cloud_there(x, y - side, which) - cloud_there(x, y + side, which)
+    n = norm(vec3(dx * 1.6 + x * 0.35, dy * 1.6 + y * 0.35, 0.45))
+    vec4(here, n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, 1)
+
+# Flames, sixteen moments of a tongue of fire that come round again.
+define flame_there(x: f32, y: f32, moment: f32) -> f32:
+    up = y * 0.5 + 0.5
+    # It rises through noise that goes in a ring, so the last moment meets the first.
+    ring = vec3(cos(moment * 6.2832) * 0.7, 0, sin(moment * 6.2832) * 0.7)
+    sway = noise(add(vec3(x * 0.8 + 3, up * 1.6, 0), scale(ring, 1.4))) - 0.5
+    wide = (0.86 - 0.7 * up) * (0.45 + 0.55 * soft(0, 0.2, up))
+    body = 1 - abs(x + sway * 1.7 * up) / max(wide, 0.02)
+    tongues = noise(add(vec3(x * 3.2 + 11, up * 2.4, 5), scale(ring, 2))) * 0.65 + noise(add(vec3(x * 6.5, up * 5, 2), scale(ring, 3))) * 0.35
+    clamp(body * 1.1 - (tongues - 0.2) * (0.35 + 1.5 * up), 0, 1) * soft(0, 0.1, up) * soft(1, 0.8, up)
+
+define flame_sheet(s: Sheet) -> Vec4:
+    column = to_whole(floor(s.on.x * 4))
+    row = to_whole(floor(s.on.y * 4))
+    x = (s.on.x * 4 - column) * 2 - 1
+    y = (s.on.y * 4 - row) * 2 - 1
+    f = flame_there(x, y, (row * 4 + column) / 16)
+    vec4(f, f, f, 1)
+
+# A flame stands up along the way it goes.
+type Flame: at: Vec4, on: Vec2, across: Vec3, deep: f32, size: f32, mote: Vec4
+
+define flame_corner(corner: number, item: number, motes: list of Mote, cells: list of Cell, room: Room, air: Air) -> Flame:
+    m = motes[item]
+    if m.age >= m.life: return Flame{at: gone, on: vec2(0, 0), across: vec3(0, 0, 1), deep: 0, size: 0, mote: vec4(1, 0, 0, 0)}
+    old = m.age / m.life
+    size = m.size * (0.6 + 0.7 * soft(0, 0.3, old)) * (1 - 0.5 * old)
+    to = square_corner(corner)
+    back = norm(sub(air.eye, m.at))
+    along = norm(add(m.go, vec3(0, 1.6, 0)))
+    right = norm(cross(along, back))
+    high = size * (1.1 + min(magnitude(m.go) * 0.08, 0.6))
+    place = add(m.at, add(scale(right, to.x * size), scale(along, (to.y + 0.55) * high)))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    # Smoke in between hides it.
+    way = sub(air.eye, m.at)
+    hidden = left_through(m.at, scale(way, 1 / max(magnitude(way), 0.01)), cells, room)
+    Flame{at: at, on: to, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), size: size, mote: vec4(old, hidden, m.seed, m.heat)}
+
+# The colour of what burns, from the hottest, 1, to where it no longer shines.
+define heat_colour(hot: f32) -> Vec3:
+    vec3(soft(0, 0.4, hot), pow(clamp(hot * 1.05 - 0.08, 0, 1), 1.7) * 0.92, pow(clamp(hot * 1.1 - 0.35, 0, 1), 3) * 0.8)
+
+define flame_paint(s: Flame, flames: Picture, depths: Picture, air: Air) -> Vec4:
+    behind = soft_end(s.deep, s.across, 0.15 + s.size * 0.4, depths, air) * s.mote.y
+    which = s.mote.z * 16 + s.mote.x * (7 + s.mote.z * 5)
+    a = to_whole(floor(which)) % 16
+    b = (a + 1) % 16
+    part = which - floor(which)
+    u = clamp((if s.mote.z > 0.5 then s.on.x else 0 - s.on.x) * 0.5 + 0.5, 0.01, 0.99)
+    w = clamp(s.on.y * 0.5 + 0.5, 0.01, 0.99)
+    f = blend(colour_at(flames, (a % 4 + u) / 4, (a // 4 + w) / 4).x, colour_at(flames, (b % 4 + u) / 4, (b // 4 + w) / 4).x, part)
+    hot = f * (1 - s.mote.x * 0.75) * s.mote.w
+    c = heat_colour(hot)
+    # Its colours are added, so at night it does not have to be as strong.
+    strong = soft(0, 0.08, s.mote.x) * (1 - soft(0.55, 1, s.mote.x)) * behind
+    vec4(c.x, c.y, c.z, clamp(strong * soft(0.02, 0.3, f) * 0.62, 0, 1))
+
+# Sparks and drops are streaks as long as they get in a moment.
+type Streak: at: Vec4, on: Vec2, across: Vec3, deep: f32, colour: Vec4
+
+define streak_place(m: Mote, to: Vec2, long: f32, thick: f32, air: Air) -> Vec3:
+    back = norm(sub(air.eye, m.at))
+    tail = scale(m.go, long)
+    across = cross(tail, back)
+    wide = magnitude(across)
+    side = if wide < 0.0001 then norm(cross(air.ahead, vec3(0, 1, 0))) else scale(across, 1 / wide)
+    ahead = norm(cross(back, side))
+    # Far away it is still as wide as most of a pixel.
+    size = max(thick, distance(air.eye, m.at) * air.lens.y * 0.0011)
+    middle = sub(m.at, scale(tail, 0.5 - to.y * 0.5))
+    add(middle, add(scale(side, to.x * size), scale(ahead, (if dot(ahead, tail) < 0 then 0 - to.y else to.y) * size)))
+
+define spark_corner(corner: number, item: number, motes: list of Mote, cells: list of Cell, room: Room, air: Air) -> Streak:
+    m = motes[item]
+    if m.age >= m.life: return Streak{at: gone, on: vec2(0, 0), across: vec3(0, 0, 1), deep: 0, colour: vec4(0, 0, 0, 0)}
+    old = m.age / m.life
+    to = square_corner(corner)
+    place = streak_place(m, to, 0.022, m.size, air)
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    flicker = 0.75 + 0.25 * sin(m.age * 40 + m.seed * 100)
+    c = heat_colour(clamp(1.05 - old * 0.75, 0, 1))
+    hidden = left_through(m.at, norm(sub(air.eye, m.at)), cells, room)
+    Streak{at: at, on: to, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), colour: vec4(c.x, c.y, c.z, hidden * flicker * (1 - soft(0.7, 1, old)))}
+
+define spark_paint(s: Streak, depths: Picture, air: Air) -> Vec4:
+    if far_behind(s.across, depths, air) < s.deep - 0.06: return vec4(0, 0, 0, 0)
+    vec4(s.colour.x, s.colour.y, s.colour.z, s.colour.w * soft(1, 0.15, abs(s.on.x)) * soft(1, 0.4, abs(s.on.y)))
+
+define drop_corner(corner: number, item: number, motes: list of Mote, air: Air, near_shade: Picture, far_shade: Picture, lamps: list of Lamp) -> Streak:
+    m = motes[item]
+    if m.age >= m.life: return Streak{at: gone, on: vec2(0, 0), across: vec3(0, 0, 1), deep: 0, colour: vec4(0, 0, 0, 0)}
+    to = square_corner(corner)
+    place = streak_place(m, to, 0.03, m.size, air)
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    sun = sun_at(m.at, vec3(0, 1, 0), air, near_shade, far_shade)
+    way = norm(sub(m.at, air.eye))
+    edit light = add(scale(mix(air.horizon, air.above, 0.35), 0.85), scale(air.sunlight, sun * (0.3 + 1.6 * pow(max(dot(way, air.sun), 0), 8))))
+    loop i in 0 until air.lamp_count:
+        l = lamps[i]
+        away = distance(l.at, m.at)
+        if away < l.reach: light = add(light, scale(l.colour, (1 - away / l.reach) * 0.4 / (away * away + 0.5)))
+    c = finished(times(m.paint, light), m.at, air)
+    Streak{at: at, on: to, across: vec3(at.x, at.y, at.w), deep: dot(sub(place, air.eye), air.ahead), colour: vec4(c.x, c.y, c.z, 0.55 * (1 - soft(0.6, 1, m.age / m.life)))}
+
+# --- For the program ---
+
+# Something that flies: how it moves and how it looks, and how many there can be. With
+# `sorted` those farthest away are drawn first, for what covers and does not only shine.
+public type Effect: name: text, motion: Work, look: Look, count: number, sorted: truth
+
+# One effect with all its motes, on the card.
+type Pool: effect: Effect, motes: Given, births: list of Birth, first: number, until: number, orders: list of Given, block: number, apart: number, sorted_once: truth
+
+type Works: flow: Work, pile_up: Work, even_press: Work, release: Work, note_far: Work, swap_far: Work, fill: Look, ground: Look
+
+# The light of a blast, that dies away in `left` seconds.
+type Flash: lamp: Lamp, left: f32
+
+# All there is of it, kept from one picture to the next. `wind` is how the air goes when
+# nothing is done to it, in metres a second, and may be changed at any time, as may `turns`,
+# how often the pressure is evened out in each picture: more is truer and takes longer.
+public type Vfx: wind: Vec3, turns: number, room: Room, pools: list of Pool, pushes: list of Push, fires: list of Lamp, flashes: list of Flash, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, presses: list of Given, puffs: Given, flames: Given, works: Works, quad: Model, seed: number, until: number
+
+no_mote = Mote{at: Vec3{x: 0, y: 0, z: 0}, age: 0, go: Vec3{x: 0, y: 0, z: 0}, life: 0, paint: Vec3{x: 0, y: 0, z: 0}, size: 0, heat: 0, weight: 0, seed: 0, kind: 0}
+no_birth = Birth{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, spread: 0, paint: Vec3{x: 1, y: 1, z: 1}, size: 0.1, life: 1, heat: 0, weight: 0, kind: 0, count: 0, first: 0, pool: 1, seed: 0}
+no_push = Push{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, heat: 0, smoke: 0, wet: 0, swell: 0, left: 0}
+
+# The box of air is `across` cells wide and `high` cells high, each of them `cell` metres.
+# It follows what the eye looks at.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_vfx(cell: f32 = 0.5, across = 64, high = 32) -> Vfx:
+    require across > 1 and high > 1
+    require cell > 0
+    count = across * across * high
+    still_air = many(count, Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0})
+    calm = many(count, Press{press: 0, over: 0, open: 0})
+    flat: list of f32 = []
+    nothing: list of Corner = []
+    no_faces: list of Face = []
+    edit fx = Vfx{
+        wind: vec3(0.5, 0, 0.2), turns: 14,
+        room: Room{low: vec3(0, 0, 0), cell: cell, shift: vec3(0, 0, 0), step: 0.016, wind: vec3(0, 0, 0), time: 0, across: across as i32, high: high as i32, ground_across: 0, ground_step: 1},
+        pools: [], pushes: [], fires: [], flashes: [], standing: [], heights: keep_data(flat), fresh: true,
+        solids: picture(across * 8, (high + 7) // 8 * across, []), cells: [keep_data(still_air), keep_data(still_air)], presses: [keep_data(calm), keep_data(calm)],
+        puffs: drawn_sheet(1024, look(shader_of(sheet_corner), shader_of(puff_paint))), flames: drawn_sheet(512, look(shader_of(sheet_corner), shader_of(flame_sheet))),
+        works: Works{flow: work(shader_of(flow)), pile_up: work(shader_of(pile_up)), even_press: work(shader_of(even_press)), release: work(shader_of(release)),
+            note_far: work(shader_of(note_far)), swap_far: work(shader_of(swap_far)),
+            fill: look(shader_of(fill_corner), shader_of(fill_paint)), ground: look(shader_of(ground_corner), shader_of(ground_paint))},
+        quad: Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: 6, reach: 0}, seed: 1, until: 0}
+    clouds = look(shader_of(cloud_corner), shader_of(cloud_paint))
+    _ = add_effect(edit fx, Effect{name: "clouds", motion: work(shader_of(drift)), look: clouds, count: 8192, sorted: true})
+    _ = add_effect(edit fx, Effect{name: "drops", motion: work(shader_of(splash)), look: look(shader_of(drop_corner), shader_of(spark_paint)), count: 16384, sorted: false})
+    _ = add_effect(edit fx, Effect{name: "flames", motion: work(shader_of(burn)), look: look(shader_of(flame_corner), shader_of(flame_paint), light: true), count: 8192, sorted: false})
+    _ = add_effect(edit fx, Effect{name: "sparks", motion: work(shader_of(fly)), look: look(shader_of(spark_corner), shader_of(spark_paint), light: true), count: 8192, sorted: false})
+    fx
+
+# A long list of the same, with `append`: `collect` takes much longer the more there are.
+define many given item (count: number, x: item) -> list of item:
+    edit out: list of item = []
+    loop _i in 0 until count: out = append(out, x)
+    out
+
+define drawn_sheet(size: number, l: Look) -> Given:
+    sheet = picture(size, size, [])
+    draw_on(sheet)
+    background(vec4(0, 0, 0, 0))
+    draw(l, 6, 1, [])
+    draw_on_screen()
+    sheet
+
+# One more kind of thing that flies. The answer is its number, for `emit`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define add_effect(edit fx: Vfx, effect: Effect) -> number:
+    edit count = 1
+    loop:
+        if count >= effect.count: break
+        count = count * 2
+    edit order: list of Order = []
+    loop i in 0 until count: order = append(order, Order{far: 0, who: i as i32})
+    edit orders: list of Given = []
+    if effect.sorted: orders = [keep_data(order), keep_data(order), keep_data(order)]
+    fx.pools = append(fx.pools, Pool{effect: Effect{..effect, count: count}, motes: keep_data(many(count, no_mote)), births: [], first: 0, until: 0, orders: orders, block: 0, apart: 0, sorted_once: false})
+    length(fx.pools) - 1
+
+# An effect of your own: `motion` is `shader_of(f)` where `f` takes `i: number`, then
+# `edit motes: list of Mote`, and then those it wants of `births`, `cells`, `solids`,
+# `heights` and `room`, by these names. `looks` is as in `look`: its corners take `motes`
+# and may take `order`, `cells`, `room`, `puffs`, `flames` and all that `render` has.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define own_effect(name: text, motion: text, looks: Look, count: number, sorted = false) -> Effect:
+    Effect{name: name, motion: work(motion), look: looks, count: count, sorted: sorted}
+
+# `count` motes that are born in the next picture.
+public define birth(at: Vec3, count: number) -> Birth:
+    example birth(vec3(1, 0, 0), 5).count is 5
+    Birth{..no_birth, at: at, count: count as i32}
+
+# Lets effect number `which` have them. When all its places are taken the oldest go.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define emit(edit fx: Vfx, which: number, b: Birth):
+    edit p = fx.pools[which]
+    count = min(b.count, p.effect.count)
+    if count < 1: return
+    fx.seed = fx.seed % 1000 + 7.31
+    p.births = append(p.births, Birth{..b, count: count as i32, first: p.first as i32, pool: p.effect.count as i32, seed: fx.seed})
+    p.first = (p.first + count) % p.effect.count
+    p.until = max(p.until, fx.room.time + b.life * 1.4 + 0.1)
+    fx.pools[which] = p
+
+clouds = 0
+drops = 1
+flames = 2
+grains = 3
+
+# So many a second, as a whole number for this picture that is right in the long run.
+define for_now(edit fx: Vfx, each_second: number) -> number:
+    fx.seed = fx.seed % 1000 + 3.17
+    to_whole(floor(each_second * fx.room.step + chance(fx.seed, 5)))
+
+define blow_on(edit fx: Vfx, p: Push):
+    fx.pushes = append(fx.pushes, p)
+
+# --- What there is to begin with ---
+
+# A fire that is `wide` metres across, for this picture: call it for each one as long as
+# it burns. It gives light to `lights`, heat and smoke to the air, and embers.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define fire(edit fx: Vfx, at: Vec3, wide: f32):
+    require wide > 0
+    step = fx.room.step
+    size = pow(wide, 0.7)
+    blow_on(edit fx, Push{..no_push, at: add(at, vec3(0, wide * 0.5, 0)), wide: max(wide * 1.2, fx.room.cell * 1.3), go: vec3(0, 3 * step, 0), heat: 7 * step, smoke: 1.1 * step})
+    emit(edit fx, flames, Birth{..birth(at, for_now(edit fx, 34 + 26 * wide)), wide: wide * 0.42, go: vec3(0, 0.8, 0), spread: 0.4, size: size * 0.62, life: 0.5 + 0.2 * wide, heat: 1})
+    emit(edit fx, clouds, Birth{..birth(add(at, vec3(0, wide * 1.5, 0)), for_now(edit fx, 16 + 10 * wide)), wide: wide * 0.45, go: vec3(0, 1.6, 0), spread: 0.6, size: size * 0.6, life: 5, heat: 1.1, weight: -0.1, paint: vec3(0.13, 0.12, 0.115)})
+    emit(edit fx, grains, Birth{..birth(add(at, vec3(0, wide * 0.5, 0)), for_now(edit fx, 9 * wide)), wide: wide * 0.4, go: vec3(0, 2.2, 0), spread: 1.4, size: 0.012, life: 2.2, weight: 0.05})
+    fx.fires = append(fx.fires, Lamp{at: add(at, vec3(0, wide * 1.1, 0)), reach: 5 + 7 * size, colour: scale(vec3(5, 1.9, 0.45), size)})
+
+# Smoke for this picture, as from a chimney: call it as long as it smokes.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define smoke(edit fx: Vfx, at: Vec3, wide: f32, paint: Vec3 = vec3(0.32, 0.31, 0.3)):
+    require wide > 0
+    step = fx.room.step
+    blow_on(edit fx, Push{..no_push, at: at, wide: max(wide, fx.room.cell * 1.3), go: vec3(0, 2 * step, 0), heat: 1.5 * step, smoke: 1.4 * step})
+    emit(edit fx, clouds, Birth{..birth(at, for_now(edit fx, 26)), wide: wide * 0.4, go: vec3(0, 1, 0), spread: 0.4, size: 0.25 + wide * 0.5, life: 6, heat: 0.7, paint: paint})
+
+# A cloud of dust, once: where a wall came down, or something heavy landed.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define dust(edit fx: Vfx, at: Vec3, wide: f32, paint: Vec3 = vec3(0.52, 0.46, 0.38)):
+    require wide > 0
+    blow_on(edit fx, Push{..no_push, at: at, wide: max(wide, fx.room.cell * 1.3), smoke: 2, swell: 1.5, left: 0.12})
+    emit(edit fx, clouds, Birth{..birth(at, 5 + round(9 * wide)), wide: wide * 0.6, go: vec3(0, 0.5, 0), spread: 1.2 + wide * 0.6, size: 0.3 + wide * 0.38, life: 5.5, weight: 0.22, paint: paint})
+
+# Glowing grains that go `way`, once: iron against stone, or a fire that somebody kicks.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define sparks(edit fx: Vfx, at: Vec3, way: Vec3, count: number):
+    emit(edit fx, grains, Birth{..birth(at, count), wide: 0.05, go: way, spread: 0.6 + magnitude(way) * 0.6, size: 0.012, life: 1.3, weight: 1})
+
+# A jet of water for this picture, that goes `way` in metres a second. It makes the air it
+# passes wet, and that puts out flames; whether a fire is out is for the game to say, by
+# `spray_reaches`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define spray(edit fx: Vfx, at: Vec3, way: Vec3):
+    step = fx.room.step
+    fast = magnitude(way)
+    emit(edit fx, drops, Birth{..birth(at, for_now(edit fx, 2200)), wide: 0.06, go: way, spread: fast * 0.075, size: 0.013, life: 2.6, paint: vec3(0.85, 0.93, 1)})
+    emit(edit fx, clouds, Birth{..birth(add(at, scale(way, 0.12)), for_now(edit fx, 16)), wide: 0.15, go: scale(way, 0.7), spread: fast * 0.1, size: 0.35, life: 1.6, weight: 0.5, paint: vec3(0.7, 0.75, 0.8)})
+    loop i in 1 to 10:
+        t = i * 0.13
+        spot = add(at, add(scale(way, t), vec3(0, -4.905 * t * t, 0)))
+        blow_on(edit fx, Push{..no_push, at: spot, wide: max(0.5 + t * 0.6, fx.room.cell * 1.3), go: scale(way, 1.2 * step), wet: 16 * step})
+
+# How near the jet of `spray` comes to a place, in metres, with nothing in its way.
+public define spray_reaches(at: Vec3, way: Vec3, place: Vec3) -> f32:
+    example spray_reaches(vec3(0, 0, 0), vec3(4, 0, 0), vec3(0, 3, 0)) is 3
+    edit near = distance(at, place)
+    loop i in 1 to 40:
+        t = i * 0.05
+        near = min(near, distance(place, add(at, add(scale(way, t), vec3(0, -4.905 * t * t, 0)))))
+    near
+
+# A blast, once, that reaches about `wide` metres: fire, smoke, dust, sparks, and air that
+# is thrown out and takes with it what already flies there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define burst(edit fx: Vfx, at: Vec3, wide: f32):
+    require wide > 0
+    blow_on(edit fx, Push{..no_push, at: at, wide: max(wide * 0.45, fx.room.cell * 1.5), heat: 0.25, smoke: 0.12, swell: 7, left: 0.16})
+    emit(edit fx, clouds, Birth{..birth(sub(at, vec3(0, wide * 0.12, 0)), 14 + round(wide * 5)), wide: wide * 0.25, go: vec3(0, 0.3, 0), spread: wide * 1.7, size: 0.3 + wide * 0.13, life: 5, weight: 0.35, paint: vec3(0.5, 0.44, 0.36)})
+    # The ball of fire is smoke that glows until it is cold.
+    emit(edit fx, clouds, Birth{..birth(at, 40 + round(wide * 14)), wide: wide * 0.2, go: vec3(0, 2, 0), spread: wide * 1.5, size: 0.4 + wide * 0.17, life: 5, heat: 1.6, kind: 1, paint: vec3(0.16, 0.145, 0.135)})
+    emit(edit fx, grains, Birth{..birth(at, 60 + round(wide * 30)), wide: 0.2, go: vec3(0, 3, 0), spread: wide * 2.6, size: 0.016, life: 1.6, weight: 0.8})
+    fx.flashes = append(fx.flashes, Flash{lamp: Lamp{at: add(at, vec3(0, 1, 0)), reach: 4 + wide * 4, colour: scale(vec3(14, 6, 1.8), wide)}, left: 0.7})
+
+# Air that is pushed `way` within `wide` metres, for this picture: a fan, or a hand that waves.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define gust(edit fx: Vfx, at: Vec3, way: Vec3, wide: f32):
+    require wide > 0
+    blow_on(edit fx, Push{..no_push, at: at, wide: max(wide, fx.room.cell * 1.3), go: scale(way, min(6 * fx.room.step, 1))})
+
+# The fires of this picture as lamps that flicker, for `view`, `most` of them at the most:
+# fires close to each other are one lamp. It comes after `fire` and before `stir`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define lights(fx: Vfx, most = 16) -> list of Lamp:
+    edit out: list of Lamp = []
+    loop f in fx.flashes: out = append(out, Lamp{..f.lamp, colour: scale(f.lamp.colour, f.left * f.left * 2)})
+    loop l in fx.fires: out = shone_with(out, l, most)
+    loop i, l in out:
+        t = fx.room.time
+        now = noise(vec3(t * 7, i * 3.7, 0)) * 0.55 + noise(vec3(t * 17, i * 5.1, 4)) * 0.25
+        shaken = vec3((noise(vec3(t * 5, 9, i)) - 0.5) * 0.25, (now - 0.4) * 0.3, 0)
+        collect Lamp{at: add(l.at, shaken), reach: l.reach, colour: scale(l.colour, 0.6 + now)}
+
+define shone_with(all: list of Lamp, l: Lamp, most: number) -> list of Lamp:
+    edit out = all
+    loop i, there in all:
+        if distance(there.at, l.at) < 1.8 or i is most - 1:
+            a = there.colour.x
+            part = l.colour.x / (a + l.colour.x)
+            out[i] = Lamp{at: mix(there.at, l.at, part), reach: max(there.reach, l.reach) + 0.4, colour: scale(there.colour, sqrt(a * a + l.colour.x * l.colour.x) / a)}
+            return out
+    append(out, l)
+
+# What the air has to go round and what motes land on, until it is said again. The items
+# are lists of `Copy` that are on the card with `keep_data`, those that are drawn.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define around(edit fx: Vfx, all: list of Stands):
+    fx.standing = all
+    fx.fresh = true
+
+# The ground as heights, in rows of `across`, `step` metres apart, with its middle in the
+# middle of the world, as `hills` in `physics` has it.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define on_ground(edit fx: Vfx, heights: list of f32, across: number, step: f32):
+    require across > 1 and length(heights) is across * across
+    fx.heights = replace_data(fx.heights, heights)
+    fx.room.ground_across = across as i32
+    fx.room.ground_step = step
+    fx.fresh = true
+
+# Takes away all that flies and stills the air, as when time is turned back.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define clear_air(edit fx: Vfx):
+    loop i, old in fx.pools:
+        edit p = old
+        p.motes = replace_data(p.motes, many(p.effect.count, no_mote))
+        p.births = []
+        p.until = 0
+        fx.pools[i] = p
+    fx.pushes = []
+    fx.fires = []
+    fx.flashes = []
+    fx.until = 0
+
+# --- A picture on ---
+
+define given_to(inputs: list of ShaderInput, there: table of Given, name: text) -> list of Given:
+    loop input in inputs:
+        if not has(there, input.name):
+            _ = stop_with("the effect `{name}` reads `{input.name}`, which is none of what is there for it: motes, births, cells, solids, heights, room")
+        collect there[input.name]
+
+external define stop_with(why: text) -> int
+
+# The low corner of the box when it is around `at`, in whole cells.
+define low_corner(room: Room, at: Vec3) -> Vec3:
+    half = room.across // 2
+    cell = room.cell
+    vec3((round(at.x / cell) - half) * cell, (round(at.y / cell) - room.high // 4) * cell, (round(at.z / cell) - half) * cell)
+
+define fill_solids(fx: Vfx, room: Given):
+    draw_on(fx.solids)
+    background(vec4(0, 0, 0, 1))
+    if fx.room.ground_across > 1: draw(fx.works.ground, 6, fx.room.high, [room, fx.heights])
+    loop s in fx.standing:
+        which = if s.form is "wedge" then 1 else if s.form is "round" then 2 else if s.form is "cone" then 3 else 0
+        if s.items.count > 0: draw(fx.works.fill, 6, s.items.count * fx.room.high, [s.items, room, one(Fills{which: which as i32})])
+    draw_on_screen()
+
+define move_air(edit fx: Vfx, room: Given):
+    w = fx.works
+    compute(w.flow, [fx.cells[1], fx.cells[0], data(fx.pushes), fx.solids, room])
+    compute(w.pile_up, [fx.presses[1], fx.presses[0], fx.cells[1], fx.solids, room])
+    fx.presses = [fx.presses[1], fx.presses[0]]
+    loop _i in 0 until fx.turns:
+        compute(w.even_press, [fx.presses[1], fx.presses[0], room])
+        fx.presses = [fx.presses[1], fx.presses[0]]
+    compute(w.release, [fx.cells[0], fx.cells[1], fx.presses[0], room])
+
+turns_in_a_picture = 24
+
+define sort_on(edit p: Pool, w: Works, seer: Given):
+    edit left = if p.sorted_once then turns_in_a_picture else 1000
+    loop:
+        if left <= 0: break
+        left -= 1
+        if p.block is 0:
+            compute(w.note_far, [p.orders[1], p.motes, seer])
+            p.block = 2
+            p.apart = 1
+        else:
+            compute(w.swap_far, [p.orders[2], p.orders[1], one(Turn{block: p.block as i32, apart: p.apart as i32})])
+            p.orders = [p.orders[0], p.orders[2], p.orders[1]]
+            p.apart = p.apart // 2
+            if p.apart is 0:
+                p.block = p.block * 2
+                p.apart = p.block // 2
+            if p.block > p.effect.count:
+                p.orders = [p.orders[1], p.orders[0], p.orders[2]]
+                p.block = 0
+                p.sorted_once = true
+                left = 0
+
+# Moves the air and all that flies a picture on, and answers what to draw, last in the
+# list that `draw_scene` gets.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define stir(edit fx: Vfx, v: View) -> list of Copies:
+    step = min(v.step, 0.0334)
+    if step > 0:
+        low = low_corner(fx.room, v.eye.at)
+        first = fx.until is 0
+        if first:
+            # The air goes as the wind does from the start.
+            calm = many(fx.cells[0].count, Cell{go: fx.wind, heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0})
+            fx.cells = [replace_data(fx.cells[0], calm), fx.cells[1]]
+        shift = if first then vec3(0, 0, 0) else sub(low, fx.room.low)
+        if first or magnitude(shift) > 0.001: fx.fresh = true
+        fx.room = Room{..fx.room, low: low, shift: shift, step: step, wind: fx.wind, time: fx.room.time + step}
+        now = fx.room.time
+        edit busy = length(fx.pushes) > 0
+        loop p in fx.pools: busy = busy or p.until > now
+        if busy or first: fx.until = now + 4
+        room = one(fx.room)
+        if fx.fresh:
+            fill_solids(fx, room)
+            fx.fresh = false
+        if fx.until > now: move_air(edit fx, room)
+        seer = one(Seer{from: v.eye.from, far: 0, ahead: norm(sub(v.eye.at, v.eye.from)), spare: 0})
+        loop i, was in fx.pools:
+            if was.until > now:
+                edit p = was
+                there = {"motes": p.motes, "births": data(p.births), "cells": fx.cells[0], "solids": fx.solids, "heights": fx.heights, "room": room}
+                compute(p.effect.motion, given_to(p.effect.motion.inputs, there, p.effect.name))
+                if p.effect.sorted: sort_on(edit p, fx.works, seer)
+                p.births = []
+                fx.pools[i] = p
+        fx.pushes = loop p in fx.pushes where p.left > step: collect Push{..p, left: p.left - step}
+        fx.flashes = loop f in fx.flashes where f.left > step: collect Flash{..f, left: f.left - step}
+    fx.fires = []
+    seen_now(fx)
+
+define seen_now(fx: Vfx) -> list of Copies:
+    room = one(fx.room)
+    loop p in fx.pools:
+        if p.until > fx.room.time:
+            edit more = {"motes": p.motes, "cells": fx.cells[0], "room": room, "puffs": fx.puffs, "flames": fx.flames}
+            if p.effect.sorted: more["order"] = p.orders[0]
+            collect Copies{model: fx.quad, items: p.motes, material: matte, sheet: none, look: some(p.effect.look), more: more, shade: false, from: 0, until: 1000}
+
+# ----- Tests (`orbit test` runs these) -----
+
+# A small box of air on the processor, where the same functions run one cell at a time.
+type Box: room: Room, cells: list of Cell, presses: list of Press, solids: Picture
+
+define box_of(across: number, high: number, walls: function(number, number, number) -> truth) -> Box:
+    wide = across * 8
+    tall = (high + 7) // 8 * across
+    edit pixels = many(wide * tall, vec4(0, 0, 0, 1))
+    loop y in 0 until high:
+        loop z in 0 until across:
+            loop x in 0 until across:
+                if walls(x, y, z): pixels[(y // 8 * across + z) * wide + y % 8 * across + x] = vec4(1, 1, 1, 1)
+    count = across * across * high
+    Box{room: Room{low: vec3(0, 0, 0), cell: 1, shift: vec3(0, 0, 0), step: 0.03, wind: vec3(0, 0, 0), time: 0, across: across as i32, high: high as i32, ground_across: 0, ground_step: 1},
+        cells: many(count, Cell{go: vec3(0, 0, 0), heat: 0, smoke: 0, wet: 0, swell: 0, spare: 0}), presses: many(count, Press{press: 0, over: 0, open: 0}), solids: Picture{width: wide, height: tall, pixels: pixels}}
+
+define next_air(edit b: Box, pushes: list of Push):
+    count = length(b.cells)
+    edit next = b.cells
+    loop i in 0 until count: flow(i, edit next, b.cells, pushes, b.solids, b.room)
+    edit presses = b.presses
+    loop i in 0 until count: pile_up(i, edit presses, b.presses, next, b.solids, b.room)
+    loop _k in 0 until 30:
+        before = presses
+        loop i in 0 until count: even_press(i, edit presses, before, b.room)
+    edit cells = next
+    loop i in 0 until count: release(i, edit cells, next, presses, b.room)
+    b.cells = cells
+    b.presses = presses
+
+define test_hot_air_goes_up():
+    # Over a floor.
+    edit b = box_of(9, 9, (_x: number, y: number, _z: number) -> truth: y is 0)
+    loop _i in 0 until 6: next_air(edit b, [Push{..no_push, at: vec3(4.5, 2.5, 4.5), wide: 2, heat: 1}])
+    require air_at(vec3(4.5, 4.5, 4.5), b.cells, b.room).go.y > 0.05
+    # What goes up is drawn in from the sides, at the bottom.
+    require air_at(vec3(2.5, 1.5, 4.5), b.cells, b.room).go.x > 0.005
+    require air_at(vec3(6.5, 1.5, 4.5), b.cells, b.room).go.x < -0.005
+
+define test_air_goes_round_a_wall_and_not_through_it():
+    # A wall across the box with a gap in it for z from 6 and up.
+    edit b = box_of(10, 4, (x: number, _y: number, z: number) -> truth: x is 5 and z < 6)
+    b.room.wind = vec3(3, 0, 0)
+    loop _i in 0 until 40: next_air(edit b, [Push{..no_push, at: vec3(1.5, 2, 3), wide: 1.5, go: vec3(1, 0, 0), smoke: 0.3}])
+    loop i, c in b.cells:
+        if i % 10 is 5 and i // 10 % 10 < 6: require magnitude(c.go) is 0 and c.smoke is 0
+        if i % 10 is 4 and i // 10 % 10 < 6: require c.go.x <= 0
+    # It hurries through the gap, and behind the wall there is shelter.
+    gap = b.cells[1 * 100 + 7 * 10 + 5].go.x
+    shelter = b.cells[1 * 100 + 1 * 10 + 7].go.x
+    require gap > shelter + 0.3
+
+define no_solids() -> Picture:
+    Picture{width: 1, height: 1, pixels: [vec4(0, 0, 0, 1)]}
+
+define test_what_flies_stops_at_a_wall_and_on_the_ground():
+    b = box_of(8, 8, (x: number, _y: number, _z: number) -> truth: x is 5)
+    edit m = Mote{..no_mote, at: vec3(2, 4, 4), go: vec3(20, 0, 0), life: 9}
+    edit turned_back = false
+    loop _i in 0 until 40:
+        m = stopped(carried(m, vec3(0, 0, 0), 0, 0, b.room), 0.5, 1, b.solids, [], b.room)
+        require m.at.x < 5
+        if m.go.x < 0: turned_back = true
+    require turned_back
+    room = Room{..b.room, ground_across: 2, ground_step: 100}
+    m = Mote{..no_mote, at: vec3(0, 5, 0), go: vec3(1, 0, 0), life: 9}
+    loop _i in 0 until 200: m = stopped(carried(m, vec3(0, 0, 0), 0, 9.81, room), 0.3, 0.9, no_solids(), [2, 2, 2, 2], room)
+    require m.at.y >= 2 and m.at.y < 2.1
+
+define test_births_take_the_places_they_were_given():
+    room = box_of(2, 2, (_x: number, _y: number, _z: number) -> truth: false).room
+    b = Birth{..birth(vec3(1, 2, 3), 5), wide: 0.5, life: 2, first: 6, pool: 8, seed: 3.5}
+    edit born = 0
+    loop i in 0 until 8:
+        m = alive(i, no_mote, [b], room)
+        if m.life > 0:
+            born += 1
+            require distance(m.at, vec3(1, 2, 3)) <= 0.5
+            require i is 6 or i is 7 or i < 3
+    require born is 5
+
+define test_clouds_come_out_with_the_farthest_first():
+    count = 64
+    edit motes = many(count, no_mote)
+    loop i in 0 until count: motes[i] = Mote{..no_mote, at: vec3(0, 0, i * 37 % count), life: if i % 5 is 0 then 0 else 1}
+    seer = Seer{from: vec3(0, 0, -1), far: 0, ahead: vec3(0, 0, 1), spare: 0}
+    edit order = many(count, Order{far: 0, who: 0})
+    loop i in 0 until count: note_far(i, edit order, motes, seer)
+    edit block = 2
+    loop:
+        if block > count: break
+        edit apart = block // 2
+        loop:
+            if apart is 0: break
+            before = order
+            loop i in 0 until count: swap_far(i, edit order, before, Turn{block: block as i32, apart: apart as i32})
+            apart = apart // 2
+        block = block * 2
+    loop i in 1 until count: require order[i - 1].far >= order[i].far
+    # The dead come last, and everybody is there once.
+    require motes[order[count - 1].who].life is 0
+    edit sum = 0
+    loop o in order: sum += o.who
+    require sum is count * (count - 1) // 2
+
+define test_fires_side_by_side_are_one_lamp():
+    a = Lamp{at: vec3(0, 0, 0), reach: 5, colour: vec3(3, 1, 0)}
+    both = shone_with([a], Lamp{..a, at: vec3(1, 0, 0)}, 8)
+    require length(both) is 1 and both[0].at.x is 0.5 and both[0].colour.x > 4
+    require length(shone_with([a], Lamp{..a, at: vec3(9, 0, 0)}, 8)) is 2
+    require length(shone_with([a], Lamp{..a, at: vec3(9, 0, 0)}, 1)) is 1
+
+define test_the_box_follows_in_whole_cells():
+    room = Room{..box_of(8, 8, (_x: number, _y: number, _z: number) -> truth: false).room, cell: 0.5}
+    a = low_corner(room, vec3(0, 0, 0))
+    b = low_corner(room, vec3(0.2, 0, 0.9))
+    require b.x is a.x and b.z is a.z + 1
