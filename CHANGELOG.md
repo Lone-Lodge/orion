@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`tune` orb** - sounds and music as a text of parts, that a person or an AI writes and
+  changes while it is heard: voices with notes, scales and chords, sounds for what happens,
+  and dials that the game turns. What is wrong is told with line and place, and the music
+  goes on. `examples/tunes` is a camp at night to try it in.
+- **Notes in `sound`** - `counted`, `pitch_in`, `plucked`, `held_notes` and `each_beats` keep
+  time to the sample, `string_by` is a string, `sides` a sound for each ear, `swap_sound`
+  puts one sound in the place of another without a click, and `play_on_beat` waits for the
+  music.
 - **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
   `.wav` is dropped in the page, or given to the program when it is run.
 - **`glb` orb** - models from Blender and other programs, with their pictures, bones and
