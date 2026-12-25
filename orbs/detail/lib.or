@@ -1,7 +1,7 @@
 # detail - a mesh with any number of triangles, cut in pieces to be drawn as finely as it is
 # seen.
 #
-#   Piece  Detail  in_pieces  is_fine_for  pieces_for
+#   Piece  Detail  in_pieces  for_afar  is_fine_for  pieces_for
 #
 # A piece holds at most 128 triangles. Four pieces that lie together are made into two that
 # are twice as coarse, those again with others, and so on up to a single one. Each piece
@@ -42,6 +42,24 @@ public define is_fine_for(at: Vec3, reach: f32, off: f32, eye: Vec3, least: f32)
 # choose them: fine enough themselves, but what comes instead is not.
 public define pieces_for(d: Detail, eye: Vec3, least: f32) -> list of number:
     loop i, p in d.pieces where is_fine_for(p.made_at, p.made_reach, p.made_off, eye, least) and not is_fine_for(p.left_at, p.left_reach, p.left_off, eye, least): collect i
+
+# Only the pieces that are ever drawn when it is fine to be `off` from what it should be. For
+# those that are always far away: with a thousandth of a metre for each metre as the least one
+# can see, `for_afar(d, 0.06)` is for what is 60 metres away and more.
+public define for_afar(d: Detail, off: f32) -> Detail:
+    example length(for_afar(in_pieces(box_mesh(vec3(1, 1, 1))), 1).pieces) is 1
+    edit out = Detail{corners: [], faces: [], pieces: []}
+    edit new_of: list of i32 = loop _c in d.corners: collect -1 as i32
+    loop i, p in d.pieces where p.left_off > off:
+        out.pieces = append(out.pieces, Piece{..p, made_off: if p.made_off <= off then 0 else p.made_off})
+        loop f in i * in_a_piece until (i + 1) * in_a_piece:
+            t = d.faces[f]
+            loop id in [t.a as number, t.b as number, t.c as number]:
+                if new_of[id] < 0:
+                    new_of[id] = length(out.corners) as i32
+                    out.corners = append(out.corners, d.corners[id])
+            out.faces = append(out.faces, Face{a: new_of[t.a] as u32, b: new_of[t.b] as u32, c: new_of[t.c] as u32})
+    out
 
 # --- Cutting ---
 
@@ -123,8 +141,10 @@ define spread(x: number, y: number, z: number) -> number:
 
 # --- Making it coarser ---
 
-# What a number of triangles became, and how far that is from what it was.
-type Coarse: faces: list of Face, off: f32
+# What a number of triangles became, and how far that is from what it was. `corners` are new
+# ones, that `faces` count from after all there were, and `place` the first of them in the
+# same place as each.
+type Coarse: faces: list of Face, off: f32, corners: list of Corner, place: list of i32
 
 # How far a place is from a number of planes: the sum of the squares, each by its area. The
 # ten numbers of a symmetric matrix of four by four, and the area.
@@ -184,6 +204,9 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
     loop s in 0 until n:
         if magnitude(facing[s]) > 0: facing[s] = norm(facing[s])
     edit left = length(tris) // 3
+    bits = bits_of(tris, site, at, fixed)
+    # How many triangles each bit has left.
+    edit has: list of i32 = loop b in bits.all: collect b.count
     # As many full pieces as half of it takes.
     goal = max((left + in_a_piece) // (in_a_piece * 2), 1) * in_a_piece
     edit off: f32 = 0
@@ -246,6 +269,11 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
             s: number = m.from
             o: number = m.onto
             if touched[s] or touched[o]: continue
+            bit: number = bits.of_site[s]
+            loose = bits.all[bit].loose
+            goes = count_with(tris, site, around, first, s, o)
+            # A leaf stays a leaf: it is at least two triangles.
+            if loose and has[bit] - goes < 2: continue
             if not can_move(edit onto, tris, site, at, around, first, s, o): continue
             # What had no corner of the same surface there takes the one that is most like it.
             edit bent: f32 = 0
@@ -273,6 +301,7 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
                 if gone: left -= 1
                 loop e in 0 until 3:
                     if site[tris[t * 3 + e]] is s: tris[t * 3 + e] = onto[tris[t * 3 + e]]
+            if loose: has[bit] = (has[bit] - goes) as i32
             planes[o] = both(planes[s], planes[o])
             off = max(max(off, bent), sqrt(off_from(planes[o], at[o]) + off_by_turn(at, facing, s, o)))
             done += 1
@@ -291,7 +320,124 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
                 kept = append(kept, c)
         tris = kept
         left = length(tris) // 3
-    Coarse{faces: loop t in 0 until length(tris) // 3: collect Face{a: ids[tris[t * 3]] as u32, b: ids[tris[t * 3 + 1]] as u32, c: ids[tris[t * 3 + 2]] as u32}, off: off}
+    made: list of Face = loop t in 0 until length(tris) // 3: collect Face{a: ids[tris[t * 3]] as u32, b: ids[tris[t * 3 + 1]] as u32, c: ids[tris[t * 3 + 2]] as u32}
+    if bits.loose > 0: return thinned(made, tris, site, bits, corners, off, goal)
+    Coarse{faces: made, off: off, corners: [], place: []}
+
+# --- Leaves ---
+
+# A bit hangs together with nothing else. `loose` are the small ones that nobody else has a
+# part of: leaves, needles, grass. `area` is twice its size.
+type Bit: area: f32, count: i32, loose: truth
+
+type Bits: all: list of Bit, of_site: list of i32, loose: number
+
+# A leaf has no more triangles than this.
+in_a_leaf = 16
+
+define bits_of(tris: list of i32, site: list of i32, at: list of Vec3, fixed: list of truth) -> Bits:
+    edit root = up_to(length(fixed))
+    loop t in 0 until length(tris) // 3:
+        a = root_of(edit root, site[tris[t * 3]] as number)
+        b = root_of(edit root, site[tris[t * 3 + 1]] as number)
+        root[b] = a as i32
+        c = root_of(edit root, site[tris[t * 3 + 2]] as number)
+        root[c] = a as i32
+    edit numbers: list of i32 = loop _s in fixed: collect -1 as i32
+    edit n = 0
+    of_site: list of i32 = loop s in 0 until length(fixed):
+        r = root_of(edit root, s)
+        if numbers[r] < 0:
+            numbers[r] = n as i32
+            n += 1
+        collect numbers[r]
+    edit all: list of Bit = loop _i in 0 until n: collect Bit{area: 0, count: 0, loose: true}
+    loop t in 0 until length(tris) // 3:
+        a = site[tris[t * 3]]
+        b = site[tris[t * 3 + 1]]
+        c = site[tris[t * 3 + 2]]
+        i: number = of_site[a]
+        area = magnitude(cross(sub(at[b], at[a]), sub(at[c], at[a])))
+        all[i] = Bit{area: all[i].area + area, count: (all[i].count + 1) as i32, loose: all[i].loose and not fixed[a] and not fixed[b] and not fixed[c]}
+    edit loose = 0
+    loop i, b in all:
+        all[i] = Bit{..b, loose: b.loose and b.count <= in_a_leaf and b.area > 0}
+        if all[i].loose: loose += 1
+    Bits{all: all, of_site: of_site, loose: loose}
+
+# When no surface can be made simpler, one is taken away of two leaves that are close to each
+# other, and the other grows as much and moves in between. A crown stays as thick as it was,
+# with fewer and larger leaves.
+define thinned(faces: list of Face, tris: list of i32, site: list of i32, bits: Bits, corners: list of Corner, off: f32, goal: number) -> Coarse:
+    n = length(bits.all)
+    mine: list of i32 = loop t in 0 until length(faces): collect bits.of_site[site[tris[t * 3]]]
+    # What is left of each one, and where.
+    edit area: list of f32 = loop _i in 0 until n: collect 0
+    edit middle: list of Vec3 = loop _i in 0 until n: collect vec3(0, 0, 0)
+    edit reach: list of f32 = loop _i in 0 until n: collect 0
+    edit has: list of i32 = loop _i in 0 until n: collect 0 as i32
+    loop t, f in faces:
+        a = corners[f.a].at
+        b = corners[f.b].at
+        c = corners[f.c].at
+        x = magnitude(cross(sub(b, a), sub(c, a)))
+        i: number = mine[t]
+        area[i] = area[i] + x
+        has[i] = (has[i] + 1) as i32
+        middle[i] = add(middle[i], scale(add(add(a, b), c), x / 3))
+    loop i in 0 until n:
+        if area[i] > 0: middle[i] = scale(middle[i], 1 / area[i])
+    loop t, f in faces:
+        i: number = mine[t]
+        reach[i] = max(reach[i], max(distance(corners[f.a].at, middle[i]), max(distance(corners[f.b].at, middle[i]), distance(corners[f.c].at, middle[i]))))
+    edit order: list of i32 = loop i, b in bits.all where b.loose and area[i] > 0: collect i as i32
+    lay_together(edit order, middle, 0, length(order), 2)
+    # How much each one grows, 0 for one that goes away, and where its middle comes.
+    edit grows: list of f32 = loop i, b in bits.all: collect if b.loose and area[i] > 0 then sqrt(b.area / area[i]) else 1
+    edit comes: list of Vec3 = loop p in middle: collect p
+    edit left = length(faces)
+    edit worst: f32 = 0
+    loop i in order: worst = max(worst, reach[i] * (grows[i] - 1))
+    loop k in 0 until length(order) // 2:
+        if left <= goal: break
+        a: number = order[k * 2]
+        b: number = order[k * 2 + 1]
+        # The larger one stays.
+        stays = if bits.all[a].area >= bits.all[b].area then a else b
+        goes = if stays is a then b else a
+        whole = bits.all[a].area + bits.all[b].area
+        grows[goes] = 0
+        grows[stays] = sqrt(whole / area[stays])
+        comes[stays] = add(scale(middle[a], bits.all[a].area / whole), scale(middle[b], bits.all[b].area / whole))
+        left -= has[goes]
+        # Nobody can follow one leaf among the others, only see how large they are.
+        worst = max(worst, reach[stays] * grows[stays] * 0.3)
+    edit out = Coarse{faces: [], off: sqrt(off * off + worst * worst), corners: [], place: []}
+    edit new_of: list of i32 = loop _s in bits.of_site: collect -1 as i32
+    loop t, f in faces:
+        i: number = mine[t]
+        if grows[i] is 0: continue
+        if grows[i] is 1:
+            out.faces = append(out.faces, f)
+            continue
+        first = length(corners) + length(out.corners)
+        loop e, id in [f.a as number, f.b as number, f.c as number]:
+            c = corners[id]
+            s = site[tris[t * 3 + e]]
+            if new_of[s] < 0: new_of[s] = length(out.corners) as i32
+            out.corners = append(out.corners, Corner{..c, at: add(comes[i], scale(sub(c.at, middle[i]), grows[i]))})
+            out.place = append(out.place, new_of[s])
+        out.faces = append(out.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
+    out
+
+define root_of(edit root: list of i32, s: number) -> number:
+    edit r = s
+    loop:
+        up: number = root[r]
+        if up is r: break
+        root[r] = root[up]
+        r = up
+    r
 
 # The square of how far off it is that light falls on `s` as it does on `o`. A round surface
 # that turns so much on that way is an eighth of this from a straight one, but light shows
@@ -551,7 +697,7 @@ public define in_pieces(m: Mesh) -> Detail:
     example length(in_pieces(box_mesh(vec3(1, 1, 1))).pieces) is 1
     edit d = Detail{corners: m.corners, faces: [], pieces: []}
     if length(m.faces) is 0: return d
-    place = places_of(m.corners)
+    edit place = places_of(m.corners)
     add_pieces(edit d, m.faces, none, 0, 0)
     edit now: list of i32 = up_to(length(d.pieces))
     edit owner: list of i32 = up_to(length(m.corners))
@@ -575,10 +721,12 @@ public define in_pieces(m: Mesh) -> Detail:
                     if owner[s] < 0: owner[s] = g as i32
                     else if owner[s] is not g: shared[s] = 1
             work = append(work, faces)
-        edit made: list of Coarse = loop _g in 0 until groups: collect Coarse{faces: [], off: 0}
+        edit made: list of Coarse = loop _g in 0 until groups: collect Coarse{faces: [], off: 0, corners: [], place: []}
         loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared)
         edit after: list of i32 = []
         edit better = false
+        had = length(d.corners)
+        edit new_place: list of i32 = []
         loop g in 0 until groups:
             mine: list of i32 = loop k in g * 4 until min(g * 4 + 4, length(now)): collect now[order[k]]
             if length(made[g].faces) * 10 > length(work[g]) * 8 or length(made[g].faces) is 0:
@@ -594,9 +742,20 @@ public define in_pieces(m: Mesh) -> Detail:
             off = sqrt(off * off + made[g].off * made[g].off)
             loop i in mine: d.pieces[i] = Piece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
             start = length(d.pieces)
-            add_pieces(edit d, made[g].faces, some(ball), off, level)
+            # The new corners come after those of the groups before.
+            more = length(d.corners) - had
+            start_of = length(d.corners) as i32
+            loop i, c in made[g].corners:
+                new_place = append(new_place, start_of + made[g].place[i])
+                d.corners = append(d.corners, c)
+            its: list of Face = loop f in made[g].faces: collect if f.a < had then f else Face{a: (f.a + more) as u32, b: (f.b + more) as u32, c: (f.c + more) as u32}
+            add_pieces(edit d, its, some(ball), off, level)
             loop i in start until length(d.pieces): after = append(after, i as i32)
         now = after
+        if length(new_place) > 0:
+            place = place + new_place
+            owner = up_to(length(place))
+            shared = loop _c in place: collect 0 as u8
         if not better and level > 4: break
     d
 
@@ -683,3 +842,38 @@ define test_flat_ground_stays_whole():
             a = d.corners[d.faces[f].a].at
             area += cross(sub(d.corners[d.faces[f].b].at, a), sub(d.corners[d.faces[f].c].at, a)).y / 2
     require abs(area - 1024) < 0.5
+
+# A crown of loose leaves gets fewer and larger ones, and is as thick from any distance.
+define test_a_crown_stays_as_thick():
+    edit m = new_mesh()
+    loop i in 0 until 3000:
+        out = vec3(spread(i, 1, 0) % 1000 / 500 - 1, spread(i, 2, 0) % 1000 / 500 - 1, spread(i, 3, 0) % 1000 / 500 - 1)
+        across = scale(norm(cross(out, vec3(0.3, 1, 0.2))), 0.03)
+        first = length(m.corners)
+        loop p in [scale(across, -1), vec3(0, -0.03, 0), across, vec3(0, 0.05, 0)]: m.corners = append(m.corners, Corner{at: add(scale(out, 4), p), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        loop f in [Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32}, Face{a: first as u32, b: (first + 2) as u32, c: (first + 3) as u32}]: m.faces = append(m.faces, f)
+    d = in_pieces(m)
+    whole = area_of(d, pieces_for(d, vec3(1, 0, 0), 0))
+    far = pieces_for(d, vec3(0, 0, 100000), 0.001)
+    require triangles_in(d, far) <= in_a_piece
+    require abs(area_of(d, far) / whole - 1) < 0.1
+    # Leaves of six centimetres are all there from two metres and not from forty.
+    require triangles_in(d, pieces_for(d, vec3(0, 0, 6), 0.001)) is length(m.faces)
+    require triangles_in(d, pieces_for(d, vec3(0, 0, 40), 0.001)) < length(m.faces) // 2
+
+# What is for far away is the same from there, in fewer pieces.
+define test_for_afar_is_the_same_from_afar():
+    d = in_pieces(bumpy(32))
+    eye = vec3(0, 0, 12)
+    chosen = pieces_for(d, eye, 0.004)
+    small = for_afar(d, 0.04)
+    require length(small.pieces) < length(d.pieces)
+    require triangles_in(small, pieces_for(small, eye, 0.004)) is triangles_in(d, chosen)
+
+define area_of(d: Detail, chosen: list of number) -> f32:
+    edit area: f32 = 0
+    loop i in chosen:
+        loop f in i * in_a_piece until (i + 1) * in_a_piece:
+            a = d.corners[d.faces[f].a].at
+            area += magnitude(cross(sub(d.corners[d.faces[f].b].at, a), sub(d.corners[d.faces[f].c].at, a))) / 2
+    area

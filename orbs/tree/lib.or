@@ -1,0 +1,342 @@
+# tree - trees that grow from a number: trunk, limbs, twigs and every leaf, and forests of
+# them that move in the wind.
+#
+#   TreeKind  oak  birch  spruce  bush
+#   Grown  grow
+#   Tree  plant  Wind  standing
+#
+# `grow` makes the shape and needs no graphics card. `plant` puts it there, cut in pieces by
+# `detail`, and `standing` says what to draw of thousands from where the eye is.
+
+use detail
+use gpu
+use math
+use render (Air, Copies, Copy, Cutout, Lamp, Material, Model, Skin, Surface, copies, fine_model, finished, in_mist, leafy, lit, noise, model, own_depth, own_form, stand_cut, stand_whole, sun_at)
+use shader
+use shape
+
+# How a tree grows. `bare` is how much of the trunk has no limbs. `limbs` leave it `up` from
+# straight out, as an angle, `wide` times as long as the tree is high where the crown is
+# widest. Each has `boughs`, those `twigs`, and those `leaves`. `pointed` is 1 for a crown
+# that ends in a point and 0 for a round one. `sinks` bends branches down. `leaf` is how long
+# and wide one is, and `hue` the colour of leaves and of bark.
+public type TreeKind: high: f32, thick: f32, bare: f32, limbs: number, boughs: number, twigs: number, leaves: number, up: f32, wide: f32, pointed: f32, sinks: f32, uneven: f32, leaf: Vec2, hue: Vec3, bark: Vec3
+
+public define oak() -> TreeKind:
+    example oak().pointed is 0
+    TreeKind{high: 13, thick: 0.42, bare: 0.24, limbs: 20, boughs: 9, twigs: 7, leaves: 24, up: 0.5, wide: 0.42, pointed: 0, sinks: 0.1, uneven: 0.34, leaf: vec2(0.17, 0.1), hue: vec3(0.27, 0.38, 0.13), bark: vec3(0.4, 0.34, 0.28)}
+
+public define birch() -> TreeKind:
+    example birch().high > oak().high
+    TreeKind{high: 15, thick: 0.2, bare: 0.3, limbs: 24, boughs: 6, twigs: 5, leaves: 26, up: 0.85, wide: 0.24, pointed: 0.35, sinks: 0.75, uneven: 0.22, leaf: vec2(0.11, 0.08), hue: vec3(0.38, 0.46, 0.15), bark: vec3(0.83, 0.81, 0.76)}
+
+public define spruce() -> TreeKind:
+    example spruce().pointed is 1
+    TreeKind{high: 19, thick: 0.3, bare: 0.15, limbs: 74, boughs: 10, twigs: 3, leaves: 20, up: 0.02, wide: 0.19, pointed: 1, sinks: 0.3, uneven: 0.1, leaf: vec2(0.17, 0.05), hue: vec3(0.13, 0.24, 0.12), bark: vec3(0.36, 0.27, 0.21)}
+
+public define bush() -> TreeKind:
+    example bush().high < 3
+    TreeKind{high: 1.7, thick: 0.05, bare: 0.04, limbs: 12, boughs: 6, twigs: 4, leaves: 16, up: 0.75, wide: 0.6, pointed: 0, sinks: 0.1, uneven: 0.4, leaf: vec2(0.085, 0.055), hue: vec3(0.29, 0.39, 0.14), bark: vec3(0.36, 0.3, 0.24)}
+
+# --- Growing ---
+
+# `on.x` of a leaf is a number of its own from 0 to 1, and `on.y` is 0 where it holds on and
+# 1 at its tip. `wood` is all of it, then without
+# twigs, then only trunk and limbs, and last those as plain as can be.
+public type Grown: kind: TreeKind, wood: list of Mesh, leaves: Mesh
+
+# A row of numbers that look like chance, the same ones each time.
+type Luck: at: number
+
+define luck(edit l: Luck) -> f32:
+    l.at = wrapped(l.at * 6364136223846793005 + 1442695040888963407)
+    (l.at >> 33 & 65535) / 65535
+
+# From -1 to 1.
+define either(edit l: Luck) -> f32:
+    luck(edit l) * 2 - 1
+
+define any_way(edit l: Luck) -> Vec3:
+    vec3(either(edit l), either(edit l), either(edit l))
+
+# Something straight out from `way`.
+define across_of(way: Vec3) -> Vec3:
+    norm(cross(way, if abs(way.y) < 0.8 then vec3(0, 1, 0) else vec3(1, 0, 0)))
+
+# Turned `part` of a turn around `way`.
+define round_way(way: Vec3, part: f32) -> Vec3:
+    side = across_of(way)
+    p = round_at(part)
+    add(scale(side, p.x), scale(cross(way, side), p.y))
+
+# Where a branch goes, place by place, and how thick it is at each.
+type Way: at: list of Vec3, thick: list of f32
+
+define way_from(from: Vec3, ahead: Vec3, long: f32, thick: f32, tip: f32, steps: number, uneven: f32, sinks: f32, edit l: Luck) -> Way:
+    edit w = Way{at: [from], thick: [thick]}
+    edit way = ahead
+    edit p = from
+    loop i in 1 to steps:
+        # It bends down as it goes out, and its tip up again to the light.
+        part = i / steps
+        way = norm(add(add(way, scale(any_way(edit l), uneven)), vec3(0, (part - 0.6) * sinks * 0.8 - sinks * 0.12, 0)))
+        # Not down in the ground.
+        if way.y < 0 and p.y < 0.35: way = norm(vec3(way.x, 0.12, way.z))
+        p = add(p, scale(way, long / steps))
+        w.at = append(w.at, p)
+        w.thick = append(w.thick, between(thick, tip, pow(part, 0.8)))
+    w
+
+define between(a: f32, b: f32, part: f32) -> f32:
+    a + (b - a) * part
+
+define place_on(w: Way, part: f32) -> Vec3:
+    x = part * (length(w.at) - 1)
+    i = min(to_whole(floor(x)), length(w.at) - 2)
+    mix(w.at[i], w.at[i + 1], x - i)
+
+define ahead_on(w: Way, part: f32) -> Vec3:
+    i = min(to_whole(floor(part * (length(w.at) - 1))), length(w.at) - 2)
+    norm(sub(w.at[i + 1], w.at[i]))
+
+define thick_on(w: Way, part: f32) -> f32:
+    x = part * (length(w.at) - 1)
+    i = min(to_whole(floor(x)), length(w.at) - 2)
+    between(w.thick[i], w.thick[i + 1], x - i)
+
+# A branch that has its place. `step` is 0 for the trunk, 1 for limbs, 2 for boughs and 3 for
+# twigs.
+type Branch: way: Way, step: number
+
+around = [12, 7, 4, 3]
+
+# Bark around all branches but those thinner than `last_step`. `every` is how many of the
+# places a branch goes by are left out between two, and then it has only three sides.
+define clothed(all: list of Branch, last_step: number, every: number) -> Mesh:
+    edit corners: list of Corner = []
+    edit faces: list of Face = []
+    loop b in all where b.step <= last_step:
+        w = if every is 1 then b.way else plainer(b.way, every)
+        sides = if every > 1 then (if b.step is 0 and every < 4 then 5 else 3) else around[b.step]
+        edit side = across_of(ahead_on(w, 0))
+        first = length(corners)
+        end = length(w.at) - 1
+        loop i, p in w.at:
+            way = ahead_on(w, i / end)
+            # The same side all the way, so that it does not twist.
+            side = norm(sub(side, scale(way, dot(side, way))))
+            other = cross(way, side)
+            loop k in 0 to sides:
+                r = round_at(k / sides)
+                out = add(scale(side, r.x), scale(other, r.y))
+                corners = append(corners, Corner{at: add(p, scale(out, w.thick[i])), facing: out, on: vec2(0, 0)})
+        loop i in 0 until end:
+            loop k in 0 until sides:
+                c = first + i * (sides + 1) + k
+                d = c + sides + 1
+                faces = append(faces, Face{a: c as u32, b: (c + 1) as u32, c: d as u32})
+                faces = append(faces, Face{a: (c + 1) as u32, b: (d + 1) as u32, c: d as u32})
+    Mesh{corners: corners, faces: faces}
+
+define plainer(w: Way, every: number) -> Way:
+    steps = max((length(w.at) - 1) // every, 1)
+    places = loop i in 0 to steps: collect i * (length(w.at) - 1) // steps
+    Way{at: loop i in places: collect w.at[i], thick: loop i in places: collect w.thick[i]}
+
+type Leaf: at: Vec3, way: Vec3, up: Vec3, size: f32, facing: Vec3, own: f32
+
+# Each leaf is four triangles, folded along its middle.
+define leaves_of(all: list of Leaf, size: Vec2) -> Mesh:
+    outline = [vec4(0, 0, 0, 0), vec4(0.3, 1, 0.25, 0.3), vec4(0.68, 0.72, 0.18, 0.7), vec4(1, 0, -0.1, 1), vec4(0.68, -0.72, 0.18, 0.7), vec4(0.3, -1, 0.25, 0.3)]
+    edit corners: list of Corner = []
+    edit faces: list of Face = []
+    loop it in all:
+        side = norm(cross(it.way, it.up))
+        over = cross(side, it.way)
+        long = size.x * it.size
+        half = size.y * it.size / 2
+        first = length(corners)
+        loop p in outline:
+            place = add(add(scale(it.way, p.x * long), scale(side, p.y * half)), scale(over, p.z * half))
+            corners = append(corners, Corner{at: add(it.at, place), facing: norm(add(it.facing, scale(side, p.y * -0.35))), on: vec2(it.own, p.w)})
+        loop f in [Face{a: 0, b: 1, c: 3}, Face{a: 1, b: 2, c: 3}, Face{a: 0, b: 3, c: 5}, Face{a: 5, b: 3, c: 4}]:
+            faces = append(faces, Face{a: (f.a + first) as u32, b: (f.b + first) as u32, c: (f.c + first) as u32})
+    Mesh{corners: corners, faces: faces}
+
+# How far out the crown goes at `part` of it, from below: 1 where it is widest.
+define crown_at(part: f32, pointed: f32) -> f32:
+    round_one = sqrt(max(1 - pow((part - 0.42) / 0.62, 2), 0.05))
+    between(round_one, 1.04 - part, pointed)
+
+# Lets a tree grow. The same `seed` gives the same tree. It stands in 0, 0, 0.
+public define grow(kind: TreeKind, seed: number) -> Grown:
+    example length(grow(bush(), 1).leaves.faces) is 12 * 6 * 4 * 16 * 4
+    edit l = Luck{at: seed * 7919 + 17}
+    edit wood: list of Branch = []
+    edit leaves: list of Leaf = []
+    trunk = way_from(vec3(0, -0.3, 0), vec3(0, 1, 0), kind.high + 0.3, kind.thick, kind.thick * 0.06, 14, kind.uneven * 0.22 * (1 - kind.pointed * 0.8), 0, edit l)
+    # It is wider where it goes into the ground.
+    foot = Way{..trunk, thick: loop i, t in trunk.thick: collect if i is 0 then t * 1.7 else t}
+    wood = append(wood, Branch{way: foot, step: 0})
+    middle = kind.high * between(kind.bare + (1 - kind.bare) * 0.45, 0.4, kind.pointed)
+    loop i in 0 until kind.limbs:
+        part = (i + 0.3 + 0.4 * luck(edit l)) / kind.limbs
+        on = kind.bare + (1 - kind.bare) * part * 0.97
+        # The golden angle, so that no limb is right above another.
+        out = round_way(vec3(0, 1, 0), i * 0.381966 + 0.06 * either(edit l))
+        rise = kind.up + 0.5 * part * (1 - kind.pointed) + 0.12 * either(edit l)
+        ahead = add(scale(out, cos(rise)), vec3(0, sin(rise), 0))
+        long = kind.high * kind.wide * crown_at(part, kind.pointed) * (0.85 + 0.3 * luck(edit l))
+        limb = way_from(place_on(trunk, on), ahead, long, min(thick_on(trunk, on) * 0.62, long * 0.035 + 0.01), 0.008, 8, kind.uneven, kind.sinks, edit l)
+        wood = append(wood, Branch{way: limb, step: 1})
+        loop j in 0 until kind.boughs:
+            at = 0.2 + 0.8 * (j + 0.5 + 0.4 * either(edit l)) / kind.boughs
+            way = ahead_on(limb, at)
+            # They lie mostly flat, to one side and the other, to reach the light.
+            flat = norm(cross(way, vec3(0, 1, 0)))
+            turned = norm(add(add(scale(flat, if j % 2 is 0 then 1 else -1), scale(way, 0.85)), vec3(0, 0.55 * either(edit l) * (1 - kind.pointed * 0.7), 0)))
+            bough = way_from(place_on(limb, at), turned, long * 0.52 * (1.15 - at * 0.6) * (0.8 + 0.4 * luck(edit l)), thick_on(limb, at) * 0.6 + 0.002, 0.004, 5, kind.uneven, kind.sinks, edit l)
+            wood = append(wood, Branch{way: bough, step: 2})
+            loop k in 0 until kind.twigs:
+                there = if k is 0 then 1 else k / kind.twigs + 0.08 * either(edit l)
+                along = ahead_on(bough, there)
+                away = if k is 0 then along else norm(add(scale(along, 0.7), round_way(along, luck(edit l))))
+                twig = way_from(place_on(bough, there), away, min(kind.leaf.x * (4.5 + 3 * luck(edit l)), long * 0.6), 0.005, 0.0015, 2, kind.uneven * 0.8, kind.sinks, edit l)
+                wood = append(wood, Branch{way: twig, step: 3})
+                loop n in 0 until kind.leaves:
+                    holds = (n + 0.5) / kind.leaves
+                    p = place_on(twig, holds)
+                    ahead_there = ahead_on(twig, holds)
+                    side = round_way(ahead_there, n * 0.381966)
+                    leaf_way = norm(add(add(scale(ahead_there, 0.55), side), scale(any_way(edit l), 0.35 * (1 - kind.pointed))))
+                    # It lights up as the crown does, and not each leaf by itself.
+                    from_middle = norm(sub(p, vec3(0, middle, 0)))
+                    size = 0.7 + 0.5 * luck(edit l)
+                    leaves = append(leaves, Leaf{at: p, way: leaf_way, up: norm(add(vec3(0, 1, 0), scale(any_way(edit l), 0.5))), size: size, facing: norm(add(scale(from_middle, 1.3), any_way(edit l))), own: luck(edit l)})
+    Grown{kind: kind, wood: [clothed(wood, 3, 1), clothed(wood, 2, 2), clothed(wood, 1, 2), clothed(wood, 1, 4)], leaves: leaves_of(leaves, kind.leaf)}
+
+# --- On the card ---
+
+# A tree for each of the rings of `beyond` around the eye.
+public type Tree: kind: TreeKind, wood: list of Model, leaves: list of Model, looks: TreeLooks
+
+public type TreeLooks: bark: Look, leaf: Look, bark_depth: Look, leaf_depth: Look
+
+# How the air moves: `way` is where to, and as strong as it is long. 1 is a breeze and 4 a gale.
+public type Wind: way: Vec3, time: f32
+
+# From how many metres away the next ones are drawn, and how far off leaves may be then.
+beyond = [0, 18, 60, 220]
+coarse = [0, 0.005, 0.017, 0.065]
+
+# Cuts a grown tree in pieces and puts it on the card: about a second for a large one.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define plant(g: Grown) -> Tree:
+    leaves = in_pieces(g.leaves)
+    Tree{kind: g.kind, wood: loop m in g.wood: collect model(m), leaves: loop off in coarse: collect fine_model(for_afar(leaves, off)),
+        looks: TreeLooks{bark: own_form(shader_of(stand_wood), shader_of(paint_bark)), leaf: own_form(shader_of(stand_leaf), shader_of(paint_leaf)), bark_depth: own_depth(shader_of(stand_wood)), leaf_depth: own_depth(shader_of(stand_leaf))}}
+
+# What to draw of a tree that stands in all of `places`, for this picture. The colour of each
+# copy is laid over that of the kind, and white leaves it as it is.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define standing(t: Tree, places: list of Copy, eye: Vec3, wind: Wind) -> list of Copies:
+    edit out: list of Copies = []
+    blows = one(wind)
+    loop ring in 0 until length(beyond):
+        low = if ring is 0 then -1000 else beyond[ring]
+        high = if ring + 1 < length(beyond) then beyond[ring + 1] else 1000000
+        here: list of Copy = loop p in places:
+            far = distance(p.at, eye) - t.kind.high * p.size.y
+            if far >= low and far < high: collect p
+        if length(here) is 0: continue
+        browns: list of Copy = loop p in here: collect Copy{..p, paint: scale(t.kind.bark, 0.6 + 0.4 * p.paint.y)}
+        greens: list of Copy = loop p in here: collect Copy{..p, paint: times(t.kind.hue, p.paint)}
+        out = append(out, moved(t.wood[ring], beyond[ring], browns, t.looks.bark, t.looks.bark_depth, blows))
+        out = append(out, leafy(moved(t.leaves[ring], beyond[ring], greens, t.looks.leaf, t.looks.leaf_depth, blows)))
+    out
+
+define moved(m: Model, from: f32, items: list of Copy, l: Look, depth: Look, wind: Given) -> Copies:
+    # The wind may take it a little farther than it reaches.
+    more: table of Given = {"wind": wind}
+    Copies{..copies(Model{..m, reach: m.reach * 1.1}, data(items), Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}), look: some(l), depth: some(depth), more: more, from: from}
+
+# How far the wind takes a place on a tree. It goes by where the place is, so that a leaf
+# goes with its twig and the twig with its limb.
+define sway(own: Vec3, at: Vec3, high: f32, wind: Wind) -> Vec3:
+    # Gusts come over the forest, some thirty metres wide.
+    gust = 0.35 + 1.3 * noise(vec3(at.x * 0.035 - wind.way.x * wind.time * 0.12, wind.time * 0.15, at.z * 0.035 - wind.way.z * wind.time * 0.12))
+    out = sqrt(own.x * own.x + own.z * own.z)
+    whole = high * high * 0.0011 * gust * (1 + 0.35 * sin(wind.time * 1.1 + at.x * 0.7 + at.z))
+    limb = out * 0.045 * gust * sin(wind.time * 2.1 + own.x * 0.9 + own.y * 0.7 + own.z * 1.1 + at.x)
+    twig = min(out, 1) * 0.022 * gust * sin(wind.time * 5.3 + own.x * 4.1 + own.y * 3.3 + own.z * 3.7)
+    strong = magnitude(wind.way)
+    add(scale(wind.way, whole), scale(vec3(0.5, 1, 0.4), (limb + twig) * strong))
+
+define stand_wood(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, wind: Wind) -> Surface:
+    in_wind(stand_whole(corner, item, corners, faces, items, air), items[item].at, air, wind)
+
+define stand_leaf(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, wind: Wind) -> Surface:
+    in_wind(stand_cut(corner, item, corners, faces, items, parts, air), items[to_whole(parts[item].item)].at, air, wind)
+
+define in_wind(s: Surface, foot: Vec3, air: Air, wind: Wind) -> Surface:
+    own = sub(s.place, foot)
+    # Light that goes from thing to thing is counted in still air.
+    if air.mist < 0: return Surface{..s, own: own}
+    place = add(s.place, sway(own, foot, max(own.y, 0), wind))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{..s, at: at, place: place, own: own, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w)}
+
+define paint_leaf(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    # Each leaf has its own green, and some are on their way to yellow.
+    own = s.on.x
+    old = soft(0.86, 1, own)
+    tone = 0.72 + 0.56 * abs(own * 7 - floor(own * 7) - 0.5) * 2
+    colour = scale(mix(s.paint, times(s.paint, vec3(2.3, 1.25, 0.5)), old * 0.7), tone)
+    back = norm(sub(air.eye, s.place))
+    k = Skin{colour: colour, facing: norm(s.facing), rough: 0.62, metal: 0, glow: 0}
+    # The sun shines through a leaf, yellower than it was.
+    toward = max(0 - dot(back, air.sun), 0)
+    sun = sun_at(s.place, air.sun, air, near_shade, far_shade)
+    # A block of leaves is lit through from every side.
+    ahead = if air.mist < 0 then 0.3 else 0.14 + 0.75 * toward * toward * toward
+    through = scale(times(times(colour, vec3(1.25, 1.15, 0.45)), air.sunlight), sun * ahead)
+    in_mist(finished(add(lit(k, s, air, lamps, near_shade, far_shade, open), through), s.place, air), s.place, air, mist_picture)
+
+define paint_bark(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    # Furrows along it, and moss low down on one side.
+    rough_one = noise(vec3(s.own.x * 26, s.own.y * 3.4, s.own.z * 26)) * 0.65 + noise(vec3(s.own.x * 60, s.own.y * 9, s.own.z * 60)) * 0.35
+    moss = soft(0.45, 0.75, noise(scale(s.own, 2.2)) + 0.35 * s.facing.x - s.own.y * 0.12)
+    pale = max(max(s.paint.x, s.paint.y), s.paint.z)
+    # Pale bark has dark marks across it.
+    marks = soft(0.68, 0.74, noise(vec3(s.own.x * 5, s.own.y * 16, s.own.z * 5))) * soft(0.3, 0.5, pale)
+    colour = mix(scale(s.paint, (0.45 + 0.9 * rough_one) * (1 - 0.85 * marks)), vec3(0.06, 0.1, 0.02), moss * 0.8)
+    k = Skin{colour: colour, facing: norm(s.facing), rough: 0.9, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# --- Tests ---
+
+define test_the_same_seed_gives_the_same_tree():
+    a = grow(bush(), 5)
+    b = grow(bush(), 5)
+    c = grow(bush(), 6)
+    require a.leaves.corners[100].at is b.leaves.corners[100].at
+    require a.leaves.corners[100].at is not c.leaves.corners[100].at
+
+# As high as it says, on the ground, and as wide as its kind.
+define test_trees_have_their_shape():
+    loop kind in [oak(), birch(), spruce(), bush()]:
+        g = grow(kind, 3)
+        edit low: f32 = 100
+        edit high: f32 = 0
+        edit out: f32 = 0
+        loop c in g.leaves.corners:
+            low = min(low, c.at.y)
+            high = max(high, c.at.y)
+            out = max(out, sqrt(c.at.x * c.at.x + c.at.z * c.at.z))
+        require low > 0 - 0.5
+        require abs(high / kind.high - 1) < 0.6
+        require out > kind.high * kind.wide * 0.8 and out < kind.high * kind.wide * 2.6

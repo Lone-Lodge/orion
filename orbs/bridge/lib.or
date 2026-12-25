@@ -1,8 +1,9 @@
 # bridge - a live link between a scene's file, the running game, and whoever asks it.
 #
 #   Bridge  open_bridge  meet  usual_port
-#   save_thing  add_thing  remove_thing  bridge_step  bridge_why
-#   Question  asked  answer  ask  last_answer  ask_bridge
+#   save_thing  change_thing  add_thing  remove_thing  undo_change
+#   values_of  BridgeValue  bridge_step  bridge_why
+#   Question  asked  answer  ask_game  last_answer  ask_bridge
 #   picture_asked  give_picture  give_text  bridge_text
 #
 #   edit live: Bridge<Game, Parts> = open_bridge("island.scene", usual_port())
@@ -34,6 +35,10 @@ type BridgeMoment given game: at_step: number, was: game
 # What a version of the game leaves to the next one.
 type BridgeLeft given game: left_step: number, stands_still: truth, now: game, moments: list of BridgeMoment<game>
 
+# A change that was made in the file from here: the text `before` and `after` it, what was
+# changed, and when.
+type BridgeUndo: before: text, after: text, about: text, at_ms: number
+
 # Something the game is asked that the bridge has no answer to.
 public type Question: asker: number, text: text
 
@@ -43,7 +48,7 @@ public type Question: asker: number, text: text
 # `follow` is the folder where versions of the game meet, or "", and `version` which of them
 # this is: the next one is to take over from the one before.
 # `most_kept` is how many moments there are to go back to, and a game may set it.
-public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text, port: number, follow: text, version: number, is_next: truth
+public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, scene_from: text, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text, undos: list of BridgeUndo, port: number, follow: text, version: number, is_next: truth
 
 # Who asks: a caller by number, the program itself, or nobody.
 own_program = -1
@@ -66,7 +71,12 @@ leave_ms = 4000
 most_left = 200000000
 retry_ms = 500
 
-commands = "help                         this list\nstate                        the step, the file, and what is wrong with it\nthings [path]                every thing, or those under one\nsee <path>                   what a thing has in the game now, and where the file says otherwise\nchange <path> <field> <value>   writes one value in the file, as in `change house.lamp light.reach 9`\nadd <path or .> <lines>      writes a new thing in the file, under a thing or furthest out\nremove <path>                takes a thing out of the file\nsave <path>                  writes what a thing has in the game now into the file\npause, go                    time stands still, and goes on\nstep [n]                     n steps, and then time stands still\nback [n]                     back to how it was n steps ago\npicture [name]               what the game shows now, as build/pictures/<name>.png"
+# So many changes can be undone. Those of one value that come closer than `one_move_ms` are
+# one: a value that is dragged from 2 to 9 goes back to 2.
+most_undos = 100
+one_move_ms = 700
+
+commands = "help                         this list\nstate                        the step, the file, and what is wrong with it\nthings [path]                every thing, or those under one\nsee <path>                   what a thing has in the game now, and where the file says otherwise\nchange <path> <field> <value>   writes one value in the file, as in `change house.lamp light.reach 9`\nadd <path or .> <lines>      writes a new thing in the file, under a thing or furthest out\nremove <path>                takes a thing out of the file\nsave <path>                  writes what a thing has in the game now into the file\nundo                         takes back the last change made in the file from here\npause, go                    time stands still, and goes on\nstep [n]                     n steps, and then time stands still\nback [n]                     back to how it was n steps ago\npicture [name]               what the game shows now, as build/pictures/<name>.png"
 
 public define usual_port() -> number:
     example usual_port() is 4177
@@ -81,7 +91,7 @@ public define open_bridge given game, parts (path: text, port: number) -> Bridge
     version = if length(said) is 2 and is_number(said[1]) then to_whole(said[1] as number) else 0
     is_next = version > 1
     door = if is_on and port > 0 and not is_next then opened(port) else ""
-    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: "", port: port, follow: if version > 0 then said[0] else "", version: version, is_next: is_next}
+    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, scene_from: "", is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: "", undos: [], port: port, follow: if version > 0 then said[0] else "", version: version, is_next: is_next}
 
 define opened(port: number) -> text:
     if live_open(port) >= 0: return ""
@@ -185,6 +195,7 @@ define take_text given game, parts (edit live: Bridge<game, parts>, source: text
             live.why = ""
             live.is_new = live.is_new or scene is not live.scene
             live.scene = scene
+            live.scene_from = "{source}{live.others}"
         error(why) then
             # The game goes on with the scene it has.
             if why is not live.why: warn(channel("bridge"), why, "")
@@ -194,7 +205,8 @@ define take_text given game, parts (edit live: Bridge<game, parts>, source: text
 # A change is made in the text, the text is checked as the build checks it, and only then
 # is it written: the file is never left with something in it that does not read.
 
-type BridgeWrite: text: text, said: text
+# `about` is the value it is about, or "" when it is something else.
+type BridgeWrite: text: text, said: text, about: text
 
 define write_plan given game, parts (edit live: Bridge<game, parts>, plan: result BridgeWrite) -> result text:
     choose plan:
@@ -208,15 +220,32 @@ define write_plan given game, parts (edit live: Bridge<game, parts>, plan: resul
                         is_written = file_write(live.path, new.text) is 1
                         live.stamps = stamps_of(live.files)
                     if is_written:
+                        remember(edit live, new)
                         live.source = new.text
                         live.why = ""
                         live.is_new = live.is_new or scene is not live.scene
                         live.scene = scene
+                        live.scene_from = "{new.text}{live.others}"
                     if is_written then ok(new.said) else error("`{live.path}` cannot be written")
+
+define remember given game, parts (edit live: Bridge<game, parts>, new: BridgeWrite):
+    if new.text is live.source or new.about is "undo": return
+    now_ms = to_whole(monotonic_ms())
+    edit before = live.source
+    count = length(live.undos)
+    if count > 0:
+        last = live.undos[count - 1]
+        if new.about is not "" and last.about is new.about and last.after is before and now_ms - last.at_ms < one_move_ms:
+            before = last.before
+            live.undos = part(live.undos, 0, count - 1)
+    kept = part(live.undos, max(0, length(live.undos) - most_undos + 1), length(live.undos))
+    live.undos = append(kept, BridgeUndo{before: before, after: new.text, about: new.about, at_ms: now_ms})
 
 # The scene as the file has it now, for something that is about to be written in it.
 define scene_to_write given game, parts (live: Bridge<game, parts>) -> result Scene<parts>:
     if not live.is_on: return error("this program was built to be handed over, so its files are not written")
+    # Reading a large file takes a while, and most often it is the one that was read last.
+    if live.scene_from is not "" and live.scene_from is "{live.source}{live.others}": return ok(live.scene)
     scene_in(live, live.source)
 
 # Writes what a thing has now into the file: each value that is another than the scene
@@ -229,20 +258,41 @@ public define save_thing given game, parts (edit live: Bridge<game, parts>, path
 define plan_save given game, parts (live: Bridge<game, parts>, path: text, has_now: parts) -> result BridgeWrite:
     scene = try scene_to_write(live)
     thing = try thing_called(scene, path)
-    after = leaves_of(write_config(has_now))
+    after = values_of(has_now)
     edit text = live.source
     edit said = ""
-    loop other in differences(leaves_of(write_config(thing.has)), after):
+    loop other in differences(values_of(thing.has), after):
         edit new = other
         choose change_config(text, path, other.field, other.value):
             ok(changed) then text = changed
             error(_why) then
                 # Said without names, as in `light = (6, true)`: then it is written whole.
-                new = BridgeLeaf{field: first_name(other.field), value: in_one_line(after, first_name(other.field))}
+                new = BridgeValue{field: first_name(other.field), value: in_one_line(after, first_name(other.field))}
                 text = try change_config(text, path, new.field, new.value)
         line = "{new.field} = {new.value}\n"
         if not contains(said, line): said = said + line
-    ok(BridgeWrite{text: text, said: said})
+    ok(BridgeWrite{about: "", text: text, said: said})
+
+# Writes one value of a thing in the file, as `change_thing(edit live, "house.lamp",
+# "light.reach", write_value(9))`. It is in the game after the next `meet`.
+# no example: writes a file - proven by test_a_change_is_undone
+public define change_thing given game, parts (edit live: Bridge<game, parts>, path: text, field: text, value: text) -> result text:
+    read_again(edit live)
+    write_plan(edit live, plan_asked(live, "change", "{path} {field} {value}"))
+
+# Takes back the last change that was made in the file with any of these functions, or by
+# `orbit ask`. Not when somebody has written in the file since then: that is not ours to take.
+# no example: writes a file - proven by test_a_change_is_undone
+public define undo_change given game, parts (edit live: Bridge<game, parts>) -> result text:
+    read_again(edit live)
+    count = length(live.undos)
+    if count is 0: return error("there is no change to undo")
+    last = live.undos[count - 1]
+    if last.after is not live.source: return error("the file has been written in since the last change, so it is not undone")
+    said = if last.about is "" then "undone" else "undone: {last.about}"
+    done = write_plan(edit live, ok(BridgeWrite{text: last.before, said: said, about: "undo"}))
+    if done is ok(said): live.undos = part(live.undos, 0, count - 1)
+    done
 
 # Writes a new thing last in the file, or last in the thing `under`. If there is one with
 # that name it is called `wall_2`, and so on. Answers its path.
@@ -265,7 +315,7 @@ define plan_add given game, parts (live: Bridge<game, parts>, under: text, name:
         if line is not "": lines = "{lines}    {line}\n"
     head = if lines is "" then "thing {free}\n" else "thing {free}:\n"
     text = try add_to_config(live.source, under, head + lines)
-    ok(BridgeWrite{text: text, said: start + free})
+    ok(BridgeWrite{about: "", text: text, said: start + free})
 
 # Takes a thing out of the file, and all that is under it.
 # no example: writes a file - proven by test_a_file_is_followed
@@ -277,7 +327,7 @@ define plan_remove given game, parts (live: Bridge<game, parts>, path: text) -> 
     scene = try scene_to_write(live)
     _thing = try thing_called(scene, path)
     text = try remove_from_config(live.source, path)
-    ok(BridgeWrite{text: text, said: path})
+    ok(BridgeWrite{about: "", text: text, said: path})
 
 # `where lines` and `path field value`, as they were asked.
 define plan_asked given game, parts (live: Bridge<game, parts>, word: text, rest: text) -> result BridgeWrite:
@@ -286,12 +336,12 @@ define plan_asked given game, parts (live: Bridge<game, parts>, word: text, rest
     scene = try scene_to_write(live)
     if word is "add":
         text = try add_to_config(live.source, if words[0] is "." then "" else words[0], words[1])
-        return ok(BridgeWrite{text: text, said: "it is in the file"})
+        return ok(BridgeWrite{about: "", text: text, said: "it is in the file"})
     value = split_first(words[1])
     if value[1] is "": return error(how_to_change)
     _thing = try thing_called(scene, words[0])
     text = try change_config(live.source, words[0], value[0], value[1])
-    ok(BridgeWrite{text: text, said: "{words[0]}: {value[0]} = {value[1]}"})
+    ok(BridgeWrite{about: "{words[0]} {value[0]}", text: text, said: "{words[0]}: {value[0]} = {value[1]}"})
 
 how_to_change = "say which, what and a value, as in `change house.lamp light.reach 9`"
 
@@ -306,11 +356,16 @@ define thing_called given parts (scene: Scene<parts>, path: text) -> result Thin
     error("there is no `{path}` in the scene; `things` says what there is")
 
 # One value of a thing by its whole name, as `light.reach` and `6`.
-type BridgeLeaf: field: text, value: text
+public type BridgeValue: field: text, value: text
+
+# All that a thing has, value by value. What it does not have is not there.
+public define values_of given parts (has: parts) -> list of BridgeValue:
+    example length(values_of([1, 2])) is 0
+    leaves_of(write_config(has))
 
 # The lines of `write_config`, each with the names it stands under.
-define leaves_of(lines: text) -> list of BridgeLeaf:
-    edit out: list of BridgeLeaf = []
+define leaves_of(lines: text) -> list of BridgeValue:
+    edit out: list of BridgeValue = []
     edit above: list of text = []
     loop line in split(lines, "\n"):
         edit stands = 0
@@ -324,21 +379,21 @@ define leaves_of(lines: text) -> list of BridgeLeaf:
             if cut < 0:
                 above = append(above, part(words, 0, length(words) - 1))
             else:
-                out = append(out, BridgeLeaf{field: join(append(above, part(words, 0, cut)), "."), value: part(words, cut + 3, length(words))})
+                out = append(out, BridgeValue{field: join(append(above, part(words, 0, cut)), "."), value: part(words, cut + 3, length(words))})
     out
 
 define first_name(field: text) -> text:
     dot = index_of(field, ".")
     if dot < 0 then field else part(field, 0, dot)
 
-define has_field(leaves: list of BridgeLeaf, name: text) -> truth:
+define has_field(leaves: list of BridgeValue, name: text) -> truth:
     loop leaf in leaves:
         if leaf.field is name or starts_with(leaf.field, name + "."): return true
     false
 
 # What to write so that what was `before` says `after`.
-define differences(before: list of BridgeLeaf, after: list of BridgeLeaf) -> list of BridgeLeaf:
-    edit out: list of BridgeLeaf = []
+define differences(before: list of BridgeValue, after: list of BridgeValue) -> list of BridgeValue:
+    edit out: list of BridgeValue = []
     edit whole: list of text = []
     loop leaf in after:
         top = first_name(leaf.field)
@@ -346,7 +401,7 @@ define differences(before: list of BridgeLeaf, after: list of BridgeLeaf) -> lis
             # All of it is new, so it is said in one line.
             if not has(whole, top):
                 whole = append(whole, top)
-                out = append(out, BridgeLeaf{field: top, value: in_one_line(after, top)})
+                out = append(out, BridgeValue{field: top, value: in_one_line(after, top)})
         else if not has(before, leaf):
             out = append(out, leaf)
     loop leaf in before:
@@ -354,10 +409,10 @@ define differences(before: list of BridgeLeaf, after: list of BridgeLeaf) -> lis
         gone = if has_field(after, top) then leaf.field else top
         if not has_field(after, gone) and not has(whole, gone):
             whole = append(whole, gone)
-            out = append(out, BridgeLeaf{field: gone, value: "none"})
+            out = append(out, BridgeValue{field: gone, value: "none"})
     out
 
-define in_one_line(leaves: list of BridgeLeaf, name: text) -> text:
+define in_one_line(leaves: list of BridgeValue, name: text) -> text:
     edit out = ""
     edit seen: list of text = []
     loop leaf in leaves:
@@ -389,7 +444,7 @@ public define answer given game, parts (edit live: Bridge<game, parts>, question
 # Asks from inside the program, as a page or a line to type in does. The next `meet`
 # answers, in `last_answer`.
 # no example: changes what it is given - proven by test_who_asks_is_answered
-public define ask given game, parts (edit live: Bridge<game, parts>, question: text):
+public define ask_game given game, parts (edit live: Bridge<game, parts>, question: text):
     live.own = append(live.own, question)
 
 # no example: needs a bridge of a type - proven by test_who_asks_is_answered
@@ -456,7 +511,7 @@ define take_question given game, parts (edit live: Bridge<game, parts>, edit g: 
         else:
             tell(edit live, q.asker, error("`{line[1]}` cannot be the name of a picture: letters, digits, `-` and `_`"))
         return
-    if has(["help", "state", "things", "see", "change", "add", "remove", "save", "pause", "go", "back"], word):
+    if has(["help", "state", "things", "see", "change", "add", "remove", "save", "undo", "pause", "go", "back"], word):
         tell(edit live, q.asker, done(edit live, edit g, word, line[1], now))
     else:
         live.waiting = append(live.waiting, q)
@@ -487,6 +542,7 @@ define done given game, parts (edit live: Bridge<game, parts>, edit g: game, wor
         choose count_said(rest, 1):
             ok(n) then return go_back(edit live, edit g, n)
             error(why) then return error(why)
+    if word is "undo": return undo_change(edit live)
     if word is "remove": return remove_thing(edit live, rest)
     if word is "save":
         choose now(g, rest):
@@ -511,7 +567,7 @@ define seen given game, parts (live: Bridge<game, parts>, g: game, path: text, n
     choose now(g, path):
         some(has_now) then
             edit out = write_config(has_now)
-            loop other in differences(leaves_of(out), leaves_of(write_config(thing.has))):
+            loop other in differences(leaves_of(out), values_of(thing.has)):
                 out = "{out}# the file says {other.field} = {other.value}\n"
             ok(out)
         none then ok("# the game has removed it\n{write_config(thing.has)}")
@@ -677,7 +733,7 @@ define bridge_test_place(g: BridgeTestGame, path: text) -> f32:
 define bridge_test_game() -> BridgeTestGame: BridgeTestGame{who: new_world(), at: new_column(), placed: new_placed()}
 
 define told_when_asked(edit live: Bridge<BridgeTestGame, BridgeTestHas>, edit g: BridgeTestGame, question: text) -> text:
-    ask(edit live, question)
+    ask_game(edit live, question)
     if meet(edit live, edit g, bridge_test_stand, bridge_test_now): bridge_test_step(edit g)
     last_answer(live)
 
@@ -731,6 +787,29 @@ define test_a_picture_is_given():
     require last_answer(live) is "build/pictures/bridge_test.png, 2 x 1, step 3, going" and not picture_asked(live)
     require file_write("build/pictures/bridge_test.png", "") is 1
 
+define test_a_change_is_undone():
+    if live_on() is 0: return
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    live.most_kept = 0
+    give_text(edit live, bridge_test_text())
+    require undo_change(edit live) is error("there is no change to undo")
+    # A value that is dragged is one change, and another value is the next.
+    loop at in 2 until 6: require is_ok(change_thing(edit live, "hall", "at", "{at}"))
+    require is_ok(change_thing(edit live, "hall.lamp", "light.reach", "9"))
+    require undo_change(edit live) is ok("undone: hall.lamp light.reach")
+    require contains(bridge_text(live), "at = 5      # here") and contains(bridge_text(live), "reach: 6")
+    require undo_change(edit live) is ok("undone: hall at")
+    require bridge_text(live) is bridge_test_text()
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require bridge_test_place(g, "hall") is 1
+    # What a person has written after it stands.
+    _ = remove_thing(edit live, "hall.lamp")
+    give_text(edit live, bridge_test_text() + "thing yard\n")
+    require not is_ok(undo_change(edit live))
+    # Not what is wrong: it is not written, so there is nothing to undo.
+    require not is_ok(change_thing(edit live, "hall", "at", "\"no\""))
+
 define test_time_goes_back():
     edit g = bridge_test_game()
     edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
@@ -747,7 +826,7 @@ define test_time_goes_back():
     _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
     require bridge_test_place(g, "a") is 989 and bridge_test_place(g, "b") is 5
     # Asked for steps, it answers when they are taken.
-    ask(edit live, "step 3")
+    ask_game(edit live, "step 3")
     edit steps = 0
     loop _i in 0 until 9:
         if meet(edit live, edit g, bridge_test_stand, bridge_test_now):
@@ -792,4 +871,4 @@ define test_only_what_is_another_is_written():
     before = leaves_of("at = 1\nlight:\n    color = (1, 2)\n    reach = 6\nold = 3\n")
     after = leaves_of("at = 1\nlight:\n    color = (1, 2)\n    reach = 7\nwall:\n    high = 3\n    stone:\n        kind = granite\n")
     require differences(before, before) is []
-    require differences(before, after) is [BridgeLeaf{field: "light.reach", value: "7"}, BridgeLeaf{field: "wall", value: "(high: 3, stone: (kind: granite))"}, BridgeLeaf{field: "old", value: "none"}]
+    require differences(before, after) is [BridgeValue{field: "light.reach", value: "7"}, BridgeValue{field: "wall", value: "(high: 3, stone: (kind: granite))"}, BridgeValue{field: "old", value: "none"}]
