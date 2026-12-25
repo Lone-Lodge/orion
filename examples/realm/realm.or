@@ -1,0 +1,648 @@
+# A country where one line is enough: drag out a town, a forest, a cave, a river or a
+# mountain, then walk into it. What is drawn is a list of lines, and all there is comes
+# out of them, so time can be turned back.
+#
+#   orbit run realm.or           in a window: 1 to 9 choose a tool, 0 looks around, Z takes
+#                                back, the arrows turn the hour, and G goes in and out
+#   orbit run realm.or -- count  what is made, and how long it takes
+#   orbit web realm.or           for the page, where index.html has the buttons
+
+use cave
+use gpu
+use plan
+use render
+use rules
+use terrain
+use window
+
+# `kept` is every moment there has been, and the one that is shown is number `now`.
+type Realm: plan: Plan, lines: list of Line, near: Around, caves: list of Cave, dug: Dug, built: list of Built, kept: list of list of Line, now: number, next: number, hold: number, late: truth, stood: Vec4
+
+# Where one is: around `at` from above, or standing in `at` and looking ahead.
+type Seat: at: Vec3, turned: f32, tilt: f32, far: f32, hour: f32, tool: number, walks: truth, fine: f32
+
+tools = ["town", "forest", "cave", "river", "ridge", "road", "house", "wall", "erase", "look"]
+see_far = 620
+eyes_up = 1.65
+
+# --- What there is ---
+
+define ring_from(middle: Vec3, wide: f32, deep: f32) -> list of Vec3:
+    loop k in 0 to 20:
+        r = round_at(k % 20 / 20)
+        collect vec3(middle.x + r.x * wide, 0, middle.z + r.y * deep)
+
+define first_lines() -> list of Line:
+    [
+        Line{..draw_plan(1, "ridge", [vec3(-190, 0, -90), vec3(-130, 0, -165), vec3(-50, 0, -185), vec3(40, 0, -230)]), high: 52, wide: 150},
+        draw_plan(2, "river", [vec3(-72, 0, -128), vec3(-34, 0, -98), vec3(-12, 0, -72), vec3(-16, 0, -42), vec3(4, 0, -18), vec3(2, 0, 12), vec3(26, 0, 30), vec3(62, 0, 28)]),
+        draw_plan(3, "town", ring_from(vec3(6, 0, -14), 58, 46)),
+        draw_plan(4, "forest", ring_from(vec3(-128, 0, 0), 62, 74)),
+        draw_plan(5, "cave", [vec3(-62, 0, -96), vec3(-84, 0, -118), vec3(-108, 0, -136), vec3(-128, 0, -150), vec3(-118, 0, -176), vec3(-92, 0, -186)])
+    ]
+
+define new_realm(seed: number, lines: list of Line) -> Realm:
+    land = new_terrain(seed, usual_nature(), plan_biomes())
+    moments = loop i in 0 to length(lines): collect part(lines, 0, i)
+    edit most = 0
+    loop l in lines: most = max(most, l.id)
+    edit r = Realm{plan: new_plan(land), lines: [], near: new_around(see_far), caves: [], dug: new_dug(), built: [], kept: moments, now: length(lines), next: most + 1, hold: -1, late: true, stood: vec4(0, 0, 0, 0)}
+    changed(edit r, lines)
+    r
+
+define changed(edit r: Realm, lines: list of Line):
+    if r.lines is lines: return
+    r.lines = lines
+    r.plan = planned(r.plan, lines)
+    ground = ground_of(r.plan.land)
+    r.caves = loop l in lines where l.kind is "cave": collect new_cave(l, ground)
+    r.late = true
+
+# What has to be made for somebody who looks at `at` from `eye`. True when there is
+# something new to draw: the ground, the caves, and what is built.
+type News: ground: truth, caves: truth, built: truth
+
+define made(edit r: Realm, eye: Vec3, at: Vec3, fine: f32, at_most: number) -> News:
+    land = r.plan.land
+    ground = ground_of(land)
+    new_ground = follow(edit r.near, land, eye, at_most)
+    new_caves = dig(edit r.dug, r.caves, ground, (p: Vec3) -> Vec3: paint_of(land, p, 1), at, at_most * 2)
+    # It is asked again when something is another, or when somebody has gone a bit.
+    if not r.late and abs(r.stood.x - at.x) + abs(r.stood.z - at.z) < 6 and abs(r.stood.w - fine) < 4: return News{ground: new_ground, caves: new_caves, built: false}
+    # Close by it is made stone by stone, but not while the pen is down.
+    held = r.hold >= 0
+    plan = r.plan
+    count = rebuild_near(edit r.built, lines_to_build(land), ground, plan_rules(plan), plain_plan_rules(plan), at, fine, if held then 0 else at_most)
+    r.late = count > 0
+    r.stood = vec4(at.x, at.y, at.z, fine)
+    News{ground: new_ground, caves: new_caves, built: count > 0}
+
+define remember(edit r: Realm):
+    if r.lines is r.kept[r.now]: return
+    r.kept = append(part(r.kept, 0, r.now + 1), r.lines)
+    r.now += 1
+
+# --- What a finger does ---
+
+define pen_down(edit r: Realm, kind: text, p: Vec3):
+    if kind is "erase":
+        id = line_under(r.lines, p)
+        kept = loop l in r.lines where l.id is not id: collect l
+        changed(edit r, kept)
+        remember(edit r)
+        return
+    r.hold = r.next
+    r.next += 1
+    changed(edit r, append(r.lines, draw_plan(r.hold, kind, [p])))
+
+# All the places the pen has been since the last picture, so that a slow machine draws the
+# same line as a fast one.
+define pen_along(edit r: Realm, places: list of Vec3):
+    if r.hold < 0: return
+    lines = loop l in r.lines:
+        far = if l.kind is "house" or l.kind is "road" or l.kind is "wall" then 0.6 else 3
+        edit points = l.points
+        if l.id is r.hold:
+            loop p in places:
+                if distance(points[length(points) - 1], p) > far: points = append(points, p)
+        collect Line{..l, points: points}
+    changed(edit r, lines)
+
+define pen_up(edit r: Realm):
+    if r.hold < 0: return
+    edit lines: list of Line = []
+    loop l in r.lines:
+        if l.id is not r.hold:
+            lines = append(lines, l)
+        else:
+            long = spline_length(straight(l.points))
+            if l.kind is "river" and long < 6:
+                # A dot is a spring, and finds its own way.
+                way = spring_line(r.plan.land, l.points[0])
+                if length(way) > 1: lines = append(lines, Line{..l, points: way})
+            else if l.kind is "town" and long < 12 or l.kind is "forest" and long < 12:
+                # And a dot of a town is a small one.
+                lines = append(lines, Line{..l, points: ring_from(l.points[0], 40, 40)})
+            else if l.kind is "house" or l.kind is "road" or l.kind is "wall":
+                lines = append(lines, tidy_draw(l))
+            else if long > 10:
+                lines = append(lines, Line{..l, points: tidy_line(l.points, 0.8)})
+    r.hold = -1
+    # What was plain while the pen was down may have its stones now.
+    r.late = true
+    changed(edit r, lines)
+    remember(edit r)
+
+# What is small is taken before what it stands in.
+define line_under(lines: list of Line, p: Vec3) -> number:
+    flat = vec3(p.x, 0, p.z)
+    edit best = -1
+    edit least: f32 = 100000
+    loop l in lines:
+        points = loop q in l.points: collect vec3(q.x, 0, q.z)
+        s = straight(points)
+        off = distance(spline_at(s, spline_near(s, flat)).at, flat)
+        large = l.kind is "town" or l.kind is "forest" or l.kind is "ridge"
+        within = large and (is_inside(points, flat) or off < l.wide * 0.5)
+        score = if within then 30 + off * 0.1 else off
+        if (within or off < l.wide * 0.5 + 3) and score < least:
+            least = score
+            best = l.id
+    best
+
+# --- What the page and the window ask for ---
+
+define realm() -> Realm: slot_get("realm")
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+
+public define start(seed: number):
+    slot_set("realm", new_realm(seed, if seed is 7 then first_lines() else []))
+    sit(Seat{at: vec3(-20, 8, -30), turned: 0.55, tilt: 0.42, far: 135, hour: 15.4, tool: length(tools) - 1, walks: false, fine: 70})
+    slot_set("new world", 1)
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
+public define set_hour(hour: f32): sit(Seat{..seat(), hour: hour})
+# How many metres away houses have all their stones.
+public define set_fine(fine: f32): sit(Seat{..seat(), fine: fine})
+public define moments() -> number: length(realm().kept)
+public define moment() -> number: realm().now
+public define is_walking() -> truth: seat().walks
+
+public define go_to(moment: number):
+    edit r = realm()
+    slot_set("realm", 0)
+    r.now = max(0, min(length(r.kept) - 1, moment))
+    r.hold = -1
+    lines = r.kept[r.now]
+    changed(edit r, lines)
+    slot_set("realm", r)
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    if it.walks: sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, -1.2, 1.2)})
+    else: sit(Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, 0.08, 1.45), far: clamp(it.far / closer, 12, 330)})
+
+# Moves what one looks at, along the ground.
+public define slide(x: f32, y: f32):
+    it = seat()
+    if it.walks: return
+    by = it.far * 0.0016
+    right = vec3(cos(it.turned), 0, 0 - sin(it.turned))
+    back = vec3(sin(it.turned), 0, cos(it.turned))
+    to = add(it.at, scale(sub(scale(right, 0 - x), scale(back, y)), by))
+    sit(Seat{..it, at: vec3(to.x, top_at(realm(), to), to.z)})
+
+define top_at(r: Realm, p: Vec3) -> f32:
+    g = ground_at(r.plan.land, p)
+    max(g.high, g.water)
+
+# Down on one's feet: at the mouth of the nearest cave if one is near, or else where one
+# looks. And up again.
+public define go_in():
+    it = seat()
+    r = realm()
+    if it.walks:
+        sit(Seat{..it, walks: false, tilt: 0.5, far: 70, at: vec3(it.at.x, top_at(r, it.at), it.at.z)})
+        return
+    edit at = it.at
+    edit turned = it.turned
+    edit least: f32 = 90
+    loop c in r.caves:
+        loop m in c.mouths:
+            if distance(vec3(m.x, 0, m.z), vec3(it.at.x, 0, it.at.z)) < least:
+                least = distance(vec3(m.x, 0, m.z), vec3(it.at.x, 0, it.at.z))
+                points = c.line.points
+                far_end = distance(vec3(points[0].x, 0, points[0].z), vec3(m.x, 0, m.z)) > 6
+                a = if far_end then points[length(points) - 1] else points[0]
+                b = if far_end then points[max(0, length(points) - 3)] else points[min(2, length(points) - 1)]
+                way = norm(vec3(b.x - a.x, 0, b.z - a.z))
+                at = add(m, scale(way, -9))
+                turned = way_turned(way)
+    y = floor_under(r.caves, ground_of(r.plan.land), vec3(at.x, top_at(r, at) + 0.5, at.z))
+    sit(Seat{..it, walks: true, at: vec3(at.x, y, at.z), turned: turned, tilt: 0.05})
+
+# The number that `look_around` would have come to, for somebody who looks along `way`.
+define way_turned(way: Vec3) -> f32:
+    edit best: f32 = 0
+    edit most: f32 = -2
+    loop k in 0 until 128:
+        a = k / 128 * 6.28319
+        if 0 - sin(a) * way.x - cos(a) * way.z > most:
+            most = 0 - sin(a) * way.x - cos(a) * way.z
+            best = a
+    best
+
+# So many metres ahead and to the right, on the ground, through the mouth of a cave and
+# along its floor, but not through its walls.
+public define walk(ahead: f32, right: f32):
+    it = seat()
+    if not it.walks: return
+    r = realm()
+    ground = ground_of(r.plan.land)
+    way = vec3(right * cos(it.turned) - ahead * sin(it.turned), 0, 0 - right * sin(it.turned) - ahead * cos(it.turned))
+    chest = keep_off(r.caves, ground, add(it.at, vec3(way.x, 1.1, way.z)), 0.9)
+    y = floor_under(r.caves, ground, vec3(chest.x, it.at.y + 1.1, chest.z))
+    # Too steep to climb, or no room for a head.
+    if y > it.at.y + 1.05 or rock_at(r.caves, ground, vec3(chest.x, y + eyes_up, chest.z)) > -0.15: return
+    g = ground_at(r.plan.land, chest)
+    deep = if y > g.high - 0.5 then max(y, g.water - 1.2) else y
+    sit(Seat{..it, at: vec3(chest.x, deep, chest.z)})
+
+define pen(what: number, places: list of Vec3):
+    kind = tools[seat().tool]
+    edit r = realm()
+    slot_set("realm", 0)
+    if what is 0: pen_down(edit r, kind, places[0])
+    else if what is 1: pen_along(edit r, places)
+    else: pen_up(edit r)
+    slot_set("realm", r)
+
+# --- How it is drawn ---
+
+# A square of ground on the card. `key` is another as soon as the ground is.
+# `grows` are the plants on it, a list for each of `all_sprouts`.
+type Square: key: text, land: Copies, water: list of Copies, grows: list of list of Shown
+
+type Drawn: render: Render, still: Given, ground: Look, cover: Look, inside: Look, pool: Look, squares: list of Square, walls: list of Copies, pools: Given, things: list of Given, thing_models: list of Model, plants: list of Given, plant_models: list of Model, forms: list of Model, stones: list of Given, panes: list of Given, lamps: list of Lamp, mouths: Given, eye_day: f32, waits: number, dirty: truth
+
+all_sprouts = [Sprout.trunk, Sprout.fir, Sprout.crown, Sprout.bush, Sprout.palm, Sprout.cactus, Sprout.boulder, Sprout.oak, Sprout.log, Sprout.mushroom, Sprout.tuft, Sprout.flower, Sprout.fern]
+# The last of them are too small to throw shadows.
+with_shade = 10
+all_forms = [Form.block, Form.stone, Form.wedge, Form.pillar, Form.cone]
+all_things = [CaveSort.spike, CaveSort.crystal, CaveSort.shroom, CaveSort.boulder]
+masonry = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.3, fine: 7}
+leaves = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.55, fine: 2.2}
+white = vec3(1, 1, 1)
+
+define begin(_s: Screen) -> Drawn:
+    if slot_get_number("started") is 0:
+        start(7)
+        slot_set("started", 1)
+    nothing: list of Shown = []
+    nowhere = [vec4(0, -10000, 0, 0)]
+    Drawn{
+        render: new_render(), still: keep_data([copy(vec3(0, 0, 0), white, white)]),
+        ground: look(shader_of(stand_painted), shader_of(paint_ground), deep: true),
+        cover: look(shader_of(stand_painted), shader_of(paint_water), deep: true),
+        inside: own_look(shader_of(paint_inside)), pool: own_look(shader_of(paint_pool)),
+        squares: [], walls: [], pools: keep_data(nothing),
+        things: loop _t in all_things: collect keep_data(nothing), thing_models: [model(spike_mesh()), model(crystal_mesh()), model(shroom_mesh()), model(boulder_mesh())],
+        plants: loop _p in all_sprouts: collect keep_data(nothing), plant_models: loop p in all_sprouts: collect model(sprout_mesh(p)),
+        forms: loop f in all_forms: collect model(form_mesh(f)), stones: loop _f in all_forms: collect keep_data(nothing), panes: loop _f in all_forms: collect keep_data(nothing),
+        lamps: [], mouths: keep_data(nowhere), eye_day: 1, waits: 0, dirty: false}
+
+define key_of(t: Tile) -> text: "{t.coarse} {t.i} {t.k} {t.stamp}"
+
+define forget_copies(c: Copies):
+    forget(c.model.corners)
+    forget(c.model.faces)
+    loop name in c.more:
+        if name is "paints": forget(c.more[name])
+
+define painted(m: Mesh, paints: list of Vec4, look: Look, d: Drawn, shade: truth) -> Copies:
+    Copies{..copies(model(m), d.still, matte), look: some(look), more: {"paints": keep_data(paints), "mouths": d.mouths}, shade: shade}
+
+define show_ground(edit d: Drawn, r: Realm, all_new: truth):
+    edit there: list of Square = []
+    edit places: table of number = {}
+    loop i, q in d.squares: places[q.key] = i
+    edit used = loop _q in d.squares: collect false
+    loop t in r.near.tiles:
+        key = key_of(t)
+        old = if all_new and t.coarse < 2 then -1 else get_or(places, key, -1)
+        if old >= 0:
+            there = append(there, d.squares[old])
+            used[old] = true
+        else:
+            paints = loop p in t.paints: collect vec4(p.x, p.y, p.z, 1)
+            land = painted(Mesh{corners: t.ground.corners, faces: open_ground(r.caves, t.ground, t.step)}, paints, d.ground, d, true)
+            edit water: list of Copies = []
+            if length(t.water.faces) > 0:
+                flows = loop i, c in t.water.corners: collect vec4(c.on.x, c.on.y, t.deep[i], 1)
+                water = [painted(t.water, flows, d.cover, d, false)]
+            grows = loop p in all_sprouts: collect loop g in sprouts([t], p) where grown_over(r.caves, g.at): collect g
+            there = append(there, Square{key: key, land: land, water: water, grows: grows})
+    loop i, q in d.squares:
+        if not used[i]:
+            forget_copies(q.land)
+            loop w in q.water: forget_copies(w)
+    d.squares = there
+    loop i in 0 until length(all_sprouts):
+        edit all: list of Shown = []
+        loop q in d.squares: all = all + q.grows[i]
+        d.plants[i] = replace_data(d.plants[i], all)
+
+define show_caves(edit d: Drawn, r: Realm):
+    edit all = new_mesh()
+    edit paints: list of Vec4 = []
+    loop t in r.dug.tiles:
+        first = length(all.corners)
+        loop c in t.walls.corners: all.corners = append(all.corners, c)
+        loop i, p in t.paints: paints = append(paints, vec4(p.x, p.y, p.z, t.walls.corners[i].on.x))
+        loop f in t.walls.faces: all.faces = append(all.faces, Face{a: f.a + first, b: f.b + first, c: f.c + first})
+    mouths = loop c in r.caves:
+        loop m in c.mouths: collect vec4(m.x, m.y, m.z, 1)
+    d.mouths = replace_data(d.mouths, append(mouths, vec4(0, -10000, 0, 0)))
+    loop w in d.walls: forget_copies(w)
+    d.walls = if length(all.faces) > 0 then [painted(all, paints, d.ground, d, true)] else []
+    pools = loop c in r.caves:
+        loop p in c.pools: collect copy(vec3(p.x, p.y - 0.1, p.z), vec3(p.w * 2, 0.2, p.w * 2), vec3(0.04, 0.2, 0.24))
+    d.pools = replace_data(d.pools, pools)
+    loop i, what in all_things:
+        those = loop c in r.caves:
+            loop t in c.things where t.what is what: collect Shown{at: t.at, turned: t.turned, size: t.size, paint: t.paint}
+        d.things[i] = replace_data(d.things[i], those)
+
+# A pane is painted the lightest red there is; at night there is a lamp behind it.
+define is_pane(p: Shown) -> truth: p.paint.x > 0.99
+
+define show_built(edit d: Drawn, r: Realm):
+    d.lamps = []
+    loop i, form in all_forms:
+        all = pieces(r.built, form)
+        d.stones[i] = replace_data(d.stones[i], loop p in all where not is_pane(p): collect p)
+        lit_up = loop p in all where is_pane(p): collect p
+        d.panes[i] = replace_data(d.panes[i], lit_up)
+        loop p in lit_up: d.lamps = append(d.lamps, Lamp{at: add(p.at, turn(p.turned, vec3(0, 0, 0.7))), reach: 5.5, colour: vec3(1.7, 0.85, 0.3)})
+
+# The lamps nearest to what one looks at: more than so many no card has time for.
+define nearest_lamps(all: list of Lamp, at: Vec3, most: number) -> list of Lamp:
+    close = loop l in all where distance(l.at, at) < 75: collect l
+    if length(close) <= most: return close
+    part(sorted(close, order_of{less: (a: Lamp, b: Lamp) -> truth: distance(a.at, at) < distance(b.at, at)}), 0, most)
+
+define eye_of(it: Seat, s: Screen) -> Eye:
+    if it.walks:
+        from = add(it.at, vec3(0, eyes_up, 0))
+        flat = cos(it.tilt)
+        ahead = vec3(0 - sin(it.turned) * flat, 0 - sin(it.tilt), 0 - cos(it.turned) * flat)
+        return Eye{from: from, at: add(from, scale(ahead, 14)), fov: clamp(1.15 * s.height / max(s.width, 1), 1.0, 1.4)}
+    e = eye_round(it.at, it.turned, it.tilt, it.far * max(1, 1.1 / sqrt(s.width / max(s.height, 1))))
+    # Never down in a hill.
+    low = top_at(realm(), e.from) + 2
+    Eye{..e, from: vec3(e.from.x, max(e.from.y, low), e.from.z)}
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    edit d = before
+    use_hands(s)
+    it = seat()
+    eye = eye_of(it, s)
+    # What is near is near to what one looks at, and from high up nothing is.
+    fine = it.fine * (1 - softly(100, 190, if it.walks then 0 else it.far))
+    edit r = realm()
+    slot_set("realm", 0)
+    all_new = slot_get_number("new world") is 1
+    if all_new: slot_set("new world", 0)
+    news = made(edit r, eye.from, it.at, fine, if all_new then 1000 else 2)
+    if news.caves: show_caves(edit d, r)
+    if news.ground or news.caves: show_ground(edit d, r, news.caves)
+    # Stones come a house at a time, and are handed over a few houses at a time.
+    if news.built: d.dirty = true
+    if d.dirty:
+        d.waits += 1
+        if not news.built or d.waits > 5 or r.hold >= 0:
+            show_built(edit d, r)
+            d.waits = 0
+            d.dirty = false
+    slot_set("realm", r)
+
+    # Under ground the eye gets used to the dark.
+    edit day_there: f32 = 1
+    top = high_at(r.plan.land, eye.from)
+    if eye.from.y < top - 0.5:
+        day_there = 0
+        loop c in r.caves:
+            loop m in c.mouths: day_there = max(day_there, 1 - softly(4, 26, distance(m, eye.from)))
+    d.eye_day += (day_there - d.eye_day) * clamp(s.step * 1.6, 0, 1)
+    plain = day(it.hour)
+    light = Daylight{..plain, fog: 900, haze: 0.0009 * d.eye_day, reach: clamp(it.far * 0.9, 60, 150), clouds: 0.5, bright: plain.bright * (1 + 0.9 * (1 - d.eye_day))}
+    v = view(s, eye, light, lamps_now(d, r, it.at, plain.stars))
+    glow = Material{rough: 0.2, metal: 0, glow: 0.3 + light.stars * 2.4, grain: 0.1, fine: 3}
+    edit all: list of Copies = []
+    loop q in d.squares: all = append(all, q.land)
+    all = all + d.walls
+    loop i, m in d.plant_models: all = append(all, Copies{..copies(m, d.plants[i], if i is 6 or i is 0 or i is 8 then masonry else leaves), shade: i < with_shade})
+    loop i, m in d.forms:
+        all = append(all, copies(m, d.stones[i], masonry))
+        all = append(all, copies(m, d.panes[i], glow))
+    materials = [masonry, Material{rough: 0.12, metal: 0, glow: 1.1, grain: 0.35, fine: 3}, Material{rough: 0.6, metal: 0, glow: 0.8, grain: 0.2, fine: 9}, masonry]
+    loop i, m in d.thing_models: all = append(all, Copies{..copies(m, d.things[i], materials[i]), look: some(d.inside), more: {"mouths": d.mouths}, shade: i is 3})
+    all = append(all, Copies{..copies(d.forms[3], d.pools, Material{rough: 0.05, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(d.pool), shade: false})
+    loop q in d.squares: all = all + q.water
+    draw_scene(edit d.render, v, all)
+    d
+
+define lamps_now(d: Drawn, r: Realm, at: Vec3, stars: f32) -> list of Lamp:
+    edit all = if stars > 0.25 then d.lamps else []
+    loop c in r.caves:
+        if d.eye_day < 0.98 or distance(c.low, at) < 200: loop l in c.lights: all = append(all, Lamp{at: l.at, reach: l.reach, colour: l.colour})
+    edit near = nearest_lamps(all, at, 40)
+    it = seat()
+    # Whoever goes under the ground has a torch in their hand.
+    if it.walks and d.eye_day < 0.9: near = append(near, Lamp{at: add(it.at, vec3(cos(it.turned) * 0.5, 1.5, 0 - sin(it.turned) * 0.5)), reach: 17, colour: scale(vec3(9, 5, 2.4), 1 - d.eye_day)})
+    near
+
+define draw_along(s: Screen, v: View):
+    edit places: list of Vec3 = []
+    loop e in s.events:
+        if e.what is "mouse_down" and e.key is "mouse_left" or e.what is "mouse_move" and realm().hold >= 0:
+            choose seen_ground(realm().plan.land, v.eye.from, way_to(v, e.x, e.y), 900):
+                some(p) then:
+                    if e.what is "mouse_down": pen(0, [vec3(p.x, 0, p.z)])
+                    else: places = append(places, vec3(p.x, 0, p.z))
+                none then: 0
+        if e.what is "mouse_up" and e.key is "mouse_left":
+            before: list of Vec3 = slot_get("places", places)
+            if length(before) + length(places) > 0: pen(1, before + places)
+            places = []
+            pen(2, places)
+    # A town takes a while to plan: some ten times a second is enough to see it grow.
+    before: list of Vec3 = slot_get("places", places)
+    waiting = if realm().hold < 0 then [] else before + places
+    if length(waiting) > 0 and monotonic_ms() - slot_get_number("drew") > 90:
+        pen(1, waiting)
+        slot_set("drew", monotonic_ms())
+        slot_set("places", part(waiting, 0, 0))
+    else:
+        slot_set("places", waiting)
+
+define use_hands(s: Screen):
+    loop i, key in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]:
+        if pressed(s, key): take_tool(i)
+    it = seat()
+    if pressed(s, "z"): go_to(moment() - 1)
+    if pressed(s, "g"): go_in()
+    fast = s.step * (if held(s, "shift") then 11 else 5)
+    ahead = (if held(s, "w") then 1 else 0) - (if held(s, "s") then 1 else 0)
+    aside = (if held(s, "d") then 1 else 0) - (if held(s, "a") then 1 else 0)
+    if ahead is not 0 or aside is not 0:
+        if it.walks: walk(ahead * min(fast, 0.6), aside * min(fast, 0.6))
+        else: slide(0 - aside * s.step * 500, ahead * s.step * 500)
+    if held(s, "left") or held(s, "right"): set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 3 + 24) % 24)
+    draws = not it.walks and it.tool < length(tools) - 1
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if draws: draw_along(s, view(s, eye_of(it, s), day(12)))
+    x = (s.mouse_x - last.x) / s.scale
+    y = (s.mouse_y - last.y) / s.scale
+    if held(s, "mouse_right") and not it.walks: slide(x, y)
+    else if held(s, "mouse_right") or not draws and held(s, "mouse_left"): look_around(x, y, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+# As the usual one in `render`, with a colour for every corner. The fourth number is how
+# much daylight gets there.
+define stand_painted(corner: number, _item: number, corners: list of Corner, faces: list of Face, paints: list of Vec4, air: Air) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    c = corners[n]
+    p = paints[n]
+    at = mat_vec4(air.seen, vec4(c.at.x, c.at.y, c.at.z, 1))
+    Surface{at: at, place: c.at, facing: c.facing, paint: vec3(p.x, p.y, p.z), on: vec2(p.w, 0), own: c.at, deep: dot(sub(c.at, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# The air where only so much of the day gets in. Deep down there is a little light left,
+# or nobody would see where they put their feet.
+define in_there(air: Air, much: f32) -> Air:
+    left = 0.05 + 0.95 * much * much
+    Air{..air, sunlight: scale(air.sunlight, much), above: scale(air.above, left), horizon: scale(air.horizon, left), below: scale(air.below, left), haze: air.haze * much}
+
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    away = distance(p, air.eye)
+    near = 1 - softly(25, 120, away)
+    large = noise_slope(scale(p, 0.9))
+    small = noise_slope(scale(p, 5.3))
+    grain = 1 + (large.w - 0.5) * 0.35 + (small.w - 0.5) * 0.55 * near
+    paint = vec3(pow(s.paint.x, 2.2), pow(s.paint.y, 2.2), pow(s.paint.z, 2.2))
+    slope = add(scale(vec3(large.x, large.y, large.z), 0.16), scale(vec3(small.x, small.y, small.z), 0.09 * near))
+    # Down in a cave the rock is rougher, and wet here and there.
+    much = s.on.x
+    facing = uneven(norm(s.facing), slope, 1 + (1 - much) * 2.6)
+    damp = (1 - much) * softly(0.45, 0.7, large.w)
+    k = Skin{colour: scale(paint, grain * (1 - damp * 0.35)), facing: facing, rough: 0.95 - damp * 0.45, metal: 0, glow: 0}
+    here = in_there(air, much)
+    finished(lit(k, s, here, lamps, near_shade, far_shade, open), p, here)
+
+define paint_inside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mouths: list of Vec4) -> Vec4:
+    edit much: f32 = 0
+    loop i in 0 until 8:
+        if i < length(mouths): much = max(much, 1 - softly(4, 26, distance(vec3(mouths[i].x, mouths[i].y, mouths[i].z), s.place)))
+    n = noise_slope(scale(s.own, material.fine))
+    way = norm(sub(s.place, air.eye))
+    facing = uneven(norm(s.facing), vec3(n.x, n.y, n.z), material.grain * 0.5)
+    # What shines is brightest at the edges, as something one sees a little into.
+    edge = pow(1 - abs(dot(way, facing)), 2)
+    k = Skin{colour: scale(s.paint, 1 + (n.w - 0.5) * material.grain), facing: facing, rough: material.rough, metal: 0, glow: material.glow * (0.35 + 0.9 * edge)}
+    here = in_there(air, much)
+    finished(lit(k, s, here, lamps, near_shade, far_shade, open), s.place, here)
+
+# Black water that hardly moves, with all that shines in it once more.
+define paint_pool(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, behind: Picture) -> Vec4:
+    p = s.place
+    here = in_there(air, 0)
+    n = noise_slope(vec3(p.x * 1.1, air.time * 0.25, p.z * 1.1))
+    facing = norm(vec3(n.x * 0.012, 1, n.z * 0.012))
+    way = norm(sub(p, air.eye))
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    seen = mirrored(p, norm(vec3(back.x, abs(back.y), back.z)), here, depths, before, before_air)
+    under = behind_at(p, air, depths, behind)
+    left = exp(0 - max(under.w, 0) * 0.9)
+    edge = 0.05 + 0.95 * pow(1 - max(0 - dot(way, facing), 0), 4)
+    k = Skin{colour: vec3(0.01, 0.05, 0.06), facing: facing, rough: 0.08, metal: 0, glow: 0}
+    own = lit_with(k, s, vec3(0, 0, 0), here, lamps, near_shade, far_shade, open)
+    finished(add(mix(add(own, scale(vec3(under.x * 0.5, under.y * 0.9, under.z), left)), seen, edge), vec3(0, 0, 0)), p, here)
+
+define paint_water(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, behind: Picture) -> Vec4:
+    p = s.place
+    deep = s.paint.z
+    t = air.time * 0.35
+    away = distance(p, air.eye)
+    calm = 1 / (1 + away * 0.012)
+    run_x = s.paint.x * air.time * 0.9
+    run_z = s.paint.y * air.time * 0.9
+    large = noise_slope(vec3((p.x - run_x) * 0.8, (p.z - run_z) * 0.8, t))
+    small = noise_slope(vec3((p.x - run_x) * 2.5, (p.z - run_z) * 2.5, t * 2.2))
+    slope = vec3((large.x + small.x * 0.5) * calm, 0, (large.y + small.y * 0.5) * calm)
+    facing = norm(vec3(slope.x * -0.1, 1, slope.z * -0.1))
+    way = scale(sub(p, air.eye), 1 / away)
+    mirror = 0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)
+    sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
+    light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
+    edit under = behind_at(add(p, scale(slope, 0.25 * clamp(deep, 0, 1))), air, depths, behind)
+    if under.w < 0: under = behind_at(p, air, depths, behind)
+    through = max(under.w, 0) + softly(1.5, 5, deep) * 30
+    left = vec3(exp(0 - through * 0.6), exp(0 - through * 0.2), exp(0 - through * 0.16))
+    own = times(mix(vec3(0.04, 0.17, 0.16), vec3(0.008, 0.055, 0.085), softly(0, 4, deep)), light)
+    body = add(times(vec3(under.x, under.y, under.z), left), times(own, sub(white, left)))
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    seen = mirrored(p, norm(vec3(back.x, abs(back.y), back.z)), air, depths, before, before_air)
+    glitter = scale(air.sunlight, 9 * sun * pow(max(dot(back, air.sun), 0), 420))
+    edge = deep + (noise(vec3(p.x * 1.6, p.z * 1.6, t)) - 0.5) * 0.2
+    foam = clamp(1 - softly(0.02, 0.14, edge), 0, 1)
+    finished(mix(add(mix(body, seen, mirror), glitter), scale(light, 0.8), foam * 0.7), p, air)
+
+# --- Is it the same everywhere? ---
+
+# Everything there is in one number: one stone a hair off, and it is another.
+define sum_of(r: Realm) -> number:
+    edit sum = 0
+    loop form in all_forms:
+        loop p in pieces(r.built, form): sum = (sum * 31 + to_whole(p.at.x * 4096) + to_whole(p.at.y * 4096) * 7 + to_whole(p.at.z * 4096) * 13 + to_whole(p.paint.x * 65536)) % 1000000007
+    loop t in r.dug.tiles:
+        edit here = 0
+        loop i, c in t.walls.corners: here = (here * 31 + to_whole(c.at.x * 4096) + to_whole(c.at.y * 4096) * 7 + to_whole(c.facing.x * 65536) + to_whole(t.paints[i].x * 65536)) % 1000000007
+        sum = (sum + here) % 1000000007
+    loop c in r.caves:
+        loop t in c.things: sum = (sum * 31 + to_whole(t.at.x * 4096) + to_whole(t.at.y * 4096) * 7 + to_whole(t.turned.x * 65536)) % 1000000007
+    sum
+
+public define sum() -> number: sum_of(realm())
+
+# Draws a town, a forest and a cave of its own, and makes all of it.
+public define do_all():
+    edit r = realm()
+    slot_set("realm", 0)
+    loop kind in ["town", "forest", "cave"]:
+        x = if kind is "town" then 90 else if kind is "forest" then 100 else -20
+        pen_down(edit r, kind, vec3(x, 0, 60))
+        loop i in 1 to 12: pen_along(edit r, [vec3(x + i * 6, 0, 60 + i)])
+        pen_up(edit r)
+    # First plainly, so that it does not matter what was near before.
+    loop i in 0 until 2:
+        r.late = true
+        _ = made(edit r, vec3(0, 60, 60), vec3(0, 0, 0), i * 60, 100000)
+    slot_set("realm", r)
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("One line is enough", 1280, 800, begin, frame)
+
+define count_up():
+    a = monotonic_ms()
+    start(7)
+    b = monotonic_ms()
+    edit r = realm()
+    slot_set("realm", 0)
+    _ = made(edit r, vec3(60, 60, 60), vec3(0, 0, 0), 0, 100000)
+    c = monotonic_ms()
+    _ = made(edit r, vec3(60, 60, 60), vec3(0, 0, 0), 70, 100000)
+    d = monotonic_ms()
+    edit stones = 0
+    loop form in all_forms: stones += length(pieces(r.built, form))
+    edit faces = 0
+    loop t in r.dug.tiles: faces += length(t.walls.faces)
+    print_line("{length(r.lines)} lines became {length(r.plan.small)} smaller ones in {b - a} ms")
+    print_line("{length(r.near.tiles)} squares of ground, {length(r.dug.tiles)} cubes of cave with {faces} faces and all buildings plainly in {c - b} ms")
+    print_line("{stones} stones, tiles and planks for what is near in {d - c} ms")
+    slot_set("realm", r)
+    do_all()
+    print_line("sum {sum()}")
