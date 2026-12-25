@@ -296,9 +296,9 @@ i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
 }
 
 /* One of the smaller versions of one layer, out of the kept list `from`. */
-i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+i64 gpu_layers_fill(i64 which, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
     @autoreleasepool {
-        id<MTLTexture> to = thing_at(id).picture;
+        id<MTLTexture> to = thing_at(which).picture;
         NSUInteger w = MAX(to.width >> level, 1), h = MAX(to.height >> level, 1), side = (NSUInteger)pixels_side(format);
         pass_end();
         id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
