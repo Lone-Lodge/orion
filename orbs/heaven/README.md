@@ -38,7 +38,7 @@ draw_scene(edit r, v, solid + [sky] + what_one_sees_through)
 
 1. The air's own light goes into a picture of the whole sky, only when the sun has moved.
 2. How much of the sun comes through the clouds to the land, 16 kilometres across.
-3. Clouds are followed along one way for each square of four by four pixels, and the light towards
+3. Clouds are followed along one way for each square of four by four pixels, or fewer in a small picture, and the light towards
    the sun from each place there. What lies between is there since the pictures before, moved to
    where it is seen now.
 4. A sixteenth of a round picture of the sky with its clouds, for water and what shines.
