@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
+  water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
+  (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
+- **`hero` swims and dives** - up with jump, down with grab, and out of the water on a beach, a quay or a boat. `water_at`
+  in `adventure` tells it how high the water stands.
 - **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
   near by and one for far away. `examples/playset` is a land with towns and castles of them.
 - **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has

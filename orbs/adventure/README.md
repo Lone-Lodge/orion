@@ -39,6 +39,8 @@ way. E takes and lets go, F throws. The mouse turns the view while it is pressed
   `begin_again`. Who falls `a.deepest` metres, 40 if you say nothing, begins again.
 - **`water_at(edit a, high)`**, before `go_on`, says how high a sea or a lake stands where the figure
   is: it wades and swims by itself, the button for jumping is up in deep water and the one for taking is down.
+- **`a.told = some(hands)`** makes the figure do that instead of what the player says, who then steers something
+  else, such as a boat. `none` gives it back.
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
