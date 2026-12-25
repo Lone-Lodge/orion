@@ -422,6 +422,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
   before it draws fewer pixels, and does not keep fewer where that made nothing faster.
+- **`render` on a telephone** - pictures that were late while a land was laid out made it coarse for good. It gets its
+  pixels back, holds 60 pictures a second and gives what is left to finer pixels.
 - **`render` with few pixels** - a picture made more than twice as large no longer has hairs along its
   edges.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
