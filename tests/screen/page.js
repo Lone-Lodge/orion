@@ -41,7 +41,7 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|ui: drawn|glb: drawn|vfx: flown|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|ui: drawn|inspect: drawn|glb: drawn|vfx: flown|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   await browser.close();
   server.close();

@@ -1,0 +1,52 @@
+# inspect
+
+Look inside a game while it runs: its things as a tree, and what each is made of. Press a
+thing in the picture and it is found in the tree, or the other way round. Change a value and
+see it at once.
+
+```orion
+play_open(Play{title: "The cove", ...}, sights)       # instead of `play(Play{...})`
+
+define sights(g: Game, s: Screen) -> Sights:
+    eye = eye_now(g)
+    boxes = loop b in g.boats: collect thing_box(b.path, b.at, vec3(2, 1, 5))
+    Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: boxes}
+```
+
+`sights` is all it has to be told: the eye the picture is drawn with, and a box around each
+thing that can be seen. `thing_box_round` makes the box of a thing that is only made of others,
+as a house of walls and a roof. `examples/inspect` is a whole program.
+
+**F1**, or `Look inside` in the corner, opens it.
+
+- **Press** a thing to choose it. Pressing once more takes what is behind it, or what it is
+  made of. A press goes to the game too, except on what is chosen and its arrows.
+- **Pull** the arrows, or the thing itself along the ground. That needs a part called `at`, a
+  `Vec3` that counts from what the thing is under.
+- **Values** go by their type: numbers are dragged sideways or written, a colour is seen, and
+  one of several is chosen among them. A part whose name has `colour` or `paint` in it is a colour.
+- **Everything is written in the scene's file**, with [`bridge`](../bridge/README.md): the
+  comments stay, a wrong value is refused with the reason, and `Undo` takes back a hundred
+  changes. `Keep` writes how the game has it now, as where a boat has sailed.
+- **Time** stops, takes one step, or goes back a second.
+- **What the game made itself**, and only told of in `sights`, is there to look at but not
+  to change.
+
+It works in a window, in a page and on a telephone, where it takes the lower part.
+
+| | |
+|---|---|
+| a whole game | `play_open` |
+| what the game tells | `Sights` `ThingBox` `thing_box` `thing_box_round` |
+| in a loop of your own | `Inspector` `new_inspector` `look_inside` `draw_inspector` |
+
+In a loop of your own, call `look_inside` once a picture before the steps, with the bridge, and give
+the game the screen it answers; call `draw_inspector` when all else is drawn.
+
+## Watch out for
+
+- **In a game that is handed over there is nothing to open**, as there is no bridge. A page of
+  your own shows it when it is built with `orbit web --live`.
+- **A box is all it knows of a shape**, so a press in the corner of a box takes a thing that is
+  round. The ground does not hide what stands on it.
+- The tree is put in order anew for each picture while it is open.
