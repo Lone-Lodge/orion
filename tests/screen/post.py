@@ -1,4 +1,4 @@
-# Makes arm.glb in Blender: blender -b -P make_arm.py
+# Makes post.glb in Blender: blender -b -P post.py
 # A post of two bones that bends in "Wave" and grows in "Grow", with a picture on it, and a
 # lamp that hangs in the upper bone and is no part of the bent mesh.
 import bpy, math, os
@@ -89,4 +89,4 @@ for name in ('Wave', 'Grow'):
     track.name = name
     track.strips.new(name, 0, action)
 rig.animation_data.action = None
-bpy.ops.export_scene.gltf(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arm.glb'), export_format='GLB')
+bpy.ops.export_scene.gltf(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'post.glb'), export_format='GLB')

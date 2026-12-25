@@ -27,7 +27,7 @@ server.listen(0, '127.0.0.1', async () => {
   await page.mouse.up();
   await page.keyboard.press('a');
   await page.mouse.wheel(0, -100);
-  while (Date.now() < until && !/seen:|can grow|render: drawn|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|glb: drawn|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   await browser.close();
   server.close();

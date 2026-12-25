@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
+  movements: thousands that stand still, or each in a stance of its own, bent by the card.
+- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
+  stereo, once or going round, at any speed.
+- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
+- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.

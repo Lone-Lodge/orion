@@ -1,0 +1,107 @@
+# What the orb `glb` reads and draws, by a post of two bones that Blender made: it bends in
+# "Wave", grows in "Grow", and has a lamp hanging in the upper bone. post.py makes the file
+# anew. tools/screen_test.sh runs this.
+
+use glb
+use gpu
+use math
+use render
+use shape
+
+wide = 96
+high = 64
+
+define near(a: f32, b: f32) -> truth: abs(a - b) < 0.01
+
+define post_of(bytes: text) -> Glb:
+    choose read_glb(bytes):
+        ok(g) then g
+        error(why) then:
+            print_line(why)
+            Glb{parts: [], nodes: [], grips: [], movements: [], images: []}
+
+define what_is_in(bytes: text, post: Glb):
+    names = movement_names(post)
+    require length(post.parts) is 2 and length(names) is 2 and has(names, "Wave") and has(names, "Grow")
+    require near(movement_length(post, "Wave"), 2)
+
+    # As it was made: two metres high, and the lamp is 0.2 on top of it.
+    rest = whole_mesh(post, at_rest(post))
+    require near(box_of(rest).high.y, 2.2) and near(box_of(rest).low.y, 0) and near(box_of(rest).high.x, 0.2)
+    loop c in rest.corners: require near(magnitude(c.facing), 1)
+    require near(mat_point(held_at(post, at_rest(post), "high"), vec3(0, 0, 0)).y, 1)
+
+    # After a second the upper half lies down, a metre up, and the lamp with it.
+    bent = stance(post, "Wave", 1)
+    lying = box_of(whole_mesh(post, bent))
+    require near(lying.high.y, 1.2) and near(max(lying.high.z, 0 - lying.low.z), 1.2)
+    lamp = mat_point(held_at(post, bent, "Lamp"), vec3(0, 0, 0))
+    require near(lamp.y, 1) and near(abs(lamp.z), 1.1)
+    # Half way there in time and half way there as a mix are the same.
+    slanted = box_of(whole_mesh(post, mix_stance(at_rest(post), bent, 0.5))).high.y
+    require slanted > 1.7 and slanted < 2
+    # It goes round, or stays where it ends.
+    require near(box_of(whole_mesh(post, stance(post, "Wave", 3))).high.y, 1.2)
+    require near(box_of(whole_mesh(post, stance(post, "Wave", 3, once: true))).high.y, 2.2)
+    require near(box_of(whole_mesh(post, stance(post, "Grow", 1))).high.y, 3.4)
+
+    # Its picture is blue at the top and red at the bottom, and only the lamp glows.
+    striped = if post.parts[0].look.sheet >= 0 then post.parts[0] else post.parts[1]
+    lamps = if post.parts[0].look.sheet >= 0 then post.parts[1] else post.parts[0]
+    image = post.images[striped.look.sheet]
+    require image.width is 4 and image.height is 8 and image.pixels[0] is 4294901760 and image.pixels[31] is 4278190335
+    require striped.look.glow is vec3(0, 0, 0) and lamps.look.glow.x is 1 and lamps.look.metal is 1
+
+    # Wherever the file is cut off or wrong it is refused or read, and nothing stops.
+    all = bytes_of(bytes)
+    loop i in 0 until length(all) // 97: _ = read_glb(text_of(part(all, 0, i * 97)))
+    loop i in 0 until length(all) // 13:
+        edit wrong = all
+        wrong[i * 13] = 255 - wrong[i * 13]
+        choose read_glb(text_of(wrong)):
+            ok(g) then _ = whole_mesh(g, at_rest(g))
+            error(_why) then _ = 0
+
+# How much more red than blue there is where a place in the world is drawn.
+define red_over_blue(v: View, at: Vec3) -> number:
+    across = (at.x - v.eye.at.x) / 4 / (sin(0.4) / cos(0.4)) * high / 2
+    up = (at.y - v.eye.at.y) / 4 / (sin(0.4) / cos(0.4)) * high / 2
+    c = screen_pixels()[(high // 2 - to_whole(up)) * wide + wide // 2 + to_whole(across)] as number
+    c % 256 - c // 65536 % 256
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+define main() -> number:
+    bytes = embed "post.glb"
+    post = post_of(bytes)
+    what_is_in(bytes, post)
+    print_line("ok   the file is read as it was made, and stands or falls whole")
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit r = new_render(1)
+    edit posts = on_card(post)
+    # From four metres away, straight on.
+    v = View{width: wide, height: high, time: 0, step: 0, eye: Eye{from: vec3(0, 1, 4), at: vec3(0, 1, 0), fov: 0.8}, light: Daylight{..day(12), sun: norm(vec3(0, 1, 2)), clouds: 0}, lamps: []}
+    edit wrong = 0
+    low = vec3(0, 0.5, 0)
+    top = vec3(0, 1.6, 0)
+
+    draw_scene(edit r, v, copies_of(posts, data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])))
+    wrong += tell("its picture is laid on the right way up", red_over_blue(v, low) > 60 and red_over_blue(v, top) < -60, "{red_over_blue(v, low)} below, {red_over_blue(v, top)} above")
+    nothing = red_over_blue(v, vec3(1, 1.6, 0))
+    left = vec3(-1, 0, 0)
+    draw_scene(edit r, v, actors_of(edit posts, [actor(left, stance(post, "Wave", 1)), actor(vec3(1, 0, 0), stance(post, "Grow", 1))]))
+    wrong += tell("each stands in a stance of its own", abs(red_over_blue(v, add(left, top)) - nothing) < 20 and red_over_blue(v, vec3(1, 1.6, 0)) < -60, "{red_over_blue(v, add(left, top))} and {red_over_blue(v, vec3(1, 1.6, 0))}, {nothing} with nothing there")
+    # Fewer than there is room for, and then more.
+    draw_scene(edit r, v, actors_of(edit posts, [actor(left, at_rest(post))]))
+    wrong += tell("one that is gone is not drawn", red_over_blue(v, add(left, top)) < -60 and abs(red_over_blue(v, vec3(1, 1.6, 0)) - nothing) < 20, "{red_over_blue(v, add(left, top))} and {red_over_blue(v, vec3(1, 1.6, 0))}")
+    draw_scene(edit r, v, actors_of(edit posts, loop i in 0 until 5: collect actor(vec3(i * 0.5 - 1, 0, 0), at_rest(post))))
+    wrong += tell("there is room for more", red_over_blue(v, vec3(1, 1.6, 0)) < -60, "{red_over_blue(v, vec3(1, 1.6, 0))}")
+    card_stop()
+    print_line("glb: drawn")
+    if wrong > 0 then 1 else 0
