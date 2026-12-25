@@ -63,7 +63,7 @@ else
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
-    judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel"
+    judge "page, window" "$work/window.page.txt" "seen: mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, mouse_down mouse_left, mouse_up mouse_left, text å, key_down backspace, key_up backspace, mouse_down mouse_left, mouse_up mouse_left, key_down z, text z, key_up z"
 fi
 [ "$fail" = 0 ] && echo "screen: ok"
 exit $fail
