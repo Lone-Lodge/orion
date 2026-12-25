@@ -86,7 +86,8 @@ can ask, and web pages that try are hung up on.
 ## Watch out for
 
 - **The game's value is written down when the code changes**, so it cannot hold a function.
-  When one of its types has changed the game begins again, and says so.
+  When one of its types has changed the game goes on with what it had, a new field is 0,
+  `""` or `false`, and `back` does not reach to before the change.
 - **Everything that changes is in the game's value**, or `back` does not take it back.
 - **Moments take room.** The last 120 steps are kept, and one in 60 of those before. With
   100,000 objects that is about half a millisecond a step and 350 MB; set

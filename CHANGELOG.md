@@ -82,7 +82,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   handed over. `examples/bridge` shows it.
 - **`orbit run` follows the code.** Change a game while it runs and save: the new version takes
   over with the same step, the same places and the same window. A fault in the code leaves
-  the game as it was. It works for programs with a bridge or a window.
+  the game as it was, and a changed type keeps what it can. It works for programs with a
+  bridge or a window.
 - **`orbit run --page`** - the same in a web page: new code, changed files and `orbit ask`
   reach the game in the browser while it runs.
 - **`play` orb** - a whole game in one call: window, scene, sixty steps a second, and all of

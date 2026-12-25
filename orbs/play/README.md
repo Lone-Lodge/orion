@@ -43,7 +43,8 @@ None of this is in a game that is built to be handed over.
 - **All that changes is in `Game`, and only data.** It is kept for going back in time, and
   handed to the next version of the code, so it cannot hold a function, and nothing from the
   graphics card: models and pictures belong in `Art`.
-- **A changed type begins the game again**, since the old one no longer fits.
+- **A changed type keeps what it can.** A new field is 0, `""` or `false` in the game that
+  runs, and `orbit ask back` does not reach to before the change.
 - Every step is just as long, so the same keys give the same game. When the computer
   cannot take more than five steps for a picture, the game slows down instead.
 - A function of your own called `draw` hides the one in `gpu`, so call it something else.

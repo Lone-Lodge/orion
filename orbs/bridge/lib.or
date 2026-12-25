@@ -15,6 +15,7 @@
 use log (channel, warn)
 use net (connect_within, send_raw, recv, close, set_timeout)
 use png
+use save (carried_over, saved_bytes)
 
 external define live_on() -> int
 external define live_open(port: int) -> int
@@ -32,7 +33,11 @@ external define live_leave() -> int
 type BridgeMoment given game: at_step: number, was: game
 
 # What a version of the game leaves to the next one.
-type BridgeLeft given game: left_step: number, stands_still: truth, now: game, moments: list of BridgeMoment<game>
+type BridgeLeft given game: now: game, moments: list of BridgeMoment<game>
+
+# `whole` is a packed BridgeLeft, for a version with the same types. `saved` is the game
+# alone, for one whose types have changed.
+type BridgeState: left_step: number, stands_still: truth, whole: text, saved: text
 
 # Something the game is asked that the bridge has no answer to.
 public type Question: asker: number, text: text
@@ -569,15 +574,28 @@ define take_over given game, parts (edit live: Bridge<game, parts>, edit g: game
     _ = file_write("{live.follow}/want", "{live.version}")
     wait_for(path)
     if is_written(path):
-        choose file_read(path) as result BridgeLeft<game>:
-            ok(left) then
-                g = left.now
-                live.at_step = left.left_step
-                live.is_paused = left.stands_still
-                live.kept = left.moments
-            error(_why) then warn(channel("bridge"), "what the game keeps has another shape in this version, so it begins again", "")
+        choose file_read(path) as result BridgeState:
+            ok(state) then
+                live.at_step = state.left_step
+                live.is_paused = state.stands_still
+                go_on_from(edit live, edit g, state)
+            error(why) then warn(channel("bridge"), "the version before this one left nothing to go on from, so the game begins again: {why}", "")
     _ = file_write("{live.follow}/took.{live.version}", "")
     if live.port > 0: live.door = opened(live.port)
+
+define go_on_from given game, parts (edit live: Bridge<game, parts>, edit g: game, state: BridgeState):
+    choose state.whole as result BridgeLeft<game>:
+        ok(left) then
+            g = left.now
+            live.kept = left.moments
+        error(_other_types) then
+            choose carried_over(state.saved, g):
+                ok(kept) then
+                    g = kept
+                    warn(channel("bridge"), "a type has changed, so the game goes on, but not back to before this", "")
+                error(why) then
+                    live.at_step = 0
+                    warn(channel("bridge"), "a type has changed so that the game begins again: {why}", "")
 
 define leave_if_asked given game, parts (edit live: Bridge<game, parts>, g: game):
     if not is_written("{live.follow}/want"): return
@@ -589,7 +607,7 @@ define leave_if_asked given game, parts (edit live: Bridge<game, parts>, g: game
     moments = part(live.kept, max(0, many - room), many)
     path = "{live.follow}/state.{said}"
     _ = live_shut()
-    _ = live_hand(path, pack(BridgeLeft{left_step: live.at_step, stands_still: live.is_paused, now: g, moments: moments}))
+    _ = live_hand(path, pack(BridgeState{left_step: live.at_step, stands_still: live.is_paused, whole: pack(BridgeLeft{now: g, moments: moments}), saved: saved_bytes(g)}))
     # With a window, the last picture stands until the new one has its first.
     seen = if is_written("{live.follow}/place") then "up" else "took"
     wait_for("{live.follow}/{seen}.{said}")
