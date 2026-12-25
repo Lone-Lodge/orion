@@ -118,7 +118,8 @@ async function same_fall(name) {
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
   const program = host.start(instance);
-  program.start();
+  // `dents` starts in full, or in the light form for phones.
+  program.start(0n);
   program.do_all();
   // The time slider hands over whole numbers, and gets them back.
   if (program.now_at && typeof program.now_at() !== 'bigint') throw new Error('now_at does not give a whole number');
@@ -126,6 +127,12 @@ async function same_fall(name) {
   // As the page's time slider does it: a whole number is a BigInt there.
   if (name === 'seekers') program.turn_back(BigInt(program.now_at() - 5n));
   if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
+  if (name === 'dents') {
+    program.start(1n);
+    program.do_all();
+    const light = String(program.sum());
+    if (light !== (/light: .*sum (\d+)/.exec(native) || [])[1]) throw new Error(`the light form gives ${light} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
+  }
 }
 
 // A village burns, spreads its fire and falls the same way in a page.
@@ -460,7 +467,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'tower', 'seekers', 'market']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'tower', 'seekers', 'market', 'dents']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await savesInPage().catch((e) => wrong.push(`saved games in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
