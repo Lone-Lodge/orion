@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Einar</title>
+<meta name="claude:search" content="Einar, a film character by Blender Studio, alive in 3D in the browser: 48,000 hairs, wrinkles, wet eyes. Turn him, give him feelings, let him speak, choose film light or daylight. A digital human in real time.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light; --ink: #24302d; --paper: #f1f2ec; --red: #a63d2b; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+  body { background: #0b0c0d; color: var(--ink); font: 16px/1.4 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; -webkit-touch-callout: none; }
+  header { position: fixed; left: 12px; top: 12px; max-width: min(330px, 100% - 24px); padding: 8px 14px 10px; border-radius: 6px; background: #f1f2ecd9; pointer-events: none; }
+  h1 { margin: 0; font-size: clamp(19px, 3vw, 25px); line-height: 1.1; font-weight: 700; }
+  p { margin: 2px 0 0; font-size: 14px; }
+  footer { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(560px, 100% - 24px); padding: 8px; border-radius: 6px; background: #f1f2eceb; box-shadow: 0 6px 24px #1a222044; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; user-select: none; -webkit-user-select: none; }
+  .row { display: flex; gap: 4px; }
+  .row > button { flex: 1; }
+  #feelings { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  button, #words { font: inherit; font-size: 15px; color: inherit; border: 0; border-radius: 4px; min-height: 44px; padding: 4px 6px; }
+  button { background: #24302d14; cursor: pointer; }
+  button[aria-pressed=true] { background: var(--red); color: #fff; }
+  #words { flex: 1 1 0; min-width: 0; font-size: 16px; padding: 4px 12px; background: #fff; }
+  form button { flex: 0 0 auto !important; padding: 4px 14px; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outline-offset: 1px; }
+  small { opacity: .75; font-size: 11px; padding: 0 8px; }
+  label { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 14px; }
+  input[type=range] { flex: 1; min-width: 0; height: 32px; margin: 0; accent-color: var(--red); }
+  /* On a wide screen the panel is beside the face, not on its chin. */
+  @media (max-width: 520px) { #feelings { grid-template-columns: repeat(3, 1fr); } button { min-height: 40px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<header><h1 id="title">Einar</h1><p id="hint" role="status"></p></header>
+<footer id="panel">
+  <div id="feelings"></div>
+  <div class="row"><button id="act" aria-pressed="false"></button><button id="day" aria-pressed="false"></button></div>
+  <form class="row" id="form"><input id="words" maxlength="200" autocomplete="off"><button id="say"></button></form>
+  <label><span id="sun_word"></span><input id="sun" type="range" min="0" max="1" step="0.005" value="0"></label>
+  <small>Einar (CC-BY) Blender Foundation | studio.blender.org</small>
+</footer>
+<script src="orion_host.js"></script>
+<script src="orion_screen.js"></script>
+<script>
+{
+const swedish = navigator.language.startsWith('sv');
+const words = swedish ? {
+  wait: 'Einar vaknar …', fault: 'Det gick inte att starta: ', act: 'Skådespela', day: 'Dagsljus', say: 'Säg', sun: 'Ljus',
+  feelings: ['Glad', 'Ledsen', 'Arg', 'Rädd', 'Förvånad', 'Äcklad'], first: 'Jag har sett värre stormar än den här.', ask: 'Vad ska Einar säga?',
+  hint: 'Dra för att vrida, nyp för att gå nära. Välj flera känslor på en gång.',
+} : {
+  wait: 'Einar is waking …', fault: 'It did not start: ', act: 'Act', day: 'Daylight', say: 'Say', sun: 'Light',
+  feelings: ['Glad', 'Sad', 'Angry', 'Afraid', 'Amazed', 'Disgusted'], first: 'I have seen worse storms than this.', ask: 'What shall Einar say?',
+  hint: 'Drag to turn him, pinch to come close. Choose several feelings at once.',
+};
+const $ = (id) => document.getElementById(id);
+document.documentElement.lang = swedish ? 'sv' : 'en';
+for (const id of ['act', 'day', 'say']) $(id).textContent = words[id];
+$('sun_word').textContent = words.sun;
+$('words').value = words.first;
+$('words').setAttribute('aria-label', words.ask);
+$('feelings').innerHTML = words.feelings.map((word, i) => `<button type="button" data-feeling="${i}" aria-pressed="false">${word}</button>`).join('');
+$('hint').textContent = words.wait;
+
+const canvas = $('view');
+// What is written in the box is not for the game's keys.
+for (const name of ['keydown', 'keyup', 'keypress']) addEventListener(name, (e) => { if (e.target !== canvas && e.target !== document.body) e.stopImmediatePropagation(); }, { capture: true });
+
+async function run() {
+  const file = await (await fetch('einar.wasm')).arrayBuffer();
+  let fault = '';
+  // A picture first, so that the words are seen while he is made.
+  const picture = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then, 30)));
+  await picture();
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const { exports: einar } = await orionScreen(canvas, file, (text, wrong) => {
+    if (!wrong) return console.log(text);
+    fault += text;
+    $('hint').textContent = words.fault + fault;
+  });
+  if (fault) return;
+  if (phone) einar.start_light();
+  if (!swedish) einar.speak_english();
+  $('hint').textContent = words.hint;
+  const turns = (id, tell) => $(id).addEventListener('click', () => {
+    const now = $(id).getAttribute('aria-pressed') !== 'true';
+    $(id).setAttribute('aria-pressed', now);
+    tell(now ? 1n : 0n);
+  });
+  turns('act', (now) => einar.act(now));
+  turns('day', (now) => einar.by_day(now));
+  $('feelings').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const felt = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', felt);
+    einar.give(BigInt(b.dataset.feeling), felt ? 1 : 0);
+  });
+  $('sun').addEventListener('input', () => einar.put_sun(Number($('sun').value)));
+  $('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    for (const byte of new TextEncoder().encode($('words').value)) einar.type_in(BigInt(byte));
+    einar.say_it();
+    if (phone) $('words').blur();
+  });
+  // Two fingers bring him closer.
+  const down = new Map();
+  let wide = 0;
+  const apart = () => { const [a, b] = [...down.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  canvas.addEventListener('pointerdown', (e) => { down.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (down.size === 2) wide = apart(); });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!down.has(e.pointerId)) return;
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (down.size !== 2) return;
+    const now = apart();
+    if (wide > 0) einar.look_around(0, 0, now / wide);
+    wide = now;
+  });
+  for (const name of ['pointerup', 'pointercancel']) addEventListener(name, (e) => down.delete(e.pointerId));
+}
+run().catch((e) => { $('hint').textContent = words.fault + e.message; console.error(e); });
+}
+</script>
+</body>
+</html>
