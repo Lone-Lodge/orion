@@ -6,9 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
-  browser, and `load_game` opens it in later versions too: fields are found by name, and what is
-  new is told rather than guessed.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
@@ -58,6 +62,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`scene` orb** - things made of parts and from templates, put in a `world`, and changed
   there while the program runs. `examples/scene` shows it.
 - **`assets` orb** - files read in the background, in a page too.
+- **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
+  browser, and `load_game` opens it in later versions too: fields are found by name, and what is
+  new is told rather than guessed.
 - **`rules` orb** - draw a line and rules build the rest: walls with towers and gates,
   houses with wings, windows and roofs, roads. Only what is near a change is built again,
   so it can follow a finger, and a rule of your own is a function from a part to parts.

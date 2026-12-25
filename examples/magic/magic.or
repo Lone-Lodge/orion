@@ -1,0 +1,804 @@
+# A glade at dusk where fire, rain, lightning, frost and wind meet. Everything that they do
+# to somebody, and to each other, stands in magic.rules and can be changed while it runs.
+#
+#   orbit run magic.or           in a window: 1 to 7 choose, 8 asks why, Z goes three
+#                                seconds back, F lets them fight
+#   orbit run magic.or -- count  how long a step takes, and where it all ended up
+#   orbit web magic.or           for the page, where index.html has the buttons and the rules
+#
+# `ability` knows who burns and why, `motion` and `physics` who walks and who falls, and
+# `vfx` and `render` show it.
+
+use ability
+use motion
+use physics
+use render
+use shape
+use vfx
+use window
+
+type Bolt: from: Vec3, to: Vec3, left: f32
+
+# `at` is where everybody is for the rules, one metre up. `you` is the one who does what the
+# player does.
+type Glade: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, fx: Effects, at: Column<Vec3>, goals: Column<Vec3>, gone: Column<f32>, burnt: Column<f32>, you: Id, things: list of Id, clouds: list of Id, made: number, steps: number, fights: truth
+
+# What was seen of the steps since the last picture.
+type Seen: word: text, at: Vec3
+
+tick = 0.016666667
+wide = 34.0
+land_steps = 68
+people = 44
+pond_at = Vec3{x: -7, y: 0, z: 2}
+pond_wide = 3.4
+
+# --- The ground ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+define wave(x: f32, long: f32) -> f32: round_at(x / long).x
+
+# Flat in the middle, with soft hills around it and a hollow for the pond.
+define hill(x: f32, z: f32) -> f32:
+    far = sqrt(x * x + z * z)
+    away = clamp((far - 11) / 10, 0, 1)
+    edge = clamp((far - 20) / 14, 0, 1)
+    dx = x - pond_at.x
+    dz = z - pond_at.z
+    deep = clamp(1.25 - sqrt(dx * dx + dz * dz) / pond_wide, 0, 1)
+    away * away * (0.5 + 0.4 * wave(x + z * 0.3, 19) + 0.35 * wave(z - x * 0.4, 13)) + edge * edge * 3.4 - 0.5 * deep * (2 - deep)
+
+define ground(p: Vec3) -> f32: hill(p.x, p.z)
+
+# --- Who is there ---
+
+woods = [vec3(0.75, 0.2, 0.13), vec3(0.12, 0.32, 0.55)]
+names = ["Alva", "Bo", "Cleo", "Dag", "Ebbe", "Frej", "Gry", "Hedda", "Ivar", "Juni", "Kaj", "Liv", "Moa", "Nils", "Odd", "Pia", "Rut", "Sixten", "Tyra", "Ulf", "Vera", "Ylva", "Ada", "Ossian"]
+
+define somewhere(n: number) -> Vec3:
+    way = round_at(dice(n))
+    far = 3 + sqrt(dice(n + 77)) * 12
+    vec3(way.x * far, 0, way.y * far)
+
+define is_mage(slot: number) -> truth: slot % 5 is 2
+
+define add_figure(edit g: Glade, book: Book, new: truth):
+    n = g.made
+    g.made += 1
+    id = create(edit g.who)
+    way = round_at(dice(n * 3 + 1))
+    at = if new then somewhere(n * 3) else vec3(way.x * 22, 0, way.y * 22)
+    side = n % 2
+    f = figure(person(1.55 + dice(n) * 0.3, 0.8 + dice(n + 9) * 0.5), vec3(at.x, ground(at), at.z), vec3(0 - way.x, 0, 0 - way.y), scale(woods[side], 0.8 + dice(n + 5) * 0.5))
+    put(edit g.crowd.figures, g.who, id, f)
+    put(edit g.at, g.who, id, vec3(at.x, f.at.y + 1, at.z))
+    put(edit g.goals, g.who, id, somewhere(n * 3 + 2))
+    put(edit g.burnt, g.who, id, 0)
+    take_part(edit g.fx, book, g.who, id, side + 1, ["person"])
+
+define add_thing(edit g: Glade, book: Book, state: text, at: Vec3, shape: Shape, mass: f32) -> Id:
+    id = create(edit g.who)
+    place = vec3(at.x, ground(at) + at.y, at.z)
+    put(edit g.bodies, g.who, id, Body{..body(shape, place), mass: mass, grip: 0.8, drag: 0.2})
+    put(edit g.at, g.who, id, place)
+    put(edit g.burnt, g.who, id, 0)
+    take_part(edit g.fx, book, g.who, id, 0, [state])
+    g.things = append(g.things, id)
+    id
+
+hay_spots = [vec3(5.5, 0.6, -4), vec3(7.1, 0.6, -3.2), vec3(6.4, 0.6, -5.4), vec3(-3, 0.6, 9), vec3(-1.4, 0.6, 9.6), vec3(11, 0.6, 5)]
+barrel_spots = [vec3(3.6, 0.5, 4.6), vec3(4.6, 0.5, 5), vec3(4, 0.5, 5.6), vec3(-4, 0.5, -7.5), vec3(-3, 0.5, -7.2), vec3(9.4, 0.5, -1)]
+
+define new_glade(book: Book) -> Glade:
+    edit g = Glade{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), fx: new_effects(), at: new_column(), goals: new_column(), gone: new_column(), burnt: new_column(), you: Id{slot: 0, turn: 0}, things: [], clouds: [], made: 0, steps: 0, fights: false}
+    you = create(edit g.who)
+    g.you = you
+    take_part(edit g.fx, book, g.who, you, 0, [])
+    step = wide * 2 / land_steps
+    edit points: list of Vec3 = []
+    edit threes: list of number = []
+    loop k in 0 to land_steps:
+        loop i in 0 to land_steps: points = append(points, vec3(i * step - wide, hill(i * step - wide, k * step - wide), k * step - wide))
+    loop k in 0 until land_steps:
+        loop i in 0 until land_steps:
+            a = k * (land_steps + 1) + i
+            b = a + land_steps + 1
+            threes = append(append(append(threes, a), b), a + 1)
+            threes = append(append(append(threes, a + 1), b), b + 1)
+    grounds = land(edit g.space, points, threes)
+    floor_id = create(edit g.who)
+    put(edit g.bodies, g.who, floor_id, fixed(grounds, vec3(0, 0, 0)))
+    pond = create(edit g.who)
+    put(edit g.at, g.who, pond, pond_at)
+    take_part(edit g.fx, book, g.who, pond, 0, ["pond"])
+    loop at in hay_spots: _ = add_thing(edit g, book, "hay", at, box(vec3(1.5, 1.1, 1.1)), 120)
+    round = hull(edit g.space, loop i in 0 until 24: collect vec3(round_at(i / 12).x * 0.36, if i < 12 then -0.5 else 0.5, round_at(i / 12).y * 0.36))
+    loop at in barrel_spots:
+        choose round:
+            some(shape) then _ = add_thing(edit g, book, "barrel", at, shape, 60)
+            none then 0
+    loop _i in 0 until people: add_figure(edit g, book, true)
+    g
+
+define alive(g: Glade, slot: number) -> truth:
+    g.crowd.figures.turns[slot] is not 0 and g.crowd.figures.turns[slot] is g.who.turns[slot]
+
+define id_at(g: Glade, slot: number) -> Id: Id{slot: slot, turn: g.who.turns[slot]}
+
+# --- A step of time ---
+
+# Where everybody is on the way to. Who burns runs for the water, and who fights towards
+# somebody on the other side.
+define decide(edit g: Glade, book: Book):
+    figures = g.crowd.figures.items
+    loop slot in 0 until length(figures):
+        if alive(g, slot):
+            id = id_at(g, slot)
+            f = figures[slot]
+            if (g.steps + slot * 37) % 500 is 0: g.goals.items[slot] = somewhere(g.steps * 7 + slot)
+            burns = is_in(g.fx, book, id, "fire")
+            edit goal = g.goals.items[slot]
+            if burns: goal = pond_at
+            way = vec3(goal.x - f.at.x, 0, goal.z - f.at.z)
+            far = magnitude(way)
+            fast = f.build.high * (0.5 + dice(slot + 400) * 0.3) * amount_of(g.fx, book, id, "speed")
+            edit wish = if far < 0.6 then vec3(0, 0, 0) else scale(way, min(fast, far) / far)
+            loop other in 0 until length(figures):
+                if other is not slot and alive(g, other):
+                    x = f.at.x - figures[other].at.x
+                    z = f.at.z - figures[other].at.z
+                    near = x * x + z * z
+                    if near < 1.0 and fast > 0:
+                        away = sqrt(near) + 0.01
+                        push = (1 - away) * 1.6 / away
+                        wish = add(wish, vec3((x - z * 0.5) * push, 0, (z + x * 0.5) * push))
+            if far < 0.6 and magnitude(wish) < 0.5: wish = vec3(0, 0, 0)
+            if fast <= 0: wish = vec3(0, 0, 0)
+            g.crowd.figures.items[slot] = Figure{..f, wish: wish}
+            if g.fights and is_mage(slot) and not burns and f.up >= 1 and (g.steps + slot * 13) % 40 is 0: fight(edit g, book, id, slot)
+
+# The nearest on the other side that can be reached gets what this one throws.
+define fight(edit g: Glade, book: Book, id: Id, slot: number):
+    edit best: f32 = 999
+    edit them = id
+    loop other in 0 until length(g.crowd.figures.items):
+        if alive(g, other) and g.fx.sides[other] is not g.fx.sides[slot] and not is_in(g.fx, book, id_at(g, other), "dead"):
+            far = distance(g.at.items[other], g.at.items[slot])
+            if far < best:
+                best = far
+                them = id_at(g, other)
+    if best < 999: _ = use_ability(edit g.fx, book, g.who, g.at, id, if slot % 2 is 0 then "ember" else "icicle", at_one(them))
+
+define thrown(edit g: Glade, id: Id, way: Vec3):
+    if has_part(g.crowd.figures, g.who, id):
+        f = g.crowd.figures.items[id.slot]
+        if f.up >= 0:
+            g.crowd.figures.items[id.slot] = Figure{..f, speed: add(f.speed, add(way, vec3(0, magnitude(way) * 0.35, 0)))}
+            fall(edit g.crowd, edit g.bodies, edit g.space, edit g.who, id)
+    else if has_part(g.bodies, g.who, id):
+        b = g.bodies.items[id.slot]
+        g.bodies.items[id.slot] = Body{..b, speed: add(b.speed, add(scale(way, 0.6), vec3(0, 2, 0))), still: 0}
+
+define stepped(edit g: Glade, book: Book) -> list of Seen:
+    g.steps += 1
+    decide(edit g, book)
+    lead(edit g.crowd, edit g.bodies, g.who, ground, tick)
+    simulate(edit g.bodies, edit g.space, g.who, tick)
+    catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, tick)
+    loop slot in 0 until length(g.crowd.figures.items):
+        if alive(g, slot):
+            f = g.crowd.figures.items[slot]
+            if f.up < 0:
+                id = id_at(g, slot)
+                d = g.crowd.downs.items[slot]
+                g.at.items[slot] = g.bodies.items[d.chest.slot].at
+                # Who is dead does not get up, and who is stunned not yet.
+                if is_in(g.fx, book, id, "dead") or is_in(g.fx, book, id, "shock"): g.crowd.downs.items[slot] = Down{..d, still: 0, since: 0}
+            else: g.at.items[slot] = vec3(f.at.x, f.at.y + 1, f.at.z)
+    loop id in g.things:
+        if exists(g.who, id): g.at.items[id.slot] = g.bodies.items[id.slot].at
+    run_effects(edit g.fx, book, g.who, g.at, tick)
+    seen = follow_news(edit g, book)
+    char(edit g, book)
+    loop id in count_down(edit g.gone, g.who, tick): _ = remove(edit g.who, id)
+    edit many = 0
+    loop slot in 0 until length(g.crowd.figures.items):
+        if alive(g, slot): many += 1
+    if many < people and g.steps % 40 is 0: add_figure(edit g, book, false)
+    seen
+
+# What the rules tell of is made to happen in the glade.
+define follow_news(edit g: Glade, book: Book) -> list of Seen:
+    edit out: list of Seen = []
+    loop h in news(g.fx):
+        choose h.sort:
+            told then
+                word = book.words[h.what]
+                out = append(out, Seen{word: word, at: h.at})
+                if word is "cloud":
+                    id = create(edit g.who)
+                    put(edit g.at, g.who, id, h.at)
+                    take_part(edit g.fx, book, g.who, id, 0, ["cloud"])
+                    put(edit g.gone, g.who, id, 6)
+                    g.clouds = append(g.clouds, id)
+                if (word is "falls" or word is "dies" or word is "shatters") and exists(g.who, h.on): thrown(edit g, h.on, vec3(dice(h.serial) - 0.5, 0, dice(h.serial + 9) - 0.5))
+                if word is "dies" and exists(g.who, h.on): put(edit g.gone, g.who, h.on, 6)
+                if word is "gone" and exists(g.who, h.on): put(edit g.gone, g.who, h.on, 0.01)
+            pushed then
+                if exists(g.who, h.on): thrown(edit g, h.on, h.way)
+            landed then out = append(out, Seen{word: "landed", at: h.at})
+            began then
+                # From one to the next, for the eye.
+                if book.state_names[h.what] is "shocked" and h.by is not h.on and exists(g.who, h.by) and h.by is not g.you: out = append(append(out, Seen{word: "from", at: g.at.items[h.by.slot]}), Seen{word: "to", at: h.at})
+            _ then 0
+    out
+
+# What burns gets black, and stays so.
+define char(edit g: Glade, book: Book):
+    loop slot in 0 until length(g.burnt.items):
+        if g.burnt.turns[slot] is g.who.turns[slot] and is_in(g.fx, book, id_at(g, slot), "fire"): g.burnt.items[slot] = min(1, g.burnt.items[slot] + tick * 0.3)
+
+# --- What the page and the window say ---
+
+# `tool` is the number of the ability, and the one after the last asks why.
+type Seat: turned: f32, tilt: f32, far: f32, tool: number, chosen: Id, runs: truth
+
+type Play: glade: Glade, book: Book, kept: list of Glade, late: f32, seen: list of Seen
+
+tools = ["fire", "rain", "lightning", "frost", "wind", "heal", "mine"]
+
+define seat() -> Seat: slot_get("seat")
+define sit(s: Seat): slot_set("seat", s)
+define play() -> Play: slot_get("play")
+
+public define type_in(byte: number): slot_set("typed", append(typed(), byte))
+
+define typed() -> list of number:
+    if not slot_has("typed"): return []
+    slot_get("typed")
+
+# The text that was typed in becomes the rules. What is wrong with them, or "".
+public define take_rules():
+    source = text_of(typed())
+    none_left: list of number = []
+    slot_set("typed", none_left)
+    slot_set("wrong", "")
+    choose read_book(source):
+        error(why) then slot_set("wrong", why)
+        ok(book) then
+            if not has_all(book): return
+            if slot_has("play"):
+                edit p = play()
+                old = p.book
+                change_book(edit p.glade.fx, old, book)
+                loop i in 0 until length(p.kept):
+                    edit k = p.kept[i]
+                    change_book(edit k.fx, old, book)
+                    p.kept[i] = k
+                p.book = book
+                slot_set("play", p)
+            else:
+                slot_set("play", Play{glade: new_glade(book), book: book, kept: [], late: 0, seen: []})
+
+# The glade itself asks for some names, so they have to be there.
+define has_all(book: Book) -> truth:
+    loop name in ["speed", "health", "mana"]:
+        if not has(book.number_names, name): return lost("number", name)
+    loop name in ["person", "pond", "cloud", "hay", "barrel"]:
+        if not has(book.state_names, name): return lost("state", name)
+    true
+
+define lost(what: text, name: text) -> truth:
+    slot_set("wrong", "the glade needs a {what} `{name}`")
+    false
+
+public define wrong() -> text:
+    if not slot_has("wrong"): return ""
+    slot_get("wrong")
+
+public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
+
+public define let_fight(fights: truth):
+    edit p = play()
+    p.glade.fights = fights
+    slot_set("play", p)
+
+public define run_on(runs: truth): sit(Seat{..seat(), runs: runs})
+
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    sit(Seat{..it, turned: it.turned - x * 0.006, tilt: clamp(it.tilt + y * 0.005, 0.12, 1.4), far: clamp(it.far / closer, 6, 40)})
+
+public define from_the_start():
+    p = play()
+    edit new = Play{glade: new_glade(p.book), book: p.book, kept: [], late: 0, seen: [Seen{word: "back", at: vec3(0, 0, 0)}]}
+    new.glade.fights = p.glade.fights
+    slot_set("play", new)
+
+# Three seconds back, or as far as is kept. A glade is a value, so it is only taken up again.
+public define turn_back():
+    edit p = play()
+    n = length(p.kept)
+    if n is 0: return
+    at = max(0, n - 6)
+    fights = p.glade.fights
+    p.glade = p.kept[at]
+    p.glade.fights = fights
+    p.kept = part(p.kept, 0, at)
+    p.seen = [Seen{word: "back", at: vec3(0, 0, 0)}]
+    slot_set("play", p)
+
+# How much is left of the wait for ability `tool`, and how much mana there is, 0 to 1.
+public define cools(tool: number) -> number:
+    p = play()
+    cooling(p.glade.fx, p.book, p.glade.you, tools[tool]) as number
+
+public define mana() -> number:
+    p = play()
+    amount_of(p.glade.fx, p.book, p.glade.you, "mana") / 100
+
+# --- Why ---
+
+define called(g: Glade, id: Id) -> text:
+    if id is g.you: return "you"
+    if has(g.clouds, id): return "cloud"
+    if has_part(g.crowd.figures, g.who, id): return names[id.slot % length(names)]
+    if has(g.things, id): return "thing"
+    "pond"
+
+# The one that was asked about: its name, its health and its states on the first line, and
+# then what last changed for it and what led there, a line for each: what happened, to
+# which, by which rule, to whom, by whom and how much.
+public define told() -> text:
+    p = play()
+    g = p.glade
+    id = seat().chosen
+    if not taking_part(g.fx, g.who, id): return ""
+    edit out = ["{called(g, id)}\t{round(amount_of(g.fx, p.book, id, "health"))}\t{join(states_of(g.fx, p.book, id), ",")}"]
+    edit last = -1
+    loop h in g.fx.happened:
+        if h.on is id and h.sort is not Sort.pushed and h.sort is not Sort.told and h.rule >= 0: last = h.serial
+    if last >= 0:
+        loop h in why(g.fx, last):
+            sort = choose h.sort:
+                used then "used"
+                began then "began"
+                ended then "ended"
+                changed then "changed"
+                pushed then "pushed"
+                told then "told"
+                landed then "landed"
+                cut_off then "cut_off"
+            what = choose h.sort:
+                used then p.book.ability_names[h.what]
+                landed then p.book.ability_names[h.what]
+                began then p.book.state_names[h.what]
+                ended then p.book.state_names[h.what]
+                changed then p.book.number_names[h.what]
+                _ then ""
+            rule = if h.rule < 0 then "" else p.book.rule_names[h.rule]
+            on = if h.on.turn is 0 then "" else called(g, h.on)
+            by = if h.by.turn is 0 then "" else called(g, h.by)
+            out = append(out, "{sort}\t{what}\t{rule}\t{on}\t{by}\t{round(h.amount)}")
+    join(out, "\n")
+
+# --- Forms ---
+
+# Turned about the up axis, and round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide, as in examples/figures.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = root_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+define root_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+define barrel_mesh() -> Mesh:
+    turned_mesh([vec2(0, -0.5), vec2(0.4, -0.5), vec2(0.4, -0.5), vec2(0.47, -0.2), vec2(0.5, 0), vec2(0.47, 0.2), vec2(0.4, 0.5), vec2(0.4, 0.5), vec2(0, 0.5)], 20)
+
+define hat_mesh() -> Mesh:
+    turned_mesh([vec2(0, 0), vec2(0.5, 0), vec2(0.5, 0.03), vec2(0.27, 0.05), vec2(0.15, 0.5), vec2(0.0, 1)], 18)
+
+define spike_mesh() -> Mesh: lathe([vec2(0.5, 0), vec2(0.42, 0.55), vec2(0.0, 1)], 5)
+
+define land_mesh() -> Mesh:
+    edit m = new_mesh()
+    count = land_steps * 2
+    step = wide * 2 / count
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = i * step - wide
+            z = k * step - wide
+            m.corners = append(m.corners, Corner{at: vec3(x, hill(x, z), z), facing: norm(vec3(hill(x - 0.2, z) - hill(x + 0.2, z), 0.4, hill(x, z - 0.2) - hill(x, z + 0.2))), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# --- How it is drawn ---
+
+type Drawn: render: Render, fx: Vfx, land: Copies, water: Copies, trunks: Copies, leaves: Copies, forms: list of Model, round: Model, block: Model, barrel: Model, hat: Model, spike: Model, scars: list of Vec4, bolts: list of Bolt, struck: list of Lamp
+
+wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+leaf = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.35, fine: 5}
+straw = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 30}
+ice = Material{rough: 0.08, metal: 0, glow: 0.12, grain: 0.2, fine: 6}
+bright = Material{rough: 1, metal: 0, glow: 9, grain: 0, fine: 1}
+shining = Material{rough: 1, metal: 0, glow: 1.6, grain: 0, fine: 1}
+nothing_turned = Quat{x: 0, y: 0, z: 0, w: 1}
+
+define begin(_s: Screen) -> Drawn:
+    sit(Seat{turned: 0.5, tilt: 0.42, far: 17, tool: 0, chosen: Id{slot: 0, turn: 0}, runs: true})
+    if not slot_has("play"): read_beside()
+    round = model(egg(1, 1, 1))
+    edit trunks: list of Copy = []
+    edit leaves: list of Copy = []
+    loop i in 0 until 60:
+        way = round_at(i / 60 + dice(i + 900) * 0.02)
+        far = 21.5 + dice(i + 1000) * 10
+        s = 0.8 + dice(i + 1100) * 0.8
+        at = vec3(way.x * far, hill(way.x * far, way.y * far), way.y * far)
+        trunks = append(trunks, copy(add(at, vec3(0, 1.1 * s, 0)), vec3(0.42 * s, 2.8 * s, 0.42 * s), vec3(0.3, 0.2, 0.14)))
+        green = mix(vec3(0.16, 0.3, 0.12), vec3(0.42, 0.4, 0.12), dice(i + 1200) * dice(i + 1300))
+        loop j in 0 until 3:
+            out = round_at(j / 3 + dice(i))
+            leaves = append(leaves, copy(add(at, vec3(out.x * 0.75 * s, (2.9 + j * 0.55) * s, out.y * 0.75 * s)), vec3(2.5 * s, 2.2 * s, 2.5 * s), scale(green, 0.85 + j * 0.12)))
+    edit fx = new_vfx(0.6, 64, 24)
+    heights = loop i in 0 until 69 * 69: collect hill(i % 69 - 34, i // 69 - 34)
+    on_ground(edit fx, heights, 69, 1)
+    fx.wind = vec3(0.7, 0, 0.3)
+    still = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    water = keep_data([copy(vec3(pond_at.x, -0.13, pond_at.z), vec3(pond_wide * 2.4, 0.02, pond_wide * 2.4), vec3(0.02, 0.05, 0.07))])
+    Drawn{
+        render: new_render(), fx: fx, land: Copies{..copies(model(land_mesh()), still, matte), look: some(own_look(shader_of(paint_land)))},
+        water: Copies{..copies(round, water, Material{rough: 0.06, metal: 0, glow: 0, grain: 0, fine: 1}), shade: false},
+        trunks: copies(round, keep_data(trunks), leaf), leaves: copies(round, keep_data(leaves), leaf), forms: loop m in figure_forms(): collect model(m),
+        round: round, block: model(stone_mesh(vec3(1, 1, 1), 0.04)), barrel: model(barrel_mesh()), hat: model(hat_mesh()), spike: model(spike_mesh()), scars: [], bolts: [], struck: []}
+
+# In a window the rules are the file beside this one. A page gives them by itself, right
+# after the first picture, and there is nothing to draw until then.
+define read_beside():
+    edit here = file_read("magic.rules")
+    if here is "": here = file_read("examples/magic/magic.rules")
+    if here is "":
+        print_line("no magic.rules here yet")
+        return
+    slot_set("typed", bytes_of(here))
+    take_rules()
+    if wrong() is not "": print_line(wrong())
+    require wrong() is ""
+
+define frame(before: Drawn, s: Screen) -> Drawn:
+    if not slot_has("play"): return before
+    edit d = before
+    it = seat()
+    away = it.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
+    seen = eye_round(vec3(0, 1, 0), it.turned, it.tilt, away)
+    eye = Eye{..seen, from: vec3(seen.from.x, max(seen.from.y, ground(seen.from) + 0.8), seen.from.z)}
+    light = Daylight{..day(17.35), reach: 34, fog: 190, bright: 1.3}
+    use_hands(s, view(s, eye, light), it)
+    edit p = play()
+    slot_set("play", 0)
+    if seat().runs:
+        p.late = min(p.late + s.step, tick * 3)
+        loop:
+            if p.late < tick: break
+            p.late -= tick
+            if p.glade.steps % 30 is 0:
+                p.kept = append(p.kept, p.glade)
+                if length(p.kept) > 24: p.kept = part(p.kept, 1, length(p.kept))
+            p.seen = p.seen + stepped(edit p.glade, p.book)
+    let_fly(edit d, p, min(s.step, 0.05))
+    p.seen = []
+    slot_set("play", p)
+    v = view(s, eye, light, lights(d.fx, 14) + d.struck)
+    draw_scene(edit d.render, v, all_of(d, p, eye) + stir(edit d.fx, v))
+    d
+
+# Fires, clouds, shots and what else there is to see of the rules.
+define let_fly(edit d: Drawn, p: Play, step: number):
+    g = p.glade
+    edit bolts: list of Bolt = []
+    loop b in d.bolts:
+        if b.left > step: bolts = append(bolts, Bolt{..b, left: b.left - step})
+    edit from = vec3(0, 0, 0)
+    loop h in p.seen:
+        choose h.word:
+            "strikes" then
+                burst(edit d.fx, h.at, 1.4)
+                scar(edit d, h.at, 1.5)
+            "bang" then
+                burst(edit d.fx, h.at, 3.6)
+                scar(edit d, h.at, 2.6)
+            "bolt" then
+                bolts = append(bolts, Bolt{from: vec3(h.at.x + 1.5, 16, h.at.z - 2), to: vec3(h.at.x, ground(h.at), h.at.z), left: 0.22})
+                sparks(edit d.fx, vec3(h.at.x, ground(h.at) + 0.2, h.at.z), vec3(0, 4, 0), 60)
+                scar(edit d, h.at, 0.8)
+            "from" then from = h.at
+            "to" then
+                bolts = append(bolts, Bolt{from: from, to: h.at, left: 0.16})
+                sparks(edit d.fx, h.at, vec3(0, 2, 0), 16)
+            "frost" then puffs(edit d, h.at, 2.2, vec3(0.75, 0.88, 1), 26)
+            "shatters" then puffs(edit d, h.at, 0.5, vec3(0.75, 0.88, 1), 12)
+            "wind" then puffs(edit d, h.at, 1.2, vec3(0.5, 0.47, 0.4), 22)
+            "light" then puffs(edit d, h.at, 2.6, vec3(0.5, 0.85, 0.35), 20)
+            "back" then
+                clear_air(edit d.fx)
+                d.scars = []
+            _ then 0
+        if h.word is "wind" or h.word is "bang":
+            loop i in 0 until 6:
+                way = round_at(i / 6)
+                gust(edit d.fx, add(h.at, vec3(way.x * 1.5, 0.3, way.y * 1.5)), vec3(way.x * 9, 1, way.y * 9), 1.6)
+    d.bolts = bolts
+    d.struck = loop b in bolts: collect Lamp{at: add(b.to, vec3(0, 1.2, 0)), reach: 16, colour: scale(vec3(5, 7, 12), b.left * 6)}
+    loop slot in 0 until length(g.at.items):
+        if g.at.turns[slot] is g.who.turns[slot] and taking_part(g.fx, g.who, id_at(g, slot)):
+            id = id_at(g, slot)
+            at = g.at.items[slot]
+            if is_in(g.fx, p.book, id, "fire"): fire(edit d.fx, add(at, vec3(0, -0.35, 0)), if has(g.things, id) then 1.0 else 0.42)
+            if is_in(g.fx, p.book, id, "cloud"): shower(edit d, at, step)
+    loop shot in shots_flying(g.fx):
+        cold = part(p.book.ability_names[shot.ability], 0, 3) is "ici"
+        if cold then puffs(edit d, shot.at, 0.1, vec3(0.8, 0.92, 1), 1) else fire(edit d.fx, shot.at, 0.4)
+
+# The pools of `vfx` that it has from the beginning.
+cloud_pool = 0
+drop_pool = 1
+
+define puffs(edit d: Drawn, at: Vec3, wide_as: f32, paint: Vec3, count: number):
+    emit(edit d.fx, cloud_pool, Birth{..birth(add(at, vec3(0, 0.2, 0)), count), wide: wide_as, go: vec3(0, 0.5, 0), spread: 0.8, size: 0.35, life: 2.2, weight: 0.05, paint: paint})
+
+# A dark cloud, and the rain out of it.
+define shower(edit d: Drawn, at: Vec3, step: number):
+    high = add(at, vec3(0, 6, 0))
+    emit(edit d.fx, cloud_pool, Birth{..birth(high, if chance(step * 7919, at.x) < step * 24 then 1 else 0), wide: 2.4, go: vec3(0, 0, 0), spread: 0.25, size: 1.5, life: 2.6, paint: vec3(0.07, 0.08, 0.1)})
+    emit(edit d.fx, drop_pool, Birth{..birth(high, to_whole(round(step * 800))), wide: 3.4, go: vec3(0, -7, 0), spread: 0.3, size: 0.012, life: 1.4, paint: vec3(0.75, 0.86, 1)})
+
+define scar(edit d: Drawn, at: Vec3, wide_as: f32):
+    d.scars = append(d.scars, vec4(at.x, at.y, at.z, wide_as))
+    if length(d.scars) > 24: d.scars = part(d.scars, 1, 25)
+
+# The turn that takes the way ahead, along z, to `way`.
+define towards(way: Vec3) -> Quat:
+    if way.z < -0.9999: return Quat{x: 0, y: 1, z: 0, w: 0}
+    quat_norm(Quat{x: 0 - way.y, y: way.x, z: 0, w: 1 + way.z})
+
+# A crooked line of light in `out`, that looks another way each picture.
+define crooked(edit out: list of Copy, b: Bolt, thick: f32):
+    n = clamp(to_whole(distance(b.from, b.to) / 0.55), 3, 26)
+    edit last = b.from
+    loop i in 1 to n:
+        part_way = i / n
+        loose = distance(b.from, b.to) * 0.05 * (1 - part_way * part_way) + 0.05
+        seed = to_whole(b.left * 1000) * 31 + i * 7 + to_whole(b.to.x * 100)
+        edit now = mix(b.from, b.to, part_way)
+        if i < n: now = add(now, vec3((dice(seed) - 0.5) * 2 * loose, (dice(seed + 1) - 0.5) * loose, (dice(seed + 2) - 0.5) * 2 * loose))
+        to = sub(now, last)
+        out = append(out, Copy{at: mix(last, now, 0.5), turned: towards(norm(to)), size: vec3(thick, thick, magnitude(to) * 1.06), paint: vec3(0.55, 0.75, 1)})
+        last = now
+
+define all_of(d: Drawn, p: Play, eye: Eye) -> list of Copies:
+    g = p.glade
+    edit scene = [Copies{..d.land, more: {"scars": data(d.scars + [vec4(0, 0, 0, 0)])}}, d.water, d.trunks, d.leaves]
+    skeleton = skeletons(g.crowd, g.bodies, g.who)
+    tints = loop slot in 0 until length(g.crowd.figures.items): collect tint_of(g, p.book, slot)
+    # `bones` come in the order of their places, so the colours are counted along.
+    order = loop slot in 0 until length(tints) where alive(g, slot): slot
+    edit eyes: list of Copy = []
+    edit hats: list of Copy = []
+    edit heads: list of Vec3 = []
+    loop k in 0 until bone_count:
+        found = bones(g.crowd, g.who, skeleton, k)
+        # Two-legged ones have no tail.
+        if length(found) is length(order):
+            edit out: list of Bone = []
+            loop i, b in found:
+                t = tints[order[i]]
+                bare = if k < 3 then b.paint else mix(vec3(0.8, 0.58, 0.36), b.paint, 0.15)
+                out = append(out, Bone{..b, paint: mix(bare, vec3(t.x, t.y, t.z), t.w)})
+                if k is 4:
+                    heads = append(heads, b.at)
+                    loop side in 0 until 2:
+                        at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
+                        eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), min(b.size.y, 0.3)), paint: vec3(0.05, 0.04, 0.04)})
+                    if is_mage(order[i]):
+                        hats = append(hats, Copy{at: add(b.at, turn(b.turned, vec3(0, b.size.y * 0.3, 0))), turned: b.turned, size: vec3(0.5, 0.46, 0.5), paint: scale(g.crowd.figures.items[order[i]].paint, 0.7)})
+            scene = append(scene, copies(d.forms[form_of(k)], data(out), wood))
+    if length(eyes) > 0: scene = append(scene, copies(d.round, data(eyes), Material{..wood, rough: 0.2, grain: 0}))
+    if length(hats) > 0: scene = append(scene, copies(d.hat, data(hats), leaf))
+    edit hay: list of Copy = []
+    edit barrels: list of Copy = []
+    edit hoops: list of Copy = []
+    loop id in g.things:
+        if exists(g.who, id):
+            b = g.bodies.items[id.slot]
+            black = g.burnt.items[id.slot] * 0.9
+            if has(barrel_slots(g), id.slot as number):
+                barrels = append(barrels, Copy{at: b.at, turned: b.turned, size: vec3(0.76, 1, 0.76), paint: mix(vec3(0.5, 0.13, 0.07), vec3(0.03, 0.03, 0.03), black)})
+                loop y in [-0.27, 0.27]: hoops = append(hoops, Copy{at: add(b.at, turn(b.turned, vec3(0, y, 0))), turned: b.turned, size: vec3(0.745, 0.12, 0.745), paint: vec3(0.09, 0.09, 0.1)})
+            else: hay = append(hay, Copy{at: b.at, turned: b.turned, size: vec3(1.5, 1.1, 1.1), paint: mix(vec3(0.72, 0.53, 0.2), vec3(0.03, 0.03, 0.03), black)})
+    if length(hay) > 0: scene = append(scene, copies(d.block, data(hay), straw))
+    if length(barrels) > 0: scene = append(append(scene, copies(d.barrel, data(barrels), wood)), copies(d.barrel, data(hoops), Material{rough: 0.4, metal: 1, glow: 0, grain: 0.2, fine: 8}))
+    # Ice stands up around whoever is frozen.
+    edit spikes: list of Copy = []
+    edit bars: list of Copy = []
+    look_back = towards(norm(vec3(eye.from.x - eye.at.x, 0, eye.from.z - eye.at.z)))
+    loop i, slot in order:
+        id = id_at(g, slot)
+        at = g.at.items[slot]
+        if is_in(g.fx, p.book, id, "cold"):
+            loop j in 0 until 7:
+                way = round_at(j / 7 + dice(slot))
+                high = 0.5 + dice(slot * 9 + j) * 0.75
+                lean = quat_about(vec3(way.y, 0, 0 - way.x), 0.3)
+                spikes = append(spikes, Copy{at: vec3(at.x + way.x * 0.33, at.y - 1.08, at.z + way.y * 0.33), turned: lean, size: vec3(0.26, high, 0.26), paint: vec3(0.5, 0.78, 0.95)})
+        # A bar over whoever is hurt.
+        left = amount_of(g.fx, p.book, id, "health") / 100
+        if left < 0.995 and left > 0 and i < length(heads):
+            middle = add(heads[i], vec3(0, 0.42, 0))
+            side = turn(look_back, vec3(1, 0, 0))
+            bars = append(bars, Copy{at: add(middle, scale(side, (left - 1) * 0.3)), turned: look_back, size: vec3(0.6 * left, 0.07, 0.02), paint: mix(vec3(0.9, 0.1, 0.05), vec3(0.2, 0.7, 0.12), left)})
+            bars = append(bars, Copy{at: add(middle, scale(side, left * 0.3)), turned: look_back, size: vec3(0.6 * (1 - left), 0.07, 0.02), paint: vec3(0.02, 0.02, 0.02)})
+        if id is seat().chosen: bars = append(bars, Copy{at: add(heads[min(i, length(heads) - 1)], vec3(0, 0.72, 0)), turned: quat_about(norm(vec3(1, 0, 1)), 0.785), size: vec3(0.16, 0.16, 0.16), paint: vec3(1, 0.75, 0.15)})
+    if length(spikes) > 0: scene = append(scene, copies(d.spike, data(spikes), ice))
+    if length(bars) > 0: scene = append(scene, Copies{..copies(d.block, data(bars), shining), shade: false})
+    edit lines: list of Copy = []
+    loop b in d.bolts: crooked(edit lines, b, if b.from.y > 10 then 0.09 else 0.04)
+    if length(lines) > 0: scene = append(scene, Copies{..copies(d.block, data(lines), bright), shade: false})
+    edit light: list of Copy = []
+    loop shot in shots_flying(g.fx): light = append(light, Copy{at: shot.at, turned: nothing_turned, size: vec3(0.2, 0.2, 0.2), paint: if part(p.book.ability_names[shot.ability], 0, 3) is "ici" then vec3(0.35, 0.6, 1) else vec3(1, 0.4, 0.08)})
+    if length(light) > 0: scene = append(scene, Copies{..copies(d.round, data(light), bright), shade: false})
+    scene
+
+# The barrels were made after the hay.
+define barrel_slots(g: Glade) -> list of number:
+    loop i, id in g.things:
+        if i >= length(hay_spots): collect id.slot as number
+
+# The colour a state gives somebody, and how much of it.
+define tint_of(g: Glade, book: Book, slot: number) -> Vec4:
+    if not alive(g, slot): return vec4(0, 0, 0, 0)
+    id = id_at(g, slot)
+    black = g.burnt.items[slot] * 0.93
+    if is_in(g.fx, book, id, "cold"): return vec4(0.45, 0.72, 0.92, 0.85)
+    if is_in(g.fx, book, id, "shock"): return vec4(0.6, 0.8, 1, 0.75)
+    if is_in(g.fx, book, id, "healing"): return vec4(0.35, 0.8, 0.25, 0.4)
+    if is_in(g.fx, book, id, "wet"): return vec4(0.05, 0.13, 0.24, max(0.55, black))
+    vec4(0.025, 0.022, 0.02, black)
+
+# --- The hand ---
+
+define seen_ground(eye: Vec3, way: Vec3) -> Vec3:
+    edit far: f32 = 0
+    loop _i in 0 until 600:
+        p = add(eye, scale(way, far))
+        if p.y < ground(p): break
+        far += 0.12
+    p = add(eye, scale(way, far))
+    scale(p, min(1, 26 / max(0.01, magnitude(vec3(p.x, 0, p.z)))))
+
+# What the finger does at a place on the ground.
+define do_at(at: Vec3, tool: number):
+    edit p = play()
+    if tool < length(tools):
+        # What falls from the sky comes from there.
+        put(edit p.glade.at, p.glade.who, p.glade.you, add(at, vec3(-5, 13, -4)))
+        _ = use_ability(edit p.glade.fx, p.book, p.glade.who, p.glade.at, p.glade.you, tools[tool], at_place(vec3(at.x, at.y + 0.6, at.z)))
+        slot_set("play", p)
+        return
+    edit best: f32 = 2
+    edit chosen = Id{slot: 0, turn: 0}
+    loop slot in 0 until length(p.glade.crowd.figures.items):
+        if alive(p.glade, slot):
+            there = p.glade.at.items[slot]
+            far = sqrt((there.x - at.x) * (there.x - at.x) + (there.z - at.z) * (there.z - at.z))
+            if far < best:
+                best = far
+                chosen = id_at(p.glade, slot)
+    sit(Seat{..seat(), chosen: chosen})
+
+# For a page that wants something done without a finger, as a test does.
+public define do_there(x: f32, z: f32, tool: number): do_at(vec3(x, hill(x, z), z), tool)
+
+define use_hands(s: Screen, v: View, it: Seat):
+    loop i in 0 to length(tools):
+        if pressed(s, "{i + 1}"): take_tool(i)
+    if pressed(s, "z"): turn_back()
+    if pressed(s, "f"): let_fight(not play().glade.fights)
+    if pressed(s, "mouse_left"): do_at(seen_ground(v.eye.from, way_to(v, s.mouse_x, s.mouse_y)), it.tool)
+    if not slot_has("mouse"): slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    last: Vec2 = slot_get("mouse")
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_right") or held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+# --- On the card ---
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, scars: list of Vec4) -> Vec4:
+    p = s.place
+    broad = noise(scale(p, 0.22))
+    patch = noise(scale(p, 1.7))
+    grain = noise(vec3(p.x * 16, 0, p.z * 16))
+    grass = scale(mix(vec3(0.07, 0.14, 0.03), vec3(0.24, 0.23, 0.06), broad * 0.75 + patch * 0.25), 0.7 + 0.6 * grain)
+    # Mud down towards the water.
+    mud = clamp((pond_wide * 1.22 - distance(vec3(p.x, 0, p.z), pond_at) + (patch - 0.5) * 0.7) * 2, 0, 1)
+    earth = scale(vec3(0.13, 0.09, 0.055), 0.75 + 0.5 * grain)
+    edit black: f32 = 0
+    loop i in 0 until length(scars):
+        c = scars[i]
+        if c.w > 0:
+            far = distance(vec3(p.x, 0, p.z), vec3(c.x, 0, c.z)) / c.w + (patch - 0.5) * 0.5
+            black = max(black, clamp((1.2 - far) / 0.85, 0, 1))
+    k = Skin{colour: mix(mix(grass, earth, mud), vec3(0.012, 0.011, 0.01), black * 0.88), facing: norm(s.facing), rough: 0.95 - mud * 0.5, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- Is it the same everywhere? ---
+
+# So many steps at once, with nothing drawn in between.
+public define go_on(steps: number):
+    edit p = play()
+    slot_set("play", 0)
+    loop _i in 0 until steps: p.seen = p.seen + stepped(edit p.glade, p.book)
+    slot_set("play", p)
+
+# Some of everything, without anything drawn. The rules have to be taken first.
+public define do_all():
+    slot_set("seat", Seat{turned: 0, tilt: 0.4, far: 17, tool: 0, chosen: Id{slot: 0, turn: 0}, runs: true})
+    let_fight(true)
+    loop i in 0 until 600:
+        if i % 60 is 10: do_there(dice(i) * 16 - 8, dice(i + 1) * 16 - 8, i // 60 % 7)
+        go_on(1)
+
+public define sum() -> number:
+    g = play().glade
+    edit out = g.fx.serial
+    loop at in g.at.items: out = (out * 31 + to_whole(at.x * 65536) + to_whole(at.y * 65536) * 7 + to_whole(at.z * 65536) * 13) % 1000000007
+    loop x in g.fx.amounts: out = (out * 31 + to_whole(x * 1024)) % 1000000007
+    out
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("Rules that meet", 1280, 800, begin, frame)
+
+define count_up():
+    read_beside()
+    t = monotonic_ms()
+    do_all()
+    print_line("600 steps, {round((monotonic_ms() - t) / 6) / 100} ms each, {play().glade.fx.serial} happenings, sum {sum()}")
