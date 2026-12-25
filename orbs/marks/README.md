@@ -13,8 +13,8 @@ choose ray(bodies, space, world, from, way, 100):
 r.marks = append(r.marks, moss(corner, vec3(0, 1, 0), 0.6, much: how_old))
 ```
 
-- **Ready to use**: `bullet_hole`, `splash` (blood, or any paint), `water`, `dust`, `mud`, `moss`, `soot` and `cracks`. Each is a `Mark` like
-  any other, so change what you like: `Mark{..mud(at, facing), paint: vec3(0.8, 0.85, 0.9), rough: 0.4}` is slush.
+- **Ready to use**: `bullet_hole`, `splash` (blood, or any paint), `water`, `dust`, `mud`, `moss`, `soot` and `cracks`. Each is a `SurfaceMark` like
+  any other, so change what you like: `SurfaceMark{..mud(at, facing), paint: vec3(0.8, 0.85, 0.9), rough: 0.4}` is slush.
 - **Nothing is painted beforehand.** The shape is reckoned out for each pixel, so it is as sharp close by as you go,
   no two are alike, and one weighs 84 bytes on the card.
 - **They have height.** Light falls into a crack and on the rim of a hole, and wet blood shines where the wall does not.
@@ -30,7 +30,7 @@ r.marks = append(r.marks, moss(corner, vec3(0, 1, 0), 0.6, much: how_old))
 
 | | |
 |---|---|
-| a mark | `Mark` `mark` `splash` `water` `dust` `mud` `moss` `soot` `cracks` `bullet_hole` |
+| a mark | `SurfaceMark` `mark` `splash` `water` `dust` `mud` `moss` `soot` `cracks` `bullet_hole` |
 | the list of them | `leave` `wash` `marks_within` `as_held` `carried` |
 | on the card | `lay_marks` `mark_records` `same_marks` `lie_as_before` |
 | in a shader | `Trace` `worn_at` `marks_from`; most looks only need `with_marks` in `render` |

@@ -45,7 +45,10 @@ define main():
   `shining_panel(lamp, ahead, 4, 2)` a surface that shines, as a window or a sign. They throw shadows too.
 - **`render.marks`** are what has been left on things, from the orb [`marks`](../marks): bullet holes, blood, mud, moss,
   soot and cracks. They lie on whatever is there, and `leave(edit r.marks, bullet_hole(at, facing))` adds one. Looks that
-  use `lit` or `lit_with` get them by themselves; one that lights itself asks `with_marks` first and ends in `lit_through`.
+  use `lit` or `lit_with` get them by themselves; one that lights itself asks `with_marks` first and ends in `lit_worn`.
+- **Layers one sees through**, as lacquer over opal or water over mud: a look begins with `just(skin)`, puts each layer on with
+  `laid_on(worn, TopLayer{..}, back)`, and ends in `lit_worn`. Light fades on its way down and up, so what is deep is deeper
+  in colour, and it is worked out twice at most, however many layers there are.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
 - **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
@@ -73,6 +76,8 @@ define main():
   from where it should be, 0.6 to begin with. A look of your own is made with
   `own_look(f, cut: true)`.
 - **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
+- **`seen_bent(copies)`** is for things whose look draws them nearer with `bent_away`, since they are seen from
+  farther off than 900 metres. What is not in sight is left out of them as of all else.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **Light bounces** from what is lit to what is not, also from what is outside of the
@@ -91,6 +96,16 @@ define main():
   costs nothing.
 - **A sky with clouds** is the orb [`heaven`](../heaven/README.md). It fills in `render.heaven`: how much
   of the sun the clouds let through to the land, and a picture of the whole sky for mirrors.
+- **An eye that gets used to the light**: `r.pupil = some(new_pupil())`. Who comes into a cave
+  sees little at first and more after some seconds, and is dazzled on the way out. After a cut,
+  or when somebody is somewhere else at once, `see_anew(edit r)`. `none` costs nothing.
+- **Each place its own colours**: `r.mood` is how the picture is coloured last, and `mood_at`
+  mixes the moods of places as one goes between them:
+
+  ```orion
+  cold = Mood{..new_mood(), darks: vec3(0.8, 1, 1.2), contrast: 1.1}
+  r.mood = some(mood_at(new_mood(), [MoodPlace{at: cave, within: 10, fades: 15, mood: cold}], eye.from))
+  ```
 - **What one sees through comes last** in the list, with `shade: false`.
 
 ## A look of your own
@@ -135,9 +150,10 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
+| the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
 | in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
