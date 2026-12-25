@@ -95,8 +95,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
+  and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
+- **`actor` in `kits/`** - a man made by hand for film: Einar, by Blender Studio (CC-BY). Skin with pores and wrinkles that
+  come with each muscle, wet eyes, 48,000 hairs that glide between the pixels, a hat of wool, and whole faces for what he
+  feels. `examples/einar` stands him in the light of a night film.
+- **`einar` in `kits/`** - the rest of him, on the bones of `mannequin`: a worn jacket, a sweater, trousers, boots, a bag and
+  an arm of iron. In `examples/man` one turns him, comes close and steers him.
+- **`read_along` in `voice`** - the mouth for a recording when it is known where its words are.
+- **People in `face` are pleasant to look at** - open eyes, brows and lashes that are seen from afar, milder faces, short
+  hair that lies close, and beards that thin out towards the cheeks.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
   brows, eyes and cheeks, and `act_out` plays them on the whole face.
 - **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
@@ -105,6 +115,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
+- **People stand upright in `motion`** - with straight knees, the head over the shoulders and arms that hang, where they
+  stood ready for a fight. Who runs leans less.
+- **`clothes` in `kits/`** - people in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of `mannequin`.
+  They are built as people and not as heroes. The cloth was sewn wide and fell into folds, its threads go with the garment,
+  and the hands have nails. `dressed_in` gives it any colours, and a head of `folk` made with `open: true` goes down in the
+  collar. `examples/bodies` has people or mannequins.
 - **Hairlines in `face` are arches** - and whole locks of hair are lighter or darker, not one strand beside another.
 - **Faces in `face` move more like people** - a feeling comes to the brows before the mouth and to one half of the
   face before the other, a blink takes the cheek along, and a face does small things by itself.
