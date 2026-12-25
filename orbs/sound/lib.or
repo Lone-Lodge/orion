@@ -5,9 +5,11 @@
 #           low_pass  low_pass_by  high_pass  high_pass_by  band_pass  band_pass_by
 #           blend  shaped  louder  within  driven  ring  echo  later  lasts
 #   Recording  read_wav  recorded  looped  looped_by
+#   Note  Notes  counted  pitch_in  plucked  held_notes  each_beats
+#   string_by  ring_by  fade  smooth  sides
 #   Material  stone  wood  metal  glass  earth  struck  rubble  dragged
 #   Speakers  new_speakers  play  play_at  set_dial  move_sound  hush  is_playing
-#             listen_from  set_room  speak
+#             listen_from  set_room  speak  swap_sound  beat_now  play_on_beat
 #   heard  samples_of  write_sound
 #
 # A Sound is a value: a list of small steps that says how it is made, and one of them may
@@ -27,24 +29,33 @@ metres_a_sample = 0.0071458334
 
 # What a step does. `one` and `two` are earlier steps it takes in, `by_x` to `by_z` its
 # own numbers.
-type Does: is_steady, is_dial, is_tone, is_saw, is_square, is_noise, is_drift, is_drops, is_swell, is_beat, is_low, is_high, is_band, is_sum, is_product, is_within, is_driven, is_ring, is_echo, is_later, is_take
+type Does: is_steady, is_dial, is_tone, is_saw, is_square, is_noise, is_drift, is_drops, is_swell, is_beat, is_low, is_high, is_band, is_sum, is_product, is_within, is_driven, is_ring, is_echo, is_later, is_take, is_count, is_pitch, is_pluck, is_hold, is_each, is_string, is_bell, is_fade, is_smooth, is_sides
 type Making: does: Does, one: number, two: number, by_x: f32, by_y: f32, by_z: f32
 
 # What a microphone heard, `rate` samples a second. `right` is empty when both ears hear
 # the same.
 public type Recording: left: list of i16, right: list of i16, rate: number
 
-# The last step is what is heard. `dials` are the names that `set_dial` knows, and `takes`
-# the recordings in it.
-public type Sound: makings: list of Making, dials: list of text, takes: list of Recording
+# A note begins at the beat `at` and is held for `long` beats. `hard` is 1 for an ordinary
+# one, and `often` how often it is played at all: 0.5 is every other round, at chance.
+public type Note: at: f32, long: f32, pitch: f32, hard: f32, often: f32
+
+# Notes in the order they begin, that come again every `beats` beats.
+public type Notes: notes: list of Note, beats: f32, seed: number
+
+# The last step is what is heard. `dials` are the names that `set_dial` knows, `takes` the
+# recordings in it and `scores` the notes.
+public type Sound: makings: list of Making, dials: list of text, takes: list of Recording, scores: list of Notes
 
 # --- Putting steps together ---
 
 define alone(does: Does, x: f32, y: f32, z: f32) -> Sound:
-    Sound{makings: [Making{does: does, one: 0, two: 0, by_x: x, by_y: y, by_z: z}], dials: [], takes: []}
+    Sound{makings: [Making{does: does, one: 0, two: 0, by_x: x, by_y: y, by_z: z}], dials: [], takes: [], scores: []}
 
 define last_of(s: Sound) -> number:
     length(s.makings) - 1
+
+define reads_notes(does: Does) -> truth: does is is_pitch or does is is_pluck or does is is_hold
 
 define same_making(a: Making, b: Making) -> truth:
     a.does is b.does and a.one is b.one and a.two is b.two and a.by_x is b.by_x and a.by_y is b.by_y and a.by_z is b.by_z
@@ -74,6 +85,14 @@ define taken_in(edit s: Sound, more: Sound) -> number:
             if at < 0:
                 at = length(s.takes)
                 s.takes = append(s.takes, more.takes[m.one])
+            mine = Making{..m, one: at, two: get_or(went, m.two, 0)}
+        if reads_notes(m.does):
+            edit at = -1
+            loop i, there in s.scores:
+                if at < 0 and there is more.scores[m.one]: at = i
+            if at < 0:
+                at = length(s.scores)
+                s.scores = append(s.scores, more.scores[m.one])
             mine = Making{..m, one: at, two: get_or(went, m.two, 0)}
         edit found = -1
         loop i, there in s.makings:
@@ -107,7 +126,7 @@ public define steady(value: f32) -> Sound:
 # it blows. It glides to what `set_dial` says.
 public define dial(name: text, start: f32) -> Sound:
     example samples_of(dial("force", 0.25), 0.001)[7] is 0.25
-    Sound{makings: [Making{does: is_dial, one: 0, two: 0, by_x: start, by_y: 0, by_z: 0}], dials: [name], takes: []}
+    Sound{makings: [Making{does: is_dial, one: 0, two: 0, by_x: start, by_y: 0, by_z: 0}], dials: [name], takes: [], scores: []}
 
 # A pure tone, `pitch` swings a second.
 public define tone(pitch: f32) -> Sound:
@@ -255,6 +274,44 @@ define real_16(bits: number) -> number:
     size = min(if power > 127 then 32767 else (bits & 8388607 | 8388608) >> 135 - power, 32767)
     if bits >> 31 is 1 then 0 - size else size
 
+# --- Notes and beats ---
+
+# Counts beats, `tempo` of them a minute. Everything that is to keep time together takes
+# the same count, and a tempo that moves takes all of it along.
+public define counted(tempo: Sound) -> Sound:
+    example samples_of(counted(steady(60)), 0.51)[24000] is 0.5
+    after_one(tempo, is_count, 0, 0, 0)
+
+# The pitch of the note that was played last.
+public define pitch_in(notes: Notes, count: Sound) -> Sound:
+    example lasts(pitch_in(Notes{notes: [], beats: 4, seed: 0}, counted(steady(60)))) is -1
+    read_from(notes, count, is_pitch, 0, 0)
+
+# Up in `rise` seconds when a note begins, and at once on its way down again: a
+# thousandth is left after `fall`. A harp, a drum, a piano.
+public define plucked(notes: Notes, count: Sound, rise: f32, fall: f32) -> Sound:
+    example lasts(plucked(Notes{notes: [], beats: 4, seed: 0}, counted(steady(60)), 0.01, 1)) is -1
+    read_from(notes, count, is_pluck, rise, fall)
+
+# Up in `rise` seconds, there as long as the note is held, and then down: an organ, a bow.
+public define held_notes(notes: Notes, count: Sound, rise: f32, fall: f32) -> Sound:
+    example lasts(held_notes(Notes{notes: [], beats: 4, seed: 0}, counted(steady(60)), 0.1, 1)) is -1
+    read_from(notes, count, is_hold, rise, fall)
+
+define read_from(notes: Notes, count: Sound, does: Does, x: f32, y: f32) -> Sound:
+    require notes.beats > 0
+    edit out = count
+    out.scores = append(out.scores, notes)
+    out.makings = append(out.makings, Making{does: does, one: length(out.scores) - 1, two: last_of(count), by_x: x, by_y: y, by_z: 0})
+    out
+
+# What `s` was at the last whole `beats`: a dial that is turned in the middle of a bar is
+# not heard until the next one.
+public define each_beats(s: Sound, count: Sound, beats: f32) -> Sound:
+    example samples_of(each_beats(counted(steady(60)), counted(steady(60)), 1), 0.5)[20000] is 0
+    require beats > 0
+    after_two(s, count, is_each, beats, 0)
+
 # --- What can be done to it ---
 
 # Keeps what lies under `pitch`: a sound behind a wall.
@@ -317,6 +374,34 @@ public define ring(s: Sound, pitch: f32, seconds: f32) -> Sound:
     example lasts(ring(swell(0.25, 0.25), 440, 1.5)) is 2
     after_one(s, is_ring, pitch, seconds, 0)
 
+# The same with a pitch that another sound moves.
+public define ring_by(s: Sound, pitch: Sound, seconds: f32) -> Sound:
+    example lasts(ring_by(swell(0.25, 0.25), steady(440), 1.5)) is 2
+    after_two(s, pitch, is_bell, seconds, 0)
+
+# A string that `s` touches: with a short noise it is plucked, with a long one bowed. It is
+# quiet after `seconds`. `soft` is 0 for steel and 0.5 for gut.
+public define string_by(s: Sound, pitch: Sound, seconds: f32, soft: f32 = 0.3) -> Sound:
+    example lasts(string_by(swell(0.25, 0.25), steady(440), 1.5)) is 2
+    after_two(s, pitch, is_string, seconds, clamp(soft, 0, 0.5))
+
+# 0 as long as `s` is under `from`, 1 when it is over `upto`, and evenly between them.
+public define fade(s: Sound, from: f32, upto: f32) -> Sound:
+    example samples_of(fade(steady(0.5), 0, 2), 0.001)[0] is 0.25
+    require from is not upto
+    after_one(s, is_fade, from, 1 / (upto - from), 0)
+
+# Follows `s`, and is most of the way there after `seconds`.
+public define smooth(s: Sound, seconds: f32) -> Sound:
+    example lasts(smooth(steady(1), 1)) is -1
+    after_one(s, is_smooth, 1 - left_a_sample(seconds * 6.9077553), 0, 0)
+
+# One sound for each ear. What is made of it further on, or played at a place, hears both
+# in the middle.
+public define sides(left: Sound, right: Sound) -> Sound:
+    example samples_of(sides(steady(0.5), steady(0.25)), 0.001)[0] is 0.375
+    after_two(left, right, is_sides, 0, 0)
+
 # Comes back after `seconds`, each time `keeps` as loud: 0.5 is half.
 public define echo(s: Sound, seconds: f32, keeps: f32) -> Sound:
     example samples_of(echo(shaped(steady(1), swell(0, 0)), 0.01, 0.5), 0.02)[480] is 0.5
@@ -353,6 +438,10 @@ define ends_of(makings: list of Making) -> list of f32:
             is_echo then if one < 0 then one else one + m.by_x * echoes(m.by_y)
             is_later then if one < 0 then one else one + m.by_x
             is_take then if m.by_x > 0 then m.by_x else -1.0
+            is_bell then if one < 0 then one else one + m.by_x
+            is_string then if one < 0 then one else one + m.by_x
+            is_fade then if m.by_x >= 0 and m.by_y > 0 then one else -1.0
+            is_sides then if one < 0 or two < 0 then -1.0 else max(one, two)
             _ then -1.0
         ends = append(ends, end)
     ends
@@ -398,12 +487,16 @@ define chance(seed: number, turn: number) -> number:
 # --- One sound as it is played ---
 
 # `kept` is four numbers a step that it remembers, `lines` what the echoes hold, with
-# `line_at` telling where each one's begins. The left ear hears the step `left_from`, and
-# the right one the last.
-type Voice: number_of: number, makings: list of Making, dials: list of text, takes: list of Recording, left_from: number, now_at: list of f32, goal_at: list of f32, kept: list of f32, lines: list of f32, line_at: list of number, clock: number, ending: number, waits: number, placed: truth, place: Vec3, loud: f32, ear_left: f32, ear_right: f32, begun: truth, dulled: f32, hushed: f32, hush_by: f32, heard_last: f32
+# `line_at` telling where each one's begins. The ears hear the steps `left_from` and
+# `right_from`.
+type Voice: number_of: number, makings: list of Making, dials: list of text, takes: list of Recording, scores: list of Notes, left_from: number, right_from: number, now_at: list of f32, goal_at: list of f32, kept: list of f32, lines: list of f32, line_at: list of number, clock: number, ending: number, waits: number, placed: truth, place: Vec3, loud: f32, ear_left: f32, ear_right: f32, begun: truth, dulled: f32, hushed: f32, hush_by: f32, heard_last: f32
 
 define line_length(m: Making) -> number:
+    if m.does is is_string: return string_line
     if m.does is is_echo or m.does is is_later then max(1, to_whole(round(m.by_x * rate_of_sound))) else 0
+
+# As long as the deepest string there is, 24 swings a second.
+string_line = 2048
 
 # A sound with a recording for two ears, made twice: all of its steps for the left ear, and
 # then all of them for the right.
@@ -414,8 +507,8 @@ define for_two_ears(s: Sound) -> Sound:
     loop ear in [left_ear, right_ear]:
         by = (ear - 1) * count
         loop m in s.makings:
-            # A dial and a recording are told by their own numbers in `one`.
-            one = if m.does is is_dial or m.does is is_take then m.one else m.one + by
+            # A dial, a recording and notes are told by their own numbers in `one`.
+            one = if m.does is is_dial or m.does is is_take or reads_notes(m.does) then m.one else m.one + by
             both = append(both, Making{..m, one: one, two: m.two + by, by_z: if m.does is is_take then ear else m.by_z})
     Sound{..s, makings: both}
 
@@ -438,7 +531,7 @@ define new_voice(s: Sound, number_of: number, loud: f32) -> Voice:
         if m.does is is_dial: now_at[m.one] = m.by_x
     loop _i in 0 until filled: lines = append(lines, 0)
     end = lasts(s)
-    Voice{number_of: number_of, makings: s.makings, dials: s.dials, takes: s.takes, left_from: last_of(s), now_at: now_at, goal_at: now_at, kept: kept, lines: lines, line_at: line_at, clock: 0, ending: if end < 0 then -1 else to_whole(ceil(end * rate_of_sound)) + 1, waits: 0, placed: false, place: vec3(0, 0, 0), loud: loud, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 1, hush_by: 0, heard_last: loud}
+    Voice{number_of: number_of, makings: s.makings, dials: s.dials, takes: s.takes, scores: s.scores, left_from: last_of(s), right_from: last_of(s), now_at: now_at, goal_at: now_at, kept: kept, lines: lines, line_at: line_at, clock: 0, ending: if end < 0 then -1 else to_whole(ceil(end * rate_of_sound)) + 1, waits: 0, placed: false, place: vec3(0, 0, 0), loud: loud, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 1, hush_by: 0, heard_last: loud}
 
 # The next block of a voice. Every step writes its own `block_length` places in `work`,
 # and the last step's are the sound.
@@ -538,7 +631,216 @@ define make_block(edit v: Voice, edit work: list of f32):
                     v.lines[at] = work[a + i]
                     work[to + i] = was
             is_take then take_on(edit work, edit v.kept, s, m, v.takes[m.one])
+            is_count then count_on(edit work, edit v.kept, s, m)
+            is_pitch then note_on(edit work, edit v.kept, s, m, v.scores[m.one])
+            is_pluck then note_on(edit work, edit v.kept, s, m, v.scores[m.one])
+            is_hold then note_on(edit work, edit v.kept, s, m, v.scores[m.one])
+            is_each then each_on(edit work, edit v.kept, s, m)
+            is_string then string_on(edit work, edit v.lines, edit v.kept, s, m, v.line_at[s] + v.clock % string_line, v.line_at[s])
+            is_bell then bell_on(edit work, edit v.kept, s, m)
+            is_fade then:
+                loop i in 0 until block_length: work[to + i] = clamp((work[a + i] - m.by_x) * m.by_y, 0, 1)
+            is_smooth then:
+                edit x = if v.clock is 0 then work[a] else v.kept[s * 4]
+                loop i in 0 until block_length:
+                    x += (work[a + i] - x) * m.by_x
+                    work[to + i] = x
+                v.kept[s * 4] = still(x)
+            is_sides then:
+                loop i in 0 until block_length: work[to + i] = (work[a + i] + work[b + i]) * 0.5
     v.clock += block_length
+
+# Beats so far. `kept` is the whole beats and the part of one at the next block, the whole
+# ones where this block began, and beats a second.
+define count_on(edit work: list of f32, edit kept: list of f32, s: number, m: Making):
+    to = s * block_length
+    a = m.one * block_length
+    edit whole = to_whole(kept[s * 4])
+    edit past: number = kept[s * 4 + 1]
+    kept[s * 4 + 2] = whole
+    loop i in 0 until block_length:
+        work[to + i] = past
+        past += beats_and(0, max(work[a + i], 0)) / 2880000.0
+        # So near the next one that an `f32` says it is there.
+        if past > 0.99999994:
+            past = max(past - 1, 0.0)
+            whole += 1
+    kept[s * 4] = whole
+    kept[s * 4 + 1] = past
+    kept[s * 4 + 3] = max(work[a], 0) / 60
+
+# With 64 bits: an `f32` cannot tell a sample from the next after an hour of beats. The
+# `edit` is what makes it so.
+define beats_and(whole: number, past: f32) -> number:
+    edit beat: number = past
+    beat = beat + to_real(whole)
+    beat
+
+# The beat where this block begins, and where the next one does.
+define beat_from(work: list of f32, kept: list of f32, count: number) -> number:
+    beats_and(to_whole(kept[count * 4 + 2]), work[count * block_length])
+
+define beat_upto(kept: list of f32, count: number) -> number:
+    beats_and(to_whole(kept[count * 4]), kept[count * 4 + 1])
+
+# The first note that begins at `beat` or later, counted from the first round on.
+define note_from(notes: Notes, beat: number) -> number:
+    edit long: number = notes.beats
+    round_now = to_whole(floor(beat / long))
+    inside = beat - round_now * long
+    edit low = 0
+    edit high = length(notes.notes)
+    loop:
+        if low >= high: break
+        middle = (low + high) // 2
+        if notes.notes[middle].at < inside: low = middle + 1
+        else: high = middle
+    round_now * length(notes.notes) + low
+
+define begins_at(notes: Notes, which: number) -> number:
+    count = length(notes.notes)
+    edit long: number = notes.beats
+    long = long * (which // count)
+    beats_and(0, notes.notes[which % count].at) + long
+
+# The three steps that read notes. A note begins on the sample whose beat, or the way from
+# it to the next one, holds its place, so none is missed or played twice between blocks.
+define note_on(edit work: list of f32, edit kept: list of f32, s: number, m: Making, notes: Notes):
+    to = s * block_length
+    b = m.two * block_length
+    count = length(notes.notes)
+    from = beat_from(work, kept, m.two)
+    upto = beat_upto(kept, m.two)
+    edit next = if count > 0 then note_from(notes, from) else 0
+    edit due = if count > 0 then begins_at(notes, next) else upto + 1.0
+    whole_now = to_whole(kept[m.two * 4 + 2])
+    edit at = 0
+    loop:
+        # On until the sample where the next note begins, or to the end of the block.
+        edit stop = block_length
+        if due < upto:
+            stop = at
+            loop:
+                if stop >= block_length - 1: break
+                following = work[b + stop + 1]
+                over = beats_and(if following < work[b] then whole_now + 1 else whole_now, following)
+                if over > due: break
+                stop += 1
+        choose m.does:
+            is_pitch then:
+                pitch = kept[s * 4]
+                loop i in at until stop: work[to + i] = pitch
+            _ then touch_on(edit work, edit kept, s, m, at, stop)
+        if due >= upto: break
+        n = notes.notes[next % count]
+        if n.often >= 1 or chance(notes.seed, next) < n.often * 16777216:
+            if m.does is is_pitch: kept[s * 4] = n.pitch
+            else:
+                kept[s * 4 + 1] = n.hard
+                kept[s * 4 + 2] = 1
+                kept[s * 4 + 3] = n.long
+        at = stop
+        next += 1
+        due = begins_at(notes, next)
+
+# How far up a note is. `kept` is where it is, where it goes, 1 on the way up, 2 there and 0
+# on the way down, and the beats that are left of it.
+define touch_on(edit work: list of f32, edit kept: list of f32, s: number, m: Making, from: number, upto: number):
+    to = s * block_length
+    b = m.two * block_length
+    edit up = kept[s * 4]
+    goal = kept[s * 4 + 1]
+    edit way = to_whole(kept[s * 4 + 2])
+    step: f32 = max(goal, 0.1) / max(m.by_x * rate_of_sound, 24)
+    falls = left_a_sample(m.by_y)
+    loop i in from until upto:
+        if way is 1:
+            up = if up < goal then min(up + step, goal) else max(up - step, goal)
+            if up is goal: way = if m.does is is_hold then 2 else 0
+        else if way is 0: up = up * falls
+        work[to + i] = up
+    if m.does is is_hold and way > 0 and upto > from:
+        gone = work[b + upto - 1] - work[b + from]
+        left = kept[s * 4 + 3] - (if gone < 0 then gone + 1 else gone)
+        kept[s * 4 + 3] = left
+        if left <= 0: way = 0
+    kept[s * 4] = still(up)
+    kept[s * 4 + 2] = way
+
+define each_on(edit work: list of f32, edit kept: list of f32, s: number, m: Making):
+    to = s * block_length
+    a = m.one * block_length
+    edit beats: number = m.by_x
+    from = beat_from(work, kept, m.two) / beats
+    upto = beat_upto(kept, m.two) / beats
+    begun = kept[s * 4 + 1] is 1
+    x = if begun then kept[s * 4] else work[a]
+    # It goes over in the block where the time comes, or a jump would be heard as a click.
+    goal = if begun and ceil(from) < upto then work[a] else x
+    loop i in 0 until block_length: work[to + i] = x + (goal - x) * (i / 128)
+    kept[s * 4] = goal
+    kept[s * 4 + 1] = 1
+
+# What `ring` does, with a pitch that is read every sixteenth sample.
+define bell_on(edit work: list of f32, edit kept: list of f32, s: number, m: Making):
+    to = s * block_length
+    a = m.one * block_length
+    b = m.two * block_length
+    keeps = left_a_sample(m.by_x)
+    edit x = kept[s * 4]
+    edit y = kept[s * 4 + 1]
+    edit across: f32 = 0
+    edit along: f32 = 0
+    loop i in 0 until block_length:
+        if i % 16 is 0:
+            turn_by = clamp(work[b + i], 0, 20000) / 48000
+            across = wave(turn_by + 0.25) * keeps
+            along = wave(turn_by) * keeps
+        x += work[a + i]
+        was = x
+        x = x * across - y * along
+        y = was * along + y * across
+        work[to + i] = y
+    kept[s * 4] = still(x)
+    kept[s * 4 + 1] = still(y)
+
+# What went along the string comes back a swing later, a little duller and fainter. The
+# line is a ring of 2048 samples, and `now` where in it this block begins.
+define string_on(edit work: list of f32, edit lines: list of f32, edit kept: list of f32, s: number, m: Making, now: number, start: number):
+    to = s * block_length
+    a = m.one * block_length
+    b = m.two * block_length
+    soft = m.by_y
+    edit was = kept[s * 4]
+    edit leans = kept[s * 4 + 1]
+    edit pitch: f32 = 0
+    edit whole = 0
+    edit past: f32 = 0
+    edit keeps: f32 = 0
+    loop i in 0 until block_length:
+        if work[b + i] is not pitch:
+            pitch = work[b + i]
+            back = clamp(48000 / max(pitch, 1), 8, 2040)
+            keeps = fallen(-6.9077553 * back / (max(m.by_x, 0.001) * rate_of_sound))
+            # What the dulling holds back is not to be waited for twice.
+            far = back - soft
+            whole = to_whole(floor(far))
+            past = 1 - (far - whole)
+        # Where the sample before the one that far back lies, and the three after it.
+        at = now - start + i - whole - 2 + string_line * 2
+        p0 = lines[start + at % string_line]
+        p1 = lines[start + (at + 1) % string_line]
+        p2 = lines[start + (at + 2) % string_line]
+        p3 = lines[start + (at + 3) % string_line]
+        x = p1 + past * 0.5 * (p2 - p0 + past * (2 * p0 - 5 * p1 + 4 * p2 - p3 + past * (3 * (p1 - p2) + p3 - p0)))
+        # What only leans to one side is not heard, but would stay the longest.
+        leans += (x - leans) * 0.0005
+        out = work[a + i] + keeps * (x + (was - x) * soft - leans)
+        was = x
+        lines[start + (now - start + i) % string_line] = still(out)
+        work[to + i] = out
+    kept[s * 4] = still(was)
+    kept[s * 4 + 1] = still(leans)
 
 # How far into a recording a step is, is kept in three numbers: a song has more samples
 # than an `f32` can count.
@@ -676,8 +978,18 @@ define add_voice(edit s: Speakers, v: Voice) -> number:
 # Plays it straight into both ears: music, a click in a menu. The answer is a number to
 # change it by while it is heard.
 public define play(edit s: Speakers, sound: Sound, loud: f32 = 1) -> number:
+    add_voice(edit s, voice_for_ears(sound, s.next_number, loud))
+
+# A sound that is the same in both ears, or has a side for each.
+define voice_for_ears(sound: Sound, number_of: number, loud: f32) -> Voice:
     wide = for_two_ears(sound)
-    add_voice(edit s, Voice{..new_voice(wide, s.next_number, loud), left_from: length(sound.makings) - 1})
+    last = last_of(sound)
+    edit left = last
+    edit right = last_of(wide)
+    if sound.makings[last].does is is_sides:
+        left = wide.makings[left].one
+        right = wide.makings[right].two
+    Voice{..new_voice(wide, number_of, loud), left_from: left, right_from: right}
 
 # Plays it where something is. It is as loud as it was made one metre away, fainter and
 # duller farther off, comes from its side, and arrives when sound would.
@@ -719,6 +1031,96 @@ public define hush(edit s: Speakers, which: number, seconds: f32 = 0.05):
         edit v = s.voices[i]
         v.hush_by = block_length / rate_of_sound / max(seconds, 0.003)
         s.voices[i] = v
+
+# Another sound in the place of one that is heard, from where that one is: notes go on
+# from the same beat, what rings rings on, and dials stay as they are turned. One goes over
+# into the other in `seconds`, so nothing is heard of the change itself.
+public define swap_sound(edit s: Speakers, which: number, sound: Sound, seconds: f32 = 0.03):
+    i = find_voice(s, which)
+    if i >= 0:
+        edit was = s.voices[i]
+        edit now = if was.placed then new_voice(sound, which, was.loud) else voice_for_ears(sound, which, was.loud)
+        go_on_from(edit now, was)
+        # One that came a moment ago is hardly heard yet, and needs no way out.
+        if was.waits is 0 and was.begun and was.hush_by >= 0:
+            was.number_of = s.next_number
+            was.hush_by = block_length / rate_of_sound / max(seconds, 0.003)
+            s.next_number += 1
+            s.voices = append(s.voices, was)
+            now.hushed = 0.0001
+            now.hush_by = 0 - was.hush_by
+            now.ear_left = 0
+            now.ear_right = 0
+        s.voices[i] = now
+
+# Takes over all that `was` remembers. The steps are told apart by what they do and in
+# which order: the longest row of steps that both have is the same steps.
+define go_on_from(edit now: Voice, was: Voice):
+    wide = length(was.makings) + 1
+    high = length(now.makings)
+    edit same: list of number = []
+    loop _i in 0 until wide * (high + 1): same = append(same, 0)
+    loop back in 1 to high:
+        i = high - back
+        loop aside in 2 to wide:
+            j = wide - aside
+            same[i * wide + j] = if now.makings[i].does is was.makings[j].does then same[(i + 1) * wide + j + 1] + 1 else max(same[(i + 1) * wide + j], same[i * wide + j + 1])
+    edit i = 0
+    edit j = 0
+    loop:
+        if i >= high or j >= wide - 1: break
+        if now.makings[i].does is was.makings[j].does:
+            loop k in 0 until 4: now.kept[i * 4 + k] = was.kept[j * 4 + k]
+            long = line_length(now.makings[i])
+            if long > 0 and long is line_length(was.makings[j]):
+                loop k in 0 until long: now.lines[now.line_at[i] + k] = was.lines[was.line_at[j] + k]
+            i += 1
+            j += 1
+        else if same[(i + 1) * wide + j] >= same[i * wide + j + 1]: i += 1
+        else: j += 1
+    loop k, name in now.dials:
+        at = place_in(was.dials, name)
+        if at >= 0:
+            now.now_at[k] = was.now_at[at]
+            now.goal_at[k] = was.goal_at[at]
+    now.clock = was.clock
+    now.waits = was.waits
+    now.placed = was.placed
+    now.place = was.place
+    now.begun = was.begun
+    now.ear_left = was.ear_left
+    now.ear_right = was.ear_right
+    now.dulled = was.dulled
+    now.hushed = was.hushed
+    now.hush_by = was.hush_by
+    now.heard_last = was.heard_last
+
+define count_in(v: Voice) -> number:
+    loop i, m in v.makings:
+        if m.does is is_count: return i
+    -1
+
+# How many beats of it have been made, or -1 if it counts none. The speakers are about
+# 0.05 seconds after.
+public define beat_now(s: Speakers, which: number) -> number:
+    example beat_now(new_speakers(), 1) is -1
+    i = find_voice(s, which)
+    count = if i < 0 then -1 else count_in(s.voices[i])
+    if count < 0 then -1.0 else beat_upto(s.voices[i].kept, count)
+
+# Plays `sound` when `music` comes to its next whole `every` beats: 1 for the next beat, 4
+# for the next bar. At once if the music counts no beats.
+public define play_on_beat(edit s: Speakers, sound: Sound, music: number, every: f32 = 1, loud: f32 = 1) -> number:
+    require every > 0
+    beat = beat_now(s, music)
+    if beat < 0: return play(edit s, sound, loud)
+    v = s.voices[find_voice(s, music)]
+    a_second = v.kept[count_in(v) * 4 + 3]
+    if a_second <= 0: return play(edit s, sound, loud)
+    left = to_whole(round((ceil(beat / every) * every - beat) / a_second * rate_of_sound))
+    aside = left % block_length
+    exact = if aside > 0 then later(sound, aside / rate_of_sound) else sound
+    add_voice(edit s, Voice{..voice_for_ears(exact, s.next_number, loud), waits: left - aside})
 
 # Where one hears from. `right` is the way the right ear points.
 public define listen_from(edit s: Speakers, at: Vec3, right: Vec3):
@@ -765,7 +1167,7 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
     out
 
 define nobody_heard() -> Voice:
-    Voice{number_of: 0, makings: [], dials: [], takes: [], left_from: 0, now_at: [], goal_at: [], kept: [], lines: [], line_at: [], clock: 0, ending: 0, waits: 0, placed: false, place: vec3(0, 0, 0), loud: 0, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 0, hush_by: 0, heard_last: 0}
+    Voice{number_of: 0, makings: [], dials: [], takes: [], scores: [], left_from: 0, right_from: 0, now_at: [], goal_at: [], kept: [], lines: [], line_at: [], clock: 0, ending: 0, waits: 0, placed: false, place: vec3(0, 0, 0), loud: 0, ear_left: 0, ear_right: 0, begun: false, dulled: 0, hushed: 0, hush_by: 0, heard_last: 0}
 
 # One block of one voice, into both ears and out in the room.
 define hear_voice(edit v: Voice, edit work: list of f32, edit out: list of f32, edit sent: list of f32, at: number, ear: Vec3, ear_side: Vec3):
@@ -776,7 +1178,8 @@ define hear_voice(edit v: Voice, edit work: list of f32, edit out: list of f32, 
         far = if v.placed then distance(ear, v.place) else 0
         near = max(far, 1)
         side = if v.placed and far > 0.001 then dot(sub(v.place, ear), ear_side) / near * 0.85 else 0
-        hushed = max(v.hushed - v.hush_by, 0)
+        hushed = clamp(v.hushed - v.hush_by, 0, 1)
+        if hushed >= 1 and v.hush_by < 0: v.hush_by = 0
         loud = v.loud / near * hushed
         left = loud * sqrt(1 - side)
         right = loud * sqrt(1 + side)
@@ -789,7 +1192,7 @@ define hear_voice(edit v: Voice, edit work: list of f32, edit out: list of f32, 
         clear = 1 / (1 + far / 30)
         # The room is as full of a sound far off as of a near one.
         fill = v.loud * hushed / sqrt(near)
-        from = (length(v.makings) - 1) * block_length
+        from = v.right_from * block_length
         other = v.left_from * block_length
         edit dulled = v.dulled
         edit most: f32 = 0
@@ -1165,3 +1568,97 @@ define test_a_sound_is_written():
     require write_sound(path, samples_of(tone(440), 0.01), 1)
     require bytes_count(file_read(path)) is 44 + 480 * 2
     require file_write(path, "") is 1
+
+define test_notes(pitch: f32) -> Notes:
+    Notes{notes: [Note{at: 0, long: 0.5, pitch: pitch, hard: 1, often: 1}, Note{at: 0.33333334, long: 0.5, pitch: pitch * 2, hard: 0.5, often: 1}], beats: 1, seed: 1}
+
+# Each note begins on its own sample, whichever block that is in, and once.
+define test_notes_begin_when_they_should():
+    count = counted(steady(97))
+    up = samples_of(plucked(test_notes(220), count, 0, 0.05), 6)
+    edit begins: list of number = []
+    loop i in 1 until length(up):
+        if up[i] > up[i - 1] and (i < 2 or up[i - 1] <= up[i - 2]): begins = append(begins, i)
+    beat = 60.0 / 97 * 48000
+    require length(begins) is 20
+    loop which, at in begins:
+        due = (which // 2) * beat + (which % 2) * beat / 3
+        require abs(at - due) <= 3
+    pitches = samples_of(pitch_in(test_notes(220), count), 1)
+    require pitches[0] is 220 and pitches[to_whole(beat / 2)] is 440 and pitches[to_whole(beat * 1.1)] is 220
+
+define test_a_held_note_is_held():
+    one = Notes{notes: [Note{at: 0, long: 1, pitch: 220, hard: 1, often: 1}], beats: 4, seed: 1}
+    up = samples_of(held_notes(one, counted(steady(120)), 0.01, 0.1), 1)
+    require up[1000] is 1 and up[23000] is 1 and up[24200] < 1 and up[30000] < 0.001
+
+define test_a_note_that_comes_at_times():
+    some_of = Notes{notes: [Note{at: 0, long: 1, pitch: 220, hard: 1, often: 0.5}], beats: 1, seed: 3}
+    up = samples_of(plucked(some_of, counted(steady(1200)), 0, 0.01), 5)
+    edit played = 0
+    loop i in 1 until length(up):
+        if up[i] > 0.1 and up[i - 1] <= 0.1: played += 1
+    require played > 25 and played < 75
+
+define test_a_string_has_its_pitch():
+    loop pitch in [82.0, 440.0, 987.0]:
+        string = string_by(shaped(noise(1), swell(0.001, 0.004)), steady(pitch), 3, 0.5)
+        # Only its deepest swing, or the others would be counted too.
+        deep = samples_of(band_pass(low_pass(string, pitch), pitch, 8), 1)
+        require near_to(swings_a_second(part(deep, 10000, 34000)), pitch, 2.1)
+        require loudest(samples_of(string, 0.5)) > 20 * loudest(part(samples_of(string, 2), 90000, 96000))
+
+define test_a_dial_waits_for_the_beat():
+    edit s = new_speakers()
+    id = play(edit s, each_beats(dial("force", 0), counted(steady(60)), 1))
+    _ = heard(edit s, 4800)
+    set_dial(edit s, id, "force", 0.5)
+    require loudest(heard(edit s, 38400)) is 0
+    require loudest(heard(edit s, 9600)) > 0.4
+
+define biggest_step(samples: list of f32) -> f32:
+    edit most: f32 = 0
+    loop i in 2 until length(samples): most = max(most, abs(samples[i] - samples[i - 2]))
+    most
+
+# What is put in its place goes on where the first was, and nothing jumps.
+define test_a_sound_is_swapped_while_it_is_heard():
+    count = counted(dial("tempo", 100))
+    first = shaped(tone_by(pitch_in(test_notes(110), count)), held_notes(test_notes(110), count, 0.02, 0.2))
+    edit s = new_speakers()
+    id = play(edit s, first, 0.5)
+    _ = heard(edit s, 30000)
+    set_dial(edit s, id, "tempo", 140)
+    _ = heard(edit s, 30000)
+    beat = beat_now(s, id)
+    edit other = s
+    swap_sound(edit s, id, first)
+    swap_sound(edit other, id, blend([louder(first, 0.6), low_pass(noise(2), 100)]))
+    require beat_now(s, id) is beat and length(s.voices) is 2
+    # The same sound in its own place is as if nothing happened.
+    edit kept_on = s
+    kept_on.voices = [Voice{..s.voices[1], number_of: id, hush_by: 0}]
+    now = heard(edit s, 9600)
+    was = heard(edit kept_on, 9600)
+    loop i, x in now: require near_to(x, was[i], 0.0001)
+    require biggest_step(heard(edit other, 9600)) < 0.05
+    require length(s.voices) is 1 and is_playing(s, id) and near_to(beat_now(s, id) - beat, 9600 / 48000 * 140 / 60, 0.01)
+
+define test_something_is_played_on_the_beat():
+    edit s = new_speakers()
+    music = play(edit s, louder(counted(steady(120)), 0))
+    _ = heard(edit s, 10000)
+    _ = play_on_beat(edit s, swell(0, 0.1), music, 4, 0.5)
+    made = to_whole(beat_now(s, music) * 24000)
+    out = heard(edit s, 96000)
+    edit first = -1
+    loop i in 0 until length(out) // 2:
+        if first < 0 and out[i * 2] > 0.1: first = i
+    # The speakers hold a block back.
+    require abs(made + first - 128 - 96000) <= 1
+
+define test_a_side_for_each_ear():
+    edit s = new_speakers()
+    _ = play(edit s, sides(steady(0.5), steady(0.25)))
+    out = heard(edit s, 2560)
+    require out[4000] is 0.5 and out[4001] is 0.25
