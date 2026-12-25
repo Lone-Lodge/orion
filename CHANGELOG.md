@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
+  and the far shadows always take the simple one, also of `coarser`.
 - **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
   the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
   `Render.settles` chooses whether what is nearest is found before anything is lit.
