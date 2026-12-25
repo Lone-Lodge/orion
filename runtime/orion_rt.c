@@ -1063,6 +1063,8 @@ long long orion_trail_note_trap(void) {
 #pragma comment(lib, "ws2_32.lib")
 #include <windows.h>
 #endif
+/* For who has to know that the program stops where no exit() is: shipped.c. */
+void (*orion_stopping)(void) = NULL;
 #include "orion_stack.c"
 #endif
 
@@ -1392,6 +1394,7 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
             }
         }
     }
+    if (orion_stopping) orion_stopping();
     return EXCEPTION_CONTINUE_SEARCH; /* still crash, still WER */
 }
 
