@@ -13,6 +13,36 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`save` orb** - `save_game("Island/evening", game)` keeps the whole game, in a file or in the
   browser, and `load_game` opens it in later versions too: fields are found by name, and what is
   new is told rather than guessed.
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **`ui` for games with much to keep in order**: things dragged between places, windows one
+  moves, tabs, small menus on the right button, lists of ten thousand rows, maps to press on, a
+  rectangle over the units, and text that is marked, copied and pasted. `examples/harbours` is
+  a small strategy game with all of it.
+- **The clipboard and a telephone's keyboard in `window`**: `copy_text`, the events `paste` and
+  `command`, and `text_field_at`.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
+- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
+  `.wav` is dropped in the page, or given to the program when it is run.
+- **`puppet` orb** - recorded movements on the figures of `motion`, and the rules of `motion` on
+  models from Blender. Finds hips, back, arms and legs in a model by itself.
+- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
+  one line. A file that is wrong is told in the log, and is not seen or heard.
+- **`glb` orb** - models from Blender and other programs, with their pictures, bones and
+  movements: thousands that stand still, or each in a stance of its own, bent by the card.
+- **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
+  stereo, once or going round, at any speed.
+- **`jpg` orb, and `read_png` in `png`** - read the pictures that others have made.
+- **`json_tree` in `json`** - reads JSON and keeps numbers with decimals.
+- **`ability` orb** - abilities and effects as rules in a text: what burns, spreads, is put out,
+  jumps, heals and stuns, for as many as there are. Rules meet by marks, the game can ask why
+  something happened, and the rules can change while it runs. `examples/magic` is a glade to
+  try them in.
+- **`path` orb** - who is to go somewhere finds the way, over anything that stands in
+  `physics`, and finds another when a wall falls or is built. Many at once keep out of each
+  other's way. `examples/seekers` is a village to blow holes in and see them come through.
 - **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
   should hold, and it tells whether it does, the shortest way to make it go wrong, how many
   the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
