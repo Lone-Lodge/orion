@@ -78,7 +78,7 @@ for German, and what is still in plain letters is not in the files. `letters_of`
 
 - It translates nothing.
 - `date_in` shows the time of Greenwich. Add the seconds of the place.
-- A program for Mac that is started from Finder is not told the language of the computer, and begins in the first one.
+- A program for Mac that is started from Finder, and an app on Android, are not told the language of the computer
 - Hindi, Bengali and others whose letters change places are not among the 47, and `typeface` does not draw them right.
 
 `node tools/languages.js` makes the data anew. [`examples/menu`](../../examples/menu) is a game in seven languages.
