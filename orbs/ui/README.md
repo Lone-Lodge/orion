@@ -51,8 +51,9 @@ define frame(it: Game, s: Screen) -> Game:
 | the same, a little different | `off` `tip` `tinted` `centred` `sized` `grow` |
 
 **`menu` or `panel`?** A menu lies in front of all before it, dims it, and takes the keys and
-the pad. A panel is a box to have there while one plays, for mouse and finger only. Several
-things go in a `screen`:
+the pad. A panel is a box to have there while one plays, for mouse and finger. Several things
+go in a `screen`, and `screen([...], keys: true)` lets keys and pad steer in it without a menu,
+for a game that does not use them itself:
 
 ```orion
 screen([
@@ -63,7 +64,8 @@ screen([
 ```
 
 **Keys**: arrows or tab move, enter or space press, left and right change a slider or a
-choice, escape says what `back` holds. On a pad the ways, south and east do the same.
+choice, escape says what `back` holds. On a pad the ways, south and east do the same, and start goes
+back too.
 
 **For an AI and for tests**, without a window or a card: `read_out(view)` is all that is
 shown as text, a line each, and `press(view, "Sound", value: 0.3)` answers with the `Did`
