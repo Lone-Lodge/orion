@@ -13,7 +13,7 @@ send_tally(edit tally)                              # now and then, and when the
 ```
 
 - **It is off until the game opens it, and with `""` as the address** there is nothing to ask.
-- **What is sent** is the name and version of the game, the kind of machine, how many times each thing
+- **What is sent** is the name and version of the game, how many times each thing
   happened, and for what is measured how many, the sum, the least and the most. No name, no number for the
   player, no time and no order.
 - **It goes where the maker chooses.** There is no service of ours. `examples/wishes/receiver.or` takes it,
