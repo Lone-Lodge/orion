@@ -340,6 +340,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
+  another type has a field `clear: f32`, so `water` and `weather` could not be used together.
+- **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
 - **New names in the editor are quick again.** The server asked the compiler about every orb with a
   field of the same name, also when it was a variable that got the new name: up to 40 seconds.
 - **A name set in a loop that collects**, or in an `if` that gives a value, is what is read there,

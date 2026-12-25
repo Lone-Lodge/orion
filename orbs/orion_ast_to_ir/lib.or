@@ -982,7 +982,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             last_id = 0 - 1
         if already_done is 0 and is_return:
             ret_expr = get(stmt, "expr")
-            er = answer_as_declared(ast_value_to_ir(current_fn, current_scope, ret_expr), current_fn.name, current_fn.return_type)
+            er = answer_as_declared(ast_value_to_ir(current_fn, current_scope, ret_expr), current_fn.name, current_fn.return_type, stmt)
             current_fn = er.function
             current_scope = er.scope
             # An EARLY return has to meet the declared return type too. Only
@@ -1381,7 +1381,11 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # fraction never cut. An unknown element class leaves the value alone.
 # What a function handed over without a type answers is only a word. Where a
 # generic function gives it as its own answer, that says what it is.
-define answer_as_declared(made: ConvResult, name: text, answer: text) -> ConvResult:
+# A list of whole numbers becomes one of what the answer is said to hold.
+define answer_as_declared(made: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+    if is_block_terminated(made.function) is 0 and wants_reals(made.function, made.id, answer):
+        reals = list_as_real(made.function, made.id, answer, node)
+        return ConvResult{function: reals.function, scope: made.scope, id: reals.id}
     if made.id < 0 or not is_ptr_ir_type(answer) or not slot_has(otir_k1("gen", name)) or get_value_type(made.function, made.id) is not "i64" or is_sure_number(made.function, made.id):
         return made
     seen = ir_fn_push(made.function, ir_int_to_ptr(made.id, answer))
@@ -7284,7 +7288,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     if get(body, "kind") is "Block" and length(get_list(body, "stmts")) is 0:
         compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` has an empty body (add a body, or check for a keyword used as a variable name)")
     # Without a `->` the ways out may end in different types.
-    body_result = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "Unit" then marked(body, "unsaid") else body), name, ret_type)
+    body_result = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "Unit" then marked(body, "unsaid") else body), name, ret_type, body)
     # Return-type guard: the tail expression's storage shape (i64 vs pointer)
     # must match the declared return type. Catches `define f() -> number: "hello"`
     # (returns text) instead of silently returning garbage. Only compares the
@@ -13109,6 +13113,7 @@ define tell_answers(decls: [table]) -> [table]:
         if kind is "Data":
             note_declared("typeof", get(d, "name"), d)
         if kind is "Enum":
+            note_declared("choices", get(d, "name"), d)
             loop v in get_list(d, "variants"):
                 key = num_k_note("variantof", "", get(v, "name"))
                 if otir_core_enum(get(d, "name")) is false or not slot_has(key):
@@ -13314,6 +13319,11 @@ define owner_in(node: table, names: table) -> Placed:
         name = get(node, "name")
         return Placed{n: node, t: if has(names, name) then get_map(names, name) else owner_variant(name, [])}
     if kind is "Field":
+        # `Weather.clear` is a choice, whatever fields are called `clear`.
+        spoken = if get(get_map(node, "object"), "kind") is "Ident" then get(get_map(node, "object"), "name") else ""
+        choices = if spoken is "" or has(names, spoken) then untold_type() else declared_as("choices", spoken)
+        if get(choices, "kind") is "Enum":
+            return Placed{n: set(node, "of", spoken), t: if length(owner_gens(choices)) is 0 then plain_type(spoken) else untold_type()}
         object = owner_in(get_map(node, "object"), names)
         of_type = if get(object.t, "kind") is "TupleType" then "" else owner_name(object.t, get(node, "field"))
         out = set(node, "object", object.n)
