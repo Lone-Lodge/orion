@@ -1,7 +1,7 @@
 # marks - what is left on surfaces: stains, moss, soot, cracks and holes, on whatever is there.
 #
 #   Mark  mark  splash  mud  moss  soot  cracks  bullet_hole
-#   leave  marks_within
+#   leave  marks_within  as_held  carried
 #   on the card: lay_marks  mark_records  same_marks  lie_as_before
 #   for shaders: Worn  worn_at  marks_from
 #
@@ -23,8 +23,8 @@ use math
 #   grain    how uneven it is in itself, in colour and in height
 #   cracks   how much of it is cracks, 0 for none and 1 for nothing else
 #   drips    how far it has run down a wall, 0 to 1
-#   up       which way is up on it
-public type Mark: at: Vec3, facing: Vec3, wide: f32, deep: f32, much: f32, paint: Vec3, rough: f32, metal: f32, high: f32, ragged: f32, soft: f32, drops: f32, grain: f32, cracks: f32, drips: f32, up: Vec3
+#   up       which way is up on it, and `seed` what makes it unlike all others, 0 to 96
+public type Mark: at: Vec3, facing: Vec3, wide: f32, deep: f32, much: f32, paint: Vec3, rough: f32, metal: f32, high: f32, ragged: f32, soft: f32, drops: f32, grain: f32, cracks: f32, drips: f32, up: Vec3, seed: f32
 
 public define mark(at: Vec3, facing: Vec3, wide: f32, paint: Vec3) -> Mark:
     example mark(vec3(0, 1, 0), vec3(0, 0, 2), 0.5, vec3(1, 0, 0)).facing is vec3(0, 0, 1)
@@ -34,7 +34,7 @@ public define mark(at: Vec3, facing: Vec3, wide: f32, paint: Vec3) -> Mark:
     turned = at.x * 7.3 + at.y * 3.1 + at.z * 5.7
     up = if abs(out.y) > 0.75 then vec3(sin(turned), 0, cos(turned)) else vec3(0, 1, 0)
     flat = norm(sub(up, scale(out, dot(up, out))))
-    Mark{at: at, facing: out, wide: wide, deep: 0.04 + wide * 0.15, much: 1, paint: paint, rough: 0.7, metal: 0, high: 0, ragged: 0.5, soft: 0.05, drops: 0, grain: 0.15, cracks: 0, drips: 0, up: flat}
+    Mark{at: at, facing: out, wide: wide, deep: 0.04 + wide * 0.15, much: 1, paint: paint, rough: 0.7, metal: 0, high: 0, ragged: 0.5, soft: 0.05, drops: 0, grain: 0.15, cracks: 0, drips: 0, up: flat, seed: seed_of(at)}
 
 # Something wet that has been thrown there, as blood or paint. On a wall it runs.
 public define splash(at: Vec3, facing: Vec3, wide: f32 = 0.4, paint: Vec3 = vec3(0.36, 0.015, 0.01)) -> Mark:
@@ -85,11 +85,24 @@ public define marks_within(marks: list of Mark, at: Vec3, far: f32) -> list of n
     example marks_within([mud(vec3(0, 0, 0), vec3(0, 1, 0)), mud(vec3(9, 0, 0), vec3(0, 1, 0))], vec3(8, 0, 0), 1) is [1]
     loop i, m in marks where distance(m.at, at) < far + m.wide: collect i
 
+# A mark on something that moves, as a car or a door. `as_held` is the mark as the thing itself has it, when the
+# thing is at `at` and `turned`: keep that. `carried` is where it is in the world when the thing has moved on.
+public define as_held(m: Mark, at: Vec3, turned: Quat) -> Mark:
+    example as_held(mud(vec3(3, 0, 0), vec3(0, 1, 0)), vec3(1, 0, 0), quat_none()).at is vec3(2, 0, 0)
+    back = quat_back(turned)
+    Mark{..m, at: turn(back, sub(m.at, at)), facing: turn(back, m.facing), up: turn(back, m.up)}
+
+public define carried(m: Mark, at: Vec3, turned: Quat) -> Mark:
+    example carried(mud(vec3(2, 0, 0), vec3(0, 1, 0)), vec3(1, 0, 0), quat_none()).at is vec3(3, 0, 0)
+    Mark{..m, at: add(at, turn(turned, m.at)), facing: turn(turned, m.facing), up: turn(turned, m.up)}
+
 # --- How they lie on the card ---
 #
 # After the lamps in the same list, divided in the same way, with cells of a metre close by.
 
 mark_cells = 1
+# How far a mark may move before the cells are gone through again, in metres.
+mark_slack = 0.25
 
 public define same_marks(one_eye: Vec3, other: Vec3) -> truth:
     example same_marks(vec3(0, 0, 0), vec3(0.5, 9, 0))
@@ -97,7 +110,7 @@ public define same_marks(one_eye: Vec3, other: Vec3) -> truth:
 
 public define lay_marks(marks: list of Mark, eye: Vec3) -> list of Lamp:
     example length(lay_marks([], vec3(0, 0, 0))) > 3 is true
-    divided(loop m in marks: collect Lamp{at: m.at, reach: m.wide + m.deep, colour: vec3(0, 0, 0)}, mark_records(marks), eye, mark_cells)
+    divided(loop m in marks: collect Lamp{at: m.at, reach: m.wide + m.deep + mark_slack, colour: vec3(0, 0, 0)}, mark_records(marks), eye, mark_cells)
 
 # The part of it that says how they look, from `lamp_records(0)` on. It is all that has changed while they
 # lie where they lay.
@@ -107,14 +120,16 @@ public define mark_records(marks: list of Mark) -> list of Lamp:
     loop m in marks:
         records = append(records, Lamp{at: m.at, reach: m.wide, colour: m.facing})
         records = append(records, Lamp{at: vec3(as_light(m.paint.x), as_light(m.paint.y), as_light(m.paint.z)), reach: m.rough, colour: vec3(m.much, m.high, two_in(m.soft, m.ragged))})
-        records = append(records, Lamp{at: m.up, reach: two_in(m.deep, m.metal), colour: vec3(m.cracks, two_in(m.drops, m.drips), seed_of(m.at) + clamp(m.grain, 0, 0.99))})
+        records = append(records, Lamp{at: m.up, reach: two_in(m.deep, m.metal), colour: vec3(m.cracks, two_in(m.drops, m.drips), floor(m.seed) + clamp(m.grain, 0, 0.99))})
     records
 
+# Whether the cells do as they are: none has come or gone, and none has moved far since they were gone through.
 public define lie_as_before(marks: list of Mark, before: list of Mark) -> truth:
-    example lie_as_before([mud(vec3(0, 0, 0), vec3(0, 1, 0))], []) is false
+    example lie_as_before([mud(vec3(0.1, 0, 0), vec3(0, 1, 0))], [mud(vec3(0, 0, 0), vec3(0, 1, 0))])
     if length(marks) is not length(before): return false
     loop i, m in marks:
-        if m.at is not before[i].at or m.wide is not before[i].wide or m.deep is not before[i].deep: return false
+        was = before[i]
+        if m.wide is not was.wide or m.deep is not was.deep or distance(m.at, was.at) >= mark_slack: return false
     true
 
 # Two numbers in one, since a mark has more to say than there is room for: the first to a hundredth, up to 99,
@@ -323,6 +338,22 @@ define test_a_hole_goes_in():
         require w.lean.x <= 0.0001
         if w.lean.x < -0.1: in_there += 1
     require in_there > 1
+
+define test_it_looks_the_same_on_what_has_moved():
+    m = moss(vec3(2, 1, 0), vec3(1, 0, 0), 0.8, 0.7)
+    require not lie_as_before([Mark{..m, at: vec3(2, 1.3, 0)}], [m]) and not lie_as_before([m, m], [m])
+    before = quat_about(vec3(0, 1, 0), 0.4)
+    after = quat_about(vec3(0, 1, 0), 2.1)
+    moved = carried(as_held(m, vec3(1, 1, 0), before), vec3(5, 1, 7), after)
+    edit some_of_it = 0
+    loop i in 0 until 60:
+        on_it = add(vec3(2, 1, 0), vec3(0, (i % 8 - 4) * 0.17, (i // 8 - 4) * 0.17))
+        there = add(vec3(5, 1, 7), turn(after, turn(quat_back(before), sub(on_it, vec3(1, 1, 0)))))
+        a = worn_at(on_it, m.facing, 0.002, lay_marks([m], on_it), 3).covers
+        b = worn_at(there, moved.facing, 0.002, lay_marks([moved], there), 3).covers
+        require abs(a - b) < 0.02
+        if a > 0.1 and a < 1: some_of_it += 1
+    require some_of_it > 3
 
 define test_the_oldest_go():
     edit all: list of Mark = []

@@ -16,23 +16,25 @@ r.marks = append(r.marks, moss(corner, vec3(0, 1, 0), 0.6, much: how_old))
 - **Ready to use**: `bullet_hole`, `splash` (blood, or any paint), `mud`, `moss`, `soot` and `cracks`. Each is a `Mark` like
   any other, so change what you like: `Mark{..mud(at, facing), paint: vec3(0.8, 0.85, 0.9), rough: 0.4}` is slush.
 - **Nothing is painted beforehand.** The shape is reckoned out for each pixel, so it is as sharp close by as you go,
-  no two are alike, and one weighs 84 bytes.
+  no two are alike, and one weighs 84 bytes on the card.
 - **They have height.** Light falls into a crack and on the rim of a hole, and wet blood shines where the wall does not.
 - **They grow.** `much` goes from 0 to 1 and the mark spreads from its middle. Only its looks are sent to the card
   then, so hundreds may grow at once.
+- **They can go with what moves.** `as_held` turns a mark into one of the car's own, and `carried` puts it where the
+  car is now: `r.marks = lying + (loop m in on_car: collect carried(m, car.at, car.turned))`.
 - **The last one lies on top.** `leave` keeps the newest 600 unless told otherwise.
 - **They are in the light too**: a wall full of moss throws green light on the floor.
 
 | | |
 |---|---|
 | a mark | `Mark` `mark` `splash` `mud` `moss` `soot` `cracks` `bullet_hole` |
-| the list of them | `leave` `marks_within` |
+| the list of them | `leave` `marks_within` `as_held` `carried` |
 | on the card | `lay_marks` `mark_records` `same_marks` `lie_as_before` |
 | in a shader | `Worn` `worn_at` `marks_from`; most looks only need `with_marks` in `render` |
 
 ## What it does not do
 
-- Follow something that moves. A mark lies where it was left in the world, so one on a car stays when the car goes.
+- Follow something that bends, as a body or a flag. What moves without bending takes its marks along with `carried`.
 - Stay off somebody who walks through it. It reaches only as far out as `deep`, so a shoe may be coloured by the mud it
   stands in, and nothing above it. Faces and other skin made with `lit_skin` never take marks.
 - Change the outline of a thing: a hole is a hole in the light, and not in the wall. For that there is
