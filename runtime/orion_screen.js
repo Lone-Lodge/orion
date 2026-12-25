@@ -106,7 +106,7 @@ function screenCard(device, adapter, canvas) {
   const put = (buffer, from, items) => {
     if (items.length) device.queue.writeBuffer(buffer, from, items);
   };
-  const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+  const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
   const lend = (items) => {
     const bytes = items.length || 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
@@ -204,6 +204,10 @@ function screenCard(device, adapter, canvas) {
       put(it.buffer, 0, items);
       return keep(it);
     },
+    room(size) {
+      const most = Math.max(size, 256);
+      return keep({ kind: 1, buffer: bufferOf(most), bytes: most });
+    },
     bufferSet(id, items) {
       const it = things[id], bytes = items.length || 256;
       send();   // what is written down already reads the old ones
@@ -276,12 +280,19 @@ function screenCard(device, adapter, canvas) {
       if (clear) passBegin();   // the background that was asked for is for the one before
       target = id;
     },
-    draw(look, corners, items) {
+    ready(look) {
       const it = things[look];
       passBegin();
       pass.setPipeline(it.pipeline(thing(target).format));
       pass.setBindGroup(0, giftsSet(it));
+    },
+    draw(look, corners, items) {
+      this.ready(look);
       pass.draw(corners, items);
+    },
+    drawCounted(look, counted) {
+      this.ready(look);
+      pass.drawIndirect(things[counted].buffer, 0);
     },
     run(work, turns) {
       const it = things[work], groups = Math.ceil(turns / 64);
@@ -367,6 +378,7 @@ async function orionScreen(canvas, wasm, write) {
     card_show: () => card.show(),
     card_lend: (at, n) => card.lend(bytes(at, n)),
     card_buffer: (at, n) => card.buffer(bytes(at, n)),
+    card_room: (n) => card.room(n),
     card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
     card_read: canWait ? new WebAssembly.Suspending(read) : () => {
       write('orion: this browser cannot wait for the graphics card, so nothing can be read back from it here\n', true);
@@ -391,6 +403,7 @@ async function orionScreen(canvas, wasm, write) {
     card_clear: (r, g, b, a) => card.clear(r, g, b, a),
     card_target: (id) => card.target(id),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
+    card_draw_counted: (look, counted) => card.drawCounted(look, counted),
     card_run: (work, turns) => card.run(work, turns),
     card_forget: (id) => card.forget(id),
     card_there: (id) => card.there(id),

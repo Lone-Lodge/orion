@@ -37,7 +37,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDispatch) X(vkCmdCopyBuffer) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdCopyBuffer) \
     X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage)
 #define VK_SWAP(X) \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
@@ -169,7 +169,7 @@ static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlag
 static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize bytes, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
     VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = bytes;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     must(pvkCreateBuffer(device, &info, NULL, buffer), "keep a list");
     VkMemoryRequirements need;
     pvkGetBufferMemoryRequirements(device, *buffer, &need);
@@ -326,6 +326,14 @@ i64 gpu_buffer(const void *list) {
     t->room = list_bytes(list);
     buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     buffer_fill(t, list);
+    return id;
+}
+
+i64 gpu_room(i64 bytes) {
+    i64 id = thing_new(THING_BUFFER);
+    thing *t = thing_at(id);
+    t->room = t->bytes = (VkDeviceSize)(bytes < 256 ? 256 : bytes);
+    buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     return id;
 }
 
@@ -609,7 +617,7 @@ i64 gpu_target(i64 id) {
     return 0;
 }
 
-i64 gpu_draw(i64 look, i64 corners, i64 items) {
+static void draw_ready(i64 look) {
     thing *t = thing_at(look);
     pass_begin();
     VkDescriptorSet set = gifts_set(t);
@@ -617,7 +625,17 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) {
     if (bright && !t->bright_pipeline) t->bright_pipeline = pipeline_make(t, 1);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, bright ? t->bright_pipeline : t->pipeline);
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
+}
+
+i64 gpu_draw(i64 look, i64 corners, i64 items) {
+    draw_ready(look);
     pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0);
+    return 0;
+}
+
+i64 gpu_draw_counted(i64 look, i64 counted) {
+    draw_ready(look);
+    pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, 0, 1, 16);
     return 0;
 }
 
