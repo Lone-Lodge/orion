@@ -3,7 +3,7 @@
 A yard to try the three bodies of [`mannequin`](../../orbs/mannequin) in. Choose one, its colours, and whether it has
 a mask or a face, and run, jump, climb the high wall, carry and throw the crates, fall and get up again. Others are
 out for a walk around it, and two stand and look on: their eyes follow you, and they are afraid for you when you fall.
-The faces are those of [`face`](../../orbs/face), put on by [`folk`](../../orbs/folk). On a phone only yours is there.
+The faces are those of [`face`](../../orbs/face), put on by [`folk`](../../orbs/folk). On a phone those out for a walk have masks.
 
 ```sh
 orbit run examples/bodies/bodies.or            # in a window

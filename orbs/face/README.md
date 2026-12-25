@@ -74,15 +74,16 @@ look_to(edit f, head_of(other))
 
 ## What it takes
 
-A face lives a step in 5 to 15 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms.
-Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. `strands: false`
+A face lives a step in 5 to 15 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms. Where a pixel is more than
+5 mm, 4 to 6 metres away, a head of 3,100 corners is drawn instead, in a tenth of the time.
+Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves. `strands: false`
 in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
 that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
 for a face than anything else.
 
 [`folk`](../folk) puts the head on a body.
 
-Left out: tears and sweat. Heads do not get coarser by themselves far off, and `cut_hair` goes with the
+Left out: tears and sweat, and `cut_hair` goes with the
 head without lying on the shoulders, which `combed_hair` does.
 
 ## Where the heads come from
