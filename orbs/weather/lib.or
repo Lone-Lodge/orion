@@ -1,0 +1,514 @@
+# weather - rain, snow, wind, thunder and mist that follow from each other, and what they do
+# to the ground: it gets wet, snow settles and is trodden down, grass burns and is put out.
+#
+#   Weather  Sky  new_sky  bring  weather_on  comes_after
+#   wind_at  rain_at  snows  grey
+#   Land  Patch  new_land  leave_bare  cover_land  open_land
+#   patch_at  snow_deep  slowed_at  tread  wet_land  light_land  takes_fire
+#   Strike  strike_place  call_down
+#
+#   edit sky = new_sky()
+#   edit land = new_land(heights, 128, 0.4)
+#   bring(edit sky, Weather.stormy)
+#   loop hit in weather_on(edit sky, edit land, trees, 0.6, 1 / 60): ...
+#
+# Nothing is drawn or heard here: `scenery` and `thunder` do that. Everything is counted with + - * / and square
+# roots only, so the same steps give the same weather on every machine. See README.md.
+
+use math
+
+# What can be on its way in. It is a mass of air, not a picture: rain comes when that air
+# has made clouds that are heavy enough, and snow when it is also cold.
+public type Weather: clear, windy, rainy, snowy, stormy, foggy
+
+# The air over the land. `warm` is in degrees, `damp` how much water it holds, 1 for all it
+# can. `cloud` is water in clouds, `charge` what lightning is made of, `falls` how hard it
+# falls, 0 to 1, and `mist` how thick that is, 0 to 1. `wind` is in metres a second, and
+# `gone` how far the air has gone by with it. `on_snow`, in metres, and `on_wet`, 0 to 1, are
+# what lies on roofs and trees. `season` is so many degrees warmer or colder than in spring.
+# With `by_itself` the next weather comes when `left` seconds have gone.
+public type Sky: warm: f32, damp: f32, cloud: f32, charge: f32, falls: f32, pours: truth, squall: f32, mist: f32, wind: Vec3, gone: Vec3, on_snow: f32, on_wet: f32, season: f32, coming: Weather, left: f32, by_itself: truth, chance: number, time: f32, earth_wet: f32
+
+# A square of ground. `wet` is 0 to 1, `pool` the water that stands on it, 1 for a deep puddle, `snow` and
+# `packed` loose and trodden snow in metres, `fuel` the grass that can burn and `most` how
+# much grows there, `fire` how much burns, and `cover` 1 under a roof.
+public type Patch: wet: f32, pool: f32, snow: f32, packed: f32, fuel: f32, most: f32, fire: f32, cover: f32
+
+# The ground, `across` places in a row that are `step` metres apart, with its middle in the
+# middle of the world, as `hills` in `physics` has it. `down` is the lowest place beside
+# each, itself in a hollow. `burning` is how many patches burn.
+public type Land: patches: list of Patch, heights: list of f32, down: list of i32, across: number, step: f32, turn: number, burning: number, wet_sum: f32, chance: number
+
+# Where lightning has struck. `on` is the number of the tall thing it hit, -1 for the ground.
+public type Strike: at: Vec3, on: number
+
+# What each weather brings with it: degrees, damp, and wind in metres a second.
+type Mass: warm: f32, damp: f32, wind: f32
+
+define mass_of(w: Weather) -> Mass:
+    choose w:
+        clear then Mass{warm: 18, damp: 0.35, wind: 2}
+        windy then Mass{warm: 14, damp: 0.72, wind: 13}
+        rainy then Mass{warm: 11, damp: 1.25, wind: 5}
+        snowy then Mass{warm: -5, damp: 1.15, wind: 3}
+        stormy then Mass{warm: 23, damp: 1.45, wind: 9}
+        foggy then Mass{warm: 7, damp: 0.86, wind: 0.4}
+
+# --- Chance ---
+
+# The next number of a row that looks like chance, and is the same every time.
+define next_chance(n: number) -> number:
+    n * 48271 % 2147483647
+
+define as_part(n: number) -> f32:
+    n / 2147483647
+
+define chance_of(x: f32, z: f32) -> f32:
+    n = wrapped((to_whole(x) * 73856093 + to_whole(z) * 19349663 + 83492791) * 2654435761) % 4294967296
+    m = (n + 4294967296) % 4294967296
+    (m // 4096 % 65536) / 65536
+
+# Soft hills of chance, 0 to 1, about one to a metre.
+define lumpy(x: f32, z: f32) -> f32:
+    i = floor(x)
+    k = floor(z)
+    a = x - i
+    b = z - k
+    u = a * a * (3 - 2 * a)
+    v = b * b * (3 - 2 * b)
+    (chance_of(i, k) * (1 - u) + chance_of(i + 1, k) * u) * (1 - v) + (chance_of(i, k + 1) * (1 - u) + chance_of(i + 1, k + 1) * u) * v
+
+# --- The sky ---
+
+# A clear day with a light wind.
+public define new_sky(seed: number = 7) -> Sky:
+    example new_sky().falls is 0
+    Sky{warm: 17, damp: 0.4, cloud: 0.15, charge: 0, falls: 0, pours: false, squall: 0, mist: 0, wind: vec3(1.8, 0, 0.8), gone: vec3(0, 0, 0), on_snow: 0, on_wet: 0, season: 0, coming: Weather.clear, left: 40, by_itself: true, chance: 1 + abs(seed) % 2147483646, time: 0, earth_wet: 0.2}
+
+# Lets a weather come in. It takes its time: clouds have to gather before it rains.
+public define bring(edit sky: Sky, coming: Weather, seconds: f32 = 60):
+    sky.coming = coming
+    sky.left = seconds
+
+# What comes after a weather, by `dice` from 0 to 1: wind brings rain, rain is followed by mist
+# or sun, and thunder comes out of a warm clear day.
+public define comes_after(w: Weather, warm: f32, dice: f32) -> Weather:
+    example comes_after(Weather.stormy, 20, 0.5) is Weather.clear
+    example comes_after(Weather.clear, -5, 0.1) is Weather.windy
+    choose w:
+        clear then (if warm > 14 and dice < 0.4 then Weather.stormy else Weather.windy)
+        windy then (if warm < 6 or dice < 0.3 then Weather.snowy else Weather.rainy)
+        rainy then (if dice < 0.45 then Weather.foggy else Weather.clear)
+        snowy then Weather.clear
+        stormy then Weather.clear
+        foggy then Weather.clear
+
+# How much of what falls is snow, 0 to 1.
+public define snows(sky: Sky) -> f32:
+    example snows(new_sky()) is 0
+    clamp((2 - sky.warm) / 3, 0, 1)
+
+# How much of the sky is covered, 0 to 1.
+public define grey(sky: Sky) -> f32:
+    example grey(new_sky()) < 0.2 is true
+    clamp(sky.cloud, 0, 1)
+
+# The wind at a place: gusts some twenty metres wide go by with the air.
+public define wind_at(sky: Sky, place: Vec3) -> Vec3:
+    example wind_at(Sky{..new_sky(), wind: vec3(0, 0, 0)}, vec3(1, 2, 3)) is vec3(0, 0, 0)
+    x = place.x - sky.gone.x
+    z = place.z - sky.gone.z
+    scale(sky.wind, 0.55 + 0.7 * lumpy(x / 19, z / 19) + 0.25 * lumpy(x / 6 + 40, z / 6))
+
+# How hard it rains at a place, 0 to 1: nothing on the ground under a roof.
+public define rain_at(sky: Sky, land: Land, place: Vec3) -> f32:
+    example rain_at(new_sky(), new_land([0, 0, 0, 0], 2, 1), vec3(0, 0, 0)) is 0
+    i = place_number(land, place)
+    low = place.y < land.heights[i] + 1.8
+    sky.falls * (1 - snows(sky)) * (if low then 1 - land.patches[i].cover else 1)
+
+define move_sky(edit sky: Sky, sun: f32, dt: f32):
+    sky.time += dt
+    sky.left -= dt
+    if sky.left <= 0 and sky.by_itself:
+        sky.chance = next_chance(sky.chance)
+        next = comes_after(sky.coming, sky.warm, as_part(sky.chance))
+        sky.chance = next_chance(sky.chance)
+        bring(edit sky, next, 40 + 35 * as_part(sky.chance))
+    air = mass_of(sky.coming)
+    high = clamp(sun, 0, 1)
+    sky.warm += (air.warm + sky.season + 4 * (high - 0.5) - sky.warm) * dt / 11 - sky.falls * dt * 0.2
+    # Rain takes water out of the air, and wet ground gives some back.
+    sky.damp += (air.damp + sky.earth_wet * 0.06 - sky.damp) * dt / 7 - sky.falls * dt * 0.012
+    over = sky.damp - 0.8
+    sky.cloud = clamp(sky.cloud + over * dt * (if over > 0 then 0.3 else 0.22) - sky.falls * dt * 0.07, 0, 1.6)
+    # How the air rises: thunder needs it to be warm down here.
+    rises = clamp((sky.warm - 12) / 7, 0, 1) * sky.falls
+    if not sky.pours and sky.cloud > 0.7:
+        sky.pours = true
+        # The first rain pushes cold air out before it.
+        sky.squall = clamp((sky.warm - 12) / 7, 0, 1)
+    if sky.cloud < 0.3: sky.pours = false
+    sky.falls += ((if sky.pours then clamp(sky.cloud - 0.1, 0.2, 1) else 0) - sky.falls) * dt / 3
+    if sky.falls < 0.002 and not sky.pours: sky.falls = 0
+    sky.squall = sky.squall * (1 - dt / 7)
+    sky.charge = max(0, sky.charge + (if rises > 0.25 then rises * 0.28 else -0.1) * dt)
+    # The wind turns slowly, and never the same way for long.
+    turns = (lumpy(sky.time / 23, 7) - 0.5) * 0.12 * dt
+    fast = magnitude(sky.wind)
+    ahead = if fast < 0.001 then vec3(1, 0, 0) else scale(sky.wind, 1 / fast)
+    way = norm(vec3(ahead.x - ahead.z * turns, 0, ahead.z + ahead.x * turns))
+    sky.wind = scale(way, max(0.05, fast + (air.wind + rises * 5 + sky.squall * 9 - fast) * dt / 4))
+    sky.gone = add(sky.gone, scale(sky.wind, dt))
+    calm = 1 / (1 + dot(sky.wind, sky.wind) / 5)
+    thick = clamp((sky.damp + sky.earth_wet * 0.2 - 0.82) * 6, 0, 1) * calm * (1 - 0.6 * high * high) * (1 - 0.7 * sky.falls)
+    sky.mist += (thick - sky.mist) * dt / 6
+    # What lies on roofs and trees, as on ground that nobody treads on.
+    lies = lain_on(Patch{wet: sky.on_wet, pool: 0, snow: sky.on_snow, packed: 0, fuel: 0, most: 0, fire: 0, cover: 0}, sky, high, dt)
+    sky.on_snow = lies.snow
+    sky.on_wet = lies.wet
+
+# --- The ground ---
+
+# `heights` are in rows of `across`, `step` metres apart. Grass grows on all of it.
+public define new_land(heights: list of f32, across: number, step: f32) -> Land:
+    example length(new_land([0, 0, 0, 0], 2, 1).patches) is 4
+    require across > 1 and length(heights) is across * across
+    require step > 0
+    edit patches: list of Patch = []
+    edit down: list of i32 = []
+    loop i in 0 until length(heights):
+        patches = append(patches, Patch{wet: 0.2, pool: 0, snow: 0, packed: 0, fuel: 1, most: 1, fire: 0, cover: 0})
+        edit best = i
+        loop side in 0 until 4:
+            j = beside(i, side, across)
+            if heights[j] < heights[best]: best = j
+        down = append(down, best as i32)
+    Land{patches: patches, heights: heights, down: down, across: across, step: step, turn: 0, burning: 0, wet_sum: 0, chance: 77}
+
+# The place to one side of place `i`, or itself at the edge.
+define beside(i: number, side: number, across: number) -> number:
+    x = i % across
+    z = i // across
+    if side is 0 then (if x > 0 then i - 1 else i) else if side is 1 then (if x < across - 1 then i + 1 else i) else if side is 2 then (if z > 0 then i - across else i) else if z < across - 1 then i + across else i
+
+define place_number(land: Land, p: Vec3) -> number:
+    n = land.across
+    x = clamp(p.x / land.step + (n - 1) * 0.5, 0, n - 1)
+    z = clamp(p.z / land.step + (n - 1) * 0.5, 0, n - 1)
+    to_whole(floor(z + 0.5)) * n + to_whole(floor(x + 0.5))
+
+define place_of(land: Land, i: number) -> Vec3:
+    half = (land.across - 1) * land.step * 0.5
+    vec3(i % land.across * land.step - half, land.heights[i], i // land.across * land.step - half)
+
+# The patch that is nearest to a place.
+public define patch_at(land: Land, p: Vec3) -> Patch:
+    example patch_at(new_land([0, 0, 0, 0], 2, 1), vec3(0.4, 0, 0)).fuel is 1
+    land.patches[place_number(land, p)]
+
+# How deep the snow is at a place, in metres.
+public define snow_deep(land: Land, p: Vec3) -> f32:
+    example snow_deep(new_land([0, 0, 0, 0], 2, 1), vec3(0, 0, 0)) is 0
+    it = patch_at(land, p)
+    it.snow + it.packed
+
+# How fast one gets on at a place, 1 for as usual: deep snow and mud are heavy going, and
+# trodden snow is not.
+public define slowed_at(land: Land, p: Vec3) -> f32:
+    example slowed_at(new_land([0, 0, 0, 0], 2, 1), vec3(0, 0, 0)) is 1
+    it = patch_at(land, p)
+    mud = if it.fuel < 0.3 then it.wet * 0.15 else 0
+    1 / (1 + it.snow * 5 + mud + it.pool * 0.5)
+
+# The places within `wide` metres of a place: the first and last row and column.
+type Around: left: number, right: number, first: number, last: number
+
+define places_within(land: Land, p: Vec3, x: f32, z: f32) -> Around:
+    n = land.across
+    middle = (n - 1) * 0.5
+    Around{left: to_whole(clamp(ceil((p.x - x) / land.step + middle), 0, n)), right: to_whole(clamp(floor((p.x + x) / land.step + middle), -1, n - 1)),
+        first: to_whole(clamp(ceil((p.z - z) / land.step + middle), 0, n)), last: to_whole(clamp(floor((p.z + z) / land.step + middle), -1, n - 1))}
+
+define change_round(edit land: Land, p: Vec3, wide: f32, how: function(Patch, f32) -> Patch):
+    it = places_within(land, p, wide, wide)
+    loop k in it.first to it.last:
+        loop i in it.left to it.right:
+            at = k * land.across + i
+            spot = place_of(land, at)
+            far = sqrt((spot.x - p.x) * (spot.x - p.x) + (spot.z - p.z) * (spot.z - p.z)) / wide
+            if far < 1: land.patches[at] = how(land.patches[at], 1 - far * far)
+
+# Somebody treads there: loose snow is pressed together to a third of what it was.
+public define tread(edit land: Land, at: Vec3, wide: f32 = 0.35, hard: f32 = 1):
+    require wide > 0
+    change_round(edit land, at, wide, (p: Patch, part: f32) -> Patch: pressed(p, clamp(part * 2 * hard, 0, 1)))
+
+define pressed(p: Patch, part: f32) -> Patch:
+    down = p.snow * part
+    Patch{..p, snow: p.snow - down, packed: p.packed + down * 0.3}
+
+# Water on the ground, as from a bucket or a hose.
+public define wet_land(edit land: Land, at: Vec3, wide: f32, much: f32):
+    require wide > 0
+    change_round(edit land, at, wide, (p: Patch, part: f32) -> Patch: Patch{..p, wet: min(1, p.wet + much * part), fire: max(0, p.fire - much * part * 2)})
+
+# How willingly the grass at a place takes fire, 0 to 1: not when it is wet, burnt or under snow.
+public define takes_fire(land: Land, at: Vec3) -> f32:
+    example takes_fire(new_land([0, 0, 0, 0], 2, 1), vec3(0, 0, 0)) > 0.5 is true
+    willing(patch_at(land, at))
+
+define willing(p: Patch) -> f32:
+    clamp(p.fuel * 1.6 - 0.3, 0, 1) * clamp((0.75 - p.wet) * 2.5, 0, 1) * clamp(1 - (p.snow + p.packed) * 60, 0, 1) * (if p.pool > 0.05 then 0 else 1)
+
+# Sets fire to the grass, where it burns. The answer is whether it did.
+public define light_land(edit land: Land, at: Vec3, wide: f32 = 0.5) -> truth:
+    require wide > 0
+    edit lit = false
+    it = places_within(land, at, max(wide, land.step), max(wide, land.step))
+    loop k in it.first to it.last:
+        loop i in it.left to it.right:
+            here = k * land.across + i
+            p = land.patches[here]
+            if willing(p) > 0.05:
+                land.patches[here] = Patch{..p, fire: max(p.fire, 0.45)}
+                lit = true
+    lit
+
+# Nothing grows within `wide` metres of a place: a road or a yard.
+public define leave_bare(edit land: Land, at: Vec3, wide: f32):
+    require wide > 0
+    change_round(edit land, at, wide, (p: Patch, part: f32) -> Patch: grown(p, min(p.most, clamp(1 - part * 2.5, 0, 1))))
+
+define grown(p: Patch, most: f32) -> Patch:
+    Patch{..p, most: most, fuel: min(p.fuel, most)}
+
+# A roof over the ground, `size` wide along x and z with its middle at `at`: it keeps it dry
+# and free from snow.
+public define cover_land(edit land: Land, at: Vec3, size: Vec3):
+    it = places_within(land, at, size.x * 0.5, size.z * 0.5)
+    loop k in it.first to it.last:
+        loop i in it.left to it.right:
+            here = k * land.across + i
+            land.patches[here] = Patch{..land.patches[here], cover: 1}
+
+# Takes away all roofs, before those that still stand are said again.
+public define open_land(edit land: Land):
+    loop i, p in land.patches: land.patches[i] = Patch{..p, cover: 0}
+
+# A while of weather on a patch, without the fire on it.
+define lain_on(p: Patch, sky: Sky, sun: f32, dt: f32) -> Patch:
+    open = 1 - p.cover
+    cold = snows(sky)
+    rain = sky.falls * (1 - cold) * open
+    heat = max(sky.warm, 0)
+    melts = (heat * 0.0005 + sun * heat * 0.0006 + rain * 0.0012) * dt
+    fresh = max(0, p.snow - melts)
+    old = max(0, p.packed - melts * 0.35)
+    water = (p.snow - fresh + p.packed - old) * 9
+    blows = magnitude(sky.wind)
+    dries = (0.001 + sun * (1 - grey(sky)) * 0.011 + blows * 0.0006 + heat * 0.0002) * dt * (1 - 0.9 * sky.falls) * (if p.snow > 0.004 then 0 else 1)
+    # What does not get into the ground stands on it.
+    wets = p.wet + rain * 0.075 * dt + water
+    pool = max(0, p.pool + max(0, wets - 1) - p.pool * 0.03 * dt - dries * 4)
+    Patch{..p, wet: clamp(min(wets, 1) - (if pool > 0 then 0 else dries), 0, 1), pool: min(pool, 1), snow: min(fresh + sky.falls * cold * open * 0.005 * dt, 0.5), packed: old}
+
+# Fire in the grass eats it, dries the ground, and is put out by rain, snow and wet.
+define burnt_on(p: Patch, rain: f32, dt: f32) -> Patch:
+    if p.fire <= 0: return p
+    wetness = max(0, p.wet - 0.7) * 5 + rain * 0.55 + (p.snow + p.packed) * 60 + (if p.pool > 0.05 then 2 else 0)
+    fire = min(p.fire + (0.8 - wetness) * dt, min(1, p.fuel * 4))
+    if fire < 0.02 or p.fuel < 0.03: return Patch{..p, fire: 0}
+    Patch{..p, fire: fire, fuel: max(0, p.fuel - p.fire * 0.13 * dt), wet: max(0, p.wet - p.fire * 0.12 * dt)}
+
+# How many turns the ground is shared out over: a fourth of the rows in each.
+shares = 4
+
+define move_land(edit land: Land, sky: Sky, sun: f32, dt: f32):
+    n = land.across
+    long = dt * shares
+    rain = sky.falls * (1 - snows(sky))
+    # Grass comes back where it is warm and wet enough.
+    grows = clamp(sky.warm / 15, 0, 1) * 0.004 * long
+    if land.turn is 0:
+        land.burning = 0
+        land.wet_sum = 0
+    loop row in 0 until (n + shares - 1 - land.turn) // shares:
+        first = (row * shares + land.turn) * n
+        loop at in first until first + n:
+            was = land.patches[at]
+            edit p = lain_on(was, sky, sun, long)
+            if p.fire > 0:
+                p = burnt_on(p, rain * (1 - p.cover), long)
+                land.burning += 1
+                spread(edit land, sky, at, p, long)
+            else if p.fuel < p.most: p.fuel = min(p.most, p.fuel + grows * p.wet)
+            land.wet_sum += p.wet
+            # Water that stands runs to the lowest place beside it.
+            to = land.down[at]
+            if p.pool > 0.001 and to is not at:
+                runs = p.pool * min(0.5, (land.heights[at] - land.heights[to]) / land.step * 40 * long)
+                p.pool -= runs
+                there = land.patches[to]
+                land.patches[to] = Patch{..there, pool: min(1, there.pool + runs)}
+            land.patches[at] = p
+    land.turn = (land.turn + 1) % shares
+
+# A patch that burns reaches for one beside it, most often the way the wind goes.
+define spread(edit land: Land, sky: Sky, at: number, p: Patch, dt: f32):
+    if p.fire < 0.35: return
+    land.chance = next_chance(land.chance)
+    x = land.chance // 64 % 3 - 1
+    z = land.chance // 1024 % 3 - 1
+    column = at % land.across + x
+    row = at // land.across + z
+    if x is 0 and z is 0 or column < 0 or row < 0 or column >= land.across or row >= land.across: return
+    with_wind = (sky.wind.x * x + sky.wind.z * z) / (if x is not 0 and z is not 0 then 1.414 else 1)
+    to = row * land.across + column
+    there = land.patches[to]
+    if there.fire > 0: return
+    # Uphill it goes faster.
+    climbs = clamp((land.heights[to] - land.heights[at]) / land.step * 2, -0.5, 1.5)
+    likely = (1.6 + climbs + max(-1.3, with_wind * 0.9)) * willing(there) * p.fire * dt / land.step * 0.5
+    land.chance = next_chance(land.chance)
+    if as_part(land.chance) < likely: land.patches[to] = Patch{..there, fire: 0.1}
+
+# --- Lightning ---
+
+# Where lightning that comes down at `at` really strikes. What is tall draws it: something
+# keeps the ground around it safe about one and a half times as far as it is high. `tall` are the
+# tops of trees and houses.
+public define strike_place(land: Land, tall: list of Vec3, at: Vec3) -> Strike:
+    example strike_place(new_land([0, 0, 0, 0], 2, 1), [vec3(2, 5, 0)], vec3(0, 0, 0)).on is 0
+    example strike_place(new_land([0, 0, 0, 0], 2, 1), [vec3(20, 5, 0)], vec3(0, 0, 0)).on is -1
+    edit best = Strike{at: vec3(at.x, land.heights[place_number(land, at)], at.z), on: -1}
+    edit most: f32 = 0
+    loop i, top in tall:
+        high = top.y - land.heights[place_number(land, top)]
+        away = sqrt((top.x - at.x) * (top.x - at.x) + (top.z - at.z) * (top.z - at.z))
+        draws = high * 1.5 - away
+        if draws > most:
+            most = draws
+            best = Strike{at: top, on: i}
+    best
+
+# Lightning that somebody asks for. It takes what charge there is.
+public define call_down(edit sky: Sky, land: Land, tall: list of Vec3, at: Vec3) -> Strike:
+    sky.charge = 0
+    strike_place(land, tall, at)
+
+define strikes(edit sky: Sky, land: Land, tall: list of Vec3) -> list of Strike:
+    if sky.charge < 1: return []
+    sky.chance = next_chance(sky.chance)
+    x = as_part(sky.chance) - 0.5
+    sky.chance = next_chance(sky.chance)
+    z = as_part(sky.chance) - 0.5
+    sky.chance = next_chance(sky.chance)
+    sky.charge = as_part(sky.chance) * 0.6
+    wide = (land.across - 1) * land.step * 0.92
+    [strike_place(land, tall, vec3(x * wide, 0, z * wide))]
+
+# A step of time, `dt` seconds. `sun` is how high the sun is, 0 to 1, and `tall` the tops of what
+# stands there. The answer is where lightning struck: what then burns is for the game to say,
+# but grass that is dry enough has caught fire already.
+public define weather_on(edit sky: Sky, edit land: Land, tall: list of Vec3, sun: f32, dt: f32) -> list of Strike:
+    require dt > 0
+    move_sky(edit sky, sun, dt)
+    move_land(edit land, sky, clamp(sun, 0, 1), dt)
+    if land.turn is 0: sky.earth_wet = land.wet_sum / length(land.patches)
+    hits = strikes(edit sky, land, tall)
+    loop hit in hits:
+        if hit.on < 0: _ = light_land(edit land, hit.at, 0.6)
+    hits
+
+# ----- Tests (`orbit test` runs these) -----
+
+type Place: sky: Sky, land: Land
+
+# Forty by forty places on a slope, with the weather that is asked for.
+define some_place(w: Weather) -> Place:
+    edit heights: list of f32 = []
+    loop i in 0 until 1600: heights = append(heights, (i % 40) * 0.02)
+    edit p = Place{sky: new_sky(), land: new_land(heights, 40, 0.5)}
+    p.sky.by_itself = false
+    bring(edit p.sky, w)
+    p
+
+define goes_on(edit p: Place, seconds: number) -> number:
+    edit hits = 0
+    loop _i in 0 until seconds * 30: hits += length(weather_on(edit p.sky, edit p.land, [], 0.6, 0.033333333))
+    hits
+
+define test_clouds_come_before_rain_and_rain_wets():
+    edit p = some_place(Weather.rainy)
+    _ = goes_on(edit p, 3)
+    require p.sky.falls is 0 and p.sky.cloud < 0.5
+    _ = goes_on(edit p, 40)
+    require p.sky.falls > 0.5
+    require patch_at(p.land, vec3(0, 0, 0)).wet > 0.95
+    # Water has run down to the low edge.
+    require patch_at(p.land, vec3(-9.7, 0, 0)).pool > patch_at(p.land, vec3(5, 0, 0)).pool
+    bring(edit p.sky, Weather.clear)
+    _ = goes_on(edit p, 150)
+    require p.sky.falls is 0 and grey(p.sky) < 0.1
+    require patch_at(p.land, vec3(5, 0, 0)).wet < 0.6
+
+define test_snow_settles_is_trodden_and_melts():
+    edit p = some_place(Weather.snowy)
+    cover_land(edit p.land, vec3(5, 0, 5), vec3(4, 0, 4))
+    _ = goes_on(edit p, 90)
+    deep = snow_deep(p.land, vec3(0, 0, 0))
+    require deep > 0.12
+    require snow_deep(p.land, vec3(5, 0, 5)) is 0
+    slow = slowed_at(p.land, vec3(0, 0, 0))
+    tread(edit p.land, vec3(0, 0, 0), 0.8)
+    require snow_deep(p.land, vec3(0, 0, 0)) < deep * 0.6
+    require snow_deep(p.land, vec3(3, 0, 0)) is deep
+    require slowed_at(p.land, vec3(0, 0, 0)) > slow
+    require not light_land(edit p.land, vec3(3, 0, 0))
+    bring(edit p.sky, Weather.clear)
+    _ = goes_on(edit p, 200)
+    require snow_deep(p.land, vec3(3, 0, 0)) is 0
+
+define test_fire_goes_with_the_wind_and_rain_puts_it_out():
+    edit p = some_place(Weather.windy)
+    _ = goes_on(edit p, 10)
+    p.sky.wind = vec3(9, 0, 0)
+    require light_land(edit p.land, vec3(0, 0, 0))
+    _ = goes_on(edit p, 5)
+    require p.land.burning > 20
+    edit ahead = 0
+    edit behind = 0
+    loop i, it in p.land.patches:
+        if it.fuel < 0.95:
+            if place_of(p.land, i).x > 0.6: ahead += 1
+            if place_of(p.land, i).x < -0.6: behind += 1
+    require ahead > behind * 2
+    p.sky.cloud = 1.5
+    p.sky.damp = 1.3
+    bring(edit p.sky, Weather.rainy)
+    _ = goes_on(edit p, 25)
+    require p.land.burning is 0
+    edit saved = 0
+    loop it in p.land.patches: saved += if it.fuel > 0.95 then 1 else 0
+    require saved > 100
+
+define test_thunder_comes_with_warm_rain_only():
+    edit warm = some_place(Weather.stormy)
+    require goes_on(edit warm, 60) > 4
+    edit cold = some_place(Weather.snowy)
+    require goes_on(edit cold, 60) is 0
+
+define test_the_weather_goes_on_by_itself_and_is_the_same_again():
+    edit p = some_place(Weather.clear)
+    p.sky.by_itself = true
+    edit seen: list of truth = [false, false]
+    loop _i in 0 until 40:
+        _ = goes_on(edit p, 10)
+        if p.sky.falls > 0.4: seen[0] = true
+        if seen[0] and p.sky.falls is 0: seen[1] = true
+    require seen[0] and seen[1]
+    edit again = some_place(Weather.clear)
+    again.sky.by_itself = true
+    _ = goes_on(edit again, 400)
+    require again.sky is p.sky and again.land is p.land

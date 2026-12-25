@@ -44,7 +44,7 @@ define main():
 |---|---|
 | `data(xs)` | a list for this picture only |
 | `one(x)` | one record for this picture only |
-| `keep_data(xs)` | a list that stays on the card; `replace_data` changes it |
+| `keep_data(xs)` | a list that stays on the card; `replace_data` changes it, `write_data` a part of it |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_screen()` goes back |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |

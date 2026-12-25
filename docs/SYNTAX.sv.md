@@ -315,7 +315,8 @@ i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`,
 och människor och djur som går, springer och faller i `motion`. Vägen dit de ska hittar `path`.
 Vad de kan göra med varandra, som att tända, blöta, bedöva och läka, skrivs som regler
 i en text: `ability`. Figurer som ser, minns och själva räknar ut av reglerna vad som hjälper
-ligger i `mind`. Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`.
+ligger i `mind`, och små neurala nät som lär sig medan spelet går i `brain`.
+Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`.
 Gelé, bollar som plattas till, plåt som bucklas och lera som tar avtryck finns i `soft`.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
 `tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
