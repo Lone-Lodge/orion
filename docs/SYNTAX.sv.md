@@ -314,6 +314,7 @@ Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna 
 i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`,
 och människor och djur som går, springer och faller i `motion`.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
+`tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv

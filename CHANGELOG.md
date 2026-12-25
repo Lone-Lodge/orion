@@ -23,6 +23,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `examples/marbles` is a game to try it on, in windows and pages at once.
 - **`wire` orb** - short letters between a host and those who come to it, over UDP and, for web
   pages, a WebSocket at the same port, where the page itself is had too.
+- **`tester` orb** - plays a game by itself, thousands of worlds without a picture: say what
+  should hold, and it tells whether it does, the shortest way to make it go wrong, how many
+  the bridge holds, how one gets to the flag and where one gets stuck. The same every time.
+  `examples/playtest` tests a bridge with people on it, and a board one can draw in.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.
