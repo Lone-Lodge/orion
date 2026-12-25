@@ -12,6 +12,7 @@ typedef struct { int type; unsigned long serial; int send_event; Display *displa
 typedef struct { XAnyEvent any; XID root, sub; unsigned long time; int x, y, x_root, y_root; unsigned state, code; int same; } XInputEvent;
 typedef struct { XAnyEvent any; XID window; int x, y, width, height; } XConfigureEvent;
 typedef struct { XAnyEvent any; XID type; int format; long data[5]; } XClientEvent;
+typedef struct { unsigned long pixel; unsigned short red, green, blue; char flags, pad; } XColor;
 /* In the first `any.window` is who has the clipboard, in the second who asked. */
 typedef struct { XAnyEvent any; XID asks, selection, target, property; unsigned long time; } XSelectionRequestEvent;
 typedef struct { XAnyEvent any; XID selection, target, property; unsigned long time; } XSelectionEvent;
@@ -37,6 +38,11 @@ typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step
     X(int, XGetInputFocus, (Display *, XID *, int *)) \
     X(int, XDestroyWindow, (Display *, XID)) \
     X(int, XFlush, (Display *)) \
+    X(int, XWarpPointer, (Display *, XID, XID, int, int, unsigned, unsigned, int, int)) \
+    X(int, XQueryPointer, (Display *, XID, XID *, XID *, int *, int *, int *, int *, unsigned *)) \
+    X(XID, XCreateBitmapFromData, (Display *, XID, const char *, unsigned, unsigned)) \
+    X(XID, XCreatePixmapCursor, (Display *, XID, XID, XColor *, XColor *, unsigned, unsigned)) \
+    X(int, XDefineCursor, (Display *, XID, XID)) \
     X(int, XPending, (Display *)) \
     X(int, XNextEvent, (Display *, XEvent *)) \
     X(int, XPeekEvent, (Display *, XEvent *)) \
@@ -56,6 +62,7 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #include "screen_events.h"
+static int keeps, kept_now, in_front;
 
 /* X counts keys from 8, and the ones a PC got later have numbers of their own. */
 static int key_of_scan_x(unsigned code) {
@@ -190,9 +197,9 @@ static void read_event(XEvent *e) {
     case ButtonRelease:
         if (in->code < 4 || in->code > 7) event_add(EV_MOUSE_UP, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
         break;
-    case MotionNotify: event_add(EV_MOUSE_MOVE, 0, in->x, in->y); break;
-    case FocusIn: event_add(EV_FOCUS, 0, 0, 0); break;
-    case FocusOut: event_add(EV_BLUR, 0, 0, 0); break;
+    case MotionNotify: if (!kept_now) event_add(EV_MOUSE_MOVE, 0, in->x, in->y); break;
+    case FocusIn: in_front = 1; event_add(EV_FOCUS, 0, 0, 0); break;
+    case FocusOut: in_front = 0; event_add(EV_BLUR, 0, 0, 0); break;
     case ConfigureNotify:
         if (e->configure.width != width || e->configure.height != height) {
             width = e->configure.width;
@@ -209,6 +216,32 @@ static void read_event(XEvent *e) {
         }
         break;
     }
+}
+
+/* A mouse that is kept is hidden and put back in the middle, and says only how it was moved. */
+i64 wnd_keep_mouse(i64 on) {
+    keeps = on != 0;
+    return 0;
+}
+
+static void look_with_mouse(void) {
+    int keep = keeps && in_front;
+    if (keep != kept_now) {
+        XColor none = {0};
+        static const char dot[1];
+        XID empty = pXCreateBitmapFromData(display, window, dot, 1, 1);
+        pXDefineCursor(display, window, keep ? pXCreatePixmapCursor(display, empty, empty, &none, &none, 0, 0) : 0);
+    }
+    if (keep) {
+        XID root, sub;
+        int rx, ry, x, y;
+        unsigned mask;
+        if (pXQueryPointer(display, window, &root, &sub, &rx, &ry, &x, &y, &mask) && (x != width / 2 || y != height / 2)) {
+            if (kept_now) event_add(EV_LOOK, 0, x - width / 2, y - height / 2);
+            pXWarpPointer(display, 0, window, 0, 0, 0, 0, width / 2, height / 2);
+        }
+    }
+    kept_now = keep;
 }
 
 static void window_where(window_place *p) {
@@ -241,6 +274,7 @@ i64 wnd_pump(void) {
         pXNextEvent(display, &e);
         read_event(&e);
     }
+    look_with_mouse();
     return still_open;
 }
 

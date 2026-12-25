@@ -70,6 +70,11 @@ static screen_event *event_add(int kind, int key, int x, int y) {
         last->y = y;
         return last;
     }
+    if (last && kind == EV_LOOK && last->kind == kind) {
+        last->x += x;
+        last->y += y;
+        return last;
+    }
     if (event_last - event_first == EVENT_ROOM) event_first++;
     screen_event *e = &event_ring[event_last++ % EVENT_ROOM];
     memset(e, 0, sizeof *e);
@@ -111,6 +116,26 @@ static __attribute__((unused)) void event_pads(unsigned now) {
     for (int i = 0; i < KEY_COUNT - KEY_SOUTH; i++)
         if ((now ^ before) >> i & 1) event_add(now >> i & 1 ? EV_KEY_DOWN : EV_KEY_UP, KEY_SOUTH + i, 0, 0);
     before = now;
+}
+
+/* How far the two sticks are pushed, left and right, a thousand all the way and up is more.
+ * In the middle they are never quite still, so the first part of the way is nothing. */
+static __attribute__((unused)) void event_sticks(const double at[4]) {
+    static int before[4];
+    int now[4];
+    for (int i = 0; i < 4; i += 2) {
+        double x = at[i], y = at[i + 1], pushed = x * x + y * y, by = 0;
+        if (pushed > 0.15 * 0.15) {
+            double guess = 1;
+            for (int k = 0; k < 20; k++) guess = (guess + pushed / guess) / 2;
+            by = (guess < 1 ? (guess - 0.15) / 0.85 : 1) / guess;
+        }
+        now[i] = (int)(x * by * 1000);
+        now[i + 1] = (int)(y * by * 1000);
+        if (now[i] != before[i] || now[i + 1] != before[i + 1]) event_add(EV_STICK, 1 + i / 2, now[i], now[i + 1]);
+        before[i] = now[i];
+        before[i + 1] = now[i + 1];
+    }
 }
 
 /* The next event's kind, 0 when there is none; the rest is asked for after it. */
