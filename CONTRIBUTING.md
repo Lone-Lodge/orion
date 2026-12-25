@@ -73,6 +73,7 @@ bash tools/bootstrap_walk.sh     # the seed is older than the sources
 
 ```
 orbs/       the libraries, and the compiler itself
+kits/       things a game may choose: `use` finds them as it finds an orb
 runtime/    the C runtime the emitted code links against
 tools/      bootstrap, the gates, benches, the LSP, orbit
 tests/      the smoke suite, the negatives, the project gates

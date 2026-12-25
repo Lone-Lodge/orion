@@ -36,7 +36,7 @@ collect() {
     echo "# Every exported type and the fields it holds, derived by the compiler."
     echo "# Regenerate with: bash tools/orb_shapes.sh"
     echo "# A diff here is a change to a shape something may already have on disk."
-    for dir in "$ORBS"/*/; do
+    for dir in "$ORBS"/*/ "$ROOT"/kits/*/; do
         orb="$(basename "$dir")"
         [ -f "$dir/lib.or" ] || continue
         # An orb compiled as the entry carries no OrbMark, so its OWN types come

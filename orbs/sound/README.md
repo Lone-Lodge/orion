@@ -26,14 +26,15 @@ speak(edit s)                       # once a turn of the game
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
-| recorded | `recording_in` `read_wav` `recorded` `looped` `looped_by` |
+| recorded | `recording_in` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` |
 | how it comes and goes | `swell` `beat` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
 | notes and beats | `counted` `pitch_in` `plucked` `held_notes` `each_beats` |
 | put together | `blend` `shaped` `louder` `within` `moved` `fade` `smooth` `driven` `ring` `string_by` `echo` `later` `sides` |
 | what things sound like | `struck` `rubble` `dragged` of `stone` `wood` `metal` `glass` `earth` |
 | the speakers | `new_speakers` `speak` `play` `play_at` `is_playing` `hush` |
-| while it is heard | `set_dial` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `set_room` |
+| while it is heard | `set_dial` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
+| walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
 | without speakers | `heard` `samples_of` `write_sound` `lasts` `steps_in` |
 
 **What moves it can be a sound too.** `tone_by`, `saw_by`, `square_by`, `low_pass_by`,
@@ -68,19 +69,22 @@ on from the same beat with the dials as they are, and what the two have in commo
 ## Recorded sounds
 
 ```orion
-door = recording_in(embed "door.wav")
+door = recording_in(embed "door.ogg")
 _ = play_at(edit s, recorded(door), at)
 ```
 
-`recording_in` takes the bytes of a .wav file, wherever they came from
-([`assets`](../assets/README.md) reads them while the game goes on), of 8 to 32 bits and at any
-rate. A file that is wrong is silent, and the log says why;
-`read_wav` hands you the reason instead. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
+`recording_in` takes the bytes of an .ogg file (Vorbis) or a .wav, wherever they came from
+([`assets`](../assets/README.md) reads them while the game goes on), at any rate. A file that is
+wrong is silent, and the log says why; `read_squeezed` and `read_wav` hand you the reason instead. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
 play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
 without a gap, and `looped_by(engine, dial("speed", 1))` lets the game change its speed.
 
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
-comes from a place. Three minutes in stereo take 30 MB, as the file does.
+comes from a place.
+
+An .ogg of more than ten seconds stays squeezed in memory and is unpacked by
+[`ogg`](../ogg/README.md) as it is heard, for about half a per cent of a core. Three minutes of
+music take some 3 MB that way, and 30 MB as a .wav. Shorter ones are unpacked at once.
 
 ## What things sound like
 
@@ -90,7 +94,8 @@ ones; stone is dull because it swallows its swings, and metal rings because it d
 harder blow is brighter, not only louder, and one in the middle is not the same as one at
 the end. `rubble` is many
 such pieces, and `dragged` one that slides, with the dial `speed`. A material of your own
-is a `Material` with its five numbers.
+is a `Material` with its seven numbers: the last two are what it weighs and how much sound it
+swallows, and make it a wall.
 
 ## Where it is heard
 
@@ -99,10 +104,35 @@ arrives when sound would. `listen_from(edit s, at, right)` is the ears, `set_roo
 the room. At most 64 are heard at once; the faintest gives way. Everything is turned down
 together rather than crackle.
 
+What rushes past is higher as it comes and lower as it goes: call `move_sound` once a turn, and
+`listen_from` for ears that move. A leap of more than 8 metres in a turn is a cut and changes no pitch.
+
+## Walls and rooms
+
+```orion
+walls = [Wall{at: vec3(0, 1.5, 0), size: vec3(4, 3, 0.2), turned: quat_none(), what: stone()}]
+listen_from(edit s, ears, right)
+# once a turn, before `speak`
+hear_walls(edit s, (from: Vec3, way: Vec3, far: f32) -> maybe Met: met_wall(walls, from, way, far))
+speak(edit s)
+```
+
+`hear_walls` asks the game one thing: what does a line meet? `met_wall` answers for a list of
+boxes, and a game with [`physics`](../physics/README.md) answers with `ray`. From that comes:
+
+- **What a wall lets through.** Little through stone, more through wood, and the bright goes first.
+- **The way round.** A sound behind a wall is heard from the door, as dull as the way is bent and as
+  faint as it is long. `bends_to` says where it turns.
+- **The room.** Its size and what it is made of give how long it rings and how dull; out of doors
+  almost nothing comes back. `set_room` is for a game that would rather say so itself.
+- **The echo.** A cliff far off answers after the time that sound takes there and back.
+
+A few lines a turn are enough, for what they find is kept. Among a dozen walls it costs
+0.1 to 0.2 ms a turn, and nothing for a game that never calls it.
+
 ## What it does not do
 
-- Read .mp3 and .ogg. Save them as .wav first.
-- A pitch that changes as something rushes past, or walls in between. Use `low_pass_by`
-  with a dial for a wall.
+- Read .mp3 or Opus. Save them as .ogg (Vorbis) first.
+- Sound that goes through water, or shaped after the listener's own head.
 
 Proven by the tests in `lib.or` and `tools/sound_test.sh`.

@@ -1,0 +1,794 @@
+# The lantern wood - a small wanderer in a wood with a cave under it, all of it in the plane.
+#
+#   orbit run lantern.or            in a window: A and D, space, the mouse
+#   orbit run lantern.or -- count   how long a step takes
+#   orbit web lantern.or            for the page
+#
+# `flat` draws it, `shine` lights it, `tiles` is the ground and who runs on it, and `physics`
+# moves crates, lamps and the bridge. There is no picture file: `art` below paints them all.
+
+use flat
+use gpu
+use math
+use physics
+use rand
+use shader
+use shine
+use steer
+use tiles
+use time
+use ui
+use window
+use world
+
+across = 300
+down = 72
+size = 0.5
+step_time = 0.016666667
+
+type Tool: throw_light, dig, build
+
+type Wish: take_tool, set_hour, set_flies, more, again
+
+# What is loose, and how it looks.
+type Thing: id: Id, look: u32, size: Vec2, glow: f32, solid: f32, tint: Vec4
+
+# All that a step changes. The same hands give the same wood again.
+type Wood: who: World, bodies: Column<Body>, space: Space, map: Tiles, rock: Bedrock, one: Runner, things: list of Thing, thrown: list of Id, still: list of Sprite, front: list of Sprite, steps: number, walked: f32, stretch: f32
+
+type Art: sheet: Sheet, earth: number, soil: number, stone: number, spruce: number, tree: number, grass: number, fern: number, cap: number, crystal: number, crate: number, lamp: number, orb: number, link: number, plank: number, cloak: number, hood: number, eyes: number, foot: number, spark: number, star: number, stick: number
+
+type Game: wood: Wood, art: Art, flat: Flat, eye: Scope, cells: Given, behind: Given, trees: list of Given, flies: Given, many: number, move_flies: Work, steering: Steering, ui: Ui, tool: Tool, hour: f32, wide_menu: truth, late: f32, jumps: truth, used_at: number
+
+# --- Chance, the same on every machine ---
+
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) & 4294967295
+    b = wrapped((a >> 16 ^ a) * 73244475) & 4294967295
+    c = wrapped((b >> 16 ^ b) * 73244475) & 4294967295
+    (c >> 8 & 65535) / 65536
+
+define smooth(t: f32) -> f32: t * t * (3 - 2 * t)
+
+# Soft chance in the plane, 0 to 1. With `every` it comes again after so many.
+define cloudy(x: f32, y: f32, seed: number, every: number = 4096) -> f32:
+    fx = floor(x)
+    fy = floor(y)
+    ix = to_whole(fx) + every * 4096
+    iy = to_whole(fy) + every * 4096
+    a = dice(ix % every + iy % every * 7919 + seed * 104729)
+    b = dice((ix + 1) % every + iy % every * 7919 + seed * 104729)
+    c = dice(ix % every + (iy + 1) % every * 7919 + seed * 104729)
+    d = dice((ix + 1) % every + (iy + 1) % every * 7919 + seed * 104729)
+    u = smooth(x - fx)
+    v = smooth(y - fy)
+    (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v
+
+define edge(x: f32) -> f32: clamp(x + 0.5, 0, 1)
+
+# --- The land ---
+
+define ground_at(x: f32) -> f32:
+    22 + sin(x * 0.31) * 0.8 + sin(x * 0.117 + 1) * 1.9 + sin(x * 0.053) * 1.4
+
+# 0 is air, 1 earth and 2 stone. Tiles are half a metre.
+define land_at(tx: number, ty: number) -> number:
+    x = (tx + 0.5) * size
+    y = (ty + 0.5) * size
+    top = ground_at(x)
+    if tx < 2 or tx >= across - 2: return if y < top + 9 then 2 else 0
+    if y > top: return 0
+    if ty < 3: return 2
+    # A ravine with a bridge over it, that goes down to the cave.
+    middle = 88 + sin(y * 0.5) * 1.2
+    if abs(x - middle) < 3.3 - (top - y) * 0.09 and y > 7: return 0
+    # The cave: one long hall that rises and sinks, and holes beside it.
+    floor_y = 5.2 + sin(x * 0.23) * 1.1 + sin(x * 0.61) * 0.4
+    roof_y = floor_y + 5.2 + sin(x * 0.19 + 2) * 1.6 + cloudy(x * 0.9, 0, 5) * 1.5
+    if x > 34 and x < 142 and y > floor_y and y < roof_y: return 0
+    # The way in from the left goes down in steps.
+    if x > 26 and x < 41 and abs(y - (top + 0.4 - (x - 26) * 1.05)) < 1.9 and y > floor_y: return 0
+    if cloudy(x * 0.35, y * 0.35, 9) > 0.8 and y < top - 3: return 0
+    if y < top - 2.5 - cloudy(x * 0.4, y * 0.4, 3) * 3 then 2 else 1
+
+# --- The pictures, painted once when the game starts ---
+
+define paint(r: f32, g: f32, b: f32, w: f32, glow: f32 = 1) -> Paint:
+    Paint{colour: vec4(r, g, b, clamp(w, 0, 1)), glow: glow}
+
+# Leaves lie as scales over one another: the nearest of nine places, turned its own way. What
+# comes back is where its middle is, how light it is, and how much of it is here.
+define leaf(x: f32, y: f32, many: f32, seed: number) -> Vec4:
+    px = x * many
+    py = y * many
+    edit best = vec4(0, 0, 0, 0)
+    edit top: f32 = -9
+    loop j in 0 until 3:
+        loop i in 0 until 3:
+            cx = floor(px) + i - 1
+            cy = floor(py) + j - 1
+            n = to_whole(cx) * 311 + to_whole(cy) * 7727 + seed
+            mx = cx + dice(n)
+            my = cy + dice(n + 1)
+            turned = rot2(vec2(px - mx, py - my), dice(n + 2) * 6.28)
+            here = edge((1 - magnitude2(vec2(turned.x * 0.95, turned.y * 1.9))) * 5)
+            if here > 0.3 and dice(n + 3) > top:
+                top = dice(n + 3)
+                best = vec4(mx / many, my / many, 0.55 + dice(n + 4) * 0.45 - abs(turned.y) * 0.35, here)
+    best
+
+define spruce(x: f32, y: f32) -> Paint:
+    # Branches in tiers that hang at their ends, and a thin top.
+    off = abs(x - 0.5)
+    tier = (y + off * 0.22) * 14 + cloudy(x * 5, y * 5, 1) * 0.7
+    part_of = tier - floor(tier)
+    wide = pow(clamp(1 - y, 0, 1), 0.85) * 0.4 * (0.5 + 0.5 * (1 - part_of))
+    ragged = (cloudy(x * 70, y * 150, 2) - 0.5) * 0.08 * (1.1 - y)
+    needles = edge((wide + ragged - off) * 110) * edge((y - 0.07) * 60)
+    trunk = edge((0.02 * (1.1 - y) - off) * 200)
+    shade = 0.42 + 0.28 * cloudy(x * 110 + off * 40, y * 46, 4) + 0.12 * cloudy(x * 14, y * 20, 6) + 0.32 * part_of
+    paint(0.2 * shade, 0.36 * shade, 0.27 * shade, max(needles, trunk))
+
+# A leafy tree: a trunk that parts in three, and heaps of leaves with holes between.
+define leafy(x: f32, y: f32) -> Paint:
+    bow = sin(y * 5) * 0.02
+    trunk = edge((0.04 * (1.25 - y) + 0.04 * exp(0 - y * 20) - abs(x - 0.5 - bow)) * 200) * edge((0.75 - y) * 40)
+    left = edge((0.02 - abs(x - (0.5 - (y - 0.36) * 0.66))) * 200) * edge((y - 0.37) * 60) * edge((0.72 - y) * 40)
+    right = edge((0.018 - abs(x - (0.5 + (y - 0.42) * 0.74))) * 200) * edge((y - 0.43) * 60) * edge((0.74 - y) * 40)
+    edit full: f32 = 0
+    edit shade: f32 = 0
+    loop layer in 0 until 2:
+        l = leaf(x, y, 52 - layer * 12, 900 + layer * 77)
+        if l.w > full:
+            c = crown(l.x, l.y)
+            if c.x > 0.08 + layer * 0.12:
+                full = l.w
+                shade = l.z * (0.42 + 0.58 * c.y) * (1 - layer * 0.35)
+    wood = max(trunk, max(left, right))
+    bark = 0.7 + 0.5 * cloudy(x * 90, y * 12, 14)
+    leaves = clamp(full * 1.6, 0, 1)
+    paint(mixed(0.27 * bark, 0.34 * shade, leaves), mixed(0.2 * bark, 0.52 * shade, leaves), mixed(0.16 * bark, 0.22 * shade, leaves), max(wood, leaves))
+
+# How far in among the heaps of leaves a place is, and how high up in its heap.
+define crown(x: f32, y: f32) -> Vec2:
+    edit most: f32 = -1
+    edit light: f32 = 0
+    loop i in 0 until 13:
+        cx = 0.5 + (dice(i * 3 + 700) - 0.5) * 0.6
+        cy = 0.67 + (dice(i * 3 + 701) - 0.5) * 0.32
+        r = 0.08 + dice(i * 3 + 702) * 0.075
+        d = 1 - distance2(vec2(x, y), vec2(cx, cy)) / r
+        if d > most:
+            most = d
+            light = clamp((y - cy) / r * 0.5 + 0.5, 0, 1)
+    vec2(most, light)
+
+define mixed(a: f32, b: f32, share: f32) -> f32: a + (b - a) * share
+
+# Blades from the foot, each on a bow of its own.
+define blades(x: f32, y: f32, many: number, seed: number, spread: f32, wide: f32) -> Vec2:
+    edit most: f32 = 0
+    edit light: f32 = 0
+    loop i in 0 until many:
+        foot = 0.5 + (dice(seed + i * 5) - 0.5) * 0.6
+        tall = 0.45 + dice(seed + i * 5 + 1) * 0.5
+        bow = (dice(seed + i * 5 + 2) - 0.5) * spread
+        up = y / tall
+        at = foot + bow * up * up
+        here = edge((wide * (1 - up) - abs(x - at)) * 90) * edge((tall - y) * 60)
+        if here > most:
+            most = here
+            light = 0.45 + 0.55 * up + (dice(seed + i) - 0.5) * 0.2
+    vec2(most, light)
+
+define fern(x: f32, y: f32) -> Paint:
+    edit most: f32 = 0
+    edit light: f32 = 0
+    loop i in 0 until 6:
+        lean = (i - 2.5) * 0.3
+        along = clamp(y / (0.85 - abs(lean) * 0.35), 0, 1)
+        at = 0.5 + lean * along * (0.5 + along * 0.5)
+        droop = 0.1 * abs(lean) * along * along
+        off = abs(x - at) + abs(droop) * 0.2
+        comb = 0.5 + 0.5 * sin(y * 130 + off * 60)
+        wide = 0.085 * (1 - along) * smooth(clamp(along * 5, 0, 1)) * (0.35 + 0.65 * comb) + 0.006
+        here = edge((wide - off) * 100) * (if along < 1 then 1 else 0)
+        if here > most:
+            most = here
+            light = 0.5 + along * 0.4 - off * 3
+    paint(0.2 * light, 0.5 * light, 0.24 * light, most)
+
+define mushroom(x: f32, y: f32) -> Paint:
+    stem = edge((0.05 + 0.03 * (1 - y) - abs(x - 0.5 - sin(y * 3) * 0.03)) * 70) * edge((0.62 - y) * 40)
+    dome = distance2(vec2((x - 0.52) * 0.95, (y - 0.5) * 1.05), vec2(0, 0))
+    cap = edge((0.42 - dome) * 50) * edge((y - 0.5 - 0.05 * cos((x - 0.52) * 7)) * 50)
+    dots = edge((cloudy(x * 9, y * 9, 31) - 0.72) * 14) * cap
+    gills = edge((0.1 - abs(y - 0.5)) * 12) * cap
+    paint(mixed(0.75, 0.25 + dots * 0.7, cap), mixed(0.85, 0.8 + dots * 0.2, cap), mixed(0.8, 0.78 + dots * 0.2, cap), max(stem, cap), glow: cap * (0.45 + 0.55 * gills) + dots * 0.5 + stem * 0.12)
+
+define crystals(x: f32, y: f32) -> Paint:
+    edit w: f32 = 0
+    edit light: f32 = 0
+    loop i in 0 until 5:
+        lean = (i - 2) * 0.34 + (dice(i + 90) - 0.5) * 0.15
+        tall = 0.95 - abs(i - 2) * 0.2 - dice(i + 95) * 0.12
+        along = y / tall
+        at = 0.5 + lean * y * 0.85
+        wide = 0.085 * clamp((1 - along) * 4, 0, 1)
+        off = (x - at) / max(wide, 0.001)
+        here = if wide < 0.006 then 0 else edge((1 - abs(off)) * wide * 110) * edge((1 - along) * 40)
+        if here > 0.01 and here >= w:
+            w = here
+            light = (if off < -0.1 then 0.95 else if off < 0.45 then 0.62 else 0.4) + 0.25 * along
+    paint(0.75 * light, 0.42 * light, light, w, glow: 0.35 + light * 0.65)
+
+define crate(x: f32, y: f32) -> Paint:
+    rim = min(min(x, 1 - x), min(y, 1 - y))
+    slat = y * 4 - floor(y * 4)
+    across_it = abs(x - y)
+    grain = 0.75 + 0.3 * cloudy(x * 5, y * 45, 41)
+    frame = if rim < 0.13 or across_it < 0.085 then 1.18 else 0.85
+    seam = if rim >= 0.13 and across_it >= 0.085 and slat < 0.09 or abs(rim - 0.135) < 0.012 then 0.4 else 1
+    s = grain * frame * seam
+    nail = edge((0.022 - distance2(vec2(min(x, 1 - x), min(y, 1 - y)), vec2(0.065, 0.065))) * 100)
+    paint(0.62 * s - nail * 0.3, 0.43 * s - nail * 0.2, 0.26 * s - nail * 0.05, edge(rim * 60))
+
+define lamp(x: f32, y: f32) -> Paint:
+    # A roof, a glass between two thin bars, and a foot.
+    glass = edge((0.27 - abs(x - 0.5)) * 50) * edge((0.3 - abs(y - 0.44)) * 50)
+    roof = edge((0.42 * (1 - (y - 0.72) / 0.2) - abs(x - 0.5)) * 50) * edge((y - 0.72) * 60) * edge((0.92 - y) * 60)
+    foot = edge((0.34 - abs(x - 0.5)) * 60) * edge((0.05 - abs(y - 0.1)) * 70)
+    bars = edge((0.022 - abs(abs(x - 0.5) - 0.27)) * 90) * edge((0.3 - abs(y - 0.44)) * 60)
+    ring = edge((0.03 - abs(distance2(vec2(x, y), vec2(0.5, 0.94)) - 0.05)) * 70)
+    iron = max(max(roof, foot), max(bars, ring))
+    flame = exp(0 - distance2(vec2((x - 0.5) * 2, y - 0.4), vec2(0, 0)) * 4)
+    paint(mixed(1, 0.2, iron), mixed(0.62 + flame * 0.35, 0.15, iron), mixed(0.24 + flame * 0.5, 0.13, iron), max(glass, iron), glow: (1 - iron) * (0.45 + 0.55 * flame))
+
+define ball_of_light(x: f32, y: f32) -> Paint:
+    d = distance2(vec2(x, y), vec2(0.5, 0.5)) * 2
+    paint(1, 1, 1, edge((0.92 - d) * 20), glow: 1 - d * 0.5)
+
+define soft_dot(x: f32, y: f32) -> Paint:
+    d = distance2(vec2(x, y), vec2(0.5, 0.5)) * 2
+    paint(1, 1, 1, exp(0 - d * d * 5) * edge((1 - d) * 8))
+
+define plank(x: f32, y: f32) -> Paint:
+    s = 0.7 + 0.4 * cloudy(x * 4, y * 9, 51)
+    paint(0.5 * s, 0.36 * s, 0.23 * s, edge(min(min(x, 1 - x) * 60, min(y, 1 - y) * 16)))
+
+# The wanderer: a cloak like a drop, a hood, two eyes.
+define cloak(x: f32, y: f32) -> Paint:
+    wide = 0.13 + 0.33 * pow(1 - y, 0.75) + 0.02 * sin(y * 9)
+    hem = 0.05 + 0.035 * sin(x * 22)
+    fold = 0.72 + 0.28 * sin(x * 24 + sin(y * 4) * 1.4)
+    paint(0.7 * fold, 0.24 * fold, 0.17 * fold, edge((wide - abs(x - 0.5)) * 60) * edge((y - hem) * 60) * edge((0.97 - y) * 40))
+
+define hood(x: f32, y: f32) -> Paint:
+    head = 0.4 - distance2(vec2((x - 0.48) * 0.98, y - 0.44), vec2(0, 0))
+    tip = 0.17 - distance2(vec2(x * 0.75, y), vec2(0.17, 0.78)) * 0.9
+    all = max(head, tip + min(0, 0.35 - abs(x - 0.33)))
+    face = edge((0.255 - distance2(vec2((x - 0.62) * 1.05, y - 0.4), vec2(0, 0))) * 40)
+    shade = 0.75 + 0.3 * y
+    paint(mixed(0.74 * shade, 0.05, face), mixed(0.26 * shade, 0.04, face), mixed(0.18 * shade, 0.07, face), edge(all * 40))
+
+define eyes(x: f32, y: f32) -> Paint:
+    a = distance2(vec2((x - 0.27) * 1.0, (y - 0.5) * 0.62), vec2(0, 0))
+    b = distance2(vec2((x - 0.75) * 1.0, (y - 0.5) * 0.62), vec2(0, 0))
+    paint(1, 0.93, 0.7, edge((0.17 - min(a, b)) * 24))
+
+define edges(corners: number) -> function(f32, f32) -> Paint:
+    (x: f32, y: f32) -> Paint: earth_edge(corners, x, y)
+
+# The edge of the ground: ragged as earth is, and grass-green where it is open upwards.
+define earth_edge(corners: number, x: f32, y: f32) -> Paint:
+    # What is ragged is nothing at the rim, where the next drawing goes on.
+    calm = min(1, min(min(x, 1 - x), min(y, 1 - y)) * 6)
+    full = tile_shape(corners, x, y) + (cloudy(x * 6, y * 6, 60 + corners) - 0.5) * 0.24 * calm
+    w = edge((full - 0.5) * 13)
+    dark = 0.82 + 0.18 * clamp((full - 0.5) * 5, 0, 1)
+    paint(dark, dark, dark, w)
+
+define soil(x: f32, y: f32) -> Paint:
+    a = cloudy(x * 8, y * 8, 70, 8)
+    b = cloudy(x * 32, y * 32, 71, 32)
+    # Pebbles, lighter on top.
+    c = cloudy(x * 16, y * 16, 72, 16)
+    pebble = edge((c - 0.74) * 24)
+    s = 0.62 + a * 0.35 + b * 0.22 + pebble * 0.45
+    paint(0.42 * s, 0.31 * s, 0.24 * s, 1)
+
+define stone(x: f32, y: f32) -> Paint:
+    # Blocks of a broken wall: the two nearest middles, and a crack between them.
+    edit first: f32 = 9
+    edit second: f32 = 9
+    edit whose = 0
+    px = x * 7
+    py = y * 9
+    loop j in 0 until 3:
+        loop i in 0 until 3:
+            cx = floor(px) + i - 1
+            cy = floor(py) + j - 1
+            n = (to_whole(cx) + 7) % 7 + (to_whole(cy) + 9) % 9 * 7
+            d = distance2(vec2(px, py), vec2(cx + 0.2 + dice(n + 3000) * 0.6, cy + 0.2 + dice(n + 4000) * 0.6))
+            if d < first:
+                second = first
+                first = d
+                whose = n
+            else if d < second: second = d
+    crack = clamp((second - first) * 5, 0, 1)
+    s = (0.65 + dice(whose + 5000) * 0.35 + cloudy(x * 40, y * 40, 80, 40) * 0.16) * (0.5 + 0.5 * crack)
+    paint(0.3 * s, 0.33 * s, 0.44 * s, 1)
+
+define new_art() -> Art:
+    edit s = new_sheet()
+    edit first = 0
+    loop c in 0 until 16:
+        n = add_drawing(edit s, "edge {c}", Drawing{..painted(24, 24, edges(c)), round: 0.12})
+        if c is 0: first = n
+    bent = (d: Drawing) -> Drawing: Drawing{..d, round: 0.1}
+    soil_look = add_drawing(edit s, "soil", Drawing{..painted(192, 192, soil), wraps: true})
+    stone_look = add_drawing(edit s, "stone", Drawing{..painted(192, 192, stone), wraps: true, round: 0})
+    spruce_look = add_drawing(edit s, "spruce", painted(256, 512, spruce))
+    tree_look = add_drawing(edit s, "tree", painted(480, 600, leafy))
+    grass = add_drawing(edit s, "grass", painted(72, 48, (x: f32, y: f32) -> Paint: grass_of(x, y)))
+    fern_look = add_drawing(edit s, "fern", painted(110, 80, fern))
+    cap = add_drawing(edit s, "mushroom", bent(painted(56, 64, mushroom)))
+    crystal = add_drawing(edit s, "crystal", painted(128, 128, crystals))
+    crate_look = add_drawing(edit s, "crate", bent(painted(72, 72, crate)))
+    lamp_look = add_drawing(edit s, "lamp", painted(40, 60, lamp))
+    orb = add_drawing(edit s, "orb", painted(40, 40, ball_of_light))
+    link = add_drawing(edit s, "link", painted(8, 24, (x: f32, y: f32) -> Paint: paint(0.3, 0.26, 0.22, edge(min(min(x, 1 - x) * 8, min(y, 1 - y) * 24)))))
+    plank_look = add_drawing(edit s, "plank", bent(painted(72, 16, plank)))
+    cloak_look = add_drawing(edit s, "cloak", Drawing{..painted(56, 72, cloak), round: 0.12})
+    hood_look = add_drawing(edit s, "hood", Drawing{..painted(56, 56, hood), round: 0.12})
+    eyes_look = add_drawing(edit s, "eyes", painted(28, 16, eyes))
+    foot = add_drawing(edit s, "foot", painted(16, 24, (x: f32, y: f32) -> Paint: paint(0.16, 0.12, 0.12, edge((0.45 - distance2(vec2(x, y * 0.5), vec2(0.5, clamp(y * 0.5, 0.25, 0.75)))) * 12))))
+    spark = add_drawing(edit s, "spark", painted(16, 16, soft_dot))
+    star = add_drawing(edit s, "star", painted(12, 12, soft_dot))
+    stick = add_drawing(edit s, "post", bent(painted(16, 64, (x: f32, y: f32) -> Paint: paint(0.34 + 0.1 * cloudy(x * 3, y * 20, 7), 0.25, 0.17, edge(min(x, 1 - x) * 14)))))
+    Art{sheet: s, earth: first, soil: soil_look, stone: stone_look, spruce: spruce_look, tree: tree_look, grass: grass, fern: fern_look, cap: cap, crystal: crystal, crate: crate_look, lamp: lamp_look, orb: orb, link: link, plank: plank_look, cloak: cloak_look, hood: hood_look, eyes: eyes_look, foot: foot, spark: spark, star: star, stick: stick}
+
+define grass_of(x: f32, y: f32) -> Paint:
+    b = blades(x, y, 16, 400, 0.5, 0.032)
+    paint(0.3 * b.y, 0.56 * b.y, 0.22 * b.y, b.x)
+
+# --- What stands and lies in the wood ---
+
+define new_wood(a: Art) -> Wood:
+    map = new_tiles(across, down, land_at)
+    edit w = Wood{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -24, 0)), map: map, rock: new_bedrock(vec2(0, 0), size, [false, true, true]), one: Runner{..new_runner(), high: 1.25, wide: 0.6, runs: 6.2, leaps: 3.1, thin: 2}, things: [], thrown: [], still: [], front: [], steps: 0, walked: 0, stretch: 1}
+    _ = lay_bedrock(edit w.rock, w.map, edit w.bodies, edit w.who)
+    put_runner(edit w.one, edit w.bodies, edit w.who, vec2(14, top_of(map, 14) + 0.1))
+    loop n in 0 until 9: crate_on(edit w, a, vec2(20 + n % 3 * 0.95 + n // 3 * 0.3, top_of(map, 21) + 0.6 + n // 3 * 0.95), 0.9)
+    loop n in 0 until 6: crate_on(edit w, a, vec2(104 + n % 3 * 0.85, top_of(map, 105) + 0.6 + n // 3 * 0.85), 0.8)
+    loop n in 0 until 4: crate_on(edit w, a, vec2(62 + n * 1.1, 8), 0.8)
+    hang_bridge(edit w, a)
+    loop x in [27.0, 49.0, 71.0, 112.0, 131.0]: lamp_post(edit w, a, x)
+    # Lamps from the roof of the cave.
+    loop x in [44.0, 58.0, 79.0, 101.0, 123.0]:
+        roof = roof_over(map, x)
+        if roof > 0: hang_lamp(edit w, a, vec2(x, roof), 3 + to_whole(x) % 3)
+    plant(edit w, a)
+    w
+
+define top_of(t: Tiles, x: f32) -> f32:
+    column = clamp(to_whole(floor(x / size)), 0, t.across - 1)
+    edit y = t.down - 1
+    loop:
+        if y <= 0 or tile_there(t, column, y) is not 0: break
+        y -= 1
+    (y + 1) * size
+
+# The roof of the hall under x, or 0.
+define roof_over(t: Tiles, x: f32) -> f32:
+    column = to_whole(floor(x / size))
+    edit y = to_whole(8 / size)
+    if tile_there(t, column, y) is not 0: return 0
+    loop:
+        if y >= t.down: return 0
+        if tile_there(t, column, y) is not 0: break
+        y += 1
+    y * size
+
+define add_thing(edit w: Wood, b: Body, t: Thing) -> Id:
+    id = create(edit w.who)
+    put(edit w.bodies, w.who, id, b)
+    w.things = append(w.things, Thing{..t, id: id})
+    id
+
+nobody = Id{slot: 0, turn: 0}
+white = Vec4{x: 1, y: 1, z: 1, w: 1}
+
+define crate_on(edit w: Wood, a: Art, at: Vec2, wide: f32):
+    b = Body{..body(rect(wide, wide), vec3(at.x, at.y, 0)), mass: 12, grip: 0.6, wakes_at: 0.3}
+    _ = add_thing(edit w, b, Thing{id: nobody, look: a.crate as u32, size: vec2(wide, wide), glow: 0, solid: 3, tint: white})
+
+define hang_lamp(edit w: Wood, a: Art, from: Vec2, links: number):
+    long = 0.42
+    hook = create(edit w.who)
+    put(edit w.bodies, w.who, hook, Body{..fixed(circle(0.05), vec3(from.x, from.y, 0)), meets: 0})
+    edit last = hook
+    loop i in 0 until links:
+        at = vec3(from.x, from.y - (i + 0.5) * long, 0)
+        id = add_thing(edit w, Body{..body(rect(0.06, long), at), mass: 0.8, drag: 0.4, meets: 0}, Thing{id: nobody, look: a.link as u32, size: vec2(0.09, long + 0.06), glow: 0, solid: 0, tint: white})
+        joint = create(edit w.who)
+        put(edit w.space.joints, w.who, joint, pin(w.bodies, last, id, vec3(from.x, from.y - i * long, 0)))
+        last = id
+    foot = from.y - links * long
+    id = add_thing(edit w, Body{..body(rect(0.4, 0.6), vec3(from.x, foot - 0.3, 0)), mass: 3, drag: 0.25}, Thing{id: nobody, look: a.lamp as u32, size: vec2(0.46, 0.69), glow: 80, solid: 0, tint: white})
+    joint = create(edit w.who)
+    put(edit w.space.joints, w.who, joint, pin(w.bodies, last, id, vec3(from.x, foot, 0)))
+
+define lamp_post(edit w: Wood, a: Art, x: f32):
+    foot = top_of(w.map, x)
+    w.still = append(w.still, Sprite{..sprite(a.stick, vec2(x, foot + 1.6), vec2(0.17, 3.4)), solid: 4})
+    w.still = append(w.still, Sprite{..sprite(a.stick, vec2(x + 0.42, foot + 3.2), vec2(0.12, 1.1)), turned: 1.45, solid: 4})
+    hang_lamp(edit w, a, vec2(x + 0.85, foot + 3.2), 1)
+
+# Boards on hinges from one side of the ravine to the other. One comes up through them.
+define hang_bridge(edit w: Wood, a: Art):
+    left = 84.2
+    right = 92.0
+    high = min(top_of(w.map, left - 0.3), top_of(w.map, right + 0.3)) + 0.05
+    many = 11
+    long = (right - left) / many
+    end = create(edit w.who)
+    put(edit w.bodies, w.who, end, Body{..fixed(circle(0.1), vec3(left, high, 0)), meets: 0})
+    other = create(edit w.who)
+    put(edit w.bodies, w.who, other, Body{..fixed(circle(0.1), vec3(right, high, 0)), meets: 0})
+    edit last = end
+    loop i in 0 to many:
+        at = vec3(left + i * long, high, 0)
+        next = if i is many then other else add_thing(edit w, Body{..body(rect(long * 0.94, 0.16), vec3(left + (i + 0.5) * long, high, 0)), mass: 9, drag: 0.6, group: 2}, Thing{id: nobody, look: a.plank as u32, size: vec2(long * 1.04, 0.2), glow: 0, solid: 8, tint: white})
+        joint = create(edit w.who)
+        put(edit w.space.joints, w.who, joint, pin(w.bodies, last, next, at))
+        last = next
+
+# Trees, grass, ferns, mushrooms and crystals, where there is ground for them.
+define plant(edit w: Wood, a: Art):
+    edit tree_at: f32 = 0
+    loop tx in 3 until across - 3:
+        loop ty in 3 until down - 1:
+            if tile_there(w.map, tx, ty) is not 0 and tile_there(w.map, tx, ty + 1) is 0:
+                n = tx * 131 + ty
+                x = (tx + 0.5) * size
+                y = (ty + 1) * size
+                open = y > ground_at(x) - 1.6
+                luck = dice(n)
+                shade = 0.75 + dice(n + 5) * 0.4
+                if open and tile_there(w.map, tx, ty) is 1:
+                    loop k in 0 until 2:
+                        s = 0.65 + dice(n * 3 + k) * 0.6
+                        w.front = append(w.front, Sprite{..sprite(a.grass, vec2(x + (dice(n + k * 9) - 0.5) * 0.6, y + s * 0.26 - 0.07), vec2(s * (if dice(n + k) < 0.5 then -1.2 else 1.2), s * 0.62)), bend: 0.35, solid: 0.5, tint: vec4(shade, shade, shade * 0.95, 1)})
+                    if luck < 0.16: w.still = append(w.still, Sprite{..sprite(a.fern, vec2(x, y + 0.42), vec2(1.7, 1.05)), bend: 0.2, solid: 0.6, tint: vec4(shade, shade, shade, 1)})
+                    if luck > 0.86 and x - tree_at > 3.4:
+                        tree_at = x
+                        s = 5.5 + dice(n + 77) * 3
+                        w.still = append(w.still, Sprite{..sprite(a.tree, vec2(x, y + s * 0.5 - 0.15), vec2(s * 0.8 * (if luck > 0.93 then 1 else -1), s)), bend: 0.035, solid: 0.25, tint: vec4(shade, shade, shade, 1)})
+                if luck > 0.2 and luck < (if open then 0.27 else 0.4):
+                    s = 0.45 + dice(n + 11) * 0.65
+                    warm = dice(n + 12) < 0.25
+                    w.still = append(w.still, Sprite{..sprite(a.cap, vec2(x, y + s * 0.5 - 0.04), vec2(s * 0.9, s)), glow: 6, solid: 0.5, tint: if warm then vec4(2.4, 0.75, 0.35, 1) else white})
+                if not open and luck > 0.78 and luck < 0.87:
+                    s = 0.9 + dice(n + 13) * 1.1
+                    w.still = append(w.still, Sprite{..sprite(a.crystal, vec2(x, y + s * 0.5 - 0.08), vec2(s, s)), glow: 9, solid: 0.6, tint: if dice(n + 14) < 0.35 then vec4(0.5, 1.5, 1.1, 1) else white})
+
+# --- A step ---
+
+define stepped(edit w: Wood, go: f32, jump: truth, drop: truth):
+    one = w.one
+    run_and_jump(edit w.one, edit w.bodies, w.space, w.who, go, jump, step_time, drop: drop)
+    simulate(edit w.bodies, edit w.space, w.who, step_time)
+    b = w.bodies.items[w.one.id.slot]
+    if w.one.stands: w.walked = w.walked + abs(b.speed.x) * step_time
+    # Drawn out in a leap, pressed together in a landing.
+    goal: f32 = if w.one.stands then 1 else 1 + clamp(abs(b.speed.y) * 0.016, 0, 0.2)
+    if w.one.landed and one.fell > 4: w.stretch = 1 - clamp(one.fell * 0.02, 0, 0.3)
+    w.stretch = w.stretch + (goal - w.stretch) * 0.2
+    w.steps += 1
+    if b.at.y < -5: put_runner(edit w.one, edit w.bodies, edit w.who, vec2(14, top_of(w.map, 14) + 0.2))
+
+define throw_one(edit w: Wood, a: Art, to: Vec2):
+    from = w.bodies.items[w.one.id.slot].at
+    way = sub2(to, vec2(from.x, from.y + 0.4))
+    far = max(magnitude2(way), 0.1)
+    fast = clamp(far * 2.6, 5, 19)
+    hue = w.steps % 5
+    tint = [vec4(1, 0.55, 0.2, 1), vec4(0.3, 0.8, 1, 1), vec4(1, 0.35, 0.6, 1), vec4(0.55, 1, 0.4, 1), vec4(0.7, 0.5, 1, 1)][hue]
+    b = Body{..body(circle(0.17), vec3(from.x + way.x / far * 0.5, from.y + 0.4 + way.y / far * 0.3, 0)), mass: 1.2, bounce: 0.6, drag: 0.15, speed: vec3(way.x / far * fast, way.y / far * fast + 3, 0), wakes_at: 0.2}
+    id = add_thing(edit w, b, Thing{id: nobody, look: a.orb as u32, size: vec2(0.34, 0.34), glow: 80, solid: 0, tint: tint})
+    w.thrown = append(w.thrown, id)
+    if length(w.thrown) > 24:
+        old = w.thrown[0]
+        w.thrown = part(w.thrown, 1, length(w.thrown))
+        _ = remove(edit w.who, old)
+        w.things = keep(w.things, (t: Thing) -> truth: t.id is not old)
+
+# Digs or builds in a round spot. Nobody is built in.
+define change_ground(edit w: Wood, at: Vec2, kind: number) -> truth:
+    me = w.bodies.items[w.one.id.slot].at
+    edit any_new = false
+    middle = tile_under(at, vec2(0, 0), size)
+    loop dy in -2 to 2:
+        loop dx in -2 to 2:
+            x = to_whole(middle.x) + dx
+            y = to_whole(middle.y) + dy
+            spot = tile_middle(x, y, vec2(0, 0), size)
+            near = distance2(spot, at) < 0.85
+            clear = kind is 0 or abs(spot.x - me.x) > 0.6 or abs(spot.y - me.y) > 0.95
+            if near and clear and x > 2 and x < across - 3 and y > 2 and y < down - 2:
+                is_air = tile_there(w.map, x, y) is 0
+                if is_air is (kind is not 0) and set_tile(edit w.map, x, y, kind): any_new = true
+    if any_new:
+        _ = lay_bedrock(edit w.rock, w.map, edit w.bodies, edit w.who)
+        # What grew there goes with its ground.
+        map = w.map
+        w.front = keep(w.front, (s: Sprite) -> truth: has_ground(map, s, at))
+        w.still = keep(w.still, (s: Sprite) -> truth: has_ground(map, s, at))
+    any_new
+
+define has_ground(t: Tiles, s: Sprite, at: Vec2) -> truth:
+    foot = vec2(s.at.x, s.at.y - abs(s.size.y) * 0.5)
+    if distance2(foot, at) > 1.6: return true
+    x = to_whole(floor(foot.x / size))
+    under_it = to_whole(floor((foot.y - 0.1) / size))
+    # A wide tuft with ground only under its middle would hang out over the hole.
+    left = to_whole(floor((foot.x - abs(s.size.x) * 0.3) / size))
+    right = to_whole(floor((foot.x + abs(s.size.x) * 0.3) / size))
+    stands = tile_there(t, x, under_it) is not 0 and tile_there(t, left, under_it) is not 0 and tile_there(t, right, under_it) is not 0
+    stands and tile_there(t, x, to_whole(floor((foot.y + 0.35) / size))) is 0
+
+# --- Fireflies, which the card moves by itself ---
+
+type Flight: me: Vec2, step: f32, time: f32, glow: f32
+
+define fly(i: number, edit flies: list of Sprite, homes: list of Vec4, f: Flight):
+    s = flies[i]
+    h = homes[i]
+    turn = f.time * h.z + h.w * 6.28
+    goal = vec2(h.x + sin(turn) * 1.6 + sin(turn * 0.37 + h.w * 40) * 2.2, h.y + cos(turn * 0.8) * 0.7 + sin(turn * 0.61) * 0.9)
+    away = sub2(s.at, f.me)
+    near = magnitude2(away)
+    push = scale2(away, max(0, 2.6 - near) * 3 / (near + 0.1))
+    at = add2(s.at, scale2(add2(scale2(sub2(goal, s.at), 0.9), push), f.step))
+    pulse = max(0, sin(turn * 2.3 + h.w * 90))
+    flies[i] = Sprite{..s, at: at, glow: f.glow * pulse * pulse, tint: vec4(s.tint.x, s.tint.y, s.tint.z, 0.25 + 0.75 * pulse)}
+
+most_flies = 100000
+
+define new_flies(a: Art) -> list of Given:
+    edit flies: list of Sprite = []
+    edit homes: list of Vec4 = []
+    loop i in 0 until most_flies:
+        x = 4 + dice(i * 3 + 1) * (across * size - 8)
+        low = ground_at(x)
+        y = if i % 5 is 0 then 6 + dice(i * 3 + 2) * 5 else low + 0.4 + pow(dice(i * 3 + 2), 1.5) * 8
+        warm = dice(i + 70)
+        flies = append(flies, Sprite{..sprite(a.spark, vec2(x, y), vec2(0.085, 0.085)), glow: 1, tint: vec4(0.75 + warm * 0.25, 1 - warm * 0.25, 0.3 + (1 - warm) * 0.2, 1)})
+        homes = append(homes, vec4(x, y, 0.3 + dice(i + 9) * 0.8, dice(i + 31)))
+    [keep_data(flies), keep_data(homes)]
+
+# --- The hours ---
+
+define air_at(hour: f32) -> Air:
+    # 1 at noon, 0 when the sun stands at the edge, below 0 at night.
+    height: f32 = sin((hour - 6) / 12 * 3.14159)
+    light = smooth(clamp(height * 2.2 + 0.25, 0, 1))
+    low = clamp(1 - abs(height) * 3.2, 0, 1)
+    turn = (if height > 0 then (hour - 6) / 12 else (hour + (if hour < 12 then 6 else 0 - 18)) / 12) * 2.5 + 0.32
+    at = vec2(cos(turn), max(sin(turn), 0.12))
+    day_sun = scale(mix(vec3(1.25, 1.12, 0.9), vec3(1.7, 0.72, 0.28), low), smooth(clamp(height * 5, 0, 1)))
+    moon = scale(vec3(0.2, 0.3, 0.52), smooth(clamp(0 - height * 5, 0, 1)))
+    Air{
+        up: mix(vec3(0.025, 0.05, 0.13), mix(vec3(0.26, 0.48, 0.82), vec3(0.32, 0.3, 0.52), low), light),
+        side: mix(vec3(0.05, 0.1, 0.19), mix(vec3(0.58, 0.72, 0.84), vec3(0.95, 0.5, 0.32), low), light),
+        down: mix(vec3(0.01, 0.015, 0.02), vec3(0.12, 0.12, 0.1), light),
+        sun: add(day_sun, moon), sun_at: at, sun_wide: 0.09}
+
+# --- What is seen ---
+
+# Rows of trees behind one another, each its own list that stays on the card.
+define far_trees(a: Art, row: number) -> list of Sprite:
+    far = [0.86, 0.66, 0.4][row]
+    many = [80, 62, 40][row]
+    edit out: list of Sprite = []
+    loop i in 0 until many:
+        n = i + row * 1000 + 6000
+        # What is far away goes by slower, so it stands closer together.
+        x = (i + dice(n) * 0.8) * (across * size * (1 - far) + 34) / many - 14
+        s = [6.5, 10.5, 15.0][row] * (0.65 + dice(n + 1) * 0.6)
+        foot = [12.0, 10.0, 9.0][row] + sin(x * 0.4 + row) * 0.9
+        shade = 0.8 + dice(n + 2) * 0.35
+        t = [vec4(0.75, 1.0, 1.15, 1), vec4(0.7, 0.85, 0.95, 1), vec4(0.7, 0.75, 0.75, 1)][row]
+        out = append(out, Sprite{..sprite(a.spruce, vec2(x, foot * (1 - far) + 9 * far + s * 0.5 - 3), vec2(s * 0.5, s)), bend: 0.012, tint: vec4(t.x * shade, t.y * shade, t.z * shade, 1)})
+    out
+
+define stars(a: Art) -> list of Sprite:
+    loop i in 0 until 260: collect Sprite{..sprite(a.star, vec2((dice(i + 8000) - 0.5) * 44, dice(i + 8300) * 8 - 1.5), scale2(vec2(0.05, 0.05), 0.5 + dice(i + 8600) * 1.4)), glow: 0.8, tint: vec4(0.8, 0.9, 1, 0.3 + dice(i + 8900) * 0.7)}
+
+# Who walks, from feet to hood, with a lamp in its hand.
+define wanderer(w: Wood, a: Art, time: number) -> list of Sprite:
+    b = w.bodies.items[w.one.id.slot]
+    f = w.one.faces
+    foot = b.at.y - w.one.high * 0.5
+    x = b.at.x
+    s = w.stretch
+    wide = 1 / max(s, 0.5)
+    speed = b.speed.x / w.one.runs
+    lean = 0 - speed * 0.13
+    stride = w.walked * 3.6
+    going = if w.one.stands then min(abs(speed) * 1.5, 1) else 0
+    bob = abs(sin(stride)) * 0.05 * going + sin(time * 2.2) * 0.008
+    edit out: list of Sprite = []
+    loop k in 0 until 2:
+        turn = stride + k * 3.14159
+        swing = if w.one.stands then sin(turn) * 0.19 * going else 0.1 - k * 0.2
+        lift = if w.one.stands then max(0, cos(turn)) * 0.13 * going else 0.05 + k * 0.04
+        out = append(out, Sprite{..sprite(a.foot, vec2(x + swing * f + (k * 0.16 - 0.08), foot + 0.13 + lift), vec2(0.17, 0.27)), turned: 0 - swing * 0.9 * f, solid: 2})
+    body_at = vec2(x, foot + 0.17 + 0.39 * s + bob)
+    out = append(out, Sprite{..sprite(a.cloak, body_at, vec2(0.8 * wide * f, 0.86 * s)), turned: lean, solid: 1.5, bend: 0.12 + abs(speed) * 0.1})
+    head = vec2(x + (0.04 + 0.03 * abs(speed)) * f - lean * 0.3, foot + 0.17 + 0.87 * s + bob * 1.3)
+    out = append(out, Sprite{..sprite(a.hood, head, vec2(0.66 * f, 0.66)), turned: lean * 1.2 + (if w.one.stands then 0 else clamp(b.speed.y * 0.015, -0.2, 0.2) * f), solid: 1.5})
+    shut = if to_whole(time * 60) % 210 < 7 then 0.12 else 1.0
+    out = append(out, Sprite{..sprite(a.eyes, vec2(head.x + 0.115 * f, head.y - 0.03), vec2(0.21 * f, 0.13 * shut)), glow: 2.2})
+    hand = vec2(x + 0.36 * f + sin(stride) * 0.04 * going, foot + 0.62 * s + bob)
+    append(out, Sprite{..sprite(a.lamp, vec2(hand.x, hand.y - 0.12), vec2(0.27, 0.4)), turned: 0 - speed * 0.25 + sin(time * 3) * 0.05, glow: 110})
+
+define moving_things(w: Wood) -> list of Sprite:
+    loop t in w.things:
+        b = w.bodies.items[t.id.slot]
+        # In the plane the turn is about z alone.
+        collect Sprite{at: vec2(b.at.x, b.at.y), size: t.size, turned: 2 * atan2(b.turned.z, b.turned.w), look: t.look, since: 0, glow: t.glow, solid: t.solid, bend: 0, tint: t.tint}
+
+# Only what the eye may see: the card would leave the rest out too, but it need not be sent.
+define in_view(xs: list of Sprite, c: Scope, wide: f32) -> list of Sprite:
+    loop s in xs where abs(s.at.x - c.at.x) < wide * 0.65 + abs(s.size.x) + abs(s.size.y) * 0.5 and abs(s.at.y - c.at.y) < c.high * 0.65 + abs(s.size.y):
+        collect s
+
+define kinds(a: Art, shade: f32, solid: f32) -> list of TileKind:
+    one = TileKind{shape: a.earth as u32, sorts: 1, fill: a.soil as u32, over: 8, glow: 0, solid: solid, tint: vec4(shade, shade, shade, 1)}
+    [one, TileKind{..one, fill: a.stone as u32, over: 10}]
+
+# --- The game ---
+
+define actions() -> list of Action:
+    [action("jump", ["space", "w", "up", "south"], "Hopp"), action("throw", ["f", "r2", "west"], "Ljus")]
+
+define begin(_s: Screen) -> Game:
+    a = new_art()
+    w = new_wood(a)
+    given = new_flies(a)
+    slot_set("homes", given[1])
+    edit f = new_flat(a.sheet)
+    f.cells = 190
+    f.bounce = 0.8
+    back = loop i, c in w.map.cells: collect behind_at(i % across, i // across, c)
+    edit t = new_steering(actions())
+    t.needs_press = true
+    start = w.bodies.items[w.one.id.slot].at
+    Game{wood: w, art: a, flat: f, eye: scope(vec2(start.x, start.y + 1.5), 11), cells: keep_data(w.map.cells), behind: keep_data(back), trees: [keep_data(stars(a)), keep_data(far_trees(a, 0)), keep_data(far_trees(a, 1)), keep_data(far_trees(a, 2))], flies: given[0], many: 4000, move_flies: work(shader_of(fly)), steering: t, ui: new_ui(), tool: throw_light, hour: 22.3, wide_menu: false, late: 0, jumps: false, used_at: 0}
+
+# The wall behind the cave: all that is under the ground, dug or not.
+define behind_at(tx: number, ty: number, cell: u32) -> u32:
+    y = (ty + 0.5) * size
+    x = (tx + 0.5) * size
+    if y > ground_at(x) - 1.2 then 0 else if cell is 1 then 1 else 2
+
+define menu_of(g: Game, s: Screen) -> Part<Wish>:
+    chosen = if g.tool is throw_light then 0 else if g.tool is dig then 1 else 2
+    picks = tabs(["Kasta ljus", "Gräv", "Bygg"], chosen, take_tool)
+    clock = "{to_whole(floor(g.hour))}:{part("{100 + to_whole(floor((g.hour - floor(g.hour)) * 60))}", 1, 3)}"
+    rows = if g.wide_menu then [picks, slider("Klockan {clock}", g.hour, set_hour, low: 0, high: 24), slider("Eldflugor {g.many}", g.many, set_flies, low: 0, high: most_flies, step: 1000), row([button("Börja om", again), button("Stäng", more)])] else [row([picks, button("Mer", more)])]
+    screen([pinned(top, panel(rows))] + thumb_parts(g.steering, s))
+
+# Where one points in the wood, if one does: with the mouse, or a finger that does not steer.
+define pointed_at(g: Game, s: Screen) -> maybe Vec2:
+    if g.steering.by is "fingers":
+        loop f in g.steering.fingers:
+            if f.does is -2: return some(under(g.eye, s, f.at.x, f.at.y))
+        return none
+    if held(s, "mouse_left") then some(under(g.eye, s, s.mouse_x, s.mouse_y)) else none
+
+define frame(before: Game, s: Screen) -> Game:
+    edit g = before
+    loop did in ask(edit g.ui, s, menu_of(g, s)):
+        choose did.what:
+            take_tool then:
+                g.tool = if did.pick is 0 then throw_light else if did.pick is 1 then dig else build
+            set_hour then:
+                g.hour = did.value
+            set_flies then:
+                g.many = to_whole(did.value)
+            more then:
+                g.wide_menu = not g.wide_menu
+            again then:
+                g.wood = new_wood(g.art)
+                g.cells = replace_data(g.cells, g.wood.map.cells)
+    rest = rest_of(g.ui, s)
+    st = steered(edit g.steering, rest)
+    act_at(edit g, st, pointed_at(g, rest))
+    g.late = min(g.late + s.step, 0.05)
+    if wants(st, "jump"): g.jumps = true
+    loop _i in 0 until 3:
+        if g.late >= step_time:
+            stepped(edit g.wood, st.go.x, g.jumps, st.go.y < -0.6)
+            g.jumps = wants(st, "jump")
+            g.late = g.late - step_time
+    draw_wood(edit g, s)
+    draw_ui(edit g.ui, s)
+    g
+
+define act_at(edit g: Game, st: Steer, at: maybe Vec2):
+    me = g.wood.bodies.items[g.wood.one.id.slot].at
+    ready = g.wood.steps - g.used_at > 14
+    if wants(st, "throw") and ready:
+        throw_one(edit g.wood, g.art, vec2(me.x + g.wood.one.faces * 4, me.y + 2))
+        g.used_at = g.wood.steps
+    else if is_some(at): use_tool(edit g, unwrap_or(at, vec2(0, 0)), ready)
+
+define use_tool(edit g: Game, p: Vec2, ready: truth):
+    if g.tool is throw_light:
+        if ready:
+            throw_one(edit g.wood, g.art, p)
+            g.used_at = g.wood.steps
+    else if change_ground(edit g.wood, p, if g.tool is dig then 0 else 1): g.cells = replace_data(g.cells, g.wood.map.cells)
+
+define draw_wood(edit g: Game, s: Screen):
+    w = g.wood
+    me = w.bodies.items[w.one.id.slot]
+    tall = s.height > s.width
+    g.eye.high = if tall then 13 else 11
+    glide(edit g.eye, vec2(me.at.x + me.speed.x * 0.22, me.at.y + 1.9), s.step, loose: vec2(0.3, 0.7), fast: 4)
+    if w.one.landed and w.one.landed_at > 12: jolt(edit g.eye, 0.05)
+    kept_within(edit g.eye, s, vec2(1, 0.5), vec2(across * size - 1, 60))
+    g.flat.air = air_at(g.hour)
+    night = 1 - clamp(sin((g.hour - 6) / 12 * 3.14159) * 3 + 0.4, 0, 1)
+    under_ground = clamp((ground_at(g.eye.at.x) - g.eye.at.y - 1) / 5, 0, 1)
+    # Eyes grow used to the dark.
+    g.flat.exposure = mixed(1.0, 1.7, max(night, under_ground * 0.25))
+    homes: Given = slot_get("homes")
+    if g.many > 0:
+        # A hundred thousand share their light: the wood brightens and is still night.
+        shared: f32 = pow(4000 / max(g.many, 4000), 0.75)
+        compute(g.move_flies, [Given{..g.flies, count: g.many}, homes, one(Flight{me: vec2(me.at.x, me.at.y), step: min(s.step, 0.05), time: s.time, glow: 24 * shared * (0.15 + 0.85 * max(night, under_ground))})])
+    wide = scope_wide(g.eye, s)
+    # The first part of each list is drawn behind the ground and the last in front of it.
+    behind_all = in_view(w.still, g.eye, wide)
+    middle = moving_things(w) + wanderer(w, g.art, s.time)
+    front = in_view(w.front, g.eye, wide)
+    blue = vec3(0.8, 0.95, 1.1)
+    map = Grid{at: vec2(0, 0), size: size, across: across, down: down}
+    draw_flat(edit g.flat, g.eye, s, s.time, [
+        backdrop(),
+        Layer{..sprites(g.trees[0]), far: 0.97, lit: 0, in_light: false, tint: vec4(1, 1, 1, night)},
+        Layer{..sprites(g.trees[1]), far: 0.86, in_light: false},
+        Layer{..haze(0.42, tint: blue), far: 0.8},
+        Layer{..sprites(g.trees[2]), far: 0.66, in_light: false},
+        Layer{..haze(0.3, tint: blue), far: 0.6},
+        Layer{..sprites(g.trees[3]), far: 0.4, in_light: false},
+        Layer{..haze(0.2, tint: blue), far: 0.3},
+        Layer{..tile_map(g.behind, map, kinds(g.art, 0.42, 0)), in_light: false},
+        sprites(data(behind_all)),
+        sprites(data(middle)),
+        tile_map(g.cells, map, kinds(g.art, 1, 1.1)),
+        sprites(data(front)),
+        sprites(Given{..g.flies, count: g.many}),
+        haze(0.07, tint: vec3(1, 1, 1))])
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("The lantern wood", 1280, 800, begin, frame)
+
+# The game without a picture: runs, jumps, digs and throws, and says what a step takes.
+define count_up():
+    a = Art{sheet: new_sheet(), earth: 0, soil: 0, stone: 0, spruce: 0, tree: 0, grass: 0, fern: 0, cap: 0, crystal: 0, crate: 0, lamp: 0, orb: 0, link: 0, plank: 0, cloak: 0, hood: 0, eyes: 0, foot: 0, spark: 0, star: 0, stick: 0}
+    edit w = new_wood(a)
+    t = monotonic_ms()
+    edit slowest: f32 = 0
+    loop i in 0 until 1800:
+        from = monotonic_ms()
+        if i % 60 is 0: throw_one(edit w, a, add2(vec2(w.bodies.items[w.one.id.slot].at.x, w.bodies.items[w.one.id.slot].at.y), vec2(6, 3)))
+        if i % 200 is 100: _ = change_ground(edit w, vec2(30 + i / 40, 21), 0)
+        stepped(edit w, 1, i % 70 < 25, false)
+        slowest = max(slowest, monotonic_ms() - from)
+    print_line("{length(w.things)} loose things, {(monotonic_ms() - t) / 1800} ms a step, {slowest} at most, at {feet_of(w.one, w.bodies)}")

@@ -61,7 +61,7 @@ export ROOT ORION CLANG WORK LIBM
     || { echo "  runtime failed to compile"; exit 1; }
 
 fail=0; count=0; nodoc=0; excused=0
-for orbdir in "$ROOT"/orbs/*/; do
+for orbdir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
     orb=$(basename "$orbdir")
     lib="$orbdir/lib.or"
     [ -f "$lib" ] || continue

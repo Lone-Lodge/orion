@@ -53,6 +53,10 @@ draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_h
   brows and nods at what is said the loudest.
 - **The eyes go first and the head after**, for as far as the eyes do not reach. `look_away` leaves them to themselves, and then they rest
   on one thing at a time. They blink by themselves, oftener when afraid, and when they jump far. The pupils go by what is felt.
+- **Real people moved so.** The brows, the eyes and the cheeks go up and down as they did on somebody who said a few sentences
+  calmly, glad, sad, angry, amazed and doubting. `act_out(edit f, true)` moves the whole face as it was recorded, the mouth too,
+  for what is felt: for somebody who talks without being heard. The recordings are by Daniël (MIT), and `LICENSE-acted` must follow
+  a game that uses `face`. `make/acted.py` makes `acted.face` of them: only how muscles moved, no picture and no likeness.
 - **`pull(edit f, "smile_left", 0.6)`** pulls one of the 49 muscles in `pull_names` on top of all that. `blink_now` blinks.
 
 `live` is only + - * / and sqrt, so faces are the same on every machine and go back with a [`players`](../players) game.
@@ -85,7 +89,7 @@ smiles or knits the brows. Where the pictures do not reach, behind the ears and 
 
 ## What it takes
 
-A face lives a step in about 18 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms. Where a pixel is more than
+A face lives a step in about 30 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms. Where a pixel is more than
 5 mm, 4 to 6 metres away, a head of 3,100 corners is drawn instead, in a tenth of the time.
 Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves. `strands: false`
 in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so

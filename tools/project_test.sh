@@ -76,6 +76,20 @@ only "$work/lib" || { echo "  FAIL  what is not used of an orb is compiled"; cat
 if only "$work/own"; then echo "  FAIL  a fault in an orb of one's own is not told"; fail=$((fail + 1)); fi
 rm -rf "$work"
 
+# A kit beside the orbs is there for whoever writes `use`, and never by itself. An orb with
+# the same name goes first, and only what is used of a kit is compiled.
+work=$(mktemp -d)
+mkdir -p "$work/orbs/shed" "$work/kits/shed" "$work/kits/barn"
+printf 'public define from_shed() -> number: 1\n' > "$work/orbs/shed/lib.or"
+printf 'public define from_shed() -> number: "not a number"\n' > "$work/kits/shed/lib.or"
+printf 'public define from_barn() -> number: 3\npublic define unused() -> number: "not a number"\n' > "$work/kits/barn/lib.or"
+kit() { ( cd "$work" && "$ROOT/dist/orion.exe" "$1" out.ll "$work/orbs" "$ROOT/orbs" --lib="$work/orbs" --quiet > out.txt 2>&1 ); }
+printf 'use barn\nuse shed\n\ndefine main() -> number: from_barn() + from_shed()\n' > "$work/asks.or"
+printf 'define main() -> number: from_barn()\n' > "$work/silent.or"
+kit asks.or || { echo "  FAIL  a kit is not found, or it goes before an orb of the same name"; cat "$work/out.txt"; fail=$((fail + 1)); }
+if kit silent.or; then echo "  FAIL  a kit came without \`use\`"; fail=$((fail + 1)); fi
+rm -rf "$work"
+
 # A test that answers `false` has failed.
 work=$(mktemp -d)
 printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"

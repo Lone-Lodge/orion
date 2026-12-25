@@ -10,15 +10,15 @@ use orion_ir
 
 # All of one shader. An input is what lies in the card's memory: a list, one record
 # or a picture. `made` says which number a function with its inputs got.
-type Work: functions: list of IRFn, place: table of number, types: table of number, type_lines: list of text, inputs: list of text, input_names: list of text, input_types: list of text, written: list of truth, made: table of number, making: table of number, bodies: list of text, count: number, name: text, wrong: text
+type Work: functions: list of IRFn, place: table of number, types: table of number, type_lines: list of text, inputs: list of text, input_names: list of text, input_types: list of text, written: list of truth, made: table of number, making: table of number, bodies: list of text, count: number, name: text, stage: text, wrong: text
 
 # One function on its way. By instruction: `kinds` is what its value is, `same` the
 # value it is only another name for, `input` the input it stands for plus one, `home`
 # the block it is made in, `wide` whether somebody outside that block reads it.
 type Sight: at: table of number, kinds: list of text, same: list of number, input: list of number, home: list of number, wide: list of truth, unsigned: list of truth, open: table of number, scopes: number, scope: number, block: text, lines: list of text, makes: list of number, stage: text, own: number, entry: truth
 
-define new_work(functions: list of IRFn, place: table of number, name: text) -> Work:
-    Work{functions: functions, place: place, types: {}, type_lines: [], inputs: [], input_names: [], input_types: [], written: [], made: {}, making: {}, bodies: [], count: 0, name: name, wrong: ""}
+define new_work(functions: list of IRFn, place: table of number, name: text, stage: text) -> Work:
+    Work{functions: functions, place: place, types: {}, type_lines: [], inputs: [], input_names: [], input_types: [], written: [], made: {}, making: {}, bodies: [], count: 0, name: name, stage: stage, wrong: ""}
 
 define wrong(edit w: Work, why: text):
     if w.wrong is "": w.wrong = why
@@ -72,7 +72,7 @@ define is_unsigned(type_text: text) -> truth:
     type_text is "u32" or type_text is "u16" or type_text is "u8"
 
 define is_picture(type_text: text) -> truth:
-    type_text is "struct:Picture"
+    type_text is "struct:Picture" or type_text is "struct:Layers"
 
 # What a value of this type is in a shader: `real`, `whole`, `truth`, `T3` for a
 # record, "" when a card has no such thing.
@@ -105,6 +105,7 @@ define spoken(type_text: text) -> text:
     if starts_text(type_text, "list"): return "a list"
     if starts_text(type_text, "map"): return "a table"
     if starts_text(type_text, "fn"): return "a function"
+    if type_text is "struct:Layers": return "layers of pictures"
     if is_picture(type_text): return "a picture"
     if starts_text(type_text, "struct:"): return "`{text_after(type_text, 7)}`"
     "`{type_text}`"
@@ -473,8 +474,8 @@ define translate(edit w: Work, edit s: Sight, f: IRFn, inst: Inst, i: number):
     if op is "field_load":
         from = s.input[inst.value]
         if from > 0:
-            if w.input_types[from - 1] is not "struct:Picture" or inst.lhs > 1:
-                wrong(edit w, "`{plain_name(f.name)}` reads inside a picture; ask with `colour_at` or `pixel_at`")
+            if not is_picture(w.input_types[from - 1]) or inst.lhs > 1:
+                wrong(edit w, "`{plain_name(f.name)}` reads inside a picture; ask with `colour_at`, `pixel_at` or, in layers, `spread_at`")
             make(edit s, i, "whole", "{if inst.lhs is 0 then "width" else "height"} {from - 1}")
             return
         kind = kind_or_wrong(edit w, inst.type_text, "a field")
@@ -543,6 +544,17 @@ define call_to(edit w: Work, edit s: Sight, f: IRFn, inst: Inst, i: number):
         a = read_as(edit w, edit s, inst.args[1], want)
         b = read_as(edit w, edit s, inst.args[2], want)
         make(edit s, i, kind, "{if exact then "pixel" else "colour"} {from - 1} {a} {b}")
+        return
+    if name is "shader__layer_at":
+        kind = kind_or_wrong(edit w, inst.type_text, "a colour")
+        edit asked = read_as(edit w, edit s, inst.args[1], "whole")
+        loop k in 2 until 8: asked = "{asked} {read_as(edit w, edit s, inst.args[k], "real")}"
+        make(edit s, i, kind, "spread {s.input[inst.args[0]] - 1} {asked}")
+        return
+    if name is "shader__change_across" or name is "shader__change_down":
+        if w.stage is not "pixel":
+            wrong(edit w, "`{plain_name(f.name)}` asks with `{plain_name(name)}` what lies beside it, and only pixels lie side by side")
+        make(edit s, i, "real", "{if name is "shader__change_down" then "down" else "across"} {read_as(edit w, edit s, inst.args[0], "real")}")
         return
     if not has(w.place, name) or length(w.functions[w.place[name]].instructions) is 0:
         wrong(edit w, "`{plain_name(f.name)}` calls `{plain_name(name)}`, which only a processor has")
@@ -655,9 +667,9 @@ define is_four_reals(edit w: Work, type_text: text) -> truth:
     true
 
 define shader_text(functions: list of IRFn, place: table of number, name: text, edit why: text) -> text:
-    edit w = new_work(functions, place, name)
     f = functions[place[name]]
     stage = stage_of(f)
+    edit w = new_work(functions, place, name, stage)
     called = plain_name(name)
     if stage is "":
         why = "`{called}` is no step a graphics card has. A corner: `define place(corner: number, item: number, ...) -> Spot`. A pixel: `define paint(s: Spot, ...) -> Vec4`. Counting: `define move(i: number, edit xs: list of T, ...)`"
@@ -673,7 +685,7 @@ define shader_text(functions: list of IRFn, place: table of number, name: text, 
             what = "`{param.name}`"
             holds = if starts_text(t, "list:") then text_after(t, 5) else t
             size = if is_picture(t) then 0 else item_bytes(edit w, holds, if holds is t then what else "an item of {what}")
-            shape = if is_picture(t) then "picture" else if holds is t then "one" else "list"
+            shape = if t is "struct:Layers" then "layers" else if is_picture(t) then "picture" else if holds is t then "one" else "list"
             kind = if is_picture(t) or w.wrong is not "" then "real" else kind_of(edit w, holds)
             w.inputs = append(w.inputs, "{shape} {param.name} {kind} {size}")
             w.input_names = append(w.input_names, param.name)

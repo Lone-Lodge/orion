@@ -718,7 +718,8 @@ type GlbHow: corners: u32, grips: u32
 type GlbDrawn: model: Model, look: Look, sheet: maybe Given, more: table of Given, shade: truth, raw: Given, holds: Given, corners: number, faces: list of Face, bent: Given, bent_faces: Given, room: number
 
 # A model with its pictures on the card, ready to be drawn as often as one likes.
-public type GlbModel: glb: Glb, bend: Work, parts: list of GlbDrawn
+# `balls` are what each of its grips holds, as made: where, and how far out.
+public type GlbModel: glb: Glb, bend: Work, parts: list of GlbDrawn, balls: list of Vec4
 
 # One that is drawn in a stance of its own. `size` is 1 for as large as it was made.
 public type Actor: at: Vec3, turned: Quat, size: f32, stance: Stance
@@ -746,7 +747,28 @@ public define on_card(g: Glb) -> GlbModel:
                 parts = append(parts, GlbDrawn{
                     model: model(held_mesh(part, grips)), look: solid, sheet: some(get_or(pictures, l.sheet, white)), more: more, shade: not l.clear,
                     raw: raw, holds: keep_data(part.holds), corners: length(part.mesh.corners), faces: part.mesh.faces, bent: raw, bent_faces: raw, room: 0})
-    GlbModel{glb: g, bend: work(shader_of(bend_corner)), parts: parts}
+    GlbModel{glb: g, bend: work(shader_of(bend_corner)), parts: parts, balls: held_balls(g)}
+
+define held_balls(g: Glb) -> list of Vec4:
+    edit low = loop _g in g.grips: collect vec3(1000000, 1000000, 1000000)
+    edit high = loop _g in g.grips: collect vec3(-1000000, -1000000, -1000000)
+    loop part in g.parts:
+        loop i, c in part.mesh.corners:
+            h = part.holds[i]
+            loop k in 0 until 4:
+                n = to_whole(if k is 0 then h.a else if k is 1 then h.b else if k is 2 then h.c else h.d)
+                if (if k is 0 then h.much.x else if k is 1 then h.much.y else if k is 2 then h.much.z else h.much.w) > 0:
+                    low[n] = vec3(min(low[n].x, c.at.x), min(low[n].y, c.at.y), min(low[n].z, c.at.z))
+                    high[n] = vec3(max(high[n].x, c.at.x), max(high[n].y, c.at.y), max(high[n].z, c.at.z))
+    loop n in 0 until length(low):
+        middle = scale(add(low[n], high[n]), 0.5)
+        # Nothing is held by it when its lowest is over its highest.
+        collect vec4(middle.x, middle.y, middle.z, if low[n].x > high[n].x then -1 else distance(low[n], high[n]) / 2)
+
+# How far out a ball goes from the middle when it is moved by `m`.
+define ball_reach(b: Vec4, m: Mat4) -> f32:
+    if b.w < 0: return 0
+    magnitude(mat_point(m, vec3(b.x, b.y, b.z))) + b.w * max(magnitude(axis_of(m.a)), max(magnitude(axis_of(m.b)), magnitude(axis_of(m.c))))
 
 # As it was made, thousands of times: a tree, a barrel, a house. `items` are as in
 # `copies`, and their colour is laid over its own: white leaves it as it is.
@@ -755,17 +777,22 @@ public define copies_of(m: GlbModel, items: Given) -> list of Copies:
     loop p in m.parts: collect Copies{..copies(p.model, items, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade}
 
 # Each in its own stance. The card bends the corners, so what a figure costs here is only
-# its bones, and all of them are drawn at once.
+# its bones, and all of them are drawn at once, but for those that nobody sees when they are
+# 64 or more.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define actors_of(edit m: GlbModel, actors: list of Actor) -> list of Copies:
     count = length(actors)
     if count is 0: return []
     edit all: list of Mat4 = []
+    edit reach: f32 = 0
     loop a in actors:
-        place = mat_place(a.at, a.turned, vec3(a.size, a.size, a.size))
-        loop grip in grips_in(m.glb, a.stance): all = append(all, mat_times(place, grip))
+        # Bent round its own middle, so that how far it reaches says where it can be seen.
+        place = mat_place(vec3(0, 0, 0), a.turned, vec3(a.size, a.size, a.size))
+        loop k, grip in grips_in(m.glb, a.stance):
+            moved = mat_times(place, grip)
+            all = append(all, moved)
+            reach = max(reach, ball_reach(m.balls[k], moved))
     grips = data(all)
-    here = data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
     edit out: list of Copies = []
     loop i in 0 until length(m.parts):
         if m.parts[i].room < count: m.parts[i] = with_room(m.parts[i], count)
@@ -773,8 +800,10 @@ public define actors_of(edit m: GlbModel, actors: list of Actor) -> list of Copi
         # Only as many as there are now, of all there is room for.
         bent = Given{..p.bent, count: count * p.corners}
         compute(m.bend, [bent, p.raw, p.holds, grips, one(GlbHow{corners: p.corners, grips: length(m.glb.grips)})])
-        # One item stands for all of them: no reach is known, so it is always drawn.
-        drawn = Model{corners: bent, faces: p.bent_faces, count: count * length(p.faces) * 3, reach: 0, cut: none}
+        # Each has corners of its own: as in a `mixed` model the paint says where its faces begin.
+        many = length(p.faces)
+        here = data(loop who, a in actors: collect copy(a.at, vec3(1, 1, 1), vec3(1 - 2 * who * many, 1, 1)))
+        drawn = Model{corners: bent, faces: p.bent_faces, count: many * 3, reach: reach, cut: none}
         out = append(out, Copies{..copies(drawn, here, matte), sheet: p.sheet, look: some(p.look), more: p.more, shade: p.shade})
     out
 

@@ -21,6 +21,7 @@ mkdir -p "$STAGE/dist"
 cp "$ROOT/dist/orbit.exe" "$ROOT/dist/orion.exe" "$STAGE/dist/"
 [ -f "$ROOT/dist/orion-lsp.exe" ] && cp "$ROOT/dist/orion-lsp.exe" "$STAGE/dist/"
 cp -r "$ROOT/orbs" "$STAGE/orbs"
+[ -d "$ROOT/kits" ] && cp -r "$ROOT/kits" "$STAGE/kits"
 cp -r "$ROOT/runtime" "$STAGE/runtime"
 
 ZIP="$ROOT/dist/orion-$VERSION-win.zip"
