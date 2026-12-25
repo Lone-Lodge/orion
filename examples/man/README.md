@@ -12,3 +12,6 @@ python3 -m http.server -d examples/man 8099    # http://localhost:8099
 ```
 
 Einar Rig (CC-BY) Blender Foundation | studio.blender.org
+
+How he moves is recorded from real people, [`people_habits`](../../orbs/mimic): the data was obtained from mocap.cs.cmu.edu, and the
+database was created with funding from NSF EIA-0196217.
