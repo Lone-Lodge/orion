@@ -71,6 +71,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   by itself. `play(..., settings: made)` opens the window it asks for.
 - **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
 - **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
+- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
+  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
+  and the cave rings by its own size.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
@@ -101,8 +105,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
 - **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
-- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
-  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
   and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
