@@ -29,6 +29,11 @@ extern void orion_hold(i64 word);
 static inline i64 list_length(const void *list) { return ((const i64 *)list)[1]; }
 static inline const void *list_items(const void *list) { return (const i64 *)list + 2; }
 
+/* How the pixels of `layers` lie, by the numbers of `format_names` in orbs/gpu: whole ones, and
+ * squares of four by four packed in 16 bytes. */
+enum { PIXELS_COLOUR, PIXELS_PLAIN, PIXELS_BC7, PIXELS_BC5, PIXELS_ASTC, PIXELS_EAC, PIXELS_COUNT };
+static inline int pixels_side(i64 format) { return format < PIXELS_BC7 ? 1 : 4; }
+static inline int pixels_bytes(i64 format) { return format < PIXELS_BC7 ? 4 : 16; }
 /* How many times what the card keeps under each number was written, and `more` to that. */
 static inline i64 changes_of(i64 id, i64 more) {
     static i64 *changes, room;
