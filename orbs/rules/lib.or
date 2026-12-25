@@ -2,7 +2,7 @@
 # with doors, windows and a roof, a road.
 #
 #   lines    drawn  tidy_draw  pull  line_near
-#   build    build  rebuild  rebuild_near  pieces  why
+#   build    build  rebuild  rebuild_some  rebuild_near  pieces  why
 #   rules    town_rules  plain_rules  with_rule  grow
 #   for a rule of your own
 #            new_part  cut  bays  floors  shown  dice  tint  numbered
@@ -225,6 +225,34 @@ public define build(lines: list of Line, ground: function(Vec3) -> f32, rules_fo
 public define rebuild(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule) -> number:
     follow_lines(edit built, lines, ground, rules_for, rules_for, vec3(0, 0, 0), -1, length(lines))
 
+# As `rebuild`, but no more than `at_most` lines in a call, so that a new wall across many
+# others takes no longer in one step than one of them does. The new ones come first, with
+# no parts until it is their turn; the others stand as they did until then. Says how many
+# were built: call it again until that is 0.
+# no example: changes what it is given - proven by test_a_few_at_a_time_ends_the_same
+public define rebuild_some(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule, at_most: number) -> number:
+    edit places: table of number = {}
+    loop i, b in built: places["{b.line.id}"] = i
+    rooms = loop line in lines: collect room_of(line)
+    edit out: list of Built = []
+    edit news: list of number = []
+    edit changed: list of number = []
+    loop n, line in lines:
+        at = get_or(places, "{line.id}", -1)
+        if at < 0 or length(built[at].line.points) is 0 and length(line.points) > 0:
+            news = append(news, n)
+            out = append(out, Built{line: Line{..line, points: []}, near: [], all: grow([], []), plain: false})
+        else:
+            if built[at].line is not line or built[at].near is not near_to(lines, rooms, n): changed = append(changed, n)
+            out = append(out, built[at])
+    todo = part(news + changed, 0, min(at_most, length(news) + length(changed)))
+    loop n in todo: out[n] = build_line(lines[n], near_to(lines, rooms, n), ground, rules_for, false)
+    built = out
+    length(todo)
+
+define near_to(lines: list of Line, rooms: list of RulesRoom, n: number) -> list of Line:
+    loop k, other in lines where other.id is not lines[n].id and meet(rooms[n], rooms[k]): collect other
+
 # As `rebuild`, for more than one can see all of: what is within `far` of the eye is made
 # by the rules in `rules_for`, and the rest plainly, by those in `plain_for`. At most
 # `at_most` lines are made finely, the others wait for the next call. Says how many were
@@ -387,31 +415,52 @@ tower_wide = 3.4
 # wall. Two that are close are one, and stand where the wall drawn first has it.
 define towers_of(line: Line, near: list of Line, houses: list of Part) -> list of Vec3:
     edit out: list of Vec3 = []
+    places = keep(tower_places(line, near), (p: Vec3): not in_house(houses, p, 0.5))
+    if length(places) is 0: return out
+    # Only the towers of the others that stand where this one wants one matter, and those are
+    # where they cross somebody who comes as near.
+    walls = keep(near, (n: Line): n.kind is "wall" and length(n.points) > 0)
+    splines = loop w in walls: collect spline_of(w)
     edit taken: list of Vec3 = []
-    loop other in near:
-        if other.kind is "wall" and other.id < line.id:
-            others = loop n in near where n.id is not other.id: collect n
-            taken = taken + tower_places(other, append(others, line))
-    loop p in tower_places(line, near):
-        if not in_house(houses, p, 0.5) and not is_close(out, p) and not is_close(taken, p): out = append(out, p)
+    loop i, other in walls:
+        wanted = near_by_it(places, splines[i])
+        if other.id < line.id and length(wanted) > 0:
+            taken = taken + ends_and_corners(other, splines[i])
+            loop c in crossings(splines[i], spline_of(line)): taken = append(taken, c.at)
+            loop k, third in walls:
+                if third.id is not other.id and length(near_by_it(wanted, splines[k])) > 0:
+                    loop c in crossings(splines[i], splines[k]): taken = append(taken, c.at)
+    loop p in places:
+        if not is_close(out, p) and not is_close(taken, p): out = append(out, p)
     out
+
+# Those of the places that a tower somewhere on the spline may be close to.
+define near_by_it(places: list of Vec3, s: Spline) -> list of Vec3:
+    low, high = around(s.points)
+    loop p in places where p.x > low.x - too_close and p.x < high.x + too_close and p.z > low.z - too_close and p.z < high.z + too_close: collect p
+
+# Metres between two towers that are one.
+too_close = 3
 
 define is_close(places: list of Vec3, p: Vec3) -> truth:
     loop q in places:
-        if distance(p, q) < 3: return true
+        if distance(p, q) < too_close: return true
     false
 
 define tower_places(line: Line, near: list of Line) -> list of Vec3:
     s = spline_of(line)
-    count = length(s.points)
     edit out: list of Vec3 = []
     loop other in near:
         if other.kind is "wall":
             loop c in crossings(s, spline_of(other)): out = append(out, c.at)
+    out + ends_and_corners(line, s)
+
+define ends_and_corners(line: Line, s: Spline) -> list of Vec3:
+    edit out: list of Vec3 = []
     corners = loop p in corners_of(line): collect vec3(p.x, 0, p.z)
     loop i in 1 until length(corners) - 1:
         if dot(norm(sub(corners[i], corners[i - 1])), norm(sub(corners[i + 1], corners[i]))) < 0.5: out = append(out, corners[i])
-    if not is_ring(corners): out = out + [s.points[0], s.points[count - 1]]
+    if not is_ring(corners): out = out + [s.points[0], s.points[length(s.points) - 1]]
     out
 
 # Where the wall leaves room for a road, a tower or a house.
@@ -1120,6 +1169,32 @@ define test_only_what_is_near_is_built_again():
     require rebuild(edit built, lines, flat_ground, town_rules) is 2
     require built is build(lines, flat_ground, town_rules)
     require rebuild(edit built, part(lines, 0, 1), flat_ground, town_rules) is 1 and length(built) is 1
+
+define test_a_few_at_a_time_ends_the_same():
+    edit lines = [wall_from(1, vec3(0, 0, 0), vec3(9, 0, 0)), drawn(2, "house", [vec3(4, 0, 6), vec3(9, 0, 6)]), wall_from(3, vec3(0, 0, 40), vec3(9, 0, 40))]
+    edit built = build(lines, flat_ground, town_rules)
+    before = built
+    lines = lines + [wall_from(4, vec3(5, 0, -6), vec3(5, 0, 3)), wall_from(5, vec3(2, 0, -6), vec3(2, 0, 3))]
+    # The new ones first, one by one, and then those they changed.
+    require rebuild_some(edit built, lines, flat_ground, town_rules, 1) is 1
+    require length(built[3].all.parts) > 100 and length(built[4].all.parts) is 0 and part(built, 0, 3) is before
+    edit calls = 1
+    loop:
+        if rebuild_some(edit built, lines, flat_ground, town_rules, 1) is 0: break
+        calls += 1
+    require calls is 4 and built is build(lines, flat_ground, town_rules)
+
+# Towers are shared among many walls that cross where they come close.
+define test_crossed_walls_share_their_towers():
+    lines = loop i in 0 until 8: collect if i < 4 then wall_from(i + 1, vec3(i * 6, 0, -4), vec3(i * 6 + 1, 0, 24)) else wall_from(i + 1, vec3(-4, 0, i * 6 - 24), vec3(24, 0, i * 6 - 23))
+    built = build(lines, flat_ground, town_rules)
+    edit towers: list of Vec3 = []
+    loop b in built:
+        loop p in b.all.parts:
+            if p.kind is "tower":
+                require not is_close(towers, vec3(p.at.x, 0, p.at.z))
+                towers = append(towers, vec3(p.at.x, 0, p.at.z))
+    require length(towers) is 16 + 16
 
 define test_a_rule_of_ones_own():
     fence = drawn(1, "fence", [vec3(0, 0, 0), vec3(5, 0, 0), vec3(5, 0, 5)])
