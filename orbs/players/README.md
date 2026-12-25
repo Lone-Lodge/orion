@@ -18,6 +18,8 @@ define stepped(before: Game, moves: list of Move<Hand>) -> Game:
 edit t = host_game("harbour 1", new_game(), still)       # or join_game with the same
 edit w = open_wire(4200)                                 # or wire_to("192.168.1.20:4200")
 
+# or edit m = invite(4200), and a friend anywhere comes by its code: see orbs/meet
+
 # each turn of the program's loop
 carry(edit w, edit t)
 play_on(edit t, s.step, hand_now(s), stepped)
