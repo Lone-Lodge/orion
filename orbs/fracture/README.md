@@ -30,7 +30,7 @@ crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 
 | | |
 |---|---|
-| build and take away | `block_of` `new_ruins` `put_up` `pull_down` |
+| build and take away | `block_of` `new_ruins` `light_ruins` `put_up` `pull_down` |
 | a step of time | `crumble` |
 | a push from a place | `blast` |
 | a push that stays | `press` |
@@ -54,6 +54,7 @@ A block has a `tough`: joules for each square metre that holds it. Stone in mort
 | `chunk` | blocks that at most fall as one |
 | `crumbs` | kilos; what is lighter flies and bounces, but pushes nobody and costs next to nothing; 0 makes all of it real |
 | `crowd` | when more than this many are on the move, what falls stays in larger pieces |
+| `most` | so many bodies at most have come loose; after that the rest are crumbs |
 | `lowest` | what comes loose is gone below this height |
 
 Small shards lie in `ruins.bits`, those with a `count` of 0: draw them with `shape_sides`. The
@@ -77,5 +78,6 @@ to draw it with.
 - Bend, or crack without coming loose. The plane: this is for space.
 - Give back the room of what is pulled down: the space keeps its forms, as `physics` does.
 - Let small pieces lie in a heap on each other, or be pushed: `crumbs` is what that costs.
+- Run as fast on a phone as on a computer: start with `light_ruins()` there.
 - Show every stone when a whole town comes down at once: `crowd` holds it back, so that a
   step does not take too long. Raise it where there is time.
