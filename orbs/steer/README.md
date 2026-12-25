@@ -1,0 +1,44 @@
+# steer
+
+What somebody wants to do in a game, whatever they hold: keys, mouse, pad or fingers.
+
+```orion
+steering = new_steering([
+    action("jump", ["space", "south"], "Jump"),
+    action("throw", ["f", "r2"], "Throw"),
+    action("pause", ["escape", "start"])
+])
+
+st = steered(edit g.steering, rest_of(g.ui, s))
+walk(st.go)
+turn_view(st.look)
+if wants(st, "jump"): jump()
+```
+
+- **`go`** is from W A S D, the arrows, the left stick or the left thumb: x to the right, y
+  ahead, and at most 1 long. A stick that is pushed half way gives half.
+- **`look`** is how much to turn the view since the last picture, in radians: from the mouse,
+  the right stick or a finger on the right half.
+- **`fast`** when shift is held, or a stick is pushed all the way.
+- **An action is wanted as long as its key is down.** The keys are named as in
+  [`window`](../window). One that has a word to show gets a round button for the thumb.
+- **`steering.by`** is what was used last, `"keys"`, `"pad"` or `"fingers"`, to show the right hints.
+
+Put `thumb_parts(g.steering, s)` in a `screen` of [`ui`](../ui) for the thumb stick and the
+buttons. They are only there when somebody uses their fingers. Hand `steered` the screen that
+`rest_of` gives, and what is pressed in a menu does not steer.
+
+The mouse turns the view while a button of it is down. For a game that keeps the mouse, call
+`window_keep_mouse(true)` and set `needs_press` to false. `mouse_turns`, `stick_turns` and
+`up_is_down` are for the settings.
+
+| | |
+|---|---|
+| what one can do | `action` `new_steering` |
+| for each picture | `steered` `wants` |
+| for fingers | `thumb_parts` |
+
+## What it does not do
+
+- Tell two players' pads apart: they are taken as one.
+- Shake a pad, or read a stick on Linux and Mac outside a page.

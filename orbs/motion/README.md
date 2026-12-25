@@ -42,6 +42,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | throw somebody | `fall` |
 | to draw | `skeletons` `bones` `bone_count` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
+| moved by somebody else | `held` in `Crowd`, `walk_alone` `limb_to` |
 
 ## To draw them
 
@@ -77,5 +78,5 @@ Skeletons are only for those who are drawn. One who has fallen is eleven bodies.
 ## What it does not do
 
 - Find the way, or keep out of each other's way: they only push.
-- Jump, climb, swim, or use their hands. Dogs trot, and do not gallop.
+- Swim or gallop. Jumping, climbing and carrying are in [`hero`](../hero), for who is steered.
 - Stand on what moves. Over an edge higher than its knees it falls.

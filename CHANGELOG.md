@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`hero` orb** - a figure that somebody steers: it walks, runs, jumps, climbs walls, comes up
+  over edges, rides lifts, and lifts, carries and throws what is loose. `examples/tower` is a
+  ruin to try it in, from behind or through its eyes.
+- **`steer` orb** - keys, mouse, pad and fingers as one: where to go, how to look, and which
+  actions are wanted, with a thumb stick and round buttons for a telephone.
+- **`window` tells more**: how far the sticks of a pad are pushed, several fingers at once,
+  and with `window_keep_mouse` how the mouse was moved while it is hidden.
 - **`water` orb** - water that runs over the ground, presses on walls, carries what floats and
   tears down what does not hold, the same on every machine and in a page. `examples/dam` is a
   lake above a village, and a dam to break.
@@ -27,6 +34,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
   glade full of them to lead about and throw balls at.
+- **`ui` orb** - menus, buttons, sliders, fields and what stands on the screen in a game,
+  for mouse, finger, keys and pads. What the person did comes back as the program's own
+  words, letters are sharp at every size, and an AI can read and press it all as text.
+  `examples/menu` is a lighthouse with the menus of a whole game.
+- **A pad's buttons are keys in `window`**: `held(s, "south")`, in pages and on Windows.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.

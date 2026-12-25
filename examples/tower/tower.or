@@ -1,0 +1,412 @@
+# A ruin with a wooden figure that one steers: it runs, jumps, climbs, rides the lift, and
+# carries and throws what is loose. Eight lanterns hang where one has to do all of that.
+#
+#   orbit run tower.or             in a window: W A S D, space, E, F and C, or a pad
+#   orbit run tower.or -- count    how long a step takes, and where everything ended up
+#   orbit web tower.or             for the page
+
+use gpu
+use hero
+use math
+use motion
+use physics
+use render
+use shape (Face, Mesh, Corner, box_mesh, new_mesh, round_at, stone_mesh)
+use steer
+use ui
+use window
+use world
+
+# All that a step changes. The same tower and the same hands give the same again.
+type Tower: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>, id: Id, lift: Id, loose: list of Loose, found: list of truth, steps: number
+
+# What is loose, and how it is drawn.
+type Loose: id: Id, size: Vec3, round: truth, paint: Vec3
+
+# A block of the ruin: what stands still.
+type Block: at: Vec3, size: Vec3
+
+tick = 0.016666667
+
+# Chance that is the same on every machine, from 0 to 1.
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+
+# --- The ruin ---
+
+define blocks() -> list of Block:
+    edit out: list of Block = []
+    # Stairs, and three roofs to jump between.
+    loop i in 0 until 8: out = append(out, Block{at: vec3(-9, 0.1 * (i + 1), -1.4 + i * 0.45), size: vec3(3, 0.2 * (i + 1), 0.45)})
+    out = append(out, Block{at: vec3(-9, 0.8, 4), size: vec3(4, 1.6, 4)})
+    out = append(out, Block{at: vec3(-9, 1.5, 9), size: vec3(4, 3, 4)})
+    out = append(out, Block{at: vec3(-2.6, 1.5, 10), size: vec3(4, 3, 3.2)})
+    # The tower in two parts, and one can stand around the upper one.
+    out = append(out, Block{at: vec3(6, 2.5, 11), size: vec3(7, 5, 7)})
+    out = append(out, Block{at: vec3(6, 7.25, 11), size: vec3(4, 4.5, 4)})
+    # A low wall to come over, a pillar and a broken wall.
+    out = append(out, Block{at: vec3(0, 0.55, -1), size: vec3(7, 1.1, 0.8)})
+    out = append(out, Block{at: vec3(-15, 3, -5), size: vec3(1.8, 6, 1.8)})
+    out = append(out, Block{at: vec3(14, 1.6, 0), size: vec3(0.9, 3.2, 7)})
+    append(out, Block{at: vec3(14, 0.8, 5), size: vec3(0.9, 1.6, 3)})
+
+define lanterns() -> list of Vec3:
+    [vec3(0, 2.1, -1), vec3(-9, 2.7, 4), vec3(-5.8, 4.7, 9.6), vec3(8.4, 3, -3.2), vec3(-15, 7.1, -5), vec3(14, 4.3, 0), vec3(2.9, 6.1, 11), vec3(6, 10.6, 11)]
+
+begins_at = Vec3{x: 0, y: 0, z: -9}
+lift_from = 0.15
+lift_to = 4.85
+
+define add_loose(edit t: Tower, b: Body, l: Loose):
+    id = create(edit t.who)
+    put(edit t.bodies, t.who, id, Body{..b, wakes_at: 0.2})
+    t.loose = append(t.loose, Loose{..l, id: id})
+
+define crate_at(edit t: Tower, at: Vec3, wide: f32, mass: f32):
+    size = vec3(wide, wide, wide)
+    n = length(t.loose)
+    add_loose(edit t, Body{..body(box(size), at), mass: mass}, Loose{id: t.id, size: size, round: false, paint: scale(vec3(0.62, 0.42, 0.24), 0.85 + dice(n) * 0.3)})
+
+define new_tower() -> Tower:
+    nobody = Id{slot: 0, turn: 0}
+    edit t = Tower{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), crowd: new_crowd(), heroes: new_column(), id: nobody, lift: nobody, loose: [], found: loop _l in lanterns(): collect false, steps: 0}
+    floor_id = create(edit t.who)
+    put(edit t.bodies, t.who, floor_id, fixed(box(vec3(56, 4, 56)), vec3(0, -2, 2)))
+    loop b in blocks():
+        id = create(edit t.who)
+        put(edit t.bodies, t.who, id, fixed(box(b.size), b.at))
+    lift = create(edit t.who)
+    put(edit t.bodies, t.who, lift, fixed(box(vec3(2.4, 0.3, 2.4)), vec3(10.75, lift_from, 11)))
+    t.lift = lift
+    who = create(edit t.who)
+    t.id = who
+    put(edit t.crowd.figures, t.who, who, figure(person(1.75), begins_at, vec3(0, 0, 1), vec3(0.78, 0.24, 0.16)))
+    put(edit t.heroes, t.who, who, Hero{..new_hero(), walks: 2.6, runs: 6})
+    loop row in 0 until 4:
+        loop i in 0 until 4 - row: crate_at(edit t, vec3(7.5 + (i + row * 0.5) * 0.62, 0.3 + row * 0.6, -3.2), 0.6, 14)
+    loop i in 0 until 3: crate_at(edit t, vec3(-4.4 + i * 1.1, 0.25, -5.4 + (i % 2) * 0.7), 0.5, 11)
+    crate_at(edit t, vec3(-9, 1.85, 5), 0.5, 11)
+    loop i in 0 until 4:
+        add_loose(edit t, Body{..body(ball(0.2), vec3(3 + i * 0.7, 0.2, -6 - (i % 2) * 0.6)), mass: 5, bounce: 0.45, drag: 0.25}, Loose{id: nobody, size: vec3(0.4, 0.4, 0.4), round: true, paint: [vec3(0.86, 0.6, 0.18), vec3(0.14, 0.42, 0.55), vec3(0.8, 0.26, 0.16), vec3(0.3, 0.5, 0.28)][i]})
+    t
+
+# The lift goes up, waits, goes down and waits, by the number of the step alone.
+define lift_speed(step: number) -> f32:
+    part_of = step % 720
+    fast = (lift_to - lift_from) / 4
+    if part_of < 120 or part_of >= 360 and part_of < 480 then 0 else if part_of < 360 then fast else 0 - fast
+
+define stepped(edit t: Tower, hands: Hands):
+    t.bodies.items[t.lift.slot] = Body{..t.bodies.items[t.lift.slot], speed: vec3(0, lift_speed(t.steps), 0)}
+    hands_to(edit t.heroes, t.who, t.id, hands)
+    move_heroes(edit t.heroes, edit t.crowd, edit t.bodies, edit t.space, edit t.who, tick)
+    lead(edit t.crowd, edit t.bodies, t.who, (_p: Vec3) -> f32: 0, tick)
+    simulate(edit t.bodies, edit t.space, t.who, tick)
+    catch_up(edit t.crowd, edit t.bodies, edit t.space, edit t.who, tick)
+    t.steps += 1
+    at = t.crowd.figures.items[t.id.slot].at
+    if at.y < -12: put_hero(edit t.heroes, edit t.crowd, edit t.bodies, edit t.who, t.id, begins_at, vec3(0, 0, 1))
+    loop i, l in lanterns():
+        if not t.found[i] and distance(l, add(at, vec3(0, 1, 0))) < 1.3: t.found[i] = true
+
+define found_now(t: Tower) -> number: length(keep(t.found, (f: truth) -> truth: f))
+
+# Every bone and every loose thing in one number: one of them a hair off, and it is another.
+define sum_of(t: Tower) -> number:
+    edit sum = 0
+    all = skeletons(t.crowd, t.bodies, t.who)
+    loop k in 0 until bone_count:
+        loop b in bones(t.crowd, t.who, all, k): sum = mixed_in(sum, b.at, b.turned.x)
+    loop l in t.loose: sum = mixed_in(sum, t.bodies.items[l.id.slot].at, t.bodies.items[l.id.slot].turned.x)
+    sum
+
+define mixed_in(sum: number, at: Vec3, x: f32) -> number:
+    (sum * 31 + to_whole(at.x * 65536) + to_whole(at.y * 65536) * 7 + to_whole(at.z * 65536) * 13 + to_whole(x * 65536) * 17) % 1000000007
+
+# --- Forms ---
+
+# Turned about the up axis like `lathe`, but round to the eye: corners are shared.
+define turned_mesh(profile: list of Vec2, sides: number) -> Mesh:
+    edit m = new_mesh()
+    last = length(profile) - 1
+    loop i, here in profile:
+        a = profile[max(0, i - 1)]
+        b = profile[min(last, i + 1)]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        loop k in 0 to sides:
+            r = round_at(k / sides)
+            m.corners = append(m.corners, Corner{at: vec3(r.x * here.x, here.y, 0 - r.y * here.x), facing: vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x), on: vec2(k / sides, here.y)})
+    loop i in 0 until last:
+        loop k in 0 until sides:
+            at = i * (sides + 1) + k
+            up = at + sides + 1
+            m.faces = append(append(m.faces, Face{a: at, b: at + 1, c: up}), Face{a: at + 1, b: up + 1, c: up})
+    m
+
+# One high and one wide. `low` and `high` say how full it is at each end: 0.5 is an egg,
+# less is squarer, and `foot` how wide it is there against the other end.
+define egg(low: f32, top: f32, foot: f32) -> Mesh:
+    profile = loop i in 0 to 14:
+        r = round_at(i / 28 - 0.25)
+        full = pow_of(max(0, r.x), if r.y < 0 then low else top)
+        collect vec2(0.5 * full * (1 + (foot - 1) * (0.5 - r.y * 0.5)), r.y * 0.5)
+    turned_mesh(profile, 18)
+
+# By the square root of it as many times as it takes: the same on every machine.
+define pow_of(x: f32, sharp: f32) -> f32:
+    root = sqrt(x)
+    fine = sqrt(root)
+    if sharp > 0.9 then x else if sharp > 0.4 then root else fine
+
+# Bone by bone: hips, waist, chest, neck, head, arm, leg, foot, hand, tail.
+define form_of(k: number) -> number:
+    if k < 5 then k else if k is 17 then 5 else if (k - 5) % 3 is 2 then (if k < 11 then 7 else 6) else if k < 11 then 5 else 8
+
+define figure_forms() -> list of Mesh:
+    [egg(0.4, 0.4, 0.92), egg(1, 1, 1), egg(0.4, 0.4, 0.78), egg(0.2, 0.2, 1), egg(0.4, 0.95, 0.72), egg(0.4, 0.4, 0.8), egg(0.2, 1, 1), egg(0.4, 0.95, 0.8), egg(0.4, 0.4, 0.72)]
+
+# Bare wood but for hips, waist and chest, which have the colour of whoever it is.
+define dressed(found: list of Bone, k: number) -> list of Bone:
+    if k < 3: return found
+    edit out: list of Bone = []
+    loop b in found: out = append(out, Bone{..b, paint: mix(vec3(0.86, 0.66, 0.44), b.paint, 0.12)})
+    out
+
+
+# A block is laid of stones, but only those that are seen.
+define stones_of(b: Block, n: number) -> list of Copy:
+    across = max(1, to_whole(round(b.size.x / 0.95)))
+    up = max(1, to_whole(round(b.size.y / 0.5)))
+    deep = max(1, to_whole(round(b.size.z / 0.95)))
+    size = vec3(b.size.x / across, b.size.y / up, b.size.z / deep)
+    low = sub(b.at, scale(b.size, 0.5))
+    edit out: list of Copy = []
+    loop j in 0 until up:
+        loop i in 0 until across:
+            loop k in 0 until deep:
+                if i is 0 or i is across - 1 or k is 0 or k is deep - 1 or j is up - 1:
+                    chance = dice(n * 5000 + j * 400 + i * 20 + k)
+                    warm = mix(vec3(0.6, 0.55, 0.47), vec3(0.72, 0.62, 0.48), dice(n * 77 + j * 31 + i * 7 + k * 3))
+                    at = add(low, vec3((i + 0.5) * size.x, (j + 0.5) * size.y, (k + 0.5) * size.z))
+                    out = append(out, copy(at, sub(size, vec3(0.012, 0.012, 0.012)), scale(warm, 0.8 + chance * 0.35)))
+    out
+
+# --- What one sees and does ---
+
+type Wish: begin, again, pause, language
+
+type Seat: tower: Tower, render: Render, ui: Ui, steering: Steering, turned: f32, tilt: f32, idle: f32, near: f32, inside: truth, paused: truth, english: truth, late: f32, asked: list of text, swaps: truth, box: Model, round: Model, forms: list of Model, stones: Copies, ground: Copies
+
+wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
+stone = Material{rough: 0.92, metal: 0, glow: 0, grain: 0.3, fine: 9}
+plank = Material{rough: 0.7, metal: 0, glow: 0, grain: 0.4, fine: 7}
+fire = Material{rough: 0.5, metal: 0, glow: 2.2, grain: 0, fine: 1}
+
+define actions(english: truth, holds: truth, climbs: truth) -> list of Action:
+    grab = if holds or climbs then (if english then "Let go" else "Släpp") else if english then "Take" else "Ta"
+    [
+        action("jump", ["space", "south"], if english then "Jump" else "Hopp"),
+        action("grab", ["e", "west", "east"], grab),
+        action("throw", ["f", "r2"], if holds then (if english then "Throw" else "Kast") else ""),
+        action("eyes", ["c", "north"]),
+        action("pause", ["escape", "start"])
+    ]
+
+define begin_seat(_s: Screen) -> Seat:
+    edit stones: list of Copy = []
+    loop n, b in blocks(): stones = join_copies(stones, stones_of(b, n))
+    grass = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.45, fine: 3}
+    Seat{
+        tower: new_tower(), render: new_render(), ui: new_ui(), steering: new_steering(actions(false, false, false)), turned: 3.14159265, tilt: 0.26, idle: 0, near: 4.6, inside: false,
+        paused: true, english: false, late: 0, asked: [], swaps: false, box: model(stone_mesh(vec3(1, 1, 1), 0.03)), round: model(egg(1, 1, 1)), forms: loop m in figure_forms(): collect model(m),
+        stones: copies(model(stone_mesh(vec3(1, 1, 1), 0.035)), keep_data(stones), stone),
+        ground: copies(model(box_mesh(vec3(1, 1, 1))), keep_data([copy(vec3(0, -2, 2), vec3(56, 4, 56), vec3(0.4, 0.47, 0.2))]), grass)
+    }
+
+define join_copies(a: list of Copy, b: list of Copy) -> list of Copy: a + b
+
+define say(it: Seat, swedish: text, english: text) -> text: if it.english then english else swedish
+
+define screen_of(it: Seat, s: Screen) -> Part<Wish>:
+    n = found_now(it.tower)
+    many = length(it.tower.found)
+    count = if n is many then say(it, "Alla {many} lyktor! Du klarade det.", "All {many} lanterns! You did it.") else say(it, "Lyktor: {n} av {many}", "Lanterns: {n} of {many}")
+    top = pinned(top_left, panel([words(count), button(say(it, "Paus och hjälp", "Pause and help"), pause)]))
+    if not it.paused: return screen([top] + thumb_parts(it.steering, s))
+    # The help for what is in the hands comes first.
+    keys = words(say(it, "W A S D går, skift springer, mellanslag hoppar. E tar och släpper, F kastar, C ser med figurens ögon. Dra med musen för att titta.", "W A S D walk, shift runs, space jumps. E takes and lets go, F throws, C sees with its eyes. Drag the mouse to look."))
+    pad = words(say(it, "Handkontroll: spakarna går och tittar, A hoppar, X tar och släpper, höger avtryckare kastar, Y byter blick.", "Pad: the sticks walk and look, A jumps, X takes and lets go, the right trigger throws, Y changes the view."))
+    fingers = words(say(it, "Fingrar: vänster tumme går, höger tittar, och knapparna gör resten.", "Fingers: the left thumb walks, the right one looks, and the buttons do the rest."))
+    help = if it.steering.by is "pad" then [pad, keys] else if it.steering.by is "fingers" then [fingers, pad] else [keys, pad, fingers]
+    screen([menu([
+        title(say(it, "Tornet", "The tower")),
+        words(say(it, "Nå de åtta lyktorna. Hoppa mot en vägg för att klättra.", "Reach the eight lanterns. Jump at a wall to climb it.")),
+        button(say(it, "Spela", "Play"), begin, main: true)
+    ] + help + [
+        button(say(it, "Börja om", "Start again"), again),
+        choice("", ["Svenska", "English"], if it.english then 1 else 0, language)
+    ], back: [begin], wide: 460)])
+
+define ahead_of(turned: f32) -> Vec3: vec3(0 - sin(turned), 0, 0 - cos(turned))
+
+# How the stick lies in the world, as one looks now.
+define hands_of(it: Seat, st: Steer, asked: list of text) -> Hands:
+    ahead = ahead_of(it.turned)
+    right = vec3(0 - ahead.z, 0, ahead.x)
+    eyes = add(scale(ahead, cos(it.tilt)), vec3(0, 0 - sin(it.tilt), 0))
+    Hands{
+        way: add(scale(ahead, st.go.y), scale(right, st.go.x)), face: if it.inside then ahead else vec3(0, 0, 0),
+        aim: norm(add(eyes, vec3(0, if it.inside then 0.2 else 0.55, 0))), run: st.fast, jump: has(asked, "jump"), grab: has(asked, "grab"), throws: has(asked, "throw")
+    }
+
+define frame(before: Seat, s: Screen) -> Seat:
+    edit it = before
+    loop did in ask(edit it.ui, s, screen_of(it, s)):
+        choose did.what:
+            begin then:
+                it.paused = false
+            pause then:
+                it.paused = true
+            again then:
+                it.tower = new_tower()
+                it.turned = 3.14159265
+                it.tilt = 0.26
+                it.paused = false
+            language then:
+                it.english = did.pick is 1
+    h = it.tower.heroes.items[it.tower.id.slot]
+    it.steering.actions = actions(it.english, is_some(carried_by(h)), is_climbing(h))
+    st = steered(edit it.steering, rest_of(it.ui, s))
+    if not before.paused and not it.paused:
+        if wants(st, "pause"): it.paused = true
+        if wants(st, "eyes") and not it.swaps: it.inside = not it.inside
+        it.swaps = wants(st, "eyes")
+        looks_round(edit it, st, s.step)
+        # What was pressed waits for the next step, if none is due for this picture.
+        loop name in st.down:
+            if not has(it.asked, name): it.asked = append(it.asked, name)
+        it.late = min(it.late + s.step, 0.06)
+        loop _i in 0 until 4:
+            if it.late >= tick:
+                it.late -= tick
+                stepped(edit it.tower, hands_of(it, st, it.asked))
+                it.asked = st.down
+    draw_tower(edit it, s)
+    draw_ui(edit it.ui, s)
+    it
+
+# The view turns as asked, and comes around behind who walks when nobody asks.
+define looks_round(edit it: Seat, st: Steer, step: f32):
+    it.turned = it.turned - st.look.x
+    it.tilt = clamp(it.tilt - st.look.y, if it.inside then -1.3 else -0.5, 1.35)
+    it.idle = if magnitude2(st.look) > 0.0001 then 0 else it.idle + step
+    if it.idle > 1.2 and not it.inside and not is_climbing(it.tower.heroes.items[it.tower.id.slot]):
+        it.turned = it.turned - st.go.x * min(1, it.idle - 1.2) * 0.9 * step
+
+# Behind the figure, but on this side of a wall, or in its eyes.
+define eye_now(edit it: Seat, step: f32) -> Eye:
+    t = it.tower
+    h = t.heroes.items[t.id.slot]
+    f = t.crowd.figures.items[t.id.slot]
+    eyes = eyes_of(h, f)
+    if it.inside:
+        ahead = ahead_of(it.turned)
+        from = add(eyes, scale(ahead, 0.12))
+        return Eye{from: from, at: add(from, add(scale(ahead, cos(it.tilt)), vec3(0, 0 - sin(it.tilt), 0))), fov: 1.15}
+    middle = add(eyes, vec3(0, 0.05, 0))
+    out = sub(eye_round(middle, it.turned, it.tilt, 1).from, middle)
+    free = choose ray(t.bodies, t.space, t.who, middle, out, 4.6, 0.22):
+        some(hit) then hit.far
+        none then 4.6
+    # In at once, and out again softly.
+    it.near = if free < it.near then free else it.near + (free - it.near) * min(1, step * 4)
+    Eye{from: add(middle, scale(out, max(0.4, it.near))), at: middle, fov: 0.95}
+
+define draw_tower(edit it: Seat, s: Screen):
+    eye = eye_now(edit it, s.step)
+    t = it.tower
+    edit lamps: list of Lamp = []
+    edit lights: list of Copy = []
+    edit frames: list of Copy = []
+    loop i, l in lanterns():
+        at = vec3(l.x, l.y + 0.08 * sin(s.time * 1.7 + i), l.z)
+        if not t.found[i]:
+            lights = append(lights, copy(at, vec3(0.26, 0.34, 0.26), vec3(1, 0.62, 0.2)))
+            lamps = append(lamps, Lamp{at: at, reach: 5, colour: vec3(3, 1.6, 0.5)})
+            loop up in 0 until 2: frames = append(frames, copy(add(at, vec3(0, up * 0.44 - 0.22, 0)), vec3(0.3, 0.05, 0.3), vec3(0.12, 0.1, 0.09)))
+            loop k in 0 until 4: frames = append(frames, copy(add(at, vec3((k % 2) * 0.24 - 0.12, 0, (k // 2) * 0.24 - 0.12)), vec3(0.03, 0.42, 0.03), vec3(0.12, 0.1, 0.09)))
+    light = Daylight{..day(17.1), reach: 30, fog: 190}
+    v = view(s, eye, light, lamps)
+    edit scene = [it.ground, it.stones]
+    edit crates: list of Copy = []
+    edit balls: list of Copy = []
+    loop l in t.loose:
+        b = t.bodies.items[l.id.slot]
+        c = Copy{at: b.at, turned: b.turned, size: l.size, paint: l.paint}
+        if l.round: balls = append(balls, c)
+        else: crates = append(crates, c)
+    crates = append(crates, copy(t.bodies.items[t.lift.slot].at, vec3(2.4, 0.3, 2.4), vec3(0.5, 0.33, 0.2)))
+    scene = append(scene, copies(it.box, data(crates), plank))
+    scene = append(scene, copies(it.round, data(balls), wood))
+    if length(lights) > 0:
+        scene = append(scene, Copies{..copies(it.round, data(lights), fire), shade: false})
+        scene = append(scene, copies(it.box, data(frames), wood))
+    all = skeletons(t.crowd, t.bodies, t.who)
+    h = t.heroes.items[t.id.slot]
+    # Who looks with its eyes sees its legs, and its arms when they do something.
+    first = if not it.inside then 0 else if is_some(carried_by(h)) or is_climbing(h) then 5 else 11
+    loop k in 0 until bone_count:
+        if k >= first:
+            found = bones(t.crowd, t.who, all, k)
+            if k is 4 and length(found) > 0:
+                b = found[0]
+                edit eyes: list of Copy = []
+                loop side in 0 until 2:
+                    at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
+                    eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), b.size.y), paint: vec3(0.05, 0.04, 0.04)})
+                scene = append(scene, copies(it.round, data(eyes), Material{..wood, rough: 0.2, grain: 0}))
+            if length(found) > 0: scene = append(scene, copies(it.forms[form_of(k)], data(dressed(found, k)), wood))
+    draw_scene(edit it.render, v, scene)
+
+# --- Is it the same everywhere? ---
+
+# Over the low wall, a crate up and away, up on the roofs, and at the tower.
+define hands_at(step: number) -> Hands:
+    to_wall = Hands{..no_hands(), way: vec3(0, 0, 1), run: true}
+    if step < 70 then to_wall
+    else if step < 130 then Hands{..to_wall, jump: step < 90}
+    else if step < 190 then Hands{..no_hands(), way: vec3(0.5, 0, 0.85), run: true}
+    else if step < 520 then Hands{..no_hands(), way: vec3(0.1, 0, 1), jump: step % 60 < 20}
+    else if step < 600 then Hands{..no_hands(), way: vec3(1, 0, 0), grab: step < 525}
+    else Hands{..no_hands(), way: vec3(-0.6, 0, -0.8), run: true, jump: step % 50 < 8, grab: step % 90 < 4, throws: step % 90 > 70}
+
+public define start(): slot_set("tower", new_tower())
+
+public define do_all():
+    edit t: Tower = slot_get("tower")
+    slot_set("tower", 0)
+    loop i in 0 until 900: stepped(edit t, hands_at(i))
+    slot_set("tower", t)
+
+public define sum() -> number:
+    t: Tower = slot_get("tower")
+    sum_of(t)
+
+define main():
+    if has(arguments, "count"): count_up()
+    else: show("The tower", 1280, 800, begin_seat, frame)
+
+define count_up():
+    start()
+    t = monotonic_ms()
+    do_all()
+    after = monotonic_ms()
+    now: Tower = slot_get("tower")
+    print_line("at {now.crowd.figures.items[now.id.slot].at}, {found_now(now)} lanterns, {(after - t) / 900} ms a step, sum {sum()}")
+    first = sum()
+    start()
+    do_all()
+    print_line(if sum() is first then "steered once more: the same" else "steered once more: NOT the same")
