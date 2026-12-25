@@ -389,6 +389,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Clouds seen from below** were one even grey. They now hang lower in some places, let light
+  through where they are thin, and are darker under each lump.
+- **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
+  smaller than a pixel now draw the mirror out instead.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
