@@ -24,9 +24,12 @@ ask.add_argument('font')
 ask.add_argument('out')
 ask.add_argument('files', nargs='+', help='files of lines, or any text')
 ask.add_argument('--weight', type=float, default=400)
+ask.add_argument('--stretched', action='store_true', help='with the letters of `stretched` in orbs/language')
 said = ask.parse_args()
 
 letters = set(map(chr, range(32, 127))) | set('…–—‘’“”«»·−\u00a0\u202f')
+if said.stretched:
+    letters |= set('ÅÇÐÉĜÎĶĻÑÖÞŔŠŢÛÝåçðéĝîķļñöþŕšţûýž')
 manners = pathlib.Path(__file__).parent.parent / 'orbs/language/assets/languages.txt'
 rows = {row.split('|')[0]: row for row in manners.read_text(encoding='utf-8').splitlines()}
 for name in said.files:

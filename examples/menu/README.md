@@ -16,4 +16,4 @@ python3 -m http.server -d examples/menu 8099   # http://localhost:8099
 Click the sky to send up a rocket. Mouse, finger, arrows and enter, or a pad.
 
 The settings also have a language called `[Éñĝļîšĥ ~~~]`: every line longer and strange, to see what has too little room.
-A line with new letters needs the fonts made anew with `tools/font_for.py`.
+A line with new letters needs the fonts made anew with `tools/font_for.py`, `europe.ttf` with `--stretched`.
