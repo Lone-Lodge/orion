@@ -5,7 +5,7 @@
 #   Model  model  fine_model  Copy  copy  Copies  copies  coarser  leafy  Material  matte  grass
 #   Eye  eye_at  eye_round  way_to  Daylight  day  Lamp
 #   for a look of your own: own_look  stand_whole  stand_cut  Cutout  own_form  own_depth  Surface  Air  Skin  lit  lit_with  mirrored
-#   behind_at  sun_at  finished  sky  noise  noise_slope  uneven
+#   lit_but_sun  lit_skin  sun_into  skin_look  behind_at  sun_at  finished  sky  noise  noise_slope  uneven
 #   Mist  new_mist  Bank  Fog  new_fog  InAir  own_mist  mist_at  in_mist  through_mist
 #
 #   edit r = new_render()
@@ -390,16 +390,26 @@ define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
 # The same when what is seen in the surface, as in a mirror, is known.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
-    # A block sends the same light everywhere, so it does not shine towards the eye.
+    back = towards_eye(k, s, air)
+    edit sun: f32 = 0
+    if dot(k.facing, air.sun) > 0: sun = sun_at(s.place, s.facing, air, near_shade, far_shade)
+    free = colour_at(open, s.across.x / s.across.z * 0.5 + 0.5, 0.5 - s.across.y / s.across.z * 0.5).w
+    add(scale(thrown(k, air.sun, back, air.sunlight), sun * (0.7 + 0.3 * free)), lit_but_sun(k, s, seen, air, lamps, open))
+
+# A block sends the same light everywhere, so it does not shine towards the eye.
+define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
+    if air.mist < 0 then k.facing else norm(sub(air.eye, s.place))
+
+# All of that but the sun: for a look that lets the sun in in its own way.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define lit_but_sun(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, open: Picture) -> Vec3:
     for_blocks = air.mist < 0
-    back = if for_blocks then k.facing else norm(sub(air.eye, s.place))
+    back = towards_eye(k, s, air)
     # How much sky the place sees, and what light it gets from the things that hide the
     # rest, looked up where it is in the picture.
     around_it = colour_at(open, s.across.x / s.across.z * 0.5 + 0.5, 0.5 - s.across.y / s.across.z * 0.5)
     free = around_it.w
-    edit sun: f32 = 0
-    if dot(k.facing, air.sun) > 0: sun = sun_at(s.place, s.facing, air, near_shade, far_shade)
-    edit sum = scale(thrown(k, air.sun, back, air.sunlight), sun * (0.7 + 0.3 * free))
+    edit sum = vec3(0, 0, 0)
     # The sky lights from above, and the ground throws some back from below.
     up = k.facing.y * 0.5 + 0.5
     around = mix(air.below, mix(air.horizon, air.above, 0.55), up)
@@ -416,6 +426,82 @@ public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of
             fade = 1 - pow(away / l.reach, 4)
             sum = add(sum, scale(thrown(k, scale(to, 1 / max(away, 0.001)), back, l.colour), fade * fade / (away * away + 0.25) * (0.7 + 0.3 * free)))
     add(sum, scale(k.colour, k.glow))
+
+# --- Light that goes into things ---
+
+# How much of the sun gets to a place inside something, for each colour. `lets` is how many
+# metres it goes in before a third is left. Things that are no thicker than that glow against the light,
+# and shadows have no hard edge. It sees as finely as the shadows are drawn, so what is
+# looked at from close by should have a small `Daylight.reach`.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define sun_into(place: Vec3, air: Air, lets: Vec3, near_shade: Picture, far_shade: Picture) -> Vec3:
+    close = for_sun(place, air, air.near_at, air.near_wide)
+    if inside(close): return let_in(near_shade, close, air.shade_size, air.near_wide, lets)
+    wide = for_sun(place, air, air.far_at, air.far_wide)
+    if inside(wide): return let_in(far_shade, wide, air.shade_size, air.far_wide, lets)
+    vec3(1, 1, 1)
+
+define let_in(shade: Picture, at: Vec3, size: f32, wide: f32, lets: Vec3) -> Vec3:
+    x = (at.x * 0.5 + 0.5) * size - 0.5
+    y = (0.5 - at.y * 0.5) * size - 0.5
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    right = x - floor(x)
+    down = y - floor(y)
+    # What leans away from the sun is no deeper in for that.
+    slack = wide / size * 2.5
+    edit sum = vec3(0, 0, 0)
+    loop j in 0 until 4:
+        tall = if j is 0 then 1 - down else if j is 3 then down else 1
+        loop i in 0 until 4:
+            across = if i is 0 then 1 - right else if i is 3 then right else 1
+            deep = max((at.z - read_deep(pixel_at(shade, column + i - 1, row + j - 1))) * sun_deep - slack, 0)
+            sum = add(sum, scale(vec3(exp(0 - deep / lets.x), exp(0 - deep / lets.y), exp(0 - deep / lets.z)), across * tall / 9))
+    sum
+
+# The light from something that light goes a little way into, as skin, wax and leaves:
+# `lets` metres of each colour, as in `sun_into`. It goes round to what faces from the sun,
+# and through what is thin.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define lit_skin(k: Skin, s: Surface, lets: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
+    rest = lit_but_sun(k, s, sky(thrown_back(s.place, k.facing, air), air), air, lamps, open)
+    got = sun_into(s.place, air, lets, near_shade, far_shade)
+    straight = dot(k.facing, air.sun)
+    # On something as round as a face, and what comes in on the other side.
+    round = scale(lets, 40)
+    through = max(0 - straight, 0) * 0.8
+    soft = times(k.colour, vec3(goes_round(straight, round.x) + through, goes_round(straight, round.y) + through, goes_round(straight, round.z) + through))
+    # A thin wet layer on a rough one: both only where the sun gets.
+    bare = Skin{colour: vec3(0, 0, 0), facing: k.facing, rough: k.rough, metal: 0, glow: 0}
+    wet = Skin{colour: vec3(0, 0, 0), facing: k.facing, rough: k.rough * 0.6, metal: 0, glow: 0}
+    back = towards_eye(k, s, air)
+    shine = add(scale(thrown(bare, air.sun, back, air.sunlight), 0.7), scale(thrown(wet, air.sun, back, air.sunlight), 0.3))
+    add(rest, add(times(times(soft, got), air.sunlight), scale(shine, got.z)))
+
+# How much light a place gets that leans `straight` from it, when light goes `far` past the edge.
+define goes_round(straight: f32, far: f32) -> f32:
+    part = min(far, 0.6)
+    max((straight + part) / ((1 + part) * (1 + part)), 0)
+
+# How far red, green and blue light go in skin, in metres. A little farther than they do,
+# as the picture of the shadow is no finer than a millimetre.
+skin_lets = Vec3{x: 0.0085, y: 0.0028, z: 0.0014}
+
+# Skin, for `Copies.look`: `paint` is its colour, and `material` says how `rough` it is and
+# how uneven, with pores `fine` to a metre. Make it once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define skin_look() -> Look: own_look(shader_of(paint_skin))
+
+define paint_skin(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    pores = noise_slope(scale(s.own, material.fine))
+    flecks = noise(scale(s.own, material.fine * 0.035)) - 0.5
+    seen = soft_step(0.7, 0.2, distance(s.place, air.eye) * air.lens.y * 0.002 * material.fine)
+    facing = uneven(norm(s.facing), turn(s.turned, vec3(pores.x, pores.y, pores.z)), material.grain * 0.5 * seen)
+    # Blood lies nearer in some places, and gives them more red.
+    laid = colour_at(sheet, s.on.x, s.on.y)
+    colour = times(times(s.paint, as_light(vec3(laid.x, laid.y, laid.z))), vec3(1 + flecks * 0.25 * material.grain, 1 - flecks * 0.6 * material.grain, 1 - flecks * 0.6 * material.grain))
+    k = Skin{colour: colour, facing: facing, rough: clamp(material.rough + (pores.w - 0.5) * 0.2 * material.grain, 0.04, 1), metal: 0, glow: material.glow}
+    finished(lit_skin(k, s, skin_lets, air, lamps, near_shade, far_shade, open), s.place, air)
 
 # What one sees from `place` along `way`, as in a mirror: the things that are in the
 # picture, as they were in the picture before, and otherwise the sky.
@@ -1174,8 +1260,11 @@ define make_smaller(f: Flat, larger: Picture) -> Vec4:
     sum = add4(add4(a, b), add4(c, d))
     vec4(sum.x / sum.w, sum.y / sum.w, sum.z / sum.w, 1)
 
+# Light a little below 0, or more than a number can hold, would else become no number at all,
+# and be smeared out over the whole picture and mirrored in the next.
 define calmed(c: Vec4) -> Vec4:
-    w = 1 / (1 + max(c.x, max(c.y, c.z)))
+    if not (c.x > -1000 and c.y > -1000 and c.z > -1000 and c.x < 60000 and c.y < 60000 and c.z < 60000): return vec4(0, 0, 0, 0.0001)
+    w = 1 / (1 + max(max(c.x, 0), max(c.y, c.z)))
     vec4(c.x * w, c.y * w, c.z * w, w)
 
 # What is smaller, smeared out over what is twice as large, so that the glow around what is

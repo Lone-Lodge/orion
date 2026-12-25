@@ -3,7 +3,7 @@
 #
 #   Cloth  cloth  cloak  cloth_of  Fabric  linen  wool  canvas  silk
 #   hold  fasten  carry  let_loose  point_near  slip
-#   move_cloths  breeze  Hard  hard_ball  hard_bar  hard_box  went
+#   move_cloths  breeze  Hard  hard_ball  hard_bar  hard_box  went  hard_near  push_out
 #   slash  touched  Touched
 #   Dye  dye  plain  stripes  bands  checks  cross_on  disc  Sewn  sew  cloth_look  drawn_cloths
 #
@@ -333,7 +333,7 @@ define move_each(edit items: list of Cloth, turns: list of u32, now: list of u32
         if turns[i] is now[i]: items[i] = moved(items[i], wind, ground, hard, dt)
 
 # A `Hard` as it is used: its three ways, and where it is when the step begins.
-type Block: at: Vec3, x: Vec3, y: Vec3, z: Vec3, half: Vec3, round: f32, speed: Vec3
+public type HardWas: at: Vec3, x: Vec3, y: Vec3, z: Vec3, half: Vec3, round: f32, speed: Vec3
 
 # How far from what is hard the middle of the cloth stays.
 thick = 0.015
@@ -356,7 +356,7 @@ define moved(before: Cloth, wind: function(Vec3) -> Vec3, ground: function(Vec3)
             floor = ground(p)
         blows[i] = blow
         floors[i] = vec3(0, thick + (if i % 3 is not 0 and p.y < floor + 1 then ground(p) else floor), 0)
-    blocks = blocks_near(c, hard, dt)
+    blocks = hard_near(c.points, c.speed, c.near, hard, thick, dt)
     from = loop h in c.held: collect c.points[h.point].at
     turns = max(c.turns, 1)
     part: f32 = dt / turns
@@ -368,32 +368,34 @@ define moved(before: Cloth, wind: function(Vec3) -> Vec3, ground: function(Vec3)
         fly(edit c.points, edit left, c.speed, part)
         loop i, h in c.held: c.points[h.point] = Point{at: mix(from[i], h.to, t / turns), light: 0}
         pull_right(edit c.points, c.ties, if t % 2 is 0 or t is turns then length(c.ties) else c.folds, 1 / (part * part))
-        if length(blocks) > 0: keep_out(edit c.points, edit left, blocks, dt * t / turns, part)
+        if length(blocks) > 0: push_out(edit c.points, edit left, blocks, dt * t / turns, part)
         keep_over(edit c.points, edit left, floors)
         settle(edit c.speed, c.points, left, 1 / part)
     c.pull = scale(pull, 1 / ((turns + 1) // 2))
     if c.fabric.tears > 0: tear_where_stretched(edit c)
     c
 
-# What is hard and so near that the cloth may come to it in this step.
-define blocks_near(c: Cloth, hard: list of Hard, dt: f32) -> list of Block:
-    edit out: list of Block = []
-    if length(c.points) is 0: return out
-    edit low = c.points[0].at
-    edit high = c.points[0].at
+# What is hard and so near that these points, that are `thick` to each side, may come to it
+# in a step of `dt` seconds. For whatever is made of `Point`: `hair` uses it too.
+public define hard_near(points: list of Point, speed: list of Vec3, near: list of Hard, hard: list of Hard, thick: f32, dt: f32) -> list of HardWas:
+    example length(hard_near([Point{at: vec3(0, 0, 0), light: 1}], [vec3(0, 0, 0)], [], [hard_ball(vec3(1, 0, 0), 1), hard_ball(vec3(9, 0, 0), 1)], 0, 0.5)) is 1
+    edit out: list of HardWas = []
+    if length(points) is 0: return out
+    edit low = points[0].at
+    edit high = points[0].at
     edit fast: f32 = 0
-    loop i in 0 until length(c.points):
-        p = c.points[i].at
+    loop i in 0 until length(points):
+        p = points[i].at
         low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
         high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
-        fast = max(fast, dot(c.speed[i], c.speed[i]))
+        fast = max(fast, dot(speed[i], speed[i]))
     middle = mix(low, high, 0.5)
     room = distance(low, high) * 0.5 + (sqrt(fast) + 2) * dt
-    loop k in 0 until length(c.near) + length(hard):
-        h = if k < length(c.near) then c.near[k] else hard[k - length(c.near)]
+    loop k in 0 until length(near) + length(hard):
+        h = if k < length(near) then near[k] else hard[k - length(near)]
         far = room + magnitude(h.half) + h.round + thick + magnitude(h.speed) * dt
         if distance(middle, h.at) < far:
-            out = append(out, Block{at: sub(h.at, scale(h.speed, dt)), x: turn(h.turned, vec3(1, 0, 0)), y: turn(h.turned, vec3(0, 1, 0)), z: turn(h.turned, vec3(0, 0, 1)), half: h.half, round: h.round + thick, speed: h.speed})
+            out = append(out, HardWas{at: sub(h.at, scale(h.speed, dt)), x: turn(h.turned, vec3(1, 0, 0)), y: turn(h.turned, vec3(0, 1, 0)), z: turn(h.turned, vec3(0, 0, 1)), half: h.half, round: h.round + thick, speed: h.speed})
     out
 
 # The air takes in every face, most straight on, and a little along it. Answers how hard.
@@ -470,8 +472,10 @@ define pull_right(edit points: list of Point, ties: list of Tie, many: number, p
 grip = 0.35
 
 # Out of what is hard, the shortest way. `left` is where the points were before: moved along
-# with them, it is what gives them the speed of what they lie against.
-define keep_out(edit points: list of Point, edit left: list of Point, blocks: list of Block, time: f32, dt: f32):
+# with them, it is what gives them the speed of what they lie against. `time` is how far into
+# the step it is, and `dt` how long the small step is.
+# no example: changes what it is given - proven by test_a_cloth_lies_on_a_ball
+public define push_out(edit points: list of Point, edit left: list of Point, blocks: list of HardWas, time: f32, dt: f32):
     loop b in blocks:
         mx = b.at.x + b.speed.x * time
         my = b.at.y + b.speed.y * time

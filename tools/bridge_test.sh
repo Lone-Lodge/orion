@@ -99,30 +99,48 @@ version_is() { local _i; for _i in $(seq 400); do [ -f "build/live/harbour/took.
 until_said "going" state || wrong "nobody answers under orbit run"
 ask pause > /dev/null; ask step 90 > /dev/null; until_said "standing still" state
 ask state > was.txt; ask see gull > gull.txt
+# It began as the one that is built at once; the fast one takes over, and is kept.
+version_is 2 || wrong "the fast version never took over from the quick one"
+until_said "standing still" state || wrong "the fast version does not answer"
+[ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after the fast version took over: $(ask state)"
 sed -i.old 's/"the boats are in"/"all boats are in"/' harbour.or
-version_is 3 || wrong "a change in the code never came into the game"
+version_is 4 || wrong "a change in the code never came into the game"
 until_said "standing still" state || wrong "the new version does not answer"
 [ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after the code was changed: $(ask state)"
 [ "$(ask see gull)" = "$(cat gull.txt)" ] || wrong "the boat moved when the code was changed"
 ask back 30 > /dev/null || wrong "no way back to before the code was changed"
+# A new field in the game leaves the rest of it as it was.
+ask step 40 > /dev/null; until_said "standing still" state
+ask state > was.txt; ask see gull > gull.txt
+sed -i.old 's/placed: Placed<Parts>$/placed: Placed<Parts>, tide: f32/; s/placed: new_placed()}/placed: new_placed(), tide: 0}/; s/"all boats are in"/"all boats are home"/' harbour.or
+version_is 6 || wrong "a changed type never came into the game"
+until_said "standing still" state || wrong "the version with a new field does not answer"
+[ "$(ask state)" = "$(cat was.txt)" ] || wrong "another step after a type was changed: $(ask state)"
+[ "$(ask see gull)" = "$(cat gull.txt)" ] || wrong "the boat moved when a type was changed"
 echo "oops oops" >> harbour.or
 until_said "wrong in the code" state || wrong "a fault in the code is not told"
 sed -i.old '/^oops/d' harbour.or
 until_said "harbour.scene" state
 echo "# only a remark" >> harbour.or
 sleep 4
-[ ! -f build/live/harbour/took.4 ] || wrong "a remark started the game again"
-[ "$(ask stop)" = "all boats are in" ] || wrong "the new code does not run"
+[ ! -f build/live/harbour/took.7 ] || wrong "a remark started the game again"
+[ "$(ask stop)" = "all boats are home" ] || wrong "the new code does not run"
 wait "$game" || wrong "orbit run did not end well"
-
-# What is saved while the first version is still being built comes in too.
-mkdir ../early; cp harbour.or harbour.scene ../early; cd ../early || exit 1
-"$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
-until [ -s out.txt ] || [ -f harbour ] || [ -f harbour.exe ] || ! kill -0 "$game" 2>/dev/null; do sleep 0.02; done
-sed -i.old 's/"all boats are in"/"every boat is in"/' harbour.or
-version_is 3 || wrong "what was saved while it was built never came into the game"
-[ "$(ask stop)" = "every boat is in" ] || wrong "what was saved while it was built is not what runs"
-wait "$game" || wrong "orbit run did not end well the second time"
+# What is changed while it is built for the first time comes into the game too.
+rm -rf build/live
+sed -i.old 's/"all boats are home"/"the boats sleep"/' harbour.or
+"$ORBIT" run harbour.or >> out.txt 2>&1 & game=$!
+for _i in $(seq 300); do [ -s harbour.ll ] && break; sleep 0.1; done
+sed -i.old 's/"the boats sleep"/"the boats wake"/' harbour.or
+version_is 3 || wrong "a change during the first build never came into the game"
+until_said "going" state || wrong "the version made after the first build does not answer"
+[ "$(ask stop)" = "the boats wake" ] || wrong "the change during the first build does not run"
+wait "$game" || wrong "orbit run did not end well after a change during its build"
+mv harbour.or changed.or; cp "$ROOT"/examples/bridge/harbour.or .; sed -i.old "s/usual_port()/$port/" harbour.or
+"$ORBIT" run harbour.or >> out.txt 2>&1 & game=$!
+until_said "going" state || wrong "nobody answers the second time"
+[ ! -f build/live/harbour/v0.args ] || wrong "the fast version was not kept for the next time"
+ask stop > /dev/null; wait "$game" || wrong "the second time did not end well"
 cd ..
-[ "$fail" = 0 ] && echo "  bridge: green"
+[ "$fail" = 0 ] && echo "  bridge: green" || cat code/out.txt
 exit "$fail"

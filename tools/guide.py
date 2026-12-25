@@ -1,24 +1,30 @@
-# Build docs/syntax.sv.html from docs/SYNTAX.sv.md.
+# Build docs/syntax.sv.html from docs/SYNTAX.sv.md, and docs/first_game.sv.html from
+# docs/FIRST_GAME.sv.md.
 #
-# One source. The markdown is what GitHub renders and what a person reads in
+# One source for each. The markdown is what GitHub renders and what a person reads in
 # the repo; the page is the same text on the workshop paper, with the code
 # coloured. A .md served by Pages arrives as raw text in the browser, which is
 # why the guide links the page and not the file. `--check` fails when the
 # committed page is not what this script makes.
 #
-#   python tools/guide.py           # write docs/index.html
-#   python tools/guide.py --check   # fail if the committed page is stale
+#   python tools/guide.py           # write the pages
+#   python tools/guide.py --check   # fail if a committed page is stale
 import html
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCE = os.path.join(ROOT, 'docs', 'SYNTAX.sv.md')
-PAGE = os.path.join(ROOT, 'docs', 'syntax.sv.html')
 
-TITLE = 'Orions syntax'
-LEDE = 'Varje ord och form i spraket, pa en sida.'
+# The source, the page, its title, and what it says first and next.
+PAGES = [
+    ('SYNTAX.sv.md', 'syntax.sv.html', 'Orions syntax', 'Varje ord och form i spraket, pa en sida.',
+     """<a href="index.html">Faltguiden</a> ar sidan pa engelska som
+visar spraket i tolv program. Den har sidan ar uppslagsverket."""),
+    ('FIRST_GAME.sv.md', 'first_game.sv.html', 'Gör ditt första spel', 'Från en tom mapp till ett färdigt spel att ge bort.',
+     """Orden i språket står i <a href="syntax.sv.html">syntaxreferensen</a>, och allt
+som finns att bygga med i <a href="reference.html">biblioteket</a>."""),
+]
 
 SHELL = """<!DOCTYPE html>
 <html lang="sv">
@@ -36,8 +42,7 @@ SHELL = """<!DOCTYPE html>
 <header>
 <h1>{title}</h1>
 <p class="lede">{lede}</p>
-<p class="lede"><a href="index.html">Faltguiden</a> ar sidan pa engelska som
-visar spraket i tolv program. Den har sidan ar uppslagsverket.</p>
+<p class="lede">{more}</p>
 </header>
 
 <nav class="toc" aria-labelledby="toc-h">
@@ -62,22 +67,18 @@ visar spraket i tolv program. Den har sidan ar uppslagsverket.</p>
 
 
 def inline(text):
-    """Markdown spans: code, bold, links. Escaped first so code stays literal."""
-    out, i, parts = '', 0, []
-    for m in re.finditer(r'`([^`]+)`', text):
-        parts.append(('t', text[i:m.start()]))
-        parts.append(('c', m.group(1)))
-        i = m.end()
-    parts.append(('t', text[i:]))
-    for kind, chunk in parts:
-        if kind == 'c':
-            out += '<code>' + html.escape(chunk) + '</code>'
-            continue
-        chunk = html.escape(chunk)
-        chunk = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', chunk)
-        chunk = re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', chunk)
-        out += chunk
-    return out
+    """Markdown spans: code, bold, slanted, links. Code is set aside first, so it stays literal."""
+    codes = []
+
+    def aside(m):
+        codes.append('<code>' + html.escape(m.group(1)) + '</code>')
+        return '\0' + str(len(codes) - 1) + '\0'
+
+    out = html.escape(re.sub(r'`([^`]+)`', aside, text))
+    out = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', out)
+    out = re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', out)
+    out = re.sub(r'\*([^*\s][^*]*)\*', r'<i>\1</i>', out)
+    return re.sub(r'\0(\d+)\0', lambda m: codes[int(m.group(1))], out)
 
 
 def slug(text):
@@ -142,7 +143,8 @@ def render(md):
             title = line[3:].strip()
             sid = slug(title)
             toc.append('<li><a href="#{0}">{1}</a></li>'.format(sid, inline(title)))
-            body.append('<h2 id="{0}">{1}. {2}</h2>'.format(sid, n, inline(title)))
+            number = '' if title[0].isdigit() else '{0}. '.format(n)
+            body.append('<h2 id="{0}">{1}{2}</h2>'.format(sid, number, inline(title)))
             i += 1
             continue
         if line.startswith('# '):
@@ -159,20 +161,24 @@ def render(md):
     return '\n'.join(body), '\n'.join(toc) + '\n'
 
 
-def build():
-    md = open(SOURCE, encoding='utf-8').read()
+def build(source, title, lede, more):
+    md = open(os.path.join(ROOT, 'docs', source), encoding='utf-8').read()
     body, toc = render(md)
-    return SHELL.format(title=TITLE, lede=LEDE, toc=toc, body=body)
+    return SHELL.format(title=title, lede=lede, more=more, toc=toc, body=body)
 
 
 if __name__ == '__main__':
-    page = build()
-    if '--check' in sys.argv:
-        have = open(PAGE, encoding='utf-8').read() if os.path.exists(PAGE) else ''
-        if have.replace('\r\n', '\n') != page:
-            print('  syntax: FAIL - docs/syntax.sv.html is stale, run python tools/guide.py')
-            sys.exit(1)
-        print('  syntax: docs/syntax.sv.html matches docs/SYNTAX.sv.md')
-    else:
-        open(PAGE, 'w', encoding='utf-8', newline='').write(page)
-        print('  syntax: docs/syntax.sv.html written from docs/SYNTAX.sv.md')
+    stale = False
+    for source, name, *words in PAGES:
+        page, path = build(source, *words), os.path.join(ROOT, 'docs', name)
+        if '--check' in sys.argv:
+            have = open(path, encoding='utf-8').read() if os.path.exists(path) else ''
+            if have.replace('\r\n', '\n') != page:
+                print('  guide: FAIL - docs/' + name + ' is stale, run python tools/guide.py')
+                stale = True
+            else:
+                print('  guide: docs/' + name + ' matches docs/' + source)
+        else:
+            open(path, 'w', encoding='utf-8', newline='').write(page)
+            print('  guide: docs/' + name + ' written from docs/' + source)
+    sys.exit(stale)

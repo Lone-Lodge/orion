@@ -19,7 +19,8 @@ på tio minuter, de flesta exempel körbara i webbläsaren.
 och varje funktion den exporterar, genererad ur källan så den inte kan glida.
 Bägge ligger också som vanlig HTML i [docs/](docs/): öppna filen, ingen server
 och inget nät behövs. Guiderna är på engelska; **[Syntaxen](docs/SYNTAX.sv.md)**
-är uppslagsverket på svenska.
+är uppslagsverket på svenska, och **[Gör ditt första spel](docs/FIRST_GAME.sv.md)**
+visar vägen från en tom mapp till ett färdigt spel.
 
 ## Bygg
 

@@ -1,0 +1,729 @@
+# hair - hair, manes and fur: strands by the thousand that hang, blow in the wind and
+# follow the head they grow on.
+#
+#   HairRoot  hair_roots
+#   Hair  new_hair  carry_hair  move_hairs  shake_out  hair_at  grab_hair  pull_hair  drop_hair
+#   HairStyle  straight_hair  wavy_hair  curly_hair  Wig  wig  hair_look  drawn_hair
+#   fur  Sway  no_sway  sway_fur  fur_look  drawn_fur
+#
+#   guides = hair_roots(head, 150, long_there, brown)
+#   edit h = new_hair(guides, 12, combed_back, 0.3, [hard_ball(vec3(0, 0, 0), 0.2)])
+#   w = wig(h, hair_roots(head, 12000, long_there, brown), wavy_hair)
+#   carry_hair(edit h, head_at, head_turned)
+#   move_hairs(edit hairs, who, wind, [], 1 / 60)
+#   draw_scene(edit r, v, [..., drawn_hair(w, h, v, look)])
+#
+# Some hundred strands are moved, by the processor: each is a row of points with the same
+# length between them. The graphics card draws the rest between those, so there may be tens
+# of thousands. Only + - * / and sqrt in `f32` move them, so the answer is the same
+# everywhere. See README.md.
+
+use cloth
+use gpu
+use math
+use render
+use shader
+use shape
+use world
+
+# Where a strand grows, in the head's own space: which way out, its colour, how `long` it is
+# in metres, and a `chance` of its own from 0 to 1. `part` is which bone it grows on.
+public type HairRoot: at: Vec3, out: Vec3, paint: Vec3, long: f32, chance: f32, part: u32
+
+# The strands that are moved. Each has `links` pieces, and `points` are all of them after each
+# other, `links` + 1 to a strand. `lies` is how they lie when nothing happens, in the
+# head's own space, and `holds` how much they want to, from 0 to 1. `near` is what they lie
+# against, head and shoulders. `at` and `turned` are where the head is, and `was_at` and
+# `was_turned` where it was when the last step was done. `grips` are the points that `hand` has.
+public type Hair: roots: list of HairRoot, links: number, points: list of Point, speed: list of Vec3, lies: list of Vec3, near: list of Hard, holds: f32, turns: number, at: Vec3, turned: Quat, was_at: Vec3, was_turned: Quat, grips: list of HairGrip, hand: Vec3
+
+# A point `link` pieces out on a strand, that somebody holds `own` from their hand.
+type HairGrip: strand: u32, link: u32, own: Vec3
+
+# --- Where it grows ---
+
+# Chance that is the same on every machine, from 0 to 1.
+define lot(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) & 4294967295
+    b = wrapped((a >> 15 ^ a) * 73244475) & 4294967295
+    c = wrapped((b >> 13 ^ b) * 2246822519) & 4294967295
+    (c >> 16) / 65536
+
+# About `many` places spread evenly over a mesh, where `long` says how long the hair is there:
+# 0 is where none grows. `paint` is its colour there.
+public define hair_roots(m: Mesh, many: number, long: function(Vec3) -> f32, paint: function(Vec3) -> Vec3, part: number = 0) -> list of HairRoot:
+    example length(hair_roots(box_mesh(vec3(1, 1, 1)), 60, (p: Vec3) -> f32: (if p.y > 0.49 then 0.2 else 0), (_p: Vec3) -> Vec3: vec3(1, 1, 1))) is 60
+    edit all: f32 = 0
+    edit sizes: list of f32 = []
+    loop f in m.faces:
+        size = if grows(m, f, long) then size_of(m, f) else 0
+        all += size
+        sizes = append(sizes, size)
+    edit out: list of HairRoot = []
+    if all <= 0 or many < 1: return out
+    # One for every so many square metres, face after face.
+    each = all / many
+    edit left: f32 = each * 0.5
+    edit tried = 0
+    loop i, f in m.faces:
+        left -= sizes[i]
+        loop:
+            if left > 0: break
+            left += each
+            n = tried * 3
+            u = lot(n)
+            v = lot(n + 1)
+            a = if u + v > 1 then 1 - u else u
+            b = if u + v > 1 then 1 - v else v
+            at = between(m.corners[f.a].at, m.corners[f.b].at, m.corners[f.c].at, a, b)
+            facing = between(m.corners[f.a].facing, m.corners[f.b].facing, m.corners[f.c].facing, a, b)
+            here = long(at)
+            tried += 1
+            # At the edge some of a face is outside of where it grows.
+            if here > 0: out = append(out, HairRoot{at: at, out: norm(facing), paint: paint(at), long: here, chance: lot(n + 2), part: part})
+    out
+
+define between(a: Vec3, b: Vec3, c: Vec3, u: f32, v: f32) -> Vec3:
+    add(scale(a, 1 - u - v), add(scale(b, u), scale(c, v)))
+
+define grows(m: Mesh, f: Face, long: function(Vec3) -> f32) -> truth:
+    long(between(m.corners[f.a].at, m.corners[f.b].at, m.corners[f.c].at, 0.3333, 0.3333)) > 0
+
+define size_of(m: Mesh, f: Face) -> f32:
+    a = m.corners[f.a].at
+    magnitude(cross(sub(m.corners[f.b].at, a), sub(m.corners[f.c].at, a))) * 0.5
+
+# --- To make it ---
+
+# How far from what is hard a strand stays: there are more under it.
+thick = 0.008
+gravity = 9.81
+
+# Hair on a head whose middle is at 0. It grows out of `roots`, some hundred of them, and is
+# combed: `comb` says which way it lies at a place. Then it falls as it wants to over what is
+# `near`, and that is how it lies from then on.
+public define new_hair(roots: list of HairRoot, links: number, comb: function(Vec3) -> Vec3, holds: f32, near: list of Hard) -> Hair:
+    example length(new_hair([HairRoot{at: vec3(0, 1, 0), out: vec3(0, 1, 0), paint: vec3(1, 1, 1), long: 0.3, chance: 0, part: 0}], 6, (_p: Vec3) -> Vec3: vec3(1, 0, 0), 0.5, []).points) is 7
+    require links > 1
+    edit points: list of Point = []
+    edit lies: list of Vec3 = []
+    edit speed: list of Vec3 = []
+    loop r in roots:
+        edit p = r.at
+        step = r.long / links
+        loop k in 0 to links:
+            points = append(points, Point{at: p, light: if k < 2 then 0 else 1})
+            lies = append(lies, p)
+            speed = append(speed, vec3(0, 0, 0))
+            # It bends over within two centimetres.
+            bent = min(k * step / 0.02, 1)
+            p = add(p, scale(norm(add(scale(r.out, 1.02 - bent * 0.85), scale(comb(p), bent))), step))
+    edit h = Hair{roots: roots, links: links, points: points, speed: speed, lies: lies, near: near, holds: holds, turns: 3, at: vec3(0, 0, 0), turned: quat_none(), was_at: vec3(0, 0, 0), was_turned: quat_none(), grips: [], hand: vec3(0, 0, 0)}
+    # For two seconds it falls, and only what is very stiff stays as it was combed.
+    h.holds = holds * holds * holds * 0.5
+    loop _i in 0 until 60: h = moved(h, (_p: Vec3) -> Vec3: vec3(0, 0, 0), [], 1 / 30, 8)
+    loop i in 0 until length(h.points):
+        h.lies[i] = h.points[i].at
+        h.speed[i] = vec3(0, 0, 0)
+    h.holds = holds
+    h
+
+# The head is now here. If that is far from where it was, all of it is moved.
+# no example: changes what it is given - proven by test_hair_goes_along_with_the_head
+public define carry_hair(edit h: Hair, at: Vec3, turned: Quat):
+    h.at = at
+    h.turned = turned
+    if distance(at, h.was_at) > 1: shake_out(edit h)
+
+# All of it as it lies when nothing has happened, where the head is now.
+# no example: changes what it is given - proven by test_hair_goes_along_with_the_head
+public define shake_out(edit h: Hair):
+    h.was_at = h.at
+    h.was_turned = h.turned
+    loop i in 0 until length(h.points):
+        h.points[i] = Point{at: add(h.at, turn(h.turned, h.lies[i])), light: h.points[i].light}
+        h.speed[i] = vec3(0, 0, 0)
+
+# --- To take hold of it ---
+
+# How far along `way` from `from` the first strand is, for what a finger points at.
+public define hair_at(h: Hair, from: Vec3, way: Vec3, wide: f32 = 0.03) -> maybe f32:
+    example hair_at(new_hair([HairRoot{at: vec3(0, 1, 0), out: vec3(0, 1, 0), paint: vec3(1, 1, 1), long: 0.3, chance: 0, part: 0}], 6, (_p: Vec3) -> Vec3: vec3(1, 0, 0), 0.5, []), vec3(0, 1, 5), vec3(0, 0, 1)) is none
+    edit best: f32 = 1000000
+    loop p in h.points:
+        to = sub(p.at, from)
+        far = dot(to, way)
+        if far > 0 and far < best and distance(to, scale(way, far)) < wide: best = far
+    if best < 1000000 then some(best) else none
+
+# Takes hold of all strands within `wide` metres of a place. `pull_hair` moves the hand, and
+# `drop_hair` lets go. Answers how many it got.
+# no example: changes what it is given - proven by test_a_lock_goes_with_the_hand
+public define grab_hair(edit h: Hair, at: Vec3, wide: f32) -> number:
+    h.grips = []
+    h.hand = at
+    each = h.links + 1
+    loop g in 0 until length(h.roots):
+        edit best = 0
+        edit near = wide
+        loop k in 2 until each:
+            far = distance(h.points[g * each + k].at, at)
+            if far < near:
+                near = far
+                best = k
+        if best > 0: h.grips = append(h.grips, HairGrip{strand: g, link: best, own: sub(h.points[g * each + best].at, at)})
+    length(h.grips)
+
+# no example: changes what it is given - proven by test_a_lock_goes_with_the_hand
+public define pull_hair(edit h: Hair, to: Vec3): h.hand = to
+
+# no example: changes what it is given - proven by test_a_lock_goes_with_the_hand
+public define drop_hair(edit h: Hair): h.grips = []
+
+# --- A step of time ---
+
+# All hair goes on by `dt` seconds. `wind` is how the air goes at a place, as for cloth, and
+# `hard` what all of it may lie against. What only one of them does is in its `near`.
+# no example: changes what it is given - proven by test_hair_goes_along_with_the_head
+public define move_hairs(edit hairs: Column<Hair>, world: World, wind: function(Vec3) -> Vec3, hard: list of Hard, dt: f32):
+    if dt <= 0: return
+    move_each(edit hairs.items, hairs.turns, world.turns, wind, hard, dt)
+
+define move_each(edit items: list of Hair, turns: list of u32, now: list of u32, wind: function(Vec3) -> Vec3, hard: list of Hard, dt: f32):
+    loop parallel i in 0 until length(items):
+        if turns[i] is now[i]: items[i] = moved(items[i], wind, hard, dt, 0)
+
+# `combed` is how much it holds on to the way it was combed near the root, before it lies.
+define moved(before: Hair, wind: function(Vec3) -> Vec3, hard: list of Hard, dt: f32, combed: f32) -> Hair:
+    edit h = before
+    edit left = h.points
+    each = h.links + 1
+    # The air at the middle of each strand, for all of it.
+    edit blows: list of Vec3 = []
+    loop g in 0 until length(h.roots): blows = append(blows, wind(h.points[g * each + each // 2].at))
+    edit held: list of u32 = []
+    edit ends = blows
+    loop _r in h.roots: held = append(held, 0)
+    loop g in h.grips:
+        held[g.strand] = g.link
+        ends[g.strand] = add(h.hand, g.own)
+    blocks = hard_near(h.points, h.speed, h.near, hard, thick, dt)
+    turns = max(h.turns, 1)
+    part: f32 = dt / turns
+    loop t in 1 to turns:
+        fall(edit h.points, edit left, h.speed, h.lies, h.roots, blows, held, ends, h.links, h.holds, combed, mix(h.was_at, h.at, t / turns), quat_mix(h.was_turned, h.turned, t / turns), part)
+        if length(blocks) > 0: push_out(edit h.points, edit left, blocks, dt * t / turns, part)
+        calm(edit h.speed, h.points, left, 1 / part)
+    h.was_at = h.at
+    h.was_turned = h.turned
+    h
+
+# One small step, strand by strand from the root out. Each point falls, is drawn to where it
+# lies on the head, and to where it lies seen from the point before it, and is then put at
+# its length from that one. `left` is where they were before.
+define fall(edit points: list of Point, edit left: list of Point, speed: list of Vec3, lies: list of Vec3, roots: list of HairRoot, blows: list of Vec3, held: list of u32, ends: list of Vec3, links: number, holds: f32, combed: f32, at: Vec3, turned: Quat, dt: f32):
+    x = turn(turned, vec3(1, 0, 0))
+    y = turn(turned, vec3(0, 1, 0))
+    z = turn(turned, vec3(0, 0, 1))
+    # A strand is so light that it follows the air within a tenth of a second.
+    airy: f32 = 7 * dt / (1 + 7 * dt)
+    loop g in 0 until length(roots):
+        first = g * (links + 1)
+        long: f32 = roots[g].long / links
+        blow = blows[g]
+        # A hand has it `grip` pieces out, and the rest of the way there gets straight as it is
+        # pulled tight.
+        grip = to_whole(held[g])
+        edit ex: f32 = 0
+        edit ey: f32 = 0
+        edit ez: f32 = 0
+        edit tight: f32 = 0
+        if grip > 1:
+            f = lies[first + 1]
+            e = ends[g]
+            ex = e.x - (at.x + x.x * f.x + y.x * f.y + z.x * f.z)
+            ey = e.y - (at.y + x.y * f.x + y.y * f.y + z.y * f.z)
+            ez = e.z - (at.z + x.z * f.x + y.z * f.y + z.z * f.z)
+            tight = sqrt(ex * ex + ey * ey + ez * ez) / (long * (grip - 1))
+            near: f32 = if tight > 0.98 then 0.98 / tight else 1
+            ex = ex * near
+            ey = ey * near
+            ez = ez * near
+            tight = min(tight * tight * tight * tight, 1)
+        edit rx: f32 = 0
+        edit ry: f32 = 0
+        edit rz: f32 = 0
+        edit px: f32 = 0
+        edit py: f32 = 0
+        edit pz: f32 = 0
+        loop k in 0 to links:
+            i = first + k
+            l = lies[i]
+            wx = at.x + x.x * l.x + y.x * l.y + z.x * l.z
+            wy = at.y + x.y * l.x + y.y * l.y + z.y * l.z
+            wz = at.z + x.z * l.x + y.z * l.y + z.z * l.z
+            old = points[i]
+            left[i] = old
+            if k < 2:
+                points[i] = Point{at: Vec3{x: wx, y: wy, z: wz}, light: 0}
+                px = wx
+                py = wy
+                pz = wz
+                rx = wx
+                ry = wy
+                rz = wz
+            else:
+                v = speed[i]
+                fx = old.at.x + (v.x + (blow.x - v.x) * airy) * dt
+                fy = old.at.y + (v.y + (blow.y - v.y) * airy - gravity * dt) * dt
+                fz = old.at.z + (v.z + (blow.z - v.z) * airy) * dt
+                # Much near the root and less farther out.
+                out: f32 = 1 - k / (links + 1)
+                pull = holds * out * out * 90 * dt
+                a = pull / (1 + pull)
+                bend = (holds * 40 + combed * max(1 - 3 * k / links, 0)) * dt
+                b = bend / (1 + bend)
+                m = lies[i - 1]
+                mx = l.x - m.x
+                my = l.y - m.y
+                mz = l.z - m.z
+                edit gx = (fx + (wx - fx) * a) * (1 - b) + (px + x.x * mx + y.x * my + z.x * mz) * b
+                edit gy = (fy + (wy - fy) * a) * (1 - b) + (py + x.y * mx + y.y * my + z.y * mz) * b
+                edit gz = (fz + (wz - fz) * a) * (1 - b) + (pz + x.z * mx + y.z * my + z.z * mz) * b
+                if k <= grip:
+                    c: f32 = if k is grip then 1 else tight
+                    e = (k - 1) / (grip - 1)
+                    gx = gx + (rx + ex * e - gx) * c
+                    gy = gy + (ry + ey * e - gy) * c
+                    gz = gz + (rz + ez * e - gz) * c
+                dx = gx - px
+                dy = gy - py
+                dz = gz - pz
+                by = long / (sqrt(dx * dx + dy * dy + dz * dz) + 0.0000001)
+                qx = px + dx * by
+                qy = py + dy * by
+                qz = pz + dz * by
+                points[i] = Point{at: Vec3{x: qx, y: qy, z: qz}, light: 1}
+                # What this one was moved, the one before it feels.
+                if k > 2:
+                    w = left[i - 1]
+                    left[i - 1] = Point{at: Vec3{x: w.at.x + (qx - gx) * 0.9, y: w.at.y + (qy - gy) * 0.9, z: w.at.z + (qz - gz) * 0.9}, light: 1}
+                px = qx
+                py = qy
+                pz = qz
+
+# The speeds, and none of them faster than hair goes.
+define calm(edit speed: list of Vec3, points: list of Point, left: list of Point, per: f32):
+    loop i in 0 until length(points):
+        p = points[i]
+        q = left[i]
+        x = (p.at.x - q.at.x) * per
+        y = (p.at.y - q.at.y) * per
+        z = (p.at.z - q.at.z) * per
+        fast = x * x + y * y + z * z
+        k: f32 = if fast > 100 then 10 / sqrt(fast) else 1
+        speed[i] = Vec3{x: x * k, y: y * k, z: z * k}
+
+# --- To draw it ---
+
+# How the strands between those that are moved look. `wide` is how wide one is in metres.
+# They gather in locks, by `clump` from 0 to 1, stray by `frizz` metres, and wind round in
+# circles of `curl` metres, `curls` times to a metre. `tip` is the colour of the tips against that
+# of the root.
+public type HairStyle: wide: f32, clump: f32, frizz: f32, curl: f32, curls: f32, tip: Vec3
+
+public straight_hair = HairStyle{wide: 0.00022, clump: 0.55, frizz: 0.006, curl: 0, curls: 0, tip: Vec3{x: 1.25, y: 1.2, z: 1.1}}
+public wavy_hair = HairStyle{wide: 0.00022, clump: 0.7, frizz: 0.005, curl: 0.012, curls: 7, tip: Vec3{x: 1.3, y: 1.2, z: 1.1}}
+public curly_hair = HairStyle{wide: 0.00022, clump: 0.8, frizz: 0.009, curl: 0.013, curls: 17, tip: Vec3{x: 1.25, y: 1.15, z: 1.05}}
+
+# A strand as the card has it: the three moved ones it lies between, and how much it goes by
+# the second and the third. For fur `a` is the bone.
+type Strand: at: Vec3, out: Vec3, paint: Vec3, long: f32, chance: f32, a: u32, b: u32, c: u32, second: f32, third: f32
+
+# All strands of somebody's hair or fur, on the card.
+public type Wig: ribbon: Model, strands: Given, many: number, style: HairStyle
+
+# How many strands lie in a lock.
+lock = 24
+
+# A flat ribbon in `pieces`, two corners wide.
+define ribbon(pieces: number) -> Model:
+    edit m = new_mesh()
+    loop k in 0 to pieces:
+        loop side in [-1, 1]: m.corners = append(m.corners, Corner{at: vec3(side, k, 0), facing: vec3(0, 0, 1), on: vec2(side, k / pieces)})
+    loop k in 0 until pieces:
+        a = k * 2
+        m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: a + 2}), Face{a: a + 1, b: a + 3, c: a + 2})
+    Model{..model(m), reach: 0}
+
+# The hair that is seen: one strand for each of `roots`, some thousands, that goes as those of
+# `h` around it. `pieces` is how many straight pieces each is drawn in.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define wig(h: Hair, roots: list of HairRoot, style: HairStyle, pieces: number = 14) -> Wig:
+    # Any part of the list is spread over all of the head, so fewer can be drawn.
+    strands = loop r in mixed(roots): collect strand_between(h, r)
+    Wig{ribbon: ribbon(pieces), strands: keep_data(strands), many: length(strands), style: style}
+
+# In another order, lock by lock.
+define mixed(roots: list of HairRoot) -> list of HairRoot:
+    locks = length(roots) // lock
+    edit out: list of HairRoot = []
+    # A step that has nothing in common with how many they are goes through them all.
+    edit step = locks * 5 // 8 + 1
+    loop:
+        if common(step, locks) < 2: break
+        step += 1
+    loop i in 0 until locks:
+        from = i * step % locks * lock
+        loop k in 0 until lock: out = append(out, roots[from + k])
+    out
+
+define common(a: number, b: number) -> number:
+    edit x = a
+    edit y = b
+    loop:
+        if y is 0: break
+        rest = x % y
+        x = y
+        y = rest
+    x
+
+define strand_between(h: Hair, r: HairRoot) -> Strand:
+    edit best = [0, 0, 0]
+    edit far: list of f32 = [1000, 1000, 1000]
+    loop i, g in h.roots:
+        d = distance2_of(g.at, r.at)
+        if d < far[2]:
+            place = if d < far[0] then 0 else if d < far[1] then 1 else 2
+            if place < 2:
+                far[2] = far[1]
+                best[2] = best[1]
+            if place is 0:
+                far[1] = far[0]
+                best[1] = best[0]
+            far[place] = d
+            best[place] = i
+    # Those that lie another way, as on the other side of a parting, are not followed.
+    each = h.links + 1
+    tip = h.lies[best[0] * each + h.links]
+    edit much: list of f32 = [1, 0, 0]
+    loop k in 1 until 3:
+        if far[k] < 100 and distance(h.lies[best[k] * each + h.links], tip) < h.roots[best[0]].long * 0.5: much[k] = (far[0] + 0.000004) / (far[k] + 0.000004)
+    all = 1 + much[1] + much[2]
+    Strand{at: r.at, out: r.out, paint: r.paint, long: clamp(r.long / max(h.roots[best[0]].long, 0.001), 0.2, 1), chance: r.chance, a: best[0], b: best[1], c: best[2], second: much[1] / all, third: much[2] / all}
+
+define distance2_of(a: Vec3, b: Vec3) -> f32:
+    d = sub(a, b)
+    dot(d, d)
+
+# What one picture tells the card of all the strands. `least` is how wide a pixel is one metre away.
+type Tress: at: Vec3, wide: f32, turned: Quat, eye: Vec3, least: f32, tip: Vec3, clump: f32, frizz: f32, curl: f32, curls: f32, links: i32, droop: f32, time: f32, long: f32
+
+# How hair is drawn. Make it once.
+public type HairLook: seen: Look, deep: Look
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define hair_look() -> HairLook: HairLook{seen: own_form(shader_of(stand_strand), shader_of(paint_strand)), deep: own_depth(shader_of(stand_strand))}
+
+# How many of the strands are worth it from the eye: all of them near by, and a tenth far
+# away, which are then as much wider.
+define worth(many: number, away: f32, share: f32) -> number:
+    whole = many // lock
+    max(to_whole(whole * clamp(share * clamp(2.2 / max(away, 0.1), 0.1, 1), 0.02, 1)), min(whole, 1)) * lock
+
+define tress_of(w: Wig, shown: number, at: Vec3, turned: Quat, v: View, links: number, droop: f32, long: f32, fine: f32) -> Tress:
+    s = w.style
+    Tress{at: at, wide: s.wide * w.many / max(shown, 1), turned: turned, eye: v.eye.from, least: 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1), tip: s.tip, clump: s.clump, frizz: s.frizz, curl: s.curl, curls: s.curls, links: links as i32, droop: droop, time: v.time, long: long}
+
+define longest(h: Hair) -> f32:
+    edit most: f32 = 0
+    loop r in h.roots: most = max(most, r.long)
+    most
+
+# The hair as it hangs now, for `draw_scene`. With a `share` below 1 fewer strands are drawn,
+# as much wider: 0.25 is right for a phone. No strand is thinner than a pixel, and `fine` is how
+# many of those are drawn for each that is seen, sideways: `render.height / v.height`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_hair(w: Wig, h: Hair, v: View, look: HairLook, share: f32 = 1, fine: f32 = 1) -> Copies:
+    shown = worth(w.many, distance(h.at, v.eye.from), share)
+    Copies{..copies(w.ribbon, Given{..w.strands, count: shown}, matte), look: some(look.seen), depth: some(look.deep),
+        more: {"points": data(h.points), "tress": one(tress_of(w, shown, h.at, h.turned, v, h.links, 0, longest(h), fine))}}
+
+# --- Fur ---
+
+# Fur that follows bones without being moved strand by strand: `roots` say in `part` on which
+# bone they grow. It lies the way `comb` says at a place, and hangs by its own weight.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define fur(roots: list of HairRoot, comb: function(Vec3) -> Vec3, style: HairStyle, pieces: number = 4) -> Wig:
+    strands = loop r in mixed(roots): collect Strand{at: r.at, out: norm(add(r.out, comb(r.at))), paint: r.paint, long: r.long, chance: r.chance, a: r.part, b: 0, c: 0, second: 0, third: 0}
+    Wig{ribbon: ribbon(pieces), strands: keep_data(strands), many: length(strands), style: style}
+
+# How the fur on a bone leans, for where that is and how it goes.
+public type Sway: at: Vec3, lean: Vec3, speed: Vec3
+
+public define no_sway(bones: list of Copy) -> list of Sway:
+    example length(no_sway([])) is 0
+    loop b in bones: collect Sway{at: b.at, lean: vec3(0, 0, 0), speed: vec3(0, 0, 0)}
+
+# The fur on every bone swings on for `dt` seconds: it is left behind when the bone goes, and
+# leans with the wind.
+public define sway_fur(before: list of Sway, bones: list of Copy, wind: function(Vec3) -> Vec3, dt: f32) -> list of Sway:
+    example sway_fur([], [], (_p: Vec3) -> Vec3: vec3(0, 0, 0), 0.1) is []
+    if length(before) is not length(bones) or dt <= 0: return no_sway(bones)
+    edit out = before
+    loop i in 0 until length(out):
+        s = before[i]
+        went = scale(sub(bones[i].at, s.at), 1 / dt)
+        # What is suddenly somewhere else did not go there.
+        air = if dot(went, went) > 400 then vec3(0, 0, 0) else sub(wind(bones[i].at), went)
+        to = scale(air, 0.09)
+        # Springs that swing about once a second and a half.
+        part = dt * 120
+        speed = scale(add(s.speed, scale(sub(to, s.lean), part)), 1 / (1 + dt * 7 + dt * part))
+        lean = add(s.lean, scale(speed, dt))
+        long = magnitude(lean)
+        out[i] = Sway{at: bones[i].at, lean: if long > 1.2 then scale(lean, 1.2 / long) else lean, speed: speed}
+    out
+
+# How fur is drawn. Make it once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define fur_look() -> HairLook: HairLook{seen: own_form(shader_of(stand_fur), shader_of(paint_strand)), deep: own_depth(shader_of(stand_fur))}
+
+# The fur on `bones` as they are now. `droop` is how much it hangs, 0 for short fur and 1 for long.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_fur(w: Wig, bones: list of Copy, sways: list of Sway, droop: f32, v: View, look: HairLook, share: f32 = 1, fine: f32 = 1) -> Copies:
+    require length(bones) > 0 and length(bones) is length(sways)
+    shown = worth(w.many, distance(bones[0].at, v.eye.from) * 0.4, share)
+    Copies{..copies(w.ribbon, Given{..w.strands, count: shown}, matte), look: some(look.seen), depth: some(look.deep),
+        more: {"bones": data(bones), "sways": data(sways), "tress": one(tress_of(w, shown, bones[0].at, quat_none(), v, 1, droop, 0.2, fine))}}
+
+# --- On the card ---
+
+# A chance of its own for a strand and a number, from -1 to 1.
+define stray(chance: f32, n: f32) -> f32:
+    x = (chance + n * 0.137) * 91.345
+    y = (x - floor(x)) * 47.43
+    (y - floor(y)) * 2 - 1
+
+# The four points round a place on a strand that lies between three that are moved.
+define guided(points: list of Point, s: Strand, each: number, k: number) -> Vec3:
+    at = max(0, min(k, each - 1))
+    a = points[to_whole(s.a) * each + at].at
+    b = points[to_whole(s.b) * each + at].at
+    c = points[to_whole(s.c) * each + at].at
+    add(scale(a, 1 - s.second - s.third), add(scale(b, s.second), scale(c, s.third)))
+
+define stand_strand(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Strand, air: Air, points: list of Point, tress: Tress) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    on = corners[if which is 0 then face.a else if which is 1 then face.b else face.c].on
+    s = items[item]
+    # The first in the lock is what the others gather to.
+    leader = items[item // 24 * 24]
+    each = to_whole(tress.links) + 1
+    # Not all are as long, and the tips of a lock come to a point.
+    t = on.y * s.long * (0.78 + 0.22 * s.chance)
+    x = t * tress.links
+    k = to_whole(floor(min(x, tress.links - 0.001)))
+    f = x - k
+    p0 = guided(points, s, each, k - 1)
+    p1 = guided(points, s, each, k)
+    p2 = guided(points, s, each, k + 1)
+    p3 = guided(points, s, each, k + 2)
+    # Through all of the points, without a corner at any.
+    middle = scale(add(scale(p1, 2), add(scale(sub(p2, p0), f), add(scale(add(sub(scale(p0, 2), scale(p1, 5)), sub(scale(p2, 4), p3)), f * f), scale(add(sub(scale(p1, 3), p0), sub(p3, scale(p2, 3))), f * f * f)))), 0.5)
+    way = norm(add(sub(p2, p0), scale(add(sub(scale(p0, 2), scale(p1, 5)), sub(scale(p2, 4), p3)), f)))
+    root = guided(points, s, each, 0)
+    own = sub(add(tress.at, turn(tress.turned, s.at)), root)
+    lead = sub(add(tress.at, turn(tress.turned, leader.at)), root)
+    gathered = tress.clump * sqrt(t) * (0.6 + 0.4 * leader.chance)
+    beside = mix(own, lead, gathered)
+    place = add(add(middle, beside), strayed(s, leader, way, t, x, tress))
+    out = turn(tress.turned, s.out)
+    # Out from the middle of the head, and more the way it grows near the root.
+    round = sub(place, tress.at)
+    facing = norm(add(sub(round, scale(way, dot(round, way))), scale(out, 0.05)))
+    drawn_at(place, way, facing, on, s, t, tress, air)
+
+# How far a strand goes from its way: by itself, and in the curls of its lock.
+define strayed(s: Strand, leader: Strand, way: Vec3, t: f32, x: f32, tress: Tress) -> Vec3:
+    one_side = norm(cross(way, vec3(0.31, 0.2, 0.93)))
+    other = cross(way, one_side)
+    wild = tress.frizz * t
+    bend = sin(x * 0.9 + s.chance * 40)
+    a = stray(s.chance, 1) * wild + bend * wild * 0.35
+    b = stray(s.chance, 2) * wild + cos(x * 0.7 + s.chance * 70) * wild * 0.35
+    # Neighbours wind nearly together, and tight curls lock by lock.
+    root = dot(leader.at, vec3(23, 11, 19))
+    round = t * tress.curls * tress.long * 6.2832 + root + leader.chance * tress.curls * 0.25 + stray(s.chance, 3) * 0.3
+    wide = tress.curl * min(t * 4, 1) * (0.75 + 0.5 * leader.chance)
+    add(scale(one_side, a + cos(round) * wide), scale(other, b + sin(round) * wide))
+
+# The corner of a ribbon that turns its flat side to the eye. `own` is the way the strand goes.
+define drawn_at(place: Vec3, way: Vec3, facing: Vec3, on: Vec2, s: Strand, t: f32, tress: Tress, air: Air) -> Surface:
+    to = sub(tress.eye, place)
+    away = magnitude(to)
+    # Never less than a pixel, or it would flicker, and thin at the tip.
+    half = max(tress.wide * (1 - on.y * on.y * 0.75), tress.least * away * 1.1) * 0.5
+    # What the sun sees is turned to the sun.
+    toward = if air.far < 500 then air.sun else scale(to, 1 / max(away, 0.001))
+    at_edge = add(place, scale(norm(cross(way, toward)), on.x * half))
+    at = mat_vec4(air.seen, vec4(at_edge.x, at_edge.y, at_edge.z, 1))
+    # Some are lighter and some darker, and it is dark in under the others.
+    shade = 0.72 + 0.56 * s.chance
+    paint = vec3(s.paint.x * shade * (1 + (tress.tip.x - 1) * t), s.paint.y * shade * (1 + (tress.tip.y - 1) * t), s.paint.z * shade * (1 + (tress.tip.z - 1) * t))
+    light = vec3(pow(max(paint.x, 0), 2.2), pow(max(paint.y, 0), 2.2), pow(max(paint.z, 0), 2.2))
+    # Not in the blocks that light bounces in: there a strand would count as a wall.
+    seen = if air.mist < 0 then vec4(0, 0, -1, 1) else at
+    Surface{at: seen, place: at_edge, facing: facing, paint: light, on: vec2(on.x, on.y), own: way, deep: dot(sub(at_edge, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: tress.turned}
+
+define stand_fur(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Strand, air: Air, bones: list of Copy, sways: list of Sway, tress: Tress) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    on = corners[if which is 0 then face.a else if which is 1 then face.b else face.c].on
+    s = items[item]
+    leader = items[item // 24 * 24]
+    bone = bones[to_whole(s.a)]
+    root = add(bone.at, turn(bone.turned, times(s.at, bone.size)))
+    out = turn(bone.turned, s.out)
+    t = on.y
+    long = s.long * (0.7 + 0.3 * s.chance)
+    # Down by its weight and along with the air, but not into what it grows on.
+    sway = sways[to_whole(s.a)].lean
+    shiver = sin(tress.time * 3 + leader.chance * 30) * 0.12 * min(magnitude(sway), 1)
+    pulled = add(scale(sway, 1 + shiver * 2), vec3(0, 0 - tress.droop, 0))
+    into = min(dot(pulled, out), 0)
+    along = sub(pulled, scale(out, into))
+    place = add(root, scale(norm(add(out, scale(along, t))), long * t))
+    way = norm(add(out, scale(along, 2 * t)))
+    # Together with its lock when that grows on the same bone.
+    lead = add(bone.at, turn(bone.turned, times(leader.at, bone.size)))
+    same = leader.a is s.a
+    near = if same then scale(sub(lead, root), tress.clump * t * t * clamp(1 - distance(lead, root) / (long + 0.001), 0, 1)) else vec3(0, 0, 0)
+    drawn_at(add(add(place, near), strayed(s, leader, way, t, t * 3, tress)), way, out, on, s, t, tress, air)
+
+# Hair is not lit as a surface: it throws light back in a ring round each strand, once from
+# the outside, in the colour of the light, and once from the inside, in its own. Against the
+# light it glows.
+define paint_strand(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    way = norm(s.own)
+    out = norm(s.facing)
+    back = norm(sub(air.eye, s.place))
+    colour = s.paint
+    # The light goes some centimetres in, farther in fair hair.
+    lets = vec3(0.014 + colour.x * 0.04, 0.013 + colour.y * 0.04, 0.012 + colour.z * 0.04)
+    got = sun_into(s.place, air, lets, near_shade, far_shade)
+    along = dot(way, air.sun)
+    beside = sqrt(max(1 - along * along, 0))
+    round = clamp(dot(out, air.sun) * 0.6 + 0.4, 0, 1)
+    soft = scale(colour, beside * (0.25 + 0.75 * round) * 0.55)
+    half = norm(add(air.sun, back))
+    # The outer ring is moved towards the root, and the inner towards the tip.
+    first = ring(add(way, scale(out, 0.09)), half, 190)
+    second = ring(sub(way, scale(out, 0.16)), half, 26)
+    against = pow(max(0 - dot(back, air.sun), 0), 5)
+    # What has gone through many strands has lost some of its colour.
+    pale = (colour.x + colour.y + colour.z) * 0.33
+    glow = scale(mix(colour, vec3(pale, pale, pale), 0.25), against * beside * 2.6)
+    front = clamp(dot(out, air.sun) * 2 + 0.6, 0, 1)
+    shine = add(vec3(first * 0.08 * front, first * 0.08 * front, first * 0.08 * front), scale(colour, second * 0.3 * front))
+    sun = times(times(add(add(soft, glow), shine), got), air.sunlight)
+    # Darker at the root, under all the others.
+    under = 0.4 + 0.6 * clamp(s.on.y * 2.2, 0, 1)
+    k = Skin{colour: scale(colour, under), facing: norm(add(out, scale(back, 0.35))), rough: 0.75, metal: 0, glow: 0}
+    rest = lit_but_sun(k, s, air.horizon, air, lamps, open)
+    in_mist(finished(add(sun, rest), s.place, air), s.place, air, mist_picture)
+
+# How much is thrown back by a strand that goes `way`, for a light and an eye with `half`
+# between them.
+define ring(way: Vec3, half: Vec3, sharp: f32) -> f32:
+    a = dot(norm(way), half)
+    pow(max(1 - a * a, 0.0001), sharp * 0.5)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define skull() -> Mesh: lathe([vec2(0, -0.1), vec2(0.07, -0.07), vec2(0.1, 0), vec2(0.07, 0.07), vec2(0, 0.1)], 16)
+
+define on_top(p: Vec3) -> f32: if p.y > 0.03 then 0.3 else 0
+define brown(_p: Vec3) -> Vec3: vec3(0.3, 0.2, 0.1)
+define outward(p: Vec3) -> Vec3: norm(vec3(p.x, 0, p.z))
+define still_air(_p: Vec3) -> Vec3: vec3(0, 0, 0)
+
+define some_hair() -> Hair: new_hair(hair_roots(skull(), 40, on_top, brown), 10, outward, 0.3, [hard_ball(vec3(0, 0, 0), 0.2)])
+
+define wait_for(h: Hair, steps: number, wind: Vec3) -> Hair:
+    edit who = new_world()
+    edit hairs: Column<Hair> = new_column()
+    id = create(edit who)
+    put(edit hairs, who, id, h)
+    loop _i in 0 until steps: move_hairs(edit hairs, who, (_p: Vec3) -> Vec3: wind, [], 1 / 60)
+    hairs.items[0]
+
+define middle_of_tips(h: Hair) -> Vec3:
+    edit sum = vec3(0, 0, 0)
+    loop g in 0 until length(h.roots): sum = add(sum, h.points[g * (h.links + 1) + h.links].at)
+    scale(sum, 1 / length(h.roots))
+
+define test_roots_are_only_where_hair_grows():
+    roots = hair_roots(skull(), 200, on_top, brown)
+    require length(roots) > 150 and length(roots) < 210
+    loop r in roots: require r.at.y > 0.01
+
+define test_it_hangs_down_round_the_head_and_not_in_it():
+    h = wait_for(some_hair(), 60, vec3(0, 0, 0))
+    require middle_of_tips(h).y < -0.08
+    loop p in h.points: require magnitude(p.at) > 0.085
+
+define test_no_strand_gets_longer():
+    h = wait_for(some_hair(), 40, vec3(8, 0, 3))
+    loop g in 0 until length(h.roots):
+        edit long: f32 = 0
+        loop k in 0 until h.links: long += distance(h.points[g * 11 + k].at, h.points[g * 11 + k + 1].at)
+        require long < 0.33 and long > 0.27
+
+define test_wind_takes_it_along():
+    require middle_of_tips(wait_for(some_hair(), 60, vec3(9, 0, 0))).x > 0.06
+
+define test_hair_goes_along_with_the_head():
+    edit h = some_hair()
+    carry_hair(edit h, vec3(0.2, 0, 0), quat_none())
+    soon = wait_for(h, 1, vec3(0, 0, 0))
+    # The roots are there at once, and the tips are left behind for a while.
+    require distance(soon.points[0].at, add(h.lies[0], vec3(0.2, 0, 0))) < 0.0001
+    require middle_of_tips(soon).x < 0.12
+    require middle_of_tips(wait_for(soon, 180, vec3(0, 0, 0))).x > 0.16
+    carry_hair(edit h, vec3(50, 0, 0), quat_none())
+    require middle_of_tips(h).x > 49
+
+define test_a_lock_goes_with_the_hand():
+    edit h = some_hair()
+    tip = h.points[10].at
+    require grab_hair(edit h, tip, 0.05) > 0
+    pull_hair(edit h, add(tip, vec3(0.05, 0.15, 0)))
+    pulled = wait_for(h, 30, vec3(0, 0, 0))
+    require distance(pulled.points[10].at, add(tip, vec3(0.05, 0.15, 0))) < 0.06
+    h = pulled
+    drop_hair(edit h)
+    require distance(wait_for(h, 240, vec3(0, 0, 0)).points[10].at, tip) < 0.06
+
+define test_all_strands_come_once_in_their_locks():
+    roots = hair_roots(skull(), 480, on_top, brown)
+    all = mixed(roots)
+    require length(all) is length(roots) // lock * lock
+    edit sum: f32 = 0
+    edit same: f32 = 0
+    loop r in all: sum += r.chance
+    loop i in 0 until length(all): same += roots[i].chance
+    require abs(sum - same) < 0.01
+
+define test_fur_is_left_behind_and_comes_to_rest():
+    here = [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]
+    edit s = no_sway(here)
+    loop i in 1 to 20: s = sway_fur(s, [copy(vec3(i * 0.05, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))], still_air, 1 / 60)
+    require s[0].lean.x < -0.1
+    loop _i in 0 until 300: s = sway_fur(s, [copy(vec3(1, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))], still_air, 1 / 60)
+    require abs(s[0].lean.x) < 0.01
+
+define test_the_same_steps_give_the_same_answer():
+    one_time = wait_for(some_hair(), 30, vec3(3, 1, -2))
+    require one_time.points is wait_for(some_hair(), 30, vec3(3, 1, -2)).points

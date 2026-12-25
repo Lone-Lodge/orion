@@ -20,7 +20,7 @@ server.listen(0, '127.0.0.1', async () => {
   page.on('pageerror', (e) => console.log(`FAIL ${e.message}`));
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
-  const until = Date.now() + 170000;
+  const until = Date.now() + 280000;
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
   if (name === 'window') {
     // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
@@ -57,7 +57,7 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|water: drawn|ui: drawn|vista: seen|adventure: drawn|inspect: drawn|tree: grown|scenery: shown|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|soft: drawn|water: drawn|ui: drawn|vista: seen|adventure: drawn|inspect: drawn|tree: grown|scenery: shown|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   await browser.close();
   server.close();

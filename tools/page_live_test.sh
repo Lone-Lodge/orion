@@ -45,8 +45,12 @@ define paint(_g: Game, art: Art, _s: Screen) -> Art:
     art
 
 define main():
-    play(Play{title: "Drift", scene: embed "drift.scene" as Scene<Parts>, file: "drift.scene", fresh: () -> Game: Game{at: 0, speed: 1, seen: []}, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: paint})
+    play(title: "Drift", scene: embed "drift.scene" as Scene<Parts>, file: "drift.scene", fresh: () -> Game: Game{at: 0, speed: 1, seen: []}, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: paint)
 END
+
+# What `orbit ask` is told may be left out.
+sed 's/ has_now: has_now,//; /^define has_now/d' drift.or > short.or
+"$ORBIT" build short.or > short.txt 2>&1 || { cat short.txt; wrong "a game without has_now does not build"; }
 
 APP_HEADLESS=1 "$ORBIT" run --page drift.or > run.txt 2>&1 & orbit=$!
 trap 'touch "$work/done"; kill "$orbit" 2>/dev/null; wait 2>/dev/null; rm -rf "$work"' EXIT
