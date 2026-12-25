@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
+  picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
 - **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
   itself, unless something bends in another way in its shadow than where it is seen.
 - **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
