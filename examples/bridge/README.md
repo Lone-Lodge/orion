@@ -14,6 +14,7 @@ orbit ask things
 orbit ask see gull                          # where it is now, and what the file says
 orbit ask change gull sails.speed 6         # look in harbour.scene afterwards
 orbit ask back 200                          # it was there 200 steps ago
+orbit ask picture                           # the harbour from above, in build/pictures/now.png
 orbit ask go
 orbit ask stop
 ```

@@ -1,0 +1,84 @@
+# render
+
+3D on the graphics card: models by the thousand, a sun that goes round, sky, lamps, soft
+shadows and materials. Everything in it is Orion, the shaders too, so it looks the same in
+a window on Windows, Linux and Mac and in a page.
+
+```orion
+type State: render: Render, stone: Model, stones: Given
+
+define begin(_s: Screen) -> State:
+    State{render: new_render(), stone: model(stone_mesh(vec3(1, 1, 1), 0.08)), stones: keep_data(wall())}
+
+define wall() -> list of Copy:
+    loop i in 0 until 1000:
+        collect copy(vec3(i % 40, i // 40 * 0.5, 0), vec3(0.95, 0.48, 0.6), vec3(0.6, 0.58, 0.55))
+
+define frame(it: State, s: Screen) -> State:
+    edit now = it
+    v = view(s, eye_round(vec3(20, 4, 0), s.time * 0.1, 0.4, 35), day(s.time % 24))
+    draw_scene(edit now.render, v, [copies(it.stone, it.stones, matte)])
+    now
+
+define main():
+    show("Wall", 1280, 800, begin, frame)
+```
+
+- **A model once, copies by the thousand.** `model(mesh)` puts a mesh from `shape` on the
+  card, and `copies(model, items, material)` draws it wherever the items say. An item is a
+  `Copy`: place, turn, size and colour. A `Shown` from `rules` lies the same and can be
+  handed over as it is.
+- **`keep_data` for what stands still, `data` for what moves**, as in [`gpu`](../gpu/README.md).
+- **`day(hour)`** is the light at a time of day, from 0 to 24: sun, dusk, moon and stars.
+  It is a record, so change what you like: `Daylight{..day(9), fog: 80, clouds: 0.9}`.
+- **`Material`** says how `rough` it is, whether it is `metal`, if it has a `glow` of its
+  own, and how uneven the colour is, `grain`. `matte` is stone, plaster and earth.
+- **`Lamp`** shines `reach` metres around, and throws no shadow. Every pixel asks all of
+  them, so some fifty is a good number.
+- **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
+  `v.eye.from`.
+- **What one sees through comes last** in the list, with `shade: false`.
+
+## A look of your own
+
+Grass, water, lava: write how it is coloured, and let `lit` do the light.
+
+```orion
+define paint_grass(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    green = mix(vec3(0.07, 0.13, 0.02), vec3(0.2, 0.2, 0.04), noise(s.place))
+    k = Skin{colour: green, facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+
+grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(paint_grass)))}
+```
+
+It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
+`near_shade`, `far_shade`, `open`, and whatever is in `more`: `more: {"heights": given}`.
+`examples/town` has land and water made like this.
+
+| | |
+|---|---|
+| for a program | `new_render` `draw_scene` `view` `model` `copy` `copies` `matte` |
+| eye and light | `eye_round` `way_to` `day` |
+| in a look of your own | `own_look` `lit` `sun_at` `finished` `sky` `noise` |
+
+## How a picture is made
+
+1. What the sun sees, twice: sharp around what the eye looks at, coarser out to
+   `Daylight.reach` metres. That gives the shadows.
+2. How far away everything is, and from that how much sky each place sees: corners and
+   the ground under things get darker.
+3. The picture: sun, sky, lamps, mist, and what is too bright bent into what a screen shows.
+4. The glow around what is brightest, and soft edges.
+
+It is drawn with up to two pixels for each that is seen, sideways and down, and with fewer
+when the card is late. `new_render(1.5)` settles it.
+
+## What it does not do
+
+- Shadows from lamps, and more than some fifty lamps at once.
+- Mirrors that show anything but the sky.
+- Leave out what is not in the picture: everything is drawn, three or four times.
+- Things that throw shadows from more than 120 metres above what the eye looks at.
+
+`tools/screen_test.sh` looks at what it draws, natively and in a page.
