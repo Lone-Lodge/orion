@@ -5,7 +5,7 @@
 ```sh
 python3 -m venv /tmp/v && /tmp/v/bin/pip install bpy scipy
 /tmp/v/bin/python tools/mannequin/make.py <folder>            # a minute and a half
-/tmp/v/bin/python tools/mannequin/make.py <folder> clothes    # orbs/clothes/*.manne, eight minutes
+/tmp/v/bin/python tools/mannequin/make.py <folder> clothes    # kits/clothes/*.manne, eight minutes
 ```
 
 `<folder>` holds files from `makehuman/data` in

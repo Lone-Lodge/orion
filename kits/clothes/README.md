@@ -1,6 +1,6 @@
 # clothes
 
-People in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of [`mannequin`](../mannequin). The cloth was sewn wide and fell
+People in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of [`mannequin`](../../orbs/mannequin). The cloth was sewn wide and fell
 on the body, so its folds are where cloth gathers: over the hem, at the elbow and on the shoe.
 
 ```orion
@@ -23,7 +23,7 @@ draw_scene(edit r, v, scene + drawn_mannes(body, [worn]) + drawn_head(head, f, s
   `manne_build(ask_in_clothes(), 1.8)`, and not with the build of `ask_body()`.
 - **`wearing(stand, top, trousers, skin)`** gives a `Stand` its colours. The hands take the skin's, and arms that hang are
   held out from the trousers.
-- **The head** is one of [`folk`](../folk), made with `open: true`: its throat goes down in the collar.
+- **The head** is one of [`folk`](../../orbs/folk), made with `open: true`: its throat goes down in the collar.
 
 [`examples/bodies`](../../examples/bodies) has a choice between people and mannequins.
 
@@ -35,7 +35,7 @@ all corners only in a close-up.
 
 ## What it does not do
 
-The folds go with the bones and do not fall anew when somebody moves; for cloth that blows there is [`cloth`](../cloth).
+The folds go with the bones and do not fall anew when somebody moves; for cloth that blows there is [`cloth`](../../orbs/cloth).
 The clothes are in any colours, and all wear the same jeans.
 
 The clothes are made by [`tools/mannequin`](../../tools/mannequin), on the CC0 base mesh of MakeHuman.

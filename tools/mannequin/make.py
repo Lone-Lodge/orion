@@ -1,4 +1,4 @@
-"""Makes orbs/mannequin/ask.manne, embla.manne and bjorn.manne again, or with `clothes`, or one of the tops, those of orbs/clothes.
+"""Makes orbs/mannequin/ask.manne, embla.manne and bjorn.manne again, or with `clothes`, or one of the tops, those of kits/clothes.
 
 python3 tools/mannequin/make.py <folder with MakeHuman's files> [ask|embla|bjorn] [clothes|sweater|shirt|jacket]
 
@@ -50,7 +50,7 @@ def main():
         import clothes
 
         sex, muscle, weight, more = PEOPLE[name]
-        clothes.clothed(sex, muscle, weight, os.path.join(ORBS, "clothes", f"{name}_{worn[0]}"), worn[0], **more)
+        clothes.clothed(sex, muscle, weight, os.path.join(HERE, "..", "..", "kits", "clothes", f"{name}_{worn[0]}"), worn[0], **more)
     else:
         import rig
 
