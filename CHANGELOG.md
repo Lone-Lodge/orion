@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`patchwork` orb** - many meshes that are not alike, drawn as one: the squares of the ground,
+  the sea, the walls of a cave. The card still finds out piece by piece what is seen.
+  `examples/island` asks the card for some hundreds of things in a picture, not two thousand.
+- **`water` that lies still costs nothing**, and slow water is counted more seldom.
 - **Building in a running game no longer makes it stop.** A new wall across a town took up to a
   quarter of a second in one step. `rebuild_some` in `rules` builds a few lines at a time,
   `put_up` in `fracture` leaves it to the steps after it to find out what holds on to what, and
