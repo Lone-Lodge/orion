@@ -22,8 +22,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
+  picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
+- **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
+  itself, unless something bends in another way in its shadow than where it is seen.
+- **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
+  they are put together sooner, and far away a tree keeps its whole trunk.
+- **`turf` orb** - grass by the million blades. Only the ground lies in memory: the graphics card makes each blade where it
+  is drawn, and far away fewer and wider ones. `examples/meadow` is a square kilometre with more than sixty million.
 - **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
-  and the far shadows always take the simple one, also of `coarser`.
+  and the shadows take the form that is as fine as they are, also of `coarser`: a forest seen from above draws a fifth of the
+  triangles in its shadows.
 - **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
   the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
   `Render.settles` chooses whether what is nearest is found before anything is lit.

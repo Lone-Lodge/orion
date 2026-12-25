@@ -57,8 +57,8 @@ define main():
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
 - **`near_and_far(near, far, 80)`** is the same for two lists with their own items, as when a
-  simpler `mixed` house is other pieces. The light between things and the far shadows take the
-  simple form at all distances, also with `coarser`.
+  simpler `mixed` house is other pieces. The light between things and the shadows take the form
+  that is as fine as they are, also with `coarser`. `in_steps` is it for more lists than two.
 - **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
   the orb [`detail`](../detail/README.md) cuts it in pieces that get coarser step by step, and
   of each copy the card draws the pieces that are fine enough where it stands: a hundred
@@ -127,7 +127,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `near_and_far` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` |
 | a world whose middle moves | `move_picture` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
