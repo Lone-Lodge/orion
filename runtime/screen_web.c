@@ -38,6 +38,9 @@ void PAGE(card_read)(int id, void *items, int bytes);
 int PAGE(card_picture)(int width, int height, const void *pixels);
 int PAGE(card_light_picture)(int width, int height);
 int PAGE(card_picture_size)(int id);
+int PAGE(card_takes)(int format);
+int PAGE(card_layers)(int format, int width, int height, int layers, int levels);
+void PAGE(card_layers_fill)(int id, int layer, int level, int from, int at, int row);
 int PAGE(card_look)(const char *corners, int n, const char *pixels, int m, int how);
 int PAGE(card_work)(const char *turns, int n);
 void PAGE(card_give)(int slot, int id, int bytes);
@@ -110,6 +113,9 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part((i
 i64 gpu_buffer_get(i64 id, void *list) { page_card_read((int)id, (void *)list_items(list), items_bytes(list)); return 0; }
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0); }
 i64 gpu_light_picture(i64 w, i64 h) { return page_card_light_picture((int)w, (int)h); }
+i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
+i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) { return page_card_layers((int)format, (int)w, (int)h, (int)layers, (int)levels); }
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) { page_card_layers_fill((int)id, (int)layer, (int)level, (int)from, (int)at, (int)row); return 0; }
 void *gpu_pixels(i64 id) {
     int count = page_card_picture_size((int)id);
     void *list = orion_list_make_shaped(count, SHAPE_U32);

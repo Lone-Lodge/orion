@@ -1,6 +1,7 @@
 # shader - Orion functions on the graphics card.
 #
 #   Picture  colour_at  pixel_at  square_corner
+#   Layers  spread_at  change_across  change_down
 #   read_shader  shader_inputs  shader_wgsl  shader_metal  shader_spirv
 #
 # `shader_of(paint)` is a word of the compiler: it answers what the function `paint`
@@ -36,6 +37,59 @@ public define colour_at(p: Picture, u: f32, v: f32) -> Vec4:
     bottom = add4(scale4(pixel_at(p, column, row + 1), 1 - right), scale4(pixel_at(p, column + 1, row + 1), right))
     add4(scale4(top, 1 - down), scale4(bottom, down))
 
+# Pictures of one size in one input, each with smaller versions of itself: what covers a
+# surface over and over. What it says of the pixels it holds is light, not colours of a screen.
+public type Layers: width: number, height: number, layers: list of Picture
+
+# Picture number `layer` at the place `on`, which goes on for ever: 0 to 1 is once over the
+# picture and 3.2 is the same as 0.2. `across` and `down` are how much `on` changes to the next
+# pixel each way, and all of what lies between is weighed in, so that nothing flickers far away
+# or at a slant.
+public define spread_at(p: Layers, layer: number, on: Vec2, across: Vec2, down: Vec2) -> Vec4:
+    example spread_at(Layers{width: 2, height: 1, layers: [Picture{width: 2, height: 1, pixels: [vec4(0, 0, 0, 1), vec4(1, 0, 0, 1)]}]}, 0, vec2(7.75, 0.5), vec2(0, 0), vec2(0, 0)).x is 1
+    example spread_at(Layers{width: 2, height: 1, layers: [Picture{width: 2, height: 1, pixels: [vec4(0, 0, 0, 1), vec4(1, 0, 0, 1)]}]}, 0, vec2(0.25, 0.5), vec2(1, 0), vec2(0, 0)).x is 0.5
+    layer_at(p, layer, on.x, on.y, across.x, across.y, down.x, down.y)
+
+# On a card this is a word of its own, and here it takes a look at every pixel between.
+public define layer_at(p: Layers, layer: number, u: f32, v: f32, across_u: f32, across_v: f32, down_u: f32, down_v: f32) -> Vec4:
+    example layer_at(Layers{width: 1, height: 1, layers: [Picture{width: 1, height: 1, pixels: [vec4(3, 0, 0, 1)]}]}, 0, 9, -9, 0, 0, 0, 0).x is 3
+    wide = looks_for(across_u * p.width, across_v * p.height)
+    high = looks_for(down_u * p.width, down_v * p.height)
+    edit sum = vec4(0, 0, 0, 0)
+    loop j in 0 until high:
+        loop i in 0 until wide:
+            a = (i + 0.5) / wide - 0.5
+            b = (j + 0.5) / high - 0.5
+            sum = add4(sum, scale4(round_and_round(p.layers[layer], u + across_u * a + down_u * b, v + across_v * a + down_v * b), 1 / (wide * high)))
+    sum
+
+define looks_for(x: f32, y: f32) -> number:
+    clamp(to_whole(ceil(sqrt(x * x + y * y) - 0.001)), 1, 64)
+
+define round_and_round(p: Picture, u: f32, v: f32) -> Vec4:
+    x = u * p.width - 0.5
+    y = v * p.height - 0.5
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    right = x - column
+    down = y - row
+    top = add4(scale4(pixel_round(p, column, row), 1 - right), scale4(pixel_round(p, column + 1, row), right))
+    bottom = add4(scale4(pixel_round(p, column, row + 1), 1 - right), scale4(pixel_round(p, column + 1, row + 1), right))
+    add4(scale4(top, 1 - down), scale4(bottom, down))
+
+define pixel_round(p: Picture, x: number, y: number) -> Vec4:
+    p.pixels[y % p.height * p.width + x % p.width]
+
+# How much `v` changes from this pixel to the next, to the right and down. Only the step that
+# colours pixels can ask: on a processor nothing lies beside, and it is 0.
+public define change_across(v: f32) -> f32:
+    example change_across(3) is 0
+    v * 0
+
+public define change_down(v: f32) -> f32:
+    example change_down(3) is 0
+    v * 0
+
 # The corners of a square as two triangles, for `corner` 0 to 5: from -1 to 1 each way.
 public define square_corner(corner: number) -> Vec2:
     example square_corner(0) is vec2(-1, -1)
@@ -45,7 +99,7 @@ public define square_corner(corner: number) -> Vec2:
 # --- What `shader_of` wrote ---
 
 # Something a shader reads from the card's memory, by the name of its parameter.
-# `shape` is `list`, `one` or `picture`, `bytes` what an item takes, `slot` its place
+# `shape` is `list`, `one`, `picture` or `layers`, `bytes` what an item takes, `slot` its place
 # among all that a draw is given.
 public type ShaderInput: name: text, shape: text, kind: text, bytes: number, writes: truth, slot: number
 
@@ -240,6 +294,9 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
         "width" then size_text(slot_of(all, s.inputs[words[1] as number].name), "x", metal)
         "height" then size_text(slot_of(all, s.inputs[words[1] as number].name), "y", metal)
         "colour" then four_text(kind, colour_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal))
+        "spread" then four_text(kind, spread_text(slot_of(all, s.inputs[words[1] as number].name), words, metal))
+        "across" then (if metal then "dfdx({a})" else "dpdx({a})")
+        "down" then (if metal then "dfdy({a})" else "dpdy({a})")
         "pixel" then four_text(kind, pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal))
         _ then (if length(words) is 2 then "{op}({a})" else compared(op, a, b, unsigned_a, unsigned_b))
 
@@ -268,6 +325,10 @@ define size_text(slot: number, side: text, metal: truth) -> text:
 
 define colour_text(slot: number, u: text, v: text, metal: truth) -> text:
     if metal then "in.b{slot}.sample(o_smooth, float2({u}, {v}), level(0))" else "textureSampleLevel(b{slot}, smooth_, vec2f({u}, {v}), 0.0)"
+
+define spread_text(slot: number, words: list of text, metal: truth) -> text:
+    n = loop i in 2 until 9: collect "v{words[i]}"
+    if metal then "in.b{slot}.sample(o_round_and_round, float2({n[1]}, {n[2]}), uint({n[0]}), gradient2d(float2({n[3]}, {n[4]}), float2({n[5]}, {n[6]})))" else "textureSampleGrad(b{slot}, round_, vec2f({n[1]}, {n[2]}), {n[0]}, vec2f({n[3]}, {n[4]}), vec2f({n[5]}, {n[6]}))"
 
 define pixel_text(slot: number, x: text, y: text, metal: truth) -> text:
     if metal then "in.b{slot}.read(uint2(clamp(int2({x}, {y}), int2(0), int2(in.b{slot}.get_width(), in.b{slot}.get_height()) - 1)))" else "textureLoad(b{slot}, clamp(vec2i({x}, {y}), vec2i(0), vec2i(textureDimensions(b{slot})) - 1), 0)"
@@ -383,16 +444,23 @@ define counted(s: Shader, corner: text, item: text) -> text:
 # no example: a whole program - proven by tools/shader_test.sh
 public define shader_wgsl(s: Shader, all: list of ShaderInput) -> text:
     # By its name the page says what it spends its time on.
-    edit out = "// {s.name}\n{records_text(s, false)}{fours_text(s, false)}"
+    # How something changes to the next pixel may be asked where only some of them come.
+    free = if s.stage is "pixel" then "diagnostic(off, derivative_uniformity);" else ""
+    edit out = "// {s.name}\n{free}\n{records_text(s, false)}{fours_text(s, false)}"
     edit pictures = false
+    edit layers = false
     loop input in s.inputs:
         slot = slot_of(all, input.name)
         if input.shape is "picture":
             pictures = true
             out = "{out}@group(0) @binding({slot}) var b{slot}: texture_2d<f32>;\n"
+        else if input.shape is "layers":
+            layers = true
+            out = "{out}@group(0) @binding({slot}) var b{slot}: texture_2d_array<f32>;\n"
         else:
             out = "{out}@group(0) @binding({slot}) var<storage, {if input.writes then "read_write" else "read"}> b{slot}: array<{type_word(input.kind, false)}>;\n"
     if pictures: out = "{out}@group(0) @binding({length(all)}) var smooth_: sampler;\n"
+    if layers: out = "{out}@group(0) @binding({length(all) + 1}) var round_: sampler;\n"
     out = "{out}{helpers(false)}{functions_text(s, all, false)}\n"
     if s.stage is "compute":
         limit = count_text(slot_of(all, s.inputs[turns_input(s)].name), false)
@@ -406,15 +474,15 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput) -> text:
 # The shader for a Mac. The function is called `corners`, `pixels` or `turns`.
 # no example: a whole program - proven by tools/shader_test.sh
 public define shader_metal(s: Shader, all: list of ShaderInput) -> text:
-    edit out = "#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler o_smooth(filter::linear, address::clamp_to_edge);\n{records_text(s, true)}{fours_text(s, true)}"
+    edit out = "#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler o_smooth(filter::linear, address::clamp_to_edge);\nconstexpr sampler o_round_and_round(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(8));\n{records_text(s, true)}{fours_text(s, true)}"
     edit holds = "struct In \{ constant uint* sizes;"
     edit params = "constant uint* sizes [[buffer(30)]]"
     edit gives = "In in; in.sizes = sizes;"
     loop input in s.inputs:
         slot = slot_of(all, input.name)
-        word = if input.shape is "picture" then "texture2d<float>" else "device {if input.writes then "" else "const "}{type_word(input.kind, true)}*"
+        word = if input.shape is "picture" then "texture2d<float>" else if input.shape is "layers" then "texture2d_array<float>" else "device {if input.writes then "" else "const "}{type_word(input.kind, true)}*"
         holds = "{holds} {word} b{slot};"
-        params = "{params}, {word} b{slot} [[{if input.shape is "picture" then "texture" else "buffer"}({slot})]]"
+        params = "{params}, {word} b{slot} [[{if input.shape is "picture" or input.shape is "layers" then "texture" else "buffer"}({slot})]]"
         gives = "{gives} in.b{slot} = b{slot};"
     out = "{out}{holds} \};\n{helpers(true)}{functions_text(s, all, true)}\n"
     if s.stage is "compute":
@@ -459,17 +527,6 @@ define value_op(edit z: Spirv, s: Shader, op: u32, kind: text, args: list of u32
     code_op(edit z, op, [t, id] + args)
     id
 
-# To divide as if there were no numbers below zero, all of it has to be of a type without them.
-define plain_op_id(edit z: Spirv, s: Shader, op: u32, a: u32, b: u32) -> u32:
-    unsigned = remember(edit z, "unsigned", 21, [32, 0])
-    top = fresh(edit z)
-    code_op(edit z, 124, [unsigned, top, a])
-    under = fresh(edit z)
-    code_op(edit z, 124, [unsigned, under, b])
-    id = fresh(edit z)
-    code_op(edit z, op, [unsigned, id, top, under])
-    value_op(edit z, s, 124, "whole", [id])
-
 # One of the operations every card has for sines and the like.
 define math_op(edit z: Spirv, s: Shader, number: u32, args: list of u32) -> u32:
     value_op(edit z, s, 12, "real", [1, number] + args)
@@ -488,17 +545,27 @@ define type_id(edit z: Spirv, s: Shader, kind: text) -> u32:
     if kind is "truth": return remember(edit z, kind, 20, [])
     if kind is "real": return remember(edit z, kind, 22, [32])
     if kind is "whole": return remember(edit z, kind, 21, [32, 1])
+    if kind is "unsigned": return remember(edit z, kind, 21, [32, 0])
     if kind is "real4" or kind is "whole4":
         one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
         return remember(edit z, kind, 23, [one, 4])
     if kind is "real2" or kind is "whole2":
         one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
         return remember(edit z, kind, 23, [one, 2])
+    if kind is "real3" or kind is "whole3":
+        one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
+        return remember(edit z, kind, 23, [one, 3])
     if kind is "image":
         real = type_id(edit z, s, "real")
         return remember(edit z, kind, 25, [real, 1, 0, 0, 0, 1, 0])
     if kind is "sampled":
         image = type_id(edit z, s, "image")
+        return remember(edit z, kind, 27, [image])
+    if kind is "layered image":
+        real = type_id(edit z, s, "real")
+        return remember(edit z, kind, 25, [real, 1, 0, 1, 0, 1, 0])
+    if kind is "layered":
+        image = type_id(edit z, s, "layered image")
         return remember(edit z, kind, 27, [image])
     edit members: list of u32 = []
     loop field in fields_in(s, kind): members = append(members, type_id(edit z, s, split(field, ":")[1]))
@@ -601,7 +668,7 @@ define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: li
         return value_op(edit z, s, 61, kind, [spot])
     if op is "width" or op is "height":
         image = image_of(edit z, s, all, words[1])
-        size = value_op(edit z, s, 103, "whole2", [image, whole_id(edit z, s, 0)])
+        size = value_op(edit z, s, 103, if s.inputs[words[1] as number].shape is "layers" then "whole3" else "whole2", [image, whole_id(edit z, s, 0)])
         return value_op(edit z, s, 81, "whole", [size, if op is "width" then 0 else 1])
     if op is "colour":
         sampled = value_op(edit z, s, 61, "sampled", [z.known["input {input_slot(s, all, words[1])}"]])
@@ -611,6 +678,16 @@ define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: li
         # 2: at a level of its own, the full picture.
         found = value_op(edit z, s, 88, "real4", [sampled, place, 2, real_id(edit z, s, 0)])
         return four_id(edit z, s, kind, found)
+    if op is "spread":
+        sampled = value_op(edit z, s, 61, "layered", [z.known["input {input_slot(s, all, words[1])}"]])
+        edit at: list of u32 = []
+        loop k in 3 until 9: at = append(at, said_value(edit z, s, words[k]))
+        layer = value_op(edit z, s, 111, "real", [said_value(edit z, s, words[2])])
+        place = value_op(edit z, s, 80, "real3", [at[0], at[1], layer])
+        across = value_op(edit z, s, 80, "real2", [at[2], at[3]])
+        down = value_op(edit z, s, 80, "real2", [at[4], at[5]])
+        # 4: with how much the place changes each way.
+        return four_id(edit z, s, kind, value_op(edit z, s, 88, "real4", [sampled, place, 4, across, down]))
     if op is "pixel":
         image = image_of(edit z, s, all, words[1])
         zero = whole_id(edit z, s, 0)
@@ -641,6 +718,8 @@ define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: li
         return value_op(edit z, s, 169, "real", [over, up, down])
     if length(words) is 2:
         choose op:
+            "across" then return value_op(edit z, s, 207, "real", [a])
+            "down" then return value_op(edit z, s, 208, "real", [a])
             "floor" then return math_op(edit z, s, 8, [a])
             "ceil" then return math_op(edit z, s, 9, [a])
             "sin" then return math_op(edit z, s, 13, [a])
@@ -657,12 +736,18 @@ define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: li
         "frem" then return floored(edit z, s, "real", a, b, true)
         "idiv" then return floored(edit z, s, "whole", a, b, false)
         "imod" then return floored(edit z, s, "whole", a, b, true)
-        "udiv" then return plain_op_id(edit z, s, 134, a, or_one(edit z, s, b))
-        "umod" then return plain_op_id(edit z, s, 137, a, or_one(edit z, s, b))
+        "udiv" then return divided(edit z, s, 134, a, b)
+        "umod" then return divided(edit z, s, 137, a, b)
         "shl" then return value_op(edit z, s, 196, "whole", [a, low_bits(edit z, s, b)])
         "shr" then return value_op(edit z, s, 195, "whole", [a, low_bits(edit z, s, b)])
         "ushr" then return value_op(edit z, s, 194, "whole", [a, low_bits(edit z, s, b)])
         _ then value_op(edit z, s, plain_op(op), kind, [a, b])
+
+# Vulkan divides without a sign only what is said to have none, and answers the same.
+define divided(edit z: Spirv, s: Shader, op: u32, a: u32, b: u32) -> u32:
+    top = value_op(edit z, s, 124, "unsigned", [a])
+    under = value_op(edit z, s, 124, "unsigned", [or_one(edit z, s, b)])
+    value_op(edit z, s, 124, "whole", [value_op(edit z, s, op, "unsigned", [top, under])])
 
 define plain_op(op: text) -> u32:
     choose op:
@@ -746,8 +831,9 @@ define input_slot(s: Shader, all: list of ShaderInput, word: text) -> u32:
     slot_of(all, s.inputs[word as number].name)
 
 define image_of(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text) -> u32:
-    sampled = value_op(edit z, s, 61, "sampled", [z.known["input {input_slot(s, all, word)}"]])
-    value_op(edit z, s, 100, "image", [sampled])
+    layered = s.inputs[word as number].shape is "layers"
+    sampled = value_op(edit z, s, 61, if layered then "layered" else "sampled", [z.known["input {input_slot(s, all, word)}"]])
+    value_op(edit z, s, 100, if layered then "layered image" else "image", [sampled])
 
 define item_place(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text, at: u32) -> u32:
     pointer = pointer_id(edit z, s, 12, s.inputs[word as number].kind)
@@ -756,7 +842,7 @@ define item_place(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text
     id
 
 define length_of(edit z: Spirv, s: Shader, slot: number) -> u32:
-    unsigned = remember(edit z, "unsigned", 21, [32, 0])
+    unsigned = type_id(edit z, s, "unsigned")
     many = fresh(edit z)
     code_op(edit z, 68, [unsigned, many, z.known["input {slot}"], 0])
     value_op(edit z, s, 124, "whole", [many])
@@ -896,6 +982,8 @@ public define shader_spirv(s: Shader, all: list of ShaderInput) -> list of u32:
         edit id = 0
         if input.shape is "picture":
             id = global_place(edit z, s, 0, "sampled")
+        else if input.shape is "layers":
+            id = global_place(edit z, s, 0, "layered")
         else:
             item = type_id(edit z, s, input.kind)
             # Two lists of the same are one type, and it may say only once how far apart items are.
@@ -922,7 +1010,7 @@ public define shader_spirv(s: Shader, all: list of ShaderInput) -> list of u32:
     edit faces: list of u32 = []
     edit main = 0
     if s.stage is "compute":
-        whole3 = remember(edit z, "whole3", 23, [type_id(edit z, s, "whole"), 3])
+        whole3 = type_id(edit z, s, "whole3")
         pointer = remember(edit z, "pointer 1 whole3", 32, [1, whole3])
         id_place = fresh(edit z)
         global_op(edit z, 59, [pointer, id_place, 1])

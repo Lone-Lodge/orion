@@ -64,7 +64,7 @@ define reckon(i: number, edit answers: list of Answer, items: list of Item, extr
         whole: it.n // it.m * 1000 + it.n % it.m,
         rest: looped(i % 7, items),
         count: steps,
-        bits: (it.bits >> 3) ^ (it.bits & 255) ^ (it.bits // 7) ^ (it.bits % 11)}
+        bits: (it.bits >> 3) ^ (it.bits & 255) ^ (it.bits // 7) ^ (it.bits % 11) ^ (to_whole(it.bits) // 7 % 1000 as u32)}
 
 # --- Drawing ---
 
@@ -91,6 +91,17 @@ define add_one(i: number, edit xs: list of i32):
 define dimmed(s: Spot, sheet: Picture) -> Vec4:
     c = colour_at(sheet, s.uv.x * 0.5 + 0.5, s.uv.y * 0.5 + 0.5)
     vec4((c.x + c.w) * 0.1, 0 - c.y * 0.1, c.z * 0.1, 1)
+
+# --- Pictures that cover a surface ---
+
+type Asked: layer: i32, on: Vec2, across: Vec2, down: Vec2
+
+define look_up(i: number, edit found: list of Vec4, asked: list of Asked, sheets: Layers):
+    a = asked[i]
+    found[i] = scale4(spread_at(sheets, a.layer, a.on, a.across, a.down), 1 + sheets.width * 0 + sheets.height * 0)
+
+define slopes(s: Spot) -> Vec4:
+    vec4(abs(change_across(s.uv.x)) * 16, abs(change_down(s.uv.y)) * 8, change_across(s.uv.y) + change_down(s.uv.x), 1)
 
 # --- The test ---
 
@@ -213,6 +224,69 @@ define draws() -> number:
     forget(canvas)
     wrong
 
+# Two pictures of 64 by 64 in one, with their smaller versions: the first has stripes one pixel
+# wide, the second a colour for each quarter. The processor looks at every pixel between.
+define layered() -> number:
+    edit pictures: list of Picture = []
+    sheets = layers("plain", 64, 64, 2)
+    loop k in 0 until 2:
+        edit pixels: list of Vec4 = []
+        loop i in 0 until 64 * 64:
+            pixels = append(pixels, if k is 0 then vec4(i % 64 % 2, 1 - i % 64 % 2, 0, 1) else vec4(if i % 64 < 32 then 1 else 0, if i // 64 < 32 then 1 else 0, 0.2, 1))
+        pictures = append(pictures, Picture{width: 64, height: 64, pixels: pixels})
+        edit side = 64
+        loop level in 0 until level_count(64, 64):
+            words = keep_data(rows_of(pixels, side))
+            fill_layer(sheets, k, level, words)
+            forget(words)
+            if side > 1: pixels = half_of(pixels, side)
+            side = side // 2
+    asked = [
+        Asked{layer: 0, on: vec2(0.5 / 64, 0.3), across: vec2(0, 0), down: vec2(0, 0)},
+        Asked{layer: 0, on: vec2(7 + 1.5 / 64, -3.3), across: vec2(0, 0), down: vec2(0, 0)},
+        Asked{layer: 0, on: vec2(0.3, 0.3), across: vec2(8 / 64, 0), down: vec2(0, 8 / 64)},
+        Asked{layer: 0, on: vec2(0.3, 0.3), across: vec2(1, 0), down: vec2(0, 1)},
+        Asked{layer: 1, on: vec2(0.25, 0.75), across: vec2(0, 0), down: vec2(0, 0)},
+        Asked{layer: 1, on: vec2(-0.25, 1.25), across: vec2(1 / 64, 0), down: vec2(0, 1 / 64)},
+        # Seen at a slant: far along one way, near along the other.
+        Asked{layer: 1, on: vec2(0.25, 0.25), across: vec2(0, 1 / 64), down: vec2(6 / 64, 0)}]
+    room = keep_room([vec4(0, 0, 0, 0)], length(asked))
+    compute(work(shader_of(look_up)), [room, data(asked), sheets])
+    edit card: list of Vec4 = loop _a in asked: collect vec4(0, 0, 0, 0)
+    card = read_data(room, card)
+    edit here = card
+    loop i in 0 until length(asked): look_up(i, edit here, asked, Layers{width: 64, height: 64, layers: pictures})
+    edit far = ""
+    loop i in 0 until length(asked):
+        off = add4(card[i], scale4(here[i], -1))
+        if sqrt(dot4(off, off)) > 0.03: far = "{far}\n  {i} card {card[i]} processor {here[i]}"
+    forget(room)
+    forget(sheets)
+    wrong = tell("layers of pictures go on for ever and are even far away", far is "", far)
+    background(vec4(0, 0, 0, 1))
+    draw(look(shader_of(place), shader_of(slopes)), 6, 1, [data([Square{at: vec3(0, 0, 0), size: 1, colour: vec4(0, 0, 0, 0)}])])
+    s = screen_pixels()[32 * 64 + 32]
+    wrong + tell("a pixel knows how much changes to the next", abs(red(s) - 128) < 2 and abs(green(s) - 64) < 2 and blue(s) is 0, "{red(s)} {green(s)} {blue(s)}")
+
+# As `fill_layer` wants them: 64 pixels to a row, or more.
+define rows_of(pixels: list of Vec4, side: number) -> list of u32:
+    edit out: list of u32 = []
+    loop y in 0 until side:
+        loop x in 0 until row_bytes("plain", side) // 4:
+            c = if x < side then pixels[y * side + x] else vec4(0, 0, 0, 0)
+            out = append(out, (step_of(c.x) + step_of(c.y) * 256 + step_of(c.z) * 65536 + step_of(c.w) * 16777216) as u32)
+    out
+
+define step_of(x: f32) -> number: to_whole(round(x * 255))
+
+define half_of(pixels: list of Vec4, side: number) -> list of Vec4:
+    edit out: list of Vec4 = []
+    loop y in 0 until side // 2:
+        loop x in 0 until side // 2:
+            at = y * 2 * side + x * 2
+            out = append(out, scale4(add4(add4(pixels[at], pixels[at + 1]), add4(pixels[at + side], pixels[at + side + 1])), 0.25))
+    out
+
 # What is kept can be changed, grow, and be given back, many times over.
 define changes() -> number:
     edit kept = keep_data([1 as i32, 2, 3])
@@ -241,6 +315,6 @@ define main() -> number:
         error(why) then:
             print_line("SKIP no graphics card here: {why}")
             return 0
-    wrong = counts() + draws() + changes()
+    wrong = counts() + draws() + layered() + changes()
     card_stop()
     if wrong > 0 then 1 else 0
