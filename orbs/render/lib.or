@@ -21,6 +21,7 @@
 
 use detail
 use gpu
+use lamps
 use math
 use shader
 use shape
@@ -52,9 +53,6 @@ public type Material: rough: f32, metal: f32, glow: f32, grain: f32, fine: f32
 # `depth` is for a look with corners of its own that throws shadows (`own_depth`).
 # Only what is at least `from` and less than `until` metres from the eye is drawn.
 public type Copies: model: Model, items: Given, material: Material, sheet: maybe Given, look: maybe Look, more: table of Given, shade: truth, depth: maybe Look, from: f32, until: f32
-
-# A light that shines `reach` metres around. It throws no shadow.
-public type Lamp: at: Vec3, reach: f32, colour: Vec3
 
 # Who looks: from where, at what, and how wide, as the angle from the bottom of the
 # picture to its top. Shadows are sharpest around what it looks at. `lean` turns the head
@@ -236,7 +234,7 @@ public define day(hour: f32) -> Daylight:
 # of the world they hold. A record in a list has room for 256 bytes, and this is 256.
 # `cloud_wide` is how many metres of land the shadows of clouds are known for, 0 without any.
 # `mist` is how far mist is counted, 0 when there is none and below 0 when blocks are drawn.
-public type Air: seen: Mat4, eye: Vec3, time: f32, ahead: Vec3, far: f32, sun: Vec3, near_wide: f32, sunlight: Vec3, far_wide: f32, above: Vec3, fog: f32, horizon: Vec3, clouds: f32, below: Vec3, stars: f32, sun_right: Vec3, shade_size: f32, away: Vec3, sun_from: f32, near_at: Vec2, far_at: Vec2, lens: Vec2, bright: f32, lamp_count: i32, haze: f32, mist: f32, lean: f32, cloud_wide: f32
+public type Air: seen: Mat4, eye: Vec3, time: f32, ahead: Vec3, far: f32, sun: Vec3, near_wide: f32, sunlight: Vec3, far_wide: f32, above: Vec3, fog: f32, horizon: Vec3, clouds: f32, below: Vec3, stars: f32, sun_right: Vec3, shade_size: f32, away: Vec3, sun_from: f32, near_at: Vec2, far_at: Vec2, lens: Vec2, bright: f32, haze: f32, mist: f32, lean: f32, cloud_wide: f32
 
 # What a pixel is given: where in the picture, where in the world, which way it faces, its
 # colour as light, its place in a picture laid on it, its place in the thing itself in
@@ -465,6 +463,10 @@ define shade_in(shade: Picture, at: Vec3, size: f32) -> f32:
 
 # How much a light from `way` is thrown back to `back`: the soft part and the shine.
 define thrown(k: Skin, way: Vec3, back: Vec3, light: Vec3) -> Vec3:
+    if dot(k.facing, way) <= 0: return vec3(0, 0, 0)
+    times(add(scale(k.colour, (1 - k.metal) * dot(k.facing, way)), shine_of(k, way, back)), light)
+
+define shine_of(k: Skin, way: Vec3, back: Vec3) -> Vec3:
     straight = dot(k.facing, way)
     if straight <= 0: return vec3(0, 0, 0)
     seen = max(dot(k.facing, back), 0.001)
@@ -477,9 +479,7 @@ define thrown(k: Skin, way: Vec3, back: Vec3, light: Vec3) -> Vec3:
     hidden = 0.5 / max(blend(2 * straight * seen, straight + seen, a), 0.001)
     edge = fifth(1 - dot(way, half))
     f = mirror_of(k)
-    shine = scale(add(f, scale(sub(vec3(1, 1, 1), f), edge)), shape * hidden)
-    soft = scale(k.colour, (1 - k.metal) * 0.3183)
-    scale(times(add(soft, shine), light), straight * 3.14159)
+    scale(add(f, scale(sub(vec3(1, 1, 1), f), edge)), shape * hidden * straight * 3.14159)
 
 # x * x * x * x * x from 0 to 1. Two ways that are the same may be a hair more than 1 times
 # each other, and what a card says a power of less than 0 is spreads over the whole picture.
@@ -493,8 +493,8 @@ define mirror_of(k: Skin) -> Vec3:
 # The light that leaves a surface towards the eye: sun and its shadows, sky, what is thrown
 # back by the things around, and lamps.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define lit(k: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
-    lit_with(k, s, sky(thrown_back(s.place, k.facing, air), air), air, lamps, near_shade, far_shade, open)
+public define lit(k: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
+    lit_with(k, s, sky(thrown_back(s.place, k.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The way one looks after a mirror at `place` that faces `facing`.
 define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
@@ -503,12 +503,12 @@ define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
 
 # The same when what is seen in the surface, as in a mirror, is known.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
+public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     back = towards_eye(k, s, air)
     edit sun: f32 = 0
     if dot(k.facing, air.sun) > 0: sun = sun_at(s.place, s.facing, air, near_shade, far_shade)
     free = colour_at(open, s.across.x / s.across.z * 0.5 + 0.5, 0.5 - s.across.y / s.across.z * 0.5).w
-    add(scale(thrown(k, air.sun, back, air.sunlight), sun * (0.7 + 0.3 * free)), lit_but_sun(k, s, seen, air, lamps, open))
+    add(scale(thrown(k, air.sun, back, air.sunlight), sun * (0.7 + 0.3 * free)), lit_but_sun(k, s, seen, air, lamps, lamp_shade, open))
 
 # A block sends the same light everywhere, so it does not shine towards the eye.
 define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
@@ -516,7 +516,7 @@ define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
 
 # All of that but the sun: for a look that lets the sun in in its own way.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define lit_but_sun(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, open: Picture) -> Vec3:
+public define lit_but_sun(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture, open: Picture) -> Vec3:
     for_blocks = air.mist < 0
     back = towards_eye(k, s, air)
     # How much sky the place sees, and what light it gets from the things that hide the
@@ -532,14 +532,57 @@ public define lit_but_sun(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list
     f = mirror_of(k)
     faint = fifth(1 - dot(k.facing, back)) * (1 - k.rough) * (1 - k.rough)
     sum = add(sum, scale(times(add(scale(f, 1 - k.rough * 0.5), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free))
-    loop i in 0 until air.lamp_count:
-        l = lamps[i]
-        to = sub(l.at, s.place)
+    near = lamps_at(s.place, lamps)
+    loop i in 0 until near.count:
+        n = lamp_number(near, i, lamps)
+        l = lamps[n]
+        shape = lamps[n + 2]
+        # A panel shines from what is closest of it, and mirrors as the square it is.
+        to = sub(closest_on(l, shape, s.place, vec3(0, 0, 0)), s.place)
         away = magnitude(to)
         if away < l.reach:
-            fade = 1 - pow(away / l.reach, 4)
-            sum = add(sum, scale(thrown(k, scale(to, 1 / max(away, 0.001)), back, l.colour), fade * fade / (away * away + 0.25) * (0.7 + 0.3 * free)))
+            way = scale(to, 1 / max(away, 0.001))
+            if dot(k.facing, way) > 0:
+                fade = 1 - pow(away / l.reach, 4)
+                strong = fade * fade / (away * away + 0.25) * (0.7 + 0.3 * free) * aimed_at(l, shape, s.place)
+                if strong > 0.0001:
+                    light = scale(l.colour, strong * lamp_gets_to(s.place, s.facing, lamps[n + 1], lamp_shade))
+                    soft = scale(k.colour, (1 - k.metal) * dot(k.facing, way))
+                    seen_in = norm(sub(closest_on(l, shape, s.place, sub(scale(k.facing, 2 * dot(k.facing, back)), back)), s.place))
+                    sum = add(sum, times(add(soft, shine_of(k, seen_in, back)), light))
     add(sum, scale(k.colour, k.glow))
+
+# How much of a lamp's light gets to a place, 0 to 1, past what stands between. `its` is what
+# lies after the lamp in `lamps`, and `facing` the way the surface there faces, or nothing in
+# the air. For a look that adds the light of lamps in its own way.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define lamp_gets_to(place: Vec3, facing: Vec3, its: Lamp, lamp_shade: Picture) -> f32:
+    if its.reach < 0: return 1
+    # Where it was, and how far it reached, when what it sees was drawn.
+    d = sub(place, its.at)
+    size = lamp_shade.width / 12
+    texel = max(abs(d.x), max(abs(d.y), abs(d.z))) * 2 / size
+    on = on_a_face(add(d, scale(facing, texel * 1.7)))
+    # Four pixels where the faces are small, as on a telephone, and nine soft steps between sixteen where not.
+    round = if size > 150 then 1 else 0
+    x = clamp((on.x * 0.5 + 0.5) * size - 0.5, round, size - 1.001 - round)
+    y = clamp((0.5 - on.y * 0.5) * size - 0.5, round, size - 1.001 - round)
+    slot = to_whole(its.reach)
+    column = to_whole(floor(x)) + (slot % 4 * 3 + on.face % 3) * to_whole(size)
+    row = to_whole(floor(y)) + (slot // 4 * 2 + on.face // 3) * to_whole(size)
+    deep = (on.deep - texel * (0.25 + 0.35 * round) - 0.01) / its.colour.y
+    right = x - floor(x)
+    down = y - floor(y)
+    last = 1 + round
+    edit sum: f32 = 0
+    loop j in 0 - round to last:
+        tall = if j is 0 - round then 1 - down else if j is last then down else 1
+        loop i in 0 - round to last:
+            wide = if i is 0 - round then 1 - right else if i is last then right else 1
+            if read_deep(pixel_at(lamp_shade, column + i, row + j)) >= deep: sum += wide * tall
+    got = sum / ((1 + 2 * round) * (1 + 2 * round))
+    # Softer than a straight slope from one pixel to the next.
+    blend(1, got * got * (3 - 2 * got), its.colour.x)
 
 # --- Light that goes into things ---
 
@@ -578,8 +621,8 @@ define let_in(shade: Picture, at: Vec3, size: f32, wide: f32, lets: Vec3) -> Vec
 # `lets` metres of each colour, as in `sun_into`. It goes round to what faces from the sun,
 # and through what is thin.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define lit_skin(k: Skin, s: Surface, lets: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
-    rest = lit_but_sun(k, s, sky(thrown_back(s.place, k.facing, air), air), air, lamps, open)
+public define lit_skin(k: Skin, s: Surface, lets: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
+    rest = lit_but_sun(k, s, sky(thrown_back(s.place, k.facing, air), air), air, lamps, lamp_shade, open)
     got = sun_into(s.place, air, lets, near_shade, far_shade)
     straight = dot(k.facing, air.sun)
     # On something as round as a face, and what comes in on the other side.
@@ -607,7 +650,7 @@ skin_lets = Vec3{x: 0.0085, y: 0.0028, z: 0.0014}
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define skin_look() -> Look: own_look(shader_of(paint_skin))
 
-define paint_skin(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+define paint_skin(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     pores = noise_slope(scale(s.own, material.fine))
     flecks = noise(scale(s.own, material.fine * 0.035)) - 0.5
     seen = soft_step(0.7, 0.2, distance(s.place, air.eye) * air.lens.y * 0.002 * material.fine)
@@ -616,7 +659,7 @@ define paint_skin(s: Surface, air: Air, material: Material, sheet: Picture, lamp
     laid = colour_at(sheet, s.on.x, s.on.y)
     colour = times(times(s.paint, as_light(vec3(laid.x, laid.y, laid.z))), vec3(1 + flecks * 0.25 * material.grain, 1 - flecks * 0.6 * material.grain, 1 - flecks * 0.6 * material.grain))
     k = Skin{colour: colour, facing: facing, rough: clamp(material.rough + (pores.w - 0.5) * 0.2 * material.grain, 0.04, 1), metal: 0, glow: material.glow}
-    finished(lit_skin(k, s, skin_lets, air, lamps, near_shade, far_shade, open), s.place, air)
+    finished(lit_skin(k, s, skin_lets, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 # What one sees from `place` along `way`, as in a mirror: the things that are in the
 # picture, as they were in the picture before, others as the blocks that light bounces on,
@@ -723,7 +766,7 @@ define bent(x: f32) -> f32:
 
 # --- How all is drawn that has no look of its own ---
 
-define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
+define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
     small = noise_slope(scale(s.own, material.fine * 3.7))
     grain = coarse.w * 0.6 + small.w * 0.4
@@ -737,7 +780,7 @@ define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lam
     way = thrown_back(s.place, facing, air)
     edit seen = sky(way, air)
     if k.rough < 0.45: seen = mix(mirrored(s.place, way, air, depths, before, before_air, blocks), seen, soft_step(0.25, 0.45, k.rough))
-    finished(lit_with(k, s, seen, air, lamps, near_shade, far_shade, open), s.place, air)
+    finished(lit_with(k, s, seen, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 # A way to draw surfaces with colours of its own: `pixels` is `shader_of(f)`, where `f`
 # takes a `Surface` and then those it wants of `air`, `material`, `sheet`, `lamps`,
@@ -810,13 +853,13 @@ define stand_in_wind(corner: number, item: number, corners: list of Corner, face
     facing = norm(add(turn(it.turned, c.facing), vec3(0, 1.6, 0)))
     Surface{at: at, place: place, facing: facing, paint: as_light(it.paint), on: c.on, own: own, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: it.turned}
 
-define paint_blade(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+define paint_blade(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
     colour = scale(s.paint, 0.35 + 0.65 * s.on.y)
     k = Skin{colour: colour, facing: norm(s.facing), rough: 0.7, metal: 0, glow: 0}
     # Against the light the sun shines through it.
     toward = max(dot(norm(sub(s.place, air.eye)), air.sun), 0)
     through = scale(times(colour, air.sunlight), s.on.y * pow(toward, 3) * 0.9 * sun_at(s.place, vec3(0, 1, 0), air, near_shade, far_shade))
-    in_mist(finished(add(lit(k, s, air, lamps, near_shade, far_shade, open), through), s.place, air), s.place, air, mist_picture)
+    in_mist(finished(add(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), through), s.place, air), s.place, air, mist_picture)
 
 type Flat: at: Vec4, on: Vec2
 
@@ -1354,7 +1397,7 @@ define of_layer(p: Picture, on: Vec2, layer: number) -> Vec4:
     pixel_at(p, layer % 8 * mist_wide + to_whole(floor(on.x * mist_wide)), layer // 8 * mist_high + to_whole(floor(on.y * mist_high)))
 
 # The light that every metre of mist sends to the eye, and how thick it is.
-define light_mist(s: InAir, air: Air, thick: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture) -> Vec4:
+define light_mist(s: InAir, air: Air, thick: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture) -> Vec4:
     m = of_layer(thick, s.on, to_whole(s.layer + 0.5))
     if m.w <= 0.00001: return vec4(0, 0, 0, 0)
     way = sub(s.place, air.eye)
@@ -1369,12 +1412,14 @@ define light_mist(s: InAir, air: Air, thick: Picture, lamps: list of Lamp, near_
     # Mist throws most of the light on in the way it was going.
     sun_there = scale(air.sunlight, sun * (0.28 + 0.4 * pow(max(toward, 0), 3) + 1.1 * pow(max(toward, 0), 16)))
     edit light = add(sun_there, scale(mix(air.horizon, air.above, 0.5), 0.75))
-    loop i in 0 until air.lamp_count:
-        l = lamps[i]
+    near = lamps_at(s.place, lamps)
+    loop i in 0 until near.count:
+        n = lamp_number(near, i, lamps)
+        l = lamps[n]
         away = distance(l.at, s.place)
         if away < l.reach:
             fade = 1 - pow(away / l.reach, 4)
-            light = add(light, scale(l.colour, fade * fade * 0.35 / (away * away + 0.4)))
+            light = add(light, scale(l.colour, fade * fade * 0.35 / (away * away + 0.4) * aimed_at(l, lamps[n + 2], s.place) * lamp_gets_to(s.place, vec3(0, 0, 0), lamps[n + 1], lamp_shade)))
     vec4(light.x * m.x, light.y * m.y, light.z * m.z, m.w)
 
 # From the eye to the far side of each layer: the light gathered on the way, and how much
@@ -1824,13 +1869,27 @@ type Misting: look: Look, light: Look, gather: Look, cover: Look, thick: Given, 
 # as `on_sky` lays it out. They are 512 and 256 pixels wide and high.
 public type Heavens: shade: Given, sky: Given, wide: f32
 
-# What is kept from one picture to the next. `heaven` is clouds and their shadows. `fog` is the mist there is. `bounce`
+# What is kept from one picture to the next. `heaven` is clouds and their shadows. `beams` are lamps
+# that do not shine all around, spots and panels, beside those of the `View`. `fog` is the mist there is. `bounce`
 # is how well light that bounces is followed: 2 is the best, 1 is less for the card to do and
 # 0 only takes light from what is in the picture. `fine` is how many pixels are drawn for each
 # one that is seen, sideways and down: 2 is the best, and 0 lets it be chosen by how large
 # the window is and how fast the card turns out to be. `fault` is how many pixels a piece of
 # a `fine_model` may be from where it should be. `hides` leaves out what is behind other things.
-public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, edges: Look, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
+public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, beams: list of Beam, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, edges: Look, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, lit_by: LitBy
+
+# `all` lamps of this picture, how they lie on the card, `sent`, and the eye they were laid round. What their shadows are is in
+# `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
+# and `rough` room to draw one lamp's faces in. `kept` is what is known of each list of things
+# from picture to picture, and `standing` which of them stood still when `still` was drawn.
+type LitBy: all: list of Lamp, given: Given, sent: list of Lamp, placed: list of Lamp, eye: Vec3, shade: Given, still: Given, rough: Given, lay: maybe Look, slots: list of Slot, kept: list of KeptList, standing: number, turn: number
+
+# A lamp with shadows: which it is, where it stood and how far it reached when they were drawn,
+# how `strong` they are, since they come and go softly, and which faces are `left` to draw, a bit for each.
+type Slot: lamp: number, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32
+
+# How a list was the last time, and for how many pictures it has been the same.
+type KeptList: stamp: number, quiet: number
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
@@ -1852,17 +1911,18 @@ far_away = 900
 # Makes what drawing needs. Once, when the card is there.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_render(fine: f32 = 0) -> Render:
+    white = picture(1, 1, [4294967295])
     Render{
-        fine: fine, fault: 0.6, hides: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true), cutting: none, bounce: 2, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)), blank: look(shader_of(whole), shader_of(paint_black), plain: true),
+        fine: fine, fault: 0.6, hides: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true), cutting: none, bounce: 2, turned: 0, kept: 0, round: none, fog: none, heaven: none, beams: [], drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: own_look(shader_of(write_deep)), blank: look(shader_of(whole), shader_of(paint_black), plain: true),
         sky: look(shader_of(whole), shader_of(paint_sky), deep: true), lay: look(shader_of(in_corner), shader_of(as_it_is), plain: true), open: look(shader_of(whole), shader_of(see_open), plain: true),
         even: look(shader_of(whole), shader_of(even_out), plain: true), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true), spread: look(shader_of(whole), shader_of(spread_glow), light: true),
         develop: look(shader_of(whole), shader_of(develop), plain: true),
         edges: look(shader_of(whole), shader_of(mix_edges), plain: true),
-        last: look(shader_of(whole), shader_of(put_together)), white: picture(1, 1, [4294967295]), nothing: picture(1, 1, [0]),
+        last: look(shader_of(whole), shader_of(put_together)), white: white, nothing: picture(1, 1, [0]),
         near_shade: picture(shade_pixels, shade_pixels, []), far_shade: picture(shade_pixels, shade_pixels, []),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_seen)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_amount)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather))},
-        rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
+        rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: [], lit_by: no_lamps(keep_data([no_shadow]), white)}
 
 # How fine to draw: to begin with as fine as four million pixels allow, or one million on a
 # screen so dense that it is a telephone. It gets coarser when the card has been late for forty
@@ -1975,7 +2035,7 @@ define air_of(v: View) -> Air:
         above: l.above, fog: l.fog, horizon: l.horizon, clouds: l.clouds, below: l.below, stars: l.stars,
         sun_right: right, shade_size: shade_pixels, away: l.away, sun_from: floor(dot(at, l.sun) / 8) * 8 + sun_deep / 2,
         near_at: vec2(in_pixels(dot(at, right), close), in_pixels(dot(at, over), close)), far_at: vec2(in_pixels(dot(at, right), wide), in_pixels(dot(at, over), wide)),
-        lens: lens_of(v), bright: l.bright, lamp_count: length(v.lamps) as i32, haze: l.haze, mist: 0, lean: v.eye.lean, cloud_wide: 0}
+        lens: lens_of(v), bright: l.bright, haze: l.haze, mist: 0, lean: v.eye.lean, cloud_wide: 0}
 
 define give_by_name(l: Look, there: table of Given) -> list of Given:
     loop input in l.inputs:
@@ -2218,6 +2278,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     if length(r.before) is 0: r.before = [air]
     draw_shades(edit r, edit air, v, all)
     lay_in(r, r.far_shade, "shade")
+    keep_lamps(edit r, v, air, all)
     keep_blocks(edit r, v, air, all)
     choose r.round:
         some(w) then lay_in(r, w.blocks, "sky")
@@ -2239,7 +2300,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
         none then sky_alone(r)
     draw_on(here.drawn)
     background(vec4(0, 0, 0, 1))
-    there = {"mist_picture": mist_picture, "air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": if r.bounce > 0 then here.rough_open else here.open, "depths": here.depths, "before": before, "before_air": before_air, "blocks": blocks, "behind": here.behind}
+    there = {"mist_picture": mist_picture, "air": lent, "white": r.white, "lamps": r.lit_by.given, "lamp_shade": r.lit_by.shade, "near_shade": r.near_shade, "far_shade": r.far_shade, "open": if r.bounce > 0 then here.rough_open else here.open, "depths": here.depths, "before": before, "before_air": before_air, "blocks": blocks, "behind": here.behind}
     edit clear = false
     hides = hides_any(r, all)
     # What is nearest is settled first, by looks that cost nearly nothing, so that light is
@@ -2346,6 +2407,258 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     air.far_at = r.shades[1].middle
     air.far_wide = r.shades[1].wide
 
+# --- Lamps and what they see ---
+
+# A cell of no size says that there are none, and a face of no size that there are no shadows.
+define no_lamps(given: Given, white: Given) -> LitBy:
+    LitBy{all: [], given: given, sent: [], placed: [], eye: vec3(0, 0, 0), shade: white, still: white, rough: white, lay: none, slots: [], kept: [], standing: 0, turn: 0}
+
+# Whether a list is as it was: the same things, the same model, and nothing written in what it
+# reads. What a program hands over with `data` is new for each picture, and moves. A look
+# that moves its corners by the time alone, as grass in the wind, counts as still.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define stands_still(r: Render, i: number) -> truth:
+    i < length(r.lit_by.kept) and r.lit_by.kept[i].quiet > 30
+
+# A number that is another when anything about the list is, or -1 when it is lent for one picture.
+define stamp_of(c: Copies) -> number:
+    edit sum = c.items.count
+    loop g in [c.items, c.model.corners, c.model.faces]:
+        if g.id < 0: return -1
+        sum = wrapped(sum * 1000003 + g.id * 8191 + times_written(g))
+    loop _name, g in c.more:
+        if g.id < 0: return -1
+        sum = wrapped(sum * 1000003 + g.id * 8191 + times_written(g))
+    abs(sum % 1000000007)
+
+# Looks at all lists once for each picture.
+define watch_lists(edit r: Render, all: list of Copies):
+    was = r.lit_by.kept
+    r.lit_by.kept = loop i, c in all:
+        stamp = stamp_of(c)
+        collect if stamp < 0 then KeptList{stamp: stamp, quiet: 0}
+            else if i >= length(was) then KeptList{stamp: stamp, quiet: 1000}
+            else KeptList{stamp: stamp, quiet: if was[i].stamp is stamp then was[i].quiet + 1 else 0}
+
+# How many lamps have shadows, how many pixels a face is wide, and how many faces are drawn in a picture. A
+# telephone gets less, and a still all at once.
+define lamp_slots(r: Render) -> number: if r.dense then 8 else 16
+define face_pixels(r: Render) -> number: if r.dense then 128 else 192
+define faces_now(r: Render, v: View) -> number:
+    if v.step is 0 then 1000 else if r.dense or level_of(r) < 2 then 1 else 6
+
+all_faces = 63
+
+# The lamps for this picture, and the shadows of those that matter most.
+define keep_lamps(edit r: Render, v: View, air: Air, all: list of Copies):
+    r.lit_by.all = v.lamps + (loop b in r.beams: collect b.lamp)
+    if length(r.lit_by.all) is 0:
+        if length(r.lit_by.sent) > 0:
+            loop g in [r.lit_by.given, r.lit_by.shade, r.lit_by.still, r.lit_by.rough]: forget(g)
+            r.lit_by = no_lamps(keep_data([no_shadow]), r.white)
+        return
+    watch_lists(edit r, all)
+    choose_slots(edit r, v, air)
+    draw_lamp_shades(edit r, v, air, all)
+    send_lamps(edit r, v)
+
+# Gives the slots to the lamps that do most for the picture. One that has a slot keeps it until
+# another is clearly better, and its shadows go softly before it leaves it.
+define choose_slots(edit r: Render, v: View, air: Air):
+    edit w = r.lit_by
+    all = w.all
+    if length(w.slots) is 0:
+        many = lamp_slots(r)
+        size = face_pixels(r)
+        w.slots = loop _i in 0 until many: collect no_slot()
+        w.shade = picture(size * 12, size * 2 * (many // 4), [])
+        w.still = picture(size * 12, size * 2 * (many // 4), [])
+        w.rough = picture(size * 3, size * 2, [])
+        w.lay = some(look(shader_of(on_a_tile), shader_of(nearest_of), plain: true))
+    # A program may hand over its lamps in another order each time, so they are known by where they are.
+    loop k, s in w.slots:
+        if s.lamp >= 0: w.slots[k] = Slot{..s, lamp: lamp_close_to(all, s)}
+    edit worths = loop l in all: collect lamp_worth(l, v.eye.from, air.ahead)
+    loop s in w.slots:
+        if s.lamp >= 0: worths[s.lamp] = worths[s.lamp] * 1.5
+    best = most_worth(worths, length(w.slots))
+    part = if v.step is 0 then 1 else v.step / 0.35
+    loop k, s in w.slots:
+        if s.lamp < 0: w.slots[k] = no_slot()
+        else if not has(best, s.lamp):
+            left = s.strong - part
+            w.slots[k] = if left <= 0 or not s.drawn then no_slot() else Slot{..s, strong: left, age: s.age + v.step}
+        else:
+            w.slots[k] = Slot{..s, strong: if s.drawn then min(s.strong + part, 1) else 0, age: s.age + v.step}
+    loop n in best:
+        if not any(w.slots, (s: Slot) -> truth: s.lamp is n):
+            loop k, s in w.slots:
+                if s.lamp < 0:
+                    w.slots[k] = Slot{..no_slot(), lamp: n, at: all[n].at, reach: all[n].reach, left: all_faces}
+                    break
+    r.lit_by = w
+
+define no_slot() -> Slot: Slot{lamp: -1, at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0}
+
+# The lamp that `s` had in the picture before, or -1.
+define lamp_close_to(all: list of Lamp, s: Slot) -> number:
+    if s.lamp < length(all):
+        if distance(all[s.lamp].at, s.at) < 0.6: return s.lamp
+    loop i, l in all:
+        if distance(l.at, s.at) < 0.6: return i
+    -1
+
+# Which faces of which slot are drawn now.
+type Facing: slot: number, faces: list of number
+
+# First what is missing or has changed, the best lamps first. Then what moves, a little in each
+# picture: every other time by the lamp that lights the most.
+define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
+    still = loop i, c in all: collect if c.shade and stands_still(r, i) then c else nothing_of(c)
+    moving = loop i, c in all: collect if c.shade and not stands_still(r, i) then c else nothing_of(c)
+    moves = any(moving, (c: Copies) -> truth: c.items.count > 0)
+    edit standing = 0
+    loop i, k in r.lit_by.kept:
+        if still[i].items.count > 0: standing = wrapped(standing * 31 + k.stamp) % 1000000007
+    if standing is not r.lit_by.standing:
+        r.lit_by.slots = loop s in r.lit_by.slots: collect if s.lamp >= 0 then Slot{..s, left: all_faces} else s
+        r.lit_by.standing = standing
+    # One that is carried about is drawn whole each time, or its six faces would not fit.
+    waits = if faces_now(r, v) is 1 then 0.06 else 0.015
+    loop k, s in r.lit_by.slots:
+        if s.lamp >= 0:
+            l = r.lit_by.all[s.lamp]
+            if (distance(l.at, s.at) > 0.03 or l.reach is not s.reach) and (s.age >= waits or v.step is 0):
+                r.lit_by.slots[k] = Slot{..s, at: l.at, reach: l.reach, left: all_faces, age: 0}
+                draw_faces(edit r, v, air, Facing{slot: k, faces: [0, 1, 2, 3, 4, 5]}, still, moving, moves)
+    edit rest = faces_now(r, v)
+    loop k, s in r.lit_by.slots:
+        if s.lamp >= 0 and s.left > 0 and rest > 0:
+            faces = first_of(keep([0, 1, 2, 3, 4, 5], (f: number) -> truth: (s.left >> f & 1) is 1), rest)
+            draw_faces(edit r, v, air, Facing{slot: k, faces: faces}, still, moving, moves)
+            rest -= length(faces)
+    if not moves: return
+    there = keep(loop k in 0 until length(r.lit_by.slots): collect k, (k: number) -> truth: r.lit_by.slots[k].drawn)
+    loop:
+        if rest <= 0 or length(there) is 0 or v.step is 0: break
+        turn = r.lit_by.turn
+        r.lit_by.turn = turn + 1
+        many = min(faces_now(r, v), 6)
+        # Six turns by one lamp when there is one face for each.
+        round = if many is 1 then turn // 6 else turn
+        k = if round % 2 is 0 then most_lit(r, v, air, there) else there[round // 2 % length(there)]
+        draw_faces(edit r, v, air, Facing{slot: k, faces: if many is 1 then [turn % 6] else [0, 1, 2, 3, 4, 5]}, still, moving, true)
+        rest -= many
+
+define first_of(xs: list of number, n: number) -> list of number:
+    loop i in 0 until min(n, length(xs)): collect xs[i]
+
+define most_lit(r: Render, v: View, air: Air, there: list of number) -> number:
+    edit best = there[0]
+    edit most: f32 = -1
+    loop k in there:
+        s = r.lit_by.slots[k]
+        worth = if s.lamp < 0 then 0 as f32 else lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)
+        if worth > most:
+            most = worth
+            best = k
+    best
+
+# A square of one picture that is laid on another, in their pixels. `alone` is 1 when only the
+# first picture is read.
+type Tile: x: f32, y: f32, size: f32, wide: f32, high: f32, from_x: f32, from_y: f32, alone: f32
+
+type OnTile: at: Vec4, on: Vec2, alone: f32, over: Vec2
+
+define on_a_tile(corner: number, item: number, tiles: list of Tile) -> OnTile:
+    t = tiles[item]
+    c = square_corner(corner)
+    on = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)
+    OnTile{at: vec4((t.x + on.x * t.size) / t.wide * 2 - 1, 1 - (t.y + on.y * t.size) / t.high * 2, 0, 1), on: vec2(t.from_x + on.x * t.size, t.from_y + on.y * t.size), alone: t.alone, over: vec2(t.x + on.x * t.size, t.y + on.y * t.size)}
+
+# What is nearest in either: `first` where the square comes from, `second` where it goes.
+define nearest_of(s: OnTile, first: Picture, second: Picture) -> Vec4:
+    a = pixel_at(first, to_whole(floor(s.on.x)), to_whole(floor(s.on.y)))
+    if s.alone > 0.5: return a
+    b = pixel_at(second, to_whole(floor(s.over.x)), to_whole(floor(s.over.y)))
+    if read_deep(a) < read_deep(b) then a else b
+
+# What a lamp sees along some of its ways: first what stands still, which is kept, and over that
+# what moves.
+define draw_faces(edit r: Render, v: View, air: Air, which: Facing, still: list of Copies, moving: list of Copies, moves: truth):
+    s = r.lit_by.slots[which.slot]
+    anew = keep(which.faces, (f: number) -> truth: (s.left >> f & 1) is 1)
+    if length(anew) > 0:
+        draw_rough(edit r, v, air, s, anew, still)
+        lay_faces(r, which.slot, anew, r.lit_by.still, r.lit_by.rough, r.white, true)
+    if moves:
+        draw_rough(edit r, v, air, s, which.faces, moving)
+        lay_faces(r, which.slot, which.faces, r.lit_by.shade, r.lit_by.rough, r.lit_by.still, false)
+    else: lay_faces(r, which.slot, which.faces, r.lit_by.shade, r.lit_by.rough, r.white, true)
+    edit left = s.left
+    loop f in anew: left -= 1 << f
+    r.lit_by.slots[which.slot] = Slot{..s, left: left, drawn: s.drawn or left is 0, strong: if v.step is 0 and left is 0 then 1 else s.strong}
+
+define lay_faces(r: Render, slot: number, faces: list of number, on: Given, from: Given, over: Given, alone: truth):
+    size = from.width // 3
+    tiles = loop f in faces:
+        collect Tile{x: (slot % 4 * 3 + f % 3) * size, y: (slot // 4 * 2 + f // 3) * size, size: size, wide: on.width, high: on.height, from_x: f % 3 * size, from_y: f // 3 * size, alone: if alone then 1 else 0}
+    choose r.lit_by.lay:
+        some(l) then:
+            draw_on(on)
+            draw(l, 6, length(tiles), [data(tiles), from, over])
+        none then return
+
+define draw_rough(edit r: Render, v: View, air: Air, s: Slot, faces: list of number, all: list of Copies):
+    size = r.lit_by.rough.width // 3
+    pixel = s.reach * 2 / size
+    seen = if length(faces) is 1 then seen_by_lamp(s.at, s.reach, faces[0]) else mat_times(mat_flat(s.reach * 2, s.reach * 2, 0, s.reach * 2), mat_view(add(s.at, vec3(0, 0, s.reach)), s.at, vec3(0, 1, 0)))
+    reached = only_within(all, distance(v.eye.from, s.at) + s.reach)
+    # What is smaller than a pixel where the light ends is left out, but nothing close to it.
+    sort_out(edit r, reached, sight_of(seen, v.eye.from, 0, pixel * 0.12, 0, pixel * 0.25), true)
+    draw_on(r.lit_by.rough)
+    background(vec4(1, 1, 1, 1))
+    loop f in faces:
+        draw_on_part(f % 3 * size, f // 3 * size, size, size)
+        there = {"air": one(Air{..air, seen: seen_by_lamp(s.at, s.reach, f), eye: s.at, ahead: face_ahead(f), far: s.reach}), "white": r.white}
+        loop i, c in reached:
+            if c.shade and c.items.count > 0: put(deep_look(r, c), c, r.rooms[i], there)
+
+# Sends what is new. Where the lamps are is counted out only when one has moved or the eye has
+# come to other cells; colours and shadows are a small part, and nothing at all is sent when
+# nothing is new.
+define send_lamps(edit r: Render, v: View):
+    edit w = r.lit_by
+    many = length(w.all)
+    edit same = length(w.placed) is many and length(w.sent) > 0 and same_squares(w.eye, v.eye.from)
+    if same:
+        loop i, l in w.all:
+            old = w.placed[i]
+            if old.reach is not l.reach or distance(old.at, l.at) >= slack:
+                same = false
+                break
+    edit now: list of Lamp = []
+    loop i, l in w.all:
+        now = append(now, l)
+        now = append(now, no_shadow)
+        now = append(now, if i < length(v.lamps) then all_around else shape_of_beam(r.beams[i - length(v.lamps)]))
+    loop k, s in w.slots:
+        if s.lamp >= 0 and s.drawn and s.strong > 0:
+            now[s.lamp * 3 + 1] = Lamp{at: s.at, reach: k, colour: vec3(s.strong, s.reach, 0)}
+    if not same:
+        whole = lay_lamps(w.all, v.eye.from)
+        if w.given.count < length(whole):
+            forget(w.given)
+            w.given = keep_room(whole, length(whole) + length(whole) // 2)
+        write_data(w.given, 0, whole)
+        w.placed = w.all
+        w.eye = v.eye.from
+        w.sent = []
+    if now is not w.sent:
+        write_data(w.given, lamp_records(0), now)
+        w.sent = now
+    r.lit_by = w
+
 # Without what is only drawn farther away than `far`. A thing may be three times as large as its
 # model.
 define only_within(all: list of Copies, far: f32) -> list of Copies:
@@ -2401,10 +2714,10 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
         loop bounces in [false, true]:
             # A card that is late gets the light that bounces a few layers at a time, as always.
             if bounces and level_of(r) < 2: break
-            loop _i in 0 until grid_layers // each: draw_layers(edit r, edit w, v, air, all, low, cell, each, bounces)
+            loop _i in 0 until grid_layers // each: draw_layers(edit r, edit w, air, all, low, cell, each, bounces)
     else:
         many = layers_now(edit r, v, w.next)
-        if many > 0: draw_layers(edit r, edit w, v, air, all, low, cell, many, true)
+        if many > 0: draw_layers(edit r, edit w, air, all, low, cell, many, true)
     w.middle = Slab{low: vec3(low.x * cell, (low.y + grid_layers / 2) * cell, low.z * cell), cell: cell, turn: r.turned as i32}
     r.round = some(w)
 
@@ -2432,7 +2745,7 @@ define settle_light(edit r: Render, air: Given, before_air: Given):
 
 # Draws the next `count` layers of blocks: which way they face, the light that comes to them
 # from other blocks, and from that the light that leaves them, by the looks they have.
-define draw_layers(edit r: Render, edit w: Round, v: View, air: Air, all: list of Copies, low: Vec3, cell: f32, count: number, bounces: truth):
+define draw_layers(edit r: Render, edit w: Round, air: Air, all: list of Copies, low: Vec3, cell: f32, count: number, bounces: truth):
     first = w.next
     w.next = (first + count) % grid_layers
     wide = cell * grid_across
@@ -2449,7 +2762,7 @@ define draw_layers(edit r: Render, edit w: Round, v: View, air: Air, all: list o
         draw_on(w.layer_facing)
         background(vec4(0, 0, 0, 0))
         lent = one(above)
-        there = {"air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": w.layer_open, "depths": r.white, "before": w.black, "before_air": lent, "blocks": w.black, "behind": w.black, "mist_picture": r.white}
+        there = {"air": lent, "white": r.white, "lamps": r.lit_by.given, "lamp_shade": r.lit_by.shade, "near_shade": r.near_shade, "far_shade": r.far_shade, "open": w.layer_open, "depths": r.white, "before": w.black, "before_air": lent, "blocks": w.black, "behind": w.black, "mist_picture": r.white}
         loop k, c in all:
             if c.shade and c.items.count > 0: put(if has(c.more, "leafy") then look_for(r, c, w.leafy, "leafy") else look_for(r, c, w.facing, "facing"), c, r.rooms[k], there)
         draw_whole(w.bounce, w.layer_open, [lent, w.layer_facing, one(mine), w.blocks])
@@ -2503,7 +2816,7 @@ define make_mist(edit r: Render, v: View, air: Given) -> Given:
     draw_on(m.thick)
     draw(l, 6, mist_layers, give_by_name(l, there))
     draw_on(m.lit)
-    draw(m.light, 6, mist_layers, [air, m.thick, data(v.lamps), r.near_shade, r.far_shade])
+    draw(m.light, 6, mist_layers, [air, m.thick, r.lit_by.given, r.near_shade, r.far_shade, r.lit_by.shade])
     draw_on(m.gathered)
     draw(m.gather, 6, mist_layers, [air, m.lit])
     m.gathered
@@ -2675,7 +2988,7 @@ define nothing_given() -> Given:
 define a_render() -> Render:
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, edges: nothing, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
+    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, beams: [], drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, edges: nothing, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
 
 define test_only_what_stands_the_same_is_drawn_as_deep_first():
     stands = (name: text) -> Look: Look{id: 0, name: name, inputs: []}

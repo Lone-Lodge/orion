@@ -88,10 +88,10 @@ define main():
 Grass, water, lava: write how it is coloured, and let `lit` do the light.
 
 ```orion
-define paint_grass(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+define paint_grass(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     green = mix(vec3(0.07, 0.13, 0.02), vec3(0.2, 0.2, 0.04), noise(s.place))
     k = Skin{colour: green, facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
-    finished(lit(k, s, air, lamps, near_shade, far_shade, open), s.place, air)
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(paint_grass)))}
 ```
