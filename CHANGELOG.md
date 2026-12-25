@@ -160,6 +160,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A choice in one orb no longer hides a function in another.** `play(edit s, tone(3))` was refused
   when an orb had a type with the choice `play`, also one it kept to itself. A call that no choice
   in sight has room for goes to the function, or to the builtin: `round(2.6)` beside `round(text, number)`.
+- **`p: number = x` and `to_real(x)` hold 64 bits when `x` is an `f32`**, as `edit p: number = x` did.
+  They went on with 32 without a word.
 - **Two orbs may ask for the same function of C**, with an `external define` each.
 - **A list or a table may keep functions of numbers with fractions**, and one taken out answers
   with its own type. One in a field of lists was called with the fraction cut off.
