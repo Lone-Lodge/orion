@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
+  and **each place its own colours** that mix as one goes between them. Both can be seen in the
+  cave of `examples/island`.
 - **`heaven` orb** - a sky: air that scatters the light, so that dusk is red and noon is blue by
   itself, clouds with volume that go with the wind, shade the land and stand in the water, beams
   of sun between them, moon and stars. The weather of `scenery` makes the clouds of it, and the
