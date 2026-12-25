@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Faces in `face` move more like people** - a feeling comes to the brows before the mouth and to one half of the
+  face before the other, a blink takes the cheek along, and a face does small things by itself.
 - **Skin from photographs in `face`** - colour, pores and folds that were there, for young and old, and `drawn_down`:
   the fine hair along a hairline, that one sees through. Brows and lashes are as thin as they are.
 - **`mixed` in `render`** - many models as one, so that things of all kinds lie in one list. The
