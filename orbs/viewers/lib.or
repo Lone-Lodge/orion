@@ -1,0 +1,369 @@
+# viewers - those who watch somebody play take part in the game: what they write, give and
+# vote for on Twitch or TikTok LIVE comes to the game as key presses do.
+#
+#   viewers_of  pretend_viewers  let_viewers_in  viewers_now  close_viewers  Viewers
+#   viewers_in  viewer_event  Viewer  ViewerDid  word_of
+#   Vote  new_vote  count_vote  votes_for  won_by
+#
+#   edit watching = viewers_of("twitch:somebody")
+#   s = let_viewers_in(edit watching, s)        once a picture, before the steps
+#   loop v in viewers_in(s): ...                in the step
+#
+# See README.md.
+
+use json
+use outside
+use window
+
+# What one of them did. `said` is chat, `gave` a gift, Bits too, and `came` a raid: `many`
+# viewers from somebody else's stream.
+public type ViewerDid: said, gave, subscribed, followed, liked, shared, came
+
+# `who` is the name to show, and `words` what was written, or what a gift is called. `many` is
+# how many gifts, likes, months or people, and `worth` what a gift cost in Bits or in coins.
+# `helps` is whether they are the streamer or a moderator. Names and words are from strangers:
+# they are cut short and hold no line ends, but nobody has read them.
+public type Viewer: who: text, did: ViewerDid, words: text, many: number, worth: number, helps: truth, service: text
+
+type Pretended: words: list of text, a_minute: f32, owed: f32, seed: number
+
+# Belongs outside of the game's own value, as what is on the graphics card does.
+public type Viewers: service: text, channel: text, line: OpenLine, rest: text, heard_ms: number, is_in: truth, pretended: Pretended, why: text
+
+# More than this in one picture, and the first of them are let go.
+most_viewers_a_turn = 200
+longest_name = 25
+longest_words = 200
+# Twitch asks whether one is there every five minutes or so.
+longest_silence = 420000
+
+# `twitch:channel` reads the open chat of anybody's channel, without a key or an account.
+# `tiktok` takes TikTok LIVE from the program TikFinity on the same computer. `at` is another
+# address to find the service at, as in a test.
+# no example: reaches out - proven by tools/outside_test.sh
+public define viewers_of(source: text, at: text = "") -> Viewers uses net, clock:
+    halves = split(source, ":")
+    service = lower(trim(halves[0]))
+    channel = if length(halves) > 1 then channel_name(halves[1]) else ""
+    nowhere = no_viewers(service, channel)
+    if service is "twitch":
+        if channel is "": return Viewers{..nowhere, why: "`{source}` names no channel: write twitch:channel"}
+        usual = if in_page() then "wss://irc-ws.chat.twitch.tv:443" else "tcp://irc.chat.twitch.tv:6667"
+        return with_line(nowhere, if at is "" then usual else at)
+    if service is "tiktok": return with_line(nowhere, if at is "" then "ws://localhost:21213/" else at)
+    Viewers{..nowhere, why: "`{service}` is no service that is known here: there is twitch and tiktok"}
+
+define with_line(v: Viewers, address: text) -> Viewers:
+    line = line_to(address)
+    Viewers{..v, line: line, why: line.why, heard_ms: to_whole(monotonic_ms())}
+
+define no_viewers(service: text, channel: text) -> Viewers:
+    Viewers{service: service, channel: channel, line: no_line(), rest: "", heard_ms: 0, is_in: false, pretended: Pretended{words: [], a_minute: 0, owed: 0, seed: 1}, why: ""}
+
+# Viewers that are not there, to try a game with: they write one of `words` now and then,
+# and some give and follow. The same `seed` gives the same ones.
+public define pretend_viewers(words: list of text, a_minute: number = 60, seed: number = 1) -> Viewers:
+    example viewers_now(pretend_viewers(["left", "right"])) is "pretended viewers"
+    Viewers{..no_viewers("pretend", ""), pretended: Pretended{words: words, a_minute: a_minute, owed: 0, seed: max(1, seed)}, is_in: true}
+
+# "https://twitch.tv/Somebody", "@Somebody" and "#somebody" are all `somebody`.
+define channel_name(said: text) -> text:
+    names = split(trim(said), "/")
+    plain = lower(names[length(names) - 1])
+    keep_plain(plain)
+
+define keep_plain(name: text) -> text:
+    text_of(loop b in bytes_of(name) where b >= 97 and b <= 122 or b >= 48 and b <= 57 or b is 95: b)
+
+# How it goes, in a few words to show the one who streams.
+public define viewers_now(v: Viewers) -> text:
+    example viewers_now(viewers_of("radio:me")) is "`radio` is no service that is known here: there is twitch and tiktok"
+    if v.why is not "": v.why
+    else if v.service is "pretend": "pretended viewers"
+    else if v.is_in: if v.service is "twitch" then "listening to {v.channel} on Twitch" else "listening to TikTok LIVE through TikFinity"
+    else if v.line.is_open: "looking for {v.channel} on Twitch"
+    else if v.service is "tiktok": "TikFinity is not running on this computer"
+    else: "calling Twitch"
+
+# no example: hangs up - proven by tools/outside_test.sh
+public define close_viewers(edit v: Viewers) uses net:
+    hang_up(edit v.line)
+    v.why = "closed"
+
+# The same Screen, with what the viewers have done among its events. Once a picture.
+# no example: hears the net - proven by tools/outside_test.sh
+public define let_viewers_in(edit v: Viewers, s: Screen) -> Screen uses net, clock, random:
+    seen = heard_from(edit v, s.step)
+    if length(seen) is 0: return s
+    # What is newest counts, when all cannot come in.
+    last = part(seen, max(0, length(seen) - most_viewers_a_turn), length(seen))
+    Screen{..s, events: s.events + (loop viewer in last: viewer_event(viewer))}
+
+# As a key press, so that a game that is played again, or goes back in time, gets it again.
+public define viewer_event(viewer: Viewer) -> Event:
+    example viewer_event(somebody("Bo", said, "hi")).what is "viewer"
+    Event{what: "viewer", key: pack(viewer), x: 0, y: 0}
+
+# A viewer that says something, for tests and for `viewer_event`.
+public define somebody(who: text, did: ViewerDid, words: text = "", many: number = 1) -> Viewer:
+    example somebody("Bo", came, many: 20).many is 20
+    Viewer{who: who, did: did, words: words, many: many, worth: 0, helps: false, service: "pretend"}
+
+public define viewers_in(s: Screen) -> list of Viewer:
+    edit out: list of Viewer = []
+    loop e in s.events:
+        if e.what is "viewer": choose e.key as result Viewer:
+            ok(viewer) then
+                out = append(out, viewer)
+            error(_why) then
+                continue
+    out
+
+# What is written as a command: "!Storm please" is "storm". Without a `!` it is "".
+public define word_of(viewer: Viewer) -> text:
+    example word_of(somebody("Bo", said, "!Storm please")) is "storm"
+    example word_of(somebody("Bo", said, "storm")) is ""
+    if viewer.did is said and starts_with(viewer.words, "!"): lower(part(split(viewer.words, " ")[0], 1, length(viewer.words)))
+    else: ""
+
+# --- What has come ---
+
+define heard_from(edit v: Viewers, seconds: number) -> list of Viewer:
+    if v.service is "pretend": return pretended(edit v.pretended, seconds)
+    edit out: list of Viewer = []
+    if v.why is not "": return out
+    now_ms = to_whole(monotonic_ms())
+    loop it in news_from(edit v.line):
+        v.heard_ms = now_ms
+        choose it:
+            opened then
+                v.rest = ""
+                if v.service is "tiktok": v.is_in = true
+                else: _ = tell_line(edit v.line, "CAP REQ :twitch.tv/tags twitch.tv/commands\r\nPASS nobody\r\nNICK justinfan{10000 + secure_bytes(1)[0] * 300 + secure_bytes(1)[0]}\r\nJOIN #{v.channel}\r\n")
+            told(words) then
+                if v.service is "tiktok": out = out + tiktok_said(words)
+                else: hear_twitch(edit v, words, edit out)
+            lost(_why) then
+                v.is_in = false
+    # A line can be dead without anybody having said so.
+    if v.service is "twitch" and v.line.is_open and now_ms - v.heard_ms > longest_silence:
+        address = v.line.address
+        hang_up(edit v.line)
+        v.line = line_to(address)
+        v.heard_ms = now_ms
+        v.is_in = false
+    out
+
+define hear_twitch(edit v: Viewers, words: text, edit out: list of Viewer):
+    rows = split(v.rest + words, "\n")
+    # The last row is not whole yet. One that never ends is not from Twitch.
+    v.rest = rows[length(rows) - 1]
+    if bytes_count(v.rest) > 65536: v.rest = ""
+    loop row in part(rows, 0, length(rows) - 1):
+        chat = chat_row(trim(row))
+        if chat.command is "PING": _ = tell_line(edit v.line, "PONG :{chat.words}\r\n")
+        if chat.command is "ROOMSTATE": v.is_in = true
+        choose twitch_said(chat):
+            some(viewer) then
+                out = append(out, viewer)
+            none then
+                continue
+
+# `@tag=a;other=b :nick!user@host COMMAND #channel :words`
+type ChatRow: tags: table of text, from: text, command: text, words: text
+
+define chat_row(row: text) -> ChatRow:
+    edit rest = row
+    edit tags: table of text = {}
+    if starts_with(rest, "@"):
+        cut = index_of(rest, " ")
+        if cut < 0: return ChatRow{tags: tags, from: "", command: "", words: ""}
+        loop tag in split(part(rest, 1, cut), ";"):
+            middle = index_of(tag, "=")
+            if middle > 0: tags[part(tag, 0, middle)] = part(tag, middle + 1, length(tag))
+        rest = trim(part(rest, cut + 1, length(rest)))
+    edit from = ""
+    if starts_with(rest, ":"):
+        cut = index_of(rest, " ")
+        if cut < 0: return ChatRow{tags: tags, from: "", command: "", words: ""}
+        from = split(part(rest, 1, cut), "!")[0]
+        rest = part(rest, cut + 1, length(rest))
+    colon = index_of(rest, " :")
+    asked = if starts_with(rest, "PING :") then part(rest, 6, length(rest)) else if colon < 0 then "" else part(rest, colon + 2, length(rest))
+    ChatRow{tags: tags, from: from, command: split(rest, " ")[0], words: asked}
+
+define twitch_said(chat: ChatRow) -> maybe Viewer:
+    tags = chat.tags
+    name = get_or(tags, "display-name", "")
+    who = tidy(if name is "" then chat.from else name, longest_name)
+    badges = get_or(tags, "badges", "")
+    helps = get_or(tags, "mod", "0") is "1" or contains(badges, "broadcaster/")
+    one = Viewer{who: who, did: said, words: tidy(chat.words, longest_words), many: 1, worth: 0, helps: helps, service: "twitch"}
+    if chat.command is "PRIVMSG":
+        bits = whole_in(tags, "bits")
+        return some(if bits > 0 then Viewer{..one, did: gave, words: "Bits", many: bits, worth: bits} else one)
+    if chat.command is not "USERNOTICE": return none
+    kind = get_or(tags, "msg-id", "")
+    if kind is "sub" or kind is "resub": return some(Viewer{..one, did: subscribed, many: max(1, whole_in(tags, "msg-param-cumulative-months"))})
+    # Many at once are told of one by one too, and only those are counted.
+    if kind is "subgift" or kind is "anonsubgift": return some(Viewer{..one, did: gave, words: "subscription", many: 1})
+    if kind is "raid": return some(Viewer{..one, did: came, many: whole_in(tags, "msg-param-viewerCount")})
+    none
+
+define whole_in(tags: table of text, key: text) -> number:
+    said_there = get_or(tags, key, "")
+    if said_there is not "" and length(said_there) < 10 and is_number(said_there) then max(0, to_whole(said_there as number)) else 0
+
+# TikFinity says `{"event": "chat", "data": {...}}`, in the words of TikTok-Live-Connector.
+define tiktok_said(words: text) -> list of Viewer:
+    edit it = jnull()
+    choose json_tree(words):
+        ok(read) then
+            it = read
+        error(_why) then
+            return []
+    kind = json_words(json_in(it, "event"), "")
+    data = json_in(it, "data")
+    person = if json_words(json_in(data, "uniqueId"), "") is "" and json_words(json_in(data, "nickname"), "") is "" then json_in(data, "user") else data
+    login = json_words(json_in(person, "uniqueId"), "")
+    who = tidy(json_words(json_in(person, "nickname"), login), longest_name)
+    one = Viewer{who: if who is "" then tidy(login, longest_name) else who, did: said, words: "", many: 1, worth: 0, helps: is_true(json_in(data, "isModerator")), service: "tiktok"}
+    if kind is "chat": return [Viewer{..one, words: tidy(json_words(json_in(data, "comment"), ""), longest_words)}]
+    if kind is "gift":
+        # One that is pressed again and again tells how many so far, and at last that it is all.
+        if whole_of(data, "giftType", 0) is 1 and not is_true(json_in(data, "repeatEnd")): return []
+        many = max(1, whole_of(data, "repeatCount", 1))
+        return [Viewer{..one, did: gave, words: tidy(json_words(json_in(data, "giftName"), "gift"), longest_name), many: many, worth: many * whole_of(data, "diamondCount", 0)}]
+    if kind is "like": return [Viewer{..one, did: liked, many: max(1, whole_of(data, "likeCount", 1))}]
+    if kind is "follow": return [Viewer{..one, did: followed}]
+    if kind is "share": return [Viewer{..one, did: shared}]
+    if kind is "subscribe": return [Viewer{..one, did: subscribed}]
+    []
+
+define is_true(j: Json) -> truth: json_stringify(j) is "true" or json_real(j, 0) is 1
+
+define whole_of(data: Json, key: text, other: number) -> number:
+    x = json_real(json_in(data, key), other)
+    if x >= 0 and x < 1000000000 then to_whole(x) else other
+
+# One line, without what is not to be seen, and not longer than there is room for.
+define tidy(words: text, most: number) -> text:
+    edit plain = words
+    if has_hidden(words): plain = text_of(loop b in bytes_of(words): collect (if b < 32 or b is 127 then 32 else b))
+    # Signs that turn the way of writing around would turn the game's own words too.
+    if contains(plain, text_of([226, 128])) or contains(plain, text_of([226, 129])):
+        loop last in 170 to 174: plain = replace(plain, text_of([226, 128, last]), "")
+        loop last in 166 to 169: plain = replace(plain, text_of([226, 129, last]), "")
+    plain = trim(plain)
+    if length(plain) > most then "{part(plain, 0, most - 1)}…" else plain
+
+define has_hidden(words: text) -> truth:
+    loop i in 0 until bytes_count(words):
+        b = byte_at(words, i)
+        if b < 32 or b is 127: return true
+    false
+
+# --- Pretended ones ---
+
+define pretended(edit p: Pretended, seconds: number) -> list of Viewer:
+    p.owed = p.owed + p.a_minute * min(seconds, 1) / 60
+    edit out: list of Viewer = []
+    loop:
+        if p.owed < 1: break
+        p.owed = p.owed - 1
+        roll = next_roll(edit p)
+        names = ["Alva", "Bosse", "Cilla", "Dag", "Ebba", "Folke", "Greta", "Hugo", "Iris", "Jon", "Kajsa", "Love", "Maja", "Nils", "Olle", "Pia"]
+        who = "{names[roll % 16]}{next_roll(edit p) % 90 + 10}"
+        kind = roll // 16 % 20
+        if kind is 0: out = append(out, somebody(who, followed))
+        else if kind is 1: out = append(out, Viewer{..somebody(who, gave, "Rose", next_roll(edit p) % 5 + 1), worth: 5})
+        else if length(p.words) > 0: out = append(out, somebody(who, said, p.words[next_roll(edit p) % length(p.words)]))
+    out
+
+define next_roll(edit p: Pretended) -> number:
+    p.seed = (p.seed * 48271) % 2147483647
+    p.seed // 8
+
+# --- Votes ---
+
+# Everybody has one vote and may change it. It is data like the rest of the game.
+public type Vote: choices: list of text, by: table of number
+
+public define new_vote(choices: list of text) -> Vote:
+    example votes_for(new_vote(["sun", "rain"])) is [0, 0]
+    Vote{choices: choices, by: {}}
+
+# Counts what a viewer writes: a choice, or its number from 1, with or without a `!`.
+public define count_vote(vote: Vote, viewer: Viewer) -> Vote:
+    example votes_for(count_vote(new_vote(["sun", "rain"]), somebody("Bo", said, "!Rain"))) is [0, 1]
+    example votes_for(count_vote(new_vote(["sun", "rain"]), somebody("Bo", said, "1"))) is [1, 0]
+    if viewer.did is not said: return vote
+    wanted = lower(trim(replace(viewer.words, "!", "")))
+    edit out = vote
+    loop i, choice in vote.choices:
+        if wanted is lower(choice) or wanted is "{i + 1}": out.by["{viewer.service}:{viewer.who}"] = i
+    out
+
+public define votes_for(vote: Vote) -> list of number:
+    example length(votes_for(new_vote(["a", "b", "c"]))) is 3
+    edit out = loop _choice in vote.choices: collect 0
+    loop _who, i in vote.by: out[i] = out[i] + 1
+    out
+
+# The place of the choice with most votes, the first of those that have as many, or -1 when
+# nobody has voted.
+public define won_by(vote: Vote) -> number:
+    example won_by(new_vote(["a", "b"])) is -1
+    edit best = -1
+    edit most = 0
+    loop i, n in votes_for(vote):
+        if n > most:
+            most = n
+            best = i
+    best
+
+# --- Tests ---
+
+define test_twitch_is_read():
+    a = twitch_said(chat_row("@badges=broadcaster/1;color=#0D4200;display-name=ronni;mod=0 :ronni!ronni@ronni.tmi.twitch.tv PRIVMSG #ronni :hello : there"))
+    require a is some(Viewer{who: "ronni", did: said, words: "hello : there", many: 1, worth: 0, helps: true, service: "twitch"})
+    b = twitch_said(chat_row("@badges=staff/1,bits/1000;bits=100;display-name=;mod=1 :ronni!ronni@ronni.tmi.twitch.tv PRIVMSG #ronni :cheer100"))
+    require b is some(Viewer{who: "ronni", did: gave, words: "Bits", many: 100, worth: 100, helps: true, service: "twitch"})
+    c = twitch_said(chat_row("@display-name=TestChannel;login=testchannel;mod=0;msg-id=raid;msg-param-viewerCount=15 :tmi.twitch.tv USERNOTICE #other"))
+    require c is some(Viewer{who: "TestChannel", did: came, words: "", many: 15, worth: 0, helps: false, service: "twitch"})
+    d = twitch_said(chat_row("@display-name=ronni;msg-id=resub;msg-param-cumulative-months=6 :tmi.twitch.tv USERNOTICE #dallas :Great stream -- keep it up!"))
+    require d is some(Viewer{who: "ronni", did: subscribed, words: "Great stream -- keep it up!", many: 6, worth: 0, helps: false, service: "twitch"})
+    ping = chat_row("PING :tmi.twitch.tv")
+    require ping.command is "PING" and ping.words is "tmi.twitch.tv"
+
+define test_nothing_a_stranger_sends_stops_the_game():
+    loop row in ["", "@", ":", " ", "@a", "@a=b", "@a=b :c", ":a PRIVMSG", "PRIVMSG", "@bits=9999999999999999999999 :a!a PRIVMSG #a :x", "@bits=-4;=;;= :a!a PRIVMSG #a :x", "@msg-id=raid;msg-param-viewerCount=1.5 :a USERNOTICE #a"]:
+        _ = twitch_said(chat_row(row))
+    loop words in ["", "[]", "\{", "\{\}", "\{\"event\": 4\}", "\{\"event\": \"gift\", \"data\": 7\}", "\{\"event\": \"gift\", \"data\": \{\"repeatCount\": -1e300, \"giftName\": \{\}\}\}", "\{\"event\": \"chat\", \"data\": \{\"comment\": null\}\}"]:
+        _ = tiktok_said(words)
+
+define test_tiktok_is_read():
+    require tiktok_said("\{\"event\": \"chat\", \"data\": \{\"comment\": \"rain\", \"nickname\": \"Bo\", \"uniqueId\": \"bo1\"\}\}") is [Viewer{..somebody("Bo", said, "rain"), service: "tiktok"}]
+    require tiktok_said("\{\"event\": \"chat\", \"data\": \{\"comment\": \"rain\", \"user\": \{\"uniqueId\": \"bo1\"\}\}\}") is [Viewer{..somebody("bo1", said, "rain"), service: "tiktok"}]
+    gift = "\{\"event\": \"gift\", \"data\": \{\"uniqueId\": \"bo\", \"giftName\": \"Rose\", \"giftType\": 1, \"diamondCount\": 2, \"repeatCount\": 5, \"repeatEnd\": "
+    require tiktok_said("{gift}false\}\}") is []
+    require tiktok_said("{gift}true\}\}") is [Viewer{..somebody("bo", gave, "Rose", 5), worth: 10, service: "tiktok"}]
+
+define test_words_are_cut_and_tidied():
+    require tidy(" a\tb{text_of([226, 128, 174])}c\n", 10) is "a bc"
+    require tidy("räksmörgåsar", 5) is "räks…"
+    require channel_name(" https://www.twitch.tv/Some_Body2 ") is "some_body2"
+    require channel_name("a\r\nQUIT") is "aquit"
+
+define test_each_has_one_vote():
+    edit vote = new_vote(["storm", "sun"])
+    loop v in [somebody("A", said, "storm"), somebody("B", said, "2"), somebody("A", said, "!sun"), somebody("C", said, "3"), somebody("D", gave, "sun")]: vote = count_vote(vote, v)
+    require votes_for(vote) is [0, 2] and won_by(vote) is 1
+
+define test_viewers_come_as_events():
+    nobody = Screen{width: 1, height: 1, scale: 1, time: 0, step: 0.5, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit a = pretend_viewers(["left", "right"], 600, 7)
+    edit b = pretend_viewers(["left", "right"], 600, 7)
+    seen = viewers_in(let_viewers_in(edit a, nobody))
+    require length(seen) is 5 and seen is viewers_in(let_viewers_in(edit b, nobody))
+    require viewers_in(Screen{..nobody, events: [Event{what: "viewer", key: "what is this", x: 0, y: 0}]}) is []
