@@ -28,8 +28,10 @@ The pass takes the finished IR and turns
 
 - `xs[i].at.x` into a read of those four bytes,
 - `xs[i] = Body{..xs[i], at: p}` into writes of the fields, with no record made,
-- a record that is made and only read from into its fields.
+- a record that is made and only read from into its fields,
+- an `edit` variable of a record that is only set and read into a variable per number.
 
+A variable that is handed on whole stays whole, and so does one that takes a parameter.
 A record that is kept, returned or handed to a function is made as before: reading
 one whole from a list copies it.
 

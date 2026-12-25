@@ -43,7 +43,7 @@ type Kind: sprout: Sprout, herb: truth, close: Model, simple: Model, stock: Stoc
 
 type Looks: ground: Look, ground_depth: Look, water: Look, far: Look, far_depth: Look, tree: Look, tree_depth: Look, shift: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, spots: Given, net: Model, kinds: list of Kind, tufts: Copies, looks: Looks, turn: number
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, spots: Given, net: Model, kinds: list of Kind, tufts: Copies, looks: Looks, turn: number
 
 # Far under any ground.
 no_water = -10000
@@ -75,6 +75,7 @@ public define new_vista(far: f32 = 12000, room: number = 700) -> Vista:
     Vista{
         home: Home{east: 0, south: 0}, eye: vec3(0, 0, 0), over: 0,
         ground: new_roam(finest, sizes, far, room), woods: new_roam(wood_wide, 1, wood_far, 260), herbs: new_roam(herb_wide, 1, herb_far, 60),
+        ground_begun: nothing_begun(), woods_begun: nothing_begun(), herbs_begun: nothing_begun(),
         spots: keep_room(spots, room * corner_count), net: net_model(), kinds: kinds, tufts: grass(kinds[length(kinds) - 1].stock.given),
         looks: Looks{
             ground: own_form(shader_of(stand_ground), shader_of(paint_ground)), ground_depth: own_depth(shader_of(stand_ground)),
@@ -197,33 +198,51 @@ define pack_paint(c: Vec3) -> u32:
 
 define eight(x: f32) -> number: to_whole(clamp(x, 0, 1) * 255 + 0.5)
 
+# Some rows of the ground of a square: what takes time, so that no picture has to wait for
+# all of it. `wooded` is packed as on the card.
+type Rows: strip: Strip, paints: list of u32, wooded: list of u32
+
+strips = 3
+strip_rows = 11
+
+define rows_of(t: Terrain, s: Square, n: number) -> Rows:
+    first = n * strip_rows
+    strip = tile_strip(t, Place{coarse: s.size, i: s.i, k: s.k}, first, strip_rows)
+    # Close by the trees are there themselves.
+    if s.size < 3:
+        plain = loop c in strip.paints: collect pack_paint(c)
+        return Rows{strip: strip, paints: plain, wooded: plain}
+    # They are asked for in every other place, from the row above to the row below.
+    from = first // 2
+    step = 1 << s.size
+    trees = loop m in 0 until 17 * ((first + strip_rows) // 2 - from + 1):
+        collect trees_over(t, vec3((s.i * cells + m % 17 * 2) * step, 0, (s.k * cells + (from + m // 17) * 2) * step))
+    under = loop m, c in strip.paints: collect pack_paint(under_trees(c, trees, m % across, first + m // across - from * 2))
+    Rows{strip: strip, paints: loop c in strip.paints: collect pack_paint(c), wooded: under}
+
 # The ground of a square as the card takes it. `last` is for the largest squares, which
 # never turn into something coarser.
-define field_of(t: Terrain, s: Square, last: truth) -> Field:
-    tile = make_tile(t, Place{coarse: s.size, i: s.i, k: s.k}, false)
-    wet = length(tile.water.corners) > 0
-    edit low = tile.heights[0]
+define field_of(rows: list of Rows, last: truth) -> Field:
+    edit high: list of f32 = []
+    loop r in rows: high = high + r.strip.heights
+    edit low = high[0]
     edit top = low
-    # Close by the trees are there themselves.
-    trees = if s.size < 3 then [] else loop n in 0 until 17 * 17:
-        collect trees_over(t, vec3((s.i * cells + n % 17 * 2) * tile.step, 0, (s.k * cells + n // 17 * 2) * tile.step))
+    edit wet = false
     edit water: list of f32 = []
     edit spots: list of VistaSpot = []
-    loop n, h in tile.heights:
-        up = tile.ground.corners[n].facing
-        surface = if wet then tile.water.corners[n].at.y else no_water
-        water = append(water, surface)
-        low = min(low, h)
-        top = max(top, max(h, surface))
-        paint = tile.paints[n]
-        wooded = if s.size < 3 then paint else under_trees(paint, trees, n)
-        spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(tile.heights, n), lean_x: up.x, lean_z: up.z, water: surface, paint: pack_paint(paint), wooded: pack_paint(wooded)})
-    Field{high: tile.heights, water: water, low: low, top: top, wet: wet, spots: spots}
+    loop r in rows:
+        if r.strip.wet: wet = true
+        loop m, h in r.strip.heights:
+            surface = if r.strip.wet then r.strip.water[m] else no_water
+            water = append(water, surface)
+            low = min(low, h)
+            top = max(top, max(h, surface))
+            up = r.strip.facings[m]
+            spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(high, length(spots)), lean_x: up.x, lean_z: up.z, water: surface, paint: r.paints[m], wooded: r.wooded[m]})
+    Field{high: high, water: water, low: low, top: top, wet: wet, spots: spots}
 
 # `trees` are there for every other place.
-define under_trees(paint: Vec3, trees: list of Vec4, n: number) -> Vec3:
-    i = n % across
-    k = n // across
+define under_trees(paint: Vec3, trees: list of Vec4, i: number, k: number) -> Vec3:
     edit sum = vec4(0, 0, 0, 0)
     loop at in [k // 2 * 17 + i // 2, k // 2 * 17 + (i + 1) // 2, (k + 1) // 2 * 17 + i // 2, (k + 1) // 2 * 17 + (i + 1) // 2]:
         t = trees[at]
@@ -243,13 +262,18 @@ define coarser_high(high: list of f32, n: number) -> f32:
 
 # --- What grows ---
 
-define wood_of(t: Terrain, s: Square, wide: number, small: truth) -> Wood:
+# One of the smaller squares that a square is cut into, `cuts` of them each way.
+define plants_of(t: Terrain, s: Square, wide: number, cuts: number, n: number, small: truth) -> list of Plant:
     low = vec3(s.i * wide, 0, s.k * wide)
-    none_yet: list of list of number = []
+    each = wide // cuts
     # Counted from the square, which stays where it is when home moves.
-    plants = loop p in plants_on(t, vec2(low.x, low.z), wide, small) where small is is_herb(p.sprout):
+    loop p in plants_on(t, vec2(low.x + n % cuts * each, low.z + n // cuts * each), each, small) where small is is_herb(p.sprout):
         collect Plant{..p, at: sub(p.at, low)}
-    Wood{plants: plants, held: none_yet}
+
+define wood_of(pieces: list of list of Plant) -> Wood:
+    edit plants: list of Plant = []
+    loop some_of in pieces: plants = plants + some_of
+    Wood{plants: plants, held: []}
 
 define is_herb(s: Sprout) -> truth: s is tuft or s is flower or s is fern or s is mushroom
 
@@ -301,7 +325,7 @@ public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, la
 
 define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
     last = v.ground.sizes - 1
-    new = make_more(edit v.ground, ms, (s: Square) -> Field: field_of(land(s), s, s.size is last))
+    new = make_in_pieces(edit v.ground, edit v.ground_begun, ms, strips, (s: Square, n: number) -> Rows: rows_of(land(s), s, n), (s: Square, rows: list of Rows) -> Field: field_of(rows, s.size is last))
     loop slot in new:
         it = v.ground.things[slot]
         write_data(v.spots, slot * corner_count, it.spots)
@@ -309,7 +333,7 @@ define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
 
 define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
     # A square 128 metres wide is number 2 of those of the ground.
-    new = make_more(edit v.woods, ms, (s: Square) -> Wood: wood_of(land(Square{..s, size: 2}), s, wood_wide, false))
+    new = make_in_pieces(edit v.woods, edit v.woods_begun, ms, 16, (s: Square, n: number) -> list of Plant: plants_of(land(Square{..s, size: 2}), s, wood_wide, 4, n, false), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
     loop w in v.woods.gone: clear_wood(edit v, w)
     loop slot in new:
         w = v.woods.things[slot]
@@ -318,7 +342,7 @@ define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
         v.woods.things[slot] = kept
 
 define fill_herbs(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
-    new = make_more(edit v.herbs, ms, (s: Square) -> Wood: wood_of(land(s), s, herb_wide, true))
+    new = make_in_pieces(edit v.herbs, edit v.herbs_begun, ms, 4, (s: Square, n: number) -> list of Plant: plants_of(land(s), s, herb_wide, 2, n, true), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
     loop w in v.herbs.gone: clear_wood(edit v, w)
     loop slot in new:
         w = v.herbs.things[slot]
@@ -349,6 +373,10 @@ public define is_settled(v: Vista) -> truth: waiting(v.ground) + waiting(v.woods
 # something dug. What was there is shown until the new is made.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define changed_in(edit v: Vista, low: Vec3, top: Vec3):
+    # What is half made may be so of what was there before.
+    v.ground_begun = nothing_begun()
+    v.woods_begun = nothing_begun()
+    v.herbs_begun = nothing_begun()
     look_again(edit v.ground, v.home, low, top)
     look_again(edit v.woods, v.home, low, top)
     look_again(edit v.herbs, v.home, low, top)

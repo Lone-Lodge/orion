@@ -11,7 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   file, in 140 lines. The game after every step is compiled by `tools/first_game_test.sh`.
 - **`roam` and `vista` orbs** - worlds far larger than memory without a loading screen: what
   is near is made while one walks, within the milliseconds it is given, and what one leaves
-  gives its place to what comes. One sees twelve kilometres. `examples/journey` is a country
+  gives its place to what comes. Large things are made piece by piece over several pictures.
+  One sees twelve kilometres. `examples/journey` is a country
   without an end to walk, fly and travel through, with a map.
 - **`write_data` in `gpu`** changes a part of a list on the card without sending the rest.
 - **`terrain`** has `Nature.broad` for mountains far apart, `plants_on` for what grows on a
@@ -25,6 +26,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   file. `play_open` in place of `play` is all it takes. `examples/inspect` is a cove to try it on.
 - **`orbit ask undo`**, and `change_thing`, `undo_change` and `values_of` in `bridge`.
 - **`amount` in `ui`** - a number to drag sideways or write, and `show_row` for a long list.
+- **`weather`, `scenery` and `thunder` orbs** - weather that changes the world. Rain, snow, wind,
+  thunder and mist follow from the air by themselves; the ground gets wet, snow settles and
+  keeps footprints, lightning strikes what is tallest, and grass fire runs with the wind until
+  it rains. `weather` counts, the same on every machine; `scenery` shows it and `thunder` is
+  what one hears. `examples/skies` is a farm to try it on.
 - **A finished game with one command.** `orbit package boat.or` makes a program for Windows
   (from Linux too), one page with all of it inside that a phone can keep as an app, and a
   program for the system it runs on: with an icon, the files the game reads, and a box that
@@ -157,6 +163,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   time to the sample, `string_by` is a string, `sides` a sound for each ear, `swap_sound`
   puts one sound in the place of another without a click, and `play_on_beat` waits for the
   music.
+- **`model_in` in `glb`, `recording_in` in `sound`** - a model or a sound from a packed file in
+  one line. A file that is wrong is told in the log, and is not seen or heard.
 - **`motion` orb** - people and animals with a skeleton that move by rules and not by
   recordings: they walk, run, turn and stop with feet that never slide, follow slopes and
   stairs, stagger when pushed, fall when hit and get up again. `examples/figures` is a
@@ -275,6 +283,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   else has the list is asked when the program runs. 240,000 of them took 18 s and take 11 ms.
   `orbit slowfacts`, which listed those that copied, is gone.
 - `ask` in `bridge` is called `ask_game`, so that it can be used beside `ask` in `ui`.
+- **A step of `physics` costs a half to a quarter**, with the same answers: a bridge of 13
+  planks with ten who stand on it goes from 0.49 to 0.14 ms a step, six balls that roll among
+  700 resting boxes from 0.94 to 0.33 ms, 700 boxes that all move from 3.6 to 2.0 ms. Most of
+  it is the compiler's, so other programs gain as well: a variable of a record of numbers is
+  kept as its numbers, long functions get small ones put in place, a list that is read before
+  an `if` or written in a loop is not counted for it, and a `loop parallel` with little to do
+  takes its turns on one thread.
 - **A list born in a loop grows where it stands**, also when the whole of it is read or kept once
   it is filled. Each `append` copied the list before.
 - **A table with whole numbers for keys is found by its hash**, as one with texts is: a million
@@ -318,6 +333,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Whole numbers handed over where `f32` or fractions are wanted** become them, also in a list
   of lists, a table, a `maybe`, and a list that came from a field, `part`, `if` or `loop: collect`.
   Some of those were read as zeros. The bytes of a text go where a `list of number` is wanted.
+- A picture that draws a great many kinds of things (more than 4,096 lists lent for one
+  picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
   is made for what that function answers, and not for a number.
 - A key that is down when a window opens is down in its first `Screen` too.
