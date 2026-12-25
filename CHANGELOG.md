@@ -363,6 +363,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
+  the `Kind` in `ui`, was refused with "this holds `Kind` and cannot take a `Kind`". A message about
+  two types of one name now says where each is from: `Kind in ui`. The choices of a type that an
+  orb keeps to itself are no longer in the way of anybody else's.
 - **A value named as a choice** - with `block = 28` beside a type that has a choice `block`,
   `block` is the choice where that type is wanted, and 28 elsewhere. One went in as the other
   without a word. A number where a choice is wanted is now an error.
