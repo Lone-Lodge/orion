@@ -355,6 +355,6 @@ i64 spk_give(const void *list) { host_speakers_play(list_items(list), (int)(list
 void orion_page_answer(long long word) {
     static long long answered = 0;
     long long was = answered;
-    answered = word;
+    answered = orion_held(word);
     orion_drop(was);
 }

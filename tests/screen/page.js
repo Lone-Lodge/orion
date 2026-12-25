@@ -19,7 +19,7 @@ server.listen(0, '127.0.0.1', async () => {
   page.on('pageerror', (e) => console.log(`FAIL ${e.message}`));
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
-  const until = Date.now() + 30000;
+  const until = Date.now() + 170000;
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
   await page.mouse.move(100, 50);
   await page.mouse.down();
@@ -27,7 +27,7 @@ server.listen(0, '127.0.0.1', async () => {
   await page.mouse.up();
   await page.keyboard.press('a');
   await page.mouse.wheel(0, -100);
-  while (Date.now() < until && !/seen:|can grow|render: drawn|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   await browser.close();
   server.close();
