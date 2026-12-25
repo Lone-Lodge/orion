@@ -117,7 +117,7 @@ static VkSampler smooth;
 
 #define MOMENTS 2
 static moment moments[MOMENTS];
-static int moment_now, recording, passing;
+static int moment_now, recording, passing, unordered;
 static thing *things;
 static i64 thing_count;
 static gift gifts[32];
@@ -174,6 +174,8 @@ static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
 static int second_turns, draws, runs, told_draws, told_runs;
 static uint32_t drawn_width, drawn_height, told_width, told_height;
+/* Of the program's time: writing down what the card is to do, and handing it over. */
+static double orders, handing, second_orders, second_handing, told_orders, told_handing;
 
 static double ms_now(void) {
 #ifdef _WIN32
@@ -193,6 +195,9 @@ static double ms_now(void) {
 #define WAIT(call) (wait_from = ms_now(), wait_said = (call), waited += ms_now() - wait_from, wait_said)
 static double wait_from;
 static VkResult wait_said;
+
+/* Adds what is done between these two to `to`, without what was waiting. */
+#define TIMED(to, ...) do { double from_ = ms_now(), waited_ = waited; __VA_ARGS__; (to) += ms_now() - from_ - (waited - waited_); } while (0)
 
 static int part_of(const char *name) {
     int i = 0;
@@ -238,6 +243,8 @@ static void turn_done(void) {
     if (turn_at) {
         second_turns++;
         second_took += took;
+        second_orders += orders;
+        second_handing += handing;
         if (took > second_worst) second_worst = took;
     }
     if (now - second_at >= 1000) {
@@ -245,23 +252,25 @@ static void turn_done(void) {
             told_rate = second_turns * 1000 / (now - second_at);
             told_program = second_took / second_turns;
             told_worst = second_worst;
+            told_orders = second_orders / second_turns;
+            told_handing = second_handing / second_turns;
         }
         second_at = now;
-        second_took = second_worst = second_turns = 0;
+        second_took = second_worst = second_orders = second_handing = second_turns = 0;
     }
     turn_at = now;
-    waited = 0;
+    waited = orders = handing = 0;
     draws = runs = 0;
     drawn_width = drawn_height = 0;
 }
 
 /* How the last second went, a line for each: pictures, program, worst, draws, runs, wide, high,
- * card, and then a line `part <ms> <name>` for each pass. The card's own are measured when
+ * card, orders, handing over, and then a line `part <ms> <name>` for each pass. The card's own are measured when
  * `closely` is not 0. */
 const char *gpu_told(i64 closely) {
     static char all[PARTS * 90 + 400];
     clock_wanted = closely != 0;
-    int n = snprintf(all, sizeof all, "%.1f\n%.2f\n%.2f\n%d\n%d\n%u\n%u\n%.2f\n", told_rate, told_program, told_worst, told_draws, told_runs, told_width, told_height, card_ms);
+    int n = snprintf(all, sizeof all, "%.1f\n%.2f\n%.2f\n%d\n%d\n%u\n%u\n%.2f\n%.2f\n%.2f\n", told_rate, told_program, told_worst, told_draws, told_runs, told_width, told_height, card_ms, told_orders, told_handing);
     for (int i = 0; closely && i < part_count; i++) n += snprintf(all + n, sizeof all - (size_t)n, "part %.2f %s\n", parts[i].ms, parts[i].name);
     return orion_text_from_c(all);
 }
@@ -327,9 +336,8 @@ static void thing_later(thing *t) {
     memset(t, 0, sizeof *t);
 }
 
-static VkCommandBuffer commands(void) {
-    moment *m = &moments[moment_now];
-    if (recording) return m->commands;
+/* Clears away after the picture that these commands were for before. */
+static void commands_begin(moment *m) {
     if (m->waiting) {
         must(WAIT(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX)), "finish");
         must(pvkResetFences(device, 1, &m->fence), "go on");
@@ -346,6 +354,7 @@ static VkCommandBuffer commands(void) {
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
     recording = 1;
+    unordered = 1;
     if (m->stamps) clock_read(m);
     clock_on = clock_wanted && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
     if (clock_on && !m->clock) {
@@ -353,13 +362,27 @@ static VkCommandBuffer commands(void) {
         must(pvkCreateQueryPool(device, &times, NULL, &m->clock), "tell the time");
     }
     if (clock_on) pvkCmdResetQueryPool(m->commands, m->clock, 0, STAMPS);
+}
+
+static VkCommandBuffer commands(void) {
+    moment *m = &moments[moment_now];
+    if (!recording) TIMED(handing, commands_begin(m));
     return m->commands;
 }
 
-/* Whatever was written before is there for whatever comes after. */
+/* Whatever was written before is there for whatever comes after. Said once for each time
+ * something is `written()`: every time costs, both here and on the card. */
 static void in_order(void) {
+    VkCommandBuffer to = commands();
+    if (!unordered) return;
+    unordered = 0;
     VkMemoryBarrier all = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
-    pvkCmdPipelineBarrier(commands(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &all, 0, NULL, 0, NULL);
+    pvkCmdPipelineBarrier(to, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &all, 0, NULL, 0, NULL);
+}
+
+static void written(void) {
+    unordered = 1;
+    in_order();
 }
 
 static void image_to(VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to) {
@@ -373,7 +396,7 @@ static void pass_end(void) {
     pvkCmdEndRenderPass(commands());
     passing = 0;
     clock_end();
-    in_order();
+    written();
 }
 
 /* Sends what is written down; `wait` until the card has done it. */
@@ -454,7 +477,7 @@ static void buffer_fill(thing *t, const void *list) {
     in_order();
     VkBufferCopy part = {g.from, 0, bytes};
     pvkCmdCopyBuffer(commands(), g.buffer, t->buffer, 1, &part);
-    in_order();
+    written();
     t->bytes = bytes;
 }
 
@@ -499,7 +522,7 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
     in_order();
     VkBufferCopy part = {g.from, (VkDeviceSize)at, bytes};
     pvkCmdCopyBuffer(commands(), g.buffer, thing_at(id)->buffer, 1, &part);
-    in_order();
+    written();
     return 0;
 }
 
@@ -516,7 +539,7 @@ i64 gpu_buffer_get(i64 id, void *list) {
     in_order();
     VkBufferCopy part = {0, g.from, bytes};
     pvkCmdCopyBuffer(commands(), t->buffer, g.buffer, 1, &part);
-    in_order();
+    written();
     send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
     memcpy((void *)list_items(list), at, (size_t)bytes);
     return 0;
@@ -582,7 +605,7 @@ static i64 picture_new(i64 w, i64 h, int bright) {
     VkClearColorValue nothing = {{0, 0, 0, 0}};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
-    in_order();
+    written();
     return id;
 }
 
@@ -596,7 +619,7 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
         memcpy(lend((VkDeviceSize)(w * h * 4), &g), list_items(pixels), (size_t)(w * h * 4));
         VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
         pvkCmdCopyBufferToImage(commands(), g.buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
-        in_order();
+        written();
     }
     return id;
 }
@@ -612,7 +635,7 @@ void *gpu_pixels(i64 id) {
     in_order();
     VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
     pvkCmdCopyImageToBuffer(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, g.buffer, 1, &part);
-    in_order();
+    written();
     send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
     memcpy((void *)list_items(list), at, (size_t)(count * 4));
     return list;
@@ -931,14 +954,12 @@ static void draw_ready(i64 look) {
 }
 
 i64 gpu_draw(i64 look, i64 corners, i64 items) {
-    draw_ready(look);
-    pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0);
+    TIMED(orders, draw_ready(look); pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0));
     return 0;
 }
 
 i64 gpu_draw_counted(i64 look, i64 counted) {
-    draw_ready(look);
-    pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, 0, 1, 16);
+    TIMED(orders, draw_ready(look); pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, 0, 1, 16));
     return 0;
 }
 
@@ -953,20 +974,19 @@ static void run_ready(i64 work) {
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
 }
 
-i64 gpu_run(i64 work, i64 turns) {
-    run_ready(work);
-    i64 groups = (turns + 63) / 64;
-    pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1);
+static void run_done(void) {
     clock_end();
-    in_order();
+    written();
+}
+
+i64 gpu_run(i64 work, i64 turns) {
+    i64 groups = (turns + 63) / 64;
+    TIMED(orders, run_ready(work); pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1); run_done());
     return 0;
 }
 
 i64 gpu_run_counted(i64 work, i64 counted) {
-    run_ready(work);
-    pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, 0);
-    clock_end();
-    in_order();
+    TIMED(orders, run_ready(work); pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, 0); run_done());
     return 0;
 }
 
@@ -1080,7 +1100,7 @@ i64 gpu_begin(i64 w, i64 h) {
 /* The picture is done: onto the window with it. */
 static void show_picture(void);
 i64 gpu_show(void) {
-    show_picture();
+    TIMED(handing, show_picture());
     turn_done();
     return 0;
 }

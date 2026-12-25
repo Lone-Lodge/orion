@@ -11,8 +11,8 @@ loop did in ask(edit g.ui, s, screen([pinned(top_right, meter(g.is_open, open_me
 ```
 
 Closed it says how many pictures there are a second. A press opens it: the card, how long the
-program works on each picture and on the worst of the last second, how much is drawn, how large,
-and which parts of the picture the card works the longest with.
+program works on each picture and on the worst of the last second, how much of it goes to telling
+the card what to do, how much is drawn, how large, and which parts of the picture the card works the longest with.
 
 It says the same as the meter of a page (`<canvas data-meter>`), which is made in
 `runtime/orion_screen.js`, so that a program and its page can be compared. In a page this one
