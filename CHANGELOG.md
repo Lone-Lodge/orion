@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
+- **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
+  brows, eyes and cheeks, and `act_out` plays them on the whole face.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
@@ -395,6 +397,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   through where they are thin, and are darker under each lump.
 - **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
   smaller than a pixel now draw the mirror out instead.
+- **A beard in `face` has fewer strands farther away**, as the hair has: each was drawn from any distance.
 - **A program that closes its window in the middle of a picture** could end with "the graphics card
   would not show pictures in the window", or crash, on Linux: the picture was shown in a window that was gone.
 - **A type of the program's own with the name of an orb's choices**, `type Kind: name: text` beside
