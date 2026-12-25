@@ -29,7 +29,8 @@ define main():
 - **`show(title, width, height, begin, frame)`** is the whole program: `begin` makes the
   first state, `frame` draws one picture and answers with the state for the next.
 - **`look(corners, pixels)`** is how something is drawn. `deep: true` lets what is near hide
-  what is far, `light: true` adds its colours to what is behind. Make it once.
+  what is far, `light: true` adds its colours to what is behind, `plain: true` puts its four
+  numbers as they are. Make it once.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
 - **`work(f)`** and **`compute(work, given)`** let the card count: once for every item of
@@ -43,6 +44,7 @@ define main():
 | `one(x)` | one record for this picture only |
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it |
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_screen()` goes back |
+| `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 
 What is kept is given back with `forget`. `read_data`, `read_pixels` and `screen_pixels`
 fetch from the card and wait for it, so they are for tests and tools.

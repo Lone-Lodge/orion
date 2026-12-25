@@ -58,6 +58,9 @@ typedef struct {
     VkFramebuffer frame;
     uint32_t width, height;
     VkPipeline pipeline;
+    VkPipeline bright_pipeline; /* the same look on a picture of light, made when it is needed */
+    VkShaderModule vertex, pixel;
+    int how, bright;            /* LOOK_..., and whether a picture holds light */
     VkPipelineLayout layout;
     VkDescriptorSetLayout set;
     int slots;
@@ -95,7 +98,7 @@ static VkSwapchainKHR swapchain;
 static VkImage swap_images[16];
 static VkSemaphore swap_done[16];
 static uint32_t swap_count, swap_width, swap_height;
-static VkRenderPass pass_new, pass_on;
+static VkRenderPass pass_new[2], pass_on[2]; /* on colours, and on light */
 static VkSampler smooth;
 
 #define MOMENTS 2
@@ -185,6 +188,9 @@ static void thing_end(thing *t) {
     if (t->memory) pvkFreeMemory(device, t->memory, NULL);
     if (t->depth_memory) pvkFreeMemory(device, t->depth_memory, NULL);
     if (t->pipeline) pvkDestroyPipeline(device, t->pipeline, NULL);
+    if (t->bright_pipeline) pvkDestroyPipeline(device, t->bright_pipeline, NULL);
+    if (t->vertex) pvkDestroyShaderModule(device, t->vertex, NULL);
+    if (t->pixel) pvkDestroyShaderModule(device, t->pixel, NULL);
     if (t->layout) pvkDestroyPipelineLayout(device, t->layout, NULL);
     if (t->set) pvkDestroyDescriptorSetLayout(device, t->set, NULL);
     memset(t, 0, sizeof *t);
@@ -357,7 +363,7 @@ i64 gpu_buffer_get(i64 id, void *list) {
 }
 
 /* ---- Pictures ---- */
-#define COLOUR_FORMAT VK_FORMAT_R8G8B8A8_UNORM
+static const VkFormat colour_formats[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
 #define DEPTH_FORMAT VK_FORMAT_D32_SFLOAT
 
 static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
@@ -381,11 +387,12 @@ static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory
     must(pvkCreateImageView(device, &seen, NULL, view), "keep a picture");
 }
 
-static void picture_make(thing *t, uint32_t w, uint32_t h) {
+static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
     pass_end();
+    t->bright = bright;
     t->width = w;
     t->height = h;
-    image_make(&t->image, &t->view, &t->memory, w, h, COLOUR_FORMAT,
+    image_make(&t->image, &t->view, &t->memory, w, h, colour_formats[bright],
                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     /* One layout for all uses: which one it is in is then never a question. */
     image_to(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -402,27 +409,35 @@ static void picture_as_target(thing *t) {
     pvkCmdClearDepthStencilImage(commands(), t->depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &farthest, 1, &all);
     image_to(t->depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     VkImageView views[] = {t->view, t->depth_view};
-    VkFramebufferCreateInfo info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, pass_new, 2, views, t->width, t->height, 1};
+    VkFramebufferCreateInfo info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, pass_new[t->bright], 2, views, t->width, t->height, 1};
     must(pvkCreateFramebuffer(device, &info, NULL, &t->frame), "draw on a picture");
 }
 
-i64 gpu_picture(i64 w, i64 h, const void *pixels) {
+static i64 picture_new(i64 w, i64 h, int bright) {
     if (w > card.limits.maxImageDimension2D || h > card.limits.maxImageDimension2D)
         return fail("this card takes pictures up to %u pixels wide and high", card.limits.maxImageDimension2D);
     i64 id = thing_new(THING_PICTURE);
     thing *t = thing_at(id);
-    picture_make(t, (uint32_t)w, (uint32_t)h);
-    if (list_length(pixels)) {
+    picture_make(t, (uint32_t)w, (uint32_t)h, bright);
+    VkClearColorValue nothing = {{0, 0, 0, 0}};
+    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
+    in_order();
+    return id;
+}
+
+i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, 1); }
+
+i64 gpu_picture(i64 w, i64 h, const void *pixels) {
+    i64 id = picture_new(w, h, 0);
+    if (id && list_length(pixels)) {
+        thing *t = thing_at(id);
         gift g;
         memcpy(lend((VkDeviceSize)(w * h * 4), &g), list_items(pixels), (size_t)(w * h * 4));
         VkBufferImageCopy part = {g.from, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t->width, t->height, 1}};
         pvkCmdCopyBufferToImage(commands(), g.buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
-    } else {
-        VkClearColorValue nothing = {{0, 0, 0, 0}};
-        VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
+        in_order();
     }
-    in_order();
     return id;
 }
 
@@ -465,15 +480,12 @@ static void layout_make(thing *t, const char *shapes) {
     must(pvkCreatePipelineLayout(device, &info, NULL, &t->layout), "take a shader");
 }
 
-i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corners, const void *pixels, const char *shapes, i64 how) {
-    (void)corners_text, (void)pixels_text;
-    i64 id = thing_new(THING_LOOK);
-    thing *t = thing_at(id);
-    layout_make(t, shapes);
-    VkShaderModule vertex = module_of(corners), pixel = module_of(pixels);
+/* A pipeline is for one kind of picture. */
+static VkPipeline pipeline_make(thing *t, int bright) {
+    VkPipeline made;
     VkPipelineShaderStageCreateInfo stages[] = {
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vertex, "main", NULL},
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, pixel, "main", NULL}};
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, t->vertex, "main", NULL},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, t->pixel, "main", NULL}};
     VkPipelineVertexInputStateCreateInfo nothing_in = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo threes = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_FALSE};
     VkPipelineViewportStateCreateInfo view = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
@@ -482,20 +494,30 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     VkPipelineMultisampleStateCreateInfo once = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     once.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    depth.depthTestEnable = depth.depthWriteEnable = how & LOOK_DEEP ? VK_TRUE : VK_FALSE;
+    depth.depthTestEnable = depth.depthWriteEnable = t->how & LOOK_DEEP ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     /* What lies under shines through as much as the colour's fourth number is below 1. */
-    VkBlendFactor behind = how & LOOK_LIGHT ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    VkPipelineColorBlendAttachmentState over = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, behind, VK_BLEND_OP_ADD,
+    VkBlendFactor behind = t->how & LOOK_LIGHT ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    VkPipelineColorBlendAttachmentState over = {t->how & LOOK_PLAIN ? VK_FALSE : VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, behind, VK_BLEND_OP_ADD,
                                                 VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 15};
     VkPipelineColorBlendStateCreateInfo blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, VK_FALSE, 0, 1, &over, {0}};
     VkDynamicState loose[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
     VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
-                                         &blend, &dynamic, t->layout, pass_new, 0, VK_NULL_HANDLE, 0};
-    must(pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &t->pipeline), "take a shader");
-    pvkDestroyShaderModule(device, vertex, NULL);
-    pvkDestroyShaderModule(device, pixel, NULL);
+                                         &blend, &dynamic, t->layout, pass_new[bright], 0, VK_NULL_HANDLE, 0};
+    must(pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &made), "take a shader");
+    return made;
+}
+
+i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corners, const void *pixels, const char *shapes, i64 how) {
+    (void)corners_text, (void)pixels_text;
+    i64 id = thing_new(THING_LOOK);
+    thing *t = thing_at(id);
+    layout_make(t, shapes);
+    t->vertex = module_of(corners);
+    t->pixel = module_of(pixels);
+    t->how = (int)how;
+    t->pipeline = pipeline_make(t, 0);
     return id;
 }
 
@@ -561,7 +583,7 @@ static void pass_begin(void) {
     VkClearValue clears[2];
     memcpy(clears[0].color.float32, clear_colour, sizeof clear_colour);
     clears[1].depthStencil = (VkClearDepthStencilValue){1, 0};
-    VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, clear_wanted ? pass_new : pass_on, t->frame, {{0, 0}, {t->width, t->height}}, 2, clears};
+    VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, (clear_wanted ? pass_new : pass_on)[t->bright], t->frame, {{0, 0}, {t->width, t->height}}, 2, clears};
     pvkCmdBeginRenderPass(commands(), &info, VK_SUBPASS_CONTENTS_INLINE);
     /* Up is up: Vulkan alone counts down the picture. */
     VkViewport view = {0, (float)t->height, (float)t->width, -(float)t->height, 0, 1};
@@ -591,7 +613,9 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) {
     thing *t = thing_at(look);
     pass_begin();
     VkDescriptorSet set = gifts_set(t);
-    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->pipeline);
+    int bright = thing_at(target)->bright;
+    if (bright && !t->bright_pipeline) t->bright_pipeline = pipeline_make(t, 1);
+    pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, bright ? t->bright_pipeline : t->pipeline);
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
     pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0);
     return 0;
@@ -674,7 +698,7 @@ i64 gpu_begin(i64 w, i64 h) {
         commands();
         thing_later(t);
         t->kind = THING_PICTURE;
-        picture_make(t, (uint32_t)w, (uint32_t)h);
+        picture_make(t, (uint32_t)w, (uint32_t)h, 0);
     }
     target = screen_picture;
     clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
@@ -732,9 +756,9 @@ static PFN_vkGetInstanceProcAddr driver(void) {
 #endif
 }
 
-static VkRenderPass pass_make(VkAttachmentLoadOp load) {
+static VkRenderPass pass_make(VkAttachmentLoadOp load, int bright) {
     VkAttachmentDescription both[] = {
-        {0, COLOUR_FORMAT, VK_SAMPLE_COUNT_1_BIT, load, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        {0, colour_formats[bright], VK_SAMPLE_COUNT_1_BIT, load, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL},
         {0, DEPTH_FORMAT, VK_SAMPLE_COUNT_1_BIT, load, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}};
@@ -837,10 +861,12 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     must(pvkCreateSampler(device, &sampler, NULL, &smooth), "start");
-    pass_new = pass_make(VK_ATTACHMENT_LOAD_OP_CLEAR);
-    pass_on = pass_make(VK_ATTACHMENT_LOAD_OP_LOAD);
+    for (int i = 0; i < 2; i++) {
+        pass_new[i] = pass_make(VK_ATTACHMENT_LOAD_OP_CLEAR, i);
+        pass_on[i] = pass_make(VK_ATTACHMENT_LOAD_OP_LOAD, i);
+    }
     screen_picture = thing_new(THING_PICTURE);
-    picture_make(thing_at(screen_picture), (uint32_t)(w > 0 ? w : 1), (uint32_t)(h > 0 ? h : 1));
+    picture_make(thing_at(screen_picture), (uint32_t)(w > 0 ? w : 1), (uint32_t)(h > 0 ? h : 1), 0);
     gpu_begin(w, h);
     return 1;
 }
@@ -869,8 +895,10 @@ i64 gpu_close(void) {
         if (swap_done[i]) pvkDestroySemaphore(device, swap_done[i], NULL);
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
     pvkDestroySampler(device, smooth, NULL);
-    pvkDestroyRenderPass(device, pass_new, NULL);
-    pvkDestroyRenderPass(device, pass_on, NULL);
+    for (int i = 0; i < 2; i++) {
+        pvkDestroyRenderPass(device, pass_new[i], NULL);
+        pvkDestroyRenderPass(device, pass_on[i], NULL);
+    }
     pvkDestroyDevice(device, NULL);
     if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
     pvkDestroyInstance(instance, NULL);

@@ -192,6 +192,7 @@ typedef enum VkInternalAllocationType {
 } VkInternalAllocationType;
 typedef enum VkFormat {
     VK_FORMAT_R8G8B8A8_UNORM = 37,
+    VK_FORMAT_R16G16B16A16_SFLOAT = 97,
     VK_FORMAT_B8G8R8A8_UNORM = 44,
     VK_FORMAT_D32_SFLOAT = 126,
     VK_FORMAT_MAX_ENUM = 0x7FFFFFFF

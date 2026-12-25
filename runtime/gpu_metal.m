@@ -11,6 +11,7 @@
 
 enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK };
 #define COLOUR MTLPixelFormatRGBA8Unorm
+#define LIGHT MTLPixelFormatRGBA16Float
 #define DEPTH MTLPixelFormatDepth32Float
 #define SLOTS 30
 
@@ -19,7 +20,9 @@ enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK };
 @property NSUInteger bytes;
 @property(strong) id<MTLBuffer> buffer;
 @property(strong) id<MTLTexture> picture, depth;
-@property(strong) id<MTLRenderPipelineState> look;
+/* A look, and the same on a picture of light, made out of `how_made` when it is needed. */
+@property(strong) id<MTLRenderPipelineState> look, bright_look;
+@property(strong) MTLRenderPipelineDescriptor *how_made;
 @property(strong) id<MTLDepthStencilState> order;
 @property(strong) id<MTLComputePipelineState> work;
 @end
@@ -172,9 +175,9 @@ i64 gpu_buffer_get(i64 id, void *list) {
 }
 
 /* ---- Pictures ---- */
-static OrionThing *picture_make(NSUInteger w, NSUInteger h) {
+static OrionThing *picture_make(NSUInteger w, NSUInteger h, MTLPixelFormat kind) {
     OrionThing *t = [OrionThing new];
-    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:COLOUR width:w height:h mipmapped:NO];
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:kind width:w height:h mipmapped:NO];
     d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     d.storageMode = MTLStorageModePrivate;
     t.kind = THING_PICTURE;
@@ -207,12 +210,12 @@ static void pass_begin(void) {
     clear_wanted = 0;
 }
 
-i64 gpu_picture(i64 w, i64 h, const void *pixels) {
+static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
     @autoreleasepool {
         if (w > 16384 || h > 16384) return fail(@"this card takes pictures up to 16384 pixels wide and high");
-        OrionThing *t = picture_make((NSUInteger)w, (NSUInteger)h);
+        OrionThing *t = picture_make((NSUInteger)w, (NSUInteger)h, kind);
         pass_end();
-        if (list_length(pixels)) {
+        if (pixels && list_length(pixels)) {
             OrionGift *g = lend_list(pixels);
             id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
             [copy copyFromBuffer:g.buffer sourceOffset:g.from sourceBytesPerRow:(NSUInteger)w * 4 sourceBytesPerImage:g.bytes sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
@@ -229,6 +232,9 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
         return keep(t);
     }
 }
+
+i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pixels, COLOUR); }
+i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
 
 /* The pixels of a picture, or of the screen for 0, as `list of u32`. */
 void *gpu_pixels(i64 which) {
@@ -268,7 +274,7 @@ i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, 
         if (!d.vertexFunction || !d.fragmentFunction) return 0;
         MTLRenderPipelineColorAttachmentDescriptor *over = d.colorAttachments[0];
         over.pixelFormat = COLOUR;
-        over.blendingEnabled = YES;
+        over.blendingEnabled = how & LOOK_PLAIN ? NO : YES;
         over.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
         over.destinationRGBBlendFactor = how & LOOK_LIGHT ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
         over.sourceAlphaBlendFactor = MTLBlendFactorOne;
@@ -277,6 +283,7 @@ i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, 
         NSError *wrong = nil;
         t.look = [device newRenderPipelineStateWithDescriptor:d error:&wrong];
         if (!t.look) return fail(wrong.localizedDescription);
+        t.how_made = d;
         MTLDepthStencilDescriptor *order = [MTLDepthStencilDescriptor new];
         order.depthCompareFunction = how & LOOK_DEEP ? MTLCompareFunctionLessEqual : MTLCompareFunctionAlways;
         order.depthWriteEnabled = how & LOOK_DEEP ? YES : NO;
@@ -345,7 +352,17 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) {
         OrionThing *t = thing_at(look);
         uint32_t sizes[SLOTS];
         pass_begin();
-        [pass setRenderPipelineState:t.look];
+        int bright = target.picture.pixelFormat == LIGHT;
+        if (bright && !t.bright_look) {
+            NSError *wrong = nil;
+            t.how_made.colorAttachments[0].pixelFormat = LIGHT;
+            t.bright_look = [device newRenderPipelineStateWithDescriptor:t.how_made error:&wrong];
+            if (!t.bright_look) {
+                fprintf(stderr, "orion: the graphics card would not take a shader: %s\n", wrong.localizedDescription.UTF8String);
+                exit(1);
+            }
+        }
+        [pass setRenderPipelineState:bright ? t.bright_look : t.look];
         [pass setDepthStencilState:t.order];
         sizes_read(sizes);
         [pass setVertexBytes:sizes length:sizeof sizes atIndex:30];
@@ -400,7 +417,7 @@ i64 gpu_begin(i64 w, i64 h) {
     @autoreleasepool {
         if (w > 0 && h > 0 && (screen.picture.width != (NSUInteger)w || screen.picture.height != (NSUInteger)h)) {
             pass_end();
-            screen = picture_make((NSUInteger)w, (NSUInteger)h);
+            screen = picture_make((NSUInteger)w, (NSUInteger)h, COLOUR);
         }
         target = screen;
         clear_colour = MTLClearColorMake(0, 0, 0, 1);

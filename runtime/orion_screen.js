@@ -83,7 +83,7 @@ function screenWindow(canvas) {
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
 function screenCard(device, adapter, canvas) {
-  const things = [null], FORMAT = 'rgba8unorm', DEPTH = 'depth32float';
+  const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
@@ -121,9 +121,9 @@ function screenCard(device, adapter, canvas) {
     return -lent.length;
   };
 
-  const pictureOf = (width, height) => {
-    const texture = device.createTexture({ size: [width, height], format: FORMAT, usage: all });
-    return { kind: 2, width, height, texture, view: texture.createView() };
+  const pictureOf = (width, height, format = FORMAT) => {
+    const texture = device.createTexture({ size: [width, height], format, usage: all });
+    return { kind: 2, format, width, height, texture, view: texture.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
   const passBegin = () => {
@@ -214,13 +214,14 @@ function screenCard(device, adapter, canvas) {
       put(it.buffer, 0, items.length ? items : new Uint8Array(256));
       it.bytes = bytes;
     },
-    picture(width, height, pixels) {
+    picture(width, height, pixels, format = FORMAT) {
       const most = device.limits.maxTextureDimension2D;
       if (width > most || height > most) return `this card takes pictures up to ${most} pixels wide and high`;
-      const it = pictureOf(width, height);
+      const it = pictureOf(width, height, format);
       if (pixels) device.queue.writeTexture({ texture: it.texture }, pixels, { bytesPerRow: width * 4 }, [width, height]);
       return keep(it);
     },
+    lightPicture(width, height) { return this.picture(width, height, null, LIGHT); },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
       const it = thing(id), row = Math.ceil(it.width * 4 / 256) * 256;
@@ -239,21 +240,23 @@ function screenCard(device, adapter, canvas) {
       copy.destroy();
       return out;
     },
-    // `how` is LOOK_DEEP and LOOK_LIGHT of runtime/screen.h.
+    // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
       const it = { kind: 3, ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
-      it.pipeline = device.createRenderPipeline({
+      const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
+      const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
+      // A pipeline is for one kind of picture; that for light is made when it is needed.
+      const made = {};
+      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline({
         layout: it.layout,
-        vertex: { module: device.createShaderModule({ code: corners }) },
-        fragment: {
-          module: device.createShaderModule({ code: pixels }),
-          targets: [{ format: FORMAT, blend: { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over } }],
-        },
+        vertex,
+        fragment: { module, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
         depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
-      });
+      }));
+      it.pipeline(FORMAT);
       return keep(it);
     },
     work(turns) {
@@ -276,7 +279,7 @@ function screenCard(device, adapter, canvas) {
     draw(look, corners, items) {
       const it = things[look];
       passBegin();
-      pass.setPipeline(it.pipeline);
+      pass.setPipeline(it.pipeline(thing(target).format));
       pass.setBindGroup(0, giftsSet(it));
       pass.draw(corners, items);
     },
@@ -371,6 +374,12 @@ async function orionScreen(canvas, wasm, write) {
     },
     card_picture: (width, height, at) => {
       const id = card.picture(width, height, at ? bytes(at, width * height * 4) : null);
+      if (typeof id !== 'string') return id;
+      says = id;
+      return 0;
+    },
+    card_light_picture: (width, height) => {
+      const id = card.lightPicture(width, height);
       if (typeof id !== 'string') return id;
       says = id;
       return 0;
