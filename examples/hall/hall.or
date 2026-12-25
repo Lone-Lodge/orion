@@ -1,0 +1,248 @@
+# A hall of columns by itself in the grass, to look at light in: beams between the columns,
+# a floor that shines, metal, haze and lamps at night. The day, the haze, the fog and
+# how wet the floor is can be pulled at.
+#
+#   orbit run hall.or    in a window: the mouse looks around, the arrows left and right turn
+#                        the hour, up and down the haze, F lets the fog in and W wets the floor
+#   orbit web hall.or    for the page, where index.html has the sliders
+
+use gpu
+use render
+use shape
+use window
+
+# How one looks and what has been pulled at. `wet`, `haze` and `fog` are from 0 to 1.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, haze: f32, wet: f32, fog: f32
+
+type Hall: render: Render, land: Copies, grass: Copies, things: list of Copies, floor: Copies, fires: Copies, lamps: list of Lamp
+
+long = 34
+wide = 18
+
+# --- The land ---
+
+define hill(x: f32, z: f32) -> f32:
+    out = magnitude(vec3(x, 0, z))
+    flat = softly(17, 40, out)
+    small = noise(vec3(x * 0.05, 3.5, z * 0.05)) * 2.2 + noise(vec3(x * 0.16, 8.5, z * 0.16)) * 0.5
+    large = noise(vec3(x * 0.012, 1.5, z * 0.012)) * 46 * softly(60, 260, out)
+    flat * (small - 0.6) + large - 0.62
+
+define softly(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Fine squares close to the hall, and larger ones out to where the hills are.
+define land_mesh() -> Mesh:
+    count = 150
+    edit m = new_mesh()
+    loop k in 0 to count:
+        loop i in 0 to count:
+            x = spread(i / count * 2 - 1)
+            z = spread(k / count * 2 - 1)
+            up = vec3(hill(x - 0.5, z) - hill(x + 0.5, z), 1, hill(x, z - 0.5) - hill(x, z + 0.5))
+            m.corners = append(m.corners, Corner{at: vec3(x, hill(x, z), z), facing: norm(up), on: vec2(x, z)})
+    loop k in 0 until count:
+        loop i in 0 until count:
+            a = k * (count + 1) + i
+            b = a + count + 1
+            m.faces = append(m.faces, Face{a: a, b: b, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: b, c: b + 1})
+    m
+
+define spread(part: f32) -> f32:
+    part * 60 + part * part * part * 340
+
+# Chance from two whole numbers, 0 to 1.
+define chance(a: number, b: number) -> f32:
+    x = sin(a * 12.9898 + b * 78.233) * 43758.5453
+    x - floor(x)
+
+define tufts() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 26000:
+        # Closer together near the hall.
+        far = 11 + 44 * chance(i, 1) * (0.35 + 0.65 * chance(i, 2))
+        way = chance(i, 3) * 6.28318
+        x = cos(way) * far
+        z = sin(way) * far * 1.25
+        if abs(x) > wide / 2 + 1.1 or abs(z) > long / 2 + 1.1:
+            high = 0.28 + 0.4 * chance(i, 4) * noise(vec3(x * 0.2, 0, z * 0.2)) * 2
+            green = mix(vec3(0.42, 0.52, 0.2), vec3(0.66, 0.62, 0.3), noise(vec3(x * 0.13, 5, z * 0.13)))
+            out = append(out, Copy{at: vec3(x, hill(x, z) - 0.03, z), turned: quat_about(vec3(0, 1, 0), chance(i, 5) * 6.28), size: vec3(1, high, 1), paint: scale(green, 0.8 + 0.3 * chance(i, 6))})
+    out
+
+# --- The hall ---
+
+stone = Material{rough: 0.82, metal: 0, glow: 0, grain: 0.3, fine: 3.2}
+pale = vec3(0.8, 0.75, 0.67)
+
+define foot_mesh() -> Mesh:
+    lathe([vec2(0.74, 0), vec2(0.74, 0.2), vec2(0.64, 0.27), vec2(0.68, 0.34), vec2(0.68, 0.42), vec2(0.56, 0.5), vec2(0.53, 0.6), vec2(0, 0.6)], 40)
+
+define head_mesh() -> Mesh:
+    lathe([vec2(0, 5.3), vec2(0.45, 5.3), vec2(0.5, 5.36), vec2(0.5, 5.46), vec2(0.46, 5.5), vec2(0.56, 5.66), vec2(0.72, 5.8), vec2(0.74, 5.84), vec2(0.74, 6), vec2(0, 6)], 40)
+
+# What is turned round is smooth here, all the way. `around` says how far out it is, from
+# how far up and where around, both 0 to 1, and `high` how far up that is.
+define smooth_mesh(steps: number, sides: number, high: function(f32) -> f32, around: function(f32, f32) -> f32) -> Mesh:
+    place = (up: f32, part: f32) -> Vec3: scale(vec3(cos(part * 6.2831853), high(up) / max(around(up, part), 0.0001), sin(part * 6.2831853)), max(around(up, part), 0.0001))
+    edit m = new_mesh()
+    loop k in 0 to steps:
+        loop i in 0 to sides:
+            up: f32 = k / steps
+            part: f32 = i / sides
+            along = sub(place(up, part + 0.002), place(up, part - 0.002))
+            over = sub(place(min(up + 0.004, 1), part), place(max(up - 0.004, 0), part))
+            m.corners = append(m.corners, Corner{at: place(up, part), facing: norm(cross(over, along)), on: vec2(part, up)})
+    loop k in 0 until steps:
+        loop i in 0 until sides:
+            a = k * (sides + 1) + i
+            b = a + sides + 1
+            m.faces = append(m.faces, Face{a: a, b: b, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# Twenty hollows around it, and thinner towards the top.
+define shaft_mesh() -> Mesh:
+    smooth_mesh(8, 160, (up: f32) -> f32: 0.6 + up * 4.7, (up: f32, part: f32) -> f32: (0.53 - 0.09 * up * up) * (1 - 0.09 * abs(sin(part * 6.2831853 * 10))))
+
+define ball_mesh() -> Mesh:
+    smooth_mesh(32, 64, (up: f32) -> f32: 0 - cos(up * 3.14159265), (up: f32, _part: f32) -> f32: sin(up * 3.14159265))
+
+define rows() -> list of Vec3:
+    edit out: list of Vec3 = []
+    loop i in 0 until 8:
+        out = append(out, vec3(-6.4, 0, i * 4.4 - 15.4))
+        out = append(out, vec3(6.4, 0, i * 4.4 - 15.4))
+    out
+
+define tone(i: number) -> Vec3:
+    scale(pale, 0.86 + 0.2 * chance(i, 9))
+
+# Beams along the columns, a roof with every other slab left, and steps around it all.
+define blocks() -> list of Copy:
+    edit out: list of Copy = []
+    loop side in [-1, 1]:
+        loop i in 0 until 8: out = append(out, copy(vec3(side * 6.4, 6.4, i * 4.4 - 15.4), vec3(1.5, 0.8, 4.37), tone(i + side)))
+        loop i in 0 until 16: out = append(out, copy(vec3(side * 7, 7, i * 2.2 - 16.5), vec3(2.3, 0.4, 2.17), tone(i * 3 + side)))
+    loop i in 0 until 16:
+        if chance(i, 21) > 0.3: out = append(out, copy(vec3(0, 7.02, i * 2.2 - 16.5), vec3(11.6, 0.36, 0.8), tone(i * 7)))
+    loop i in 0 until 3:
+        out = append(out, copy(vec3(0, -0.36 - i * 0.24, 0), vec3(wide + i * 0.9 + 0.5, 0.24, long + i * 0.9 + 0.5), scale(pale, 0.82)))
+    # What has fallen lies in the grass.
+    loop i in 0 until 14:
+        x = (if i % 2 is 0 then 1 else -1) * (11 + chance(i, 31) * 9)
+        z = chance(i, 32) * 34 - 17
+        size = 0.5 + chance(i, 33) * 1.1
+        out = append(out, Copy{at: vec3(x, hill(x, z) + size * 0.2, z), turned: quat_about(norm(vec3(chance(i, 34), 1, chance(i, 35))), i), size: vec3(size * 1.6, size, size), paint: tone(i * 11)})
+    out
+
+define floor_slabs() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 9:
+        loop k in 0 until 17:
+            dark = (i + k) % 2 is 0
+            out = append(out, copy(vec3(i * 2 - 8, -0.12, k * 2 - 16), vec3(1.985, 0.24, 1.985), scale(if dark then vec3(0.3, 0.33, 0.35) else vec3(0.68, 0.64, 0.57), 0.88 + 0.22 * chance(i, k + 40))))
+    out
+
+define begin(_s: Screen) -> Hall:
+    slot_set("seat", Seat{turned: 2.3, tilt: 0.05, far: 9, hour: 17, haze: 0.36, wet: 0.8, fog: 0.35})
+    columns = keep_data(loop i, p in rows(): collect copy(p, vec3(1, 1, 1), tone(i * 5)))
+    block = model(stone_mesh(vec3(1, 1, 1), 0.03))
+    ball = model(ball_mesh())
+    foot = model(lathe([vec2(0.7, 0), vec2(0.7, 0.14), vec2(0.5, 0.24), vec2(0.42, 0.8), vec2(0.6, 0.98), vec2(0.6, 1.1), vec2(0, 1.1)], 32))
+    bowl = model(lathe([vec2(0.3, 0), vec2(0.12, 0.1), vec2(0.1, 0.9), vec2(0.2, 1), vec2(0.5, 1.16), vec2(0.55, 1.34), vec2(0.48, 1.34), vec2(0.3, 1.2), vec2(0, 1.16)], 28))
+    white = vec3(1, 1, 1)
+    metal = Material{rough: 0.12, metal: 1, glow: 0, grain: 0.03, fine: 5}
+    bowls = loop i in 0 until 6: collect vec3((if i % 2 is 0 then -1 else 1) * 4.4, 0, i // 2 * 8.8 - 8.8)
+    balls = [
+        copy(vec3(0, 2.3, 0), vec3(1.2, 1.2, 1.2), vec3(1, 0.78, 0.36)),
+        copy(vec3(2.6, 0.55, -3.2), vec3(0.55, 0.55, 0.55), vec3(0.95, 0.93, 0.9)), copy(vec3(-2.4, 0.42, -4.4), vec3(0.42, 0.42, 0.42), vec3(0.95, 0.55, 0.4)),
+        copy(vec3(-3, 0.7, 3), vec3(0.7, 0.7, 0.7), vec3(0.75, 0.8, 0.88))]
+    painted = [
+        copy(vec3(1.5, 0.35, -5), vec3(0.35, 0.35, 0.35), vec3(0.85, 0.12, 0.08)), copy(vec3(3.2, 0.45, 1.6), vec3(0.45, 0.45, 0.45), vec3(0.05, 0.35, 0.62)),
+        copy(vec3(-1.4, 0.3, -2.9), vec3(0.3, 0.3, 0.3), vec3(0.95, 0.68, 0.1))]
+    polished = Material{rough: 0.16, metal: 0, glow: 0, grain: 0.02, fine: 4}
+    Hall{
+        render: new_render(),
+        land: Copies{..copies(model(land_mesh()), keep_data([copy(vec3(0, 0, 0), white, white)]), matte), look: some(own_look(shader_of(paint_land)))},
+        grass: grass(keep_data(tufts())),
+        things: [
+            copies(model(foot_mesh()), columns, stone), copies(model(shaft_mesh()), columns, stone), copies(model(head_mesh()), columns, stone), copies(block, keep_data(blocks()), stone),
+            copies(foot, keep_data([copy(vec3(0, 0, 0), white, vec3(0.34, 0.33, 0.34))]), polished),
+            copies(ball, keep_data(balls), metal), copies(ball, keep_data(painted), polished),
+            copies(bowl, keep_data(loop p in bowls: collect copy(p, white, vec3(0.5, 0.36, 0.22))), Material{rough: 0.35, metal: 1, glow: 0, grain: 0.15, fine: 9})],
+        floor: copies(block, keep_data(floor_slabs()), stone),
+        fires: copies(ball, keep_data(loop p in bowls: collect copy(add(p, vec3(0, 1.42, 0)), vec3(0.3, 0.22, 0.3), vec3(1, 0.5, 0.16))), stone),
+        lamps: loop p in bowls: collect Lamp{at: add(p, vec3(0, 1.9, 0)), reach: 11, colour: vec3(7, 3, 0.9)}}
+
+define frame(before: Hall, s: Screen) -> Hall:
+    edit d = before
+    use_hands(s)
+    it = seat()
+    # A tall window sees farther up and down, since stepping back would end behind a column.
+    eye = Eye{..eye_round(vec3(0, 2.1, 0), it.turned, it.tilt, it.far), fov: clamp(1.15 * s.height / max(s.width, 1), 0.9, 1.35)}
+    plain = day(it.hour)
+    light = Daylight{..plain, haze: it.haze * it.haze * 0.05, reach: 48, fog: 700, clouds: 0.55}
+    # The fires burn when it gets dark.
+    burns = softly(0.05, 0.7, light.stars)
+    lamps = loop i, l in d.lamps: collect Lamp{..l, colour: scale(l.colour, burns * (0.85 + 0.15 * noise(vec3(s.time * 7, i * 5, 0))))}
+    wet = Material{rough: 0.8 - it.wet * 0.74, metal: 0, glow: 0, grain: 0.22 - it.wet * 0.17, fine: 2.6}
+    ember = Material{rough: 0.9, metal: 0, glow: burns * 14, grain: 0.3, fine: 6}
+    solid = append(append(append(d.things, Copies{..d.floor, material: wet}), Copies{..d.fires, material: ember}), d.land)
+    # It comes in over the grass, and is thicker and higher the more of it there is.
+    d.render.fog = if it.fog > 0 then some(Fog{..new_fog(), mist: Mist{..new_mist(it.fog * it.fog * 0.2), sinks: 0.7 - it.fog * 0.5, wind: vec3(0.9, 0, 0.35)}}) else none
+    draw_scene(edit d.render, view(s, eye, light, if burns > 0 then lamps else []), append(solid, d.grass))
+    d
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    slope = noise_slope(scale(p, 1.7))
+    fine = noise(scale(p, 9))
+    wide_patch = noise(vec3(p.x * 0.13, 5, p.z * 0.13))
+    # Under the grass it is dark, and farther out as light as the blades that are no longer there.
+    grown = softly(30, 62, distance(p, air.eye))
+    grass_there = scale(mix(vec3(0.06, 0.1, 0.018), vec3(0.16, 0.145, 0.04), wide_patch), (0.55 + 0.45 * grown) * (0.7 + 0.6 * fine))
+    rock = scale(vec3(0.16, 0.145, 0.13), 0.7 + 0.6 * slope.w)
+    facing = norm(s.facing)
+    k = Skin{colour: mix(grass_there, rock, softly(0.16, 0.3, 1 - facing.y + (slope.w - 0.5) * 0.1)), facing: uneven(facing, vec3(slope.x, slope.y, slope.z), 0.25), rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, open), p, air)
+
+# --- What the page and the window do with it ---
+
+define seat() -> Seat:
+    slot_get("seat")
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+public define set_haze(haze: f32):
+    slot_set("seat", Seat{..seat(), haze: haze})
+
+# Ground fog, from 0 for none to 1.
+public define set_fog(fog: f32):
+    slot_set("seat", Seat{..seat(), fog: fog})
+
+public define set_wet(wet: f32):
+    slot_set("seat", Seat{..seat(), wet: wet})
+
+# In pixels of the designer's, and `closer` is how much nearer, 1 for not at all.
+public define look_around(x: f32, y: f32, closer: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, -0.08, 1.3), far: clamp(it.far / closer, 3, 45)})
+
+define use_hands(s: Screen):
+    it = seat()
+    if held(s, "left") or held(s, "right"): set_hour((it.hour + (if held(s, "right") then 1 else -1) * s.step * 2 + 24) % 24)
+    if held(s, "up") or held(s, "down"): set_haze(clamp(it.haze + (if held(s, "up") then 1 else -1) * s.step * 0.5, 0, 1))
+    if pressed(s, "f"): set_fog(if it.fog > 0.9 then 0 else it.fog + 0.25)
+    if pressed(s, "w"): set_wet(if it.wet > 0.5 then 0 else 0.9)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_left") or held(s, "mouse_right"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, e.y))
+
+define main():
+    show("A hall of light", 1280, 800, begin, frame)
