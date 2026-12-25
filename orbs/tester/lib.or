@@ -1,9 +1,11 @@
 # tester - plays a game by itself, thousands of worlds without a picture.
 #
 #   trial  always  in_the_end  some_time
-#   play_worlds  held  first_miss  in_words  most_that_hold
+#   play_worlds  misses  first_miss  in_words  most_that_hold
 #   moves_in  replay  simpler
-#   explore  reached  way_to  dead_ends
+#   search_in  search  way_to  dead_ends
+#   futures  best_future                     the same moment, gone on from in many ways
+#   new_guard  keep_watch  news_in_words     goals that are told of when a change breaks them
 #
 #   t = trial(new_game, one_step, 4, 600, [always("the bridge holds", (g: Game) -> truth: not g.broken)])
 #   report = play_worlds(t, 0, 1000)
@@ -77,26 +79,49 @@ define next_move(seed: number, i: number, before: number, moves: number, keeps: 
 
 # --- Playing ---
 
-# Plays one world: by chance, or with the moves given and then nothing more.
-define play_one given state (t: Trial<state>, seed: number, by_chance: truth, moves: list of number) -> Outcome:
-    edit now: state = t.begins(seed)
-    edit met = loop _g in t.goals: collect false
-    edit move = 0
-    edit i = 0
+# A world that is being played: `met` says for each goal whether it is met so far, `missed` is
+# the first goal that was missed, or -1, and `ended` that there is no more to play.
+type Running given state: seed: number, now: state, steps: number, move: number, met: list of truth, missed: number, ended: truth
+
+define begun given state (t: Trial<state>, seed: number) -> Running<state>:
+    now: state = t.begins(seed)
+    Running{seed: seed, now: now, steps: 0, move: 0, met: (loop _g in t.goals: collect false), missed: -1, ended: false}
+
+# Plays on for so many steps, by chance, or with the moves given and then nothing more.
+define run_on given state (t: Trial<state>, before: Running<state>, steps: number, by_chance: truth, moves: list of number) -> Running<state>:
+    edit now: state = before.now
+    edit met = before.met
+    edit move = before.move
+    edit i = before.steps
+    edit missed = -1
+    edit ended = before.ended
+    to = min(before.steps + steps, t.steps)
     loop:
-        if i >= t.steps or t.over(now): break
-        move = if by_chance then next_move(seed, i, move, t.moves, t.keeps) else if i < length(moves) then moves[i] else 0
+        if ended or i >= to: break
+        if t.over(now):
+            ended = true
+            break
+        move = if by_chance then next_move(before.seed, i, move, t.moves, t.keeps) else if i < length(moves) then moves[i] else 0
         after: state = t.plays(now, move)
         now = after
         i += 1
         missed = missed_in(t.goals, now)
-        if missed >= 0: return Outcome{seed: seed, steps: i, missed: missed}
+        if missed >= 0: ended = true
         loop k, g in t.goals:
             if g.asked is When.any_step and not met[k]: met[k] = g.met(now)
-    loop k, g in t.goals:
-        if g.asked is When.last_step: met[k] = g.met(now)
-        if g.asked is not When.every_step and not met[k]: return Outcome{seed: seed, steps: i, missed: k}
-    Outcome{seed: seed, steps: i, missed: -1}
+    if i >= t.steps: ended = true
+    if ended:
+        # What always held has been met, but for the one that was missed.
+        loop k, g in t.goals:
+            if g.asked is When.every_step: met[k] = k is not missed
+            if g.asked is When.last_step: met[k] = g.met(now)
+            if missed < 0 and not met[k]: missed = k
+    Running{seed: before.seed, now: now, steps: i, move: move, met: met, missed: missed, ended: ended}
+
+# Plays one world to its end.
+define play_one given state (t: Trial<state>, seed: number, by_chance: truth, moves: list of number) -> Outcome:
+    went = run_on(t, begun(t, seed), t.steps, by_chance, moves)
+    Outcome{seed: seed, steps: went.steps, missed: went.missed}
 
 # Plays the worlds of the seeds from `first` on, on all cores, by chance.
 # no example: takes functions - proven by test_the_same_worlds_every_time
@@ -129,14 +154,21 @@ public define first_miss(report: Report, goal: number) -> maybe Outcome:
 # A line for each goal.
 # no example: takes functions - proven by test_the_same_worlds_every_time
 public define in_words given state (t: Trial<state>, report: Report) -> text:
-    lines = loop k, g in t.goals: collect goal_in_words(g.name, g.asked, misses(report, k), length(report.worlds), first_miss(report, k))
+    lines = loop k, g in t.goals: collect goal_in_words(g.name, g.asked, misses(report, k), length(report.worlds), not_asked(report, k), first_miss(report, k))
     join(lines, "\n")
 
-define goal_in_words(name: text, asked: When, missed: number, of_all: number, soonest: maybe Outcome) -> text:
+# How many worlds missed another goal, and say nothing of this one.
+define not_asked(report: Report, goal: number) -> number:
+    edit n = 0
+    loop w in report.worlds:
+        if w.missed >= 0 and w.missed is not goal: n += 1
+    n
+
+define goal_in_words(name: text, asked: When, missed: number, of_all: number, others: number, soonest: maybe Outcome) -> text:
     # That somebody by chance does not get there says little of whether one can.
     if asked is When.any_step and missed > 0: return "{name}: in {of_all - missed} of {of_all} worlds"
     choose soonest:
-        none then "{name}: yes, in all {of_all} worlds"
+        none then if others is 0 then "{name}: yes, in all {of_all} worlds" else "{name}: yes, in the {of_all - others} worlds where nothing else was missed"
         some(w) then "{name}: no, not in {missed} of {of_all} worlds. Soonest in world {w.seed}, after {w.steps} steps"
 
 # The largest number from `low` to `high` that no world misses a goal with, or `low - 1`:
@@ -444,6 +476,180 @@ public define dead_ends given state (s: Search<state>, goal: number, sure = 4) -
         if not gets_there[i] and p.tried >= sure: out = append(out, i)
     out
 
+# --- Several futures ---
+
+# One way to go on from a moment: the moves, how the world was after them, and how good that
+# is. `missed` is the first goal that should always hold and did not on the way, or -1.
+public type Future given state: moves: list of number, ends: state, score: number, missed: number
+
+# Goes on from `now` in `count` ways, `steps` far, on all cores, and gives each end a score.
+# The first way is `plan` and then nothing, the second to do nothing at all, and the others
+# are the plan with a stretch changed, or something quite new. To play well, choose the best,
+# take its first moves, and ask again with the rest of them as the plan.
+# no example: takes functions - proven by test_one_who_looks_ahead_gets_there
+public define futures given state (t: Trial<state>, now: state, plan: list of number, seed: number, count: number, steps: number, score: function(state) -> number) -> list of Future<state>:
+    require count > 0 and steps > 0
+    edit all: list of Future<state> = loop _i in 0 until count: collect Future{moves: [], ends: now, score: 0, missed: -1}
+    loop parallel i in 0 until count: all[i] = future_with(t, now, moves_for(t.moves, t.keeps, plan, seed, i, steps), score)
+    all
+
+define moves_for(choices: number, keeps: number, plan: list of number, seed: number, i: number, steps: number) -> list of number:
+    own = mixed(seed, i)
+    # For every other way, a stretch where it goes another way than the plan.
+    from = own % steps
+    to = from + 1 + mixed(own, 1) % (2 * keeps)
+    instead = mixed(own, 2) % choices
+    edit moves: list of number = []
+    edit move = 0
+    loop k in 0 until steps:
+        planned = if k < length(plan) then plan[k] else 0
+        move = if i is 0 then planned else if i is 1 then 0 else if i % 2 is 1 then next_move(own, k, move, choices, keeps) else if k >= from and k < to then instead else planned
+        moves = append(moves, move)
+    moves
+
+define future_with given state (t: Trial<state>, from: state, moves: list of number, score: function(state) -> number) -> Future<state>:
+    edit now: state = from
+    edit missed = -1
+    loop move in moves:
+        if t.over(now): break
+        after: state = t.plays(now, move)
+        now = after
+        missed = missed_in(t.goals, now)
+        if missed >= 0: break
+    well: number = score(now)
+    Future{moves: moves, ends: now, score: well, missed: missed}
+
+# Which of them is best: the highest score, and before that one where no goal is missed. The
+# first of those that are as good, so a plan is kept until there is a better one.
+# no example: takes what `futures` gives - proven by test_one_who_looks_ahead_gets_there
+public define best_future given state (all: list of Future<state>) -> number:
+    edit best = 0
+    loop i, f in all:
+        b = all[best]
+        if f.missed < 0 and b.missed >= 0 or (f.missed < 0) is (b.missed < 0) and f.score > b.score: best = i
+    best
+
+# --- Goals that are guarded ---
+
+public type Standing: not_known, holds, broken
+
+# What is known of a goal. `was` is how it stood before the last change, `world` the world
+# that missed it soonest since then, and `met_in` how many it was met in.
+public type Guarded: name: text, stands: Standing, was: Standing, missed_in: number, met_in: number, world: Outcome
+
+# Watches over the goals of a game while it runs. Only data, so it can be a part of the game
+# itself. `about` is what was changed last, and `played` of the `worlds` are done since.
+public type Guard given state: worlds: number, about: text, goals: list of Guarded, first: list of number, given: number, played: number, running: list of Running<state>
+
+# A goal that broke, or holds again.
+public type News: goal: number, name: text, holds: truth, was: Standing, world: Outcome
+
+worlds_at_once = 8
+no_world = Outcome{seed: 0, steps: 0, missed: -1}
+
+# A guard that plays so many worlds after each change.
+# no example: of a type that only the use of it tells - proven by test_a_change_that_breaks_a_goal_is_told
+public define new_guard given state (worlds: number) -> Guard<state>:
+    require worlds > 0
+    Guard{worlds: worlds, about: "", goals: [], first: [], given: 0, played: 0, running: []}
+
+# Call it every turn: it plays 8 worlds `steps` further on all cores, and answers with what is
+# new, most often nothing. When `about` is another text than before, or the program is a new
+# one, as when `orbit run` puts changed code in a running game, all is tried again, and those
+# worlds first that missed something the last time. Write in `about` what can be changed.
+# no example: changes what it is given - proven by test_a_change_that_breaks_a_goal_is_told
+public define keep_watch given state (edit guard: Guard<state>, t: Trial<state>, about: text, steps: number) -> list of News:
+    if about is not guard.about or length(guard.goals) is not length(t.goals) or not slot_has("tester:watches"): try_again(edit guard, t, about)
+    if guard.played >= guard.worlds: return []
+    fill(edit guard, t)
+    went = all_run_on(t, guard.running, steps)
+    edit news: list of News = []
+    edit left: list of Running<state> = []
+    loop w in went:
+        if w.ended:
+            guard.played += 1
+            loop k, g in t.goals:
+                told = judged(guard.goals[k], g.asked, w.met[k], Outcome{seed: w.seed, steps: w.steps, missed: k})
+                if told.stands is not guard.goals[k].stands: news = append(news, news_of(k, told))
+                guard.goals[k] = told
+        else:
+            left = append(left, w)
+    guard.running = left
+    if guard.played >= guard.worlds:
+        loop k, g in guard.goals:
+            if g.stands is Standing.not_known:
+                # Nothing went wrong; but what should be met once must have been.
+                well = t.goals[k].asked is not When.any_step or g.met_in > 0
+                told = Guarded{..g, stands: if well then Standing.holds else Standing.broken}
+                guard.goals[k] = told
+                news = append(news, news_of(k, told))
+    # What stands as it did before the change is not new.
+    keep(news, (n: News) -> truth: (n.was is Standing.holds) is not n.holds or n.was is Standing.not_known)
+
+define fill given state (edit guard: Guard<state>, t: Trial<state>):
+    loop _i in length(guard.running) until min(worlds_at_once, length(guard.running) + guard.worlds - guard.given):
+        guard.running = append(guard.running, begun(t, seed_of(guard.first, guard.given)))
+        guard.given += 1
+
+define all_run_on given state (t: Trial<state>, running: list of Running<state>, steps: number) -> list of Running<state>:
+    edit went = running
+    loop parallel i in 0 until length(running): went[i] = run_on(t, running[i], steps, true, [])
+    went
+
+# Those that missed something the last time come first, and then the others by number.
+define seed_of(first: list of number, i: number) -> number:
+    if i < length(first): return first[i]
+    edit seed = i - length(first)
+    loop f in first:
+        if f <= seed: seed += 1
+    seed
+
+define judged(g: Guarded, asked: When, met: truth, world: Outcome) -> Guarded:
+    if met: return Guarded{..g, met_in: g.met_in + 1}
+    if asked is When.any_step: return g
+    sooner = g.missed_in is 0 or world.steps < g.world.steps
+    Guarded{..g, stands: Standing.broken, missed_in: g.missed_in + 1, world: if sooner then world else g.world}
+
+define news_of(k: number, g: Guarded) -> News: News{goal: k, name: g.name, holds: g.stands is Standing.holds, was: g.was, world: g.world}
+
+define try_again given state (edit guard: Guard<state>, t: Trial<state>, about: text):
+    slot_set("tester:watches", 1)
+    edit first: list of number = []
+    loop g in guard.goals:
+        if g.missed_in > 0 and not has(first, g.world.seed): first = append(first, g.world.seed)
+    edit goals: list of Guarded = []
+    loop g in t.goals: goals = append(goals, Guarded{name: g.name, stands: Standing.not_known, was: stood(guard.goals, g.name), missed_in: 0, met_in: 0, world: no_world})
+    guard.about = about
+    guard.goals = goals
+    guard.first = sorted_few(first)
+    guard.given = 0
+    guard.played = 0
+    guard.running = []
+
+# How a goal stood before. One that was not settled when the next change came is as it was.
+define stood(goals: list of Guarded, name: text) -> Standing:
+    loop g in goals:
+        if g.name is name: return if g.stands is Standing.not_known then g.was else g.stands
+    Standing.not_known
+
+define sorted_few(xs: list of number) -> list of number:
+    edit out = xs
+    loop i in 1 until length(out):
+        edit k = i
+        loop:
+            if k is 0 or out[k - 1] <= out[k]: break
+            before = out[k - 1]
+            out[k - 1] = out[k]
+            out[k] = before
+            k -= 1
+    out
+
+public define news_in_words(n: News) -> text:
+    example news_in_words(News{goal: 0, name: "It floats", holds: true, was: Standing.broken, world: Outcome{seed: 0, steps: 0, missed: -1}}) is "It floats: holds again"
+    if n.holds: return if n.was is Standing.broken then "{n.name}: holds again" else "{n.name}: holds"
+    begins = if n.was is Standing.holds then "{n.name}: no longer holds" else "{n.name}: does not hold"
+    if n.world.missed < 0 then begins else "{begins}, in world {n.world.seed} after {n.world.steps} steps"
+
 # --- Tests ---
 
 # Somebody on a line, who falls when they come past the edge.
@@ -542,3 +748,49 @@ define test_a_search_finds_what_goes_wrong():
             require false
         some(way) then
             require play_way(t, way).missed is 0
+
+# Along a line, with a wall at 20 that is a door from the 30th turn on.
+define test_one_who_looks_ahead_gets_there():
+    walk = (w: TesterTestWalker, move: number) -> TesterTestWalker: if w.at is 20 and move is 1 and w.turn < 30 then w else test_walk(w, move)
+    # At -3 one falls.
+    dry = always("stays dry", (w: TesterTestWalker) -> truth: w.at > -3)
+    t = Trial{..trial((_s: number) -> TesterTestWalker: TesterTestWalker{at: 0, most: 0, turn: 0}, walk, 3, 200, [dry]), keeps: 6}
+    far = (w: TesterTestWalker) -> number: w.at
+    edit now = TesterTestWalker{at: 0, most: 0, turn: 0}
+    edit plan: list of number = []
+    loop i in 0 until 60:
+        all = futures(t, now, plan, i, 16, 12, far)
+        require length(all) is 16 and all is futures(t, now, plan, i, 16, 12, far)
+        best = all[best_future(all)]
+        require best.score >= all[0].score and best.missed < 0
+        now = walk(now, best.moves[0])
+        plan = part(best.moves, 1, length(best.moves))
+    require now.at > 35
+    # The worst end without a fall is better than the best with one.
+    down = (w: TesterTestWalker) -> number: 0 - w.at
+    falls = futures(t, TesterTestWalker{at: -2, most: 0, turn: 0}, [2, 2], 5, 16, 12, down)
+    require falls[0].missed is 0 and falls[best_future(falls)].missed < 0
+
+# Plays until all worlds are done, and says what was new.
+define test_watched(edit guard: Guard<TesterTestWalker>, t: Trial<TesterTestWalker>, about: text) -> list of text:
+    edit told: list of text = []
+    loop _i in 0 until 200:
+        loop n in keep_watch(edit guard, t, about, 7): told = append(told, news_in_words(n))
+    require guard.played is guard.worlds
+    told
+
+define test_a_change_that_breaks_a_goal_is_told():
+    walks = some_time("somebody walks", (w: TesterTestWalker) -> truth: w.at > 3)
+    edit guard: Guard<TesterTestWalker> = new_guard(40)
+    require test_watched(edit guard, test_line(100, [walks]), "100") is ["somebody walks: holds", "nobody falls: holds"]
+    # Nothing new as long as nothing is changed.
+    require test_watched(edit guard, test_line(100, [walks]), "100") is []
+    broke = test_watched(edit guard, test_line(9, [walks]), "9")
+    require length(broke) is 1 and contains(broke[0], "nobody falls: no longer holds, in world ")
+    require guard.goals[1].missed_in is misses(play_worlds(test_line(9, [walks]), 0, 40), 1)
+    # Still broken, and that is no news; the world that showed it is tried first.
+    seed = guard.goals[1].world.seed
+    require test_watched(edit guard, test_line(8, [walks]), "8") is []
+    require guard.first is [seed]
+    require test_watched(edit guard, test_line(100, [walks]), "100 again") is ["nobody falls: holds again"]
+    require (loop i in 0 until 5: collect seed_of([1, 3], i)) is [1, 3, 0, 2, 4]
