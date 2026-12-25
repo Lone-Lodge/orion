@@ -60,6 +60,7 @@ static LONG WINAPI orion_too_deep(EXCEPTION_POINTERS *info) {
     stack_say((const uintptr_t *)info->ContextRecord->Rsp, said, sizeof said);
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), said, (DWORD)strlen(said), &n, NULL);
     orion_trail_note_trap();
+    if (orion_stopping) orion_stopping();
     TerminateProcess(GetCurrentProcess(), 70);
     return EXCEPTION_CONTINUE_SEARCH;
 }
