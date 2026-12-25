@@ -3,6 +3,7 @@
 #   block_of  new_ruins  put_up  pull_down      blocks that hold together and stand
 #   crumble                                 a step of time in which they break
 #   blast                                   a push from the middle of a place
+#   press                                   a push that stays, as from water or wind
 #   where_is  still_up  is_calm                      where each block is now
 #   shatter  shape_sides                    a form in shards, and what to draw one with
 #
@@ -28,7 +29,8 @@ public type Mortar: block: u32, area: f32, at: Vec3, rise: f32
 # was put up, and `bore` how hard it was pressed: that much it always takes.
 #   holder   who has each block: `nobody_holds` while it stands, else a body
 #   shaken   in how many steps it is to be asked what no longer stands; 0 never
-public type Ruin: id: Id, shape: Shape, low: Vec3, high: Vec3, blocks: list of Block, firsts: list of u32, bonds: list of Mortar, foot: list of truth, lent: list of f32, bore: list of f32, holder: list of Id, shaken: number
+#   pushed   newtons on each block from the side, or empty; `press` says it
+public type Ruin: id: Id, shape: Shape, low: Vec3, high: Vec3, blocks: list of Block, firsts: list of u32, bonds: list of Mortar, foot: list of truth, lent: list of f32, bore: list of f32, holder: list of Id, shaken: number, pushed: list of Vec3
 
 # A body that came loose from ruin number `ruin`: `count` blocks, the first of them
 # `block`, or a shard of that one when `count` is 0. `from` is where its middle was when it stood.
@@ -115,7 +117,7 @@ public define put_up(edit ruins: Ruins, edit bodies: Column<Body>, edit space: S
         foot = append(foot, middle.y - goes_out(b).y - 0.05 <= ground(middle))
         holder = append(holder, nobody_holds)
     touching_now = beside(space, shape, 0.03)
-    edit r = Ruin{id: id, shape: shape, low: sub(shape.middle, shape.wide), high: add(shape.middle, shape.wide), blocks: blocks, firsts: [], bonds: [], foot: foot, lent: [], bore: [], holder: holder, shaken: 0}
+    edit r = Ruin{id: id, shape: shape, low: sub(shape.middle, shape.wide), high: add(shape.middle, shape.wide), blocks: blocks, firsts: [], bonds: [], foot: foot, lent: [], bore: [], holder: holder, shaken: 0, pushed: []}
     r = tied(r, touching_now)
     # What hangs in the air holds on to what is nearest, and what is near nothing by itself.
     if has(reached(r).far, unreached):
@@ -159,7 +161,7 @@ public define pull_down(edit ruins: Ruins, edit world: World, number: number):
         if c.ruin is number and ruins.chunks.turns[slot] is world.turns[slot]: _ = remove(edit world, Id{slot: slot, turn: world.turns[slot]})
     loop i, bit in ruins.bits:
         if bit.ruin is number: ruins.bits[i] = Crumb{..bit, gone: true}
-    ruins.all[number] = Ruin{..r, blocks: [], firsts: [], bonds: [], foot: [], lent: [], bore: [], holder: [], shaken: 0}
+    ruins.all[number] = Ruin{..r, blocks: [], firsts: [], bonds: [], foot: [], lent: [], bore: [], holder: [], shaken: 0, pushed: []}
 
 # --- What stands ---
 
@@ -624,6 +626,7 @@ define let_fall(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space,
     r = ruins.all[k]
     now = reached(r)
     pressed = pressed_by(r, now)
+    gives_way = pushed_over(r, now)
     edit falls: list of truth = []
     # Of those pressed too hard the one with most of it gives way, and the others are asked
     # again: it may be over then. In a crowd they hold until it is calmer.
@@ -632,7 +635,7 @@ define let_fall(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space,
     edit any = false
     loop i in 0 until length(r.blocks):
         stands_now = r.holder[i] is nobody_holds
-        too_far = stands_now and now.far[i] > max(ruins.juts, r.lent[i] * 1.2 + 0.3)
+        too_far = stands_now and (now.far[i] > max(ruins.juts, r.lent[i] * 1.2 + 0.3) or length(gives_way) > 0 and gives_way[i])
         falls = append(falls, too_far)
         if too_far: any = true
         if stands_now and not too_far:
@@ -647,6 +650,105 @@ define let_fall(edit ruins: Ruins, edit bodies: Column<Body>, edit space: Space,
     edit after = ruins.all[k]
     after.shaken = if any or crushed >= 0 then asks_each else 0
     ruins.all[k] = after
+
+# --- What pushes from the side ---
+
+# How much a block is pushed from the side, in newtons for each of them, until it is said
+# again: by water, wind, or a crowd. It goes down to the ground through what carries it, and
+# where that is too thin to stand against it, it turns over or slides, and falls. An empty
+# list is no push.
+# no example: changes what it is given - proven by test_a_thin_wall_is_pushed_over
+public define press(edit ruins: Ruins, number: number, pushed: list of Vec3):
+    edit r = ruins.all[number]
+    require length(pushed) is 0 or length(pushed) is length(r.blocks)
+    r.pushed = pushed
+    if length(pushed) > 0 and r.shaken is 0: r.shaken = asks_each
+    ruins.all[number] = r
+
+# What goes through a block and down: kilos, newtons from the side, and how hard those turn
+# it over, in newton metres.
+type Load: mass: f32, side: Vec3, turns: Vec3
+
+# Pascals that a joint takes before it is torn apart, for each joule in `tough`, and how
+# much of its weight stone needs from the side to slide on stone.
+torn_at = 20
+slides_at = 0.7
+flat_of = 0.1
+
+# Which blocks what pushes is too much for. Those behind each other the way it pushes stand
+# together, and it is how thick they are in all that counts.
+define pushed_over(r: Ruin, now: Reached) -> list of truth:
+    edit out: list of truth = []
+    if length(r.pushed) is 0: return out
+    edit loads: list of Load = []
+    loop i, b in r.blocks:
+        out = append(out, false)
+        loads = append(loads, Load{mass: b.mass, side: r.pushed[i], turns: origin})
+    loop back in 1 to length(now.order):
+        i = to_whole(now.order[length(now.order) - back])
+        load = loads[i]
+        # To those it stands on, or hangs from when nothing is under it.
+        edit under: f32 = 0
+        loop k in r.firsts[i] until r.firsts[i + 1]:
+            if now.place[r.bonds[k].block] < now.place[i]: under += holds_by(r.bonds[k])
+        if under > 0 and not r.foot[i]:
+            loop k in r.firsts[i] until r.firsts[i + 1]:
+                bond = r.bonds[k]
+                if now.place[bond.block] < now.place[i]:
+                    part = holds_by(bond) / under
+                    down = max(0, middle_of(r.blocks[i]).y - middle_of(r.blocks[bond.block]).y)
+                    to = loads[bond.block]
+                    loads[bond.block] = Load{mass: to.mass + load.mass * part, side: add(to.side, scale(load.side, part)), turns: add(to.turns, scale(add(load.turns, scale(load.side, down)), part))}
+    loop i in now.order:
+        if magnitude(loads[i].side) > 50: out[i] = goes_over(r, loads, to_whole(i))
+    out
+
+define goes_over(r: Ruin, loads: list of Load, number: number) -> truth:
+    way = norm(vec3(loads[number].side.x, 0, loads[number].side.z))
+    here = middle_of(r.blocks[number])
+    # The row through this block, along the push: walk from side to side.
+    edit row: list of u32 = [number as u32]
+    edit next = 0
+    edit low = 0 - half_along(r.blocks[number], way)
+    edit high = 0 - low
+    edit mass: f32 = 0
+    edit side: f32 = 0
+    edit turns: f32 = 0
+    edit area: f32 = 0
+    loop:
+        if next >= length(row): break
+        one = to_whole(row[next])
+        next += 1
+        b = r.blocks[one]
+        far = dot(sub(middle_of(b), here), way)
+        low = min(low, far - half_along(b, way))
+        high = max(high, far + half_along(b, way))
+        size = goes_out(b)
+        load = loads[one]
+        mass += load.mass
+        push = dot(load.side, way)
+        side += push
+        # Down to the foot of the block itself.
+        turns += dot(load.turns, way) + push * size.y
+        area += 4 * size.x * size.z
+        loop k in r.firsts[one] until r.firsts[one + 1]:
+            bond = r.bonds[k]
+            if abs(bond.rise) < carries and r.holder[bond.block] is nobody_holds and length(row) < 12 and not has(row, bond.block):
+                to = sub(middle_of(r.blocks[bond.block]), middle_of(b))
+                along = abs(dot(to, way))
+                # Behind or in front of it, and not beside it.
+                if along > 0.8 * magnitude(vec3(to.x, 0, to.z)): row = append(row, bond.block)
+    wide = high - low
+    weight = mass * falls_by
+    tears = r.blocks[number].tough * torn_at
+    # It turns about its far edge, when that is more than its weight and its mortar hold.
+    turns > weight * wide * (0.5 - flat_of) + tears * area * wide / 6 or side > weight * slides_at + tears * area
+
+define half_along(b: Block, way: Vec3) -> f32:
+    x = turn(b.turned, vec3(b.shape.wide.x, 0, 0))
+    y = turn(b.turned, vec3(0, b.shape.wide.y, 0))
+    z = turn(b.turned, vec3(0, 0, b.shape.wide.z))
+    abs(dot(x, way)) + abs(dot(y, way)) + abs(dot(z, way))
 
 # Those that are `in_it` in groups that hang together, of about so many at most. What is
 # left over between them goes with one of them: else there would be more bits than groups.
@@ -1067,6 +1169,21 @@ define test_a_blast_opens_a_wall():
     go_on(edit y, 60)
     left = still_up(y.ruins.all[0])
     require left < 80 and left > 10 and count_there(y) > 80
+
+define pushed_wall(newtons: f32, thick: number) -> number:
+    edit y = yard()
+    blocks = loop i in 0 until 8 * 6 * thick: collect block_of(box(vec3(1, 0.5, 0.5)), vec3(i % 8 + i // 8 % 2 * 0.5, 0.25 + i // 8 % 6 * 0.5, i // 48 * 0.5))
+    add_wall(edit y, blocks)
+    # On the side towards us only.
+    press(edit y.ruins, 0, loop b in blocks: collect if b.at.z < 0.1 then vec3(0, 0, newtons) else origin)
+    go_on(edit y, 60)
+    still_up(y.ruins.all[0])
+
+define test_a_thin_wall_is_pushed_over():
+    require pushed_wall(500, 1) is 48 and pushed_wall(0, 1) is 48
+    require pushed_wall(6000, 1) < 24
+    # Three times as thick it holds against the same push.
+    require pushed_wall(6000, 3) is 144
 
 # How many bodies there are when a wall has been blown up.
 define bodies_from(crumbs: f32, crowd: number) -> number:
