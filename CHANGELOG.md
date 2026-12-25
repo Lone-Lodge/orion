@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`water` orb** - water that runs over the ground, presses on walls, carries what floats and
+  tears down what does not hold, the same on every machine and in a page. `examples/dam` is a
+  lake above a village, and a dam to break.
+- **`press` in `fracture`** - a push from the side on what stands, from water or wind: a wall
+  holds as long as it is thick enough.
 - **`vfx` orb** - fire, smoke, dust, sparks and water by the thousand on the graphics card, in
   air that goes round what stands there. Effects of your own are functions in Orion.
   `examples/blaze` is a village to light, put out and blow up.
