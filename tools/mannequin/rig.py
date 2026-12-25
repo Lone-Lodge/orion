@@ -24,6 +24,20 @@ BONES = MID + [s + "_l" for s in SIDE] + [s + "_r" for s in SIDE]
 I = {b: i for i, b in enumerate(BONES)}
 RIGID = {
     "ribs": "chest",
+    "keel": "chest",
+    "spine": "chest",
+    "belly": "chest",
+    "lap": "waist",
+    "loin": "waist",
+    "tail": "waist",
+    "under": "farm",
+    "ham": "thigh",
+    "calf": "shin",
+    "heel": "foot",
+    "glass": "head",
+    "finger0": "grip",
+    "finger1": "curl",
+    "finger2": "curl",
     "cap": "shoulder",
     "uarm": "uarm",
     "farm": "farm",
@@ -37,7 +51,6 @@ RIGID = {
     "shoe": "foot",
     "mask": "head",
     "skull": "head",
-    "belt": "chest",
 }
 
 
@@ -130,10 +143,7 @@ def weights(v, t, S, names, B, j, o, part):
     s[:, 0] = abs(s[:, 0])
     for i, nm in enumerate(names):
         m = S[:, i] > 0
-        if nm == "axle":
-            b = [("elbow", m & (part == 1)), ("knee", m & (part == 2))]
-        else:
-            b = [(RIGID[nm], m)]
+        b = [(RIGID[nm], m)]
         for bone, mm in b:
             W[mm] = 0
             if bone in MID:
@@ -218,7 +228,7 @@ def coarse(R, T, km, N, A, W, count):
     m = bpy.data.meshes.new("c")
     m.from_pydata([tuple(p) for p in R.astype(float)], [], T.tolist())
     m.polygons.foreach_set("material_index", km.astype(np.int32))
-    for i in range(5):
+    for i in range(2 * KINDS):
         m.materials.append(bpy.data.materials.new("x"))
     ob = bpy.data.objects.new("c", m)
     bpy.context.scene.collection.objects.link(ob)
@@ -238,17 +248,17 @@ def coarse(R, T, km, N, A, W, count):
     e.loop_triangles.foreach_get("material_index", k)
     bpy.data.objects.remove(ob)
     # a corner for each stuff it is part of, with what the fine one has nearest to it
-    key = t * 5 + k[:, None]
+    key = t * 2 * KINDS + k[:, None]
     u, ix = np.unique(key, return_inverse=True)
     ix = ix.reshape(-1, 3)
-    p = v[u // 5]
-    kk = u % 5
+    p = v[u // (2 * KINDS)]
+    kk = u % (2 * KINDS)
     # only corners of the same stuff, or the ridge of a panel would take the light of the suit
-    hk = np.zeros((len(R), 5), bool)
-    for i in range(5):
+    hk = np.zeros((len(R), 2 * KINDS), bool)
+    for i in range(2 * KINDS):
         hk[T[km == i].ravel(), i] = True
     near = np.zeros(len(u), int)
-    for i in range(5):
+    for i in range(2 * KINDS):
         q = np.where(hk[:, i])[0]
         m_ = kk == i
         if m_.any():
@@ -256,7 +266,7 @@ def coarse(R, T, km, N, A, W, count):
     return p, ix, kk, near
 
 
-def shade(p, n, R, T, rays=72, reach=0.16):
+def shade(p, n, R, T, lift, rays=72, reach=0.16):
     from mathutils.bvhtree import BVHTree
     from mathutils import Vector
 
@@ -266,7 +276,7 @@ def shade(p, n, R, T, rays=72, reach=0.16):
     out = np.zeros(len(p))
     for i in range(len(p)):
         s = 0
-        q = Vector(p[i] + n[i] * 0.0012)
+        q = Vector(p[i] + n[i] * lift[i])
         for x in d:
             w = nrm(x + n[i] * 1.02)
             h = b.ray_cast(q, Vector(w), reach)
@@ -276,54 +286,81 @@ def shade(p, n, R, T, rays=72, reach=0.16):
     return out
 
 
-def belt(p, ix, k, nr, Wn, R, T, N, y):
-    """three small lights in a row over the heart, each in a dark ring"""
+# Orion, as one sees it from the north: where each star is, how large, and which ones a line goes between.
+STARS = [
+    (-0.50, 0.60, 1.25, EMBER),
+    (0.38, 0.52, 0.85, GLOW),
+    (-0.19, -0.08, 0.6, GLOW),
+    (-0.01, 0.00, 0.6, GLOW),
+    (0.17, 0.08, 0.6, GLOW),
+    (-0.34, -0.66, 0.8, GLOW),
+    (0.46, -0.58, 1.2, GLOW),
+]
+LINES = [(0, 1), (0, 2), (1, 4), (2, 3), (3, 4), (2, 5), (4, 6)]
+
+
+def mark(p, ix, k, nr, Wn, R, T, y, r):
+    """the mark on the keel: seven stars under a round glass"""
     from mathutils.bvhtree import BVHTree
 
     b = BVHTree.FromPolygons([tuple(x) for x in R.astype(float)], T.tolist())
+    # The keel is taken away under it, or it would come up through the glass.
+    under = (np.hypot(p[:, 0], p[:, 1] - y) < r * 1.05) & (p[:, 2] > 0)
+    ix = ix[~under[ix].all(1)]
+    p = p - under[:, None] * [0, 0, 0.004]
     chest = np.zeros((1, len(BONES)))
     chest[0, I["chest"]] = 1
-    s = y / 1.35
 
-    def add(P, F, Q, kind):
+    def lay(x, up, h):
+        """a place on the breast, h above it, and how it faces"""
+        hit = b.ray_cast((float(x), float(y + up), 1.0), (0, 0, -1))
+        n = nrm(np.array([x * 3.0, 0.10, 1.0]))
+        return np.array(hit[0]) + n * (h + 0.0014), n
+
+    def add(at, F, kind):
         nonlocal p, ix, k, nr, Wn
         ix = np.concatenate([ix, np.array(F) + len(p)])
-        p = np.concatenate([p, P])
-        nr = np.concatenate([nr, Q])
-        k = np.concatenate([k, np.full(len(P), kind)])
-        Wn = np.concatenate([Wn, np.repeat(chest, len(P), 0)])
+        p = np.concatenate([p, [a for a, _ in at]])
+        nr = np.concatenate([nr, [n for _, n in at]])
+        k = np.concatenate([k, np.full(len(at), kind)])
+        Wn = np.concatenate([Wn, np.repeat(chest, len(at), 0)])
 
-    for i in range(3):
-        c = np.array([0.046 + i * 0.023, y + i * 0.0085, 1.0]) * [s, 1, 1]
-        hit = b.ray_cast(tuple(c), (0, 0, -1))
-        at = np.array(hit[0])
-        n = nrm(np.array(hit[1]))
-        u = nrm(np.cross([0, 1, 0], n))
-        w = np.cross(n, u)
-        U = 14
-        ang = 2 * np.pi * np.arange(U) / U
-        ring = np.cos(ang)[:, None] * u + np.sin(ang)[:, None] * w
+    def disc(x, up, rows, U, kind, open_=False):
+        """rows of radius, height and lean outwards, with a lid unless it is a ring"""
+        at = []
+        for rr, h, lean in rows:
+            for m in range(U):
+                c, q = np.cos(2 * np.pi * m / U), np.sin(2 * np.pi * m / U)
+                a, n = lay(x + c * rr, up + q * rr, h)
+                at.append((a, nrm(n + np.array([c, q, 0]) * lean)))
+        at.append(lay(x, up, rows[-1][1]))
+        F = []
+        for a in range(len(rows) - 1):
+            for m in range(U):
+                e, g = a * U + m, a * U + (m + 1) % U
+                F += [[e, g, g + U], [e, g + U, e + U]]
+        a = (len(rows) - 1) * U
+        if not open_:
+            F += [[a + m, a + (m + 1) % U, len(rows) * U] for m in range(U)]
+        add(at, F, kind)
 
-        def disc(rows, kind):
-            P = []
-            Q = []
-            for rr, hh, tilt in rows:
-                P.append(at + ring * rr * s + n * hh)
-                Q.append(nrm(n + ring * tilt))
-            top = rows[-1]
-            P.append((at + n * (top[1] + 0.0004))[None])
-            Q.append(n[None])
-            F = []
-            for a in range(len(rows) - 1):
-                F += [[a * U + m, a * U + (m + 1) % U, (a + 1) * U + (m + 1) % U] for m in range(U)] + [
-                    [a * U + m, (a + 1) * U + (m + 1) % U, (a + 1) * U + m] for m in range(U)
-                ]
-            a = len(rows) - 1
-            F += [[a * U + m, a * U + (m + 1) % U, len(rows) * U] for m in range(U)]
-            add(np.concatenate(P), F, np.concatenate(Q), kind)
-
-        disc([(0.0100, -0.0008, 0.6), (0.0092, 0.0009, 0.2)], SUIT)
-        disc([(0.0076, 0.0008, 1.2), (0.0064, 0.0028, 0.7), (0.0036, 0.0037, 0.25)], GLOW)
+    disc(
+        0,
+        0,
+        [(r * 1.16, -0.0006, 1.5), (r * 1.13, 0.0012, 0.8), (r * 1.08, 0.0017, 0), (r * 1.02, 0.0013, -0.9)],
+        48,
+        METAL,
+        True,
+    )
+    disc(0, 0, [(r * 1.03, 0.0014, 0.15), (r * 0.7, 0.0019, 0.10), (r * 0.35, 0.0021, 0.05)], 48, GLASS)
+    for x, up, s, kind in STARS:
+        disc(x * r, up * r, [(0.0040 * s, 0.0022, 0.5), (0.0024 * s, 0.0036, 0.2)], 12, kind)
+    for a, c in LINES:
+        q, w = np.array(STARS[a][:2]) * r, np.array(STARS[c][:2]) * r
+        way = nrm(w - q)
+        q, w = q + way * 0.0050, w - way * 0.0050
+        over = np.array([-way[1], way[0]]) * 0.00065
+        add([lay(*e, 0.0025) for e in (q - over, w - over, w + over, q + over)], [[0, 1, 2], [0, 2, 3]], GLOW)
     return p, ix, k, nr, Wn
 
 
@@ -337,7 +374,7 @@ def quat(m):
     )
 
 
-def made(sex, muscle, weight, name, counts=(24000, 6500, 1400), jaw=1.0, hs=1.0, legs=1.05, hipx=0.93):
+def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0, legs=1.05, hipx=0.93):
     keep = {}
 
     def also(v, t, S, names, B, j, o, part):
@@ -357,9 +394,15 @@ def made(sex, muscle, weight, name, counts=(24000, 6500, 1400), jaw=1.0, hs=1.0,
     R = raised(V, T, A, mats)
     c = A[T].mean(1)
     km = np.where(
-        c[:, 0] > 0, mats[np.clip(np.round(np.median(A[T][:, :, 2], 1)).astype(int), 0, len(mats) - 1)], SUIT
+        c[:, 0] > 0,
+        mats[np.clip(np.round(np.median(A[T][:, :, 2], 1)).astype(int), 0, len(mats) - 1)],
+        np.where(c[:, 0] > LEVELS[0], RUBBER, SUIT),
     )
     N = normals(R, T)
+    # Past its rounded edge a panel is as smooth as the skin it was cut from.
+    smooth_skin = nrm(A[:, 4:7])
+    edge = (c[:, 0] > 0) & ((c[:, 0] < LEVELS[-2]) | (c[:, 1] < 0.0014))
+    km = np.where(edge, km + KINDS, km)
     # where each bone is, and how it was turned
     I3 = np.eye(3)
     sh, el, wr = (B[k][0] for k in ("uarm", "farm", "hand"))
@@ -445,11 +488,16 @@ def made(sex, muscle, weight, name, counts=(24000, 6500, 1400), jaw=1.0, hs=1.0,
     Y = lambda f: hi[1] + H * f
     for n in counts:
         p, ix, k, near = coarse(R, T, km, N, A, W, n)
-        nr = N[near]
+        flat = np.isin(k, (SHELL, SECOND, GLASS))
+        # A panel looks for shade from above the groove round it, or the groove would run out over it.
+        lift = np.where(flat, 0.007, 0.0012)
+        nr = np.where(flat[:, None], smooth_skin[near], N[near])
+        k = k % KINDS
         Wn = W[near]
         if n > 3000:
-            p, ix, k, nr, Wn = belt(p, ix, k, nr, Wn, R, T, N, Y(0.825))
-        a = shade(p, nr, R, T) if n > 3000 else np.ones(len(p))
+            p, ix, k, nr, Wn = mark(p, ix, k, nr, Wn, R, T, Y(0.80), 0.034 * sh[0] / 0.17)
+            lift = np.concatenate([lift, np.full(len(p) - len(lift), 0.0035)])
+        a = shade(p, nr, R, T, lift) if n > 3000 else np.ones(len(p))
         if n <= 3000:
             a = lods[0][5][cKDTree(lods[0][0]).query(p)[1]]
         w = Wn
