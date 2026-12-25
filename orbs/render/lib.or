@@ -1524,7 +1524,7 @@ define develop(f: Flat, air: Air, drawn: Picture, glow: Picture, missing: Pictur
     seen = vec3(max(c.x - m.x, c.x * 0.3), max(c.y - m.y, c.y * 0.3), max(c.z - m.z, c.z * 0.3))
     on_screen(mix(seen, scale(vec3(g.x, g.y, g.z), 1 / 2.95), 0.07), air.bright)
 
-type Last: soften: f32, enlarge: f32
+type Last: soften: f32
 
 # The picture at a place. Where there is an edge it is mixed along itself.
 define edge_mixed(drawn: Picture, on: Vec2) -> Vec4:
@@ -1549,8 +1549,6 @@ define edge_mixed(drawn: Picture, on: Vec2) -> Vec4:
         c = if s < low or s > high then near else wide
     c
 
-define mix_edges(f: Flat, drawn: Picture) -> Vec4: edge_mixed(drawn, f.on)
-
 # A smaller picture made larger, by a curve through the sixteen pixels round about and not by
 # straight lines between four of them, so that it stays sharp. The corners weigh next to nothing.
 define enlarged(drawn: Picture, on: Vec2) -> Vec4:
@@ -1573,12 +1571,64 @@ define enlarged(drawn: Picture, on: Vec2) -> Vec4:
     all = middle.x * middle.y + (before.x + after.x) * middle.y + middle.x * (before.y + after.y)
     vec4(clamp(sum.x / all, 0, 1), clamp(sum.y / all, 0, 1), clamp(sum.z / all, 0, 1), 1)
 
+# A colour as how bright it is, and how far it goes towards orange and towards green. Two colours
+# as bright are far apart here, so what has moved away leaves no trail where light meets dark.
+define in_hues(c: Vec3) -> Vec3: vec3(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, (c.x - c.z) * 0.5, c.y * 0.5 - (c.x + c.z) * 0.25)
+
+define from_hues(c: Vec3) -> Vec4:
+    example abs(from_hues(in_hues(vec3(0.2, 0.7, 0.4))).y - 0.7) < 0.001
+    vec4(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z, 1)
+
+# How the picture held from before was seen, how many pixels this one is moved, and whether there is
+# one from before.
+type Holding: before: Mat4, shift: Vec2, holds: f32
+
+# A picture for each pixel of the window, out of few pixels: each picture is moved a part of a pixel,
+# and what those before saw is held where it still fits. What does not lie between the pixels round
+# about it now is something else, that moved or came forth.
+define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, depths: Picture, held: Picture) -> Vec4:
+    x = f.on.x * drawn.width + h.shift.x
+    y = f.on.y * drawn.height + h.shift.y
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    edit low = vec3(2, 2, 2)
+    edit high = vec3(-2, -2, -2)
+    edit sum = vec3(0, 0, 0)
+    edit weight: f32 = 0
+    edit away = air.far
+    loop j in 0 until 3:
+        loop i in 0 until 3:
+            p = pixel_at(drawn, column + i - 1, row + j - 1)
+            c = in_hues(vec3(p.x, p.y, p.z))
+            dx = column + i - 0.5 - x
+            dy = row + j - 0.5 - y
+            w = exp(0 - (dx * dx + dy * dy) * 4)
+            sum = add(sum, scale(c, w))
+            weight += w
+            low = vec3(min(low.x, c.x), min(low.y, c.y), min(low.z, c.z))
+            high = vec3(max(high.x, c.x), max(high.y, c.y), max(high.z, c.z))
+            # An edge moves with what is in front.
+            if i is not 1 and j is not 1: away = min(away, away_at(depths, vec2(clamp((column + i - 0.5) / drawn.width, 0, 0.9999), clamp((row + j - 0.5) / drawn.height, 0, 0.9999)), air))
+    now = scale(sum, 1 / weight)
+    place = add(air.eye, in_world(from_eye(f.on, away, air), air))
+    at = mat_vec4(h.before, vec4(place.x, place.y, place.z, 1))
+    if h.holds < 0.5 or at.w < 0.05 or abs(at.x) >= at.w or abs(at.y) >= at.w: return from_hues(now)
+    on = vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
+    kept = enlarged(held, on)
+    was = in_hues(vec3(kept.x, kept.y, kept.z))
+    # The nearer the middle of a pixel that was drawn now, the more that one knows.
+    dx = x - column - 0.5
+    dy = y - row - 0.5
+    part = 0.01 + 0.16 * exp(0 - (dx * dx + dy * dy) * 12)
+    fits = vec3(clamp(was.x, low.x, high.x), clamp(was.y, low.y, high.y), clamp(was.z, low.z, high.z))
+    # Far from all that is here now it was something else, and is soon forgotten.
+    from_hues(mix(fits, now, max(part, soft_step(0.04, 0.16, distance(was, fits)) * 0.6)))
+
 # The picture for the window. Where it is drawn with few pixels, edges are found and
 # mixed along themselves.
 define put_together(f: Flat, drawn: Picture, last: Last) -> Vec4:
     edit c = colour_at(drawn, f.on.x, f.on.y)
-    if last.enlarge > 0: c = enlarged(drawn, f.on)
-    else if last.soften > 0: c = edge_mixed(drawn, f.on)
+    if last.soften > 0: c = edge_mixed(drawn, f.on)
     out = vec2(f.on.x - 0.5, f.on.y - 0.5)
     # A little chance hides the steps between the 256 strengths of a screen.
     dim = 1 - dot2(out, out) * 0.35
@@ -1799,7 +1849,7 @@ define seen_as(i: number, marks: list of u32, before: list of u32) -> number:
 # What a picture is made in: how far away things are, how much sky each place sees, the light
 # that is missing in the air, all of it as light, the same smaller and smaller, and as colours. `glow[0]` is what the
 # next picture looks back at.
-type Pictures: depths: Given, squares: list of Given, rough_open: Given, open: Given, open_before: Given, depths_before: Given, rough_missing: Given, missing: Given, drawn: Given, behind: Given, glow: list of Given, colours: Given, even_edges: Given
+type Pictures: depths: Given, squares: list of Given, rough_open: Given, open: Given, open_before: Given, depths_before: Given, rough_missing: Given, missing: Given, drawn: Given, behind: Given, glow: list of Given, colours: Given
 
 # Room on the card for what is seen of one `Copies`, for up to `count` things. What comes `late`
 # has its own amount and list, since it is drawn too.
@@ -1830,13 +1880,14 @@ public type Heavens: shade: Given, sky: Given, wide: f32
 # one that is seen, sideways and down: 2 is the best, and 0 lets it be chosen by how large
 # the window is and how fast the card turns out to be. `fault` is how many pixels a piece of
 # a `fine_model` may be from where it should be. `hides` leaves out what is behind other things.
-public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, edges: Look, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
+public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, heaven: maybe Heavens, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, hold: Look, held: list of Given, holds: truth, held_from: Mat4, shifted: number, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
 type Shade: middle: Vec2, wide: f32, sun: Vec3, from: f32, age: f32
 
 shade_pixels = 2048
+seen_nowhere = Mat4{a: vec4(0, 0, 0, 0), b: vec4(0, 0, 0, 0), c: vec4(0, 0, 0, 0), d: vec4(0, 0, 0, 0)}
 # How many pixels are drawn for each that is seen, from the coarsest to the finest.
 levels = [0.5, 0.65, 0.8, 1, 1.5, 2]
 # On a coarse level all else is less too: how much farther off pieces may be, and in the shadows, and
@@ -1858,7 +1909,7 @@ public define new_render(fine: f32 = 0) -> Render:
         even: look(shader_of(whole), shader_of(even_out), plain: true), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true), spread: look(shader_of(whole), shader_of(spread_glow), light: true),
         develop: look(shader_of(whole), shader_of(develop), plain: true),
-        edges: look(shader_of(whole), shader_of(mix_edges), plain: true),
+        hold: look(shader_of(whole), shader_of(gather_over), plain: true), held: [], holds: false, held_from: seen_nowhere, shifted: 0,
         last: look(shader_of(whole), shader_of(put_together)), white: picture(1, 1, [4294967295]), nothing: picture(1, 1, [0]),
         near_shade: picture(shade_pixels, shade_pixels, []), far_shade: picture(shade_pixels, shade_pixels, []),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_seen)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_amount)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather))},
@@ -1913,8 +1964,47 @@ define fine_at(level: number, v: View) -> f32:
 define level_of(r: Render) -> number:
     if r.fine > 0 or r.level < 0 then length(levels) - 1 else if r.dense then max(r.level - 2, 0) else r.level
 
-# Whether the window has over four pixels for each that is drawn.
-define enlarges(r: Render, v: View) -> truth: r.width < v.width * 0.47
+# Whether the window has more pixels than are drawn, so that they are gathered over many pictures.
+define gathers(r: Render, v: View) -> truth: r.width < v.width * 0.95
+
+# How far the pixels are moved in picture number `i`, up to half a pixel each way: spread evenly,
+# whichever ones in a row are taken.
+define shift_of(i: number) -> Vec2:
+    example shift_of(0) is vec2(0, 0 - 1 / 6)
+    vec2(spread_out(i + 1, 2) - 0.5, spread_out(i + 1, 3) - 0.5)
+
+define spread_out(i: number, base: number) -> f32:
+    example spread_out(1, 2) is 0.5 and spread_out(2, 2) is 0.25 and spread_out(3, 2) is 0.75
+    edit left = i
+    edit part = 1
+    edit sum = 0
+    loop:
+        if left < 1: break
+        part = part / base
+        sum += left % base * part
+        left = left // base
+    sum
+
+# The same view with all of it moved, in parts of what is seen.
+define moved_seen(m: Mat4, x: f32, y: f32) -> Mat4:
+    by = (c: Vec4) -> Vec4: vec4(c.x + c.w * x, c.y + c.w * y, c.z, c.w)
+    Mat4{a: by(m.a), b: by(m.b), c: by(m.c), d: by(m.d)}
+
+# Adds this picture to what is held, and answers the sum. `steady` is how it is seen without being
+# moved.
+define gathered(edit r: Render, v: View, air: Given, steady: Mat4) -> Given:
+    here = r.made[0]
+    if length(r.held) is 0 or r.held[0].width is not v.width or r.held[0].height is not v.height:
+        loop p in r.held: forget(p)
+        r.held = [light_picture(v.width, v.height), light_picture(v.width, v.height)]
+        r.holds = false
+    to = r.held[r.shifted % 2]
+    from = r.held[(r.shifted + 1) % 2]
+    draw_whole(r.hold, to, [air, one(Holding{before: r.held_from, shift: shift_of(r.shifted), holds: if r.holds then 1 else 0}), here.colours, here.depths, from])
+    r.held_from = steady
+    r.holds = true
+    r.shifted = (r.shifted + 1) % 32
+    to
 
 define fit(edit r: Render, v: View):
     if r.fine is 0: choose_level(edit r, v)
@@ -1925,7 +2015,7 @@ define fit(edit r: Render, v: View):
     r.width = width
     r.height = height
     loop old in r.made:
-        loop p in [old.depths, old.rough_open, old.open, old.open_before, old.depths_before, old.rough_missing, old.missing, old.drawn, old.behind, old.colours, old.even_edges]: forget(p)
+        loop p in [old.depths, old.rough_open, old.open, old.open_before, old.depths_before, old.rough_missing, old.missing, old.drawn, old.behind, old.colours]: forget(p)
         loop p in old.glow: forget(p)
         loop p in old.squares: forget(p)
     glow = loop part in [2, 4, 8, 16, 32, 64]: collect light_picture(max(width // part, 1), max(height // part, 1))
@@ -1938,7 +2028,7 @@ define fit(edit r: Render, v: View):
         depths: picture(width // 2, height // 2, []), rough_open: light_picture(width // 2, height // 2), open: light_picture(width // 2, height // 2),
         open_before: light_picture(width // 2, height // 2), depths_before: picture(width // 2, height // 2, []),
         rough_missing: light_picture(width // 4, height // 4), missing: light_picture(width // 4, height // 4),
-        drawn: light_picture(width, height), behind: light_picture(width // 2, height // 2), glow: glow, colours: picture(width, height, []), even_edges: if enlarges(r, v) then picture(width, height, []) else picture(1, 1, [0])}]
+        drawn: light_picture(width, height), behind: light_picture(width // 2, height // 2), glow: glow, colours: picture(width, height, [])}]
     r.kept = 0
 
 # How far one follows the light, half of it towards the sun: what throws shadows from
@@ -2189,6 +2279,7 @@ public define move_picture(edit r: Render, by: Vec3):
     require by.y is 0 and floor(by.x / 16) * 16 is by.x and floor(by.z / 16) * 16 is by.z
     r.before = loop a in r.before: collect Air{..a, eye: add(a.eye, by), seen: seen_from(a.seen, by)}
     r.shades = []
+    r.held_from = seen_from(r.held_from, by)
     choose r.round:
         some(w) then:
             r.round = some(Round{..w, middle: moved_slab(w.middle, by), slabs: loop s in w.slabs: collect moved_slab(s, by)})
@@ -2216,6 +2307,10 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
             make_room_for_clouds(edit r)
         none then _ = 0
     if length(r.before) is 0: r.before = [air]
+    steady = air.seen
+    if gathers(r, v):
+        shift = shift_of(r.shifted)
+        air.seen = moved_seen(steady, shift.x * 2 / r.width, 0 - shift.y * 2 / r.height)
     draw_shades(edit r, edit air, v, all)
     lay_in(r, r.far_shade, "shade")
     keep_blocks(edit r, v, air, all)
@@ -2274,13 +2369,14 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     blurs = v.eye.sharp_at > 0 and v.eye.blur > 0
     if blurs: draw_whole(r.see_soft, here.behind, [lent, here.depths, here.glow[0], one(Lens{sharp_at: v.eye.sharp_at, blur: v.eye.blur})])
     draw_whole(r.develop, here.colours, [lent, here.drawn, here.glow[1], here.missing, if blurs then here.behind else r.nothing])
-    # Edges sought for each pixel of a much larger window come out as hairs, so there they are mixed
-    # at the size they were drawn in.
-    larger = enlarges(r, v) and here.even_edges.width is r.width
-    if larger: draw_whole(r.edges, here.even_edges, [here.colours])
-    draw_on_screen()
-    draw(r.last, 3, 1, [if larger then here.even_edges else here.colours, one(Last{soften: if r.width < v.width * 1.9 then 1 else 0, enlarge: if larger then 1 else 0})])
-    r.before = [air]
+    if gathers(r, v):
+        sum = gathered(edit r, v, lent, steady)
+        draw_on_screen()
+        draw(r.last, 3, 1, [sum, one(Last{soften: 0})])
+    else:
+        r.holds = false
+        draw_on_screen()
+        draw(r.last, 3, 1, [here.colours, one(Last{soften: if r.width < v.width * 1.9 then 1 else 0})])
 
 # What the sky has is laid in pictures that every look reads already: the shadows of clouds under what
 # the sun sees far away, and the sky itself under the blocks. They get larger the first time.
@@ -2675,7 +2771,7 @@ define nothing_given() -> Given:
 define a_render() -> Render:
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, edges: nothing, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
+    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, heaven: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, held: [], holds: false, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: []}
 
 define test_only_what_stands_the_same_is_drawn_as_deep_first():
     stands = (name: text) -> Look: Look{id: 0, name: name, inputs: []}

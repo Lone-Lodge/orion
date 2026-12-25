@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`heaven` orb** - a sky: air that scatters the light, so that dusk is red and noon is blue by
   itself, clouds with volume that go with the wind, shade the land and stand in the water, beams
   of sun between them, moon and stars. The weather of `scenery` makes the clouds of it, and the
@@ -386,8 +388,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
   before it draws fewer pixels, and does not keep fewer where that made nothing faster.
-- **`render` with few pixels** - a picture made more than twice as large no longer has hairs along its
-  edges.
 - **A choice with the name of a field** - `Weather.clear` was read as a number in a program where
   another type has a field `clear: f32`, so `water` and `weather` could not be used together.
 - **`-> list of f32`** takes whole numbers, as `x: list of f32` does. So do a table and a `maybe`.
