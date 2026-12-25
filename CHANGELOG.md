@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A finished game with one command.** `orbit package boat.or` makes a program for Windows
+  (from Linux too), one page with all of it inside that a phone can keep as an app, and a
+  program for the system it runs on: with an icon, the files the game reads, and a box that
+  says why if it stops. The new `ship` orb writes the files.
 - **`render` orb** - 3D on the graphics card: models by the thousand, sun, sky and moon
   through the day, soft shadows, lamps, materials, and looks of your own in Orion.
   `examples/town` is drawn with it, in a window and in a page, and has day and night.

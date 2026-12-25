@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# ship_test.sh - `orbit package`, end to end: a game with a window, a file it reads and an
+# icon becomes a program for this system, one for Windows where that can be made, and a
+# page. The program finds its file from any folder, the page has it inside, and neither has
+# the door that `orbit ask` uses.
+#
+#   bash tools/ship_test.sh
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ORBIT="$ROOT/dist/orbit.exe"
+[ -x "$ORBIT" ] || { echo "build orbit first: bash tools/build_orbit.sh"; exit 1; }
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+fail() { echo "ship_test: FAIL - $1"; exit 1; }
+
+mkdir -p "$WORK/src" "$WORK/levels/deep"
+cd "$WORK"
+echo "the first level" > levels/deep/one.txt
+cat > Orbit.toml <<'END'
+name = "boat"
+title = "Bo & the boat"
+version = "2.0"
+assets = "levels"
+END
+cat > src/main.or <<'END'
+define begin(_s: Screen) -> number: 0
+define frame(it: number, _s: Screen) -> number: it + 1
+define main():
+    if has(arguments, "say"): print_line(read_file("levels/deep/one.txt"))
+    else: show("Boat", 320, 200, begin, frame)
+END
+# The web needs wasm-ld and a clang that knows wasm32, as wasm_conformance does.
+"$ORBIT" package > said.txt 2>&1 || { cat said.txt; fail "orbit package stopped"; }
+
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) tag=win; exe="dist/boat/boat.exe" ;;
+    Darwin) tag=macos; exe="dist/boat/Bo & the boat.app/Contents/MacOS/boat" ;;
+    *) tag=linux; exe="dist/boat/boat" ;;
+esac
+[ -x "$exe" ] || { cat said.txt; fail "no program at $exe"; }
+[ "$(cd / && "$WORK/$exe" say | tr -d '\r')" = "the first level" ] || fail "the program does not find its file from another folder"
+grep -qa "orion bridge " "$exe" && fail "the program can be reached by \`orbit ask\`"
+if [ $tag = win ]; then
+    [ -f dist/boat-2.0-setup.exe ] || fail "no setup exe"
+else
+    tar -tzf "dist/boat-2.0-$tag.tar.gz" | grep -q "one.txt" || fail "the archive lacks the level"
+fi
+if [ $tag = macos ]; then
+    plutil -lint "dist/boat/Bo & the boat.app/Contents/Info.plist" > /dev/null || fail "Info.plist is not right"
+    codesign --verify "dist/boat/Bo & the boat.app" || fail "the app is not signed"
+fi
+
+# Windows, from here or from elsewhere.
+if grep -q "not for Windows" said.txt; then
+    echo "  SKIP the Windows program: no mingw-w64 and lld"
+else
+    zip=dist/boat-2.0-win.zip
+    unzip -tq $zip > /dev/null || fail "the zip is broken"
+    [ "$(unzip -p $zip boat/levels/deep/one.txt)" = "the first level" ] || fail "the zip lacks the level"
+    unzip -p $zip boat/boat.exe > boat.exe
+    [ "$(head -c 2 boat.exe)" = MZ ] || fail "the zip has no Windows program"
+    # 2 at this place is a program with a window, 3 one with a console.
+    pe=$(od -An -tu4 -j60 -N4 boat.exe | tr -d ' ')
+    [ "$(od -An -tu2 -j$((pe + 92)) -N2 boat.exe | tr -d ' ')" = 2 ] || fail "it opens a console"
+    grep -qa "orion bridge " boat.exe && fail "the Windows program can be reached by \`orbit ask\`"
+fi
+
+if grep -q "no page" said.txt; then
+    command -v wasm-ld > /dev/null && { cat said.txt; fail "no page was made"; }
+    echo "  SKIP the page: no wasm-ld"
+elif command -v node > /dev/null; then
+    unzip -tq dist/boat-2.0-web.zip > /dev/null || fail "the zip of the page is broken"
+    node - dist/boat-web <<'END' || fail "the page is not whole"
+const fs = require('fs'), folder = process.argv[2], page = fs.readFileSync(`${folder}/index.html`, 'utf8');
+const is = (right, what) => { if (!right) { console.log(`  ${what}`); process.exit(1); } };
+is(!/<script[^>]* src=/.test(page), 'a script is still outside');
+is(page.includes('<title>Bo & the boat<'), 'the title is not there');
+is(JSON.parse(fs.readFileSync(`${folder}/page.webmanifest`)).name === 'Bo & the boat', 'the manifest is not right');
+new Function(fs.readFileSync(`${folder}/keeper.js`, 'utf8'));
+// What the page does first, and then what the game asks for.
+const self = { fetch: async () => 'outside' }, location = { href: 'file:///games/index.html', protocol: 'file:' };
+new Function('self', 'location', page.match(/<script>([^]*?)<\/script>/)[1])(self, location);
+(async () => {
+  is(await (await self.fetch('levels/deep/one.txt')).text() === 'the first level\n', 'the level is not in the page');
+  is(WebAssembly.validate(await (await self.fetch('main.wasm')).arrayBuffer()), 'the program is not in the page');
+  is(await self.fetch('other.txt') === 'outside', 'what is not in the page is not asked for outside');
+})();
+END
+fi
+
+# An icon that would look wrong is refused, and so is a system there is no way to.
+printf 'icon = "levels/deep/one.txt"\n' >> Orbit.toml
+"$ORBIT" package > said.txt 2>&1 && fail "a text was taken for an icon"
+grep -q "256 x 256" said.txt || fail "it does not say what an icon is"
+echo "  package: a program, a page, and what they read"

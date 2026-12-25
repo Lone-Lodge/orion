@@ -3,6 +3,7 @@
 #
 # build / run / test compile with orion.exe + clang and run the native exe.
 use file (size_of)
+use ship
 
 external define orion_console_color() -> int
 external define host_self_exe() -> text
@@ -64,34 +65,36 @@ define nb_rt_newest(runtime: text) -> number:
             newest = m
     newest
 
-# The three objects, built if missing or older than anything in runtime/.
-# Answers an empty list when they could not be made.
-define nb_rt_objects(runtime: text) -> [text]:
-    dir = path_parent(runtime) + "/dist/rtcache"
-    newest = nb_rt_newest(runtime)
-    edit fresh = true
-    loop n in nb_rt_names():
-        o = dir + "/" + n + ".o"
-        if not file_exists(o):
-            fresh = false
-        else if modified_at(o) < newest:
-            fresh = false
-    edit outs = []
-    if fresh:
-        loop n in nb_rt_names():
-            outs = append(outs, dir + "/" + n + ".o")
-        return outs
+# The system that is built for: this one, or Windows from another (`orbit package`).
+define target_os() -> number: if slot_has("orbit:for") then slot_get_number("orbit:for") else os_kind()
+define crossing() -> truth: target_os() is not os_kind()
+
+# Where `orbit package` wants the program, or "" for everybody else.
+define packaged_to() -> text: if slot_has("orbit:package") then slot_get("orbit:package") else ""
+
+# What clang must be told to make C for Windows with the headers of mingw-w64.
+define nb_c_flags() -> [text]:
+    if crossing(): ["--target=x86_64-w64-mingw32", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000006", "-Wno-ignored-pragmas"]
+    else: []
+
+# One C file of the runtime as an object, built if missing or older than anything in
+# runtime/. "" when it could not be made.
+define nb_object(runtime: text, file: text) -> text:
+    dir = path_parent(runtime) + "/dist/rtcache" + (if crossing() then "/win" else "")
+    o = "{dir}/{file}.o"
+    if file_exists(o) and modified_at(o) >= nb_rt_newest(runtime): return o
     mkdir_all(dir)
-    edit ok_all = true
+    arc = if ends_with(file, ".m") then ["-fobjc-arc"] else []
+    args = nb_c_flags() + ["-c", "{runtime}/{file}", "-O2", "-ffunction-sections", "-fdata-sections", "-o", o] + arc
+    if run_command_quiet(target_clang(), args) is 0 then o else ""
+
+# The three objects, or an empty list when they could not be made.
+define nb_rt_objects(runtime: text) -> [text]:
+    edit outs = []
     loop n in nb_rt_names():
-        o = dir + "/" + n + ".o"
-        args = ["-c", runtime + "/" + n + ".c", "-O2", "-ffunction-sections", "-fdata-sections", "-o", o]
-        if run_command_quiet(nb_clang(), args) is not 0:
-            ok_all = false
-    if not ok_all:
-        return []
-    loop n in nb_rt_names():
-        outs = append(outs, dir + "/" + n + ".o")
+        o = nb_object(runtime, n + ".c")
+        if o is "": return []
+        outs = append(outs, o)
     outs
 
 # ---- a program that has not changed is not built again ----
@@ -133,41 +136,29 @@ define live_if_said():
     if list_contains(args_after(2), "--live"): slot_set("orbit:live", 1)
 
 define nb_live_object(runtime: text) -> text:
-    dir = path_parent(runtime) + "/dist/rtcache"
-    o = dir + "/live.o"
-    if not file_exists(o) or modified_at(o) < nb_rt_newest(runtime):
-        mkdir_all(dir)
-        if run_command_quiet(nb_clang(), ["-c", runtime + "/live.c", "-O2", "-o", o]) is not 0:
-            return runtime + "/live.c"
-    o
+    o = nb_object(runtime, "live.c")
+    if o is "" then runtime + "/live.c" else o
 
 # What a window, the graphics card and the speakers need, when the program in `ll` uses them: one file
 # of C for each on this system, made once and kept as the rest of the runtime is.
 define nb_screen_objects(runtime: text, ll: text) -> [text]:
     source = read_file(ll)
     edit names = []
-    if contains(source, "@wnd_") or contains(source, "@gpu_"):
-        names = append(names, ["window_win.c", "window_x11.c", "window_mac.m"][os_kind()])
-    if contains(source, "@gpu_"):
-        names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m"][os_kind()])
-    has_screen = length(names) > 0
+    has_screen = contains(source, "@wnd_") or contains(source, "@gpu_")
+    if has_screen: names = append(names, ["window_win.c", "window_x11.c", "window_mac.m"][target_os()])
+    if contains(source, "@gpu_"): names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m"][target_os()])
     has_sound = contains(source, "@spk_")
     if has_sound: names = append(names, "speakers.c")
-    dir = path_parent(runtime) + "/dist/rtcache"
-    newest = nb_rt_newest(runtime)
+    # What a game that is started by itself needs.
+    if has_screen and packaged_to() is not "": names = append(names, "shipped.c")
     edit outs = []
     loop n in names:
-        o = "{dir}/{n}.o"
-        if not file_exists(o) or modified_at(o) < newest:
-            mkdir_all(dir)
-            args = ["-c", "{runtime}/{n}", "-O2", "-ffunction-sections", "-fdata-sections"]
-            made = if ends_with(n, ".m") then args + ["-fobjc-arc", "-o", o] else args + ["-o", o]
-            if run_command(nb_clang(), made) is not 0:
-                die("orbit: `{n}` could not be built")
+        o = nb_object(runtime, n)
+        if o is "": die("orbit: `{n}` could not be built")
         outs = append(outs, o)
-    if os_kind() is 2 and has_screen:
+    if target_os() is 2 and has_screen:
         outs = outs + ["-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore"]
-    if os_kind() is 2 and has_sound: outs = outs + ["-framework", "AudioToolbox"]
+    if target_os() is 2 and has_sound: outs = outs + ["-framework", "AudioToolbox"]
     outs
 
 # Apple's clang has no wasm32 target, so a Mac names another one here.
@@ -175,15 +166,16 @@ define web_clang() -> text:
     named = env("ORION_WEB_CLANG")
     if named is "" then nb_clang() else named
 
-# The runtime for web pages, one object, cached the same way.
+define target_clang() -> text: if crossing() then web_clang() else nb_clang()
+
+# The runtime for web pages, one object, cached the same way. "" without a wasm32 target.
 define nb_rt_web(runtime: text) -> text:
     dir = path_parent(runtime) + "/dist/rtcache"
     o = dir + "/orion_wasm.o"
     if not file_exists(o) or modified_at(o) < nb_rt_newest(runtime):
         mkdir_all(dir)
         args = ["--target=wasm32", "-c", runtime + "/orion_wasm.c", "-O2", "-ffreestanding", "-mbulk-memory", "-ffunction-sections", "-fdata-sections", "-o", o]
-        if run_command(web_clang(), args) is not 0:
-            die("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
+        if run_command(web_clang(), args) is not 0: return ""
     o
 
 define default_orbs() -> text:
@@ -266,7 +258,7 @@ define usage():
     eprint("  get                         " + c_dim("fetch [deps] git packages into orbs_pkg/, pinned by Orbit.lock"))
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
     eprint("  fmt                         " + c_dim("format the sources in place"))
-    eprint("  package                     " + c_dim("a shippable dist/<name>/ (exe + assets, no console) and a zip of it"))
+    eprint("  package [file.or] [system]  " + c_dim("the finished program for Windows, the web and this system, in dist/"))
     eprint("  setup <name> <ver> <zip>    " + c_dim("a setup exe from any zip; [path-subdir] joins the user PATH"))
     eprint("")
     eprint(c_bold("  projects and games"))
@@ -363,6 +355,33 @@ define cmd_build():
 define cmd_web():
     live_if_said()
     path = resolve_path()
+    if not file_exists(path):
+        die("orbit: no such file `" + path + "`")
+    stem = path_drop_or(path)
+    wasm = stem + ".wasm"
+    choose build_web(path, wasm):
+        error(why) then die(why)
+        ok(has_screen) then:
+            runtime = web_runtime()
+            file_copy_or_die(runtime + "/orion_host.js", path_parent(wasm) + "/orion_host.js")
+            if has_screen:
+                file_copy_or_die(runtime + "/orion_screen.js", path_parent(wasm) + "/orion_screen.js")
+                # A page to open; one that is there already may be the program's own.
+                if not file_exists(stem + ".html"): write_or_stop(stem + ".html", plain_page(runtime, last_part(stem)))
+            print_line(c_bold(wasm) + " " + c_green("ok"))
+
+define web_runtime() -> text:
+    if file_exists("Orbit.toml") then nb_setting(nb_lines(read_file("Orbit.toml")), "runtime", default_runtime())
+    else default_runtime()
+
+define last_part(path: text) -> text:
+    ways = split(replace(path, "\\", "/"), "/")
+    ways[length(ways) - 1]
+
+define plain_page(runtime: text, name: text) -> text: replace(read_file(runtime + "/orion_page.html"), "PROGRAM", name)
+
+# Compiles `path` to `wasm`. The answer is whether it has a window, or why there is none.
+define build_web(path: text, wasm: text) -> result truth:
     edit compiler = default_compiler()
     edit runtime = default_runtime()
     edit dirs = [default_orbs()]
@@ -371,11 +390,9 @@ define cmd_web():
         compiler = nb_setting(lines, "compiler", compiler)
         runtime = nb_setting(lines, "runtime", runtime)
         dirs = nb_orb_dirs(lines)
-    if not file_exists(path):
-        die("orbit: no such file `" + path + "`")
-    stem = path_drop_or(path)
-    ll = stem + ".web.ll"
-    wasm = stem + ".wasm"
+    host = nb_rt_web(runtime)
+    if host is "": return error("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
+    ll = wasm + ".ll"
     if file_exists(wasm):
         remove_file(wasm)
     edit compile_args = [path, ll, "--web", "--quiet"]
@@ -384,12 +401,11 @@ define cmd_web():
         compile_args = append(compile_args, "--leaks")
     loop dir in dirs:
         compile_args = append(compile_args, dir)
-    if run_command(compiler, compile_args) is not 0:
-        exit_with(1)
+    if run_command(compiler, compile_args) is not 0: return error("orbit: `{path}` does not compile for a web page")
     said_ll = read_file(ll)
     has_screen = contains(said_ll, "@wnd_") or contains(said_ll, "@gpu_")
     screen_args = if has_screen then ["-Wl,--export=orion_screen_turn"] else []
-    edit link_args = ["--target=wasm32", "-O2", "-msimd128", "-nostdlib", "-ffunction-sections", ll, nb_rt_web(runtime), "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
+    edit link_args = ["--target=wasm32", "-O2", "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
     if is_live():
         link_args = append(link_args, runtime + "/live.c")
     said = capture_output_in(".", web_clang(), link_args)
@@ -400,22 +416,9 @@ define cmd_web():
             parts = split(line, "undefined symbol: ")
             if length(parts) is 2 and not list_contains(missing, trim(parts[1])):
                 missing = append(missing, trim(parts[1]))
-        if length(missing) is 0:
-            eprint(said)
-        loop name in missing:
-            eprint("orbit: a web page has no `" + name + "`, which this program uses")
-        exit_with(1)
-    if copy_file(runtime + "/orion_host.js", path_parent(wasm) + "/orion_host.js") is not 0:
-        die("orbit: could not put orion_host.js beside " + wasm)
-    if has_screen:
-        file_copy_or_die(runtime + "/orion_screen.js", path_parent(wasm) + "/orion_screen.js")
-        # A page to open; one that is there already may be the program's own.
-        if not file_exists(stem + ".html"):
-            page = read_file(runtime + "/orion_page.html")
-            ways = split(replace(stem, "\\", "/"), "/")
-            if write_file(stem + ".html", replace(page, "PROGRAM", ways[length(ways) - 1])) is 0:
-                die("orbit: could not write " + stem + ".html")
-    print_line(c_bold(wasm) + " " + c_green("ok"))
+        if length(missing) is 0: return error(said)
+        return error(join(loop name in missing: "orbit: a web page has no `{name}`, which this program uses", "\n"))
+    ok(has_screen)
 
 # `orbit ask see house.by_door` - a question to the program that is running, if it has a
 # bridge (orbs/bridge). 0 when it was answered, 1 when it was refused.
@@ -456,21 +459,23 @@ define cmd_debug():
     cmd_run()
 
 # ---------- package ----------
-# `orbit package` - what you hand to someone else. Building gives you an exe
-# that only runs where it was built: its assets are found relative to the
-# working directory, and it opens a console window nobody asked for. This
-# gives you a folder that runs anywhere, and a zip of it:
+# `orbit package` - what you hand to someone else, for every system that can be made here:
 #
-#     dist/folio/folio.exe + dist/folio/ui/…   ->   dist/folio-0.1.0-win.zip
+#     dist/boat/boat.exe + what it reads    ->   dist/boat-1.0-win.zip, and a setup exe
+#     dist/boat/Boat.app                    ->   dist/boat-1.0-macos.tar.gz
+#     dist/boat-web/index.html              ->   dist/boat-1.0-web.zip
 #
-# The app declares what ships beside the exe in Orbit.toml:
+# It works on a project, or on one file: `orbit package boat.or` puts dist/ beside it. A
+# project says more in Orbit.toml:
 #
 #     [package]
-#     version = "0.1.0"
-#     assets  = "ui"          # space-separated, project-relative
+#     title   = "Boat"
+#     version = "1.0"
+#     icon    = "icon.png"    # 256 x 256, or a .ico; an icon.png beside the program is found
+#     assets  = "levels music"   # files and folders the game reads, by the same paths
 #
-# and reads those files through the app orb's `asset()`, which looks beside
-# the exe first. Nothing else changes between development and release.
+# While it is worked on a game reads them from the folder it stands in. When it is packaged
+# it goes to its own folder first (runtime/shipped.c), so nothing changes in the game.
 
 define copy_tree(src: text, dst: text):
     mkdir_all(dst)
@@ -490,26 +495,7 @@ define file_copy_or_die(src: text, dst: text):
         die("orbit: could not copy `" + src + "`")
 
 define os_tag() -> text:
-    if os_kind() is 0 then "win" else if os_kind() is 2 then "macos" else "linux"
-
-# `icon = "assets/app.ico"` becomes a linked resource. llvm-rc ships beside
-# clang, so if we can compile the program we can compile this.
-define build_icon(icon: text) -> text:
-    if icon is "" or os_kind() is not 0:
-        return ""
-    if not file_exists(icon):
-        die("orbit: no such icon `" + icon + "`")
-    rc_path = "build/icon.rc"
-    res_path = "build/icon.res"
-    write_or_stop(rc_path, "1 ICON \"" + replace(icon, "\\", "/") + "\"\n")
-    rc_tool = path_parent(nb_clang()) + "/llvm-rc.exe"
-    if not file_exists(rc_tool):
-        print_line(c_dim("(no llvm-rc beside clang - the exe keeps the default icon)"))
-        return ""
-    if run_command_quiet(rc_tool, ["/fo", res_path, rc_path]) is not 0:
-        print_line(c_dim("(llvm-rc could not compile the icon - keeping the default)"))
-        return ""
-    res_path
+    ["win", "linux", "macos"][target_os()]
 
 # Only a project that depends on the `app` orb can open a webview - a
 # native game ships without the loader dll.
@@ -524,60 +510,163 @@ define webview_project() -> truth:
             found = true
     found
 
+# `is_project` when what is made is the project here, and not a file that happens to lie in it.
+type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text
+
+define package_of(path: text) -> Package:
+    is_project = file_exists("Orbit.toml") and starts_with(replace(path, "\\", "/"), "src/")
+    lines = if is_project then nb_lines(read_file("Orbit.toml")) else []
+    beside = path_parent(path)
+    name = nb_setting(lines, "name", last_part(path_drop_or(path)))
+    icon_path = nb_setting(lines, "icon", if file_exists(beside + "/icon.png") then beside + "/icon.png" else "")
+    if icon_path is not "" and not file_exists(icon_path): die("orbit: no such icon `{icon_path}`")
+    drawn = plain_icon(name)
+    icon = if icon_path is "" then drawn else read_file(icon_path)
+    is_png = picture_size(icon) is 256
+    if not is_png and not ends_with(icon_path, ".ico"): die("orbit: the icon `{icon_path}` must be a PNG of 256 x 256 pixels, or a .ico")
+    assets = loop a in split(nb_setting(lines, "assets", ""), " ") where a is not "": a
+    loop a in assets:
+        if not is_dir(a) and not is_file(a): die("orbit: no such asset `{a}`")
+    Package{
+        is_project: is_project, path: path, name: name, title: nb_setting(lines, "title", page_title(beside, name)),
+        version: nb_setting(lines, "version", if is_project then "0.0.0" else "1.0"),
+        publisher: nb_setting(lines, "publisher", ""), out: if is_project then "dist" else beside + "/dist",
+        icon: icon, png: if is_png then icon else drawn, assets: assets
+    }
+
+# What the program's own page calls it, when it has one.
+define page_title(beside: text, name: text) -> text:
+    page = if file_exists(beside + "/index.html") then read_file(beside + "/index.html") else ""
+    from = split(page, "<title>")
+    if length(from) < 2 then name else split(from[1], "</title>")[0]
+
 define cmd_package():
-    if not file_exists("Orbit.toml"):
-        die("orbit: no Orbit.toml here - `package` works on a project")
-    lines = nb_lines(read_file("Orbit.toml"))
-    name = nb_setting(lines, "name", "app")
-    version = nb_setting(lines, "version", "0.0.0")
-    assets = nb_setting(lines, "assets", "")
-    out = "dist/" + name
-    _ = remove_tree(out)
-    mkdir_all(out)
-    mkdir_all("build")
-    res = build_icon(nb_setting(lines, "icon", ""))
-    if res is not "":
-        slot_set("orbit:res", res)
-    # No console window for a shipped app - see cli_build.
-    slot_set("orbit:windowless", 1)
-    built = cli_build(resolve_path())
-    if built is "":
-        exit_with(1)
-    shipped = out + "/" + name + (if os_kind() is 0 then ".exe" else "")
+    said = args_after(2)
+    paths = loop a in said where ends_with(a, ".or"): a
+    systems = loop a in said where not ends_with(a, ".or"): a
+    loop a in systems:
+        if not has(["windows", "linux", "mac", "web"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web]")
+    path = if length(paths) > 0 then paths[0] else "src/main.or"
+    if not file_exists(path): die("orbit: no such file `{path}`")
+    p = package_of(path)
+    mkdir_all(p.out + "/.work")
+    here = ["windows", "linux", "mac"][os_kind()]
+    # Without being asked it makes all it can, and says what it could not.
+    all = length(systems) is 0
+    loop system in ["windows", "linux", "mac"]:
+        if has(systems, system) and system is not here and system is not "windows":
+            die("orbit: a program for {system} is made on {system}")
+    if all or has(systems, here): package_program(p)
+    if here is not "windows" and (all or has(systems, "windows")):
+        if has_mingw():
+            slot_set("orbit:for", 0)
+            package_program(p)
+            slot_set("orbit:for", os_kind())
+        else if all: print_line(c_dim("(not for Windows: that takes mingw-w64 and lld here, or a Windows machine)"))
+        else: die("orbit: making a Windows program here takes mingw-w64 and lld")
+    if all or has(systems, "web"): package_page(p, not all)
+    _ = remove_tree(p.out + "/.work")
+
+# Its C library is all that clang lacks.
+define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--version"]) is 0 and run_command_quiet("ld.lld", ["--version"]) is 0
+
+define package_program(p: Package):
+    system = target_os()
+    folder = "{p.out}/{p.name}{if crossing() then "-win" else ""}"
+    _ = remove_tree(folder)
+    built = "{p.out}/.work/{p.name}{if system is 0 then ".exe" else ""}"
+    if system is 0:
+        write_or_stop(p.out + "/.work/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else ""))
+        slot_set("orbit:res", p.out + "/.work/icon.res")
+    slot_set("orbit:package", built)
+    if cli_build(p.path) is "": exit_with(1)
+    app = "{folder}/{p.title}.app"
+    contents = if system is 2 then app + "/Contents" else folder
+    shipped = if system is 2 then "{contents}/MacOS/{p.name}" else "{folder}/{last_part(built)}"
+    mkdir_all(path_parent(shipped))
     file_copy_or_die(built, shipped)
-    # The console-less build must not linger in build/ pretending to be the
-    # one `orbit build` makes - running that from a terminal would print
-    # nothing and look broken.
-    remove_file(built)
-    parts = split(assets, " ")
-    loop a_index in 0 until length(parts):
-        asset_path = parts[a_index]
-        if length(asset_path) > 0:
-            if is_dir(asset_path):
-                copy_tree(asset_path, path_join(out, asset_path))
-            else if is_file(asset_path):
-                file_copy_or_die(asset_path, path_join(out, asset_path))
-            else:
-                die("orbit: no such asset `" + asset_path + "`")
+    if system is not 0: _ = run_command_quiet("chmod", ["+x", shipped])
+    beside = if system is 2 then contents + "/Resources" else folder
+    mkdir_all(beside)
+    loop a in p.assets: copy_asset(a, beside)
+    if system is 2:
+        write_or_stop(contents + "/Info.plist", mac_facts(p.name, p.title, p.version))
+        write_or_stop(beside + "/icon.icns", mac_icon(p.png))
+        # Without a developer account, but a Mac runs nothing that is not signed at all.
+        _ = run_command_quiet("codesign", ["--force", "--sign", "-", app])
     # The webview loader ships beside the exe: open_app_window looks for it
     # there first, and falls back to the borrowed Edge window without it.
     # A project that never opens a webview ships clean.
     loader = default_runtime() + "/WebView2Loader.dll"
-    if os_kind() is 0 and file_exists(loader) and webview_project():
-        _ = copy_file(loader, path_join(out, "WebView2Loader.dll"))
-    print_line(c_bold(shipped) + " " + c_green("ok"))
-    # The archive is a convenience, not the deliverable: if the system has no
-    # tar the folder above is still what ships, so say so and stop there.
-    zipped = pack_archive(name, version)
-    if length(zipped) > 0:
-        print_line(c_bold(zipped) + " " + c_green("ok"))
-        setup = build_setup(name, version, nb_setting(lines, "publisher", ""), res, zipped, "", "")
-        if length(setup) > 0:
-            print_line(c_bold(setup) + " " + c_green("ok"))
-        else:
-            print_line(c_dim("(no setup exe - the zip is still complete)"))
-    else:
+    if system is 0 and file_exists(loader) and webview_project():
+        file_copy_or_die(loader, folder + "/WebView2Loader.dll")
+    print_line(c_bold(if system is 2 then app else shipped) + " " + c_green("ok"))
+    zipped = pack_archive(p, folder)
+    if zipped is "":
         print_line(c_dim("(no archive - tar not available; ship the folder)"))
+        return
+    print_line(c_bold(zipped) + " " + c_green("ok"))
+    if os_kind() is 0 and p.is_project:
+        mkdir_all("build")
+        setup = build_setup(p.name, p.version, p.publisher, slot_get("orbit:res"), zipped, "", "")
+        print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
+
+define copy_asset(path: text, folder: text):
+    to = path_join(folder, path)
+    if is_dir(path):
+        copy_tree(path, to)
+    else:
+        mkdir_all(path_parent(to))
+        file_copy_or_die(path, to)
+
+# The program in a page, with all it needs inside that one file. What lies beside it is for
+# phones that keep it. `asked` is when nothing but a page will do.
+define package_page(p: Package, asked: truth):
+    beside = path_parent(p.path)
+    own = beside + "/index.html"
+    name = last_part(path_drop_or(p.path))
+    wasm = "{p.out}/.work/{name}.wasm"
+    choose build_web(p.path, wasm):
+        error(why) then:
+            if asked: die(why)
+            print_line(c_dim("(no page: {replace(why, "orbit: ", "")})"))
+        ok(has_screen) then:
+            # A program that shows nothing has nothing to show in a page.
+            if not asked and not has_screen and not file_exists(own): return
+            runtime = web_runtime()
+            page = if file_exists(own) then read_file(own) else replace(plain_page(runtime, name), "<title>{name}<", "<title>{p.title}<")
+            edit files = [ShipFile{path: name + ".wasm", body: read_file(wasm), runs: false}]
+            loop a in p.assets: files = files + files_in(a, a, "")
+            folder = "{p.out}/{p.name}-web"
+            _ = remove_tree(folder)
+            mkdir_all(folder)
+            write_or_stop(folder + "/index.html", one_page(page, read_file(runtime + "/orion_kept.js"), scripts_of(page, beside, runtime), files, p.title))
+            write_or_stop(folder + "/page.webmanifest", page_facts(p.title))
+            write_or_stop(folder + "/keeper.js", "const NAME = {quoted("orion " + p.name)};\n{read_file(runtime + "/orion_keeper.js")}")
+            write_or_stop(folder + "/icon.png", p.png)
+            print_line(c_bold(folder + "/index.html") + " " + c_green("ok"))
+            zipped = "{p.out}/{p.name}-{p.version}-web.zip"
+            write_or_stop(zipped, zip_of(files_in(folder, p.name, "")))
+            print_line(c_bold(zipped) + " " + c_green("ok"))
+
+# The scripts a page names that are to be had: the runtime's, and those beside it.
+define scripts_of(page: text, beside: text, runtime: text) -> list of ShipFile:
+    edit out: list of ShipFile = []
+    pieces = split(page, "src=\"")
+    loop i in 1 until length(pieces):
+        name = split(pieces[i], "\"")[0]
+        from = if name is "orion_host.js" or name is "orion_screen.js" then "{runtime}/{name}" else "{beside}/{name}"
+        if ends_with(name, ".js") and is_file(from): out = append(out, ShipFile{path: name, body: read_file(from), runs: false})
+    out
+
+# Everything under `from`, a file or a folder, called `to` and on. `program` is the one that
+# may be started.
+define files_in(from: text, to: text, program: text) -> list of ShipFile:
+    if is_file(from): return [ShipFile{path: to, body: read_file(from), runs: from is program}]
+    edit out: list of ShipFile = []
+    loop f in list_dir(from) where f is not "": out = append(out, ShipFile{path: "{to}/{f}", body: read_file("{from}/{f}"), runs: "{from}/{f}" is program})
+    loop d in split(host_subdirs(from), "\n") where d is not "": out = out + files_in("{from}/{d}", "{to}/{d}", program)
+    out
 
 # The real installer: one setup exe a person double-clicks. tools/setup_stub.or
 # is compiled fresh with THIS app's icon, then the app zip + a manifest +
@@ -653,20 +742,15 @@ define cmd_setup():
     else:
         die("orbit setup: could not build the setup exe")
 
-define pack_archive(name: text, version: text) -> text:
-    stem = "dist/" + name + "-" + version + "-" + os_tag()
-    # Windows ships bsdtar, which writes a real zip from -a; elsewhere the
-    # native format is a tar.gz. Full path on Windows: a GNU tar earlier in
-    # PATH does not understand -a.
-    if os_kind() is 0:
-        zip_path = stem + ".zip"
-        remove_file(zip_path)
-        if run_command_quiet("C:/Windows/System32/tar.exe", ["-a", "-c", "-f", zip_path, "-C", "dist", name]) is not 0:
-            return ""
+# Windows opens a .zip by itself; elsewhere the native format is a .tar.gz.
+define pack_archive(p: Package, folder: text) -> text:
+    if target_os() is 0:
+        zip_path = "{p.out}/{p.name}-{p.version}-win.zip"
+        write_or_stop(zip_path, zip_of(files_in(folder, p.name, "{folder}/{p.name}.exe")))
         return zip_path
-    tgz = stem + ".tar.gz"
+    tgz = "{p.out}/{p.name}-{p.version}-{os_tag()}.tar.gz"
     remove_file(tgz)
-    if run_command_quiet("tar", ["-c", "-z", "-f", tgz, "-C", "dist", name]) is not 0:
+    if run_command_quiet("tar", ["-c", "-z", "-f", tgz, "-C", p.out, p.name]) is not 0:
         return ""
     tgz
 
@@ -1211,7 +1295,7 @@ define cli_build(path: text) -> text:
         bare = path_drop_or(path)
         stem = if path_parent(bare) is "." then "./" + bare else bare
         ll = stem + ".ll"
-        exe = stem + if os_kind() is 0 then ".exe" else ""
+        exe = stem + if target_os() is 0 then ".exe" else ""
         dirs = [default_orbs()]
     else:
         lines = nb_lines(read_file("Orbit.toml"))
@@ -1226,6 +1310,11 @@ define cli_build(path: text) -> text:
         # the project links, space-separated, project-relative. The door to
         # the C ecosystem: vendor a C file, declare externs, wrap an orb.
         extra_link = nb_setting(lines, "link", "")
+    # `orbit package` says itself where the program goes.
+    packaged = packaged_to() is not ""
+    if packaged:
+        exe = packaged_to()
+        ll = exe + ".ll"
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     edit compile_args = [path, ll]
@@ -1242,10 +1331,10 @@ define cli_build(path: text) -> text:
     if run_command(compiler, compile_args) is not 0:
         return ""
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
-    # retarget the .ll to the host before clang, else it won't link.
+    # retarget the .ll before clang, else it won't link.
     if os_kind() is not 0:
-        mangle = if os_kind() is 2 then "o" else "e"
-        triple = if os_kind() is 2 then "arm64-apple-macosx" else "x86_64-unknown-linux-gnu"
+        mangle = ["w", "e", "o"][target_os()]
+        triple = ["x86_64-w64-windows-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-macosx"][target_os()]
         edit txt = read_file(ll)
         # Anchor to the header context so we never rewrite a same-looking
         # substring inside a program string constant (that would desync the
@@ -1274,6 +1363,9 @@ define cli_build(path: text) -> text:
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not
     # in libc there. Windows and macOS carry them in the C runtime. Named once:
     # Apple's linker warns about a library it is given twice, on every build.
+    if crossing():
+        link_args = link_args + ["--target=x86_64-w64-mingw32", "-fuse-ld=lld", "-static", "-Wl,-s", "-Wl,--stack,67108864"]
+        link_args = link_args + ["-lws2_32", "-luser32", "-lgdi32", "-lole32", "-lshell32", "-ladvapi32"]
     if os_kind() is not 0:
         link_args = append(link_args, "-lm")
     if os_kind() is 0:
@@ -1293,12 +1385,14 @@ define cli_build(path: text) -> text:
                 link_args = append(link_args, xf)
     # `orbit package` gives the exe its icon: a compiled resource, linked in
     # like any other object.
-    if slot_has("orbit:res") and os_kind() is 0:
+    if slot_has("orbit:res") and target_os() is 0:
         link_args = append(link_args, slot_get("orbit:res"))
     # `orbit package` links a shipped app without a console window. The entry
     # point stays main() - /SUBSYSTEM:WINDOWS alone would send the linker
     # looking for WinMain.
-    if slot_has("orbit:windowless") and slot_get_number("orbit:windowless") is 1 and os_kind() is 0:
+    if packaged and crossing():
+        link_args = append(link_args, "-mwindows")
+    if packaged and os_kind() is 0:
         link_args = append(link_args, "-Xlinker")
         link_args = append(link_args, "/SUBSYSTEM:WINDOWS")
         link_args = append(link_args, "-Xlinker")
@@ -1317,7 +1411,7 @@ define cli_build(path: text) -> text:
     note = nb_note_path(runtime, exe)
     kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
     if not kept:
-        if run_command(nb_clang(), link_args) is not 0:
+        if run_command(target_clang(), link_args) is not 0:
             return ""
         if made_from is not "":
             mkdir_all(path_parent(note))
