@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`examples/models`** - a stage where one's own models and sounds stand and move: a `.glb` or
+  `.wav` is dropped in the page, or given to the program when it is run.
 - **`glb` orb** - models from Blender and other programs, with their pictures, bones and
   movements: thousands that stand still, or each in a stance of its own, bent by the card.
 - **Recorded sounds in `sound`** - `read_wav` makes a .wav file a sound as all others, in
