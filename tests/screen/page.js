@@ -7,7 +7,10 @@ const KINDS = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applic
 const server = http.createServer((ask, answer) => {
   const file = path.join(folder, path.basename(ask.url));
   if (!KINDS[path.extname(file)] || !fs.existsSync(file)) return answer.writeHead(404).end();
-  answer.writeHead(200, { 'content-type': KINDS[path.extname(file)] }).end(fs.readFileSync(file));
+  let what = fs.readFileSync(file);
+  // The page may call into the program as soon as it has its answer.
+  if (path.extname(file) === '.html') what = String(what).replace('.catch(', '.then(() => { globalThis.answered = true; globalThis.halfWay += globalThis.inPicture; }).catch(');
+  answer.writeHead(200, { 'content-type': KINDS[path.extname(file)] }).end(what);
 });
 server.listen(0, '127.0.0.1', async () => {
   // A card made of software, so that it is the same everywhere.
@@ -25,6 +28,27 @@ server.listen(0, '127.0.0.1', async () => {
       const make = GPUDevice.prototype[how];
       GPUDevice.prototype[how] = function (plan) { globalThis.madeAtOnce++; return make.call(this, plan); };
     }
+  });
+  // Nor may the program stop half way through a picture once the page can call into it.
+  await page.addInitScript(() => {
+    Object.assign(globalThis, { inPicture: 0, halfWay: 0, answered: false });
+    if (!('Suspending' in WebAssembly)) return;
+    const { promising, Suspending } = WebAssembly;
+    WebAssembly.promising = (what) => {
+      const run = promising(what);
+      return async () => {
+        globalThis.inPicture = 1;
+        try { return await run(); } finally { globalThis.inPicture = 0; }
+      };
+    };
+    WebAssembly.Suspending = function (what) {
+      return new Suspending((...given) => {
+        const answer = what(...given);
+        // What the program reads back from the card it has to wait for, and says so itself.
+        if (answer instanceof Promise && globalThis.answered && what.name !== 'read') globalThis.halfWay++;
+        return answer;
+      });
+    };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
@@ -69,6 +93,7 @@ server.listen(0, '127.0.0.1', async () => {
   console.log(await said());
   const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
   if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);
+  if (await page.evaluate(() => globalThis.halfWay)) console.log('FAIL the page may call into the program while it stands half way through a picture');
   await browser.close();
   server.close();
 });

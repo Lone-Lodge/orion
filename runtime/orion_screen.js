@@ -1,8 +1,9 @@
 // The page's side of runtime/screen_web.c: the window is a canvas and the graphics card
 // is WebGPU. `orionScreen(canvas, wasm, write)` runs a compiled program in the canvas:
 // `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
-// orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for: it is there when the program has ended
-// `main`, and a program with a window goes on after that.
+// orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for:
+// it is there when the program has ended `main`, or when one with a window has made its first
+// picture and goes on. Only then may the page call into the program.
 
 // The numbers of runtime/screen.h.
 const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
@@ -728,7 +729,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   // A page may not stand still, so what waits for the card stops the program and goes on
   // with it later. Not every browser can yet.
   const waits = asked.has('card_read') || asked.has('card_ready'), canWait = 'Suspending' in WebAssembly;
-  let says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
+  let hasPicture = false, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -818,7 +819,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       return 0;
     },
     card_layers_fill: (id, layer, level, from, at, row) => card.layersFill(id, layer, level, from, at, row),
-    card_ready: canWait ? new WebAssembly.Suspending(() => card.shadersReady()) : () => {},
+    // Only the first picture waits half way. After it the page may call into the program, and what
+    // is new is waited for between two pictures. No promise, and the program is not stopped.
+    card_ready: canWait ? new WebAssembly.Suspending(() => (hasPicture ? undefined : card.shadersReady())) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),
@@ -842,8 +845,17 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       throw host.ended(e, exports, before);
     }
   };
+  const firstPicture = new Promise((done) => {
+    pictured = () => {
+      hasPicture = true;
+      done();
+    };
+  });
   const turn = async () => {
-    if (!open || failed) return page.close();
+    if (!open || failed) {
+      pictured();
+      return page.close();
+    }
     // Also when no picture is made this time, so that a short press is not missed.
     page.pads();
     if (card && card.late()) return soon(turn);
@@ -856,10 +868,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     } catch (e) {
       page.close();
       open = false;
+      pictured();
       if (program.ended) return program.ended(e);
       if (!(e instanceof OrionExit)) throw e;
       return;
     }
+    pictured();
+    if (card) await card.shadersReady();
     if (program.turned) program.turned();
     if (open) soon(turn);
   };
@@ -873,7 +888,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       guarded = host.start(instance);
       if (live) live.begun(program);
       if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10);
-      return { exports: guarded, code: await call('main') };
+      const code = await call('main');
+      if (open) await firstPicture;
+      return { exports: guarded, code };
     },
   };
   if (live) {
