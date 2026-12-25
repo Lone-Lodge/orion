@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Hairlines in `face` are arches** - and whole locks of hair are lighter or darker, not one strand beside another.
 - **Faces in `face` move more like people** - a feeling comes to the brows before the mouth and to one half of the
   face before the other, a blink takes the cheek along, and a face does small things by itself.
 - **Skin from photographs in `face`** - colour, pores and folds that were there, for young and old, and `drawn_down`:
