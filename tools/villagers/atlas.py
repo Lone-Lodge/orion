@@ -26,6 +26,9 @@ def noise(P, often):
 def cloth(name, k):
     """what light a thing gives back before it is dyed, 0.62 in the middle"""
     P, ao = k["P"].astype(float), k["ao"].astype(float)
+    if name == "coif":
+        # So close to itself that nearly all of it would be in the dark.
+        ao = 0.8 + 0.2 * ao
     kind = CLOTH.get(name, "wool")
     x = 0.62 * (0.35 + 0.65 * ao**1.2)
     worn = noise(P, 5) * 0.6 + noise(P, 13) * 0.4

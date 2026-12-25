@@ -325,9 +325,10 @@ class Dresser:
         L = lap(len(v), t)
         y, z = v[:, 1] - h[1], v[:, 2] - h[2]
         # Behind a line from over the brow, down before the ears.
-        line = np.minimum(0.088 - z - 0.35 * np.maximum(y - 0.10, 0) - 0.62 * np.maximum(0.10 - y, 0), y + 0.035)
+        line = np.minimum(0.108 - z - 0.12 * np.maximum(y - 0.10, 0) - 0.80 * np.maximum(0.10 - y, 0), y + 0.035)
         P = smooth(v, L, 60) + 0
-        P = P + normals(P, t) * (out + 0.006 + 0.010 * ss(-0.02, -0.1, z)[:, None] * 1)
+        # The crown sinks when it is made smooth, and some heads are higher than this one.
+        P = P + normals(P, t) * (out + 0.006 + 0.020 * ss(0.10, 0.17, y)[:, None] + 0.010 * ss(-0.02, -0.1, z)[:, None] * 1)
         V, T = cut(P, t, line)
         return V, T, V
 
