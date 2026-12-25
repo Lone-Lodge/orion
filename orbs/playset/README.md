@@ -1,18 +1,22 @@
 # playset
 
 A painted toy world to build with: houses, town walls, castles, trees, wagons and folk. Made to be looked at from the
-street and from so high up that a whole land is seen, in two lists to the card however much there is.
+street and from so high up that a whole land is seen, in three lists to the card however much there is.
 
 ```orion
 set = new_playset()                      # once: makes all forms
 paint = far_look(land_things())          # once: `far_look` of `vista`, `land_things` of `mini`
 town = [toy_at(Toy.cottage, vec3(0, 0, 0), 0.25, vec3(0.75, 0.3, 0.2)), toy_at(Toy.well, vec3(8, 0, 2))]
 near = keep_data(toys_near(set, town)) # when the town changes
+middle = keep_data(toys_middle(set, town))
 far = keep_data(toys_far(set, town))
 
 # each picture, for each town:
-seen_far(vista, copies(set.near.model, near, matte), some(paint))   # closer than about 400 metres
-seen_far(vista, copies(set.far.model, far, matte), some(paint))     # farther away, 20 to 180 triangles each
+# a town closer than about 400 metres: the card takes the one or the other for each house
+seen_far(vista, Copies{..copies(set.near.model, near, matte), until: 80}, some(paint))
+seen_far(vista, Copies{..copies(set.middle.model, middle, matte), from: 80}, some(paint))
+# farther away, 20 to 180 triangles each
+seen_far(vista, copies(set.far.model, far, matte), some(paint))
 ```
 
 `examples/playset` is all of it on a country.
@@ -33,4 +37,5 @@ painted = Style{ground: land_ground(), water: land_water(), leaves: land_things(
 v = new_vista(9000, 1100, 4, 5000, some(painted))
 ```
 
-Close by a house has 1,400 to 2,700 triangles, a wall 360, a tower 1,130, a keep 4,400 and a villager about 500.
+Close by a house has 1,400 to 2,700 triangles, a wall 360, a tower 1,130, a keep 4,400 and a villager about 500. In `middle` a house
+has 180 to 330, a wall 84, a tower 220 and a keep 840, and folk have what they have close by.
