@@ -65,7 +65,7 @@ public type Eye: from: Vec3, at: Vec3, fov: f32, lean: f32, sharp_at: f32, blur:
 public type Daylight: sun: Vec3, sunlight: Vec3, above: Vec3, horizon: Vec3, below: Vec3, clouds: f32, stars: f32, bright: f32, fog: f32, reach: f32, haze: f32
 
 # Everything about one picture but what is in it.
-public type View: width: number, height: number, time: number, step: number, eye: Eye, light: Daylight, lamps: list of Lamp
+public type View: width: number, height: number, dense: f32, time: number, step: number, eye: Eye, light: Daylight, lamps: list of Lamp
 
 matte = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.25, fine: 6}
 
@@ -127,12 +127,12 @@ define right_of(ahead: Vec3, lean: f32) -> Vec3:
 
 # no example: needs a window - proven by tools/screen_test.sh
 public define view(s: Screen, eye: Eye, light: Daylight, lamps: list of Lamp = []) -> View:
-    View{width: s.width, height: s.height, time: s.time, step: s.step, eye: eye, light: light, lamps: lamps}
+    View{width: s.width, height: s.height, dense: s.scale, time: s.time, step: s.step, eye: eye, light: light, lamps: lamps}
 
 # The way out in the world from the eye through a pixel, counted from the upper left:
 # what the mouse points at is somewhere along it.
 public define way_to(v: View, x: number, y: number) -> Vec3:
-    example distance(way_to(View{width: 100, height: 50, time: 0, step: 0, eye: eye_round(vec3(0, 0, 0), 0, 0, 5), light: day(12), lamps: []}, 50, 25), vec3(0, 0, -1)) < 0.001 is true
+    example distance(way_to(View{width: 100, height: 50, dense: 1, time: 0, step: 0, eye: eye_round(vec3(0, 0, 0), 0, 0, 5), light: day(12), lamps: []}, 50, 25), vec3(0, 0, -1)) < 0.001 is true
     lens = lens_of(v)
     ahead = norm(sub(v.eye.at, v.eye.from))
     right = right_of(ahead, v.eye.lean)
@@ -1445,7 +1445,7 @@ define put_together(f: Flat, drawn: Picture, last: Last) -> Vec4:
 # What decides whether a thing is seen: six planes that it has to be inside of, and how
 # small it may be, `least` for every metre away and `least_flat` wherever it is. `eye` is
 # that of the picture also when it is the sun that looks.
-type Sight: left: Vec4, right: Vec4, under: Vec4, over: Vec4, near: Vec4, far: Vec4, eye: Vec3, least: f32, least_flat: f32, reach: f32, from: f32, until: f32, corners: u32, count: u32, off: f32, off_flat: f32, across: f32, down: f32
+type Sight: left: Vec4, right: Vec4, under: Vec4, over: Vec4, near: Vec4, far: Vec4, eye: Vec3, least: f32, least_flat: f32, reach: f32, from: f32, until: f32, corners: u32, count: u32, off: f32, off_flat: f32, across: f32, down: f32, room: u32
 
 define sight_of(seen: Mat4, eye: Vec3, least: f32, least_flat: f32, off: f32, off_flat: f32) -> Sight:
     x = vec4(seen.a.x, seen.b.x, seen.c.x, seen.d.x)
@@ -1453,7 +1453,7 @@ define sight_of(seen: Mat4, eye: Vec3, least: f32, least_flat: f32, off: f32, of
     z = vec4(seen.a.z, seen.b.z, seen.c.z, seen.d.z)
     w = vec4(seen.a.w, seen.b.w, seen.c.w, seen.d.w)
     Sight{left: plane(add4(w, x)), right: plane(add4(w, scale4(x, -1))), under: plane(add4(w, y)), over: plane(add4(w, scale4(y, -1))),
-        near: plane(z), far: plane(add4(w, scale4(z, -1))), eye: eye, least: least, least_flat: least_flat, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: off, off_flat: off_flat, across: 0, down: 0}
+        near: plane(z), far: plane(add4(w, scale4(z, -1))), eye: eye, least: least, least_flat: least_flat, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: off, off_flat: off_flat, across: 0, down: 0, room: 0}
 
 define plane(p: Vec4) -> Vec4:
     scale4(p, 1 / max(magnitude(vec3(p.x, p.y, p.z)), 0.000001))
@@ -1577,11 +1577,13 @@ define mark_pieces(i: number, edit marks: list of u32, items: list of Copy, piec
 define mark_late(i: number, edit late: list of u32, marks: list of u32, earlier: list of u32):
     late[i] = marks[i] - (marks[i] & earlier[i])
 
+# Two and two, then four and four, until they are all counted.
 define bits_in(word: u32) -> number:
-    edit sum = 0
-    loop j in 0 until 32:
-        if (word >> j & 1) is 1: sum += 1
-    sum
+    twos = word - (word >> 1 & 1431655765)
+    fours = (twos & 858993459) + (twos >> 2 & 858993459)
+    eights = fours + (fours >> 4) & 252645135
+    half = eights + (eights >> 8)
+    (half + (half >> 16) & 63) as number
 
 define sum_marks(i: number, edit sums: list of u32, marks: list of u32):
     edit sum = 0
@@ -1595,15 +1597,20 @@ define sum_sums(i: number, edit tops: list of u32, sums: list of u32):
     tops[i] = sum as u32
 
 # One more than there are words, so that the last says how many there are in all.
+# Where there are few words nobody has summed them up, and `sums` and `tops` are not read.
 define sum_before(i: number, edit before: list of u32, marks: list of u32, sums: list of u32, tops: list of u32):
     edit sum = 0
-    loop j in 0 until i // 1024: sum += tops[j] as number
-    loop j in i // 1024 * 32 until i // 32: sum += sums[j] as number
-    loop j in i // 32 * 32 until i: sum += bits_in(marks[j])
+    from = if length(marks) <= few_words then 0 else i // 32 * 32
+    loop j in 0 until from // 1024: sum += tops[j] as number
+    loop j in from // 1024 * 32 until from // 32: sum += sums[j] as number
+    loop j in from until i: sum += bits_in(marks[j])
     before[i] = sum as u32
 
 define tell_amount(i: number, edit amount: list of Amount, before: list of u32, sight: Sight):
-    amount[i] = Amount{corners: sight.corners, items: before[length(before) - 1], first_corner: 0, first_item: 0}
+    amount[i] = Amount{corners: sight.corners, items: min(before[length(before) - 1], sight.room), first_corner: 0, first_item: 0}
+
+define tell_turns(i: number, edit turns: list of Turns, before: list of u32):
+    turns[i] = turns_for(before[length(before) - 1] as number)
 
 define gather(i: number, edit shown: list of Copy, items: list of Copy, marks: list of u32, before: list of u32):
     if i < (before[length(before) - 1] as number): shown[i] = items[seen_as(i, marks, before)]
@@ -1640,11 +1647,12 @@ define seen_as(i: number, marks: list of u32, before: list of u32) -> number:
 # next picture looks back at.
 type Pictures: depths: Given, squares: list of Given, rough_open: Given, open: Given, open_before: Given, depths_before: Given, rough_missing: Given, missing: Given, drawn: Given, behind: Given, glow: list of Given, colours: Given
 
-# Room on the card for what is seen of one `Copies`, for up to `count` things.
-type Sorted: marks: Given, earlier: Given, late: Given, sums: Given, tops: Given, before: Given, amount: Given, shown: Given, count: number
+# Room on the card for what is seen of one `Copies`, for up to `count` things. What comes `late`
+# has its own amount and list, since it is drawn too.
+type Sorted: marks: Given, earlier: Given, late: Given, sums: Given, tops: Given, before: Given, turns: Given, amount: Given, shown: Given, late_amount: Given, late_shown: Given, count: number
 
 # How the card finds out what is seen.
-type Sorting: mark: Work, late: Work, sum: Work, top: Work, before: Work, tell: Work, gather: Work
+type Sorting: mark: Work, late: Work, sum: Work, top: Work, before: Work, tell: Work, tell_turns: Work, gather: Work
 
 # What models that are cut in pieces take beside that.
 type Cutting: solid: Look, depth: Look, facing: Look, leafy: Look, mark: Work, gather: Work
@@ -1662,10 +1670,21 @@ type Misting: look: Look, light: Look, gather: Look, cover: Look, thick: Given, 
 # one that is seen, sideways and down: 2 is the best, and 0 lets it be chosen by how large
 # the window is and how fast the card turns out to be. `fault` is how many pixels a piece of
 # a `fine_model` may be from where it should be. `hides` leaves out what is behind other things.
-public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, sky: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, slow: number, turns: number
+public type Render: fine: f32, fault: f32, hides: truth, farthest: Look, farther: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, sky: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, smaller: Look, spread: Look, develop: Look, last: Look, white: Given, nothing: Given, near_shade: Given, far_shade: Given, made: list of Pictures, before: list of Air, sorting: Sorting, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, shades: list of Shade
+
+# What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
+# how many pictures ago that was.
+type Shade: middle: Vec2, wide: f32, sun: Vec3, from: f32, age: number
 
 shade_pixels = 2048
-levels = [0.6, 0.8, 1, 1.5, 2]
+# How many pixels are drawn for each that is seen, from the coarsest to the finest.
+levels = [0.5, 0.65, 0.8, 1, 1.5, 2]
+# On a coarse level all else is less too: how much farther off pieces may be, and in the shadows, and
+# how many pictures the shadows close by and those far away last.
+level_faults = [3, 2, 1.4, 1, 1, 1]
+level_shade_faults = [4, 3, 2, 1, 1, 1]
+near_lasts = [2, 2, 1, 1, 1, 1]
+far_lasts = [6, 4, 3, 3, 3, 3]
 far_away = 900
 
 # Makes what drawing needs. Once, when the card is there.
@@ -1679,27 +1698,47 @@ public define new_render(fine: f32 = 0) -> Render:
         develop: look(shader_of(whole), shader_of(develop), plain: true),
         last: look(shader_of(whole), shader_of(put_together)), white: picture(1, 1, [4294967295]), nothing: picture(1, 1, [0]),
         near_shade: picture(shade_pixels, shade_pixels, []), far_shade: picture(shade_pixels, shade_pixels, []),
-        made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_seen)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_amount)), gather: work(shader_of(gather))},
-        rooms: [], width: 0, height: 0, level: -1, slow: 0, turns: 0}
+        made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_seen)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_amount)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather))},
+        rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, shades: []}
 
-# How fine to draw: to begin with as fine as four million pixels allow, and coarser when
-# the card has been late for forty pictures, or for a second and a half.
+# How fine to draw: to begin with as fine as four million pixels allow, or one million on a
+# screen so dense that it is a telephone. It gets coarser when the card has been late for forty
+# pictures, or for a second and a half. Where it has kept up for long it gets finer again, and if
+# that was too much it does not try once more.
 define choose_level(edit r: Render, v: View):
     if r.level < 0:
         r.level = 0
-        loop i, x in levels:
-            if v.width * v.height * x * x < 4200000: r.level = i
+        loop i in 0 until length(levels):
+            fine = fine_at(i, v)
+            if v.width * v.height * fine * fine < (if v.dense > 2.2 then 1100000 else 4200000): r.level = i
+        r.highest = if v.dense > 2.2 then min(r.level + 1, length(levels) - 1) else r.level
     r.slow += v.step
     r.turns += 1
     if r.turns < 40 and (r.slow < 1.5 or r.turns < 4): return
     each_took = r.slow / r.turns
-    if each_took > 0.026 and r.level > 0: r.level = if each_took > 0.08 then 0 else r.level - 1
+    r.good = if each_took < 0.0175 then r.good + 1 else 0
+    if each_took > 0.026 and r.level > 0:
+        r.level = if each_took > 0.08 then 0 else r.level - 1
+        if r.rises: r.highest = r.level
+        r.rises = false
+    if r.good >= 5 and r.level < r.highest:
+        r.level += 1
+        r.rises = true
+        r.good = 0
     r.turns = 0
     r.slow = 0
 
+# Where the pixels of a screen lie so close that nobody tells them apart, fewer are drawn.
+define fine_at(level: number, v: View) -> f32:
+    levels[level] * (if v.dense > 1.5 then 1.5 / v.dense else 1)
+
+# The level whose shadows and pieces are used: when `fine` is chosen by hand nothing is left out.
+define level_of(r: Render) -> number:
+    if r.fine > 0 or r.level < 0 then length(levels) - 1 else r.level
+
 define fit(edit r: Render, v: View):
     if r.fine is 0: choose_level(edit r, v)
-    fine = if r.fine > 0 then r.fine else levels[r.level]
+    fine = if r.fine > 0 then r.fine else fine_at(r.level, v)
     width = max(to_whole(v.width * fine), 8)
     height = max(to_whole(v.height * fine), 8)
     if width is r.width and height is r.height: return
@@ -1753,7 +1792,7 @@ define air_of(v: View) -> Air:
         seen: mat_times(mat_perspective(v.eye.fov, v.width / max(v.height, 1), 0.1, far_away), mat_view(v.eye.from, at, cross(right_of(ahead, v.eye.lean), ahead))),
         eye: v.eye.from, time: v.time, ahead: ahead, far: far_away, sun: l.sun, near_wide: close, sunlight: l.sunlight, far_wide: wide,
         above: l.above, fog: l.fog, horizon: l.horizon, clouds: l.clouds, below: l.below, stars: l.stars,
-        sun_right: right, shade_size: shade_pixels, sun_over: over, sun_from: dot(at, l.sun) + sun_deep / 2,
+        sun_right: right, shade_size: shade_pixels, sun_over: over, sun_from: floor(dot(at, l.sun) / 8) * 8 + sun_deep / 2,
         near_at: vec2(in_pixels(dot(at, right), close), in_pixels(dot(at, over), close)), far_at: vec2(in_pixels(dot(at, right), wide), in_pixels(dot(at, over), wide)),
         lens: lens_of(v), bright: l.bright, lamp_count: length(v.lamps) as i32, haze: l.haze, mist: 0, lean: v.eye.lean}
 
@@ -1767,7 +1806,7 @@ define give_by_name(l: Look, there: table of Given) -> list of Given:
 worth_sorting = 64
 
 define is_sorted(c: Copies) -> truth:
-    c.items.bytes is 52 and c.model.reach > 0 and (is_cut(c) or c.items.count >= worth_sorting or c.from > 0 or c.until < far_away)
+    c.items.bytes is 52 and c.items.count > 0 and c.model.reach > 0 and (is_cut(c) or c.items.count >= worth_sorting or c.from > 0 or c.until < far_away)
 
 define is_cut(c: Copies) -> truth:
     c.model.cut is not none
@@ -1778,19 +1817,30 @@ define choices(c: Copies) -> number:
         some(x) then x.count
         none then 1
 
+# No more pieces than this are drawn of one `Copies`: over sixty million triangles.
+most_pieces = 1000000
+# Up to so many words it is as quick to count all that come before.
+few_words = 64
+
 define room_for(count: number, cut: truth) -> Sorted:
     nothing: list of u32 = loop _i in 0 until 1: collect 0 as u32
     words = (count + 31) // 32
+    none_yet = [Amount{corners: 0, items: 0, first_corner: 0, first_item: 0}]
     Sorted{
         marks: keep_room(nothing, words), earlier: keep_room(nothing, words), late: keep_room(nothing, words), sums: keep_room(nothing, (words + 31) // 32), tops: keep_room(nothing, (words + 1023) // 1024), before: keep_room(nothing, words + 1),
-        amount: keep_room([Amount{corners: 0, items: 0, first_corner: 0, first_item: 0}], 1),
-        shown: if cut then keep_room([Cutout{item: 0, piece: 0}], count) else keep_room([copy(vec3(0, 0, 0), vec3(0, 0, 0), vec3(0, 0, 0))], count), count: count}
+        turns: keep_room([turns_for(0)], 1), amount: keep_room(none_yet, 1), shown: room_shown(count, cut), late_amount: keep_room(none_yet, 1), late_shown: room_shown(count, cut), count: count}
+
+define room_shown(count: number, cut: truth) -> Given:
+    if cut then keep_room([Cutout{item: 0, piece: 0}], min(count, most_pieces)) else keep_room([copy(vec3(0, 0, 0), vec3(0, 0, 0), vec3(0, 0, 0))], count)
 
 # Finds out what of each is seen by `sight`. It has to be done before the drawing begins,
 # since a card does not count and draw at the same time.
 define sort_out(edit r: Render, all: list of Copies, sight: Sight, shades_only: truth):
     mark_all(edit r, all, sight, one(r.before[0]), [r.white, r.white, r.white], shades_only, false)
-    lay_out(r, all, sight, shades_only, "marks")
+    lay_out(r, if shades_only then loop c in all: collect if c.shade then c else nothing_of(c) else all, "marks")
+
+# None of them, in their place among the others.
+define nothing_of(c: Copies) -> Copies: Copies{..c, items: Given{..c.items, count: 0}}
 
 # Marks what of each is seen by `sight`, and not behind what `squares` say. `first` when it
 # is asked by the picture before, and is to be asked again.
@@ -1802,7 +1852,7 @@ define mark_all(edit r: Render, all: list of Copies, sight: Sight, air: Given, s
             # Room for things is of no use for pieces.
             if r.rooms[i].count < count or (r.rooms[i].shown.bytes is 8) is not is_cut(c):
                 old = r.rooms[i]
-                loop g in [old.marks, old.earlier, old.late, old.sums, old.tops, old.before, old.amount, old.shown]: forget(g)
+                loop g in [old.marks, old.earlier, old.late, old.sums, old.tops, old.before, old.turns, old.amount, old.shown, old.late_amount, old.late_shown]: forget(g)
                 r.rooms[i] = room_for(count + count // 2, is_cut(c))
             room = r.rooms[i]
             marks = Given{..(if first then room.earlier else room.marks), count: (count + 31) // 32}
@@ -1815,51 +1865,79 @@ define sight_for(c: Copies, sight: Sight) -> Sight:
     Sight{..sight, reach: c.model.reach, from: c.from, until: if c.until >= far_away then 1000000 else c.until, corners: c.model.count as u32, count: choices(c) as u32}
 
 # Lays out what was marked, without gaps: `marks`, what was marked `earlier`, or what is in the
-# marks but was not then, as `late`.
-define lay_out(r: Render, all: list of Copies, sight: Sight, shades_only: truth, which: text):
+# marks but was not then, as `late`. Each step is taken for all of them before the next, since a
+# card has to wait between a step and one that reads what it wrote.
+define lay_out(r: Render, all: list of Copies, which: text):
+    edit wanted: list of Copies = []
+    edit rooms: list of Sorted = []
     loop i, c in all:
-        if is_sorted(c) and (c.shade or not shades_only):
+        if is_sorted(c) and (c.shade or which is "marks"):
+            words = (choices(c) + 31) // 32
             room = r.rooms[i]
-            count = choices(c)
-            words = (count + 31) // 32
-            marks = Given{..(if which is "earlier" then room.earlier else if which is "late" then room.late else room.marks), count: words}
-            sums = Given{..room.sums, count: (words + 31) // 32}
-            tops = Given{..room.tops, count: (words + 1023) // 1024}
-            before = Given{..room.before, count: words + 1}
-            shown = Given{..room.shown, count: count}
-            if which is "late": compute(r.sorting.late, [marks, Given{..room.marks, count: words}, Given{..room.earlier, count: words}])
-            compute(r.sorting.sum, [sums, marks])
-            compute(r.sorting.top, [tops, sums])
-            compute(r.sorting.before, [before, marks, sums, tops])
-            compute(r.sorting.tell, [room.amount, before, one(sight_for(c, sight))])
-            choose c.model.cut:
-                some(cut) then:
-                    choose r.cutting:
-                        some(k) then compute(k.gather, [shown, cut.pieces, marks, before])
-                        none then return
-                none then compute(r.sorting.gather, [shown, c.items, marks, before])
+            wanted = append(wanted, c)
+            rooms = append(rooms, Sorted{..room, count: words, late: Given{..room.late, count: words}, marks: Given{..(if which is "earlier" then room.earlier else if which is "late" then room.late else room.marks), count: words},
+                sums: Given{..room.sums, count: (words + 31) // 32}, tops: Given{..room.tops, count: (words + 1023) // 1024}, before: Given{..room.before, count: words + 1},
+                amount: if which is "late" then room.late_amount else room.amount, shown: if which is "late" then room.late_shown else room.shown})
+    if which is "late":
+        edit at = 0
+        loop i, c in all:
+            if is_sorted(c) and c.shade:
+                compute(r.sorting.late, [rooms[at].late, Given{..r.rooms[i].marks, count: rooms[at].count}, Given{..r.rooms[i].earlier, count: rooms[at].count}])
+                at += 1
+    loop w in rooms:
+        if w.count > few_words: compute(r.sorting.sum, [w.sums, w.marks])
+    loop w in rooms:
+        if w.count > few_words: compute(r.sorting.top, [w.tops, w.sums])
+    loop w in rooms: compute(r.sorting.before, [w.before, w.marks, w.sums, w.tops])
+    loop k, w in rooms:
+        c = wanted[k]
+        compute(r.sorting.tell, [w.amount, w.before, one(Sight{..no_sight(), corners: c.model.count as u32, room: (if is_cut(c) then w.shown.count else c.items.count) as u32})])
+        if w.count > many_words: compute(r.sorting.tell_turns, [w.turns, w.before])
+    loop k, w in rooms:
+        c = wanted[k]
+        choose c.model.cut:
+            some(cut) then:
+                choose r.cutting:
+                    some(x) then gather_up(x.gather, w, [w.shown, cut.pieces, w.marks, w.before])
+                    none then return
+            none then gather_up(r.sorting.gather, w, [Given{..w.shown, count: c.items.count}, c.items, w.marks, w.before])
+
+# Above so many words the card is told how many are seen, and takes no more turns than that.
+many_words = 32
+
+define gather_up(gather: Work, w: Sorted, given: list of Given):
+    if w.count > many_words: compute_counted(gather, w.turns, given)
+    else: compute(gather, given)
+
+define no_sight() -> Sight:
+    nowhere = vec4(0, 0, 0, 0)
+    Sight{left: nowhere, right: nowhere, under: nowhere, over: nowhere, near: nowhere, far: nowhere, eye: vec3(0, 0, 0), least: 0, least_flat: 0, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: 0, off_flat: 0, across: 0, down: 0, room: 0}
 
 # What the eye sees, drawn as how far away it is, and nothing of what is behind other things.
 # First comes what is not behind anything in the picture before. By how far away that is it is
 # asked again for all, and what was missing is added: so nothing is left out that is seen.
 define find_seen(edit r: Render, air: Air, all: list of Copies):
     here = r.made[0]
-    sight = sight_of(air.seen, air.eye, air.lens.y / r.height * 0.5, 0, air.lens.y / r.height * 2 * r.fault, 0)
+    sight = sight_of(air.seen, air.eye, air.lens.y / r.height * 0.5, 0, air.lens.y / r.height * 2 * r.fault * level_faults[level_of(r)], 0)
     lent = one(air)
-    if not r.hides or not any(all, (c: Copies) -> truth: is_sorted(c)):
+    if not hides_any(r, all):
         sort_out(edit r, all, sight, false)
         draw_deep(r, here.depths, air, all)
         return
     asked = Sight{..sight, across: here.depths.width, down: here.depths.height}
-    mark_all(edit r, all, asked, one(r.before[0]), here.squares, false, true)
-    lay_out(r, all, sight, false, "earlier")
+    mark_all(edit r, all, asked, one(r.before[0]), here.squares, true, true)
+    lay_out(r, all, "earlier")
     draw_deep(r, here.depths, air, all)
     loop i, to in here.squares:
         draw_whole(if i is 0 then r.farthest else r.farther, to, [if i is 0 then here.depths else here.squares[i - 1], one(Squares{across: to.width, down: to.height})])
     mark_all(edit r, all, asked, lent, here.squares, false, false)
-    lay_out(r, all, sight, true, "late")
-    draw_more_deep(r, here.depths, air, all, true)
-    lay_out(r, all, sight, false, "marks")
+    lay_out(r, all, "late")
+    draw_late(r, here.depths, air, all)
+    # What one sees through comes in its order, and has thrown nothing in the way of anything.
+    lay_out(r, loop c in all: collect if c.shade then nothing_of(c) else c, "marks")
+
+define hides_any(r: Render, all: list of Copies) -> truth:
+    r.hides and any(all, (c: Copies) -> truth: is_sorted(c))
 
 # Made when the first model that is cut in pieces is drawn.
 define cutting(edit r: Render) -> Cutting:
@@ -1877,37 +1955,43 @@ define look_for(r: Render, c: Copies, whole: Look, kind: text) -> Look:
         some(k) then if kind is "solid" then k.solid else if kind is "depth" then k.depth else if kind is "leafy" then k.leafy else k.facing
         none then whole
 
-define put(l: Look, c: Copies, room: Sorted, there: table of Given):
+# `late` is what came last of what the eye sees.
+define put(l: Look, c: Copies, room: Sorted, there: table of Given, late: truth = false):
     edit mine = there
     mine["corners"] = c.model.corners
     mine["faces"] = c.model.faces
     sorted = is_sorted(c)
-    if is_cut(c): mine["parts"] = Given{..room.shown, count: choices(c)}
-    mine["items"] = if sorted and not is_cut(c) then Given{..room.shown, count: c.items.count} else c.items
+    shown = if late then room.late_shown else room.shown
+    if is_cut(c): mine["parts"] = shown
+    mine["items"] = if sorted and not is_cut(c) then Given{..shown, count: c.items.count} else c.items
     mine["material"] = one(c.material)
     mine["sheet"] = choose c.sheet:
         some(p) then p
         none then there["white"]
     loop name, g in c.more: mine[name] = g
     given = give_by_name(l, mine)
-    if sorted: draw_counted(l, room.amount, given)
+    if sorted: draw_counted(l, if late then room.late_amount else room.amount, given)
     else: draw(l, c.model.count, c.items.count, given)
 
 # All that is solid, drawn as how far away it is in `air`.
 define draw_deep(r: Render, on: Given, air: Air, all: list of Copies):
     draw_on(on)
     background(vec4(1, 1, 1, 1))
-    draw_more_deep(r, on, air, all, false)
+    there = {"air": one(air), "white": r.white}
+    loop i, c in all:
+        if c.shade and c.items.count > 0: put(deep_look(r, c), c, r.rooms[i], there)
 
-# On what is there already. `sorted_only` leaves out what is always drawn, and has been.
-define draw_more_deep(r: Render, on: Given, air: Air, all: list of Copies, sorted_only: truth):
+# On what is there already, what was not thought to be seen.
+define draw_late(r: Render, on: Given, air: Air, all: list of Copies):
     draw_on(on)
     there = {"air": one(air), "white": r.white}
     loop i, c in all:
-        l = choose c.depth:
-            some(own) then own
-            none then look_for(r, c, r.depth, "depth")
-        if c.shade and c.items.count > 0 and (is_sorted(c) or not sorted_only): put(l, c, r.rooms[i], there)
+        if c.shade and is_sorted(c): put(deep_look(r, c), c, r.rooms[i], there, late: true)
+
+define deep_look(r: Render, c: Copies) -> Look:
+    choose c.depth:
+        some(own) then own
+        none then look_for(r, c, r.depth, "depth")
 
 # Everything is counted from another place from now on, and `by` is what was added to it: in
 # a world so large that its middle moves along. Without this the light of the pictures before
@@ -1917,6 +2001,7 @@ define draw_more_deep(r: Render, on: Given, air: Air, all: list of Copies, sorte
 public define move_picture(edit r: Render, by: Vec3):
     require by.y is 0 and floor(by.x / 16) * 16 is by.x and floor(by.z / 16) * 16 is by.z
     r.before = loop a in r.before: collect Air{..a, eye: add(a.eye, by), seen: seen_from(a.seen, by)}
+    r.shades = []
     choose r.round:
         some(w) then:
             r.round = some(Round{..w, middle: moved_slab(w.middle, by), slabs: loop s in w.slabs: collect moved_slab(s, by)})
@@ -1939,15 +2024,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
         some(f) then f.mist.reach
         none then 0
     if length(r.before) is 0: r.before = [air]
-    # With the sun as the eye, `deep` is the third number of `for_sun`.
-    from_sun = Air{..air, ahead: scale(air.sun, -1), far: sun_deep, eye: add(v.eye.at, scale(air.sun, sun_deep / 2))}
-    # A thing smaller than half a pixel would only flicker.
-    near_seen = seen_by_sun(air, air.near_at, air.near_wide)
-    sort_out(edit r, all, sight_of(near_seen, air.eye, 0, air.near_wide / shade_pixels * 0.25, 0, air.near_wide / shade_pixels), true)
-    draw_deep(r, r.near_shade, Air{..from_sun, seen: near_seen}, all)
-    far_seen = seen_by_sun(air, air.far_at, air.far_wide)
-    sort_out(edit r, all, sight_of(far_seen, air.eye, 0, air.far_wide / shade_pixels * 0.25, 0, air.far_wide / shade_pixels), true)
-    draw_deep(r, r.far_shade, Air{..from_sun, seen: far_seen}, all)
+    draw_shades(edit r, edit air, v, all)
     keep_blocks(edit r, v, air, all)
     here = r.made[0]
     find_seen(edit r, air, all)
@@ -1968,6 +2045,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     background(vec4(0, 0, 0, 1))
     there = {"mist_picture": mist_picture, "air": lent, "white": r.white, "lamps": data(v.lamps), "near_shade": r.near_shade, "far_shade": r.far_shade, "open": if r.bounce > 0 then here.rough_open else here.open, "depths": here.depths, "before": before, "before_air": before_air, "blocks": blocks, "behind": here.behind}
     edit clear = false
+    hides = hides_any(r, all)
     loop i, c in all:
         # The sky comes after what is solid and before what one sees through it.
         if not c.shade and not clear:
@@ -1981,6 +2059,7 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
             some(own) then own
             none then look_for(r, c, r.solid, "solid")
         if c.items.count > 0: put(l, c, r.rooms[i], there)
+        if hides and c.shade and is_sorted(c): put(l, c, r.rooms[i], there, late: true)
     if not clear:
         draw(r.sky, 3, 1, [lent])
         cover(r, lent, here.depths)
@@ -1995,6 +2074,40 @@ public define draw_scene(edit r: Render, v: View, all: list of Copies):
     draw(r.last, 3, 1, [here.colours, one(Last{soften: if r.width < v.width * 1.9 then 1 else 0})])
     r.before = [air]
 
+# What the sun sees, close by and far away. Those last for some pictures, as nobody sees that a
+# shadow far away is a twentieth of a second late; `air` tells how it was when they were drawn.
+define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
+    level = level_of(r)
+    fault: f32 = level_shade_faults[level]
+    if length(r.shades) is 0:
+        never = Shade{middle: vec2(0, 0), wide: 0, sun: vec3(0, 0, 0), from: 0, age: 0}
+        # Not both in the same picture later on.
+        r.shades = [never, Shade{..never, age: 1}]
+    loop i, on in [r.near_shade, r.far_shade]:
+        now = Shade{middle: if i is 0 then air.near_at else air.far_at, wide: if i is 0 then air.near_wide else air.far_wide, sun: air.sun, from: air.sun_from, age: 0}
+        was = r.shades[i]
+        lasts = if i is 0 then near_lasts[level] else far_lasts[level]
+        moved = sub(vec3(now.middle.x, now.middle.y, now.wide), vec3(was.middle.x, was.middle.y, was.wide))
+        if v.step is 0 or was.age + 1 >= lasts or now.sun is not was.sun or now.from is not was.from or magnitude(moved) > now.wide * 0.06:
+            seen = seen_by_sun(air, now.middle, now.wide)
+            # A thing smaller than half a pixel would only flicker.
+            reached = only_within(all, distance(v.eye.from, v.eye.at) + now.wide * 0.71 + sun_deep / 2)
+            sort_out(edit r, reached, sight_of(seen, air.eye, 0, now.wide / shade_pixels * 0.25 * fault, 0, now.wide / shade_pixels * fault), true)
+            # With the sun as the eye, `deep` is the third number of `for_sun`.
+            draw_deep(r, on, Air{..air, ahead: scale(air.sun, -1), far: sun_deep, eye: add(v.eye.at, scale(air.sun, air.sun_from - dot(v.eye.at, air.sun))), seen: seen}, reached)
+            r.shades[i] = now
+        else:
+            r.shades[i] = Shade{..was, age: was.age + 1}
+    air.near_at = r.shades[0].middle
+    air.near_wide = r.shades[0].wide
+    air.far_at = r.shades[1].middle
+    air.far_wide = r.shades[1].wide
+
+# Without what is only drawn farther away than `far`. A thing may be three times as large as its
+# model.
+define only_within(all: list of Copies, far: f32) -> list of Copies:
+    loop c in all: collect if c.from > far + c.model.reach * 3 then nothing_of(c) else c
+
 # How large the blocks are for what the eye looks at, in steps of twice as large.
 define block_size(v: View) -> f32:
     edit cell: f32 = 0.25
@@ -2005,7 +2118,7 @@ define block_size(v: View) -> f32:
 
 # A card that is late gets less to do here too.
 define follows_well(r: Render) -> truth:
-    r.bounce > 1 and (r.fine > 0 or r.level < 0 or levels[r.level] >= 1)
+    r.bounce > 1 and levels[level_of(r)] >= 1
 
 # Keeps the blocks round the eye. It lays out what is seen anew, so it has to be done before
 # that is done for the eye.
@@ -2017,15 +2130,18 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
         none then new_round()
     cell = block_size(v)
     # What is only drawn far away has nothing in them, not even when it is three times as large.
-    all = loop c in everything where c.from is 0 or c.from < cell * grid_across * 1.5 + c.model.reach * 3: collect c
+    all = only_within(everything, cell * grid_across * 1.5)
     # Most of the blocks are before the eye, but mirrors show what is behind it too.
     ahead = add(v.eye.from, scale(air.ahead, min(distance(v.eye.from, v.eye.at), cell * 10)))
     low = vec3(floor(ahead.x / cell / 4 + 0.5) * 4 - grid_across / 2, floor(ahead.y / cell / 4 + 0.5) * 4 - grid_layers / 2, floor(ahead.z / cell / 4 + 0.5) * 4 - grid_across / 2)
     # All at once the first time, and then a few for each picture. Light can only bounce when
     # all are there, or it would come in where a wall is still missing: so first without.
-    fresh = w.slabs[0].cell is not cell
+    # So also when the eye is somewhere else at once.
+    leap = sub(vec3(low.x * cell, 0, low.z * cell), vec3(w.middle.low.x, 0, w.middle.low.z))
+    fresh = w.slabs[0].cell is not cell or magnitude(leap) > cell * grid_across / 2
     if fresh: w.next = 0
-    each = if follows_well(r) then 4 else 2
+    # At thirty pictures a second or sixty, all are new within about half a second.
+    each = if follows_well(r) or v.step > 0.02 then 2 else 1
     if fresh:
         loop _i in 0 until grid_layers // each: draw_layers(edit r, edit w, v, air, all, low, cell, each, false)
     loop _i in 0 until (if fresh then grid_layers // each else 1): draw_layers(edit r, edit w, v, air, all, low, cell, each, true)
@@ -2169,7 +2285,7 @@ define test_the_picture_before_is_the_same_from_another_place():
     require abs(a.x - b.x) < 0.001 and abs(a.y - b.y) < 0.001 and abs(a.w - b.w) < 0.001
 
 define morning() -> View:
-    View{width: 200, height: 100, time: 0, step: 0, eye: eye_round(vec3(3, 1, -2), 0.7, 0.4, 20), light: day(9), lamps: []}
+    View{width: 200, height: 100, dense: 1, time: 0, step: 0, eye: eye_round(vec3(3, 1, -2), 0.7, 0.4, 20), light: day(9), lamps: []}
 
 define test_the_matrix_of_the_sun_says_what_the_shader_does():
     air = air_of(morning())
@@ -2279,10 +2395,13 @@ define test_the_day_goes_round():
 define nothing_given() -> Given:
     Given{id: 0, shape: "list", bytes: 52, count: 0, width: 0, height: 0}
 
-define test_a_slow_card_gets_fewer_pixels():
+define a_render() -> Render:
     nothing = Look{id: 0, name: "", inputs: []}
     none_yet = Work{id: 0, name: "", inputs: []}
-    edit r = Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, sky: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, slow: 0, turns: 0}
+    Render{fine: 0, fault: 1, hides: false, farthest: nothing, farther: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, sky: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, smaller: nothing, spread: nothing, develop: nothing, last: nothing, white: nothing_given(), nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet}, rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, shades: []}
+
+define test_a_slow_card_gets_fewer_pixels():
+    edit r = a_render()
     v = View{..morning(), width: 1280, height: 800, step: 0.016}
     loop _i in 0 until 100: choose_level(edit r, v)
     require levels[r.level] is 2
@@ -2290,3 +2409,18 @@ define test_a_slow_card_gets_fewer_pixels():
     require levels[r.level] is 1.5
     loop _i in 0 until 5: choose_level(edit r, View{..v, step: 0.5})
     require r.level is 0
+    # It was only for a while, so it gets back to where it was, and no further.
+    loop _i in 0 until 1100: choose_level(edit r, v)
+    require levels[r.level] is 2 and r.highest is r.level
+
+# A telephone begins with fewer pixels and tries finer ones once.
+define test_a_dense_screen_gets_fewer_pixels():
+    phone = View{..morning(), width: 1080, height: 2340, dense: 3, step: 0.016}
+    edit r = a_render()
+    choose_level(edit r, phone)
+    require fine_at(r.level, phone) is 0.5
+    loop _i in 0 until 210: choose_level(edit r, phone)
+    require fine_at(r.level, phone) is 0.75
+    loop _i in 0 until 40: choose_level(edit r, View{..phone, step: 0.03})
+    loop _i in 0 until 400: choose_level(edit r, phone)
+    require fine_at(r.level, phone) is 0.5
