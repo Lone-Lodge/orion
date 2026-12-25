@@ -228,12 +228,18 @@ function screenWindow(canvas) {
   };
 }
 
+// The pixels of `layers` by the numbers of PIXELS_... in runtime/screen.h, and what a card has to have for them.
+const LAYERS = [['rgba8unorm-srgb'], ['rgba8unorm'], ['bc7-rgba-unorm-srgb', 'texture-compression-bc'], ['bc5-rg-unorm', 'texture-compression-bc'],
+  ['astc-4x4-unorm-srgb', 'texture-compression-astc'], ['eac-rg11unorm', 'texture-compression-etc2']];
+
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
 function screenCard(device, adapter, canvas, canWait) {
   const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  // For `layers`: it goes on for ever, between the smaller versions, and sees well at a slant.
+  const round = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
   const gifts = [];
   let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
@@ -326,11 +332,11 @@ function screenCard(device, adapter, canvas, canWait) {
     const entries = {};
     for (const text of texts) {
       for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>)? /g)) {
-        const binding = Number(slot), sampler = new RegExp(`@binding\\(${slot}\\) var smooth_`).test(text);
+        const binding = Number(slot), sampler = text.match(new RegExp(`@binding\\(${slot}\\) var (smooth_|round_)`))?.[1];
         entries[binding] = { binding, visibility };
         if (what) entries[binding].buffer = { type: what.includes('write') ? 'storage' : 'read-only-storage' };
-        else if (sampler) entries[binding].sampler = {};
-        else entries[binding].texture = {};
+        else if (sampler) Object.assign(entries[binding], { sampler: {}, which: sampler === 'round_' ? round : smooth });
+        else entries[binding].texture = { viewDimension: text.includes(`@binding(${slot}) var b${slot}: texture_2d_array`) ? '2d-array' : '2d' };
       }
     }
     const list = Object.values(entries), group = device.createBindGroupLayout({ entries: list });
@@ -342,7 +348,7 @@ function screenCard(device, adapter, canvas, canWait) {
     for (const e of it.entries) if (!e.sampler) name += gifts[e.binding].name;
     let group = groups.get(name);
     if (!group) {
-      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? smooth : gifts[e.binding].resource }));
+      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? e.which : gifts[e.binding].resource }));
       group = { made: device.createBindGroup({ layout: it.group, entries }), shown };
       groups.set(name, group);
     }
@@ -444,6 +450,20 @@ function screenCard(device, adapter, canvas, canWait) {
       return keep(it);
     },
     lightPicture(width, height) { return this.picture(width, height, null, LIGHT); },
+    takes: (format) => (!LAYERS[format][1] || device.features.has(LAYERS[format][1]) ? 1 : 0),
+    layers(format, width, height, layers, levels) {
+      const { maxTextureDimension2D: most, maxTextureArrayLayers: deep } = device.limits;
+      if (width > most || height > most || layers > deep) return `this card takes up to ${deep} layers of pictures, up to ${most} pixels wide and high`;
+      const [name] = LAYERS[format];
+      const texture = device.createTexture({ size: [width, height, layers], mipLevelCount: levels, format: name, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
+      return keep({ kind: 2, number: ++numbers, format: name, side: format < 2 ? 1 : 4, width, height, texture, view: texture.createView({ dimension: '2d-array' }) });
+    },
+    layersFill(id, layer, mipLevel, from, offset, bytesPerRow) {
+      const it = things[id], part = (whole) => Math.ceil(Math.max(whole >> mipLevel, 1) / it.side) * it.side;
+      passEnd();
+      things[from].given = sends;
+      commands().copyBufferToTexture({ buffer: things[from].buffer, offset, bytesPerRow }, { texture: it.texture, mipLevel, origin: [0, 0, layer] }, [part(it.width), part(it.height)]);
+    },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
       const it = thing(id), row = Math.ceil(it.width * 4 / 256) * 256;
@@ -718,7 +738,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
       const device = await adapter.requestDevice({
         requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
-        requiredFeatures: canvas.dataset.meter !== undefined && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
       });
       card = screenCard(device, adapter, canvas, canWait);
       device.onuncapturederror = (e) => {
@@ -790,6 +810,14 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       says = id;
       return 0;
     },
+    card_takes: (format) => card.takes(format),
+    card_layers: (format, width, height, layers, levels) => {
+      const id = card.layers(format, width, height, layers, levels);
+      if (typeof id !== 'string') return id;
+      says = id;
+      return 0;
+    },
+    card_layers_fill: (id, layer, level, from, at, row) => card.layersFill(id, layer, level, from, at, row),
     card_ready: canWait ? new WebAssembly.Suspending(() => card.shadersReady()) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),

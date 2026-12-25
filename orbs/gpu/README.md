@@ -49,10 +49,17 @@ define main():
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it, `write_data` a part of it |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_screen()` goes back |
+| `layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 
 What is kept is given back with `forget`. `read_data`, `read_pixels` and `screen_pixels`
 fetch from the card and wait for it, so they are for tests and tools.
+
+**Packed pixels** take a quarter of the memory, on the card and on the way to every pixel that
+reads them. Cards on desks read `bc7` (colours) and `bc5` (two numbers), those in phones `astc`
+and `eac`, and all read `colour` and `plain`: ask with `takes_pixels(format)`. `fill_layer`
+takes them from a kept list, so a `work` can pack them on the card itself. The orb
+[`texture`](../texture/README.md) does all of it.
 
 **Hard to do wrong.** Every draw checks that it was given as many things as the shaders ask
 for, of the right shape and size, and says which one is wrong by name. There is no layout to

@@ -29,6 +29,12 @@ extern void orion_hold(i64 word);
 static inline i64 list_length(const void *list) { return ((const i64 *)list)[1]; }
 static inline const void *list_items(const void *list) { return (const i64 *)list + 2; }
 
+/* How the pixels of `layers` lie, by the numbers of `format_names` in orbs/gpu: whole ones, and
+ * squares of four by four packed in 16 bytes. */
+enum { PIXELS_COLOUR, PIXELS_PLAIN, PIXELS_BC7, PIXELS_BC5, PIXELS_ASTC, PIXELS_EAC, PIXELS_COUNT };
+static inline int pixels_side(i64 format) { return format < PIXELS_BC7 ? 1 : 4; }
+static inline int pixels_bytes(i64 format) { return format < PIXELS_BC7 ? 4 : 16; }
+
 /* What a window tells. The numbers are those of `event_names` in orbs/window. */
 enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR, EV_COMMAND, EV_PASTE,
        EV_FINGER_DOWN, EV_FINGER_MOVE, EV_FINGER_UP, EV_STICK, EV_LOOK };
