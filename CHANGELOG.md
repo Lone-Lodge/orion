@@ -265,6 +265,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A picture that draws a great many kinds of things (more than 4,096 lists lent for one
+  picture) no longer gets black fields on Windows and Linux.
 - A generic record whose type is told only by a function in it (`fresh: function() -> game`)
   is made for what that function answers, and not for a number.
 - A key that is down when a window opens is down in its first `Screen` too.
