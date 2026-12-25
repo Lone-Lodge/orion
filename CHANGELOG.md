@@ -39,6 +39,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `wheel`, `rope`, `rod` and `spring`, with ends, motors, springs and a force they break at;
   `hills` and `land` for ground of triangles; `made_of` for one body of many shapes.
   `examples/drive` is a car with a trailer to drive over hills and a hanging bridge.
+- **`terrain` orb** - ground and biomes without end, made from a number and the lines drawn
+  on it: rivers that run downhill, ridges, lakes, shores, and roads that cross water on
+  bridges. Only what is near is made, finely by the eye and coarsely far away, and it is the
+  same on every machine. `examples/wilds` is a country to draw on.
 - **`fracture` orb** - walls, houses and anything of many blocks that break where they are
   hit and fall when they have lost what carried them, the same way every time. What stands
   costs next to nothing. `examples/ruins` is a town to tear down, with time to turn back.
