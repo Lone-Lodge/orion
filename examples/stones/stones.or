@@ -1,0 +1,181 @@
+# A field of stones, shells and pillars, each with more than a hundred thousand triangles
+# and close to a hundred million in all. Of each one the card draws only what can be seen:
+# `in_pieces` cuts a model in pieces that get coarser step by step, and `fine_model` lets
+# the card choose among them.
+#
+#   orbit run stones.or    in a window: the mouse looks around, the wheel goes nearer, the
+#                          arrows left and right turn the hour, up and down how fine it is
+#                          drawn, and P shows the pieces
+#   orbit web stones.or    for the page, where index.html has the sliders
+
+use detail
+use gpu
+use render
+use shader
+use shape
+use window
+
+# How one looks and what has been pulled at. `fault` is how many pixels off is fine enough.
+type Seat: turned: f32, tilt: f32, far: f32, hour: f32, fault: f32, pieces: truth
+
+type Field: render: Render, solid: list of Copies, coloured: list of Copies
+
+sandstone = vec3(0.72, 0.55, 0.38)
+marble = vec3(0.86, 0.83, 0.78)
+grey = vec3(0.46, 0.45, 0.43)
+rough_stone = Material{rough: 0.88, metal: 0, glow: 0, grain: 0.22, fine: 9}
+polished = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.1, fine: 6}
+
+# --- The models ---
+
+# A net of `rows` by `columns` squares, that goes round: `place` says where each corner is.
+# It is soft all over, so the way a corner faces is the middle of what is around it.
+define net(rows: number, columns: number, place: function(f32, f32) -> Vec3) -> Mesh:
+    edit at: list of Vec3 = []
+    loop y in 0 to rows:
+        loop x in 0 until columns: at = append(at, place(y / rows, x / columns))
+    edit faces: list of Face = []
+    edit facing: list of Vec3 = loop _p in at: collect vec3(0, 0, 0)
+    loop y in 0 until rows:
+        loop x in 0 until columns:
+            a = y * columns + x
+            b = y * columns + (x + 1) % columns
+            loop f in [Face{a: a as u32, b: (a + columns) as u32, c: b as u32}, Face{a: b as u32, b: (a + columns) as u32, c: (b + columns) as u32}]:
+                across = cross(sub(at[f.b], at[f.a]), sub(at[f.c], at[f.a]))
+                # The ends are only a point, and have triangles without a surface.
+                if magnitude(across) > 0:
+                    faces = append(faces, f)
+                    facing[f.a] = add(facing[f.a], across)
+                    facing[f.b] = add(facing[f.b], across)
+                    facing[f.c] = add(facing[f.c], across)
+    corners: list of Corner = loop i, p in at: collect Corner{at: p, facing: if magnitude(facing[i]) > 0 then norm(facing[i]) else vec3(0, 1, 0), on: vec2(p.x, p.y)}
+    Mesh{corners: corners, faces: faces}
+
+whole_turn = 6.2831853
+
+define worn(p: Vec3) -> f32:
+    noise(scale(p, 1.7)) * 0.5 + noise(scale(p, 4.1)) * 0.24 + abs(noise(scale(p, 9.3)) - 0.5) * 0.2 + noise(scale(p, 23)) * 0.045 + noise(scale(p, 57)) * 0.016
+
+define stone() -> Mesh:
+    net(190, 380, (y: f32, x: f32) -> Vec3: stone_at(y, x))
+
+define stone_at(y: f32, x: f32) -> Vec3:
+    p = vec3(sin(y * whole_turn / 2) * cos(x * whole_turn), cos(y * whole_turn / 2), 0 - sin(y * whole_turn / 2) * sin(x * whole_turn))
+    scale(p, 0.55 + worn(add(p, vec3(3, 5, 7))) * 0.75)
+
+# A shell winds up around itself, and gets smaller all the way.
+define shell() -> Mesh:
+    net(760, 84, (y: f32, x: f32) -> Vec3: shell_at(y, x))
+
+define shell_at(y: f32, x: f32) -> Vec3:
+    size = pow(0.5, y * 5.2)
+    way = y * whole_turn * 4.6
+    ribs = 1 + 0.1 * pow(abs(sin(y * whole_turn * 46)), 0.7) + 0.035 * abs(sin(x * whole_turn * 9)) + 0.006 * sin(x * whole_turn * 42)
+    tube = 0.4 * size * ribs * (if y > 0.999 then 0 else 1)
+    out = 0.4 * size + tube * cos(x * whole_turn)
+    vec3(out * cos(way), 1.7 - 1.7 * size + tube * sin(x * whole_turn) * 1.2, out * sin(way))
+
+# A pillar with flutes that turn around it, and leaves at both ends.
+define pillar() -> Mesh:
+    net(520, 128, (y: f32, x: f32) -> Vec3: pillar_at(y, x))
+
+define pillar_at(y: f32, x: f32) -> Vec3:
+    high = y * 4
+    ends = min(high, 4 - high)
+    shaft = soft_edge(0.5, 0.62, ends)
+    flutes = 0.03 * abs(sin((x + y * 0.75) * whole_turn * 8)) * shaft
+    leaves = 0.09 * (1 - shaft) * pow(abs(sin(x * whole_turn * 6 + floor(ends * 8) * 1.57)), 1.5) * part_up(ends * 8)
+    rings = 0.05 * (1 - shaft) + 0.035 * soft_edge(0.06, 0, abs(ends - 0.56))
+    out = 0.3 - 0.02 * high / 4 + flutes + leaves + rings
+    wide = if y <= 0 or y >= 1 then 0 else out
+    vec3(wide * cos(x * whole_turn), high, 0 - wide * sin(x * whole_turn))
+
+define part_up(x: f32) -> f32:
+    x - floor(x)
+
+define soft_edge(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# --- The field ---
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+define strewn(count: number, turn: number, near: f32, far: f32, size: f32, paint: Vec3, sinks: f32) -> list of Copy:
+    loop i in 0 until count:
+        a = chance(i, turn) * whole_turn
+        out = near + (far - near) * sqrt(chance(i, turn + 1))
+        s = size * (0.4 + 1.1 * chance(i, turn + 2) * chance(i, turn + 3))
+        tone = 0.8 + 0.35 * chance(i, turn + 4)
+        collect Copy{at: vec3(cos(a) * out, 0 - sinks * s, sin(a) * out), turned: quat_times(quat_about(vec3(0, 1, 0), chance(i, turn + 5) * whole_turn), quat_about(vec3(1, 0, 0), chance(i, turn + 6) * 0.5)), size: vec3(s, s, s), paint: scale(paint, tone)}
+
+define begin(_s: Screen) -> Field:
+    slot_set("seat", Seat{turned: 0.5, tilt: 0.12, far: 9, hour: 8.4, fault: 0.6, pieces: false})
+    a = fine_model(in_pieces(stone()))
+    b = fine_model(in_pieces(shell()))
+    c = fine_model(in_pieces(pillar()))
+    stones = strewn(420, 0, 7, 120, 2.6, sandstone, -0.3) + [copy(vec3(-2.6, 0.9, 1.6), vec3(1.4, 1.2, 1.4), sandstone)]
+    shells = strewn(160, 20, 6, 70, 1.7, marble, -0.35) + [copy(vec3(0, 0.62, 0), vec3(1.5, 1.5, 1.5), marble)]
+    pillars: list of Copy = loop i in 0 until 90: collect copy(vec3((i % 2 * 2 - 1) * 4.6, 0, 6 - i // 2 * 4.4), vec3(1.25, 1.25, 1.25), scale(marble, 0.86 + 0.2 * chance(i, 50)))
+    ground = copies(model(box_mesh(vec3(1, 1, 1))), keep_data([copy(vec3(0, -0.5, 0), vec3(900, 1, 900), vec3(0.42, 0.36, 0.27))]), Material{..matte, grain: 0.5, fine: 2})
+    solid = [ground, copies(a, keep_data(stones), rough_stone), copies(b, keep_data(shells), polished), copies(c, keep_data(pillars), polished)]
+    by_piece = some(look(shader_of(stand_coloured), shader_of(paint_piece), deep: true))
+    Field{render: new_render(), solid: solid, coloured: loop c in solid: collect if c.model.cut is none then c else Copies{..c, look: by_piece}}
+
+# Each piece in a colour of its own.
+define stand_coloured(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Part, air: Air) -> Surface:
+    s = stand_cut(corner, item, corners, faces, items, parts, air)
+    n = parts[item].piece as f32
+    Surface{..s, paint: vec3(0.08 + 0.8 * part_up(n * 0.618), 0.08 + 0.8 * part_up(n * 0.755 + 0.3), 0.08 + 0.8 * part_up(n * 0.57 + 0.6))}
+
+define paint_piece(s: Surface, air: Air) -> Vec4:
+    c = scale(s.paint, 0.35 + 1.1 * max(dot(norm(s.facing), air.sun), 0))
+    vec4(c.x, c.y, c.z, 1)
+
+define frame(before: Field, s: Screen) -> Field:
+    edit f = before
+    use_hands(s)
+    it = seat()
+    wide = clamp(0.8 * s.height / max(s.width, 1), 0.75, 1.25)
+    middle = vec3(0, 1.1 + it.far * 0.02, 0)
+    round_it = eye_round(middle, it.turned, it.tilt, it.far)
+    eye = Eye{..round_it, from: vec3(round_it.from.x, max(round_it.from.y, 0.25), round_it.from.z), fov: wide}
+    f.render.fault = it.fault
+    draw_scene(edit f.render, view(s, eye, Daylight{..day(it.hour), haze: 0.004, reach: max(it.far * 2.5, 24)}), if it.pieces then f.coloured else f.solid)
+    f
+
+# --- What the page and the window do with it ---
+
+define seat() -> Seat:
+    slot_get("seat")
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+public define set_fault(fault: f32):
+    slot_set("seat", Seat{..seat(), fault: fault})
+
+public define set_pieces(on: number):
+    slot_set("seat", Seat{..seat(), pieces: on is 1})
+
+# In pixels of the designer's, and how many times nearer.
+public define look_around(x: f32, y: f32, nearer: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned - x * 0.005, tilt: clamp(it.tilt + y * 0.004, -0.1, 1.5), far: clamp(it.far / max(nearer, 0.01), 1.6, 160)})
+
+define use_hands(s: Screen):
+    it = seat()
+    if held(s, "left") or held(s, "right"): set_hour(clamp(it.hour + (if held(s, "right") then 1 else -1) * s.step * 2, 0, 24))
+    if held(s, "up") or held(s, "down"): set_fault(clamp(it.fault * (if held(s, "up") then 1 - s.step else 1 + s.step), 0.3, 40))
+    if pressed(s, "p"): set_pieces(if it.pieces then 0 else 1)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 1)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, pow(1.12, clamp(e.y, -3, 3)))
+
+define main():
+    show("A field of stones", 1280, 800, begin, frame)
