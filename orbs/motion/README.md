@@ -26,7 +26,9 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
   and go another.
 - **A foot that stands does not slide.** It stays where it was put until it is lifted, and
   the leg is bent to reach it: on a slope, a stair, whatever `ground` says.
-- **Two legs or four.** `person(1.75)` and `dog(0.6)` are a `Build`, which is only lengths.
+- **Two legs or four.** `person(1.75)`, `dog(0.6)` and `horse(1.6)` are a `Build`, which is only
+  lengths. A horse walks, trots, canters and gallops by how fast it goes, and the hooves come
+  down in the order they do in each; [`ride`](../ride) is about sitting on one.
   Change them for a giant, a horse or something that never was; it finds its own pace.
 - **Who is pushed staggers, and who is hit hard falls**: its bones become bodies in
   `physics`, and when it has lain still for a while it gets up from how it lay. `fall`
@@ -36,7 +38,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 
 | | |
 |---|---|
-| how somebody is built | `person` `dog` `leg_length` `top_speed` `stride_rate` |
+| how somebody is built | `person` `dog` `horse` `leg_length` `top_speed` `stride_rate` |
 | everybody | `new_crowd` `figure` `feet_of` |
 | a step of time | `lead` `catch_up`, or `walk` without physics |
 | throw somebody | `fall` |
@@ -79,5 +81,5 @@ Skeletons are only for those who are drawn. One who has fallen is eleven bodies.
 ## What it does not do
 
 - Find the way, or keep out of each other's way: they only push.
-- Swim or gallop. Jumping, climbing and carrying are in [`hero`](../hero), for who is steered.
+- Swim. Jumping, climbing and carrying are in [`hero`](../hero), for who is steered.
 - Stand on what moves. Over an edge higher than its knees it falls.
