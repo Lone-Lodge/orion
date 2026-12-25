@@ -91,7 +91,7 @@ def hand_of(v, B, j):
     return F, which, np.array(u)[which, np.arange(len(v))], d.min(0)
 
 
-def relax(v, B, j):
+def relax(v, B, j, thumb=-0.30):
     """the fingers as they hang, bent a little and closer together; only where s is the left side"""
     F, w, u, d = hand_of(v, B, j)
     wr, fr, _ = B["hand"]
@@ -110,7 +110,7 @@ def relax(v, B, j):
         g = [x.copy() for x in f]
         if k == 0:
             ax = [fr[:, 1] * 1.0, fr[:, 2], fr[:, 2]]
-            an = [-0.30, -0.05, -0.18]
+            an = [thumb, -0.05, -0.18]
         else:
             to = nrm(f[3] - f[0])
             flat = nrm(to - fr[:, 0] * (to @ fr[:, 0]))

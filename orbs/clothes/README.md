@@ -18,15 +18,16 @@ draw_scene(edit r, v, scene + drawn_mannes(body, [worn]) + drawn_head(head, f, s
 
 - **`ask_in_clothes()`**, **`embla_in_clothes()`** and **`bjorn_in_clothes()`** have the bones of `ask_body()`, `embla_body()` and
   `bjorn_body()`: whatever moves one of those moves these.
-- **`wearing(stand, top, trousers, skin)`** gives a `Stand` its colours. The hands take the skin's.
+- **`wearing(stand, top, trousers, skin)`** gives a `Stand` its colours. The hands take the skin's, and arms that hang are
+  held out from the trousers.
 - **The head** is one of [`folk`](../folk), made with `open: true`: its throat goes down in the collar.
 
 [`examples/bodies`](../../examples/bodies) has a choice between people and mannequins.
 
 ## What it costs
 
-As a mannequin does, with 40,000 triangles close by, 11,000 from 5 metres and 1,800 from 22. Each body makes a program
-0.9 megabytes larger, and only those that are used.
+As a mannequin does, with 48,000 triangles close by, 12,000 from 5 metres and 1,800 from 22. Each body makes a program
+1.0 megabytes larger, and only those that are used.
 
 ## What it does not do
 

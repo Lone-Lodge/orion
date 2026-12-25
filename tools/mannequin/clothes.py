@@ -2,7 +2,11 @@
 
 from rig import *
 
-KNIT, RIB, TWILL, LEATHER, SOLE, SKIN, LINING = range(7)
+KNIT, RIB, TWILL, LEATHER, SOLE, SKIN, LINING, NAIL = range(8)
+
+# The faces of the base mesh that are nails, on the left hand.
+NAILS = [9084, 9085, 9122, 9123, 9160, 9161, 9198, 9199, *range(9034, 9040)]
+NAILS += [i + 186 * k for k in range(4) for i in range(8360, 8366)]
 
 
 def widened(v, B, part, o):
@@ -208,16 +212,47 @@ def sewn(V, T, band, kinds, W, lines):
     return V, T, np.where(band[T].mean(1) > 0, kinds[1], kinds[0]), w / w.sum(1, keepdims=True), up
 
 
-def clothed(sex, muscle, weight, name, like, counts=(40000, 11000, 1800), **more):
+def hands(sex, muscle, weight, B, j, tree, W):
+    """both hands with their nails, out of the base mesh itself, and hanging as `relax` has them"""
+    v, g, _ = shape(sex, muscle, weight)
+    down = -loc(v, B["farm"])[:, 1]
+    keep = [i for i, q in enumerate(g["body"]) if v[q, 0].min() > 0.2 and down[q].min() > B["farm"][2] - 0.045]
+    keep = [i for i in keep if np.linalg.norm(v[g["body"][i]].mean(0) - B["hand"][0]) < 0.3]
+    used, ix = np.unique(np.concatenate([g["body"][i] for i in keep]), return_inverse=True)
+    m = bpy.data.meshes.new("h")
+    m.from_pydata(v[used].tolist(), [], ix.reshape(-1, 4).tolist())
+    m.polygons.foreach_set("material_index", np.isin(keep, NAILS).astype(np.int32))
+    for name in ("skin", "nail"):
+        m.materials.append(bpy.data.materials.new(name))
+    ob = bpy.data.objects.new("h", m)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.modifiers.new("s", "SUBSURF").levels = 1
+    e = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    e.calc_loop_triangles()
+    V = np.array([p.co for p in e.vertices], float)
+    T = np.array([q.vertices for q in e.loop_triangles], int)
+    kind = np.where([q.material_index for q in e.loop_triangles], NAIL, SKIN)
+    bpy.data.objects.remove(ob)
+    w = W[tree.query(V)[1]]
+    L = lap(len(V), T)
+    for _ in range(6):
+        w += 0.5 * (L @ w - w)
+    V = relax(V, B, j, -0.52)[0]
+    yield V, T, kind, w
+    other = [
+        BONES.index(b[:-2] + {"_l": "_r", "_r": "_l"}[b[-2:]]) if b[-2:] in ("_l", "_r") else i
+        for i, b in enumerate(BONES)
+    ]
+    yield V * [-1, 1, 1], T[:, ::-1], kind, w[:, other]
+
+
+def clothed(sex, muscle, weight, name, like, counts=(48000, 12000, 1800), **more):
     """somebody in clothes, on the bones of the mannequin that is called `like`"""
     got = {}
 
     def also(v, t, S, names, B, j, o, part):
         W = weights(v, t, S, names, B, j, o, part)
-        l = v * np.where(v[:, :1] < 0, [-1, 1, 1], 1)
-        out, J = relax(l, B, j)
-        out[:, 0] *= np.where(v[:, 0] < 0, -1, 1)
-        got.update(v=v, t=t, W=W, out=out, B=B, part=part, o=o)
+        got.update(v=v, t=t, W=W, j=j, B=B, part=part, o=o)
         raise StopIteration
 
     try:
@@ -272,12 +307,8 @@ def clothed(sex, muscle, weight, name, like, counts=(40000, 11000, 1800), **more
         add(*sewn(at, T, band, kinds, w, lines))
     # What sticks out: hands, and feet in shoes.
     s = v * np.where(v[:, :1] < 0, [-1, 1, 1], 1)
-    q = loc(s, B["farm"])
-    V, T = got["out"], t
-    f = np.where((part == 1), -q[:, 1] - (B["farm"][2] - 0.045), -0.01)
-    keep = (f > 0)[t].all(1)
-    used, ix = np.unique(t[keep], return_inverse=True)
-    add(V[used], ix.reshape(-1, 3), np.full(len(used), SKIN), W[used])
+    for hand in hands(sex, muscle, weight, B, got["j"], tree, W):
+        add(*hand)
     keep = (s[:, 1] < B["foot"][0][1] + 0.05)[t].all(1)
     used, ix = np.unique(t[keep], return_inverse=True)
     sole = 0.024 - y[used]
