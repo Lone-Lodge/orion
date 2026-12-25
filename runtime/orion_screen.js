@@ -235,15 +235,30 @@ function screenCard(device, adapter, canvas) {
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const gifts = [];
-  let context = null, encoder = null, pass = null, passTarget = 0, target = 0, clear = null, screen = null;
-  let lent = [], ring = null, used = 0, outgrown = [], done = [], behind = 0;
+  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null;
+  // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
+  let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0;
+  // Every buffer and picture has a number of its own, for the groups that are kept.
+  let numbers = 0, sends = 0, shown = 0;
+  const groups = new Map();
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
   const commands = () => (encoder ||= device.createCommandEncoder());
-  const passEnd = () => { if (pass) pass.end(); pass = null; };
+  const passEnd = () => {
+    if (pass) pass.end();
+    if (counting) counting.end();
+    pass = counting = null;
+  };
+  // What is lent is written all at once, for each time costs as much as a large one.
+  const lentSend = () => {
+    if (used > sent) device.queue.writeBuffer(ring.buffer, sent, shadow, sent, used - sent);
+    sent = used;
+  };
   const send = () => {
     passEnd();
+    lentSend();
+    sends++;
     if (encoder) device.queue.submit([encoder.finish()]);
     encoder = null;
     for (const it of done) it.destroy();
@@ -256,23 +271,29 @@ function screenCard(device, adapter, canvas) {
   };
   const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
   const lend = (items) => {
-    const bytes = items.length || 256;
+    const bytes = items.length || 256, room = Math.ceil(bytes / 256) * 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
-    if (!ring || used + bytes > ring.size) {
+    if (!ring || used + room > shadow.length) {
+      const size = Math.max(1 << 20, Math.ceil(bytes * 2 / 256) * 256, ring ? shadow.length * 2 : 0);
       // What was lent from it is read until the picture is shown, also after a `send` before that.
-      if (ring) outgrown.push(ring);
-      ring = device.createBuffer({ size: Math.max(1 << 20, bytes * 2, ring ? ring.size * 2 : 0), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-      used = 0;
+      if (ring) {
+        lentSend();
+        outgrown.push(ring.buffer);
+      }
+      ring = { number: ++numbers, buffer: device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }) };
+      shadow = new Uint8Array(size);
+      used = sent = 0;
     }
-    put(ring, used, items.length ? items : new Uint8Array(256));
-    lent.push({ buffer: ring, offset: used });
-    used = Math.ceil((used + bytes) / 256) * 256;
+    if (items.length) shadow.set(items, used);
+    else shadow.fill(0, used, used + 256);
+    lent.push({ number: ring.number, buffer: ring.buffer, offset: used });
+    used += room;
     return -lent.length;
   };
 
   const pictureOf = (width, height, format = FORMAT) => {
     const texture = device.createTexture({ size: [width, height], format, usage: all });
-    return { kind: 2, format, width, height, texture, view: texture.createView() };
+    return { kind: 2, number: ++numbers, format, width, height, texture, view: texture.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
   const passBegin = () => {
@@ -306,10 +327,19 @@ function screenCard(device, adapter, canvas) {
     const list = Object.values(entries), group = device.createBindGroupLayout({ entries: list });
     return { entries: list, group, layout: device.createPipelineLayout({ bindGroupLayouts: [group] }) };
   };
-  const giftsSet = (it) => device.createBindGroup({
-    layout: it.group,
-    entries: it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? smooth : gifts[e.binding] })),
-  });
+  // The same things are given picture after picture, so the groups of them are kept for a while.
+  const giftsSet = (it) => {
+    let name = `${it.number}`;
+    for (const e of it.entries) if (!e.sampler) name += gifts[e.binding].name;
+    let group = groups.get(name);
+    if (!group) {
+      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? smooth : gifts[e.binding].resource }));
+      group = { made: device.createBindGroup({ layout: it.group, entries }), shown };
+      groups.set(name, group);
+    }
+    group.shown = shown;
+    return group.made;
+  };
 
   const shows = () => context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
 
@@ -323,7 +353,7 @@ function screenCard(device, adapter, canvas) {
     },
     // The canvas is this one's again, and what was not sent is forgotten.
     again() {
-      encoder = pass = null;
+      encoder = pass = counting = null;
       if (context) shows();
     },
     begin(width, height) {
@@ -347,7 +377,8 @@ function screenCard(device, adapter, canvas) {
       outgrown = [];
       send();
       lent = [];
-      used = 0;
+      used = sent = 0;
+      if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
       behind++;
       device.queue.onSubmittedWorkDone().then(() => { behind--; });
     },
@@ -356,26 +387,27 @@ function screenCard(device, adapter, canvas) {
     late: () => behind > 1,
     lend,
     buffer(items) {
-      const it = { kind: 1, buffer: bufferOf(items.length), bytes: items.length || 256 };
+      const it = { kind: 1, number: ++numbers, buffer: bufferOf(items.length), bytes: items.length || 256 };
       put(it.buffer, 0, items);
       return keep(it);
     },
     room(size) {
       const most = Math.max(size, 256);
-      return keep({ kind: 1, buffer: bufferOf(most), bytes: most });
+      return keep({ kind: 1, number: ++numbers, buffer: bufferOf(most), bytes: most });
     },
     bufferSet(id, items) {
       const it = things[id], bytes = items.length || 256;
-      send();   // what is written down already reads the old ones
+      if (it.given === sends) send();   // what is written down already reads the old ones
       if (bytes > it.buffer.size) {
         it.buffer.destroy();
+        it.number = ++numbers;
         it.buffer = bufferOf(Math.ceil(bytes * 1.5 / 4) * 4);
       }
       put(it.buffer, 0, items.length ? items : new Uint8Array(256));
       it.bytes = bytes;
     },
     bufferPart(id, at, items) {
-      send();
+      if (things[id].given === sends) send();
       if (items.length) put(things[id].buffer, at, items);
     },
     picture(width, height, pixels, format = FORMAT) {
@@ -407,7 +439,7 @@ function screenCard(device, adapter, canvas) {
     // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
-      const it = { kind: 3, ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
+      const it = { kind: 3, number: ++numbers, ...layoutOf([corners, pixels], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
@@ -424,13 +456,15 @@ function screenCard(device, adapter, canvas) {
       return keep(it);
     },
     work(turns) {
-      const it = { kind: 4, ...layoutOf([turns], GPUShaderStage.COMPUTE) };
+      const it = { kind: 4, number: ++numbers, ...layoutOf([turns], GPUShaderStage.COMPUTE) };
       it.pipeline = device.createComputePipeline({ layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } });
       return keep(it);
     },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];
-      gifts[slot] = it.kind === 2 ? it.view : { buffer: it.buffer, offset: it.offset || 0, size: bytes };
+      it.given = sends;
+      gifts[slot] = it.kind === 2 ? { name: `,${it.number}`, resource: it.view }
+        : { name: `,${it.number}:${it.offset || 0}:${bytes}`, resource: { buffer: it.buffer, offset: it.offset || 0, size: bytes } };
     },
     clear(r, g, b, a) {
       clear = [r, g, b, a];
@@ -452,16 +486,28 @@ function screenCard(device, adapter, canvas) {
     },
     drawCounted(look, counted) {
       this.ready(look);
+      things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
     },
-    run(work, turns) {
-      const it = things[work], groups = Math.ceil(turns / 64);
-      passEnd();
-      const counting = commands().beginComputePass();
+    // One after the other, each sees what those before it wrote, so they can share a pass.
+    counts(work) {
+      const it = things[work], given = giftsSet(it);
+      if (!counting) {
+        passEnd();
+        counting = commands().beginComputePass();
+      }
       counting.setPipeline(it.pipeline);
-      counting.setBindGroup(0, giftsSet(it));
+      counting.setBindGroup(0, given);
+    },
+    run(work, turns) {
+      const groups = Math.ceil(turns / 64);
+      this.counts(work);
       counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
-      counting.end();
+    },
+    runCounted(work, counted) {
+      this.counts(work);
+      things[counted].given = sends;
+      counting.dispatchWorkgroupsIndirect(things[counted].buffer, 0);
     },
     forget(id) {
       const it = things[id];
@@ -579,6 +625,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
     card_run: (work, turns) => card.run(work, turns),
+    card_run_counted: (work, counted) => card.runCounted(work, counted),
     card_forget: (id) => card.forget(id),
     card_there: (id) => card.there(id),
   };
