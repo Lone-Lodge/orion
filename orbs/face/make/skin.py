@@ -128,6 +128,9 @@ for i, name in enumerate(['young_lightskinned_male_diffuse3', 'young_lightskinne
     # Large light and dark is light and paint, most of all round the eyes.
     large = np.stack([gaussian_filter(part[..., k], 7) for k in range(3)], -1)
     part -= (large - large.mean((0, 1))) * (0.25 + 0.55 * round_eyes)[..., None]
+    # What is stained in a picture is less so here.
+    grey = part.mean(2, keepdims=True)
+    part = grey + (part - grey) * 0.65
     light = a.mean(2) / mean.mean()
     y, x = i // 2 * SKIN, i % 2 * SKIN
     sheet[y:y + SKIN, x:x + SKIN, :3] = np.clip(part * 128, 1, 255)

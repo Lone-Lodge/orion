@@ -58,7 +58,9 @@ public type Run: x: f32, z: f32, much_x: f32, much_z: f32
 # and `rests` counts steps in which nothing ran. Only patches of eight squares by eight that
 # are `awake` are counted: `stirs` are those where something runs, and those next to them are
 # awake too. `waits` is time that has not been counted yet, and `rows_at` the last of the
-# `turns` that each row of patches was awake in, for who draws it.
+# `turns` that each row of patches was awake in, for who draws it. `quick` is how fast a wave
+# goes in each patch, `rounds` how often what runs has been counted, and `stuck` what the
+# water has tried in vain to move.
 public type Water:
     springs: list of Spring
     edge_open: truth
@@ -87,9 +89,16 @@ public type Water:
     awake: list of truth
     rows_at: list of number
     turns: number
+    rounds: number
     waits: f32
+    quick: list of f32
     unsettled: f32
     undried: f32
+    stuck: list of Stuck
+
+# A stone that water has tried in vain: where it lay, how hard the water took hold of it then,
+# and how many times in a row it has got nowhere.
+public type Stuck: at: Vec3, held: f32, times: number
 
 # How the water stands and runs in one square, as a card reads it. `high` is its surface.
 public type Wave: high: f32, ground: f32, deep: f32, foam: f32, go: Vec2
@@ -106,6 +115,9 @@ no_lid = 1.0e9
 patch = 8
 # Square metres a second that count as nothing: a millimetre a second where it is half a metre deep.
 nearly_still = 0.0005
+# Squares that a wave gets in two turns where the speeds are counted in every second one. With
+# much more than this waves grow by themselves.
+slowly = 0.6
 # Turns between two times that patches are asked whether anything runs in them.
 asks_patches = 4
 # Water that is slow is counted as seldom as this many seconds.
@@ -142,7 +154,7 @@ public define new_water(low: Vec3, across: number, along: number, step: f32, gro
         gives = append(gives, 1)
     Water{springs: [], edge_open: true, heavy: 1000, holds_back: 0.006, tires: 0.12, dries: 0, low: low, step: step, across: across, along: along,
         squares: squares, runs: runs, spare: runs, gives: gives, wet_from: across, wet_to: 0, wet_first: along, wet_last: 0, rests: 0, steps: 0, stood: [], lifted: false, strewn: false,
-        stirs: loop _n in 0 until patches_along(across) * patches_along(along): collect true, awake: loop _n in 0 until patches_along(across) * patches_along(along): collect true, rows_at: loop _k in 0 until patches_along(along): collect 0, turns: 0, waits: 0, unsettled: 0, undried: 0}
+        stirs: loop _n in 0 until patches_along(across) * patches_along(along): collect true, awake: loop _n in 0 until patches_along(across) * patches_along(along): collect true, rows_at: loop _k in 0 until patches_along(along): collect 0, turns: 0, rounds: 0, waits: 0, quick: loop _n in 0 until patches_along(across) * patches_along(along): collect 1.0e9, unsettled: 0, undried: 0, stuck: []}
 
 define patches_along(squares: number) -> number: (squares + patch - 1) // patch
 
@@ -345,7 +357,9 @@ define lay_still(edit w: Water, p: number):
             w.spare[n] = no_run
 
 # The awake patches that lie side by side, as boxes, with what is wet and `more` squares around it.
-define awake_in(w: Water, more: number) -> list of Box:
+define awake_in(w: Water, more: number) -> list of Box: boxes_of(w, w.awake, more)
+
+define boxes_of(w: Water, chosen: list of truth, more: number) -> list of Box:
     across = patches_along(w.across)
     from = max(w.wet_from - more, 0)
     to_i = min(w.wet_to + more, w.across - 1)
@@ -353,28 +367,32 @@ define awake_in(w: Water, more: number) -> list of Box:
     last = min(w.wet_last + more, w.along - 1)
     edit out: list of Box = []
     if to_i < from or last < first: return out
-    # Where all is awake it is one box.
-    if not has(w.awake, false): return [Box{from: from, to_i: to_i, first: first, last: last, row: w.across, along: w.along, open: w.edge_open}]
+    # Where all is chosen it is one box.
+    if not has(chosen, false): return [Box{from: from, to_i: to_i, first: first, last: last, row: w.across, along: w.along, open: w.edge_open}]
     loop k in first // patch to last // patch:
         edit begins = -1
         loop i in from // patch to to_i // patch + 1:
-            is_awake = i <= to_i // patch and w.awake[k * across + min(i, across - 1)]
-            if is_awake and begins < 0: begins = i
-            if not is_awake and begins >= 0:
+            is_in = i <= to_i // patch and chosen[k * across + min(i, across - 1)]
+            if is_in and begins < 0: begins = i
+            if not is_in and begins >= 0:
                 out = append(out, Box{from: max(begins * patch, from), to_i: min(i * patch - 1, to_i), first: max(k * patch, first), last: min(k * patch + patch - 1, last), row: w.across, along: w.along, open: w.edge_open})
                 begins = -1
     out
 
-# Which patches something runs in, among those that are awake.
+# Which patches something runs in, among those that are awake, and how fast a wave goes in each.
 define ask_patches(edit w: Water):
     across = patches_along(w.across)
     edit stirs = loop _p in w.stirs: collect false
+    edit quick: list of f32 = loop _p in w.stirs: collect 0
     loop box in awake_in(w, 1):
         loop k in box.first to box.last:
             loop n in k * w.across + box.from to k * w.across + box.to_i:
                 go = w.runs[n]
-                if abs(go.much_x) > nearly_still or abs(go.much_z) > nearly_still or (w.squares[n].foam > 0.01 and w.squares[n].deep > 0): stirs[k // patch * across + (n - k * w.across) // patch] = true
+                p = k // patch * across + (n - k * w.across) // patch
+                if w.squares[n].deep > thin: quick[p] = higher(quick[p], wave_in(w.squares[n].deep, go))
+                if abs(go.much_x) > nearly_still or abs(go.much_z) > nearly_still or (w.squares[n].foam > 0.01 and w.squares[n].deep > 0): stirs[p] = true
     w.stirs = stirs
+    w.quick = quick
 
 # The sides of what is awake towards what sleeps let nothing through.
 define shut_in(edit news: list of Run, awake: list of truth, box: Box):
@@ -396,8 +414,11 @@ define fastest_of(squares: list of Square, runs: list of Run, box: Box) -> f32:
             deep = squares[n].deep
             if deep > thin:
                 go = runs[n]
-                out = higher(out, higher(abs(go.x), abs(go.z)) + sqrt(pulls * deep))
+                out = higher(out, wave_in(deep, go))
     out
+
+# Metres a second that a wave gets where it is so deep and runs so fast.
+define wave_in(deep: f32, go: Run) -> f32: higher(abs(go.x), abs(go.z)) + sqrt(pulls * deep)
 
 # The squares to go through: from i, to i, from k, to k.
 type Box: from: number, to_i: number, first: number, last: number, row: number, along: number, open: truth
@@ -406,56 +427,97 @@ type Box: from: number, to_i: number, first: number, last: number, row: number, 
 type Rule: by: f32, lean: f32, hold: f32, dt: f32, fast_most: f32, stirs: f32, tires: f32
 
 define run_once(edit w: Water, dt: f32):
+    w.rounds += 1
     # A square further out in each step is as far as water gets.
     boxes = awake_in(w, 1)
-    rule = Rule{by: dt / w.step, lean: pulls * dt / w.step, hold: w.holds_back * dt, dt: dt, fast_most: 0.8 * w.step / dt, stirs: stirred * dt / (w.step * w.step), tires: w.tires * dt}
     # Lists are lent out and never in two names while they are written, or all would be copied.
     edit news = w.spare
     w.spare = []
-    loop box in boxes:
-        new_speeds(edit news, w.squares, w.runs, box, rule)
-        shut_in(edit news, w.awake, box)
+    # Where no wave gets far in a turn the speeds are counted every second turn, for both. How
+    # deep it is is counted in every one, so nothing is lost between the two kinds.
+    slow = loop p, is_awake in w.awake: collect is_awake and w.quick[p] * 2 * dt < w.step * slowly
+    others = loop p, is_awake in w.awake: collect is_awake and not slow[p]
+    loop box in boxes_of(w, others, 1): new_speeds(edit news, w.squares, w.runs, box, rule_for(w, dt))
+    loop box in boxes_of(w, slow, 1):
+        if w.rounds % 2 is 0: new_speeds(edit news, w.squares, w.runs, box, rule_for(w, dt * 2))
+        else: same_speeds(edit news, w.squares, w.runs, box)
+    loop box in boxes: shut_in(edit news, w.awake, box)
     edit gives = w.gives
     w.gives = []
-    loop box in boxes: most_to_give(news, edit gives, w.squares, box, rule.by)
+    by = dt / w.step
+    loop box in boxes: most_to_give(news, edit gives, w.squares, box, by)
     loop box in boxes: no_more_than(edit news, gives, box)
     w.gives = gives
     w.spare = w.runs
     w.runs = news
-    move_all(edit w, boxes, rule.by)
+    move_all(edit w, boxes, by)
+
+define rule_for(w: Water, dt: f32) -> Rule:
+    Rule{by: dt / w.step, lean: pulls * dt / w.step, hold: w.holds_back * dt, dt: dt, fast_most: 0.8 * w.step / dt, stirs: stirred * dt / (w.step * w.step), tires: w.tires * dt}
 
 # How fast it runs, from how the surface leans, and how much that is.
 define new_speeds(edit news: list of Run, squares: list of Square, olds: list of Run, box: Box, rule: Rule):
     row = box.row
     from = max(box.from, 1)
     if (box.last - box.first) * (box.to_i - from) > for_threads:
+        # The rows in full: what is dry beside the box gets no speed anyway.
         loop parallel n in max(box.first, 1) * row until (box.last + 1) * row:
-            i = n % row
-            news[n] = if i >= from and i <= box.to_i then new_speed(n, squares, olds, box, rule) else news[n]
-        return
+            x = speed_x(n, squares, olds, row, rule)
+            z = speed_z(n, squares, olds, row, rule)
+            news[n] = Run{x: x, z: z, much_x: x * deep_over(squares, n - 1, n, x), much_z: z * deep_over(squares, n - row, n, z)}
+    else:
+        loop k in max(box.first, 1) to box.last:
+            loop n in k * row + from to k * row + box.to_i:
+                x = speed_x(n, squares, olds, row, rule)
+                z = speed_z(n, squares, olds, row, rule)
+                news[n] = Run{x: x, z: z, much_x: x * deep_over(squares, n - 1, n, x), much_z: z * deep_over(squares, n - row, n, z)}
+    # Nothing runs along the edge, nor over it where it is shut.
     loop k in max(box.first, 1) to box.last:
-        loop n in k * row + from to k * row + box.to_i: news[n] = new_speed(n, squares, olds, box, rule)
+        if box.from is 0: news[k * row] = no_run
+        if not box.open and box.from <= 1: news[k * row + 1] = Run{..news[k * row + 1], x: 0, much_x: 0}
+        if box.to_i is row - 1: news[k * row + row - 1] = Run{..news[k * row + row - 1], z: 0, much_z: 0}
+        if not box.open and box.to_i is row - 1: news[k * row + row - 1] = no_run
+    loop i in from to box.to_i:
+        if not box.open and box.first <= 1: news[row + i] = Run{..news[row + i], z: 0, much_z: 0}
+        if box.last is box.along - 1:
+            n = box.last * row + i
+            news[n] = if box.open then Run{..news[n], x: 0, much_x: 0} else no_run
 
-define new_speed(n: number, squares: list of Square, olds: list of Run, box: Box, rule: Rule) -> Run:
-    row = box.row
-    s = squares[n]
-    before = squares[n - 1]
-    above = squares[n - row]
-    if s.deep + before.deep + above.deep <= thin: return no_run
-    i = n % row
-    k = n // row
+# How fast it runs into square `n` from the one to the left of it. Each speed is answered by
+# itself, since a record that a function answers is a new one each time.
+define speed_x(n: number, squares: list of Square, olds: list of Run, row: number, rule: Rule) -> f32:
+    a = squares[n - 1]
+    b = squares[n]
+    if a.deep + b.deep <= thin: return 0
     here = olds[n]
     left = olds[n - 1]
     right = olds[n + 1]
+    down = olds[n + row]
+    corner = olds[n - 1 + row]
+    speed_over(a, b, here.x, left.x, right.x, olds[n - row].x, down.x, left.much_x + here.much_x, here.much_x + right.much_x, left.much_z + here.much_z, corner.much_z + down.much_z, (left.z + here.z + corner.z + down.z) * 0.25, rule)
+
+# The same from the one above it.
+define speed_z(n: number, squares: list of Square, olds: list of Run, row: number, rule: Rule) -> f32:
+    a = squares[n - row]
+    b = squares[n]
+    if a.deep + b.deep <= thin: return 0
+    here = olds[n]
     up = olds[n - row]
     down = olds[n + row]
-    corner_down = olds[n - 1 + row]
-    corner_up = olds[n - row + 1]
-    has_x = k < box.along - 1 and (box.open or (i > 1 and i < row - 1))
-    has_z = (box.open or (k > 1 and k < box.along - 1)) and i < row - 1
-    x = if has_x then speed_over(before, s, here.x, left.x, right.x, up.x, down.x, left.much_x + here.much_x, here.much_x + right.much_x, left.much_z + here.much_z, corner_down.much_z + down.much_z, (left.z + here.z + corner_down.z + down.z) * 0.25, rule) else 0
-    z = if has_z then speed_over(above, s, here.z, up.z, down.z, left.z, right.z, up.much_z + here.much_z, here.much_z + down.much_z, up.much_x + here.much_x, corner_up.much_x + right.much_x, (up.x + here.x + corner_up.x + right.x) * 0.25, rule) else 0
-    Run{x: x, z: z, much_x: x * depth_over(before, s, x), much_z: z * depth_over(above, s, z)}
+    right = olds[n + 1]
+    corner = olds[n - row + 1]
+    speed_over(a, b, here.z, up.z, down.z, olds[n - 1].z, right.z, up.much_z + here.much_z, here.much_z + down.much_z, up.much_x + here.much_x, corner.much_x + right.much_x, (up.x + here.x + corner.x + right.x) * 0.25, rule)
+
+define deep_over(squares: list of Square, from: number, to: number, go: f32) -> f32:
+    if go is 0 then 0 else depth_over(squares[from], squares[to], go)
+
+# As fast as before, but as deep as it is now.
+define same_speeds(edit news: list of Run, squares: list of Square, olds: list of Run, box: Box):
+    loop k in max(box.first, 1) to box.last:
+        loop n in k * box.row + max(box.from, 1) to k * box.row + box.to_i:
+            x = olds[n].x
+            z = olds[n].z
+            news[n] = Run{x: x, z: z, much_x: x * deep_over(squares, n - 1, n, x), much_z: z * deep_over(squares, n - box.row, n, z)}
 
 # Nobody gives more than there is.
 define most_to_give(news: list of Run, edit gives: list of f32, squares: list of Square, box: Box, by: f32):
@@ -546,7 +608,8 @@ define speed_wet(foot: f32, top_a: f32, top_b: f32, high: f32, middle: f32, roug
     # Over an edge it falls no harder than down to the edge.
     now = brought + rule.lean * (higher(top_a, foot) - higher(top_b, foot))
     held = now / (1 + rule.tires + (rule.hold + rough * rule.dt) * sqrt(now * now + other * other) / high)
-    higher(lower(held, rule.fast_most), 0 - rule.fast_most)
+    # What dies away never gets to 0 by itself, and such small numbers are slow to count with.
+    if abs(held) < 0.00001 then 0 else higher(lower(held, rule.fast_most), 0 - rule.fast_most)
 
 # How deep it is where it runs over from one to the other: as deep as where it comes from.
 define depth_over(a: Square, b: Square, go: f32) -> f32:
@@ -775,7 +838,7 @@ define out_from(b: Body) -> Vec3:
 # How much of a body is under water, from 0 to 1.
 define under_in(w: Water, n: number, b: Body, half: f32) -> f32:
     s = w.squares[n]
-    if s.deep < 0.02 then 0 else higher(lower((s.sill + s.deep - (b.at.y - half)) / (2 * half), 1), 0)
+    if s.deep < 0.02 then 0 else higher(lower((top_of(s) - (b.at.y - half)) / (2 * half), 1), 0)
 
 # What lies in the water lifts it, and what falls in makes waves.
 define lies_in(edit w: Water, bodies: Column<Body>, world: World):
@@ -797,7 +860,7 @@ define lies_in(edit w: Water, bodies: Column<Body>, world: World):
                 if n >= 0:
                     s = squares[n]
                     half = out_from(b).y
-                    under = if s.deep < 0.05 then 0 else higher(lower((s.sill + s.deep - (b.at.y - half)) / (2 * half), 1), 0)
+                    under = if s.deep < 0.05 then 0 else higher(lower((top_of(s) - (b.at.y - half)) / (2 * half), 1), 0)
                     if under > 0:
                         box = around_body(w, b)
                         each_has = under * b.shape.volume / (w.step * w.step * (box.to_i - box.from + 1) * (box.last - box.first + 1))
@@ -808,8 +871,9 @@ define lies_in(edit w: Water, bodies: Column<Body>, world: World):
         s = squares[n]
         if lifts[n] > 0 or s.dent > 0:
             to = if s.deep > 0 then lower(lifts[n], s.deep) else 0
-            # Not all at once: a wave, and no explosion.
-            now = s.dent + higher(lower(to - s.dent, 0.25), -0.25)
+            # Not all at once: a wave, and no explosion. And only a part of the way, or what
+            # floats and the water under it would push each other up and down for ever.
+            now = s.dent + higher(lower((to - s.dent) * 0.3, 0.25), -0.25)
             most = higher(most, abs(now - s.dent))
             if abs(now - s.dent) > 0.002: w.stirs[n // w.across // patch * patches_along(w.across) + n % w.across // patch] = true
             squares[n] = Square{..s, dent: now}
@@ -886,6 +950,7 @@ wears = 0.25
 
 # What is lighter than water floats, and what is loose goes with it when it runs hard enough.
 define carry(edit w: Water, edit bodies: Column<Body>, world: World, dt: f32):
+    loop _slot in length(w.stuck) until length(bodies.items): w.stuck = append(w.stuck, never_stuck)
     loop slot in 0 until length(bodies.items):
         b = bodies.items[slot]
         share = if b.mass > 0 then w.heavy * b.shape.volume / b.mass else 0
@@ -898,7 +963,34 @@ define carry(edit w: Water, edit bodies: Column<Body>, world: World, dt: f32):
                 press = if share < 1 and is_near_water(w, n) then between_stones(w, n) else Press{top: w.squares[n].sill + w.squares[n].deep, lean: origin}
                 under = if share < 1 then higher(lower((press.top - (b.at.y - half)) / (2 * half), 1), 0) else under_in(w, n, b, half)
                 if under > 0 and (share < 1 and is_near_water(w, n) or w.squares[n].deep > 0.05):
-                    bodies.items[slot] = afloat(w, n, b, half, under, if share < 1 then press.lean else leans_at(w, n, b), dt)
+                    lean = if share < 1 then press.lean else leans_at(w, n, b)
+                    held = if share < 1 and is_resting(b) then takes_hold(w, n, b, under, lean) else 0
+                    if held is 0 or is_worth_a_try(w, slot, b, held):
+                        now = afloat(w, n, b, half, under, lean, dt)
+                        bodies.items[slot] = now
+                        if held > 0 and not is_resting(now):
+                            known = w.stuck[slot]
+                            w.stuck[slot] = if distance(known.at, b.at) < got_nowhere then Stuck{..known, held: higher(held, known.held), times: min(known.times + 1, 5)} else Stuck{at: b.at, held: held, times: 0}
+
+# A stone that the water has moved nowhere is tried half as often each time, until the water
+# takes harder hold of it or something else has moved it. Else a heap that is stuck under
+# water would never sleep.
+define is_worth_a_try(w: Water, slot: number, b: Body, held: f32) -> truth:
+    known = w.stuck[slot]
+    held > known.held * 1.3 or distance(known.at, b.at) >= got_nowhere or (w.steps + slot) // tries_stuck % (1 << known.times) is 0
+
+never_stuck = Stuck{at: Vec3{x: 0, y: 1.0e9, z: 0}, held: 0, times: 0}
+
+# Metres that a stone has to get before the water has done anything to it.
+got_nowhere = 0.15
+
+# How hard water takes hold of a body: metres a second faster in each second, by what runs
+# past it and by what stands higher on one side.
+define takes_hold(w: Water, n: number, b: Body, under: f32, lean: Vec3) -> f32:
+    wide = b.shape.wide
+    front = 2 * (wide.x * wide.y + wide.y * wide.z + wide.z * wide.x) * under
+    faster = magnitude(sub(going(w, n), b.speed))
+    w.heavy * (0.6 * front * faster * faster + pulls * b.shape.volume * under * magnitude(lean)) / b.mass
 
 # How high the water stands around a stone, and which way it presses: metres down for each
 # metre along.
@@ -967,7 +1059,7 @@ define afloat(w: Water, n: number, b: Body, half: f32, under: f32, lean: Vec3, d
     end = turn(b.turned, scale(long, 0.6))
     reach = magnitude2(vec2(end.x, end.z))
     if under < 1 or reach > 0.05:
-        top = w.squares[n].sill + w.squares[n].deep
+        top = top_of(w.squares[n])
         thick = higher(lower(half, magnitude(wide) * 0.5), 0.05)
         one = higher(lower((top - (b.at.y + end.y) + thick) / (2 * thick), 1), 0)
         other = higher(lower((top - (b.at.y - end.y) + thick) / (2 * thick), 1), 0)
@@ -1306,7 +1398,7 @@ define test_walls_are_the_same_when_only_what_fell_is_asked():
     loop n, s in anew.squares: require s.sill is y.water.squares[n].sill and s.lid is y.water.squares[n].lid
 
 # How often in a second the water wakes something that lies where it falls two metres.
-define woken(still: f32) -> number:
+define woken(still: f32, steps: number, goes: f32) -> number:
     edit y = yard(false)
     stone = Body{..body(box(vec3(1, 0.6, 0.8)), vec3(0, 0.3, 0)), mass: 960, still: still}
     id = throw_in(edit y, stone)
@@ -1316,17 +1408,22 @@ define woken(still: f32) -> number:
     y.water.wet_first = 1
     y.water.wet_last = 30
     edit count = 0
-    loop i in 0 until 60:
+    loop i in 0 until steps:
         y.water.steps = i
-        y.bodies.items[id.slot] = stone
+        y.bodies.items[id.slot] = Body{..stone, at: vec3(goes * i, 0.3, 0)}
         carry(edit y.water, edit y.bodies, y.who, 0.016666667)
         if y.bodies.items[id.slot].speed.x > 1: count += 1
     count
 
 define test_a_stone_that_lies_stuck_is_tried_now_and_then():
-    require woken(1) is 2
+    require woken(1, 60, 0) is 2
     # One that is on its way is pushed all the time.
-    require woken(0) is 60
+    require woken(0, 60, 0) is 60
+
+define test_a_stone_that_gets_nowhere_is_tried_more_and_more_seldom():
+    require woken(1, 960, 0) < 8
+    # Unless something else has moved it since: here a centimetre in each step.
+    require woken(1, 200, 0.01) is 6 and woken(1, 200, 0) is 3
 
 define test_a_thin_dam_gives_way():
     edit y = yard(false)
@@ -1378,6 +1475,40 @@ define test_wood_floats_and_stone_does_not():
     require abs(wood.at.y - 2) < 0.25 and abs(turn(wood.turned, vec3(0, 0, 1)).y) < 0.3
     require y.bodies.items[rock.slot].at.y < 0.6
     require abs(water_left(y.water) - before) < 0.01
+
+define test_what_floats_comes_to_rest_and_so_does_the_water():
+    edit y = yard(false)
+    fill_to(edit y.water, vec3(0, 0, 0), 2)
+    log = throw_in(edit y, Body{..body(box(vec3(0.4, 0.4, 2)), vec3(-4, 3, 0)), mass: 200})
+    go_on(edit y, 500)
+    require is_resting(y.bodies.items[log.slot])
+    require not has((loop r in y.water.runs: collect abs(r.x) + abs(r.z) > 0.1), true)
+
+# Speeds that are counted every second turn: a wave from side to side of a pond is as fast as
+# it should be and dies away, and does not grow.
+define test_slow_water_is_counted_every_second_turn():
+    edit w = new_water(vec3(0, 0, 0), 66, 18, 0.5, flat_land)
+    w.edge_open = false
+    loop n in 0 until length(w.squares): w.squares[n] = Square{..w.squares[n], deep: if n % 66 < 1 or n % 66 > 64 or n // 66 < 1 or n // 66 > 16 then 0 else 1 + 0.2 * cos((n % 66 - 0.5) / 64 * pi)}
+    w.wet_from = 1
+    w.wet_to = 64
+    w.wet_first = 1
+    w.wet_last = 16
+    before = water_left(w)
+    edit kept_now = 0
+    edit crossed = 0
+    loop i in 1 to 1500:
+        was = w.runs[8 * 66 + 32].x
+        high = w.squares[8 * 66 + 2].deep
+        round_was = w.rounds
+        flow(edit w, 0.016666667)
+        if w.rounds > round_was and was is not 0 and w.runs[8 * 66 + 32].x is was: kept_now += 1
+        if crossed is 0 and high > 1 and w.squares[8 * 66 + 2].deep <= 1: crossed = i
+    require kept_now > w.rounds // 3
+    # As long as it takes when they are counted in every turn.
+    require abs(crossed - 376) < 8
+    require abs(water_left(w) - before) < 0.01
+    require abs(w.squares[8 * 66 + 2].deep - 1) < 0.05
 
 # A lake that lies still beside a brook costs nothing, and still not a drop is lost.
 define test_only_what_runs_is_counted():

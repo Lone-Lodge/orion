@@ -44,6 +44,28 @@ static int key_of(LPARAM l) {
 
 static int kept_now;
 
+/* A game may load for seconds before its first picture. Until then its name stands in the
+ * window, so that nobody takes it for one that never began. */
+static int begun;
+static void paint_name(HWND w) {
+    PAINTSTRUCT paint;
+    RECT all;
+    wchar_t name[256];
+    HDC on = BeginPaint(w, &paint);
+    GetClientRect(w, &all);
+    FillRect(on, &all, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    int n = GetWindowTextW(w, name, 250);
+    wcscpy(name + n, L" ...");
+    HFONT font = CreateFontW((int)(-28 * scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    HGDIOBJ old = SelectObject(on, font);
+    SetBkMode(on, TRANSPARENT);
+    SetTextColor(on, RGB(220, 220, 220));
+    DrawTextW(on, name, -1, &all, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(on, old);
+    DeleteObject(font);
+    EndPaint(w, &paint);
+}
+
 /* The clipboard as UTF-8. Another program may hold it for a moment, and then nothing is
  * pasted. */
 static void paste(void) {
@@ -135,6 +157,10 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         event_add(EV_BLUR, 0, 0, 0);
         return 0;
     case WM_ERASEBKGND: return 1;
+    case WM_PAINT:
+        if (begun) break;
+        paint_name(w);
+        return 0;
     }
     return DefWindowProcW(w, message, wp, l);
 }
@@ -177,6 +203,10 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     width = inside.right;
     height = inside.bottom;
     still_open = 1;
+    /* What stands in it is seen first when its messages are taken. */
+    UpdateWindow(window);
+    for (MSG m; PeekMessageW(&m, window, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+    GdiFlush();
     return 1;
 }
 
@@ -258,6 +288,7 @@ static void look_with_mouse(int front) {
 }
 
 i64 wnd_pump(void) {
+    begun = 1;
     MSG m;
     while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&m);

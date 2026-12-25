@@ -25,6 +25,8 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
   trembles: `vec2(1, 0)` for a trunk, `vec2(1, 1)` for leaves.
 - **Rain stops where something stands** if `vfx` knows of it: `around(edit fx, [stands(houses)])`.
 - **Burning grass** gets its flames here. What else burns gets them with `fire` from `vfx`.
+- **Clouds with volume** come from [`heaven`](../heaven/README.md): `over = sky_over(hour, sky, seen)`
+  is what `show_heaven` asks for, and `light_over(over, sky, seen)` takes the place of `sky_light`.
 - `seen.drops` and `seen.flakes` are how many are born a second when it falls as hardest.
   Take fewer for a slow card.
 
@@ -32,6 +34,7 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
 |---|---|
 | for a program | `new_scenery` `show_weather` |
 | the light | `sky_light` `sky_fog` `flash_lamps` |
+| with real clouds | `sky_over` `light_over` |
 | what is drawn | `ground_mesh` `ground_copies` `outside` `swaying` `meadow` |
 | in a look of your own | `Now` `ground_there` `gust_there` `weathered` |
 
