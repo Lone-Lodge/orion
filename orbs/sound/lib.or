@@ -644,9 +644,13 @@ define remembers(does: Does) -> truth:
 # Room for the blocks of so many steps.
 define room_for(steps: number) -> list of list of f32:
     # One list that they all share until each writes its own.
-    edit quiet: list of f32 = []
-    loop _i in 0 until block_length: quiet = append(quiet, 0)
+    quiet = no_sound()
     loop _s in 0 until steps: collect quiet
+
+define no_sound() -> list of f32:
+    edit out: list of f32 = []
+    loop _i in 0 until block_length: out = append(out, 0)
+    out
 
 # The next block of a voice. Every step writes its own list of `block_length` in `work`,
 # and the last step's is the sound. A list for each, so that the steps that only reckon
@@ -1283,8 +1287,7 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
     edit out: list of f32 = []
     loop _i in 0 until blocks * block_length * 2: out = append(out, 0)
     edit work = room_for(most)
-    edit sent: list of f32 = []
-    loop _i in 0 until block_length: sent = append(sent, 0)
+    edit sent = no_sound()
     loop block in 0 until blocks:
         at = block * block_length * 2
         loop i in 0 until block_length: sent[i] = 0
@@ -1360,34 +1363,57 @@ define roomed(edit s: Speakers, sent: list of f32, edit out: list of f32, at: nu
     s.room_lines = []
     # Taken in short stretches: no way is shorter than a block, so what a block writes is
     # read in a later one.
-    edit all: list of f32 = []
-    edit back: list of f32 = []
-    loop _i in 0 until block_length:
-        all = append(all, 0)
-    loop _i in 0 until block_length * 8: back = append(back, 0)
+    edit all = no_sound()
+    edit back = room_for(length(room_ways))
+    edit lefts = no_sound()
+    edit rights = no_sound()
+    loop i in 0 until block_length:
+        lefts[i] = out[at + i * 2]
+        rights[i] = out[at + i * 2 + 1]
     loop w, way in room_ways:
-        edit low = s.room_low[w]
-        begins = base[w]
-        wet = s.room_wet
+        edit one = back[w]
+        back[w] = []
         # The next one after the last that was written is the oldest.
-        edit place = s.room_clock % way
-        sign: f32 = if w % 4 < 2 then 1 else -1
-        loop i in 0 until block_length:
-            low += (lines[begins + place] - low) * 0.55
-            place = if place + 1 is way then 0 else place + 1
-            back[w * block_length + i] = low
-            all[i] = all[i] + low * 0.25
-            out[at + i * 2 + w % 2] = out[at + i * 2 + w % 2] + low * sign * wet
-        s.room_low[w] = still(low)
+        s.room_low[w] = still(come_back(edit one, lines, base[w], s.room_clock % way, way, s.room_low[w]))
+        loud = if w % 4 < 2 then s.room_wet else 0 - s.room_wet
+        added(edit all, one, 0.25)
+        if w % 2 is 0: added(edit lefts, one, loud)
+        else: added(edit rights, one, loud)
+        back[w] = one
+    loop i in 0 until block_length:
+        out[at + i * 2] = lefts[i]
+        out[at + i * 2 + 1] = rights[i]
+    edit next = no_sound()
     loop w, way in room_ways:
-        edit place = s.room_clock % way
-        begins = base[w]
-        kept = keeps[w]
-        loop i in 0 until block_length:
-            lines[begins + place] = still((back[w * block_length + i] - all[i]) * kept + sent[i] * 0.35)
-            place = if place + 1 is way then 0 else place + 1
+        sent_out(edit next, back[w], all, sent, keeps[w])
+        laid_in(edit lines, next, base[w], s.room_clock % way, way)
     s.room_lines = lines
     s.room_clock += block_length
+
+define added(edit out: list of f32, one: list of f32, by: f32):
+    loop i in 0 until block_length: out[i] = out[i] + one[i] * by
+
+# What comes back along one way, a little duller each time. Says how far the dulling got.
+define come_back(edit out: list of f32, lines: list of f32, begins: number, from: number, way: number, was: f32) -> f32:
+    edit low = was
+    edit place = from
+    loop i in 0 until block_length:
+        low += (lines[begins + place] - low) * 0.55
+        place = if place + 1 is way then 0 else place + 1
+        out[i] = low
+    low
+
+# And what is sent along it again: some of all the ways, and what is heard now.
+define sent_out(edit out: list of f32, back: list of f32, all: list of f32, sent: list of f32, kept: f32):
+    loop i in 0 until block_length:
+        x = (back[i] - all[i]) * kept + sent[i] * 0.35
+        # `still`, written out: a loop that calls nobody takes several samples at a time.
+        out[i] = if x * x < 1.0e-30 then 0 else x
+
+define laid_in(edit lines: list of f32, one: list of f32, begins: number, from: number, way: number):
+    before = min(block_length, way - from)
+    loop i in 0 until before: lines[begins + from + i] = one[i]
+    loop i in before until block_length: lines[begins + i - before] = one[i]
 
 # Turns everything down before it gets too loud, and slowly up again. To know what is
 # coming it holds a block back, so what is heard is 128 samples late.
