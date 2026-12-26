@@ -173,7 +173,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `gone_from` `lit` `lit_leaf` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `lit` `lit_leaf` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
@@ -214,9 +214,12 @@ also gets coarser pieces, shadows that last for some pictures and less light to 
 
 A look with corners of its own may move them farther out than the model reaches: say so in
 `Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is
-such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. Things of the
-usual form that move, by new items or new corners, `render` sees by itself. For corners of your own that move, give `own_going(corners)` (and with holes `own_going(corners, holes)`, where `holes` answers `write_going`) in `Copies.went` too: corners that answer `gone_from(now, before)`, with what `more`
-held as `bones` in the picture before as `bones_before`, and the items as `items_before`. Without it they flicker. The number of an item in
+such a look. How deep it is, how it throws shadows and how it moves are worked out with the same corners, once
+more with what they were given in the picture before, so nothing else has to be told. `moves: ["bones"]` names what
+changes when not all of it does: a page gives corners at most 8 lists, and those from before are among them. What
+changes and found no room is drawn right, but only with what one picture has: coarser edges and more flicker.
+`clear: true` is for what one sees through. A look with holes gives `Copies.depth` and `Copies.went` itself:
+`own_going(corners, moves, holes)`, where `holes` answers `write_going`. The number of an item in
 such a look is its number among those that are drawn.
 
 ## What it does not do

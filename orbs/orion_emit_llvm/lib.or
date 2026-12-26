@@ -361,7 +361,10 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             else:
                 result = "    {value_ref(my_id)} = inttoptr i64 %p{inst.value} to ptr"
         else:
-            if ty is "double":
+            if inst.type_text is "f32":
+                # It never holds more, and what is set beside it is then reckoned with in 32 bits.
+                result = "    {value_ref(my_id)}.s = fptrunc double %p{inst.value} to float\n    {value_ref(my_id)} = fpext float {value_ref(my_id)}.s to double"
+            else if ty is "double":
                 result = "    {value_ref(my_id)} = fadd double %p{inst.value}, 0x0000000000000000"
             else:
                 result = "    {value_ref(my_id)} = add i64 0, %p{inst.value}"
@@ -377,7 +380,10 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
 
     if op is "call":
         ret_type = find_fn_return_type(module, inst.name)
-        if has_orion_body(module, inst.name):
+        if is_parts(ret_type):
+            words = emit_word_args(my_id, inst.args, fn_value, module, false)
+            result = "{words.casts}    {value_ref(my_id)} = call {together(ret_type)} @{inst.name}({words.args})"
+        else if has_orion_body(module, inst.name):
             result = emit_word_call(my_id, "@{inst.name}", emit_word_args(my_id, inst.args, fn_value, module, takes_env(module, inst.name)), ret_type)
         else:
             edit arg_text = ""
@@ -387,6 +393,13 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
                 sep = if ai is 0 then "" else ", "
                 arg_text = "{arg_text}{sep}{arg_ty} {value_ref(arg_id)}"
             result = "    {value_ref(my_id)} = call {llvm_type_of(ret_type)} @{inst.name}({arg_text})"
+
+    if op is "call_part":
+        from = "extractvalue {together(ssa_value_type(inst.value, fn_value, module))} {value_ref(inst.value)}, {inst.lhs}"
+        id = value_ref(my_id)
+        if inst.type_text is "f32": result = "    {id}.s = {from}\n    {id} = fpext float {id}.s to double"
+        else if llvm_type_of(inst.type_text) is "ptr": result = "    {id}.i = {from}\n    {id} = inttoptr i64 {id}.i to ptr"
+        else: result = "    {id} = {from}"
 
     if op is "fn_ref":
         # Function pointer constant - `@<name>` evaluates to a ptr in LLVM.
@@ -1275,7 +1288,8 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
 
     if op is "return":
         ret_ty = word_type_of(fn_value.return_type)
-        if inst.value < 0:
+        if length(inst.args) > 0: result = emit_answers(inst.args, my_id, fn_value, module)
+        else if inst.value < 0:
             result = "    ret i64 0"
         else:
             if llvm_type_of(ssa_value_type(inst.value, fn_value, module)) is "ptr":
@@ -1294,6 +1308,34 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         compile_error("orion: ERROR - IR op `{op}` has no LLVM lowering (fn `{fn_value.name}`)")
 
     result
+
+# How a part of what a function answers with goes: as a word, or a number with a fraction.
+define part_llvm(type_text: text) -> text: if type_text is "f32" then "float" else word_type_of(type_text)
+
+# The type of several answers in one.
+define together(type_text: text) -> text:
+    edit out = ""
+    loop k, one in split_parts(type_text): out = "{out}{if k is 0 then "" else ", "}{part_llvm(one)}"
+    "\{ {out} \}"
+
+# Answers several things at once.
+define emit_answers(args: list of number, my_id: number, fn_value: IRFn, module: IRModule) -> text:
+    types = split_parts(fn_value.return_type)
+    all = together(fn_value.return_type)
+    edit out = ""
+    edit so_far = "undef"
+    loop k, arg in args:
+        name = "%v{my_id}.r{k}"
+        edit from = value_ref(arg)
+        if llvm_type_of(ssa_value_type(arg, fn_value, module)) is "ptr":
+            out = "{out}    {name}.i = ptrtoint ptr {from} to i64\n"
+            from = "{name}.i"
+        else if types[k] is "f32":
+            out = "{out}    {name}.n = fptrunc double {from} to float\n"
+            from = "{name}.n"
+        out = "{out}    {name} = insertvalue {all} {so_far}, {part_llvm(types[k])} {from}, {k}\n"
+        so_far = name
+    "{out}    ret {all} {so_far}"
 
 # --- Function and module ---
 
@@ -1562,8 +1604,9 @@ define emit_drop_own(word: text, fresh: number) -> text:
     if fresh is 0 then "call void @orion_drop_word(i64 {word})" else "call void @orion_drop_own(i64 {word}, i64 {if fresh is 1 then 24 else 8})"
 
 # The instruction at `id` with the counting `plan` puts around it.
-# `hands_over`: whoever calls the function drops what it answers with.
-define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPlan, vars: list of number, hands_over: truth) -> text:
+# `hands_over`: whoever calls the function drops what it answers with. `plain_parts` says for
+# each of several answers whether that one is plain.
+define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPlan, vars: list of number, hands_over: truth, plain_parts: list of truth) -> text:
     inst = fn_value.instructions[id]
     edit line = emit_instruction(inst, id, fn_value, module, plan)
     edit in_place = false
@@ -1615,6 +1658,14 @@ define emit_counted(id: number, fn_value: IRFn, module: IRModule, plan: CountPla
         if plan.made[dead] is 2: done = "{done}    %v{id}.g{dead} = load i64, ptr %v{dead}.o\n    store i64 0, ptr %v{dead}.o\n    {emit_drop_own("%v{id}.g{dead}", plan.fresh[dead])}\n"
         else: done = done + (if plan.fresh[dead] > 0 then "    call void @orion_drop_fresh(ptr %v{dead}.c)\n" else "    call void @orion_drop_word(i64 %v{dead}.h)\n")
         dead = plan.next[dead]
+    if inst.op is "return" and length(inst.args) > 0:
+        loop k, arg in inst.args:
+            taken = plan.taken[arg] is id
+            if is_unsure(ssa_value_type(arg, fn_value, module)):
+                # What is a value now has to arrive held, whatever it was before.
+                if not plain_parts[k]: before = before + (if taken then "    call void @orion_hold_late(i64 {value_ref(arg)}, i64 %v{arg}.h)\n" else "    call void @orion_hold(i64 {value_ref(arg)})\n")
+            else if not plan.plain[arg] and not taken:
+                before = "{before}{emit_word("%v{id}.h{k}", arg, llvm_type_of(ssa_value_type(arg, fn_value, module)))}    call void @orion_hold(i64 %v{id}.h{k})\n"
     if inst.op is "return":
         unsure = inst.value >= 0 and is_unsure(ssa_value_type(inst.value, fn_value, module))
         if unsure and hands_over:
@@ -1639,6 +1690,16 @@ define emit_export_name(name: text) -> text:
 define emit_page_function(fn_value: IRFn, emit_name: text) -> text:
     params = emit_param_list(fn_value.params)
     "define i64 @page.answer.{emit_name}({params}){emit_export_name(fn_value.name)} \{\n    %answer = call i64 @{emit_name}({params})\n    call void @orion_page_answer(i64 %answer)\n    ret i64 %answer\n\}\n"
+
+# Is so much handed over that it costs more than the call saves? Then it is put where it is
+# called, but for one that calls itself.
+define goes_with_many(fn_value: IRFn) -> truth:
+    if length(fn_value.params) <= many_given(): return false
+    loop inst in fn_value.instructions:
+        if inst.op is "call" and inst.name is fn_value.name: return false
+    true
+
+define many_given() -> number: 48
 
 # How many copies of itself a function that calls itself is given to call instead,
 # one inside the other. clang puts them in place, so one call does the work of
@@ -1673,7 +1734,9 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
     if is_alias:
         ""
     else:
-        ret_type = word_type_of(fn_value.return_type)
+        by_parts = is_parts(fn_value.return_type)
+        plain_parts = if by_parts then part(facts.parts, facts.part_base[place], facts.part_base[place] + length(split_parts(fn_value.return_type))) else []
+        ret_type = if by_parts then together(fn_value.return_type) else word_type_of(fn_value.return_type)
         param_list = emit_param_list(fn_value.params)
         is_user_main = name is "main"
         emit_name = if is_user_main then "orion_main" else name
@@ -1685,7 +1748,7 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         is_public = slot_has("web:export:{name}")
         # A counted answer goes out through emit_page_function.
         export = if is_public and facts.answers[place] then emit_export_name(name) else ""
-        chunks = append(chunks, "define {ret_type} @{emit_name}({param_list}){export} \{\nentry:\n")
+        chunks = append(chunks, "define {if is_user_main or is_public then "" else "internal "}{ret_type} @{emit_name}({param_list}){export}{if goes_with_many(fn_value) then " alwaysinline" else ""} \{\nentry:\n")
         total = length(fn_value.instructions)
         # HOIST allocas to the entry block. `alloca` reserves a stack slot for
         # the whole function ONLY when it sits in the entry block - LLVM reuses
@@ -1720,7 +1783,7 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
                 labels = split_pipe(inst.name)
                 body = append(body, "    %v{index}.s = phi float [ {small_ref(fn_value.instructions, inst.lhs)}, %{labels[0]} ], [ {small_ref(fn_value.instructions, inst.rhs)}, %{labels[1]} ]\n    %v{index} = fpext float %v{index}.s to double\n")
             else if inst.op is not "alloca":
-                body = append(body, emit_counted(index, fn_value, module, plan, vars, not facts.answers[place]))
+                body = append(body, emit_counted(index, fn_value, module, plan, vars, not facts.answers[place], plain_parts))
         body = append(body, "\}\n")
         copies = copies_within(fn_value)
         whole = orion_text_join(body)
@@ -1747,7 +1810,7 @@ define those_in_32_bits(insts: list of Inst, reads: table of number) -> list of 
         alone = op is "phi" and (i is 0 or insts[i - 1].op is not "phi") and (i + 1 >= length(insts) or insts[i + 1].op is not "phi")
         maybe_name = op is "alloca" and real
         any = any or maybe_name or (alone and real)
-        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or (op is "item_load" and inst.type_text is "f32") or (op is "fconst" and is_in_32_bits(inst.name)))
+        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or ((op is "item_load" or op is "call_part" or op is "param") and inst.type_text is "f32") or (op is "fconst" and is_in_32_bits(inst.name)))
     if not any: return fits
     loop inst in insts:
         # Whoever else is given a name's place itself wants what always was there.
@@ -1860,6 +1923,7 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_own_given(i64)\n"
     text = "{text}declare i64 @orion_own_held(i64)\n"
     text = "{text}declare i64 @orion_own_item(i64)\n"
+    text = "{text}declare i64 @orion_item_take(ptr, i64, i64)\n"
     text = "{text}declare i64 @orion_own_other(i64)\n"
     text = "{text}declare i64 @orion_lanes_own(ptr, i64)\n"
     text = "{text}declare i64 @orion_field_move(i64, i64)\n"
@@ -3206,7 +3270,7 @@ define emit_recursive(module: IRModule) -> text:
 
 public define emit_module(lowered: IRModule) -> text:
     begin_shapes()
-    made = IRModule{functions: join_numbers(taken_out(short_loops(lane_loops(pack_records(inline_records(lowered.functions))))))}
+    made = IRModule{functions: join_numbers(taken_out(short_loops(lane_loops(pack_records(hand_over_parts(inline_records(lowered.functions)))))))}
     strings = collect_strings(made)
     module = IRModule{functions: lists_kept(made.functions)}
     note_functions(module)

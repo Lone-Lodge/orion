@@ -154,8 +154,12 @@ static void note_settle(int at) {
     heap_leave();
 }
 
+static int note_place(const heap_head *cell) {
+    return (int)(((uintptr_t)cell >> 4) * 2654435769u >> 16) & (OWN_NOTES - 1);
+}
+
 static void note_change(heap_head *cell, int change) {
-    int at = (int)(((uintptr_t)cell >> 4) * 2654435769u >> 16) & (OWN_NOTES - 1);
+    int at = note_place(cell);
     if (own_notes[at].cell != cell) {
         note_settle(at);
         own_notes[at].cell = cell;
@@ -290,9 +294,11 @@ static void heap_open(void) {
 }
 
 /* What was given back to the system and is asked for again was given back too soon: a game
- * takes and leaves the same lists in every step. So many blocks more are kept, and when much
- * lies idle, a little fewer each time. */
-static size_t heap_again = 0, heap_furthest = 0;
+ * takes and leaves the same lists in every step. So many blocks more are kept. `heap_least` is
+ * how many have lain idle all the time since `heap_round` began: half of those go back when
+ * it ends. */
+#define HEAP_ROUND 4096
+static size_t heap_again = 0, heap_furthest = 0, heap_least = 0, heap_round = 0;
 
 /* Blocks that are taken get the pages they lack. */
 static void blocks_lend(size_t b, size_t count) {
@@ -329,23 +335,17 @@ static size_t blocks_take(size_t count, size_t fill) {
     }
     for (size_t i = b; i < end; i++)
         if (heap_info[i].committed) heap_idle--;
+    if (heap_idle < heap_least) heap_least = heap_idle;
     blocks_lend(b, fill);
     return b;
 }
 
-static void blocks_release(size_t b, size_t count) {
-    if (heap_again > heap_lent / 2) heap_again = heap_lent / 2;
-    size_t limit = HEAP_KEEP + heap_lent / 32 + heap_again;
-    for (size_t i = b; i < b + count; i++) {
-        heap_info[i].state = BLOCK_FREE;
-        if (heap_info[i].committed) heap_idle++;
-    }
-    if (b < heap_first) heap_first = b;
+/* Gives the pages of idle blocks back, from `to` down to `from`, until only `limit` are left. */
+static void blocks_let_go(size_t from, size_t to, size_t limit) {
 #if !defined(__wasm__)
-    if (heap_idle > limit) heap_again -= heap_again / 64;
-    for (size_t i = b + count; i > b && heap_idle > limit;) {
+    for (size_t i = to; i > from && heap_idle > limit;) {
         size_t end = i;
-        while (i > b && heap_idle > limit && heap_info[i - 1].committed) {
+        while (i > from && heap_idle > limit && heap_info[i - 1].committed && heap_info[i - 1].state == BLOCK_FREE) {
             heap_info[--i].committed = 0;
             heap_idle--;
             heap_lent--;
@@ -356,8 +356,25 @@ static void blocks_release(size_t b, size_t count) {
     while (heap_used && heap_info[heap_used - 1].state == BLOCK_FREE && !heap_info[heap_used - 1].committed)
         heap_used--;
 #else
-    (void)limit;
+    (void)from; (void)to; (void)limit;
 #endif
+}
+
+static size_t blocks_kept(void) { return HEAP_KEEP + heap_lent / 32 + heap_again; }
+
+static void blocks_release(size_t b, size_t count) {
+    if (heap_again > heap_lent) heap_again = heap_lent;
+    for (size_t i = b; i < b + count; i++) {
+        heap_info[i].state = BLOCK_FREE;
+        if (heap_info[i].committed) heap_idle++;
+    }
+    if (b < heap_first) heap_first = b;
+    blocks_let_go(b, b + count, blocks_kept());
+    if (++heap_round < HEAP_ROUND) return;
+    heap_round = 0;
+    heap_again -= heap_least / 2 < heap_again ? heap_least / 2 : heap_again;
+    heap_least = heap_idle;
+    blocks_let_go(0, heap_used, blocks_kept());
 }
 
 /* ---- Cells ---- */
@@ -458,6 +475,7 @@ static int large_stretch(size_t b, size_t span) {
         heap_info[i].state = BLOCK_REST;
         heap_info[i].next = (unsigned int)(i - b);
     }
+    if (heap_idle < heap_least) heap_least = heap_idle;
     info->next = (unsigned int)span;
     os_large_pages(heap_base + (had << BLOCK_SHIFT), (end - had) << BLOCK_SHIFT);
     return 1;
@@ -1433,6 +1451,34 @@ long long orion_own_held(long long word) {
     return copy;
 }
 
+/* The turn of a parallel loop that alone can reach `cell`, held once and from before the loop,
+ * may write in it as in one that it made. */
+static void take_over(heap_head *cell) {
+    if (!cell || !from_before(cell) || __atomic_load_n(&cell->count, __ATOMIC_ACQUIRE) != 1) return;
+    int at = note_place(cell);
+    if (own_notes[at].cell == cell) {
+        if (own_notes[at].change) return;
+        own_notes[at].cell = NULL;
+    }
+    __atomic_store_n(&cell->far, heap_loop, __ATOMIC_RELAXED);
+}
+
+/* Item `at` of a list, to be changed and put back. It leaves the list if only that has it, and
+ * nobody holds it until who asks does. `alone`: no other can reach the item, as in a turn of a
+ * parallel loop that writes in its own place. */
+long long orion_item_take(void *at_list, long long at, long long alone) {
+    long long *list = (long long *)at_list;
+    if (list[0] < 0) return list_item(list, at);
+    long long word = list_item(list, at);
+    heap_head *head = head_of(list), *cell = value_at(word);
+    if (!cell || head->holds != HOLDS_ALL || !(alone || has_holders(head, 1))) return word;
+    if (alone) take_over(cell);
+    if (!has_holders(cell, 1)) return word;
+    list_write(list, at, 0);
+    count_down(cell);
+    return word;
+}
+
 /* The same where the asker keeps `word` as well. */
 long long orion_own_other(long long word) {
     long long copy = value_copy(word);
@@ -1447,6 +1493,7 @@ long long orion_field_move(long long record, long long at) {
     if (has_holders(value_at(record), 1)) {
         fields[at] = 0;
         field_mark(fields, at, 0);
+        take_over(value_at(word));
     } else orion_hold(word);
     return word;
 }

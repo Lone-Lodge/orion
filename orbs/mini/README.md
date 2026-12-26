@@ -4,7 +4,7 @@ Things that look like painted miniatures: thick forms with soft edges, colours a
 brush, and small figures with joints. No pictures and no models: a form has its colours in its corners.
 
 ```orion
-type State: render: Render, paint: Paint, stone: Model, stones: Given
+type State: render: Render, paint: Look, stone: Model, stones: Given
 
 stone = dyed(chunk(vec3(1, 0.6, 0.7), 0.1), dye(vec3(0.6, 0.6, 0.65)))
 State{render: new_render(), paint: new_paint(), stone: model(stone), stones: keep_data(wall())}

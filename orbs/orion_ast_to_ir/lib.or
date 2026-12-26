@@ -5346,6 +5346,20 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     pr = ir_fn_push(current_fn, Inst{op: cons.op, type_text: made_of(struct_name, binds), value: cons.value, lhs: cons.lhs, rhs: cons.rhs, name: cons.name, args: cons.args})
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
 
+# Is it a record with more in it than numbers, or records of numbers? One of those lies in
+# the list itself.
+define holds_more(type_text: text) -> truth:
+    if not starts_with(type_text, "struct:"): return false
+    key = otir_k1("packed", strip_struct_prefix(type_text))
+    edit spec = ""
+    if slot_has(key): spec = slot_get(key)
+    if spec is "" or contains(spec, "list") or contains(spec, "map") or contains(spec, "text"): return true
+    loop field in split(spec, "|"):
+        kind = split(field, ":")
+        if length(kind) is 3 and kind[1] is "struct" and holds_more("struct:{kind[2]}"): return true
+        if contains(field, "struct") and length(kind) is not 3: return true
+    false
+
 # Is this what a call just answered with, or a field just taken out?
 define is_answer(fn_value: IRFn, id: number) -> truth:
     inst = fn_value.instructions[id]
@@ -6111,6 +6125,13 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             at_inst = ir_placed(ir_list_at(obj_r.id, whole_r.id), otir_place(node))
             at_inst_typed = Inst{op: at_inst.op, type_text: elem_type, value: at_inst.value, lhs: at_inst.lhs, rhs: at_inst.rhs, name: at_inst.name, args: at_inst.args}
             pr = ir_fn_push(whole_r.function, at_inst_typed)
+            # An item that is to be changed leaves the list for as long as that takes, when
+            # nobody else has it. In a parallel loop only this turn has its place.
+            if has(node, "taken") and (is_list_type(elem_type) or is_map_type(elem_type) or holds_more(elem_type)):
+                alone = ir_fn_push(pr.function, ir_iconst(if slot_int_or_zero(par_note(node)) is 1 then 1 else 0))
+                word = ir_fn_push(alone.function, ir_call("orion_item_take", [obj_r.id, whole_r.id, alone.id], "i64"))
+                held = ir_fn_push(word.function, ir_int_to_ptr(word.id, elem_type))
+                return ConvResult{function: held.function, scope: whole_r.scope, id: held.id}
             return ConvResult{function: pr.function, scope: whole_r.scope, id: pr.id}
     is_block = kind is "Block"
     is_int = kind is "Int"
@@ -8001,6 +8022,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
                 out = edits_late_call(node, out, get(exprs[0], "orb"))
             else:
                 out = edits_call(out, get(exprs[0], "orb"))
+    if kind is "Edit" and has(node, "item"):
+        out = set(out, "item", subst_expr(get(node, "item"), names, exprs))
     if kind is "Perform":
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "MethodCall":
@@ -8199,7 +8222,7 @@ define edits_apart(args: [table]) -> [table]:
     edit taken = ""
     loop arg in args:
         value = if get(arg, "kind") is "NamedArg" then get_map(arg, "value") else arg
-        if get(value, "kind") is "Edit" and has(value, "part"):
+        if get(value, "kind") is "Edit" and (has(value, "part") or has(value, "item")):
             roots = append(roots, get(value, "name"))
             taken = get(get_map(value, "taken"), "name")
     edit out: [table] = []
@@ -8280,6 +8303,20 @@ define edits_call(node: table, orb: text) -> table:
                 read = set(get_map(value, "taken"), "lend", 1)
                 before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": get_map(value, "part"), "moved": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)})
                 after = defer_concat([{"kind": "LetOrAssign", "name": get(get_map(get_map(value, "back"), "spread"), "name"), "value": get_map(value, "back"), "back": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)}], after)
+            if has(value, "item"):
+                read = set(get_map(value, "taken"), "lend", 1)
+                line = dfv_line(value)
+                col = dfv_col(value)
+                place = "{get(get_map(value, "taken"), "name")}_at"
+                # Both read the place, so it is worked out once.
+                edit at = get_map(value, "item")
+                if get(at, "kind") is not "Ident" and get(at, "kind") is not "Int":
+                    before = append(before, {"kind": "LetOrAssign", "name": place, "value": at, "line": line, "col": col})
+                    at = {"kind": "Ident", "name": place, "line": line, "col": col}
+                holder = {"kind": "Ident", "name": get(value, "name"), "line": line, "col": col}
+                before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": {"kind": "Index", "object": holder, "index": at, "taken": 1, "line": line, "col": col}, "line": line, "col": col})
+                put = {"kind": "Call", "callee": "set", "args": [holder, at, get_map(value, "taken")], "line": line, "col": col}
+                after = defer_concat([{"kind": "LetOrAssign", "name": get(value, "name"), "value": put, "ia": 1, "line": line, "col": col}], after)
             args = append(args, if named then set(arg, "value", read) else read)
     if length(targets) is 0:
         return node
@@ -8300,7 +8337,7 @@ define edits_call(node: table, orb: text) -> table:
         stmts = append(stmts, {"kind": "MutLet", "name": temp, "value": call, "line": dfv_line(node), "col": dfv_col(node)})
     loop i, target in targets:
         back = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), given[i])}
-        name_back = if has(target, "part") then get(get_map(target, "taken"), "name") else get(target, "name")
+        name_back = if has(target, "taken") then get(get_map(target, "taken"), "name") else get(target, "name")
         stmts = append(stmts, {"kind": "LetOrAssign", "name": name_back, "value": if single then call else back, "line": dfv_line(target), "col": dfv_col(target)})
     stmts = defer_concat(stmts, after)
     if answers is 1:
@@ -10680,6 +10717,7 @@ define loose_walk(node: table, own: text):
     kind = get(node, "kind")
     if kind is "Ident" or kind is "Edit":
         slot_set(own + get(node, "name"), 1)
+        if has(node, "item"): loose_walk(get_map(node, "item"), own)
     else if kind is "Int" or kind is "Str":
         return
     else if kind is "Call":
