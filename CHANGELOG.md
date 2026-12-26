@@ -574,6 +574,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
   in place of `plain_land_rules`. A `Line` that is `stiff` is straight between its corners, and `drawn` takes the
   size of any line.
+- **`Render.gathering`** set to false draws each picture by itself, without help from the pictures before.
+- **`next_step` in `physics` takes all the time that has gone by**, and not one tick or two: somebody who runs no longer
+  hops to and fro before an eye that follows when there are not just 60 pictures a second.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a

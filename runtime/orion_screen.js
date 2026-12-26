@@ -1081,7 +1081,8 @@ const orionMeter = {
     if (this.pictures === undefined) return;
     this.strip.style.display = this.open ? 'block' : 'none';
     const sv = document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'), n = (x) => Math.round(x);
-    const rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`;
+    // Which build it is, for who sees only a picture of the page: `data-built` on the canvas.
+    const built = this.card?.canvas.dataset.built, rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}${built ? ` · ${built}` : ''}`;
     if (!this.open || !this.card) { this.words.textContent = rate; return; }
     const { tally } = this.card, size = this.card.drawn(), { canvas } = this.card;
     const { clock } = this.card, { most, rest } = clock.top(12), ms = (x) => `${x.toFixed(1)} ms`;
