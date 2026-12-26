@@ -49,7 +49,7 @@ define main():
 | `one(x)` | one record for this picture only |
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it, `write_data` a part of it |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
-| `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back |
+| `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back, `copy_part(from, from_x, from_y, w, h, to, x, y)` moves a part of one to another |
 | `new_layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 

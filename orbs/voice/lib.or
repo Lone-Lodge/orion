@@ -1,7 +1,7 @@
 # voice - written words read aloud, and how the mouth stands at each moment.
 #
 #   MouthShape  still_mouth  mouth_at
-#   Talker  a_talker  Speech  SpokenWord  spoken  heard_mouth  sounds_in  number_words
+#   Talker  a_talker  Speech  SpokenWord  spoken  heard_mouth  read_along  sounds_in  number_words
 #
 #   s = spoken("Hej! Vem är du?", a_talker())
 #   _ = play(edit speakers, recorded(s.take))
@@ -683,7 +683,58 @@ public define heard_mouth(take: Recording) -> Speech:
     mouths = loop k in 0 until many: collect MouthShape{open: open[k], wide: wide[k], round: round[k], shut: 0, bite: 0, tongue: 0}
     Speech{take: take, long: many / shapes_a_second, mouths: mouths, words: []}
 
+# The mouth for a recording of somebody who says `words`, when it is known where each word is in it: `at` and `long` of
+# `heard`, in the order of the text. As exact as `spoken`. Words that are not in `heard` leave the mouth still.
+public define read_along(words: text, take: Recording, heard: list of SpokenWord, english: truth = false) -> Speech:
+    example read_along("", Recording{left: [], right: [], rate: 48000, packed: []}, []).long is 0
+    all = rings()
+    said = uttered(words, english, 1, all)
+    long: f32 = length(take.left) / max(take.rate, 1)
+    # How long each word would have been by the rules: its sounds share what it really got.
+    edit whole = loop _w in heard: collect 0 as f32
+    loop u in said:
+        if u.word >= 0 and u.word < length(whole): whole[u.word] = whole[u.word] + u.long
+    edit begins: list of f32 = []
+    edit known: list of Uttered = []
+    edit now: f32 = 0
+    loop i, u in said:
+        if u.word >= length(heard): break
+        if u.word < 0:
+            known = append(known, u)
+            begins = append(begins, now)
+        else:
+            w = heard[u.word]
+            first = i is 0 or said[i - 1].word is not u.word
+            # The lips rest where nothing is said between two words.
+            if first and w.at > now + 0.12:
+                known = append(known, Uttered{..u, ring: length(all) - 1, weight: 0, word: -1})
+                begins = append(begins, now)
+            if first: now = w.at
+            known = append(known, u)
+            begins = append(begins, now)
+            now += u.long / max(whole[u.word], 0.001) * w.long
+    known = append(known, Uttered{ring: length(all) - 1, long: 0.1, weight: 0, word: -1, ends: 1, asks: false, cries: false})
+    begins = append(begins, now)
+    edit held: list of SpokenWord = []
+    loop p in pieces_of(words):
+        if p.pause is "" and length(held) < length(heard): held = append(held, SpokenWord{..heard[length(held)], first: p.first, count: p.count})
+    Speech{take: take, long: long, mouths: if long > 0 then mouths_of(known, all, begins, long) else [], words: held}
+
 # ----- Tests (`orbit test` runs these) -----
+
+define test_a_recording_is_read_along_with_its_words():
+    words = "Vi måste hem, innan båten går."
+    own = spoken(words, a_talker())
+    s = read_along(words, own.take, own.words)
+    require length(s.words) is 6 and s.words[2].first is own.words[2].first
+    edit off: f32 = 0
+    loop k in 0 until 200:
+        t = k / 200 * own.long
+        off += abs(mouth_at(s, t).open - mouth_at(own, t).open) + abs(mouth_at(s, t).shut - mouth_at(own, t).shut)
+    require off / 200 < 0.08
+    # The same words, said half a second later.
+    late = read_along(words, own.take, loop w in own.words: collect SpokenWord{..w, at: w.at + 0.5})
+    require abs(mouth_at(late, own.words[1].at + 0.57).shut - mouth_at(own, own.words[1].at + 0.07).shut) < 0.1
 
 define said_as(words: text, english: truth = false) -> text: join(sounds_in(words, english), " ")
 
