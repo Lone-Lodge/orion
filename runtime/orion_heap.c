@@ -290,9 +290,11 @@ static void heap_open(void) {
 }
 
 /* What was given back to the system and is asked for again was given back too soon: a game
- * takes and leaves the same lists in every step. So many blocks more are kept, and when much
- * lies idle, a little fewer each time. */
-static size_t heap_again = 0, heap_furthest = 0;
+ * takes and leaves the same lists in every step. So many blocks more are kept. `heap_least` is
+ * how many have lain idle all the time since `heap_round` began: half of those go back when
+ * it ends. */
+#define HEAP_ROUND 4096
+static size_t heap_again = 0, heap_furthest = 0, heap_least = 0, heap_round = 0;
 
 /* Blocks that are taken get the pages they lack. */
 static void blocks_lend(size_t b, size_t count) {
@@ -329,23 +331,17 @@ static size_t blocks_take(size_t count, size_t fill) {
     }
     for (size_t i = b; i < end; i++)
         if (heap_info[i].committed) heap_idle--;
+    if (heap_idle < heap_least) heap_least = heap_idle;
     blocks_lend(b, fill);
     return b;
 }
 
-static void blocks_release(size_t b, size_t count) {
-    if (heap_again > heap_lent / 2) heap_again = heap_lent / 2;
-    size_t limit = HEAP_KEEP + heap_lent / 32 + heap_again;
-    for (size_t i = b; i < b + count; i++) {
-        heap_info[i].state = BLOCK_FREE;
-        if (heap_info[i].committed) heap_idle++;
-    }
-    if (b < heap_first) heap_first = b;
+/* Gives the pages of idle blocks back, from `to` down to `from`, until only `limit` are left. */
+static void blocks_let_go(size_t from, size_t to, size_t limit) {
 #if !defined(__wasm__)
-    if (heap_idle > limit) heap_again -= heap_again / 64;
-    for (size_t i = b + count; i > b && heap_idle > limit;) {
+    for (size_t i = to; i > from && heap_idle > limit;) {
         size_t end = i;
-        while (i > b && heap_idle > limit && heap_info[i - 1].committed) {
+        while (i > from && heap_idle > limit && heap_info[i - 1].committed && heap_info[i - 1].state == BLOCK_FREE) {
             heap_info[--i].committed = 0;
             heap_idle--;
             heap_lent--;
@@ -356,8 +352,25 @@ static void blocks_release(size_t b, size_t count) {
     while (heap_used && heap_info[heap_used - 1].state == BLOCK_FREE && !heap_info[heap_used - 1].committed)
         heap_used--;
 #else
-    (void)limit;
+    (void)from; (void)to; (void)limit;
 #endif
+}
+
+static size_t blocks_kept(void) { return HEAP_KEEP + heap_lent / 32 + heap_again; }
+
+static void blocks_release(size_t b, size_t count) {
+    if (heap_again > heap_lent) heap_again = heap_lent;
+    for (size_t i = b; i < b + count; i++) {
+        heap_info[i].state = BLOCK_FREE;
+        if (heap_info[i].committed) heap_idle++;
+    }
+    if (b < heap_first) heap_first = b;
+    blocks_let_go(b, b + count, blocks_kept());
+    if (++heap_round < HEAP_ROUND) return;
+    heap_round = 0;
+    heap_again -= heap_least / 2 < heap_again ? heap_least / 2 : heap_again;
+    heap_least = heap_idle;
+    blocks_let_go(0, heap_used, blocks_kept());
 }
 
 /* ---- Cells ---- */
@@ -458,6 +471,7 @@ static int large_stretch(size_t b, size_t span) {
         heap_info[i].state = BLOCK_REST;
         heap_info[i].next = (unsigned int)(i - b);
     }
+    if (heap_idle < heap_least) heap_least = heap_idle;
     info->next = (unsigned int)span;
     os_large_pages(heap_base + (had << BLOCK_SHIFT), (end - had) << BLOCK_SHIFT);
     return 1;
