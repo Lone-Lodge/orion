@@ -15,7 +15,7 @@ dist/orbit.exe package examples/continent/continent.or android   # an app for a 
   [`vista`](../../orbs/vista) draws it, from the map down to the grass.
 - All of it is painted, by [`mini`](../../orbs/mini), and the houses, walls, castles, wagons and folk are those of
   [`playset`](../../orbs/playset). As on a map they are drawn larger the farther off one is.
-- A town is a ring that [`plan`](../../orbs/plan) lays out with streets, plots, a square and a wall, and fields outside it.
+- A town is a ring that [`plan`](../../kits/plan) lays out with streets, plots, a square and a wall, and fields outside it.
 - The roads are [`ways`](../../orbs/ways): they go round the hills, over the rivers and meet where
   that is shorter. Everybody on them is where the clock says, so only those who are seen cost anything.
 - A line can be a wall, a road, a river, a fence or a belt of trees, and changed afterwards: take hold of one of its

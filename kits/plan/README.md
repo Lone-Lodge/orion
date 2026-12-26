@@ -14,8 +14,8 @@ p = planned(p, [
 town = build(lines_to_build(p.land), ground_of(p.land), plan_rules(p))
 ```
 
-- **A large line becomes many small ones** of the kinds that [`terrain`](../terrain) and
-  [`rules`](../rules) know: `p.small` has them all. So a street gets its bridge, a wall its
+- **A large line becomes many small ones** of the kinds that [`terrain`](../../orbs/terrain) and
+  [`town`](../town) know: `p.small` has them all. So a street gets its bridge, a wall its
   gate and a house its door without anybody asking for it.
 - **Only the large lines are worth saving.** The same ones give the same town, on every
   machine and in a page.
@@ -28,10 +28,10 @@ town = build(lines_to_build(p.land), ground_of(p.land), plan_rules(p))
 |---|---|
 | `"town"` | a ring is a town with a wall, a line a village along that road |
 | `"forest"` | old trees, a path that winds through, and glades with a hut, a ring of stones or a pond |
-| `"cave"` | is left alone: [`cave`](../cave) digs it |
+| `"cave"` | is left alone: [`cave`](../../orbs/cave) digs it |
 | any other | as in `draw_land` |
 
-`castle_lines` is for a ring on any ground, also a rock of [`clay`](../clay): a wall with towers and a gate, a
+`castle_lines` is for a ring on any ground, also a rock of [`clay`](../../orbs/clay): a wall with towers and a gate, a
 keep with turrets and houses in between, that keep to where there is something to stand on. A dot is a tower. Build
 them with `castle_rules` `plain_castle_rules`.
 
@@ -44,7 +44,7 @@ Stone by stone a town is a hundred thousand pieces. `rebuild_near` in `rules` ma
 near finely and the rest plainly:
 
 ```orion
-_ = rebuild_near(edit built, lines_to_build(p.land), ground_of(p.land), plan_rules(p), plain_plan_rules(p), eye, 70, 3)
+_ = rebuild_near(edit built, lines_to_build(p.land), ground_of(p.land), plan_rules(p), plain_plan_rules(p), eye, 70, 3, town_minds)
 ```
 
 | | |
