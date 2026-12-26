@@ -2783,7 +2783,8 @@ type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list 
 
 # A lamp with shadows: which it is, where it stood and how far it reached when they were drawn,
 # how `strong` they are, since they come and go softly, and which faces are `left` to draw, a bit for each.
-type Slot: lamp: number, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32
+# `now` is where it stands, which its shadows may be a little behind.
+type Slot: lamp: number, now: Vec3, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32
 
 # How a list was the last time, and for how many pictures it has been the same.
 type KeptList: stamp: number, quiet: number
@@ -3860,7 +3861,9 @@ define choose_slots(edit r: Render, v: View, air: Air):
         w.rough = picture(size * 3, size * 2, [])
     # A program may hand over its lamps in another order each time, so they are known by where they are.
     loop k, s in w.slots:
-        if s.lamp >= 0: w.slots[k] = Slot{..s, lamp: lamp_close_to(all, s)}
+        if s.lamp >= 0:
+            n = lamp_close_to(all, s.lamp, s.now)
+            w.slots[k] = Slot{..s, lamp: n, now: if n < 0 then s.now else all[n].at}
     edit worths = loop l in all: collect lamp_worth(l, v.eye.from, air.ahead)
     loop s in w.slots:
         if s.lamp >= 0: worths[s.lamp] = worths[s.lamp] * 1.5
@@ -3877,19 +3880,46 @@ define choose_slots(edit r: Render, v: View, air: Air):
         if not any(w.slots, (s: Slot) -> truth: s.lamp is n):
             loop k, s in w.slots:
                 if s.lamp < 0:
-                    w.slots[k] = Slot{..no_slot(), lamp: n, at: all[n].at, reach: all[n].reach, left: all_faces}
+                    w.slots[k] = Slot{..no_slot(), lamp: n, now: all[n].at, at: all[n].at, reach: all[n].reach, left: all_faces}
                     break
     r.lit_by = w
 
-define no_slot() -> Slot: Slot{lamp: -1, at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0}
+define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0}
 
-# The lamp that `s` had in the picture before, or -1.
-define lamp_close_to(all: list of Lamp, s: Slot) -> number:
-    if s.lamp < length(all):
-        if distance(all[s.lamp].at, s.at) < 0.6: return s.lamp
+# The lamp that was number `n` and stood at `was` in the picture before, or -1.
+define lamp_close_to(all: list of Lamp, n: number, was: Vec3) -> number:
+    if n < length(all):
+        if distance(all[n].at, was) < 0.6: return n
     loop i, l in all:
-        if distance(l.at, s.at) < 0.6: return i
+        if distance(l.at, was) < 0.6: return i
     -1
+
+# Lamps that are carried about are drawn whole each time, or their six faces would not fit, and so only a few of them
+# in one picture: at most `most`, those first whose shadows are the farthest behind in what matters most to the eye.
+define to_follow(slots: list of Slot, all: list of Lamp, eye: Vec3, ahead: Vec3, waits: f32, most: number) -> list of number:
+    most_worth((loop s in slots: collect if s.lamp < 0 or s.age < waits then 0 else far_behind(s, all[s.lamp]) * (0.001 + lamp_worth(all[s.lamp], eye, ahead))), most)
+
+# How far a lamp has gone since its shadows were drawn, or 0 when they are as good as right. A flame that flickers
+# reaches a little farther or shorter all the time.
+define far_behind(s: Slot, l: Lamp) -> f32:
+    away = distance(l.at, s.at)
+    other = abs(l.reach - s.reach) > s.reach * 0.1
+    if away <= 0.03 and not other then 0 else if other then away + 0.1 else away
+
+define test_lamps_that_are_carried_take_turns():
+    # Ten that walk, some far from the eye: one of them in each picture, and nobody is left behind for long.
+    edit slots = loop k in 0 until 10: collect Slot{..no_slot(), lamp: k, at: vec3(k * 2, 1, 0), reach: 6, drawn: true, age: 1}
+    edit most: f32 = 0
+    loop i in 0 until 200:
+        all = loop k in 0 until 10: collect Lamp{at: vec3(k * 2, 1, 0 - i * 0.03), reach: 6 + i % 3 * 0.1, colour: vec3(5, 4, 2)}
+        turn = to_follow(slots, all, vec3(0, 2, 8), vec3(0, 0, -1), 0, 1)
+        require length(turn) <= 1
+        loop k in turn: slots[k] = Slot{..slots[k], at: all[k].at}
+        loop s in slots: most = max(most, distance(s.at, all[s.lamp].at))
+    require most < 1.2
+    # One that stands still is let alone, whatever its flame does, and so is one that was drawn just now.
+    require to_follow([slots[0]], [Lamp{at: slots[0].at, reach: 6.3, colour: vec3(5, 4, 2)}], vec3(0, 2, 8), vec3(0, 0, -1), 0, 1) is []
+    require to_follow([Slot{..slots[0], age: 0}], [Lamp{at: vec3(3, 1, 0), reach: 6, colour: vec3(5, 4, 2)}], vec3(0, 2, 8), vec3(0, 0, -1), 0.06, 1) is []
 
 # Which faces of which slot are drawn now.
 type Facing: slot: number, faces: list of number
@@ -3907,14 +3937,13 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
     if standing is not r.lit_by.standing or v.step is 0:
         r.lit_by.slots = loop s in r.lit_by.slots: collect if s.lamp >= 0 then Slot{..s, left: all_faces} else s
         r.lit_by.standing = standing
-    # One that is carried about is drawn whole each time, or its six faces would not fit.
-    waits = if faces_now(r, v) is 1 then 0.06 else 0.015
-    loop k, s in r.lit_by.slots:
-        if s.lamp >= 0:
-            l = r.lit_by.all[s.lamp]
-            if (distance(l.at, s.at) > 0.03 or l.reach is not s.reach) and (s.age >= waits or v.step is 0):
-                r.lit_by.slots[k] = Slot{..s, at: l.at, reach: l.reach, left: all_faces, age: 0}
-                draw_faces(edit r, v, air, Facing{slot: k, faces: [0, 1, 2, 3, 4, 5]}, still, moving, moves)
+    few = faces_now(r, v) is 1
+    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, if few then 0.06 else 0.015, if few then 1 else 4)
+    loop k in follow:
+        s = r.lit_by.slots[k]
+        l = r.lit_by.all[s.lamp]
+        r.lit_by.slots[k] = Slot{..s, at: l.at, reach: l.reach, left: all_faces, age: 0}
+        draw_faces(edit r, v, air, Facing{slot: k, faces: [0, 1, 2, 3, 4, 5]}, still, moving, moves)
     edit rest = faces_now(r, v)
     loop k, s in r.lit_by.slots:
         if s.lamp >= 0 and s.left > 0 and rest > 0:
