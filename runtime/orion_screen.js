@@ -376,7 +376,9 @@ function screenCard(device, adapter, canvas, canWait) {
   const gifts = [];
   let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, fresh = false, once = false, passFlat = false, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
-  let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0;
+  let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0, waits = null;
+  // What `orionMeter` leaves out to see what it costs: a look by its name, or a function of the shaders.
+  const left = { look: '', cut: '' };
   // Every buffer and picture has a number of its own, for the groups that are kept.
   let numbers = 0, sends = 0, shown = 0;
   const groups = new Map();
@@ -580,14 +582,26 @@ function screenCard(device, adapter, canvas, canWait) {
       device.queue.onSubmittedWorkDone().then(() => {
         behind--;
         tally.took = performance.now() - since;
+        const next = waits;
+        waits = null;
+        if (next) next();
       }, () => {});   // the card was lost
     },
     // The browser takes picture after picture whether or not the card keeps up. A new one
-    // waits until at most one is left, so that the time between them is what they take.
+    // waits until at most one is left, so that the time between them is what they take. It is begun
+    // at once then: at the screen's next turn the card would have run out of things to do.
     late: () => behind > 1,
+    whenDone: (then) => { waits = then; },
     tally,
     clock,
     canvas,
+    // The looks that were drawn lately, and a picture without one of them or without a function.
+    drawnLooks: () => things.filter((it) => it?.kind === 3 && it.used > shown - 60),
+    async leave(look, cut) {
+      if (cut) for (const it of this.drawnLooks()) await it.cut(cut);
+      left.look = look;
+      left.cut = cut;
+    },
     // The picture things are drawn in, which is smaller for a card that is late: of those with
     // light in them and shaped as the screen, the one that is drawn on the most. What is gathered
     // over many pictures is as large as the screen, and drawn on once in each.
@@ -680,16 +694,24 @@ function screenCard(device, adapter, canvas, canWait) {
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
       // A pipeline is for one kind of picture. Those it is said to be for are made beforehand, the other one when it is needed.
       const made = {};
-      const plan = (format, flat) => ({
+      const plan = (format, flat, painted = module) => ({
         layout: it.layout,
         vertex,
-        fragment: { module, targets: [{ format, blend }] },
+        fragment: { module: painted, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
         depthStencil: flat ? undefined : { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
       });
       // One that went wrong is made once more when it is used, and then the page says why.
       it.deep = deep;
-      it.pipeline = (format, flat) => (made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
+      it.pipeline = (format, flat) => (left.cut && made[`${format} ${flat} ${left.cut}`]) || (made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
+      it.pixels = pixels;
+      // The same look for the kinds it is drawn on, without what the function `name` does.
+      it.cut = async (name) => {
+        const less = shaderWithout(pixels, name), kinds = Object.keys(made).filter((kind) => kind.split(' ').length === 2);
+        if (!less) return;
+        const painted = device.createShaderModule({ code: less });
+        for (const kind of kinds) made[`${kind} ${name}`] ||= await device.createRenderPipelineAsync(plan(kind.split(' ')[0], kind.endsWith('true'), painted));
+      };
       // What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there.
       const sorts = deep ? [false] : how & 4 ? [true] : [false, true];
       for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT])
@@ -745,13 +767,15 @@ function screenCard(device, adapter, canvas, canWait) {
     draw(look, corners, items) {
       this.ready(look);
       tally.drawn(things[look].name, thing(target), corners / 3 * items);
-      pass.draw(corners, items);
+      things[look].used = shown;
+      if (left.look !== things[look].name) pass.draw(corners, items);
     },
     drawCounted(look, counted) {
       this.ready(look);
       tally.drawn(things[look].name, thing(target), 0);
       things[counted].given = sends;
-      pass.drawIndirect(things[counted].buffer, 0);
+      things[look].used = shown;
+      if (left.look !== things[look].name) pass.drawIndirect(things[counted].buffer, 0);
     },
     // One after the other, each sees what those before it wrote, so they can share a pass.
     counts(work, turns = 0) {
@@ -790,6 +814,26 @@ function screenCard(device, adapter, canvas, canWait) {
 }
 
 // The function that a shader was made of is told in its first line.
+// The functions of a shader: name, answer, and where the body is. orbs/shader writes the name after each.
+const shaderParts = (text) => [...text.matchAll(/^fn (o\d+)\([^\n]*?(?: -> (\w+))? \{\n([^]*?)^\} \/\/ (\w+)$/gm)].map((m) => ({ own: m[1], answer: m[2], body: m[3], name: m[4], at: m.index, end: m.index + m[0].length }));
+// With one function that answers nothing at once, or '' where there is none by that name.
+const shaderWithout = (text, name) => {
+  const them = shaderParts(text).filter((it) => it.name === name && it.answer);
+  for (const it of them.reverse()) {
+    const head = text.slice(it.at, text.indexOf('{\n', it.at) + 2);
+    text = `${text.slice(0, it.at)}${head}return ${it.answer}();\n}${text.slice(it.end)}`;
+  }
+  return them.length ? text : '';
+};
+// Those that do the most in a shader, counted in lines with all they call in turn. The last is all of it.
+const shaderHeavy = (text, many) => {
+  const parts = shaderParts(text), sums = {}, by = {};
+  for (const it of parts) {
+    sums[it.own] = it.body.split('\n').length + [...it.body.matchAll(/\b(o\d+)\(/g)].reduce((sum, m) => sum + (sums[m[1]] || 0), 0);
+    by[it.name] = Math.max(by[it.name] || 0, sums[it.own]);
+  }
+  return Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, many).map(([name]) => name);
+};
 const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
 
 // What is asked of the card for a picture. `now` is the picture that is made, `last` the one
@@ -829,7 +873,7 @@ function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    on: false, parts: new Map(), whole: 0,
+    on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(),
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
     pass(where) {
@@ -850,7 +894,7 @@ function passClock(device) {
     // The picture is written down. The answer is to be called when it is sent.
     end(encoder) {
       const mine = names;
-      const wanted = able && clock.on && !busy && ++shown % 8 === 0;
+      const wanted = able && clock.on && !busy && ++shown % clock.every === 0;
       if (wanted) set ||= device.createQuerySet({ type: 'timestamp', count: most * 2 });
       names = wanted ? [] : null;
       if (!mine?.length || !encoder) return () => {};
@@ -868,6 +912,8 @@ function passClock(device) {
     },
     add(passes, times) {
       const now = new Map();
+      let sum = 0;
+      for (const it of passes) if (it.all.size > 1) for (const name of it.all) clock.shared.add(name);
       // A card may say that a pass has begun while it still waits for the one before. That time is
       // of the one before, and is not to be counted twice.
       let first = times[0], last = times[0];
@@ -877,9 +923,12 @@ function passClock(device) {
         if (from < first) first = from;
         const since = from > last ? from : last;
         const all = [...it.all], name = (it.name || (all.length > 3 ? `${all.slice(0, 2).join(', ')} +${all.length - 2}` : all.join(', ')) || 'clear') + it.where;
-        now.set(name, (now.get(name) || 0) + (to > since ? Number(to - since) / 1e6 : 0));
+        const took = to > since ? Number(to - since) / 1e6 : 0;
+        sum += took;
+        now.set(name, (now.get(name) || 0) + took);
         if (to > last) last = to;
       });
+      clock.told?.(sum);
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       const part = clock.parts.size ? 0.2 : 1;
       for (const name of new Set([...clock.parts.keys(), ...now.keys()])) {
@@ -906,7 +955,7 @@ function passClock(device) {
 const orionMeter = {
   card: null, box: null, open: false, since: 0, turns: 0, own: 0, worst: 0,
   // The last pictures: how long since the one before, and what the program worked, in ms.
-  past: [], ended: 0, ask: null, held: null, picked: -1,
+  past: [], ended: 0, ask: null, held: null, picked: -1, trial: null,
   // `ask` answers with a text of runtime/times.c, or nothing where that is not built in.
   show(card, top, ask) {
     this.card = card;
@@ -930,8 +979,17 @@ const orionMeter = {
       if (this.picked < 0) this.held = null;
       this.tell();
     });
-    this.box.append(this.strip, this.words);
+    this.all = document.createElement('span');
+    this.all.style.cssText = 'display:none;margin:8px 0 4px;padding:9px 14px;border-radius:9px;background:#f7b731;color:#000;text-align:center;cursor:pointer';
+    this.all.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!this.trial) this.measure();
+      else if (this.trial.done) navigator.clipboard?.writeText(this.trial.text).then(() => { this.all.textContent = '✓'; }, () => {});
+    });
+    this.box.append(this.strip, this.words, this.all);
     this.box.addEventListener('click', () => {
+      if (this.trial && !this.trial.done) return;
+      this.trial = null;
       this.open = !this.open;
       this.held = null;
       if (this.card) this.card.clock.on = this.open;
@@ -989,6 +1047,65 @@ const orionMeter = {
     to.fillStyle = '#fffb';
     to.fillRect(0, high / 2, strip.width, 1);
   },
+  // Leaves out one part of the picture at a time, looks and what their shaders do, and says how much
+  // less the card worked. Before and after each it measures all of it, for a game goes on meanwhile.
+  async measure() {
+    const { card } = this, { clock } = card, sv = this.swedish(), trial = { done: false, text: '' };
+    this.trial = trial;
+    const tell = (text) => { trial.text = text; this.tell(); };
+    const middle = (all) => { const few = [...all].sort((a, b) => a - b).slice(all.length >> 2, all.length - (all.length >> 2)); return few.reduce((a, b) => a + b, 0) / few.length; };
+    // The first ones after a change were sent before it.
+    const sample = (many) => new Promise((done) => {
+      const all = [], since = performance.now(), end = () => { clearInterval(watch); clock.told = null; done(all.length > 3 ? middle(all.slice(2)) : NaN); };
+      const watch = setInterval(() => { if (performance.now() - since > 6000) end(); }, 500);
+      clock.told = (took) => { if (all.push(took) === many + 2) end(); };
+    });
+    const costs = [];
+    clock.shared.clear();
+    clock.every = 1;
+    try {
+      let all = await sample(16);
+      if (Number.isNaN(all)) return tell(sv ? 'Kortet säger inte hur länge det arbetar.' : 'The card does not say how long it works.');
+      const first = all, waits = 1000 / this.pictures, size = card.drawn();
+      const without = async (kind, name, look, cut) => {
+        await card.leave(look, cut);
+        const less = await sample(12);
+        await card.leave('', '');
+        const after = await sample(8);
+        costs.push({ kind, name, took: (all + after) / 2 - less });
+        all = after;
+      };
+      // What has a pass of its own has its time already.
+      const looks = card.drawnLooks(), turns = [...clock.shared].map((name) => ['look', name, name, '']);
+      for (let i = 0; i < turns.length; i++) {
+        tell(`${sv ? 'Mäter' : 'Measures'} ${i + 1}/${turns.length + 24}: ${turns[i][1]}`);
+        await without(...turns[i]);
+      }
+      // What the dearest of them spends it on.
+      const dearest = [...costs].sort((a, b) => b.took - a.took)[0]?.name || looks.find((it) => clock.top(1).most[0]?.[0].startsWith(it.name))?.name;
+      const inside = looks.find((it) => it.name === dearest);
+      const cuts = inside ? shaderHeavy(inside.pixels, 24) : [];
+      for (let i = 0; i < cuts.length; i++) {
+        tell(`${sv ? 'Mäter' : 'Measures'} ${turns.length + i + 1}/${turns.length + cuts.length}: ${cuts[i].replaceAll('_', ' ')}`);
+        await without('cut', cuts[i].replaceAll('_', ' '), '', cuts[i]);
+      }
+      const ms = (x) => `${x.toFixed(1)} ms`, lines = (kind) => costs.filter((it) => it.kind === kind && it.took >= 0.05).sort((a, b) => b.took - a.took).map((it) => `${it.name}  ${ms(it.took)}`);
+      const idle = waits - Math.max(first, this.took);
+      tell([card.name(), `${size.width} × ${size.height}, ${Math.round(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`,
+        `${sv ? 'En bild tar' : 'A picture takes'} ${ms(waits)}: ${sv ? 'kortet' : 'card'} ${ms(first)}, ${sv ? 'programmet' : 'program'} ${ms(this.took)}, ${sv ? 'väntan' : 'waiting'} ${ms(Math.max(idle, 0))}`,
+        '', sv ? 'Så mycket mindre utan:' : 'So much less without:', ...lines('look'),
+        '', `${sv ? 'Inne i' : 'Inside'} ${dearest}:`, ...lines('cut')].join('\n'));
+    } catch (e) {
+      tell(String(e?.message || e));
+    } finally {
+      clock.every = 8;
+      clock.told = null;
+      card.leave('', '');
+      trial.done = true;
+      this.tell();
+    }
+  },
+  swedish: () => document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'),
   // All that is known, as text. What is measured by function begins anew each time it is asked.
   text() {
     const { most } = this.card ? this.card.clock.top(40) : { most: [] };
@@ -997,9 +1114,16 @@ const orionMeter = {
   tell() {
     if (this.pictures === undefined) return;
     this.strip.style.display = this.open ? 'block' : 'none';
-    const sv = document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'), n = (x) => Math.round(x);
+    const sv = this.swedish(), n = (x) => Math.round(x);
     const rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`;
+    this.all.style.display = this.open && this.card && (!this.trial || this.trial.done) ? 'block' : 'none';
+    this.all.textContent = this.trial ? (sv ? 'Kopiera' : 'Copy') : sv ? 'Mät allt' : 'Measure all';
     if (!this.open || !this.card) { this.words.textContent = rate; return; }
+    if (this.trial) {
+      this.strip.style.display = 'none';
+      this.words.textContent = this.trial.text;
+      return;
+    }
     const { tally } = this.card, size = this.card.drawn(), { canvas } = this.card;
     const { clock } = this.card, { most, rest } = clock.top(12), ms = (x) => `${x.toFixed(1)} ms`;
     const parts = most.length ? ['', `${sv ? 'Kortet arbetar' : 'The card works'} ${ms(clock.whole)}`, ...most.map(([name, took]) => `${name}  ${ms(took)}`), `${sv ? 'resten' : 'the rest'}  ${ms(rest)}`] : [];
@@ -1217,7 +1341,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     }
     // Also when no picture is made this time, so that a short press is not missed.
     page.pads();
-    if (card && card.late()) return soon(turn);
+    if (card && card.late()) {
+      // Whichever comes first: a card that is lost is never done.
+      let begun = false;
+      const once = () => { if (!begun) { begun = true; turn(); } };
+      card.whenDone(once);
+      return soon(once);
+    }
     page.fit();
     page.begin();
     const since = performance.now();
