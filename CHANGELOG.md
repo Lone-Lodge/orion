@@ -12,6 +12,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
   instead of 14, and the worst of them about 40 instead of 110. Its towns, roads and goods are made that way too: on the
   way to the next town a picture takes 5 ms instead of 12.
+  `path` makes its map and finds its ways on other cores, and gives the same answer every time.
 - **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
   rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
   and forests, and the towns and woods of `examples/continent` are dressed with them.

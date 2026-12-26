@@ -27,6 +27,8 @@ once in every step, and a new `goal` may be set at any time.
   itself when a way opens. `can_reach` is known already, so asking costs next to nothing.
 - **Nobody walks into anybody.** Those who meet both give way, and to the same side. Who has
   come steps aside for the others, and who has been held up for long squeezes through.
+- **Other cores do the work.** Squares of the map and ways are begun some steps before they are
+  wanted ([`aside`](../aside)), and taken in at a given step, never sooner.
 - **The answer is the same every time**, on one core, on all of them and on the web. `Paths`
   is a value: `kept = g` keeps the moment, and squares that are alike are shared.
 
@@ -66,7 +68,9 @@ the height of the water. Set them before the first `survey`.
 In a village of 6,000 stones, 68 by 64 metres, on four cores of a cloud machine: the whole
 map 15 ms once, then nearly nothing until something changes. A way across it is found in
 less than a millisecond, and sixty who walk take half of one in a step. `plans` is how many
-get a new way in one step, and `tiles` how many squares are made again.
+get a new way in one step, and `tiles` how many squares are made again. In a page, with houses
+that fall all the time, a step of `examples/seekers` takes 4.0 ms instead of 5.1, and the heavy
+ones 6.5 instead of 9.
 
 ## What it does not do
 
