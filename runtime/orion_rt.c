@@ -155,6 +155,21 @@ static void lock_give(thread_lock *lock) { pthread_mutex_unlock(lock); }
 /* For whoever takes a free place among the open files or child processes. */
 static thread_lock handle_lock = THREAD_LOCK_NEW;
 
+/* What stopped the program, in the words it was told with, for whoever has asked to be
+ * called when it stops (fault.c). */
+static char stop_words[600];
+void (*orion_failing)(const char *why) = NULL;
+static void has_failed(void) {
+    void (*told)(const char *) = orion_failing;
+    orion_failing = NULL;
+    if (told) told(stop_words);
+}
+#define STOP_SAY(where, ...) do { \
+        size_t said_ = strlen(stop_words); \
+        snprintf(stop_words + said_, sizeof stop_words - said_, __VA_ARGS__); \
+        fprintf(where, __VA_ARGS__); \
+    } while (0)
+
 /* Several turns may fail at once. The first one here says why and ends the
  * program; the others wait for that. */
 static void trap_enter(void) {
@@ -406,7 +421,7 @@ static void slot_wrong_kind(const char *key, long long kind, const char *wanted)
     static const char *const held[] = {
         "a whole number", "a number with decimals", "text, a list or a table"};
     fflush(stdout);
-    fprintf(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
+    STOP_SAY(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
             key, held[kind], wanted);
     orion_trail_note_trap();
     exit(70);
@@ -677,7 +692,7 @@ long long text_is_number(const char *s) {
 
 static void not_a_number(const char *s, const char *what) {
     trap_enter();
-    printf("orion: \"%s\" is not %s\n", s, what);
+    STOP_SAY(stdout, "orion: \"%s\" is not %s\n", s, what);
     orion_trail_note_trap();
     exit(70);
 }
@@ -685,7 +700,7 @@ static void not_a_number(const char *s, const char *what) {
 /* An orb stops the program and says why. */
 long long stop_with(const char *why) {
     trap_enter();
-    printf("orion: %s\n", why);
+    STOP_SAY(stdout, "orion: %s\n", why);
     orion_trail_note_trap();
     exit(70);
 }
@@ -1021,7 +1036,7 @@ long long orion_trail_note_trap(void);
 static void orion_contract_fail(const char *kind, const char *where) {
     trap_enter();
     fflush(stdout);
-    fprintf(stderr, "orion: %s failed at %s\n", kind, where);
+    STOP_SAY(stderr, "orion: %s failed at %s\n", kind, where);
     orion_trail_note_trap();
     fflush(stderr);
     exit(70);
@@ -1110,6 +1125,7 @@ long long orion_trail_note_trap(void) {
     long long n = orion_trail_print();
     orion_dbg_locals_print();
     fflush(stderr);
+    has_failed();
     return n;
 }
 
@@ -1133,45 +1149,45 @@ void (*orion_stopping)(void) = NULL;
 /* What stops a program that asks for what cannot be had. `where` is the place
  * in the source, or NULL where the runtime itself asked. */
 static void orion_stop_at(const char *where) {
-    if (where) printf(" at %s", where);
-    printf("\n");
+    if (where) STOP_SAY(stdout, " at %s", where);
+    STOP_SAY(stdout, "\n");
     orion_trail_note_trap();
     exit(70);
 }
 void orion_no_key_at(const char *key, const char *where) {
     trap_enter();
-    printf("orion: no key \"%s\" in the table", key);
+    STOP_SAY(stdout, "orion: no key \"%s\" in the table", key);
     orion_stop_at(where);
 }
 void orion_no_key_ik_at(long long key, const char *where) {
     trap_enter();
-    printf("orion: no key %lld in the table", key);
+    STOP_SAY(stdout, "orion: no key %lld in the table", key);
     orion_stop_at(where);
 }
 void orion_no_item_at(long long idx, long long len, const char *where) {
     trap_enter();
-    printf("orion: list index %lld out of range (len %lld)", idx, len);
+    STOP_SAY(stdout, "orion: list index %lld out of range (len %lld)", idx, len);
     orion_stop_at(where);
 }
 void orion_no_byte_at(long long idx, long long len, const char *where) {
     trap_enter();
-    printf("orion: byte %lld is outside the text (it has %lld)", idx, len);
+    STOP_SAY(stdout, "orion: byte %lld is outside the text (it has %lld)", idx, len);
     orion_stop_at(where);
 }
 void orion_by_zero_at(long long rest, const char *where) {
     trap_enter();
-    printf("orion: %s by zero", rest ? "modulo" : "division");
+    STOP_SAY(stdout, "orion: %s by zero", rest ? "modulo" : "division");
     orion_stop_at(where);
 }
 void orion_not_whole_at(double x, const char *where) {
     trap_enter();
-    printf("orion: %g does not fit in a whole number", x);
+    STOP_SAY(stdout, "orion: %g does not fit in a whole number", x);
     orion_stop_at(where);
 }
 void orion_no_room_at(long long a, long long b, long long op, const char *where) {
     trap_enter();
-    if (op == '<' || op == '>') printf("orion: cannot shift by %lld, only by 0 to 63", b);
-    else printf("orion: %lld %c %lld does not fit in a whole number", a, (char)op, b);
+    if (op == '<' || op == '>') STOP_SAY(stdout, "orion: cannot shift by %lld, only by 0 to 63", b);
+    else STOP_SAY(stdout, "orion: %lld %c %lld does not fit in a whole number", a, (char)op, b);
     orion_stop_at(where);
 }
 /* What a program built by an older compiler calls. */
@@ -1456,6 +1472,8 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
             }
         }
     }
+    snprintf(stop_words, sizeof stop_words, "%s at %s", orion_exc_name(info->ExceptionRecord->ExceptionCode), sym);
+    has_failed();
     if (orion_stopping) orion_stopping();
     return EXCEPTION_CONTINUE_SEARCH; /* still crash, still WER */
 }
@@ -4213,6 +4231,7 @@ PAGE(int, host_save_size, (const char *name, int n))
 PAGE(void, host_save_get, (char *to))
 PAGE(int, host_save_names, (const char *game, int n))
 PAGE(void, host_save_drop, (const char *name, int n))
+PAGE(int, host_given_size, (void))
 #undef PAGE
 long long save_put(const char *name, const char *bytes) {
     return host_save_put(name, (int)strlen(name), bytes, (int)orion_tlen_c(bytes));
@@ -4229,6 +4248,11 @@ const char *save_get(const char *name) { return save_fetch(host_save_size(name, 
 const char *save_names(const char *game) { return save_fetch(host_save_names(game, (int)strlen(game))); }
 long long save_drop(const char *name) { host_save_drop(name, (int)strlen(name)); return 0; }
 const char *save_folder(void) { return orion_text_empty(); }
+/* A page has no folders. What its reader drops on it comes one file at a time, as the
+ * path, a new line and the bytes, for orbs/assets. */
+const char *folder_files(const char *folder) { (void)folder; return orion_text_empty(); }
+const char *folder_beside(const char *name) { (void)name; return orion_text_empty(); }
+const char *given_next(void) { return save_fetch(host_given_size()); }
 #else
 #if defined(_WIN32)
 #include <direct.h>
@@ -4306,6 +4330,88 @@ const char *save_folder(void) {
     save_root(root);
     return orion_text_from_c(root);
 }
+
+/* ---- A folder from somebody else (orbs/assets) -------------------------------
+ * Every plain file in it and in the folders under it, with `/` between the parts and a
+ * new line after each. A link is passed over, so that what comes out lies in the folder. */
+#define FOLDER_DEEP 8
+#define FOLDER_FILES 4096
+typedef struct { char *out; size_t len, cap; int count; } folder_found;
+static void folder_add(folder_found *f, const char *path) {
+    size_t n = strlen(path);
+    if (f->count >= FOLDER_FILES || strchr(path, '\n')) return;
+    if (f->len + n + 2 > f->cap) {
+        char *more = (char *)realloc(f->out, (f->cap + n) * 2);
+        if (!more) return;
+        f->out = more;
+        f->cap = (f->cap + n) * 2;
+    }
+    memcpy(f->out + f->len, path, n);
+    f->len += n;
+    f->out[f->len++] = '\n';
+    f->count++;
+}
+static void folder_walk(folder_found *f, const char *folder, const char *inside, int deep) {
+    char full[SAVE_PATH], path[SAVE_PATH];
+    if (deep > FOLDER_DEEP || f->count >= FOLDER_FILES) return;
+#if defined(_WIN32)
+    WIN32_FIND_DATAA it;
+    if (snprintf(full, sizeof full, "%s/%s*", folder, inside) >= (int)sizeof full) return;
+    HANDLE all = FindFirstFileA(full, &it);
+    if (all == INVALID_HANDLE_VALUE) return;
+    do {
+        const char *name = it.cFileName;
+        int is_folder = (it.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        int is_file = !is_folder;
+        if (it.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+#else
+    if (snprintf(full, sizeof full, "%s/%s", folder, inside) >= (int)sizeof full) return;
+    DIR *all = opendir(full);
+    struct dirent *it;
+    if (!all) return;
+    while ((it = readdir(all))) {
+        const char *name = it->d_name;
+        struct stat st;
+        if (snprintf(full, sizeof full, "%s/%s%s", folder, inside, name) >= (int)sizeof full || lstat(full, &st) != 0) continue;
+        int is_folder = S_ISDIR(st.st_mode), is_file = S_ISREG(st.st_mode);
+#endif
+        if (name[0] == '.' || snprintf(path, sizeof path, "%s%s%s", inside, name, is_folder ? "/" : "") >= (int)sizeof path) continue;
+        if (is_folder) folder_walk(f, folder, path, deep + 1);
+        else if (is_file) folder_add(f, path);
+#if defined(_WIN32)
+    } while (FindNextFileA(all, &it));
+    FindClose(all);
+#else
+    }
+    closedir(all);
+#endif
+}
+static const char *folder_files_live(const char *folder) {
+    folder_found f = { (char *)malloc(1024), 0, 1024, 0 };
+    if (!f.out) return orion_text_empty();
+    folder_walk(&f, folder, "", 0);
+    char *out = orion_text_alloc((long long)f.len);
+    memcpy(out, f.out, f.len);
+    out[f.len] = 0;
+    free(f.out);
+    return out;
+}
+const char *folder_files(const char *folder) { return orion_fx_text("ff", folder_files_live, folder); }
+
+static int folder_is_there(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+}
+/* The folder of that name beside the program, or where it was started, or "". */
+static const char *folder_beside_live(const char *name) {
+    char path[SAVE_PATH];
+    int n = snprintf(path, sizeof path, "%s", host_self_exe());
+    while (n > 0 && n < SAVE_PATH && path[n - 1] != '/' && path[n - 1] != '\\') n--;
+    if (n > 0 && n < SAVE_PATH && snprintf(path + n, sizeof path - (size_t)n, "%s", name) < SAVE_PATH - n && folder_is_there(path)) return orion_text_from_c(path);
+    return folder_is_there(name) ? orion_text_from_c(name) : orion_text_empty();
+}
+const char *folder_beside(const char *name) { return orion_fx_text("fb", folder_beside_live, name); }
+const char *given_next(void) { return orion_text_empty(); }
 #endif
 
 /* Numbers and bytes at a place in a text, for a value that is moved from one shape to

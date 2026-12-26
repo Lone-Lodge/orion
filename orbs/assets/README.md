@@ -27,3 +27,4 @@ loop path in arrivals(edit files):
 |---|---|
 | ask | `new_assets` `want` `arrivals` `refresh` `forget` |
 | look | `asset_or` `take_asset` `is_waiting` `is_missing` |
+| what the player brings | `folder_beside("mods")` `files_in(folder)`, without links and hidden files; `given_files()`, what was dropped on the page |
