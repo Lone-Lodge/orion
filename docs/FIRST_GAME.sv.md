@@ -12,6 +12,12 @@ skrivs det bara `orbit`.
 med samma namn i filen, så byt ut det mot det nya. Var i filen det står spelar ingen roll,
 men `use` ska stå överst.
 
+Typnamn skiljer på stora och små bokstäver. Guiden skriver egna typer med stor bokstav,
+som `Game`. Ett funktionsanrop hittar ett namn utan `use` om bara en orb exporterar det;
+lägg till `use` när flera orbar har samma namn. Listor delar innehållet när de får ett nytt
+namn. Ändras en delad lista kopieras innehållet en gång; en ensam lista kan ändras på plats.
+Argumenten i ett anrop räknas från vänster till höger, innan funktionen körs.
+
 ## 1. En värld av linjer
 
 Gör en tom mapp och lägg två filer i den. Den första är världen:
