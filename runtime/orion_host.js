@@ -223,6 +223,8 @@ function orionMeeting() {
     line.onmessage = ({ data }) => { if (typeof data !== 'string' && came.length < 4096) came.push({ place: Number(id), letter: new Uint8Array(data) }); };
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') ends(); };
     try {
+      // Who says nowhere that it can be reached is never given up by the browser, and would keep a place.
+      if (ways) setTimeout(() => { if (line.readyState !== 'open') ends(); }, 30000);
       if (ways) await pc.setRemoteDescription(sdpOf(ways, false));
       await pc.setLocalDescription();
       // A finder that does not answer is not waited for long.
