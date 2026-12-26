@@ -620,6 +620,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   count with.
 - **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
 - **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
+- **The people of `crowd` tell where they were** in the picture before, so they are not smeared when they walk.
+  `own_going` takes what has holes too, with `write_going`, and a pixel with holes is gone only where its fourth number is 0.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
