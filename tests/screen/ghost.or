@@ -1,0 +1,169 @@
+# What is held of the pictures before must never make any part of a picture worse than it is without them. Every
+# case here moves in its own way for some pictures, uneven in time as on a telephone. Then the last of them is held
+# against the same moment drawn with many samples and no picture before it, square by square, and so is one drawn
+# as coarsely but with nothing held. tools/screen_test.sh runs it.
+
+use gpu
+use mannequin
+use math
+use motion
+use os
+use render
+use shape
+
+wide = 256
+high = 320
+square = 16
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}: {says}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+define chance(i: number, k: number) -> f32: abs(sin(i * 12.9898 + k * 78.233) * 437.585453) % 1
+
+# How far apart two pictures are in each square.
+define apart(a: list of u32, b: list of u32) -> list of f32:
+    loop n in 0 until (wide // square) * (high // square):
+        edit sum = 0
+        loop j in 0 until square:
+            row = (n // (wide // square) * square + j) * wide + n % (wide // square) * square
+            loop i in row until row + square:
+                p = a[i] as number
+                q = b[i] as number
+                sum += abs(p % 256 - q % 256) + abs(p // 256 % 256 - q // 256 % 256) + abs(p // 65536 % 256 - q // 65536 % 256)
+        collect sum / (square * square * 3)
+
+# Ground with speckles, houses with beams, thin poles.
+define ground() -> list of Copy:
+    edit all: list of Copy = []
+    loop i in 0 until 1600:
+        c = chance(i, 1)
+        all = append(all, copy(vec3((i % 40 - 20) * 0.8, -0.05, i // 40 * 0.8 - 12), vec3(0.8, 0.1, 0.8), vec3(0.22 + c * 0.12, 0.42 + c * 0.2, 0.05)))
+    loop i in 0 until 30:
+        at = vec3(chance(i, 2) * 40 - 20, 0, chance(i, 3) * 30 + 5)
+        all = append(all, copy(add(at, vec3(0, 1.2, 0)), vec3(3, 2.4, 2.5), vec3(0.8, 0.7, 0.45)))
+        loop k in 0 until 5: all = append(all, copy(add(at, vec3(k * 0.7 - 1.4, 1.2, -1.27)), vec3(0.1, 2.4, 0.06), vec3(0.15, 0.07, 0.03)))
+    loop i in 0 until 4000: all = append(all, copy(vec3(chance(i, 11) * 16 - 8, 0.01, chance(i, 12) * 20 - 6), vec3(0.05 + chance(i, 13) * 0.07, 0.05 + chance(i, 14) * 0.12, 0.06), if i % 3 is 0 then vec3(0.8, 0.8, 0.75) else vec3(0.12, 0.2, 0.06)))
+    all
+
+# As a sail or a flag: new corners in each picture, and nobody says where they were.
+define sail(at: Vec3, time: f32) -> Mesh:
+    point = (i: number, j: number) -> Vec3: add(at, vec3(i * 0.1 - 0.8, j * 0.15 + 0.4, sin(i * 0.5 + time * 7) * 0.15))
+    corners = loop j in 0 until 11:
+        loop i in 0 until 17: collect Corner{at: point(i, j), facing: vec3(0, 0, -1), on: vec2(i / 16, j / 10)}
+    faces = loop j in 0 until 10:
+        loop i in 0 until 16:
+            n = j * 17 + i
+            collect Face{a: n as u32, b: (n + 17) as u32, c: (n + 1) as u32}
+            collect Face{a: (n + 1) as u32, b: (n + 17) as u32, c: (n + 18) as u32}
+    Mesh{corners: corners, faces: faces}
+
+define see_smoke(s: Surface, air: Air) -> Vec4:
+    c = finished(scale(s.paint, 1.5), s.place, air)
+    vec4(c.x, c.y, c.z, 0.5)
+
+# A form of its own, that nobody says anything of.
+define stand_odd(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
+    stand_whole(corner, item, corners, faces, items, air)
+
+define paint_odd(s: Surface, air: Air, near_shade: Picture, far_shade: Picture) -> Vec4:
+    facing = if dot(s.facing, air.ahead) > 0 then scale(s.facing, -1) else s.facing
+    sun = max(dot(norm(facing), air.sun), 0) * sun_at(s.place, facing, air, near_shade, far_shade)
+    finished(scale(s.paint, sun * 2 + 0.4), s.place, air)
+
+# As on a telephone or a computer, at the level they are drawn on there.
+define as_on(view: text, effort: Effort) -> Render:
+    if view is "computer" then Render{..new_render(0, effort), level: 3, highest: 3} else Render{..new_render(0, effort), dense: true, level: 2, highest: 2}
+
+type Case: name: text, eye: text, who: text, view: text
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    box = model(box_mesh(vec3(1, 1, 1)))
+    land = copies(box, keep_data(ground()), Material{..matte, grain: 0})
+    it = mannes_on_card(ask_body())
+    b = manne_build(it.manne, 1.8)
+    # As the ground, but of a form of its own that no depth is given for.
+    odd = Copies{..copies(box, keep_data([copy(vec3(2, 0.5, 3), vec3(0.5, 1, 0.5), vec3(0.7, 0.2, 0.1))]), matte), look: some(own_form(shader_of(stand_odd), shader_of(paint_odd)))}
+    bent = own_form(shader_of(stand_odd), shader_of(paint_odd))
+    bent_deep = own_depth(shader_of(stand_odd))
+    smoke = own_look(shader_of(see_smoke))
+    cases = [
+        Case{name: "nothing that moves", eye: "still", who: "nobody", view: "phone"},
+        Case{name: "one who walks past a still eye", eye: "still", who: "says", view: "phone"},
+        Case{name: "and says nothing", eye: "still", who: "silent", view: "phone"},
+        Case{name: "beside something without depth", eye: "still", who: "says odd", view: "phone"},
+        Case{name: "one who runs before an eye that follows", eye: "follows", who: "says runs", view: "phone"},
+        Case{name: "and says nothing there", eye: "follows", who: "silent runs", view: "phone"},
+        Case{name: "an eye that turns", eye: "turns", who: "says", view: "phone"},
+        Case{name: "an eye that comes nearer", eye: "zooms", who: "says", view: "phone"},
+        Case{name: "a sail", eye: "still", who: "sail", view: "phone"},
+        Case{name: "smoke before thin things", eye: "still", who: "smoke", view: "phone"},
+        Case{name: "one box that slides", eye: "still", who: "box", view: "phone"},
+        Case{name: "a still eye on a computer", eye: "still", who: "silent", view: "computer"},
+        Case{name: "a turning eye on a computer", eye: "turns", who: "says", view: "computer"},
+        Case{name: "a level that changes", eye: "still", who: "silent", view: "changes"}]
+    only = arguments()
+    plain = Effort{..middle(), dazzles: false, glow: false}
+    edit many = new_render(2, plain)
+    edit wrong = 0
+    loop c in cases:
+        if length(only) > 1 and not contains(c.name, only[1]): continue
+        runs = contains(c.who, "runs")
+        edit f = Figure{..figure(b, vec3(0, 0, 0), vec3(0, 0, 1)), wish: if runs then vec3(0, 0, 5) else vec3(1.4, 0, 0)}
+        edit o = feet_of(f)
+        edit r = as_on(c.view, plain)
+        edit once = as_on(c.view, plain)
+        edit time: f32 = 0
+        edit worst: f32 = 0
+        edit held: f32 = 0
+        edit alone: f32 = 0
+        loop i in 0 until 40:
+            step = 1 / 24 * (1 + (chance(i, 9) - 0.5) * 0.6)
+            time += step
+            w = walk_alone(f, o, (_p: Vec3) -> f32: 0, step)
+            f = w.figure
+            o = w.feet
+            if i < 20: continue
+            p = pose_of(f, o)
+            at = if runs then vec3(p.at.x, 1, p.at.z) else vec3(1.7, 1, 0)
+            turned = 3.14159 + (if c.eye is "turns" then (time - 0.8) * 0.9 else 0)
+            far = if c.eye is "zooms" then 12 - (time - 0.8) * 8 else 6
+            v = View{width: wide, height: high, dense: if c.view is "computer" then 1 else 2.8, time: time, step: step, eye: eye_round(at, turned, 0.3, far), light: Daylight{..day(12), clouds: 0}, lamps: []}
+            # What is lent lasts one picture, so it is made anew for each.
+            who = () -> list of Copies: if contains(c.who, "sail") then [Copies{..copies(model(sail(vec3(time * 1.2, 0, 0), time)), data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.7, 0.1, 0.1))]), matte), look: some(bent), depth: some(bent_deep)}]
+                else if c.who is "smoke" then [Copies{..copies(box, data(loop k in 0 until 6: collect copy(vec3(time * 1.5 + k * 0.3 - 0.8, 0.8 + k * 0.25, -1 - k * 0.1), vec3(0.4, 0.4, 0.4), vec3(0.4, 0.4, 0.45))), matte), look: some(smoke), shade: false}]
+                else if c.who is "box" then [copies(box, data([copy(vec3(time * 1.4 - 0.4, 0.7, 0), vec3(0.9, 1.4, 0.4), vec3(0.6, 0.05, 0.05))]), matte)]
+                else if c.who is "nobody" then []
+                else loop m in drawn_mannes(it, [manne_stand(b, p, vec3(0.6, 0.05, 0.05))]): collect if contains(c.who, "silent") then Copies{..m, went: none} else m
+            besides = [land] + (if contains(c.who, "odd") then [odd] else [])
+            if c.view is "changes" and i is 38: r.level = 1
+            draw_scene(edit r, v, besides + who())
+            if i < 37:
+                # Both look a little at the picture before for the light between things, and have none the first time.
+                if i is 36:
+                    draw_scene(edit many, v, besides + who())
+                    draw_scene(edit once, v, besides + who())
+                continue
+            seen = screen_pixels()
+            many.shades = []
+            draw_scene(edit many, v, besides + who())
+            truth_of_it = screen_pixels()
+            once.level = r.level
+            once.shades = []
+            see_anew(edit once)
+            draw_scene(edit once, v, besides + who())
+            mine = apart(seen, truth_of_it)
+            fresh = apart(screen_pixels(), truth_of_it)
+            loop n, e in mine:
+                worst = max(worst, e - fresh[n] * 1.2)
+                held += e
+                alone += fresh[n]
+        says = "{round(worst * 10) / 10} worse in the worst square, {round(held / alone * 100)} % of the fault of one picture in all"
+        wrong += tell(c.name, worst < 11 and held < alone * 1.02, says)
+    print_line("ghost: looked for")
+    wrong

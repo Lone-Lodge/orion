@@ -735,6 +735,9 @@ i64 gpu_takes(i64 format) {
     return format < PIXELS_BC7 || (format == PIXELS_ASTC || format == PIXELS_ASTC_PLAIN ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
 }
 
+/* A window is not shown brighter than white yet. */
+i64 gpu_peak(void) { return 1; }
+
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     if (w > card.limits.maxImageDimension2D || h > card.limits.maxImageDimension2D || layers > card.limits.maxImageArrayLayers)
         return fail("this card takes up to %u layers of pictures, up to %u pixels wide and high", card.limits.maxImageArrayLayers, card.limits.maxImageDimension2D);

@@ -553,6 +553,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`Render.gathering`** set to false draws each picture by itself, without help from the pictures before.
 - **`next_step` in `physics` takes all the time that has gone by**, and not one tick or two: somebody who runs no longer
   hops to and fro before an eye that follows when there are not just 60 pictures a second.
+- **Towns are kits** - `rules` builds what stands along a line, and knows nothing of walls and houses. Those are in the new
+  kit `town` (`draw_town`, `town_rules`, `plain_rules`), and `plan`, `sketch` and `country` lie in `kits/` too: write
+  `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
+  in place of `plain_land_rules`. A `Line` that is `stiff` is straight between its corners, and `drawn` takes the
+  size of any line.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
@@ -610,12 +615,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A function kept under a name** that an orb also has, as `drawn = (p: Part) -> Copies: ..`, was handed the defaults of the
+  orb's function, and refused.
 - **A line that calls a function two orbs give out** - whether it leaves an answer that nobody looks at is asked of the
   one that `use` names, and not of the other.
 - **`ability`** - rules that set each other off more and more no longer fill the memory, and no number in a book is too large to
   count with.
 - **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
 - **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
+- **The people of `crowd` tell where they were** in the picture before, so they are not smeared when they walk.
+  `own_going` takes what has holes too, with `write_going`, and a pixel with holes is gone only where its fourth number is 0.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
