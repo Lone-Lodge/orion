@@ -578,6 +578,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   a seventh smaller.
 - **A list of constants is made once** - `[1, 0, -1][i]`, and a list that a file names, lies in the program when it is only
   read, instead of being made anew at each use. Two whole games run 3 to 5 % faster.
+- **Crowds in `extras` cost less than half on the card**: there are six finenesses, and those far off have as many triangles as
+  they have pixels. `throng`, `extras` and `villagers` take a quarter less of the program's time.
+- **`render` goes back when finer pixels cost the 60 pictures a second it had**, on a computer as on a telephone.
 - **Towns are kits** - `rules` builds what stands along a line, and knows nothing of walls and houses. Those are in the new
   kit `town` (`draw_town`, `town_rules`, `plain_rules`), and `plan`, `sketch` and `country` lie in `kits/` too: write
   `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
