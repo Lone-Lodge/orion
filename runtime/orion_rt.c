@@ -3951,6 +3951,7 @@ PAGE(int, host_save_size, (const char *name, int n))
 PAGE(void, host_save_get, (char *to))
 PAGE(int, host_save_names, (const char *game, int n))
 PAGE(void, host_save_drop, (const char *name, int n))
+PAGE(int, host_given_size, (void))
 #undef PAGE
 long long save_put(const char *name, const char *bytes) {
     return host_save_put(name, (int)strlen(name), bytes, (int)orion_tlen_c(bytes));
@@ -3967,6 +3968,11 @@ const char *save_get(const char *name) { return save_fetch(host_save_size(name, 
 const char *save_names(const char *game) { return save_fetch(host_save_names(game, (int)strlen(game))); }
 long long save_drop(const char *name) { host_save_drop(name, (int)strlen(name)); return 0; }
 const char *save_folder(void) { return orion_text_empty(); }
+/* A page has no folders. What its reader drops on it comes one file at a time, as the
+ * path, a new line and the bytes, for orbs/assets. */
+const char *folder_files(const char *folder) { (void)folder; return orion_text_empty(); }
+const char *folder_beside(const char *name) { (void)name; return orion_text_empty(); }
+const char *given_next(void) { return save_fetch(host_given_size()); }
 #else
 #if defined(_WIN32)
 #include <direct.h>
@@ -4044,6 +4050,88 @@ const char *save_folder(void) {
     save_root(root);
     return orion_text_from_c(root);
 }
+
+/* ---- A folder from somebody else (orbs/assets) -------------------------------
+ * Every plain file in it and in the folders under it, with `/` between the parts and a
+ * new line after each. A link is passed over, so that what comes out lies in the folder. */
+#define FOLDER_DEEP 8
+#define FOLDER_FILES 4096
+typedef struct { char *out; size_t len, cap; int count; } folder_found;
+static void folder_add(folder_found *f, const char *path) {
+    size_t n = strlen(path);
+    if (f->count >= FOLDER_FILES || strchr(path, '\n')) return;
+    if (f->len + n + 2 > f->cap) {
+        char *more = (char *)realloc(f->out, (f->cap + n) * 2);
+        if (!more) return;
+        f->out = more;
+        f->cap = (f->cap + n) * 2;
+    }
+    memcpy(f->out + f->len, path, n);
+    f->len += n;
+    f->out[f->len++] = '\n';
+    f->count++;
+}
+static void folder_walk(folder_found *f, const char *folder, const char *inside, int deep) {
+    char full[SAVE_PATH], path[SAVE_PATH];
+    if (deep > FOLDER_DEEP || f->count >= FOLDER_FILES) return;
+#if defined(_WIN32)
+    WIN32_FIND_DATAA it;
+    if (snprintf(full, sizeof full, "%s/%s*", folder, inside) >= (int)sizeof full) return;
+    HANDLE all = FindFirstFileA(full, &it);
+    if (all == INVALID_HANDLE_VALUE) return;
+    do {
+        const char *name = it.cFileName;
+        int is_folder = (it.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        int is_file = !is_folder;
+        if (it.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+#else
+    if (snprintf(full, sizeof full, "%s/%s", folder, inside) >= (int)sizeof full) return;
+    DIR *all = opendir(full);
+    struct dirent *it;
+    if (!all) return;
+    while ((it = readdir(all))) {
+        const char *name = it->d_name;
+        struct stat st;
+        if (snprintf(full, sizeof full, "%s/%s%s", folder, inside, name) >= (int)sizeof full || lstat(full, &st) != 0) continue;
+        int is_folder = S_ISDIR(st.st_mode), is_file = S_ISREG(st.st_mode);
+#endif
+        if (name[0] == '.' || snprintf(path, sizeof path, "%s%s%s", inside, name, is_folder ? "/" : "") >= (int)sizeof path) continue;
+        if (is_folder) folder_walk(f, folder, path, deep + 1);
+        else if (is_file) folder_add(f, path);
+#if defined(_WIN32)
+    } while (FindNextFileA(all, &it));
+    FindClose(all);
+#else
+    }
+    closedir(all);
+#endif
+}
+static const char *folder_files_live(const char *folder) {
+    folder_found f = { (char *)malloc(1024), 0, 1024, 0 };
+    if (!f.out) return orion_text_empty();
+    folder_walk(&f, folder, "", 0);
+    char *out = orion_text_alloc((long long)f.len);
+    memcpy(out, f.out, f.len);
+    out[f.len] = 0;
+    free(f.out);
+    return out;
+}
+const char *folder_files(const char *folder) { return orion_fx_text("ff", folder_files_live, folder); }
+
+static int folder_is_there(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+}
+/* The folder of that name beside the program, or where it was started, or "". */
+static const char *folder_beside_live(const char *name) {
+    char path[SAVE_PATH];
+    int n = snprintf(path, sizeof path, "%s", host_self_exe());
+    while (n > 0 && n < SAVE_PATH && path[n - 1] != '/' && path[n - 1] != '\\') n--;
+    if (n > 0 && n < SAVE_PATH && snprintf(path + n, sizeof path - (size_t)n, "%s", name) < SAVE_PATH - n && folder_is_there(path)) return orion_text_from_c(path);
+    return folder_is_there(name) ? orion_text_from_c(name) : orion_text_empty();
+}
+const char *folder_beside(const char *name) { return orion_fx_text("fb", folder_beside_live, name); }
+const char *given_next(void) { return orion_text_empty(); }
 #endif
 
 /* Numbers and bytes at a place in a text, for a value that is moved from one shape to

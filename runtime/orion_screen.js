@@ -964,12 +964,25 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
       guarded = host.start(instance);
+      const wants = (name) => WebAssembly.Module.imports(module).some((i) => i.name === name);
+      // A large saved game is there from the first picture.
+      if (wants('host_save_size')) await host.ready;
+      // A page that never asks for files is let be.
+      if (wants('host_given_size')) {
+        const root = canvas.ownerDocument.defaultView;
+        root.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+        root.addEventListener('drop', (e) => {
+          if (e.defaultPrevented || !e.dataTransfer.files.length) return;
+          e.preventDefault();
+          host.give(e.dataTransfer).catch((why) => write(`orion: what was dropped cannot be read: ${why}\n`, false));
+        });
+      }
       if (live) live.begun(program);
       if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10);
       const code = await call('main');
-      if (open && first) first(guarded);
+      if (open && first) first(guarded, host.give);
       if (open) await firstPicture;
-      return { exports: guarded, code };
+      return { exports: guarded, code, give: host.give };
     },
   };
   if (live) {
