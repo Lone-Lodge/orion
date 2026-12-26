@@ -44,6 +44,8 @@ define main():
   the list it writes.
 - **`compute_counted(work, turns, given)`** takes only as many turns as a `work` has written
   in `turns` with `turns_for(n)`.
+- **`part_of_list(g, first, count)`** is a stretch of a kept list as a list by itself, so that
+  many short lists are written and counted by the card in one go.
 
 **What shaders read** is given in the order they ask, first those of the corners:
 
