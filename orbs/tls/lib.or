@@ -1,0 +1,484 @@
+# tls - what a server has to say for a browser to call its page secure: TLS 1.3, and of that only
+# the one way every browser knows (x25519, ChaCha20 and Poly1305, SHA-256).
+#
+#   edit line = new_tls(certificate, key_path, openssl)
+#   heard = tls_take(edit line, recv(call, 65536))     send_raw(call, heard.reply), read heard.said
+#   send_raw(call, tls_say(edit line, "HTTP/1.1 200 OK ..."))
+#
+# For trying things on the own network. It takes no care that how long a sum takes says nothing
+# of the key, so it is not for a server on the internet. See README.md.
+
+use os
+
+external define entropy_bytes(n: int) -> [int]
+
+type TlsStep: waits_for_hello, waits_for_finished, is_open, is_shut
+
+# The secrets of one way through a line: the key, what each number is mixed with, and how many
+# records have gone.
+type TlsWay: key: [number], mix: [number], sent: number
+
+public type Tls: step: TlsStep, came: [number], certificate: text, key_path: text, openssl: text, heard: [number], master: [number], client_secret: [number], reads: TlsWay, says: TlsWay, next_reads: TlsWay
+
+# `reply` is to be sent as it is, `said` is what the other end wrote.
+public type TlsHeard: reply: text, said: text
+
+# A line that somebody has just opened. `certificate` is the bytes of it (DER), `key_path` the
+# file with its key (P-256), which `openssl` signs with.
+public define new_tls(certificate: text, key_path: text, openssl: text) -> Tls:
+    example not tls_is_open(new_tls("", "", ""))
+    none_yet = TlsWay{key: [], mix: [], sent: 0}
+    Tls{step: waits_for_hello, came: [], certificate: certificate, key_path: key_path, openssl: openssl, heard: [], master: [], client_secret: [], reads: none_yet, says: none_yet, next_reads: none_yet}
+
+public define tls_is_open(t: Tls) -> truth:
+    example not tls_is_open(new_tls("", "", ""))
+    t.step is is_open
+public define tls_is_shut(t: Tls) -> truth:
+    example not tls_is_shut(new_tls("", "", ""))
+    t.step is is_shut
+
+# What came over the line, in pieces of any size.
+public define tls_take(edit t: Tls, came: text) -> TlsHeard uses files, random:
+    # no example: needs a peer and a certificate - proven by tools/phone_test.sh
+    t.came = t.came + bytes_of(came)
+    edit reply = ""
+    edit said: list of text = []
+    loop:
+        # Somebody who does not ask for a secure line at all.
+        if t.step is waits_for_hello and length(t.came) > 0 and t.came[0] is not 22: t.step = is_shut
+        if t.step is is_shut or length(t.came) < 5: break
+        size = t.came[3] * 256 + t.came[4]
+        if size > 16640:
+            t.step = is_shut
+            break
+        if length(t.came) < 5 + size: break
+        kind = t.came[0]
+        record = part(t.came, 0, 5 + size)
+        t.came = part(t.came, 5 + size, length(t.came))
+        # A word from older versions, which means nothing here.
+        if kind is 20: continue
+        if t.step is waits_for_hello:
+            reply = reply + answer_hello(edit t, part(record, 5, length(record)))
+            continue
+        if kind is not 23:
+            t.step = is_shut
+            break
+        choose opened(edit t.reads, record):
+            none then:
+                t.step = is_shut
+            some(inner) then:
+                body = part(inner, 0, length(inner) - 1)
+                what = inner[length(inner) - 1]
+                if what is 21: t.step = is_shut
+                else if t.step is waits_for_finished:
+                    wanted = finished(t.client_secret, sha256_bytes(t.heard))
+                    if what is 22 and body is message(20, wanted):
+                        t.reads = t.next_reads
+                        t.step = is_open
+                    else: t.step = is_shut
+                else if what is 23: said = append(said, text_of(body))
+    TlsHeard{reply: reply, said: join(said, "")}
+
+# The records that carry `words` to the other end.
+public define tls_say(edit t: Tls, words: text) -> text:
+    # no example: needs a peer and a certificate - proven by tools/phone_test.sh
+    require t.step is is_open
+    edit out: list of text = []
+    edit at = 0
+    loop:
+        if at >= bytes_count(words): break
+        upto = min(at + 16000, bytes_count(words))
+        out = append(out, sealed(edit t.says, bytes_part(words, at, upto), 23))
+        at = upto
+    join(out, "")
+
+# The last word, so that the other end knows that nothing was cut off.
+public define tls_bye(edit t: Tls) -> text:
+    # no example: needs a peer and a certificate - proven by tools/phone_test.sh
+    if t.step is not is_open: return ""
+    t.step = is_shut
+    sealed(edit t.says, [1, 0], 21)
+
+# --- The first words ---
+
+define two(n: number) -> [number]: [n >> 8 & 255, n & 255]
+define with_size(body: [number]) -> [number]: two(length(body)) + body
+define three(n: number) -> [number]: [n >> 16 & 255] + two(n)
+define message(kind: number, body: [number]) -> [number]: [kind] + three(length(body)) + body
+
+# The browser's half of the shared secret and the number it calls the line by, or nothing when
+# the hello is not one that can be answered.
+type TlsHello: session: [number], share: [number]
+
+define hello_in(m: [number]) -> maybe TlsHello:
+    if length(m) < 40 or m[0] is not 1: return none
+    edit at = 38
+    session_end = at + 1 + m[at]
+    if session_end + 2 > length(m): return none
+    session = part(m, at + 1, session_end)
+    at = session_end
+    ciphers = m[at] * 256 + m[at + 1]
+    if at + 2 + ciphers + 1 > length(m): return none
+    edit knows_cipher = false
+    loop i in 0 until ciphers // 2:
+        if m[at + 2 + i * 2] is 19 and m[at + 3 + i * 2] is 3: knows_cipher = true
+    at = at + 2 + ciphers
+    at = at + 1 + m[at] + 2
+    edit knows_version = false
+    edit share: [number] = []
+    loop:
+        if at + 4 > length(m): break
+        kind = m[at] * 256 + m[at + 1]
+        size = m[at + 2] * 256 + m[at + 3]
+        at = at + 4
+        if at + size > length(m): return none
+        body = part(m, at, at + size)
+        if kind is 43:
+            loop i in 0 until (size - 1) // 2:
+                if body[1 + i * 2] is 3 and body[2 + i * 2] is 4: knows_version = true
+        if kind is 51:
+            edit from = 2
+            loop:
+                if from + 4 > size: break
+                long = body[from + 2] * 256 + body[from + 3]
+                if from + 4 + long > size: break
+                if body[from] is 0 and body[from + 1] is 29 and long is 32: share = part(body, from + 4, from + 36)
+                from = from + 4 + long
+        at = at + size
+    if knows_cipher and knows_version and length(share) is 32 then some(TlsHello{session: session, share: share}) else none
+
+define answer_hello(edit t: Tls, came: [number]) -> text:
+    # A hello may be cut into several records.
+    t.heard = t.heard + came
+    if length(t.heard) < 4: return ""
+    size = t.heard[1] * 65536 + t.heard[2] * 256 + t.heard[3]
+    if size > 65536: t.step = is_shut
+    if length(t.heard) < 4 + size: return ""
+    choose hello_in(t.heard):
+        none then:
+            t.step = is_shut
+            # "I know none of the ways you name."
+            text_of([21, 3, 3, 0, 2, 2, 40])
+        some(hello) then:
+            secret = entropy_bytes(32)
+            shares = [0, 51, 0, 36, 0, 29, 0, 32] + x25519(secret, x25519_start)
+            extras = [0, 43, 0, 2, 3, 4] + shares
+            server_hello = message(2, [3, 3] + entropy_bytes(32) + [length(hello.session)] + hello.session + [19, 3, 0] + with_size(extras))
+            t.heard = t.heard + server_hello
+            zeros = loop _i in 0 until 32: collect 0
+            nothing = sha256_bytes([])
+            early = hmac_sha256(zeros, zeros)
+            shaken = hmac_sha256(expanded(early, "derived", nothing, 32), x25519(secret, hello.share))
+            now = sha256_bytes(t.heard)
+            t.client_secret = expanded(shaken, "c hs traffic", now, 32)
+            server_secret = expanded(shaken, "s hs traffic", now, 32)
+            t.reads = way_of(t.client_secret)
+            t.says = way_of(server_secret)
+            master = hmac_sha256(expanded(shaken, "derived", nothing, 32), zeros)
+            certificate = bytes_of(t.certificate)
+            listed = three(length(certificate)) + certificate + [0, 0]
+            told = message(8, [0, 0]) + message(11, [0] + three(length(listed)) + listed)
+            t.heard = t.heard + told
+            signature = signed_by(t, sha256_bytes(t.heard))
+            if length(signature) is 0:
+                t.step = is_shut
+                return ""
+            verify = message(15, [4, 3] + with_size(signature))
+            t.heard = t.heard + verify
+            last = message(20, finished(server_secret, sha256_bytes(t.heard)))
+            t.heard = t.heard + last
+            hidden = sealed(edit t.says, told + verify + last, 22)
+            all_heard = sha256_bytes(t.heard)
+            t.next_reads = way_of(expanded(master, "c ap traffic", all_heard, 32))
+            t.says = way_of(expanded(master, "s ap traffic", all_heard, 32))
+            t.step = waits_for_finished
+            text_of([22, 3, 3] + with_size(server_hello) + [20, 3, 3, 0, 1, 1]) + hidden
+
+define finished(secret: [number], heard: [number]) -> [number]:
+    hmac_sha256(expanded(secret, "finished", [], 32), heard)
+
+define way_of(secret: [number]) -> TlsWay:
+    TlsWay{key: expanded(secret, "key", [], 32), mix: expanded(secret, "iv", [], 12), sent: 0}
+
+# HKDF-Expand-Label, for at most 32 bytes.
+define expanded(secret: [number], label: text, about: [number], size: number) -> [number]:
+    named = bytes_of("tls13 {label}")
+    part(hmac_sha256(secret, two(size) + [length(named)] + named + [length(about)] + about + [1]), 0, size)
+
+define signed_by(t: Tls, heard: [number]) -> [number] uses files, random:
+    at = "{path_parent(t.key_path)}/{hex_encode(entropy_bytes(8))}"
+    spaces = loop _i in 0 until 64: collect 32
+    _ = write_file(at, text_of(spaces + bytes_of("TLS 1.3, server CertificateVerify") + [0] + heard))
+    _ = run_command_quiet(t.openssl, ["dgst", "-sha256", "-sign", t.key_path, "-out", "{at}.out", at])
+    signature = if is_file("{at}.out") then bytes_of(read_file("{at}.out")) else []
+    _ = remove_file(at)
+    _ = remove_file("{at}.out")
+    signature
+
+# --- Records ---
+
+define number_once(w: TlsWay) -> [number]:
+    loop i in 0 until 12: collect if i < 4 then w.mix[i] else w.mix[i] ^ (w.sent >> (11 - i) * 8 & 255)
+
+define sealed(edit w: TlsWay, body: [number], kind: number) -> text:
+    head = [23, 3, 3] + two(length(body) + 17)
+    once = number_once(w)
+    hidden = chacha20(w.key, 1, once, append(body, kind))
+    w.sent += 1
+    text_of(head + hidden + seal_of(w.key, once, head, hidden))
+
+# What was in a record, its kind last, or nothing when it is not from who has the key.
+define opened(edit w: TlsWay, record: [number]) -> maybe [number]:
+    if length(record) < 22: return none
+    head = part(record, 0, 5)
+    hidden = part(record, 5, length(record) - 16)
+    once = number_once(w)
+    if seal_of(w.key, once, head, hidden) is not part(record, length(record) - 16, length(record)): return none
+    w.sent += 1
+    plain = chacha20(w.key, 1, once, hidden)
+    edit size = length(plain)
+    loop:
+        if size is 0: return none
+        if plain[size - 1] is not 0: break
+        size -= 1
+    some(part(plain, 0, size))
+
+define seal_of(key: [number], once: [number], head: [number], hidden: [number]) -> [number]:
+    zeros = loop _i in 0 until 32: collect 0
+    sizes = [length(head), 0, 0, 0, 0, 0, 0, 0] + (loop i in 0 until 8: collect length(hidden) >> i * 8 & 255)
+    poly1305(chacha20(key, 0, once, zeros), filled(head) + filled(hidden) + sizes)
+
+define filled(xs: [number]) -> [number]:
+    edit out = xs
+    loop:
+        if length(out) % 16 is 0: break
+        out = append(out, 0)
+    out
+
+# --- The sums ---
+
+define word_at(b: [number], at: number) -> number: b[at] | b[at + 1] << 8 | b[at + 2] << 16 | b[at + 3] << 24
+
+define rolled(x: u32, by: number) -> u32: x << by | x >> 32 - by
+
+define stir(edit s: list of u32, a: number, b: number, c: number, d: number):
+    s[a] = s[a] + s[b]
+    s[d] = rolled(s[d] ^ s[a], 16)
+    s[c] = s[c] + s[d]
+    s[b] = rolled(s[b] ^ s[c], 12)
+    s[a] = s[a] + s[b]
+    s[d] = rolled(s[d] ^ s[a], 8)
+    s[c] = s[c] + s[d]
+    s[b] = rolled(s[b] ^ s[c], 7)
+
+# ChaCha20 (RFC 8439): the same call hides and shows.
+public define chacha20(key: [number], count: number, once: [number], body: [number]) -> [number]:
+    # no example: the standard's own numbers are long - proven by test_the_line_is_hidden_as_the_rfc_says
+    require length(key) is 32 and length(once) is 12
+    edit first: list of u32 = [1634760805, 857760878, 2036477234, 1797285236]
+    loop i in 0 until 8: first = append(first, word_at(key, i * 4) as u32)
+    first = append(first, count as u32)
+    loop i in 0 until 3: first = append(first, word_at(once, i * 4) as u32)
+    edit out = body
+    loop block in 0 until (length(body) + 63) // 64:
+        first[12] = (count + block) as u32
+        edit s = first
+        loop _turn in 0 until 10:
+            stir(edit s, 0, 4, 8, 12)
+            stir(edit s, 1, 5, 9, 13)
+            stir(edit s, 2, 6, 10, 14)
+            stir(edit s, 3, 7, 11, 15)
+            stir(edit s, 0, 5, 10, 15)
+            stir(edit s, 1, 6, 11, 12)
+            stir(edit s, 2, 7, 8, 13)
+            stir(edit s, 3, 4, 9, 14)
+        from = block * 64
+        loop i in 0 until min(64, length(body) - from):
+            word = to_whole((s[i // 4] + first[i // 4]) as number)
+            out[from + i] = body[from + i] ^ (word >> i % 4 * 8 & 255)
+    out
+
+# Poly1305 (RFC 8439), in five parts of 26 bits.
+public define poly1305(key: [number], body: [number]) -> [number]:
+    # no example: the standard's own numbers are long - proven by test_the_seal_is_as_the_rfc_says
+    require length(key) is 32
+    low = 67108863
+    r0 = word_at(key, 0) & 67108863
+    r1 = word_at(key, 3) >> 2 & 67108611
+    r2 = word_at(key, 6) >> 4 & 67092735
+    r3 = word_at(key, 9) >> 6 & 66076671
+    r4 = word_at(key, 12) >> 8 & 1048575
+    edit h0 = 0
+    edit h1 = 0
+    edit h2 = 0
+    edit h3 = 0
+    edit h4 = 0
+    loop block in 0 until (length(body) + 15) // 16:
+        at = block * 16
+        left = length(body) - at
+        edit b = part(body, at, at + min(16, left))
+        b = append(b, 1)
+        loop:
+            if length(b) >= 17: break
+            b = append(b, 0)
+        h0 += word_at(b, 0) & low
+        h1 += word_at(b, 3) >> 2 & low
+        h2 += word_at(b, 6) >> 4 & low
+        h3 += word_at(b, 9) >> 6 & low
+        h4 += word_at(b, 12) >> 8 | b[16] << 24
+        d0 = h0 * r0 + 5 * (h1 * r4 + h2 * r3 + h3 * r2 + h4 * r1)
+        d1 = h0 * r1 + h1 * r0 + 5 * (h2 * r4 + h3 * r3 + h4 * r2) + (d0 >> 26)
+        d2 = h0 * r2 + h1 * r1 + h2 * r0 + 5 * (h3 * r4 + h4 * r3) + (d1 >> 26)
+        d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + 5 * (h4 * r4) + (d2 >> 26)
+        d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0 + (d3 >> 26)
+        h0 = (d0 & low) + 5 * (d4 >> 26)
+        h1 = (d1 & low) + (h0 >> 26)
+        h0 = h0 & low
+        h2 = d2 & low
+        h3 = d3 & low
+        h4 = d4 & low
+    # All carried, and the prime taken away when there is room for it.
+    edit h = [h0, h1, h2, h3, h4]
+    loop _twice in 0 until 2:
+        loop i in 0 until 5:
+            over = h[i] >> 26
+            h[i] = h[i] & low
+            if i < 4: h[i + 1] = h[i + 1] + over
+            else: h[0] = h[0] + over * 5
+    if h[0] >= 67108859 and h[1] is low and h[2] is low and h[3] is low and h[4] is low: h = [h[0] - 67108859, 0, 0, 0, 0]
+    edit out: [number] = []
+    edit held = 0
+    edit bits = 0
+    edit next = 0
+    edit carry = 0
+    loop i in 0 until 16:
+        if bits < 8:
+            held = held | (if next < 5 then h[next] else 0) << bits
+            bits += 26
+            next += 1
+        sum = (held & 255) + key[16 + i] + carry
+        out = append(out, sum & 255)
+        carry = sum >> 8
+        held = held >> 8
+        bits -= 8
+    out
+
+# x25519 (RFC 7748), in sixteen parts of 16 bits.
+x25519_start = [9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+define carried(edit o: [number]):
+    loop i in 0 until 16:
+        over = o[i] // 65536
+        o[i] = o[i] - over * 65536
+        if i < 15: o[i + 1] = o[i + 1] + over
+        else: o[0] = o[0] + over * 38
+
+define sum_of(a: [number], b: [number]) -> [number]: loop i in 0 until 16: collect a[i] + b[i]
+define less_by(a: [number], b: [number]) -> [number]: loop i in 0 until 16: collect a[i] - b[i]
+
+define product(a: [number], b: [number]) -> [number]:
+    edit o = loop _i in 0 until 16: collect 0
+    loop i in 0 until 16:
+        loop j in 0 until 16:
+            k = i + j
+            if k < 16: o[k] = o[k] + a[i] * b[j]
+            else: o[k - 16] = o[k - 16] + a[i] * b[j] * 38
+    carried(edit o)
+    carried(edit o)
+    o
+
+public define x25519(secret: [number], point: [number]) -> [number]:
+    # no example: the standard's own numbers are long - proven by test_two_come_to_the_same_secret
+    require length(secret) is 32 and length(point) is 32
+    edit z = secret
+    z[0] = z[0] & 248
+    z[31] = z[31] & 127 | 64
+    x = loop i in 0 until 16: collect point[i * 2] + (point[i * 2 + 1] & (if i is 15 then 127 else 255)) * 256
+    nought = loop _i in 0 until 16: collect 0
+    one = loop i in 0 until 16: collect if i is 0 then 1 else 0
+    k121665 = loop i in 0 until 16: collect if i is 0 then 56129 else if i is 1 then 1 else 0
+    edit a = one
+    edit b = x
+    edit c = nought
+    edit d = one
+    loop turn in 0 to 254:
+        i = 254 - turn
+        bit = z[i // 8] >> i % 8 & 1
+        if bit is 1:
+            a, b = b, a
+            c, d = d, c
+        e = sum_of(a, c)
+        f = less_by(a, c)
+        g = sum_of(b, d)
+        h = less_by(b, d)
+        ee = product(e, e)
+        ff = product(f, f)
+        gf = product(g, f)
+        he = product(h, e)
+        apart = less_by(ee, ff)
+        s = sum_of(gf, he)
+        t = less_by(gf, he)
+        a = product(ee, ff)
+        c = product(apart, sum_of(product(apart, k121665), ee))
+        d = product(product(t, t), x)
+        b = product(s, s)
+        if bit is 1:
+            a, b = b, a
+            c, d = d, c
+    # One over c, as c to the power of the prime less two.
+    edit under = c
+    loop turn in 0 to 253:
+        under = product(under, under)
+        if turn is not 251 and turn is not 249: under = product(under, c)
+    edit o = product(a, under)
+    loop _i in 0 until 3: carried(edit o)
+    loop _twice in 0 until 2:
+        edit m = o
+        m[0] = o[0] - 65517
+        loop i in 1 until 16:
+            m[i] = o[i] - (if i is 15 then 32767 else 65535) + (if m[i - 1] < 0 then 0 - 1 else 0)
+            if m[i - 1] < 0: m[i - 1] = m[i - 1] + 65536
+        if m[15] >= 0: o = m
+    edit out: [number] = []
+    loop v in o:
+        out = append(out, v & 255)
+        out = append(out, v >> 8)
+    out
+
+# --- The sums against the numbers that stand in the RFCs ---
+
+define test_the_line_is_hidden_as_the_rfc_says():
+    key = loop i in 0 until 32: collect i
+    once = [0, 0, 0, 0, 0, 0, 0, 74, 0, 0, 0, 0]
+    said = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    hidden = chacha20(key, 1, once, bytes_of(said))
+    require starts_with(hex_encode(hidden), "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b")
+    require text_of(chacha20(key, 1, once, hidden)) is said
+
+define test_the_seal_is_as_the_rfc_says():
+    key = hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+    require hex_encode(poly1305(key, bytes_of("Cryptographic Forum Research Group"))) is "a8061dc1305136c6c22b8baf0c0127a9"
+
+define test_two_come_to_the_same_secret():
+    alice = hex_decode("77076d0a7318a57d3c16c17251b26645cc6f0a2e8ef1f8c0d9ff3b9a4f5d5a5e")
+    one = entropy_bytes(32)
+    require x25519(alice, x25519(one, x25519_start)) is x25519(one, x25519(alice, x25519_start))
+    secret = hex_decode("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+    point = hex_decode("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+    require hex_encode(x25519(secret, point)) is "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"
+
+define test_a_record_that_was_changed_is_refused():
+    key = loop i in 0 until 32: collect i
+    mix = loop i in 0 until 12: collect i
+    edit says = TlsWay{key: key, mix: mix, sent: 0}
+    edit reads = says
+    record = sealed(edit says, bytes_of("hello"), 23)
+    edit wrong = bytes_of(record)
+    wrong[7] = wrong[7] ^ 1
+    require opened(edit reads, wrong) is none
+    require opened(edit reads, bytes_of(record)) is some(bytes_of("hello") + [23])
+
+define test_what_is_no_hello_shuts_the_line():
+    edit line = new_tls("", "", "")
+    _ = tls_take(edit line, "GET / HTTP/1.1\r\n\r\n")
+    require tls_is_shut(line)
