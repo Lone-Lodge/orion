@@ -2358,6 +2358,7 @@ static long long orion_call_one(void *clos, long long arg) {
 }
 /* One turn of a window's loop: `turn` is a closure that the window has kept. */
 long long orion_call_turn(void *turn, long long arg) { return value_let_go(orion_call_one(turn, arg)); }
+#include "record.c"
 #include "orion_aside.c"
 
 typedef struct { void *closures; long long arg; } run_work;
