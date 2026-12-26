@@ -1,0 +1,345 @@
+# Orion Showcase - what the engine can do, a room for each part of it. One walks from stand to stand, pulls a slider,
+# reads what a stand costs on this machine, and opens the text behind it and changes it.
+#
+#   orbit run showcase.or                 in a window: W A S D go, drag to look, 1 to 6 to a stand
+#   orbit run showcase.or -- still 1280 720 0,3 out    pictures out0.png and out3.png: 1 to 6 is a stand, 0 the room
+#   orbit run showcase.or -- check        pulls every slider and changes a line, without a window
+#   orbit web showcase.or                 for a page
+#   orbit package showcase.or android     for a phone
+#
+# Each room is a file in `scenes`, made of the stand in `scenes/stand.scene`. What the things there look like is in the
+# scene, what a slider does in stands.or, and what materials are made of in recipes.or.
+
+use engine
+use forms
+use gpu
+use material (Materials, remake)
+use math
+use png
+use recipes
+use render
+use scene
+use shape (Mesh)
+use sound (new_speakers)
+use stands
+use steer
+use ui
+use world
+
+# `at`, `turned` and `tilt` are where one stands and how one looks. `goal` is the stand one is led to, by its number, and
+# -1 is none. `pulls` is the one whose slider is held. `lines` is the text of the room, `fault` what is wrong with it.
+type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, measures: number, lines: list of text, fault: text
+
+type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial
+
+# What a stand costs is the card's time with it less the time without it. `turns` counts pictures.
+type Trial: stand: number, turns: number, with_it: number, without: number
+
+type Wish: to_stand(number), read, shut, measure, line(number)
+
+stand_text = embed "scenes/stand.scene"
+room_text = embed "scenes/materials.scene"
+
+tick = 1 / 60
+
+define main():
+    if has(arguments, "still"): still()
+    else if has(arguments, "check"): check()
+    else:
+        start_game(Engine{
+            title: "Orion Showcase",
+            settings: embed "game.config" as Settings,
+            scene: embed "scenes/materials.scene" as Scene<Has<Mine> >,
+            file: "scenes/materials.scene",
+            actions: loop i in 0 until 6: collect action("stand {i}", ["{i + 1}"], ""),
+            keeps: "",
+            theme: night(),
+            says: swedish(),
+            fresh: new_visit,
+            stand: stand_room,
+            prepare: prepare,
+            plugs: plugs()})
+
+define plugs() -> list of Plug<Visit, Art, Wish>:
+    [Plug{..plug("choosing", choosing), over: words_over}, plug("pulling", pulling), Plug{..plug("walking", walking), draw: draw_room}]
+
+define new_visit() -> Visit:
+    Visit{room: new_things(), at: vec3(0, 1.65, 12), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, measures: 0, lines: split(room_text, "\n"), fault: ""}
+
+define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
+    edit v = before
+    stand_things(edit v.room, scene)
+    loop id in stands_of(v.room): slide_to(edit v.room, id, slid(v.room, id))
+    v
+
+# --- What one does ---
+
+define choosing(before: Visit, t: Turn<Wish>) -> Visit:
+    edit v = before
+    count = length(stands_of(v.room))
+    loop i in 0 until count:
+        if began(t, "stand {i}"): v.goal = i
+    loop did in t.did:
+        choose did.what:
+            to_stand(n) then:
+                v.goal = (n + count) % count
+                v.reads = false
+            read then:
+                v.reads = true
+            shut then:
+                v.reads = false
+            measure then:
+                v.measures += 1
+            line(n) then:
+                v.lines[n] = "{indent_of(v.lines[n])}{did.written}"
+                v = read_again(v)
+    v
+
+define indent_of(line: text) -> text: part(line, 0, length(line) - length(trim(line)))
+
+# The room as its text says it now. A fault leaves it as it was, and tells where.
+define read_again(before: Visit) -> Visit:
+    edit v = before
+    own = keep(v.lines, (l: text) -> truth: not starts_with(l, "use "))
+    room = join(own, "\n")
+    choose "{stand_text}\n{room}" as result Scene<Has<Mine> >:
+        ok(scene) then:
+            v.fault = ""
+            v = stand_room(v, scene)
+        error(why) then:
+            # Which line it is counts the stand's as well, and the one that was changed is known.
+            v.fault = if contains(why, " - ") then part(why, index_of(why, " - ") + 3, length(why)) else why
+    v
+
+define is_narrow(s: Screen) -> truth: s.width < 700 * s.scale
+
+define eye_now(v: Visit, s: Screen) -> Eye:
+    shape = s.width / max(s.height, 1)
+    # The text that is open lies to the right, or below on a telephone, and the stand is seen beside it.
+    turned = v.turned + (if v.reads and not is_narrow(s) then 0.2 else 0)
+    tilt = v.tilt - (if v.reads and is_narrow(s) then 0.3 else 0)
+    ahead = vec3(sin(turned) * cos(tilt), sin(tilt), 0 - cos(turned) * cos(tilt))
+    eye_at(v.at, add(v.at, scale(ahead, 4)), if shape < 1 then 1.15 else 0.8)
+
+# A slider is held from where one presses until one lets go, wherever that is.
+define pulling(before: Visit, t: Turn<Wish>) -> Visit:
+    edit v = before
+    s = t.screen
+    if v.pulls >= 0 and not held(s, "mouse_left"): v.pulls = -1
+    all = stands_of(v.room)
+    eye = eye_now(v, s)
+    ahead = way_to(view(s, eye, day(12)), s.mouse_x, s.mouse_y)
+    if pressed(s, "mouse_left"):
+        loop i, id in all:
+            if distance(place_in(v.room, id).at, v.at) < 11:
+                choose along_slider(v.room, id, eye.from, ahead, 0.22):
+                    some(_x) then:
+                        v.pulls = i
+                    none then _ = 0
+    if v.pulls >= 0:
+        id = all[v.pulls]
+        choose along_slider(v.room, id, eye.from, ahead, 3):
+            some(x) then:
+                slide_to(edit v.room, id, x)
+            none then _ = 0
+    v
+
+define walking(before: Visit, t: Turn<Wish>) -> Visit:
+    edit v = before
+    all = stands_of(v.room)
+    # No stand is in sight from the door on a telephone that is held upright, so there one is led to the first.
+    if v.goal is -2: v.goal = if is_narrow(t.screen) then 0 else -1
+    if v.pulls < 0:
+        v.turned += t.hands.look.x
+        v.tilt = clamp(v.tilt + t.hands.look.y, -1.2, 1.2)
+        go = t.hands.go
+        if magnitude2(go) > 0.05:
+            v.goal = -1
+            speed = (if t.hands.fast then 5.5 else 3) * t.step
+            v.at = add(v.at, vec3((go.x * cos(v.turned) + go.y * sin(v.turned)) * speed, 0, (go.x * sin(v.turned) - go.y * cos(v.turned)) * speed))
+        else if magnitude2(t.hands.look) > 0.002: v.goal = -1
+    if v.goal >= 0 and v.goal < length(all):
+        to = before_stand(v.room, all[v.goal], t.screen.width / max(t.screen.height, 1))
+        look = sub(add(place_in(v.room, all[v.goal]).at, vec3(0, 1.12, 0)), to)
+        part = 1 - pow(0.03, t.step)
+        v.at = mix(v.at, to, part)
+        v.turned += nearest_turn(atan2(look.x, 0 - look.z) - v.turned) * part
+        v.tilt += (atan2(look.y, sqrt(look.x * look.x + look.z * look.z)) - v.tilt) * part
+    v.at = vec3(clamp(v.at.x, -7.9, 7.9), 1.65, clamp(v.at.z, -12.6, 12.8))
+    v.near = -1
+    edit best: f32 = 7.5
+    loop i, id in all:
+        spot = place_in(v.room, id)
+        # The one that one looks at counts as nearer.
+        way = sub(spot.at, v.at)
+        far = magnitude(way) - 2.5 * dot(norm(way), vec3(sin(v.turned), 0, 0 - cos(v.turned)))
+        if far < best:
+            best = far
+            v.near = i
+    v
+
+define nearest_turn(x: f32) -> f32: x - floor(x / 6.2831853 + 0.5) * 6.2831853
+
+# --- The words ---
+
+define words_over(v: Visit, s: Screen, _t: Steering) -> list of Part<Wish>:
+    all = stands_of(v.room)
+    if length(all) is 0: return []
+    if v.near < 0:
+        return [pinned(bottom, panel([row([words("Gå fram till en monter, eller börja här."), button("Första montern", to_stand(0), main: true)])]))]
+    at = stand_named(v.room, all[v.near])
+    narrow = is_narrow(s)
+    cost: number = slot_get("cost {v.near}", 0 - 1)
+    busy: truth = slot_get("measuring", false)
+    says = if busy then "Mäter ..." else if cost is -1 then "Mät kostnad" else if cost < 0 then "Kortet säger inte sin tid" else "{hundredths(cost)} ms på ditt kort"
+    if v.reads: return [pane("{at.number}  {at.name}", lines_shown(v, all[v.near]), back: [shut], wide: if narrow then s.width / s.scale - 24 else 520, tall: s.height / s.scale * (if narrow then 0.45 else 0.7), edge: if narrow then bottom else right)]
+    steps = [button("<", to_stand(v.near - 1)), words("{at.number}  {at.name}"), button(">", to_stand(v.near + 1))]
+    more = [small(button("Visa texten", read)), small(button(says, measure))]
+    [pinned(bottom, panel(if narrow then [row(steps), row(more)] else [row(steps + more)]), 8)]
+
+define hundredths(x: number) -> text:
+    n = to_whole(round(x * 100))
+    "{n // 100},{(n // 10) % 10}{n % 10}"
+
+# The lines of the stand in the scene, each to be written in.
+define lines_shown(v: Visit, stand: Id) -> list of Part<Wish>:
+    name = "stand {path_of(v.room.placed, stand)}:"
+    edit out: list of Part<Wish> = [small(words("Så här ser montern ut i scenes/materials.scene. Ändra en rad, så ändras rummet."))]
+    if v.fault is not "": out = append(out, toned(words(v.fault), bad_tint))
+    edit inside = false
+    loop i, l in v.lines:
+        if l is name: inside = true
+        else if inside and l is not "" and not starts_with(l, " "): inside = false
+        if inside and trim(l) is not "": out = append(out, row([gap(length(indent_of(l)) * 4 + 1), grow(field("", trim(l), line(i), most: 160))], gap: 0))
+    out
+
+# --- What one sees ---
+
+define prepare(s: Screen) -> Art:
+    metal = keep_data([Wear{age: 0.35}])
+    cloth = keep_data([Wear{age: 0.4}])
+    never = keep_data([Wear{age: 0.4}])
+    side = if min(s.width, s.height) / s.scale < 600 then 512 else 1024
+    Art{shown: new_shown(materials: all_materials(metal, cloth, never), models: {"backdrop": backdrop(), "frame": frame()}, side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}}
+
+define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
+    edit art = stage.art
+    v = see.now
+    use_effort(edit art.shown.render, effort_named(stage.detail))
+    all = stands_of(v.room)
+    loop id in all: wear_down(edit art, stand_named(v.room, id).number, slid(v.room, id))
+    # One material is made again for each picture, so that a slider that is pulled is not in the way of the rest.
+    if length(art.waits) > 0:
+        remake(art.shown.materials, art.waits[0])
+        art.waits = part(art.waits, 1, length(art.waits))
+    edit room = v.room
+    if art.trial.stand < 0 and v.measures is not slot_get("measured", 0) and v.near >= 0:
+        slot_set("measured", v.measures)
+        slot_set("measuring", true)
+        art.trial = Trial{stand: v.near, turns: 0, with_it: 0, without: 0}
+    if art.trial.stand >= 0 and art.trial.stand < length(all): measure_on(edit art, edit room, all[art.trial.stand])
+    eye = Eye{..eye_now(v, see.screen), from: mix(see.was.at, v.at, see.part)}
+    show_things(edit art.shown, room, see.screen, Eye{..eye, at: add(eye.at, sub(eye.from, v.at))})
+    Stage{..stage, art: art}
+
+# What a slider changes in the materials themselves.
+define wear_down(edit art: Art, number_of: text, value: f32):
+    if get_or(art.slid, number_of, -1) is value: return
+    art.slid[number_of] = value
+    if number_of is "1.2" or number_of is "1.3":
+        names = if number_of is "1.2" then aged_metals else worn_things
+        write_data(if number_of is "1.2" then art.metal else art.cloth, 0, [Wear{age: value}])
+        loop n in names:
+            if not has(art.waits, n): art.waits = append(art.waits, n)
+    else if number_of is "1.4": cover_with(edit art.shown.materials, value)
+
+
+trial_long = 120
+
+# The stand is there for some pictures and then not, and the time of the last of each is taken.
+define measure_on(edit art: Art, edit room: Things<Mine>, stand: Id):
+    now = speed(true).card
+    edit t = art.trial
+    t.turns += 1
+    if t.turns > trial_long / 2 and t.turns <= trial_long: t.with_it += now
+    if t.turns > trial_long * 3 / 2: t.without += now
+    if t.turns > trial_long: change_thing(edit room, stand, Has{..has_now(room, stand), hidden: some(true)})
+    if t.turns >= trial_long * 2:
+        taken = (t.with_it - t.without) / (trial_long / 2)
+        slot_set("cost {t.stand}", if t.with_it is 0 then 0 - 2 else max(taken, 0))
+        slot_set("measuring", false)
+        t.stand = -1
+    art.trial = t
+
+# --- Without a window ---
+
+define blank(wide: number, high: number) -> Screen: Screen{width: wide, height: high, scale: 1, time: 0, step: tick, events: [], down: [], mouse_x: 0, mouse_y: 0}
+
+define still():
+    n = (i: number) -> number: arguments[i + 2] as number
+    wide = to_whole(n(0))
+    high = to_whole(n(1))
+    choose card_start(wide, high):
+        ok(name) then print_line(name)
+        error(why) then:
+            print_line("no card: {why}")
+            return
+    s = blank(wide, high)
+    turn = Turn{hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], step: tick, screen: s}
+    edit stage = Stage{art: prepare(s), speakers: new_speakers(), detail: if length(arguments) > 6 then arguments[6] else "full"}
+    loop one_stand in split(arguments[4], ","):
+        edit v = stand_room(new_visit(), embed "scenes/materials.scene" as Scene<Has<Mine> >)
+        v.goal = (one_stand as number) - 1
+        loop _i in 0 until 400: v = run_plugs(plugs(), v, turn)
+        see_anew(edit stage.art.shown.render)
+        loop i in 0 until (if length(arguments) > 7 then arguments[7] as number else 24): stage = draw_room(Sight{was: v, now: v, part: 1, screen: Screen{..s, time: i * tick}}, stage)
+        require file_write("{arguments[5]}{one_stand}.png", png_of(wide, high, screen_pixels())) is 1
+
+# Somebody who walks to each stand, takes hold of its slider with the mouse, pulls it to the right, and lets go.
+define check():
+    edit v = stand_room(new_visit(), embed "scenes/materials.scene" as Scene<Has<Mine> >)
+    idle = Turn{hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], step: tick, screen: blank(1280, 720)}
+    loop i, id in stands_of(v.room):
+        v = run_plugs(plugs(), v, Turn{..idle, began: ["stand {i}"]})
+        loop _k in 0 until 300: v = run_plugs(plugs(), v, idle)
+        require v.near is i
+        spot = place_in(v.room, slider_of(v.room, id))
+        on = (x: f32) -> Screen: at_mouse(eye_now(v, idle.screen), idle.screen, add(spot.at, turn(spot.turned, vec3(x, 0, 0))))
+        first = on((slid(v.room, id) - 0.5) * 3.1)
+        last = on(0.4 * 3.1)
+        v = run_plugs(plugs(), v, Turn{..idle, screen: Screen{..first, down: ["mouse_left"], events: [Event{what: "mouse_down", key: "mouse_left", x: first.mouse_x, y: first.mouse_y}]}})
+        require v.pulls is i
+        v = run_plugs(plugs(), v, Turn{..idle, screen: Screen{..last, down: ["mouse_left"]}})
+        require abs(slid(v.room, id) - 0.9) < 0.01
+        v = run_plugs(plugs(), v, Turn{..idle, screen: last})
+        require v.pulls is -1
+        print_line("{stand_named(v.room, id).number}: the slider is at {hundredths(slid(v.room, id))}")
+    # A line that is wrong says so and changes nothing, and one that is right changes the room.
+    many = length(v.lines)
+    n = position_of(v.lines, "        coat = (rough: 0.04, metal: 0)")
+    wrong = run_plugs(plugs(), v, Turn{..idle, did: [Did{what: line(n), name: "", value: 0, on: false, pick: 0, written: "coat = (rouh: 1)", carried: [], place: vec2(0, 0)}]})
+    require wrong.fault is not "" and wrong.room.changed is v.room.changed
+    print_line(wrong.fault)
+    right_one = run_plugs(plugs(), wrong, Turn{..idle, did: [Did{what: line(n), name: "", value: 0, on: false, pick: 0, written: "coat = (rough: 0.5, metal: 0)", carried: [], place: vec2(0, 0)}]})
+    require right_one.fault is "" and right_one.room.changed > v.room.changed and length(right_one.lines) is many
+    print_line("showcase: ok")
+
+define position_of(all: list of text, l: text) -> number:
+    loop i, x in all:
+        if x is l: return i
+    -1
+
+# The screen with the mouse on a place in the world.
+define at_mouse(e: Eye, s: Screen, at: Vec3) -> Screen:
+    # By halves, since what one has is the way out through a pixel and not back.
+    edit x: f32 = s.width / 2
+    edit y: f32 = s.height / 2
+    v = view(s, e, day(12))
+    to = norm(sub(at, e.from))
+    loop _i in 0 until 40:
+        off = sub(to, way_to(v, x, y))
+        right = sub(way_to(v, x + 1, y), way_to(v, x, y))
+        low = sub(way_to(v, x, y + 1), way_to(v, x, y))
+        x += dot(off, right) / dot(right, right) * 0.8
+        y += dot(off, low) / dot(low, low) * 0.8
+    Screen{..s, mouse_x: x, mouse_y: y}
