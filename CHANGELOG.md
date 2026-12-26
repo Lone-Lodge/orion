@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`scene.Thing`, `scene.load(..)`** - the orb is said where the name stands, so one file can use two orbs that call a
+  type or a function the same. `use scene (Thing)` still says it for the whole file.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
 - **`engine` draws what stands in a scene** - forms, materials, glass, skin, words and light are written in the `.scene`, and
   the game needs no drawing of its own.
@@ -671,6 +673,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A list lent for one picture is not read in the next** - drawing with what `data` or `one` gave in an earlier picture
+  stops the program and names the shader. The card read another list in its place before, and said nothing.
+- **A whole number that an `f32` would change is refused** where it is written: `16777217` became `16777216`. `as f32` says
+  that near is enough.
 - **Nothing smears after what moves.** What the pictures before saw is held only where it is surely the same thing: what
   moves and cannot say how is drawn from this picture alone, and what was hidden is not believed. `tests/screen/ghost.or`
   holds what is drawn against the same moment without any picture before it.
