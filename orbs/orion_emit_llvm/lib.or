@@ -146,6 +146,122 @@ define collect_strings(module: IRModule) -> [text]:
                     result = append(result, inst.name)
     result
 
+# --- Lists of constants ---
+
+# `[1, 0, -1][i]`, or a list that a file names, is the same each time. One that is
+# only read, here or by a function it is given to, lies in the program from the
+# start and takes no memory. The heap does not know its address, so whoever wants
+# to change it gets a copy, as with a text.
+define lists_kept(functions: list of IRFn) -> list of IRFn:
+    reads = ir_reads()
+    edit bodies: table of number = {}
+    loop f in functions:
+        if length(f.instructions) > 0: bodies[f.name] = 1
+    edit out: list of IRFn = []
+    loop f in functions:
+        out = append(out, if has_constant_list(f) then lists_kept_in(f, bodies, reads) else f)
+    out
+
+define has_constant_list(f: IRFn) -> truth:
+    loop inst in f.instructions:
+        if is_constant_list(inst, f): return true
+    false
+
+define is_constant_list(inst: Inst, f: IRFn) -> truth:
+    if inst.op is not "list_lit" or length(inst.args) is 0: return false
+    elem = list_elem_type(inst.type_text)
+    loop id in inst.args:
+        if constant_item(id, elem, f) is "": return false
+    true
+
+define lists_kept_in(f: IRFn, bodies: table of number, reads: table of number) -> IRFn:
+    edit insts = f.instructions
+    edit written: list of truth = []
+    loop inst in insts: written = append(written, false)
+    loop inst in insts:
+        only_reads = inst.op is "list_at" or inst.op is "list_len" or (inst.op is "call" and has(bodies, inst.name))
+        if not only_reads:
+            loop id in ids_read(inst, reads):
+                if id >= 0 and id < length(insts): written[id] = true
+    loop i in 0 until length(insts):
+        inst = insts[i]
+        if not written[i] and is_constant_list(inst, f):
+            insts[i] = Inst{op: "const_list", type_text: inst.type_text, value: 0, lhs: 0, rhs: 0, name: constant_list(inst, f), args: []}
+    IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: insts}
+
+# The list as it lies in memory, its type and then its room, its length and its items.
+define constant_list(inst: Inst, f: IRFn) -> text:
+    elem = list_elem_type(inst.type_text)
+    n = length(inst.args)
+    room = if is_narrow(elem) then 0 - (scalar_shape(elem) * 1099511627776 + n) else n
+    kind = constant_kind(elem)
+    edit items: list of text = []
+    loop at, id in inst.args:
+        items = append(items, "{if at > 0 then ", " else ""}{kind} {constant_item(id, elem, f)}")
+    "\{ i64, i64, [{n} x {kind}] \} \{ i64 {room}, i64 {n}, [{n} x {kind}] [{orion_text_join(items)}] \}"
+
+# What an item is in memory. An address is half a word in a page.
+define constant_kind(elem: text) -> text:
+    if elem is "text": return if slot_has("drv:web") then "\{ ptr, i32 \}" else "ptr"
+    if is_narrow(elem) then narrow_llvm(elem) else llvm_type_of(elem)
+
+# Item `id` as a constant in a list of `elem`, or "" when it is none.
+define constant_item(id: number, elem: text, f: IRFn) -> text:
+    inst = f.instructions[id]
+    if elem is "text":
+        if inst.op is not "const_str": return ""
+        address = "getelementptr (i8, ptr @.str_{string_place(inst.name)}, i64 16)"
+        return if slot_has("drv:web") then "\{ ptr {address}, i32 0 \}" else address
+    if elem is "f64" or elem is "f32":
+        real = constant_real(inst, elem, f)
+        if real is "" or elem is "f64": return if real is "" then "" else orion_f64_literal_hex(real)
+        near: f32 = (real as f64)
+        as_kept: f64 = near
+        return orion_f64_literal_hex("{as_kept}")
+    if constant_kind(elem) is "ptr": return ""
+    whole = constant_whole(inst, f)
+    if whole is not "" and is_narrow(elem) and not fits_in(whole as number, elem) then "" else whole
+
+define fits_in(whole: number, elem: text) -> truth:
+    bits = scalar_bytes(scalar_shape(elem)) * 8
+    if byte_at(elem, 0) is 117 then whole >= 0 and whole < (1 << bits) else whole >= 0 - (1 << (bits - 1)) and whole < (1 << (bits - 1))
+
+# A number as it is written, or "": `7`, and `-7`, which is 0 less that much.
+define constant_whole(inst: Inst, f: IRFn) -> text:
+    if inst.op is "iconst": return "{inst.value}"
+    if inst.op is not "isub": return ""
+    from = f.instructions[inst.lhs]
+    less = f.instructions[inst.rhs]
+    if from.op is "iconst" and from.value is 0 and less.op is "iconst" and less.value > 0 then "-{less.value}" else ""
+
+define constant_real(inst: Inst, elem: text, f: IRFn) -> text:
+    if inst.op is "fconst": return inst.name
+    if inst.op is "sitofp": return constant_whole(f.instructions[inst.value], f)
+    if inst.op is "round32" and elem is "f32": return constant_real(f.instructions[inst.value], elem, f)
+    if inst.op is not "fsub": return ""
+    from = f.instructions[inst.lhs]
+    less = f.instructions[inst.rhs]
+    # 0 less 0 is no `-0`.
+    if from.op is not "fconst" or less.op is not "fconst" or (from.name as f64) is not 0: return ""
+    if (less.name as f64) is 0 then "0" else "-{less.name}"
+
+define list_place(name: text) -> number: slot_get_number("emit:list:{name}")
+
+# One for each list of constants, however many places it is written in.
+define emit_constant_lists(module: IRModule) -> text:
+    edit found: list of text = []
+    loop f in module.functions:
+        loop inst in f.instructions:
+            if inst.op is "const_list":
+                at = list_place(inst.name)
+                # The place may be left from an earlier module, so it has to hold.
+                if at >= length(found) or found[at] is not inst.name:
+                    slot_set("emit:list:{inst.name}", length(found))
+                    found = append(found, inst.name)
+    edit lines: list of text = []
+    loop at, name in found: lines = append(lines, "@.list_{at} = private unnamed_addr constant {name}, align 8\n")
+    orion_text_join(lines)
+
 # Split a pipe-separated label list "a|b" into ["a", "b"].
 define split_pipe(text: text) -> [text]:
     split_bytes(text, 124)
@@ -486,6 +602,9 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         idx = string_place(inst.name)
         # Pointer to the first byte of the global string.
         result = "    {value_ref(my_id)} = getelementptr i8, ptr @.str_{idx}, i64 16"
+
+    if op is "const_list":
+        result = "    {value_ref(my_id)} = getelementptr i8, ptr @.list_{list_place(inst.name)}, i64 0"
 
     if op is "text_concat":
         result = "    {value_ref(my_id)} = call ptr @orion_text_concat(ptr {value_ref(inst.lhs)}, ptr {value_ref(inst.rhs)})"
@@ -1137,8 +1256,13 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         if op is "field_move":
             call = "@orion_field_move(i64 %v{my_id}.w, i64 {inst.lhs})"
         if op is "field_back":
-            call = "@orion_field_back(i64 %v{my_id}.w, i64 {inst.rhs}, i64 %v{my_id}.n, i64 {inst.name})"
-        given = if op is "field_back" then emit_word("%v{my_id}.n", inst.lhs, llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))) else ""
+            # What holds nothing is only written, or a number could be taken for a value.
+            does = if plan.plain[inst.lhs] then "put" else "back"
+            call = "@orion_field_{does}(i64 %v{my_id}.w, i64 {inst.rhs}, i64 %v{my_id}.n, i64 {inst.name})"
+        edit given = ""
+        if op is "field_back":
+            kept = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
+            given = if kept is "double" then "    %v{my_id}.n = bitcast double {value_ref(inst.lhs)} to i64\n" else emit_word("%v{my_id}.n", inst.lhs, kept)
         result = "{word}{given}    %v{my_id}.i = call i64 {call}\n    {value_ref(my_id)} = inttoptr i64 %v{my_id}.i to ptr"
 
     if op is "store":
@@ -1740,6 +1864,7 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_lanes_own(ptr, i64)\n"
     text = "{text}declare i64 @orion_field_move(i64, i64)\n"
     text = "{text}declare i64 @orion_field_back(i64, i64, i64, i64)\n"
+    text = "{text}declare i64 @orion_field_put(i64, i64, i64, i64)\n"
     text = "{text}declare void @orion_drop(i64)\n"
     text = "{text}declare void @orion_keep(ptr, i64)\n"
     text = "{text}declare void @orion_keep_items(ptr, ptr)\n"
@@ -3053,7 +3178,9 @@ define emit_recursive(module: IRModule) -> text:
 
 public define emit_module(lowered: IRModule) -> text:
     begin_shapes()
-    module = IRModule{functions: join_numbers(taken_out(short_loops(lane_loops(pack_records(inline_records(lowered.functions))))))}
+    made = IRModule{functions: join_numbers(taken_out(short_loops(lane_loops(pack_records(inline_records(lowered.functions))))))}
+    strings = collect_strings(made)
+    module = IRModule{functions: lists_kept(made.functions)}
     note_functions(module)
     # Chunk list + one join at the end - repeated concat would re-copy
     # the growing megabyte module text once per appended piece.
@@ -3074,11 +3201,11 @@ public define emit_module(lowered: IRModule) -> text:
     chunks = append(chunks, "\n")
     # Emit one global per distinct string literal in the module.
     chunks = append(chunks, emit_shapes())
-    strings = collect_strings(module)
     n_strings = length(strings)
     loop index in 0 until n_strings:
         chunks = append(chunks, emit_string_global(strings[index], index))
         chunks = append(chunks, "\n")
+    chunks = append(chunks, emit_constant_lists(module))
     chunks = append(chunks, "\n")
     total = length(module.functions)
     facts = count_facts(module.functions)

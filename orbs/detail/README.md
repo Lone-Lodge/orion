@@ -17,6 +17,7 @@ choice on the processor.
 |---|---|
 | cut | `in_pieces` `crown_in_pieces` `for_afar` |
 | choose | `pieces_for` `is_fine_for` |
+| pass by many at once | `in_bundles` `bundles_of` |
 | what bends | `halved` |
 
 ## How it works
@@ -31,6 +32,10 @@ A piece knows how far from the first mesh it is (`made_off`) and how far what co
 it is (`left_off`). It is drawn when the first is too small to be seen and the second is not.
 Both count from a ball that is the same for all four that change at once and lies inside that
 of the next step, so all choose alike, without asking each other.
+
+`in_bundles` lays pieces that are drawn from as far away and lie close to each other side by side, and
+`bundles_of` says for each 32 of them where they are and from how far away any can be drawn. `render` asks that
+first, and mostly has no more to ask: a forest has 26 million pieces to choose among in a picture.
 
 - **Do it once**: 360 000 triangles take about a second and a half on four cores, and three
   models of 130 000 about five seconds in a page.

@@ -37,7 +37,8 @@ draw_scene(edit r, v, [ground] + wood_round(edit w, v.eye.from, v.time, high_at,
 ## Good to know
 
 - `Render.fault` is what decides how much the card gets to do: 1.2 is as fine as can be seen, 1.8 a
-  good middle, 3 for a phone, with `oldwood(256, few: true)` for smaller pictures and half as many kinds.
+  good middle, also on a phone, where `render` draws coarser by itself. `oldwood(256)` has smaller pictures for
+  it. With `few: true` there are half as many kinds, for a place where the forest is only what is far off.
 - `wood.bin` and `sheets.bin` are 14 MB, about 8 when a page is sent packed, and are in every game that
   uses the kit.
 - Do not draw before `load_more` has said no. `render` remembers the pictures before, and an empty sky

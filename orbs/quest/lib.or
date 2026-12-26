@@ -1,0 +1,445 @@
+# quest - what somebody has set out to do, and how far they have come.
+#
+#   QuestBook  read_quests  quest_faults  quest_asks  quest_adds
+#   Quests  new_quests  begin_quest  drop_quest  follow_quests  QuestNews  QuestWhat
+#   quests_now  goals_now  Goal  quest_stage  QuestStage  quest_time  quest_fact
+#
+#   book = read_quests(file_read("island.quests"))
+#   begin_quest(edit g.quests, book, "lighthouse")
+#   loop n in follow_quests(edit g.quests, book, (name: text) -> number: known(g, name), s.step):
+#       ...
+#
+# A quest asks the game for numbers by name, how much oil there is or how many wolves have been
+# chased, and knows nothing else of it. How the text is written: README.md.
+
+use scene
+
+# --- What is written ---
+
+# All that a quest or a goal in the text can say. What belongs to which is in the README.
+public type QuestEntry: sort_of: text, says: maybe text, about: maybe text, needs: maybe table of number, lacks: maybe table of number, fails: maybe table of number, within: maybe f32, adds: maybe table of number, again: maybe truth, of: maybe text, count: maybe number, fresh: maybe truth, holds: maybe truth, after: maybe list of text, instead_of: maybe list of text, spare: maybe truth
+
+type GoalWritten: name: text, says: text, of: text, count: number, fresh: truth, holds: truth, after: list of text, instead_of: list of text, spare: truth, adds: table of number
+
+type QuestWritten: name: text, says: text, about: text, itself: truth, needs: table of number, lacks: table of number, fails: table of number, within: f32, adds: table of number, again: truth, goals: list of GoalWritten
+
+public type QuestBook: quests: list of QuestWritten, index: table of number
+
+quest_words = "template quest:\n    sort_of = \"quest\"\ntemplate goal:\n    sort_of = \"goal\"\n"
+
+# Quests from their text, or from what `config_from` gives for a file. What is wrong is told with
+# its place.
+public define read_quests(source: text) -> result QuestBook:
+    example is_ok(read_quests("quest rest:\n    goal sleep:\n        of = \"slept\""))
+    mark = text_of([1])
+    whole = if starts_with(source, mark) then source else "{mark}quests\n{source}\n"
+    choose "{whole}{mark}the words for quests\n{quest_words}" as result Scene<QuestEntry>:
+        error(why) then error(why)
+        ok(scene) then book_of_quests(scene)
+
+define book_of_quests(scene: Scene<QuestEntry>) -> result QuestBook:
+    edit book = QuestBook{quests: [], index: {}}
+    loop i, t in scene.things:
+        e = t.has
+        stray = stray_in_quest(e)
+        if stray is not "": return error("`{t.path}` - `{stray}` is not for a `{e.sort_of}`")
+        if e.sort_of is "goal":
+            if t.under < 0: return error("`{t.path}` - a goal stands in a quest")
+            if scene.things[t.under].has.sort_of is not "quest": return error("`{t.path}` - a goal stands in a quest")
+            if e.of is none: return error("`{t.path}` - a goal says what it is `of`")
+        else:
+            if t.under >= 0: return error("`{t.path}` - a quest does not stand in another; use `needs`")
+            edit goals: list of GoalWritten = []
+            loop g in scene.things:
+                if g.under is i: goals = append(goals, goal_written(g.path, t.path, g.has))
+            book.index[t.path] = length(book.quests)
+            book.quests = append(book.quests, QuestWritten{name: t.path, says: said_or(e.says, t.path), about: said_or(e.about, ""), itself: e.needs is not none or e.lacks is not none, needs: facts_or(e.needs), lacks: facts_or(e.lacks), fails: facts_or(e.fails), within: seconds_or(e.within), adds: facts_or(e.adds), again: yes_or(e.again), goals: goals})
+    faults = quest_faults(book)
+    if length(faults) > 0 then error(faults[0]) else ok(book)
+
+define goal_written(path: text, quest: text, e: QuestEntry) -> GoalWritten:
+    name = part(path, length(quest) + 1, length(path))
+    count = choose e.count:
+        some(n) then n
+        none then 1
+    GoalWritten{name: name, says: said_or(e.says, path), of: said_or(e.of, ""), count: count, fresh: yes_or(e.fresh), holds: yes_or(e.holds), after: names_or(e.after), instead_of: names_or(e.instead_of), spare: yes_or(e.spare), adds: facts_or(e.adds)}
+
+# A field that means nothing for this kind, or "". Better told than left without effect.
+define stray_in_quest(e: QuestEntry) -> text:
+    if e.sort_of is "goal":
+        if e.about is not none: return "about"
+        if e.needs is not none: return "needs"
+        if e.lacks is not none: return "lacks"
+        if e.fails is not none: return "fails"
+        if e.within is not none: return "within"
+        if e.again is not none: return "again"
+        return ""
+    if e.of is not none: return "of"
+    if e.count is not none: return "count"
+    if e.fresh is not none: return "fresh"
+    if e.holds is not none: return "holds"
+    if e.after is not none: return "after"
+    if e.instead_of is not none: return "instead_of"
+    if e.spare is not none: return "spare"
+    ""
+
+define said_or(x: maybe text, other: text) -> text:
+    choose x:
+        some(found) then found
+        none then other
+
+define seconds_or(x: maybe f32) -> f32:
+    choose x:
+        some(found) then found
+        none then 0
+
+define yes_or(x: maybe truth) -> truth:
+    choose x:
+        some(found) then found
+        none then false
+
+define facts_or(x: maybe table of number) -> table of number:
+    choose x:
+        some(found) then found
+        none then {}
+
+define names_or(x: maybe list of text) -> list of text:
+    choose x:
+        some(found) then found
+        none then []
+
+# What is well written but cannot be meant: a goal after one that is not there, a quest that cannot
+# be done. `read_quests` asks this itself.
+public define quest_faults(book: QuestBook) -> list of text:
+    # no example: needs a book - proven by test_what_is_wrong_in_quests_is_told
+    edit out: list of text = []
+    loop q in book.quests:
+        names = loop g in q.goals: collect g.name
+        needed = keep(q.goals, (g: GoalWritten) -> truth: not g.spare)
+        if length(needed) is 0: out = append(out, "`{q.name}` - there is no goal to reach, so it would be done at once")
+        loop g in q.goals:
+            if g.count < 1: out = append(out, "`{q.name}.{g.name}` - `count` is at least 1")
+            loop other in g.after + g.instead_of:
+                if not has(names, other): out = append(out, "`{q.name}.{g.name}` - there is no goal `{other}` in the quest")
+                if other is g.name: out = append(out, "`{q.name}.{g.name}` - it waits for itself")
+        # Goals are opened round by round. What is never opened waits in a ring.
+        edit opened: list of text = []
+        loop _round in 0 until length(q.goals):
+            loop g in q.goals:
+                if not has(opened, g.name) and all_in(g.after, opened): opened = append(opened, g.name)
+        loop g in q.goals:
+            if not has(opened, g.name) and all_in(g.after, names): out = append(out, "`{q.name}.{g.name}` - it waits for a goal that waits for it")
+        loop name, n in q.needs:
+            if starts_with(name, "{q.name}.") and n > 0: out = append(out, "`{q.name}` - it needs itself")
+    out
+
+define all_in(names: list of text, within: list of text) -> truth:
+    loop name in names:
+        if not has(within, name): return false
+    true
+
+# Every name the quests ask the game for, once each. Hold it against what the game knows and what is
+# added somewhere, and a name that is misspelled is found.
+public define quest_asks(book: QuestBook) -> list of text:
+    # no example: needs a book - proven by test_the_names_are_listed
+    edit out: list of text = []
+    loop q in book.quests:
+        out = with_names(with_names(with_names(out, q.needs), q.lacks), q.fails)
+        loop g in q.goals:
+            if not has(out, g.of): out = append(out, g.of)
+    out
+
+# Every name they add to.
+public define quest_adds(book: QuestBook) -> list of text:
+    # no example: needs a book - proven by test_the_names_are_listed
+    edit out: list of text = []
+    loop q in book.quests:
+        out = with_names(out, q.adds)
+        loop g in q.goals: out = with_names(out, g.adds)
+    out
+
+define with_names(names: list of text, facts: table of number) -> list of text:
+    edit out = names
+    loop name, _n in facts:
+        if not has(out, name): out = append(out, name)
+    out
+
+# --- How it goes ---
+
+public type QuestStage: not_begun, under_way, quest_is_done, quest_has_failed
+
+# `from` is what the number was when the goal was opened, for one that counts from then.
+type GoalGone: name: text, opened: truth, met: truth, from: number
+
+type QuestGone: name: text, stage: QuestStage, left: f32, times: number, goals: list of GoalGone
+
+# How far somebody has come with everything. A value like others: keep it with `save`. Names are what
+# holds it to the book, so a new version of the text goes on with it.
+public type Quests: all: list of QuestGone
+
+public type QuestWhat: quest_begins, goal_reached, goal_lost, quest_done, quest_failed
+
+# Something that has happened. `goal` is "" when it is about all of the quest, and `adds` is what one
+# gets, for `add_goods` or the game's own facts.
+public type QuestNews: what: QuestWhat, quest: text, goal: text, says: text, adds: table of number
+
+public define new_quests() -> Quests:
+    example length(new_quests().all) is 0
+    Quests{all: []}
+
+define gone_at(q: Quests, name: text) -> number:
+    loop i, g in q.all:
+        if g.name is name: return i
+    -1
+
+# Sets out on it. False if there is no such quest, or it is under way, or done and not to be done `again`.
+# no example: changes what it is given - proven by test_a_quest_goes_its_way
+public define begin_quest(edit q: Quests, book: QuestBook, name: text) -> truth:
+    if not has(book.index, name): return false
+    w = book.quests[book.index[name]]
+    at = gone_at(q, name)
+    fresh = QuestGone{name: name, stage: under_way, left: w.within, times: 0, goals: []}
+    if at < 0:
+        q.all = append(q.all, fresh)
+        return true
+    old = q.all[at]
+    if old.stage is under_way or old.stage is quest_is_done and not w.again: return false
+    q.all[at] = QuestGone{..fresh, times: old.times}
+    true
+
+# Gives it up. It can be begun again.
+# no example: changes what it is given - proven by test_a_quest_can_be_dropped
+public define drop_quest(edit q: Quests, name: text):
+    at = gone_at(q, name)
+    if at < 0: return
+    if q.all[at].stage is under_way: q.all[at] = QuestGone{..q.all[at], stage: not_begun, goals: []}
+
+# Looks at how it is now, `step` seconds since the last time, and answers with what has happened.
+# `knows` gives the number that has a name, and 0 for what nobody has heard of. What the news `adds`
+# is for the game to add, and is seen the next time.
+# no example: changes what it is given - proven by test_a_quest_goes_its_way
+public define follow_quests(edit q: Quests, book: QuestBook, knows: function(text) -> number, step: f32 = 0) -> list of QuestNews:
+    edit out: list of QuestNews = []
+    loop w in book.quests:
+        if w.itself and facts_hold(w.needs, w.lacks, knows):
+            at = gone_at(q, w.name)
+            # What one has given up or failed is not forced on anybody.
+            if at < 0 or w.again and q.all[max(0, at)].stage is quest_is_done: _ = begin_quest(edit q, book, w.name)
+    loop i in 0 until length(q.all):
+        if q.all[i].stage is under_way and has(book.index, q.all[i].name):
+            edit gone = q.all[i]
+            news = go_on(edit gone, book.quests[book.index[gone.name]], knows, step)
+            q.all[i] = gone
+            out = out + news
+    out
+
+define facts_hold(needs: table of number, lacks: table of number, knows: function(text) -> number) -> truth:
+    loop name, n in needs:
+        if knows(name) < n: return false
+    loop name, n in lacks:
+        if knows(name) >= n: return false
+    true
+
+define goal_in(goals: list of GoalGone, name: text) -> GoalGone:
+    loop g in goals:
+        if g.name is name: return g
+    GoalGone{name: name, opened: false, met: false, from: 0}
+
+# Something else has been done instead, so this is no longer asked for.
+define is_let_go(w: QuestWritten, goals: list of GoalGone, g: GoalWritten) -> truth:
+    if goal_in(goals, g.name).met: return false
+    loop other in w.goals:
+        if goal_in(goals, other.name).met and (has(g.instead_of, other.name) or has(other.instead_of, g.name)): return true
+    false
+
+define go_on(edit gone: QuestGone, w: QuestWritten, knows: function(text) -> number, step: f32) -> list of QuestNews:
+    edit out: list of QuestNews = []
+    if length(gone.goals) is 0: out = append(out, QuestNews{what: quest_begins, quest: w.name, goal: "", says: w.says, adds: {}})
+    loop name, n in w.fails:
+        if knows(name) >= n:
+            gone.stage = quest_has_failed
+            return append(out, QuestNews{what: quest_failed, quest: w.name, goal: "", says: w.says, adds: {}})
+    before = gone.goals
+    # The goals stand as in the text, also when the text is newer than what was kept.
+    edit goals = loop g in w.goals: collect goal_in(before, g.name)
+    # What is met opens others, which may be met already.
+    loop _round in 0 until length(w.goals):
+        edit changed = false
+        loop i, g in w.goals:
+            edit now = goals[i]
+            if not now.opened and all_met(g.after, goals) and not is_let_go(w, goals, g):
+                now.opened = true
+                now.from = if g.fresh then knows(g.of) else 0
+                changed = true
+            if now.opened and not now.met and not is_let_go(w, goals, g) and knows(g.of) - now.from >= g.count:
+                now.met = true
+                changed = true
+                out = append(out, QuestNews{what: goal_reached, quest: w.name, goal: g.name, says: g.says, adds: g.adds})
+            goals[i] = now
+        if not changed: break
+    # What has to be held is lost again when it is not there, until it has been put to use.
+    loop i, g in w.goals:
+        used = any(w.goals, (o: GoalWritten) -> truth: has(o.after, g.name) and goal_in(goals, o.name).met)
+        if g.holds and goals[i].met and not used and knows(g.of) - goals[i].from < g.count:
+            goals[i] = GoalGone{..goals[i], met: false}
+            out = append(out, QuestNews{what: goal_lost, quest: w.name, goal: g.name, says: g.says, adds: {}})
+    gone.goals = goals
+    edit left = 0
+    loop i, g in w.goals:
+        if not g.spare and not goals[i].met and not is_let_go(w, goals, g): left += 1
+    if left is 0:
+        gone.stage = quest_is_done
+        gone.times += 1
+        return append(out, QuestNews{what: quest_done, quest: w.name, goal: "", says: w.says, adds: w.adds})
+    if w.within > 0:
+        gone.left = gone.left - step
+        if gone.left <= 0:
+            gone.left = 0
+            gone.stage = quest_has_failed
+            return append(out, QuestNews{what: quest_failed, quest: w.name, goal: "", says: w.says, adds: {}})
+    out
+
+define all_met(names: list of text, goals: list of GoalGone) -> truth:
+    loop name in names:
+        if not goal_in(goals, name).met: return false
+    true
+
+# --- What there is to show ---
+
+public define quest_stage(q: Quests, name: text) -> QuestStage:
+    example quest_stage(new_quests(), "lighthouse") is not_begun
+    at = gone_at(q, name)
+    if at < 0 then not_begun else q.all[at].stage
+
+# The names of those that are at a stage, the one begun last first.
+public define quests_now(q: Quests, stage: QuestStage = under_way) -> list of text:
+    example length(quests_now(new_quests())) is 0
+    edit out: list of text = []
+    loop k in 0 until length(q.all):
+        g = q.all[length(q.all) - 1 - k]
+        if g.stage is stage: out = append(out, g.name)
+    out
+
+# Seconds left for a quest that has to be done `within` a time, and 0 for one that has all the time.
+public define quest_time(q: Quests, name: text) -> f32:
+    example quest_time(new_quests(), "lighthouse") is 0
+    at = gone_at(q, name)
+    if at < 0 then 0 else q.all[at].left
+
+# A goal as it stands: `count` of `all`. `spare` is one that need not be reached.
+public type Goal: name: text, says: text, count: number, all: number, met: truth, spare: truth
+
+# The goals of a quest that one knows of: those that wait for another are not told yet, and those that
+# something else was done instead of are gone.
+public define goals_now(q: Quests, book: QuestBook, name: text, knows: function(text) -> number) -> list of Goal:
+    # no example: needs a book - proven by test_a_quest_goes_its_way
+    edit out: list of Goal = []
+    at = gone_at(q, name)
+    if at < 0 or not has(book.index, name): return out
+    w = book.quests[book.index[name]]
+    loop g in w.goals:
+        now = goal_in(q.all[at].goals, g.name)
+        if now.opened and (now.met or all_met(g.after, q.all[at].goals)) and not is_let_go(w, q.all[at].goals, g):
+            count = if now.met then g.count else max(0, min(g.count, knows(g.of) - now.from))
+            out = append(out, Goal{name: g.name, says: g.says, count: count, all: g.count, met: now.met, spare: g.spare})
+    out
+
+# What quests, talks and the game itself may ask of a quest, by name: "lighthouse.begun" while it is
+# under way, "lighthouse.done" how many times it is done, "lighthouse.failed", and "lighthouse.oil" for
+# a goal that is reached. `other` is the answer for any other name, so that these can be put in a row.
+public define quest_fact(q: Quests, name: text, other: number = 0) -> number:
+    example quest_fact(new_quests(), "oil", 3) is 3
+    loop g in q.all:
+        if starts_with(name, "{g.name}."):
+            what = part(name, length(g.name) + 1, length(name))
+            if what is "begun": return if g.stage is under_way then 1 else 0
+            if what is "done": return g.times
+            if what is "failed": return if g.stage is quest_has_failed then 1 else 0
+            loop goal in g.goals:
+                if goal.name is what: return if goal.met then 1 else 0
+    other
+
+# --- Tests ---
+
+test_quests = "quest lighthouse:\n    says = \"The lighthouse\"\n    needs = \{\"met rut\": 1}\n    adds = \{\"coin\": 50}\n    goal oil:\n        says = \"Find oil\"\n        of = \"oil\"\n        count = 5\n        holds = true\n    goal wolves:\n        of = \"wolf\"\n        count = 3\n        fresh = true\n        adds = \{\"courage\": 1}\n    goal shells:\n        of = \"shell\"\n        spare = true\n    goal light:\n        of = \"lit\"\n        after = [\"oil\", \"wolves\"]\nquest storm:\n    within = 10\n    again = true\n    fails = \{\"boat lost\": 1}\n    goal home:\n        of = \"home\"\n    goal cave:\n        of = \"cave\"\n        instead_of = [\"home\"]\n"
+
+define tested() -> QuestBook:
+    choose read_quests(test_quests):
+        ok(book) then book
+        error(why) then:
+            require why is ""
+            QuestBook{quests: [], index: {}}
+
+define fault_in(source: text) -> text:
+    choose read_quests(source):
+        ok(_book) then ""
+        error(why) then why
+
+define told(news: list of QuestNews) -> list of text:
+    loop n in news: collect "{n.what} {n.quest}{if n.goal is "" then "" else ".{n.goal}"}"
+
+define after_facts(edit q: Quests, facts: table of number, step: f32 = 0) -> list of text:
+    told(follow_quests(edit q, tested(), (name: text) -> number: quest_fact(q, name, if has(facts, name) then facts[name] else 0), step))
+
+define test_a_quest_goes_its_way():
+    edit q = new_quests()
+    require after_facts(edit q, {"wolf": 4}) is []
+    # It begins by itself, and what was there already counts, but not wolves from before.
+    require after_facts(edit q, {"wolf": 4, "met rut": 1, "oil": 5}) is ["quest_begins lighthouse", "goal_reached lighthouse.oil"]
+    facts: table of number = {"wolf": 6, "oil": 4}
+    require after_facts(edit q, facts) is ["goal_lost lighthouse.oil"]
+    goals = goals_now(q, tested(), "lighthouse", (name: text) -> number: if has(facts, name) then facts[name] else 0)
+    require length(goals) is 3 and goals[0].count is 4 and goals[1].count is 2 and goals[1].all is 3 and goals[2].spare
+    require after_facts(edit q, {"wolf": 7, "oil": 5}) is ["goal_reached lighthouse.oil", "goal_reached lighthouse.wolves"]
+    require quest_fact(q, "lighthouse.wolves") is 1 and quest_fact(q, "lighthouse.begun") is 1 and quests_now(q) is ["lighthouse"]
+    last = follow_quests(edit q, tested(), (name: text) -> number: if name is "lit" then 1 else 9)
+    require told(last) is ["goal_reached lighthouse.shells", "goal_reached lighthouse.light", "quest_done lighthouse"]
+    require last[2].adds is {"coin": 50} and quest_stage(q, "lighthouse") is quest_is_done and quest_fact(q, "lighthouse.done") is 1
+    require after_facts(edit q, {"met rut": 1}) is [] and not begin_quest(edit q, tested(), "lighthouse")
+
+define test_what_is_held_may_be_used():
+    edit q = new_quests()
+    all: table of number = {"met rut": 1, "oil": 5, "wolf": 3}
+    _ = after_facts(edit q, {"met rut": 1})
+    require after_facts(edit q, all) is ["goal_reached lighthouse.oil", "goal_reached lighthouse.wolves"]
+    # Lost before the lamp is lit, so the lamp has to wait again.
+    require after_facts(edit q, {"oil": 1, "wolf": 3}) is ["goal_lost lighthouse.oil"]
+    require length(goals_now(q, tested(), "lighthouse", (_n: text) -> number: 0)) is 3
+    _ = after_facts(edit q, all)
+    # The oil goes into the lamp.
+    require after_facts(edit q, {"wolf": 3, "lit": 1}) is ["goal_reached lighthouse.light", "quest_done lighthouse"]
+
+define test_one_thing_or_the_other():
+    edit q = new_quests()
+    require begin_quest(edit q, tested(), "storm") and not begin_quest(edit q, tested(), "storm") and not begin_quest(edit q, tested(), "calm")
+    require after_facts(edit q, {"cave": 1}, 1) is ["quest_begins storm", "goal_reached storm.cave", "quest_done storm"]
+    require length(goals_now(q, tested(), "storm", (_n: text) -> number: 0)) is 1
+    # It may be done again.
+    require begin_quest(edit q, tested(), "storm") and after_facts(edit q, {}, 1) is ["quest_begins storm"]
+    require quest_fact(q, "storm.done") is 1
+
+define test_a_quest_can_fail():
+    edit q = new_quests()
+    _ = begin_quest(edit q, tested(), "storm")
+    require after_facts(edit q, {}, 6) is ["quest_begins storm"] and quest_time(q, "storm") is 4
+    require after_facts(edit q, {}, 6) is ["quest_failed storm"] and quest_stage(q, "storm") is quest_has_failed
+    require begin_quest(edit q, tested(), "storm") and after_facts(edit q, {"boat lost": 1}) is ["quest_begins storm", "quest_failed storm"]
+
+define test_a_quest_can_be_dropped():
+    edit q = new_quests()
+    _ = after_facts(edit q, {"met rut": 1})
+    drop_quest(edit q, "lighthouse")
+    # It does not come back by itself, but one may take it up.
+    require after_facts(edit q, {"met rut": 1}) is [] and quests_now(q) is []
+    require begin_quest(edit q, tested(), "lighthouse") and quests_now(q) is ["lighthouse"]
+
+define test_what_is_wrong_in_quests_is_told():
+    require contains(fault_in("quest a:\n    goal b:\n        of = \"x\"\n        after = [\"c\"]\n"), "no goal `c`")
+    require contains(fault_in("quest a:\n    goal b:\n        of = \"x\"\n        after = [\"c\"]\n    goal c:\n        of = \"y\"\n        after = [\"b\"]\n"), "waits for a goal that waits for it")
+    require contains(fault_in("quest a:\n    goal b:\n        of = \"x\"\n        spare = true\n"), "no goal to reach")
+    require contains(fault_in("quest a:\n    count = 2\n    goal b:\n        of = \"x\"\n"), "`count` is not for")
+    require contains(fault_in("quest a:\n    goal b:\n        says = \"x\"\n"), "says what it is `of`")
+
+define test_the_names_are_listed():
+    require quest_asks(tested()) is ["met rut", "oil", "wolf", "shell", "lit", "boat lost", "home", "cave"]
+    require quest_adds(tested()) is ["coin", "courage"]

@@ -27,6 +27,7 @@ const GAMES = {
   apples_full: [['set_effort', 2n]],
   tabletop: [],
   forest: [['set_fault', 2]],
+  oldwood: [['go_light']],
   market: [],
   dam: [['go_light']],
   island: [['go_light'], ['press', 540, 300]],
@@ -55,13 +56,19 @@ const nothing = () => {};
 // A thing that takes any call and answers with another of its kind.
 const dull = (own = {}) => new Proxy(own, { get: (it, name) => (name in it ? it[name] : name === 'then' ? undefined : () => dull()) });
 
+// The most turns of computing that lay in one sending. A telephone may stand still in too many,
+// and then the card is lost.
+const sent = { turns: 0, most: 0 }, TOO_MUCH = 5 << 20;
+const counting = () => dull({ dispatchWorkgroups: (across, down = 1) => { sent.turns += across * down * 64; } });
+
 function fakeDevice() {
   const made = (kind) => (plan) => dull({ destroy: nothing, size: plan?.size, kind });
   return dull({
     limits: { maxTextureDimension2D: 8192 }, features: new Set(), lost: new Promise(nothing),
+    createCommandEncoder: () => dull({ beginComputePass: counting }),
     createBuffer: made('buffer'), createTexture: made('texture'),
     createRenderPipelineAsync: async () => dull(), createComputePipelineAsync: async () => dull(),
-    queue: { writeBuffer: nothing, writeTexture: nothing, submit: nothing, onSubmittedWorkDone: async () => {} },
+    queue: { writeBuffer: nothing, writeTexture: nothing, submit: () => { sent.most = Math.max(sent.most, sent.turns); sent.turns = 0; }, onSubmittedWorkDone: async () => {} },
   });
 }
 
@@ -125,6 +132,7 @@ async function openPage(file, first) {
     const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
     return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
   };
+  page.memory = () => inside.orionMeter.card.memory().most / 1e6;
   page.tally = () => inside.orionMeter.card?.tally;
   return page;
 }
@@ -159,6 +167,7 @@ function yardstick() {
 }
 
 async function measure(file, does, hz, pictures = PICTURES) {
+  sent.most = 0;
   const page = await startGame(file, does);
   for (let i = 0; i < WARM; i++) await page.turn(1000 / hz);
   const tally = page.tally();
@@ -173,7 +182,7 @@ async function measure(file, does, hz, pictures = PICTURES) {
   const each = (it) => Object.fromEntries(Object.entries(it).map(([key, sum]) => [key, sum / pictures]));
   const rows = (map) => [...map].map(([name, it]) => [name, each(it)]);
   took.sort((a, b) => a - b);
-  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1), times: page.text('orion_times_text') };
+  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1), memory: page.memory(), heaviest: sent.most, times: page.text('orion_times_text') };
 }
 
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} million` : n >= 1e4 ? `${Math.round(n / 1e3)} thousand` : String(Math.round(n * 10) / 10));
@@ -204,6 +213,8 @@ function judge(name, hz, found, was, stick) {
     else if (isWorse(before, now, small)) out.push(`better ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}`);
   };
   for (const key in COUNTS) hold(COUNTS[key], found.counts[key], was[key], least[key], dearest(found, key));
+  if (hz === RATES[0]) hold('MB on the card at most', found.memory, was.memory, 20);
+  if (found.heaviest > TOO_MUCH) out.push(`FAIL ${where}: ${short(found.heaviest)} turns of computing are sent at once, and a telephone may lose its card`);
   // The dearest on a telephone has been many small pictures, which the sum does not show.
   if (was.draws !== undefined) for (const [size, it] of found.sizes) hold(`drawings on ${size}`, it.draws, was[`on_${size}`] || 0, least.draws);
   const slow = was.ms && found.ms / stick > was.ms * 2 && found.ms > was.ms * stick + 2;
@@ -213,11 +224,11 @@ function judge(name, hz, found, was, stick) {
 
 // What has to be told is told, and nothing else is.
 function provenSelf() {
-  const parts = [['rocks', { draws: 9, triangles: 5e5 }], ['sea', { draws: 1, triangles: 10 }]], was = { draws: 10, triangles: 1e5, runs: 0, turns: 0, passes: 1, bytes: 0, ms: 1 };
-  const found = (triangles, small = 0) => ({ counts: { ...was, triangles }, sizes: [['64x64', { draws: small }]], parts, ms: 1 });
+  const parts = [['rocks', { draws: 9, triangles: 5e5 }], ['sea', { draws: 1, triangles: 10 }]], was = { draws: 10, triangles: 1e5, runs: 0, turns: 0, passes: 1, bytes: 0, memory: 100, ms: 1 };
+  const found = (triangles, small = 0) => ({ counts: { ...was, triangles }, memory: 100, heaviest: 0, sizes: [['64x64', { draws: small }]], parts, ms: 1 });
   const said = (it) => judge('test', 60, it, was, 1).join('\n');
   const holds = said(found(1e5)) === '' && said(found(1.05e5)) === '' && /^FAIL .*500 thousand triangles[^]*rocks 500 thousand, sea/.test(said(found(5e5))) &&
-    /^FAIL .*pictures drawn on/.test(judge('apples', 60, { ...found(1e5), counts: { ...was, passes: 3 } }, was, 1).join('')) && /^better/.test(said(found(1e4))) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^slower\?/.test(said({ ...found(1e5), ms: 9 }));
+    /^FAIL .*pictures drawn on/.test(judge('apples', 60, { ...found(1e5), counts: { ...was, passes: 3 } }, was, 1).join('')) && /^better/.test(said(found(1e4))) && /^FAIL .*MB on the card/.test(said({ ...found(1e5), memory: 300 })) && /^FAIL .*sent at once/.test(said({ ...found(1e5), heaviest: 3e8 })) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^slower\?/.test(said({ ...found(1e5), ms: 9 }));
   if (!holds) throw new Error('speed.js does not tell a game that got worse from one that did not');
 }
 
@@ -233,11 +244,12 @@ async function games(folder, given, writes) {
     for (const hz of game === 'stress' ? [60] : RATES) {
       const found = await measure(path.join(folder, game, `${game}.wasm`), GAMES[name], hz);
       const { counts } = found;
-      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  program ${found.ms.toFixed(1)} ms`);
+      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  memory ${short(found.memory)} MB  program ${found.ms.toFixed(1)} ms`);
       if (writes) {
         const now = saved[`${name} ${hz}`] = {};
         for (const key in COUNTS) now[key] = Math.round(counts[key] * 10) / 10;
         for (const [size, it] of found.sizes.sort()) if (it.draws >= (name === 'apples' ? PLAIN : SMALL).draws) now[`on_${size}`] = Math.round(it.draws * 10) / 10;
+        if (hz === RATES[0]) now.memory = Math.round(found.memory);
         now.ms = Math.round(found.ms / stick * 100) / 100;
         continue;
       }
@@ -266,6 +278,7 @@ async function one(file, given) {
   console.log(`a picture on a telephone, ${hz} a second`);
   for (const key in COUNTS) console.log(`${short(found.counts[key]).padStart(14)}  ${COUNTS[key]}`);
   console.log(`${`${found.ms.toFixed(1)} ms`.padStart(14)}  the program, at most ${found.worst.toFixed(1)} ms`);
+  console.log(`${short(found.memory).padStart(14)}  MB on the card at most\n${short(found.heaviest).padStart(14)}  turns of computing sent at once, at most`);
   const table = (title, rows, keys) => {
     console.log(`\n${title}`);
     const by = (it) => it.triangles + it.turns + (it.draws + it.runs) * 1000;

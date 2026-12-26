@@ -19,6 +19,7 @@ menu([
 | things | `Item` `Stat`, `bag` (places to drag between, as many beside each other as there is room for), `item_card` (compares with what is worn), `item_row`, `stat_row`, `item_slot`, `empty_slot` |
 | while one plays | `meter`, `ability_slot` (key and a clock until it is ready), `boss_bar`, `nameplate`, `compass`, `task_list`, `notices`, `banner` |
 | talk | `talk` (letter by letter, answers below), `subtitle`, `sure` (asks before what cannot be undone, and may have to be held) |
-| settings | `settings_form` makes a menu of a list of `Setting`, and `setting_after` gives the one that was changed |
+| settings | `settings_form` makes a menu of a list of `Setting`, and `setting_after` gives the one that was changed. `a_key` shows a key to choose anew: see [`steer`](../steer) |
 
-Icons go by the names given to `add_icons`. `examples/looks` uses nearly all of them, in four looks.
+Icons go by the names given to `add_icons`. `examples/looks` uses nearly all of them, in four looks. What is in a bag, a task or
+a talk comes from [`inventory`](../inventory), [`quest`](../quest) and [`dialogue`](../dialogue), or from the game itself: `examples/errand`.

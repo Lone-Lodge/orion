@@ -1,0 +1,556 @@
+# The winter fire. A ride down through a wood in the mist to a town where they keep a market as the
+# snow is about to melt, with some three hundred people on the square. Get off, walk among them,
+# and light the fire in the middle: then the lanterns come on, it gets night, and they dance.
+#
+#   orbit run embers.or                in a window: W A S D and shift, E, F, the mouse, or a pad
+#   orbit run embers.or -- shots <to>  pictures along the way in <to>, without a window
+#   orbit web embers.or                for the page
+#
+# People move by recordings from mocap.cs.cmu.edu (NSF EIA-0196217); the page says so in full.
+
+use adventure
+use camera (Behind, on_foot, way_on_ground)
+use fair
+use gpu (card_start, data, gpu_begin, keep_data, screen_pixels, show)
+use heaven
+use hero (Hands, Hero, no_hands)
+use material
+use math
+use mimic (people_who_act)
+use motion (Pose, joints_of, rest_pose)
+use physics (ray)
+use png (png_of)
+use render
+use ride (Rider, Saddle, beside_horse, carry_rider, gets_off, gets_on, is_down, rides_on, set_down)
+use saddled
+use shape (lathe, stone_mesh)
+use sound (Sound, Speakers, earth, listen_from, louder, low_pass, new_speakers, play, play_at, set_dial, speak, stone, struck)
+use steer
+use throng
+use oldwood (Oldwood, load_more, oldwood, wood_round)
+use tree (Grove, Wind, grove, grow, plant, spruce, standing)
+use tune (Tune, read_tune, sound_in)
+use ui
+use vale
+use vfx (Vfx, fire, lights, new_vfx, stir)
+use villagers
+use window
+use world
+
+tick = 0.016666667
+# Where the fire is laid, and where the ride begins.
+hearth = Vec3{x: -1.6, y: 0, z: -9.2}
+starts = -575.0
+
+define eased_in(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define dice(n: number) -> f32:
+    a = wrapped((n + 1) * 2654435761) % 4294967296
+    b = wrapped((a // 65536 + a) * 73244475) % 4294967296
+    (b // 256 % 65536) / 65536
+
+# --- What goes on ---
+
+# The one who plays, the horse, and who sits on it. `lit` is for how many seconds the fire has burnt, below 0
+# before that, and `kneels` for how long he has been on his knee by it. `comes` is on the way up on the horse
+# and `leaves` down, and `goes` is where it was last asked to go.
+type Trip: man: Adventure, mount: Mount, rider: maybe Rider, comes: truth, leaves: truth, lit: f32, kneels: f32, hour: f32, goes: Reined
+
+# What the horse is asked.
+type Reined: way: Vec3, fast: f32
+
+still_reins = Reined{way: Vec3{x: 0, y: 0, z: 1}, fast: 0}
+
+define new_trip(f: Fair) -> Trip:
+    at = on_land(path_at(starts))
+    edit man = new_adventure([], at, actions(true, false), path_way(starts))
+    solids = vale_solids(edit man.space)
+    loop b in solids: _ = add_body(edit man, b)
+    walls = floor_walls(edit man.space, f.floor, 2.4)
+    _ = add_body(edit man, walls)
+    man.deepest = 400
+    # Read now, and not when he kneels.
+    _ = people_who_act()
+    edit t = Trip{man: man, mount: new_mount(at, path_way(starts)), rider: none, comes: false, leaves: false, lit: -1, kneels: 0, hour: 15.6, goes: still_reins}
+    sit_at(edit t, starts)
+    t
+
+# In the saddle on the path at `z`.
+define sit_at(edit t: Trip, z: f32):
+    t.mount = new_mount(on_land(path_at(z)), path_way(z))
+    t.rider = some(Rider{..gets_on(rest_pose(vec3(0, 1, 0))), doing: sits, since: 0})
+    loop _i in 0 until 3: rides(edit t, still_reins, tick)
+
+define on_land(p: Vec3) -> Vec3: vec3(p.x, land_at(p), p.z)
+
+define is_up(t: Trip) -> truth: is_some(t.rider)
+
+define man_at(t: Trip) -> Vec3: t.man.crowd.figures.items[t.man.id.slot].at
+
+define place_now(t: Trip) -> Vec3: if is_up(t) then t.mount.horse.at else man_at(t)
+
+define by_hearth(t: Trip) -> truth: t.lit < 0 and not is_up(t) and distance(man_at(t), hearth) < 3.6
+
+define by_horse(t: Trip) -> truth: not is_up(t) and distance(man_at(t), t.mount.horse.at) < 5
+
+# The way that is asked for, or one beside it when a tree or a wall is before the horse.
+define free_way(t: Trip, r: Reined) -> Reined:
+    if r.fast < 0.1: return r
+    h = t.mount.horse
+    from = add(h.at, vec3(0, 0.9, 0))
+    far = 1.7 + h.speed * 0.45
+    loop angle in [0.0, 0.35, -0.35, 0.75, -0.75, 1.2, -1.2]:
+        way = turn(quat_about(vec3(0, 1, 0), angle), r.way)
+        # Along the ground, and not into the hill.
+        ahead = add(h.at, scale(way, far))
+        rises = vec3(way.x, (land_at(ahead) - h.at.y) / far, way.z)
+        if is_none(ray(t.man.bodies, t.man.space, t.man.who, from, norm(rises), far, 0.35)): return Reined{way: way, fast: if angle is 0 then r.fast else min(r.fast, 4)}
+    Reined{..r, fast: 0}
+
+# A picture's time for the horse and who sits on it.
+define rides(edit t: Trip, asked: Reined, dt: f32):
+    seated = choose t.rider:
+        some(r) then r.doing is sits
+        none then true
+    goes = if seated and not t.leaves then free_way(t, asked) else still_reins
+    goes_on(edit t.mount, goes.way, goes.fast, land_at, dt)
+    slot = t.man.id.slot
+    choose t.rider:
+        some(was) then:
+            edit r = was
+            s = back_of(t.mount, land_at)
+            b = t.man.crowd.figures.items[slot].build
+            if t.leaves and seated and t.mount.horse.speed < 0.15:
+                t.leaves = false
+                r = gets_off(r, b, s)
+            p = rides_on(edit r, b, s, dt)
+            carried(edit t.man, p, s)
+            t.rider = some(r)
+            if is_down(r):
+                on_foot_again(edit t.man)
+                t.rider = none
+        none then:
+            if t.comes:
+                s = back_of(t.mount, land_at)
+                f = t.man.crowd.figures.items[slot]
+                beside = beside_horse(s)
+                if distance(vec3(f.at.x, 0, f.at.z), vec3(beside.x, 0, beside.z)) < 0.2:
+                    t.comes = false
+                    t.rider = some(gets_on(t.man.crowd.held.items[slot]))
+
+define carried(edit a: Adventure, p: Pose, s: Saddle):
+    carry_rider(edit a.crowd, edit a.bodies, a.who, a.id, p, s)
+    a.heroes.items[a.id.slot] = Hero{..a.heroes.items[a.id.slot], rides: true}
+
+define on_foot_again(edit a: Adventure):
+    set_down(edit a.crowd, edit a.bodies, a.who, a.id)
+    a.heroes.items[a.id.slot] = Hero{..a.heroes.items[a.id.slot], rides: false}
+
+# What he does on foot when it is not the player who says.
+define told_now(t: Trip, itself: truth) -> maybe Hands:
+    if is_up(t): return some(no_hands())
+    p = man_at(t)
+    if t.comes:
+        s = back_of(t.mount, land_at)
+        h = t.mount.horse
+        side = beside_horse(s)
+        # Round the horse, and not through it.
+        left = dot(sub(p, h.at), sub(side, h.at))
+        to = if left < 0.1 then add(side, scale(h.ahead, if dot(sub(p, h.at), h.ahead) > 0 then 2 else -2)) else side
+        off = vec3(to.x - p.x, 0, to.z - p.z)
+        return some(Hands{..no_hands(), way: scale(norm(off), clamp(magnitude(off) * 1.5, 0.15, 1)), face: if magnitude(off) < 0.6 then h.ahead else vec3(0, 0, 0)})
+    if not itself: return none
+    if t.lit >= 0 or t.man.does.name is not "": return some(no_hands())
+    some(Hands{..no_hands(), way: norm(vec3(hearth.x - p.x, 0, hearth.z - p.z))})
+
+# On a knee on the side where he stands, with the torch in the fire.
+define kneels_by(edit t: Trip):
+    from = sub(man_at(t), hearth)
+    out = norm(vec3(from.x, 0, from.z))
+    _ = act_begins_at(edit t.man, "kneel", add(hearth, scale(out, 1.5)), scale(out, -1))
+
+# By itself: along the path to the gate and in on the square, where he gets off.
+define itself_rides(edit t: Trip) -> Reined:
+    p = t.mount.horse.at
+    if p.z > -15.5:
+        t.leaves = true
+        return still_reins
+    to = if p.z < -30 then path_at(p.z + 7) else vec3(1.4, 0, -10)
+    pace: f32 = if p.z > -62 then 1.6 else if p.z > look_out - 22 and p.z < look_out + 10 then 1.6 else if p.z < starts + 22 then 1.8 else if p.z < -420 then 3.8 else 6.4
+    Reined{way: norm(vec3(to.x - p.x, 0, to.z - p.z)), fast: pace}
+
+# --- What one sees ---
+
+type Wish: saddle, light_it, by_itself
+
+type Seat: trip: Trip, render: Render, ui: Ui, all: Materials, square: Fair, scene: list of Copies, woods: list of Grove, wood: Oldwood, loads: truth, sky: Heaven, fx: Vfx, people: Villagers, walks: Throng, works: Works, look: MountLook, him: Extra, stick: Model, lamps: list of Lantern, glass: Model, itself: truth, before: list of text, saddles: truth, lights_it: truth, coarse: truth, ears: Ears
+
+# What is heard: the music and all that goes on is one text, `embers.tune`, with dials.
+type Ears: speakers: Speakers, music: number, thud: Sound, clop: Sound, catches: Sound, cheers: Sound, landed: number
+
+# Where there is a lantern, and after how many seconds of fire it is lit. At -1 it is lit at dusk, and at -2
+# it always burns.
+type Lantern: at: Vec3, after: f32, strong: f32
+
+define lanterns() -> list of Lantern:
+    edit out: list of Lantern = []
+    # On the ropes between the pole and the houses, one after the other out from the middle.
+    pole = vec3(-0.6, 7.4, -0.8)
+    loop p in [vec3(-14, 5.2, -18), vec3(9, 5.4, -16.6), vec3(18.4, 4.2, -5), vec3(18.4, 4.2, 9), vec3(4, 5, 19.6), vec3(-14, 5, 18), vec3(-19, 5.2, 5)]:
+        loop i in 1 to 4:
+            part_of = i / 5 + 0.06
+            at = add(mix(pole, p, part_of), vec3(0, 0 - 1.6 * 4 * part_of * (1 - part_of) - 0.52, 0))
+            out = append(out, Lantern{at: at, after: 2.5 + distance(at, hearth) * 0.35, strong: 1})
+    # Under the roofs of the stalls and by the gate they burn already.
+    loop i in 0 until 4: out = append(out, Lantern{at: vec3(-13.2, 1.95, i * 5.3 - 5), after: -1, strong: 0.7})
+    loop i in 0 until 3: out = append(out, Lantern{at: vec3(12.0, 1.95, i * 5.4 - 8), after: -1, strong: 0.7})
+    loop i in 0 until 4: out = append(out, Lantern{at: vec3(i * 5.6 - 9, 1.95, 13.2), after: -1, strong: 0.7})
+    loop side in [-1, 1]: out = append(out, Lantern{at: vec3(1 + side * 2.5, 2.7, -23.1), after: -1, strong: 0.55})
+    loop at in way_lanterns(): out = append(out, Lantern{at: at, after: -2, strong: 1.2})
+    out
+
+# Round the fire, where there is floor: nobody dances there before it burns.
+define dance_spots(f: Floor) -> list of Spot:
+    edit out: list of Spot = []
+    loop ring in [3.1, 4.6]:
+        many = to_whole(ring * 4.6)
+        loop i in 0 until many:
+            a = (i + ring) / many * 6.2831853
+            at = add(hearth, vec3(cos(a) * ring, 0, sin(a) * ring))
+            column = to_whole(floor((at.x - f.low.x) / f.cell))
+            row = to_whole(floor((at.z - f.low.z) / f.cell))
+            if f.heights[row * f.across + column] > no_floor: out = append(out, Spot{at: at, ahead: norm(sub(hearth, at)), does: "dance", high: 0, stay: 40})
+    out
+
+# 1 until the first picture is drawn, for the page.
+public define parts_left() -> number: slot_get("left", 1)
+
+# For a telephone: fewer people, hairs and leaves. The page says so before the first picture.
+public define go_light(): slot_set("light", true)
+
+define new_ears() -> Ears:
+    t = choose read_tune(embed "embers.tune"):
+        ok(read) then read
+        error(why) then stop_with(why)
+    edit s = new_speakers()
+    music = play(edit s, t.music, 0.85)
+    Ears{speakers: s, music: music, thud: low_pass(struck(earth(), vec3(0.3, 0.12, 0.3), 3), 700), clop: louder(struck(stone(), vec3(0.14, 0.05, 0.12), 2.5), 0.6), catches: sound_in(t, "catches"), cheers: sound_in(t, "cheers"), landed: 0}
+
+# What this picture sounds like, from where the eye is.
+define hear(edit it: Seat, before: f32):
+    t = it.trip
+    eye = t.man.eye
+    edit e = it.ears
+    edit s = e.speakers
+    listen_from(edit s, eye.from, norm(cross(sub(eye.at, eye.from), vec3(0, 1, 0))))
+    near_town = magnitude(vec3(eye.from.x, 0, eye.from.z))
+    set_dial(edit s, e.music, "wood", eased_in(30, 90, near_town))
+    set_dial(edit s, e.music, "town", eased_in(90, 12, near_town))
+    set_dial(edit s, e.music, "ride", if t.lit < 0 then eased_in(30, 120, near_town) else 0)
+    set_dial(edit s, e.music, "burns", if t.lit < 0 then 0 else eased_in(24, 3, distance(eye.from, hearth)))
+    set_dial(edit s, e.music, "dance", if t.lit > 3 then 0.35 + 0.65 * eased_in(60, 12, near_town) else 0)
+    h = t.mount.horse
+    if h.landed is not e.landed:
+        _ = play_at(edit s, if h.at.z > -26 then e.clop else e.thud, h.at, 0.5 + min(1.2, h.speed * 0.13))
+        e.landed = h.landed
+    if before < 0 and t.lit >= 0:
+        _ = play_at(edit s, e.catches, hearth, 1.4)
+        _ = play(edit s, e.cheers, 0.8)
+    speak(edit s)
+    e.speakers = s
+    it.ears = e
+
+define begin_seat(s: Screen) -> Seat:
+    coarse = slot_get("light", false) or has(arguments, "coarse") or min(s.width, s.height) / s.scale < 600
+    edit all = new_materials(if coarse then 512 else 1024, fair_materials() + vale_materials())
+    load_materials(edit all)
+    square = fair(all, 7, 0)
+    places = wood_places(1)
+    trip = new_trip(square)
+    kinds = [plant(grow(spruce(), 9))]
+    edit people = villagers(coarse)
+    edit walks = new_throng(square.floor)
+    edit works = works_of(edit walks, square.spots + dance_spots(square.floor))
+    loop i, spot in works.spots:
+        if spot.does is "dance": works.taken[i] = true
+    move_in(edit people, edit walks, edit works, if coarse then 130 else 300)
+    look = dress_mount(trip.mount, share: if coarse then 0.35 else 0.8)
+    him = traveller(people)
+    Seat{
+        trip: trip, render: Render{..new_render(), fault: if coarse then 3 else 1.8}, ui: new_ui(), all: all, square: square, scene: [vale_ground(all), vale_square(all), vale_stones(all), vale_fence(all), vale_hearth(all, hearth)] + square.copies,
+        woods: [grove(kinds[0], places[0])], wood: oldwood(if coarse then 256 else 512, few: coarse), loads: true,
+        sky: new_heaven(), fx: Vfx{..new_vfx(), wind: vec3(0.1, 0, 0.05)}, people: people, walks: walks, works: works, look: look, him: him, stick: model(stone_mesh(unit, 0.1)),
+        lamps: lanterns(), glass: model(lathe([vec2(0, -0.13), vec2(0.07, -0.12), vec2(0.105, -0.03), vec2(0.1, 0.06), vec2(0.05, 0.12), vec2(0, 0.13)], 10)),
+        itself: true, before: [], saddles: false, lights_it: false, coarse: coarse, ears: new_ears()
+    }
+
+define actions(up: truth, near_fire: truth) -> list of Action:
+    [
+        action("jump", ["space", "south"], if up then "" else "Hopp"),
+        action("saddle", ["e", "west"], if up then "Sitt av" else "Sitt upp"),
+        action("act", ["f", "east"], if near_fire then "Tänd" else if up then "" else "Hälsa"),
+        action("slow", ["q", "l2"])
+    ]
+
+define screen_of(it: Seat, s: Screen) -> Part<Wish>:
+    t = it.trip
+    small = s.width / s.scale < 620
+    edit row_of: list of Part<Wish> = [toggle("Rider själv", it.itself, by_itself), button(if is_up(t) then "Sitt av" else "Sitt upp", saddle)]
+    if by_hearth(t): row_of = append(row_of, button("Tänd vinterelden", light_it, main: true))
+    screen([pinned(top_left, row(row_of))] + thumb_parts(t.man.steering, s, always: small))
+
+define guest_of(t: Trip) -> Guest:
+    ahead = if is_up(t) then t.mount.horse.ahead else t.man.crowd.figures.items[t.man.id.slot].ahead
+    Guest{at: place_now(t), ahead: ahead, wide: if is_up(t) then 0.8 else 0.4}
+
+define town_step(edit it: Seat, dt: f32):
+    horse = Guest{at: it.trip.mount.horse.at, ahead: it.trip.mount.horse.ahead, wide: 1.1}
+    it.works.guests = if is_up(it.trip) then [guest_of(it.trip)] else [guest_of(it.trip), horse]
+    stroll(edit it.walks, dt)
+    at_work(edit it.walks, edit it.works, dt)
+    go_about(edit it.people, it.walks, it.works, dt, it.trip.man.eye.from)
+
+# The fire catches: they all cheer, and there is room to dance.
+define it_catches(edit it: Seat):
+    it.trip.lit = 0
+    loop i, o in it.walks.all:
+        if distance(o.at, hearth) < 16: told_to(edit it.people, i, if i % 3 is 0 then "clap" else "cheer", 3 + 3 * dice(i))
+    loop i, spot in it.works.spots:
+        if spot.does is "dance": it.works.taken[i] = false
+
+# All that happens in the time of one picture, `s.step` seconds.
+define goes(edit it: Seat, s: Screen):
+    dt = clamp(s.step, 0.001, 0.07)
+    if it.itself and is_up(it.trip): it.trip.goes = itself_rides(edit it.trip)
+    asked = it.trip.goes
+    rides(edit it.trip, asked, dt)
+    up = is_up(it.trip)
+    if it.itself and by_hearth(it.trip) and it.trip.man.does.name is "": it.lights_it = true
+    if it.lights_it and by_hearth(it.trip): kneels_by(edit it.trip)
+    it.lights_it = false
+    it.trip.man.told = told_now(it.trip, it.itself)
+    it.trip.man.steering.actions = actions(up, by_hearth(it.trip))
+    speed = it.trip.mount.horse.speed
+    small = s.width < s.height
+    it.trip.man.camera.far = it.trip.man.camera.far + ((if up then 5.6 + min(speed / 5, 1.4) else 3.6) + (if small then 1 else 0) - it.trip.man.camera.far) * min(1, dt * 2)
+    it.trip.man.how = Behind{..on_foot(), over: if up then -0.25 else 0, fov: 0.92 + 0.012 * speed, follows: if up then 0.9 else 0.4}
+    st = go_on(edit it.trip.man, s, land_at)
+    much = magnitude2(st.go)
+    new = loop name in st.down where not has(it.before, name): collect name
+    it.before = st.down
+    if much > 0.1 or length(new) > 0:
+        it.itself = false
+        if much > 0.5: it.trip.comes = false
+    edit camera = it.trip.man.camera
+    way = way_on_ground(edit camera, st.go.x, st.go.y)
+    if not it.itself: it.trip.goes = Reined{way: if much > 0.1 then way else still_reins.way, fast: if much < 0.1 then 0 else if st.fast then 8.5 else if wants(st, "slow") or much < 0.6 then 1.6 else 3.8}
+    if it.saddles or has(new, "saddle"):
+        if up: it.trip.leaves = true
+        else if by_horse(it.trip): it.trip.comes = true
+    it.saddles = false
+    if has(new, "act") and not up:
+        if by_hearth(it.trip): it.lights_it = true
+        else if act_begins(edit it.trip.man, "greet 1"):
+            near = nearest_one(it.walks, man_at(it.trip), 4)
+            if near >= 0: told_to(edit it.people, near, "call", 2.5)
+    # The torch is in the fire for a while before it catches.
+    it.trip.kneels = if acting(it.trip.man) is "kneel" then it.trip.kneels + dt else 0
+    if it.trip.lit >= 0:
+        # When they have cheered they come to dance.
+        if it.trip.lit < 4 and it.trip.lit + dt >= 4: gathers(edit it.walks, edit it.works, "dance", 30)
+        it.trip.lit += dt
+    else if it.trip.kneels > 2.6: it_catches(edit it)
+    if it.trip.kneels > 4.2: act_ends(edit it.trip.man)
+    # Slowly round him while they dance.
+    if it.itself and it.trip.lit > 9: it.trip.man.camera.turned = it.trip.man.camera.turned + dt * 0.06
+    z = place_now(it.trip).z
+    if z > -170: town_step(edit it, dt)
+    # The afternoon goes as far as he has come, and the night comes with the fire.
+    by_way = 15.6 + 1.85 * eased_in(-590, -150, z)
+    it.trip.hour = max(it.trip.hour, if it.trip.lit < 0 then by_way else 17.6 + 3.2 * eased_in(0, 34, it.trip.lit))
+
+define frame(before: Seat, s: Screen) -> Seat:
+    edit it = before
+    if it.loads:
+        # Nothing is drawn before all is there: a picture remembers those before it.
+        it.loads = load_more(edit it.wood)
+        return it
+    loop did in ask(edit it.ui, s, screen_of(it, s)):
+        choose did.what:
+            saddle then:
+                it.saddles = true
+                it.itself = false
+            light_it then:
+                it.lights_it = true
+            by_itself then:
+                it.itself = did.on
+    lit = it.trip.lit
+    goes(edit it, rest_of(it.ui, s))
+    hear(edit it, lit)
+    show_at(edit it, s, it.trip.man.eye)
+    draw_ui(edit it.ui, s)
+    # The first one takes longest, and is there now.
+    slot_set("left", 0)
+    it
+
+define show_at(edit it: Seat, s: Screen, eye: Eye):
+    t = it.trip
+    near_town = magnitude(vec3(eye.from.x, 0, eye.from.z))
+    air = Overhead{..overhead(t.hour, 0.42), dust: 2.2, wind: vec3(5, 0, 3)}
+    dark = eased_in(17.2, 18.4, t.hour)
+    # Mist lies thick in the wood, on the ground where one is, and thinner in the town. From the look-out it is
+    # seen from above, down in the valley.
+    above = eased_in(look_out - 45, look_out - 8, eye.from.z) * eased_in(look_out + 60, look_out + 15, eye.from.z)
+    fogged = new_fog(mix_f(0.0098 - 0.004 * eased_in(110, 40, near_town), 0.0021, above))
+    it.render.fog = some(Fog{..fogged, mist: Mist{..fogged.mist, low: mix_f(land_at(eye.from) + 1.5, 2, above), sinks: 0.12, reach: 130 + 170 * above, uneven: 0.75, size: 11}})
+    it.render.pupil = some(new_pupil(0.55))
+    burns = t.lit >= 0
+    if burns: fire(edit it.fx, add(hearth, vec3(0, 0.6, 0)), 0.55 + 0.75 * eased_in(0, 5, t.lit))
+    slot = t.man.id.slot
+    f = t.man.crowd.figures.items[slot]
+    pose = t.man.crowd.held.items[slot]
+    j = joints_of(f.build, pose)
+    edit lamps: list of Lamp = []
+    edit glasses: list of Copy = []
+    loop i, l in it.lamps:
+        on = if l.after < -1 then 1 else if l.after < 0 then eased_in(16.6, 17.3, t.hour) else if burns then eased_in(l.after, l.after + 0.7, t.lit) else 0
+        flicker = 0.92 + 0.08 * sin(s.time * (3 + dice(i) * 4) + i)
+        if on > 0.01: lamps = append(lamps, Lamp{at: l.at, reach: 9, colour: scale(vec3(5.2, 2.7, 0.95), l.strong * on * flicker)})
+        glasses = append(glasses, copy(l.at, unit, scale(mix(vec3(0.4, 0.3, 0.2), vec3(1, 0.56, 0.2), on), 0.3 + 0.7 * on)))
+    # Behind so much mist nobody sees the town.
+    town_seen = near_town < 330
+    edit scene = if town_seen then it.scene else part(it.scene, 0, 4)
+    edit woods = it.woods
+    loop i in 0 until length(woods):
+        edit g = woods[i]
+        loop c in standing(edit g, eye.from, Wind{way: vec3(0.7, 0, 0.35), time: s.time}, near: 40):
+            # Close by it is the dense wood that stands there.
+            if c.until > wood_ends: scene = append(scene, Copies{..c, from: max(c.from, wood_ends)})
+        woods[i] = g
+    it.woods = woods
+    scene = scene + wood_round(edit it.wood, eye.from, s.time, high_at, wood_open)
+    glows = Material{rough: 0.5, metal: 0, glow: 1.6 + 4 * dark, grain: 0, fine: 1}
+    scene = append(scene, Copies{..copies(it.glass, data(glasses), glows), shade: false})
+    # The torch he lights it with.
+    if t.kneels > 0 and t.lit < 1.5:
+        out = norm(add(sub(hearth, j.wrist_right), vec3(0, 0.35, 0)))
+        tip = add(j.wrist_right, scale(out, 0.42))
+        scene = append(scene, copies(it.stick, data([Copy{at: add(j.wrist_right, scale(out, 0.16)), turned: quat_between(vec3(0, 1, 0), out), size: vec3(0.028, 0.5, 0.028), paint: vec3(0.3, 0.2, 0.12)}]), matte))
+        fire(edit it.fx, tip, 0.13)
+    v = view(s, eye, heaven_light(air), lamps + lights(it.fx))
+    sits = choose t.rider:
+        some(r) then r.doing is sits
+        none then false
+    scene = scene + drawn_mount(t.mount, it.look, v, if sits then [j.wrist_left, j.wrist_right] else [], if sits then [add(j.ankle_left, vec3(0, -0.09, 0)), add(j.ankle_right, vec3(0, -0.09, 0))] else [])
+    scene = scene + held_as(it.people, it.him, pose, f.build, eye.from)
+    if town_seen: scene = scene + all_dressed(it.people, eye.from)
+    sky = show_heaven(edit it.sky, edit it.render, v, air)
+    draw_scene(edit it.render, v, scene + [sky] + (if burns or t.kneels > 0 then stir(edit it.fx, v) else []))
+
+# As far off as this the trees are those of `oldwood`, and farther off simpler ones.
+wood_ends = 108.0
+
+define high_at(x: f32, z: f32) -> f32: land_at(vec3(x, 0, z))
+
+define mix_f(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+
+define quat_between(a: Vec3, b: Vec3) -> Quat:
+    c = cross(a, b)
+    quat_norm(Quat{x: c.x, y: c.y, z: c.z, w: 1.0001 + dot(a, b)})
+
+unit = Vec3{x: 1, y: 1, z: 1}
+
+# --- Pictures without a window ---
+
+# A place to look from, at what, the hour, and how long the fire has burnt.
+type Still: name: text, from: Vec3, at: Vec3, hour: f32, lit: f32
+
+define stills() -> list of Still:
+    down = path_at(look_out)
+    [
+        Still{name: "wood", from: add(on_land(path_at(-470)), vec3(0.6, 2.5, 0)), at: add(on_land(path_at(-445)), vec3(0, 2, 0)), hour: 16, lit: -1},
+        Still{name: "below", from: add(on_land(down), vec3(0, 2.6, 0)), at: vec3(2, 3, -20), hour: 17.1, lit: -1},
+        Still{name: "gate", from: vec3(3.4, 2.4, -52), at: vec3(1, 3.2, -22), hour: 17.5, lit: -1},
+        Still{name: "square", from: vec3(5, 1.8, 9), at: vec3(-1, 1.5, -8), hour: 17.6, lit: -1},
+        Still{name: "fire", from: vec3(4.5, 2.2, -14.5), at: vec3(-2, 1.8, -7), hour: 20, lit: 24},
+        Still{name: "above", from: vec3(3, 13, 24), at: vec3(-1, 0, -6), hour: 20, lit: 24}
+    ]
+
+define small_picture() -> truth: has(arguments, "small")
+
+define blank(wide: number, high: number) -> Screen: Screen{width: wide, height: high, scale: 1, time: 0, step: 0.0166667, events: [], down: [], mouse_x: 0, mouse_y: 0}
+
+define keep_picture(edit it: Seat, edit s: Screen, eye: Eye, name: text):
+    loop i in 0 until 5:
+        s.time += 0.1
+        gpu_begin(to_whole(s.width), to_whole(s.height))
+        show_at(edit it, s, eye)
+        px = screen_pixels()
+        if i is 4: _ = file_write("{arguments[length(arguments) - 1]}/{name}.png", png_of(to_whole(s.width), to_whole(s.height), px))
+    print_line("{name}")
+
+define begun() -> Seat:
+    wide = if small_picture() then 640 else 1200
+    high = if small_picture() then 360 else 675
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then: _ = stop_with(why)
+    edit it = begin_seat(blank(wide, high))
+    loop:
+        if not load_more(edit it.wood): break
+    it
+
+define shots():
+    edit it = begun()
+    edit s = blank(if small_picture() then 640 else 1200, if small_picture() then 360 else 675)
+    # Till they are where they would be.
+    loop _i in 0 until 240: town_step(edit it, tick)
+    loop still in stills():
+        if not has(arguments, still.name): continue
+        it.trip.hour = still.hour
+        it.trip.lit = still.lit
+        keep_picture(edit it, edit s, eye_at(still.from, still.at), still.name)
+
+define too_close(t: Throng) -> number:
+    edit out = 0
+    loop i in 0 until length(t.all):
+        loop j in i + 1 until length(t.all):
+            if distance(t.all[i].at, t.all[j].at) < 0.35: out += 1
+    out
+
+# Plays all of it by itself, and keeps a picture as he comes to each of the places that are asked for, by metres along z,
+# or by seconds of fire.
+define plays_through():
+    edit it = begun()
+    edit s = blank(if small_picture() then 640 else 1200, if small_picture() then 360 else 675)
+    edit wanted: list of f32 = []
+    loop a in arguments:
+        if has(["-", "1", "2", "3", "4", "5", "6", "7", "8", "9"], part(a, 0, 1)): wanted = append(wanted, a as number)
+    edit worst = 0.0
+    edit seconds: f32 = 0
+    began = monotonic_ms()
+    loop i in 0 until 60 * 260:
+        t = monotonic_ms()
+        goes(edit it, s)
+        worst = max(worst, monotonic_ms() - t)
+        s.time += s.step
+        seconds += s.step
+        z = place_now(it.trip).z
+        now = if it.trip.lit >= 0 then it.trip.lit else z
+        if i % 300 is 0: print_line("{round(seconds)} s: at {round(place_now(it.trip).x)}, {round(z)}, {it.trip.mount.horse.speed} m/s, up {is_up(it.trip)}, does {acting(it.trip.man)}, lit {round(it.trip.lit)}, worst step {worst} ms")
+        if i % 300 is 0 and it.trip.lit > 0: print_line("  {length(loop b in 0 until length(it.works.busy) where busy_with(it.works, b) is "dance": collect b)} dance, {too_close(it.walks)} pairs stand in each other")
+        if i % 300 is 0: worst = 0
+        edit left: list of f32 = []
+        loop w in wanted:
+            if (w < 0) is (it.trip.lit < 0) and now >= w: keep_picture(edit it, edit s, it.trip.man.eye, "at {w}")
+            else: left = append(left, w)
+        wanted = left
+        if it.trip.lit > 30: break
+    print_line("done: {seconds} s of it in {(monotonic_ms() - began) / 1000} s, the fire burns: {it.trip.lit > 0}")
+
+define main():
+    if has(arguments, "shots"): shots()
+    else if has(arguments, "play"): plays_through()
+    else: show("Vinterelden", 1280, 800, begin_seat, frame)

@@ -1,0 +1,409 @@
+# steam - the Steam that runs on the player's computer: who plays, what is earned, friends,
+# rooms and invitations, files in the cloud, leaderboards, and letters between players.
+#
+#   open_steam  no_steam  close_steam  steam_news  Steam  SteamNews
+#   steam_friends  steam_name  SteamFriend
+#   earn_on_steam  earned_on_steam  unearn_on_steam  steam_count  count_on_steam
+#   open_steam_room  enter_steam_room  leave_steam_room  find_steam_rooms  ask_to_steam_room
+#   shut_steam_room  steam_word  set_steam_word  steam_room  SteamRoom  SteamDoor
+#   keep_on_steam  kept_on_steam  is_on_steam  drop_from_steam
+#   score_on_steam  read_steam_board  SteamRow  SteamRows
+#   take_steam_letters  send_steam_letter  carry_by_steam
+#
+#   edit steam = open_steam(480)
+#   loop it in steam_news(edit steam): ..          once a picture
+#   earn_on_steam(edit steam, "FIRST_BOAT")
+#
+# Without Steam `steam.why` says so, and everything here does nothing. See README.md.
+
+use os (env)
+use players
+use wire (Letter)
+
+external define stm_open(app: int, named: text) -> text
+external define stm_close() -> int
+external define stm_next() -> int
+external define stm_said(which: int) -> int
+external define stm_me() -> int
+external define stm_name(who: int) -> text
+external define stm_friends() -> int
+external define stm_friend(i: int) -> int
+external define stm_is_here(who: int) -> int
+external define stm_plays(who: int) -> int
+external define stm_earned(name: text) -> int
+external define stm_earn(name: text, yes: int) -> int
+external define stm_count(name: text) -> int
+external define stm_set_count(name: text, to: int) -> int
+external define stm_store() -> int
+external define stm_board(name: text, low_wins: int) -> int
+external define stm_board_name(board: int) -> text
+external define stm_score(board: int, score: int) -> int
+external define stm_rows(board: int, kind: int, from: int, to: int) -> int
+external define stm_row(rows: int, i: int, which: int) -> int
+external define stm_room_open(kind: int, most: int) -> int
+external define stm_room_enter(room: int) -> int
+external define stm_room_leave(room: int) -> int
+external define stm_room_find(key: text, value: text) -> int
+external define stm_room_found(i: int) -> int
+external define stm_room_owner(room: int) -> int
+external define stm_room_most(room: int) -> int
+external define stm_room_count(room: int) -> int
+external define stm_room_who(room: int, i: int) -> int
+external define stm_room_shut(room: int, shut: int) -> int
+external define stm_room_word(room: int, key: text) -> text
+external define stm_room_set(room: int, key: text, value: text) -> int
+external define stm_room_ask(room: int, who: int) -> int
+external define stm_files_on() -> int
+external define stm_file_keep(name: text, bytes: text) -> int
+external define stm_file_size(name: text) -> int
+external define stm_file(name: text) -> text
+external define stm_file_drop(name: text) -> int
+external define stm_accept(who: int) -> int
+external define stm_hang_up(who: int) -> int
+external define stm_send(who: int, bytes: text) -> int
+external define stm_letter() -> text
+external define stm_letter_from() -> int
+
+# Who may come into a room: those who are asked, friends too, or everybody who looks for one.
+public type SteamDoor: by_asking | by_friends | by_all
+
+# `is_here` when signed in to Steam, `plays` when in this game, and `room` is the one they
+# are in, or 0.
+public type SteamFriend: id: number, name: text, is_here: truth, plays: truth, room: number
+
+# `people` are the ids of those in it, the owner's too.
+public type SteamRoom: id: number, owner: number, most: number, people: list of number
+
+public type SteamRow: rank: number, id: number, name: text, score: number
+
+# The rows of a leaderboard that are asked for: the best, those around the player, or friends.
+public type SteamRows: the_best | around_me | my_friends
+
+# What has happened since the last time.
+#   went_in(room)         the player is in it, whoever opened it
+#   no_way_in(why)
+#   somebody_came(id)     into the room, and somebody_left(id)
+#   words_changed         what the room says of itself, or who owns it
+#   asked_in(room, id)    the player said yes to an invitation: go in there with enter_steam_room
+#   rooms_found(rooms)    to find_steam_rooms
+#   board_read(name, rows)          to read_steam_board
+#   ranked(name, rank, is_better)   to score_on_steam
+#   covered(is_covered)   Steam's own window came over the game, or left: a time to pause
+#   friends_changed       somebody signed in, left, or goes by another name
+#   steam_ended           Steam shuts down, and wants the game to as well
+public type SteamNews:
+    went_in(number)
+    no_way_in(text)
+    somebody_came(number)
+    somebody_left(number)
+    words_changed
+    asked_in(number, number)
+    rooms_found(list of SteamRoom)
+    board_read(text, list of SteamRow)
+    ranked(text, number, truth)
+    covered(truth)
+    friends_changed
+    steam_ended
+
+# What waits for the leaderboard's number, which Steam has to be asked for first.
+type SteamAsk: board: text, score: number, is_score: truth, kind: number, from: number, to: number
+
+# `why` is not empty when there is no Steam. `room` is the one the player is in, or 0, and
+# `host` who opened it. `me` is the player's id.
+public type Steam: app: number, me: number, name: text, room: number, host: number, why: text, called: number, boards: table of number, asks: list of SteamAsk, is_unsaved: truth
+
+# One that is not there.
+public define no_steam(why = "Steam is not used") -> Steam:
+    example no_steam().me is 0
+    Steam{app: 0, me: 0, name: "", room: 0, host: 0, why: why, called: 0, boards: {}, asks: [], is_unsaved: false}
+
+# Steam for the game with the number `app`, which Valve gives it. 480 is their own example, and
+# is for trying. The library is looked for beside the program, and where ORION_STEAM says.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define open_steam(app: number) -> Steam uses net, files:
+    if app < 1 or app > 4294967295: return no_steam("`{app}` is no number of a game on Steam")
+    why = stm_open(app, env("ORION_STEAM"))
+    if why is not "": return no_steam(why)
+    me = stm_me()
+    edit s = Steam{..no_steam(""), app: app, me: me, name: stm_name(me)}
+    # Steam starts the game like this when somebody says yes to an invitation.
+    loop i, said in arguments:
+        if said is "+connect_lobby" and i + 1 < length(arguments): s.called = room_said(arguments[i + 1])
+    s
+
+# 0 if it is no number of a room.
+define room_said(said: text) -> number:
+    n = bytes_count(said)
+    if n is 0 or n > 18: return 0
+    # By hand: `as number` keeps no more than 53 of the 64 bits.
+    edit out = 0
+    loop i in 0 until n:
+        digit = byte_at(said, i) - 48
+        if digit < 0 or digit > 9: return 0
+        out = out * 10 + digit
+    out
+
+# no example: hangs up - proven by tools/steam_test.sh
+public define close_steam(edit s: Steam) uses net:
+    if s.why is not "": return
+    leave_steam_room(edit s)
+    _ = stm_close()
+    s = no_steam("closed")
+
+# Call it once a picture: Steam does nothing by itself, not even show its own window.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define steam_news(edit s: Steam) -> list of SteamNews uses net:
+    edit out: list of SteamNews = []
+    if s.why is not "": return out
+    if s.called > 0:
+        out = append(out, asked_in(s.called, 0))
+        s.called = 0
+    loop:
+        kind = stm_next()
+        if kind is 0: break
+        a = stm_said(0)
+        b = stm_said(1)
+        c = stm_said(2)
+        if kind is 1:
+            if s.room is not 0 and s.room is not a: leave_steam_room(edit s)
+            s.room = a
+            s.host = stm_room_owner(a)
+            out = append(out, went_in(a))
+        else if kind is 2: out = append(out, no_way_in(why_no_way(a)))
+        else if kind is 3 and a is s.room:
+            if b is 0: out = append(out, words_changed)
+            else if c & 1 > 0: out = append(out, somebody_came(b))
+            else:
+                _ = stm_hang_up(b)
+                out = append(out, somebody_left(b))
+        else if kind is 4: out = append(out, asked_in(a, b))
+        else if kind is 5: out = append(out, rooms_found(loop i in 0 until a: collect room_of(stm_room_found(i))))
+        else if kind is 6: out = append(out, covered(a is 1))
+        # Whoever is in the same room is let through, and nobody else.
+        else if kind is 7: if is_with_me(s, a): _ = stm_accept(a)
+        else if kind is 8: board_came(edit s, a)
+        else if kind is 9:
+            rows = loop i in 0 until c: collect SteamRow{rank: stm_row(b, i, 1), id: stm_row(b, i, 0), name: stm_name(stm_row(b, i, 0)), score: stm_row(b, i, 2)}
+            out = append(out, board_read(stm_board_name(a), rows))
+        else if kind is 10: if a is not 0: out = append(out, ranked(stm_board_name(a), b, c is 1))
+        else if kind is 11: if not has(out, friends_changed): out = append(out, friends_changed)
+        else if kind is 12: out = append(out, steam_ended)
+    if s.is_unsaved and stm_store() is 1: s.is_unsaved = false
+    out
+
+# What Steam answers when somebody could not come in, or below 0 when no room was made.
+define why_no_way(answer: number) -> text:
+    choose answer:
+        2 then "the room is gone"
+        3 then "nobody but those who are asked may come in"
+        4 then "the room is full"
+        6 then "this player may not come in"
+        10 then "somebody there has blocked this player"
+        11 then "this player has blocked somebody there"
+        _ then if answer < 0 then "no room was made: Steam says {-answer}" else "Steam did not let the player in"
+
+# --- People ---
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define steam_friends(s: Steam) -> list of SteamFriend uses net:
+    if s.why is not "": return []
+    loop i in 0 until stm_friends():
+        id = stm_friend(i)
+        in_game = stm_plays(id)
+        collect SteamFriend{id: id, name: stm_name(id), is_here: stm_is_here(id) is 1, plays: in_game > 0, room: if in_game > 1 then in_game else 0}
+
+# What somebody calls themselves, as known to who has them as a friend or is in a room with them.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define steam_name(s: Steam, who: number) -> text uses net: if s.why is "" then stm_name(who) else ""
+
+# --- What is earned and counted ---
+# The names are those the maker has given Steam on the game's own pages there.
+
+# An achievement, which Steam shows by itself. It can be said again and again.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define earn_on_steam(edit s: Steam, name: text) uses net:
+    if s.why is "" and stm_earned(name) is 0 and stm_earn(name, 1) is 1: s.is_unsaved = true
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define earned_on_steam(s: Steam, name: text) -> truth uses net: s.why is "" and stm_earned(name) is 1
+
+# Takes one back, for whoever makes the game and tries it.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define unearn_on_steam(edit s: Steam, name: text) uses net:
+    if s.why is "" and stm_earn(name, 0) is 1: s.is_unsaved = true
+
+# A whole number that Steam keeps for the player, below some two thousand million. Steam can
+# give an achievement by itself when one is high enough.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define steam_count(s: Steam, name: text) -> number uses net: if s.why is "" then stm_count(name) else 0
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define count_on_steam(edit s: Steam, name: text, to: number) uses net:
+    if s.why is "" and fits(to) and stm_count(name) is not to and stm_set_count(name, to) is 1: s.is_unsaved = true
+
+define fits(n: number) -> truth: n >= -2147483648 and n <= 2147483647
+
+# --- Leaderboards ---
+
+# Only the player's best is kept: the highest, or with `low_wins` the lowest, as for a time.
+# The board is made when there is none. `ranked` tells how it went.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define score_on_steam(edit s: Steam, board: text, score: number, low_wins = false) uses net:
+    if s.why is "" and fits(score): ask_board(edit s, SteamAsk{board: board, score: score, is_score: true, kind: 0, from: 0, to: 0}, low_wins)
+
+# `board_read` brings the rows. `around_me` has as many before the player as after.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define read_steam_board(edit s: Steam, board: text, which: SteamRows = the_best, most = 10, low_wins = false) uses net:
+    if s.why is not "" or most < 1: return
+    kind = choose which:
+        the_best then 0
+        around_me then 1
+        my_friends then 2
+    from = if kind is 1 then -(most // 2) else 1
+    ask_board(edit s, SteamAsk{board: board, score: 0, is_score: false, kind: kind, from: from, to: from + most - 1}, low_wins)
+
+define ask_board(edit s: Steam, it: SteamAsk, low_wins: truth):
+    if has(s.boards, it.board):
+        send_ask(s.boards[it.board], it)
+        return
+    s.asks = append(s.asks, it)
+    _ = stm_board(it.board, if low_wins then 1 else 0)
+
+define send_ask(number_of: number, it: SteamAsk):
+    _ = if it.is_score then stm_score(number_of, it.score) else stm_rows(number_of, it.kind, it.from, it.to)
+
+define board_came(edit s: Steam, board: number):
+    if board is 0: return
+    name = stm_board_name(board)
+    s.boards[name] = board
+    loop it in s.asks: if it.board is name: send_ask(board, it)
+    s.asks = loop it in s.asks where it.board is not name: it
+
+# --- Rooms ---
+
+# `went_in` tells when it is there, or `no_way_in`. The player leaves the one they are in.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define open_steam_room(edit s: Steam, most: number, door: SteamDoor = by_friends) uses net:
+    if s.why is not "": return
+    leave_steam_room(edit s)
+    kind = choose door:
+        by_asking then 0
+        by_friends then 1
+        by_all then 2
+    _ = stm_room_open(kind, max(1, min(250, most)))
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define enter_steam_room(edit s: Steam, room: number) uses net:
+    if s.why is not "" or room is s.room: return
+    leave_steam_room(edit s)
+    _ = stm_room_enter(room)
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define leave_steam_room(edit s: Steam) uses net:
+    if s.why is not "" or s.room is 0: return
+    loop who in people_in(s.room): if who is not s.me: _ = stm_hang_up(who)
+    _ = stm_room_leave(s.room)
+    s.room = 0
+    s.host = 0
+
+# Looks through the open rooms of this game all over the world, those where the word `key` is
+# `value` if one is given. `rooms_found` brings them.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define find_steam_rooms(s: Steam, key = "", value = "") uses net: if s.why is "": _ = stm_room_find(key, value)
+
+# The room the player is in, or one of nobody.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define steam_room(s: Steam) -> SteamRoom uses net: if s.why is "" and s.room is not 0 then room_of(s.room) else SteamRoom{id: 0, owner: 0, most: 0, people: []}
+
+define room_of(room: number) -> SteamRoom: SteamRoom{id: room, owner: stm_room_owner(room), most: stm_room_most(room), people: people_in(room)}
+
+define people_in(room: number) -> list of number: loop i in 0 until stm_room_count(room): collect stm_room_who(room, i)
+
+# Asks a friend into the room, or without one opens Steam's own window that asks whom.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define ask_to_steam_room(s: Steam, friend = 0) uses net: if s.why is "" and s.room is not 0: _ = stm_room_ask(s.room, friend)
+
+# Nobody more comes in while it is shut, as when the game has begun. For whoever owns the room.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define shut_steam_room(s: Steam, is_shut = true) uses net: if s.why is "" and s.room is not 0: _ = stm_room_shut(s.room, if is_shut then 1 else 0)
+
+# What a room says of itself, as its map or the version of the game: "" if nothing.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define steam_word(s: Steam, room: number, key: text) -> text uses net: if s.why is "" then stm_room_word(room, key) else ""
+
+# Only who owns the room can.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define set_steam_word(s: Steam, key: text, value: text) uses net: if s.why is "" and s.room is not 0: _ = stm_room_set(s.room, key, value)
+
+# --- Files in the cloud ---
+
+# False when there is no Steam, the player has turned the cloud off, or it is full. So keep
+# the file on the computer too, as `save` does.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define keep_on_steam(s: Steam, name: text, bytes: text) -> truth uses net, files: s.why is "" and stm_files_on() is 1 and stm_file_keep(name, bytes) is 1
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define is_on_steam(s: Steam, name: text) -> truth uses net, files: s.why is "" and stm_file_size(name) >= 0
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define kept_on_steam(s: Steam, name: text) -> text uses net, files: if s.why is "" then stm_file(name) else ""
+
+# From every computer of the player's.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define drop_from_steam(s: Steam, name: text) uses net, files: if s.why is "": _ = stm_file_drop(name)
+
+# --- Letters ---
+# As those of `wire`: they may be lost, and nothing waits. For whoever has come to a room its
+# host is place 0, and for the host a place is somebody's id.
+
+define is_with_me(s: Steam, who: number) -> truth: s.room is not 0 and has(people_in(s.room), who)
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define take_steam_letters(s: Steam) -> list of Letter uses net:
+    edit out: list of Letter = []
+    if s.why is not "": return out
+    loop _i in 0 until 512:
+        bytes = stm_letter()
+        from = stm_letter_from()
+        if from is 0: break
+        if s.host is s.me: out = append(out, Letter{place: from, bytes: bytes})
+        else if from is s.host: out = append(out, Letter{place: 0, bytes: bytes})
+    out
+
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define send_steam_letter(s: Steam, letter: Letter) uses net:
+    if s.why is not "" or s.room is 0: return
+    to = if letter.place is 0 then s.host else letter.place
+    if to is not s.me: _ = stm_send(to, letter.bytes)
+
+# What `carry` of `players` does over a wire. Once a turn, before `play_on`: whoever opened the
+# room is the one who has `host_game`, and the others `join_game`.
+# no example: needs a Steam - proven by tools/steam_test.sh
+public define carry_by_steam given game, hand (s: Steam, edit t: Together<game, hand>) uses net:
+    loop letter in take_steam_letters(s): letter_in(edit t, letter.place, letter.bytes)
+    loop letter in letters_out(edit t): send_steam_letter(s, letter)
+
+# --- Tests ---
+
+define test_a_room_in_the_program_s_words():
+    require room_said("109775240917155723") is 109775240917155723
+    require room_said("") is 0 and room_said("-5") is 0 and room_said("12a") is 0 and room_said("99999999999999999999") is 0
+
+define test_without_steam_nothing_happens():
+    edit s = no_steam("no library")
+    earn_on_steam(edit s, "FIRST")
+    count_on_steam(edit s, "BOATS", 3)
+    score_on_steam(edit s, "Fastest", 12)
+    read_steam_board(edit s, "Fastest", around_me)
+    open_steam_room(edit s, 4)
+    enter_steam_room(edit s, 109775240917155723)
+    require length(steam_news(edit s)) is 0 and length(steam_friends(s)) is 0 and length(take_steam_letters(s)) is 0
+    require not keep_on_steam(s, "a", "b") and not earned_on_steam(s, "FIRST") and steam_room(s).id is 0
+    close_steam(edit s)
+    require s.why is "no library"
+
+define test_why_somebody_could_not_come_in():
+    require why_no_way(4) is "the room is full" and why_no_way(-2) is "no room was made: Steam says 2" and why_no_way(5) is "Steam did not let the player in"
+
+define test_a_number_that_is_no_game():
+    require open_steam(0).why is not ""
