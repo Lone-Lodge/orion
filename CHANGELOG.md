@@ -569,6 +569,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **How a form of its own moves, and how deep it is, `render` works out by itself**: `own_form(corners, pixels)` is enough, and
+  `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
+  through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
+  `write_deep` takes `told`, `write_going` takes `air`. `hair_look`, `fur_look` and `new_paint` answer a `Look`.
 - **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
   anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
   a seventh smaller.
@@ -642,6 +646,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Nothing smears after what moves.** What the pictures before saw is held only where it is surely the same thing: what
+  moves and cannot say how is drawn from this picture alone, and what was hidden is not believed. `tests/screen/ghost.or`
+  holds what is drawn against the same moment without any picture before it.
 - **`list of Part<Around<g>>`** - types inside types may end together, as in `>>`.
 - **`contains` reads past a zero byte** - it stopped there, and `index_of` did not.
 - **A name at the top of a file is worked out once** - `book = read_book(embed "x.rules")` was read anew each time the name
@@ -666,8 +673,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   bit to a spot goes round others and never through a wall, who does not get through waits, and nobody goes from the floor
   to a spot outside it, straight through the houses.
 - **`now_does` in `extras`** goes over softly also when one changes one's mind half way.
-- **The people of `crowd` tell where they were** in the picture before, so they are not smeared when they walk.
-  `own_going` takes what has holes too, with `write_going`, and a pixel with holes is gone only where its fourth number is 0.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
