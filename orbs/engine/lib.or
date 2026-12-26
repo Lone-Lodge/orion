@@ -6,21 +6,36 @@
 #   MenuWords  english  swedish
 #   run_plugs, to play it without a window
 #
+#   Things  Has  Form  Coat  Lettering  Shines  Pane  Sky  Where
+#   new_things  stand_things  thing_named  things_where  has_now  change_thing  place_in
+#   Shown  new_shown  show_things  sky_of
+#
+# The second half is what stands in a scene: a `.scene` says what there is and how it looks, and
+# the engine draws it.
+#
 # What one plays is a value of the game's own type, and a plug is some functions that take it
 # from one step to the next. It rests on `play`, which has the time, the scene from its file
 # and the bridge. See README.md, and docs/ENGINE.md for how the whole is put together.
 
 use bridge
+use glass (Glass, glass_look, glazed, solid_glass, thin_glass, window_glass)
 use gpu
+use material (Materials, Source, covered, load_material, new_materials, plain, wearing)
+use math
 use meter (meter)
 use play
+use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, draw_scene, finished, just, lit_worn, mixed, new_render, noise_slope, own_look, skin_look, uneven, view, with_marks)
 use save
+use scene (Placed, Scene, fill, new_placed, place, thing_at)
 use settings
+use shape
 use sound
 use steer
+use typeface
 use ui
 use widgets (Held, Setting, settings_form)
 use window
+use world
 
 # What a step is told. `hands` is what somebody wants as long as they want it, and `began` the
 # actions that were begun since the step before. `did` is what they chose in what `over` shows.
@@ -257,6 +272,468 @@ define drawn_over given wish (before: Machine<wish>, s: Screen) -> Machine<wish>
     draw_ui(edit m.menu, s)
     m
 
+# --- What stands in a scene ---
+
+# The form of a thing, in metres. `ball(0.3)` is how far it is from its middle, `box((1, 2, 1))` how large it is, `block` the
+# same with its edges taken off, `tube((0.2, 1))` how far it is from its middle and how high.
+public type Form: ball(f32), box(Vec3), block(Vec3), tube(Vec2)
+
+# What a surface is like, where a thing wears no material: what is not said is as on `matte`.
+public type Coat: rough: maybe f32, metal: maybe f32, glow: maybe f32, grain: maybe f32
+
+# Letters that stand in the world and are read from the side z points to. `high` is how large they are in metres,
+# and the line begins at the thing, or has its middle or its end there. A `\n` begins a new line, and `carved` are the
+# letters of titles.
+public type Lettering: says: text, high: f32, from: maybe Stands, carved: maybe truth
+public type Stands: starts, middle, ends
+
+# Light from a thing. With `panel` it does not shine all around but as a square, so wide and high, the way z points.
+public type Shines: colour: Vec3, reach: f32, panel: maybe Vec2
+
+# Glass: 0 is clear and 1 so `rough` that nobody sees through, `splits` brings colours apart, and what is
+# `hollow` is only a skin of it.
+public type Pane: rough: maybe f32, splits: maybe f32, hollow: maybe truth
+
+# The sky and the sun of the scene: those of an `hour`, and then what is said of them. As `Daylight` in `render`.
+public type Sky: hour: maybe f32, sun: maybe Vec3, sunlight: maybe Vec3, above: maybe Vec3, horizon: maybe Vec3, below: maybe Vec3, clouds: maybe f32, bright: maybe f32, fog: maybe f32, haze: maybe f32, reach: maybe f32
+
+# All that a thing can have, for `embed "x.scene" as Scene<Has<Mine> >`, where `Mine` is what the game itself wants to
+# say of it, in `own`. `at` is from the thing it stands under, `turned` parts of a whole turn about the up axis
+# and `tilted` about the one to its right. `model` is one of the meshes the game gave `new_shown`, `wears` one of its
+# materials, and `skin` lets light a little way in, as in wax. What is `hidden` is not drawn, and nor is what is under it.
+public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, own: maybe own
+
+# The things of a scene in a game: who they are and what each has now. It is data, so it can be saved, sent and
+# taken back in time. `changed` is how many times something in it was.
+public type Things given own: who: World, placed: Placed<Has<own> >, has: Column<Has<own> >, loose: Column<truth>, changed: number
+
+# Where a thing is in the world.
+public type Where: at: Vec3, turned: Quat, size: Vec3
+
+# no example: says its type where it is made - proven by test_a_thing_stands_on_the_one_above_it
+public define new_things given own () -> Things<own>:
+    Things{who: new_world(), placed: new_placed(), has: new_column(), loose: new_column(), changed: 0}
+
+# Puts a scene there, or changes the one that stands there into it: what the game has done to things that are the
+# same in both stays as it is.
+# no example: changes what it is given - proven by test_a_thing_stands_on_the_one_above_it
+public define stand_things given own (edit t: Things<own>, scene: Scene<Has<own> >):
+    place(edit t.who, edit t.placed, scene)
+    fill(edit t.has, t.who, t.placed, (it: Has<own>) -> maybe Has<own>: some(it))
+    t.changed += 1
+
+# The thing with a path, as "bay.lamp", or `none`.
+# no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
+public define thing_named given own (t: Things<own>, path: text) -> maybe Id:
+    nobody = Id{slot: 0, turn: 0}
+    id = thing_at(t.who, t.placed, path, nobody)
+    if id is nobody and not exists(t.who, id) then none else some(id)
+
+# The things that pass a test, in the order they were made.
+# no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
+public define things_where given own (t: Things<own>, test: function(Has<own>) -> truth) -> list of Id:
+    ids_where(t.has, t.who, test)
+
+define nothing_had given own () -> Has<own>:
+    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, own: none}
+
+# What a thing has now.
+# no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
+public define has_now given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.has, t.who, id, nothing_had())
+
+# Gives a thing something else. What has been moved once is drawn as something that moves from then on.
+# no example: changes what it is given - proven by test_a_thing_stands_on_the_one_above_it
+public define change_thing given own (edit t: Things<own>, id: Id, to: Has<own>):
+    was = has_now(t, id)
+    if was is to: return
+    if was.at is not to.at or was.turned is not to.turned or was.tilted is not to.tilted or was.size is not to.size: put(edit t.loose, t.who, id, true)
+    put(edit t.has, t.who, id, to)
+    t.changed += 1
+
+define said given item (it: maybe item, other: item) -> item:
+    choose it:
+        some(x) then x
+        none then other
+
+define stands_in given own (above: Where, it: Has<own>) -> Where:
+    here = said(it.at, vec3(0, 0, 0))
+    size = said(it.size, vec3(1, 1, 1))
+    by = quat_times(part_turn(vec3(0, 1, 0), said(it.turned, 0)), part_turn(vec3(1, 0, 0), said(it.tilted, 0)))
+    Where{at: add(above.at, turn(above.turned, times(here, above.size))), turned: quat_times(above.turned, by), size: times(above.size, size)}
+
+middle_of_all = Where{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 1, y: 1, z: 1}}
+
+# Where a thing is in the world, by all that it stands on.
+# no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
+public define place_in given own (t: Things<own>, id: Id) -> Where:
+    above = parent_or(t.who, id, id)
+    stands_in(if above is id then middle_of_all else place_in(t, above), has_now(t, id))
+
+# --- Letters in the world ---
+
+type Edge2: low: Vec2, high: Vec2, way: number
+
+# A letter as a flat mesh that is read from where z points, one metre for the whole height of the font. It is cut in level strips
+# between all the places where its outline turns, so it does not matter how many holes it has.
+define letter_mesh(f: Font, glyph: number) -> Mesh:
+    flat = flatten_glyph(f, glyph)
+    edit edges: list of Edge2 = []
+    edit levels: list of Vec2 = []
+    edit begin = 0
+    loop last in flat.ends:
+        line = fewer(loop i in begin to last: collect vec2(flat.px[i] / f.upm, flat.py[i] / f.upm))
+        loop i, a in line:
+            b = line[(i + 1) % length(line)]
+            levels = append(levels, a)
+            if a.y < b.y: edges = append(edges, Edge2{low: a, high: b, way: 1})
+            else if a.y > b.y: edges = append(edges, Edge2{low: b, high: a, way: -1})
+        begin = last + 1
+    levels = sorted(levels, order_of{less: (a: Vec2, b: Vec2) -> truth: a.y < b.y})
+    edit m = new_mesh()
+    loop i in 0 until length(levels) - 1:
+        low = levels[i].y
+        high = levels[i + 1].y
+        if high - low < 0.00001: continue
+        y = (low + high) / 2
+        across = sorted((loop e in edges where e.low.y < y and e.high.y > y: collect e), order_of{less: (a: Edge2, b: Edge2) -> truth: x_on(a, y) < x_on(b, y)})
+        edit deep = 0
+        loop k in 0 until length(across) - 1:
+            deep += across[k].way
+            if deep is not 0: add_strip(edit m, across[k], across[k + 1], low, high)
+    m
+
+define x_on(e: Edge2, y: f32) -> f32: e.low.x + (e.high.x - e.low.x) * (y - e.low.y) / (e.high.y - e.low.y)
+
+define add_strip(edit m: Mesh, left: Edge2, right: Edge2, low: f32, high: f32):
+    n = length(m.corners)
+    loop p in [vec2(x_on(left, low), low), vec2(x_on(right, low), low), vec2(x_on(right, high), high), vec2(x_on(left, high), high)]:
+        m.corners = append(m.corners, Corner{at: vec3(p.x, p.y, 0), facing: vec3(0, 0, 1), on: vec2(0, 0)})
+    m.faces = append(m.faces, Face{a: n as u32, b: (n + 1) as u32, c: (n + 2) as u32})
+    m.faces = append(m.faces, Face{a: n as u32, b: (n + 2) as u32, c: (n + 3) as u32})
+
+# The outline without the places that nobody would miss, and with the rest on levels that several share.
+define fewer(line: list of Vec2) -> list of Vec2:
+    edit out: list of Vec2 = []
+    edit from = 0
+    loop i in 0 until length(line):
+        if i > 0 and i < length(line) - 1 and near_line(line, from, i + 1): continue
+        p = vec2(line[i].x, round(line[i].y * 400) / 400)
+        if length(out) is 0 or distance2(out[length(out) - 1], p) > 0.0005: out = append(out, p)
+        from = i
+    out
+
+define near_line(line: list of Vec2, from: number, to: number) -> truth:
+    way = sub2(line[to], line[from])
+    long = magnitude2(way)
+    if long < 0.0001: return false
+    loop i in from + 1 until to:
+        off = sub2(line[i], line[from])
+        if abs(off.x * way.y - off.y * way.x) / long > 0.0035: return false
+    true
+
+type LaidLetter: glyph: number, at: Vec2
+
+define laid_letters(f: Font, it: Lettering) -> list of LaidLetter:
+    edit out: list of LaidLetter = []
+    loop n, line in split(it.says, "\n"):
+        edit x: f32 = 0
+        edit row: list of LaidLetter = []
+        glyphs = loop c in codes_of(line): collect glyph_id(f, c)
+        loop i, g in glyphs:
+            row = append(row, LaidLetter{glyph: g, at: vec2(x, n * -1.25)})
+            x += (advance_width(f, g) + (if i + 1 < length(glyphs) then kern_pair(f, g, glyphs[i + 1]) else 0)) / f.upm
+        back = choose said(it.from, starts):
+            starts then 0
+            middle then x / 2
+            ends then x
+        loop l in row: out = append(out, LaidLetter{..l, at: vec2(l.at.x - back, l.at.y)})
+    out
+
+define codes_of(says: text) -> list of number:
+    b = bytes_of(says)
+    edit out: list of number = []
+    edit i = 0
+    loop:
+        if i >= length(b): break
+        out = append(out, cp_at(b, i))
+        i += cp_step(b, i)
+    out
+
+# --- Drawing what stands there ---
+
+# What decides how a thing is drawn, but not where.
+type Dressed: form: maybe Form, model: maybe text, words: maybe Lettering, paint: Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: truth
+
+# One piece of a thing: which mesh, in which list, and where it is in the thing itself.
+type Bit: list_no: number, kind: number, at: Vec3, size: Vec3
+
+type Coated: rough: f32, metal: f32, glow: f32, grain: f32
+
+# Things that are drawn the same way are one list on the card, however many forms they have: `still` are those the game has
+# not moved. `name` is what tells it from the others.
+type DrawnList: name: text, how: How, still: list of Copy, loose: list of Copy, still_there: Given, loose_there: Given
+type How: in_coat, in_material, in_skin(Material), in_glass(Glass)
+
+# What the things of a scene need on the card. One for each game, made in `prepare`. `render` is the game's to set, as
+# its mist and mood.
+public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: list of text, meshes: list of Mesh, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, dressed: list of Dressed, bits: list of list of Bit, seen: number, lamps: list of Lamp, beams: list of Beam, light: Daylight
+
+nobody = Copy{at: Vec3{x: 0, y: -1000, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0.001, y: 0.001, z: 0.001}, paint: Vec3{x: 0, y: 0, z: 0}}
+in_a_kind = 48
+no_coat = Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}
+
+# `materials` are what things may wear, made one for each picture from the first on, `side` how many pixels each is, and `models` the meshes that are not a `Form`.
+# no example: needs a graphics card - proven by examples/showcase
+public define new_shown(materials: list of Source = [], models: table of Mesh = {}, side: number = 1024, effort: Effort = by_device()) -> Shown:
+    all = new_materials(side, append(materials, plain_white()))
+    lists = [new_list("coat", in_coat), new_list("material", in_material)]
+    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: [], meshes: [], model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), dressed: [], bits: [], seen: -1, lamps: [], beams: [], light: day(12)}
+
+define plain_white() -> Source: plain("white", vec3(1, 1, 1), 0.8)
+
+define new_list(name: text, how: How) -> DrawnList:
+    DrawnList{name: name, how: how, still: [], loose: [], still_there: keep_data([nobody]), loose_there: keep_data([nobody])}
+
+define coat_of(c: maybe Coat) -> Coated:
+    choose c:
+        some(x) then Coated{rough: said(x.rough, no_coat.rough), metal: said(x.metal, 0), glow: said(x.glow, 0), grain: said(x.grain, 0)}
+        none then Coated{rough: no_coat.rough, metal: 0, glow: 0, grain: 0}
+
+# Which coat a thing has lies in how many times 2 there is in its blue, so that all coats go in one list.
+define paint_coated(s: Surface, air: Air, coats: list of Coated, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
+    blue = pow(max(s.paint.z, 0), 1 / 2.2)
+    which = floor(blue / 2 + 0.0005)
+    c = coats[to_whole(which)]
+    paint = vec3(s.paint.x, s.paint.y, pow(max(blue - which * 2, 0), 2.2))
+    slope = noise_slope(scale(s.own, 60))
+    facing = uneven(norm(s.facing), turn(s.turned, vec3(slope.x, slope.y, slope.z)), c.grain * 0.3)
+    k = Skin{colour: scale(paint, 1 + (slope.w - 0.5) * c.grain), facing: facing, rough: clamp(c.rough + (slope.w - 0.5) * c.grain * 0.4, 0.04, 1), metal: c.metal, glow: c.glow}
+    finished(lit_worn(with_marks(just(k), s, air, lamps), s, air, lamps, near_shade, far_shade, lamp_shade, open, depths, before, before_air, blocks), s.place, air)
+
+define ball_form() -> Mesh:
+    m = lathe(loop k in 0 to 32: collect vec2(sin(k / 32 * 3.14159265), 0 - cos(k / 32 * 3.14159265)), 48)
+    Mesh{..m, corners: loop c in m.corners: collect Corner{..c, facing: norm(c.at)}}
+
+# The mesh with a name, made the first time somebody asks for it.
+define kind_of(edit w: Shown, name: text, wears: text, make: function() -> Mesh) -> number:
+    whole = "{name} {wears}"
+    loop i, k in w.kinds:
+        if k is whole: return i
+    made = make()
+    w.kinds = append(w.kinds, whole)
+    w.meshes = append(w.meshes, if wears is "" then made else covered(made, w.materials, wears))
+    choose w.model:
+        some(old) then:
+            forget(old.model.corners)
+            forget(old.model.faces)
+        none then _ = 0
+    w.model = none
+    length(w.kinds) - 1
+
+define list_for(edit w: Shown, name: text, how: How) -> number:
+    loop i, l in w.lists:
+        if l.name is name:
+            if i < length(w.free): w.free[i] = false
+            return i
+    # A slider that makes glass rougher would make a list for each place it is in, so one that nobody uses is taken first.
+    loop i, unused in w.free:
+        if unused:
+            w.free[i] = false
+            w.lists[i] = DrawnList{..w.lists[i], name: name, how: how}
+            return i
+    w.lists = append(w.lists, new_list(name, how))
+    length(w.lists) - 1
+
+define bits_of(edit w: Shown, d: Dressed) -> list of Bit:
+    wears = said(d.wears, "")
+    edit l = if wears is "" then 0 else 1
+    if d.skin:
+        c = coat_of(d.coat)
+        l = list_for(edit w, "skin {c}", in_skin(Material{rough: c.rough, metal: 0, glow: 0, grain: c.grain, fine: 700}))
+    edit fills = vec3(1, 1, 1)
+    edit out: list of Bit = []
+    choose d.form:
+        some(f) then:
+            made = form_of(f)
+            kind = kind_of(edit w, made.name, wears, () -> Mesh: mesh_of_form(f))
+            fills = made.fills
+            out = append(out, Bit{list_no: l, kind: kind, at: vec3(0, 0, 0), size: made.size})
+        none then _ = 0
+    choose d.model:
+        some(name) then:
+            if not has(w.models, name): _ = stop_with("a thing in the scene has the model `{name}`, and `new_shown` was given {keys(w.models)}")
+            models = w.models
+            kind = kind_of(edit w, "model {name}", wears, () -> Mesh: models[name])
+            out = append(out, Bit{list_no: l, kind: kind, at: vec3(0, 0, 0), size: vec3(1, 1, 1)})
+        none then _ = 0
+    choose d.words:
+        some(it) then:
+            carved = said(it.carved, false)
+            font = if carved then w.carved else w.letters
+            loop letter in laid_letters(font, it):
+                kind = kind_of(edit w, "letter {letter.glyph} {carved}", wears, () -> Mesh: letter_mesh(font, letter.glyph))
+                out = append(out, Bit{list_no: l, kind: kind, at: vec3(letter.at.x * it.high, letter.at.y * it.high, 0), size: vec3(it.high, it.high, it.high)})
+        none then _ = 0
+    choose d.glass:
+        some(p) then:
+            kind_of_glass = if said(p.hollow, false) then thin_glass(0.006) else if is_round(d.form) then solid_glass() else window_glass()
+            g = Glass{..kind_of_glass, rough: said(p.rough, 0), splits: said(p.splits, 0), fills: fills}
+            pane = list_for(edit w, "glass {g}", in_glass(g))
+            out = loop b in out: collect Bit{..b, list_no: pane}
+        none then _ = 0
+    out
+
+define is_round(f: maybe Form) -> truth:
+    choose f:
+        some(it) then
+            choose it:
+                ball(_r) then true
+                _ then false
+        none then false
+
+type FormMade: name: text, size: Vec3, fills: Vec3
+
+# Balls, boxes and tubes are one mesh each, as large as their item says.
+define form_of(f: Form) -> FormMade:
+    choose f:
+        ball(r) then FormMade{name: "ball", size: vec3(r, r, r), fills: vec3(2, 2, 2)}
+        box(v) then FormMade{name: "box", size: v, fills: vec3(1, 1, 1)}
+        block(v) then FormMade{name: "block {v}", size: vec3(1, 1, 1), fills: v}
+        tube(v) then FormMade{name: "tube", size: vec3(v.x, v.y, v.x), fills: vec3(2, 1, 2)}
+
+define mesh_of_form(f: Form) -> Mesh:
+    choose f:
+        ball(_r) then ball_form()
+        box(_v) then box_mesh(vec3(1, 1, 1))
+        block(v) then stone_mesh(v, min(min(v.x, min(v.y, v.z)) * 0.12, 0.02))
+        tube(_v) then lathe([vec2(1, 0), vec2(1, 1)], 48)
+
+define dressed_as given own (it: Has<own>) -> Dressed:
+    Dressed{form: it.form, model: it.model, words: it.words, paint: said(it.paint, vec3(1, 1, 1)), coat: it.coat, wears: it.wears, glass: it.glass, skin: said(it.skin, false)}
+
+undressed = Dressed{form: none, model: none, words: none, paint: Vec3{x: 0, y: 0, z: 0}, coat: none, wears: none, glass: none, skin: false}
+
+# The light that the scene says, and else that of noon.
+# no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
+public define sky_of given own (t: Things<own>) -> Daylight:
+    edit out = day(12)
+    loop id in ids(t.who):
+        choose has_now(t, id).sky:
+            some(s) then:
+                d = day(said(s.hour, 12))
+                out = Daylight{..d, sun: norm(said(s.sun, d.sun)), sunlight: said(s.sunlight, d.sunlight), above: said(s.above, d.above), horizon: said(s.horizon, d.horizon), below: said(s.below, d.below), clouds: said(s.clouds, d.clouds), bright: said(s.bright, d.bright), fog: said(s.fog, d.fog), haze: said(s.haze, d.haze), reach: said(s.reach, d.reach)}
+            none then _ = 0
+    out
+
+type Standing: bit: Bit, item: Copy, loose: truth
+
+# Sorts all things into lists again. It is done only when something was changed, and only what is drawn another way than
+# before is dressed anew.
+define gather_things given own (edit w: Shown, t: Things<own>):
+    w.light = sky_of(t)
+    w.lamps = []
+    w.beams = []
+    w.coats = []
+    w.free = loop i in 0 until length(w.lists): collect i > 1 and not any(w.bits, (made: list of Bit) -> truth: length(made) > 0 and made[0].list_no is i)
+    edit all: list of Standing = []
+    loop id in ids(t.who):
+        it = has_now(t, id)
+        if is_hidden(t, id): continue
+        spot = place_in(t, id)
+        choose it.light:
+            some(s) then:
+                lamp = Lamp{at: spot.at, reach: s.reach, colour: s.colour}
+                choose s.panel:
+                    some(v) then:
+                        w.beams = append(w.beams, shining_panel(lamp, turn(spot.turned, vec3(0, 0, 1)), v.x, v.y))
+                    none then:
+                        w.lamps = append(w.lamps, lamp)
+            none then _ = 0
+        slot = to_whole(id.slot)
+        loop:
+            if length(w.dressed) > slot: break
+            w.dressed = append(w.dressed, undressed)
+            w.bits = append(w.bits, [])
+        d = dressed_as(it)
+        if d is not w.dressed[slot]:
+            w.dressed[slot] = d
+            made = bits_of(edit w, d)
+            w.bits[slot] = made
+        if length(w.bits[slot]) is 0: continue
+        in_first = w.bits[slot][0].list_no is 0
+        paint = if in_first then vec3(d.paint.x, d.paint.y, min(d.paint.z, 1.99) + 2 * coat_number(edit w, coat_of(d.coat))) else d.paint
+        moves = is_loose(t, id)
+        loop b in w.bits[slot]:
+            all = append(all, Standing{bit: b, item: Copy{at: add(spot.at, turn(spot.turned, times(b.at, spot.size))), turned: spot.turned, size: times(b.size, spot.size), paint: paint}, loose: moves})
+    if length(w.meshes) is 0: return
+    choose w.model:
+        some(_m) then _ = 0
+        none then:
+            w.model = some(mixed(w.meshes, in_a_kind))
+    w.coats_there = replace_data(w.coats_there, if length(w.coats) is 0 then [coat_of(none)] else w.coats)
+    choose w.model:
+        some(m) then:
+            loop i in 0 until length(w.lists):
+                edit l = w.lists[i]
+                still = items_in(m, all, i, false)
+                loose = items_in(m, all, i, true)
+                if still is not l.still: l.still_there = replace_data(l.still_there, if length(still) > 0 then still else [nobody])
+                if loose is not l.loose: l.loose_there = replace_data(l.loose_there, if length(loose) > 0 then loose else [nobody])
+                l.still = still
+                l.loose = loose
+                w.lists[i] = l
+        none then _ = 0
+
+define items_in(m: Mixed, all: list of Standing, list_no: number, loose: truth) -> list of Copy:
+    edit out: list of Copy = []
+    loop s in all where s.bit.list_no is list_no and s.loose is loose:
+        loop c in as_kind(m, s.bit.kind, s.item): out = append(out, c)
+    out
+
+define coat_number(edit w: Shown, c: Coated) -> number:
+    loop i, o in w.coats:
+        if o is c: return i
+    w.coats = append(w.coats, c)
+    length(w.coats) - 1
+
+define is_hidden given own (t: Things<own>, id: Id) -> truth:
+    if said(has_now(t, id).hidden, false): return true
+    above = parent_or(t.who, id, id)
+    if above is id then false else is_hidden(t, above)
+
+define is_loose given own (t: Things<own>, id: Id) -> truth:
+    if part_or(t.loose, t.who, id, false): return true
+    above = parent_or(t.who, id, id)
+    if above is id then false else is_loose(t, above)
+
+# One picture of the things, and of `also`, which is what the game draws itself.
+# no example: needs a graphics card - proven by examples/showcase
+public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, eye: Eye, also: list of Copies = []):
+    if t.changed is not w.seen:
+        gather_things(edit w, t)
+        w.seen = t.changed
+    # One material for each picture, so that there is something to see from the first.
+    if w.cooks: w.cooks = load_material(edit w.materials)
+    w.render.beams = w.beams
+    edit solid = also
+    edit clear: list of Copies = []
+    choose w.model:
+        some(m) then:
+            loop l in w.lists:
+                loop there in (if length(l.still) > 0 then [l.still_there] else []) + (if length(l.loose) > 0 then [l.loose_there] else []):
+                    c = copies(m.model, there, no_coat)
+                    choose l.how:
+                        in_coat then:
+                            solid = append(solid, Copies{..c, look: some(w.look), more: {"coats": w.coats_there}})
+                        in_material then:
+                            solid = append(solid, wearing(c, w.materials))
+                        in_skin(material) then:
+                            solid = append(solid, Copies{..c, material: material, look: some(w.skin)})
+                        in_glass(g) then:
+                            clear = append(clear, glazed(c, w.glass, g))
+        none then _ = 0
+    if length(solid) > 0: draw_scene(edit w.render, view(s, eye, w.light, w.lamps), solid + clear)
+
 # --- Tests ---
 
 type EngineTestWish: more
@@ -274,3 +751,41 @@ define test_what_is_chosen_lies_over_what_was_made():
     require all[4].name is "group music"
     after = settings_over(changed_by(changed_by(no_settings(), "group music", did), "detail", did), made)
     require abs(loud_in(after, "music") - 0.3) < 0.001 and loud_in(after, "") is 1 and detail_in(after) is "simple" and size_in(after) is 1
+
+type EngineTestOwn: speed: f32
+
+define test_a_thing_stands_on_the_one_above_it():
+    read = "thing table:\n    at = (1, 2, 0)\n    turned = 0.25\n    size = (2, 2, 2)\n    thing cup:\n        at = (1, 0, 0)\n        form = ball(0.1)\n        own.speed = 3\nthing air:\n    sky.hour = 9\n" as result Scene<Has<EngineTestOwn> >
+    edit t: Things<EngineTestOwn> = new_things()
+    choose read:
+        ok(scene) then:
+            stand_things(edit t, scene)
+        error(why) then:
+            require why is ""
+    require thing_named(t, "table.spoon") is none
+    choose thing_named(t, "table.cup"):
+        some(cup) then:
+            there = place_in(t, cup)
+            require distance(there.at, vec3(1, 2, -2)) < 0.001 and there.size.x is 2
+            was = t.changed
+            change_thing(edit t, cup, has_now(t, cup))
+            require t.changed is was
+            change_thing(edit t, cup, Has{..has_now(t, cup), at: some(vec3(0, 1, 0))})
+            require t.changed is was + 1 and distance(place_in(t, cup).at, vec3(1, 4, 0)) < 0.001 and is_loose(t, cup)
+        none then:
+            require false
+    require length(things_where(t, (it: Has<EngineTestOwn>) -> truth: it.own is some(EngineTestOwn{speed: 3}))) is 1
+    require sky_of(t).sun is day(9).sun
+
+define test_a_letter_has_its_holes():
+    f = font_title()
+    # What an o is filled with is not a part of it, and an i has two pieces.
+    whole = letter_mesh(f, glyph_id(f, 111))
+    require area_of(whole) > 0.05 and area_of(whole) < 0.25
+    require length(whole.faces) < 160
+    require length(laid_letters(f, Lettering{says: "on\no", high: 1, from: some(middle), carved: none})) is 3
+
+define area_of(m: Mesh) -> f32:
+    edit out: f32 = 0
+    loop t in m.faces: out += cross(sub(m.corners[t.b].at, m.corners[t.a].at), sub(m.corners[t.c].at, m.corners[t.a].at)).z / 2
+    out
