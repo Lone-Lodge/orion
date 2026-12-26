@@ -9,8 +9,8 @@ define step(before: Island, s: Screen) -> Island:
     ...
 
 define main():
-    watch_faults("Island", "1.2")
     if play_asked_fault(new_island(), step): return
+    watch_faults("Island", "1.2")
     show("Island", 1280, 800, begin, frame)
 ```
 
