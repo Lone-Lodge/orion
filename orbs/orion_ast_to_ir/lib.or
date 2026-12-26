@@ -2630,6 +2630,8 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
     n_enums = length(scope.en_names)
     here = slot_get("otir:curorb")
     own_fn = slot_has(otir_priv_key(here, callee))
+    # And so does one that the project's own files let each other have.
+    ours = own_files_have("fn", callee, here)
     edit found_enum = ""
     edit second_enum = ""
     loop ei in 0 until n_enums:
@@ -2638,7 +2640,7 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
             if en_name is not found_enum:
                 v_idx = scope_lookup_enum_variant(scope, en_name, callee)
                 # An orb's own function beats a variant some other file declares.
-                if v_idx >= 0 and not enum_out_of_sight(en_name) and not (own_fn and slot_get(otir_k1("enumorb", en_name)) is not here):
+                if v_idx >= 0 and not enum_out_of_sight(en_name) and not (own_fn and slot_get(otir_k1("enumorb", en_name)) is not here) and not (ours and not is_own_file(slot_get(otir_k1("enumorb", en_name)))):
                     if found_enum is "":
                         found_enum = en_name
                     else:
@@ -2802,6 +2804,22 @@ define otir_sees(orb: text, target: text) -> truth:
             hit = true
     hit
 
+# Is `orb` a file of the project itself, beside the program? What the project calls something goes
+# before what any orb does, or a new name in an orb would break a game that never asked for it.
+define is_own_file(orb: text) -> truth: slot_has("drv:own:{slot_get_number(\"drv:cnum\")}:{orb}")
+
+# Those of the project's own files among `owners`, or all of them when there are none.
+define own_files_first(owners: [text]) -> [text]:
+    own = loop one in owners where is_own_file(one): collect one
+    if length(own) > 0 then own else owners
+
+# Does another file of the project that `orb` uses have a `name`?
+define own_files_have(kind: text, name: text, orb: text) -> truth:
+    edit found = false
+    loop one in apart_owners(kind, name):
+        if one is not orb and is_own_file(one) and otir_sees(orb, one): found = true
+    found
+
 # `define f(n: number = limit)`: a default is worked out where the call is, and is what
 # `limit` is here.
 define consts_in_defaults(params: [table], seen: [table]) -> [table]:
@@ -2869,12 +2887,14 @@ define consts_seen_by(orb: text, all: [table]) -> [table]:
         else if get(one, "orb") is "" or has(apart_owners("choice", name), orb) or has(apart_owners("fn", name), orb):
             # What the program calls its own values is nothing to an orb.
             continue
+        else if not is_own_file(get(one, "orb")) and (own_files_have("const", name, orb) or own_files_have("choice", name, orb) or own_files_have("fn", name, orb)):
+            continue
         else if length(owners) is 1:
             out = append(out, one)
         else if not has(owners, orb) and otir_sees(orb, get(one, "orb")):
             edit value = get_map(one, "value")
             loop other in owners:
-                if other is not get(one, "orb") and otir_sees(orb, other):
+                if other is not get(one, "orb") and otir_sees(orb, other) and is_own_file(other) is is_own_file(get(one, "orb")):
                     value = {"kind": "Error", "why": "`{name}` is a value in both `{get(one, "orb")}` and `{other}`; let one of them give it by a function, or name your own, `{name} = ...`"}
             out = append(out, set(one, "value", value))
     out
@@ -2931,13 +2951,22 @@ define apart_from(kind: text, name: text, orb: text) -> [text]:
                 if slot_has(otir_k3("only", orb, one, name)): asked = append(asked, one)
                 else if not slot_has(otir_k2("onlyn", orb, one)): seen = append(seen, one)
     if length(asked) > 0: return asked
+    seen = own_files_first(seen)
+    # One that an orb keeps to itself is not meant when another orb gives the name away.
+    if kind is "type" and not apart_gives(kind, name, seen) and apart_gives(kind, name, others): return apart_public(kind, name, others)
     if length(seen) > 0 or kind is "fn": return apart_public(kind, name, seen)
     # A type needs no `use`.
     apart_public(kind, name, others)
 
+define apart_gives(kind: text, name: text, owners: [text]) -> truth:
+    edit gives = false
+    loop one in owners:
+        if slot_has(otir_k3("apartgives", kind, name, one)): gives = true
+    gives
+
 # Those that let others have `name`; all of them, where it is private everywhere.
 define apart_public(kind: text, name: text, owners: [text]) -> [text]:
-    if length(owners) < 2 or (kind is not "type" and kind is not "choice"):
+    if length(owners) is 0 or (kind is not "type" and kind is not "choice"):
         return owners
     given = loop one in owners where slot_has(otir_k3("apartgives", kind, name, one)): collect one
     if length(given) > 0 then given else owners
@@ -2967,6 +2996,8 @@ define apart_choice(name: text, orb: text) -> text:
         return ""
     own = has(kinds, orb)
     if not own and (has(apart_owners("const", name), orb) or has(apart_owners("fn", name), orb)):
+        return ""
+    if not own and not own_files_have("choice", name, orb) and (own_files_have("const", name, orb) or own_files_have("fn", name, orb)):
         return ""
     from = apart_from("choice", name, orb)
     if length(from) is not 1 or slot_has(otir_k3("aparttwice", name, from[0], "")):
@@ -2998,7 +3029,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
     if length(kinds) is 0:
         return false
     from = apart_from("fn", name, orb)
-    if not has(kinds, orb) and has(from, orb):
+    if not has(kinds, orb) and (has(from, orb) or (own_files_have("fn", name, orb) and not own_files_have("choice", name, orb))):
         return true
     if length(from) is 0 and not apart_is_ours(name):
         return false
@@ -3262,6 +3293,7 @@ define otir_resolve(name: text) -> text:
     edit pick = ""
     edit named = 0
     edit listed = ""
+    ours = own_files_have("fn", name, orb)
     loop i in 0 until n_def:
         p2 = slot_get(otir_k1("defo", name) + ":{i}")
         listed = listed + " `" + p2 + "`"
@@ -3276,7 +3308,7 @@ define otir_resolve(name: text) -> text:
                 hits = hits + 1
                 pick = p2
             else:
-                if named is 0 and not limited:
+                if named is 0 and not limited and (is_own_file(p2) or not ours):
                     hits = hits + 1
                     pick = p2
     if hits is 1:
@@ -10616,7 +10648,7 @@ define loose_decl(callee: text) -> text:
         if otir_sees(orb, other):
             if slot_has(otir_k3("only", orb, other, callee)):
                 return loose_note(other, callee)
-            if found is "" and not slot_has(otir_k2("onlyn", orb, other)):
+            if (found is "" or is_own_file(other)) and not slot_has(otir_k2("onlyn", orb, other)):
                 found = loose_note(other, callee)
     found
 

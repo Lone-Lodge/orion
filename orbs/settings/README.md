@@ -10,6 +10,8 @@ screen:
     width = 1100
     height = 700
     fills = false                  # true takes the whole screen
+    size = 1.2                     # how large words and buttons are
+    meter = true                   # shows how fast it goes
 picture:
     level = "middle"               # simple, middle, full or by_device
     glow = false                   # one thing otherwise than the level has it

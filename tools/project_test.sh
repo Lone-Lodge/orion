@@ -97,6 +97,31 @@ kit held.or || { echo "  FAIL  an orb came for a function that a field holds"; c
 if kit called.or; then echo "  FAIL  an orb did not come for its function"; fail=$((fail + 1)); fi
 rm -rf "$work"
 
+# A project may be several files: `use rules` is rules.or beside the program, which reads its own
+# data from there. Without an Orbit.toml each file is a program of its own.
+work=$(mktemp -d)
+mkdir "$work/data"
+printf 'eight' > "$work/data/word.txt"
+printf 'use points\n\ndefine main() -> number:\n    print_line("{doubled(4)} {word()}")\n    0\n' > "$work/game.or"
+printf 'use sizes\n\npublic define doubled(n: number) -> number: n * two()\npublic define word() -> text: embed "data/word.txt"\n\ndefine test_doubled():\n    require doubled(2) is 4\n' > "$work/points.or"
+printf 'public define two() -> number: 2\n' > "$work/sizes.or"
+if ( cd "$work" && "$ORBIT" run game.or > /dev/null 2>&1 ); then echo "  FAIL  files without a project found each other"; fail=$((fail + 1)); fi
+printf 'name = "game"\n' > "$work/Orbit.toml"
+[ "$( cd "$work" && "$ORBIT" run game.or 2>&1 | tail -1 | tr -d '\r' )" = "8 eight" ] || { echo "  FAIL  a project of several files does not run"; fail=$((fail + 1)); }
+[ "$( cd / && "$ORBIT" run "$work/game.or" 2>&1 | tr -d '\r' )" = "8 eight" ] || { echo "  FAIL  a project of several files does not run from elsewhere"; fail=$((fail + 1)); }
+( cd "$work" && "$ORBIT" test game.or 2>&1 | grep -q "test_doubled ... ok" ) || { echo "  FAIL  the tests in a project's own file are not run"; fail=$((fail + 1)); }
+# What the project calls something goes before what an orb does, whichever sort of thing either is.
+mkdir -p "$work/orbs/pond"
+printf 'public define depth() -> number: 1\npublic tide = 1\npublic wind = 1\npublic type Weather: still, wild\ntype Fish: scales: number\npublic define fish() -> number: Fish{scales: 1}.scales\npublic define at_sea(w: Weather) -> number: if w is still then 1 else 2\n' > "$work/orbs/pond/lib.or"
+printf 'public define depth() -> number: 8\npublic define tide() -> number: 8\npublic wind = 8\npublic define still() -> number: 8\npublic type Fish: fins: number\n' > "$work/shore.or"
+printf 'use pond\nuse shore\n\ntype Held: does: function() -> number\n\ndefine main() -> number:\n    f = tide\n    held = Held{does: still}\n    print_line("{depth()} {tide()} {f() + held.does() - 8} {wind} {still()} {Fish{fins: 8}.fins} {fish()} {at_sea(wild)}")\n    0\n' > "$work/game.or"
+( cd "$work" && "$ORBIT" run game.or > said.txt 2>&1 ) || true
+[ "$(tail -1 "$work/said.txt" | tr -d '\r')" = "8 8 8 8 8 8 1 2" ] || { echo "  FAIL  an orb's names go before the project's own"; cat "$work/said.txt"; fail=$((fail + 1)); }
+printf 'use sound\n\ndefine main() -> number: 0\n' > "$work/game.or"
+printf 'public define bark() -> number: 1\n' > "$work/sound.or"
+( cd "$work" && "$ORBIT" run game.or 2>&1 | grep -q 'sound.or:1:0 - `sound` is an orb as well' ) || { echo "  FAIL  a file with an orb's name is not told of"; fail=$((fail + 1)); }
+rm -rf "$work"
+
 # A test that answers `false` has failed.
 work=$(mktemp -d)
 printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
