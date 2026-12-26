@@ -1787,7 +1787,7 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
 # There are few rays in one picture, and other ones in the next, so what was seen of the same
 # place in the pictures before is kept, and this one only adds to it. `part` is how much is
 # kept: less in the first ones, so that each of them counts as much as the others.
-type Kept: part: f32
+type Kept: part: f32, told: f32
 
 # Light that is asked for in one pixel of four is asked for in another of them in each picture. This
 # is the middle of the pixel of `depths` that pixel `x`, `y` of the few stands for now.
@@ -1832,16 +1832,38 @@ define between_few(on: Vec2, depths: Picture, few: Picture, rays: Rays) -> Vec4:
             weight += w
     if weight > 0 then scale4(sum, 1 / weight) else pixel_at(few, min(to_whole(floor(on.x * few.width)), few.width - 1), min(to_whole(floor(on.y * few.height)), few.height - 1))
 
-define settle(f: Flat, air: Air, before_air: Air, kept: Kept, depths: Picture, depths_before: Picture, open: Picture, open_before: Picture, rays: Rays) -> Vec4:
+# The rule for all that is kept is the one of `gather_over`: what moves is looked for where it was, nobody's
+# word is no word, and what is held must be as what lies round about it is now.
+define settle(f: Flat, air: Air, before_air: Air, kept: Kept, depths: Picture, depths_before: Picture, open: Picture, open_before: Picture, rays: Rays, went: Picture) -> Vec4:
     now = if open.width < depths.width then between_few(f.on, depths, open, rays) else pixel_at(open, to_whole(floor(f.on.x * open.width)), to_whole(floor(f.on.y * open.height)))
     away = away_at(depths, f.on, air)
     if away > air.far * 0.9: return now
+    way = if kept.told > 0 then pixel_at(went, to_whole(floor(f.on.x * went.width)), to_whole(floor(f.on.y * went.height))) else vec4(0, 0, 1, 1)
+    if way.z is 0: return now
     place = add(air.eye, in_world(from_eye(f.on, away, air), air))
     at = mat_vec4(before_air.seen, vec4(place.x, place.y, place.z, 1))
-    if at.w < 0.1 or abs(at.x) >= at.w or abs(at.y) >= at.w: return now
-    on = vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
-    if abs(away_at(depths_before, on, before_air) - at.w) > 0.05 + at.w * 0.02: return now
-    mix4(now, colour_at(open_before, on.x, on.y), kept.part)
+    if at.w < 0.1: return now
+    # Beside an edge the way is that of what is in front, and what lies behind it goes as the eye does.
+    moves = way.z < 0 and away < 0.1 - way.z * 1.03
+    on = if moves then vec2(f.on.x + way.x, f.on.y + way.y) else vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
+    if on.x <= 0 or on.y <= 0 or on.x >= 1 or on.y >= 1: return now
+    if abs(away_at(depths_before, on, before_air) - at.w) > (if moves then 0.3 else 0.05) + at.w * 0.02: return now
+    was = colour_at(open_before, on.x, on.y)
+    x = to_whole(floor(f.on.x * open.width))
+    y = to_whole(floor(f.on.y * open.height))
+    edit sum = vec4(0, 0, 0, 0)
+    edit squares = vec4(0, 0, 0, 0)
+    loop n in 0 until 9:
+        c = pixel_at(open, min(max(x + (n % 3 - 1) * 2, 0), to_whole(open.width) - 1), min(max(y + (n // 3 - 1) * 2, 0), to_whole(open.height) - 1))
+        sum = add4(sum, scale4(c, 1 / 9))
+        squares = add4(squares, scale4(vec4(c.x * c.x, c.y * c.y, c.z * c.z, c.w * c.w), 1 / 9))
+    within = vec4(as_near(was.x, now.x, sum.x, squares.x), as_near(was.y, now.y, sum.y, squares.y), as_near(was.z, now.z, sum.z, squares.z), as_near(was.w, now.w, sum.w, squares.w))
+    mix4(now, within, kept.part)
+
+# What is held, brought as near to what is seen now as that differs round about.
+define as_near(was: f32, now: f32, middle: f32, squares: f32) -> f32:
+    reach = sqrt(max(squares - middle * middle, 0)) * 2 + abs(now - middle) + 0.02 * middle + 0.002
+    clamp(was, middle - reach, middle + reach)
 
 define mix4(a: Vec4, b: Vec4, part: f32) -> Vec4:
     add4(scale4(a, 1 - part), scale4(b, part))
@@ -3619,11 +3641,26 @@ define seen_from(m: Mat4, by: Vec3) -> Mat4:
     back = add4(scale4(m.a, by.x), add4(scale4(m.b, by.y), scale4(m.c, by.z)))
     Mat4{..m, d: add4(m.d, scale4(back, -1))}
 
+# What one sees through is drawn last, on all that is solid and the mist before that, in whichever order it was given.
+define solid_first(all: list of Copies) -> list of Copies:
+    edit clear = false
+    edit mixed = false
+    loop c in all:
+        if not c.shade: clear = true
+        else if clear: mixed = true
+    if not mixed: return all
+    solid = loop c in all:
+        if c.shade: collect c
+    seen_through = loop c in all:
+        if not c.shade: collect c
+    solid + seen_through
+
 # Draws everything in `all`, in its order, on what `draw_on` was last told or the window.
 # What one sees through comes last.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define draw_scene(edit r: Render, v: View, all: list of Copies):
+public define draw_scene(edit r: Render, v: View, lists: list of Copies):
     if v.width < 1 or v.height < 1: return
+    all = solid_first(lists)
     fit(edit r, v)
     r.sun_age += v.step
     held = held_sun(r, v)
@@ -4430,7 +4467,7 @@ define settle_light(edit r: Render, air: Given, before_air: Given):
     here = r.made[0]
     choose r.round:
         some(w) then:
-            draw_whole(w.settle, here.rough_open, [air, before_air, one(Kept{part: min(r.kept / (r.kept + 1), 0.94)}), here.depths, here.depths_before, if asks_few(r) then here.few_open else here.open, here.open_before, one(rays_now(r, w))])
+            draw_whole(w.settle, here.rough_open, [air, before_air, one(Kept{part: min(r.kept / (r.kept + 1), 0.94), told: if r.goes then 1 else 0}), here.depths, here.depths_before, if asks_few(r) then here.few_open else here.open, here.open_before, one(rays_now(r, w)), if r.goes then r.went else r.white])
             r.kept += 1
         none then return
 
