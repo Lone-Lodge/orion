@@ -37,8 +37,9 @@ external define page_wire_next(line: int) -> text
 public type Letter: place: number, bytes: text
 
 # Somebody's web page. `socket` is -1 when it has hung up. Until `is_open` it has only
-# asked for a file, which is then sent out of `file`, or to become a line.
-type WireLine: socket: number, turn: number, came: text, is_open: truth, file: number
+# asked for a file, which is then sent out of `file`, or to become a line. At `last_ms` it
+# last did what it is there for.
+type WireLine: socket: number, turn: number, came: text, is_open: truth, file: number, last_ms: number
 
 # `why` says what went wrong, and is empty if nothing did. With `meets`, as the orb `meet`
 # has it, letters that only find the way lie in `aside`, and `heard_ms` is when a letter that
@@ -48,6 +49,8 @@ public type Wire: why: text, socket: number, door: number, folder: text, lines: 
 most_lines = 64
 most_a_turn = 512
 longest = 16384
+most_quiet = 30000
+most_silent = 5000
 file_chunk = 16384
 
 # One that nobody is at the other end of.
@@ -217,9 +220,9 @@ define let_lines_in(edit w: Wire):
         if at is most_lines:
             _ = wire_close(socket)
         else if at is length(w.lines):
-            w.lines = append(w.lines, WireLine{socket: socket, turn: 0, came: "", is_open: false, file: -1})
+            w.lines = append(w.lines, WireLine{socket: socket, turn: 0, came: "", is_open: false, file: -1, last_ms: to_whole(monotonic_ms())})
         else:
-            w.lines[at] = WireLine{socket: socket, turn: w.lines[at].turn + 1, came: "", is_open: false, file: -1}
+            w.lines[at] = WireLine{socket: socket, turn: w.lines[at].turn + 1, came: "", is_open: false, file: -1, last_ms: to_whole(monotonic_ms())}
 
 define hang_up(line: WireLine):
     if line.socket >= 0: _ = wire_close(line.socket)
@@ -234,6 +237,11 @@ define takes_more(socket: number) -> truth: wire_ready(socket, 0, 1) is 1
 
 define read_line(edit w: Wire, i: number, edit out: list of Letter):
     edit line = w.lines[i]
+    # There is room for so many, so who takes a place and does nothing has to give it up.
+    quiet = to_whole(monotonic_ms()) - line.last_ms
+    if quiet > (if line.is_open or line.file >= 0 then most_quiet else most_silent):
+        drop_line(edit w, i)
+        return
     if line.file >= 0:
         send_file(edit w, i)
         return
@@ -307,6 +315,7 @@ define send_file(edit w: Wire, i: number):
         if chunk is "" or wire_say(line.socket, chunk) < 0:
             drop_line(edit w, i)
             return
+        w.lines[i] = WireLine{..w.lines[i], last_ms: to_whole(monotonic_ms())}
 
 # --- Frames, as RFC 6455 has them ---
 
@@ -352,6 +361,7 @@ define read_frames(edit w: Wire, i: number, edit out: list of Letter):
             drop_line(edit w, i)
             return
         if f.kind is 2 and f.bytes is not "": out = append(out, Letter{place: place, bytes: f.bytes})
+        w.lines[i] = WireLine{..w.lines[i], last_ms: to_whole(monotonic_ms())}
         if f.kind is 9: say_frame(edit w, i, 10, f.bytes)
         if w.lines[i].socket < 0: return
         from = f.next
@@ -454,3 +464,22 @@ define test_letters_go_both_ways():
     close_wire(edit host)
     close_wire(edit guest)
     require wire_to("nowhere").why is not ""
+
+external define wire_call(host: text, port: int) -> int
+external define wire_called(call: int) -> int
+
+define test_who_says_nothing_gives_up_the_place():
+    edit host = open_wire(0)
+    call = wire_call("127.0.0.1", host.port)
+    _ = wire_ready(host.door, 2000, 0)
+    _ = wire_take(edit host)
+    require length(host.lines) is 1 and host.lines[0].socket >= 0
+    host.lines[0] = WireLine{..host.lines[0], last_ms: host.lines[0].last_ms - most_silent - 1}
+    _ = wire_take(edit host)
+    require host.lines[0].socket is -1
+    close_wire(edit host)
+    edit line = -1
+    loop:
+        line = wire_called(call)
+        if line is not -1: break
+    require wire_close(line) is 0

@@ -34,6 +34,7 @@ loop letter in wire_take(edit w):
   [`meet`](../meet) with a code. Letters are not encrypted, so
   a page from an `https` address cannot come to it either.
 - Addresses are four numbers and a port. Names, and the longer addresses of IPv6, are not looked up.
-- At most 64 web pages at once.
+- At most 64 web pages at once. One that comes and says nothing is let go after five seconds,
+  and one that falls silent after thirty.
 
 `tools/wire_test.sh` lets a host, a guest and a page play in one world.
