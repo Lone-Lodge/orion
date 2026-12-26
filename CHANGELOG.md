@@ -12,6 +12,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   on the phone is said in the terminal, and `--app` hands over the Android app instead.
 - **`tls` and `qr` orbs** - what a server says for a browser to call its page secure (TLS 1.3, for the own network), and
   an address as a square that a camera reads.
+- **`engine`, one way to start a game** - `start_game` takes the game's own value and a list of plugs, and does the rest:
+  steering with keys, pad and fingers, menu, settings, sound and saving. `docs/ENGINE.md` tells how a game is put together.
+- **`examples/arena`** - a small whole match to begin from: two heroes, one lane, towers and a heart to break. With it the kit
+  `critters`, painted figures that were the table's own.
+- **A project may be several files** - `use heroes` takes in `heroes.or` beside the program, when there is an `Orbit.toml`.
+  What the project calls something goes before what an orb calls the same.
+- **The meter tells what is dear** - "Measure all" leaves out one part of the picture at a time and says what it cost.
+- **A phone does not pay for light that is not there** - looks without marks, lamps and soft shadow edges are made beside the
+  whole one, and used in scenes that have none.
+- **A page with many figures starts sooner** - the browser reads its .jpg pictures, shaders that are asked for twice are
+  made once, and the meter tells what the start took: fetching, the program and the card.
 - **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
   and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
 - **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.

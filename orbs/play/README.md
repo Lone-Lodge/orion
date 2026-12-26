@@ -28,7 +28,8 @@ define main():
 | `has_now(game, path) -> maybe Parts` | what the thing with that path has now. It may be left out; then `orbit ask see` and `save` know only what the file says |
 | `settings` | what `embed "game.config" as Settings` gives, from [`settings`](../settings/README.md). It may be left out |
 
-`examples/play` is a whole game in 150 lines.
+`examples/play` is a whole game in 150 lines. A game with steering, a menu, settings and saving
+starts with [`engine`](../engine/README.md), which is made of this.
 
 ## While it runs
 
@@ -64,5 +65,5 @@ None of this is in a game that is built to be handed over.
 | | |
 |---|---|
 | the game | `play` |
-| with something around it | `play_with` `Play` `Around`, as [`inspect`](../inspect/README.md) does |
+| with something around it | `play_with` `Play` `Around` `Sight`, as [`inspect`](../inspect/README.md) does |
 | for a loop of your own | `pace_of` |

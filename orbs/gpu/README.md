@@ -34,6 +34,8 @@ define main():
   and throws no shadow. Make it once.
   `onto: Onto.usual` says that it is only drawn on a `picture` or the screen, `onto: Onto.bright`
   only on a `light_picture`: a page then makes it once instead of twice, and starts sooner.
+- **`look_without(look, names)`** is the same look where the named functions do nothing, for what a
+  scene does not have. It is made beside the program: draw with the whole one until `is_made` says yes.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
 - **`draw_counted(look, amount, given)`** draws as many as the card itself has counted: a

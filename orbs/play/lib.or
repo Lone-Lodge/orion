@@ -2,20 +2,27 @@
 # second. While it is worked on it is also live: `orbit run` puts new code and new scenes
 # in the running game, and `orbit ask` looks at it, changes it and goes back in time.
 #
-#   play  play_with  Play  Around  pace_of
+#   play  play_with  Play  Around  Sight  pace_of
 
 use bridge
 use gpu
 use settings (Settings, no_settings, show_by)
 
-# What `play` was given, for `play_with`.
-public type Play given game, parts, art: title: text, settings: Settings, scene: Scene<parts>, file: text, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, has_now: function(game, text) -> maybe parts, step: function(game, Screen) -> game, prepare: function(Screen) -> art, draw: function(game, art, Screen) -> art
+# What `play` was given, for `play_with`, where `more` is what is around the game. The last
+# that `step` gets is which step of this picture it is, from 0.
+public type Play given game, parts, art, more: title: text, settings: Settings, scene: Scene<parts>, file: text, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, has_now: function(game, text) -> maybe parts, step: function(game, more, Screen, number) -> game, prepare: function(Screen) -> art, draw: function(Sight<game>, more, art) -> art
+
+# What there is to see: the game as it is `now` and as it `was` a step ago. A screen shows more
+# pictures than there are steps, or fewer, and `part` is how far this one is from the one to
+# the other, 0 to 1. What moves is drawn at `mix(it was, it is now, part)`.
+public type Sight given game: was: game, now: game, part: f32, screen: Screen
 
 # What is around a game and not in it, as a menu that belongs to the one who makes it: what
-# it keeps itself, the bridge, and what of the screen is left for the game.
-public type Around given game, parts, more: kept: more, live: Bridge<game, parts>, left: Screen
+# it keeps itself, the bridge, and what of the screen is left for the game. `stepped` is how
+# many steps the picture before took, and none are taken while it is `still`.
+public type Around given game, parts, more: now: game, kept: more, live: Bridge<game, parts>, left: Screen, stepped: number, still: truth
 
-type Played given game, parts, art, more: now: game, live: Bridge<game, parts>, art: art, more: more, owed: f32, events: list of Event
+type Played given game, parts, art, more: was: game, now: game, live: Bridge<game, parts>, art: art, more: more, owed: f32, events: list of Event, stepped: number
 
 steps_a_second = 60
 
@@ -47,36 +54,40 @@ define nothing_to_say given game, parts (_g: game, _path: text) -> maybe parts: 
 #   has_now       what the thing with a path has in the game now, for `orbit ask`
 # no example: opens a window - proven by tools/page_live_test.sh
 public define play given game, parts, art (title: text, scene: Scene<parts>, file: text, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, step: function(game, Screen) -> game, prepare: function(Screen) -> art, draw: function(game, art, Screen) -> art, has_now: function(game, text) -> maybe parts = nothing_to_say, settings: Settings = no_settings()):
-    made = Play{title: title, settings: settings, scene: scene, file: file, fresh: fresh, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: draw}
-    play_with(made, true, (around: Around<game, parts, truth>, _g: game) -> Around<game, parts, truth>: around, (kept: truth, _s: Screen) -> truth: kept)
+    made = Play{title: title, settings: settings, scene: scene, file: file, fresh: fresh, stand: stand, has_now: has_now, step: (g: game, _m: truth, s: Screen, _i: number) -> game: step(g, s), prepare: prepare, draw: (see: Sight<game>, _m: truth, a: art) -> art: draw(see.now, a, see.screen)}
+    play_with(made, true, (around: Around<game, parts, truth>) -> Around<game, parts, truth>: around, (kept: truth, _s: Screen) -> truth: kept)
 
 # The same with something around the game. `before` is called once for each picture, before the
 # steps, and `over` when the picture is drawn. What `before` lets out of `left` the game
 # never sees. The orb `inspect` is made with it.
 # no example: opens a window - proven by tools/screen_test.sh
-public define play_with given game, parts, art, more (made: Play<game, parts, art>, more: more, before: function(Around<game, parts, more>, game) -> Around<game, parts, more>, over: function(more, Screen) -> more):
+public define play_with given game, parts, art, more (made: Play<game, parts, art, more>, more: more, before: function(Around<game, parts, more>) -> Around<game, parts, more>, over: function(more, Screen) -> more):
     show_by(made.settings, (s: Screen) -> Played<game, parts, art, more>: begun(made, more, s), (was: Played<game, parts, art, more>, s: Screen) -> Played<game, parts, art, more>: next_picture(made, was, s, before, over), title: made.title)
 
-define begun given game, parts, art, more (made: Play<game, parts, art>, more: more, s: Screen) -> Played<game, parts, art, more>:
+define begun given game, parts, art, more (made: Play<game, parts, art, more>, more: more, s: Screen) -> Played<game, parts, art, more>:
     fresh: function() -> game = made.fresh
     stand: function(game, Scene<parts>) -> game = made.stand
     prepare: function(Screen) -> art = made.prepare
-    Played{now: stand(fresh(), made.scene), live: open_bridge(made.file, usual_port()), art: prepare(s), more: more, owed: 0, events: []}
+    first = stand(fresh(), made.scene)
+    Played{was: first, now: first, live: open_bridge(made.file, usual_port()), art: prepare(s), more: more, owed: 0, events: [], stepped: 0}
 
-define next_picture given game, parts, art, more (made: Play<game, parts, art>, was: Played<game, parts, art, more>, s: Screen, before: function(Around<game, parts, more>, game) -> Around<game, parts, more>, over: function(more, Screen) -> more) -> Played<game, parts, art, more>:
+define next_picture given game, parts, art, more (made: Play<game, parts, art, more>, was: Played<game, parts, art, more>, s: Screen, before: function(Around<game, parts, more>) -> Around<game, parts, more>, over: function(more, Screen) -> more) -> Played<game, parts, art, more>:
     # With their types: without them, what they answer is taken for a number.
-    step: function(game, Screen) -> game = made.step
-    draw: function(game, art, Screen) -> art = made.draw
-    around = before(Around{kept: was.more, live: was.live, left: s}, was.now)
+    step: function(game, more, Screen, number) -> game = made.step
+    draw: function(Sight<game>, more, art) -> art = made.draw
+    around = before(Around{now: was.now, kept: was.more, live: was.live, left: s, stepped: was.stepped, still: false})
     left = around.left
     edit live = around.live
-    edit now = was.now
+    edit now = around.now
+    edit old = was.was
     edit events = was.events + left.events
-    pace = pace_of(was.owed, s.step)
-    loop _i in 0 until to_whole(pace[0]):
-        if meet(edit live, edit now, made.stand, made.has_now): now = step(now, Screen{..left, step: 1 / steps_a_second, events: events})
+    pace = if around.still then [0, was.owed] else pace_of(was.owed, s.step)
+    steps = to_whole(pace[0])
+    loop i in 0 until steps:
+        old = now
+        if meet(edit live, edit now, made.stand, made.has_now): now = step(now, around.kept, Screen{..left, step: 1 / steps_a_second, events: events}, i)
         events = []
-    art = draw(now, was.art, s)
+    art = draw(Sight{was: old, now: now, part: clamp(pace[1], 0, 1), screen: s}, around.kept, was.art)
     more = over(around.kept, s)
     if picture_asked(live): give_picture(edit live, s.width, s.height, screen_pixels())
-    Played{now: now, live: live, art: art, more: more, owed: pace[1], events: events}
+    Played{was: old, now: now, live: live, art: art, more: more, owed: pace[1], events: events, stepped: steps}

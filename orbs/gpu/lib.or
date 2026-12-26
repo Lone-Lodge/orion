@@ -1,7 +1,7 @@
 # gpu - drawing and counting on the graphics card, with shaders written in Orion.
 #
 #   show  card_start  card_name  in_page  card_stop  Speed  PassTime  speed
-#   look  draw  Amount  draw_counted  background  draw_on  draw_on_part  draw_on_screen
+#   look  look_without  is_made  draw  Amount  draw_counted  background  draw_on  draw_over  draw_on_part  draw_on_screen
 #   work  compute  Turns  turns_for  compute_counted
 #   Given  data  one  keep_data  keep_room  picture  light_picture  copy_part  replace_data  write_data
 #   new_layers  takes_pixels  row_bytes  level_count  fill_layer
@@ -43,7 +43,9 @@ external define gpu_pixels(id: int) -> list of u32
 external define gpu_look(corners: text, pixels: text, corner_words: list of u32, pixel_words: list of u32, shapes: text, how: int) -> int
 external define gpu_work(turns: text, words: list of u32, shapes: text) -> int
 external define gpu_give(slot: int, id: int, count: int, bytes: int)
-external define gpu_clear(r: float, g: float, b: float, a: float)
+external define gpu_clear(r: float, g: float, b: float, a: float, once: int)
+external define gpu_fresh()
+external define gpu_made(id: int) -> int
 external define gpu_target(id: int)
 external define gpu_part(x: int, y: int, width: int, height: int)
 external define gpu_draw(look: int, corners: int, items: int)
@@ -60,8 +62,9 @@ external define stop_with(why: text) -> int
 public type Onto: either, usual, bright
 
 # How something is drawn: one shader for its corners, one for its pixels. The rest is for who draws with it: looks
-# that go with this one in `beside`, and what its corners `asks` for as it was before, and what they have `left` out.
-public type Look: id: number, name: text, inputs: list of ShaderInput, beside: list of Look, asks: list of text, left: list of text
+# that go with this one in `beside`, what its corners `asks` for as it was before, and what they have `left` out.
+# `shaders` is what it was made of, and `how` the choices, for `look_without`.
+public type Look: id: number, name: text, inputs: list of ShaderInput, beside: list of Look, asks: list of text, left: list of text, shaders: list of text, how: number
 
 # Something the card counts out, for every item of a list at the same time.
 public type Work: id: number, name: text, inputs: list of ShaderInput
@@ -83,6 +86,7 @@ public define show given state (title: text, width: number, height: number, star
     choose window_open(title, width, height):
         ok(_) then:
             screen = screen_now(none)
+            slot_set("gpu:known", nothing_known)
             opened = gpu_open(1, screen.width, screen.height)
             if opened is 0: _ = stop_with(gpu_says())
             slot_set("gpu:state", Held{it: start(screen)})
@@ -108,6 +112,7 @@ define one_picture given state (frame: function(state, Screen) -> state) -> numb
 # The error says why there is none.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define card_start(width: number, height: number) -> result text:
+    slot_set("gpu:known", nothing_known)
     if gpu_open(0, width, height) is 0 then error(gpu_says()) else ok(gpu_name())
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -151,6 +156,7 @@ define test_what_the_card_told_is_read():
 # Gives back all that is on the card. A program that ends does it by itself.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define card_stop():
+    slot_set("gpu:known", nothing_known)
     gpu_close()
 
 # --- Shaders ---
@@ -177,6 +183,12 @@ define source_of(s: Shader, inputs: list of ShaderInput, holes = false) -> text:
 define words_of(s: Shader, inputs: list of ShaderInput, holes = false) -> list of u32:
     if gpu_language() is 1 then shader_spirv(s, inputs, holes) else []
 
+# What has been made on this card. The same shaders asked for again are not made again: it takes the
+# driver some tenths of a second each time, and a crowd asks for the same ones for each fineness.
+type Known: looks: table of Look, works: table of Work
+
+nothing_known = Known{looks: {}, works: {}}
+
 # `look(shader_of(place), shader_of(paint))`: make it once, draw with it many times. With
 # `deep` what is nearer hides what is farther away, in whatever order it is drawn. With
 # `light` its colours are added to what is behind them, as light is; without, they cover it.
@@ -186,14 +198,37 @@ define words_of(s: Shader, inputs: list of ShaderInput, holes = false) -> list o
 # says which one it is for. A wrong word there still draws, but the page stands still while it is made.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define look(corners: text, pixels: text, deep = false, light = false, plain = false, holes = false, onto = Onto.either) -> Look:
+    how = (if deep then 1 else 0) + (if light then 2 else 0) + (if plain then 4 else 0) + (if onto is Onto.bright then 8 else 0) + (if onto is Onto.usual then 16 else 0)
+    key = "{how}{if holes then "h" else ""} {corners} {pixels}"
+    edit known: Known = slot_get("gpu:known", nothing_known)
+    if has(known.looks, key): return known.looks[key]
     c = read_shader(corners)
     p = read_shader(pixels)
     if c.stage is not "vertex" or p.stage is not "pixel":
         _ = stop_with("`look` takes a shader for corners and one for pixels, `look(shader_of(place), shader_of(paint))`; `{c.name}` is one for {spoken_stage(c.stage)} and `{p.name}` one for {spoken_stage(p.stage)}")
     inputs = fitted([c, p])
-    id = gpu_look(source_of(c, inputs), source_of(p, inputs, holes), words_of(c, inputs), words_of(p, inputs, holes), shapes_of(inputs), (if deep then 1 else 0) + (if light then 2 else 0) + (if plain then 4 else 0) + (if onto is Onto.bright then 8 else 0) + (if onto is Onto.usual then 16 else 0))
+    made = Look{id: look_made(c, p, inputs, holes, how), name: c.name, inputs: inputs, beside: [], asks: [], left: [], shaders: [corners, pixels], how: how + (if holes then 32 else 0)}
+    known.looks[key] = made
+    slot_set("gpu:known", known)
+    made
+
+define look_made(c: Shader, p: Shader, inputs: list of ShaderInput, holes: truth, how: number) -> number:
+    id = gpu_look(source_of(c, inputs), source_of(p, inputs, holes), words_of(c, inputs), words_of(p, inputs, holes), shapes_of(inputs), how)
     if id is 0: _ = stop_with(gpu_says())
-    Look{id: id, name: c.name, inputs: inputs, beside: [], asks: [], left: []}
+    id
+
+# The same look where the functions called `names` do nothing as it colours its pixels, see `without` in the orb
+# `shader`. It is given just what the whole one is. It is made beside the program: until `is_made` says yes, draw
+# with the whole one.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define look_without(l: Look, names: list of text) -> Look:
+    if length(l.shaders) is 0: return l
+    less = without(l.shaders[1], names)
+    Look{..l, id: look_made(read_shader(l.shaders[0]), read_shader(less), l.inputs, l.how >= 32, l.how % 32 + 64), shaders: [l.shaders[0], less]}
+
+# Whether a look can be drawn with at once. One that is not yet made is waited for.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define is_made(l: Look) -> truth: gpu_made(l.id) is 1
 
 define spoken_stage(stage: text) -> text:
     if stage is "vertex" then "corners" else if stage is "pixel" then "pixels" else "counting"
@@ -201,13 +236,18 @@ define spoken_stage(stage: text) -> text:
 # `work(shader_of(move))`, where `define move(i: number, edit xs: list of T, ...)`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define work(turns: text) -> Work:
+    edit known: Known = slot_get("gpu:known", nothing_known)
+    if has(known.works, turns): return known.works[turns]
     s = read_shader(turns)
     if s.stage is not "compute":
         _ = stop_with("`work` takes a function that counts, `define move(i: number, edit xs: list of T, ...)`; `{s.name}` is one for {spoken_stage(s.stage)}")
     inputs = fitted([s])
     id = gpu_work(source_of(s, inputs), words_of(s, inputs), shapes_of(inputs))
     if id is 0: _ = stop_with(gpu_says())
-    Work{id: id, name: s.name, inputs: inputs}
+    made = Work{id: id, name: s.name, inputs: inputs}
+    known.works[turns] = made
+    slot_set("gpu:known", known)
+    made
 
 # --- What they read ---
 
@@ -463,16 +503,25 @@ public define draw_counted(l: Look, counted: Given, given: list of Given):
     hand_over(l.name, l.inputs, given)
     gpu_draw_counted(l.id, counted.id)
 
-# Everything in this colour, before something is drawn on it. Black without it.
+# Everything in this colour, before something is drawn on it. Black without it. `once` is for a
+# picture that all is drawn on now, without a `compute` between: how deep it is is then not kept,
+# which a telephone gains much by.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define background(colour: Vec4):
-    gpu_clear(colour.x, colour.y, colour.z, colour.w)
+public define background(colour: Vec4, once = false):
+    gpu_clear(colour.x, colour.y, colour.z, colour.w, if once then 1 else 0)
 
 # What is drawn from here on goes on this picture, until `draw_on_screen`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define draw_on(g: Given):
     refuse_gone(g, "picture")
     gpu_target(g.id)
+
+# The same for what covers all of the picture at once: what was there before is not asked for. A card
+# in a telephone would otherwise take it in from the memory first.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_over(g: Given):
+    draw_on(g)
+    gpu_fresh()
 
 # The next draws go on a part of that picture only, `x` and `y` down from its corner at the top
 # to the left. So many small pictures can lie in one, and be drawn without a pause between.

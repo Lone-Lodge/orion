@@ -546,6 +546,8 @@ function orionHost(write, carrier, version = 0) {
     host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },
     host_save_get: (to) => { bytes(to, fetched.length).set(fetched); fetched = null; },
     host_save_drop: (at, n) => saves.drop(word(at, n)),
+    // Only a page that can wait has it: orion_screen.js.
+    host_jpg: () => 0,
     host_given_size: () => { fetched = given.next(); return fetched ? fetched.length : -1; },
     host_speakers_want: () => speakers.want(),
     host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
