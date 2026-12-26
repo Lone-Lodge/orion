@@ -107,7 +107,7 @@ async function swarm() {
 // A castle that is shot at falls the same way on all cores and on the page's only one.
 // So does a car with a trailer over hills and a hanging bridge, a town that is torn down,
 // a crowd that is led up a stair, one that finds its way through a wall that falls, and
-// somebody who is steered through a ruin. Thousands on a square do.
+// somebody who is steered through a ruin. Thousands on a square do, and watchmen who hunt a thief.
 // A land that a hand has shaped is the same land. Marbles on planks fall the same too, and are heard the same.
 async function same_fall(name) {
   const source = path.join(TMP, `${name}.or`);
@@ -117,8 +117,8 @@ async function same_fall(name) {
     return `embed "${path.basename(file)}"`;
   });
   fs.writeFileSync(source, here);
-  // Some are built with the text of a film in them.
-  for (const file of fs.readdirSync(path.join(ROOT, 'examples', name))) if (file.endsWith('.film')) fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, file));
+  // Some are built with the text of a film, of rules or of minds in them.
+  for (const file of fs.readdirSync(path.join(ROOT, 'examples', name))) if (/\.(film|rules|minds)$/.test(file)) fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, file));
   await run(ORBIT, ['web', source], 180000);
   const native = (await run(ORBIT, ['run', source, '--', 'count'], 180000)).out;
   const { orionHost } = require('../runtime/orion_host.js');
@@ -213,7 +213,7 @@ async function dam() {
 // Rules that are given as text do the same in a page, where the page has to give them.
 async function magic() {
   const source = path.join(TMP, 'magic.or');
-  for (const name of ['magic.or', 'magic.rules', 'magic.effects']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
+  for (const name of ['magic.or', 'magic.rules', 'magic.effects', 'magic.look', 'magic.words', 'magic.config', 'music.tune', 'sounds.tune']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
   await run(ORBIT, ['web', source], 180000);
   const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
@@ -550,7 +550,7 @@ async function alone() {
   if (!filter) {
     await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
     await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'mane', 'faces', 'tower', 'seekers', 'market', 'journey', 'dents', 'bodies', 'continent']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
+    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'mane', 'faces', 'tower', 'seekers', 'market', 'journey', 'dents', 'bodies', 'continent', 'keep']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
     await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
     await savesInPage().catch((e) => wrong.push(`saved games in a page  ${e.message}`));
     await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));

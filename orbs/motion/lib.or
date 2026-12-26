@@ -4,8 +4,9 @@
 #   new_crowd  Crowd  figure  Figure
 #   walk  or, with physics:  lead  catch_up  fall
 #   skeletons  bones  bone_count  Bone
+#   footfalls  new_treads  Treads  Tread, to hear who walks
 #   pose_of  mix_pose  rest_pose  Pose  Limb  joints_of  bone_at  feet_of
-#   Move  move_at  move_stand  move_walk  move_run  move_sprint  move_carry  move_jump  move_fall  move_land  move_over  move_swim  move_float
+#   Move  move_at  move_stand  move_walk  move_run  move_sprint  move_carry  move_jump  move_leap  move_fall  move_land  move_over  move_swim  move_float
 #   placed  on_its_feet  pose_mirrored, to hold a figure as in a move
 #   walk_alone  Walked  limb_to, for those that somebody else moves
 #
@@ -458,8 +459,8 @@ define sloping(rises: f32, two: truth) -> f32: if two and abs(rises) > 0.65 then
 
 # --- How people move ---
 
-# How people are held was drawn by hand by Quaternius, who gave it to everybody (CC0), and
-# `tools/moves` made `person.moves` of it. A `Move` is `count` stances there from `first` on,
+# How people are held was drawn by hand by Quaternius, who gave it to everybody (CC0), but for jumps and
+# landings, which are recordings from mocap.cs.cmu.edu. `tools/moves` made `person.moves` of it. A `Move` is `count` stances there from `first` on,
 # `rate` of them a second.
 public type Move: first: number, count: number, rate: f32
 
@@ -468,12 +469,14 @@ public move_walk = Move{first: 26, count: 41, rate: 30}
 public move_run = Move{first: 67, count: 29, rate: 30}
 public move_sprint = Move{first: 96, count: 21, rate: 30}
 public move_carry = Move{first: 117, count: 31, rate: 15}
-public move_jump = Move{first: 148, count: 41, rate: 30}
-public move_fall = Move{first: 189, count: 16, rate: 6}
-public move_land = Move{first: 205, count: 39, rate: 30}
-public move_over = Move{first: 244, count: 21, rate: 30}
-public move_swim = Move{first: 265, count: 21, rate: 15}
-public move_float = Move{first: 286, count: 34, rate: 10}
+# From where the feet leave the ground to where they meet it, up from standing and out of a run.
+public move_jump = Move{first: 148, count: 19, rate: 30}
+public move_leap = Move{first: 167, count: 17, rate: 30}
+public move_fall = Move{first: 184, count: 16, rate: 6}
+public move_land = Move{first: 200, count: 40, rate: 30}
+public move_over = Move{first: 240, count: 21, rate: 30}
+public move_swim = Move{first: 261, count: 21, rate: 15}
+public move_float = Move{first: 282, count: 34, rate: 10}
 
 define all_moves() -> text: embed "person.moves"
 
@@ -1154,6 +1157,39 @@ public define bones(crowd: Crowd, world: World, all: Skeletons, k: number) -> li
     else: limbs_in(edit out, who, figures, all.poses, all.joints, k)
     out
 
+# A foot that was set down: whose, by its place in `crowd.figures`, where, and how hard, 1 for a walk and
+# 2 for a run, as `footstep` in the orb `sound` has it.
+public type Tread: slot: number, at: Vec3, hard: f32
+
+# Which feet are in the air, the left and the right of each place in `crowd.figures`.
+public type Treads: lifted: list of truth
+
+public define new_treads() -> Treads:
+    example length(new_treads().lifted) is 0
+    Treads{lifted: []}
+
+# The feet that have been set down since the last time, of those within `far` metres of `ear`. It goes by the
+# skeletons that are drawn, so that one hears what one sees, however they were moved. Once a picture.
+# no example: needs a world - proven by test_each_step_is_heard_once
+public define footfalls(edit t: Treads, crowd: Crowd, all: Skeletons, ground: function(Vec3) -> f32, ear: Vec3, far: f32) -> list of Tread:
+    require length(all.joints) is length(crowd.figures.items)
+    loop:
+        if length(t.lifted) >= length(all.joints) * 2: break
+        t.lifted = append(t.lifted, false)
+    edit out: list of Tread = []
+    loop slot, f in crowd.figures.items:
+        if has_feet(crowd, slot) and f.up >= 0 and distance(f.at, ear) < far:
+            loop side in 0 until 2:
+                ankle = if side is 0 then all.joints[slot].ankle_left else all.joints[slot].ankle_right
+                high = ankle.y - ground(ankle) - f.build.sole
+                # What lies between is neither, or a foot that trembles would be heard many times.
+                if high > f.build.high * 0.05: t.lifted[slot * 2 + side] = true
+                else if high < f.build.high * 0.025 and t.lifted[slot * 2 + side]:
+                    t.lifted[slot * 2 + side] = false
+                    quick = sqrt(f.speed.x * f.speed.x + f.speed.z * f.speed.z)
+                    out = append(out, Tread{slot: slot, at: Vec3{x: ankle.x, y: ankle.y - f.build.sole, z: ankle.z}, hard: clamp(0.5 + quick * 0.35, 0.5, 2)})
+    out
+
 define has_feet(crowd: Crowd, slot: number) -> truth: slot < length(crowd.feet.turns) and crowd.feet.turns[slot] is crowd.figures.turns[slot]
 
 define trunks_in(edit out: list of Bone, who: list of u32, figures: list of Figure, poses: list of Pose, joints: list of Joints, k: number):
@@ -1426,3 +1462,22 @@ define test_who_is_taken_away_while_it_lies_leaves_nothing():
     _ = remove(edit y.who, Id{slot: 1, turn: 1})
     goes_on(edit y, 5)
     require population(y.who) is 1
+
+define test_each_step_is_heard_once():
+    edit y = yard_of(Figure{..figure(person(1.75), origin, vec3(0, 0, 1)), wish: vec3(0, 0, 1.4)})
+    edit t = new_treads()
+    edit steps: list of Tread = []
+    goes_on(edit y, 60)
+    from = y.crowd.figures.items[1].at.z
+    loop _i in 0 until 300:
+        goes_on(edit y, 1)
+        steps = steps + footfalls(edit t, y.crowd, skeletons(y.crowd, y.bodies, y.who), plain, y.crowd.figures.items[1].at, 10)
+    long = (y.crowd.figures.items[1].at.z - from) / length(steps)
+    require long > 0.5 and long < 0.95
+    loop i in 1 until length(steps): require steps[i].at.x * steps[i - 1].at.x < 0
+    y.crowd.figures.items[1] = Figure{..y.crowd.figures.items[1], wish: origin}
+    goes_on(edit y, 90)
+    _ = footfalls(edit t, y.crowd, skeletons(y.crowd, y.bodies, y.who), plain, origin, 100)
+    loop _i in 0 until 60:
+        goes_on(edit y, 1)
+        require length(footfalls(edit t, y.crowd, skeletons(y.crowd, y.bodies, y.who), plain, origin, 100)) is 0

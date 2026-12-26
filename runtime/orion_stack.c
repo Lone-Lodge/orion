@@ -41,6 +41,7 @@ static void stack_say(const uintptr_t *sp, char *out, size_t room) {
     const char *who = stack_culprit(sp);
     snprintf(out, room, "orion: too deep recursion%s%s - it never ends, or needs a loop instead\n",
              who ? " in " : "", who ? who : "");
+    snprintf(stop_words, sizeof stop_words, "%s", out);
 }
 
 #if defined(_WIN32)
@@ -107,6 +108,14 @@ static void orion_fault(int sig, siginfo_t *info, void *context) {
         if (write(1, said, strlen(said)) < 0) _exit(70);
         orion_trail_note_trap();
         _exit(70);
+    }
+    if (orion_failing) {
+        /* It may have stopped inside of malloc, and then this would wait for ever. */
+        signal(SIGALRM, SIG_DFL);
+        alarm(3);
+        snprintf(stop_words, sizeof stop_words, "the program reached for memory that is not its own");
+        has_failed();
+        alarm(0);
     }
     signal(sig, SIG_DFL);
 }
