@@ -1006,7 +1006,7 @@ function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(),
+    on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
     pass(where) {
@@ -1064,11 +1064,20 @@ function passClock(device) {
       });
       clock.told?.(sum, mixed);
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
+      for (const [name, took] of [...now, ['', Number(last - first) / 1e6]]) clock.samples.set(name, [...(clock.samples.get(name) || []).slice(-59), took]);
       const part = clock.parts.size ? 0.2 : 1;
       for (const name of new Set([...clock.parts.keys(), ...now.keys()])) {
         clock.parts.set(name, (clock.parts.get(name) || 0) * (1 - part) + (now.get(name) || 0) * part);
       }
       clock.whole = clock.whole * (1 - part) + Number(last - first) / 1e6 * part;
+    },
+    // The last times of each pass and, under '', of the whole picture: the lower fourth, the middle and
+    // how many. Another program on the same card only makes times longer, so the lower ones are to be trusted.
+    spread() {
+      return Object.fromEntries([...clock.samples].map(([name, all]) => {
+        const sorted = [...all].sort((a, b) => a - b), at = (share) => Math.round(sorted[Math.floor((sorted.length - 1) * share)] * 1000) / 1000;
+        return [name, [at(0.25), at(0.5), all.length]];
+      }));
     },
     // Those that take the most, and all the others as one number.
     top(many) {
@@ -1272,6 +1281,7 @@ const orionMeter = {
       this.tell();
     }
   },
+  send: (name, what) => orionSends.tell(name, what),
   swedish: () => document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'),
   // All that is known, as text. What is measured by function begins anew each time it is asked.
   text() {
@@ -1307,6 +1317,7 @@ const orionMeter = {
       `${n(tally.last.triangles / 1000)} ${sv ? 'tusen trianglar utan gallring' : 'thousand triangles not culled'}, ${n(tally.last.bytes / 1000)} kB`,
       `${sv ? 'Minne på kortet' : 'Memory on the card'} ${n(this.card.memory().holds / 1e6)} MB (${sv ? 'som mest' : 'at most'} ${n(this.card.memory().most / 1e6)})`,
       ...(this.lost ? [this.lost] : []),
+      ...(orionSends.db ? [sv ? 'Siffrorna skickas till den som arbetar med sidan' : 'The numbers are sent to who works on the page'] : []),
       ...(this.start ? [`Start ${tenths(this.start[0] + this.start[1] + this.start[2])} s: ${sv ? 'hämtning' : 'fetching'} ${tenths(this.start[0])}, ${sv ? 'programmet' : 'program'} ${tenths(this.start[1])}, ${sv ? 'kortet' : 'card'} ${tenths(this.start[2])}`] : []),
       /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
       ...parts];
@@ -1320,6 +1331,123 @@ const orionMeter = {
     const head = one < 0 ? (orbs.length ? (sv ? 'Programmet, per orb' : 'The program, by orb') : '') : `${sv ? 'Den bilden kom efter' : 'That picture came after'} ${ms(seen.between[one])}`;
     if (one >= 0 && !orbs.length) orbs.push([`\n${sv ? 'Programmet' : 'Program'} ${ms(seen.orbs[0][1][one])}`]);
     this.words.replaceChildren(...(head ? [head, ...orbs.flat(), '\n\n'] : []), lines.join('\n'));
+  },
+};
+
+// Sends what the meter knows to whoever works on the page, so that nobody has to take a picture of
+// it. It goes to the page's own database where it has one (`db` of an artifact), which only those
+// who may change the page can write to, and nowhere else. The open meter says so.
+//   numbers/<visit>   the machine, and a row for each ten seconds; `now` has each pass of the card
+//   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
+//   answers/<seq>-<visit>   what came of it, one for each in the list
+//   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`
+// `what` is `watch` (a row for each second, `seconds` long), `measure` (the short round of
+// "Measure all"), `whole` (the long one), `picture` (what the canvas shows, `wide` pixels),
+// `text` (all as text, by function with --times), or `call` (one of the page's own functions,
+// `name` with `given`, so that two ways of drawing can be compared).
+const orionSends = {
+  db: null, visit: '', first: null, rows: [], exports: null, looks: null,
+  async begin(meter, exports) {
+    this.exports = exports;
+    if (this.db || typeof claude === 'undefined' || !claude.use) return;
+    try {
+      this.db = await claude.use('db');
+      if (!this.db) return;
+      this.visit = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const { canvas } = meter.card;
+      this.first = { began: Date.now(), title: document.title, built: canvas.dataset.built || '', card: meter.card.name(), browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] };
+      for (const [name, what] of Object.entries(this.own)) this.tell(name, what);
+      this.db.doc('asks/now').onSnapshot((snap) => { if (snap.exists) this.hear(meter, snap.data()); });
+      for (;;) {
+        while (this.busy) await this.wait(500);
+        await this.row(meter);
+        await this.db.doc(`numbers/${this.visit}`).set({ ...this.first, at: Date.now(), rows: this.rows, now: { passes: meter.card.clock.spread(), text: meter.words.textContent } });
+        await this.wait(8000);
+      }
+    } catch (e) {
+      this.db = null;
+      console.warn(`orion: the numbers of the meter are not sent: ${e.message}`);
+    }
+  },
+  wait: (ms) => new Promise((done) => { setTimeout(done, ms); }),
+  // How it goes now. The card's own time is measured for two seconds, unless it is already.
+  async row(meter, keep = true) {
+    while (document.hidden || meter.pictures === undefined || (meter.trial && !meter.trial.done)) await this.wait(500);
+    const { card } = meter, size = card.drawn();
+    card.clock.on = true;
+    card.clock.every = 2;
+    await this.wait(2000);
+    card.clock.every = 8;
+    card.clock.on = meter.open;
+    const n = (x) => Math.round(x * 100) / 100;
+    const row = { at: Date.now(), pictures: n(meter.pictures), program: n(meter.took), worst: n(meter.longest), card: n(card.clock.whole), drawn: [size.width, size.height], draws: card.tally.last.draws, runs: card.tally.last.runs, triangles: card.tally.last.triangles };
+    if (keep) this.rows = [...this.rows.slice(-59), row];
+    return row;
+  },
+  // Runs what is asked, once for each visit: an ask stands until another is written, so that one can
+  // be left for the next time the page is opened. An empty list asks for nothing.
+  async hear(meter, ask) {
+    if (this.busy || !ask.list?.length || ask.seq === this.heard) return;
+    this.busy = true;
+    this.heard = ask.seq;
+    const all = [];
+    const tell = (done) => this.db.doc(`answers/${ask.seq}-${this.visit}`).set({ visit: this.visit, card: this.first.card, done, text: JSON.stringify(all) });
+    try {
+      for (const one of ask.list) {
+        all.push(await this.run(meter, one).catch((e) => ({ fault: String(e?.message || e) })));
+        await tell(false);
+      }
+      await tell(true);
+    } catch (e) {
+      console.warn(`orion: an answer was not sent: ${e.message}`);
+    }
+    this.busy = false;
+  },
+  async run(meter, one) {
+    if (one.what === 'watch') {
+      const rows = [];
+      for (let i = 0; i < Math.min(one.seconds || 10, 300); i += 2) rows.push(await this.row(meter, false));
+      return { rows, passes: meter.card.clock.spread() };
+    }
+    if (one.what === 'measure' || one.what === 'whole') {
+      const { clock } = meter.card;
+      clock.on = true;
+      await meter.measure(one.what === 'whole');
+      const { text } = meter.trial;
+      clock.on = meter.open;
+      if (!meter.open) meter.trial = null;
+      return { text };
+    }
+    if (one.what === 'picture') return { picture: await new Promise((done, fail) => { this.looks = { wide: one.wide || 960, done, fail }; }) };
+    if (one.what === 'text') return { text: meter.text() };
+    if (one.what === 'call') return { gave: String(await this.exports[one.name](...(one.given || []))) };
+    return { fault: `nobody knows what ${one.what} is` };
+  },
+  // A picture is made, and is fetched from the card: the canvas forgets its own at once.
+  async pictured(card, canvas) {
+    if (!this.looks) return;
+    const { wide, done, fail } = this.looks;
+    this.looks = null;
+    try {
+      const { width, height } = canvas, seen = document.createElement('canvas'), to = document.createElement('canvas');
+      seen.width = width;
+      seen.height = height;
+      const pixels = new Uint8ClampedArray(await card.read(0, width * height * 4));
+      for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+      seen.getContext('2d').putImageData(new ImageData(pixels, width, height), 0, 0);
+      to.width = Math.min(wide, width);
+      to.height = Math.round(height * to.width / width);
+      to.getContext('2d').drawImage(seen, 0, 0, to.width, to.height);
+      done(to.toDataURL('image/jpeg', 0.8));
+    } catch (e) {
+      fail(e);
+    }
+  },
+  // What a page has found out by itself: any small object, kept under its name.
+  own: {},
+  async tell(name, what) {
+    this.own[name] = what;
+    if (this.db) await this.db.doc(`own/${name}-${this.visit}`).set({ ...this.first, at: Date.now(), name, text: JSON.stringify(what) });
   },
 };
 
@@ -1577,6 +1705,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     try {
       await call('orion_screen_turn');
       orionMeter.turn(performance.now() - since);
+      orionSends.pictured(card, canvas);
     } catch (e) {
       page.close();
       open = false;
@@ -1632,6 +1761,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const code = await call('main');
       if (open && first) first(guarded, host.give);
       if (open) await firstPicture;
+      if (card && canvas.dataset.meter !== undefined) orionSends.begin(orionMeter, guarded);
       return { exports: guarded, code, give: host.give, waited };
     },
   };

@@ -21,3 +21,19 @@ is an empty place. On a Mac the numbers are not known yet.
 
 The card's own times are measured only while it is open, for one picture in eight. A phone's card
 sets its speed after what it has to do, so when there is little of it the times look longer.
+
+## Numbers that come by themselves
+
+A page that is an artifact with a database (`db`) writes there what its meter knows, every ten seconds, and says so in the open
+meter. Whoever works on the page reads it there and need not ask for a picture of the screen:
+
+| | |
+|---|---|
+| `numbers/<visit>` | the card, the browser, the screen, a row for each ten seconds, and each pass of the card in `now.passes` as `[lower fourth, middle, how many]` |
+| `asks/now` | written by who wants to know more: `{seq: 7, list: [{what: "measure"}, {what: "picture"}]}`. It stands for each new visit until another is written, and an empty list ends it |
+| `answers/<seq>-<visit>` | what came of it |
+| `own/<name>-<visit>` | what the page itself added, `orionMeter.send("mark", {times})` |
+
+`what` is `watch` (`seconds`), `measure`, `whole` (a minute), `picture` (`wide`), `text`, or `call`, which calls one of the
+page's own functions (`name`, `given`), so that two ways of drawing can be compared. Other programs on the same card only
+make times longer, so the lower fourth is the one to trust.

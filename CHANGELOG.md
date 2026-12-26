@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
+  asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
 - **`engine` draws what stands in a scene** - forms, materials, glass, skin, words and light are written in the `.scene`, and
   the game needs no drawing of its own.
