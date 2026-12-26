@@ -1450,10 +1450,20 @@ long long orion_lanes_own(void *record, long long at) {
  * that is given the answer has it, and else a copy. */
 static long long *field_copy(const long long *fields, long long at, long long word, long long count) {
     long long *made = (long long *)orion_new(count * 8, KIND_FIELDS);
-    for (long long i = 0; i < count; i++) {
-        made[i] = i == at ? word : fields[i];
-        if (i != at && field_holds(fields, i)) orion_keep_field(made, i, made[i]);
+    const heap_head *cell = (const heap_head *)fields - 1;
+    for (long long i = 0; i < count; i++) made[i] = fields[i];
+    made[at] = word;
+    if (cell->kind != KIND_WIDE) {
+        unsigned char held = cell->holds & (unsigned char)~(at < 8 ? 1u << at : 0u);
+        for (unsigned int left = held; left; left &= left - 1) orion_hold(fields[__builtin_ctz(left)]);
+        ((heap_head *)made)[-1].holds = held;
+        return made;
     }
+    for (long long i = 0; i < count; i++)
+        if (i != at && field_holds(fields, i)) {
+            orion_hold(fields[i]);
+            field_mark(made, i, 1);
+        }
     return made;
 }
 
