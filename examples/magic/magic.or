@@ -1,5 +1,7 @@
 # A glade at dusk where fire, rain, lightning, frost and wind meet. Everything that they do
-# to somebody, and to each other, stands in magic.rules and can be changed while it runs.
+# to somebody, and to each other, stands in magic.rules and can be changed while it runs. A
+# player's mods, in a folder `mods` beside the game or dropped on the page, lie over that file and
+# the others here: the look, the words, the sounds, the music, the settings and the hat.
 #
 #   orbit run magic.or           in a window: 1 to 7 choose, 8 asks why, Z goes three
 #                                seconds back, F lets them fight
@@ -10,10 +12,17 @@
 # `vfx` and `render` show it.
 
 use ability
+use glb (read_glb, whole_mesh, at_rest, GlbPart)
+use mods
 use motion
 use physics
 use render
+use settings
 use shape
+use ship (ShipFile, zip_of)
+use sound (Speakers, new_speakers, steady, play_at, listen_from, swap_sound, speak)
+use result (unwrap_or, err_msg)
+use tune (Tune, read_tune, sound_in)
 use vfx
 use window
 
@@ -57,7 +66,6 @@ define ground(p: Vec3) -> f32: hill(p.x, p.z)
 
 # --- Who is there ---
 
-woods = [vec3(0.75, 0.2, 0.13), vec3(0.12, 0.32, 0.55)]
 names = ["Alva", "Bo", "Cleo", "Dag", "Ebbe", "Frej", "Gry", "Hedda", "Ivar", "Juni", "Kaj", "Liv", "Moa", "Nils", "Odd", "Pia", "Rut", "Sixten", "Tyra", "Ulf", "Vera", "Ylva", "Ada", "Ossian"]
 
 define somewhere(n: number) -> Vec3:
@@ -74,7 +82,7 @@ define add_figure(edit g: Glade, book: Book, new: truth):
     way = round_at(dice(n * 3 + 1))
     at = if new then somewhere(n * 3) else vec3(way.x * 22, 0, way.y * 22)
     side = n % 2
-    f = figure(person(1.55 + dice(n) * 0.3, 0.8 + dice(n + 9) * 0.5), vec3(at.x, ground(at), at.z), vec3(0 - way.x, 0, 0 - way.y), scale(woods[side], 0.8 + dice(n + 5) * 0.5))
+    f = figure(person(1.55 + dice(n) * 0.3, 0.8 + dice(n + 9) * 0.5), vec3(at.x, ground(at), at.z), vec3(0 - way.x, 0, 0 - way.y), vec3(0.5, 0.5, 0.5))
     put(edit g.crowd.figures, g.who, id, f)
     put(edit g.at, g.who, id, vec3(at.x, f.at.y + 1, at.z))
     put(edit g.goals, g.who, id, somewhere(n * 3 + 2))
@@ -174,7 +182,11 @@ define fight(edit g: Glade, book: Book, id: Id, slot: number):
                 them = id_at(g, other)
     if best < 999: _ = use_ability(edit g.fx, book, g.who, g.at, id, if slot % 2 is 0 then "ember" else "icicle", at_one(them))
 
-define thrown(edit g: Glade, id: Id, way: Vec3):
+define thrown(edit g: Glade, id: Id, wild: Vec3):
+    # A mod may shove as hard as it likes, but nobody leaves the glade for it.
+    hard = magnitude(wild)
+    if hard > 1000000: return
+    way = if hard > 40 then scale(wild, 40 / hard) else wild
     if has_part(g.crowd.figures, g.who, id):
         f = g.crowd.figures.items[id.slot]
         if f.up >= 0:
@@ -220,7 +232,7 @@ define follow_news(edit g: Glade, book: Book) -> list of Seen:
             told then
                 word = book.words[h.what]
                 out = append(out, Seen{word: word, at: h.at})
-                if word is "cloud":
+                if word is "cloud" and length(loop id in g.clouds where exists(g.who, id): collect id) < 40:
                     id = create(edit g.who)
                     put(edit g.at, g.who, id, h.at)
                     take_part(edit g.fx, book, g.who, id, 0, ["cloud"])
@@ -262,44 +274,193 @@ define typed() -> list of number:
     if not slot_has("typed"): return []
     slot_get("typed")
 
-# The text that was typed in becomes the rules. What is wrong with them, or "".
-public define take_rules():
-    source = text_of(typed())
+define typed_text() -> text:
+    out = text_of(typed())
     none_left: list of number = []
     slot_set("typed", none_left)
-    slot_set("wrong", "")
+    out
+
+# The text that was typed in becomes the game's own rules, under those of the mods. What is
+# wrong with them, or "", is what `wrong` tells.
+public define take_rules():
+    if not slot_has("modded"): slot_set("modded", read_files_anew(mods_of("Glade"), 1))
+    source = typed_text()
+    slot_set("wrong", rule_faults(source))
+    if wrong() is not "": return
+    slot_set("own_rules", source)
+    edit m = modded()
+    lay_rules(edit m)
+    slot_set("modded", m)
+
+define rule_faults(source: text) -> text:
     choose read_book(source):
+        error(why) then why
+        ok(book) then what_lacks(book)
+
+define lay_rules(edit m: Modded):
+    own: text = if slot_has("own_rules") then slot_get("own_rules") else embed "magic.rules"
+    choose read_book(mod_text(edit m.mods, "magic.rules", own, rule_faults)):
         error(why) then slot_set("wrong", why)
-        ok(book) then
-            if not has_all(book): return
-            if slot_has("play"):
-                edit p = play()
-                old = p.book
-                change_book(edit p.glade.fx, old, book)
-                loop i in 0 until length(p.kept):
-                    edit k = p.kept[i]
-                    change_book(edit k.fx, old, book)
-                    p.kept[i] = k
-                p.book = book
-                slot_set("play", p)
-            else:
-                slot_set("play", Play{glade: new_glade(book), book: book, kept: [], late: 0, seen: []})
+        ok(book) then follow_book(book)
+
+define follow_book(book: Book):
+    if slot_has("play"):
+        edit p = play()
+        old = p.book
+        change_book(edit p.glade.fx, old, book)
+        loop i in 0 until length(p.kept):
+            edit k = p.kept[i]
+            change_book(edit k.fx, old, book)
+            p.kept[i] = k
+        p.book = book
+        slot_set("play", p)
+    else:
+        slot_set("play", Play{glade: new_glade(book), book: book, kept: [], late: 0, seen: []})
 
 # The glade itself asks for some names, so they have to be there.
-define has_all(book: Book) -> truth:
+define what_lacks(book: Book) -> text:
     loop name in ["speed", "health", "mana"]:
-        if not has(book.number_names, name): return lost("number", name)
+        if not has(book.number_names, name): return "the glade needs a number `{name}`"
     loop name in ["person", "pond", "cloud", "hay", "barrel"]:
-        if not has(book.state_names, name): return lost("state", name)
-    true
-
-define lost(what: text, name: text) -> truth:
-    slot_set("wrong", "the glade needs a {what} `{name}`")
-    false
+        if not has(book.state_names, name): return "the glade needs a state `{name}`"
+    ""
 
 public define wrong() -> text:
     if not slot_has("wrong"): return ""
     slot_get("wrong")
+
+# --- What a mod may change ---
+
+# magic.look: colours, light and hats.
+type Look: hour: f32, fog: f32, bright: f32, snow: f32, grass: Vec3, dry: Vec3, earth: Vec3, water: Vec3, leaves: Vec3, old_leaves: Vec3, trunk: Vec3, sides: list of Vec3, hats: number
+
+# magic.words: what stands on the buttons, by language.
+type Words: en: table of text, sv: table of text
+
+type HatPart: mesh: Mesh, paint: maybe Vec3
+
+# The game's files as they are with the mods on. `turn` goes up when they are read anew.
+type Modded: mods: Mods, look: Look, words: Words, settings: Settings, music: Tune, sounds: Tune, hat: list of HatPart, turn: number
+
+define modded() -> Modded: slot_get("modded")
+
+define look_faults(source: text) -> text:
+    choose source as result Look:
+        error(why) then why
+        ok(look) then if length(look.sides) < 2 then "`sides` needs two colours" else if look.hats < 1 then "`hats` is 1 or more" else ""
+
+define word_faults(source: text) -> text: err_msg(source as result Words)
+define setting_faults(source: text) -> text: err_msg(source as result Settings)
+define tune_faults(source: text) -> text: err_msg(read_tune(source))
+
+# A hat should be a model that is not too heavy to draw forty of.
+define hat_faults(bytes: text) -> text:
+    if bytes is "": return ""
+    choose hat_parts(bytes):
+        error(why) then why
+        ok(parts) then
+            edit faces = 0
+            loop one in parts: faces += length(one.mesh.faces)
+            if faces > 20000 then "a hat of {faces} faces is too heavy; 20000 is the most" else ""
+
+define hat_parts(bytes: text) -> result list of HatPart:
+    if bytes is "": return ok([HatPart{mesh: hat_mesh(), paint: none}])
+    whole = try read_glb(bytes)
+    edit out: list of HatPart = []
+    loop one in whole.parts:
+        out = append(out, HatPart{mesh: whole_mesh(Glb{..whole, parts: [one]}, at_rest(whole)), paint: some(one.look.paint)})
+    ok(out)
+
+# Every file with the mods on it. What a mod has wrong is left out, so all of it can be read.
+define read_files_anew(mods: Mods, turn: number) -> Modded:
+    edit m = mods
+    look = mod_text(edit m, "magic.look", embed "magic.look", look_faults)
+    words = mod_text(edit m, "magic.words", embed "magic.words", word_faults)
+    chosen = mod_text(edit m, "magic.config", embed "magic.config", setting_faults)
+    music = mod_file(edit m, "music.tune", embed "music.tune", tune_faults)
+    sounds = mod_file(edit m, "sounds.tune", embed "sounds.tune", tune_faults)
+    hat = mod_file(edit m, "hat.glb", "", hat_faults)
+    edit out = Modded{mods: m, look: unwrap_or(look as result Look, embed "magic.look" as Look), words: unwrap_or(words as result Words, embed "magic.words" as Words), settings: unwrap_or(chosen as result Settings, no_settings()), music: tune_in(music), sounds: tune_in(sounds), hat: unwrap_or(hat_parts(hat), []), turn: turn}
+    lay_rules(edit out)
+    out
+
+# These have been read once already, to see that nothing is wrong with them.
+define tune_in(source: text) -> Tune:
+    choose read_tune(source):
+        ok(tune) then tune
+        error(why) then
+            print_line(why)
+            Tune{music: steady(0), sound_names: [], sounds: [], dials: [], players: [], pieces: [], tempo: 60, bar: 4}
+
+# After anything has changed about the mods.
+define put_mods(mods: Mods): slot_set("modded", read_files_anew(mods, modded().turn + 1))
+
+# For the page. What it says is typed in first, and names of files have a line of their own.
+public define words_in(swedish: truth) -> text:
+    all = if swedish then modded().words.sv else modded().words.en
+    join((loop name, words in all: collect "{name}\t{words}"), "\n")
+
+public define mods_turn() -> number: if slot_has("modded") then modded().turn else 0
+
+# A line for each mod, with its name, title, what it does, if it is on, if it is in use, if it can be
+# taken away, and its files. Then one for each thing that is wrong.
+public define mods_told(swedish: truth) -> text:
+    m = modded().mods
+    language = if swedish then "sv" else "en"
+    used = mod_order(m)
+    edit out: list of text = []
+    loop one in m.all:
+        files = join(map_keys(one.files), ",")
+        given = if one.folder is "" then "true" else "false"
+        out = append(out, "mod\t{one.name}\t{mod_title(one, language)}\t{mod_about(one, language)}\t{one.on}\t{has(used, one.name)}\t{given}\t{files}")
+    loop n in mod_notes(m):
+        sort = choose n.fault:
+            broken then "broken"
+            clash then "clash"
+            missing then "missing"
+            unkept then "unkept"
+        out = append(out, "{sort}\t{n.mod}\t{n.other}\t{n.file}\t{n.where}\t{n.why}")
+    join(out, "\n")
+
+public define turn_mod(on: truth):
+    edit m = modded().mods
+    switch_mod(edit m, typed_text(), on)
+    put_mods(m)
+
+public define shift_mod(steps: number):
+    edit m = modded().mods
+    move_mod(edit m, typed_text(), steps)
+    put_mods(m)
+
+public define drop_mod():
+    edit m = modded().mods
+    remove_mod(edit m, typed_text())
+    put_mods(m)
+
+# "winter\nmagic.look": what stands in that file.
+public define mod_words() -> text:
+    asked = split(typed_text(), "\n")
+    loop one in modded().mods.all:
+        if one.name is asked[0]: return if one.folder is "" then get_or(one.files, asked[1], "") else ""
+    ""
+
+# "winter\nmagic.look\nhour = 9": writes a file in a mod. There need not be such a mod before.
+public define write_mod():
+    lines = split(typed_text(), "\n")
+    edit m = modded().mods
+    edit files: table of text = {"mod.config": ""}
+    loop one in m.all:
+        if one.name is lines[0]: files = one.files
+    files = set(files, lines[1], join(part(lines, 2, length(lines)), "\n"))
+    bring_mod(edit m, lines[0], files)
+    put_mods(m)
+
+# The mod as a .zip to give to somebody else, in letters.
+public define mod_zip() -> text:
+    name = typed_text()
+    loop one in modded().mods.all:
+        if one.name is name: return base64_encode(bytes_of(zip_of(loop path, bytes in one.files: collect ShipFile{path: "{name}/{path}", body: bytes, runs: false})))
+    ""
 
 public define take_tool(tool: number): sit(Seat{..seat(), tool: tool})
 
@@ -452,7 +613,9 @@ define land_mesh() -> Mesh:
 
 # --- How it is drawn ---
 
-type Drawn: render: Render, fx: Vfx, land: Copies, water: Copies, trunks: Copies, leaves: Copies, forms: list of Model, round: Model, block: Model, barrel: Model, hat: Model, spike: Model, scars: list of Vec4, bolts: list of Bolt, struck: list of Lamp
+type HatOn: model: Model, paint: maybe Vec3
+
+type Drawn: render: Render, fx: Vfx, land: Copies, water: Copies, trunks: Copies, leaves: Copies, forms: list of Model, round: Model, block: Model, barrel: Model, hat: list of HatOn, spike: Model, speakers: Speakers, music: number, turn: number, scars: list of Vec4, bolts: list of Bolt, struck: list of Lamp
 
 wood = Material{rough: 0.42, metal: 0, glow: 0, grain: 0.14, fine: 24}
 leaf = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.35, fine: 5}
@@ -464,8 +627,25 @@ nothing_turned = Quat{x: 0, y: 0, z: 0, w: 1}
 
 define begin(_s: Screen) -> Drawn:
     sit(Seat{turned: 0.5, tilt: 0.42, far: 17, tool: 0, chosen: Id{slot: 0, turn: 0}, runs: true})
-    if not slot_has("play"): read_beside()
+    if not slot_has("modded"): slot_set("modded", read_files_anew(mods_of("Glade"), 1))
     round = model(egg(1, 1, 1))
+    edit fx = new_vfx(0.6, 64, 24)
+    heights = loop i in 0 until 69 * 69: collect hill(i % 69 - 34, i // 69 - 34)
+    on_ground(edit fx, heights, 69, 1)
+    fx.wind = vec3(0.7, 0, 0.3)
+    still = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    none_yet = Copies{..copies(round, still, matte), shade: false}
+    edit d = Drawn{
+        render: new_render(), fx: fx, land: Copies{..copies(model(land_mesh()), still, matte), look: some(own_look(shader_of(paint_land)))},
+        water: none_yet, trunks: none_yet, leaves: none_yet, forms: loop m in figure_forms(): collect model(m),
+        round: round, block: model(stone_mesh(vec3(1, 1, 1), 0.04)), barrel: model(barrel_mesh()), hat: [], spike: model(spike_mesh()), speakers: new_speakers(), music: -1, turn: 0, scars: [], bolts: [], struck: []}
+    wear(edit d, modded())
+    d
+
+# What the files say, put on the glade: trees and water in their colours, the hat, the sounds.
+define wear(edit d: Drawn, m: Modded):
+    d.turn = m.turn
+    look = m.look
     edit trunks: list of Copy = []
     edit leaves: list of Copy = []
     loop i in 0 until 60:
@@ -473,44 +653,31 @@ define begin(_s: Screen) -> Drawn:
         far = 21.5 + dice(i + 1000) * 10
         s = 0.8 + dice(i + 1100) * 0.8
         at = vec3(way.x * far, hill(way.x * far, way.y * far), way.y * far)
-        trunks = append(trunks, copy(add(at, vec3(0, 1.1 * s, 0)), vec3(0.42 * s, 2.8 * s, 0.42 * s), vec3(0.3, 0.2, 0.14)))
-        green = mix(vec3(0.16, 0.3, 0.12), vec3(0.42, 0.4, 0.12), dice(i + 1200) * dice(i + 1300))
+        trunks = append(trunks, copy(add(at, vec3(0, 1.1 * s, 0)), vec3(0.42 * s, 2.8 * s, 0.42 * s), look.trunk))
+        green = mix(look.leaves, look.old_leaves, dice(i + 1200) * dice(i + 1300))
         loop j in 0 until 3:
             out = round_at(j / 3 + dice(i))
             leaves = append(leaves, copy(add(at, vec3(out.x * 0.75 * s, (2.9 + j * 0.55) * s, out.y * 0.75 * s)), vec3(2.5 * s, 2.2 * s, 2.5 * s), scale(green, 0.85 + j * 0.12)))
-    edit fx = new_vfx(0.6, 64, 24)
-    heights = loop i in 0 until 69 * 69: collect hill(i % 69 - 34, i // 69 - 34)
-    on_ground(edit fx, heights, 69, 1)
-    fx.wind = vec3(0.7, 0, 0.3)
-    still = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
-    water = keep_data([copy(vec3(pond_at.x, -0.13, pond_at.z), vec3(pond_wide * 2.4, 0.02, pond_wide * 2.4), vec3(0.02, 0.05, 0.07))])
-    Drawn{
-        render: new_render(), fx: fx, land: Copies{..copies(model(land_mesh()), still, matte), look: some(own_look(shader_of(paint_land)))},
-        water: Copies{..copies(round, water, Material{rough: 0.06, metal: 0, glow: 0, grain: 0, fine: 1}), shade: false},
-        trunks: copies(round, keep_data(trunks), leaf), leaves: copies(round, keep_data(leaves), leaf), forms: loop m in figure_forms(): collect model(m),
-        round: round, block: model(stone_mesh(vec3(1, 1, 1), 0.04)), barrel: model(barrel_mesh()), hat: model(hat_mesh()), spike: model(spike_mesh()), scars: [], bolts: [], struck: []}
-
-# In a window the rules are the file beside this one. A page gives them by itself, right
-# after the first picture, and there is nothing to draw until then.
-define read_beside():
-    edit here = file_read("magic.rules")
-    if here is "": here = file_read("examples/magic/magic.rules")
-    if here is "":
-        print_line("no magic.rules here yet")
-        return
-    slot_set("typed", bytes_of(here))
-    take_rules()
-    if wrong() is not "": print_line(wrong())
-    require wrong() is ""
+    d.trunks = copies(d.round, keep_data(trunks), leaf)
+    d.leaves = copies(d.round, keep_data(leaves), leaf)
+    water = keep_data([copy(vec3(pond_at.x, -0.13, pond_at.z), vec3(pond_wide * 2.4, 0.02, pond_wide * 2.4), look.water)])
+    d.water = Copies{..copies(d.round, water, Material{rough: 0.06, metal: 0, glow: 0, grain: 0, fine: 1}), shade: false}
+    d.hat = loop one in m.hat: collect HatOn{model: model(one.mesh), paint: one.paint}
+    set_speakers(edit d.speakers, m.settings)
+    if d.music < 0: d.music = play_at(edit d.speakers, m.music.music, vec3(0, 3, 0), 1, "music")
+    else: swap_sound(edit d.speakers, d.music, m.music.music, 0.6)
 
 define frame(before: Drawn, s: Screen) -> Drawn:
-    if not slot_has("play"): return before
     edit d = before
+    edit given = modded().mods
+    if take_given(edit given): put_mods(given)
+    if d.turn is not modded().turn: wear(edit d, modded())
+    look = modded().look
     it = seat()
     away = it.far * max(1, 1.15 / sqrt(s.width / max(s.height, 1)))
     seen = eye_round(vec3(0, 1, 0), it.turned, it.tilt, away)
     eye = Eye{..seen, from: vec3(seen.from.x, max(seen.from.y, ground(seen.from) + 0.8), seen.from.z)}
-    light = Daylight{..day(17.35), reach: 34, fog: 190, bright: 1.3}
+    light = Daylight{..day(look.hour), reach: 34, fog: look.fog, bright: look.bright}
     use_hands(s, view(s, eye, light), it)
     edit p = play()
     slot_set("play", 0)
@@ -524,6 +691,9 @@ define frame(before: Drawn, s: Screen) -> Drawn:
                 if length(p.kept) > 24: p.kept = part(p.kept, 1, length(p.kept))
             p.seen = p.seen + stepped(edit p.glade, p.book)
     let_fly(edit d, p, min(s.step, 0.05))
+    listen_from(edit d.speakers, eye.from, turn(quat_about(vec3(0, 1, 0), it.turned), vec3(1, 0, 0)))
+    if look.snow > 0: let_snow(edit d, min(s.step, 0.05), look.snow)
+    speak(edit d.speakers)
     p.seen = []
     slot_set("play", p)
     v = view(s, eye, light, lights(d.fx, 14) + d.struck)
@@ -537,7 +707,13 @@ define let_fly(edit d: Drawn, p: Play, step: number):
     loop b in d.bolts:
         if b.left > step: bolts = append(bolts, Bolt{..b, left: b.left - step})
     edit from = vec3(0, 0, 0)
+    sounds = modded().sounds
+    edit heard: list of text = []
     loop h in p.seen:
+        # Of each sound one in a picture, however many are struck.
+        if has(sounds.sound_names, h.word) and not has(heard, h.word):
+            _ = play_at(edit d.speakers, sound_in(sounds, h.word), h.at, 1, "world")
+            heard = append(heard, h.word)
         choose h.word:
             "strikes" then
                 burst(edit d.fx, h.at, 1.4)
@@ -590,6 +766,10 @@ define shower(edit d: Drawn, at: Vec3, step: number):
     emit(edit d.fx, cloud_pool, Birth{..birth(high, if chance(step * 7919, at.x) < step * 24 then 1 else 0), wide: 2.4, go: vec3(0, 0, 0), spread: 0.25, size: 1.5, life: 2.6, paint: vec3(0.07, 0.08, 0.1)})
     emit(edit d.fx, drop_pool, Birth{..birth(high, to_whole(round(step * 800))), wide: 3.4, go: vec3(0, -7, 0), spread: 0.3, size: 0.012, life: 1.4, paint: vec3(0.75, 0.86, 1)})
 
+# Flakes over all of the glade.
+define let_snow(edit d: Drawn, step: number, much: f32):
+    emit(edit d.fx, drop_pool, Birth{..birth(vec3(0, 7, 0), to_whole(round(step * 500 * min(much, 4)))), wide: 17, go: vec3(0.5, -1.6, 0.2), spread: 0.5, size: 0.035, life: 5, paint: vec3(0.9, 0.93, 1)})
+
 define scar(edit d: Drawn, at: Vec3, wide_as: f32):
     d.scars = append(d.scars, vec4(at.x, at.y, at.z, wide_as))
     if length(d.scars) > 24: d.scars = part(d.scars, 1, 25)
@@ -615,7 +795,8 @@ define crooked(edit out: list of Copy, b: Bolt, thick: f32):
 
 define all_of(d: Drawn, p: Play, eye: Eye) -> list of Copies:
     g = p.glade
-    edit scene = [Copies{..d.land, more: {"scars": data(d.scars + [vec4(0, 0, 0, 0)])}}, d.water, d.trunks, d.leaves]
+    look = modded().look
+    edit scene = [Copies{..d.land, more: {"scars": data(d.scars + [vec4(0, 0, 0, 0)]), "soil": data(loop c in [look.grass, look.dry, look.earth]: collect vec4(c.x, c.y, c.z, 1))}}, d.water, d.trunks, d.leaves]
     skeleton = skeletons(g.crowd, g.bodies, g.who)
     tints = loop slot in 0 until length(g.crowd.figures.items): collect tint_of(g, p.book, slot)
     # `bones` come in the order of their places, so the colours are counted along.
@@ -630,18 +811,25 @@ define all_of(d: Drawn, p: Play, eye: Eye) -> list of Copies:
             edit out: list of Bone = []
             loop i, b in found:
                 t = tints[order[i]]
-                bare = if k < 3 then b.paint else mix(vec3(0.8, 0.58, 0.36), b.paint, 0.15)
+                side = look.sides[(g.fx.sides[order[i]] + 1) % 2]
+                own = scale(side, 0.8 + dice(order[i] + 5) * 0.5)
+                bare = if k < 3 then own else mix(vec3(0.8, 0.58, 0.36), own, 0.15)
                 out = append(out, Bone{..b, paint: mix(bare, vec3(t.x, t.y, t.z), t.w)})
                 if k is 4:
                     heads = append(heads, b.at)
                     loop side in 0 until 2:
                         at = add(b.at, turn(b.turned, times(b.size, vec3(side * 0.44 - 0.22, 0.06, 0.41))))
                         eyes = append(eyes, Copy{at: at, turned: b.turned, size: scale(vec3(0.13, 0.17, 0.1), min(b.size.y, 0.3)), paint: vec3(0.05, 0.04, 0.04)})
-                    if is_mage(order[i]):
-                        hats = append(hats, Copy{at: add(b.at, turn(b.turned, vec3(0, b.size.y * 0.3, 0))), turned: b.turned, size: vec3(0.5, 0.46, 0.5), paint: scale(g.crowd.figures.items[order[i]].paint, 0.7)})
+                    if order[i] % look.hats is 2 % look.hats:
+                        hats = append(hats, Copy{at: add(b.at, turn(b.turned, vec3(0, b.size.y * 0.3, 0))), turned: b.turned, size: vec3(0.5, 0.46, 0.5), paint: scale(own, 0.7)})
             scene = append(scene, copies(d.forms[form_of(k)], data(out), wood))
     if length(eyes) > 0: scene = append(scene, copies(d.round, data(eyes), Material{..wood, rough: 0.2, grain: 0}))
-    if length(hats) > 0: scene = append(scene, copies(d.hat, data(hats), leaf))
+    if length(hats) > 0:
+        loop one in d.hat:
+            worn = choose one.paint:
+                some(paint) then loop h in hats: collect Copy{..h, paint: paint}
+                none then hats
+            scene = append(scene, copies(one.model, data(worn), leaf))
     edit hay: list of Copy = []
     edit barrels: list of Copy = []
     edit hoops: list of Copy = []
@@ -751,15 +939,17 @@ define use_hands(s: Screen, v: View, it: Seat):
 
 # --- On the card ---
 
-define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, scars: list of Vec4) -> Vec4:
+define xyz(v: Vec4) -> Vec3: vec3(v.x, v.y, v.z)
+
+define paint_land(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, scars: list of Vec4, soil: list of Vec4) -> Vec4:
     p = s.place
     broad = noise(scale(p, 0.22))
     patch = noise(scale(p, 1.7))
     grain = noise(vec3(p.x * 16, 0, p.z * 16))
-    grass = scale(mix(vec3(0.07, 0.14, 0.03), vec3(0.24, 0.23, 0.06), broad * 0.75 + patch * 0.25), 0.7 + 0.6 * grain)
+    grass = scale(mix(xyz(soil[0]), xyz(soil[1]), broad * 0.75 + patch * 0.25), 0.7 + 0.6 * grain)
     # Mud down towards the water.
     mud = clamp((pond_wide * 1.22 - distance(vec3(p.x, 0, p.z), pond_at) + (patch - 0.5) * 0.7) * 2, 0, 1)
-    earth = scale(vec3(0.13, 0.09, 0.055), 0.75 + 0.5 * grain)
+    earth = scale(xyz(soil[2]), 0.75 + 0.5 * grain)
     edit black: f32 = 0
     loop i in 0 until length(scars):
         c = scars[i]
@@ -795,10 +985,13 @@ public define sum() -> number:
 
 define main():
     if has(arguments, "count"): count_up()
-    else: show("Rules that meet", 1280, 800, begin, frame)
+    else: show_by(embed "magic.config" as Settings, begin, frame)
 
+# Without any mods, so that it is the same for everybody.
 define count_up():
-    read_beside()
+    choose read_book(embed "magic.rules"):
+        ok(book) then follow_book(book)
+        error(why) then print_line(why)
     t = monotonic_ms()
     do_all()
     print_line("600 steps, {round((monotonic_ms() - t) / 6) / 100} ms each, {play().glade.fx.serial} happenings, sum {sum()}")
