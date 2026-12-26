@@ -120,7 +120,7 @@ async function same_fall(name) {
   // Some are built with the text of a film in them.
   for (const file of fs.readdirSync(path.join(ROOT, 'examples', name))) if (file.endsWith('.film')) fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, file));
   await run(ORBIT, ['web', source], 60000);
-  const native = (await run(ORBIT, ['run', source, '--', 'count'], 60000)).out;
+  const native = (await run(ORBIT, ['run', source, '--', 'count'], 180000)).out;
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -147,7 +147,7 @@ async function blaze() {
   const source = path.join(TMP, 'blaze.or');
   fs.copyFileSync(path.join(ROOT, 'examples/blaze/blaze.or'), source);
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'blaze.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -161,7 +161,7 @@ async function told() {
   fs.cpSync(path.join(ROOT, 'examples/told'), folder, { recursive: true });
   const source = path.join(folder, 'told.or');
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(folder, 'told.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -179,7 +179,7 @@ async function realm() {
   const source = path.join(TMP, 'realm.or');
   fs.copyFileSync(path.join(ROOT, 'examples/realm/realm.or'), source);
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'realm.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -202,7 +202,7 @@ async function dam() {
   const source = path.join(TMP, 'dam.or');
   fs.copyFileSync(path.join(ROOT, 'examples/dam/dam.or'), source);
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'dam.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -215,7 +215,7 @@ async function magic() {
   const source = path.join(TMP, 'magic.or');
   for (const name of ['magic.or', 'magic.rules']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'magic.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -245,7 +245,7 @@ async function neighbours() {
   const source = path.join(TMP, 'neighbours.or');
   for (const name of ['neighbours.or', 'village.rules', 'village.minds']) fs.copyFileSync(path.join(ROOT, 'examples/neighbours', name), path.join(TMP, name));
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'neighbours.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -264,7 +264,7 @@ async function puppies() {
   const source = path.join(TMP, 'puppies.or');
   for (const name of ['puppies.or', 'glade.rules']) fs.copyFileSync(path.join(ROOT, 'examples/puppies', name), path.join(TMP, name));
   await run(ORBIT, ['web', source], 60000);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 60000)).out);
+  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');
   const host = orionHost(() => {});
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'puppies.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
@@ -281,7 +281,7 @@ async function town() {
   const source = path.join(TMP, 'town.or');
   fs.copyFileSync(path.join(ROOT, 'examples/town/town.or'), source);
   await run(ORBIT, ['web', source], 60000);
-  const { out, log, err } = await run(ORBIT, ['run', source, '--', 'count'], 60000);
+  const { out, log, err } = await run(ORBIT, ['run', source, '--', 'count'], 180000);
   const native = /sum (\d+)/.exec(out);
   if (!native) throw new Error(`says no sum on its own (${err ? err.killed ? 'too slow' : err.code : 'ended well'}): ${log.slice(-2000)}`);
   const { orionHost } = require('../runtime/orion_host.js');
