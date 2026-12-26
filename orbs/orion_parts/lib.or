@@ -1,0 +1,286 @@
+# orion_parts - what goes into a function and comes out of it, with no record made to carry it.
+#
+#   orion_ast_to_ir -> orion_inline -> orion_parts -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
+#
+# A record of numbers goes over a call as its numbers, and what a function edits comes
+# back beside its answer and not in a record with it. See README.md.
+
+use orion_ir
+use orion_pack
+
+# With more numbers than these a record goes as it is.
+define most_given() -> number: 32
+define most_answered() -> number: 64
+
+# How a function is called from now on. `given`: which of its arguments go in as their
+# numbers. `answers`: the types of what it hands back, or none when it answers one thing.
+# `record` is what they are the parts of.
+type Way: given: list of truth, answers: list of text, record: text
+
+public define hand_over_parts(functions: list of IRFn) -> list of IRFn:
+    edit places: table of number = {}
+    loop i, f in functions: places[f.name] = i
+    reads = ir_reads()
+    ways = ways_in(functions, places, reads)
+    edit out: list of IRFn = []
+    loop i, f in functions: out = append(out, if length(f.instructions) is 0 then f else rewritten(f, i, functions, places, ways, reads))
+    out
+
+define is_whole_program(f: IRFn) -> truth: f.name is "main" or length(f.instructions) is 0 or slot_has("web:export:{f.name}")
+
+# The type of a value: a call has the one its function answers with.
+define type_at(insts: list of Inst, id: number, functions: list of IRFn, places: table of number) -> text:
+    inst = insts[id]
+    if inst.op is "call" and has(places, inst.name) then functions[places[inst.name]].return_type else inst.type_text
+
+define ways_in(functions: list of IRFn, places: table of number, reads: table of number) -> list of Way:
+    edit open: list of truth = loop f in functions: collect not is_whole_program(f)
+    edit named: table of number = {}
+    # Who is used as a value, or is written twice.
+    loop i, f in functions:
+        if has(named, f.name):
+            open[i] = false
+            open[named[f.name]] = false
+        named[f.name] = i
+        loop inst in f.instructions:
+            if (inst.op is "fn_ref" or inst.op is "make_closure") and has(places, inst.name): open[places[inst.name]] = false
+    edit ways: list of Way = []
+    loop i, f in functions:
+        given: list of truth = loop p in f.params: collect open[i] and p.name is not "__env" and goes_as_numbers(p.type_text)
+        answers: list of text = if open[i] then parts_answered(f, functions, places, reads) else []
+        ways = append(ways, Way{given: given, answers: answers, record: f.return_type})
+    # A call that gives something else than what the argument says.
+    loop f in functions:
+        loop inst in f.instructions:
+            if inst.op is "call" and has(places, inst.name):
+                at = places[inst.name]
+                loop k in 0 until length(ways[at].given):
+                    if ways[at].given[k] and (k >= length(inst.args) or type_at(f.instructions, inst.args[k], functions, places) is not functions[at].params[k].type_text):
+                        way = ways[at]
+                        edit given = way.given
+                        given[k] = false
+                        ways[at] = Way{given: given, answers: way.answers, record: way.record}
+    ways
+
+define goes_as_numbers(type_text: text) -> truth:
+    size = length(shape_leaves(type_text))
+    size > 0 and size <= most_given()
+
+# The types of what `f` hands back when it does so by parts, or [].
+define parts_answered(f: IRFn, functions: list of IRFn, places: table of number, reads: table of number) -> list of text:
+    leaves = shape_leaves(f.return_type)
+    is_record = length(leaves) > 0
+    if length(leaves) > most_answered(): return []
+    fields = if is_record then [] else edited_fields(f.return_type)
+    if not is_record and length(fields) is 0: return []
+    insts = f.instructions
+    uses = uses_of(insts, reads)
+    loop inst in insts:
+        if inst.op is "return":
+            if inst.value < 0: return []
+            if type_at(insts, inst.value, functions, places) is not f.return_type: return []
+            if not is_record:
+                made = insts[inst.value]
+                if made.op is not "struct_cons" or uses[inst.value] is not 1 or length(made.args) is not length(fields): return []
+                loop k, field in fields:
+                    if not is_kept_as(type_at(insts, made.args[k], functions, places), field): return []
+    if is_record then leaves else parts_of(fields)
+
+# Is a value of type `seen` handed over the way one of type `said` is?
+define is_kept_as(seen: text, said: text) -> truth:
+    if shape_size(said) > 0 then seen is said else machine_type(seen) is machine_type(said)
+
+# The types of the fields of what comes back from a function with `edit`, or [].
+define edited_fields(type_text: text) -> list of text:
+    if not starts_text(type_text, "struct:__Edits_"): return []
+    key = "otir:packed:{slot_get_number("otir:ep")}:" + text_after(type_text, 7)
+    if not slot_has(key): return []
+    edit out: list of text = []
+    spec: text = slot_get(key)
+    loop field in split_bytes(spec, 124):
+        if field is "": return []
+        out = append(out, text_after(field, bytes_count(split_bytes(field, 58)[0]) + 1))
+    out
+
+# What the machine has it in: a word, a place or a number with a fraction.
+define machine_type(type_text: text) -> text:
+    if type_text is "f64" or type_text is "f32" then "real"
+    else if type_text is "text" or type_text is "dyn" or type_text is "ptr" or starts_text(type_text, "fn") or starts_text(type_text, "list") or starts_text(type_text, "map") or starts_text(type_text, "struct:") then "place"
+    else "word"
+
+define parts_of(fields: list of text) -> list of text:
+    edit out: list of text = []
+    loop field in fields:
+        leaves = shape_leaves(field)
+        if length(leaves) > 0: loop leaf in leaves: out = append(out, leaf)
+        else: out = append(out, field)
+    out
+
+# How many times each value is read.
+define uses_of(insts: list of Inst, reads: table of number) -> list of number:
+    edit uses: list of number = loop _inst in insts: collect 0
+    loop inst in insts:
+        kinds = get_or(reads, inst.op, 15)
+        if kinds % 2 is 1 and inst.value >= 0 and inst.value < length(uses): uses[inst.value] = uses[inst.value] + 1
+        if kinds // 2 % 2 is 1 and inst.lhs >= 0 and inst.lhs < length(uses): uses[inst.lhs] = uses[inst.lhs] + 1
+        if kinds // 4 % 2 is 1 and inst.rhs >= 0 and inst.rhs < length(uses): uses[inst.rhs] = uses[inst.rhs] + 1
+        if kinds >= 8:
+            loop arg in inst.args:
+                if arg >= 0: uses[arg] = uses[arg] + 1
+    uses
+
+# --- One function ---
+
+# Which values are the record a call answered by parts, by the number of that call, when it
+# is only taken apart: the call itself, and what is read from a name that it alone is kept in.
+define taken_apart(insts: list of Inst, places: table of number, ways: list of Way, uses: list of number) -> list of number:
+    none = 0 - 1
+    edit whose: list of number = loop _inst in insts: collect none
+    edit any = false
+    loop i, inst in insts:
+        if inst.op is "call" and has(places, inst.name):
+            way = ways[places[inst.name]]
+            if length(way.answers) > 0 and shape_size(way.record) is 0:
+                whose[i] = i
+                any = true
+    if not any: return whose
+    # A name with one value, right after the call.
+    edit stores: list of number = loop _inst in insts: collect 0
+    edit value: list of number = loop _inst in insts: collect none
+    loop inst in insts:
+        if inst.op is "store":
+            stores[inst.value] = stores[inst.value] + 1
+            value[inst.value] = inst.lhs
+    loop i, inst in insts:
+        if inst.op is "alloca" and stores[i] is 1:
+            if whose[value[i]] is value[i]: whose[i] = value[i]
+        else if inst.op is "store" and whose[inst.value] >= 0: whose[i] = whose[inst.value]
+        else if inst.op is "load" and whose[inst.value] >= 0 and insts[inst.value].op is "alloca": whose[i] = whose[inst.value]
+    # Every use is then one of those, or takes out a field.
+    edit seen: list of number = loop _inst in insts: collect 0
+    loop i, inst in insts:
+        if inst.op is "store" and whose[inst.value] >= 0:
+            seen[inst.value] = seen[inst.value] + 1
+            seen[inst.lhs] = seen[inst.lhs] + 1
+        else if inst.op is "load" or inst.op is "field_load" or inst.op is "field_move": seen[inst.value] = seen[inst.value] + 1
+    edit whole: table of truth = {}
+    loop i in 0 until length(insts):
+        if whose[i] >= 0 and insts[i].op is not "store" and seen[i] is not uses[i]: whole["{whose[i]}"] = true
+    loop i in 0 until length(insts):
+        if whose[i] >= 0 and has(whole, "{whose[i]}"): whose[i] = none
+    whose
+
+define rewritten(f: IRFn, place: number, functions: list of IRFn, places: table of number, ways: list of Way, reads: table of number) -> IRFn:
+    insts = f.instructions
+    way = ways[place]
+    none = 0 - 1
+    uses = uses_of(insts, reads)
+    apart = taken_apart(insts, places, ways, uses)
+    # What goes in as its numbers is not let go of by the name it lies in.
+    edit stays: list of truth = loop _inst in insts: collect false
+    loop inst in insts:
+        if inst.op is "call" and has(places, inst.name):
+            loop k, given in ways[places[inst.name]].given: if given: stays[inst.args[k]] = true
+        # The record that only carries an answer is not made.
+        if inst.op is "return" and length(way.answers) > 0 and shape_size(way.record) is 0: stays[inst.value] = true
+    # Where each argument begins now.
+    edit params: list of Param = []
+    edit begins: list of number = []
+    loop k, p in f.params:
+        begins = append(begins, length(params))
+        if way.given[k]:
+            loop leaf in shape_leaves(p.type_text): params = append(params, Param{name: p.name, type_text: leaf})
+        else: params = append(params, p)
+    edit out: list of Inst = []
+    edit ids: list of number = loop i in 0 until length(insts): collect i
+    # The fields of what a call answered: where they begin in `fields`.
+    edit first: list of number = loop _inst in insts: collect none
+    edit fields: list of number = []
+    loop i, inst in insts:
+        op = inst.op
+        if op is "param":
+            if way.given[inst.value]:
+                edit numbers: list of number = []
+                loop k, leaf in shape_leaves(inst.type_text):
+                    numbers = append(numbers, length(out))
+                    out = append(out, Inst{op: "param", type_text: leaf, value: begins[inst.value] + k, lhs: 0, rhs: 0, name: inst.name, args: []})
+                loop made in makes_of(inst.type_text, numbers, length(out)): out = append(out, made)
+            else: out = append(out, Inst{..inst, value: begins[inst.value]})
+        else if op is "struct_cons" and stays[i] and length(way.answers) > 0 and shape_size(way.record) is 0 and inst.type_text is way.record: continue
+        else if op is "return" and length(way.answers) > 0:
+            edit handed: list of number = []
+            if shape_size(way.record) > 0:
+                loop load in loads_of(way.record, ids[inst.value], length(out)):
+                    out = append(out, load)
+                    if load.rhs is 1: handed = append(handed, length(out) - 1)
+            else:
+                loop k, field in edited_fields(way.record):
+                    arg = ids[insts[inst.value].args[k]]
+                    if shape_size(field) > 0:
+                        loop load in loads_of(field, arg, length(out)):
+                            out = append(out, load)
+                            if load.rhs is 1: handed = append(handed, length(out) - 1)
+                    else: handed = append(handed, arg)
+            out = append(out, Inst{..inst, value: none, args: handed})
+        else if op is "field_back" and shape_size(inst.type_text) > 0:
+            # A record of numbers with one of them new.
+            record = ids[inst.value]
+            edit args: list of number = []
+            loop k, inner in shape_types(inst.type_text):
+                if k is inst.rhs: args = append(args, ids[inst.lhs])
+                else:
+                    out = append(out, Inst{..ir_field_load(record, k, inner), name: "number"})
+                    args = append(args, length(out) - 1)
+            out = append(out, ir_struct_cons(text_after(inst.type_text, 7), length(args), args))
+        else if op is "call" and has(places, inst.name):
+            its = ways[places[inst.name]]
+            edit args: list of number = []
+            loop k, arg in inst.args:
+                if k < length(its.given) and its.given[k]:
+                    loop load in loads_of(functions[places[inst.name]].params[k].type_text, ids[arg], length(out)):
+                        out = append(out, load)
+                        if load.rhs is 1: args = append(args, length(out) - 1)
+                else: args = append(args, ids[arg])
+            call = length(out)
+            if length(its.answers) is 0: out = append(out, Inst{..inst, args: args})
+            else:
+                out = append(out, Inst{..inst, args: args, type_text: parts_type(its.answers)})
+                loop k, part_type in its.answers:
+                    out = append(out, Inst{op: "call_part", type_text: part_type, value: call, lhs: k, rhs: 0, name: "", args: []})
+                if shape_size(its.record) > 0:
+                    numbers: list of number = loop k in 0 until length(its.answers): collect call + 1 + k
+                    loop k in 0 until length(numbers): out[call + 1 + k] = Inst{..out[call + 1 + k], name: "number"}
+                    loop made in makes_of(its.record, numbers, length(out)): out = append(out, made)
+                else:
+                    edit mine: list of number = []
+                    edit part_at = call + 1
+                    loop k, field in edited_fields(its.record):
+                        leaves = length(shape_leaves(field))
+                        if leaves is 0:
+                            if is_number_field(its.record, k): out[part_at] = Inst{..out[part_at], name: "number"}
+                            mine = append(mine, part_at)
+                            part_at += 1
+                        else:
+                            numbers: list of number = loop n in 0 until leaves: collect part_at + n
+                            loop n in numbers: out[n] = Inst{..out[n], name: "number"}
+                            loop made in makes_of(field, numbers, length(out)): out = append(out, made)
+                            mine = append(mine, length(out) - 1)
+                            part_at += leaves
+                    if apart[i] is i:
+                        first[i] = length(fields)
+                        loop id in mine: fields = append(fields, id)
+                        ids[i] = none
+                        continue
+                    out = append(out, ir_struct_cons(text_after(its.record, 7), length(mine), mine))
+        else if apart[i] >= 0: continue
+        else if (op is "field_load" or op is "field_move") and apart[inst.value] >= 0:
+            ids[i] = fields[first[apart[inst.value]] + inst.lhs]
+            continue
+        else if op is "var_lend" and stays[i]: out = append(out, ir_load(ids[inst.value], inst.type_text))
+        else: out = append(out, moved_inst(inst, ids, reads))
+        ids[i] = length(out) - 1
+    IRFn{name: f.name, return_type: if length(way.answers) > 0 then parts_type(way.answers) else f.return_type, params: params, instructions: out}
+
+# Is field `k` of the record said to be a `number`? It then holds no value of ours.
+define is_number_field(record: text, k: number) -> truth:
+    slot_has("otir:numberfield:{slot_get_number("otir:ep")}:{text_after(record, 7)}:{k}")
