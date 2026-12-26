@@ -8,7 +8,8 @@ define begin(s: Screen) -> Game:
     ...
 ```
 
-That line, once the window is open, is all of it. **F2**, or the small button `Tools`, opens it, in a window, in a page and on a
+That line, once the window is open, is all of it, and a game on [`play`](../play/README.md) or [`engine`](../engine/README.md) has
+it by itself while it is worked on. **F2**, or the small button `Tools`, opens it, in a window, in a page and on a
 telephone. Write a part of a name and it is there:
 
 - **What can be turned**: every [`dial`](../dial/README.md) whose line has been run, under the orb or file it stands in.
@@ -36,6 +37,6 @@ difference to speak of. The table is said in the terminal, and a page with a dat
 
 ## Watch out for
 
-- A finished game has it if the line is there. Leave the line out, or put it behind something only you know.
+- A finished game has it if the line is there, and never by itself. Leave the line out, or put it behind something only you know.
 - It takes F2, and escape while it is open. What is written in it never reaches the game.
 - `picture` never goes below what the screen shows, 16.7 ms on most: look at `card` and `program` then.
