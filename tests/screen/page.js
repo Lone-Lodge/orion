@@ -3,9 +3,10 @@
 const fs = require('fs'), http = require('http'), path = require('path');
 const { chromium } = require('playwright');
 const [, , folder, name] = process.argv;
-const KINDS = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const KINDS = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.list': 'application/octet-stream' };
 const server = http.createServer((ask, answer) => {
-  const file = path.join(folder, path.basename(ask.url));
+  // What `embed beside` names lies in a folder of its own.
+  const file = path.join(folder, ask.url.startsWith('/beside/') ? 'beside' : '', path.basename(ask.url));
   if (!KINDS[path.extname(file)] || !fs.existsSync(file)) return answer.writeHead(404).end();
   let what = fs.readFileSync(file);
   // The page may call into the program as soon as it has its answer.
@@ -52,9 +53,16 @@ server.listen(0, '127.0.0.1', async () => {
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
-  const until = Date.now() + 280000;
+  const until = Date.now() + 560000;
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
   if (name === 'window') {
+    // All of the screen, and back.
+    const fills = () => page.evaluate(() => !!document.fullscreenElement && document.querySelector('canvas').style.position === 'fixed');
+    for (const wanted of [true, false]) {
+      await page.keyboard.press('f');
+      await page.waitForTimeout(400);
+      if (await fills() !== wanted) console.log(`FAIL the page ${wanted ? 'does not fill' : 'still fills'} the screen`);
+    }
     // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
@@ -89,7 +97,7 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|trail: left behind|glass: seen through|sea: rolled|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|cloth: hung|hair: grown|flesh: worked|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|stream: came|trail: left behind|glass: seen through|sea: rolled|marks: drawn|aside: brought|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
   if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);

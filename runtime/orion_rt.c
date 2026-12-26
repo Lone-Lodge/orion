@@ -109,6 +109,9 @@ long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; 
 /* 1 while the turns of a parallel loop run on several threads. Only changed
  * while there is one, so a program without them pays for one load. */
 int volatile orion_par_live = 0;
+/* This thread does work aside, and takes no part in the program's loops. In a page the
+ * whole worker does. */
+static ORION_TLS int aside_here = 0;
 #if defined(__wasm__)
 /* A web page has one thread. */
 #define THREADS_LIVE 0
@@ -117,7 +120,7 @@ typedef int thread_lock;
 static void lock_take(thread_lock *lock) { (void)lock; }
 static void lock_give(thread_lock *lock) { (void)lock; }
 #elif defined(_WIN32)
-#define THREADS_LIVE orion_par_live
+#define THREADS_LIVE (orion_par_live && !aside_here)
 struct _RTL_SRWLOCK; /* windows.h comes further down */
 __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
@@ -126,7 +129,7 @@ typedef void *thread_lock;
 static void lock_take(thread_lock *lock) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
 static void lock_give(thread_lock *lock) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
 #else
-#define THREADS_LIVE orion_par_live
+#define THREADS_LIVE (orion_par_live && !aside_here)
 #include <pthread.h>
 typedef pthread_mutex_t thread_lock;
 #define THREAD_LOCK_NEW PTHREAD_MUTEX_INITIALIZER
@@ -208,6 +211,15 @@ long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
  * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. */
 static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
+    /* Most are whole. Their digits are the answer, as long as they are kept exactly and do
+     * not end in so many zeros that an exponent is shorter. */
+    if (v > -1e15 && v < 1e15 && v == (double)(long long)v && (!narrow || (v > -16777216 && v < 16777216))) {
+        long long whole = (long long)v;
+        if (whole % 10000 != 0 || (whole == 0 && 1 / v > 0)) {
+            snprintf(out, 40, "%lld", whole);
+            return;
+        }
+    }
     out[0] = 0;
     for (int prec = 1; prec <= most; prec++) {
         snprintf(buf, sizeof buf, "%.*g", prec, v);
@@ -289,8 +301,19 @@ long long table_noted(void *t, const char *key) {
  * slot is ever removed, so an entry's position is its identity. The emitter
  * passes the same numbers to orion_slot_put. */
 enum { SLOT_WHOLE, SLOT_REAL, SLOT_POINTER };
-static unsigned char *slot_kinds = NULL;
-static long long slot_kinds_cap = 0;
+typedef struct { void *table; unsigned char *kinds; long long cap; } slot_store;
+static unsigned char *program_kinds = NULL;
+static long long program_kinds_cap = 0;
+/* A helper that does work aside has slots of its own. */
+#if defined(__wasm__)
+#define slot_kinds program_kinds
+#define slot_kinds_cap program_kinds_cap
+#else
+static ORION_TLS slot_store slots_aside;
+#define orion_slots (*(aside_here ? &slots_aside.table : &orion_slots))
+#define slot_kinds (*(aside_here ? &slots_aside.kinds : &program_kinds))
+#define slot_kinds_cap (*(aside_here ? &slots_aside.cap : &program_kinds_cap))
+#endif
 
 static long long *slot_word(long long at) {
     return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
@@ -316,6 +339,17 @@ static long long slot_write(const char *key, long long word, long long kind, int
     *slot_word(at) = word;
     slot_kinds[at] = (unsigned char)(kind | (held ? SLOT_HELD : 0));
     return was;
+}
+
+static void slots_let_go(void) {
+    if (!orion_slots) return;
+    for (long long i = 0; i < ((long long *)orion_slots)[2]; i++) {
+        if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
+        *slot_word(i) = 0;
+    }
+    orion_hold((long long)(uintptr_t)orion_slots);
+    orion_drop((long long)(uintptr_t)orion_slots);
+    orion_slots = NULL;
 }
 
 /* What the emitter calls. */
@@ -988,9 +1022,13 @@ long long orion_ensure_at(long long c, const char *where) {
 /* file_read/file_write bodde som handskriven IR i emittern - flyttade
  * hit for att kunna spelas in/av (och for att C ar lattare att aga).
  * Beteendeidentiska: "rb"/"wb", "" vid oppningsfel, 1/0 fran write. */
+static FILE *file_to_read(const char *path);
 static const char *orion_file_read_live(const char *path) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = file_to_read(path);
     if (!fp) return orion_text_empty();
+    /* A folder opens on Linux and says it is as long as a number can be. */
+    char first;
+    if (fread(&first, 1, 1, fp) == 0) { fclose(fp); return orion_text_empty(); }
     fseek(fp, 0, SEEK_END);
     long long size = ftell(fp);
     fseek(fp, 0, SEEK_SET);
@@ -1535,12 +1573,13 @@ const char *orion_dir_list(const char *dir) {
 /* Absolute path of the running executable - lets orbit find its own toolchain
  * (orion.exe + runtime beside it) so projects never hard-code the engine path.
  * Placed here, after windows.h, so GetModuleFileNameA/DWORD are in scope. */
+static int self_exe(char *path, size_t room) {
+    DWORD n = GetModuleFileNameA(NULL, path, (DWORD)room);
+    return n > 0 && n < room;
+}
 const char *host_self_exe(void) {
     char path[4096];
-    DWORD n = GetModuleFileNameA(NULL, path, (DWORD)sizeof path);
-    if (n == 0 || n >= sizeof path) return otx_empty.z;
-    path[n] = 0;
-    return orion_text_from_c(path);
+    return self_exe(path, sizeof path) ? orion_text_from_c(path) : otx_empty.z;
 }
 /* Subdirectories of `dir` (newline-separated, excludes . and ..). Lets orbit
  * scan a workspace for orbs regardless of folder layout. host_* so the
@@ -1675,18 +1714,20 @@ const char *orion_dir_list(const char *dir) {
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
+static int self_exe(char *path, size_t room) {
+#if defined(__APPLE__)
+    uint32_t cap = (uint32_t)room;
+    return _NSGetExecutablePath(path, &cap) == 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", path, room - 1);
+    if (n <= 0) return 0;
+    path[n] = 0;
+    return 1;
+#endif
+}
 const char *host_self_exe(void) {
     char path[4096];
-#if defined(__APPLE__)
-    uint32_t cap = (uint32_t)sizeof path;
-    if (_NSGetExecutablePath(path, &cap) != 0) return otx_empty.z;
-    return orion_text_from_c(path);
-#else
-    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
-    if (n <= 0) return otx_empty.z;
-    path[n] = 0;
-    return orion_text_from_c(path);
-#endif
+    return self_exe(path, sizeof path) ? orion_text_from_c(path) : otx_empty.z;
 }
 /* Subdirectories of `dir` (newline-separated, excludes . and ..). Lets orbit
  * scan a workspace for orbs regardless of folder layout. */
@@ -1848,8 +1889,8 @@ static void signal_wait(thread_signal *s, thread_lock *lock) { SleepConditionVar
 static void signal_send(thread_signal *s) { WakeConditionVariable(s); }
 static void helper_main(void);
 static DWORD WINAPI helper_entry(LPVOID none) { (void)none; helper_main(); return 0; }
-static int helper_start(void) {
-    HANDLE thread = CreateThread(NULL, PAR_STACK, helper_entry, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+static int thread_start(DWORD (WINAPI *entry)(LPVOID)) {
+    HANDLE thread = CreateThread(NULL, PAR_STACK, entry, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (thread) CloseHandle(thread);
     return thread != NULL;
 }
@@ -1877,13 +1918,13 @@ static void signal_wait(thread_signal *s, thread_lock *lock) { pthread_cond_wait
 static void signal_send(thread_signal *s) { pthread_cond_signal(s); }
 static void helper_main(void);
 static void *helper_entry(void *none) { helper_main(); return none; }
-static int helper_start(void) {
+static int thread_start(void *(*entry)(void *)) {
     pthread_t thread;
     pthread_attr_t how;
     if (NO_THREADS || pthread_attr_init(&how) != 0) return 0;
     pthread_attr_setstacksize(&how, PAR_STACK);
     pthread_attr_setdetachstate(&how, PTHREAD_CREATE_DETACHED);
-    int ok = pthread_create(&thread, &how, helper_entry, NULL) == 0;
+    int ok = pthread_create(&thread, &how, entry, NULL) == 0;
     pthread_attr_destroy(&how);
     return ok;
 }
@@ -1955,7 +1996,7 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     if (par_helpers < 0) {
         long long want = core_count() - 1;
         par_helpers = 0;
-        while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && helper_start()) par_helpers++;
+        while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && thread_start(helper_entry)) par_helpers++;
     }
     if (par_helpers == 0) return turns_in_place(turn, what, count);
     heap_loop_begins();
@@ -2008,9 +2049,26 @@ static long long load_slot(const char *path) {
     return at;
 }
 
+static FILE *file_to_read(const char *path) {
+    FILE *file = fopen(path, "rb");
+#if !defined(__wasm__)
+    /* What `embed beside` names lies beside the program, wherever that was started. */
+    if (!file && !strncmp(path, "beside/", 7)) {
+        char at[4096 + 512];
+        if (self_exe(at, 4096)) {
+            size_t end = strlen(at);
+            while (end > 0 && at[end - 1] != '/' && at[end - 1] != '\\') end--;
+            snprintf(at + end, sizeof at - end, "%s", path);
+            file = fopen(at, "rb");
+        }
+    }
+#endif
+    return file;
+}
+
 /* The bytes of a file in memory of C's own, or NULL when there is none. */
 static char *load_read(const char *path, long long *size) {
-    FILE *file = fopen(path, "rb");
+    FILE *file = file_to_read(path);
     if (!file) return NULL;
     size_t used = 0, room = 0;
     char *bytes = NULL;
@@ -2204,6 +2262,8 @@ static long long orion_call_one(void *clos, long long arg) {
 }
 /* One turn of a window's loop: `turn` is a closure that the window has kept. */
 long long orion_call_turn(void *turn, long long arg) { return value_let_go(orion_call_one(turn, arg)); }
+#include "orion_aside.c"
+
 typedef struct { void *closures; long long arg; } run_work;
 static long long run_turn(void *what, long long i, long long end) {
     const run_work *work = (const run_work *)what;
@@ -3946,6 +4006,38 @@ long long config_done(void) {
     return !unpacking.broken && unpacking.at == unpacking.end;
 }
 
+/* The language the computer is set to, as orbs/language asks: `sv-SE`, `sv_SE.UTF-8`, or ""
+ * when it does not say. A Mac says it only to programs begun in a terminal. */
+#if defined(__wasm__)
+__attribute__((import_module("env"), import_name("host_language"))) int host_language(char *out, int room);
+const char *language_of_computer(void) {
+    char tag[64];
+    int n = host_language(tag, sizeof tag - 1);
+    tag[n] = 0;
+    return orion_text_from_c(tag);
+}
+#elif defined(_WIN32)
+const char *language_of_computer(void) {
+    char tag[32] = "", place[16] = "";
+    LCID set = MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT);
+    if (!GetLocaleInfoA(set, LOCALE_SISO639LANGNAME, tag, 16)) return orion_text_empty();
+    if (GetLocaleInfoA(set, LOCALE_SISO3166CTRYNAME, place, sizeof place) && place[0]) {
+        strcat(tag, "-");
+        strcat(tag, place);
+    }
+    return orion_text_from_c(tag);
+}
+#else
+const char *language_of_computer(void) {
+    const char *names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+    for (int i = 0; i < 3; i++) {
+        const char *said = getenv(names[i]);
+        if (said && *said) return strcmp(said, "C") && strncmp(said, "C.", 2) && strcmp(said, "POSIX") ? orion_text_from_c(said) : orion_text_empty();
+    }
+    return orion_text_empty();
+}
+#endif
+
 /* ---- Saved games (orbs/save) -------------------------------------------------
  * A name is `game/save`, already without anything a file system minds. It is a file in
  * the folder the system keeps for such things, or in ORION_SAVES, and in a page what the
@@ -4094,7 +4186,7 @@ static FILE *orion_files[ORION_MAX_FILES];
 long long file_open(const char *path, long long mode) {
     if (!path) return -1;
     const char *m = (mode == 1) ? "wb" : (mode == 2) ? "ab" : "rb";
-    FILE *f = fopen(path, m);
+    FILE *f = mode == 1 || mode == 2 ? fopen(path, m) : file_to_read(path);
     if (!f) return -1;
     int at = 0;
     lock_take(&handle_lock);
@@ -4149,7 +4241,7 @@ long long file_close(long long h) {
 /* Bytes in a file without reading it - sizing a buffer, or just reporting. */
 long long file_bytes(const char *path) {
     if (!path) return -1;
-    FILE *f = fopen(path, "rb");
+    FILE *f = file_to_read(path);
     if (!f) return -1;
     fseek(f, 0, SEEK_END);
     long long n = (long long)ftell(f);
@@ -4213,17 +4305,11 @@ int orion_end(long long answer) {
 #if !defined(__wasm__) /* a web page only calls this when built to look */
     if (!getenv("ORION_LEAKS")) return (int)answer;
     orion_tasks_let_go();
+    aside_end();
 #endif
+    sheets_tidy(sheets.turn + 1, 1);
     fflush(stdout);
     orion_drop(answer);
-    for (long long i = 0; orion_slots && i < ((long long *)orion_slots)[2]; i++) {
-        if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
-        *slot_word(i) = 0;
-    }
-    if (orion_slots) {
-        orion_hold((long long)(uintptr_t)orion_slots);
-        orion_drop((long long)(uintptr_t)orion_slots);
-        orion_slots = NULL;
-    }
+    slots_let_go();
     return heap_left() ? 71 : (int)answer;
 }

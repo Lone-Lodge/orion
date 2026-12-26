@@ -18,7 +18,8 @@ if wants(st, "jump"): jump()
 - **`go`** is from W A S D, the arrows, the left stick or the left thumb: x to the right, y
   ahead, and at most 1 long. A stick that is pushed half way gives half.
 - **`look`** is how much to turn the view since the last picture, in radians: from the mouse,
-  the right stick or a finger on the right half.
+  the right stick or a finger on the right half. After `window_tells_turning(true)` also from
+  how a DualSense or a telephone is turned in the hand, which is how one aims best with those.
 - **`fast`** when shift is held, or a stick is pushed all the way.
 - **An action is wanted as long as its key is down.** The keys are named as in
   [`window`](../window). One that has a word to show gets a round button for the thumb.
@@ -30,7 +31,8 @@ buttons. They are only there when somebody uses their fingers. Hand `steered` th
 
 The mouse turns the view while a button of it is down. For a game that keeps the mouse, call
 `window_keep_mouse(true)` and set `needs_press` to false. `mouse_turns`, `stick_turns` and
-`up_is_down` are for the settings.
+`up_is_down` are for the settings, and `ways` for the keys that go: "ahead", "back", "left",
+"right" and "fast". [`settings`](../settings) sets them all from a file.
 
 | | |
 |---|---|
@@ -41,4 +43,5 @@ The mouse turns the view while a button of it is down. For a game that keeps the
 ## What it does not do
 
 - Tell two players' pads apart: they are taken as one.
-- Shake a pad, or read a stick on Linux and Mac outside a page.
+- Shake a pad: that is [`grip`](../grip).
+- Read a pad on a Mac outside a page.

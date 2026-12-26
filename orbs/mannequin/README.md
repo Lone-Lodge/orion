@@ -28,7 +28,7 @@ getting up in `motion`, climbing and carrying in [`hero`](../hero), riding in [`
 - **Different bodies in one crowd**: put a `Stand` in the list of the body it is to have, and call
   `drawn_mannes` once for each body. `place` says who it is.
 - **Any build**: a child of a metre, long legs or `stout: 1.4`. The body is drawn out to the bones it is given.
-- **Clothes of cloth**: [`clothes`](../clothes) has the same three bodies in a sweatshirt and jeans. `mannes_with` draws a body with
+- **Clothes of cloth**: [`clothes`](../../kits/clothes) has the same three bodies in a sweatshirt and jeans. `mannes_with` draws a body with
   a look of your own.
 - **A face of its own**: [`folk`](../folk) puts a head of [`face`](../face) on it. A `Stand` with `collar: true` has a collar
   where the mask was, and one with `head: false` nothing at all above its shoulders. `manne_bones` says where bone 3, the

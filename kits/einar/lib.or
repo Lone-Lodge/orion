@@ -1,0 +1,263 @@
+# Einar, the man in Blender Studio's film Charge: his jacket, sweater, trousers and boots, his
+# glove and his arm of iron, moved by the bones of `mannequin`. His head is not here: see README.md.
+#
+#   Einar  einar_body  einar_build
+#   neck_of         where a head goes
+#   einar_on_card   once, on the graphics card: small and coarse
+#   grow_einar      what has come of him, from `stream`
+#   drawn_einars    everybody who is dressed like him, for `draw_scene`
+#
+# Credit where he is shown: Einar Rig (CC-BY) Blender Foundation | studio.blender.org.
+
+use gpu
+use mannequin
+use math
+use motion
+use render
+use shader (Layers, change_across, change_down, spread_at)
+use shape (Corner, Face)
+use stream
+
+# --- What he is ---
+
+# His arms are not alike, so he is measured twice: with the right arm on both sides, and with the left.
+public type Einar: right: Manne, left: Manne
+
+# His body from afar, which is in the program, and what comes when somebody is nearer. tools/einar/steps.py makes them.
+coarse_body = embed "steps/body_1.pelt"
+
+define whole_in(s: text, at: number) -> number:
+    x = byte_at(s, at) + byte_at(s, at + 1) * 256 + byte_at(s, at + 2) * 65536 + byte_at(s, at + 3) * 16777216
+    if x >= 2147483648 then x - 4294967296 else x
+
+# How many numbers tell of a build.
+a_build = 27
+
+# How he is made, and how each bone lies: it stands last in the coarse body.
+# no example: a whole body - proven by test_he_stands_as_he_was_made
+public define einar_body() -> Einar:
+    s = coarse_body
+    first = 8 + whole_in(s, 0) * 24 + (whole_in(s, 4) * 6 + 3) // 4 * 4
+    require text_of(bytes_part(s, first, first + 8)) is "EINAR001"
+    many = whole_in(s, first + 8)
+    n: list of f32 = loop i in 0 until many: collect whole_in(s, first + 16 + i * 4) / 1000000
+    edit parts: list of MannePart = []
+    loop k in 0 until manne_bone_count:
+        i = a_build * 2 + k * 7
+        parts = append(parts, MannePart{at: vec3(n[i], n[i + 1], n[i + 2]), turned: Quat{x: n[i + 3], y: n[i + 4], z: n[i + 5], w: n[i + 6]}})
+    right = Manne{build: build_in(n, 0), throat: vec3(n[24], n[25], n[26]), parts: parts, pelts: []}
+    Einar{right: right, left: Manne{..right, build: build_in(n, a_build), throat: vec3(n[a_build + 24], n[a_build + 25], n[a_build + 26])}}
+
+define build_in(n: list of f32, i: number) -> Build:
+    three = (k: number) -> Vec3: vec3(n[i + k], n[i + k + 1], n[i + k + 2])
+    Build{
+        ..person(n[i]), hip: three(1), waist: three(4), back: three(7), shoulder: three(10), neck: three(13),
+        thigh: n[i + 16], shin: n[i + 17], sole: n[i + 18], foot: n[i + 19], arm: n[i + 20], forearm: n[i + 21], hand: n[i + 22], head: n[i + 23]
+    }
+
+# His build, `high` metres tall, for `figure`.
+# no example: a whole body - proven by test_he_stands_as_he_was_made
+public define einar_build(e: Einar, high: f32) -> Build: manne_build(e.left, high)
+
+# All his bones for one picture: the trunk and the left side as the left arm wants it, and the right side as the right one does.
+define bones_of(e: Einar, s: Stand) -> list of Pull:
+    left = manne_bones(e.left, s)
+    b = manne_build(e.right, s.build.high)
+    right = manne_bones(e.right, Stand{..s, build: Build{..s.build, shoulder: b.shoulder, back: b.back, neck: b.neck, arm: b.arm, forearm: b.forearm}})
+    loop k in 0 until manne_bone_count: collect if k < 19 then left[k] else right[k]
+
+# Where a neck begins in the sweater of somebody dressed like him, turned as the chest and as large as he is: for a head.
+# no example: a whole body - proven by test_he_stands_as_he_was_made
+public define neck_of(e: Einar, s: Stand) -> Copy:
+    big = s.build.high / e.left.build.high
+    Copy{at: add(joints_of(s.build, s.pose).shoulders, turn(s.pose.chest, scale(e.left.throat, big))), turned: s.pose.chest, size: vec3(big, big, big), paint: vec3(1, 1, 1)}
+
+# --- On the card ---
+
+# A body in one fineness: two words that say how many corners and triangles there are, six words for each corner, and
+# then the triangles. The card unpacks them with these, and the program the first one.
+define skin_corner(i: number, edit corners: list of Corner, words: list of u32):
+    at = 4 + i * 12
+    step = 2.2 / 65535
+    corners[i] = Corner{
+        at: vec3(half_word(words, at) * step - 1, half_word(words, at + 1) * step - 0.1, half_word(words, at + 2) * step - 1),
+        facing: norm(vec3(short_of(words, at + 3), short_of(words, at + 4), short_of(words, at + 5))), on: vec2(half_word(words, at + 6) / 65535, half_word(words, at + 7) / 65535)}
+
+define skin_pull(i: number, edit pulls: list of MannePull, words: list of u32):
+    pulls[i] = MannePull{bones: words[2 + i * 6 + 4], much: words[2 + i * 6 + 5]}
+
+define skin_face(i: number, edit faces: list of Face, words: list of u32):
+    at = 4 + to_whole(words[0]) * 12 + i * 3
+    faces[i] = Face{a: half_word(words, at) as i32, b: half_word(words, at + 1) as i32, c: half_word(words, at + 2) as i32}
+
+bare_corner = Corner{at: vec3(0, 0, 0), facing: vec3(0, 0, 0), on: vec2(0, 0)}
+bare_pull = MannePull{bones: 0, much: 0}
+bare_face = Face{a: 0, b: 0, c: 0}
+
+# A pelt on the card, and what pulls each of its corners.
+type Pelt: model: Model, pulls: Given
+
+define pelt_of(corners: Given, faces: Given, pulls: Given) -> Pelt: Pelt{model: Model{corners: corners, faces: faces, count: faces.count * 3, reach: 1.35, cut: none}, pulls: pulls}
+
+type PeltLists: corners: list of Corner, faces: list of Face, pulls: list of MannePull
+
+define coarse_lists() -> PeltLists:
+    w = words_of(coarse_body)
+    edit corners = loop _i in 0 until to_whole(w[0]): collect bare_corner
+    edit pulls = loop _i in 0 until to_whole(w[0]): collect bare_pull
+    edit faces = loop _i in 0 until to_whole(w[1]): collect bare_face
+    loop i in 0 until length(corners):
+        skin_corner(i, edit corners, w)
+        skin_pull(i, edit pulls, w)
+    loop i in 0 until length(faces): skin_face(i, edit faces, w)
+    PeltLists{corners: corners, faces: faces, pulls: pulls}
+
+define coarse_pelt() -> Pelt:
+    it = coarse_lists()
+    pelt_of(keep_data(it.corners), keep_data(it.faces), keep_data(it.pulls))
+
+# Him on the graphics card. Make it once. `pelts` has the coarsest first, and the numbers are what `stream` calls his things.
+public type Einars: einar: Einar, pelts: list of Pelt, corners: Work, pulls: Work, faces: Work, look: Look, depth: Look, body: number, colour: number, facing: number, made: number, whole_until: f32, plain_from: f32
+
+# How many pixels there are to a metre of him in his pictures, when they are `side` pixels wide.
+define in_picture(side: number) -> f32: side * 0.377
+
+# He is seen at once, and gets finer where somebody comes near: what `s` brings is given to `grow_einar`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define einar_on_card(edit s: Stream, e: Einar) -> Einars:
+    body = add_list(edit s, [finer("", 60, 700000), finer(embed beside "steps/body_2.pelt", 200, 2400000), finer(embed beside "steps/body_3.pelt", 1000000, 6000000)])
+    colour = add_picture(edit s, "colour", finer(embed "steps/colour_1.jpg", in_picture(128)), [finer(embed beside "steps/colour_2.jpg", in_picture(512)), finer(embed beside "steps/colour_3.jpg", in_picture(2048)), finer(embed beside "steps/colour_4.jpg", in_picture(4096))])
+    facing = add_picture(edit s, "plain", finer(embed "steps/facing_1.jpg", in_picture(128)), [finer(embed beside "steps/facing_2.jpg", in_picture(512)), finer(embed beside "steps/facing_3.jpg", in_picture(2048)), finer(embed beside "steps/facing_4.jpg", in_picture(4096))])
+    made = add_picture(edit s, "plain", finer(embed "steps/made_1.jpg", in_picture(128)), [finer(embed beside "steps/made_2.jpg", in_picture(512)), finer(embed beside "steps/made_3.jpg", in_picture(2048)), finer(embed beside "steps/made_4.jpg", in_picture(4096))])
+    Einars{
+        einar: e, pelts: [coarse_pelt()], corners: work(shader_of(skin_corner)), pulls: work(shader_of(skin_pull)), faces: work(shader_of(skin_face)),
+        look: own_form(shader_of(stand_einar), shader_of(paint_einar)), depth: own_depth(shader_of(stand_einar)), body: body, colour: colour, facing: facing, made: made, whole_until: 5, plain_from: 16
+    }
+
+# Takes what has come, if it is his.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define grow_einar(edit it: Einars, came: StreamCame):
+    if came.id is not it.body: return
+    if came.step is 0:
+        loop k in 1 until length(it.pelts):
+            old = it.pelts[k]
+            loop g in [old.model.corners, old.model.faces, old.pulls]: forget(g)
+        it.pelts = [it.pelts[0]]
+        return
+    many = whole_in(came.bytes, 0)
+    corners = keep_room([bare_corner], many)
+    pulls = keep_room([bare_pull], many)
+    faces = keep_room([bare_face], whole_in(came.bytes, 4))
+    compute(it.corners, [corners, came.words])
+    compute(it.pulls, [pulls, came.words])
+    compute(it.faces, [faces, came.words])
+    forget(came.words)
+    it.pelts = append(it.pelts, pelt_of(corners, faces, pulls))
+
+# Everybody in `all`, to put in what `draw_scene` draws. The farther away, the fewer corners. `tall` is how many pixels
+# high the picture is drawn: `r.height` of the `Render`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_einars(edit streamed: Stream, it: Einars, all: list of Stand, v: View, tall: number) -> list of Copies:
+    if length(all) is 0: return []
+    edit bones: list of Pull = []
+    edit items: list of Copy = []
+    edit near: f32 = 100000
+    loop i, one in all:
+        s = Stand{..one, pose: arms_out(one.pose, 0.2)}
+        large = s.build.high / 1.8
+        near = min(near, distance(add(s.pose.at, vec3(0, 0.3, 0)), v.eye.from))
+        items = append(items, Copy{at: s.pose.at, turned: Quat{x: i, y: 0, z: 0, w: 1}, size: vec3(large, large, large), paint: vec3(1, 1, 1)})
+        loop b in bones_of(it.einar, s): bones = append(bones, b)
+    # What is nearest is nearer than his middle.
+    pixels = pixels_a_metre(v, max(near - 0.45, 0.4), if tall > 0 then tall else v.height)
+    loop id in [it.body, it.colour, it.facing, it.made]: seen_at(edit streamed, id, pixels)
+    held = data(bones)
+    here = data(items)
+    wraps = Material{rough: 0.8, metal: 0, glow: 0, grain: 0, fine: 1}
+    last = length(it.pelts) - 1
+    # The coarsest stands farthest away, and the finest there is closest by.
+    ends: list of f32 = if last is 0 then [100000] else if last is 1 then [100000, it.plain_from] else [100000, it.plain_from, it.whole_until]
+    loop k in 0 until last + 1:
+        collect Copies{
+            ..copies(it.pelts[k].model, here, wraps), look: some(it.look), depth: some(it.depth), more: {"pulls": it.pelts[k].pulls, "bones": held, "colour": picture_now(streamed, it.colour), "faces_to": picture_now(streamed, it.facing), "made": picture_now(streamed, it.made)},
+            from: if k is last then 0 else ends[k + 1], until: ends[k]}
+
+# Where a corner is when the bones have moved it, and in `turned` how they turned it, all together.
+define stand_einar(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of MannePull, bones: list of Pull) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    c = corners[n]
+    pull = pulls[n]
+    first = to_whole(items[item].turned.x + 0.5) * 33
+    edit place = vec3(0, 0, 0)
+    edit x: f32 = 0
+    edit y: f32 = 0
+    edit z: f32 = 0
+    edit w: f32 = 0
+    edit who: u32 = pull.bones
+    edit much: u32 = pull.much
+    # The same way round as the hips, so that all corners of a triangle are.
+    q = bones[first].turned
+    loop _k in 0 until 4:
+        share = to_whole(much & 255) / 255
+        if share > 0:
+            b = bones[first + to_whole(who & 255)]
+            made = add(scale(c.at, b.wide), scale(b.along, b.more * dot(b.along, c.at)))
+            place = add(place, scale(add(b.at, turn(b.turned, made)), share))
+            near = b.turned.x * q.x + b.turned.y * q.y + b.turned.z * q.z + b.turned.w * q.w
+            by = if near < 0 then 0 - share else share
+            x += b.turned.x * by
+            y += b.turned.y * by
+            z += b.turned.z * by
+            w += b.turned.w * by
+        who = who >> 8
+        much = much >> 8
+    long = 1 / sqrt(max(x * x + y * y + z * z + w * w, 0.000001))
+    turned = Quat{x: x * long, y: y * long, z: z * long, w: w * long}
+    seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: turn(turned, c.facing), paint: items[item].paint, on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: turned}
+
+define eased(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+define paint_einar(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, colour: Layers, faces_to: Layers, made: Layers) -> Vec4:
+    across = vec2(change_across(s.on.x), change_across(s.on.y))
+    down = vec2(change_down(s.on.x), change_down(s.on.y))
+    seen = spread_at(colour, 0, s.on, across, down)
+    leans = spread_at(faces_to, 0, s.on, across, down)
+    stuff = spread_at(made, 0, s.on, across, down)
+    facing = norm(turn(quat_norm(s.turned), sub(scale(vec3(leans.x, leans.y, leans.z), 2), vec3(1, 1, 1))))
+    paint = vec3(seen.x, seen.y, seen.z)
+    free = stuff.x
+    # Light finds its way into folds from the cloth on their other side too.
+    shade = 0.25 + 0.75 * free
+    back = norm(sub(air.eye, s.place))
+    edge = pow(1 - clamp(dot(facing, back), 0, 1), 3) * (1 - stuff.z) * eased(0.6, 0.85, stuff.y) * free
+    k2 = Skin{colour: scale(paint, shade * (1 + edge * 1.5)), facing: facing, rough: clamp(stuff.y, 0.12, 1), metal: stuff.z, glow: 0}
+    finished(lit(k2, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_he_stands_as_he_was_made():
+    e = einar_body()
+    require length(e.left.parts) is manne_bone_count
+    b = einar_build(e, 1.8)
+    require b.high > 1.79 and b.high < 1.81 and b.shoulder.x > 0.2
+    neck = neck_of(e, manne_stand(e.left.build, rest_pose(e.left.parts[0].at)))
+    require distance(neck.at, e.left.parts[3].at) < 0.01
+    # Iron is longer than bone here, and sits farther out.
+    require e.left.build.shoulder.x > e.right.build.shoulder.x and e.left.build.arm > e.right.build.arm
+
+define test_his_coarse_body_is_whole():
+    it = coarse_lists()
+    edit low: f32 = 9
+    edit high: f32 = 0
+    loop c in it.corners:
+        low = min(low, c.at.y)
+        high = max(high, c.at.y)
+        require abs(magnitude(c.facing) - 1) < 0.01
+    require low > -0.05 and low < 0.05 and high > 1.4 and high < 1.65
+    loop f in it.faces: require f.a < length(it.corners) and f.b < length(it.corners) and f.c < length(it.corners)
+    loop p in it.pulls: require p.much > 0

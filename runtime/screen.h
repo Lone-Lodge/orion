@@ -8,6 +8,7 @@
  */
 #ifndef ORION_SCREEN_H
 #define ORION_SCREEN_H
+#include <stddef.h>
 #include <stdint.h>
 #ifndef __wasm__
 #include <stdarg.h>
@@ -31,7 +32,7 @@ static inline const void *list_items(const void *list) { return (const i64 *)lis
 
 /* How the pixels of `layers` lie, by the numbers of `format_names` in orbs/gpu: whole ones, and
  * squares of four by four packed in 16 bytes. */
-enum { PIXELS_COLOUR, PIXELS_PLAIN, PIXELS_BC7, PIXELS_BC5, PIXELS_ASTC, PIXELS_EAC, PIXELS_COUNT };
+enum { PIXELS_COLOUR, PIXELS_PLAIN, PIXELS_BC7, PIXELS_BC5, PIXELS_ASTC, PIXELS_EAC, PIXELS_BC7_PLAIN, PIXELS_ASTC_PLAIN, PIXELS_COUNT };
 static inline int pixels_side(i64 format) { return format < PIXELS_BC7 ? 1 : 4; }
 static inline int pixels_bytes(i64 format) { return format < PIXELS_BC7 ? 4 : 16; }
 /* How many times what the card keeps under each number was written, and `more` to that. */
@@ -51,7 +52,7 @@ static inline i64 changes_of(i64 id, i64 more) {
 
 /* What a window tells. The numbers are those of `event_names` in orbs/window. */
 enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_UP, EV_WHEEL, EV_TEXT, EV_RESIZE, EV_CLOSE, EV_FOCUS, EV_BLUR, EV_COMMAND, EV_PASTE,
-       EV_FINGER_DOWN, EV_FINGER_MOVE, EV_FINGER_UP, EV_STICK, EV_LOOK };
+       EV_FINGER_DOWN, EV_FINGER_MOVE, EV_FINGER_UP, EV_STICK, EV_LOOK, EV_TURN };
 
 /* What the keys for it ask for, by the system's own letters: the numbers are those of
  * `command_names` in orbs/window. What is pasted comes as EV_PASTE. */
@@ -65,7 +66,7 @@ enum {
     KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_SHIFT, KEY_CONTROL, KEY_ALT, KEY_SUPER, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
     KEY_INSERT, KEY_MINUS, KEY_EQUALS, KEY_BRACKET_LEFT, KEY_BRACKET_RIGHT, KEY_BACKSLASH, KEY_SEMICOLON, KEY_QUOTE, KEY_BACKQUOTE,
     KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_RIGHT_SHIFT, KEY_RIGHT_CONTROL, KEY_RIGHT_ALT, KEY_CAPS_LOCK, KEY_PAD_0,
-    KEY_PAD_PLUS = KEY_PAD_0 + 10, KEY_PAD_MINUS, KEY_PAD_TIMES, KEY_PAD_DIVIDE, KEY_PAD_ENTER, KEY_PAD_PERIOD, KEY_LESS, KEY_SOUTH, KEY_COUNT = KEY_SOUTH + 20
+    KEY_PAD_PLUS = KEY_PAD_0 + 10, KEY_PAD_MINUS, KEY_PAD_TIMES, KEY_PAD_DIVIDE, KEY_PAD_ENTER, KEY_PAD_PERIOD, KEY_LESS, KEY_SOUTH, KEY_COUNT = KEY_SOUTH + 21
 };
 #define LETTER(c) (KEY_A + (c) - 'a')
 
@@ -91,6 +92,15 @@ static inline int key_of_evdev(int scan) {
                                           KEY_LEFT, KEY_RIGHT, KEY_END, KEY_DOWN, KEY_PAGE_DOWN, KEY_INSERT, KEY_DELETE};
     if (scan >= 96 && scan < 96 + (int)sizeof later) return later[scan - 96];
     return scan == 125 || scan == 126 ? KEY_SUPER : key_of_scan(scan);
+}
+
+/* What both ways of a stick are to be multiplied with. In the middle it is never quite still, so
+ * the first part of the way is nothing. */
+static inline double stick_by(double x, double y) {
+    double pushed = x * x + y * y, guess = 1;
+    if (pushed <= 0.15 * 0.15) return 0;
+    for (int k = 0; k < 20; k++) guess = (guess + pushed / guess) / 2;
+    return (guess < 1 ? (guess - 0.15) / 0.85 : 1) / guess;
 }
 
 /* The events nobody has asked for yet. When they are too many the oldest go. */

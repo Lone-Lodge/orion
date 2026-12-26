@@ -91,8 +91,8 @@ def hand_of(v, B, j):
     return F, which, np.array(u)[which, np.arange(len(v))], d.min(0)
 
 
-def relax(v, B, j, thumb=-0.30):
-    """the fingers as they hang, bent a little and closer together; only where s is the left side"""
+def relax(v, B, j, thumb=-0.30, rests=False):
+    """the fingers as they hang, bent a little and closer together, or more of both in a hand that `rests`; only where s is the left side"""
     F, w, u, d = hand_of(v, B, j)
     wr, fr, _ = B["hand"]
     near = (((v - wr) @ fr)[:, 1] < -0.03) & (d < 0.03)
@@ -111,13 +111,25 @@ def relax(v, B, j, thumb=-0.30):
         if k == 0:
             ax = [fr[:, 1] * 1.0, fr[:, 2], fr[:, 2]]
             an = [thumb, -0.05, -0.18]
+            if rests:
+                # Along the hand, and not out from it.
+                to = nrm(f[3] - f[0])
+                flat = nrm(to - fr[:, 0] * (to @ fr[:, 0]))
+                m = nrm(mean - fr[:, 0] * (mean @ fr[:, 0]))
+                Rk = rot(fr[:, 0], np.arcsin(np.clip(np.cross(flat, m) @ fr[:, 0], -1, 1)) * 0.28)
+                s = ss(-0.012, 0.014, uu)[:, None]
+                q = q * (1 - s) + (g[0] + (q - g[0]) @ Rk.T) * s
+                g = [g[0]] + [g[0] + Rk @ (x - g[0]) for x in g[1:]]
+                ax = [Rk @ a for a in ax]
         else:
             to = nrm(f[3] - f[0])
             flat = nrm(to - fr[:, 0] * (to @ fr[:, 0]))
             m = nrm(mean - fr[:, 0] * (mean @ fr[:, 0]))
-            sw = np.arcsin(np.clip(np.cross(flat, m) @ fr[:, 0], -1, 1)) * 0.62
+            sw = np.arcsin(np.clip(np.cross(flat, m) @ fr[:, 0], -1, 1)) * (0.85 if rests else 0.62)
             ax = [fr[:, 2]] * 3
             an = [-0.20 - 0.05 * k, -0.34 - 0.05 * k, -0.16 - 0.02 * k]
+            if rests:
+                an = [-0.22 - 0.06 * k, -0.42 - 0.05 * k, -0.22 - 0.02 * k]
             Rk = rot(fr[:, 0], sw)
             s = ss(-0.012, 0.010, uu)[:, None]
             q = q * (1 - s) + (g[0] + (q - g[0]) @ Rk.T) * s
@@ -224,7 +236,8 @@ def weights(v, t, S, names, B, j, o, part):
     return W / W.sum(1, keepdims=True)
 
 
-def coarse(R, T, km, count):
+def coarse(R, T, km, count, dear=None):
+    """the same with about `count` triangles, that are taken last from the corners that are `dear`"""
     m = bpy.data.meshes.new("c")
     m.from_pydata([tuple(p) for p in R.astype(float)], [], T.tolist())
     m.polygons.foreach_set("material_index", km.astype(np.int32))
@@ -235,6 +248,12 @@ def coarse(R, T, km, count):
     d = ob.modifiers.new("d", "DECIMATE")
     d.ratio = count / len(T)
     d.use_symmetry = False
+    if dear is not None:
+        g = ob.vertex_groups.new(name="free")
+        g.add(np.where(~dear)[0].tolist(), 1.0, "REPLACE")
+        g.add(np.where(dear)[0].tolist(), 0.02, "REPLACE")
+        d.vertex_group = "free"
+        d.vertex_group_factor = 1.0
     e = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
     e.calc_loop_triangles()
     nt = len(e.loop_triangles)
@@ -374,36 +393,9 @@ def quat(m):
     )
 
 
-def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0, legs=1.05, hipx=0.93):
-    keep = {}
-
-    def also(v, t, S, names, B, j, o, part):
-        W = weights(v, t, S, names, B, j, o, part)
-        l = v.copy()
-        l[:, 0] = abs(l[:, 0])
-        out, J = relax(l, B, j)
-        out[:, 0] *= np.where(v[:, 0] < 0, -1, 1)
-        keep["J"] = J
-        keep["N"] = normals(out, t)
-        return np.concatenate([W, keep["N"]], 1), out
-
-    V, T, A, mats, P, B, j, o, part = dressed(sex, muscle, weight, jaw=jaw, hs=hs, also=also)
-    A[:, 4:7] = A[:, -3:]
-    W = A[:, -3 - len(BONES) : -3]
-    J = keep["J"]
-    R = raised(V, T, A, mats)
-    c = A[T].mean(1)
-    km = np.where(
-        c[:, 0] > 0,
-        mats[np.clip(np.round(np.median(A[T][:, :, 2], 1)).astype(int), 0, len(mats) - 1)],
-        np.where(c[:, 0] > LEVELS[0], RUBBER, SUIT),
-    )
-    N = normals(R, T)
-    # Past its rounded edge a panel is as smooth as the skin it was cut from.
-    smooth_skin = nrm(A[:, 4:7])
-    edge = (c[:, 0] > 0) & ((c[:, 0] < LEVELS[-2]) | (c[:, 1] < 0.0014))
-    km = np.where(edge, km + KINDS, km)
-    # where each bone is, and how it was turned
+def bones_in(R, B, j, J, o, hs, legs, hipx, counts, hangs=0.0):
+    """the first part of a file: the build of a body, where each bone is and how it was turned.
+    The body was made with its arms out: when they hang, the shoulders come `hangs` metres down, and in."""
     I3 = np.eye(3)
     sh, el, wr = (B[k][0] for k in ("uarm", "farm", "hand"))
     hi, kn, an = (B[k][0] for k in ("thigh", "shin", "foot"))
@@ -445,7 +437,7 @@ def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0
         hip=(hi[0] * hipx, -0.018, 0),
         waist=waist - hips,
         back=mid - waist,
-        shoulder=(sh - mid) * [0.955, 1, 1],
+        shoulder=(sh - mid) * [0.955 - 2.2 * hangs, 1, 1] - [0, hangs, 0],
         neck=head - mid,
         thigh=B["thigh"][2] * legs,
         shin=B["shin"][2] * legs,
@@ -484,15 +476,50 @@ def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0
         + struct.pack("<3i", len(nums), len(BONES), len(counts))
         + struct.pack(f"<{len(nums)}i", *[int(round(x * 1e6)) for x in nums])
     )
-    write(name, out, R, T, km, N, W, counts, smooth_skin, (hi[1] + H * 0.80, 0.034 * sh[0] / 0.17))
     print({k: np.round(v, 3) for k, v in build.items()}, "neck foot", np.round(foot_neck, 3))
+    return out
 
 
-def write(name, out, R, T, km, N, W, counts, smooth_skin=None, marked=None):
+def made(sex, muscle, weight, name, counts=(52000, 14000, 1600), jaw=1.0, hs=1.0, legs=1.05, hipx=0.93):
+    keep = {}
+
+    def also(v, t, S, names, B, j, o, part):
+        W = weights(v, t, S, names, B, j, o, part)
+        l = v.copy()
+        l[:, 0] = abs(l[:, 0])
+        out, J = relax(l, B, j)
+        out[:, 0] *= np.where(v[:, 0] < 0, -1, 1)
+        keep["J"] = J
+        keep["N"] = normals(out, t)
+        return np.concatenate([W, keep["N"]], 1), out
+
+    V, T, A, mats, P, B, j, o, part = dressed(sex, muscle, weight, jaw=jaw, hs=hs, also=also)
+    A[:, 4:7] = A[:, -3:]
+    W = A[:, -3 - len(BONES) : -3]
+    J = keep["J"]
+    R = raised(V, T, A, mats)
+    c = A[T].mean(1)
+    km = np.where(
+        c[:, 0] > 0,
+        mats[np.clip(np.round(np.median(A[T][:, :, 2], 1)).astype(int), 0, len(mats) - 1)],
+        np.where(c[:, 0] > LEVELS[0], RUBBER, SUIT),
+    )
+    N = normals(R, T)
+    # Past its rounded edge a panel is as smooth as the skin it was cut from.
+    smooth_skin = nrm(A[:, 4:7])
+    edge = (c[:, 0] > 0) & ((c[:, 0] < LEVELS[-2]) | (c[:, 1] < 0.0014))
+    km = np.where(edge, km + KINDS, km)
+    out = bones_in(R, B, j, J, o, hs, legs, hipx, counts)
+    sh, hi = B["uarm"][0], B["thigh"][0]
+    H = sh[1] - hi[1]
+    write(name, out, R, T, km, N, W, counts, smooth_skin, (hi[1] + H * 0.80, 0.034 * sh[0] / 0.17))
+
+
+def write(name, out, R, T, km, N, W, counts, smooth_skin=None, marked=None, dear=None):
     """three finenesses of a body after what `out` says about its bones, and the file"""
     lods = []
     for n in counts:
-        p, ix, k, near = coarse(R, T, km, n)
+        p, ix, k, near = coarse(R, T, km, n, dear if n > 20000 else None)
         lift = np.full(len(p), 0.0012)
         nr = N[near]
         Wn = W[near]

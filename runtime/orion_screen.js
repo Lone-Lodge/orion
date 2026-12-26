@@ -7,7 +7,7 @@
 // already in the first picture: `first(exports)` is called right before it.
 
 // The numbers of runtime/screen.h.
-const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
+const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18, turn: 19 };
 const COMMANDS = { a: 1, c: 2, x: 3 };
 const KEYS = [null,
   ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `Key${c}`),
@@ -19,13 +19,14 @@ const KEYS = [null,
   'ShiftRight', 'ControlRight', 'AltRight', 'CapsLock',
   ...'0123456789'.split('').map((c) => `Numpad${c}`),
   'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadEnter', 'NumpadDecimal', 'IntlBackslash'];
-// After the keys come the sixteen buttons of a pad, in the order the browser has them, and
-// the left stick up, down, left and right.
+// After the keys come the sixteen buttons of a pad, in the order the browser has them, the left
+// stick up, down, left and right, and the touch pad of one that has it.
 const PAD = KEYS.length;
 
 // The canvas: how large it is, and what is done in it.
 function screenWindow(canvas) {
-  const events = [], held = new Set();
+  const events = [], held = new Set(), BY = { pad: 0, finger: 1, keys: 2 };   // as in runtime/screen_events.h
+  let usedBy = BY.pad;
   let now = {}, stops = null;
   const scale = () => devicePixelRatio || 1;
   const add = (kind, key = 0, x = 0, y = 0, text = '') => {
@@ -33,9 +34,10 @@ function screenWindow(canvas) {
     if (last && last.kind === kind && last.key === key) {
       // Many small moves are one move.
       if (kind === EVENT.move || kind === EVENT.fingerMove) events.pop();
-      if (kind === EVENT.look) { events.pop(); x += last.x; y += last.y; }
+      if (kind === EVENT.look || kind === EVENT.turn) { events.pop(); x += last.x; y += last.y; }
     }
-    if (kind === EVENT.keyDown) held.add(key);
+    if (kind === EVENT.fingerDown) usedBy = BY.finger;
+    if (kind === EVENT.keyDown) { held.add(key); usedBy = key < PAD ? BY.keys : BY.pad; }
     if (kind === EVENT.keyUp) held.delete(key);
     if (kind === EVENT.blur) held.clear();
     if (events.length >= 512) events.shift();
@@ -119,6 +121,7 @@ function screenWindow(canvas) {
     for (const pad of all) {
       if (!pad || pad.mapping !== 'standard') continue;
       for (let i = 0; i < 16; i++) if (pad.buttons[i]?.pressed) down |= 1 << i;
+      if (pad.buttons[17]?.pressed) down |= 1 << 20;
       const [x, y] = pad.axes;
       down |= (y < -0.5) << 16 | (y > 0.5) << 17 | (x < -0.5) << 18 | (x > 0.5) << 19;
       // Of several pads, the one that is pushed the most, and up is more.
@@ -134,8 +137,102 @@ function screenWindow(canvas) {
       if (x !== sticksBefore[i] || y !== sticksBefore[i + 1]) add(EVENT.stick, 1 + i / 2, x, y);
       [sticksBefore[i], sticksBefore[i + 1]] = [x, y];
     }
-    for (let i = 0; i < 20; i++) if ((down ^ padsBefore) >> i & 1) add(down >> i & 1 ? EVENT.keyDown : EVENT.keyUp, PAD + i);
+    for (let i = 0; i < 21; i++) if ((down ^ padsBefore) >> i & 1) add(down >> i & 1 ? EVENT.keyDown : EVENT.keyUp, PAD + i);
     padsBefore = down;
+    told.fresh = true;
+  };
+
+  // What one pad says and is to do, for runtime/pads.h. By itself a browser only lets a pad shake.
+  // One from Sony that somebody has picked in the browser's own box (WebHID) also gives its touch
+  // pad and how it is turned, and takes light and stiff triggers.
+  const SONY = 0x054c, told = { fresh: false, raw: [], looked: false, turns: false };
+  const kindOf = (id) => (/054c/i.test(id) ? (/0ce6|0df2/i.test(id) ? 2 : 3) : /057e/i.test(id) ? 4 : /045e|xbox|xinput/i.test(id) ? 1 : 5);
+  const here = () => [...navigator.getGamepads?.() ?? []].filter((pad) => pad && pad.mapping === 'standard' && pad.index < 8);
+  const rawOf = (pad) => (/054c/i.test(pad.id) ? told.raw[here().filter((other) => /054c/i.test(other.id)).indexOf(pad)] : undefined);
+  const turned = (yaw, pitch, ms) => {
+    if (told.turns && document.hasFocus() && Math.hypot(yaw, pitch) > 0.01) add(EVENT.turn, 0, -yaw * ms * 10, pitch * ms * 10);
+  };
+  const listen = async (device) => {
+    if (told.raw.some((r) => r.device === device)) return;
+    if (!device.opened) await device.open();
+    const raw = { device, report: null, last: null, loose: null, at: 0 };
+    told.raw.push(raw);
+    device.addEventListener('inputreport', ({ reportId, data }) => {
+      const now = performance.now(), far = { 0x31: 1, 0x11: 2 }[reportId], sense = [0x0ce6, 0x0df2].includes(device.productId);
+      raw.far = far !== undefined || data.byteLength < 48;
+      raw.report = new Uint8Array(data.byteLength + 1);
+      raw.report[0] = reportId;
+      raw.report.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), 1);
+      const at = (far || 0) + (sense ? 15 : 12), radians = 2000 / 32768 * Math.PI / 180;
+      if (data.byteLength >= 48 && now - raw.at < 100) turned(data.getInt16(at + 2, true) * radians, data.getInt16(at, true) * radians, now - raw.at);
+      raw.at = now;
+    });
+  };
+  const send = (raw, report) => { if (raw.device.opened) raw.device.sendReport(report[0], report.subarray(1)).catch(() => {}); };
+  const look = () => {
+    if (told.looked || !navigator.hid) return;
+    told.looked = true;
+    navigator.hid.getDevices().then((all) => all.filter((d) => d.vendorId === SONY).forEach((d) => listen(d).catch(() => {}))).catch(() => {});
+    navigator.hid.addEventListener('disconnect', ({ device }) => { told.raw = told.raw.filter((r) => r.device !== device); });
+  };
+  // Nothing shakes or pushes back behind another window.
+  const rest = () => {
+    for (const pad of here()) pad.vibrationActuator?.reset?.()?.catch?.(() => {});
+    for (const raw of told.raw) if (raw.loose) send(raw, raw.loose);
+    try { navigator.vibrate?.(0); } catch { /* not allowed here */ }
+  };
+  const padTalk = {
+    // Ten numbers for each: place, kind, what shakes, buttons, sticks, triggers.
+    read: (into) => {
+      look();
+      told.fresh = false;
+      const all = here(), front = document.hasFocus();
+      all.forEach((pad, n) => {
+        let down = 0;
+        for (let i = 0; i < 16; i++) if (pad.buttons[i]?.pressed) down |= 1 << i;
+        if (pad.buttons[17]?.pressed) down |= 1 << 20;
+        const motors = pad.vibrationActuator, shakes = !motors ? 0 : motors.effects?.includes('trigger-rumble') ? 3 : 1;
+        const says = [down, pad.axes[0], -pad.axes[1], pad.axes[2], -pad.axes[3], pad.buttons[6]?.value ?? 0, pad.buttons[7]?.value ?? 0];
+        into.set([pad.index, kindOf(pad.id), shakes, ...says.map((v) => (front ? v : 0))], n * 10);
+      });
+      return all.length;
+    },
+    fresh: () => told.fresh,
+    by: () => usedBy,
+    report: (index) => { const pad = here().find((p) => p.index === index), raw = pad && rawOf(pad); return raw?.report ? raw : null; },
+    write: (index, report, loose) => { const raw = padTalk.report(index); if (raw) { raw.last = report; raw.loose = loose; if (document.hasFocus()) send(raw, report); } },
+    shake: (index, deep, fine, left, right) => {
+      const motors = here().find((p) => p.index === index)?.vibrationActuator;
+      if (!motors?.playEffect || !document.hasFocus()) return;
+      const how = { duration: 5000, strongMagnitude: deep, weakMagnitude: fine, leftTrigger: left, rightTrigger: right };
+      const done = deep || fine || left || right ? motors.playEffect(motors.effects?.includes('trigger-rumble') ? 'trigger-rumble' : 'dual-rumble', how) : motors.reset();
+      done?.catch?.(() => {});
+    },
+    // A telephone's shaker is on or off, so a weak shake is many short ones.
+    phone: (strength, ms) => {
+      const on = Math.max(6, Math.round(24 * strength)), short = [];
+      for (let t = 0; t < ms && short.length < 200; t += 24) short.push(Math.min(on, ms - t), 24 - on);
+      try { navigator.vibrate?.(strength > 0.7 || ms < 24 ? ms : short); } catch { /* not allowed here */ }
+    },
+    // The browser's box comes only when somebody has just pressed something.
+    ask: () => {
+      const may = navigator.hid && (document.permissionsPolicy ?? document.featurePolicy)?.allowsFeature('hid') !== false;
+      if (!may || !navigator.userActivation?.isActive) return may ? 1 : 0;
+      navigator.hid.requestDevice({ filters: [{ vendorId: SONY }] }).then((all) => Promise.all(all.map(listen))).catch(() => {});
+      return 1;
+    },
+    turns: (on) => {
+      told.turns = on;
+      look();
+      if (!on || told.moves) return;
+      told.moves = (e) => {
+        const r = e.rotationRate, a = (screen.orientation?.angle ?? 0) * Math.PI / 180;
+        if (r?.beta == null) return;
+        const x = r.beta * Math.PI / 180, y = r.gamma * Math.PI / 180;
+        turned(Math.sin(a) * x + Math.cos(a) * y, Math.cos(a) * x - Math.sin(a) * y, e.interval || 16);
+      };
+      addEventListener('devicemotion', told.moves);
+    },
   };
   const at = (e) => [e.offsetX * scale(), e.offsetY * scale()];
   const button = (e) => [1, 3, 2, 4, 5][e.button] || 1;
@@ -150,12 +247,38 @@ function screenWindow(canvas) {
     keeps = on;
     if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
   };
+  // All of the page fills the screen, for what a telephone writes in stands beside the canvas,
+  // and the canvas fills the page. A browser allows it only shortly after somebody has pressed.
+  let wantsAll = false, styleBefore = null;
+  const fillNow = () => {
+    if (!wantsAll || document.fullscreenElement) return;
+    wantsAll = false;
+    Promise.resolve(document.documentElement.requestFullscreen?.()).catch(() => {});
+  };
+  const fill = (on) => {
+    wantsAll = on;
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (on && navigator.userActivation?.isActive) fillNow();
+  };
+  const filled = () => {
+    if (document.fullscreenElement && styleBefore === null) {
+      styleBefore = canvas.style.cssText;
+      canvas.style.cssText += ';position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;z-index:2147483647';
+    } else if (!document.fullscreenElement && styleBefore !== null) {
+      canvas.style.cssText = styleBefore;
+      styleBefore = null;
+    }
+    fit();
+  };
   const open = (keys = []) => {
     if (stops) stops.abort();
     stops = new AbortController();
     fit();
     events.length = 0;
     for (const key of keys) add(EVENT.keyDown, key);
+    on(globalThis, 'blur', rest);
+    on(globalThis, 'pagehide', rest);
+    on(globalThis, 'focus', () => { for (const raw of told.raw) if (raw.last) send(raw, raw.last); });
     padsBefore = keys.reduce((all, key) => key >= PAD ? all | 1 << key - PAD : all, 0);
     paper?.remove();   // it listened for the one before
     paper = null;
@@ -169,6 +292,8 @@ function screenWindow(canvas) {
       if (first(e)) add(EVENT.move, 0, ...at(e));
     });
     on(canvas, 'pointerdown', (e) => {
+      // An iPhone tells how it is turned only when it is asked in a press.
+      if (told.turns) globalThis.DeviceMotionEvent?.requestPermission?.().catch(() => {});
       const [x, y] = at(e), write = e.pointerType !== 'mouse' && shown.some((f) => x >= f[0] && y >= f[1] && x < f[0] + f[2] && y < f[1] + f[3]);
       if (write) {
         paperOf().style.left = `${e.clientX}px`;
@@ -192,7 +317,9 @@ function screenWindow(canvas) {
         fingers[fingers.indexOf(e.pointerId)] = null;
       }
       if (first(e)) add(EVENT.up, button(e), ...at(e));
+      fillNow();
     };
+    on(document, 'fullscreenchange', filled);
     on(canvas, 'pointerup', lifted);
     on(canvas, 'pointercancel', lifted);
     on(canvas, 'contextmenu', (e) => e.preventDefault());
@@ -219,8 +346,8 @@ function screenWindow(canvas) {
     });
   };
   return {
-    open, fit, keep, pads, scale, held, copy,
-    close: () => { keep(false); if (stops) stops.abort(); paper?.remove(); },
+    open, fit, keep, fill, pads, padTalk, scale, held, copy,
+    close: () => { keep(false); rest(); if (told.moves) removeEventListener('devicemotion', told.moves); if (stops) stops.abort(); paper?.remove(); },
     begin: () => { shown = fields; fields = []; asked--; },
     field: (...box) => { fields.push(box); },
     // The program may not have seen yet that the field was touched.
@@ -232,7 +359,8 @@ function screenWindow(canvas) {
 
 // The pixels of `layers` by the numbers of PIXELS_... in runtime/screen.h, and what a card has to have for them.
 const LAYERS = [['rgba8unorm-srgb'], ['rgba8unorm'], ['bc7-rgba-unorm-srgb', 'texture-compression-bc'], ['bc5-rg-unorm', 'texture-compression-bc'],
-  ['astc-4x4-unorm-srgb', 'texture-compression-astc'], ['eac-rg11unorm', 'texture-compression-etc2']];
+  ['astc-4x4-unorm-srgb', 'texture-compression-astc'], ['eac-rg11unorm', 'texture-compression-etc2'],
+  ['bc7-rgba-unorm', 'texture-compression-bc'], ['astc-4x4-unorm', 'texture-compression-astc']];
 
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
@@ -474,11 +602,16 @@ function screenCard(device, adapter, canvas, canWait) {
       const texture = device.createTexture({ size: [width, height, layers], mipLevelCount: levels, format: name, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
       return keep({ kind: 2, number: ++numbers, format: name, side: format < 2 ? 1 : 4, width, height, texture, view: texture.createView({ dimension: '2d-array' }) });
     },
-    layersFill(id, layer, mipLevel, from, offset, bytesPerRow) {
-      const it = things[id], part = (whole) => Math.ceil(Math.max(whole >> mipLevel, 1) / it.side) * it.side;
+    layersFill(id, layer, mipLevel, from, offset, bytesPerRow, top, high) {
+      const it = things[id], whole = (side) => Math.ceil(side / it.side) * it.side;
       passEnd();
       things[from].given = sends;
-      commands().copyBufferToTexture({ buffer: things[from].buffer, offset, bytesPerRow }, { texture: it.texture, mipLevel, origin: [0, 0, layer] }, [part(it.width), part(it.height)]);
+      commands().copyBufferToTexture({ buffer: things[from].buffer, offset, bytesPerRow }, { texture: it.texture, mipLevel, origin: [0, top, layer] }, [whole(Math.max(it.width >> mipLevel, 1)), whole(high)]);
+    },
+    picturePart(to, x, y, from, fromX, fromY, width, height) {
+      if (clear) passBegin();
+      passEnd();
+      commands().copyTextureToTexture({ texture: thing(from).texture, origin: [fromX, fromY] }, { texture: thing(to).texture, origin: [x, y] }, [width, height]);
     },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
@@ -855,6 +988,7 @@ async function orionScreen(canvas, wasm, write, carrier, first) {
 async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
   const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
+  host.module = module;
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
   // A page may not stand still, so what waits for the card stops the program and goes on
   // with it later. Not every browser can yet.
@@ -899,6 +1033,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
     window_keep_mouse: (on) => page.keep(!!on),
+    window_fill: (on) => page.fill(!!on),
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,
     window_height: () => canvas.height,
@@ -913,6 +1048,21 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     window_copy: (at, n) => page.copy(text(at, n)),
     window_field: page.field,
     window_writes: (yes) => page.writes(yes),
+    pads_fresh: () => (page.padTalk.fresh() ? 1 : 0),
+    pads_read: (at) => page.padTalk.read(new Float64Array(host.memory.buffer, at, 80)),
+    pads_by: () => page.padTalk.by(),
+    pads_ask: () => page.padTalk.ask(),
+    pads_ms: () => performance.now(),
+    pads_turns: (on) => page.padTalk.turns(!!on),
+    pad_far: (index) => (page.padTalk.report(index)?.far ? 1 : 0),
+    pad_report: (index, at, room) => {
+      const said = page.padTalk.report(index)?.report?.subarray(0, room);
+      if (said) bytes(at, said.length).set(said);
+      return said ? said.length : 0;
+    },
+    pad_write: (index, at, loose, n) => page.padTalk.write(index, bytes(at, n).slice(), bytes(loose, n).slice()),
+    pad_shake: (index, deep, fine, left, right) => page.padTalk.shake(index, deep, fine, left, right),
+    phone_shake: (strength, ms) => page.padTalk.phone(strength, ms),
     event_text: (at, room) => answer(page.now.text, at, room),
     card_open: (withWindow, width, height) => { if (card) card.open(withWindow, width, height); return card ? 1 : 0; },
     card_says: (at, room) => answer(says, at, room),
@@ -948,7 +1098,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       says = id;
       return 0;
     },
-    card_layers_fill: (id, layer, level, from, at, row) => card.layersFill(id, layer, level, from, at, row),
+    card_layers_fill: (...what) => card.layersFill(...what),
+    card_picture_part: (to, x, y, from, fromX, fromY, width, height) => card.picturePart(to, x, y, from, fromX, fromY, width, height),
     // Only the first picture waits half way. After it the page may call into the program, and what
     // is new is waited for between two pictures. No promise, and the program is not stopped.
     card_ready: canWait ? new WebAssembly.Suspending(() => (hasPicture ? undefined : card.shadersReady())) : () => {},

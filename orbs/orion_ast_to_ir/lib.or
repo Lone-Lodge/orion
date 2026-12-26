@@ -796,6 +796,9 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # `number` was settled by the pass, so the message says the word
                 # the person wrote. A generic's type variable promises nothing.
                 ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
+                told = read_as_wanted(current_fn, er.id, ann_ir)
+                current_fn = told.function
+                er = ConvResult{function: current_fn, scope: current_scope, id: told.id}
                 if wants_reals(current_fn, er.id, ann_ir):
                     reals = list_as_real(current_fn, er.id, ann_ir, stmt)
                     current_fn = reals.function
@@ -837,6 +840,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # error instead of cryptic LLVM IR rejection.
                     alloca_inst = current_fn.instructions[ptr_id]
                     slot_type = alloca_inst.type_text
+                    current_fn = read_as_wanted(current_fn, er.id, slot_type).function
+                    er = ConvResult{..er, function: current_fn}
                     if wants_reals(current_fn, er.id, slot_type):
                         reals = list_as_real(current_fn, er.id, slot_type, stmt)
                         current_fn = reals.function
@@ -1007,7 +1012,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # runtime checker which traps (clear message + exit 70) when it's false.
         # Previously these parsed but had no lowering, so they were dropped.
         if already_done is 0 and (is_require_stmt or is_ensure_stmt):
-            cr = ast_expr_to_ir(current_fn, current_scope, get(stmt, "expr"))
+            cr = ast_expr_to_ir(current_fn, current_scope, as_truth(get(stmt, "expr")))
             refuse_non_truth(cr.function, cr.id, if is_require_stmt then "require" else "ensure", get(stmt, "expr"))
             # Kravet bar sin PLATS: trappen sager "require failed at fil:rad"
             # (+ lokalerna i tracade byggen) - felet forklarar sig sjalvt.
@@ -1377,12 +1382,45 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # The `number` boundary, index side: a whole number where the runtime
 # wants an integer index or bound is demoted exactly (fptosi; whole
 # values below 2^53 are unchanged).
+# Nobody has said what `get_list(t, "k")[0]` is. Where a number is wanted it is one, read as
+# the whole word it is: taken for an address first, a page would keep half of it.
+define read_as_wanted(fn_value: IRFn, value_id: number, want: text) -> PushResult:
+    given = PushResult{function: fn_value, id: value_id}
+    if value_id < 0 or not is_number_ir(want) or is_block_terminated(fn_value) is 1: return given
+    was = fn_value.instructions[value_id]
+    if was.op is "slot_get": return slot_told(fn_value, value_id, want)
+    if was.op is not "list_at" or was.type_text is not "dyn": return given
+    held = if is_real_ir(want) then "f64" else "i64"
+    place = ir_fn_push(fn_value, ir_declared_alloca("list:{held}"))
+    kept = ir_fn_push(place.function, ir_store(place.id, was.value))
+    xs = ir_fn_push(kept.function, ir_load(place.id, "list:{held}"))
+    ir_fn_push(xs.function, Inst{..was, type_text: held, value: xs.id})
+
+# A slot does not say what lies in it, so what it is read as says so: a number or a truth
+# is read as one, not as a text. In a generic function a number may be anything.
+define slot_told(fn_value: IRFn, value_id: number, want: text) -> PushResult:
+    if want is "i64" and slot_has(otir_k1("gen", fn_value.name)): return PushResult{function: fn_value, id: value_id}
+    was = fn_value.instructions[value_id]
+    edit told = fn_value
+    told.instructions[value_id] = if is_real_ir(want) then ir_slot_get_real(was.value) else Inst{..ir_slot_get_int(was.value), type_text: want}
+    PushResult{function: told, id: value_id}
+
+define is_from_slot(fn_value: IRFn, value_id: number) -> truth:
+    value_id >= 0 and is_block_terminated(fn_value) is 0 and fn_value.instructions[value_id].op is "slot_get"
+
+# Two sides of an operator: what comes out of a slot is what the other side is.
+define told_by_other(fn_value: IRFn, slot_id: number, other_id: number) -> IRFn:
+    t = get_value_type(fn_value, other_id)
+    if is_from_slot(fn_value, slot_id) and is_number_ir(t) then slot_told(fn_value, slot_id, t).function else fn_value
+
 # Coerce a value to a list's element class: a whole one is promoted, a
 # fraction never cut. An unknown element class leaves the value alone.
 # What a function handed over without a type answers is only a word. Where a
 # generic function gives it as its own answer, that says what it is.
 # A list of whole numbers becomes one of what the answer is said to hold.
-define answer_as_declared(made: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+define answer_as_declared(given: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+    told = read_as_wanted(given.function, given.id, answer)
+    made = ConvResult{..given, function: told.function, id: told.id}
     if is_block_terminated(made.function) is 0 and wants_reals(made.function, made.id, answer):
         reals = list_as_real(made.function, made.id, answer, node)
         return ConvResult{function: reals.function, scope: made.scope, id: reals.id}
@@ -1611,6 +1649,22 @@ define sc_truth(v: text) -> table:
 
 define sc_if(word: text, cond: table, then_e: table, else_e: table, from: table) -> table:
     {"kind": "If", "word": word, "cond": cond, "then": then_e, "else": else_e, "line": dfv_line(from), "col": dfv_col(from)}
+
+# A slot does not say what lies in it, but where a truth has to stand it is one.
+define as_truth(node: table) -> table:
+    kind = get(node, "kind")
+    if kind is "Call" and get(node, "callee") is "slot_get" and length(get_list(node, "args")) is 1: return read_from_slot(node, "truth")
+    if kind is "Binary" and (get(node, "op") is "and" or get(node, "op") is "or"):
+        edit both = node
+        both["left"] = as_truth(get(node, "left"))
+        both["right"] = as_truth(get(node, "right"))
+        return both
+    node
+
+define read_from_slot(node: table, t: text) -> table:
+    edit read = node
+    read["read_as"] = t
+    read
 
 # The machine takes any word as a condition, and a text or a list is never
 # zero, so only a truth may stand there.
@@ -2133,7 +2187,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # The short-circuit `false` is a TRUTH, not the number zero. Written as
         # a bare `0` it made `a and b` an if whose branches disagreed the
         # moment comparisons started answering `truth`.
-        return ast_if_to_ir(fn_value, scope, sc_if("and", get(node, "left"), get(node, "right"), sc_truth("0"), node))
+        return ast_if_to_ir(fn_value, scope, sc_if("and", get(node, "left"), as_truth(get(node, "right")), sc_truth("0"), node))
     if op is "or":
         # Emit `left` ONCE and bind it to a temp, then branch on the temp -
         # `sc_if(left, left, right)` would DUPLICATE the left AST and blow up
@@ -2151,7 +2205,9 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         or_ref = {"kind": "Ident", "name": or_tmp}
         return ast_if_to_ir(or_fn, or_scope, sc_if("or", or_ref, or_ref, get(node, "right"), node))
     left_result = ast_expr_to_ir(fn_value, scope, get(node, "left"))
-    right_result = ast_expr_to_ir(left_result.function, left_result.scope, get(node, "right"))
+    right_made = ast_expr_to_ir(left_result.function, left_result.scope, get(node, "right"))
+    right_told = told_by_other(right_made.function, right_made.id, left_result.id)
+    right_result = ConvResult{..right_made, function: told_by_other(right_told, left_result.id, right_made.id)}
     left_type = get_value_type(right_result.function, left_result.id)
     right_type = get_value_type(right_result.function, right_result.id)
     either_text = left_type is "text" or right_type is "text"
@@ -2312,7 +2368,8 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     #    same count (the outer if had emitted nothing yet) and collided
     #    on if_N_then/else/merge - invalid IR (duplicate blocks, tangled
     #    phi predecessors) whenever an if-expression sat in a condition.
-    cond_r = ast_expr_to_ir(fn_value, scope, cond_node)
+    asked_r = ast_expr_to_ir(fn_value, scope, as_truth(cond_node))
+    cond_r = if is_from_slot(asked_r.function, asked_r.id) then ConvResult{..asked_r, function: slot_told(asked_r.function, asked_r.id, "truth").function} else asked_r
     # What stands before `or` is asked about where it is written.
     cond_word = if has(node, "word") then get(node, "word") else "if"
     if cond_word is not "or":
@@ -2364,6 +2421,8 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit result_fn = pr_merge_lbl.function
     if then_terminated is 0 and else_terminated is 0:
         both_have_value = then_r.id >= 0 and else_r.id >= 0
+        if both_have_value:
+            result_fn = told_by_other(told_by_other(result_fn, else_r.id, then_r.id), then_r.id, else_r.id)
         if both_have_value and not (is_unread and answers_differ(result_fn, then_r.id, else_r.id)):
             then_type = get_value_type(result_fn, then_r.id)
             else_type = get_value_type(result_fn, else_r.id)
@@ -2887,7 +2946,8 @@ define apart_either(name: text, orb: text) -> text:
 
 # Does `name(..)` with that many values call a function here, though a type has a
 # choice of that name? The orb's own function does. So does a builtin, or a function
-# the orb sees, when no choice it sees takes that many.
+# the orb sees, when no choice it sees takes that many. `stone()` is the function: a choice
+# that holds nothing is written without `()`.
 define apart_calls_fn(name: text, count: number, orb: text) -> truth:
     kinds = apart_owners("choice", name)
     if length(kinds) is 0:
@@ -2899,7 +2959,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
         return false
     loop one in kinds:
         seen = one is orb or (slot_has(otir_k3("apartgives", "choice", name, one)) and otir_sees(orb, one))
-        if seen and slot_get_number(otir_k2("aparttakes", name, one)) is count:
+        if seen and count > 0 and slot_get_number(otir_k2("aparttakes", name, one)) is count:
             return false
     true
 
@@ -4403,7 +4463,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 
 define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     op = get(node, "op")
-    operand_r = ast_expr_to_ir(fn_value, scope, get(node, "operand"))
+    operand_r = ast_expr_to_ir(fn_value, scope, if op is "not" then as_truth(get(node, "operand")) else get(node, "operand"))
     if op is "neg" or op is "bnot":
         operand_type = get_value_type(operand_r.function, operand_r.id)
         if is_ptr_ir_type(operand_type):
@@ -4994,7 +5054,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # also true (evaluated with the arm's bindings in scope). A failed guard
         # falls through to the next arm's test.
         if has(arm, "guard"):
-            guard_r = ast_expr_to_ir(current_fn, body_scope, get(arm, "guard"))
+            guard_r = ast_expr_to_ir(current_fn, body_scope, as_truth(get(arm, "guard")))
             refuse_non_truth(guard_r.function, guard_r.id, "if", get(arm, "guard"))
             current_fn = guard_r.function
             body_scope = guard_r.scope
@@ -5164,12 +5224,14 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                 # pointer kind (text/list/struct) where a DIFFERENT concrete kind
                 # is declared is a type error. map/fn/generic fields = wildcard;
                 # an unreliable value (slot_get/map-get) is skipped.
+                is_open = tv_slot(gens, if has(prov, "src") then get(prov, "src") else src) >= 0
+                if is_from_slot(current_fn, matched_id) and is_number_ir(decl_field_type) and not is_open:
+                    current_fn = slot_told(current_fn, matched_id, decl_field_type).function
                 if wants_reals(current_fn, matched_id, decl_field_type):
                     reals = list_as_real(current_fn, matched_id, decl_field_type, node)
                     current_fn = reals.function
                     matched_id = reals.id
                 fld_val_ty = get_value_type(current_fn, matched_id)
-                is_open = tv_slot(gens, if has(prov, "src") then get(prov, "src") else src) >= 0
                 # The `number` boundary, field side: a whole-number value
                 # into an f64-declared field is promoted like an argument.
                 if is_real_ir(decl_field_type) and is_number_ir(fld_val_ty):
@@ -5601,11 +5663,17 @@ define argument_at(node: table, index: number) -> table:
 # map/fn/generic params stay wildcards; an arg whose static type is
 # unreliable (slot_get/map get, traced through phis) is skipped so the
 # dynamic-storage idiom never false-positives.
-define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: text, index: number, node: table) -> PushResult:
+define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text, index: number, node: table) -> PushResult:
     want_key = "otir:paramtype:" + callee_g + ":{index}"
     if not slot_has(want_key):
-        return PushResult{function: fn_value, id: value_id}
+        return PushResult{function: given, id: given_id}
     want = slot_get(want_key)
+    # One without a type, or of any type, promises nothing.
+    says = slot_get("otir:psrc:" + callee_g + ":{index}", "")
+    is_told = want is not "i64" or says is "number" or says is "i64" or says is "int" or not is_from_slot(given, given_id)
+    told = if is_told then read_as_wanted(given, given_id, want) else PushResult{function: given, id: given_id}
+    fn_value = told.function
+    value_id = told.id
     got = get_value_type(fn_value, value_id)
     # Without a type a parameter is a number, and the address of anything else is one.
     given_kind = concrete_ptr_kind(got)
@@ -6402,8 +6470,11 @@ define tv_unify(src: text, actual: text, gens: [text], binds: [text]) -> [text]:
             out = tv_unify(inner_src, extract_list_elem(actual), gens, out)
         return out
     if starts_text(src, "fn="):
-        # What a function answers is known when it is something that is pointed at.
-        answer = fn_answer(actual)
+        # What a function answers is known when it is something that is pointed at, or a fraction.
+        sig = fn_registers(actual)
+        real = is_signed_fn(actual) and byte_at(sig, bytes_count(sig) - 1) is 114
+        said = fn_answer(actual)
+        answer = if said is "" and real then "f64" else said
         return if answer is "" then out else tv_unify(text_after(src, 3), answer, gens, out)
     args = generic_args(src)
     if length(args) > 0:
@@ -6510,7 +6581,7 @@ define fn_type_text(params: [text], ret: text) -> text:
         sig = sig + (if is_real_ir(p) then "r" else "w")
     sig = sig + (if is_real_ir(ret) then ".r" else ".w")
     if contains(sig, "r"):
-        return "fn:" + sig + (if storage_is_ptr(ret) or ret is "truth" then "=" + ret else "")
+        return "fn:" + sig + (if storage_is_ptr(ret) or ret is "truth" or ret is "f32" then "=" + ret else "")
     if storage_is_ptr(ret) or ret is "truth" then "fn=" + ret else "fn"
 
 define is_fn_type(t: text) -> truth:
@@ -11399,6 +11470,8 @@ define num_note_answer_tv(fn_decl: table):
             loop q in get_list(fn_decl, "params"):
                 if tv >= 0 and has(q, "type") and num_open_level(get_map(q, "type"), gens[tv]) >= 0:
                     num_tell(num_k_note("answertv", owner, get(p, "name")), gens[tv])
+            if tv >= 0 and has(fn_decl, "ret") and num_open_level(get_map(fn_decl, "ret"), gens[tv]) >= 0:
+                num_tell(num_k_note("answertv", owner, get(p, "name")), gens[tv])
 
 # `f(x)` on a function held here: remember what each position gets.
 define num_scan_handed_call(name: text, args: [table], fn_name: text):
@@ -11692,6 +11765,7 @@ define num_is_number(t: table) -> truth:
 define num_mark(key: text):
     if not slot_has(key):
         slot_set(key, 1)
+        if slot_has("drv:reals"): print_line("{slot_get("num:now", "")} makes {key} real")
         num_learnt(key)
 
 # Who asked about the owner of `key` is to be gone through again.
@@ -13761,6 +13835,7 @@ define num_pass(program: table) -> table:
             again = "num:again:{get_or(d, "name", "")}"
             if get(d, "kind") is "Fn" and not all and slot_int_or_zero(again) is 0: continue
             slot_set(again, 0)
+            if slot_has("drv:reals"): slot_set("num:now", "{rounds} {get_or(d, "name", "")}")
             if rounds is 0: slot_set("num:asking", get_or(d, "name", ""))
             # Without fractions all that is left to learn is what a handed
             # function is called with (`fttype`, `fttv`).

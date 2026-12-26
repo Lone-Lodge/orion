@@ -26,14 +26,16 @@ speak(edit s)                       # once a turn of the game
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
-| recorded | `recording_in` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` |
-| how it comes and goes | `swell` `beat` |
+| recorded | `recording_in` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` |
+| how it comes and goes | `swell` `beat` `when_told` `strength` |
+| never twice the same | `vary` `one_of` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
 | notes and beats | `counted` `pitch_in` `plucked` `held_notes` `each_beats` |
-| put together | `blend` `shaped` `louder` `within` `moved` `fade` `smooth` `driven` `ring` `string_by` `echo` `later` `sides` |
-| what things sound like | `struck` `rubble` `dragged` of `stone` `wood` `metal` `glass` `earth` |
-| the speakers | `new_speakers` `speak` `play` `play_at` `is_playing` `hush` |
-| while it is heard | `set_dial` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
+| put together | `blend` `shaped` `louder` `within` `moved` `fade` `smooth` `driven` `ring` `string_by` `echo` `echo_by` `later` `later_by` `sides` |
+| what things sound like | `struck` `knocked` `rubble` `footstep` `dragged` `rolling` `hear_rubs` of `material_of` `stone` `wood` `metal` `glass` `earth` `wetted` |
+| the speakers | `new_speakers` `speak` `play` `play_at` `play_over` `is_playing` `hush` |
+| while it is heard | `set_dial` `tell` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
+| groups and zones | `set_loud` `loud_of` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
 | without speakers | `heard` `samples_of` `write_sound` `lasts` `steps_in` |
 
@@ -49,6 +51,16 @@ define engine() -> Sound:
     turning = dial("turning", 20)
     low_pass(driven(blend([saw_by(turning), square_by(within(turning, 0, 0.5))]), 3), 900)
 ```
+
+**Events** are what the game says once: `when_told("horn", 0.05, 0.9)` in a sound swells up and dies
+away each time the game calls `tell(edit s, id, "horn")`.
+
+**Chance** is settled when a sound is played. `vary(0.9, 1.1)` is a number between the two and
+`one_of([a, b, c])` one of the sounds, new each time `play` is called, so a hundred blows
+are a hundred different ones. What was not picked costs nothing.
+
+**A sound can follow another.** `strength(s)` is how strong `s` is just now, to open a filter or press
+something else down with. `echo_by` and `later_by` take a time that moves, for chorus and tape.
 
 ## Notes
 
@@ -79,6 +91,10 @@ wrong is silent, and the log says why; `read_squeezed` and `read_wav` hand you t
 play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
 without a gap, and `looped_by(engine, dial("speed", 1))` lets the game change its speed.
 
+`grains(take, place, speed)` makes a sound out of short pieces from one place in a recording: `place` goes from
+0 to 1 and stands still if you like, and `speed` changes the pitch alone. An engine recorded once
+from slow to fast becomes one that the game drives.
+
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
 comes from a place.
 
@@ -92,10 +108,23 @@ music take some 3 MB that way, and 30 MB as a .wav. Shorter ones are unpacked at
 is deeper than a short one and a thick one higher than a thin, by the same laws as real
 ones; stone is dull because it swallows its swings, and metal rings because it does not. A
 harder blow is brighter, not only louder, and one in the middle is not the same as one at
-the end. `rubble` is many
-such pieces, and `dragged` one that slides, with the dial `speed`. A material of your own
-is a `Material` with its seven numbers: the last two are what it weighs and how much sound it
-swallows, and make it a wall.
+the end. `rubble` is many such pieces.
+
+```orion
+floor = material_of("gravel")                      # the name the picture has for it, too
+_ = play_at(edit s, footstep(floor, 0.8), at)
+_ = play_at(edit s, knocked(wood(), size, floor, 3), at)
+hear_rubs(edit s, rubs)                            # all that slides and rolls, once a turn
+```
+
+`material_of` knows some twenty names (`material_names()`), and one it does not know is stone. Two things
+are heard in each: the shoe and the floor, the crate and what it falls on. Loose ground gives way
+and crunches, `wetted(floor, 0.7)` splashes. `dragged` and `rolling` have the dials `speed` and `press`.
+[`clatter`](../clatter/README.md) does all of it from what happens in `physics`.
+
+A material of your own is a `Material{..stone(), rings: 2}`: how fast sound runs in it, how it swallows its
+swings and how long it rings, how soft and rough it is, what it weighs, how much sound it
+takes away as a wall, and how loose, gritty and wet it is.
 
 ## Where it is heard
 
@@ -106,6 +135,34 @@ together rather than crackle.
 
 What rushes past is higher as it comes and lower as it goes: call `move_sound` once a turn, and
 `listen_from` for ears that move. A leap of more than 8 metres in a turn is a cut and changes no pitch.
+
+`play_over` is what is heard from all of a place and not from a point, as a sea or a crowd: around you when you
+are in it, and from its nearest edge when you are not.
+
+## Groups
+
+```orion
+song = play(edit s, music, 0.6, "music")
+set_loud(edit s, 0.5, "music")                     # what the player chose; without a name it is everything
+make_way(edit s, "music", "speech", 0.3)           # down to 0.3 while anybody speaks
+```
+
+A group is a name given when a sound is played. One that makes way goes down by how loud the other is heard,
+quickly down and slowly back, and `group_now` says where it is. What is at 0
+is not made at all, so it takes no time. A [`settings`](../settings/README.md) file says it for each group.
+
+## Zones
+
+```orion
+cave = Zone{..zone_at("cave", vec3(34, 2, 0), vec3(10, 6, 8)), soft: 2, bed: [drips],
+            room: some(Rings{seconds: 2.6, wet: 0.5, dull: 0.3}),
+            mix: [Mix{group: "rain", loud: 0.1, clear: 0.2}]}
+hear_zones(edit s, [forest, cave])                 # once a turn, after `listen_from`
+```
+
+A zone is a box in the world with a background (`bed`), a room and what it does to the groups: how loud they are and how
+much of their high pitches is left. It comes little by little over the last `soft` metres, and where two lie over
+each other the later in the list counts. Leave out `room` and `hear_walls` goes on telling how it rings.
 
 ## Walls and rooms
 
@@ -132,6 +189,7 @@ A few lines a turn are enough, for what they find is kept. Among a dozen walls i
 
 ## What it does not do
 
+- Plan a sound as boxes and wires in a window. It is text, and [`tune`](../tune/README.md) can be changed while it is heard.
 - Read .mp3 or Opus. Save them as .ogg (Vorbis) first.
 - Sound that goes through water, or shaped after the listener's own head.
 

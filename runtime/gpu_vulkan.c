@@ -45,7 +45,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
-    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
+    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
@@ -677,10 +677,11 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
 }
 
 static const VkFormat layer_formats[PIXELS_COUNT] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_BC7_SRGB_BLOCK,
-                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK};
+                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK,
+                                                      VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_UNORM_BLOCK};
 
 i64 gpu_takes(i64 format) {
-    return format < PIXELS_BC7 || (format == PIXELS_ASTC ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
+    return format < PIXELS_BC7 || (format == PIXELS_ASTC || format == PIXELS_ASTC_PLAIN ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
 }
 
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
@@ -697,14 +698,14 @@ i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     return id;
 }
 
-/* One of the smaller versions of one layer, out of the kept list `from`. */
-i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+/* One of the smaller versions of one layer, or `high` rows of it from `top` on, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) {
     thing *t = thing_at(id);
     pass_end();
     in_order();
-    uint32_t w = t->width >> level, h = t->height >> level;
+    uint32_t w = t->width >> level;
     VkBufferImageCopy part = {(VkDeviceSize)at, (uint32_t)(row / pixels_bytes(format) * pixels_side(format)), 0, {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)layer, 1},
-                              {0, 0, 0}, {w ? w : 1, h ? h : 1, 1}};
+                              {0, (int32_t)top, 0}, {w ? w : 1, (uint32_t)high, 1}};
     pvkCmdCopyBufferToImage(commands(), thing_at(from)->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
     in_order();
     return 0;
@@ -1036,6 +1037,18 @@ i64 gpu_target(i64 id) {
     if (clear_wanted) unnamed = pass_begin();
     target = id ? id : screen_picture;
     gpu_part(0, 0, 0, 0);
+    return 0;
+}
+
+/* A part of one picture goes on another, as it is. */
+i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) {
+    if (clear_wanted) unnamed = pass_begin();
+    pass_end();
+    in_order();
+    VkImageSubresourceLayers all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    VkImageCopy part = {all, {(int32_t)from_x, (int32_t)from_y, 0}, all, {(int32_t)x, (int32_t)y, 0}, {(uint32_t)w, (uint32_t)h, 1}};
+    pvkCmdCopyImage(commands(), thing_at(from)->image, VK_IMAGE_LAYOUT_GENERAL, thing_at(to)->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
+    written();
     return 0;
 }
 
