@@ -272,6 +272,7 @@ function orionHost(write, carrier, version = 0) {
     host_exit: (code) => { throw new OrionExit(code); },
     host_now_ms: () => Date.now(),
     host_monotonic_ms: () => performance.now(),
+    host_exact_ms: () => performance.now(),   // for runtime/times.c; speed.js has another clock for it
     // A file for orbs/assets; it is there on a later frame, or never.
     host_fetch: (slot, at, n, room) => {
       const path = new TextDecoder().decode(bytes(at, n));

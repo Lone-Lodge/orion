@@ -529,6 +529,13 @@ __attribute__((weak)) long long orion_audio_debug_plays(void) {
 }
 __attribute__((weak)) void orion_audio_shutdown(void) {}
 
+/* Without `--times` nobody asks what a picture's time goes to: see times.c. */
+__attribute__((weak)) long long orion_times_on(void) { return 0; }
+__attribute__((weak)) void orion_time_in(const char *name) { (void)name; }
+__attribute__((weak)) void orion_time_out(void) {}
+__attribute__((weak)) void orion_time_pass(const char *name, double ms) { (void)name; (void)ms; }
+__attribute__((weak)) void orion_time_card(double ms) { (void)ms; }
+
 /* Mic null backend: a device that is always there and always silent.
  * open() succeeds so the whole listen path RUNS on a build machine with
  * no sound card; level() is 0 forever, so anything gated on "someone is
