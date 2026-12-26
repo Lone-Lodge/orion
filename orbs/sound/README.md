@@ -35,7 +35,7 @@ speak(edit s)                       # once a turn of the game
 | what things sound like | `struck` `knocked` `rubble` `footstep` `dragged` `rolling` `hear_rubs` of `material_of` `stone` `wood` `metal` `glass` `earth` `wetted` |
 | the speakers | `new_speakers` `speak` `play` `play_at` `play_over` `is_playing` `hush` |
 | while it is heard | `set_dial` `tell` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
-| groups and zones | `set_group` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
+| groups and zones | `set_loud` `loud_of` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
 | without speakers | `heard` `samples_of` `write_sound` `lasts` `steps_in` |
 
@@ -143,12 +143,13 @@ are in it, and from its nearest edge when you are not.
 
 ```orion
 song = play(edit s, music, 0.6, "music")
-set_group(edit s, "music", 0.5)                    # what the player chose; "" is everything
+set_loud(edit s, 0.5, "music")                     # what the player chose; without a name it is everything
 make_way(edit s, "music", "speech", 0.3)           # down to 0.3 while anybody speaks
 ```
 
 A group is a name given when a sound is played. One that makes way goes down by how loud the other is heard,
-quickly down and slowly back, and `group_now` says where it is.
+quickly down and slowly back, and `group_now` says where it is. What is at 0
+is not made at all, so it takes no time. A [`settings`](../settings/README.md) file says it for each group.
 
 ## Zones
 

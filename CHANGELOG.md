@@ -7,13 +7,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Zones and groups in `sound`** - a zone in the world has its own background, room and mix, with soft borders
-  (`hear_zones`), and groups have their own loudness and make way for each other, as music does for speech (`set_group`, `make_way`).
+  (`hear_zones`), and groups make way for each other, as music does for speech (`make_way`).
   `play_over` is heard from all of a place.
 - **Steps, blows, scraping and rolling sound as what they are made of** - `material_of("gravel")` takes the name of a
   surface, and `footstep`, `knocked`, `dragged` and `rolling` hear both what moves and what it moves on. The new orb
   **`clatter`** does it by itself from what happens in `physics`. `examples/outing` is a path to walk through it all.
 - **`tune` and `sound`** - recordings, grains, events, chance, sounds that follow other sounds, moving echoes, and parts of
   one's own in the text.
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
