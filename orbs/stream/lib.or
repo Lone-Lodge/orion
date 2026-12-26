@@ -1,0 +1,481 @@
+# stream - pictures and models that come when somebody looks closely.
+#
+#   new_stream  Stream          how much of the card's memory they may take together
+#   hold_at_most                another amount from now on
+#   finer  StreamStep           one version, and how close it is good enough for
+#   add_picture  picture_now    a picture, small at once and sharper when the eye comes near
+#   add_list  short_of          the same for a list, as a model or hair, that the card unpacks by itself
+#   add_data                    the same for anything else, as a sound
+#   seen_at                     how near one is, told by whoever draws it
+#   pixels_a_metre              what to tell `seen_at`
+#   stream  StreamCame          once a picture: asks, reads and lays on the card, a little at a time
+#   stream_bytes  stream_left   how much there is on the card, and how much is on its way
+#
+# See README.md.
+
+use assets (Assets, arrivals, is_missing, is_waiting, new_assets, take_asset, want)
+use gpu
+use jpg
+use math
+use render (View)
+use texels
+
+external define stop_with(why: text) -> int
+
+# One version of something. `enough` is how many pixels of the screen there may be to a metre of it before
+# a finer one is wanted. `file` is a path from `embed beside`, or for the first one the bytes themselves
+# from `embed`. `room` is how many bytes it takes on the card; a picture finds that out by itself.
+public type StreamStep: file: text, enough: f32, room: number
+
+public define finer(file: text, enough: f32, room: number = 0) -> StreamStep:
+    example finer("beside/bark.jpg", 800).room is 0
+    StreamStep{file: file, enough: enough, room: room}
+
+# Something of `add_list` or `add_data` has come: version `step` of thing `id`. With no `bytes` it is to go back to that
+# version, since others need the room. `words` is a list on the card with the same bytes, for `add_list`: `forget` it when it is unpacked.
+public type StreamCame: id: number, step: number, bytes: text, words: Given
+
+# One thing. `now` is the version that is shown, `coming` the one on its way or -1, and `asked` how many pixels there
+# were to a metre of it since the last turn. `small` is the first version of a picture, and what all of its tiny ones are made of.
+type StreamThing: what: text, steps: list of StreamStep, now: number, coming: number, asked: f32, wide: number, high: number, small: list of u32, layers: Given
+
+# A picture that is being made: its file, the rows that have been read and not laid on the card, and which row those begin with.
+type StreamMaking: id: number, step: number, reading: JpgReading, rows: list of u32, top: number, layers: Given
+
+# A list on its way to the card: its bytes, and how many words of them are there.
+type StreamLaying: id: number, step: number, bytes: text, words: Given, laid: number
+
+public type Stream: room: number, things: list of StreamThing, files: Assets, making: maybe StreamMaking, laying: maybe StreamLaying, presses: table of PixelPress, halve: Work, way: text, last_ms: f64
+
+# How many files it asks for at a time.
+at_once = 6
+
+# `megabytes` is how much of the card's memory all that it holds may take: 256 on a computer and 64 on a phone.
+# `way` is as in `packing_for`, to compare with.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_stream(megabytes: number, way: text = "") -> Stream:
+    Stream{..empty_stream(megabytes * 1048576, work(shader_of(halve_rows))), way: way}
+
+# Another amount of memory from now on, as when a page finds out that it is on a phone.
+# no example: changes what it is given - proven by `test_what_is_near_comes_first`
+public define hold_at_most(edit s: Stream, megabytes: f32): s.room = to_whole(megabytes * 1048576)
+
+define empty_stream(room: number, halve: Work) -> Stream: Stream{room: room, things: [], files: new_assets(), making: none, laying: none, presses: {}, halve: halve, way: "", last_ms: 0}
+
+# A picture that is here at once as `first`, the bytes of a small .jpg from `embed`, and sharper when it is
+# seen from near. Each one of `later` is a .jpg two, four, eight or more times as wide and as high as the one before,
+# up to 32 times the first. `what` is `colour` for colours of a screen, or `plain` for other numbers from 0 to 1: how it leans, how
+# rough it is. The answer is its number.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define add_picture(edit s: Stream, what: text, first: StreamStep, later: list of StreamStep) -> number:
+    if what is not "colour" and what is not "plain": _ = stop_with("a picture holds `colour` or `plain` numbers, not `{what}`")
+    kind = packing_for(what, s.way)
+    if not has(s.presses, kind): s.presses[kind] = press(kind)
+    choose read_jpg(first.file):
+        error(why) then _ = stop_with("the first version of a picture is the bytes of a small .jpg, from `embed`: {why}")
+        ok(it) then:
+            layers = first_layers(what, it.width, it.height, it.pixels)
+            edit steps = loop one in [first] + later: collect StreamStep{..one, room: packed_bytes(kind, it.width * one.enough / first.enough, it.height * one.enough / first.enough)}
+            steps[0] = StreamStep{..first, file: "", room: packed_bytes(what, it.width, it.height)}
+            s.things = append(s.things, StreamThing{what: kind, steps: steps, now: 0, coming: -1, asked: 0, wide: it.width, high: it.height, small: it.pixels, layers: layers})
+    length(s.things) - 1
+
+# Something of any other kind, by the files of its versions. The first of `steps` is what the game has already, and has no file.
+# When another is here `stream` answers with it.
+# no example: see `test_what_is_near_comes_first`
+public define add_data(edit s: Stream, steps: list of StreamStep) -> number:
+    add_steps(edit s, "", steps)
+
+# The same, and all of its bytes are laid on the card too, a little at a time, as a `list of u32`. A `compute` can then make
+# corners, faces and hairs of them in no time, where a program would stand still. A file is as long as some whole words.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define add_list(edit s: Stream, steps: list of StreamStep) -> number: add_steps(edit s, "list", steps)
+
+no_list = Given{id: 0, shape: "list", bytes: 4, count: 0, width: 0, height: 0}
+
+define add_steps(edit s: Stream, what: text, steps: list of StreamStep) -> number:
+    s.things = append(s.things, StreamThing{what: what, steps: steps, now: 0, coming: -1, asked: 0, wide: 0, high: 0, small: [], layers: no_list})
+    length(s.things) - 1
+
+# The words of 32 bits that some bytes are, the lowest byte first: for a first version, which the program unpacks with the same
+# function as the card does the others.
+public define words_of(bytes: text) -> list of u32:
+    example words_of("abcd") is [1684234849 as u32]
+    words_in(bytes, 0, bytes_count(bytes) // 4)
+
+define words_in(bytes: text, from: number, many: number) -> list of u32:
+    loop i in from until from + many: collect (byte_at(bytes, i * 4) + byte_at(bytes, i * 4 + 1) * 256 + byte_at(bytes, i * 4 + 2) * 65536 + byte_at(bytes, i * 4 + 3) * 16777216) as u32
+
+# Number `at` of the numbers of 16 bits in `words`, from 0 to 65535. For shaders too.
+public define half_word(words: list of u32, at: number) -> number:
+    example half_word([1684234849 as u32], 1) is 25699
+    to_whole((words[at // 2] >> ((at % 2) * 16)) & 65535)
+
+# The same as numbers from -32768 to 32767.
+public define short_of(words: list of u32, at: number) -> f32:
+    example short_of([4294836225 as u32], 1) is -2
+    n = half_word(words, at)
+    if n > 32767 then n - 65536 else n
+
+# A picture and all its smaller ones.
+define packed_bytes(kind: text, wide: f32, high: f32) -> number:
+    to_whole(wide * high * (if kind is "colour" or kind is "plain" then 4 else 1) * 4 / 3)
+
+# Says that thing `id` is on the screen with `pixels` to a metre where it is nearest. It is asked anew for every picture,
+# so what nobody draws is not asked for.
+# no example: see `test_what_is_near_comes_first`
+public define seen_at(edit s: Stream, id: number, pixels: f32):
+    s.things[id] = StreamThing{..s.things[id], asked: max(s.things[id].asked, pixels)}
+
+# How many pixels there are to a metre of what is `away` metres from the eye, in a picture drawn `tall` pixels high.
+# no example: takes a whole view - proven by tools/screen_test.sh
+public define pixels_a_metre(v: View, away: f32, tall: number) -> f32:
+    tall / (2 * tan(v.eye.fov / 2) * max(away, 0.05))
+
+# The picture as sharp as it is here, for a shader that takes `Layers`. It is another after `stream` sometimes, so ask each time.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define picture_now(s: Stream, id: number) -> Given: s.things[id].layers
+
+# How many bytes all of it takes on the card.
+# no example: see `test_what_is_near_comes_first`
+public define stream_bytes(s: Stream) -> number:
+    edit sum = 0
+    loop t in s.things: sum += t.steps[t.now].room
+    sum
+
+# How many versions are on their way now: 0 when all is as sharp as anybody can see.
+# no example: see `test_what_is_near_comes_first`
+public define stream_left(s: Stream) -> number:
+    edit sum = 0
+    loop t in s.things:
+        if t.coming >= 0: sum += 1
+    sum
+
+# --- What to fetch ---
+
+# Which version each thing should have, by how near it is and what there is room for. If all of them do not fit, all
+# are thought of as farther away until they do.
+define wished(s: Stream) -> list of number:
+    edit nearer: f32 = 1
+    edit out: list of number = []
+    loop _n in 0 until 40:
+        edit sum = 0
+        out = loop t in s.things: collect step_for(t, t.asked * nearer)
+        loop i, t in s.things: sum += t.steps[out[i]].room
+        if sum <= s.room: break
+        nearer = nearer * 0.8
+    out
+
+define step_for(t: StreamThing, pixels: f32) -> number:
+    loop i, one in t.steps:
+        if one.enough >= pixels: return i
+    length(t.steps) - 1
+
+# The thing that lacks most, or -1: how many times more pixels there are on the screen than it has.
+define blurriest(s: Stream, want: list of number) -> number:
+    edit best = -1
+    edit most: f32 = 0
+    loop i, t in s.things:
+        if t.coming < 0 and want[i] > t.now and not is_missing(s.files, t.steps[t.now + 1].file):
+            lacks = t.asked / t.steps[t.now].enough
+            if lacks > most:
+                most = lacks
+                best = i
+    best
+
+# How many bytes there will be when what is on its way has come. An old version goes when the new is there.
+define bytes_soon(s: Stream) -> number:
+    edit sum = 0
+    loop t in s.things: sum += t.steps[max(t.now, t.coming)].room
+    sum
+
+# What has more than it needs and takes the most room, or -1.
+define wasteful(s: Stream, want: list of number) -> number:
+    edit best = -1
+    edit most = 0
+    loop i, t in s.things:
+        if t.coming < 0 and want[i] < t.now and t.steps[t.now].room > most:
+            most = t.steps[t.now].room
+            best = i
+    best
+
+# Once a picture, after everybody has said what they see. It works for about `ms` milliseconds, or a seventh of
+# a slow picture, and goes on the next time, so the game never waits. The answer is what has come of `add_data`.
+# no example: see `test_what_is_near_comes_first`
+public define stream(edit s: Stream, ms: number = 4) -> list of StreamCame uses files, clock:
+    # Where each picture takes long there are few of them, so each one may do more: a seventh of the time, however fast the game goes.
+    begun = monotonic_ms()
+    until_ms = begun + max(ms, clamp((begun - s.last_ms) / 7, 0, 40))
+    s.last_ms = begun
+    edit out: list of StreamCame = []
+    wish = wished(s)
+    # There may be less room than there was.
+    loop:
+        if bytes_soon(s) <= s.room: break
+        over = wasteful(s, wish)
+        if over < 0: break
+        go_back(edit s, over, edit out)
+    loop:
+        if stream_left(s) >= at_once: break
+        id = blurriest(s, wish)
+        if id < 0: break
+        next = s.things[id].now + 1
+        # Room first: what is sharper than anybody sees goes back to its first version.
+        edit fits = true
+        loop:
+            if bytes_soon(s) - s.things[id].steps[next - 1].room + s.things[id].steps[next].room <= s.room: break
+            over = wasteful(s, wish)
+            if over < 0:
+                fits = false
+                break
+            go_back(edit s, over, edit out)
+        if not fits: break
+        s.things[id] = StreamThing{..s.things[id], coming: next}
+        want(edit s.files, s.things[id].steps[next].file)
+    _ = arrivals(edit s.files)
+    loop i in 0 until length(s.things):
+        t = s.things[i]
+        if t.what is "" and t.coming > 0 and not is_waiting(s.files, t.steps[t.coming].file):
+            if is_missing(s.files, t.steps[t.coming].file):
+                s.things[i] = StreamThing{..s.things[i], coming: -1}
+            else:
+                out = append(out, StreamCame{id: i, step: t.coming, bytes: take_asset(edit s.files, t.steps[t.coming].file), words: no_list})
+                s.things[i] = StreamThing{..s.things[i], now: t.coming}
+                s.things[i] = StreamThing{..s.things[i], coming: -1}
+    loop:
+        if monotonic_ms() >= until_ms or not lay_on(edit s, edit out): break
+    loop:
+        if monotonic_ms() >= until_ms or not make_on(edit s): break
+    loop i in 0 until length(s.things):
+        s.things[i] = StreamThing{..s.things[i], asked: 0}
+    out
+
+define go_back(edit s: Stream, id: number, edit out: list of StreamCame):
+    t = s.things[id]
+    s.things[id] = StreamThing{..s.things[id], now: 0}
+    if is_bytes(t):
+        out = append(out, StreamCame{id: id, step: 0, bytes: "", words: no_list})
+        return
+    forget(t.layers)
+    s.things[id] = StreamThing{..s.things[id], layers: first_layers(first_kind(t.what), t.wide, t.high, t.small)}
+
+define is_bytes(t: StreamThing) -> truth: t.what is "" or t.what is "list"
+
+# --- Lists ---
+
+# How many words are laid on the card at a time.
+some_words = 65536
+
+# A little more of the list that is on its way to the card, or the first of the next. False when there is nothing to do.
+define lay_on(edit s: Stream, edit out: list of StreamCame) -> truth:
+    choose s.laying:
+        some(l) then:
+            many = min(some_words, l.words.count - l.laid)
+            write_data(l.words, l.laid, words_in(l.bytes, l.laid, many))
+            if l.laid + many < l.words.count:
+                s.laying = some(StreamLaying{..l, laid: l.laid + many})
+            else:
+                s.laying = none
+                out = append(out, StreamCame{id: l.id, step: l.step, bytes: l.bytes, words: l.words})
+                s.things[l.id] = StreamThing{..s.things[l.id], now: l.step}
+                s.things[l.id] = StreamThing{..s.things[l.id], coming: -1}
+            return true
+        none then _ = 0
+    loop i, t in s.things:
+        if t.what is "list" and t.coming > 0:
+            path = t.steps[t.coming].file
+            if is_missing(s.files, path):
+                s.things[i] = StreamThing{..s.things[i], coming: -1}
+                return true
+            if not is_waiting(s.files, path):
+                bytes = take_asset(edit s.files, path)
+                many = bytes_count(bytes)
+                if many is 0 or many % 4 is not 0: _ = stop_with("`{path}` is {many} bytes: a list is some whole words of four")
+                s.laying = some(StreamLaying{id: i, step: t.coming, bytes: bytes, words: keep_room([0 as u32], many // 4), laid: 0})
+                return true
+    false
+
+# --- Pictures ---
+
+# A little more of the picture that is being made, or the first of the next. False when there is nothing to do.
+define make_on(edit s: Stream) -> truth:
+    choose s.making:
+        some(m) then:
+            s.making = none
+            edit it = m
+            if read_on(s, edit it):
+                s.making = some(it)
+            else:
+                finish(edit s, it)
+            return true
+        none then _ = 0
+    loop i, t in s.things:
+        if not is_bytes(t) and t.coming > 0:
+            path = t.steps[t.coming].file
+            if is_missing(s.files, path):
+                s.things[i] = StreamThing{..s.things[i], coming: -1}
+                return true
+            if not is_waiting(s.files, path):
+                choose open_jpg(take_asset(edit s.files, path)):
+                    error(why) then _ = stop_with("`{path}` cannot be read: {why}")
+                    ok(r) then:
+                        times = r.width // t.wide
+                        if r.width is not times * t.wide or r.height is not times * t.high or not has([2, 4, 8, 16, 32], times):
+                            _ = stop_with("`{path}` is {r.width} by {r.height} pixels, and its first version {t.wide} by {t.high}: it should be 2, 4, 8, 16 or 32 times as wide and as high")
+                        no_rows: list of u32 = []
+                        s.making = some(StreamMaking{id: i, step: t.coming, reading: r, rows: no_rows, top: 0, layers: new_layers(t.what, r.width, r.height, 1)})
+                return true
+    false
+
+# So many rows are laid on the card at a time that the first version has four of them: then all that lies between
+# is made of whole squares of four by four.
+define read_on(s: Stream, edit m: StreamMaking) -> truth:
+    t = s.things[m.id]
+    wide = m.reading.width
+    at_a_time = wide // t.wide * 4
+    edit rows = m.rows
+    m.rows = []
+    jpg_rows(edit m.reading, edit rows)
+    done = m.reading.row >= m.reading.height
+    edit from = 0
+    loop:
+        high = min(at_a_time, length(rows) // wide - from)
+        if high < at_a_time and not (done and high > 0): break
+        lay_rows(s, t, m, if from is 0 and length(rows) is high * wide then rows else part(rows, from * wide, (from + high) * wide), high)
+        m.top += high
+        from += high
+    m.rows = if from is 0 then rows else part(rows, from * wide, length(rows))
+    not done
+
+# Some rows and the smaller versions of them, down to the size of the first version.
+define lay_rows(s: Stream, t: StreamThing, m: StreamMaking, rows: list of u32, many: number):
+    p = s.presses[t.what]
+    edit wide = m.reading.width
+    edit high = many
+    edit top = m.top
+    edit words = keep_data(rows)
+    edit level = 0
+    loop:
+        if wide <= t.wide: break
+        press_level(p, m.layers, 0, level, words, pixel_rows(t.what, wide, high), top)
+        words = halved_rows(s, t.what, words, wide, high)
+        wide = wide // 2
+        high = max(high // 2, 1)
+        top = top // 2
+        level += 1
+    forget(words)
+
+define halved_rows(s: Stream, kind: text, words: Given, wide: number, high: number) -> Given:
+    small = keep_room([0 as u32], max(wide // 2, 1) * max(high // 2, 1))
+    compute(s.halve, [small, words, one(halved_as(kind, wide, high))])
+    forget(words)
+    small
+
+type HalvedAs: wide: i32, high: i32, as_light: i32
+
+define halved_as(kind: text, wide: number, high: number) -> HalvedAs:
+    HalvedAs{wide: wide as i32, high: high as i32, as_light: if first_kind(kind) is "colour" then 1 else 0}
+
+# Colours of a screen are weighed as light, or what is far away gets too dark.
+define halve_rows(i: number, edit small: list of u32, words: list of u32, how: HalvedAs):
+    half = max(how.wide // 2, 1)
+    x = i % half * 2
+    y = i // half * 2
+    edit sum = vec4(0, 0, 0, 0)
+    loop k in 0 until 4:
+        n = words[min(y + k // 2, how.high - 1) * how.wide + min(x + k % 2, how.wide - 1)]
+        c = vec4((n & 255) / 255, ((n >> 8) & 255) / 255, ((n >> 16) & 255) / 255, ((n >> 24) & 255) / 255)
+        sum = add4(sum, if how.as_light is 1 then vec4(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2), c.w) else c)
+    even = scale4(sum, 0.25)
+    out = if how.as_light is 1 then vec4(pow(even.x, 0.4545), pow(even.y, 0.4545), pow(even.z, 0.4545), even.w) else even
+    small[i] = (byte_of(out.x) | (byte_of(out.y) << 8) | (byte_of(out.z) << 16) | (byte_of(out.w) << 24)) as u32
+
+define byte_of(x: f32) -> number: to_whole(clamp(x, 0, 1) * 255 + 0.5)
+
+# The first version is so small that it lies as whole pixels: packed one would see its squares. The processor
+# makes the smaller ones of it, since the card may still be getting its shaders ready when a game begins.
+define first_layers(what: text, first_wide: number, first_high: number, pixels: list of u32) -> Given:
+    layers = new_layers(what, first_wide, first_high, 1)
+    edit words = pixels
+    edit wide = first_wide
+    edit high = first_high
+    loop level in 0 until level_count(first_wide, first_high):
+        row = row_bytes(what, wide) // 4
+        lying: list of u32 = loop i in 0 until row * high: collect if i % row < wide then words[i // row * wide + i % row] else 0
+        held = keep_data(lying)
+        fill_layer(layers, 0, level, held)
+        forget(held)
+        edit small: list of u32 = loop _i in 0 until max(wide // 2, 1) * max(high // 2, 1): collect 0
+        loop i in 0 until length(small): halve_rows(i, edit small, words, halved_as(what, wide, high))
+        words = small
+        wide = max(wide // 2, 1)
+        high = max(high // 2, 1)
+    layers
+
+define first_kind(kind: text) -> text: if kind is "colour" or kind is "bc7" or kind is "astc" then "colour" else "plain"
+
+# The versions that are as large as the first one and smaller, all of them made of it.
+define lay_small(s: Stream, kind: text, layers: Given, first_wide: number, first_high: number, pixels: list of u32):
+    p = s.presses[kind]
+    edit wide = first_wide
+    edit high = first_high
+    edit level = level_count(layers.width, layers.height) - level_count(wide, high)
+    edit words = keep_data(pixels)
+    loop:
+        press_level(p, layers, 0, level, words, pixel_rows(kind, wide, high))
+        level += 1
+        if level >= level_count(layers.width, layers.height): break
+        words = halved_rows(s, kind, words, wide, high)
+        wide = max(wide // 2, 1)
+        high = max(high // 2, 1)
+    forget(words)
+
+define finish(edit s: Stream, m: StreamMaking):
+    t = s.things[m.id]
+    lay_small(s, t.what, m.layers, t.wide, t.high, t.small)
+    # The old one until all of the new is on the card.
+    forget(t.layers)
+    s.things[m.id] = StreamThing{..s.things[m.id], layers: m.layers}
+    s.things[m.id] = StreamThing{..s.things[m.id], now: m.step}
+    s.things[m.id] = StreamThing{..s.things[m.id], coming: -1}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_step(name: text, room: number) -> StreamStep:
+    path = "stream_test_{name}.tmp"
+    require file_write(path, name) is 1
+    finer(path, 100, room)
+
+define wait_for(edit s: Stream, near: list of f32) -> list of StreamCame:
+    edit out: list of StreamCame = []
+    loop _i in 0 until 2000:
+        loop i, pixels in near: seen_at(edit s, i, pixels)
+        out = out + stream(edit s)
+        if stream_left(s) is 0: break
+        sleep_ms(1)
+    out
+
+define no_work() -> Work: Work{id: 0, name: "", inputs: []}
+
+define test_what_is_near_comes_first():
+    edit s = empty_stream(100, no_work())
+    a = add_data(edit s, [finer("", 10, 5), test_step("a", 60)])
+    b = add_data(edit s, [finer("", 10, 5), test_step("b", 60)])
+    # Nobody looks, so nothing comes.
+    require length(stream(edit s)) is 0 and stream_left(s) is 0 and stream_bytes(s) is 10
+    came = wait_for(edit s, [20, 50])
+    require length(came) is 1 and came[0].id is b and came[0].step is 1 and came[0].bytes is "b"
+    require stream_bytes(s) is 65
+    # The one that is nearer now takes the room from the other.
+    again = wait_for(edit s, [50, 0])
+    require length(again) is 2 and again[0].id is b and again[0].step is 0 and again[1].id is a and again[1].bytes is "a"
+    require stream_bytes(s) is 65
+    # With less room the first versions are all there is.
+    hold_at_most(edit s, 0.00001)
+    _ = wait_for(edit s, [0, 50])
+    require stream_bytes(s) is 10
+
+define test_a_file_that_is_not_there_is_left_alone():
+    edit s = empty_stream(100, no_work())
+    _ = add_data(edit s, [finer("", 10, 5), finer("stream_test_none.tmp", 100, 60)])
+    require length(wait_for(edit s, [50])) is 0 and stream_bytes(s) is 5

@@ -6,9 +6,11 @@ strap, and a left arm of rusty iron. He is moved
 by the bones of `mannequin`, so whoever walks can be him.
 
 ```orion
-it = einar_on_card(einar_body())                                   # once
+edit s = new_stream(256)                                           # once
+edit it = einar_on_card(edit s, einar_body())
 put(.., figure(einar_build(it.einar, 1.84), at, ahead, paint))
-draw_scene(edit r, v, scene + drawn_einars(it, crowd_stands(crowd, who, skeletons(crowd, bodies, who))))
+loop came in stream(edit s): grow_einar(edit it, came)             # a picture
+draw_scene(edit r, v, scene + drawn_einars(edit s, it, crowd_stands(crowd, who, skeletons(crowd, bodies, who)), v, r.height))
 ```
 
 - **He must be credited where he is shown:** `Einar Rig (CC-BY) Blender Foundation | studio.blender.org`.
@@ -17,7 +19,8 @@ draw_scene(edit r, v, scene + drawn_einars(it, crowd_stands(crowd, who, skeleton
 - His arms are not alike: the iron one sits farther out and is longer. `Einar` holds one build for each side.
 - What cannot be shown with corners is in three pictures: `colour`, `facing` (which way the surface faces as
   he was made, turned with the bones) and `made` (how much light gets to it, how rough it is, how much of it is metal).
-  Each has smaller and smaller ones beside it, for when he is far away.
+- He is in the program only as he looks from afar, 0.4 MB. What is sharper lies in files beside it and comes when somebody is
+  near, through [`stream`](../../orbs/stream): his pictures are 128, 512, 2048 or 4096 pixels wide.
 - 84,000 triangles until 5 m, 36,000 until 16 m and 13,000 after. `whole_until` and `plain_from` move that.
 
-The files are made by tools/einar, from Blender Studio's own file.
+The files in `steps` are made by tools/einar, from Blender Studio's own file.
