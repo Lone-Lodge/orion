@@ -1556,19 +1556,19 @@ define show_stands(edit d: Drawn, l: Land, eye: Vec3):
         lay_near(edit d)
         lay_far(edit d)
         return
-    # One in each picture, the one that is farthest from the size it should have.
-    edit most: f32 = 0.02
-    edit next = -1
+    # All that stand far off get the size they should have at once: one after the other they would jump in turn
+    # while one comes closer. Only one at a time is laid out as it is close by, which takes longer.
+    edit turned = false
+    edit resized = false
     loop n, size in sizes:
-        off = if (size < 0) is not (d.sizes[n] < 0) then 100 else abs(size - d.sizes[n])
-        if off > most:
-            most = off
-            next = n
-    if next < 0: return
-    d.shown[next] = hold_shown(d.kit, d.young, l.built[next], sizes[next])
-    d.sizes[next] = sizes[next]
-    if most is 100: lay_near(edit d)
-    lay_far(edit d)
+        other = (size < 0) is not (d.sizes[n] < 0)
+        if other and turned or abs(size - d.sizes[n]) < 0.002: continue
+        turned = turned or other
+        resized = true
+        d.shown[n] = hold_shown(d.kit, d.young, l.built[n], size)
+        d.sizes[n] = size
+    if turned: lay_near(edit d)
+    if resized: lay_far(edit d)
 
 # The stones in the streets of the towns close by. A town that has changed keeps its old ones until the new ones are laid.
 type Paved: hold: Hold, stones: list of Copy, laid: truth, job: maybe Job<list of Copy>
@@ -2048,31 +2048,40 @@ define use_buttons(s: Screen) -> Screen:
     slot_set("ui", shown)
     rest
 
-type Finger: name: text, at: Vec2
+# `was` is where it was in the picture before.
+type Finger: name: text, was: Vec2, at: Vec2
 
 define apart(a: Vec2, b: Vec2) -> f32: max(sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)), 1)
+
+# How far both go the same way. Fingers that are pinched together go each their own way, and must not turn the view.
+define shared(a: f32, b: f32) -> f32:
+    example shared(6, 4) is 4
+    example shared(-6, -4) is -4
+    example shared(30, 0) is 0
+    example shared(30, -20) is 0
+    if a * b <= 0 then 0 else if abs(a) < abs(b) then a else b
 
 # Two fingers turn the view and come closer, whatever the tool is. Until both are lifted the first
 # of them does not draw.
 define two_fingers(s: Screen) -> Screen:
-    edit down: list of Finger = slot_get("fingers", [])
+    before: list of Finger = slot_get("fingers", [])
+    edit down = loop f in before: collect Finger{..f, was: f.at}
     edit two = slot_get_number("two") is 1
     loop e in s.events:
         if e.what is "finger_down":
-            down = append(down, Finger{name: e.key, at: vec2(e.x, e.y)})
+            down = append(down, Finger{name: e.key, was: vec2(e.x, e.y), at: vec2(e.x, e.y)})
             if length(down) is 2 and not two:
                 # What the first finger had begun was not meant.
                 let_go()
                 two = true
         if e.what is "finger_move":
             loop i, f in down:
-                if f.name is not e.key: continue
-                now = vec2(e.x, e.y)
-                if two and length(down) > 1:
-                    other = down[if i is 0 then 1 else 0].at
-                    look_around((now.x - f.at.x) / s.scale / 2, (now.y - f.at.y) / s.scale / 2, apart(now, other) / apart(f.at, other))
-                down[i] = Finger{..f, at: now}
+                if f.name is e.key: down[i] = Finger{..f, at: vec2(e.x, e.y)}
         if e.what is "finger_up": down = loop f in down where f.name is not e.key: collect f
+    if two and length(down) > 1:
+        a = down[0]
+        b = down[1]
+        look_around(shared(a.at.x - a.was.x, b.at.x - b.was.x) / s.scale, shared(a.at.y - a.was.y, b.at.y - b.was.y) / s.scale, apart(a.at, b.at) / apart(a.was, b.was))
     slot_set("fingers", down)
     slot_set("two", if two and length(down) > 0 then 1 else 0)
     if not two: return s

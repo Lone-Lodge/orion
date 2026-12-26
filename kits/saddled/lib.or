@@ -1,0 +1,270 @@
+# saddled - a horse to ride: `stallion` with mane and tail, saddle, bridle and reins, and room for one rider.
+#
+#   m = new_mount(at, ahead)
+#   goes_on(edit m, way, fast, ground, dt)       each picture: 1.6 is a walk, 3.8 a trot, 6 a canter, 12 a gallop
+#   back_of(m, ground)                           where one sits, for `rides_on` and `beside_horse` of `ride`
+#   d = dress_mount(m, bay)                      once, on the card
+#   drawn_mount(m, d, v, hands, feet)            to draw it, with the reins to the hands of who rides
+
+use flesh (Flesh, Held, bone_of)
+use gpu
+use hair
+use math
+use render
+use ride (Saddle, saddle_on)
+use shape
+use stallion
+use world
+
+unit = Vec3{x: 1, y: 1, z: 1}
+leather = Vec3{x: 0.30, y: 0.17, z: 0.095}
+dark_leather = Vec3{x: 0.16, y: 0.095, z: 0.06}
+iron = Vec3{x: 0.42, y: 0.42, z: 0.43}
+
+public type Mount: flesh: Flesh, horse: Stallion, who: World, hairs: Column<Hair>, locks: list of Id, time: f32
+
+# no example: proven by test_it_is_made_and_goes
+public define new_mount(at: Vec3, ahead: Vec3) -> Mount:
+    f = horse_flesh()
+    edit m = Mount{flesh: f, horse: new_stallion(f, at, ahead), who: new_world(), hairs: new_column(), locks: [], time: 0}
+    loop k in 0 until 4:
+        id = create(edit m.who)
+        rests = rest_of(f, lock_bones[k])
+        put(edit m.hairs, m.who, id, new_hair(roots_of(f, k, lock_guides[k], unit), if k is 3 then 12 else 8, (p: Vec3) -> Vec3: comb(k, add(p, rests)), if k is 3 then 0.03 else 0.16, hard_there(f, k)))
+        m.locks = append(m.locks, id)
+    m
+
+define rest_of(f: Flesh, name: text) -> Vec3: f.bones[bone_of(f, name)].at
+
+# Where a place on the horse as it stands is now, when it belongs to that bone.
+define now_at(m: Mount, name: text, p: Vec3) -> Vec3:
+    b = m.horse.held[bone_of(m.flesh, name)]
+    add(b.at, turn(b.turned, sub(p, rest_of(m.flesh, name))))
+
+# Goes on by `dt` seconds, with its hair.
+# no example: changes what it is given - proven by test_it_is_made_and_goes
+public define goes_on(edit m: Mount, way: Vec3, fast: f32, ground: function(Vec3) -> f32, dt: f32):
+    m.time += dt
+    edit s = m.horse
+    move_stallion(edit s, m.flesh, Asked{way: way, fast: fast}, ground, min(dt, 0.1))
+    m.horse = s
+    loop k, id in m.locks:
+        b = s.held[bone_of(m.flesh, lock_bones[k])]
+        edit l = m.hairs.items[id.slot]
+        carry_hair(edit l, b.at, b.turned)
+        now = loop x in hard_there(m.flesh, k): collect Hard{..x, at: add(b.at, turn(b.turned, x.at)), turned: quat_times(b.turned, x.turned)}
+        l.near = went(now, l.near, dt)
+        m.hairs.items[id.slot] = l
+    t = m.time
+    along = scale(s.ahead, s.speed * 0.5)
+    air = (p: Vec3) -> Vec3: vec3(along.x + 0.5 * sin(t * 0.7 + p.x), 0.1 * sin(t * 1.9 + p.z * 3), along.z + 0.4 * sin(t * 0.9 + p.z))
+    move_hairs(edit m.hairs, m.who, air, [], min(dt, 0.1))
+
+# no example: proven by test_it_is_made_and_goes
+public define back_of(m: Mount, ground: function(Vec3) -> f32) -> Saddle:
+    b = saddle_of(m.horse, m.flesh)
+    saddle_on(add(b.at, turn(b.turned, vec3(0, 0.055, 0))), b.turned, scale(m.horse.ahead, m.horse.speed), m.horse.beat, ground(m.horse.at))
+
+# --- Mane and tail ---
+
+lock_bones = ["neck_0", "neck_1", "head", "tail_0"]
+lock_guides = [50, 60, 26, 60]
+lock_many = [6000, 7000, 2600, 7000]
+
+define rise(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+# How long the hair is at a place on the horse as it stands.
+define long_there(k: number, p: Vec3) -> f32:
+    if k is 3: return if p.z < -0.735 and p.y > 1.16 and p.y < 1.42 and abs(p.x) < 0.05 then 0.62 + 0.25 * rise(1.40, 1.2, p.y) else 0
+    # Along the crest, from the withers to between the ears.
+    crest = 1.60 + (p.z - 0.50) * 0.757
+    if k is 2: return if p.z > 1.055 and p.z < 1.165 and p.y > 1.93 and abs(p.x) < 0.022 then 0.30 else 0
+    if abs(p.x) > 0.020 or p.y < crest - 0.06 or p.z > 1.06: return 0
+    if k is 0: return if p.z > 0.52 and p.z <= 0.80 then 0.22 + 0.22 * rise(0.45, 0.75, p.z) else 0
+    if p.z > 0.80 then 0.50 else 0
+
+define comb(k: number, p: Vec3) -> Vec3:
+    if k is 3: return vec3(p.x * 2, -0.8, -0.35)
+    if k is 2: return vec3(p.x * 3 + 0.10, 0.10, 1)
+    vec3(1, 0.05, -0.25 + 0.1 * p.x)
+
+# What the hair lies against, in the space of its bone.
+define hard_there(f: Flesh, k: number) -> list of Hard:
+    at = rest_of(f, lock_bones[k])
+    rod = (a: Vec3, b: Vec3, wide: f32) -> Hard: hard_bar(sub(a, at), sub(b, at), wide)
+    if k is 0: return [rod(vec3(0, 1.44, 0.50), vec3(0, 1.58, 0.82), 0.19), rod(vec3(0, 1.30, 0.55), vec3(0, 1.46, 0.90), 0.23)]
+    if k is 1: return [rod(vec3(0, 1.56, 0.78), vec3(0, 1.84, 1.06), 0.160), rod(vec3(0, 1.42, 0.84), vec3(0, 1.70, 1.08), 0.185)]
+    if k is 2: return [rod(vec3(0, 1.90, 1.10), vec3(0, 1.66, 1.38), 0.20)]
+    [rod(vec3(0, 1.42, -0.62), vec3(0, 1.0, -0.66), 0.22)]
+
+define roots_of(f: Flesh, k: number, many: number, paint: Vec3) -> list of HairRoot:
+    at = rest_of(f, lock_bones[k])
+    all = hair_roots(f.pelts[0].mesh, many, (p: Vec3) -> f32: long_there(k, p), (_p: Vec3) -> Vec3: paint)
+    # Hair grows in locks, some longer than others, and no two hairs end at the same place.
+    loop r in all:
+        lock = noise(vec3(r.at.x * 40, r.at.y * 26, r.at.z * 26))
+        collect HairRoot{..r, at: sub(r.at, at), long: r.long * (0.45 + 0.75 * lock) * (1 - 0.45 * r.chance * r.chance)}
+
+mane_style = HairStyle{wide: 0.0006, clump: 0.5, frizz: 0.014, curl: 0.008, curls: 3, tip: Vec3{x: 1.3, y: 1.25, z: 1.2}}
+
+# --- Saddle and bridle ---
+
+# How far out the horse goes round a line through `at` along `way`, in so many directions from `up` and on
+# over its left side: what lies on it is cut after that.
+around = 48
+
+define hull(m: Mesh, at: Vec3, way: Vec3, up: Vec3, thick: f32) -> list of f32:
+    left = cross(up, way)
+    edit far: list of f32 = loop _i in 0 until around: collect 0
+    loop c in m.corners:
+        off = sub(c.at, at)
+        if abs(dot(off, way)) < thick:
+            x = dot(off, left)
+            y = dot(off, up)
+            r = sqrt(x * x + y * y)
+            if r < 0.6:
+                i = to_whole(floor(atan2(x, y) / 6.2831853 * around + around + 0.5)) % around
+                far[i] = max(far[i], r)
+    # Where there was no corner it is as beside it.
+    loop _turn in 0 until 6:
+        was = far
+        loop i in 0 until around:
+            if was[i] is 0: far[i] = max(was[(i + 1) % around], was[(i + around - 1) % around])
+    loop i in 0 until around: collect (far[(i + 1) % around] + far[(i + around - 1) % around] + 2 * far[i]) / 4
+
+define hull_at(far: list of f32, angle: f32) -> f32:
+    x = angle / 6.2831853 * around + 2 * around
+    i = to_whole(floor(x))
+    mix_one(far[i % around], far[(i + 1) % around], x - i)
+
+define mix_one(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+
+# A net of `across` times `along` places as a mesh with soft facings.
+define sheet(across: number, along: number, there: function(f32, f32) -> Vec3) -> Mesh:
+    edit m = new_mesh()
+    loop j in 0 to along:
+        loop i in 0 to across:
+            u = i / across
+            v = j / along
+            d = 0.004
+            facing = cross(sub(there(u, v + d), there(u, v - d)), sub(there(u + d, v), there(u - d, v)))
+            m.corners = append(m.corners, Corner{at: there(u, v), facing: norm(facing), on: vec2(u, v)})
+    loop j in 0 until along:
+        loop i in 0 until across:
+            a = j * (across + 1) + i
+            b = a + across + 1
+            m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: b}), Face{a: a + 1, b: b + 1, c: b})
+    m
+
+# Lies on the horse from `from` to `to` along its back, and `down` radians to each side; `lifts` is how far it
+# is above the hide at a place, from -1 to 1 both ways.
+define laid(body: Mesh, from: f32, to: f32, down: f32, lifts: function(f32, f32) -> f32, narrows: f32 = 0) -> Mesh:
+    rows = loop j in 0 to 16: collect hull(body, vec3(0, 1.18, mix_one(from, to, j / 16)), vec3(0, 0, 1), vec3(0, 1, 0), 0.03)
+    sheet(40, 24, (u: f32, v: f32) -> Vec3: on_hide(rows, from, to, u * 2 - 1, v, narrows, down, lifts(u * 2 - 1, v * 2 - 1)))
+
+define on_hide(rows: list of list of f32, from: f32, to: f32, side: f32, v: f32, narrows: f32, down: f32, lift: f32) -> Vec3:
+    # Narrower down the sides.
+    along = 0.5 + (v - 0.5) * (1 - narrows * side * side)
+    x = clamp(along, 0, 1) * 16
+    j = min(to_whole(floor(x)), 15)
+    angle = side * down
+    far = mix_one(hull_at(rows[j], angle), hull_at(rows[j + 1], angle), x - j) + lift
+    vec3(sin(angle) * far, 1.18 + cos(angle) * far, mix_one(from, to, along))
+
+# Thick, but down on the hide at its edges.
+define thick_as(much: f32, side: f32, ahead: f32) -> f32: much * min(1, min((1 - abs(side)) * 14, (1 - abs(ahead)) * 9)) - 0.006
+
+# A strap round something, a ring.
+define band(m: Mesh, at: Vec3, way: Vec3, up: Vec3, wide: f32, thick: f32) -> Mesh:
+    far = hull(m, at, way, up, 0.025)
+    left = cross(up, way)
+    sheet(48, 6, (u: f32, v: f32) -> Vec3: on_ring(at, way, up, left, (v - 0.5) * wide, u * 6.2831853, hull_at(far, u * 6.2831853) - 0.004 + thick * min(1, (1 - abs(v * 2 - 1)) * 4)))
+
+define on_ring(at: Vec3, way: Vec3, up: Vec3, left: Vec3, along: f32, angle: f32, r: f32) -> Vec3:
+    add(at, add(scale(way, along), add(scale(left, sin(angle) * r), scale(up, cos(angle) * r))))
+
+define moved(m: Mesh, by: Vec3) -> Mesh: place_mesh(m, mat_place(by, quat_none(), unit))
+
+define seat_high(s: f32, a: f32) -> f32:
+    bows = 0.085 * rise(0.45, 0.95, a) * (1 - rise(0.10, 0.34, abs(s))) + 0.1 * rise(-0.4, -0.95, a) * (1 - rise(0.16, 0.46, abs(s)))
+    padded = 0.028 * (1 - rise(0.3, 0.5, abs(s)))
+    thick_as(0.034, s, a) + padded + bows
+
+# --- To look at ---
+
+public type MountLook: horses: Stallions, wigs: list of Wig, hair: HairLook, coat: HorseCoat, share: f32, blanket: Model, saddle: Model, girth: Model, bridle: Model, strap: Model
+
+# `share` is how much of the hair is drawn: less on a telephone.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define dress_mount(m: Mount, coat: HorseCoat = bay, hair: Vec3 = vec3(0.17, 0.14, 0.125), share: f32 = 1) -> MountLook:
+    f = m.flesh
+    body = f.pelts[0].mesh
+    seat = scale(vec3(0, 1.50, 0.06), -1)
+    crown = scale(rest_of(f, "head"), -1)
+    blanket = laid(body, -0.34, 0.42, 1.28, (s: f32, a: f32) -> f32: thick_as(0.022, s, a) + 0.004 * sin(s * 23 + a * 5) * abs(s))
+    # The seat dips between a high bow before and one behind.
+    saddle = laid(body, -0.27, 0.32, 1.16, (s: f32, a: f32) -> f32: seat_high(s, a), 0.35)
+    axis = norm(sub(vec3(0, 1.64, 1.40), vec3(0, 1.88, 1.12)))
+    up = norm(cross(axis, vec3(1, 0, 0)))
+    edit bridle = band(body, vec3(0, 1.725, 1.30), axis, up, 0.026, 0.007)
+    join_mesh(edit bridle, band(body, vec3(0, 1.845, 1.165), axis, up, 0.024, 0.007))
+    wigs = loop k, id in m.locks: collect wig(m.hairs.items[id.slot], roots_of(f, k, lock_many[k], hair), mane_style, if k is 3 then 12 else 9)
+    MountLook{horses: stallions_on_card(f), wigs: wigs, hair: hair_look(), coat: coat, share: share,
+        blanket: model(moved(blanket, seat)), saddle: model(moved(saddle, seat)), girth: model(moved(band(body, vec3(0, 1.18, 0.20), vec3(0, 0, 1), vec3(0, 1, 0), 0.09, 0.012), seat)), bridle: model(moved(bridle, crown)), strap: model(stone_mesh(unit, 0.1))}
+
+# `hands` and `feet` are those of who rides, left and right, or nobody's.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_mount(m: Mount, d: MountLook, v: View, hands: list of Vec3 = [], feet: list of Vec3 = []) -> list of Copies:
+    back = saddle_of(m.horse, m.flesh)
+    head = m.horse.held[bone_of(m.flesh, "head")]
+    on_back = (p: Vec3) -> Vec3: add(back.at, turn(back.turned, p))
+    edit out = drawn_stallion(d.horses, [living_stallion(m.horse, d.coat)])
+    loop k, id in m.locks: out = append(out, drawn_hair(d.wigs[k], m.hairs.items[id.slot], v, d.hair, d.share))
+    hide = Material{rough: 0.58, metal: 0, glow: 0, grain: 0.1, fine: 40}
+    wool = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.35, fine: 160}
+    whole = (h: Held, paint: Vec3) -> Given: data([Copy{at: h.at, turned: h.turned, size: unit, paint: paint}])
+    out = out + [copies(d.blanket, whole(back, vec3(0.33, 0.12, 0.09)), wool), copies(d.saddle, whole(back, leather), hide), copies(d.girth, whole(back, dark_leather), hide), copies(d.bridle, whole(head, dark_leather), hide)]
+    edit straps: list of Copy = []
+    loop i, side in [1, -1]:
+        poll = now_at(m, "head", vec3(side * 0.098, 1.86, 1.15))
+        ring = now_at(m, "head", vec3(side * 0.078, 1.612, 1.318))
+        straps = append(straps, strap(poll, ring, 0.018, 0.006, dark_leather))
+        straps = append(straps, Copy{at: ring, turned: head.turned, size: vec3(0.014, 0.05, 0.05), paint: iron})
+        # The reins hang a little.
+        hand = if length(hands) is 2 then hands[i] else on_back(vec3(side * 0.06, 0.12, 0.30))
+        slack = 0.10 + 0.08 * (if length(hands) is 2 then 0 else 1)
+        loop n in 0 until 8: straps = append(straps, strap(hangs(ring, hand, slack, n / 8), hangs(ring, hand, slack, (n + 1.05) / 8), 0.016, 0.006, dark_leather))
+        # The stirrup under a foot, or where it hangs by itself.
+        plate = if length(feet) is 2 then feet[i] else on_back(vec3(side * 0.34, -0.72, 0.06))
+        top = on_back(vec3(side * 0.24, -0.06, 0.08))
+        eye = add(plate, vec3(0, 0.15, 0))
+        straps = append(straps, strap(top, eye, 0.03, 0.008, dark_leather))
+        loop one in [-1, 1]: straps = append(straps, strap(eye, add(plate, turn(back.turned, vec3(one * 0.058, 0, 0))), 0.014, 0.012, iron))
+        straps = append(straps, Copy{at: plate, turned: back.turned, size: vec3(0.13, 0.014, 0.05), paint: iron})
+    if length(hands) is 2: straps = append(straps, strap(hands[0], hands[1], 0.016, 0.006, dark_leather))
+    append(out, copies(d.strap, data(straps), hide))
+
+# A place on a rein, from one end to the other.
+define hangs(a: Vec3, b: Vec3, slack: f32, t: f32) -> Vec3:
+    p = mix(a, b, t)
+    vec3(p.x, p.y - slack * 4 * t * (1 - t) * (1 - 0.4 * t), p.z)
+
+define strap(a: Vec3, b: Vec3, wide: f32, thick: f32, paint: Vec3) -> Copy:
+    off = sub(b, a)
+    way = norm(off)
+    turned = if way.z < -0.999 then Quat{x: 0, y: 1, z: 0, w: 0} else quat_norm(Quat{x: 0 - way.y, y: way.x, z: 0, w: 1 + way.z})
+    Copy{at: mix(a, b, 0.5), turned: turned, size: vec3(thick, wide, magnitude(off)), paint: paint}
+
+# --- Tests ---
+
+define test_it_is_made_and_goes():
+    edit m = new_mount(vec3(0, 0, 0), vec3(0, 0, 1))
+    loop _i in 0 until 120: goes_on(edit m, vec3(0, 0, 1), 3.8, (_p: Vec3) -> f32: 0, 1 / 60)
+    require m.horse.at.z > 3 and back_of(m, (_p: Vec3) -> f32: 0).at.y > 1.4
+
+define test_a_blanket_lies_outside_the_hide():
+    body = horse_flesh().pelts[0].mesh
+    far = hull(body, vec3(0, 1.18, 0.06), vec3(0, 0, 1), vec3(0, 1, 0), 0.03)
+    require far[0] > 0.2 and far[0] < 0.45 and far[around // 4] > 0.15
