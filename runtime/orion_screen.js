@@ -1356,7 +1356,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
       const device = await adapter.requestDevice({
         requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
-        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
+        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined || asked.has('card_told') ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
       });
       card = screenCard(device, adapter, canvas, canWait, write);
       device.onuncapturederror = (e) => {
@@ -1450,6 +1450,18 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_open: (withWindow, width, height) => { if (card) card.open(withWindow, width, height); return card ? 1 : 0; },
     card_says: (at, room) => answer(says, at, room),
     card_name: (at, room) => answer(card.name(), at, room),
+    // As `gpu_told` in gpu_vulkan.c. The card's own time is for the program while it asks, and it is 0
+    // where the browser does not tell it.
+    card_told: (at, room) => {
+      const { clock } = card, meter = orionMeter;
+      clock.on = true;
+      if (!meter.open) clock.every = 1;
+      clearTimeout(card.asked);
+      card.asked = setTimeout(() => { clock.on = meter.open; clock.every = 8; }, 1000);
+      const size = card.drawn?.() || {};
+      const lines = [meter.pictures || 60, meter.took || 0, meter.longest || 0, 0, 0, size.width || 0, size.height || 0, clock.whole, 0, 0];
+      return answer(lines.map((n) => Number(n).toFixed(2)).join('\n') + '\n', at, room);
+    },
     card_close: () => card.close(),
     card_begin: (width, height) => card.begin(width, height),
     card_show: () => card.show(),
