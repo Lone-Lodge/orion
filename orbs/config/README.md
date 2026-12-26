@@ -76,6 +76,23 @@ every other line as it was, comments too. What comes from a template is written 
 `write_value(value)` gives a value as it stands after `=`,
 and `write_config(value)` a whole file.
 
+## One file over another
+
+`laid_over(source, "winter", top) as result T` reads `source` with what `top` says on it: a
+choice of the player's, a mod, a harder level. `top` holds only what differs.
+
+```
+ability fire:                     # there is one, so the rest of it stays
+    wait = 0.1
+remove rain
+ability snow:                     # there is none, so this is new
+    do = [give("frozen")]
+```
+
+A table keeps the keys that are not said anew. Every other value is said whole. A fault is told with
+the name and line of the file it stands in. `config_lines(top)` lists what a file says, to see
+where two of them do not agree.
+
 ## Watch out for
 
 - A `number` that is never given a fraction in the program is a whole number, and the

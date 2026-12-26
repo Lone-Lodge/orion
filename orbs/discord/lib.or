@@ -1,0 +1,178 @@
+# discord - what one plays is shown to friends in Discord, and words and pictures go to a
+# channel.
+#
+#   discord_link  show_playing  close_discord  DiscordLink  Playing
+#   post_to_channel  webhook_wrong
+#
+#   edit link = discord_link("123456789012345678")
+#   show_playing(edit link, Playing{doing: "On the island", place: "Day 3", since: started, party: 1, room: 4})
+#
+#   edit sending = post_to_channel(webhook, "Look what we built", picture)
+#
+# See README.md.
+
+use json
+use outside
+use time
+
+external define outw_pid() -> int
+
+# What friends see under the name of the game. `since` is when it began, in seconds as
+# `now_unix` has them, and 0 for no clock. With `room` 0 nothing is said of how many play.
+public type Playing: doing: text, place: text, since: number, party: number, room: number
+
+# `app` is the number Discord gives the game. `why` is not empty when it can never be shown.
+public type DiscordLink: app: text, line: OpenLine, came: text, is_ready: truth, wanted: list of Playing, shown: list of Playing, last_ms: number, turns: number, why: text
+
+# Discord takes five changes in twenty seconds, so what comes between is left out.
+least_between = 4000
+
+# A link to the Discord that runs on this computer. Nobody has to sign in to anything, and
+# when there is no Discord nothing happens.
+# no example: reaches out - proven by tools/outside_test.sh
+public define discord_link(app: text, at: text = "pipe:discord-ipc") -> DiscordLink uses net, clock:
+    edit line = no_line()
+    edit why = ""
+    if in_page(): why = "a web page cannot reach the Discord on the computer"
+    else if not is_discord_number(app): why = "`{app}` is no application number: it is the long one at discord.com/developers"
+    else: line = line_to(at)
+    DiscordLink{app: app, line: line, came: "", is_ready: false, wanted: [], shown: [], last_ms: 0, turns: 0, why: why}
+
+define is_discord_number(app: text) -> truth:
+    n = bytes_count(app)
+    if n < 15 or n > 22: return false
+    loop i in 0 until n: if byte_at(app, i) < 48 or byte_at(app, i) > 57: return false
+    true
+
+# Call it once a picture with how it is now; only what is new is said.
+# no example: reaches out - proven by tools/outside_test.sh
+public define show_playing(edit link: DiscordLink, playing: Playing) uses net, clock, random:
+    if link.why is not "": return
+    link.wanted = [playing]
+    loop it in news_from(edit link.line):
+        choose it:
+            opened then
+                link.came = ""
+                link.is_ready = false
+                link.shown = []
+                _ = tell_line(edit link.line, discord_frame(0, json_stringify(jobj(["v", "client_id"], [jnum(1), jstr(link.app)]))))
+            told(words) then
+                hear_discord(edit link, words)
+            lost(_why) then
+                link.is_ready = false
+    now_ms = to_whole(monotonic_ms())
+    if link.is_ready and link.shown is not link.wanted and (link.turns is 0 or now_ms - link.last_ms >= least_between):
+        link.turns += 1
+        link.last_ms = now_ms
+        link.shown = link.wanted
+        _ = tell_line(edit link.line, discord_frame(1, playing_said(playing, outw_pid(), link.turns)))
+
+define hear_discord(edit link: DiscordLink, words: text):
+    link.came = link.came + words
+    loop:
+        if bytes_count(link.came) < 8: break
+        kind = little(link.came, 0)
+        size = little(link.came, 4)
+        if size > 1048576:
+            hang_up(edit link.line)
+            link.why = "what answers is not Discord"
+            return
+        if bytes_count(link.came) < 8 + size: break
+        said = text_of(bytes_part(link.came, 8, 8 + size))
+        link.came = text_of(bytes_part(link.came, 8 + size, bytes_count(link.came)))
+        if kind is 3: _ = tell_line(edit link.line, discord_frame(4, said))
+        if kind is 2:
+            # It does not know the number, and would say so again.
+            hang_up(edit link.line)
+            link.why = "Discord said no: {reason_in(said, "message")}"
+            return
+        if kind is 1 and reason_in(said, "evt") is "READY": link.is_ready = true
+
+define reason_in(said: text, key: text) -> text:
+    choose json_tree(said):
+        ok(it) then json_words(json_in(it, key), "")
+        error(_why) then ""
+
+# Takes away what is shown. It goes by itself when the game ends.
+# no example: hangs up - proven by tools/outside_test.sh
+public define close_discord(edit link: DiscordLink) uses net:
+    hang_up(edit link.line)
+    if link.why is "": link.why = "closed"
+
+define little(t: text, from: number) -> number: byte_at(t, from) + byte_at(t, from + 1) * 256 + byte_at(t, from + 2) * 65536 + byte_at(t, from + 3) * 16777216
+
+define discord_frame(kind: number, said: text) -> text:
+    n = bytes_count(said)
+    "{text_of([kind, 0, 0, 0, n & 255, n >> 8 & 255, n >> 16 & 255, n >> 24 & 255])}{said}"
+
+define playing_said(playing: Playing, pid: number, turn: number) -> text:
+    edit keys = ["type", "instance"]
+    edit values = [jnum(0), jbool(true)]
+    # Fewer than two letters are refused, and so are more than 128.
+    if length(playing.doing) > 1:
+        keys = append(keys, "details")
+        values = append(values, jstr(part(playing.doing, 0, min(128, length(playing.doing)))))
+    if length(playing.place) > 1:
+        keys = append(keys, "state")
+        values = append(values, jstr(part(playing.place, 0, min(128, length(playing.place)))))
+    if playing.since > 0:
+        keys = append(keys, "timestamps")
+        values = append(values, jobj(["start"], [jnum(playing.since)]))
+    if playing.room > 0:
+        keys = append(keys, "party")
+        values = append(values, jobj(["id", "size"], [jstr("party{pid}"), jarr([jnum(max(1, playing.party)), jnum(max(playing.party, playing.room))])]))
+    json_stringify(jobj(["cmd", "args", "nonce"], [jstr("SET_ACTIVITY"), jobj(["pid", "activity"], [jnum(pid), jobj(keys, values)]), jstr("{pid}-{turn}")]))
+
+# --- To a channel ---
+
+# Words, and a picture as `png_of` makes it, to the channel whose webhook it is. The address
+# is as good as a key: whoever has it can write there. It is asked of the one who plays, and
+# is never in the game. `name` is who it is from.
+# no example: reaches out - proven by tools/outside_test.sh
+public define post_to_channel(webhook: text, words: text, picture: text = "", name: text = "") -> Sending uses net, files, random:
+    if webhook_wrong(webhook) is not "": return Sending{job: -1, is_done: false}
+    said = channel_words(words, name)
+    if picture is "": return send_out(webhook, said)
+    # Nobody can have written it in what is sent.
+    edge = "orion{secure_token(12)}"
+    head = "--{edge}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{said}\r\n--{edge}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"picture.png\"\r\nContent-Type: image/png\r\n\r\n"
+    send_out(webhook, "{head}{picture}\r\n--{edge}--\r\n", "multipart/form-data; boundary={edge}")
+
+define channel_words(words: text, name: text) -> text:
+    # No words can call on everybody in the channel.
+    quiet = jobj(["parse"], [jarr([])])
+    said = jstr(part(words, 0, min(2000, length(words))))
+    if name is "": json_stringify(jobj(["content", "allowed_mentions"], [said, quiet]))
+    else: json_stringify(jobj(["content", "allowed_mentions", "username"], [said, quiet, jstr(part(name, 0, min(80, length(name))))]))
+
+# What is wrong with an address somebody has pasted, or "".
+public define webhook_wrong(webhook: text) -> text:
+    example webhook_wrong("https://discord.com/api/webhooks/1/a") is ""
+    example webhook_wrong("https://example.com/") is not ""
+    loop start in ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://canary.discord.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "http://127.0.0.1:"]:
+        if starts_with(webhook, start) and not contains(webhook, " "): return ""
+    "that is no Discord webhook: it begins with https://discord.com/api/webhooks/"
+
+# --- Tests ---
+
+define test_a_frame_is_as_discord_has_it():
+    require discord_frame(0, "\{\"v\":1,\"client_id\":\"123456789012345678\"\}") is "{text_of([0, 0, 0, 0, 40, 0, 0, 0])}\{\"v\":1,\"client_id\":\"123456789012345678\"\}"
+    require little(discord_frame(1, text_of(loop _i in 0 until 700: collect 97)), 4) is 700
+
+define test_only_what_fits_is_said():
+    said = playing_said(Playing{doing: "x", place: "In a \"cave\"", since: 5, party: 0, room: 4}, 7, 1)
+    require not contains(said, "details") and contains(said, "In a \\\"cave\\\"") and contains(said, "\"size\":[1,4]")
+    require is_discord_number("123456789012345678") and not is_discord_number("12345678901234567x") and not is_discord_number("")
+
+define test_what_discord_says_is_heard_in_pieces():
+    edit link = DiscordLink{app: "1", line: no_line(), came: "", is_ready: false, wanted: [], shown: [], last_ms: 0, turns: 0, why: ""}
+    ready = discord_frame(1, "\{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"\}")
+    hear_discord(edit link, text_of(bytes_part(ready, 0, 9)))
+    require not link.is_ready
+    hear_discord(edit link, text_of(bytes_part(ready, 9, bytes_count(ready))))
+    require link.is_ready and link.came is ""
+    hear_discord(edit link, discord_frame(2, "\{\"code\":4000,\"message\":\"Invalid Client ID\"\}"))
+    require link.why is "Discord said no: Invalid Client ID"
+
+define test_nobody_is_called_on():
+    require contains(channel_words("@everyone look", ""), "\"allowed_mentions\":\{\"parse\":[]\}")

@@ -32,6 +32,8 @@ define main():
   what is far, `light: true` adds its colours to what is behind, `plain: true` puts its four
   numbers as they are, `holes: true` leaves out what is empty in a `deep` look: it hides nothing
   and throws no shadow. Make it once.
+  `onto: Onto.usual` says that it is only drawn on a `picture` or the screen, `onto: Onto.bright`
+  only on a `light_picture`: a page then makes it once instead of twice, and starts sooner.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
 - **`draw_counted(look, amount, given)`** draws as many as the card itself has counted: a
@@ -55,6 +57,9 @@ define main():
 
 `times_written(g)` is another number when what is kept has been written since, by the program or by
 the card, so what follows from it need not be made anew as long as it is the same.
+
+**When a driver refuses a shader** in a page, as a telephone's may do with one that is right but long, the page
+names the shader and the program goes on without what it does. Keep a `work` short: split it in two.
 
 **When the card is lost**, because the driver was updated or stopped answering, the program begins
 anew: `begin` is called again, and only what was saved is still there. So it is in a page, on Windows

@@ -130,6 +130,8 @@ public define book_of(scene: Scene<Entry>) -> result Book:
             m.book.ability_names = append(m.book.ability_names, t.path)
     loop t in scene.things:
         loop name in listed(t.has.marks): _ = mark_number(edit m.book, name)
+        loop x in numbers_in(t.has):
+            if abs(x) > most_said: wrong(edit m, t.path, "{x} is too large; {to_whole(most_said)} is the most")
         misplaced = not_for(t.has)
         if misplaced is not "": wrong(edit m, t.path, "`{misplaced}` is not for {kind_word(t.has.sort)}")
     if m.why is not "": return error(m.why)
@@ -144,6 +146,31 @@ define kind_word(k: Kind) -> text:
         state then "a state"
         ability then "an ability"
         rule then "a rule"
+
+# Every number that is written there.
+define numbers_in(e: Entry) -> list of f32:
+    edit out: list of f32 = []
+    loop one in [e.start, e.least, e.most, e.grows, e.lasts, e.stacks, e.wait, e.reach, e.flies, e.wide, e.chance]:
+        choose one:
+            some(x) then out = append(out, x)
+            none then 0
+    loop each in [e.times, e.plus, e.takes, e.cost]:
+        choose each:
+            some(found) then
+                loop _name, x in found: out = append(out, x)
+            none then 0
+    choose e.who:
+        some(near(far)) then out = append(out, far)
+        _ then 0
+    choose e.do:
+        some(deeds) then
+            loop deed in deeds:
+                choose deed:
+                    alter(_name, by) then out = append(out, by)
+                    shove(speed) then out = append(out, speed)
+                    _ then 0
+        none then 0
+    out
 
 define listed(xs: maybe list of text) -> list of text:
     choose xs:
@@ -366,6 +393,13 @@ public type Effects: turns: list of u32, sides: list of number, heads: list of u
 # What is remembered for `why`, at least. Twice as much is kept before the oldest go.
 remembered = 4096
 deepest = 24
+# How many rules others may set off in one step, and how many shots may fly: rules from anybody
+# may be tried without the game coming to a stop.
+most_set_off = 4096
+most_shots = 2048
+# No number in a book is larger, and none that they come to together: an f32 holds it all.
+most_said = 1000000000.0
+most_worth = 1000000000000.0
 
 public define new_effects() -> Effects:
     example length(news(new_effects())) is 0
@@ -455,7 +489,7 @@ public define amount_of(fx: Effects, book: Book, id: Id, number: text) -> f32:
 
 define worth(fx: Effects, slot: number, number: number) -> f32:
     i = slot * fx.numbers + number
-    (fx.amounts[i] + fx.plus[i]) * fx.times[i]
+    clamp((fx.amounts[i] + fx.plus[i]) * fx.times[i], 0 - most_worth, most_worth)
 
 define top_of(fx: Effects, book: Book, slot: number, number: number) -> f32:
     c = book.counts[number]
@@ -597,7 +631,7 @@ public define use_ability(edit fx: Effects, book: Book, world: World, at: Column
 # The ability does what it does now, or flies there first.
 define let_go(edit fx: Effects, book: Book, ability: number, by: Id, them: Id, from: Vec3, to: Vec3, because: number, depth: number):
     if book.skills[ability].flies > 0:
-        fx.shots = append(fx.shots, Shot{ability: ability, by: by, them: them, from: from, at: from, to: to, because: because})
+        if length(fx.shots) < most_shots: fx.shots = append(fx.shots, Shot{ability: ability, by: by, them: them, from: from, at: from, to: to, because: because})
     else:
         s = book.skills[ability].rules
         loop i in (s.from as number) until (s.upto as number):
@@ -707,8 +741,8 @@ define weigh(edit fx: Effects, book: Book, slot: number):
         loop i in (s.from as number) until (s.upto as number):
             mod = book.mods[i]
             at = base + mod.number
-            fx.plus[at] = fx.plus[at] + mod.plus * a.stacks
-            loop _n in 0 until to_whole(a.stacks): fx.times[at] = fx.times[at] * mod.times
+            fx.plus[at] = clamp(fx.plus[at] + mod.plus * a.stacks, 0 - most_worth, most_worth)
+            loop _n in 0 until to_whole(a.stacks): fx.times[at] = clamp(fx.times[at] * mod.times, 0 - most_worth, most_worth)
         walk = a.next as number
 
 # Every rule of the states somebody is in that waits for this. `but` is the state that is
@@ -767,11 +801,14 @@ define is_on_side(fx: Effects, me: Id, slot: number, side: Side) -> truth:
     if side is Side.anyone or not is_part(fx, me): return true
     (fx.sides[me.slot] is fx.sides[slot]) is (side is Side.friends)
 
+# Rules that set each other off without end.
+define cut_off_at(edit fx: Effects, due: Due):
+    _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: Sort.cut_off, what: due.rule, rule: due.rule, on: due.me, by: due.them, amount: 0, at: due.at, way: vec3(0, 0, 0)})
+
 define do_rule(edit fx: Effects, book: Book, world: World, at: Column<Vec3>, edit grid: Grid, due: Due):
     r = book.rules[due.rule]
     if due.depth > deepest:
-        # Rules that set each other off without end.
-        _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: Sort.cut_off, what: due.rule, rule: due.rule, on: due.me, by: due.them, amount: 0, at: due.at, way: vec3(0, 0, 0)})
+        cut_off_at(edit fx, due)
         return
     mine = taking_part(fx, world, due.me)
     if mine and (lacks(fx, book, due.me.slot, r.needs) >= 0 or has_any(fx, book, due.me.slot, r.unless)): return
@@ -935,9 +972,14 @@ public define run_effects(edit fx: Effects, book: Book, world: World, at: Column
     grow(edit fx, book, dt)
     fly(edit fx, book, world, at, edit grid, dt)
     age(edit fx, book, dt)
+    # Those that came by themselves are all done, and so many more.
+    most = length(fx.due) + most_set_off
     edit i = 0
     loop:
         if i >= length(fx.due): break
+        if i >= most:
+            cut_off_at(edit fx, fx.due[i])
+            break
         do_rule(edit fx, book, world, at, edit grid, fx.due[i])
         i += 1
     fx.due = []
@@ -1337,6 +1379,22 @@ define test_rules_without_end_are_stopped():
         if h.sort is Sort.cut_off: cut += 1
     require cut is 1 and length(news(t.fx)) < 100
 
+define test_rules_that_set_off_more_and_more_are_stopped():
+    choose read_book("ability one:\n    do = [cast(\"one\"), cast(\"one\"), cast(\"one\")]\nability far:\n    flies = 1\n    do = [cast(\"far\"), cast(\"far\"), cast(\"far\")]\n"):
+        error(why) then
+            require why is ""
+        ok(book) then
+            edit who = new_world()
+            edit at: Column<Vec3> = new_column()
+            id = create(edit who)
+            put(edit at, who, id, vec3(0, 0, 0))
+            edit fx = new_effects()
+            take_part(edit fx, book, who, id, 0, [])
+            loop name in ["one", "far"]:
+                _ = use_ability(edit fx, book, who, at, id, name, at_place(vec3(0, 0, 0)))
+                loop _i in 0 until 12: run_effects(edit fx, book, who, at, 0.1)
+            require length(shots_flying(fx)) <= most_shots and fx.serial < 400000
+
 # Kept, it is as it was, and the same steps from there give the same again.
 define test_effects_can_be_turned_back():
     edit t = test_line([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
@@ -1375,5 +1433,6 @@ define test_what_is_wrong_in_a_book_is_told():
     require contains(what_is_wrong("state a:\n    rule b:\n        when = begins\n        do = [give(\"wett\")]"), "`a.b` - there is no state `wett` (there is `a`)")
     require contains(what_is_wrong("state a:\n    ends = [\"wett\"]"), "no state is called or marked `wett`")
     require contains(what_is_wrong("state a:\n    rule b:\n        do = []"), "says `when`")
+    require contains(what_is_wrong("ability a:\n    do = [shove(99999999999)]"), "is too large; 1000000000 is the most")
     require contains(what_is_wrong("ability a:\n    lasts = 2"), "`lasts` is not for an ability")
     require contains(what_is_wrong("rule a:\n    do = []"), "stands in a state or an ability")

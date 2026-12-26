@@ -1,0 +1,51 @@
+# Takes what the games of a maker send: how they are played, and why they stopped. Everything
+# is kept in files beside it, and http://127.0.0.1:8098 shows it added up.
+#
+#   orbit run receiver.or              tallies.txt and fault-1.save, fault-2.save ...
+#
+# It listens on this computer alone. To hear from players it has to stand somewhere they reach.
+
+use app
+use fault
+use os
+use tally
+
+# So many bytes and no more, for anybody can send to an address.
+most_bytes = 60000000
+
+define faults_kept() -> number:
+    edit n = 0
+    loop:
+        if not file_exists("fault-{n + 1}.save"): break
+        n += 1
+    n
+
+define take_tally(r: request) -> response:
+    # What cannot be read is not kept.
+    row = replace(r.body, "\n", " ")
+    if length(row) > 100000 or read_tallies(row).how_many is not 1: return response{status: 400, mime: "text/plain", body: "no tally"}
+    before = if file_exists("tallies.txt") then read_file("tallies.txt") else ""
+    _ = write_file("tallies.txt", "{before}{row}\n")
+    text_response("thanks")
+
+define take_fault(r: request) -> response:
+    if bytes_count(r.body) > most_bytes: return response{status: 413, mime: "text/plain", body: "too large"}
+    choose read_fault(r.body):
+        ok(it) then
+            name = "fault-{faults_kept() + 1}.save"
+            _ = write_file(name, r.body)
+            print_line("{name}\n{fault_words(it)}")
+            text_response("thanks")
+        error(why) then
+            response{status: 400, mime: "text/plain", body: why}
+
+define show_all(_r: request) -> response:
+    all = read_tallies(if file_exists("tallies.txt") then read_file("tallies.txt") else "")
+    edit rows = ["{all.how_many} tallies, {faults_kept()} faults", ""]
+    loop name, n in all.counts: rows = append(rows, "{name}: {n}")
+    loop name, m in all.measured: rows = append(rows, "{name}: {m.sum / m.count} in the middle, from {m.least} to {m.most}")
+    text_response(join(rows, "\n"))
+
+define main():
+    print_line("http://127.0.0.1:8098")
+    run_until_interrupted(serve(8098), [on_get("/", show_all), on_post("/tally", take_tally), on_post("/fault", take_fault)], "")

@@ -108,7 +108,7 @@ typedef struct { int kind, key, x, y; char text[8]; } screen_event;
 
 /* What orbs/gpu asks of a look: that nearer hides farther, that it adds light, that its
  * four numbers are put as they are. */
-enum { LOOK_DEEP = 1, LOOK_LIGHT = 2, LOOK_PLAIN = 4 };
+enum { LOOK_DEEP = 1, LOOK_LIGHT = 2, LOOK_PLAIN = 4, LOOK_ON_LIGHT = 8, LOOK_ON_USUAL = 16 };
 
 /* The window's own handles, for the card: the window, and what it belongs to. */
 extern void *wnd_handle(int which);

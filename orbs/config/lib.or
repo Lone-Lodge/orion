@@ -2,6 +2,7 @@
 #
 #   config_from  write_config  write_value  pack
 #   change_config  add_to_config  remove_from_config
+#   laid_over  config_lines
 #
 #   level = embed "island.scene" as Level                        # read and checked by the build
 #   choose config_from("island.scene") as result Level: ...      # read while the program runs
@@ -368,6 +369,8 @@ define put_said(edit r: ConfigReader, edit out: ConfigSaid, path: list of text, 
 # for anything more: each begins with a line of `\u0001` and its path.
 
 file_mark = 1
+# The same for a file that is laid over the first.
+over_mark = 2
 
 # The file at `path` and all it uses, as one text for `as result`.
 # no example: reads a file - proven by test_106_config.or
@@ -417,6 +420,23 @@ define beside(path: text, other: text) -> text:
 # Windows writes paths with either.
 define is_slash(b: number) -> truth: b is 47 or b is 92
 
+# One text over another, for `as result`: what `top` says holds, and all else is as in
+# `source`. `name` is what a fault in `top` is told with. Laid over once more, the last holds.
+public define laid_over(source: text, name: text, top: text) -> text:
+    example change_config(laid_over("a = 1", "b", "a = 2"), "", "a", "3") is error("a text with others laid over it is only for reading")
+    start = if bytes_count(source) > 0 and byte_at(source, 0) is file_mark then source else "{text_of([file_mark])}\n{source}"
+    "{start}\n{text_of([over_mark])}{without_marks(name)}\n{without_marks(top)}"
+
+# A file from anybody could else begin another in the middle of itself.
+define without_marks(content: text) -> text:
+    edit out = ""
+    edit from = 0
+    loop i in 0 until bytes_count(content):
+        if is_mark(byte_at(content, i)):
+            out = "{out}{config_piece(content, from, i)}?"
+            from = i + 1
+    out + config_piece(content, from, bytes_count(content))
+
 define reader_of(source: text, file: text) -> ConfigReader:
     ConfigReader{source: source, at: 0, size: bytes_count(source), line: 1, line_at: 0, file: file, why: ""}
 
@@ -444,14 +464,87 @@ define read_files(source: text) -> result list of ConfigSaid:
         name = config_piece(source, at + 1, name_end)
         edit end = min(name_end + 1, size)
         loop:
-            if end >= size or byte_at(source, end) is file_mark: break
+            if end >= size or is_mark(byte_at(source, end)): break
             end += 1
         if end < size and end is name_end + 1 and end + 1 < size and byte_at(source, end + 1) is file_mark:
             return error("{name} - there is no such file")
         whole = try read_file_text(config_piece(source, min(name_end + 1, size), end), name)
-        out = append(out, ConfigSaid{..whole, word: name})
+        if byte_at(source, at) is over_mark: out[0] = try laid(out[0], whole)
+        else: out = append(out, ConfigSaid{..whole, word: name})
         at = end
     ok(out)
+
+define is_mark(b: number) -> truth: b is file_mark or b is over_mark
+
+# --- One file over another ---
+
+type ConfigLayer: whole: ConfigSaid, why: text
+
+define laid(base: ConfigSaid, top: ConfigSaid) -> result ConfigSaid:
+    out = laid_on(base, top, true)
+    if out.why is not "" then error(out.why) else ok(out.whole)
+
+# `base` with what `top` says. A thing that both have is one thing with the fields of both.
+define laid_on(base: ConfigSaid, top: ConfigSaid, is_file: truth) -> ConfigLayer:
+    edit out = ConfigLayer{whole: base, why: ""}
+    loop i, name in top.names:
+        slot = index_named(out.whole, name)
+        if slot < 0:
+            out.whole.names = append(out.whole.names, name)
+            out.whole.items = append(out.whole.items, top.items[i])
+        else:
+            inner = value_laid_on(out.whole.items[slot], top.items[i])
+            if out.why is "": out.why = inner.why
+            out.whole.items[slot] = inner.whole
+    loop t in top.things:
+        if out.why is not "": break
+        edit slot = -1
+        loop j, other in out.whole.things:
+            if other.word is t.word and is_template(other) is is_template(t) and other.like is not "use": slot = j
+        if t.like is "use":
+            out.why = told(t, "a file that is laid over another cannot use more files")
+        else if slot < 0:
+            if is_file and (t.like is "change" or t.like is "remove"): out.why = told(t, "there is no `{t.word}` to {t.like}")
+            out.whole.things = append(out.whole.things, t)
+        else:
+            old = out.whole.things[slot]
+            if t.like is "remove" and old.like is not "change":
+                out.whole.things = part(out.whole.things, 0, slot) + part(out.whole.things, slot + 1, length(out.whole.things))
+            else if t.like is "remove" or old.like is "remove":
+                out.whole.things[slot] = t
+            else if t.like is "change" or t.like is old.like:
+                inner = laid_on(old, t, false)
+                out.why = inner.why
+                out.whole.things[slot] = inner.whole
+            else:
+                out.why = told(t, "`{t.word}` is made from `{old.like}`, not from `{t.like}`")
+    out
+
+# A table keeps the keys that are not said anew; any other value is said whole.
+define value_laid_on(base: ConfigSaid, top: ConfigSaid) -> ConfigLayer:
+    if base.kind is said_block and top.kind is said_block: return laid_on(base, top, false)
+    if top.kind is said_block: return ConfigLayer{whole: ConfigSaid{..top, kind: said_over, things: [base]}, why: ""}
+    if base.kind is not said_table or top.kind is not said_table: return ConfigLayer{whole: top, why: ""}
+    laid_on(base, top, false)
+
+# One thing that a text says: `burning.hurts.when` and what stands after `=`. What it
+# removes is said with "" as its value.
+public type ConfigLine: where: text, value: text
+
+# All that a text says, to see where two that are laid over the same one do not agree.
+public define config_lines(source: text) -> result list of ConfigLine:
+    example config_lines("a = 1\nremove b") is ok([ConfigLine{where: "a", value: "1"}, ConfigLine{where: "b", value: ""}])
+    whole = try read_file_text(source, "")
+    ok(lines_in(source, whole, ""))
+
+define lines_in(source: text, s: ConfigSaid, path: text) -> list of ConfigLine:
+    if s.like is "remove": return [ConfigLine{where: path, value: ""}]
+    if s.kind is not said_block and s.kind is not said_table: return [ConfigLine{where: path, value: config_piece(source, s.from, s.upto)}]
+    start = if path is "" then "" else "{path}."
+    edit out: list of ConfigLine = []
+    loop i, name in s.names: out = out + lines_in(source, s.items[i], start + name)
+    loop t in s.things: out = out + lines_in(source, t, start + t.word)
+    out
 
 # --- Templates ---
 
@@ -993,7 +1086,7 @@ define quoted(value: text) -> text:
 public define change_config(source: text, thing: text, field: text, value: text) -> result text:
     example change_config("speed = 2", "", "speed", "3") is ok("speed = 3")
     example change_config("wall north", "north", "height", "3") is ok("wall north:\n    height = 3\n")
-    whole = try read_file_text(source, "")
+    whole = try read_to_change(source)
     place = try place_in(whole, thing)
     if length(place.missing) is 0:
         edit at = [place.held]
@@ -1012,14 +1105,14 @@ public define change_config(source: text, thing: text, field: text, value: text)
 # Puts a thing last in another: `add_to_config(source, "hall", "wall north:\n    height = 3")`.
 public define add_to_config(source: text, thing: text, lines: text) -> result text:
     example add_to_config("thing hall", "hall", "wall north") is ok("thing hall:\n    wall north\n")
-    whole = try read_file_text(source, "")
+    whole = try read_to_change(source)
     place = try place_in(whole, thing)
     put_lines(source, place, if ends_line(lines) then lines else lines + "\n", true)
 
 # Takes away a thing and all in it.
 public define remove_from_config(source: text, thing: text) -> result text:
     example remove_from_config("thing a\nthing b\n", "a") is ok("thing b\n")
-    whole = try read_file_text(source, "")
+    whole = try read_to_change(source)
     place = try place_in(whole, thing)
     missing = length(place.missing)
     if missing is 0 and thing is "": return error("the file itself cannot be removed from it")
@@ -1143,6 +1236,10 @@ define line_name_end(source: text, held: ConfigSaid) -> number:
     skip_spaces(edit r)
     _ = take_name(edit r)
     r.at
+
+define read_to_change(source: text) -> result ConfigSaid:
+    if bytes_count(source) > 0 and byte_at(source, 0) is file_mark: return error("a text with others laid over it is only for reading")
+    read_file_text(source, "")
 
 define still_reads(source: text) -> result text:
     _whole = try read_file_text(source, "")

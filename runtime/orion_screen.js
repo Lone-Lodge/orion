@@ -1,12 +1,13 @@
 // The page's side of runtime/screen_web.c: the window is a canvas and the graphics card
 // is WebGPU. `orionScreen(canvas, wasm, write)` runs a compiled program in the canvas:
-// `wasm` is its bytes, `write(text, isError)` gets what it prints. It needs
-// orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for:
-// it is there when the program has ended `main`, or when one with a window has made its first
-// picture and goes on. Only then may the page call into the program, but for what is to be so
-// already in the first picture: `first(exports)` is called right before it. A browser may take
-// the graphics card away, most often from a telephone that was put down. Then the program begins
-// anew: `first` is called again, and the exports that the page has go to the new one.
+// `wasm` is its bytes, `write(text, isError, goesOn)` gets what it prints; `goesOn` is true for an
+// error that the program goes on after. It needs orion_host.js, which says what `carrier` is, for
+// one that needs it. The answer can be waited for: it is there when the program has ended `main`,
+// or when one with a window has made its first picture and goes on. Only then may the page call
+// into the program, but for what is to be so already in the first picture: `first(exports)` is
+// called right before it. A browser may take the graphics card away, most often from a telephone
+// that was put down. Then the program begins anew: `first` is called again, and the exports that
+// the page has go to the new one.
 
 // The numbers of runtime/screen.h.
 const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18, turn: 19 };
@@ -367,7 +368,7 @@ const LAYERS = [['rgba8unorm-srgb'], ['rgba8unorm'], ['bc7-rgba-unorm-srgb', 'te
 
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
-function screenCard(device, adapter, canvas, canWait) {
+function screenCard(device, adapter, canvas, canWait, write) {
   const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -386,7 +387,22 @@ function screenCard(device, adapter, canvas, canWait) {
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
   // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits.
   let making = [];
-  const begin = (made) => { if (canWait) making.push(made().catch(() => {})); };
+  const begin = (it, kind, make) => {
+    if (!canWait) return;
+    const made = async () => { it.made[kind] = await make(); };
+    making.push(made().catch((e) => (e.reason === 'internal' ? { it, kind, made } : null)));
+  };
+  // A driver can refuse a shader that is right, above all on a telephone. It gets one more try
+  // when nothing else is being made, and then the program goes on without what the shader does.
+  const tryAgain = async ({ it, kind, made }) => {
+    try {
+      await made();
+    } catch (e) {
+      const told = Object.keys(it.refused).length > 0;
+      it.refused[kind] = true;
+      if (!told) write(`orion: this graphics card's driver refuses the shader \`${it.name}\`, so what it does is left out: ${e.message.split('\n')[0]}\n`, true, true);
+    }
+  };
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -634,16 +650,16 @@ function screenCard(device, adapter, canvas, canWait) {
       copy.destroy();
       return out;
     },
-    // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
+    // `how` is LOOK_DEEP and the others of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
-      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]) };
+      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]), made: {}, refused: {} };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
-      // A pipeline is for one kind of picture; that for light is made when it is needed.
-      const made = {};
+      // A pipeline is for one kind of picture. Those it is said to be for are made beforehand, the other one when it is needed.
       const plan = (format) => ({
+        label: it.name,
         layout: it.layout,
         vertex,
         fragment: { module, targets: [{ format, blend }] },
@@ -651,22 +667,21 @@ function screenCard(device, adapter, canvas, canWait) {
         depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
       });
       // One that went wrong is made once more when it is used, and then the page says why.
-      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline(plan(format)));
-      for (const format of [FORMAT, LIGHT]) begin(async () => { made[format] = await device.createRenderPipelineAsync(plan(format)); });
+      it.pipeline = (format) => (it.refused[format] ? null : it.made[format] ||= device.createRenderPipeline(plan(format)));
+      for (const format of how & 8 ? [LIGHT] : how & 16 ? [FORMAT] : [FORMAT, LIGHT]) begin(it, format, () => device.createRenderPipelineAsync(plan(format)));
       return keep(it);
     },
     work(turns) {
-      const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([[turns, GPUShaderStage.COMPUTE]]) };
-      const plan = { layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } };
-      let made = null;
-      it.pipeline = () => (made ||= device.createComputePipeline(plan));
-      begin(async () => { made = await device.createComputePipelineAsync(plan); });
+      const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([[turns, GPUShaderStage.COMPUTE]]), made: {}, refused: {} };
+      const plan = { label: it.name, layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } };
+      it.pipeline = () => (it.refused.work ? null : it.made.work ||= device.createComputePipeline(plan));
+      begin(it, 'work', () => device.createComputePipelineAsync(plan));
       return keep(it);
     },
     async shadersReady() {
       const all = making;
       making = [];
-      await Promise.all(all);
+      for (const refused of await Promise.all(all)) if (refused) await tryAgain(refused);
     },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];
@@ -691,42 +706,47 @@ function screenCard(device, adapter, canvas, canWait) {
       if (pass && passTarget === target) partSet();
     },
     ready(look) {
-      const it = things[look];
+      const it = things[look], pipeline = it.pipeline(thing(target).format);
       passBegin();
+      if (!pipeline) return false;
       clock.draws(it.name);
-      pass.setPipeline(it.pipeline(thing(target).format));
+      pass.setPipeline(pipeline);
       pass.setBindGroup(0, giftsSet(it));
+      return true;
     },
     draw(look, corners, items) {
-      this.ready(look);
+      if (!this.ready(look)) return;
       tally.drawn(things[look].name, thing(target), corners / 3 * items);
       pass.draw(corners, items);
     },
     drawCounted(look, counted) {
-      this.ready(look);
+      if (!this.ready(look)) return;
       tally.drawn(things[look].name, thing(target), 0);
       things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
     },
     // One after the other, each sees what those before it wrote, so they can share a pass.
     counts(work, turns = 0) {
-      tally.run(things[work].name, turns);
-      const it = things[work], given = giftsSet(it);
+      const it = things[work], pipeline = it.pipeline();
+      if (!pipeline) return false;
+      tally.run(it.name, turns);
+      const given = giftsSet(it);
       if (!counting || clock.splits(it.name)) {
         passEnd();
         counting = commands().beginComputePass({ timestampWrites: clock.pass('') });
         clock.splits(it.name);
       }
-      counting.setPipeline(it.pipeline());
+      counting.setPipeline(pipeline);
       counting.setBindGroup(0, given);
+      return true;
     },
     run(work, turns) {
       const groups = Math.ceil(turns / 64);
-      this.counts(work, turns);
+      if (!this.counts(work, turns)) return;
       counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
     },
     runCounted(work, counted) {
-      this.counts(work);
+      if (!this.counts(work)) return;
       things[counted].given = sends;
       counting.dispatchWorkgroupsIndirect(things[counted].buffer, 0);
     },
@@ -983,11 +1003,12 @@ const orionMeter = {
 
 async function orionScreen(canvas, wasm, write, carrier, first) {
   const code = await WebAssembly.compile(wasm), begun = [];
-  let now = null, last = null;
+  let now = null, last = null, give = null;
   const begin = async () => {
     const program = await screenProgram(canvas, code, write, carrier);
     const said = await program.start(first);
     now = last = said.exports;
+    give = said.give;
     program.lost = () => again(program);
     return said;
   };
@@ -1009,7 +1030,7 @@ async function orionScreen(canvas, wasm, write, carrier, first) {
     const call = (...given) => (now ? now[name](...given) : 0);
     Object.defineProperty(exports, name, { enumerable: true, get: typeof what === 'function' ? () => call : () => last[name] });
   }
-  return { ...said, exports };
+  return { ...said, exports, give: (dropped) => give(dropped) };
 }
 
 // A program that is ready to start in the canvas. While a page is worked on, orion_live.js
@@ -1034,15 +1055,19 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
         requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
         requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
       });
-      card = screenCard(device, adapter, canvas, canWait);
+      card = screenCard(device, adapter, canvas, canWait, write);
       device.onuncapturederror = (e) => {
-        if (!failed) write(`orion: the graphics card said no: ${e.error.message}\n`, true);
+        if (!failed) {
+          write(`orion: the graphics card said no: ${e.error.message}\n`, true);
+          host.fault(`the graphics card said no: ${e.error.message}`);
+        }
         failed = new OrionExit(1);
       };
       device.lost.then(({ reason, message }) => {
         if (reason === 'destroyed') return;
         if (program.lost && !left) return program.lost();
         write(`orion: the graphics card was lost: ${message}\n`, true);
+        host.fault(`the graphics card was lost: ${message}`);
         failed = new OrionExit(1);
       });
     }
@@ -1191,12 +1216,15 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     if (open) soon(turn);
   };
 
+  // Ends what the page hears of files, or one that began anew would get none.
+  const hears = new AbortController();
   const program = {
     canvas,
     held: [],   // the keys that are down already
     lost: null, // what to do when the card is taken away, once the program goes on
     drop: () => {
       open = false;
+      hears.abort();
       page.close();
       host.close();
       if (card) card.close();
@@ -1205,6 +1233,19 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
       guarded = host.start(instance);
+      const wants = (name) => WebAssembly.Module.imports(module).some((i) => i.name === name);
+      // A large saved game is there from the first picture.
+      if (wants('host_save_size')) await host.ready;
+      // A page that never asks for files is let be.
+      if (wants('host_given_size')) {
+        const root = canvas.ownerDocument.defaultView;
+        root.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); }, { signal: hears.signal });
+        root.addEventListener('drop', (e) => {
+          if (e.defaultPrevented || !e.dataTransfer.files.length) return;
+          e.preventDefault();
+          host.give(e.dataTransfer).catch((why) => write(`orion: what was dropped cannot be read: ${why}\n`, false));
+        }, { signal: hears.signal });
+      }
       if (live) live.begun(program);
       if (canvas.dataset.meter !== undefined) {
         orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10, (name) => {
@@ -1214,9 +1255,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
         });
       }
       const code = await call('main');
-      if (open && first) first(guarded);
+      if (open && first) first(guarded, host.give);
       if (open) await firstPicture;
-      return { exports: guarded, code };
+      return { exports: guarded, code, give: host.give };
     },
   };
   if (live) {

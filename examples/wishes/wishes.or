@@ -1,0 +1,437 @@
+# A jetty by a fjord at dusk, and those who watch a stream take part: whoever writes in the chat
+# sends up a lantern with their name on it, a gift is a large one of gold, and together they
+# vote for the weather.
+#
+#   orbit run wishes.or                   a window
+#   orbit run wishes.or -- 8098           the same, and counts and faults go to receiver.or there
+#   orbit web wishes.or                   for the page index.html
+#
+# The viewers are `viewers`, the picture and the clip `share`, what is counted `tally`, and why
+# it stopped the last time `fault`. `step` is the whole game: it knows nothing of all that.
+
+use discord
+use fault
+use gpu
+use heaven
+use outside (finish_sending, Sending)
+use png
+use render
+use sea
+use shape
+use share
+use tally
+use tree (spruce, grow, plant, grove, standing, Grove, Wind)
+use ui (Ui, Part, Did, new_ui, ask, rest_of, draw_ui, panel, words, sized, row, column, button, field, bar, divider, over, pinned, screen, Edge)
+use viewers
+use window
+
+# The number Discord gives a game when its maker signs it up, free, at discord.com/developers.
+# It is no secret. Without one nothing is shown there.
+discord_number = ""
+
+type Lantern: at: Vec3, go: Vec3, size: f32, gold: truth, who: text, age: f32, seed: f32
+
+type Night: lanterns: list of Lantern, vote: Vote, left: f32, sky: Overhead, wanted: number, sent: number, gifts: number, seconds: f32, chat: list of text
+
+# --- What happens in it ---
+
+most_lanterns = 160
+vote_seconds = 30
+
+# Clear, dusk, clouds and wind, and thunder.
+define weather_of(n: number) -> Overhead:
+    o = overhead(19, 0.3)
+    choose n:
+        0 then Overhead{..o, hour: 19, cover: 0.05, veil: 0.1, wind: vec3(1.5, 0, 0.5)}
+        1 then Overhead{..o, hour: 17.95, cover: 0.42, veil: 0.6, dust: 1.6, wind: vec3(2.5, 0, 1)}
+        2 then Overhead{..o, hour: 17.7, cover: 0.66, heavy: 0.3, wind: vec3(11, 0, 3)}
+        _ then Overhead{..o, hour: 17.8, cover: 0.88, heavy: 0.95, wind: vec3(7, 0, 4)}
+
+define new_night() -> Night:
+    Night{lanterns: [], vote: new_vote(weathers()), left: vote_seconds, sky: weather_of(1), wanted: 1, sent: 0, gifts: 0, seconds: 0, chat: []}
+
+define near_to(a: f32, b: f32, part: f32) -> f32: a + (b - a) * part
+
+# Between 0 and 1, and the same whenever it is asked for.
+define chance(n: f32) -> f32: noise(vec3(n * 13.7, n * 3.1, 0.5))
+
+define let_up(edit g: Night, who: text, gold: truth):
+    g.sent += 1
+    seed = g.sent
+    from = vec3((chance(seed) - 0.5) * 9, 1.1, 8.5 + chance(seed + 0.5) * 9)
+    g.lanterns = append(g.lanterns, Lantern{at: from, go: vec3(0, 0.6, 0.4), size: if gold then 1.7 else 0.8 + 0.4 * chance(seed + 0.25), gold: gold, who: who, age: 0, seed: seed})
+    if length(g.lanterns) > most_lanterns: g.lanterns = part(g.lanterns, 1, length(g.lanterns))
+
+define step(before: Night, s: Screen) -> Night:
+    remember_step(before, s)
+    edit g = before
+    dt = min(s.step, 0.1)
+    g.seconds += dt
+    loop v in viewers_in(s):
+        gold = v.did is gave or v.did is subscribed
+        if gold: g.gifts += 1
+        # Hearts come by the thousand: they are no lanterns.
+        if v.did is not liked: let_up(edit g, v.who, gold)
+        if v.did is said:
+            g.vote = count_vote(g.vote, v)
+            g.chat = append(g.chat, "{v.who}: {v.words}")
+            if length(g.chat) > 4: g.chat = part(g.chat, 1, length(g.chat))
+    g.left -= dt
+    if g.left <= 0:
+        best = won_by(g.vote)
+        if best >= 0: g.wanted = best
+        g.vote = new_vote(weathers())
+        g.left = vote_seconds
+    if pressed(s, "break_it"): g.wanted = length(weathers())
+    # A mistake on purpose, for the button that shows what is left after one.
+    require g.wanted < length(weathers())
+    # A new weather comes in over some seconds.
+    to = weather_of(g.wanted)
+    slow = 1 - exp(0 - dt * 0.35)
+    now = g.sky
+    g.sky = Overhead{..to, hour: near_to(now.hour, to.hour, slow), cover: near_to(now.cover, to.cover, slow), heavy: near_to(now.heavy, to.heavy, slow), dust: near_to(now.dust, to.dust, slow), veil: near_to(now.veil, to.veil, slow), wind: mix(now.wind, to.wind, slow), flash: max(0, now.flash - dt * 3)}
+    if g.sky.heavy > 0.8 and chance(floor(g.seconds * 3)) > 0.8 and g.sky.flash <= 0: g.sky.flash = 1
+    edit still: list of Lantern = []
+    loop l in g.lanterns:
+        edit m = l
+        m.age += dt
+        gust = 0.35 + 0.5 * chance(m.seed + m.age * 0.1)
+        rises = if m.age < 1.5 then 0.35 else 0.95 + 0.35 * chance(m.seed)
+        turns = vec3(chance(m.seed * 2 + m.age * 0.13) - 0.5, 0, chance(m.seed * 3 + m.age * 0.11) - 0.5)
+        m.go = mix(m.go, add(vec3(g.sky.wind.x * 0.16 * gust, rises, 0.9 + g.sky.wind.z * 0.16 * gust), scale(turns, 4)), 1 - exp(0 - dt * 0.8))
+        m.at = add(m.at, scale(m.go, dt))
+        if m.age < 80: still = append(still, m)
+    g.lanterns = still
+    g
+
+# --- What one reads ---
+
+public define speak_swedish(): slot_set("swedish", 1)
+
+define in_swedish() -> truth: slot_get_number("swedish") is 1
+
+define reads(english: text, swedish: text) -> text: if in_swedish() then swedish else english
+
+define weathers() -> list of text: if in_swedish() then ["Klart", "Skymning", "Vind", "Åska"] else ["Clear", "Dusk", "Wind", "Thunder"]
+
+type Wish: channel, twitch, tiktok, pretend, leave, open_panel, close_panel, picture, clip, count_me, do_not_count, mistake, play_left, send_left, drop_left
+
+type Seat: game: Night, render: Render, heaven: Heaven, sea: Sea, sheet: SeaView, land: list of Copies, woods: Grove, glass: Copies, lantern: Model, ui: Ui, watching: Viewers, has_viewers: truth, channel: text, tally: Tally, link: DiscordLink, began: number, sharing: list of Sharing, films: truth, says: text, says_left: f32, left_over: maybe Fault, played: text, open: truth, to: text, sending: list of Sending, tallied: f32
+
+define question() -> Part<Wish>:
+    panel([
+        words(reads("May the game count how far you come and what you use? It is sent to the one who made the game, without your name.", "Får spelet räkna hur långt du kommer och vad du använder? Det skickas till den som gjort spelet, utan ditt namn.")),
+        row([button(reads("Yes", "Ja"), count_me), button(reads("No", "Nej"), do_not_count)])
+    ], wide: 340)
+
+define what_was_left(it: Seat, f: Fault) -> Part<Wish>:
+    panel([
+        words(reads("The game stopped the last time", "Spelet stannade förra gången")),
+        sized(words("{f.why}\n{reads("Kept", "Sparat")}: {f.steps} {reads("steps to play again", "steg att spela upp igen")}\n{it.played}"), 14),
+        row([button(reads("Play it again", "Spela upp igen"), play_left), if length(it.to) > 0 then button(reads("Send", "Skicka"), send_left) else button(reads("Throw away", "Kasta"), drop_left)])
+    ], wide: 340)
+
+# For a page that lies where nothing may call out, as on claude.ai.
+public define shut_in(): slot_set("shut_in", 1)
+
+define services(it: Seat) -> Part<Wish>:
+    if slot_get_number("shut_in") is 1: return panel([
+        sized(words(reads("This page may not call Twitch or TikTok, so the viewers are pretended. Open the game as a file of its own for the real ones.", "Den här sidan får inte ringa Twitch eller TikTok, så tittarna är låtsade. Öppna spelet som en egen fil för de riktiga.")), 14),
+        row([button(reads("Pretend", "Låtsas"), pretend), button(reads("Nobody", "Ingen"), leave)]),
+        divider(),
+        button(reads("Make a mistake", "Gör ett fel"), mistake),
+        button(reads("Close", "Stäng"), close_panel)
+    ], wide: 300)
+    panel([
+        field(reads("Channel", "Kanal"), it.channel, channel),
+        row([button("Twitch", twitch), button("TikTok", tiktok)]),
+        sized(words(reads("Any open channel on Twitch works, without signing in. TikTok needs the program TikFinity on this computer.", "Vilken öppen kanal som helst på Twitch fungerar, utan inloggning. TikTok kräver programmet TikFinity på den här datorn.")), 14),
+        row([button(reads("Pretend", "Låtsas"), pretend), button(reads("Nobody", "Ingen"), leave)]),
+        divider(),
+        button(reads("Make a mistake", "Gör ett fel"), mistake),
+        button(reads("Close", "Stäng"), close_panel)
+    ], wide: 300)
+
+define status_of(it: Seat) -> text:
+    if length(it.says) > 0: return it.says
+    if not it.has_viewers: return reads("Nobody is watching", "Ingen tittar")
+    if it.watching.channel is "" and it.watching.service is not "tiktok": return reads("Pretended viewers", "Låtsade tittare")
+    viewers_now(it.watching)
+
+define voting(it: Seat) -> Part<Wish>:
+    votes = votes_for(it.game.vote)
+    edit all = 1.0
+    loop n in votes: all = max(all, n)
+    edit rows: list of Part<Wish> = [sized(words("{reads("Vote for the weather", "Rösta om vädret")}  {to_whole(ceil(it.game.left))} s"), 15)]
+    loop i, name in weathers(): rows = append(rows, bar(votes[i] / all, "{i + 1} {name}  {votes[i]}"))
+    panel(rows, wide: 210)
+
+define on_screen(it: Seat, s: Screen, v: View) -> Part<Wish>:
+    edit all: list of Part<Wish> = []
+    # Names on those that are close and not old.
+    edit named: list of Vec3 = []
+    loop i in 0 until length(it.game.lanterns):
+        l = it.game.lanterns[length(it.game.lanterns) - 1 - i]
+        if length(named) < 9 and l.age < 14:
+            at = place_on(v, s, add(l.at, vec3(0, 0.95 * l.size, 0)))
+            if at.z > 1 and at.z < 60 and at.x > 40 and at.x < s.width - 40 and at.y > 20 and not any(named, (o: Vec3) -> truth: abs(o.x - at.x) < 74 and abs(o.y - at.y) < 20):
+                all = append(all, over(at.x, at.y, sized(words(l.who), 15)))
+                named = append(named, at)
+    all = append(all, pinned(top_left, voting(it)))
+    if s.width > 700 and length(it.game.chat) > 0: all = append(all, pinned(bottom_left, panel([sized(words(join(it.game.chat, "\n")), 14)], wide: 270)))
+    tools = row([button(if it.open then reads("Close", "Stäng") else reads("Viewers", "Tittare"), if it.open then close_panel else open_panel), button(reads("Picture", "Bild"), picture), button(if it.films then reads("Stop", "Sluta") else reads("Film", "Filma"), clip)])
+    all = append(all, pinned(bottom, column([sized(words(status_of(it)), 15), tools])))
+    if it.open: all = append(all, pinned(right, services(it)))
+    else:
+        choose it.left_over:
+            some(f) then
+                all = append(all, pinned(right, what_was_left(it, f)))
+            none then
+                if tally_asks(it.tally): all = append(all, pinned(right, question()))
+    screen(all)
+
+# Where on the screen a place is seen, and in `z` how far ahead of the eye.
+define place_on(v: View, s: Screen, p: Vec3) -> Vec3:
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    aside = norm(cross(ahead, vec3(0, 1, 0)))
+    up = cross(aside, ahead)
+    off = sub(p, v.eye.from)
+    deep = dot(off, ahead)
+    if deep < 0.1: return vec3(0, 0, -1)
+    size = s.height / 2 / (deep * sin(v.eye.fov / 2) / cos(v.eye.fov / 2))
+    vec3(s.width / 2 + dot(off, aside) * size, s.height / 2 - dot(off, up) * size, deep)
+
+# --- What was asked for ---
+
+viewers_say = ["1", "2", "3", "4", "hej!", "vind", "åska", "så fint", "clear", "skymning", "wow", "4", "hello from the north", "2", "klart", "lyktorna!"]
+
+define tell(edit it: Seat, words: text):
+    it.says = words
+    it.says_left = 5
+
+define watch(edit it: Seat, viewers: Viewers, how: text):
+    close_viewers(edit it.watching)
+    it.watching = viewers
+    it.has_viewers = true
+    it.open = false
+    note(edit it.tally, how)
+
+define answer_to(edit it: Seat, did: Did<Wish>, s: Screen):
+    choose did.what:
+        channel then:
+            it.channel = did.written
+        twitch then:
+            if length(trim(it.channel)) is 0: tell(edit it, reads("Write the name of a channel first", "Skriv namnet på en kanal först"))
+            else: watch(edit it, viewers_of("twitch:{trim(it.channel)}"), "watched_twitch")
+        tiktok then:
+            watch(edit it, viewers_of("tiktok"), "watched_tiktok")
+        pretend then:
+            watch(edit it, pretend_viewers(viewers_say, 80, 5), "pretended")
+        leave then:
+            close_viewers(edit it.watching)
+            it.has_viewers = false
+        open_panel then:
+            it.open = true
+        close_panel then:
+            it.open = false
+        picture then:
+            note(edit it.tally, "shared_picture")
+            it.sharing = append(it.sharing, share_picture("Wishes", "wishes", png_of(s.width, s.height, screen_pixels()), reads("Lanterns from those who watch", "Lyktor från dem som tittar")))
+        clip then:
+            if it.films:
+                it.films = false
+                it.sharing = append(it.sharing, share_clip("wishes"))
+            else:
+                it.films = begin_clip(20)
+                if not it.films: tell(edit it, reads("Only a page can film", "Bara en sida kan filma"))
+        count_me then:
+            answer_tally(edit it.tally, true)
+        do_not_count then:
+            answer_tally(edit it.tally, false)
+        mistake then:
+            remember("the button for a mistake")
+            slot_set("break", 1)
+        play_left then:
+            choose it.left_over:
+                some(f) then
+                    choose play_fault(f.bytes, new_night(), step):
+                        ok(g) then
+                            it.played = "{reads("It came to the end of the steps", "Den kom till slutet av stegen")}: {g.sent} {reads("lanterns", "lyktor")}"
+                        error(why) then
+                            it.played = why
+                none then
+                    return
+        send_left then:
+            choose it.left_over:
+                some(f) then
+                    it.sending = append(it.sending, send_fault(f, "{it.to}/fault"))
+                none then
+                    return
+            forget_fault("Wishes")
+            it.left_over = none
+        drop_left then:
+            forget_fault("Wishes")
+            it.left_over = none
+
+# --- The fjord ---
+
+# How high the land is, below 0 under the water: steep walls that go together far away.
+define high_at(x: f32, z: f32) -> f32:
+    turned = x - sin(z * 0.006) * 60
+    wide = 46 + z * 0.10 + noise(vec3(1, z * 0.012, 4)) * 40
+    rough = (noise(vec3(x * 0.012, 2, z * 0.012)) - 0.5) * 90 + (noise(vec3(x * 0.05, 5, z * 0.05)) - 0.5) * 22 + (noise(vec3(x * 0.19, 7, z * 0.19)) - 0.5) * 5
+    beyond = abs(turned) - wide
+    side = if beyond > 0 then beyond * 0.62 + rough * clamp(beyond / 60, 0, 1) else beyond * 0.2
+    end = z - 620
+    walls = if end > 0 then max(side, end * 0.55 + rough) else side
+    behind = (0 - z - 2) * 0.35
+    clamp(max(walls, behind), -12, 260) + (noise(vec3(x * 0.4, 1, z * 0.4)) - 0.5) * 0.5
+
+define land_mesh() -> Mesh:
+    n = 200
+    edit m = new_mesh()
+    loop k in 0 to n:
+        z = -60 + k / n * k / n * 860
+        loop i in 0 to n:
+            u = i / n * 2 - 1
+            x = u * (0.35 + 0.65 * u * u) * 420
+            slope = norm(vec3(high_at(x - 1, z) - high_at(x + 1, z), 2, high_at(x, z - 1) - high_at(x, z + 1)))
+            m.corners = append(m.corners, Corner{at: vec3(x, high_at(x, z), z), facing: slope, on: vec2(0, 0)})
+    loop k in 0 until n:
+        loop i in 0 until n:
+            a = k * (n + 1) + i
+            b = a + n + 1
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+define spruces() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 5200:
+        x = (chance(i + 0.1) - 0.5) * 760
+        z = -30 + chance(i + 0.7) * 640
+        high = high_at(x, z)
+        if high < 1.5 or high > 105 + chance(i + 0.3) * 40 or abs(x) < 7 and z < 9: continue
+        size = 0.7 + 0.6 * chance(i + 0.9)
+        out = append(out, Copy{at: vec3(x, high - 0.3, z), turned: quat_about(vec3(0, 1, 0), i * 2.4), size: vec3(size, size, size), paint: vec3(0.8, 0.85, 0.8)})
+    out
+
+planks = Material{rough: 0.86, metal: 0, glow: 0, grain: 0.3, fine: 7}
+paper = Material{rough: 0.9, metal: 0, glow: 0.5, grain: 0.12, fine: 5}
+cottage = Vec3{x: 13, y: 1.4, z: 15}
+
+define jetty() -> list of Copy:
+    edit out: list of Copy = []
+    loop i in 0 until 26: out = append(out, copy(vec3((chance(i) - 0.5) * 0.12, 0.72, 0.2 + i * 0.36), vec3(2.8, 0.07, 0.32), scale(vec3(0.34, 0.29, 0.24), 0.75 + 0.5 * chance(i + 0.4))))
+    loop i in 0 until 4:
+        loop x in [-1.25, 1.25]: out = append(out, copy(vec3(x, 0.1, 1 + i * 2.7), vec3(0.2, 2.6, 0.2), vec3(0.2, 0.17, 0.15)))
+    # A boathouse, red with white corners, on a foot of stone in the water.
+    out = append(out, copy(add(cottage, vec3(0, -1.6, 0)), vec3(4.8, 3.2, 6.4), vec3(0.24, 0.235, 0.23)))
+    out = append(out, copy(add(cottage, vec3(0, 1.4, 0)), vec3(4.4, 2.8, 6), vec3(0.42, 0.1, 0.07)))
+    loop x in [-2.2, 2.2]:
+        loop z in [-3, 3]: out = append(out, copy(add(cottage, vec3(x, 1.4, z)), vec3(0.2, 2.8, 0.2), vec3(0.8, 0.79, 0.74)))
+    out
+
+# A bag of paper, narrow below, on a ring.
+define lantern_mesh() -> Mesh:
+    lathe([vec2(0.24, -0.5), vec2(0.27, -0.44), vec2(0.38, 0), vec2(0.43, 0.3), vec2(0.37, 0.52), vec2(0.2, 0.62), vec2(0, 0.64)], 14)
+
+define whole(m: Mesh) -> Model: Model{..model(m), reach: 0}
+
+define begin(_s: Screen) -> Seat:
+    box = model(box_mesh(vec3(1, 1, 1)))
+    here = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.075, 0.085, 0.06))])
+    roof = keep_data([copy(add(cottage, vec3(0, 3.6, 0)), vec3(5, 1.7, 6.6), vec3(0.1, 0.1, 0.11))])
+    lit = keep_data([copy(add(cottage, vec3(-2.2, 1.5, -1.2)), vec3(0.06, 1, 0.9), vec3(1, 0.62, 0.26)), copy(add(cottage, vec3(-2.2, 1.5, 1.2)), vec3(0.06, 1, 0.9), vec3(1, 0.62, 0.26)), copy(add(cottage, vec3(0, 1.5, -3)), vec3(1, 1, 0.06), vec3(1, 0.62, 0.26))])
+    edit sea = new_sea(vec3(2, 0, 1), 0.12)
+    chart_shore(edit sea, vec3(-240, 0, -60), 160, 3, high_at)
+    Seat{game: new_night(), render: new_render(), heaven: new_heaven(), sea: sea, sheet: new_sea_view(),
+        land: [copies(whole(land_mesh()), here, matte), copies(box, keep_data(jetty()), planks), copies(model(wedge_mesh(vec3(1, 1, 1))), roof, planks)],
+        woods: grove(plant(grow(spruce(), 4)), spruces()), glass: copies(box, lit, Material{..paper, glow: 0.35}), lantern: model(lantern_mesh()), ui: new_ui(),
+        watching: pretend_viewers(viewers_say, 80, 5), has_viewers: true, channel: "", tally: open_tally("Wishes", "1", ""), link: discord_link(discord_number), began: to_whole(now_unix()),
+        sharing: [], films: false, says: "", says_left: 0, left_over: fault_left("Wishes"), played: "", open: false, to: "", sending: [], tallied: 0}
+
+# --- A picture ---
+
+define frame(was: Seat, given_screen: Screen) -> Seat:
+    edit it = was
+    # The page may lie still for long, and nobody wants an hour of lanterns at once.
+    dt = min(given_screen.step, 0.1)
+    # A page says where to when everything is built.
+    to: text = slot_get("to")
+    if to is not it.to:
+        it.to = to
+        it.tally = open_tally("Wishes", "1", "{to}/tally")
+    e = eye_now(it, given_screen)
+    first = view(given_screen, e, heaven_light(it.game.sky), lamps_of(it.game, e))
+    loop did in ask(edit it.ui, given_screen, on_screen(it, given_screen, first)): answer_to(edit it, did, given_screen)
+    edit s = rest_of(it.ui, given_screen)
+    if it.has_viewers: s = let_viewers_in(edit it.watching, s)
+    if slot_get_number("break") is 1: s.events = append(s.events, Event{what: "key_down", key: "break_it", x: 0, y: 0})
+    it.game = step(it.game, s)
+    loop i in 0 until length(it.sharing):
+        choose how_shared(it.sharing[i]):
+            not_yet then
+                continue
+            shared then
+                tell(edit it, reads("Shared", "Delat"))
+            saved then
+                tell(edit it, if length(shared_place()) > 0 then shared_place() else reads("Saved among what you have loaded down", "Sparat bland dina nedladdningar"))
+            not_shared then
+                tell(edit it, reads("Not shared", "Inte delat"))
+        it.sharing = []
+        break
+    it.says_left -= dt
+    if it.says_left <= 0: it.says = ""
+    if length(discord_number) > 0: show_playing(edit it.link, Playing{doing: "{it.game.sent} {reads("lanterns over the fjord", "lyktor över fjorden")}", place: weathers()[it.game.wanted], since: it.began, party: 1, room: 0})
+    it.tallied += dt
+    if it.tallied > 60:
+        measure(edit it.tally, "lanterns", it.game.sent)
+        send_tally(edit it.tally)
+        it.tallied = 0
+    let_blow(edit it.sea, vec3(it.game.sky.wind.x, 0, it.game.sky.wind.z), 0.1 + it.game.sky.heavy * 0.15)
+    roll(edit it.sea, dt)
+    draw(edit it, given_screen)
+    it
+
+define eye_now(it: Seat, s: Screen) -> Eye:
+    t = it.game.seconds
+    upright = s.height > s.width
+    from = vec3(-1.6 + sin(t * 0.05) * 0.5, 2.5, -4.5)
+    eye_at(from, vec3(1.5 + sin(t * 0.037) * 1.5, if upright then 9.5 else 7.5, 26), if upright then 1.15 else 0.95)
+
+define paint_of(l: Lantern) -> Vec3: if l.gold then vec3(1, 0.62, 0.14) else mix(vec3(1, 0.36, 0.12), vec3(1, 0.5, 0.24), chance(l.seed + 0.6))
+
+# The newest are the closest, and light the jetty and the water.
+define lamps_of(g: Night, _e: Eye) -> list of Lamp:
+    n = length(g.lanterns)
+    loop i in 0 until min(n, 24):
+        l = g.lanterns[n - 1 - i]
+        flicker = 0.85 + 0.3 * chance(l.seed + g.seconds * 2.2)
+        collect Lamp{at: l.at, reach: if l.gold then 17 else 11, colour: scale(paint_of(l), (if l.gold then 7 else 3.4) * flicker * min(1, l.age))}
+
+define draw(edit it: Seat, s: Screen):
+    g = it.game
+    e = eye_now(it, s)
+    v = view(s, e, heaven_light(g.sky), lamps_of(g, e))
+    sky = show_heaven(edit it.heaven, edit it.render, v, g.sky)
+    hung: list of Copy = loop l in g.lanterns:
+        swing = quat_about(vec3(0.6, 0, 0.8), sin(l.age * 1.3 + l.seed) * 0.13)
+        collect Copy{at: l.at, turned: quat_times(swing, quat_about(vec3(0, 1, 0), l.age * 0.3 + l.seed)), size: scale(vec3(1, 1, 1), l.size * min(1, 0.2 + l.age)), paint: paint_of(l)}
+    trees = standing(edit it.woods, e.from, Wind{way: scale(g.sky.wind, 0.1), time: s.time}, near: 50)
+    edit all = it.land + trees + [it.glass]
+    if length(hung) > 0: all = append(all, copies(it.lantern, data(hung), Material{..paper, glow: 0.45 + 1.1 * (1 - min(v.light.stars * 3, 1))}))
+    draw_scene(edit it.render, v, append(all, sky) + draw_sea(edit it.sheet, it.sea, v))
+    draw_ui(edit it.ui, s)
+
+public define start_with(port: number): slot_set("to", if port > 0 then "http://127.0.0.1:{port}" else "")
+
+define main():
+    slot_set("break", 0)
+    slot_set("shut_in", 0)
+    if not slot_has("swedish"): slot_set("swedish", 0)
+    if not slot_has("to"): slot_set("to", "")
+    if play_asked_fault(new_night(), step): return
+    watch_faults("Wishes", "1")
+    loop a in arguments: if is_number(a): start_with(a as number)
+    show("Wishes", 1280, 800, begin, frame)
+    _ = finish_sending(1500)

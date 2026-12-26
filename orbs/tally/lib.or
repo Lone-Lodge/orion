@@ -1,0 +1,194 @@
+# tally - how a game is played, in numbers, for whoever makes it: how far people come, where
+# they fall, how long they stay. Nothing is counted until the one who plays has said yes, and
+# nothing in it says who that was.
+#
+#   open_tally  tally_asks  answer_tally  Tally
+#   note  measure  reached  send_tally  tally_words
+#   read_tallies  Tallies  Measured
+#
+#   edit tally = open_tally("Island", "1.2", "https://my.own.address/tally")
+#   if tally_asks(tally): ...              show the question, then answer_tally(edit tally, yes)
+#   note(edit tally, "fell_in_the_lake")
+#   send_tally(edit tally)                 when the game ends, or now and then
+#
+# See README.md.
+
+use json
+use outside
+use save
+
+# What is counted has a name of the game's own: letters a to z, numbers and `_`. Anything
+# else stops the program, so that what somebody has written never ends up here.
+public type Measured: count: number, sum: f32, least: f32, most: f32
+
+type TallyAnswer: unasked, yes, no
+
+type TallyKept: answer: TallyAnswer
+
+public type Tally: game: text, version: text, to: text, answer: TallyAnswer, counts: table of number, measured: table of Measured, sent: list of Sending
+
+# The most names in one tally. A game that makes them up as it goes is stopped here.
+most_names = 500
+
+# `to` is an address of the one who makes the game, that takes a POST with JSON. With "" there
+# is nothing to ask and nothing is counted.
+# no example: reads the answer that was kept - proven by test_nothing_is_counted_without_a_yes
+public define open_tally(game: text, version: text, to: text) -> Tally uses files:
+    edit answer = unasked
+    choose load_game("{game}/may count", TallyKept{answer: unasked}, []):
+        ok(kept) then
+            answer = kept.answer
+        error(_why) then
+            answer = unasked
+    Tally{game: game, version: version, to: to, answer: answer, counts: {}, measured: {}, sent: []}
+
+# Has the question not been answered yet?
+public define tally_asks(tally: Tally) -> truth:
+    example not tally_asks(open_tally("Orion example", "1", ""))
+    tally.to is not "" and tally.answer is unasked
+
+# The answer is kept, and can be changed as often as one likes. With a no, what has been
+# counted is forgotten.
+# no example: writes a file - proven by test_nothing_is_counted_without_a_yes
+public define answer_tally(edit tally: Tally, may: truth) uses files:
+    tally.answer = if may then yes else no
+    if not may:
+        tally.counts = {}
+        tally.measured = {}
+    _ = save_game("{tally.game}/may count", TallyKept{answer: tally.answer})
+
+define counts_now(tally: Tally, name: text) -> truth:
+    require is_tally_name(name)
+    tally.answer is yes and tally.to is not "" and (has(tally.counts, name) or has(tally.measured, name) or length(tally.counts) + length(tally.measured) < most_names)
+
+define is_tally_name(name: text) -> truth:
+    n = bytes_count(name)
+    if n is 0 or n > 48: return false
+    loop i in 0 until n:
+        b = byte_at(name, i)
+        if not (b >= 97 and b <= 122 or b >= 48 and b <= 57 or b is 95): return false
+    true
+
+# It happened once more, or `many` times.
+# no example: changes the tally - proven by test_what_is_counted
+public define note(edit tally: Tally, name: text, many: number = 1):
+    if counts_now(tally, name): tally.counts[name] = get_or(tally.counts, name, 0) + many
+
+# A number: how long it took, how many coins there were.
+# no example: changes the tally - proven by test_what_is_counted
+public define measure(edit tally: Tally, name: text, value: number):
+    if not counts_now(tally, name): return
+    v = to_real(value)
+    was = get_or(tally.measured, name, Measured{count: 0, sum: 0, least: v, most: v})
+    tally.measured[name] = Measured{count: was.count + 1, sum: was.sum + v, least: min(was.least, v), most: max(was.most, v)}
+
+# Somebody came so far. It counts once a tally, however often they come there.
+# no example: changes the tally - proven by test_what_is_counted
+public define reached(edit tally: Tally, name: text):
+    if counts_now(tally, name) and not has(tally.counts, name): tally.counts[name] = 1
+
+# Just what is sent, to show to the one who plays.
+public define tally_words(tally: Tally) -> text:
+    example tally_words(open_tally("Isle", "1", "")) is "\{\"tally\":1,\"game\":\"Isle\",\"version\":\"1\",\"counts\":\{\},\"measured\":\{\}\}"
+    names = loop name in tally.counts: collect name
+    others = loop name in tally.measured: collect name
+    counts = jobj(names, loop name in names: collect jnum(tally.counts[name]))
+    measured = jobj(others, loop name in others: collect measured_said(tally.measured[name]))
+    json_stringify(jobj(["tally", "game", "version", "counts", "measured"], [jnum(1), jstr(tally.game), jstr(tally.version), counts, measured]))
+
+define measured_said(m: Measured) -> Json: jarr([jnum(m.count), jnum(m.sum), jnum(m.least), jnum(m.most)])
+
+# Sends what has been counted since the last time, if there is a yes and something to send.
+# What does not arrive is lost: nothing is kept on the computer of the one who plays.
+# It is said to be plain text, for else a browser asks the address for leave first.
+# no example: reaches out - proven by tools/outside_test.sh
+public define send_tally(edit tally: Tally) uses net, files:
+    if tally.answer is not yes or tally.to is "" or length(tally.counts) + length(tally.measured) is 0: return
+    still = loop s in tally.sent where not is_past(s): s
+    tally.sent = append(still, send_out(tally.to, tally_words(tally), "text/plain"))
+    tally.counts = {}
+    tally.measured = {}
+
+define is_past(sending: Sending) -> truth:
+    edit it = sending
+    answer_from(edit it) is not none
+
+# --- For the one who makes the game ---
+
+# Many tallies in one.
+public type Tallies: how_many: number, versions: table of number, counts: table of number, measured: table of Measured, spoiled: number
+
+# Adds up tallies, a row for each, as they have been taken in. `game` and `version` choose
+# among them, and "" takes all.
+public define read_tallies(rows: text, game: text = "", version: text = "") -> Tallies:
+    example read_tallies("what is this").spoiled is 1
+    edit out = Tallies{how_many: 0, versions: {}, counts: {}, measured: {}, spoiled: 0}
+    loop row in split(rows, "\n"):
+        if trim(row) is "": continue
+        choose json_tree(row):
+            ok(it) then
+                if json_real(json_in(it, "tally"), 0) is not 1: out.spoiled += 1
+                else: add_tally(edit out, it, game, version)
+            error(_why) then
+                out.spoiled += 1
+    out
+
+define add_tally(edit out: Tallies, it: Json, game: text, version: text):
+    own = json_words(json_in(it, "version"), "")
+    if game is not "" and json_words(json_in(it, "game"), "") is not game or version is not "" and own is not version: return
+    out.how_many += 1
+    out.versions[own] = get_or(out.versions, own, 0) + 1
+    counts = json_in(it, "counts")
+    loop name in json_names(counts):
+        n = json_real(json_in(counts, name), 0)
+        # An address that anybody can send to gets nonsense too.
+        if is_tally_name(name) and n >= 0 and n < 1000000000: out.counts[name] = get_or(out.counts, name, 0) + to_whole(n)
+    measured = json_in(it, "measured")
+    loop name in json_names(measured):
+        four = json_items(json_in(measured, name))
+        if not is_tally_name(name) or length(four) is not 4: continue
+        n = json_real(four[0], 0)
+        if n < 1 or n > 1000000000: continue
+        least: f32 = json_real(four[2], 0)
+        most: f32 = json_real(four[3], 0)
+        was = get_or(out.measured, name, Measured{count: 0, sum: 0, least: least, most: most})
+        out.measured[name] = Measured{count: was.count + to_whole(n), sum: was.sum + json_real(four[1], 0), least: min(was.least, least), most: max(was.most, most)}
+
+# --- Tests ---
+
+define test_nothing_is_counted_without_a_yes():
+    remove_saved_game("Orion tally test/may count")
+    edit t = open_tally("Orion tally test", "1", "http://127.0.0.1:1/")
+    require tally_asks(t)
+    note(edit t, "jumped")
+    measure(edit t, "seconds", 4)
+    require length(t.counts) is 0 and length(t.measured) is 0
+    answer_tally(edit t, true)
+    note(edit t, "jumped")
+    require t.counts["jumped"] is 1 and not tally_asks(open_tally("Orion tally test", "1", "x"))
+    answer_tally(edit t, false)
+    require length(t.counts) is 0
+    note(edit t, "jumped")
+    require length(t.counts) is 0 and not tally_asks(open_tally("Orion tally test", "1", "x"))
+    send_tally(edit t)
+    require length(t.sent) is 0
+    remove_saved_game("Orion tally test/may count")
+
+define test_what_is_counted():
+    edit t = Tally{..open_tally("Isle", "2", "x"), answer: yes}
+    note(edit t, "jumped")
+    note(edit t, "jumped", 4)
+    reached(edit t, "castle")
+    reached(edit t, "castle")
+    measure(edit t, "seconds", 2.5)
+    measure(edit t, "seconds", 0.5)
+    said = tally_words(t)
+    all = read_tallies("{said}\n{said}\nnonsense\n\{\"tally\": 1, \"counts\": \{\"Bad name\": 3, \"jumped\": -5\}, \"measured\": 4\}\n")
+    require all.how_many is 3 and all.spoiled is 1
+    require all.counts["jumped"] is 10 and all.counts["castle"] is 2 and length(all.counts) is 2
+    require all.measured["seconds"] is Measured{count: 4, sum: 6, least: 0.5, most: 2.5}
+    require read_tallies(said, "Isle", "1").how_many is 0 and read_tallies(said, "Isle", "2").how_many is 1
+
+define test_names_are_the_games_own():
+    require is_tally_name("fell_in_3")
+    loop bad in ["", "Bo Berg", "bo@example.com", "å", text_of(loop _i in 0 until 60: collect 97)]: require not is_tally_name(bad)

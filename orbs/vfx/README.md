@@ -169,8 +169,9 @@ that reads `motes`. [`scenery`](../scenery/README.md) makes its rain and snow so
 1. What stands there is drawn into a picture of the box in layers, when it has changed.
 2. The air is moved on by itself, pushed, and evened out so that as much leaves each cell as
    comes in. `fx.turns` is how many times: more is truer and takes longer.
-3. All motes of all effects lie in one list, and one computation moves them. Each reads the list as it
-   was in the picture before, so one that is to be born finds its mother there and nobody has to count.
+3. All motes of all effects lie in one list. One work moves them, one stops them at the ground and walls, and
+   two let new ones be born: a telephone's driver refuses them as one long shader, and what nobody needs in a
+   picture is left out. Each reads the list as it was in the picture before, so one that is to be born finds its mother there and nobody has to count.
    An effect takes places in it when it is set off and gives them back when the last of them is gone.
 4. Those that hide what is behind them are put in full order, farthest first. Those that only shine need no order. Two
    drawings show them all, whatever they look like; models are drawn by `render`, with light and shadow.

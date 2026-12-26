@@ -25,6 +25,7 @@ A table holds whole numbers, so `json_read` drops the `.5` of `1.5`. `json_tree(
 answers with a `Json` that keeps it, and that `json_stringify` writes back:
 `json_real(json_in(tree, "mass"), 1)`. `json_in`, `json_items`, `json_real` and
 `json_words` answer with nothing, or with what you say, where something else stands.
+`json_names` tells which names an object has.
 
 ## Performance is part of the contract
 
