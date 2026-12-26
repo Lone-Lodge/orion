@@ -2,7 +2,7 @@
 #
 #   Picture  colour_at  pixel_at  square_corner
 #   Layers  spread_at  change_across  change_down
-#   read_shader  without  shader_inputs  shader_wgsl  shader_metal  shader_spirv
+#   read_shader  without  worked_twice  reads_field  shader_inputs  shader_wgsl  shader_metal  shader_spirv
 #
 # `shader_of(paint)` is a word of the compiler: it answers what the function `paint`
 # does as a small text, and refuses what a graphics card cannot do. This orb turns that
@@ -155,6 +155,101 @@ define test_a_function_that_does_nothing_answers_with_what_it_was_given():
     less = without(said, ["as_soft"])
     require contains(less, "function 0 real T1 real T2 real\nlet 0 real given 1\nreturn 0\ndone as_soft") and contains(less, "return 9")
     require contains(without(said, ["paint"]), "let 0 T0 nothing")
+
+# Words of a line that say what is read, where the next word is the number of an input.
+define reads_input(word: text) -> truth: word is "item" or word is "count" or word is "pixel" or word is "colour" or word is "width" or word is "height" or word is "spread"
+
+# The input that a line of a shader reads, or -1.
+define input_read(words: list of text) -> number: if length(words) > 4 and (words[0] is "let" or words[0] is "to") and reads_input(words[3]) then to_whole(words[4] as number) else -1
+
+# The function that a line calls, or -1.
+define called_in(words: list of text) -> number: if length(words) > 4 and (words[0] is "let" or words[0] is "to") and words[3] is "call" then to_whole(words[4] as number) else -1
+
+# Whether a shader reads the field `field` of the record it is given as `name`.
+public define reads_field(shader: text, name: text, field: text) -> truth:
+    example reads_field("orion shader 1\nstage vertex 0 f\ntype 0 a:real b:real\ninput 0 read one x T0 8\nfunction 0 real whole whole\nlet 0 whole int 0\nlet 1 T0 item 0 0\nlet 2 real field 1 1\nreturn 2\ndone", "x", "b")
+    s = read_shader(shader)
+    edit kind = ""
+    loop input in s.inputs:
+        if input.name is name: kind = input.kind
+    if not is_record(kind): return false
+    edit nth = ""
+    loop i, one_of in fields_in(s, kind):
+        if split(one_of, ":")[0] is field: nth = "{i}"
+    edit holds: table of truth = {}
+    loop line in s.code:
+        words = split(line, " ")
+        if words[0] is "function": holds = {}
+        if words[0] is "var" and words[2] is kind: holds[words[1]] = true
+        if length(words) < 5 or words[0] is not "let" and words[0] is not "to": continue
+        if words[2] is kind: holds[words[1]] = true
+        if words[3] is "field" and words[5] is nth and has(holds, words[4]): return true
+    false
+
+# What `shader_of` wrote of corners, made to work them out twice: as they are, and as they were when each
+# input in `names` was what it was before. That one is read by the same name with `_before` after it.
+# The answer is as they are, but in its field `into` lies what the field `from` was.
+public define worked_twice(corners: text, names: list of text, from: text, into: text) -> text:
+    example worked_twice("orion shader 1\nstage vertex 0 f\ntype 0 a:real b:real\ninput 0 read one x real 4\nfunction 0 T0 whole whole\nlet 0 whole int 0\nlet 1 real item 0 0\nlet 2 T0 make 1 1\nreturn 2\ndone", ["x"], "a", "b") is "orion shader 1\nstage vertex 2 f\ntype 0 a:real b:real\ninput 0 read one x real 4\ninput 1 read one x_before real 4\nfunction 0 T0 whole whole\nlet 0 whole int 0\nlet 1 real item 0 0\nlet 2 T0 make 1 1\nreturn 2\ndone\nfunction 1 T0 whole whole\nlet 0 whole int 0\nlet 1 real item 1 0\nlet 2 T0 make 1 1\nreturn 2\ndone\nfunction 2 T0 whole whole\nlet 0 whole given 0\nlet 1 whole given 1\nlet 2 T0 call 0 0 1\nlet 3 T0 call 1 0 1\nlet 4 real field 3 0\nlet 5 T0 with 2 1 4\nreturn 5\ndone"
+    s = read_shader(corners)
+    lines = split(corners, "\n")
+    many = length(s.inputs)
+    # The number of each input as it was before.
+    edit before: list of number = loop i in 0 until many: collect i
+    edit said: list of text = []
+    loop i, input in s.inputs:
+        if not has(names, input.name): continue
+        before[i] = many + length(said)
+        said = append(said, "input {before[i]} read {input.shape} {input.name}_before {input.kind} {input.bytes}")
+    # Which functions read any of those, themselves or through others: only they are needed twice.
+    edit twice: table of number = {}
+    edit last = 0
+    loop:
+        edit more = false
+        edit at = 0
+        loop line in s.code:
+            words = split(line, " ")
+            if words[0] is "function": at = to_whole(words[1] as number)
+            last = max(last, at)
+            read = input_read(words)
+            if not has(twice, "{at}") and (read >= 0 and before[max(read, 0)] is not read or has(twice, "{called_in(words)}")):
+                twice["{at}"] = 0
+                more = true
+        if not more: break
+    if not has(twice, "{s.entry}"): return corners
+    edit next = last
+    edit again: list of text = []
+    edit copying = false
+    loop line in s.code:
+        edit words = split(line, " ")
+        if words[0] is "function":
+            copying = has(twice, words[1])
+            if copying:
+                next += 1
+                twice[words[1]] = next
+                words[1] = "{next}"
+        if not copying: continue
+        read = input_read(words)
+        if read >= 0: words[4] = "{before[read]}"
+        if has(twice, "{called_in(words)}"): words[4] = "{to_whole(twice[words[4]])}"
+        again = append(again, join(words, " "))
+    kind = spot_kind(s)
+    edit place = 0
+    edit put = 0
+    edit held = ""
+    loop i, field in fields_in(s, kind):
+        words = split(field, ":")
+        if words[0] is from:
+            place = i
+            held = words[1]
+        if words[0] is into: put = i
+    entry = next + 1
+    edit out: list of text = []
+    loop i, line in lines:
+        words = split(line, " ")
+        if words[0] is "function": break
+        out = append(out, if i is 1 then "stage vertex {entry} {s.name}" else line)
+    join(out + said + s.code + again + ["function {entry} {kind} whole whole", "let 0 whole given 0", "let 1 whole given 1", "let 2 {kind} call {s.entry} 0 1", "let 3 {kind} call {to_whole(twice["{s.entry}"])} 0 1", "let 4 {held} field 3 {place}", "let 5 {kind} with 2 {put} 4", "return 5", "done"], "\n")
 
 define fields_in(s: Shader, kind: text) -> list of text:
     split(s.records[part(kind, 1, length(kind)) as number], " ")
@@ -503,7 +598,7 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput, holes = false) ->
     out = "{out}{spot_text(p, false)}"
     if s.stage is "vertex":
         return "{out}@vertex fn main(@builtin(vertex_index) corner: u32, @builtin(instance_index) item: u32) -> Spot \{\nlet o = o{s.entry}({counted(s, "i32(corner)", "i32(item)")});\nvar s: Spot;\n{send_text(p, false)}return s;\n\}\n"
-    gone = if holes then "if (c.f3 <= 0.0) \{ discard; \}\n" else ""
+    gone = if holes then "if (c.f3 == 0.0) \{ discard; \}\n" else ""
     "{out}@fragment fn main(s: Spot) -> @location(0) vec4f \{\nvar o: {spot_kind(s)};\n{receive_text(p)}let c = o{s.entry}(o);\n{gone}return vec4f(c.f0, c.f1, c.f2, c.f3);\n\}\n"
 
 # The shader for a Mac. The function is called `corners`, `pixels` or `turns`.
@@ -528,7 +623,7 @@ public define shader_metal(s: Shader, all: list of ShaderInput, holes = false) -
     if s.stage is "vertex":
         given = counted(s, "int(corner)", "int(item)")
         return "{out}vertex Spot corners({params}, uint corner [[vertex_id]], uint item [[instance_id]]) \{\n{gives}\nauto o = o{s.entry}(in{if given is "" then "" else ", {given}"});\nSpot s;\n{send_text(p, true)}return s;\n\}\n"
-    gone = if holes then "if (c.f3 <= 0) discard_fragment();\n" else ""
+    gone = if holes then "if (c.f3 == 0) discard_fragment();\n" else ""
     "{out}fragment float4 pixels(Spot s [[stage_in]], {params}) \{\n{gives}\n{spot_kind(s)} o;\n{receive_text(p)}auto c = o{s.entry}(in, o);\n{gone}return float4(c.f0, c.f1, c.f2, c.f3);\n\}\n"
 
 # --- SPIR-V for Vulkan ---
@@ -1128,7 +1223,7 @@ public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -
             answer = value_op(edit z, s, 57, colour, [z.known["function {s.entry}"], given])
             four = [value_op(edit z, s, 81, "real", [answer, 0]), value_op(edit z, s, 81, "real", [answer, 1]), value_op(edit z, s, 81, "real", [answer, 2]), value_op(edit z, s, 81, "real", [answer, 3])]
             if holes:
-                none_of_it = value_op(edit z, s, 188, "truth", [four[3], real_id(edit z, s, 0)])
+                none_of_it = value_op(edit z, s, 180, "truth", [four[3], real_id(edit z, s, 0)])
                 gone = fresh(edit z)
                 there = fresh(edit z)
                 code_op(edit z, 247, [there, 0])

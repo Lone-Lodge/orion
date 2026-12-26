@@ -2830,6 +2830,51 @@ define consts_in_defaults(params: [table], seen: [table]) -> [table]:
         out = append(out, if has(p, "default") and length(names) > 0 then set(p, "default", subst_expr(get_map(p, "default"), names, values)) else p)
     out
 
+# Does this go round, or call something in the program that does?
+define goes_round(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node): return false
+    if kind is "Loop" or kind is "ForRange" or kind is "ForIn": return true
+    if kind is "Call":
+        callee = get(node, "callee")
+        round_key = otir_k1("goesround", callee)
+        if not slot_has(round_key):
+            # A function that calls itself is asked about while it is looked through.
+            slot_set(round_key, 0)
+            if slot_has(otir_k1("topfn", callee)):
+                decl: table = slot_get(otir_k1("topfn", callee))
+                slot_set(round_key, if goes_round(get_map(decl, "body")) then 1 else 0)
+        if slot_get_number(round_key) is 1: return true
+    loop kid in own_kids(node, "read", "read"):
+        if goes_round(kid.n): return true
+    false
+
+# `book = read_book(..)` at the top of a file stands for what it says wherever it is
+# read. When that is a function that goes round, it is worked out the first time and
+# kept: `made` answers with the function that keeps it, or with nothing.
+define kept_at_top(value: table, made: text) -> table:
+    if get(value, "kind") is not "Call" or not slot_has(otir_k1("topfn", get(value, "callee"))): return {}
+    decl: table = slot_get(otir_k1("topfn", get(value, "callee")))
+    if not has(decl, "ret") or length(get_list(decl, "generics")) > 0 or not goes_round(value): return {}
+    ret = get_map(decl, "ret")
+    if get_or(ret, "kind", "") is "" or get_or(ret, "name", "") is "Unit": return {}
+    line = dfv_line(value)
+    col = dfv_col(value)
+    key = {"kind": "Str", "value": made, "line": line, "col": col}
+    many = {"kind": "List", "elem": ret}
+    # In a list of one, whose type says what a number is.
+    there = {"kind": "Unary", "op": "not", "operand": {"kind": "Call", "callee": "slot_has", "args": [key], "line": line, "col": col}, "line": line, "col": col}
+    keep_it = {"kind": "Call", "callee": "slot_set", "args": [key, {"kind": "ListLit", "items": [value], "line": line, "col": col}], "line": line, "col": col}
+    read = {"kind": "Call", "callee": "slot_get", "args": [key], "line": line, "col": col}
+    held = {"kind": "MutLet", "name": "__held", "value": read, "decl_type": many, "line": line, "col": col}
+    first = {"kind": "Index", "object": {"kind": "Ident", "name": "__held", "line": line, "col": col}, "index": {"kind": "Int", "value": "0", "line": line, "col": col}, "line": line, "col": col}
+    body = {"kind": "Block", "stmts": [
+        {"kind": "IfBlock", "cond": there, "then": {"kind": "Block", "stmts": [{"kind": "ExprStmt", "expr": keep_it}]}, "else": {"kind": "Block", "stmts": []}, "line": line, "col": col},
+        held,
+        {"kind": "ExprStmt", "expr": first}
+    ]}
+    {"kind": "Fn", "name": made, "generics": [], "params": [], "ret": ret, "body": body, "uses": "", "defers": 0, "edits": 0, "line": line, "col": col}
+
 # The `NAME = value` that `orb` reads. A name only one orb has is seen from
 # everywhere; of several, its own comes first, then those of the orbs it uses.
 define consts_seen_by(orb: text, all: [table]) -> [table]:
@@ -5333,6 +5378,20 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     pr = ir_fn_push(current_fn, Inst{op: cons.op, type_text: made_of(struct_name, binds), value: cons.value, lhs: cons.lhs, rhs: cons.rhs, name: cons.name, args: cons.args})
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
 
+# Is it a record with more in it than numbers, or records of numbers? One of those lies in
+# the list itself.
+define holds_more(type_text: text) -> truth:
+    if not starts_with(type_text, "struct:"): return false
+    key = otir_k1("packed", strip_struct_prefix(type_text))
+    edit spec = ""
+    if slot_has(key): spec = slot_get(key)
+    if spec is "" or contains(spec, "list") or contains(spec, "map") or contains(spec, "text"): return true
+    loop field in split(spec, "|"):
+        kind = split(field, ":")
+        if length(kind) is 3 and kind[1] is "struct" and holds_more("struct:{kind[2]}"): return true
+        if contains(field, "struct") and length(kind) is not 3: return true
+    false
+
 # Is this what a call just answered with, or a field just taken out?
 define is_answer(fn_value: IRFn, id: number) -> truth:
     inst = fn_value.instructions[id]
@@ -6098,6 +6157,13 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             at_inst = ir_placed(ir_list_at(obj_r.id, whole_r.id), otir_place(node))
             at_inst_typed = Inst{op: at_inst.op, type_text: elem_type, value: at_inst.value, lhs: at_inst.lhs, rhs: at_inst.rhs, name: at_inst.name, args: at_inst.args}
             pr = ir_fn_push(whole_r.function, at_inst_typed)
+            # An item that is to be changed leaves the list for as long as that takes, when
+            # nobody else has it. In a parallel loop only this turn has its place.
+            if has(node, "taken") and (is_list_type(elem_type) or is_map_type(elem_type) or holds_more(elem_type)):
+                alone = ir_fn_push(pr.function, ir_iconst(if slot_int_or_zero(par_note(node)) is 1 then 1 else 0))
+                word = ir_fn_push(alone.function, ir_call("orion_item_take", [obj_r.id, whole_r.id, alone.id], "i64"))
+                held = ir_fn_push(word.function, ir_int_to_ptr(word.id, elem_type))
+                return ConvResult{function: held.function, scope: whole_r.scope, id: held.id}
             return ConvResult{function: pr.function, scope: whole_r.scope, id: pr.id}
     is_block = kind is "Block"
     is_int = kind is "Int"
@@ -7988,6 +8054,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
                 out = edits_late_call(node, out, get(exprs[0], "orb"))
             else:
                 out = edits_call(out, get(exprs[0], "orb"))
+    if kind is "Edit" and has(node, "item"):
+        out = set(out, "item", subst_expr(get(node, "item"), names, exprs))
     if kind is "Perform":
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
     if kind is "MethodCall":
@@ -8186,7 +8254,7 @@ define edits_apart(args: [table]) -> [table]:
     edit taken = ""
     loop arg in args:
         value = if get(arg, "kind") is "NamedArg" then get_map(arg, "value") else arg
-        if get(value, "kind") is "Edit" and has(value, "part"):
+        if get(value, "kind") is "Edit" and (has(value, "part") or has(value, "item")):
             roots = append(roots, get(value, "name"))
             taken = get(get_map(value, "taken"), "name")
     edit out: [table] = []
@@ -8267,6 +8335,20 @@ define edits_call(node: table, orb: text) -> table:
                 read = set(get_map(value, "taken"), "lend", 1)
                 before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": get_map(value, "part"), "moved": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)})
                 after = defer_concat([{"kind": "LetOrAssign", "name": get(get_map(get_map(value, "back"), "spread"), "name"), "value": get_map(value, "back"), "back": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)}], after)
+            if has(value, "item"):
+                read = set(get_map(value, "taken"), "lend", 1)
+                line = dfv_line(value)
+                col = dfv_col(value)
+                place = "{get(get_map(value, "taken"), "name")}_at"
+                # Both read the place, so it is worked out once.
+                edit at = get_map(value, "item")
+                if get(at, "kind") is not "Ident" and get(at, "kind") is not "Int":
+                    before = append(before, {"kind": "LetOrAssign", "name": place, "value": at, "line": line, "col": col})
+                    at = {"kind": "Ident", "name": place, "line": line, "col": col}
+                holder = {"kind": "Ident", "name": get(value, "name"), "line": line, "col": col}
+                before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": {"kind": "Index", "object": holder, "index": at, "taken": 1, "line": line, "col": col}, "line": line, "col": col})
+                put = {"kind": "Call", "callee": "set", "args": [holder, at, get_map(value, "taken")], "line": line, "col": col}
+                after = defer_concat([{"kind": "LetOrAssign", "name": get(value, "name"), "value": put, "ia": 1, "line": line, "col": col}], after)
             args = append(args, if named then set(arg, "value", read) else read)
     if length(targets) is 0:
         return node
@@ -8287,7 +8369,7 @@ define edits_call(node: table, orb: text) -> table:
         stmts = append(stmts, {"kind": "MutLet", "name": temp, "value": call, "line": dfv_line(node), "col": dfv_col(node)})
     loop i, target in targets:
         back = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), given[i])}
-        name_back = if has(target, "part") then get(get_map(target, "taken"), "name") else get(target, "name")
+        name_back = if has(target, "taken") then get(get_map(target, "taken"), "name") else get(target, "name")
         stmts = append(stmts, {"kind": "LetOrAssign", "name": name_back, "value": if single then call else back, "line": dfv_line(target), "col": dfv_col(target)})
     stmts = defer_concat(stmts, after)
     if answers is 1:
@@ -10667,6 +10749,7 @@ define loose_walk(node: table, own: text):
     kind = get(node, "kind")
     if kind is "Ident" or kind is "Edit":
         slot_set(own + get(node, "name"), 1)
+        if has(node, "item"): loose_walk(get_map(node, "item"), own)
     else if kind is "Int" or kind is "Str":
         return
     else if kind is "Call":
@@ -14220,6 +14303,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # programs are untouched.
     cn_src = get_list(apart, "decls")
     cn_total = length(cn_src)
+    loop d in cn_src:
+        if get(d, "kind") is "Fn": slot_set(otir_k1("topfn", get(d, "name")), d)
+    edit cn_kept: [table] = []
     edit all_consts: [table] = []
     edit cn_orb = ""
     loop cni in 0 until cn_total:
@@ -14227,7 +14313,10 @@ public define ast_program_to_ir(program: table) -> IRModule:
         if get(cnd, "kind") is "OrbMark":
             cn_orb = get(cnd, "name")
         if get(cnd, "kind") is "Const":
-            all_consts = append(all_consts, {"name": get(cnd, "name"), "value": get_map(cnd, "value"), "orb": cn_orb})
+            cn_value = get_map(cnd, "value")
+            cn_made = kept_at_top(cn_value, "__top_{cni}")
+            cn_kept = append(cn_kept, cn_made)
+            all_consts = append(all_consts, {"name": get(cnd, "name"), "value": if has(cn_made, "name") then {"kind": "Call", "callee": "__top_{cni}", "args": [], "line": dfv_line(cn_value), "col": dfv_col(cn_value)} else cn_value, "orb": cn_orb})
             cn_key = otir_k1("constin", get(cnd, "name"))
             edit owners: [text] = if slot_has(cn_key) then slot_get(cn_key) else []
             # The last one would be what all of the orb reads, also above it.
@@ -14240,12 +14329,16 @@ public define ast_program_to_ir(program: table) -> IRModule:
     if length(all_consts) > 0:
         edit cn_out = part(cn_src, 0, 0)
         edit cn_seen = consts_seen_by("", all_consts)
+        edit cn_next = 0
         loop cnj in 0 until cn_total:
             edit cnd2 = cn_src[cnj]
             cnk = get(cnd2, "kind")
             if cnk is "OrbMark":
                 cn_seen = consts_seen_by(get(cnd2, "name"), all_consts)
-            if cnk is not "Const":
+            if cnk is "Const":
+                if has(cn_kept[cn_next], "name"): cn_out = append(cn_out, cn_kept[cn_next])
+                cn_next += 1
+            else:
                 # (`or cnk is "System"` used to be here. The parser emits no
                 # System decl - the keyword is gone - so the test could only
                 # ever answer false.)

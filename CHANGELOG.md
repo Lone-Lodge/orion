@@ -22,9 +22,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"island"`, a line of `terrain`** - a ring with open sea far out from it, and the land inside left as it was.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
   and the cave rings by its own size.
-- **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
-  and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
-- **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.
 - **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
   way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **`steam` orb** - the Steam on the player's computer: friends, rooms and invitations, play through Steam's own net without
@@ -572,11 +569,23 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **How a form of its own moves, and how deep it is, `render` works out by itself**: `own_form(corners, pixels)` is enough, and
+  `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
+  through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
+  `write_deep` takes `told`, `write_going` takes `air`. `hair_look`, `fur_look` and `new_paint` answer a `Look`.
+- **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
+  the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
+- **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
+  `loop parallel` join and leave without a lock, each with a stretch of its own.
+- **`f(edit xs[i])`** changes an item of a list where it lies.
 - **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
   anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
   a seventh smaller.
 - **A list of constants is made once** - `[1, 0, -1][i]`, and a list that a file names, lies in the program when it is only
   read, instead of being made anew at each use. Two whole games run 3 to 5 % faster.
+- **Crowds in `extras` cost less than half on the card**: there are six finenesses, and those far off have as many triangles as
+  they have pixels. `throng`, `extras` and `villagers` take a quarter less of the program's time.
+- **`render` goes back when finer pixels cost the 60 pictures a second it had**, on a computer as on a telephone.
 - **Towns are kits** - `rules` builds what stands along a line, and knows nothing of walls and houses. Those are in the new
   kit `town` (`draw_town`, `town_rules`, `plain_rules`), and `plan`, `sketch` and `country` lie in `kits/` too: write
   `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
@@ -645,6 +654,19 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Nothing smears after what moves.** What the pictures before saw is held only where it is surely the same thing: what
+  moves and cannot say how is drawn from this picture alone, and what was hidden is not believed. `tests/screen/ghost.or`
+  holds what is drawn against the same moment without any picture before it.
+- **Light goes along with what moves** in `render`: what light bounces is held by the same rule as the picture itself, and a
+  box that is lifted no longer takes the shade from the ground with it.
+- **`held_one` in `extras` tells how arms and legs were**, not only where the person stood, so nothing is left round who plays.
+- **Mist lies on what is solid even when it is given to `draw_scene` after what one sees through.**
+- **`list of Part<Around<g>>`** - types inside types may end together, as in `>>`.
+- **`contains` reads past a zero byte** - it stopped there, and `index_of` did not.
+- **A name at the top of a file is worked out once** - `book = read_book(embed "x.rules")` was read anew each time the name
+  was used. What a function with a loop in it answers is now kept from the first time.
+- **A code from a friend, a broken picture over the net, or a number without an end** in an effect or a mind no longer stops a
+  game (`meet`, `stream`, `vfx`, `mind`).
 - **`flex` in `flesh`** - a tight muscle no longer flings its flesh away when pictures are fewer than about forty a second.
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
@@ -657,8 +679,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   count with.
 - **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
 - **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
+- **The people of `crowd` tell where they were** in the picture before, so they are not smeared when they walk.
+  `own_going` takes what has holes too, with `write_going`, and a pixel with holes is gone only where its fourth number is 0.
 - **Logs and stones in `oldwood` lie still.** They read the wind from memory that was lent for one picture, so they swayed
   with whatever lay there later, and a page could stop.
+- **Crowds in `throng` stand and walk calmly.** Who steps aside for a guest stays there instead of going to and fro, the last
+  bit to a spot goes round others and never through a wall, who does not get through waits, and nobody goes from the floor
+  to a spot outside it, straight through the houses.
+- **`now_does` in `extras`** goes over softly also when one changes one's mind half way.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
