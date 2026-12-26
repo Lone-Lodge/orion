@@ -88,6 +88,13 @@ printf 'use barn\nuse shed\n\ndefine main() -> number: from_barn() + from_shed()
 printf 'define main() -> number: from_barn()\n' > "$work/silent.or"
 kit asks.or || { echo "  FAIL  a kit is not found, or it goes before an orb of the same name"; cat "$work/out.txt"; fail=$((fail + 1)); }
 if kit silent.or; then echo "  FAIL  a kit came without \`use\`"; fail=$((fail + 1)); fi
+# A function that a field holds is called by that name, and no orb is fetched for it.
+mkdir -p "$work/orbs/doer"
+printf 'public define act_on(n: number) -> number: "not a number"\n' > "$work/orbs/doer/lib.or"
+printf 'type Doer: act_on: function(number) -> number\n\ndefine main() -> number:\n    d = Doer{act_on: (n: number) -> number: n + 1}\n    d.act_on(2)\n' > "$work/held.or"
+printf 'define main() -> number: 2.act_on()\n' > "$work/called.or"
+kit held.or || { echo "  FAIL  an orb came for a function that a field holds"; cat "$work/out.txt"; fail=$((fail + 1)); }
+if kit called.or; then echo "  FAIL  an orb did not come for its function"; fail=$((fail + 1)); fi
 rm -rf "$work"
 
 # A test that answers `false` has failed.
@@ -96,6 +103,16 @@ printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
 if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a test that answers false passed"; fail=$((fail + 1)); fi
 sed -i.old 's/is 2/is 1/' "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
+rm -rf "$work"
+
+# What `embed beside` left beside a program is found wherever that is started from.
+work=$(mktemp -d)
+mkdir "$work/my notes"
+printf 'a note' > "$work/my notes/one.txt"
+printf 'define main() -> number:\n    print_line(file_read(embed beside "my notes/one.txt"))\n    0\n' > "$work/reads.or"
+( cd "$work" && "$ORBIT" build reads.or > /dev/null 2>&1 ) || true
+exe="$work/reads"; [ -f "$exe" ] || exe="$work/reads.exe"
+[ "$( cd / && "$exe" | tr -d '\r' )" = "a note" ] || { echo "  FAIL  a program does not find what lies beside it"; fail=$((fail + 1)); }
 rm -rf "$work"
 
 echo

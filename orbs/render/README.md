@@ -83,6 +83,16 @@ define main():
   farther off than 900 metres. What is not in sight is left out of them as of all else.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
+- **A game pays for what it wants.** `new_render(effort: simple())` is for a small and plain game: sun, sky, lamps and
+  shadows close by, and nothing more. `middle()` adds shadows all the way out, dark corners, beams and glow, and `full()`,
+  the usual, light that bounces and mirrors of what is in the picture. `by_device()` is `middle` on a telephone and `full` on
+  others, and goes down where that is what makes it too slow. Any switch can be another: `Effort{..simple(), glow: true}`.
+  `use_effort` changes it while the game goes on. What is switched off is neither made nor given room on the card.
+
+  | on a telephone, `examples/apples` | `simple` | `middle` | `full` |
+  |---|---|---|---|
+  | drawings in a picture | 18 | 34 | 45 |
+  | pictures drawn on | 7.5 | 22 | 26 |
 - **Light bounces** from what is lit to what is not, also from what is outside of the
   picture, and a room without windows is dark. `render.bounce` is 2 to begin with; 1 is less
   for the card to do, and 0 only takes light from what is in the picture.
@@ -148,7 +158,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
   frosted, from where the light leaves it. `through` is what is drawn before that look in the list, in six
   sizes, and is only made when a look asks for it. The orb [`glass`](../glass/README.md) is made with it.
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
-  Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
+  Do it last. What throws shadows gets its mist by itself, and there it does nothing. What is added as light, as sparks,
   is multiplied by `through_mist(place, air, mist_picture)` instead.
 - `whole_sky(way, air, blocks)` is the sky with its clouds when there are any, and `sky(way, air)` else.
 - `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
@@ -156,12 +166,12 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
+| for a program | `new_render` `simple` `middle` `full` `by_device` `use_effort` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `gone_from` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
@@ -185,7 +195,8 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.
    With `bounce` it comes from blocks instead: the world round the eye as 64 by 32 by 64 of
-   them, each with the light that leaves it, a few layers drawn anew for every picture. Rays
+   them, each with the light that leaves it, a few layers drawn anew for every picture. Round
+   those lie as many again, four times as large each way and drawn anew a fourth as often. Rays
    go out from each place until they hit a block or the sky, few in one picture, and what
    they saw is kept and added to in the next.
 3. Where the haze misses the sun, a quarter as large: the rest are beams.
@@ -201,7 +212,9 @@ also gets coarser pieces, shadows that last for some pictures and less light to 
 
 A look with corners of its own may move them farther out than the model reaches: say so in
 `Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is
-such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. The number of an item in
+such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. Things of the
+usual form that move, by new items or new corners, `render` sees by itself. For corners of your own that move, give `own_going(corners)` in `Copies.went` too: corners that answer `gone_from(now, before)`, with what `more`
+held as `bones` in the picture before as `bones_before`, and the items as `items_before`. Without it they flicker. The number of an item in
 such a look is its number among those that are drawn.
 
 ## What it does not do
@@ -210,9 +223,9 @@ such a look is its number among those that are drawn.
 - Soft shadows that follow how large a panel is: it throws them from its middle.
 - Shadows from lamps that follow leaves in the wind, when nothing else in their list moves.
 - Mirrors of what is outside of the blocks and not in the picture: there the sky takes over.
-- Light from thing to thing outside of the blocks, 32 metres across when one looks at something
+- Light from thing to thing outside of the blocks, 128 metres across when one looks at something
   close and more when it is far away: there it goes five metres, and only in the picture.
-- See walls thinner than a block as thin, half a metre close by: light may leak past them.
+- See walls thinner than a block as thin, half a metre close by and two metres farther off: light may leak past them.
 - Leave out what is hidden in a list of fewer than 64 items that is not cut in pieces.
 - Mist that shades itself or the ground, and mist farther away than `mist.reach`: there it is
   as `haze` says.
