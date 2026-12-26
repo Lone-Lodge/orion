@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`orbit run game.or -- flaws` finds what is wrong in the picture** - it stands still, walks, turns and moves things, as on a
+  computer and as on a telephone, and says what flickers and trails, where, and which part of the drawing it comes from.
+  Beside the speed in the menu a button shows only the light, only the shadows, only dark corners or only light that bounces.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
 - **`engine` draws what stands in a scene** - forms, materials, glass, skin, words and light are written in the `.scene`, and
   the game needs no drawing of its own.
