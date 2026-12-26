@@ -59,6 +59,9 @@ define main():
 `times_written(g)` is another number when what is kept has been written since, by the program or by
 the card, so what follows from it need not be made anew as long as it is the same.
 
+**When a driver refuses a shader** in a page, as a telephone's may do with one that is right but long, the page
+names the shader and the program goes on without what it does. Keep a `work` short: split it in two.
+
 **When the card is lost**, because the driver was updated or stopped answering, the program begins
 anew: `begin` is called again, and only what was saved is still there. So it is in a page, on Windows
 and on Linux, at most three times a minute.
