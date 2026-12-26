@@ -1,0 +1,709 @@
+# meet - players find each other over the internet and play straight between them, with a
+# code and no server.
+#
+#   invite  come_by  keep_meeting  hear_reply  close_meeting  plain_meeting
+#   no_help  address_help  code_help  Meeting  Help  Board
+#
+#   edit m = invite(4200)                  the host; `m.code` is for the friend
+#   edit m = come_by("K7QM-4TXR-9DPA")     the friend
+#   each turn: keep_meeting(edit m), and then carry(edit m.wire, edit game)
+#
+# Programs come to programs and pages to pages. Nobody outside is asked for anything
+# unless the game says so with a `Help`. See README.md.
+
+use encoding (base64_encode, base64_decode, hex_encode, hmac_sha256, sha256_bytes)
+use rand (secure_bytes)
+use wire (Wire, Letter, open_wire, no_wire, close_wire, wire_take, wire_send)
+
+external define wire_open(port: int) -> int
+external define wire_port(sock: int) -> int
+external define wire_post(sock: int, host: text, port: int, data: text) -> int
+external define wire_call(host: text, port: int) -> int
+external define wire_called(call: int) -> int
+external define wire_give_up(call: int)
+external define wire_home() -> int
+external define wire_say(sock: int, data: text) -> int
+external define wire_hear(sock: int, most: int) -> text
+external define wire_close(sock: int) -> int
+external define wire_patience(sock: int, ms: int) -> int
+external define wire_ready(sock: int, ms: int, to_send: int) -> int
+external define page_wire_open(address: text) -> int
+external define page_wire_state(line: int) -> int
+external define page_wire_send(line: int, place: int, data: text) -> int
+external define page_wire_from(line: int) -> int
+external define page_wire_next(line: int) -> text
+
+# --- Who may help ---
+
+# A notice board that anybody may use: an MQTT broker. A program comes to `host` at `port`,
+# and a page to `page`, a wss address.
+public type Board: host: text, port: number, page: text
+
+# `finders` tell a computer which address it has out on the internet: STUN servers, each as
+# `host:port`. `boards` let two that know the same short code hand each other their addresses.
+public type Help: finders: list of text, boards: list of Board
+
+# Nobody outside. Then the way is found on the same home net, or where the host's port is
+# open in the router. The code is long, and holds the addresses.
+public define no_help() -> Help:
+    example length(no_help().boards) is 0
+    Help{finders: [], boards: []}
+
+# Cloudflare says to each player which address they have, and so sees it. The code is long,
+# and the friend has one to send back.
+public define address_help() -> Help:
+    example length(address_help().finders) is 1
+    Help{finders: ["stun.cloudflare.com:3478"], boards: []}
+
+# A short code is enough. As `address_help`, and three open boards see the players'
+# addresses and a locked note that they cannot read.
+public define code_help() -> Help:
+    example length(code_help().boards) is 3
+    Help{..address_help(), boards: [
+        Board{host: "test.mosquitto.org", port: 1883, page: "wss://test.mosquitto.org:8081/mqtt"},
+        Board{host: "broker.hivemq.com", port: 1883, page: "wss://broker.hivemq.com:8884/mqtt"},
+        Board{host: "broker.emqx.io", port: 1883, page: "wss://broker.emqx.io:8084/mqtt"}]}
+
+# --- What there is to know ---
+
+# A line to a board. `call` is one on its way, `line` a socket, or in a page a line of its.
+type MeetBoard: board: Board, call: number, line: number, came: text, greeted: truth, ready: truth, tried_ms: number, said_ms: number
+
+# A finder: `address` is its number, -1 until it is looked up.
+type MeetFinder: host: text, port: number, call: number, address: number, tried_ms: number
+
+# Somebody who comes, or for who comes the host: who is known by a `token`. `ways` are the
+# places to knock at, `until_ms` how long. In a page `id` is the line's, and `ours` the
+# answer to give, when there is one.
+type MeetGuest: token: text, id: number, ways: list of number, until_ms: number, ours: text, open: truth
+
+# `code` is what the host gives to the friend, and `reply` what the friend has to send back;
+# both are empty until there is something to give. `linked` is that there is a way, for a
+# host to at least one. `why` says what is in the way now, and is empty if nothing is.
+public type Meeting: wire: Wire, code: text, reply: text, linked: truth, why: text, is_host: truth, in_page: truth, help: Help, secret: text, token: text, boards: list of MeetBoard, finders: list of MeetFinder, guests: list of MeetGuest, ways: list of number, asked: text, home: number, outside: number, next_id: number, began_ms: number, knocked_ms: number, posted_ms: number, looked_ms: number, other_kind: truth, answered: truth
+
+knock_every = 100
+post_every = 1500
+look_every = 15000
+knocks_for = 20000
+board_every = 20000
+too_quiet = 4000
+too_long = 15000
+most_guests = 32
+most_ways = 8
+
+define now_ms() -> number uses clock: to_whole(monotonic_ms())
+
+# A wire as it is, for a game that has some that need no meeting.
+public define plain_meeting(w: Wire) -> Meeting:
+    example plain_meeting(no_wire()).code is ""
+    Meeting{wire: w, code: "", reply: "", linked: false, why: w.why, is_host: false, in_page: false, help: no_help(), secret: "", token: "", boards: [], finders: [], guests: [], ways: [], asked: "", home: -1, outside: 0, next_id: 0, began_ms: 0, knocked_ms: 0, posted_ms: 0, looked_ms: 0, other_kind: false, answered: false}
+
+# --- To begin and to end ---
+
+# A meeting others can come to. As with `open_wire` those on the same net can also come
+# straight to `port`, and have the page out of `folder`.
+# no example: opens a port - proven by tools/meet_test.sh
+public define invite(port: number, folder = "", help: Help = no_help()) -> Meeting uses net, files, clock, random:
+    edit m = begun(help)
+    m.is_host = true
+    if not m.in_page: m.wire = open_wire(port, folder)
+    m.wire.meets = true
+    m.why = m.wire.why
+    if m.why is not "": return m
+    m.token = fresh_code()
+    if length(help.boards) > 0:
+        m.secret = m.token
+        m.code = spaced(m.secret)
+    else if m.in_page: ask_anew(edit m)
+    m
+
+# The way to a meeting by the code that the host gave.
+# no example: needs a host - proven by tools/meet_test.sh
+public define come_by(code: text, help: Help = no_help()) -> Meeting uses net, clock, random:
+    edit m = begun(help)
+    if not m.in_page: m.wire = Wire{..no_wire(), socket: wire_open(0)}
+    m.wire.meets = true
+    short = plain_code(code)
+    if bytes_count(short) is 12:
+        m.secret = short
+        if length(help.boards) is 0: m.why = "this game takes only long codes"
+        start_over(edit m)
+        return m
+    note = note_in(code)
+    if note.what is not "invite":
+        m.why = "that is no whole code"
+        return m
+    if note.in_page is not m.in_page:
+        m.why = kinds_differ
+        return m
+    m.token = note.token
+    if m.in_page: page_say(m, "join 0 {finders_for(m)} {note.ways}")
+    else: m.ways = ways_in(note.ways)
+    m
+
+kinds_differ = "one plays in a page and the other in a program, and they cannot meet this way"
+
+define begun(help: Help) -> Meeting:
+    edit m = plain_meeting(no_wire())
+    m.help = help
+    m.began_ms = now_ms()
+    m.looked_ms = 0 - look_every
+    m.posted_ms = 0 - post_every
+    page = page_wire_open("meet:")
+    m.in_page = page >= 0
+    m.wire.page = page
+    if not m.in_page:
+        m.home = wire_home()
+        m.finders = loop f in help.finders: MeetFinder{host: split(f, ":")[0], port: split(f, ":")[1] as number, call: 0, address: -1, tried_ms: 0 - look_every}
+    m.boards = loop b in help.boards: MeetBoard{board: b, call: 0, line: -1, came: "", greeted: false, ready: false, tried_ms: 0 - board_every, said_ms: 0}
+    m
+
+# no example: closes what is open - proven by tools/meet_test.sh
+public define close_meeting(edit m: Meeting) uses net, files:
+    leave_boards(edit m)
+    loop f in m.finders where f.call is not 0: wire_give_up(f.call)
+    m.finders = []
+    close_wire(edit m.wire)
+    m.code = ""
+    m.reply = ""
+    m.linked = false
+
+# The host is given what the friend sent back. False if it is not whole.
+# no example: needs a friend - proven by tools/meet_test.sh
+public define hear_reply(edit m: Meeting, reply: text) -> truth uses net, clock, random:
+    note = note_in(reply)
+    if note.what is not "reply" or not m.is_host or note.in_page is not m.in_page or note.token is not m.token: return false
+    if m.in_page:
+        page_say(m, "take {m.next_id} {note.ways}")
+        # An invitation is for one line in a page, so the next friend has another.
+        ask_anew(edit m)
+    else: let_come(edit m, note.token, ways_in(note.ways))
+    true
+
+# --- A turn ---
+
+# Goes on with finding the way, and keeps it open. Once a turn, before `carry`. Nothing
+# here waits.
+# no example: changes what it is given - proven by tools/meet_test.sh
+public define keep_meeting(edit m: Meeting) uses net, clock, random, files:
+    if not m.wire.meets or m.wire.socket < 0 and m.wire.page < 0: return
+    now = now_ms()
+    letters = m.wire.aside
+    m.wire.aside = []
+    loop letter in letters:
+        if m.in_page: page_told(edit m, letter.bytes)
+        else: knocked_at(edit m, letter)
+    if not m.in_page:
+        look_outside(edit m, now)
+        knock(edit m, now)
+        if not m.is_host and m.linked and now - m.wire.heard_ms > too_quiet: start_over(edit m)
+        if m.secret is "": tell_code(edit m)
+    if m.secret is not "" and length(m.boards) > 0:
+        if m.is_host or not m.linked: at_boards(edit m, now)
+        else: leave_boards(edit m)
+    m.why = what_is_wrong(m, now)
+    # A page's line that came to nothing is begun again.
+    if m.in_page and not m.is_host and not m.linked and m.secret is not "" and now - m.began_ms > too_long: start_over(edit m)
+
+define what_is_wrong(m: Meeting, now: number) -> text:
+    if m.linked: return ""
+    # A code that was no good, or a page's line that ended, is not mended by waiting.
+    if not m.is_host and m.secret is "" and (m.token is "" or m.in_page): return m.why
+    if m.other_kind: return kinds_differ
+    if m.wire.socket < 0 and m.wire.page < 0: return "this computer has no net"
+    if m.secret is not "":
+        if length(m.boards) is 0: return "this game takes only long codes"
+        if now - m.began_ms > 6000 and not any_board(m): return "no notice board answers; is there a net?"
+        if not m.is_host and now - m.began_ms > 6000 and not m.answered: return "nobody answers to that code"
+    if not m.is_host and m.answered and now - m.began_ms > 8000: return "no way through; one of the nets lets nobody in"
+    ""
+
+define any_board(m: Meeting) -> truth:
+    loop b in m.boards:
+        if b.ready: return true
+    false
+
+# The friend begins from nothing, as somebody new.
+define start_over(edit m: Meeting) uses net, clock, random:
+    m.linked = false
+    m.answered = false
+    m.began_ms = now_ms()
+    if m.secret is "":
+        # With a long code the ways are the same, so knock there again.
+        return
+    m.token = fresh_code()
+    m.ways = []
+    m.asked = ""
+    m.posted_ms = 0 - post_every
+    if m.in_page: page_say(m, "invite 0 {finders_for(m)}")
+
+# --- Codes ---
+
+# No letters that look like others: neither I, O, 0 nor 1.
+code_letters = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+define fresh_code() -> text uses random:
+    text_of(loop b in secure_bytes(12): byte_at(code_letters, b % 32))
+
+define spaced(code: text) -> text: "{part(code, 0, 4)}-{part(code, 4, 8)}-{part(code, 8, 12)}"
+
+# As it may have been typed: small letters, spaces and lines are the same.
+define plain_code(said: text) -> text:
+    big = upper(said)
+    text_of(loop i in 0 until bytes_count(big) where contains(code_letters, "{text_of([byte_at(big, i) % 128])}"): byte_at(big, i))
+
+# What is said about where somebody is: over a board, or by hand in a long code.
+# `ways` are addresses, or for a page what its browser needs to know.
+type MeetNote: what: text, in_page: truth, token: text, ways: text
+
+define text_of_note(n: MeetNote) -> text: "{n.what} {if n.in_page then "page" else "program"} {n.token} {n.ways}"
+
+define note_of(t: text) -> MeetNote:
+    words = split(t, " ")
+    if length(words) < 4 or bytes_count(words[2]) is not 12: return MeetNote{what: "", in_page: false, token: "", ways: ""}
+    MeetNote{what: words[0], in_page: words[1] is "page", token: words[2], ways: join(part(words, 3, length(words)), " ")}
+
+# A long code ends with some of its own hash, so that half of one is known for what it is.
+define long_code(n: MeetNote) -> text:
+    said = text_of_note(n)
+    text_of(base64_encode_bytes(bytes_of(said) + part(sha256_bytes(bytes_of(said)), 0, 3)))
+
+define base64_encode_bytes(bytes: list of number) -> list of number: bytes_of(replace(base64_encode(bytes), "=", ""))
+
+define note_in(code: text) -> MeetNote:
+    all = base64_decode(code)
+    n = length(all) - 3
+    if n < 1 or n > 4096: return note_of("")
+    said = part(all, 0, n)
+    if part(sha256_bytes(said), 0, 3) is not part(all, n, n + 3): return note_of("")
+    note_of(text_of(said))
+
+# The long code of a program, when its addresses are known, and the friend's reply.
+define tell_code(edit m: Meeting):
+    ways = own_ways(m)
+    if ways is "" or not m.is_host and m.linked: return
+    # A finder is given a moment, and a code that has been given out goes on being good.
+    if length(m.finders) > 0 and m.outside is 0 and now_ms() - m.began_ms < 3000: return
+    note = MeetNote{what: if m.is_host then "invite" else "reply", in_page: false, token: m.token, ways: ways}
+    if text_of_note(note) is m.asked: return
+    m.asked = text_of_note(note)
+    if m.is_host: m.code = long_code(note)
+    else: m.reply = long_code(note)
+
+# --- Ways, for programs ---
+
+# An address and a port in one number, as `wire` has its places.
+define way_text(way: number) -> text:
+    ip = way // 65536
+    "{ip // 16777216}.{ip // 65536 % 256}.{ip // 256 % 256}.{ip % 256}:{way % 65536}"
+
+define way_of(t: text) -> number:
+    parts = split(replace(t, ":", "."), ".")
+    if length(parts) is not 5: return -1
+    edit way = 0
+    loop i, p in parts:
+        most = if i is 4 then 65535 else 255
+        if bytes_count(p) is 0 or bytes_count(p) > 5 or not is_number(p) or contains(p, "-"): return -1
+        n = to_whole(p as number)
+        if n > most: return -1
+        way = way * (most + 1) + n
+    way
+
+define own_ways(m: Meeting) -> text:
+    edit ways: list of text = []
+    if m.home > 0: ways = append(ways, way_text(m.home * 65536 + wire_port(m.wire.socket)))
+    if m.outside > 0 and not has(ways, way_text(m.outside)): ways = append(ways, way_text(m.outside))
+    join(ways, ",")
+
+define ways_in(t: text) -> list of number:
+    edit ways: list of number = []
+    loop one in split(t, ","):
+        way = way_of(one)
+        if way > 0 and way % 65536 > 0 and not has(ways, way) and length(ways) < most_ways: ways = append(ways, way)
+    ways
+
+define send_way(m: Meeting, way: number, bytes: text) uses net:
+    _ = wire_post(m.wire.socket, split(way_text(way), ":")[0], way % 65536, bytes)
+
+# Which address does this computer have, seen from outside? Asked again now and then, which
+# also keeps the way out open.
+define look_outside(edit m: Meeting, now: number) uses net:
+    # Who is in the game needs no more, and until there is an answer it is asked for sooner.
+    if m.linked and not m.is_host: return
+    pause = if m.outside is 0 and now - m.began_ms < 10000 then 700 else look_every
+    looks = now - m.looked_ms > pause
+    loop i in 0 until length(m.finders):
+        edit f = m.finders[i]
+        if f.address < 0 and f.call is 0 and now - f.tried_ms > look_every:
+            f.call = wire_call(f.host, 0)
+            f.tried_ms = now
+        if f.call is not 0:
+            found = wire_called(f.call)
+            if found is not -1:
+                f.call = 0
+                f.address = found
+        if looks and f.address >= 0:
+            send_way(m, f.address * 65536 + f.port, text_of([0, 1, 0, 0, 33, 18, 164, 66] + part(bytes_of(m.token), 0, 12)))
+            m.looked_ms = now
+        m.finders[i] = f
+
+# A finder's answer, by RFC 8489: the address it saw, crossed with a fixed number.
+define address_told(bytes: text, token: text) -> number:
+    n = bytes_count(bytes)
+    edit told = 0
+    if n < 20 or byte_at(bytes, 0) is not 1 or byte_at(bytes, 1) is not 1: return 0
+    if text_of(bytes_part(bytes, 8, 20)) is not token: return 0
+    edit at = 20
+    loop:
+        if at + 12 > n: break
+        kind = byte_at(bytes, at) * 256 + byte_at(bytes, at + 1)
+        size = byte_at(bytes, at + 2) * 256 + byte_at(bytes, at + 3)
+        if kind is 32 and size >= 8 and byte_at(bytes, at + 5) is 1:
+            port = (byte_at(bytes, at + 6) * 256 + byte_at(bytes, at + 7)) ^ 8466
+            ip = (byte_at(bytes, at + 8) * 16777216 + byte_at(bytes, at + 9) * 65536 + byte_at(bytes, at + 10) * 256 + byte_at(bytes, at + 11)) ^ 554869826
+            told = ip * 65536 + port
+            break
+        at += 4 + (size + 3) // 4 * 4
+    told
+
+# Both knock at each other's doors, for a router lets in only those its own have written to.
+# `ask` is a knock and `hear` the answer to one, which shows that the way goes both ways.
+define knocking(what: text, token: text) -> text: text_of([0] + bytes_of("orion {what} {token}"))
+
+define knock(edit m: Meeting, now: number) uses net:
+    if now - m.knocked_ms < knock_every: return
+    m.knocked_ms = now
+    if m.is_host:
+        loop g in m.guests:
+            if not g.open: loop way in g.ways: send_way(m, way, knocking("ask", g.token))
+        m.guests = loop g in m.guests where now < g.until_ms: collect g
+    else if not m.linked:
+        loop way in m.ways: send_way(m, way, knocking("ask", m.token))
+
+define let_come(edit m: Meeting, token: text, ways: list of number) uses clock:
+    if length(m.guests) >= most_guests: return
+    m.guests = append(loop g in m.guests where g.token is not token: collect g, MeetGuest{token: token, id: 0, ways: ways, until_ms: now_ms() + knocks_for, ours: "", open: false})
+
+define knocked_at(edit m: Meeting, letter: Letter) uses net, clock:
+    outside = address_told(letter.bytes, m.token)
+    if outside > 0:
+        m.outside = outside
+        return
+    if m.is_host:
+        edit known = letter.bytes is knocking("ask", m.token) or letter.bytes is knocking("hear", m.token)
+        loop i, g in m.guests:
+            if letter.bytes is knocking("ask", g.token) or letter.bytes is knocking("hear", g.token):
+                known = true
+                if letter.bytes is knocking("hear", g.token): m.guests[i] = MeetGuest{..g, open: true}
+        if not known: return
+        m.linked = true
+        if byte_at(letter.bytes, 7) is 97: send_way(m, letter.place, knocking("hear", part(letter.bytes, length(letter.bytes) - 12, length(letter.bytes))))
+        return
+    if letter.bytes is knocking("ask", m.token):
+        # It may come from another port than was said, and then that is the one to answer.
+        m.answered = true
+        send_way(m, letter.place, knocking("hear", m.token))
+        if not has(m.ways, letter.place) and length(m.ways) < most_ways * 2: m.ways = append(m.ways, letter.place)
+    if letter.bytes is knocking("hear", m.token) and not m.linked:
+        m.wire.address = split(way_text(letter.place), ":")[0]
+        m.wire.port = letter.place % 65536
+        m.wire.heard_ms = now_ms()
+        m.linked = true
+        m.answered = true
+
+# --- Ways, for pages ---
+
+define page_say(m: Meeting, what: text) uses net:
+    _ = page_wire_send(m.wire.page, -1, what)
+
+define finders_for(m: Meeting) -> text: if length(m.help.finders) is 0 then "-" else join(m.help.finders, ",")
+
+# A long code for the next friend.
+define ask_anew(edit m: Meeting) uses net, random:
+    m.next_id += 1
+    m.token = fresh_code()
+    m.code = ""
+    page_say(m, "invite {m.next_id} {finders_for(m)}")
+
+define page_told(edit m: Meeting, said: text) uses clock, random, net:
+    words = split(said, " ")
+    if length(words) < 2: return
+    id = words[1]
+    if words[0] is "ways":
+        ways = join(part(words, 2, length(words)), " ")
+        if m.is_host and m.secret is not "":
+            loop i, g in m.guests:
+                if "{g.id}" is id:
+                    m.guests[i] = MeetGuest{..g, ours: ways}
+                    m.posted_ms = 0 - post_every
+        else if m.is_host:
+            if id is "{m.next_id}": m.code = long_code(MeetNote{what: "invite", in_page: true, token: m.token, ways: ways})
+        else if m.secret is not "":
+            m.asked = ways
+            m.posted_ms = 0 - post_every
+        else: m.reply = long_code(MeetNote{what: "reply", in_page: true, token: m.token, ways: ways})
+    if words[0] is "open":
+        m.linked = true
+        m.answered = true
+        loop i, g in m.guests:
+            if "{g.id}" is id: m.guests[i] = MeetGuest{..g, open: true}
+    if words[0] is "gone":
+        m.guests = loop g in m.guests where "{g.id}" is not id: collect g
+        if not m.is_host:
+            if m.secret is not "": start_over(edit m)
+            else:
+                m.linked = false
+                m.why = "the line is gone, and needs a new code"
+        else if m.secret is "" and id is "{m.next_id}": ask_anew(edit m)
+
+# --- Boards ---
+# MQTT 3.1.1, and of it only what is needed: come in, listen at one topic, put up a note
+# and say that we are still here. The board keeps nothing.
+
+define at_boards(edit m: Meeting, now: number) uses net, clock, random:
+    loop i in 0 until length(m.boards):
+        edit b = m.boards[i]
+        if b.line < 0 and b.call is 0 and now - b.tried_ms > board_every:
+            b.tried_ms = now
+            if m.in_page: b.line = page_wire_open("{b.board.page} mqtt")
+            else: b.call = wire_call(b.board.host, b.board.port)
+        if b.call is not 0:
+            line = wire_called(b.call)
+            if line is not -1:
+                b.call = 0
+                b.line = line
+                if line >= 0: _ = wire_patience(line, 500)
+        if b.line >= 0 and not b.greeted and is_open(m, b):
+            b.greeted = true
+            b.said_ms = now
+            say_board(m, edit b, packet(16, mqtt_text("MQTT") + [4, 2, 0, 60] + mqtt_text("orion{fresh_code()}")))
+            say_board(m, edit b, packet(130, [0, 1] + mqtt_text(topic_of(m.secret)) + [0]))
+        if b.greeted:
+            hear_board(m, edit b)
+            edit out: list of text = []
+            m.boards[i] = b
+            loop:
+                p = packet_at(b.came)
+                if p.kind is -2: leave_board(m, edit b)
+                if p.kind < 0: break
+                b.came = text_of(bytes_part(b.came, p.next, bytes_count(b.came)))
+                if p.kind is 144: b.ready = true
+                if p.kind // 16 is 3 and length(out) < 64: out = append(out, note_on(p.body))
+            if b.line >= 0 and now - b.said_ms > 25000:
+                b.said_ms = now
+                say_board(m, edit b, packet(192, []))
+            m.boards[i] = b
+            loop sealed in out: read_note(edit m, unsealed(m.secret, sealed))
+        m.boards[i] = b
+    if now - m.posted_ms > post_every and any_board(m):
+        m.posted_ms = now
+        loop note in notes_now(m): put_up(edit m, note)
+
+# The friend asks to come, until the host answers, and the host's answers stay up a while.
+define notes_now(m: Meeting) -> list of MeetNote:
+    if not m.is_host:
+        ways = if m.in_page then m.asked else own_ways(m)
+        if ways is "" or not m.in_page and length(m.finders) > 0 and m.outside is 0 and now_ms() - m.began_ms < 3000: return []
+        return [MeetNote{what: "come", in_page: m.in_page, token: m.token, ways: ways}]
+    loop g in m.guests where not g.open and (g.ours is not "" or not m.in_page):
+        collect MeetNote{what: "here", in_page: m.in_page, token: g.token, ways: if m.in_page then g.ours else own_ways(m)}
+
+define put_up(edit m: Meeting, note: MeetNote) uses net, random:
+    body = mqtt_text(topic_of(m.secret)) + bytes_of(sealed_by(m.secret, text_of_note(note)))
+    loop i in 0 until length(m.boards):
+        edit b = m.boards[i]
+        if b.ready: say_board(m, edit b, packet(48, body))
+        m.boards[i] = b
+
+define read_note(edit m: Meeting, said: text) uses net, clock, random:
+    note = note_of(said)
+    if m.is_host and note.what is "come":
+        if note.in_page is not m.in_page:
+            put_up_other_kind(edit m, note.token)
+            return
+        loop g in m.guests:
+            if g.token is note.token: return
+        if not m.in_page: let_come(edit m, note.token, ways_in(note.ways))
+        else if length(m.guests) < most_guests:
+            m.next_id += 1
+            m.guests = append(m.guests, MeetGuest{token: note.token, id: m.next_id, ways: [], until_ms: 0, ours: "", open: false})
+            page_say(m, "join {m.next_id} {finders_for(m)} {note.ways}")
+    if not m.is_host and note.token is m.token and not m.answered:
+        if note.what is "other": m.other_kind = true
+        if note.what is "here":
+            m.other_kind = false
+            m.answered = true
+            if m.in_page: page_say(m, "take 0 {note.ways}")
+            else: m.ways = ways_in(note.ways)
+
+define put_up_other_kind(edit m: Meeting, token: text) uses net, random:
+    put_up(edit m, MeetNote{what: "other", in_page: m.in_page, token: token, ways: "-"})
+
+define is_open(m: Meeting, b: MeetBoard) -> truth uses net:
+    not m.in_page or page_wire_state(b.line) is 1
+
+define say_board(m: Meeting, edit b: MeetBoard, bytes: text) uses net:
+    if b.line < 0: return
+    if m.in_page: _ = page_wire_send(b.line, 0, bytes)
+    else if wire_ready(b.line, 0, 1) is not 1 or wire_say(b.line, bytes) < 0: leave_board(m, edit b)
+
+define hear_board(m: Meeting, edit b: MeetBoard) uses net:
+    loop _k in 0 until 32:
+        if b.line < 0: return
+        edit more = ""
+        if m.in_page:
+            more = page_wire_next(b.line)
+            if more is "":
+                if page_wire_state(b.line) is 2: leave_board(m, edit b)
+                return
+        else:
+            if wire_ready(b.line, 0, 0) is not 1: return
+            more = wire_hear(b.line, 16384)
+            if more is "":
+                leave_board(m, edit b)
+                return
+        b.came = "{b.came}{more}"
+
+define leave_board(m: Meeting, edit b: MeetBoard) uses net:
+    if b.call is not 0: wire_give_up(b.call)
+    if b.line >= 0:
+        if m.in_page: _ = page_wire_send(b.line, -1, "close")
+        else: _ = wire_close(b.line)
+    b = MeetBoard{..b, call: 0, line: -1, came: "", greeted: false, ready: false}
+
+define leave_boards(edit m: Meeting) uses net:
+    loop i in 0 until length(m.boards):
+        edit b = m.boards[i]
+        if b.line >= 0 or b.call is not 0:
+            leave_board(m, edit b)
+            # So that it is there at once if the way is lost.
+            b.tried_ms = 0 - board_every
+            m.boards[i] = b
+
+define mqtt_text(t: text) -> list of number: [bytes_count(t) // 256, bytes_count(t) % 256] + bytes_of(t)
+
+define packet(kind: number, body: list of number) -> text:
+    n = length(body)
+    text_of([kind] + (if n < 128 then [n] else [n % 128 + 128, n // 128]) + body)
+
+# The first packet in what has come. Kind -1 is that not all of it is here, and -2 that
+# nobody of ours would send it.
+type MeetPacket: kind: number, body: text, next: number
+
+define packet_at(came: text) -> MeetPacket:
+    n = bytes_count(came)
+    edit size = 0
+    edit at = 1
+    loop:
+        if at >= n: return MeetPacket{kind: -1, body: "", next: 0}
+        b = byte_at(came, at)
+        size += (b % 128) << (at - 1) * 7
+        at += 1
+        if b < 128: break
+        if at > 3: return MeetPacket{kind: -2, body: "", next: 0}
+    if size > 65536: return MeetPacket{kind: -2, body: "", next: 0}
+    if n < at + size: return MeetPacket{kind: -1, body: "", next: 0}
+    MeetPacket{kind: byte_at(came, 0), body: text_of(bytes_part(came, at, at + size)), next: at + size}
+
+define note_on(body: text) -> text:
+    n = bytes_count(body)
+    if n < 2: return ""
+    from = 2 + byte_at(body, 0) * 256 + byte_at(body, 1)
+    if from > n then "" else text_of(bytes_part(body, from, n))
+
+# --- Locks ---
+# The code is known only to those who meet. The board is told a hash of it, and what is
+# written there is locked with another: HMAC-SHA256 gives both the stream that hides the
+# words and the seal that shows they are whole.
+
+define key_of(secret: text, use_as: text) -> list of number: sha256_bytes(bytes_of("orion meet {use_as} {secret}"))
+
+define topic_of(secret: text) -> text: "orion/{hex_encode(part(key_of(secret, "topic"), 0, 16))}"
+
+define hidden(secret: text, once: list of number, bytes: list of number) -> list of number:
+    key = key_of(secret, "hide")
+    edit stream: list of number = []
+    loop i in 0 until (length(bytes) + 31) // 32: stream = stream + hmac_sha256(key, once + [i // 256, i % 256])
+    loop i, b in bytes: collect b ^ stream[i]
+
+define sealed_by(secret: text, said: text) -> text uses random:
+    once = secure_bytes(16)
+    body = once + hidden(secret, once, bytes_of(said))
+    text_of(body + part(hmac_sha256(key_of(secret, "seal"), body), 0, 16))
+
+# Empty if it is not from somebody who knows the secret.
+define unsealed(secret: text, sealed: text) -> text:
+    n = bytes_count(sealed)
+    if n < 33 or n > 8192: return ""
+    body = part(bytes_of(sealed), 0, n - 16)
+    seal = part(bytes_of(sealed), n - 16, n)
+    if part(hmac_sha256(key_of(secret, "seal"), body), 0, 16) is not seal: return ""
+    text_of(hidden(secret, part(body, 0, 16), part(body, 16, n - 16)))
+
+# --- Tests ---
+
+define test_a_note_is_for_those_who_have_the_code():
+    said = "come program 23456789ABCD 1.2.3.4:5"
+    sealed = sealed_by("23456789ABCD", said)
+    require not contains(sealed, "1.2.3.4")
+    require unsealed("23456789ABCD", sealed) is said
+    require unsealed("23456789ABCE", sealed) is ""
+    bytes = bytes_of(sealed)
+    loop i in 0 until length(bytes):
+        edit other = bytes
+        other[i] = bytes[i] ^ 1
+        require unsealed("23456789ABCD", text_of(other)) is ""
+    require unsealed("23456789ABCD", "") is ""
+
+define test_a_code_is_read_as_people_write_it():
+    require plain_code(" k7qm 4txr-9dpa\n") is "K7QM4TXR9DPA"
+    require bytes_count(plain_code(spaced(fresh_code()))) is 12
+    note = MeetNote{what: "invite", in_page: false, token: "K7QM4TXR9DPA", ways: "192.168.1.20:4200,1.2.3.4:5"}
+    code = long_code(note)
+    require note_in(code) is note
+    require note_in("{part(code, 0, 30)}\n {part(code, 30, length(code))}") is note
+    require note_in(part(code, 0, length(code) - 4)).what is ""
+    require note_in("hello").what is ""
+    require ways_in(note.ways) is [3232235796 * 65536 + 4200, 16909060 * 65536 + 5]
+    require ways_in("1.2.3.4:0,1.2.3:4,a.b.c.d:5,1.2.3.256:5,-1.2.3.4:5,") is []
+
+define test_a_finders_answer_is_read():
+    # RFC 5769, 2.2: 192.0.2.1 at port 32853.
+    answer = text_of([1, 1, 0, 60, 33, 18, 164, 66, 183, 231, 167, 1, 188, 52, 214, 134, 250, 135, 223, 174, 128, 34, 0, 11, 116, 101, 115, 116, 32, 118, 101, 99, 116, 111, 114, 32, 0, 32, 0, 8, 0, 1, 161, 71, 225, 18, 166, 67])
+    token = text_of([183, 231, 167, 1, 188, 52, 214, 134, 250, 135, 223, 174])
+    require way_text(address_told(answer, token)) is "192.0.2.1:32853"
+    require address_told(answer, "somebody els") is 0
+    loop cut in 0 until 48: require address_told(text_of(bytes_part(answer, 0, cut)), token) is 0
+
+define test_a_packet_is_read_whole_or_not_at_all():
+    long = packet(48, mqtt_text("orion/x") + (loop i in 0 until 300: collect i % 256))
+    p = packet_at("{long}{packet(208, [])}")
+    require p.kind is 48 and p.next is bytes_count(long) and bytes_count(note_on(p.body)) is 300
+    loop cut in 0 until 20: require packet_at(text_of(bytes_part(long, 0, cut * 15))).kind is -1
+    require packet_at(text_of([48, 255, 255, 255, 255, 1])).kind is -2
+    require note_on(text_of([9, 9, 1])) is ""
+
+# The host and the friend on this computer, with nobody's help.
+define test_two_meet_by_a_long_code():
+    edit host = invite(0)
+    require host.why is ""
+    keep_meeting(edit host)
+    edit friend = come_by(host.code)
+    require friend.why is ""
+    edit came: list of Letter = []
+    loop turn in 0 until 300:
+        came = came + wire_take(edit host.wire)
+        keep_meeting(edit host)
+        _ = wire_take(edit friend.wire)
+        keep_meeting(edit friend)
+        if friend.linked: wire_send(edit friend.wire, Letter{place: 0, bytes: "2 hello"})
+        if length(came) > 0: break
+        _ = wire_ready(friend.wire.socket, 10, 0)
+    require friend.linked and host.linked
+    require came[0].bytes is "2 hello"
+    close_meeting(edit host)
+    close_meeting(edit friend)
+    edit lost = come_by("no code")
+    keep_meeting(edit lost)
+    require lost.why is "that is no whole code"

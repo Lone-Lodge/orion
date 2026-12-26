@@ -1,0 +1,107 @@
+# A game of nothing but numbers, played by those who met with a code.
+# tools/meet_test.sh plays it, with helpers.js in place of everybody outside.
+#
+#   play invite <help> <seconds>     play come <help> <seconds>
+#
+# `help` is `none`, `finder` or `code`, and then the ports that helpers.js has. Codes go by
+# files, as they would by a chat: `code.txt` and `reply.txt`.
+
+use meet
+use os (read_file, write_file)
+use players
+use wire (wire_wait)
+
+type Sum: step: number, sum: number
+type Push: by: number
+type Play: game: Together<Sum, Push>, meeting: Meeting, turns: number, replied: text, handed: text
+
+define stepped(before: Sum, moves: list of Move<Push>) -> Sum:
+    edit s = before
+    s.step += 1
+    loop m in moves: s.sum = (s.sum * 31 + m.hand.by * (m.seat + 1)) % 1000003
+    s
+
+define help_of(said: text) -> Help:
+    words = split(said, ":")
+    if words[0] is "none": return no_help()
+    finder = Help{finders: ["{words[1]}:{words[2]}"], boards: []}
+    if words[0] is "finder": return finder
+    # One that is not there must not be in the way.
+    Help{..finder, boards: [Board{host: words[1], port: 9, page: "ws://{words[1]}:9"}, Board{host: words[1], port: words[3] as number, page: "ws://{words[1]}:{words[4]}/mqtt"}]}
+
+define play(m: Meeting) -> Play:
+    start = Sum{step: 0, sum: 7}
+    game = if m.is_host then host_game("sum 1", start, Push{by: 0}) else join_game("sum 1", start, Push{by: 0})
+    Play{game: game, meeting: m, turns: 0, replied: "", handed: ""}
+
+define turned(edit p: Play, seconds: number):
+    p.turns += 1
+    keep_meeting(edit p.meeting)
+    carry(edit p.meeting.wire, edit p.game)
+    play_on(edit p.game, seconds, Push{by: p.turns // 20 % 7}, stepped)
+
+define told(p: Play) -> text:
+    edit out = "{p.meeting.why}{p.game.why} "
+    loop k in p.game.marks: out = "{out}{k.marked_step}:{k.mark} "
+    "{out}seat {p.game.seat}, {length(who_plays(p.game))} play, strayed {p.game.strayed}, {if p.meeting.linked then "linked" else "alone"}"
+
+# --- For a page ---
+
+public define type_in(byte: number): slot_set("typed", append(slot_get("typed", []), byte))
+
+define typed() -> text:
+    out: list of number = slot_get("typed", [])
+    slot_set("typed", [])
+    text_of(out)
+
+# What was typed is the help, a line, and the code to come by, or none to invite.
+public define begin():
+    lines = split(typed(), "\n")
+    help = help_of(lines[0])
+    slot_set("play", play(if lines[1] is "" then invite(0, help: help) else come_by(lines[1], help)))
+
+public define reply():
+    edit p: Play = slot_get("play")
+    slot_set("play", 0)
+    if not hear_reply(edit p.meeting, typed()): print_line("that was no reply")
+    slot_set("play", p)
+
+public define turn(ms: number):
+    edit p: Play = slot_get("play")
+    slot_set("play", 0)
+    turned(edit p, ms / 1000)
+    slot_set("play", p)
+
+public define ask(what: number) -> text:
+    p: Play = slot_get("play")
+    if what is 0: return p.meeting.code
+    if what is 1: return p.meeting.reply
+    told(p)
+
+define main():
+    if length(arguments) < 3: return
+    edit words: list of text = []
+    loop w in arguments:
+        if w is "invite" or w is "come": words = []
+        words = append(words, w)
+    help = help_of(words[1])
+    edit p = play(if words[0] is "invite" then invite(0, help: help) else come_by(read_file("code.txt"), help))
+    begun = monotonic_ms()
+    edit last = begun
+    loop:
+        at = monotonic_ms()
+        if at - begun > (words[2] as number) * 1000: break
+        turned(edit p, (at - last) / 1000)
+        last = at
+        if p.meeting.code is not p.handed:
+            p.handed = p.meeting.code
+            _ = write_file("code.txt", p.handed)
+        if p.meeting.reply is not p.replied:
+            p.replied = p.meeting.reply
+            _ = write_file("reply.txt", p.replied)
+        if p.meeting.is_host and p.replied is "":
+            p.replied = read_file("reply.txt")
+            if p.replied is not "" and not hear_reply(edit p.meeting, p.replied): print_line("that was no reply")
+        wire_wait(p.meeting.wire, 4)
+    print_line(told(p))
+    close_meeting(edit p.meeting)

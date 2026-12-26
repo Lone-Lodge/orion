@@ -213,7 +213,7 @@ async function dam() {
 // Rules that are given as text do the same in a page, where the page has to give them.
 async function magic() {
   const source = path.join(TMP, 'magic.or');
-  for (const name of ['magic.or', 'magic.rules']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
+  for (const name of ['magic.or', 'magic.rules', 'magic.effects']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
   await run(ORBIT, ['web', source], 180000);
   const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');

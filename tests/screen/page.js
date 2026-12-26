@@ -63,6 +63,12 @@ server.listen(0, '127.0.0.1', async () => {
       await page.waitForTimeout(400);
       if (await fills() !== wanted) console.log(`FAIL the page ${wanted ? 'does not fill' : 'still fills'} the screen`);
     }
+    // The browser takes the card away, as from a telephone: the program begins anew.
+    await page.waitForFunction(() => globalThis.answered);
+    await page.evaluate(() => { globalThis.answered = false; });
+    await (await browser.newBrowserCDPSession()).send('Browser.crashGpuProcess');
+    while (Date.now() < until && (await said()).split('has a size').length < 3 && !/seen:/.test(await said())) await page.waitForTimeout(20);
+    if ((await said()).split('has a size').length !== 3) console.log('FAIL the program did not begin anew when the card was lost');
     // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
