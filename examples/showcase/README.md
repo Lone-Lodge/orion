@@ -18,6 +18,7 @@ shown stands free in the room the way that suits it, behind a low desk with a nu
 orbit run examples/showcase/showcase.or             # in a window
 orbit package examples/showcase/showcase.or web     # a page
 orbit run examples/showcase/showcase.or -- check    # pulls every slider and changes the text, without a window
+orbit run examples/showcase/showcase.or -- tour     # draws every room, there and back, as on a card that does not keep up
 ```
 
 Walk with W A S D or the left stick, look with the mouse, or press `<` and `>` to be led from stand to stand (1 to 9 on a
