@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ship_test.sh - `orbit package`, end to end: a game with a window, a file it reads and an
-# icon becomes a program for this system, one for Windows where that can be made, and a
-# page. The program finds its file from any folder, the page has it inside, and neither has
+# icon becomes a program for this system, one for Windows and an app for Android where those can
+# be made, and a page. The program finds its file from any folder, the page has it inside, and neither has
 # the door that `orbit ask` uses.
 #
 #   bash tools/ship_test.sh
@@ -92,6 +92,27 @@ new Function('self', 'location', page.match(/<script>([^]*?)<\/script>/)[1])(sel
   is(await self.fetch('other.txt') === 'outside', 'what is not in the page is not asked for outside');
 })();
 END
+fi
+
+# Android, where its tools are. The runners of GitHub have them.
+if ! ORION_ANDROID_KEY="$WORK/key" "$ORBIT" package android > said.txt 2>&1; then
+    grep -q "takes Android's own tools\|signing an app takes openssl" said.txt || { cat said.txt; fail "no app was made"; }
+    echo "  SKIP the Android app: no NDK or no openssl"
+else
+    app=dist/boat-2.0.apk
+    opened $app opened_app || fail "the app is no zip"
+    [ "$(cat opened_app/assets/levels/deep/one.txt)" = "the first level" ] || fail "the app lacks the level"
+    grep -q "levels/deep/one.txt" opened_app/assets/files.txt || fail "the app does not say what files it has"
+    [ "$(head -c 4 opened_app/lib/arm64-v8a/libboat.so | tail -c 3)" = ELF ] || fail "the app has no program"
+    grep -qa "orion bridge " opened_app/lib/arm64-v8a/libboat.so && fail "the app can be reached by \`orbit ask\`"
+    # Google's own word on it, where that can be had.
+    newest="$(ls -d "${ANDROID_HOME:-/none}"/build-tools/*/ 2>/dev/null | tail -1)"
+    if [ -n "$newest" ] && [ "$tag" != win ]; then
+        "$newest/apksigner" verify $app > /dev/null || fail "Android does not take the signature"
+        "$newest/aapt2" dump badging $app > badging.txt || fail "Android cannot read the app"
+        grep -q "application-label:'Bo & the boat'" badging.txt && grep -q "launchable-activity" badging.txt || fail "the app has no name, or cannot be started"
+        "$newest/zipalign" -c 4 $app || fail "what is in the app does not lie even"
+    fi
 fi
 
 # An icon that would look wrong is refused, and so is a system there is no way to.
