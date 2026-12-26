@@ -526,6 +526,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A function held in a name** is called with what it is given: it got the defaults of a declared function with the same
+  name, and arguments given by name ended up in the wrong places. Names are refused there now.
 - **A picture asked for with a size with fractions** made every `count` and `width` in the program one with fractions.
   `picture`, `light_picture` and `new_layers` keep whole sizes. The compiler's `--reals` says which function made which `number` one with fractions.
 - **A folder read as a file** is an empty text and no longer ends the program with "out of memory".
