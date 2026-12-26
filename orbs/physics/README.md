@@ -110,8 +110,9 @@ put(edit g.space.joints, g.who, door, Joint{..hinge(g.bodies, frame, panel, vec3
 ## What it does not do
 
 - Ground in the plane. What breaks is in [`fracture`](../fracture).
-- One pile where everything touches is worked out on one core. Many piles share all of
-  them, and so do many chains.
+- One pile where everything touches is cut up and shared by all cores from 600 touches, but
+  not when something in it is joined: that one is worked out on one core. Many piles share
+  all of them, and so do many chains.
 
 `examples/castle` is a castle of loose bricks to throw balls at, and `examples/drive` a car
 with a trailer on hills, over a hanging bridge and past a mill.
