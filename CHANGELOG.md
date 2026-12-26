@@ -42,6 +42,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **Zones and groups in `sound`** - a zone in the world has its own background, room and mix, with soft borders
+  (`hear_zones`), and groups make way for each other, as music does for speech (`make_way`).
+  `play_over` is heard from all of a place.
+- **Steps, blows, scraping and rolling sound as what they are made of** - `material_of("gravel")` takes the name of a
+  surface, and `footstep`, `knocked`, `dragged` and `rolling` hear both what moves and what it moves on. The new orb
+  **`clatter`** does it by itself from what happens in `physics`. `examples/outing` is a path to walk through it all.
+- **`tune` and `sound`** - recordings, grains, events, chance, sounds that follow other sounds, moving echoes, and parts of
+  one's own in the text.
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
