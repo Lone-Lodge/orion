@@ -1696,11 +1696,12 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         # the emission is sound: emit every alloca first (entry block), then the
         # rest in order.
         plan = count_values(fn_value, place, facts)
+        small = those_in_32_bits(fn_value.instructions, ir_reads())
         edit vars: list of number = []  # what holds values until the return
         loop hi in 0 until total:
             h_inst = fn_value.instructions[hi]
             if h_inst.op is "alloca":
-                body = append(body, emit_instruction(h_inst, hi, fn_value, module, plan))
+                body = append(body, if small[hi] then "    {value_ref(hi)} = alloca float, align 4" else emit_instruction(h_inst, hi, fn_value, module, plan))
                 body = append(body, "\n")
                 if not plan.plain[hi]:
                     vars = append(vars, hi)
@@ -1712,7 +1713,12 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
                 body = append(body, "    %v{hi}.o = alloca i64, align 8\n    store i64 0, ptr %v{hi}.o\n")
         loop index in 0 until total:
             inst = fn_value.instructions[index]
-            if inst.op is not "alloca":
+            if inst.op is "load" and small[inst.value]: body = append(body, "    %v{index}.s = load float, ptr {value_ref(inst.value)}\n    %v{index} = fpext float %v{index}.s to double\n")
+            else if inst.op is "store" and small[inst.value]: body = append(body, "    store float {small_ref(fn_value.instructions, inst.lhs)}, ptr {value_ref(inst.value)}\n    %v{index} = add i64 0, 0\n")
+            else if inst.op is "phi" and small[index]:
+                labels = split_pipe(inst.name)
+                body = append(body, "    %v{index}.s = phi float [ {small_ref(fn_value.instructions, inst.lhs)}, %{labels[0]} ], [ {small_ref(fn_value.instructions, inst.rhs)}, %{labels[1]} ]\n    %v{index} = fpext float %v{index}.s to double\n")
+            else if inst.op is not "alloca":
                 body = append(body, emit_counted(index, fn_value, module, plan, vars, not facts.answers[place]))
         body = append(body, "\}\n")
         copies = copies_within(fn_value)
@@ -1726,6 +1732,60 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
             chunks = append(chunks, emit_page_function(fn_value, emit_name))
         chunks = append(chunks, emit_places(fn_value))
         orion_text_join(chunks)
+
+# Which values and names with a fraction only ever are what 32 bits can hold. They are kept
+# so: what is reckoned with them in a loop, or chosen by an `if`, then needs no widening and
+# rounding, and goes four at a time where 64 bits go two.
+define those_in_32_bits(insts: list of Inst, reads: table of number) -> list of truth:
+    edit fits: list of truth = []
+    edit any = false
+    loop i, inst in insts:
+        op = inst.op
+        real = llvm_type_of(inst.type_text) is "double"
+        # Two that follow each other have to stay together.
+        alone = op is "phi" and (i is 0 or insts[i - 1].op is not "phi") and (i + 1 >= length(insts) or insts[i + 1].op is not "phi")
+        maybe_name = op is "alloca" and real
+        any = any or maybe_name or (alone and real)
+        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or (op is "item_load" and inst.type_text is "f32") or (op is "fconst" and is_in_32_bits(inst.name)))
+    if not any: return fits
+    loop inst in insts:
+        # Whoever else is given a name's place itself wants what always was there.
+        kinds = get_or(reads, inst.op, 15)
+        if kinds % 2 is 1 and inst.op is not "load" and inst.op is not "store": spoil_name(edit fits, insts, inst.value)
+        if kinds // 2 % 2 is 1: spoil_name(edit fits, insts, inst.lhs)
+        if kinds // 4 % 2 is 1: spoil_name(edit fits, insts, inst.rhs)
+        if kinds >= 8:
+            loop at in inst.args: spoil_name(edit fits, insts, at)
+    loop:
+        edit found = false
+        loop i, inst in insts:
+            if inst.op is "store" and fits[inst.value] and not fits[inst.lhs]:
+                fits[inst.value] = false
+                found = true
+            else if inst.op is "load" and fits[i] and not fits[inst.value]:
+                fits[i] = false
+                found = true
+            else if inst.op is "phi" and fits[i] and not (fits[inst.lhs] and fits[inst.rhs]):
+                fits[i] = false
+                found = true
+        if not found: break
+    fits
+
+define spoil_name(edit fits: list of truth, insts: list of Inst, at: number):
+    if at >= 0 and at < length(fits) and insts[at].op is "alloca": fits[at] = false
+
+# A value that fits in 32 bits, as it is before it is made wide.
+define small_ref(insts: list of Inst, id: number) -> text:
+    if insts[id].op is "fconst" then orion_f64_literal_hex(insts[id].name) else if insts[id].op is "round32" then "%v{id}.n" else "%v{id}.s"
+
+# A written number that 32 bits hold as it is: 0, or one of a middling size with nothing in
+# the lowest 29 bits.
+define is_in_32_bits(literal: text) -> truth:
+    bits = orion_f64_literal_hex(literal)
+    if bits is "0x0000000000000000": return true
+    head = part(bits, 0, 4)
+    low = byte_at(bits, 10)
+    (head is "0x3F" or head is "0x40" or head is "0xBF" or head is "0xC0") and part(bits, 11, 18) is "0000000" and (low is 48 or low is 50 or low is 52 or low is 54 or low is 56 or low is 65 or low is 67 or low is 69)
 
 # Emit the global for a single string literal, H1-headered:
 # [hash:i64 LE][len:i64 LE][bytes][NUL], align 8 - references GEP
