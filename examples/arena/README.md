@@ -21,10 +21,13 @@ the one before it has fallen. The small ones and the hero left over play by them
 
 | | |
 |---|---|
-| `arena.rules` | how strong everybody is and what each ability does, for [`ability`](../../orbs/ability) |
-| `arena.scene` | where towers and hearts stand on one side; the other is the same, turned |
-| `arena.config` | the window and the sound |
+| `arena.or` | starts the game and names its nine plugs, from who is chosen to what is heard. Begin here |
+| `match.or` | the field, who is on it, the waves, who falls and who wins |
+| `heroes.or` | how each one strikes, the three abilities, and a hero led by hand or by itself |
+| `heroes.rules` | how strong everybody is and what each ability does, for [`ability`](../../orbs/ability) |
+| `scenes/arena.scene` | where towers and hearts stand on one side; the other is the same, turned |
+| `drawing.or` `hearing.or` | what one sees, what one hears |
+| `game.config` | the window and the sound |
 | `Orbit.toml` | what it is called as an app, and that a phone holds it wide |
-| `arena.or` | nine plugs, from who is chosen to what is heard |
 
 The figures are from the kit [`critters`](../../kits/critters).

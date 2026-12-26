@@ -1,0 +1,103 @@
+# The heroes and all the others who fight: how each strikes, what the three buttons do, and how a hero is led,
+# by hand and by itself. What an ability does is in heroes.rules.
+
+use ability
+use critters
+use engine
+use match
+use steer
+
+# How each kind strikes: how near it comes, how long a blow takes, how large it is, and with what.
+type Manner: reach: f32, beat: f32, size: f32, blow: text, room: f32
+public manners = [
+    Manner{reach: 1.9, beat: 0.85, size: 1.55, blow: "blow", room: 0.55},
+    Manner{reach: 6.6, beat: 0.8, size: 1.45, blow: "arrow", room: 0.5},
+    Manner{reach: 1.5, beat: 1.25, size: 1, blow: "blow", room: 0.42},
+    Manner{reach: 5.2, beat: 1.5, size: 1, blow: "spark", room: 0.42},
+    Manner{reach: 1.8, beat: 1.9, size: 1.35, blow: "blow", room: 0.6},
+    Manner{reach: 7.4, beat: 1.1, size: 1, blow: "arrow", room: 1.15},
+    Manner{reach: 0, beat: 1, size: 1, blow: "", room: 1.5}]
+public names_of = ["badger", "fox", "boar", "owl", "golem", "tower", "heart"]
+
+# What the three buttons do for each hero, and how far off somebody may be.
+type Trick: name: text, says: text, reach: f32
+public tricks = [
+    [Trick{name: "slam", says: "Dån", reach: 3.4}, Trick{name: "shell", says: "Sköld", reach: 100}, Trick{name: "charge", says: "Rusa", reach: 100}],
+    [Trick{name: "pierce", says: "Pil", reach: 10}, Trick{name: "volley", says: "Regn", reach: 9}, Trick{name: "leap", says: "Språng", reach: 100}]]
+public trick_keys = ["first", "second", "third"]
+public hero_names = ["Grim", "Rask"]
+
+# --- Plugs: the two heroes ---
+
+# The one who plays, by hand.
+public define by_hand(before: Match, t: Turn<Wish>) -> Match:
+    if not is_on(before) or not is_alive(before.units[0]): return before
+    edit m = before
+    edit u = m.units[0]
+    u.going = vec3(t.hands.go.x, 0, 0 - t.hands.go.y)
+    near = foe_of(m, u, manners[u.kind].reach + (if wants(t.hands, "hit") then 4 else 0), false)
+    if near >= 0:
+        still = magnitude(u.going) < 0.1
+        if wants(t.hands, "hit") and gap_to(u, m.units[near]) > manners[u.kind].reach and still: u.going = norm(sub(m.units[near].at, u.at))
+        else if wants(t.hands, "hit") or still: aim_at(edit u, m.units[near])
+    m.units[0] = u
+    loop i, key in trick_keys:
+        if began(t, key): _ = do_trick(edit m, 0, i)
+    m
+
+public define aim_at(edit u: Fighter, foe: Fighter):
+    if u.doing is not Acting.fighting and gap_to(u, foe) <= manners[u.kind].reach:
+        u.doing = Acting.fighting
+        u.since = 0
+        u.struck = false
+        u.foe = foe.id
+
+# One of the three things that a hero can do, at the nearest foe, or straight ahead.
+define do_trick(edit m: Match, i: number, nth: number) -> truth:
+    u = m.units[i]
+    trick = tricks[u.kind][nth]
+    near = foe_of(m, u, min(trick.reach, 12), false)
+    aim = if trick.reach > 50 then at_me else if near >= 0 then at_place(m.units[near].at) else at_place(add(u.at, scale(u.way, min(trick.reach, 8))))
+    if use_ability(edit m.fx, m.book, m.who, m.at, u.id, trick.name, aim) is not ready: return false
+    if near >= 0 and trick.reach < 50: m.units[i] = Fighter{..u, way: norm(vec3(m.units[near].at.x - u.at.x, 0, m.units[near].at.z - u.at.z))}
+    cue(edit m, trick.name, u.at)
+    if trick.name is "slam": puff(edit m, u.at, 16, 4.5, 0.42, 0.6, dusty, Toy.ball)
+    else if trick.reach > 50: puff(edit m, add(u.at, vec3(0, 0.5, 0)), 10, 2.6, 0.12, 0.5, team_paints[u.side], Toy.spark)
+    true
+
+# The other hero, by itself. It goes home when it is hurt, keeps behind its own small ones, and fights when
+# it is the stronger.
+public define by_itself(before: Match, _t: Turn<Wish>) -> Match:
+    if not is_on(before) or not is_alive(before.units[1]): return before
+    edit m = before
+    edit u = m.units[1]
+    mine = health_of(m, u)
+    home = home_of(m, 1)
+    foe = m.units[0]
+    reach = manners[u.kind].reach
+    # How far the first of its own small ones have come, from the river: less is farther.
+    edit front: f32 = home.x - 6
+    loop o in m.units:
+        if o.side is 1 and o.kind < tower_kind and not o.is_hero and is_alive(o): front = min(front, o.at.x)
+    flees = mine < 0.28 or (mine < 0.8 and flat_far(u.at, home) < 4)
+    near = foe_of(m, u, 8, false)
+    edit goal = vec3(front + 1.2 + reach * 0.35, 0, sin(m.time * 0.4) * 1.8)
+    # Not under a tower alone.
+    loop o in m.units:
+        if o.side is 0 and o.kind is tower_kind and is_alive(o) and front > o.at.x + 6: goal = vec3(max(goal.x, o.at.x + 9), 0, goal.z)
+    if flees: goal = home
+    else if is_alive(foe) and flat_far(foe.at, u.at) < 9 and mine > health_of(m, foe) - 0.1 and u.at.x > front - 3:
+        goal = add(foe.at, scale(norm(sub(u.at, foe.at)), reach * 0.8))
+    to = vec3(goal.x - u.at.x, 0, goal.z - u.at.z)
+    u.going = if magnitude(to) > 0.4 then norm(to) else vec3(0, 0, 0)
+    if near >= 0 and not flees and gap_to(u, m.units[near]) <= reach:
+        aim_at(edit u, m.units[near])
+    m.units[1] = u
+    # It thinks a few times a second, so it is never quicker than somebody's hands.
+    if to_whole(m.time * 60) % 23 is 0:
+        if flees and near >= 0: _ = do_trick(edit m, 1, 2)
+        else if near >= 0:
+            d = gap_to(u, m.units[near])
+            if d < tricks[u.kind][0].reach - 0.6 and m.units[near].kind < tower_kind: _ = do_trick(edit m, 1, 0)
+            else if is_alive(foe) and flat_far(foe.at, u.at) < 8: _ = do_trick(edit m, 1, 1)
+    m
