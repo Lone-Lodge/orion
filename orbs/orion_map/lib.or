@@ -1,0 +1,332 @@
+# orion_map - what stands where in the sources, answered in a few lines.
+#
+#   map_answer(files, words)   a name: what it is, who uses it, what it uses.
+#                              an orb: what it offers. other words: a search.
+#
+# `orbit map` is this orb. Everything is read from the sources when it is asked,
+# so the answer is never older than the code. See README.md.
+
+public type map_file: path: text, source: text
+
+# A declaration at the left edge of a file. Lines count from 0. `head` is its first
+# line, `note` the comment above it.
+type map_decl: name: text, kind: text, orb: text, path: text, line: number, seen: truth, head: text, note: text
+
+# The uses of a name in one file, by the declaration they stand in.
+type map_uses: path: text, count: number, lines: text, within: list of text, unsure: truth
+
+type map_hit: score: number, decl: map_decl
+
+define map_orb_of(path: text) -> text:
+    parts = split(path, "/")
+    n = length(parts)
+    if n > 1 and parts[n - 1] is "lib.or" then parts[n - 2] else ""
+
+# The name that begins `rest`.
+define map_first_name(rest: text) -> text:
+    edit n = 0
+    loop:
+        if n >= bytes_count(rest):
+            break
+        b = byte_at(rest, n)
+        if not ((b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or b is '_' or (b >= '0' and b <= '9')):
+            break
+        n += 1
+    part(rest, 0, n)
+
+define map_declared(file: map_file) -> list of map_decl:
+    edit out: list of map_decl = []
+    if file.source is "":
+        return out
+    orb = map_orb_of(file.path)
+    edit above: list of text = []
+    loop i, raw in split(file.source, "\n"):
+        first = if raw is "" then 0 else byte_at(raw, 0)
+        if first is '#':
+            above = append(above, trim(part(raw, 1, length(raw))))
+            continue
+        edit rest = raw
+        edit seen = false
+        edit outside = false
+        if first >= 'a' and first <= 'z':
+            loop word in ["public ", "proven ", "external ", "deterministic ", "comptime "]:
+                if starts_with(rest, word):
+                    rest = part(rest, length(word), length(rest))
+                    if word is "public ": seen = true
+                    if word is "external ": outside = true
+        loop kind in ["define", "type", "effect", "const"]:
+            if first >= 'a' and first <= 'z' and starts_with(rest, "{kind} "):
+                name = map_first_name(part(rest, length(kind) + 1, length(rest)))
+                out = append(out, map_decl{name: name, kind: if outside then "external" else kind, orb: orb, path: file.path, line: i, seen: seen, head: trim(raw), note: join(above, "\n")})
+        if length(above) > 0: above = []
+    out
+
+define map_cut(line: text, most: number) -> text:
+    if length(line) > most then "{part(line, 0, most)}.." else line
+
+# The first sentence of a comment.
+define map_sentence(note: text) -> text:
+    edit whole = ""
+    loop row in split(note, "\n"):
+        if starts_with(row, "no example"):
+            break
+        whole = trim("{whole} {row}")
+    parts = split(whole, ". ")
+    if whole is "" then "" else map_cut(parts[0], 80)
+
+define map_called(d: map_decl) -> text:
+    if d.orb is "" then d.name else "{d.orb}.{d.name}"
+
+# What a type or a function says of itself: the heading, the examples, and for a
+# type its lines.
+define map_heading(d: map_decl, source: text) -> text:
+    rows = split(source, "\n")
+    edit out = d.head
+    edit i = d.line + 1
+    edit open = true
+    loop:
+        if i >= length(rows) or i > d.line + 30:
+            break
+        row = rows[i]
+        inside = starts_with(row, " ")
+        if ends_with(trim(rows[i - 1]), ":") and d.kind is "define": open = false
+        if not inside and not (open and starts_with(row, ")")):
+            break
+        if d.kind is not "define" or open or starts_with(trim(row), "example ") or starts_with(trim(row), "require "):
+            out = "{out}\n{row}"
+        else:
+            break
+        i += 1
+    out
+
+# Which declaration `name` is to a file: its own, one it takes in with `use`, or
+# those that the orbs offer. More than one when only the types can tell.
+define map_meant(sheet: name_sheet, same: list of map_decl) -> list of map_decl:
+    own = loop d in same where d.path is sheet.path: collect d
+    if length(own) > 0:
+        return own
+    offered = loop d in same where d.orb is not "" and (d.seen or d.kind is "type"): collect d
+    edit taken: list of map_decl = []
+    loop d in offered:
+        loop u in sheet.decls:
+            if u.name is d.orb and (u.kind is "use" or (starts_with(u.kind, "use") and contains(u.kind, " {d.name} "))):
+                taken = append(taken, d)
+                break
+    if length(taken) > 0 then taken else offered
+
+# Does the name stand there for something outside its own declaration?
+define map_outward(n: name_at) -> truth:
+    if n.declares is not "":
+        return false
+    n.role is "value" or n.role is "type" or n.role is "owner" or n.role is "import" or (n.role is "member" and n.called)
+
+define map_uses_in(sheet: name_sheet, d: map_decl, unsure: truth) -> map_uses:
+    edit within: list of text = []
+    edit places = ""
+    edit count = 0
+    edit last = -1
+    loop n in sheet.names:
+        if n.name is not d.name or not map_outward(n) or n.role is "import":
+            continue
+        at_type = d.kind is "type" or d.kind is "effect"
+        if at_type is not (n.role is "type" or n.role is "owner"):
+            continue
+        # A call of itself is no news.
+        if sheet.path is d.path and n.decl >= 0 and n.decl < length(sheet.decls) and sheet.decls[n.decl].name is d.name:
+            continue
+        count += 1
+        if n.line is last:
+            continue
+        last = n.line
+        home = if n.decl >= 0 and n.decl < length(sheet.decls) then sheet.decls[n.decl].name else ""
+        if length(within) is 0 or within[length(within) - 1] is not home:
+            within = append(within, home)
+            places = if places is "" then "{home} {n.line + 1}" else "{places}, {home} {n.line + 1}"
+        else:
+            places = "{places} {n.line + 1}"
+    map_uses{path: sheet.path, count: count, lines: places, within: within, unsure: unsure}
+
+# Orbs first, then kits and tools, then what only shows or tests them.
+define map_rank(path: text) -> number:
+    if contains(path, "orbs/"): return 0
+    if contains(path, "tests/"): return 3
+    if contains(path, "examples/"): return 2
+    1
+
+define map_card(files: list of map_file, d: map_decl, same: list of map_decl, all: list of map_decl) -> text:
+    edit source = ""
+    edit out = "{map_called(d)}  {d.path}:{d.line + 1}"
+    loop f in files:
+        if f.path is d.path: source = f.source
+    if d.note is not "":
+        said = map_cut(replace(d.note, "\n", "\n# "), 900)
+        out = "{out}\n# {said}"
+    out = "{out}\n{map_heading(d, source)}"
+    # What it uses: the names in it that some orb, or its own file, declares.
+    edit uses: list of map_uses = []
+    edit known: table of number = {}
+    loop f in files:
+        if not contains(f.source, d.name):
+            continue
+        sheet = names_sheet(f.path, f.source)
+        if f.path is d.path and d.kind is "define":
+            loop n in sheet.names:
+                home = if n.decl >= 0 and n.decl < length(sheet.decls) then sheet.decls[n.decl].name else ""
+                if home is d.name and n.name is not d.name and map_outward(n) and (n.called or n.role is "type"):
+                    known[n.name] = 1
+        meant = map_meant(sheet, same)
+        edit it = false
+        loop m in meant:
+            if m.path is d.path and m.line is d.line: it = true
+        if it:
+            found = map_uses_in(sheet, d, length(meant) > 1)
+            if found.count > 0: uses = append(uses, found)
+    edit needs = ""
+    if length(known) > 0:
+        edit homes: table of text = {}
+        loop one in all:
+            if has(known, one.name) and (one.path is d.path or (one.orb is not "" and one.seen)):
+                if one.path is d.path: homes[one.name] = "{one.name}:{one.line + 1}"
+                else if not has(homes, one.name): homes[one.name] = "{one.orb}.{one.name}"
+        loop _name, home in homes:
+            needs = if needs is "" then home else "{needs}, {home}"
+    if needs is not "": out = "{out}\nuses: {needs}"
+    edit total = 0
+    loop u in uses: total += u.count
+    if total is 0:
+        return "{out}\nused by: nothing here"
+    out = "{out}\nused by: {total} places in {length(uses)} files"
+    edit shown = 0
+    # Where few use it, also the examples are told place by place.
+    most = [16, 16, if length(uses) <= 8 then 16 else 0, 0]
+    loop rank in 0 to 3:
+        edit rest = 0
+        edit rest_files = 0
+        edit names = ""
+        loop u in uses:
+            if map_rank(u.path) is not rank:
+                continue
+            if shown < most[rank]:
+                shown += 1
+                out = "{out}\n  {u.path}: {map_cut(u.lines, 240)}{if u.unsure then "  (or another of the name)" else ""}"
+            else:
+                rest += u.count
+                rest_files += 1
+                if rest_files <= 8:
+                    parts = split(u.path, "/")
+                    own = map_orb_of(u.path)
+                    names = "{names} {if own is "" then replace(parts[length(parts) - 1], ".or", "") else own}"
+        if rest > 0:
+            out = "{out}\n  {["more orbs", "more", "examples", "tests"][rank]}: {rest} places in {rest_files} files:{names}{if rest_files > 8 then " .." else ""}"
+    out
+
+define map_orb(name: text, all: list of map_decl) -> text:
+    edit out = ""
+    edit count = 0
+    edit hidden = 0
+    loop d in all:
+        if d.orb is not name:
+            continue
+        if not d.seen:
+            hidden += 1
+            continue
+        if out is "": out = "{name}  {d.path}"
+        count += 1
+        head = replace(replace(d.head, "public ", ""), "define ", "")
+        said = map_sentence(d.note)
+        out = "{out}\n{d.line + 1} {map_cut(head, if d.kind is "type" then 100 else 200)}{if said is "" then "" else "  # {said}"}"
+    "{out}\n{count} public, {hidden} of its own"
+
+# What the words are about: every word in the name, the orb or the comment. A word
+# in the name counts most.
+define map_search(words: list of text, all: list of map_decl) -> text:
+    edit hits: list of map_hit = []
+    loop d in all:
+        if contains(d.path, "tests/") or contains(d.path, "examples/"):
+            continue
+        name = lower(d.name)
+        about = lower("{d.orb} {d.head} {d.note}")
+        edit score = if d.seen then 2 else 0
+        edit every = true
+        loop word in words:
+            if contains(name, word): score += 4
+            else if contains(about, word): score += 1
+            else: every = false
+        if every: hits = append(hits, map_hit{score: score, decl: d})
+    if length(hits) is 0:
+        return "nothing is named or described by `{join(words, " ")}`"
+    edit out = "{length(hits)} found for `{join(words, " ")}`"
+    edit shown = 0
+    loop back in 0 to length(words) * 4 + 2:
+        loop hit in hits:
+            if hit.score is length(words) * 4 + 2 - back and shown < 20:
+                shown += 1
+                d = hit.decl
+                said = map_sentence(d.note)
+                out = "{out}\n{d.path}:{d.line + 1} {map_cut(d.head, 160)}{if said is "" then "" else "  # {said}"}"
+    if length(hits) > shown then "{out}\nand {length(hits) - shown} more: add a word" else out
+
+public define map_answer(files: list of map_file, words: list of text) -> text:
+    example contains(map_answer([map_file{path: "a.or", source: "define f(x: number): x\ndefine g(): f(1)"}], ["f"]), "g 2")
+    edit all: list of map_decl = []
+    loop f in files:
+        loop d in map_declared(f): all = append(all, d)
+    asked = join(words, " ")
+    dotted = split(asked, ".")
+    orb = if length(dotted) is 2 then dotted[0] else ""
+    name = if length(dotted) is 2 then dotted[1] else asked
+    if orb is "":
+        loop d in all:
+            if d.orb is name: return map_orb(name, all)
+    same = loop d in all where d.name is name: collect d
+    edit picked = loop d in same where orb is "" or d.orb is orb: collect d
+    # A test's or an example's own function of the name is not what was meant.
+    lib = loop d in picked where d.orb is not "": collect d
+    if length(lib) > 0: picked = lib
+    # Nor is an orb's own, where one orb offers the name to all.
+    offered = loop d in picked where d.seen: collect d
+    if length(offered) is 1:
+        edit others = ""
+        loop d in picked:
+            if not d.seen: others = "{others}\nalso {map_called(d)}  {d.path}:{d.line + 1}, for its own orb"
+        return map_card(files, offered[0], same, all) + others
+    if length(picked) is 0:
+        return map_search(split(lower(replace(replace(asked, ".", " "), "_", " ")), " "), all)
+    if length(picked) is 1:
+        return map_card(files, picked[0], same, all)
+    edit out = "{length(picked)} have the name, ask for one: orbit map orb.{name}"
+    loop i, d in picked:
+        if i < 20: out = "{out}\n{map_called(d)}  {d.path}:{d.line + 1}  {map_cut(d.head, 200)}"
+    out
+
+define map_yard() -> list of map_file:
+    [
+        map_file{path: "orbs/pond/lib.or", source: "# How high the water stands.\n# In metres.\npublic define high(x: number) -> number:\n    example high(1) is 2\n    twice(x)\n\ndefine twice(x: number) -> number: x * 2\n\ndefine both() -> number: high(1) + twice(2)\n"},
+        map_file{path: "orbs/hill/lib.or", source: "public define high(x: number) -> number: x\n\npublic define top() -> number:\n    # high(2)\n    high(3)\n"},
+        map_file{path: "game.or", source: "use pond\n\ndefine main():\n    high = high(4)\n    print_line(\"\{high\}\")\n"},
+        map_file{path: "tests/test_1_pond.or", source: "use pond (high)\ndefine main() -> number: high(1)\n"},
+    ]
+
+define test_a_name_is_told_with_those_who_use_it_and_no_others():
+    said = map_answer(map_yard(), ["pond.high"])
+    require starts_with(said, "pond.high  orbs/pond/lib.or:3\n# How high the water stands.\n# In metres.\npublic define high")
+    require contains(said, "example high(1) is 2")
+    require contains(said, "uses: twice:7")
+    require contains(said, "used by: 3 places in 3 files")
+    require contains(said, "orbs/pond/lib.or: both 9")
+    # The name `high` that the game gives its answer is not the function.
+    require ends_with(said, "game.or: main 4\n  tests: 1 places in 1 files: test_1_pond")
+    require not contains(said, "hill")
+
+define test_a_name_that_two_have_is_asked_for_by_its_orb():
+    said = map_answer(map_yard(), ["high"])
+    require contains(said, "2 have the name")
+    require contains(said, "pond.high  orbs/pond/lib.or:3")
+    require contains(said, "hill.high  orbs/hill/lib.or:1")
+
+define test_an_orb_tells_what_it_offers():
+    require map_answer(map_yard(), ["pond"]) is "pond  orbs/pond/lib.or\n3 high(x: number) -> number:  # How high the water stands\n1 public, 2 of its own"
+
+define test_other_words_are_looked_for_in_names_and_comments():
+    require contains(map_answer(map_yard(), ["water", "stands"]), "1 found for `water stands`\norbs/pond/lib.or:3")
+    require starts_with(map_answer(map_yard(), ["volcano"]), "nothing is named")
