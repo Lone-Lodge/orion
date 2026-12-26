@@ -1,73 +1,73 @@
 # log
 
-Leveled, categorized logging. One system, one way in.
+What a program says, counts and measures, on one time line.
 
 ```orion
-use log
-const ecs = channel("ecs")            # a report: leveled, can be hushed
-const out = always("out")             # an answer: ORION_LOG never reaches it
+log_warn("no way to the well", at: wolf.place)     #  warn path  no way to the well at 3, 0, 12  orbs/path/lib.or:87:8
+log_info("{count} wolves woke")
+log_number("wolves awake", count)
 
-error(ecs, "no tray slot {i}")        # always visible, red
-warn(ecs,  "kept old bundle")         # yellow
-info(ecs,  "scripts reloaded")        # cyan, the default ceiling
-debug(ecs, () -> text: "packed {n}")  # hidden until raised
+measure "find paths":
+    routes = find_all(wolves)
 ```
 
-## A channel is a declared value, not a string
+| | |
+|---|---|
+| says | `log_error` `log_warn` `log_info` `log_debug`, and `log_answer` for what a tool was asked for |
+| counts | `log_number` |
+| measures | `measure "name":`, a word of the language |
+| how much is shown | `log_level` |
+| the recording | `log_record` `log_is_recording` `log_recorded` `log_save` `log_turn` |
 
-`debug(esc, ...)` against a channel spelled `ecs` is an unknown identifier at
-compile time. A free string was a line that silently never appeared again.
+## Two kinds of layers
 
-And the channel carries its own POLICY. The only thing that really separates a
-program's answer from a subsystem's report is one question - may it be
-hushed? - so that question lives on the channel and everything else is one
-system. `ORION_LOG=error` cannot accidentally kill a tool's output or an
-editor's type stream, because those channels are declared `always`.
+**How serious it is**: `error`, `warn`, `info`, `debug`. `debug` is not shown until somebody asks, and until then its text is
+not even made. **Where it comes from**: the orb or the file that the line stands in, by itself. Nobody makes or spells a channel.
 
-## Levels
+```sh
+ORION_LOG=debug dist/orbit.exe run game.or            # all of it
+ORION_LOG=warn,path=debug dist/orbit.exe run game.or  # only trouble, but everything from `path`
+ORION_LOG=sound=off dist/orbit.exe run game.or
+```
 
-error 0, warn 1, info 2, debug 3. A line shows when its level is at most the
-channel's ceiling; the default is info.
+`log_level("path", "debug")` does the same while the program runs, and goes before `ORION_LOG`. `log_answer` is always shown.
 
-`ORION_LOG` sets ceilings without a code change, read once on the first line:
-`debug` raises everything, `ecs=3` raises one channel, and the two mix
-(`debug,net=1`). An explicit `log_set_level` always wins - it writes
-unconditionally, and the environment only fills what nobody set.
+A line that is said more than five times in a second is a fault told many times over: five are shown, and then how many more
+there were, and from where.
 
-## Why debug takes a maker
+## Measuring
 
-Orion evaluates arguments before the call, so an eager `debug` builds its text
-even when the line is dropped. Measured: 300 000 suppressed calls cost 74 ms
-eagerly and 12 ms lazily. The closure is not free, but it is six times less -
-and a second spelling where one is always worse is what the one-spelling rule
-forbids, so there is no eager form.
+`measure "find paths":` times the lines under it. It ends whichever way they are left, with `return`, `break` or at the end, so it
+cannot be forgotten. The lines belong to the block round them: a name that is made in them goes on after. It works in `loop parallel`
+too, and each core has a line of its own. The name is the same every time, or the times could not be summed, so what changes
+goes in a number or a log line. A name may be a value, `measure plug.name:`.
 
-The other three levels stay eager. They show nearly always, and a closure for a
-line that will be written is pure cost.
+```sh
+dist/orbit.exe run --record game.or
+```
 
-## Logging may not cost the disk
+ends with what took the longest, and writes `game.trace`. Open that at [ui.perfetto.dev](https://ui.perfetto.dev): every
+core, number and log line where it happened in time.
 
-The level calls declare `uses console` and nothing else, so a system that
-declares its capabilities - simulation code, where it matters most - can log
-without asking for the filesystem. Lines accumulate in memory, and the PROGRAM
-layer, which already holds `uses files`, writes them out with `log_drain_to`.
+```
+4.1 seconds, 246 pictures
 
-## Every line carries its place
+ms for each picture                                all   longest     times
+  step                                           0.420     0.555       1.0
+    wolves                                       0.263     0.436       1.0
+    find paths                                   0.155     0.230       1.0
 
-Nobody writes it. The `at` parameter defaults to `caller()`, which the compiler
-replaces with the file and line of THE CALL - not of the signature, which is
-what `here()` would have given and why it is a different word. It lowers to a
-string constant, so the place is free at run time.
+numbers                                           now    middle      most
+  wolves awake                                    1.00      2.83      6.00
+```
 
-A channel says which subsystem; the place says which of its forty lines. On the
-console it is dimmed so it does not fight the message; in the kept line it is
-plain, because that one is read afterwards and searched.
+A program can do it itself: `log_record(true)`, and later `log_recorded()` for the text or `log_save("game.trace")` for the file.
+A picture is a turn; a program without a window says `log_turn()` when a turn is over.
 
-## Watch out for
+## What it costs
 
-The buffer holds 128 lines. Drain more often than that. If you do not, the
-drain says how many it lost rather than quietly writing a hole.
+Nothing recorded: a measure looks at one word. Recorded: two looks at the clock and 48 bytes. Each core writes in a ring of its own,
+65,536 things long, so nobody waits, the memory never grows, and what is kept is the last that happened; the text says how much
+had no room. The last 256 log lines are kept always.
 
-A library orb may not call `print_line` at all - `tools/orb_console_test.sh`
-enforces it. That is what makes this orb the only way a library can speak,
-rather than the one it ought to choose.
+Lines go to the console. A library orb says things only here (gate: `orb_console`).

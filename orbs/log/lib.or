@@ -1,239 +1,132 @@
-# log - leveled, categorized logging. One system, one way in.
+# log - what a program says and counts, on the same time line as what it measures.
 #
-#     const ecs = channel("ecs")            a report: leveled, can be hushed
-#     const out = always("out")             an answer: ORION_LOG cannot reach it
-#     error / warn / info(ecs, "text")      eager, they nearly always show
-#     debug(ecs, () -> text: "packed {n}")  a maker: hidden until raised
+#   log_error  log_warn  log_info  log_debug  log_answer
+#   log_number
+#   log_level
+#   log_record  log_is_recording  log_recorded  log_save  log_turn
 #
-# A channel is a DECLARED VALUE, so a typo is a compile error, and it carries
-# its own policy - may it be hushed? - which is why answers and reports are one
-# system. Levels error 0 .. debug 3, ceiling from ORION_LOG or log_set_level.
-# The calls declare `uses console` only; the program layer drains to a file.
-# `at` defaults to caller(), so every line carries its place for free.
-# See README.md.
+# See README.md. The words are kept in runtime/record.c, and so is `measure "find paths":`.
 
-public external define orion_console_color() -> int
-public external define orion_persist_text(s: text) -> text
-external define env_get(name: text) -> text
+use math
 
-use file
+external define rec_line(level: int, place: text, says: text, has_where: int, x: f64, y: f64, z: f64)
+external define rec_shows(level: int, place: text) -> int
+external define rec_debugs() -> int
+external define rec_level(layer: text, most: text) -> int
+external define rec_number(name: text, value: f64)
+external define rec_on(on: int)
+external define rec_is_on() -> int
+external define rec_text() -> text
+external define rec_save(path: text) -> int
+external define rec_turn()
 
-# ---- Channels ----
+# --- What it says ---
+# Nobody writes where a line comes from: `place` is the file and the line of the call, and the
+# layer is the orb or the file that stands in. `at` is where in the world it happened.
 
-# A logging channel. `hushable` is the whole reason both kinds are one type.
-public type Channel: name: text, hushable: truth
-
-# A report. Leveled, and ORION_LOG can quiet it.
-public define channel(name: text) -> Channel:
-    example channel("ecs").name is "ecs"
-    Channel{name: name, hushable: true}
-
-# An answer. A tool's result, an editor's stream - the things that must not
-# vanish because someone set an environment variable.
-public define always(name: text) -> Channel:
-    example always("out").hushable is false
-    Channel{name: name, hushable: false}
-
-# ---- Styling ----
-
-define lsty(code: text, s: text) -> text:
-    if orion_console_color() is 1:
-        e = text_of(append([], 27))
-        "{e}[{code}m{s}{e}[0m"
-    else:
-        s
-
-define ldim(s: text) -> text = lsty("2", s)
-define lred(s: text) -> text = lsty("31;1", s)
-define lyellow(s: text) -> text = lsty("33", s)
-define lcyan(s: text) -> text = lsty("36", s)
-
-# ---- Ceilings ----
-
-define level_num(word: text) -> number:
-    if word is "error" or word is "0" then 0
-    else if word is "warn" or word is "1" then 1
-    else if word is "info" or word is "2" then 2
-    else if word is "debug" or word is "3" then 3
-    else 0 - 1
-
-define env_ceilings():
-    if not slot_has("log:env:done"):
-        slot_set("log:env:done", 1)
-        setting = env_get("ORION_LOG")
-        if setting is not "":
-            loop part in split(setting, ","):
-                clause = trim(part)
-                eq = index_of(clause, "=")
-                if eq >= 0:
-                    raw = bytes_of(clause)
-                    name = text_of(bytes_part(raw, 0, eq))
-                    word = trim(text_of(bytes_part(raw, eq + 1, bytes_count(raw))))
-                    level = level_num(word)
-                    if level >= 0 and not slot_has("log:lvl:" + name):
-                        slot_set("log:lvl:" + name, level)
-                else:
-                    level = level_num(clause)
-                    if level >= 0 and not slot_has("log:lvl:*"):
-                        slot_set("log:lvl:*", level)
-
-define ceiling_of(name: text) -> number:
-    env_ceilings()
-    key = "log:lvl:" + name
-    if slot_has(key):
-        slot_get_number(key)
-    else:
-        if slot_has("log:lvl:*") then slot_get_number("log:lvl:*") else 2
-
-# Would this line show? The one place the channel's policy is read.
-define shows(ch: Channel, level: number) -> truth:
-    if not ch.hushable then true else ceiling_of(ch.name) >= level
-
-# Raise or lower a channel. Answers false for a channel that cannot be hushed -
-# setting a level on one is meaningless, and saying so beats a silent no-op.
-# no example: sets global logging state - proven by test_ceilings
-public define log_set_level(ch: Channel, level: number) -> truth:
-    if not ch.hushable:
-        return false
-    slot_set("log:lvl:" + ch.name, level)
-    true
-
-# ---- Emit ----
-
+# Something is wrong, and what was asked for is not done.
 # no example: prints - an example would be noise in every gate run
-public define error(ch: Channel, msg: text, at: text = caller()) uses console:
-    if shows(ch, 0):
-        emit(0, ch.name, msg, at)
+public define log_error(says: text, at: Vec3 = nowhere(), place: text = caller()) uses console:
+    line(0, says, at, place)
 
+# Something is not as it should be, and the program goes on without it.
 # no example: prints - an example would be noise in every gate run
-public define warn(ch: Channel, msg: text, at: text = caller()) uses console:
-    if shows(ch, 1):
-        emit(1, ch.name, msg, at)
+public define log_warn(says: text, at: Vec3 = nowhere(), place: text = caller()) uses console:
+    line(1, says, at, place)
 
+# Something that whoever runs the program wants to know.
 # no example: prints - an example would be noise in every gate run
-public define info(ch: Channel, msg: text, at: text = caller()) uses console:
-    if shows(ch, 2):
-        emit(2, ch.name, msg, at)
+public define log_info(says: text, at: Vec3 = nowhere(), place: text = caller()) uses console:
+    line(2, says, at, place)
 
-# The maker runs only if the line shows. See the header for why there is no
-# eager form.
+# Something for whoever looks for a fault here. Not shown until its layer is asked for, and
+# while no layer is, the text is not even made.
 # no example: prints - an example would be noise in every gate run
-public define debug(ch: Channel, make: function() -> text, at: text = caller()) uses console:
-    if shows(ch, 3):
-        emit(3, ch.name, make(), at)
+public define log_debug(says: text, at: Vec3 = nowhere(), place: text = caller()) uses console:
+    if log_hears_debug(): line(3, says, at, place)
 
-# The place rides on every line, and nobody writes it: `at` defaults to
-# `caller()`, which the compiler replaces with the CALL's file and line. It is
-# dimmed on the console so it does not fight the message, and plain in the kept
-# line, which is the one read afterwards and searched.
-define emit(level: number, name: text, msg: text, at: text) uses console:
-    print_line("  {level_tag(level)} {ldim(name)}  {msg} {ldim(at)}")
-    keep("{level_name(level)} {name}  {msg}  {at}")
+# Whether any layer shows its `log_debug`. The compiler asks before each of those lines.
+# no example: is of the whole program - proven by test_a_text_nobody_sees_is_not_made
+public define log_hears_debug() -> truth: rec_debugs() is 1
 
-define level_tag(level: number) -> text:
-    if level is 0 then lred("error")
-    else if level is 1 then lyellow(" warn")
-    else if level is 2 then lcyan(" info")
-    else ldim("debug")
+# What a tool was asked for: only the text, and nothing can hide it.
+# no example: prints - an example would be noise in every gate run
+public define log_answer(says: text, place: text = caller()) uses console:
+    line(4, says, nowhere(), place)
 
-define level_name(level: number) -> text:
-    if level is 0 then "error"
-    else if level is 1 then " warn"
-    else if level is 2 then " info"
-    else "debug"
+# Farther off than any world goes, so that who has a place just writes `at: wolf.place`.
+define nowhere() -> Vec3: vec3(1e30, 1e30, 1e30)
 
-# ---- The buffer, and getting it out ----
+define line(level: number, says: text, at: Vec3, place: text) uses console:
+    rec_line(level, place, says, if at.x < 1e29 then 1 else 0, at.x, at.y, at.z)
 
-const ring_size = 128
+# How much a layer says: "error", "warn", "info", "debug" or "off". "*" is every layer that has
+# not been told by itself. False when there is no such level.
+# no example: changes what the whole program says - proven by test_a_layer_can_be_raised
+public define log_level(layer: text, most: text) -> truth: rec_level(layer, most) is 1
 
-define keep(line: text):
-    n = if slot_has("log:n") then slot_get_number("log:n") else 0
-    slot_set("log:{n - (n // ring_size) * ring_size}", orion_persist_text(line))
-    slot_set("log:n", n + 1)
+# --- What it counts ---
 
-define drained() -> number:
-    if slot_has("log:out") then slot_get_number("log:out") else 0
+# How much there is of something now: how many are awake, how full a list is.
+# no example: gives nothing back - proven by test_what_is_recorded_can_be_read
+public define log_number(name: text, value: number): rec_number(name, value)
 
-# Write everything kept since the last drain to `path`, and answer how many
-# lines were written. The program layer calls this - it already holds the
-# capability, and a level call must not need it.
-#
-# A drain that comes too late says so IN THE FILE: the buffer holds 128 lines,
-# and a hole is written as a counted line rather than as nothing.
-# no example: touches the filesystem - proven by test_drain_writes_and_reports_loss
-public define log_drain_to(path: text) -> number uses files:
-    total = if slot_has("log:n") then slot_get_number("log:n") else 0
-    out = drained()
-    edit first = out
-    if total - out > ring_size:
-        lost = total - out - ring_size
-        _ = append_line(path, "-- {lost} line(s) lost: the buffer holds {ring_size}, drain more often --")
-        first = total - ring_size
-    edit written = 0
-    loop i in first until total:
-        _ = append_line(path, slot_get("log:{i - (i // ring_size) * ring_size}"))
-        written = written + 1
-    slot_set("log:out", total)
-    written
+# --- The recording ---
 
-# ----- Tests (`orbit test` runs these) -----
+# Whether measures and numbers are kept from now on. Lines are kept always.
+# no example: changes the whole program - proven by test_what_is_recorded_can_be_read
+public define log_record(on: truth): rec_on(if on then 1 else 0)
 
-define test_a_channel_is_a_value():
-    ecs = channel("t_ecs")
-    out = always("t_out")
-    require ecs.name is "t_ecs"
-    require ecs.hushable
-    require not out.hushable
+# no example: whether something records is the whole program's - proven by test_what_is_recorded_can_be_read
+public define log_is_recording() -> truth: rec_is_on() is 1
 
-define test_ceilings():
-    quiet = channel("t_quiet")
-    loud = channel("t_loud")
-    require shows(quiet, 2)
-    require not shows(quiet, 3)
-    require log_set_level(loud, 3)
-    require shows(loud, 3)
-    require not shows(quiet, 3)
+# The last that happened, as text: what takes the longest first, the numbers, what was said.
+# no example: what it says is the whole program's - proven by test_what_is_recorded_can_be_read
+public define log_recorded() -> text: rec_text()
 
-define test_an_always_channel_cannot_be_hushed():
-    out = always("t_answer")
-    require not log_set_level(out, 0)
-    # Even with everything turned off, an answer is still an answer.
-    slot_set("log:lvl:*", 0 - 1)
-    require shows(out, 3)
-    slot_set("log:lvl:*", 2)
+# The same as a file for ui.perfetto.dev, with everything where it happened in time.
+# no example: writes a file - proven by tools/record_test.sh
+public define log_save(path: text) -> truth uses files: rec_save(path) is 1
 
-define test_the_maker_runs_only_when_the_line_shows() uses console:
-    quiet = channel("t_lazy")
-    _ = log_set_level(quiet, 0)
-    slot_set("t_made", 0)
-    loop i in 0 until 50:
-        debug(quiet, () -> text: probe())
-    require slot_get_number("t_made") is 0
-    _ = log_set_level(quiet, 3)
-    debug(quiet, () -> text: probe())
-    require slot_get_number("t_made") is 1
-    _ = log_set_level(quiet, 2)
+# A turn of the program is over, so that times are told for each turn. A game that shows
+# pictures need not: a picture is a turn.
+# no example: gives nothing back - proven by test_what_is_recorded_can_be_read
+public define log_turn(): rec_turn()
 
-define probe() -> text:
-    slot_set("t_made", slot_get_number("t_made") + 1)
-    "probe"
+# --- Tests ---
 
-define test_drain_writes_and_reports_loss() uses files:
-    path = "build/__logdrain.txt"
-    remove_file(path)
-    slot_set("log:n", 0)
-    slot_set("log:out", 0)
-    loop i in 0 until 3:
-        keep("line {i}")
-    require log_drain_to(path) is 3
-    back = read_file(path)
-    require contains(back, "line 0")
-    require contains(back, "line 2")
-    # A drain that comes too late reports the hole instead of hiding it.
-    loop j in 0 until ring_size + 5:
-        keep("flood {j}")
-    written = log_drain_to(path)
-    require written is ring_size
-    after = read_file(path)
-    require contains(after, "5 line(s) lost")
-    remove_file(path)
+define test_a_layer_can_be_raised():
+    require rec_shows(2, "orbs/log_test_a/lib.or:3:4") is 1 and rec_shows(3, "orbs/log_test_a/lib.or:3:4") is 0
+    require log_level("log_test_a", "debug") and rec_shows(3, "orbs/log_test_a/lib.or:3:4") is 1
+    require rec_shows(3, "examples/log_test_b.or:3:4") is 0
+    require log_level("log_test_b", "off") and rec_shows(0, "C:\\games\\log_test_b.or:3:4") is 0
+    require rec_shows(4, "log_test_b.or:3:4") is 1
+    require not log_level("log_test_b", "loud")
+
+define test_a_text_nobody_sees_is_not_made():
+    edit made = 0
+    require log_level("*", "info") and log_level("log_test_a", "info")
+    if not log_hears_debug():
+        log_debug("{log_test_count(edit made)}")
+        require made is 0
+    require log_level("log_test_a", "debug") and log_hears_debug()
+    log_debug("{log_test_count(edit made)}")
+    require made is 1 and log_level("log_test_a", "info")
+
+define log_test_count(edit made: number) -> number:
+    made += 1
+    made
+
+define test_what_is_recorded_can_be_read():
+    was = log_is_recording()
+    log_record(true)
+    require log_is_recording()
+    loop i in 0 until 4:
+        measure "log test walk":
+            measure "log test step": log_number("log test wolves", i)
+        log_turn()
+    said = log_recorded()
+    log_record(was)
+    require contains(said, "  log test walk") and contains(said, "    log test step") and contains(said, "  log test wolves")
+    log_number("log test unseen", 1)
+    require was or not contains(log_recorded(), "log test unseen")
