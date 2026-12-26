@@ -210,6 +210,7 @@ public define hold(edit c: Cloth, point: number, place: Vec3): keep_held(edit c,
 public define fasten(edit c: Cloth, point: number, own: Vec3): keep_held(edit c, Held{point: point, to: c.points[point].at, own: own})
 
 define keep_held(edit c: Cloth, h: Held):
+    if not is_somewhere(h.to): return
     loop i in 0 until length(c.held):
         if c.held[i].point is h.point:
             c.held[i] = h
@@ -220,7 +221,7 @@ define keep_held(edit c: Cloth, h: Held):
 # What it is fastened to is now here. If that is far from where it was, all of it is moved.
 # no example: changes what it is given - proven by test_what_is_fastened_goes_along
 public define carry(edit c: Cloth, at: Vec3, turned: Quat):
-    if length(c.held) is 0: return
+    if length(c.held) is 0 or not is_somewhere(at): return
     loop i in 0 until length(c.held):
         h = c.held[i]
         c.held[i] = Held{point: h.point, to: add(at, turn(turned, h.own)), own: h.own}
@@ -230,6 +231,7 @@ public define carry(edit c: Cloth, at: Vec3, turned: Quat):
 # Moves all of it at once, as if it had always been there.
 # no example: changes what it is given - proven by test_what_is_fastened_goes_along
 public define slip(edit c: Cloth, by: Vec3):
+    if not is_somewhere(by): return
     loop i in 0 until length(c.points): c.points[i] = Point{at: add(c.points[i].at, by), light: c.points[i].light}
 
 # Lets go of a point.
@@ -292,9 +294,9 @@ define swirl(p: Vec3) -> Vec3:
     u: f32 = x * x * (3 - 2 * x)
     v: f32 = y * y * (3 - 2 * y)
     w: f32 = z * z * (3 - 2 * z)
-    i = to_whole(fx)
-    j = to_whole(fy)
-    k = to_whole(fz)
+    i = whole_below(fx)
+    j = whole_below(fy)
+    k = whole_below(fz)
     edit a: f32 = -0.5
     edit b: f32 = -0.5
     edit c: f32 = -0.5
@@ -311,8 +313,8 @@ define swirl(p: Vec3) -> Vec3:
 public define breeze(p: Vec3, time: f32, wind: Vec3) -> Vec3:
     example breeze(vec3(1, 2, 3), 4, vec3(0, 0, 0)) is vec3(0, 0, 0)
     strong = magnitude(wind)
-    if strong < 0.001: return vec3(0, 0, 0)
     came = sub(p, scale(wind, time))
+    if strong < 0.001 or not is_somewhere(came): return vec3(0, 0, 0)
     large = swirl(vec3(came.x * 0.07, came.y * 0.07 + 40, came.z * 0.07))
     small = swirl(vec3(came.x * 0.6, came.y * 0.6 + time * 0.4, came.z * 0.6))
     much = strong * 0.75
@@ -320,13 +322,18 @@ public define breeze(p: Vec3, time: f32, wind: Vec3) -> Vec3:
 
 # --- A step of time ---
 
+# A longer step than this, in seconds, is taken as this long.
+longest = 0.25
+# Wind faster than this, in metres a second, is a fault in a game, and does not blow.
+storm = 1000
+
 # Every cloth goes on by `dt` seconds. `wind` is how the air goes at a place, `ground` how
 # high the ground is there, and `hard` what all of them may lie against. What only one of
 # them does is in its `near`.
 # no example: changes what it is given - proven by test_a_cloth_hangs_from_what_holds_it
 public define move_cloths(edit cloths: Column<Cloth>, world: World, wind: function(Vec3) -> Vec3, ground: function(Vec3) -> f32, hard: list of Hard, dt: f32):
-    if dt <= 0: return
-    move_each(edit cloths.items, cloths.turns, world.turns, wind, ground, hard, dt)
+    if not (dt > 0): return
+    move_each(edit cloths.items, cloths.turns, world.turns, wind, ground, hard, min(dt, longest))
 
 define move_each(edit items: list of Cloth, turns: list of u32, now: list of u32, wind: function(Vec3) -> Vec3, ground: function(Vec3) -> f32, hard: list of Hard, dt: f32):
     loop parallel i in 0 until length(items):
@@ -361,6 +368,7 @@ define moved(before: Cloth, wind: function(Vec3) -> Vec3, ground: function(Vec3)
         p = c.points[i].at
         if i % 3 is 0:
             blow = wind(p)
+            if not (dot(blow, blow) < storm * storm): blow = vec3(0, 0, 0)
             if not hangs: floor = ground(p)
         blows[i] = blow
         floors[i] = vec3(0, thick + (if i % 3 is not 0 and p.y < floor + 1 then ground(p) else floor), 0)
@@ -402,7 +410,7 @@ public define hard_near(points: list of Point, speed: list of Vec3, near: list o
     loop k in 0 until length(near) + length(hard):
         h = if k < length(near) then near[k] else hard[k - length(near)]
         far = room + magnitude(h.half) + h.round + thick + magnitude(h.speed) * dt
-        if distance(middle, h.at) < far:
+        if distance(middle, h.at) < far and far < 1.0e9 and is_somewhere(h.speed):
             out = append(out, HardWas{at: sub(h.at, scale(h.speed, dt)), x: turn(h.turned, vec3(1, 0, 0)), y: turn(h.turned, vec3(0, 1, 0)), z: turn(h.turned, vec3(0, 0, 1)), half: h.half, round: h.round + thick, speed: h.speed})
     out
 
@@ -788,6 +796,24 @@ define test_a_cloth_hangs_from_what_holds_it():
     edit after = yard([loose])
     wait_for(edit after, 150, vec3(0.3, 0, 1), [])
     loop p in after.cloths.items[0].points: require p.at.y < 0.6 and p.at.y > 0.01
+
+# What has no numbers comes from a fault in a game, and one cloth must not take the rest along.
+define test_what_is_no_number_moves_nothing():
+    edit y = yard([sheet(linen)])
+    wait_for(edit y, 120, vec3(0, 0, 0), [])
+    none: f32 = 0
+    nan = none / none
+    edit c = y.cloths.items[0]
+    before = c.points[length(c.points) - 1].at
+    hold(edit c, 0, vec3(nan, 0, 0))
+    slip(edit c, vec3(0, 1.0e30, 0))
+    carry(edit c, vec3(nan, nan, nan), quat_none())
+    y.cloths.items[0] = c
+    things = [hard_ball(vec3(0, 2, 0), nan), hard_ball(vec3(nan, 0, 0), 1), hard_ball(vec3(0, 2, 0), 1.0e30)]
+    wait_for(edit y, 10, vec3(nan, 0, 0), things)
+    wait_for(edit y, 10, vec3(1.0e30, 0, 0), things)
+    move_cloths(edit y.cloths, y.who, (p: Vec3) -> Vec3: vec3(0, 0, 0), (p: Vec3) -> f32: 0, [], nan)
+    require distance(y.cloths.items[0].points[length(c.points) - 1].at, before) < 0.05
 
 define test_wind_lifts_it_and_is_felt():
     edit y = yard([sheet(linen)])
