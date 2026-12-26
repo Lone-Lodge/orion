@@ -2792,7 +2792,10 @@ static long long proc_spawn_held(const char *cmd, const char *outfile, int want_
             si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
         }
     }
-    BOOL ok = CreateProcessA(NULL, buf, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    /* From a program with no console, as a finished game or the launcher, a command would open
+     * an empty one of its own. */
+    DWORD how = GetConsoleWindow() == NULL ? CREATE_NO_WINDOW : 0;
+    BOOL ok = CreateProcessA(NULL, buf, NULL, NULL, TRUE, how, NULL, NULL, &si, &pi);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (in_r) CloseHandle(in_r);
     if (!ok) { if (in_w) CloseHandle(in_w); return -1; }
