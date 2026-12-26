@@ -508,7 +508,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
     pass.setScissorRect(x, y, w, h);
   };
   const passBegin = (flat = false) => {
-    if (thing(target).smooth) flat = false;
+    if (thing(target)?.smooth) flat = false;
     if (pass && passTarget === target && !clear && !fresh && (flat || !passFlat)) return;
     passEnd();
     const it = thing(target), first = !it.depth;

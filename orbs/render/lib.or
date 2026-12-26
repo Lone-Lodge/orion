@@ -2416,42 +2416,52 @@ define from_hues(c: Vec3) -> Vec4:
     vec4(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z, 1)
 
 # How the picture held from before was seen, how many pixels this one is moved and the one before was, and whether
-# there is one from before.
-type Holding: before: Mat4, shift: Vec2, shift_before: Vec2, holds: f32
+# there is one from before. `through`: whether anything that one sees through was drawn.
+type Holding: before: Mat4, shift: Vec2, shift_before: Vec2, holds: f32, through: f32
+
+# What is the same for all pixels of the window that lie in one that was drawn, worked out once here: its colours,
+# as `in_hues` and times themselves, and how much there is seen through. In the last number 2 more
+# says that what was held there was hidden, and 4 more that something went past.
+define look_about(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture, went: Picture, went_before: Picture) -> Vec4:
+    column = to_whole(floor(f.at.x))
+    row = to_whole(floor(f.at.y))
+    edit clear: f32 = 0
+    if h.through > 0:
+        loop n in 0 until 9: clear = max(clear, 1 - pixel_at(drawn, min(max(column + n % 3 - 1, 0), to_whole(drawn.width) - 1), min(max(row + n // 3 - 1, 0), to_whole(drawn.height) - 1)).w)
+    p = pixel_at(drawn, column, row)
+    c = in_hues(vec3(p.x, p.y, p.z))
+    at = vec2((column + 0.5 - h.shift.x) / drawn.width, (row + 0.5 - h.shift.y) / drawn.height)
+    way = pixel_at(went, column, row)
+    place = add(air.eye, in_world(from_eye(at, abs(way.z), air), air))
+    before = mat_vec4(h.before, vec4(place.x, place.y, place.z, 1))
+    stood = vec2(before.x / max(before.w, 0.05) * 0.5 + 0.5, 0.5 - before.y / max(before.w, 0.05) * 0.5)
+    on = if way.z < 0 then vec2(at.x + way.x, at.y + way.y) else stood
+    hidden = was_hidden(on, if way.z < 0 then abs(way.z) else before.w, h, went_before)
+    vec4(c.x * c.x, c.y * c.y, c.z * c.z, min(clear, 1) + (if hidden then 2 else 0) + (if went_past(held, on) then 4 else 0))
 
 # A picture for each pixel of the window, out of few pixels: each picture is moved a part of a pixel,
 # and what those before saw is held where it is surely the same thing. `went` says of each pixel that was drawn how it
 # moves and how far away it is, and `went_before` said so in the picture before. A place is sought where it was, and
 # what is held there is believed only when what stood there moved in the same way and was as far off. Then it must also
-# lie between the colours round about it now. All else is drawn as this picture has it.
-define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture, went: Picture, went_before: Picture) -> Vec4:
+# lie between the colours round about it now, which `about` tells. All else is drawn as this picture has it.
+define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture, went: Picture, about: Picture) -> Vec4:
     x = f.on.x * drawn.width + h.shift.x
     y = f.on.y * drawn.height + h.shift.y
     column = to_whole(floor(x))
     row = to_whole(floor(y))
-    edit low = vec3(100, 100, 100)
-    edit high = vec3(-100, -100, -100)
-    edit sum = vec3(0, 0, 0)
-    edit squares = vec3(0, 0, 0)
-    edit weight: f32 = 0
-    edit clear: f32 = 0
-    loop j in 0 until 3:
-        loop i in 0 until 3:
-            at_x = min(max(column + i - 1, 0), to_whole(drawn.width) - 1)
-            at_y = min(max(row + j - 1, 0), to_whole(drawn.height) - 1)
-            p = pixel_at(drawn, at_x, at_y)
-            c = in_hues(vec3(p.x, p.y, p.z))
-            clear = max(clear, 1 - p.w)
-            dx = column + i - 0.5 - x
-            dy = row + j - 0.5 - y
-            w = exp(0 - (dx * dx + dy * dy) * 4)
-            sum = add(sum, scale(c, w))
-            squares = add(squares, scale(times(c, c), w))
-            weight += w
-            low = vec3(min(low.x, c.x), min(low.y, c.y), min(low.z, c.z))
-            high = vec3(max(high.x, c.x), max(high.y, c.y), max(high.z, c.z))
-    now = scale(sum, 1 / weight)
+    # The four nearest weighed by how near they are, all at once.
+    left = floor(x - 0.5)
+    over_it = floor(y - 0.5)
+    lean = vec2(lean_to(x - 0.5 - left), lean_to(y - 0.5 - over_it))
+    tap = vec2((left + 0.5 + lean.x) / drawn.width, (over_it + 0.5 + lean.y) / drawn.height)
+    near = colour_at(drawn, tap.x, tap.y)
+    now = in_hues(vec3(near.x, near.y, near.z))
     way = pixel_at(went, min(max(column, 0), to_whole(went.width) - 1), min(max(row, 0), to_whole(went.height) - 1))
+    all_round = pixel_at(about, min(max(column, 0), to_whole(about.width) - 1), min(max(row, 0), to_whole(about.height) - 1))
+    past = all_round.w >= 4
+    beside = if past then all_round.w - 4 else all_round.w
+    hidden = beside >= 2
+    clear = if hidden then beside - 2 else beside
     unsaid = way.z is 0
     away = abs(way.z)
     # Where it was, by how the eye has moved, or by what it says itself.
@@ -2465,8 +2475,9 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture,
     if h.holds < 0.5 or unsaid or at.w < 0.05 or on.x <= 0 or on.y <= 0 or on.x >= 1 or on.y >= 1: return first
     # An edge takes a little of what is beside it along, and that is left behind when it goes on. So where something went
     # past is told by what is held too, and what is held there is not believed when it has gone.
-    told = told_there(held, on)
-    if told >= goes_by and not goes or was_hidden(on, if moves then away else at.w, h, went_before): return first
+    here = pixel_at(held, to_whole(floor(on.x * held.width)), to_whole(floor(on.y * held.height))).w
+    told = if past and here < goes_by then here + goes_by else here
+    if told >= goes_by and not goes or hidden: return first
     kept = enlarged(held, on)
     was = in_hues(vec3(kept.x, kept.y, kept.z))
     # The nearer the middle of a pixel that was drawn now, the more that one knows.
@@ -2475,11 +2486,11 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture,
     # What moves lies between the pixels of the picture before in a new way each time, and flickers more.
     pace = goes_far(on, f.on, held)
     part = 0.01 + (0.16 - 0.08 * soft_step(0, 0.3, pace)) * exp(0 - (dx * dx + dy * dy) * 12)
-    # It must be as most of what lies round about is, and not only between the lowest and the highest of it.
-    apart = scale(squares, 1 / weight)
+    # It must be as most of what lies round about is.
+    apart = colour_at(about, tap.x, tap.y)
     reach = vec3(unlike(apart.x, now.x), unlike(apart.y, now.y), unlike(apart.z, now.z))
-    under = vec3(max(low.x, now.x - reach.x), max(low.y, now.y - reach.y), max(low.z, now.z - reach.z))
-    over = vec3(min(high.x, now.x + reach.x), min(high.y, now.y + reach.y), min(high.z, now.z + reach.z))
+    under = vec3(now.x - reach.x, now.y - reach.y, now.z - reach.z)
+    over = vec3(now.x + reach.x, now.y + reach.y, now.z + reach.z)
     fits = vec3(clamp(was.x, under.x, over.x), clamp(was.y, under.y, over.y), clamp(was.z, under.z, over.z))
     off = distance(was, fits)
     said = if told >= goes_by then told - goes_by else told
@@ -2501,16 +2512,16 @@ begins = 3
 # And this more where something moves.
 goes_by = 4
 
-# The most that is said of the four pixels round about a place.
-define told_there(held: Picture, on: Vec2) -> f32:
+# Whether something went past one of the four pixels round about a place.
+define went_past(held: Picture, on: Vec2) -> truth:
     x = to_whole(floor(on.x * held.width - 0.49))
     y = to_whole(floor(on.y * held.height - 0.49))
-    here = pixel_at(held, to_whole(floor(on.x * held.width)), to_whole(floor(on.y * held.height))).w
-    edit most = here
-    loop n in 0 until 4:
-        one_of = pixel_at(held, min(max(x + n % 2, 0), to_whole(held.width) - 1), min(max(y + n // 2, 0), to_whole(held.height) - 1)).w
-        if one_of >= goes_by: most = one_of
-    if most >= goes_by and here < goes_by then here + goes_by else here
+    edit most: f32 = 0
+    loop n in 0 until 4: most = max(most, pixel_at(held, min(max(x + n % 2, 0), to_whole(held.width) - 1), min(max(y + n // 2, 0), to_whole(held.height) - 1)).w)
+    most >= goes_by
+
+# Between two pixels, as much of the second as it weighs when what is near weighs much more than what is far off.
+define lean_to(x: f32) -> f32: 1 / (1 + exp((1 - 2 * x) * 4))
 
 # Whether what was at `on` in the picture before all stood nearer than `away`, and so hid what is there now. What was
 # farther off hid nothing: that is only something thin that fell between the pixels.
@@ -2955,7 +2966,7 @@ public define effort_named(name: text) -> Effort:
 # itself, softer and with edges that crawl.
 # `settles` finds what is nearest in each pixel before anything is lit: then nothing is lit
 # in vain, but all that is seen is drawn twice.
-public type Render: effort: Effort, peak: number, eased: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, much: number, held_from: Mat4, shifted: number, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, mixed_shade: Given, lay_deep: Look, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy
+public type Render: effort: Effort, peak: number, eased: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, bounce: number, turned: number, kept: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, much: number, held_from: Mat4, shifted: number, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, mixed_shade: Given, lay_deep: Look, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy
 
 # `all` lamps of this picture, how they lie on the card, `sent`, and the eye they were laid round. What their shadows are is in
 # `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
@@ -3002,7 +3013,7 @@ public define new_render(fine: f32 = 0, effort: Effort = full()) -> Render:
         even: look(shader_of(whole), shader_of(even_out), plain: true, onto: Onto.bright), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true, onto: Onto.bright), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true, onto: Onto.bright),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true, onto: Onto.bright), spread: look(shader_of(whole), shader_of(spread_glow), light: true, onto: Onto.bright),
         see_light: look(shader_of(whole), shader_of(see_light), plain: true, onto: Onto.bright), develop: look(shader_of(whole), shader_of(develop), plain: true, onto: Onto.usual),
-        hold: look(shader_of(whole), shader_of(gather_over), plain: true, onto: Onto.bright), going: look(shader_of(whole), shader_of(going_of), plain: true, onto: Onto.bright), solid_gone: own_going(shader_of(stand_whole), ["corners", "items"]), went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, was_shown: [], copying: work(shader_of(copy_words)), copying_items: work(shader_of(copy_items)), copying_fours: work(shader_of(copy_fours)), held: [], holds: false, gathering: true, much: 0, held_from: seen_nowhere, shifted: 0,
+        hold: look(shader_of(whole), shader_of(gather_over), plain: true, onto: Onto.bright), about: look(shader_of(whole), shader_of(look_about), plain: true, onto: Onto.bright), round_about: white, going: look(shader_of(whole), shader_of(going_of), plain: true, onto: Onto.bright), solid_gone: own_going(shader_of(stand_whole), ["corners", "items"]), went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, was_shown: [], copying: work(shader_of(copy_words)), copying_items: work(shader_of(copy_items)), copying_fours: work(shader_of(copy_fours)), held: [], holds: false, gathering: true, much: 0, held_from: seen_nowhere, shifted: 0,
         last: look(shader_of(whole), shader_of(put_together), onto: Onto.usual), white: white, still: keep_data([MotionTold{kind: stands}]), unsaid: keep_data([MotionTold{kind: nobody_says}]), solids: white, lay_whole: look(shader_of(whole), shader_of(as_it_is), plain: true, onto: Onto.bright), nothing: picture(1, 1, [0]),
         near_shade: white, far_shade: white, still_shade: white, rough_shade: white, mixed_shade: white, lay_deep: look(shader_of(on_a_tile), shader_of(nearest_of), plain: true, onto: Onto.usual),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_rows)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_rows)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather_rows)), one: work(shader_of(gather_one))}, pool: no_pool(),
@@ -3120,7 +3131,7 @@ define moved_seen(m: Mat4, x: f32, y: f32) -> Mat4:
 
 # Adds this picture to what is held, and answers the sum. `steady` is how it is seen without being
 # moved.
-define gathered(edit r: Render, v: View, air: Given, steady: Mat4) -> Given:
+define gathered(edit r: Render, v: View, air: Given, steady: Mat4, through: truth) -> Given:
     here = r.made[0]
     if length(r.held) is 0 or r.held[0].width is not v.width or r.held[0].height is not v.height:
         loop p in r.held: forget(p)
@@ -3129,7 +3140,12 @@ define gathered(edit r: Render, v: View, air: Given, steady: Mat4) -> Given:
         r.went_there = false
     to = r.held[r.shifted % 2]
     from = r.held[(r.shifted + 1) % 2]
-    draw_whole(r.hold, to, [air, one(Holding{before: r.held_from, shift: shift_of(r.shifted), shift_before: shift_of((r.shifted + 31) % 32), holds: if r.holds and r.went_there then 1 else 0}), here.colours, from, r.went, if r.went_there then r.went_before else r.white])
+    if r.round_about.width is not r.width or r.round_about.height is not r.height:
+        if r.round_about.width > 1: forget(r.round_about)
+        r.round_about = light_picture(r.width, r.height)
+    how = one(Holding{before: r.held_from, shift: shift_of(r.shifted), shift_before: shift_of((r.shifted + 31) % 32), holds: if r.holds and r.went_there then 1 else 0, through: if through then 1 else 0})
+    draw_whole(r.about, r.round_about, [air, how, here.colours, from, r.went, if r.went_there then r.went_before else r.white])
+    draw_whole(r.hold, to, [air, how, here.colours, from, r.went, r.round_about])
     # What goes now is what went in the next one.
     was = r.went_before
     r.went_before = r.went
@@ -4026,7 +4042,7 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
         draw_whole(r.develop, here.colours, [lent, here.drawn, here.glow[1], missing, soft, solids, used_to, one(mood_shown(r)), one(Tops{peak: r.peak})])
     else: draw_whole(r.develop_plain, here.colours, [lent, here.drawn, missing, soft, solids])
     if gathers(r, v):
-        sum = gathered(edit r, v, lent, steady)
+        sum = gathered(edit r, v, lent, steady, solids.width > 1)
         draw_on_screen()
         draw(r.last, 3, 1, [sum, one(Last{soften: 0})])
     else:
@@ -5204,7 +5220,7 @@ define no_look() -> Look: Look{id: 0, name: "", inputs: [], beside: [], asks: []
 define a_render() -> Render:
     nothing = no_look()
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{effort: full(), peak: 1, eased: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, much: 0, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), mixed_shade: nothing_given(), lay_deep: nothing, sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
+    Render{effort: full(), peak: 1, eased: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, bounce: 0, turned: 0, kept: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, much: 0, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), mixed_shade: nothing_given(), lay_deep: nothing, sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
 
 define test_lists_are_known_when_one_comes_before_them():
     edit r = a_render()
